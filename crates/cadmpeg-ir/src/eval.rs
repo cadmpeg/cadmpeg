@@ -133,7 +133,7 @@ mod witness;
 use admission::EvaluationRefusal;
 use analytic_partials::{analytic_surface_partials, analytic_surface_second_partials};
 use basis::fill_bspline_basis;
-pub use basis::{differentiate_window_const, SpanBasis};
+pub use basis::{de_boor_blend, differentiate_window_const, ClampedBezierUnit, SpanBasis};
 use contact_track::{variable_blend_contact_track, ContactTrack, TrackOrder};
 use depth::{ModelEvaluationDepthGuard, ModelEvaluationIdentity};
 use jet_section::rolling_ball_jet_section;
@@ -4393,11 +4393,7 @@ fn model_axis_revolution_jet(
 }
 
 fn is_line_geometry(geometry: &SolvedCurveGeometry) -> bool {
-    match geometry {
-        SolvedCurveGeometry::Line(_) => true,
-        SolvedCurveGeometry::Transformed(placed) => is_line_geometry(placed.basis()),
-        _ => false,
-    }
+    matches!(geometry.unplaced(), SolvedCurveGeometry::Line(_))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -5606,6 +5602,25 @@ fn subset_parameter_near_point(
         .and_then(|(parameter, _)| FiniteReal::new(parameter)))
 }
 
+/// The parameter of `geometry` nearest to `point` around `seed` within
+/// `tolerance`.
+///
+/// # Errors
+///
+/// Returns [`ResourceLimit`] when evaluation exceeds a resource budget.
+pub fn solved_curve_parameter_near_point(
+    ctx: &DecodeContext<'_>,
+    geometry: &SolvedCurveGeometry,
+    point: Point3,
+    tolerance: f64,
+    seed: f64,
+) -> Result<Option<FiniteReal>, ResourceLimit> {
+    let Some((tolerance, seed)) = admit_tolerance_and_seed(tolerance, seed) else {
+        return Ok(None);
+    };
+    direct_curve_parameter_near_point(ctx, geometry, point, seed, tolerance)
+}
+
 pub(crate) fn curve_parameter_near_point(
     ctx: &DecodeContext<'_>,
     geometry: &CurveGeometry,
@@ -5616,10 +5631,7 @@ pub(crate) fn curve_parameter_near_point(
     let Some(geometry) = geometry.solved() else {
         return Ok(None);
     };
-    let Some((tolerance, seed)) = admit_tolerance_and_seed(tolerance, seed) else {
-        return Ok(None);
-    };
-    direct_curve_parameter_near_point(ctx, geometry, point, seed, tolerance)
+    solved_curve_parameter_near_point(ctx, geometry, point, tolerance, seed)
 }
 
 fn direct_curve_parameter_near_point(

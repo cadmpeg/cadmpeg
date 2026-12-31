@@ -76,6 +76,24 @@ pub fn join_pool<F: Fn() + Sync, R>(helpers: usize, task: &F, caller: impl FnOnc
     WorkerPool::global().join(helpers, task, caller)
 }
 
+/// Identifies the pool task that runs on this thread, 0 outside the pool.
+///
+/// A worker that waits for its helpers can run a task of another call, which
+/// has its own number. A thread-local value that a task sets applies only
+/// while this number is the one it was set under.
+#[must_use]
+pub fn current_task() -> u64 {
+    pool::current_task()
+}
+
+/// Runs `task` under a new [`current_task`] number, as each helper copy of
+/// [`join_pool`] runs.
+///
+/// A target without a pool keeps the number 0.
+pub fn run_as_own_task<R>(task: impl FnOnce() -> R) -> R {
+    pool::run_as_own_task(task)
+}
+
 /// Returns the number of idle helper permits currently available in the
 /// process's worker pool, and 0 inside [`serially`].
 #[must_use]

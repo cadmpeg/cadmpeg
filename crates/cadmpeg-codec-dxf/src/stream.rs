@@ -3,8 +3,6 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::borrow::Cow;
-
 use cadmpeg_core::decode::{View, WorkBudget};
 use cadmpeg_ir::codec::Confidence;
 
@@ -38,10 +36,11 @@ const MAX_STRING_BYTES: usize = 1024 * 1024;
 const UTF8_BOM: [u8; 3] = [0xEF, 0xBB, 0xBF];
 
 /// Decoded value of one DXF group-code pair.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) enum GroupValue<'a> {
-    /// Text string (ASCII line or NUL-terminated binary string).
-    Str(Cow<'a, str>),
+    /// Raw text bytes (ASCII line or NUL-terminated binary string), decoded
+    /// with the drawing's resolved `$DWGCODEPAGE` once `HEADER` is parsed.
+    RawStr(&'a [u8]),
     /// Raw binary chunk (`310..=319`, `1004` in binary DXF).
     Bytes(&'a [u8]),
     /// Integer value from binary DXF.
@@ -50,17 +49,27 @@ pub(crate) enum GroupValue<'a> {
     Float(f64),
 }
 
-impl GroupValue<'_> {
-    pub(crate) fn as_trimmed_str(&self) -> Option<&str> {
+impl<'a> GroupValue<'a> {
+    /// Returns trimmed UTF-8 text if the raw bytes are valid UTF-8.
+    pub(crate) fn as_trimmed_str(&self) -> Option<&'a str> {
         match self {
-            Self::Str(s) => Some(s.trim()),
+            Self::RawStr(raw) => std::str::from_utf8(raw).ok().map(str::trim),
             Self::Bytes(_) | Self::Int(_) | Self::Float(_) => None,
         }
     }
 
-    pub(crate) fn as_raw_str(&self) -> Option<&str> {
+    /// Returns untrimmed UTF-8 text if the raw bytes are valid UTF-8.
+    pub(crate) fn as_raw_str(&self) -> Option<&'a str> {
         match self {
-            Self::Str(s) => Some(s.as_ref()),
+            Self::RawStr(raw) => std::str::from_utf8(raw).ok(),
+            Self::Bytes(_) | Self::Int(_) | Self::Float(_) => None,
+        }
+    }
+
+    /// Returns the raw byte slice when this pair carries text bytes.
+    pub(crate) fn as_raw_bytes(&self) -> Option<&'a [u8]> {
+        match self {
+            Self::RawStr(raw) => Some(raw),
             Self::Bytes(_) | Self::Int(_) | Self::Float(_) => None,
         }
     }
@@ -68,7 +77,7 @@ impl GroupValue<'_> {
     pub(crate) fn parse_i64(&self) -> Option<i64> {
         match self {
             Self::Int(v) => Some(*v),
-            Self::Str(s) => s.trim().parse::<i64>().ok(),
+            Self::RawStr(raw) => std::str::from_utf8(raw).ok()?.trim().parse::<i64>().ok(),
             Self::Float(_) | Self::Bytes(_) => None,
         }
     }
@@ -76,7 +85,12 @@ impl GroupValue<'_> {
     pub(crate) fn parse_f64(&self) -> Option<f64> {
         match self {
             Self::Float(v) => v.is_finite().then_some(*v),
-            Self::Str(s) => s.trim().parse::<f64>().ok().filter(|v| v.is_finite()),
+            Self::RawStr(raw) => std::str::from_utf8(raw)
+                .ok()?
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|v| v.is_finite()),
             Self::Int(_) | Self::Bytes(_) => None,
         }
     }
@@ -162,17 +176,20 @@ fn detect_binary_encoding(bytes: &[u8]) -> Option<DxfEncoding> {
 fn read_binary_code_slice(bytes: &[u8], pos: &mut usize, encoding: DxfEncoding) -> Option<i32> {
     match encoding {
         DxfEncoding::Binary2Byte => {
-            let code = View::i16_le_at(bytes, *pos)?;
-            *pos = pos.checked_add(2)?;
-            Some(i32::from(code))
+            let raw = cadmpeg_core::bytes::take_at(bytes, pos, 2)?;
+            Some(i32::from(
+                cadmpeg_core::bytes::assemble_u16_le(raw.try_into().ok()?).cast_signed(),
+            ))
         }
         DxfEncoding::Binary1Byte => {
-            let b0 = *bytes.get(*pos)?;
-            *pos = pos.checked_add(1)?;
+            let &[b0] = cadmpeg_core::bytes::take_at(bytes, pos, 1)? else {
+                return None;
+            };
             if b0 == 0xFF {
-                let code = View::i16_le_at(bytes, *pos)?;
-                *pos = pos.checked_add(2)?;
-                Some(i32::from(code))
+                let raw = cadmpeg_core::bytes::take_at(bytes, pos, 2)?;
+                Some(i32::from(
+                    cadmpeg_core::bytes::assemble_u16_le(raw.try_into().ok()?).cast_signed(),
+                ))
             } else {
                 Some(i32::from(b0))
             }
@@ -313,7 +330,6 @@ pub(crate) struct PairReader<'a> {
     encoding: DxfEncoding,
     work: &'a WorkBudget,
     pairs_read: u64,
-    invalid_utf8_seen: bool,
 }
 
 impl<'a> PairReader<'a> {
@@ -341,16 +357,11 @@ impl<'a> PairReader<'a> {
             encoding,
             work,
             pairs_read: 0,
-            invalid_utf8_seen: false,
         }
     }
 
     pub(crate) const fn pairs_read(&self) -> u64 {
         self.pairs_read
-    }
-
-    pub(crate) const fn invalid_utf8_seen(&self) -> bool {
-        self.invalid_utf8_seen
     }
 
     /// Reads the next `(group_code, value)` pair, returning `Ok(None)` at clean
@@ -388,14 +399,7 @@ impl<'a> PairReader<'a> {
             .map_err(|_| PairError::InvalidGroupCode)?;
         let val_raw = read_ascii_line_slice(self.bytes, &mut self.pos, MAX_STRING_BYTES)
             .ok_or(PairError::Truncated)?;
-        let value = match std::str::from_utf8(val_raw) {
-            Ok(s) => GroupValue::Str(Cow::Borrowed(s)),
-            Err(_) => {
-                self.invalid_utf8_seen = true;
-                GroupValue::Str(String::from_utf8_lossy(val_raw))
-            }
-        };
-        Ok(Some((code, value)))
+        Ok(Some((code, GroupValue::RawStr(val_raw))))
     }
 
     fn next_binary_pair(&mut self) -> Result<Option<(i32, GroupValue<'a>)>, PairError> {
@@ -405,20 +409,13 @@ impl<'a> PairReader<'a> {
             BinaryValueKind::Str => {
                 let raw = read_cstr_slice(self.bytes, &mut self.pos, MAX_STRING_BYTES)
                     .ok_or(PairError::Truncated)?;
-                match std::str::from_utf8(raw) {
-                    Ok(s) => GroupValue::Str(Cow::Borrowed(s)),
-                    Err(_) => {
-                        self.invalid_utf8_seen = true;
-                        GroupValue::Str(String::from_utf8_lossy(raw))
-                    }
-                }
+                GroupValue::RawStr(raw)
             }
             BinaryValueKind::Bytes => {
                 let len = usize::from(*self.bytes.get(self.pos).ok_or(PairError::Truncated)?);
                 self.pos = self.pos.checked_add(1).ok_or(PairError::Truncated)?;
-                let end = self.pos.checked_add(len).ok_or(PairError::Truncated)?;
-                let slice = self.bytes.get(self.pos..end).ok_or(PairError::Truncated)?;
-                self.pos = end;
+                let slice = cadmpeg_core::bytes::take_at(self.bytes, &mut self.pos, len)
+                    .ok_or(PairError::Truncated)?;
                 GroupValue::Bytes(slice)
             }
             BinaryValueKind::I8 => {

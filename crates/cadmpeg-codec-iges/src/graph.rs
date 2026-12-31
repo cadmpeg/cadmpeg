@@ -409,8 +409,8 @@ fn expected(kind: ReferenceKind, source: &DirectoryEntry) -> ReferenceExpectatio
             _ => ReferenceExpectation::Named(ExpectationLabel::StructureNotPermitted),
         },
         ReferenceKind::LineFont => ReferenceExpectation::Type {
-            entity_type: 304,
-            forms: vec![1, 2],
+            entity_type: crate::profile::LINE_FONT_DEFINITION.0,
+            forms: crate::profile::LINE_FONT_DEFINITION.1.to_vec(),
         },
         ReferenceKind::Level => ReferenceExpectation::Type {
             entity_type: 406,
@@ -428,8 +428,8 @@ fn expected(kind: ReferenceKind, source: &DirectoryEntry) -> ReferenceExpectatio
             forms: vec![5],
         },
         ReferenceKind::Color => ReferenceExpectation::Type {
-            entity_type: 314,
-            forms: vec![0],
+            entity_type: crate::profile::COLOR_DEFINITION.0,
+            forms: crate::profile::COLOR_DEFINITION.1.to_vec(),
         },
     }
 }

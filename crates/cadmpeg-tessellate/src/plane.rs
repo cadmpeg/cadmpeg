@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Vector arithmetic in the parameter plane and in model space.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 

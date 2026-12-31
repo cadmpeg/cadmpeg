@@ -3,16 +3,13 @@
 //! the connector on a whole component, the sense of the two frames, the
 //! freedoms a motion leaves, and the range between two literal bounds.
 
-use std::f64::consts::TAU;
-
 use crate::design::construction::{
     Construction, ConstructionInput, FrameAxis, FrameValue, InputReference, InputRole, PostStep,
     Relation, Subject,
 };
 use crate::design::dimension::Dimension;
 use crate::design::ops::shared::{
-    Alignment, AxisLimits, Bounds, Coupling, DriveAxis, Joint, JointConnector, JointKind,
-    JointMotion,
+    Alignment, AxisLimits, Bounds, DriveAxis, Joint, JointConnector, JointKind, JointMotion,
 };
 use crate::design::options::NativeOption;
 use crate::design::selection::{
@@ -21,7 +18,7 @@ use crate::design::selection::{
 use crate::ids::OccurrenceId;
 use crate::math::portable::Portable;
 use crate::math::Vector3;
-use crate::scalar::{Angle, FiniteReal, Length};
+use crate::scalar::{Angle, Length};
 use crate::transform::Transform;
 
 #[cfg(test)]
@@ -444,43 +441,6 @@ pub fn turn_within(angle: f64, [low, high]: [Option<f64>; 2], turn: f64) -> f64 
         past
     } else {
         before
-    }
-}
-
-impl Coupling {
-    /// The change of the second member's coordinate per unit of the first's,
-    /// each a rotation in radians or a translation in millimetres. The first
-    /// member is the gear or the pinion, or the one that turns a screw. The
-    /// radii that a source states in place of a ratio have no sign: gears turn
-    /// opposite ways, and the pulleys of a belt the same way. `None` where a
-    /// parameter holds the value, or where the coupling states no fixed ratio.
-    #[must_use]
-    pub fn rate(&self) -> Option<f64> {
-        let length =
-            |stated: &Option<Dimension<Length>>| literal(stated.as_ref(), Length::get, || None);
-        let of_radii = |[first, second]: &[Option<Dimension<Length>>; 2]| {
-            Some((length(first)? / length(second)?).abs())
-        };
-        let rate = match self {
-            Self::Gear { ratio, radii } => literal(ratio.as_ref(), FiniteReal::get, || {
-                of_radii(radii).map(|rate| -rate)
-            }),
-            Self::Belt { ratio, radii } => {
-                literal(ratio.as_ref(), FiniteReal::get, || of_radii(radii))
-            }
-            Self::RackPinion {
-                ratio,
-                pitch_radius,
-            } => literal(
-                ratio.as_ref(),
-                |ratio| 1.0 / ratio.get(),
-                || length(pitch_radius),
-            ),
-            Self::Screw { pitch } => length(pitch).map(|pitch| pitch / TAU),
-            Self::Linear { ratio, .. } => Some(ratio.get()),
-            Self::Cam(_) | Self::Native(_) => None,
-        };
-        rate.filter(|rate| rate.is_finite())
     }
 }
 

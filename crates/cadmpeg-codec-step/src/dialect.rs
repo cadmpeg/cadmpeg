@@ -546,6 +546,40 @@ impl StepSchema {
         )
     }
 
+    /// Whether the schema defines AP242 additive manufacturing build setup
+    /// entities (`ADDITIVE_MANUFACTURING_SETUP*`, build plate, support
+    /// structure geometry, and additive feature relationships).
+    pub(crate) const fn supports_additive_manufacturing(self) -> bool {
+        matches!(self, Self::Ap242Edition3)
+    }
+
+    /// Whether the schema supports AP242 composite laminate tables, sequences,
+    /// cores, ply pieces, zones, and validation properties.
+    pub(crate) const fn supports_laminate_tables(self) -> bool {
+        matches!(
+            self,
+            Self::Ap242Edition1 | Self::Ap242Edition2 | Self::Ap242Edition3
+        )
+    }
+
+    /// Whether the schema natively defines AP242 Edition 4 point, line, and
+    /// area composite instruction entities (`POINT_ZONE_GIVEN_BY_POINT`,
+    /// `GUIDE_CURVE`, `FIBRE_ORIENTATION_TOLERANCE_REGION`).
+    ///
+    /// AP242 Edition 4 is read-only pending a writable E4 target, so every
+    /// currently writable schema returns `false` and must emit named losses
+    /// before any widening.
+    pub(crate) const fn supports_e4_composite_instructions(self) -> bool {
+        match self {
+            Self::Ap203Edition1
+            | Self::Ap203Edition2
+            | Self::Ap214
+            | Self::Ap242Edition1
+            | Self::Ap242Edition2
+            | Self::Ap242Edition3 => false,
+        }
+    }
+
     /// Whether the schema holds `cartesian_transformation_operator_3d`.
     pub(crate) const fn supports_operator_3d(self) -> bool {
         !matches!(self, Self::Ap203Edition1)

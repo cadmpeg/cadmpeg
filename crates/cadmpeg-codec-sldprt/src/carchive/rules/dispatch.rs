@@ -19,10 +19,13 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
     }
     Some(match class {
         "mo3DProfileFeature_c" => |r| {
-            r.st.sk.set_three_d(true);
-            let profile = feature::profile(r, "moProfileFeature_c");
-            r.st.sk.set_three_d(false);
-            profile
+            super::with_flag(
+                r,
+                |st| st.sk.three_d(),
+                |st, v| st.sk.set_three_d(v),
+                true,
+                |r| feature::profile(r, "moProfileFeature_c"),
+            )
         },
         "AngleDim_c" => |r| feature::ppdd(r),
         "Chamfer_c" => |r| chamfer::chamfer(r),

@@ -13,21 +13,53 @@ pub struct Utf16View<'a> {
 
 impl<'a> Utf16View<'a> {
     pub fn new(raw: &'a [u8]) -> Option<Self> {
-        Self::scan(raw, |_| false)
+        Self::scan::<false>(raw)
     }
 
     pub fn new_no_control(raw: &'a [u8]) -> Option<Self> {
-        Self::scan(raw, char::is_control)
+        Self::scan::<true>(raw)
     }
 
-    fn scan(raw: &'a [u8], rejects: impl Fn(char) -> bool) -> Option<Self> {
+    #[inline]
+    fn swar_ascii_ok<const REJECT_CONTROL: bool>(word: u64) -> bool {
+        if (word & 0xFF80_FF80_FF80_FF80) != 0 {
+            return false;
+        }
+        if REJECT_CONTROL {
+            // Every lane is now in 0x0000..=0x007F; reject 0x0000..=0x001F
+            // (neither bit 5 nor bit 6 set) and 0x007F (all bits 0..=6 set).
+            const HAS_0X20_OR_0X40: u64 = 0x0020_0020_0020_0020;
+            if ((word & 0x0020_0020_0020_0020) | ((word & 0x0040_0040_0040_0040) >> 1))
+                != HAS_0X20_OR_0X40
+            {
+                return false;
+            }
+            let pair = word & (word >> 1);
+            let quad = pair & (pair >> 2);
+            if (quad & (pair >> 4) & (pair >> 5) & 0x0001_0001_0001_0001) != 0 {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn scan<const REJECT_CONTROL: bool>(raw: &'a [u8]) -> Option<Self> {
         if !raw.len().is_multiple_of(2) {
             return None;
         }
         let mut ascii_units = 0_usize;
-        for chunk in raw.chunks_exact(2) {
+        let mut byte_offset = 0_usize;
+        while let Some(word) = cadmpeg_core::decode::View::u64_le_at(raw, byte_offset) {
+            if !Self::swar_ascii_ok::<REJECT_CONTROL>(word) {
+                break;
+            }
+            ascii_units = ascii_units.checked_add(4)?;
+            byte_offset = byte_offset.checked_add(8)?;
+        }
+        let tail = raw.get(byte_offset..)?;
+        for chunk in tail.chunks_exact(2) {
             if chunk[1] == 0 && chunk[0] < 0x80 {
-                if rejects(char::from(chunk[0])) {
+                if REJECT_CONTROL && char::from(chunk[0]).is_control() {
                     return None;
                 }
                 ascii_units = ascii_units.checked_add(1)?;
@@ -36,7 +68,7 @@ impl<'a> Utf16View<'a> {
                 let tail_start = ascii_units.checked_mul(2)?;
                 for character in char::decode_utf16(utf16le_units(raw.get(tail_start..)?)) {
                     let ch = character.ok()?;
-                    if rejects(ch) {
+                    if REJECT_CONTROL && ch.is_control() {
                         return None;
                     }
                     utf8_len = utf8_len.checked_add(ch.len_utf8())?;
@@ -128,5 +160,80 @@ impl std::fmt::Debug for Utf16View<'_> {
             }
         }
         formatter.write_str("\"")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Utf16View;
+
+    fn scalar_ref(raw: &[u8], reject_control: bool) -> Option<usize> {
+        if !raw.len().is_multiple_of(2) {
+            return None;
+        }
+        let mut utf8_len = 0_usize;
+        for ch in char::decode_utf16(cadmpeg_core::decode::utf16le_units(raw)) {
+            let ch = ch.ok()?;
+            if reject_control && ch.is_control() {
+                return None;
+            }
+            utf8_len = utf8_len.checked_add(ch.len_utf8())?;
+        }
+        Some(utf8_len)
+    }
+
+    #[test]
+    fn swar_scan_matches_scalar_for_all_units_in_all_lanes() {
+        for unit in 0_u16..=u16::MAX {
+            for lane in 0..4 {
+                let mut units = [u16::from(b'A'); 4];
+                units[lane] = unit;
+                let mut raw = Vec::with_capacity(8);
+                for u in units {
+                    raw.extend_from_slice(&u.to_le_bytes());
+                }
+                assert_eq!(
+                    Utf16View::new(&raw).map(Utf16View::len),
+                    scalar_ref(&raw, false),
+                    "new mismatch at unit={unit:#06x} lane={lane}"
+                );
+                assert_eq!(
+                    Utf16View::new_no_control(&raw).map(Utf16View::len),
+                    scalar_ref(&raw, true),
+                    "new_no_control mismatch at unit={unit:#06x} lane={lane}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn swar_scan_handles_tails_surrogates_and_odd_lengths() {
+        let samples = [
+            "",
+            "a",
+            "ab",
+            "abc",
+            "abcd",
+            "abcde",
+            "abcdefg\u{00E9}h",
+            "abcd\u{1F600}xyz",
+            "line1\nline2",
+            "del\x7Fend",
+            "nul\0end",
+            "pad01234\u{0085}z",
+        ];
+        for s in samples {
+            let raw: Vec<u8> = s.encode_utf16().flat_map(u16::to_le_bytes).collect();
+            assert_eq!(
+                Utf16View::new(&raw).map(Utf16View::len),
+                scalar_ref(&raw, false)
+            );
+            assert_eq!(
+                Utf16View::new_no_control(&raw).map(Utf16View::len),
+                scalar_ref(&raw, true)
+            );
+        }
+        assert!(Utf16View::new(&[0x41]).is_none());
+        assert!(Utf16View::new_no_control(&[0x41, 0x00, 0x42]).is_none());
     }
 }

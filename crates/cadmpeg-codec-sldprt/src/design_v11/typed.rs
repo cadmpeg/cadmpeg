@@ -218,6 +218,12 @@ pub(super) fn project<'a>(
         .filter(|active| scope.configured.iter().any(|(id, _)| id == *active))
         .and_then(|active| stated.configuration_nodes.get(active))
         .unwrap_or(&stated.nodes);
+    let drawn_by = sketches.records.iter().filter_map(|sketch| {
+        let record = stated.row_relations.sketch_features.get(&sketch.id)?;
+        let feature = timeline.features_by_record.get(record)?;
+        (feature != &sketch.owner).then(|| (sketch.owner.clone(), feature.clone()))
+    });
+    let drawn_by = drawn_by.collect();
     let mut context = swept::Context {
         read,
         compare_keywords: scope.active.is_some(),
@@ -229,6 +235,7 @@ pub(super) fn project<'a>(
         named: RefCell::default(),
         stated_profiles: stated_profiles(active_nodes),
         sketch_aliases: sketch_aliases(active_nodes, &stated.sketches),
+        drawn_by,
         spatial: &sketches.spatial,
         sketch_of: timeline
             .features

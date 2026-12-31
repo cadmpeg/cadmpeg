@@ -8,6 +8,8 @@
 //! in the parameters of that form. So does a writer that writes an offset, a
 //! replica, or a subset over such a form.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 

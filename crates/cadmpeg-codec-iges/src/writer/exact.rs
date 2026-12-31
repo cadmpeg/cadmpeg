@@ -43,18 +43,19 @@ pub(super) fn state_pcurves<'ir>(
     ctx: &DecodeContext<'_>,
     ir: &'ir CadIr,
     admitted: impl Fn(&str) -> bool,
-) -> Result<Cow<'ir, CadIr>, CodecError> {
+) -> Result<(Cow<'ir, CadIr>, Vec<cadmpeg_ir::report::loss::LossNote>), CodecError> {
     if ir
         .geometry
         .coedges
         .iter()
         .all(|coedge| !coedge.pcurves.is_empty())
     {
-        return Ok(Cow::Borrowed(ir));
+        return Ok((Cow::Borrowed(ir), Vec::new()));
     }
     let index = TopologyIndex::new(ir);
     let ends = pcurve_ends(ctx, ir)?;
     let mut computed = Vec::new();
+    let mut losses = Vec::new();
     for face in ir
         .geometry
         .faces
@@ -96,9 +97,20 @@ pub(super) fn state_pcurves<'ir>(
                         ends: &ends,
                     };
                     if let Some(segments) = revolved_loop_segments(ctx, &index, &support, &loops)? {
-                        if let Some(pcurves) =
+                        if let Some((pcurves, band_assumed)) =
                             revolved_pcurves(ctx, &index, &support, face.sense, segments)?
                         {
+                            if band_assumed {
+                                losses.push(
+                                    crate::loss::IgesLossCode::WriterTorusBandAssumed.note(
+                                        format!(
+                                            "torus face {} of support {} has an undecided ring \
+                                             band; keeping the stated band",
+                                            face.id, surface.id
+                                        ),
+                                    ),
+                                );
+                            }
                             computed.extend(pcurves);
                         }
                     }
@@ -120,7 +132,7 @@ pub(super) fn state_pcurves<'ir>(
         }
     }
     if computed.is_empty() {
-        return Ok(Cow::Borrowed(ir));
+        return Ok((Cow::Borrowed(ir), losses));
     }
     let mut stated = ir.clone();
     let mut computed = computed.into_iter().collect::<BTreeMap<_, _>>();
@@ -133,7 +145,7 @@ pub(super) fn state_pcurves<'ir>(
             stated.geometry.pcurves.extend(pcurves);
         }
     }
-    Ok(Cow::Owned(stated))
+    Ok((Cow::Owned(stated), losses))
 }
 
 fn plane_pcurve(
@@ -475,7 +487,7 @@ fn revolved_pcurves(
     support: &Support<'_>,
     sense: Sense,
     loops: Vec<Vec<Segment<'_>>>,
-) -> Result<Option<ComputedPcurves>, CodecError> {
+) -> Result<Option<(ComputedPcurves, bool)>, CodecError> {
     let form = support.form;
     let periods = [Some(TAU), v_periodic(form).then_some(TAU)];
     let mut chains = Vec::new();
@@ -507,7 +519,7 @@ fn revolved_pcurves(
             extent: [chain.extent(0), chain.extent(1)],
         })
         .collect::<Vec<_>>();
-    let Some((shifts, _)) = face_sides(form, sense, &spans) else {
+    let Some((shifts, _, band_assumed)) = face_sides(form, sense, &spans) else {
         return Ok(None);
     };
     if !any_held {
@@ -525,7 +537,7 @@ fn revolved_pcurves(
         };
         computed.push((coedge, pcurves));
     }
-    Ok(Some(computed))
+    Ok(Some((computed, band_assumed)))
 }
 
 type ComputedPcurves = Vec<(CoedgeId, Vec<Pcurve>)>;

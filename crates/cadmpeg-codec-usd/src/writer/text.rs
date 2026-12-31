@@ -9,7 +9,7 @@ use cadmpeg_ir::codec::taken_names::TakenNames;
 
 use crate::text::grammar::{scan_path_targets, scan_prim_head, STORED};
 use crate::text::syntax::{Numbers, Packed, Value};
-pub(super) use crate::text::value::unsigned_zero;
+use cadmpeg_ir::math::normalize_zero;
 
 const INDENT: usize = 4;
 const CHUNK_LIMIT: usize = 8 << 20;
@@ -825,13 +825,13 @@ pub(crate) struct Reals;
 
 impl Format<f64> for Reals {
     fn text(&self, out: &mut String, value: f64) {
-        push_real(out, unsigned_zero(value));
+        push_real(out, normalize_zero(value));
     }
 
     fn pack(&self, items: &[f64]) -> Option<Numbers> {
         items
             .iter()
-            .map(|&v| v.is_finite().then(|| unsigned_zero(v)))
+            .map(|&v| v.is_finite().then(|| normalize_zero(v)))
             .collect::<Option<Vec<_>>>()
             .map(Numbers::DirectF64)
     }
@@ -839,7 +839,7 @@ impl Format<f64> for Reals {
 
 impl<const N: usize> Format<[f64; N]> for Reals {
     fn text(&self, out: &mut String, value: [f64; N]) {
-        push_tuple(out, &value.map(unsigned_zero));
+        push_tuple(out, &value.map(normalize_zero));
     }
 
     fn width(&self) -> usize {
@@ -1024,25 +1024,29 @@ pub(super) fn cut_links(text: String, left_out: &[String]) -> Cut {
             }
         }
     }
-    let mut needing = Vec::new();
-    let mut reached: Vec<usize> = left_out
-        .iter()
-        .flat_map(|path| lines_below(&needs, path))
+    let reached_lines = cadmpeg_core::graph::reached(
+        left_out.iter().flat_map(|path| lines_below(&needs, path)),
+        |line| {
+            owners[line]
+                .into_iter()
+                .flat_map(|index| lines_below(&needs, prims[index].path.as_str()))
+        },
+    );
+    let mut needing: Vec<usize> = reached_lines
+        .into_iter()
+        .filter_map(|line| owners[line])
         .collect();
-    while let Some(line) = reached.pop() {
-        let Some(index) = owners[line] else {
-            continue;
-        };
-        let path = prims[index].path.as_str();
-        if below(path, &gone) {
-            continue;
-        }
-        gone.insert(path);
-        needing.push(index);
-        reached.extend(lines_below(&needs, path));
-    }
     needing.sort_unstable();
-    let needing = needing
+    needing.dedup();
+    let mut kept_needing = Vec::with_capacity(needing.len());
+    for index in needing {
+        let path = prims[index].path.as_str();
+        if !below(path, &gone) {
+            gone.insert(path);
+            kept_needing.push(index);
+        }
+    }
+    let needing = kept_needing
         .into_iter()
         .map(|index| prims[index].path.as_str())
         .filter(|path| {

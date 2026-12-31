@@ -410,6 +410,18 @@ impl Read<'_> {
         self.by_source(record, ExactProfiles::draft)
     }
 
+    /// Whether the closing option bytes of the dome `record` are zero in the lane that holds its
+    /// object.
+    pub(in crate::design_v11) fn plain_dome(&self, record: &records::Feature) -> bool {
+        let Some(feature) = record.source_value() else {
+            return false;
+        };
+        self.object_span(record).is_some_and(|(lane, _)| {
+            let exact = self.objects.witnessed.exact_profiles;
+            exact.plain_dome(&lane.id, feature)
+        })
+    }
+
     /// The closing words of the object of the surface feature `record`.
     pub(in crate::design_v11) fn surface_words(
         &self,
@@ -443,6 +455,32 @@ impl Read<'_> {
             let after = from.clamp(span.start, span.end)..span.end;
             exact.piece_boxes(lane, &after)
         })
+    }
+
+    /// The groups of entities that the object of `record` names.
+    pub(in crate::design_v11) fn walked_groups(
+        &self,
+        record: &records::Feature,
+    ) -> Vec<&[crate::carchive::reader::WalkedEntity]> {
+        let Some((lane, span)) = self.object_span(record) else {
+            return Vec::new();
+        };
+        let exact = self.objects.witnessed.exact_profiles;
+        exact.groups_in(&lane.id, &span)
+    }
+
+    /// The one feature whose object lists the body `id` among those that it leaves, in the lane
+    /// that holds the object of `record`.
+    pub(in crate::design_v11) fn body_maker(
+        &self,
+        record: &records::Feature,
+        id: u32,
+    ) -> Option<&records::Feature> {
+        let (lane, _) = self.object_span(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        let name = exact.maker_of(&lane.id, id)?;
+        let records = self.histories.iter().flat_map(|history| &history.features);
+        crate::sole::sole(records.filter(|record| record.name == name))
     }
 
     pub(in crate::design_v11) fn walked_children(&self, record: &records::Feature) -> Vec<u32> {

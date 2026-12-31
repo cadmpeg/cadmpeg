@@ -78,20 +78,6 @@ impl<'a> Operands<'a> {
     }
 }
 
-fn holding_bodies<'a>(
-    topology: &StateTopology<'a>,
-    entity: Entity<'a>,
-) -> Option<BTreeSet<&'a str>> {
-    let bodies: BTreeSet<&'a str> = match entity {
-        Entity::Body(body) => BTreeSet::from([body]),
-        Entity::Face(face) => BTreeSet::from([topology.face_body(face)?.id.as_str()]),
-        Entity::Edge(edge) => topology.edge_bodies(edge),
-        Entity::Vertex(vertex) => topology.vertex_bodies(vertex),
-        Entity::Other => return None,
-    };
-    (!bodies.is_empty()).then_some(bodies)
-}
-
 fn connector_selections(connector: &JointConnector) -> Vec<&OrderedSelection> {
     match connector {
         JointConnector::Frame(frame) => input_selections(&frame.inputs),
@@ -245,7 +231,7 @@ impl<'a> Probe<'_, 'a> {
                         .iter()
                         .try_fold(BTreeSet::new(), |mut held, groups| {
                             for entity in all_from(&topology, groups)? {
-                                held.extend(holding_bodies(&topology, entity)?);
+                                held.extend(topology.entity_bodies(entity.id()?)?);
                             }
                             Some(held)
                         });

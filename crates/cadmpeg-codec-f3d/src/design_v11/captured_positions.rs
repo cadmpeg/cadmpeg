@@ -78,11 +78,15 @@ pub(super) fn state(
             ),
         };
         if refused || captured.silent {
-            losses.push(F3dLossCode::FeatureNativeValueOmitted.note(format!(
-                "feature {}: {}.",
-                feature.id,
-                captured.omitted(&stated)
-            )));
+            losses.push(
+                F3dLossCode::FeatureNativeValueOmitted
+                    .note(format!(
+                        "feature {}: {}.",
+                        feature.id,
+                        captured.omitted(&stated)
+                    ))
+                    .about(&feature.id),
+            );
         }
         if let FeatureOperation::Native { native_options, .. }
         | FeatureOperation::Unresolved { native_options, .. } = &mut feature.definition.operation

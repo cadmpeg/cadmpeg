@@ -3,6 +3,8 @@
 //! one of its surfaces, and each procedural curve of exactly one of its
 //! curves (part 10, Topology and model records).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use crate::validate::record_finding;
@@ -59,7 +61,9 @@ fn check_family<'a>(
     for (construction, has_cache) in users {
         if let Some(id) = construction {
             if let Some((count, has_fit)) = counts.get_mut(id) {
-                *count += 1;
+                if let Some(next) = count.checked_add(1_usize) {
+                    *count = next;
+                }
                 if !has_cache && *has_fit {
                     record_finding(
                         findings,

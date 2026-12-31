@@ -207,10 +207,8 @@ fn write_color(out: &mut [u8], offset: usize, color: Option<Color>) -> Result<()
             .checked_mul(8)
             .and_then(|delta| offset.checked_add(delta))
             .ok_or_else(|| CodecError::Malformed("Protein color offset overflow".into()))?;
-        let end = at
-            .checked_add(8)
-            .ok_or_else(|| CodecError::Malformed("Protein color offset overflow".into()))?;
-        out[at..end].copy_from_slice(&value.to_le_bytes());
+        cadmpeg_core::bytes::overwrite(out, at, &value.to_le_bytes())
+            .map_err(|_| CodecError::Malformed("Protein color offset overflow".into()))?;
     }
     Ok(())
 }
@@ -2588,13 +2586,35 @@ fn lp_utf16_strings(bytes: &[u8]) -> Vec<(usize, String)> {
         let Some(next_byte) = offset.checked_add(1) else {
             break;
         };
-        let Some(count) =
-            View::u32_le_at(bytes, offset).and_then(|count| usize::try_from(count).ok())
-        else {
+        let Some(header) = bytes.get(offset..header_end) else {
+            break;
+        };
+        // Fast-skip offsets whose 4-byte length prefix exceeds the upper bound
+        // of both general strings (2..=256) and visual tokens (..=4096).
+        // If byte 3 is non-zero, offset + 1 also has a non-zero byte 2.
+        if header[3] != 0 {
+            let Some(next_two) = offset.checked_add(2) else {
+                break;
+            };
+            offset = next_two;
+            continue;
+        }
+        if header[2] != 0 {
+            offset = next_byte;
+            continue;
+        }
+        let Some(count) = View::u16_le_at(bytes, offset).map(usize::from) else {
             offset = next_byte;
             continue;
         };
-        if count < 2 || !utf16_string_prefix_is_text(bytes, header_end, count) {
+        let fits = count
+            .checked_mul(2)
+            .and_then(|payload_len| header_end.checked_add(payload_len))
+            .is_some_and(|end| end <= bytes.len());
+        if !(2..=4096).contains(&count)
+            || !fits
+            || !utf16_string_prefix_is_text(bytes, header_end, count)
+        {
             offset = next_byte;
             continue;
         }
@@ -2949,9 +2969,7 @@ fn generic_connection_delta(record: &[u8], value_block: usize) -> Option<usize> 
             for _ in 0..count {
                 let length = index_from_u32(View::u32_le_at(record, position)?);
                 position = position.checked_add(4)?;
-                let end = position.checked_add(length)?;
-                record.get(position..end)?;
-                position = end;
+                cadmpeg_core::bytes::take_at(record, &mut position, length)?;
             }
             position.checked_sub(slot.checked_add(1)?)
         }
@@ -3018,3 +3036,68 @@ fn bind_body_overrides(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod lp_utf16_fast_skip_tests {
+    use super::{lp_utf16_string_at, lp_utf16_strings, utf16_string_prefix_is_text};
+    use cadmpeg_core::decode::View;
+
+    fn lp_utf16_strings_ref(bytes: &[u8]) -> Vec<(usize, String)> {
+        let mut out = Vec::new();
+        let mut offset = 0usize;
+        while offset + 4 <= bytes.len() {
+            let Some(count) =
+                View::u32_le_at(bytes, offset).and_then(|count| usize::try_from(count).ok())
+            else {
+                offset += 1;
+                continue;
+            };
+            let Some(payload_at) = offset.checked_add(4) else {
+                offset += 1;
+                continue;
+            };
+            if count < 2 || !utf16_string_prefix_is_text(bytes, payload_at, count) {
+                offset += 1;
+                continue;
+            }
+            if let Some((value, record_len)) = lp_utf16_string_at(bytes, offset) {
+                out.push((offset, value));
+                offset += record_len;
+            } else {
+                offset += 1;
+            }
+        }
+        out
+    }
+
+    fn push_lp_utf16(buf: &mut Vec<u8>, s: &str) {
+        let units: Vec<u16> = s.encode_utf16().collect();
+        let len = u32::try_from(units.len()).expect("len fits in u32");
+        buf.extend_from_slice(&len.to_le_bytes());
+        for u in units {
+            buf.extend_from_slice(&u.to_le_bytes());
+        }
+    }
+
+    #[test]
+    fn fast_skip_matches_reference_scan() {
+        let mut buf = Vec::new();
+        buf.extend_from_slice(&[0xFF, 0xFF, 0xFF, 0xFF, 0x01, 0x00, 0x00, 0x00]);
+        push_lp_utf16(&mut buf, "Steel");
+        buf.extend_from_slice(&[0x12, 0x34, 0x01, 0x02]);
+        buf.extend_from_slice(&0x0001_0002_u32.to_le_bytes());
+        push_lp_utf16(&mut buf, "Ab");
+        buf.extend_from_slice(&[0x00, 0x00, 0x01, 0x00]);
+        push_lp_utf16(&mut buf, "a");
+        buf.extend_from_slice(&257_u32.to_le_bytes());
+        buf.extend_from_slice(&[0x41, 0x00]);
+        push_lp_utf16(&mut buf, "Aluminum - Satin");
+        assert_eq!(lp_utf16_strings(&buf), lp_utf16_strings_ref(&buf));
+        let mut noise = vec![0xAA; 1024];
+        noise[100..104].copy_from_slice(&5_u32.to_le_bytes());
+        for (i, ch) in "Hello".encode_utf16().enumerate() {
+            noise[104 + i * 2..106 + i * 2].copy_from_slice(&ch.to_le_bytes());
+        }
+        assert_eq!(lp_utf16_strings(&noise), lp_utf16_strings_ref(&noise));
+    }
+}

@@ -14,8 +14,8 @@ use cadmpeg_container::property_set::value::{
     Value, ValueHeader, CODE_PAGE_UTF16, VT_I2, VT_LPWSTR,
 };
 use cadmpeg_container::property_set::{
-    Fault, DOCUMENT_SUMMARY_INFORMATION, PID_CODE_PAGE, PID_DICTIONARY, SUMMARY_INFORMATION,
-    USER_DEFINED_PROPERTIES,
+    is_user_pid, Fault, DOCUMENT_SUMMARY_INFORMATION, PID_CODE_PAGE, PID_DICTIONARY,
+    SUMMARY_INFORMATION, USER_DEFINED_PROPERTIES,
 };
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::attribute_text_checked;
@@ -197,7 +197,7 @@ fn extract_section_properties(
     }
 
     for PropertyEntry { id, offset } in entries {
-        if id == PID_DICTIONARY || id == PID_CODE_PAGE {
+        if !is_user_pid(id) {
             continue;
         }
         let Ok((type_code, val)) = read_value(section, offset, code_page) else {

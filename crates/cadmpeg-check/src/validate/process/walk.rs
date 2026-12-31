@@ -5,23 +5,36 @@
 //! and constructions through some two hundred fields. Writing the record's
 //! JSON through the canonical walk reaches every one of them: a struct is
 //! recognised by the name serde gives it, so a field added to a process type
-//! is walked without a change here. The [`Reader`] also measures the record's
-//! JSON nesting, which the reader bounds.
+//! is walked without a change here.
+
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use std::collections::HashMap;
+use std::fmt;
 
 use cadmpeg_core::serde_erase::json;
-use std::cell::RefCell;
-
+use cadmpeg_core::CodecError;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+use crate::validate::json_walk::{walk_structs, Action, StructVisitor};
 use cadmpeg_ir::design::dimension::ParamRef;
 use cadmpeg_ir::design::selection::{Anchor, PickContext, Picked};
-use cadmpeg_ir::hash::finite_json::admission::CanonicalAdmission;
-use cadmpeg_ir::hash::finite_json::{write_json, JsonFloats, Structs};
+use cadmpeg_ir::hash::finite_json::CanonicalJsonError;
 use cadmpeg_ir::process::state::ProcessStateOf;
 use cadmpeg_ir::queries::process::{OwnerKey, ProcessRecords};
 
-pub(super) type At = String;
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(in crate::validate) struct At(pub(super) Vec<String>);
+
+impl fmt::Display for At {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for segment in &self.0 {
+            write!(f, "/{segment}")?;
+        }
+        Ok(())
+    }
+}
 
 pub(super) struct ChoiceSite {
     pub(super) at: At,
@@ -40,23 +53,24 @@ pub(in crate::validate) struct Found {
     pub(super) picks: Vec<(At, Picked)>,
 }
 
-pub(super) fn enclosing<'a, T>(rows: &'a [(At, T)]) -> impl Fn(&str) -> Option<&'a T> {
-    let by_path = rows
+pub(super) fn enclosing<'a, T>(rows: &'a [(At, T)]) -> impl Fn(&At) -> Option<&'a T> {
+    let by_path: HashMap<&[String], &T> = rows
         .iter()
-        .map(|(at, value)| (at.as_str(), value))
-        .collect::<std::collections::HashMap<_, _>>();
+        .map(|(at, value)| (at.0.as_slice(), value))
+        .collect();
     move |at| {
-        at.rmatch_indices('/')
-            .find_map(|(end, _)| by_path.get(&at[..end]).copied())
+        (0..at.0.len())
+            .rev()
+            .find_map(|end| by_path.get(&at.0[..end]).copied())
     }
 }
 
 impl Found {
-    pub(super) fn anchored_picks(&self) -> impl Iterator<Item = (&str, &Anchor, &Picked)> {
+    pub(super) fn anchored_picks(&self) -> impl Iterator<Item = (&At, &Anchor, &Picked)> {
         let anchors = enclosing(&self.anchors);
         self.picks.iter().filter_map(move |(at, pick)| {
             let anchor = anchors(at)?;
-            Some((at.as_str(), anchor, pick))
+            Some((at, anchor, pick))
         })
     }
 
@@ -72,56 +86,63 @@ pub(in crate::validate) struct Walked<'a> {
     pub(in crate::validate) found: Found,
 }
 
-pub(in crate::validate) fn walk_records<'a>(records: &ProcessRecords<'a>) -> Vec<Walked<'a>> {
+pub(in crate::validate) fn walk_records<'a>(
+    records: &ProcessRecords<'a>,
+) -> Result<Vec<Walked<'a>>, CodecError> {
     let process = &records.ir.process;
     let mut walked = Vec::new();
-    let mut push = |arena, id, owner, found| {
+    let mut push = |arena, id, owner, found: Result<Found, CanonicalJsonError>| {
+        let found = found.map_err(|error| match error {
+            CanonicalJsonError::Resource(error) => error,
+            other => CodecError::InvalidInput(other.to_string()),
+        })?;
         walked.push(Walked {
             arena,
             id,
             owner,
             found,
         });
+        Ok::<(), CodecError>(())
     };
     for setup in &process.setups {
         let id = setup.id.as_str();
-        push("setups", id, OwnerKey::Setup(id), walk(setup));
+        push("setups", id, OwnerKey::Setup(id), walk(setup))?;
     }
     for operation in &process.operations {
         let id = operation.id.as_str();
-        push("operations", id, OwnerKey::Operation(id), walk(operation));
+        push("operations", id, OwnerKey::Operation(id), walk(operation))?;
     }
     for feature in &process.features {
         let id = feature.id.as_str();
-        push("features", id, OwnerKey::Feature(id), walk(feature));
+        push("features", id, OwnerKey::Feature(id), walk(feature))?;
     }
     for group in &process.groups {
         let id = group.id.as_str();
-        push("groups", id, OwnerKey::Group(id), walk(group));
+        push("groups", id, OwnerKey::Group(id), walk(group))?;
     }
     for tool in &process.tools {
         let id = tool.id.as_str();
-        push("tools", id, OwnerKey::Tool(id), walk(tool));
+        push("tools", id, OwnerKey::Tool(id), walk(tool))?;
     }
     for preset in &process.presets {
         let id = preset.id.as_str();
-        push("presets", id, OwnerKey::Preset(id), walk(preset));
+        push("presets", id, OwnerKey::Preset(id), walk(preset))?;
     }
     for machine in &process.machines {
         let id = machine.id.as_str();
-        push("machines", id, OwnerKey::Machine(id), walk(machine));
+        push("machines", id, OwnerKey::Machine(id), walk(machine))?;
     }
     for program in &process.programs {
         let id = program.id.as_str();
-        push("programs", id, OwnerKey::Program(id), walk(program));
+        push("programs", id, OwnerKey::Program(id), walk(program))?;
     }
     for parameter in &process.parameters {
         let owner = OwnerKey::of(&parameter.owner);
-        push("parameters", parameter.id.as_str(), owner, walk(parameter));
+        push("parameters", parameter.id.as_str(), owner, walk(parameter))?;
     }
     for toolpath in &process.toolpaths {
         let owner = OwnerKey::Operation(toolpath.operation.as_str());
-        push("toolpaths", toolpath.id.as_str(), owner, walk(toolpath));
+        push("toolpaths", toolpath.id.as_str(), owner, walk(toolpath))?;
     }
     for state in &process.states {
         let owner = match &state.of {
@@ -130,24 +151,20 @@ pub(in crate::validate) fn walk_records<'a>(records: &ProcessRecords<'a>) -> Vec
                 OwnerKey::Operation(operation.as_str())
             }
         };
-        push("states", state.id.as_str(), owner, walk(state));
+        push("states", state.id.as_str(), owner, walk(state))?;
     }
-    walked
+    Ok(walked)
 }
 
-pub(super) fn walk<T: Serialize + ?Sized>(record: &T) -> Found {
-    let reader = RefCell::new(Reader::default());
-    let structs: &dyn Structs = &Sink(&reader);
-    match write_json(
-        CanonicalAdmission::unlimited(),
-        JsonFloats::SerdeJson,
-        Some(structs),
-        &mut Sink(&reader),
-        record,
-    ) {
-        Ok(()) | Err(_) => {}
-    }
-    reader.into_inner().found
+pub(super) fn walk<T: Serialize + ?Sized>(record: &T) -> Result<Found, CanonicalJsonError> {
+    let mut visitor = ProcessVisitor::default();
+    walk_structs(record, false, &mut visitor)?;
+    Ok(visitor.found)
+}
+
+#[derive(Default)]
+struct ProcessVisitor {
+    found: Found,
 }
 
 enum Capture {
@@ -228,158 +245,21 @@ impl Capture {
     }
 }
 
-struct Open {
-    capture: Capture,
-    at: At,
-    start: usize,
-}
+impl StructVisitor for ProcessVisitor {
+    type Token = Capture;
 
-enum Container {
-    Array { index: usize },
-    Object { key: Vec<u8>, expects_key: bool },
-}
-
-#[derive(Default)]
-struct Reader {
-    containers: Vec<Container>,
-    in_string: bool,
-    escaped: bool,
-    in_key: bool,
-    structs: Vec<Option<Open>>,
-    text: Vec<u8>,
-    captures: usize,
-    found: Found,
-}
-
-impl Reader {
-    fn read(&mut self, byte: u8) {
-        if self.captures > 0 {
-            self.text.push(byte);
-        }
-        if self.in_string {
-            if self.escaped {
-                self.escaped = false;
-            } else if byte == b'\\' {
-                self.escaped = true;
-            } else if byte == b'"' {
-                self.in_string = false;
-                self.in_key = false;
-                return;
-            }
-            if self.in_key {
-                if let Some(Container::Object { key, .. }) = self.containers.last_mut() {
-                    key.push(byte);
-                }
-            }
-            return;
-        }
-        match byte {
-            b'"' => {
-                self.in_string = true;
-                if let Some(Container::Object { key, expects_key }) = self.containers.last_mut() {
-                    if *expects_key {
-                        *expects_key = false;
-                        key.clear();
-                        self.in_key = true;
-                    }
-                }
-            }
-            b'{' => self.open(Container::Object {
-                key: Vec::new(),
-                expects_key: true,
-            }),
-            b'[' => self.open(Container::Array { index: 0 }),
-            b'}' | b']' => {
-                self.containers.pop();
-            }
-            b',' => match self.containers.last_mut() {
-                Some(Container::Array { index }) => *index += 1,
-                Some(Container::Object { expects_key, .. }) => *expects_key = true,
-                None => {}
+    fn enter(&mut self, name: &'static str) -> Action<Self::Token> {
+        match Capture::of(name) {
+            Some(token) => Action::Capture {
+                token,
+                skip_children: false,
             },
-            _ => {}
+            None => Action::Enter,
         }
     }
 
-    fn open(&mut self, container: Container) {
-        self.containers.push(container);
-    }
-
-    fn at(&self) -> At {
-        let mut at = String::new();
-        for container in &self.containers {
-            at.push('/');
-            match container {
-                Container::Array { index } => at.push_str(&index.to_string()),
-                Container::Object { key, .. } => at.push_str(&key_text(key)),
-            }
-        }
-        at
-    }
-
-    fn begin(&mut self, name: &'static str) {
-        let open = Capture::of(name).map(|capture| Open {
-            capture,
-            at: self.at(),
-            start: self.text.len(),
-        });
-        if open.is_some() {
-            self.captures += 1;
-        }
-        self.structs.push(open);
-    }
-
-    fn end(&mut self) {
-        let Some(Some(open)) = self.structs.pop() else {
-            return;
-        };
-        let members = std::str::from_utf8(&self.text[open.start..])
-            .ok()
-            .and_then(|text| cadmpeg_ir::json_text::replay::value(text).ok());
-        self.captures -= 1;
-        if self.captures == 0 {
-            self.text.clear();
-        }
-        if let Some(Value::Object(members)) = members {
-            open.capture.finish(open.at, members, &mut self.found);
-        }
-    }
-}
-
-fn key_text(raw: &[u8]) -> String {
-    if !raw.contains(&b'\\') {
-        return String::from_utf8_lossy(raw).into_owned();
-    }
-    let mut quoted = String::with_capacity(raw.len() + 2);
-    quoted.push('"');
-    quoted.push_str(&String::from_utf8_lossy(raw));
-    quoted.push('"');
-    serde_json::from_str(&quoted).unwrap_or_default()
-}
-
-impl Structs for Sink<'_> {
-    fn begin(&self, name: &'static str) {
-        self.0.borrow_mut().begin(name);
-    }
-
-    fn end(&self) {
-        self.0.borrow_mut().end();
-    }
-}
-
-struct Sink<'a>(&'a RefCell<Reader>);
-
-impl std::io::Write for Sink<'_> {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        let mut reader = self.0.borrow_mut();
-        for &byte in bytes {
-            reader.read(byte);
-        }
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
+    fn finish(&mut self, token: Self::Token, path: Vec<String>, object: Map<String, Value>) {
+        token.finish(At(path), object, &mut self.found);
     }
 }
 

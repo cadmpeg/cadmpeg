@@ -302,9 +302,6 @@ impl<'a> BitReader<'a> {
                 let byte = self.read_bits(8)?;
                 let byte =
                     u8::try_from(byte).map_err(|_| malformed("a Binary string byte overflows"))?;
-                if !byte.is_ascii() {
-                    return Err(malformed("a Binary string contains a non-ASCII byte"));
-                }
                 output.push(byte);
             }
             if !negative {
@@ -729,8 +726,8 @@ impl StackText {
 impl std::fmt::Write for StackText {
     fn write_str(&mut self, text: &str) -> std::fmt::Result {
         let end = self.len.checked_add(text.len()).ok_or(std::fmt::Error)?;
-        let target = self.bytes.get_mut(self.len..end).ok_or(std::fmt::Error)?;
-        target.copy_from_slice(text.as_bytes());
+        cadmpeg_core::bytes::overwrite(&mut self.bytes, self.len, text.as_bytes())
+            .map_err(|_| std::fmt::Error)?;
         self.len = end;
         Ok(())
     }
@@ -1588,5 +1585,135 @@ mod tests {
         assert!(super::BitReader::new(&writer.bytes)
             .read_real(12, 54)
             .is_err());
+    }
+
+    #[test]
+    fn binary_non_ascii_parameter_string_keeps_entity_and_other_records() {
+        let lengths = lengths();
+        let start = section(b'S', &primitive_string(b"binary fixture", lengths));
+        let global = section(b'G', &global_payload(lengths));
+        let mut dir_bytes = Vec::new();
+        let mut push_dir = |entity_type: i64, param_ptr: i64, form: i64, label: &[u8]| {
+            let mut body = BitWriter::default();
+            integer_value(&mut body, entity_type, lengths);
+            body.control(5);
+            body.pointer(param_ptr);
+            for value in [0, 1, 0, 0, 0, 0, 0] {
+                integer_value(&mut body, value, lengths);
+            }
+            integer_value(&mut body, 0, lengths);
+            integer_value(&mut body, 0, lengths);
+            integer_value(&mut body, form, lengths);
+            body.control(0);
+            body.control(0);
+            body.control(6);
+            body.string(label, lengths);
+            integer_value(&mut body, 0, lengths);
+            let body = body.bytes();
+            let offset = u32::try_from(dir_bytes.len() + 1).expect("dir offset");
+            dir_bytes.extend_from_slice(&u32::try_from(body.len()).expect("dir len").to_be_bytes());
+            dir_bytes.extend_from_slice(&body);
+            i64::from(offset)
+        };
+        let mut param_bytes = Vec::new();
+        let note_dir_offset = push_dir(406, 1, 15, b"NAM\xe9");
+        let mut note_param = BitWriter::default();
+        note_param.control(1);
+        note_param.integer(406, lengths.single_integer);
+        note_param.control(5);
+        note_param.pointer(note_dir_offset);
+        note_param.control(1);
+        note_param.integer(1, lengths.single_integer);
+        note_param.control(6);
+        note_param.string(b"caf\xe9", lengths);
+        note_param.control(5);
+        note_param.pointer(0);
+        let note_param = note_param.bytes();
+        param_bytes.extend_from_slice(
+            &u32::try_from(note_param.len())
+                .expect("note param len")
+                .to_be_bytes(),
+        );
+        param_bytes.extend_from_slice(&note_param);
+
+        let pt_param_offset =
+            i64::from(u32::try_from(param_bytes.len() + 1).expect("pt param off"));
+        let pt_dir_offset = push_dir(116, pt_param_offset, 0, b"P");
+        let mut pt_param = BitWriter::default();
+        pt_param.control(1);
+        pt_param.integer(116, lengths.single_integer);
+        pt_param.control(5);
+        pt_param.pointer(pt_dir_offset);
+        for value in [1.0, 2.0, 3.0] {
+            pt_param.control(3);
+            pt_param.real(value, lengths.single_exponent, lengths.single_fraction);
+        }
+        pt_param.control(5);
+        pt_param.pointer(0);
+        let pt_param = pt_param.bytes();
+        param_bytes.extend_from_slice(
+            &u32::try_from(pt_param.len())
+                .expect("pt param len")
+                .to_be_bytes(),
+        );
+        param_bytes.extend_from_slice(&pt_param);
+
+        let directory = section(b'D', &dir_bytes);
+        let parameter = section(b'P', &param_bytes);
+        let terminate_payload = {
+            let mut payload = Vec::new();
+            for (marker, size) in [
+                (b'B', 80_u32),
+                (b'S', u32::try_from(start.len()).expect("S")),
+                (b'G', u32::try_from(global.len()).expect("G")),
+                (b'D', u32::try_from(directory.len()).expect("D")),
+                (b'P', u32::try_from(parameter.len()).expect("P")),
+            ] {
+                payload.push(marker);
+                payload.extend_from_slice(&size.to_be_bytes());
+            }
+            payload
+        };
+        let terminate = section(b'T', &terminate_payload);
+        let mut flag = vec![0_u8; 80];
+        flag[0] = b'B';
+        flag[1..5].copy_from_slice(&75_u32.to_be_bytes());
+        flag[5] = lengths.single_integer;
+        flag[6] = lengths.double_integer;
+        flag[7] = lengths.single_exponent;
+        flag[8] = lengths.single_fraction;
+        flag[9] = lengths.double_exponent;
+        flag[10] = lengths.double_fraction;
+        for (offset, marker, value) in [
+            (11, b'B', 80_u32),
+            (16, b'S', u32::try_from(start.len()).expect("S")),
+            (21, b'G', u32::try_from(global.len()).expect("G")),
+            (26, b'D', u32::try_from(directory.len()).expect("D")),
+            (31, b'P', u32::try_from(parameter.len()).expect("P")),
+            (36, b'T', u32::try_from(terminate.len()).expect("T")),
+        ] {
+            flag[offset] = marker;
+            flag[offset + 1..offset + 5].copy_from_slice(&value.to_be_bytes());
+        }
+        flag[72] = b'B';
+        flag[73..79].fill(b'0');
+        flag[79] = b'1';
+        let mut source = flag;
+        source.extend_from_slice(&start);
+        source.extend_from_slice(&global);
+        source.extend_from_slice(&directory);
+        source.extend_from_slice(&parameter);
+        source.extend_from_slice(&terminate);
+        source.push(b'E');
+
+        let result = crate::IgesCodec
+            .decode(&mut Cursor::new(source), &DecodeOptions::default())
+            .expect("binary file with one non-ASCII string still decodes");
+        assert_eq!(result.ir().geometry.points.len(), 1);
+        assert!(result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::IgesLossCode::ParameterLiteralUnusable.kind()));
     }
 }

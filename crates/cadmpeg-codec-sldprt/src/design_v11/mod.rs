@@ -89,7 +89,9 @@ use crate::sole::sole;
 use cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves;
 
 pub(crate) use configurations::values::state_samples;
-pub(crate) use equations::{managers as equation_managers, Managers as EquationManagers};
+pub(crate) use equations::{
+    active_slot, managers as equation_managers, Managers as EquationManagers,
+};
 pub(crate) use names::{faces_of, Persistent};
 pub(crate) use parameters::{displayed_length, DisplayedLength};
 pub(crate) use units::{length_places, length_settings, length_unit};
@@ -530,7 +532,7 @@ pub(crate) fn project(
                         .map_or(&read.nodes[..], Vec::as_slice),
                     histories,
                     lane,
-                    (form_padding, part_version),
+                    (form_padding, part_version, length),
                     witnessed,
                     &mut votes,
                 )?,
@@ -543,7 +545,7 @@ pub(crate) fn project(
         &read.nodes,
         histories,
         lanes,
-        (form_padding, part_version),
+        (form_padding, part_version, length),
         witnessed,
         &mut votes,
     )?;
@@ -990,6 +992,11 @@ pub(crate) fn project(
                     .collect(),
                 configuration: configurations.active.as_ref(),
                 current: (&at, &bodies),
+                current_status: if stale {
+                    cadmpeg_ir::design::evaluation::EvaluationStatus::Stale
+                } else {
+                    cadmpeg_ir::design::evaluation::EvaluationStatus::Current
+                },
                 faces: &ir.geometry.faces,
                 alone,
             };

@@ -18,6 +18,7 @@ use cadmpeg_ir::design::construction::{
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::names::NameKind;
 use cadmpeg_ir::design::ops::body::{
     Combine, DeleteFaces, Heal, Kept, PieceForm, Split, SplitMethod, SplitMode, SplitTool,
     ToolExtension,
@@ -30,8 +31,8 @@ use cadmpeg_ir::design::options::{
 };
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner, ParameterValue};
 use cadmpeg_ir::design::selection::{
-    Anchor, Continuity, MemberOrder, OrderedSelection, Picked, Picks, Propagation, RuleTerm,
-    Selection, SelectionRule, SetSelection, Unordered,
+    Anchor, Continuity, MemberOrder, Members, OrderedSelection, Picked, Picks, Propagation,
+    RuleTerm, Selection, SelectionRule, SetSelection, Unordered,
 };
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::ids::ProductDefinitionId;
@@ -46,7 +47,9 @@ use super::captured_positions::Captured;
 use super::exactness::{self, Mark, MarkOwner};
 use super::extrude::absent_limit::AbsentLimit;
 use super::parameters::OwnerPlace;
-use super::read::{self, Read};
+use super::read::{
+    self, group_picks, group_rule, unheld_face_edges, unheld_loop_edges, Read, Together,
+};
 use super::{bodies, pattern, selections, sheet_metal, stored, surfaces};
 use crate::design::feature_project::delete_face::known_delete_face_frame;
 use crate::loss::F3dLossCode;
@@ -63,7 +66,7 @@ use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 #[cfg(test)]
 pub(super) mod tests;
 
-pub(super) const MM_PER_CM: f64 = 10.0;
+pub(super) use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as MM_PER_CM;
 
 pub(super) const TARGET_BODIES: &str = "the target bodies";
 
@@ -162,8 +165,10 @@ impl<'a> Source<'a> {
     }
 
     pub(super) fn assume(&mut self, code: F3dLossCode, text: impl std::fmt::Display) {
-        self.assumed
-            .push(code.note(format!("feature {}: {text}.", self.feature)));
+        self.assumed.push(
+            code.note(format!("feature {}: {text}.", self.feature))
+                .about(self.feature),
+        );
     }
 
     pub(super) fn owner_vector(
@@ -310,21 +315,69 @@ impl<'a> Source<'a> {
         selection.unwrap_or_else(|| self.unread(operand))
     }
 
+    /// The selection of the members of the groups at `records`, in that order.
+    /// Where the input state does not hold all that a group selects, no set is
+    /// stated.
     pub(super) fn listed<O: MemberOrder>(
         &mut self,
         records: impl IntoIterator<Item = u32>,
         operand: &'static str,
     ) -> Selection<O> {
+        let listed = self.operands_at::<O>(records);
+        self.combined(listed, false, operand)
+    }
+
+    /// As [`Self::listed`], and a set that the input state holds is stated.
+    pub(super) fn listed_sets<O: MemberOrder>(
+        &mut self,
+        records: impl IntoIterator<Item = u32>,
+        operand: &'static str,
+    ) -> Selection<O> {
+        let listed = self.operands_at::<O>(records);
+        self.combined(listed, true, operand)
+    }
+
+    fn operands_at<O: MemberOrder>(&self, records: impl IntoIterator<Item = u32>) -> Listed {
         let groups = self.read.groups(self.scope);
-        let mut picks = Vec::new();
+        let mut listed = Listed::default();
         for record in records {
             let group = groups.iter().find(|group| group.record_index == record);
             match group.filter(|group| !group.members().is_empty()) {
-                Some(group) => picks.extend(self.read.members(self.scope, group)),
-                None => picks.push(self.read.pick(self.scope, record)),
+                Some(group) => listed.add(
+                    self.read.members(self.scope, group),
+                    Read::together::<O>(self.scope, group),
+                ),
+                None => listed.add::<O>(vec![self.read.pick(self.scope, record)], Together::Alone),
             }
         }
-        self.selection(picks, operand)
+        listed
+    }
+
+    /// The selection of the picks of `listed`. It states the sets that the
+    /// groups select where `sets` and the input state holds all of them.
+    pub(super) fn combined<O: MemberOrder>(
+        &mut self,
+        listed: Listed,
+        sets: bool,
+        operand: &'static str,
+    ) -> Selection<O> {
+        let selection = self.selection::<O>(listed.seeds, operand);
+        let resolved = if listed.unheld {
+            None
+        } else {
+            let held = (sets && listed.held)
+                .then(|| Members::new(listed.set).ok())
+                .flatten();
+            if held.is_none() {
+                return selection;
+            }
+            held
+        };
+        let picks = match selection.picks {
+            Picks::Named(seeds) => group_picks(seeds, resolved),
+            picks => picks,
+        };
+        Selection { picks, ..selection }
     }
 
     pub(super) fn role_members<O: MemberOrder>(
@@ -332,14 +385,15 @@ impl<'a> Source<'a> {
         admits: impl Fn(DesignOperandRole) -> bool,
         operand: &'static str,
     ) -> Selection<O> {
-        let picks = self
-            .read
-            .groups(self.scope)
-            .iter()
-            .filter(|group| admits(group.role()))
-            .flat_map(|group| self.read.members(self.scope, group))
-            .collect();
-        self.selection(picks, operand)
+        let mut listed = Listed::default();
+        let groups = self.read.groups(self.scope);
+        for group in groups.iter().filter(|group| admits(group.role())) {
+            listed.add(
+                self.read.members(self.scope, group),
+                Read::together::<O>(self.scope, group),
+            );
+        }
+        self.combined(listed, false, operand)
     }
 
     pub(super) fn form(&mut self, operation: DesignExtrudeOperation) -> Option<BodyForm> {
@@ -414,6 +468,13 @@ impl<'a> Source<'a> {
         Some(form)
     }
 
+    pub(super) fn unread_targets(&mut self) -> Targets {
+        if !self.scope.enters_empty_state() {
+            self.unread.push(TARGET_BODIES);
+        }
+        Targets::unread(Anchor::Input)
+    }
+
     pub(super) fn targets(
         &mut self,
         operation: DesignExtrudeOperation,
@@ -426,8 +487,8 @@ impl<'a> Source<'a> {
             }
         } else if held {
             return Targets::Selected(select(self));
-        } else if !self.scope.enters_empty_state() {
-            self.unread.push(TARGET_BODIES);
+        } else {
+            return self.unread_targets();
         }
         Targets::unread(Anchor::Input)
     }
@@ -509,11 +570,28 @@ impl<'a> Source<'a> {
         quantity: Quantity,
         literal: impl Fn(f64) -> Option<T>,
     ) -> Option<Dimension<T>> {
+        let owner = self.read.scalar_owner(self.scope, record);
+        let stored = owner.map(|owner| owner.evaluated_value().get());
         if let Some(parameter) = self.owner(record, &ValueKind::Quantity(quantity)) {
-            return Some(Dimension::Parameter(parameter.id.clone()));
+            let agrees = match (stored, &parameter.value) {
+                (Some(value), Some(ParameterValue::Number(number))) => {
+                    let scale = match quantity {
+                        Quantity::LENGTH => MM_PER_CM,
+                        Quantity::ANGLE | Quantity::REAL => 1.0,
+                        _ => return Some(Dimension::Parameter(parameter.id.clone())),
+                    };
+                    crate::design::constraints::scalar_close(number.get(), value * scale)
+                }
+                _ => true,
+            };
+            if agrees {
+                return Some(Dimension::Parameter(parameter.id.clone()));
+            }
+            self.sever(self.scope.record_index, record);
+            let value = literal(stored?)?;
+            return Some(Dimension::Literal(value));
         }
-        let owner = self.read.scalar_owner(self.scope, record)?;
-        let value = literal(owner.evaluated_value().get())?;
+        let value = literal(stored?)?;
         self.cached(record);
         Some(Dimension::Literal(value))
     }
@@ -849,15 +927,10 @@ fn project_feature<'s>(
     let marked = !unstated.is_empty();
     if marked || !unread.is_empty() {
         incomplete = true;
-        losses.push(F3dLossCode::FeatureDesignOperandOmitted.note(format!(
-            "feature {}: the design operation does not state {}.",
-            feature.id,
-            unread
-                .into_iter()
-                .chain(unstated.iter().map(AsRef::as_ref))
-                .collect::<Vec<_>>()
-                .join(", ")
-        )));
+        losses.push(super::omitted_operands_loss(
+            &feature.id,
+            unread.into_iter().chain(unstated.iter().map(AsRef::as_ref)),
+        ));
     }
     let update = if let Some(mut operation) = operation {
         if scope.enters_empty_state() {
@@ -878,11 +951,15 @@ fn project_feature<'s>(
         );
         if let Some(tessellation) = &scope.mesh_tessellation {
             if silent {
-                losses.push(F3dLossCode::FeatureNativeValueOmitted.note(format!(
-                    "feature {}: the design operation states the bodies that it tessellates and the mesh bodies that it produces only as record numbers of its {} operands.",
-                    feature.id,
-                    tessellation.operands.len()
-                )));
+                losses.push(
+                    F3dLossCode::FeatureNativeValueOmitted
+                        .note(format!(
+                            "feature {}: the design operation states the bodies that it tessellates and the mesh bodies that it produces only as record numbers of its {} operands.",
+                            feature.id,
+                            tessellation.operands.len()
+                        ))
+                        .about(&feature.id),
+                );
             }
             Some(FeatureUpdate::Tessellation(scope))
         } else if let Some(positions) = &scope.captured_positions {
@@ -897,11 +974,15 @@ fn project_feature<'s>(
             None
         } else {
             if silent && !joint {
-                losses.push(F3dLossCode::FeatureNativeValueOmitted.note(format!(
-                    "feature {}: the design operation states neither the controls of its scope nor the {} records that the scope lists.",
-                    feature.id,
-                    scope.reference_members().len()
-                )));
+                losses.push(
+                    F3dLossCode::FeatureNativeValueOmitted
+                        .note(format!(
+                            "feature {}: the design operation states neither the controls of its scope nor the {} records that the scope lists.",
+                            feature.id,
+                            scope.reference_members().len()
+                        ))
+                        .about(&feature.id),
+                );
             }
             None
         }
@@ -1087,23 +1168,9 @@ pub(super) fn project<'s>(
 }
 
 fn first_body(operation: &mut FeatureOperation) {
-    let boolean = match operation {
-        FeatureOperation::BoundaryFill(fill) => &mut fill.boolean,
-        _ => match operation.solid_output_mut() {
-            Some(output) => &mut output.boolean,
-            None => return,
-        },
-    };
-    if !matches!(
-        boolean,
-        Some(Boolean::Apply {
-            op: BooleanOp::Join,
-            ..
-        })
-    ) {
+    if operation.promote_leading_new_body().is_none() {
         return;
     }
-    *boolean = Some(Boolean::NewBody);
     if let Some(settings) = operation.source_settings_mut() {
         settings.insert(
             cadmpeg_ir::codec_name!("f3d:operation"),
@@ -1281,13 +1348,70 @@ pub(super) fn input(
     }
 }
 
+/// The picks of several operands, and the entities that they select.
+#[derive(Default)]
+pub(super) struct Listed {
+    seeds: Vec<Picked>,
+    set: Vec<Picked>,
+    /// Whether a group selects more than its members name.
+    held: bool,
+    /// Whether the input state does not hold all that a group selects.
+    unheld: bool,
+}
+
+impl Listed {
+    pub(super) fn is_empty(&self) -> bool {
+        self.seeds.is_empty()
+    }
+
+    /// Add an operand that `seeds` name, whose group selects `together`.
+    pub(super) fn add<O: MemberOrder>(&mut self, seeds: Vec<Picked>, together: Together<O>) {
+        let set = match together {
+            Together::Alone => seeds.clone(),
+            Together::Held(held) => {
+                self.held = true;
+                held.into_vec()
+            }
+            Together::Unheld => {
+                self.unheld = true;
+                Vec::new()
+            }
+        };
+        for pick in set {
+            let listed = self.set.iter().any(|other| {
+                other.target == pick.target
+                    && other.context == pick.context
+                    && other.native == pick.native
+                    && other.domain == pick.domain
+            });
+            if !listed {
+                self.set.push(pick);
+            }
+        }
+        self.seeds.extend(seeds);
+    }
+}
+
 pub(super) fn ruled<O: MemberOrder>(selection: Selection<O>, rule: &SelectionRule) -> Selection<O> {
-    let (terms, resolved) = match selection.picks {
+    let (terms, resolved, unheld) = match selection.picks {
         Picks::Unread => return selection,
-        Picks::Named(seeds) => (vec![seeds], None),
+        Picks::Named(seeds) => (vec![seeds], None, false),
         Picks::Rule {
             terms, resolved, ..
-        } => (terms.into_iter().map(|term| term.seeds).collect(), resolved),
+        } => {
+            let unheld = resolved.is_none() && terms.iter().any(|term| term.rule == group_rule());
+            let seeds = terms.into_iter().map(|term| term.seeds).collect();
+            (seeds, resolved, unheld)
+        }
+    };
+    // The faces or loops of a set that is not held stay apart from a complete
+    // list.
+    let rule = match rule {
+        SelectionRule::Of {
+            kind: NameKind::Edge,
+        } if unheld => unheld_face_edges(),
+        SelectionRule::LoopEdges if unheld => unheld_loop_edges(),
+        _ => rule.clone(),
     };
     Selection {
         picks: Picks::Rule {
@@ -1360,8 +1484,15 @@ pub(super) fn expanded<O: MemberOrder + Clone>(
         Picks::Named(seeds) => Some((seeds, seeds)),
         Picks::Rule {
             terms, resolved, ..
-        } => match terms.as_slice() {
-            [term] => Some((&term.seeds, resolved.as_ref().unwrap_or(&term.seeds))),
+        } => match (terms.as_slice(), resolved) {
+            ([term], Some(set)) => Some((&term.seeds, set)),
+            // The group selects more than its seeds, and that set is not held.
+            ([term], None)
+                if ![group_rule(), unheld_face_edges(), unheld_loop_edges()]
+                    .contains(&term.rule) =>
+            {
+                Some((&term.seeds, &term.seeds))
+            }
             _ => None,
         },
     };

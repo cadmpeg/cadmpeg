@@ -5,7 +5,7 @@
 
 use super::free_edge::{FreeEdge, FreeSpan};
 use super::geometry::{
-    points_coincide, source_object, DeclaredInterval, WireProjectionInput, WireProjectionOutcome,
+    points_coincide, DeclaredInterval, WireProjectionInput, WireProjectionOutcome,
 };
 use cadmpeg_ir::unknown::part::Cause;
 
@@ -18,7 +18,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::{
     nurbs::{KnotVector, NurbsCurve, NurbsSurface, NurbsSurfaceAxis},
-    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FinitePoint3;
@@ -1065,19 +1065,14 @@ pub(super) fn project(
                 continue;
             }
         };
-        sequences.record_surface(
-            &crate::ids::surface(&crate::ids::Stem::directory(entry.sequence)),
-            entry.sequence,
-        );
-
-        ctx.charge_entities(1, "iges_geometry_splines")?;
-        ir.geometry.surfaces.push(Surface {
-            source_object: Some(source_object(entry)?),
-            ..Surface::new(
-                crate::ids::surface(&crate::ids::Stem::directory(entry.sequence)),
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
-            )
-        });
+        super::push_surface(
+            ir,
+            sequences,
+            ctx,
+            entry,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
+            "iges_geometry_splines",
+        )?;
         if placeholders_truncated {
             super::push_attributed_loss(&mut losses, entry, IgesLossCode::SplineClaimRecovered,
                 format_args!("unused trailing spline-surface placeholders are missing; retained the coefficient-defined patches"));

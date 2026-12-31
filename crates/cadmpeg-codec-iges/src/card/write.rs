@@ -2,12 +2,12 @@
 //! Writing of Fixed ASCII cards.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::{counted_string, CountedStringFault, CARD_WIDTH};
+use super::{counted_string, CardWidth, CountedStringFault, CARD_WIDTH};
 use crate::error::malformed;
 use cadmpeg_core::CodecError;
 
-pub(crate) const CARD_DATA_WIDTH: usize = 72;
-pub(crate) const PARAMETER_DATA_WIDTH: usize = 64;
+pub(crate) const CARD_DATA_WIDTH: usize = CardWidth::GLOBAL.columns();
+pub(crate) const PARAMETER_DATA_WIDTH: usize = CardWidth::PARAMETER.columns();
 const CARD_LINE_WIDTH: usize = CARD_WIDTH + 1;
 const CARD_SEQUENCE_START: usize = CARD_DATA_WIDTH + 1;
 const SEVEN_DIGIT_LIMIT: u32 = 10_000_000;
@@ -128,9 +128,8 @@ impl CardWriter {
     pub(crate) fn parameter(&mut self, data: &[u8], owner: u32) -> Result<(), CodecError> {
         let mut columns = [b' '; CARD_DATA_WIDTH];
         let (text, pointer) = columns.split_at_mut(PARAMETER_DATA_WIDTH);
-        text.get_mut(..data.len())
-            .ok_or_else(|| (self.fault)("Parameter Data payload exceeds 64 columns"))?
-            .copy_from_slice(data);
+        cadmpeg_core::bytes::overwrite(text, 0, data)
+            .map_err(|_| (self.fault)("Parameter Data payload exceeds 64 columns"))?;
         if !write_right_aligned_u32(pointer, owner) {
             return Err((self.fault)("Directory pointer exceeds eight columns"));
         }
@@ -176,10 +175,8 @@ fn push_card(
     fault: fn(&'static str) -> CodecError,
 ) -> Result<(), CodecError> {
     let mut card = [b' '; CARD_LINE_WIDTH];
-    card[..CARD_DATA_WIDTH]
-        .get_mut(..data.len())
-        .ok_or_else(|| fault("card payload exceeds 72 columns"))?
-        .copy_from_slice(data);
+    cadmpeg_core::bytes::overwrite(&mut card[..CARD_DATA_WIDTH], 0, data)
+        .map_err(|_| fault("card payload exceeds 72 columns"))?;
     card[CARD_DATA_WIDTH] = section;
     card[CARD_WIDTH] = b'\n';
     *count = count
@@ -220,9 +217,10 @@ pub(crate) enum FreeFormat {
 impl FreeFormat {
     const fn width(self) -> usize {
         match self {
-            Self::Global => CARD_DATA_WIDTH,
-            Self::Parameter => PARAMETER_DATA_WIDTH,
+            Self::Global => CardWidth::GLOBAL,
+            Self::Parameter => CardWidth::PARAMETER,
         }
+        .columns()
     }
 
     const fn name(self) -> &'static str {
@@ -344,12 +342,12 @@ impl<E: FnMut(&[u8]) -> Result<(), CodecError>> OpenCard<E> {
                 .checked_sub(self.filled)
                 .ok_or_else(|| malformed("IGES card remaining width underflows"))?;
             let (taken, left) = rest.split_at(rest.len().min(room));
-            let end = self
+            cadmpeg_core::bytes::overwrite(&mut self.columns, self.filled, taken)
+                .map_err(|_| malformed("IGES card column offset overflows"))?;
+            self.filled = self
                 .filled
                 .checked_add(taken.len())
                 .ok_or_else(|| malformed("IGES card column offset overflows"))?;
-            self.columns[self.filled..end].copy_from_slice(taken);
-            self.filled = end;
             rest = left;
         }
         Ok(())

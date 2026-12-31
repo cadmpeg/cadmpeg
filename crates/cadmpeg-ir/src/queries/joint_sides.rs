@@ -13,17 +13,20 @@
 use std::collections::BTreeSet;
 use std::f64::consts::TAU;
 
+use crate::design::construction::FrameAxis;
 use crate::design::dimension::Dimension;
 use crate::design::feature::Feature;
-use crate::design::ops::joint::turn_within;
+use crate::design::ops::joint::{turn_within, Meeting};
 use crate::design::ops::shared::{AxisLimits, DriveAxis, Joint, JointConnector, JointKind};
 use crate::design::selection::OccurrencePath;
 use crate::document::CadIr;
 use crate::ids::{OccurrenceId, ProductDefinitionId};
+use crate::math::{Point3, Vector3};
 use crate::physics::PhysicsTarget;
 use crate::products::{sole, InstanceState, Occurrence, Placements};
 use crate::queries::design::DesignRecords;
 use crate::queries::presence::Presence;
+use crate::scalar::UnitVector3;
 use crate::transform::Transform;
 
 /// The largest deviation from a rotation in a placement that a source states
@@ -103,6 +106,36 @@ impl<'ir> JointSides<'ir> {
         self.records.owner_definition(feature.id.as_str())
     }
 
+    /// Whether the document states `occurrence` to be a rigid body.
+    pub(crate) fn is_rigid(&self, occurrence: &OccurrenceId) -> bool {
+        self.rigid.contains(occurrence)
+    }
+
+    /// The definition that holds `occurrence`.
+    pub(crate) fn definition(&self, occurrence: &OccurrenceId) -> Option<&'ir ProductDefinitionId> {
+        Some(&self.placements.owner(occurrence)?.id)
+    }
+
+    /// The occurrence that `path` ends at from `owner`, or the one that places
+    /// `owner` where there is no path.
+    fn last(
+        &self,
+        owner: Option<&'ir ProductDefinitionId>,
+        path: Option<&OccurrencePath>,
+    ) -> Result<&'ir Occurrence, Attached<'ir>> {
+        match path.filter(|path| !path.0.is_empty()) {
+            Some(path) => path
+                .last_occurrence_id()
+                .and_then(|id| self.records.occurrences.get(id.as_str()).copied())
+                .ok_or(Attached::Absent),
+            None => match owner.map(|owner| self.placements.of(owner)) {
+                None | Some([]) => Err(Attached::World),
+                Some([only]) => Ok(only),
+                Some([first, ..]) => Err(Attached::Repeated(&first.id)),
+            },
+        }
+    }
+
     /// What `path` reaches from `owner`. No path is `owner` itself.
     #[must_use]
     pub fn attached(
@@ -110,18 +143,9 @@ impl<'ir> JointSides<'ir> {
         owner: Option<&'ir ProductDefinitionId>,
         path: Option<&OccurrencePath>,
     ) -> Attached<'ir> {
-        let last = match path.filter(|path| !path.0.is_empty()) {
-            Some(path) => path
-                .last_occurrence_id()
-                .and_then(|id| self.records.occurrences.get(id.as_str()).copied()),
-            None => match owner.map(|owner| self.placements.of(owner)) {
-                None | Some([]) => return Attached::World,
-                Some([only]) => Some(*only),
-                Some([first, ..]) => return Attached::Repeated(&first.id),
-            },
-        };
-        let Some(last) = last else {
-            return Attached::Absent;
+        let last = match self.last(owner, path) {
+            Ok(last) => last,
+            Err(attached) => return attached,
         };
         match self.chain(last) {
             None => Attached::Repeated(&last.id),
@@ -134,6 +158,22 @@ impl<'ir> JointSides<'ir> {
                     Attached::Component(&chain[self.holder(&chain)].id)
                 }
             }
+        }
+    }
+
+    /// The place in the document of the coordinates of the definition that
+    /// `path` reaches from `owner`. `None` where the document does not place it
+    /// once.
+    #[must_use]
+    pub fn coordinates(
+        &self,
+        owner: Option<&'ir ProductDefinitionId>,
+        path: Option<&OccurrencePath>,
+    ) -> Option<Transform> {
+        match self.last(owner, path) {
+            Ok(last) => self.placement(Some(&last.id)),
+            Err(Attached::World) => Some(Transform::identity()),
+            Err(_) => None,
         }
     }
 
@@ -188,12 +228,15 @@ impl<'ir> JointSides<'ir> {
     /// both, or where a placement mirrors or shears one.
     #[must_use]
     pub fn apart(&self, sides: &[JointSide<'ir>; 2]) -> Option<Transform> {
-        let placed = |side: &JointSide<'ir>| {
-            let placed = self.placement(side.component)?.compose(side.frame).ok()?;
-            Some(Transform::from(placed.scaled_rigid(ROTATION_TOLERANCE)?.0))
-        };
-        let first = placed(&sides[0])?.try_inverse_affine().ok()?;
-        first.compose(placed(&sides[1])?).ok()
+        let first = self.placed(&sides[0])?.try_inverse_affine().ok()?;
+        first.compose(self.placed(&sides[1])?).ok()
+    }
+
+    /// The place in the document of the frame of `side`, without the scale of
+    /// its component.
+    fn placed(&self, side: &JointSide<'ir>) -> Option<Transform> {
+        let placed = self.placement(side.component)?.compose(side.frame).ok()?;
+        Some(Transform::from(placed.scaled_rigid(ROTATION_TOLERANCE)?.0))
     }
 
     /// The coordinate `freedom` of a joint where the document places its
@@ -217,7 +260,7 @@ impl<'ir> JointSides<'ir> {
         {
             return None;
         }
-        let meeting = joint.meeting(|id| self.records.occurrences.get(id.as_str())?.transform)?;
+        let meeting = self.meeting(joint)?;
         let apart = self.apart(&self.of(feature, joint)?)?;
         let met = meeting.first.try_inverse_affine().ok()?;
         let met = met.compose(apart).ok()?.compose(meeting.second).ok()?;
@@ -236,6 +279,32 @@ impl<'ir> JointSides<'ir> {
             _ => None,
         });
         Some(within.unwrap_or(coordinate))
+    }
+
+    /// The axis about or along which `freedom` of a joint moves, in the
+    /// coordinates of the document. `None` where the document does not place
+    /// the joint, or where a placement mirrors or shears its first component.
+    #[must_use]
+    pub fn axis(
+        &self,
+        feature: &Feature,
+        joint: &Joint,
+        freedom: DriveAxis,
+    ) -> Option<(Point3, Vector3)> {
+        let [first, _] = self.of(feature, joint)?;
+        let met = self
+            .placed(&first)?
+            .compose(self.meeting(joint)?.first)
+            .ok()?;
+        let (DriveAxis::Rotation { axis: about } | DriveAxis::Translation { axis: about }) =
+            freedom;
+        axis(&met, about)
+    }
+
+    /// The step from each frame of `joint` to where the two meet.
+    #[must_use]
+    pub fn meeting(&self, joint: &Joint) -> Option<Meeting> {
+        joint.meeting(|id| self.records.occurrences.get(id.as_str())?.transform)
     }
 
     /// The occurrences from a definition that no occurrence places down to
@@ -270,6 +339,20 @@ impl<'ir> JointSides<'ir> {
         let from = chain.iter().position(|step| step.id == *holder)? + 1;
         InstanceState::placement(&chain, from)
     }
+}
+
+/// The origin of `frame` and the unit vector of its axis `about`.
+pub(crate) fn axis(frame: &Transform, about: FrameAxis) -> Option<(Point3, Vector3)> {
+    let [x, y, z] = frame.linear_columns();
+    let along = match about {
+        FrameAxis::X => x,
+        FrameAxis::Y => y,
+        FrameAxis::Z => z,
+    };
+    Some((
+        frame.apply_point(Point3::new(0.0, 0.0, 0.0))?.get(),
+        *UnitVector3::normalized(along.get())?.as_raw(),
+    ))
 }
 
 #[cfg(test)]

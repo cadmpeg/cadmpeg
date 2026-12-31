@@ -18,6 +18,8 @@ pub(crate) enum ThreeDxmlLossCode {
     AuthoredBrepOpaque,
     AuthoredTessellationOpaque,
     ProductStructureIncomplete,
+    TessellationInvalid,
+    TessellationLodOmitted,
 }
 }
 
@@ -59,6 +61,13 @@ impl ThreeDxmlLossCode {
             Self::ProductStructureIncomplete => (
                 "assembly.structure-incomplete",
                 LossTaxonomy::AssemblyPlacementsNotTransferred,
+            ),
+            Self::TessellationInvalid => {
+                ("tessellation.invalid", LossTaxonomy::GeometryNotTransferred)
+            }
+            Self::TessellationLodOmitted => (
+                "tessellation.lod-omitted",
+                LossTaxonomy::GeometryNotTransferred,
             ),
         }
     }
@@ -117,6 +126,14 @@ mod tests {
             (
                 ThreeDxmlLossCode::ProductStructureIncomplete,
                 "assembly.structure-incomplete",
+            ),
+            (
+                ThreeDxmlLossCode::TessellationInvalid,
+                "tessellation.invalid",
+            ),
+            (
+                ThreeDxmlLossCode::TessellationLodOmitted,
+                "tessellation.lod-omitted",
             ),
         ];
         assert_eq!(ThreeDxmlLossCode::ALL.len(), expected.len());

@@ -11,6 +11,8 @@
 //! ends are one node where they are one vertex or lie within the linear
 //! tolerance of each other.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::disjoint_set;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -28,12 +30,13 @@ use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picked, Selection, 
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::EdgeCarrier;
 
+use super::super::fit::{collinear_points, curve_is_straight};
 use super::super::matching::StateTopology;
 use super::super::ops::picks::{class, is_point_or_plane, Class};
 use super::apart::{apart, curve_distance, placed_position};
 use super::{
-    all_from, all_resolvable_picks, has_resolvable_picks, picks, planar, push_ids,
-    resolve_pick_ids, resolve_selection_ids, Entity, InState, Probe,
+    all_from, all_of_kind, all_resolvable_picks, has_resolvable_picks, picks, planar, push_ids,
+    resolve_pick_ids, resolve_selection_ids, sole_of_kind, Entity, InState, Probe,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -60,13 +63,11 @@ fn edges_from<'a>(
     topology: &StateTopology<'a>,
     groups: &[Option<Vec<&'a str>>],
 ) -> Option<BTreeSet<&'a str>> {
-    all_from(topology, groups)?
-        .into_iter()
-        .map(|entity| match entity {
-            Entity::Edge(edge) => Some(edge),
-            _ => None,
-        })
-        .collect()
+    all_of_kind(topology, groups, |entity| match entity {
+        Entity::Edge(edge) => Some(edge),
+        _ => None,
+    })
+    .map(BTreeSet::from_iter)
 }
 
 fn chain<'a>(
@@ -124,7 +125,10 @@ fn link(points: &[Point3], curves: &[[usize; 2]], tolerance: f64) -> Linked {
     order.sort_unstable_by(|&a, &b| points[a].x.total_cmp(&points[b].x));
     let reach = tolerance * (1.0 + 8.0 * f64::EPSILON);
     for (at, &first) in order.iter().enumerate() {
-        for &second in &order[at + 1..] {
+        let Some(rest) = at.checked_add(1_usize).and_then(|start| order.get(start..)) else {
+            continue;
+        };
+        for &second in rest {
             if points[second].x - points[first].x > reach {
                 break;
             }
@@ -137,9 +141,11 @@ fn link(points: &[Point3], curves: &[[usize; 2]], tolerance: f64) -> Linked {
         .map(|at| disjoint_set::root(&mut parent, at))
         .collect();
     let ends: Vec<[usize; 2]> = curves.iter().map(|ends| ends.map(|at| node[at])).collect();
-    let mut degree = vec![0; points.len()];
+    let mut degree = vec![0_usize; points.len()];
     for &at in ends.iter().flatten() {
-        degree[at] += 1;
+        if let Some(next) = degree[at].checked_add(1_usize) {
+            degree[at] = next;
+        }
     }
     let shape = match chains::chains(&ends).as_slice() {
         [] | [chains::Chain::Closed(_)] => Shape::Closed,
@@ -158,24 +164,20 @@ fn one_vertex<'a>(
     topology: &StateTopology<'a>,
     groups: &[Option<Vec<&'a str>>],
 ) -> Option<&'a str> {
-    match all_from(topology, groups)?.as_slice() {
-        [Entity::Vertex(vertex)] => Some(vertex),
+    sole_of_kind(topology, groups, |entity| match entity {
+        Entity::Vertex(vertex) => Some(vertex),
         _ => None,
-    }
+    })
 }
 
-fn on_line(topology: &StateTopology<'_>, edge: &str) -> Option<bool> {
+fn on_line(topology: &StateTopology<'_>, edge: &str, tolerance: f64) -> Option<bool> {
     let (EdgeCarrier::Curve(curve) | EdgeCarrier::Bounded(curve, _)) =
         &topology.edges.get(edge)?.carrier
     else {
         return None;
     };
-    topology
-        .curves
-        .get(curve.as_str())?
-        .geometry
-        .solved()?
-        .stated_line()
+    let geometry = topology.curves.get(curve.as_str())?.geometry.solved()?;
+    curve_is_straight(geometry, tolerance)
 }
 
 fn support(condition: &SectionCondition) -> Option<&SetSelection> {
@@ -243,38 +245,44 @@ impl<'a> Probe<'_, 'a> {
         found
     }
 
-    fn shapes<O: MemberOrder>(&self, selection: &'a Selection<O>) -> BTreeSet<Shape> {
+    fn shapes<O: MemberOrder>(
+        &self,
+        selection: &'a Selection<O>,
+    ) -> Result<BTreeSet<Shape>, cadmpeg_core::decode::ResourceLimit> {
         let mut shapes: BTreeSet<Shape> = self
             .chains(selection)
             .into_iter()
             .map(|(_, chain)| chain.shape)
             .collect();
-        shapes.extend(sketch::shape(self.index, selection, self.linear));
-        shapes
+        shapes.extend(sketch::shape(self.index, selection, self.linear)?);
+        Ok(shapes)
     }
 
-    pub(super) fn chain_operation(&mut self, operation: &'a FeatureOperation) {
+    pub(super) fn chain_operation(
+        &mut self,
+        operation: &'a FeatureOperation,
+    ) -> Result<(), cadmpeg_core::decode::ResourceLimit> {
         match operation {
-            FeatureOperation::Extrude(extrude) => self.wall(&extrude.profile, &extrude.output),
-            FeatureOperation::Revolve(revolve) => self.wall(&revolve.profile, &revolve.output),
+            FeatureOperation::Extrude(extrude) => self.wall(&extrude.profile, &extrude.output)?,
+            FeatureOperation::Revolve(revolve) => self.wall(&revolve.profile, &revolve.output)?,
             FeatureOperation::Sweep(sweep) => {
                 if let SweepSection::Profile(profile) = &sweep.section {
-                    self.wall(profile, &sweep.output);
+                    self.wall(profile, &sweep.output)?;
                 }
-                self.path(&sweep.path, "Sweep.path");
+                self.path(&sweep.path, "Sweep.path")?;
                 self.spine_limits(Some(&sweep.path), &sweep.limits);
                 for guide in &sweep.guides {
-                    self.path(&guide.path, "SweepGuide.path");
+                    self.path(&guide.path, "SweepGuide.path")?;
                 }
             }
             FeatureOperation::Loft(loft) => {
                 for guide in &loft.guides {
-                    self.path(&guide.path, "Guide.path");
+                    self.path(&guide.path, "Guide.path")?;
                 }
                 match &loft.spine {
-                    Some(Spine::Path { path, .. }) => self.path(path, "Spine::Path.path"),
+                    Some(Spine::Path { path, .. }) => self.path(path, "Spine::Path.path")?,
                     Some(Spine::Centerline { path, .. }) => {
-                        self.path(path, "Spine::Centerline.path");
+                        self.path(path, "Spine::Centerline.path")?;
                     }
                     _ => {}
                 }
@@ -286,7 +294,7 @@ impl<'a> Probe<'_, 'a> {
                     ..
                 } = &sheet.kind
                 {
-                    self.contour(profile, vertex_bends);
+                    self.contour(profile, vertex_bends)?;
                 }
             }
             FeatureOperation::Patch(patch) => {
@@ -325,26 +333,36 @@ impl<'a> Probe<'_, 'a> {
             }
             _ => {}
         }
+        Ok(())
     }
 
     /// A path's resolved edges form one connected chain (§6).
-    fn path<O: MemberOrder>(&mut self, path: &'a Selection<O>, field: &str) {
-        let shapes = self.shapes(path);
+    fn path<O: MemberOrder>(
+        &mut self,
+        path: &'a Selection<O>,
+        field: &str,
+    ) -> Result<(), cadmpeg_core::decode::ResourceLimit> {
+        let shapes = self.shapes(path)?;
         if shapes.contains(&Shape::Branched) || shapes.contains(&Shape::Disconnected) {
             self.error(cadmpeg_ir::rule!(
                 "design.path-picks-not-one-chain",
                 "the edges {field} picks do not form one connected chain"
             ));
         }
+        Ok(())
     }
 
     /// A thin wall's side and corners fit whether its profile's edges form
     /// an open or a closed chain, and a round corner meets only lines (§6).
-    fn wall<O: MemberOrder>(&mut self, profile: &'a Selection<O>, output: &'a SolidOutput) {
+    fn wall<O: MemberOrder>(
+        &mut self,
+        profile: &'a Selection<O>,
+        output: &'a SolidOutput,
+    ) -> Result<(), cadmpeg_core::decode::ResourceLimit> {
         let Some(BodyForm::Thin(wall)) = &output.body else {
-            return;
+            return Ok(());
         };
-        let shapes = self.shapes(profile);
+        let shapes = self.shapes(profile)?;
         let closed = shapes.contains(&Shape::Closed);
         let open = shapes.contains(&Shape::Open);
         for thickness in std::iter::once(&wall.thickness).chain(&wall.start) {
@@ -376,6 +394,7 @@ impl<'a> Probe<'_, 'a> {
         if let Some(CornerRound::Round(_)) = &wall.corner_round {
             self.round_corners(profile);
         }
+        Ok(())
     }
 
     /// `CornerRound::Round` occurs only with a profile whose picked curves
@@ -387,26 +406,18 @@ impl<'a> Probe<'_, 'a> {
                 "CornerRound::Round occurs with a profile that picks curve {curve}, which is no line segment"
             ));
         }
-        if !all_resolvable_picks(profile) {
-            return;
-        }
-        let mut curved = BTreeSet::new();
-        for state in self.states(&profile.at) {
-            let groups = resolve_selection_ids(&state.matcher, profile);
-            if groups.iter().any(Option::is_none) {
-                continue;
-            }
-            let mut seeds = Vec::new();
-            push_ids(&groups, &mut seeds);
-            let Some(topology) = self.topology_for(&state, &seeds, false) else {
-                continue;
-            };
-            for edge in edges_from(&topology, &groups).into_iter().flatten() {
-                if on_line(&topology, edge) == Some(false) {
-                    curved.insert(edge);
+        let curved: BTreeSet<_> = self.collect_across_states(
+            profile,
+            true,
+            false,
+            |_, topology, groups, curved: &mut BTreeSet<_>| {
+                for edge in edges_from(topology, groups).into_iter().flatten() {
+                    if on_line(topology, edge, self.linear) == Some(false) {
+                        curved.insert(edge);
+                    }
                 }
-            }
-        }
+            },
+        );
         for edge in curved {
             self.error(cadmpeg_ir::rule!(
                 "design.round-corner-profile-not-lines",
@@ -523,38 +534,30 @@ impl<'a> Probe<'_, 'a> {
     /// or wire edges (§6.6). An edge that no face loop of the state uses, a
     /// wire edge among them, is not judged.
     fn natural<O: MemberOrder>(&mut self, selection: &'a Selection<O>) {
-        if !all_resolvable_picks(selection) {
-            return;
-        }
-        let mut loose = BTreeSet::new();
-        for state in self.states(&selection.at) {
-            let groups = resolve_selection_ids(&state.matcher, selection);
-            if groups.iter().any(Option::is_none) {
-                continue;
-            }
-            let mut seeds = Vec::new();
-            push_ids(&groups, &mut seeds);
-            let Some(topology) = self.topology_for(&state, &seeds, true) else {
-                continue;
-            };
-            let Some(picked) = edges_from(&topology, &groups) else {
-                continue;
-            };
-            for &edge in &picked {
-                let Some(loops) = topology.edge_loops.get(edge) else {
-                    continue;
+        let loose: BTreeSet<_> = self.collect_across_states(
+            selection,
+            true,
+            true,
+            |_, topology, groups, loose: &mut BTreeSet<_>| {
+                let Some(picked) = edges_from(topology, groups) else {
+                    return;
                 };
-                let whole = loops.iter().any(|id| {
-                    topology
-                        .loop_edges
-                        .get(id)
-                        .is_some_and(|all| all.iter().all(|edge| picked.contains(edge)))
-                });
-                if !whole {
-                    loose.insert(edge);
+                for &edge in &picked {
+                    let Some(loops) = topology.edge_loops.get(edge) else {
+                        continue;
+                    };
+                    let whole = loops.iter().any(|id| {
+                        topology
+                            .loop_edges
+                            .get(id)
+                            .is_some_and(|all| all.iter().all(|edge| picked.contains(edge)))
+                    });
+                    if !whole {
+                        loose.insert(edge);
+                    }
                 }
-            }
-        }
+            },
+        );
         for edge in loose {
             self.error(cadmpeg_ir::rule!(
                 "design.natural-extend-edge-not-loop",
@@ -687,9 +690,13 @@ impl<'a> Probe<'_, 'a> {
 
     /// A `ContourFlange.profile`'s picks form one open chain, and each
     /// `VertexBend.vertex` picks a vertex of it where two pieces meet (§6.6).
-    fn contour<O: MemberOrder>(&mut self, profile: &'a Selection<O>, bends: &'a [VertexBend]) {
+    fn contour<O: MemberOrder>(
+        &mut self,
+        profile: &'a Selection<O>,
+        bends: &'a [VertexBend],
+    ) -> Result<(), cadmpeg_core::decode::ResourceLimit> {
         let chains = self.chains(profile);
-        let sketched = sketch::shape(self.index, profile, self.linear);
+        let sketched = sketch::shape(self.index, profile, self.linear)?;
         if chains.iter().any(|(_, chain)| chain.shape != Shape::Open)
             || sketched.is_some_and(|shape| shape != Shape::Open)
         {
@@ -727,6 +734,7 @@ impl<'a> Probe<'_, 'a> {
                 "VertexBend.vertex picks {vertex}, which is no vertex where two pieces of the profile chain meet"
             ));
         }
+        Ok(())
     }
 
     /// A `chain_start` resolves to an end vertex of the chain (§6.4).

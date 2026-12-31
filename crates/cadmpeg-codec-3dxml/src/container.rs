@@ -31,6 +31,12 @@ const MAX_MANIFEST_BYTES: u64 = 256 * 1024;
 // resource-cap: MAX_ROOT_XML_BYTES = 2
 pub(crate) const MAX_ROOT_XML_BYTES: u64 = 32 * 1024 * 1024;
 
+// resource-cap: MAX_REP_XML_BYTES = 2
+pub(crate) const MAX_REP_XML_BYTES: u64 = 32 * 1024 * 1024;
+
+// resource-cap: MAX_AUX_XML_BYTES = 2
+pub(crate) const MAX_AUX_XML_BYTES: u64 = 8 * 1024 * 1024;
+
 // resource-cap: MAX_MANIFEST_PROBE_BYTES = 1
 const MAX_MANIFEST_PROBE_BYTES: usize = 64 * 1024;
 
@@ -56,6 +62,7 @@ pub(crate) struct OpenedContainer<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RepPayloadKind {
     XmlTessellated,
+    XmlTechrep,
     BinaryCgr,
     BinaryCatiaV5V6,
     BinaryUvr,
@@ -542,6 +549,9 @@ pub(crate) fn probe_rep_payload_kind(
 fn classify_rep_payload_bytes(bytes: &[u8]) -> RepPayloadKind {
     if xml::looks_like_xml_rep_prefix(bytes) {
         return RepPayloadKind::XmlTessellated;
+    }
+    if xml::looks_like_xml_techrep_prefix(bytes) {
+        return RepPayloadKind::XmlTechrep;
     }
     if bytes.starts_with(b"V5_CFV2") {
         if contains_ascii(bytes, b"CGR") || contains_ascii(bytes, b"SceneGraph") {

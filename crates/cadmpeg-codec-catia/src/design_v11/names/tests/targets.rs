@@ -499,3 +499,263 @@ fn gsmloft_with_multiple_sketch_elements_generates_partial_unassumed_face() {
         ));
     });
 }
+
+#[test]
+fn rect_pattern_generative_tool_copy_names_keyed_faces_and_copy_sketches() {
+    const RECT: u8 = 60;
+    const GEN_TOOL: u8 = 61;
+    const COPY_PAD_1: u8 = 62;
+    const COPY_PAD_2: u8 = 63;
+    const COPY_SKETCH_1: u8 = 64;
+    const COPY_SKETCH_DIRECT: u8 = 65;
+    const LINE_DIR: u8 = 66;
+    const NB1: u8 = 67;
+    let mut records = part(
+        label(FIRST, "2(E,0(E,3))", &[COPY_PAD_2, COPY_SKETCH_DIRECT]),
+        label(SECOND, "2(E,2)", &[COPY_PAD_1]),
+    );
+    records.extend([
+        NamedEntity::new(LINE_DIR, "GSMLine"),
+        NamedEntity::new(NB1, "Integer").stores(Stored::Integer(3)),
+        NamedEntity::new(RECT, "RectPattern")
+            .list("ListSpec", &[PAD, SKETCH])
+            .one("Line1", LINE_DIR)
+            .one("Nb1", NB1),
+        NamedEntity::new(GEN_TOOL, "GenerativeTool")
+            .owned_by(RECT)
+            .roster("_FtrList", &[COPY_PAD_1, COPY_PAD_2]),
+        NamedEntity::new(COPY_PAD_1, "Pad")
+            .owned_by(GEN_TOOL)
+            .copy_of(PAD),
+        NamedEntity::new(COPY_PAD_2, "Pad")
+            .owned_by(GEN_TOOL)
+            .copy_of(PAD),
+        NamedEntity::new(COPY_SKETCH_1, "PRTSketch")
+            .named("Sketch")
+            .owned_by(COPY_PAD_1)
+            .copy_of(SKETCH),
+        NamedEntity::new(COPY_SKETCH_DIRECT, "PRTSketch")
+            .named("Sketch")
+            .owned_by(GEN_TOOL)
+            .copy_of(SKETCH),
+    ]);
+    let stream = named_part(&[PAD, RECT, DRAFT, FILLET, PATTERN], records);
+    let result = decode(
+        outer_container_catpart(&stream).0,
+        &DecodeOptions::default(),
+    );
+    assert_eq!(design_findings(&result), Vec::<String>::new());
+    let ir = result.ir();
+    let rect = feature(ir, RECT);
+    let line_id = ir.design.sketch_entities[0].id.clone();
+    let seed_side = generated(
+        NameKind::Face,
+        &feature(ir, PAD),
+        Some(GenerationRole::Side),
+        Some(Generator::SketchEntity(line_id)),
+    );
+    let seed_end = generated(
+        NameKind::Face,
+        &feature(ir, PAD),
+        Some(GenerationRole::End),
+        None,
+    );
+    let copy = |step: i32, of: TopoName| TopoName::Instance {
+        feature: rect.clone(),
+        instance: InstanceIndex(vec![step]),
+        of: Box::new(of),
+    };
+    assert_eq!(picked(ir).1, edge_of(copy(2, seed_side), copy(1, seed_end)));
+    assert!(!has_loss(&result, CatiaLossCode::DesignNamesUnstated, ""));
+    assert!(!has_loss(&result, CatiaLossCode::DesignNameFormAssumed, ""));
+}
+
+#[test]
+fn rect_pattern_generative_tool_copy_rejects_mismatched_count_and_non_first_seed() {
+    const RECT: u8 = 60;
+    const GEN_TOOL: u8 = 61;
+    const COPY_PAD: u8 = 62;
+    const LINE_DIR: u8 = 63;
+    const LINE_2: u8 = 64;
+    const NB1: u8 = 65;
+    const NB2: u8 = 66;
+    const POS_I: u8 = 67;
+    let run = |nb1: u8, nb2: Option<u8>, pos_i: Option<u8>, dup: bool, listed: bool| {
+        let mut records = part(label(FIRST, "2(E,2)", &[COPY_PAD]), end(SECOND));
+        let mut pat = NamedEntity::new(RECT, "RectPattern")
+            .list("ListSpec", if listed { &[PAD] } else { &[DRAFT] })
+            .one("Line1", LINE_DIR)
+            .one("Nb1", NB1);
+        records.push(NamedEntity::new(LINE_DIR, "GSMLine"));
+        records.push(NamedEntity::new(NB1, "Integer").stores(Stored::Integer(nb1)));
+        if let Some(nb2) = nb2 {
+            pat = pat.one("Line2", LINE_2).one("Nb2", NB2);
+            records.push(NamedEntity::new(LINE_2, "GSMLine"));
+            records.push(NamedEntity::new(NB2, "Integer").stores(Stored::Integer(nb2)));
+        }
+        if let Some(pos_i) = pos_i {
+            pat = pat.one("i", POS_I);
+            records.push(NamedEntity::new(POS_I, "Integer").stores(Stored::Integer(pos_i)));
+        }
+        let roster: &[u8] = if dup {
+            &[COPY_PAD, COPY_PAD]
+        } else {
+            &[COPY_PAD]
+        };
+        records.extend([
+            pat,
+            NamedEntity::new(GEN_TOOL, "GenerativeTool")
+                .owned_by(RECT)
+                .roster("_FtrList", roster),
+            NamedEntity::new(COPY_PAD, "Pad")
+                .owned_by(GEN_TOOL)
+                .copy_of(PAD),
+        ]);
+        let stream = named_part(&[PAD, RECT, DRAFT, FILLET, PATTERN], records);
+        decode(
+            outer_container_catpart(&stream).0,
+            &DecodeOptions::default(),
+        )
+    };
+    // Nb2 == 1 with Line2 present is still one-dimensional and uses [1, 0].
+    let two_axis = run(2, Some(1), None, false, true);
+    assert!(!has_loss(&two_axis, CatiaLossCode::DesignNamesUnstated, ""));
+    let ir = two_axis.ir();
+    let seed_end = generated(
+        NameKind::Face,
+        &feature(ir, PAD),
+        Some(GenerationRole::End),
+        None,
+    );
+    assert_eq!(
+        picked(ir).1,
+        edge_of(
+            TopoName::Instance {
+                feature: feature(ir, RECT),
+                instance: InstanceIndex(vec![1, 0]),
+                of: Box::new(seed_end.clone()),
+            },
+            seed_end,
+        )
+    );
+    // Mismatched Nb1 count stays unstated.
+    assert!(has_loss(
+        &run(3, None, None, false, true),
+        CatiaLossCode::DesignNamesUnstated,
+        ""
+    ));
+    // Two-dimensional pattern (Nb2 == 2) stays unstated.
+    assert!(has_loss(
+        &run(2, Some(2), None, false, true),
+        CatiaLossCode::DesignNamesUnstated,
+        ""
+    ));
+    // Non-first seed (i == 2) stays unstated.
+    assert!(has_loss(
+        &run(2, None, Some(2), false, true),
+        CatiaLossCode::DesignNamesUnstated,
+        ""
+    ));
+    // Duplicate copy entry in _FtrList stays unstated.
+    assert!(has_loss(
+        &run(2, None, None, true, true),
+        CatiaLossCode::DesignNamesUnstated,
+        ""
+    ));
+    // Seed absent from ListSpec/Item stays unstated.
+    assert!(has_loss(
+        &run(2, None, None, false, false),
+        CatiaLossCode::DesignNamesUnstated,
+        ""
+    ));
+}
+
+/// An empty-source, empty-key selector result (`FeatureFSUR`) later in the
+/// naming report must not shadow a real feature member sharing the same face
+/// tag. When the empty selector is the only member carrying a face's tag, it
+/// remains the fallback so `design.names-unstated` is still reported.
+#[test]
+fn empty_selector_does_not_shadow_feature_face_name() {
+    const UDF: u8 = 70;
+    const SELECTOR: u8 = 71;
+    let mut records = part(side(FIRST), end(SECOND));
+    records.extend([
+        NamedEntity::new(UDF, "UdfFeature"),
+        NamedEntity::new(SELECTOR, "FeatureFSUR"),
+    ]);
+    let stream = named_part(&[PAD, UDF, DRAFT, FILLET, PATTERN], records);
+    let native = CatiaNative::decode(&stream);
+    let records = NamedRecords::new(&stream, &native);
+    let data = synthetic::segment(&synthetic::report(
+        12,
+        &[
+            result(1, PAD, &[11], &[]),
+            result(2, UDF, &[12], &[1]),
+            result(3, SELECTOR, &[13, 14], &[]),
+            // A selector member with a source is not an empty selector and keeps precedence.
+            result(4, SELECTOR, &[15], &[1]),
+        ],
+        &[
+            member(11, 1, "2", &[], &[0x21]),
+            member(12, 2, "", &[11], &[0x21]),
+            member(13, 3, "", &[], &[0x21]),
+            member(14, 3, "", &[], &[0x22]),
+            member(15, 4, "", &[11], &[0x23]),
+        ],
+    ));
+    let segments = crate::container::finjpl_segments(&crate::container::BodyExtent::whole(&data));
+    let reports = crate::naming_report::read(&data, &segments);
+    let (ir, faces) = tagged_tetrahedron();
+    let mut features = stated();
+    features.features.insert(u32::from(UDF), id(UDF));
+    let (table, unnamed) = with_service_context(|ctx| {
+        let mut names = Names::new(
+            ctx,
+            &records,
+            native.object_graphs[0].id.as_str(),
+            &reports,
+            &BTreeMap::new(),
+            &HashMap::new(),
+            features,
+        );
+        names.place(&ir.geometry);
+        let table = names.current().expect("current name table");
+        (table, names.unnamed)
+    });
+    // Tag 0x21 resolves to the UdfFeature member rather than the later empty FeatureFSUR.
+    let expected = TopoName::Modified {
+        feature: id(UDF),
+        from: Box::new(generated(
+            NameKind::Face,
+            &id(PAD),
+            Some(GenerationRole::End),
+            None,
+        )),
+    };
+    assert_eq!(
+        table
+            .entries()
+            .get(&EntityRef::Face(faces[0].0.clone()))
+            .and_then(|entry| entry.name.as_ref()),
+        Some(&expected)
+    );
+    // Tag 0x22 has only the empty FeatureFSUR, so it stays in the table as unstated.
+    assert!(table
+        .entries()
+        .get(&EntityRef::Face(faces[1].0.clone()))
+        .is_some_and(|entry| entry.name.is_none()));
+    assert!(unnamed.contains(faces[1].0.as_str()));
+    // Tag 0x23 has a FeatureFSUR member with a source, so it passes through PAD's end face.
+    assert_eq!(
+        table
+            .entries()
+            .get(&EntityRef::Face(faces[2].0.clone()))
+            .and_then(|entry| entry.name.as_ref()),
+        Some(&generated(
+            NameKind::Face,
+            &id(PAD),
+            Some(GenerationRole::End),
+            None,
+        ))
+    );
+}

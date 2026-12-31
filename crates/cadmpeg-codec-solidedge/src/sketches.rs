@@ -51,6 +51,7 @@ pub(crate) mod loft_guides;
 pub(crate) mod member_chain;
 mod pattern_profile;
 mod profile_sets;
+pub(crate) use profile_sets::parse as profile_set_members;
 mod relations;
 pub(crate) use relations::constraint_id;
 

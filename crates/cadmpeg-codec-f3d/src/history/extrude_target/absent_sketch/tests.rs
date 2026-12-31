@@ -868,13 +868,16 @@ fn a_profile_settles_the_loss_of_its_own_feature() {
     let absent = |feature: &str| {
         F3dLossCode::FeatureExtrudeProfileSketchAbsent
             .note(format!("Feature {feature}: the profile stays native."))
+            .about(feature)
     };
     assert!(read.settles(&absent(read.feature.as_str())));
     assert!(!read.settles(&absent(&format!("{}1", read.feature))));
     let native = |feature: &str| {
-        F3dLossCode::FeatureProfileRegionUnresolved.note(format!(
-            "Feature {feature} keeps its profile as a native pick: no Sketch."
-        ))
+        F3dLossCode::FeatureProfileRegionUnresolved
+            .note(format!(
+                "Feature {feature} keeps its profile as a native pick: no Sketch."
+            ))
+            .about(feature)
     };
     assert!(read.settles(&native(read.feature.as_str())));
     assert!(!read.settles(&native(&format!("{}1", read.feature))));

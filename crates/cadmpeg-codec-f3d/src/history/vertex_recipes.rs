@@ -145,9 +145,12 @@ pub(super) fn prepare_vertex_recipe_history(
         let checked_only = scope.work_plane_reference().is_none();
         if let Some(construction) = scope.work_point_construction_mut() {
             let solved_position = Point3::new(
-                construction.position[0].get() * 10.0,
-                construction.position[1].get() * 10.0,
-                construction.position[2].get() * 10.0,
+                construction.position[0].get()
+                    * crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE,
+                construction.position[1].get()
+                    * crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE,
+                construction.position[2].get()
+                    * crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE,
             );
             for (recipe_index, recipe) in construction.rule.vertex_recipes_mut().enumerate() {
                 recipe.resolution = None;
@@ -521,9 +524,9 @@ pub(super) fn three_point_plane_matches(
         return false;
     };
     let origin = Point3::new(
-        transform[0][3] * 10.0,
-        transform[1][3] * 10.0,
-        transform[2][3] * 10.0,
+        transform[0][3] * crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE,
+        transform[1][3] * crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE,
+        transform[2][3] * crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE,
     );
     let Some(normal) = Vector3::new(transform[0][2], transform[1][2], transform[2][2]).unit()
     else {

@@ -117,30 +117,51 @@ lists AP203 Edition 2 as `{ 1 0 10303 403 2 1 2 }`, AP214 Edition 3 as
 derivation; they are not generated XML Schemas.
 
 CADIR decision: the STEP codec admits Part 21 clear text and its GZIP and ZIP
-packages only. It supports AP203, AP214, and AP242 through these. It supports no
-Part 28 XML AP grammar and therefore selects no Part 28 configuration or
-generated XML Schema. It classifies a Part 28 document marker, or a root that
+packages only. It supports AP203, AP214, and AP242 through these. By default,
+`StepCodec::decode` and `StepCodec::inspect` select no Part 28 configuration or
+generated XML Schema: they classify a Part 28 document marker, or a root that
 declares a published Part 28 common namespace, as a medium-confidence alternate
-encoding and refuses it with `NotImplemented("STEP Part 28 XML encoding")`
-before Part 21 parsing. The marker is admission evidence only; it is not XML
-validation. The codec does not infer an AP schema or edition from an XML prefix,
+encoding and refuse it with `NotImplemented("STEP Part 28 XML encoding")`
+(reported as `UnsupportedDialect` for `step:part28-xml`) before Part 21
+parsing. The marker is recognition evidence only; it is not XML validation.
+The default path does not infer an AP schema or edition from an XML prefix,
 filename, UOS-local name, namespace, `schema` attribute, or
-`xsi:schemaLocation`; it does not implement a generic schema-driven XML adapter
-or join XML data to a Part 21 file by filename or identifier. A caller that
-needs Part 28 must provide the exact Part 28 binding edition, configuration,
-governing EXPRESS schema edition, derived AP XML Schema, schema-validation
-result, resource-local identity scope, reference-resolution result, and mapping
-result. The CADIR admission operand is `(XML resource, Part 28 binding edition,
-configuration, governing EXPRESS schema edition, derived AP XML Schema,
-validation result, identity scope, reference-resolution result, mapping
-result)`. A Part 28 UOS is admitted only when its data conforms to the governing
-EXPRESS schema and its XML infoset validates against that configuration's
-derived XML Schema. The mapping result contains one neutral node for each
-admitted entity instance and one neutral edge for each admitted reference; it
-contains no node or edge for a rejected or unbound value. The STEP codec
-consumes none of these caller inputs: it classifies the alternate encoding and
-returns the stated `NotImplemented` error before XML schema validation or graph
-construction.
+`xsi:schemaLocation`, and does not join XML data to a Part 21 file by filename
+or identifier.
+
+Separately versioned opt-in profile adapter (`decode_part28_xml` /
+`write_part28_xml` with `Part28XmlProfile` and `Part28XmlLimits`): callers that
+hold explicit binding inputs may opt in to a named AP242 profile starting with
+`Part28XmlProfile::ap242_ed3()` (or `Part28XmlProfile::for_ap242_edition` for
+AP242 editions 1–3). The required admission inputs are:
+
+- AP242 edition (`StepSchema::Ap242Edition1..=3`),
+- governing EXPRESS schema name and OID arcs
+  (`AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF`),
+- ISO 10303-28 mapping edition (`ISO-10303-28:ed-2`),
+- mapping configuration identifier (`default`),
+- generated XML Schema identifier
+  (`urn:iso:std:iso:10303:-28:ed-2:tech:XMLschema:ap242:<ed>`),
+- common namespace (`urn:iso:std:iso:10303:-28:ed-2:tech:XMLschema:common`) and
+  bound AP242 schema namespace (`urn:oid:1.0.10303.442.<rev>.1.4`),
+- explicit resource and expansion limits (`max_bytes`, `max_entities`,
+  `max_aggregate_len`, `max_nesting_depth`, `max_xml_nodes`, `max_ref_depth`).
+
+Evidence is separated across three layers:
+
+1. **Recognition** (`StepCodec::detect` / `classify_dialects`): identifies
+   `step:part28-xml` markers (including `ce03_part28_ap242.xml`) and refuses
+   un-opted decoding.
+2. **Validated reading** (`decode_part28_xml`): rejects DTD and XML entity
+   expansion, routes away BO-Model/Domain Model XML (`Uos`), validates all
+   binding attributes and namespaces, enforces duplicate-ID uniqueness, resolves
+   every `ref`/`href` reference against the resource-local scope, enforces
+   resource and reference-chain depth limits, and decodes through the shared
+   AP242 reader pipeline.
+3. **Writing** (`write_part28_xml`): deterministically exports a `CadIr`
+   document under the explicit profile binding, producing output that remains
+   refused by default un-opted `StepCodec::decode` and round-trips through
+   `decode_part28_xml`.
 
 ISO/TS 10303-26:2011 defines a binary representation of EXPRESS-driven data
 using HDF5 version 5. The [ISO/TS 10303-26 standard
@@ -244,13 +265,48 @@ field for each possible underlying value. Its first field is `select_bitmap`;
 an ambiguous value path uses the VLEN string field `type_path`. A selected
 value has exactly one active field.
 
-CADIR decision: the STEP codec classifies an HDF5 signature at an allowed
-offset as a medium-confidence alternate encoding. With explicit STEP
-selection it refuses the input with
-`NotImplemented("STEP Part 26 binary/HDF5 encoding")` before Part 21 parsing.
-It does not validate HDF5, infer an AP schema or Part 26 edition, read schema
+CADIR decision: by default, the STEP codec classifies an HDF5 signature at an
+allowed offset as a medium-confidence alternate encoding. With explicit STEP
+selection, `StepCodec::decode` and `StepCodec::inspect` refuse the input as
+`UnsupportedDialect` for `step:part26-hdf5`
+(`"STEP Part 26 binary/HDF5 encoding"`) before Part 21 parsing. The default
+path does not validate HDF5, infer an AP schema or Part 26 edition, read schema
 groups, populations, named types, datasets, row identifiers, aggregates, or
 reference handles, or compose a Part 26 graph with a Part 21 file.
+
+Separately versioned opt-in profile adapter (`decode_part26_hdf5` /
+`write_part26_hdf5` with `Part26Hdf5Profile` and `Part26Hdf5Limits`): uses
+clean-room pure-Rust HDF5 Version 2 binary framing (8-byte signature
+`89 48 44 46 0d 0a 1a 0a`, superblock v2 and `OHDR` v2 headers protected by
+Jenkins `lookup3` checksums, `<schema>_encoding` and `population` groups, and
+`<entity>_objects/<entity>_instances` contiguous datasets). The required
+admission inputs are:
+
+- AP242 edition (`StepSchema::Ap242Edition1..=3`),
+- governing EXPRESS schema identifier (`iso_10303_26_schema` and
+  `iso_10303-26_data`),
+- ISO/TS 10303-26 mapping edition (`ISO/TS 10303-26:2011 ed-1`),
+- explicit resource and expansion limits (`max_bytes`, `max_datasets`,
+  `max_instances`, `max_aggregate_len`, `max_ref_depth`).
+
+Evidence is separated across three layers:
+
+1. **Recognition** (`StepCodec::detect` / `classify_dialects`): detects the
+   HDF5 signature at allowed offsets and refuses un-opted decoding.
+2. **Validated reading** (`decode_part26_hdf5`): verifies superblock/OHDR
+   checksums, schema and mapping-edition attributes, `Entity-Instance-Identifier`
+   uniqueness, `set_unset_bitmap` agreement for optional/unset values, typed
+   `_HDF_INSTANCE_REFERENCE_HANDLE_` `(dataset_index, instance_index)` targets,
+   ordered aggregate bounds, and acyclic reference-chain depth before decoding
+   through the shared AP242 reader pipeline.
+3. **Writing** (`write_part26_hdf5`): deterministically emits a pure-Rust HDF5
+   Version 2 population bound to the explicit profile; output remains refused by
+   default un-opted `StepCodec::decode` and round-trips through
+   `decode_part26_hdf5`.
+
+The default refusal contract in `docs/format-support.md` and
+`crates/cadmpeg-registry/docs/dialect-support.toml` remains unchanged for both
+`step:part28-xml` and `step:part26-hdf5`.
 
 The Part 26 caller validates the HDF5 file structure, selects the exact Part
 26 mapping edition and governing EXPRESS schema, and then validates the
@@ -1903,6 +1959,16 @@ fundamental domain and stores the positive directed sweep to the end witness.
 The sweep is not greater than one period. An edge has no parameter interval
 when either endpoint cannot be inverted on the carrier or the witnesses do not
 define such an interval.
+CADIR decision: an endpoint vertex can lie off a line or conic carrier by more
+than the largest of `Tolerances.linear`, the tolerances of the edge and its
+vertices, and the fit tolerance of the carrier. The vertex keeps its position,
+and the edge takes the interval between the carrier parameters of its two
+vertices. A vertex on the axis of a circle or an ellipse has no such parameter,
+and its edge has no interval. The `tolerance` of the edge becomes the sum of
+`Tolerances.linear` and the largest distance of a vertex from the carrier, and
+`geometry.edge-vertex-off-carrier` reports the distance. This `tolerance` has
+`derived` exactness, because the file does not state it. A larger uncertainty
+of the representation context replaces it, and the replacement has no mark.
 
 Bounded-surface boundaries use `BOUNDARY_CURVE` or a degenerate pcurve. A
 `BOUNDARY_CURVE` is a closed composite curve on its bounded surface. Its
@@ -4861,3 +4927,93 @@ metadata items are present).
 - Standalone AP242 validation registers `electrical_wire_harness` to validate
   received Part 21 bytes directly against declared AP242 editions without a
   source sidecar.
+
+### Additive manufacturing build layout exchange
+
+The reader decodes AP242 Edition 3/4 additive manufacturing build layouts
+(design product definitions with distinct exact B-rep and tessellated shape
+carriers, build platforms and support structures typed explicitly as
+`process_resource`, build placements carrying build-space transforms, explicit
+orientations, and source revisions, and separate process metadata) into the
+`step` native `additive_manufacturing` arena (populated only when explicit
+`ADDITIVE_MANUFACTURING_*` entities or `cadmpeg.additive.v1:` metadata items
+are present).
+
+- Every collection is sorted canonically by logical identity while preserving
+  duplicate placement, support, and product identifiers so ambiguity is
+  diagnosed explicitly.
+- Build platforms and support structures are strictly separated from the
+  delivered product assembly and counted separately from product instances.
+  The downstream delivered-product BOM never includes a build plate or support
+  structure as a purchased or delivered component, even when a placement target
+  is removed or a support reference becomes ambiguous.
+- Moving a build placement updates only that placement's build-space transform
+  while preserving its explicit orientation, source revision, support
+  association, sibling placements, and shared product definition.
+- Design links, process metadata, exact shape carriers, and tessellated shape
+  carriers remain distinct across round-trip; conflating exact and tessellated
+  carriers emits `additive.shape-role-conflated`.
+- Missing placement targets emit `additive.missing-placement-target` and
+  missing, ambiguous, or duplicate support references emit
+  `additive.ambiguous-support-target`, naming the exact affected build object
+  (for example `placement:B` or `support:S1`).
+- AP242 Edition 3 and Edition 4 legally carry `ADDITIVE_MANUFACTURING_SETUP`,
+  `ADDITIVE_MANUFACTURING_SETUP_RELATIONSHIP`,
+  `ADDITIVE_MANUFACTURING_BUILD_PLATE_RELATIONSHIP`,
+  `ADDITIVE_MANUFACTURING_SETUP_WORKPIECE_RELATIONSHIP`,
+  `ADDITIVE_MANUFACTURING_SUPPORT_STRUCTURE_GEOMETRY_RELATIONSHIP`, and
+  `ADDITIVE_MANUFACTURING_FEATURE`. Earlier declared schemas (`AP203`, `AP214`,
+  `AP242-E1`, `AP242-E2`) do not define those entities and emit
+  `additive.schema-mismatch` on read.
+- Exporting additive build layouts to targets lacking AP242 Edition 3/4
+  additive setup support emits `additive.schema-unavailable` and
+  `additive.setup-reduced` notes naming the reduced build setup objects;
+  `StepWriteOptions::additive_manufacturing_policy` set to
+  `AdditiveManufacturingExportPolicy::RefuseLossy` refuses any lossy export.
+- Standalone AP242 validation registers `additive_manufacturing_build_setup`
+  to validate received Part 21 bytes directly across AP242 `E1`..`E4` editions
+  without a source sidecar.
+
+### Composite laminate stack and E4 instructions
+
+Alongside the `product.composite-omitted` withholding that keeps plies, cores,
+stock definitions, laminate tables, and sequences out of assembly
+`ProductDefinition` and `Occurrence` counts (while preserving any real
+mechanical part named `ply`), the reader decodes structured laminate definitions
+into the `step` native `laminate` arena when composite layup entities, AP242
+Edition 4 composite instructions, or `cadmpeg.laminate.v1:` metadata items are
+present.
+
+- Every collection is canonicalized by explicit sequence order and logical
+  identity rather than Part 21 `#id` numbering so reordering source records has
+  no effect.
+- Swapping middle plies preserves total nominal thickness and keeps the signed
+  orientation sequence and local material orientation frame distinct across
+  export and re-read without the original STEP source.
+- Drop-off zones record active and dropped plies, nominal thickness, boundary,
+  stack direction, material, and support surface links. Missing material or
+  local frame declarations emit `laminate.missing-material` or
+  `laminate.missing-frame` naming the exact affected ply/layer.
+- Processed cores, ply pieces, applied area, material usage, and declared
+  validation properties are checked independently against computed stack totals;
+  disagreements emit `laminate.validation-mismatch`.
+- AP242 Edition 4 distinguishes point (`POINT_ZONE_GIVEN_BY_POINT` /
+  `core_sample`), line (`GUIDE_CURVE`), and area
+  (`FIBRE_ORIENTATION_TOLERANCE_REGION`) composite instructions with separate
+  specification IDs, shapes, assignments, scopes, revisions, and measured
+  extents, transformed cleanly into fixed assembly coordinates under rotated
+  occurrences.
+- Deleting a ply never reassigns or widens its instructions to overlapping plies
+  or the whole panel; missing targets emit `laminate.unresolved-instruction` and
+  missing occurrence placements emit `laminate.unsupported-placement`.
+- Native AP242 Edition 4 composite instruction entities appearing under earlier
+  declared schemas (`AP203`, `AP214`, `AP242-E1`..`E3`) emit
+  `laminate.schema-mismatch`.
+- Exporting laminate stacks or E4 composite instructions to targets that lack
+  native support emits `laminate.schema-unavailable`,
+  `laminate.property-reduced`, and `laminate.instruction-reduced` notes naming
+  every reduced item before any widening; `StepWriteOptions::laminate_policy`
+  set to `LaminateExportPolicy::RefuseLossy` refuses any lossy export.
+- Standalone AP242 validation registers `laminate_stack_and_instructions` to
+  validate received Part 21 bytes directly across AP242 `E1`..`E4` editions
+  without a source sidecar.
