@@ -34,7 +34,7 @@ reader recovers from a container deviation or a damaged record.
 
 Earlier Revit files can omit `BasicFileInfo` and `PartAtom` completely. When present, `BasicFileInfo` begins with a little-endian `u32` record version, followed by a versioned binary section, a two-byte ASCII `\r\n` separator (`0x0d 0x0a`), and a UTF-16LE `Key: Value` text section terminated by ASCII `\r\n`.
 
-Length-prefixed strings (`u16str`) use a little-endian `u32` UTF-16 code-unit count followed by `2 * count` little-endian bytes.
+Length-prefixed strings (`u16str`) use a little-endian `u32` UTF-16 code-unit count followed by `2 * count` little-endian bytes. A stored UTF-16 string with an unpaired surrogate keeps U+FFFD in its place, and `rvt/text.replaced` reports it.
 
 ### 2.1 Binary section
 

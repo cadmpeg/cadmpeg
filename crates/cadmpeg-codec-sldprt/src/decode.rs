@@ -645,6 +645,11 @@ fn decode_result(
     if let Some(source_image) = source_image {
         source_fidelity.retain_unknown_records("source", [source_image])?;
     }
+    if ctx.replaced_text() {
+        body.losses.push(SldprtLossCode::MetadataTextReplaced.note(
+            "a stored string holds a UTF-16 code unit that does not decode; U+FFFD stands for it",
+        ));
+    }
     let given_up = retention.take_given_up();
     retention.apply(&mut source_fidelity)?;
     GivenUpPart::commit_all(

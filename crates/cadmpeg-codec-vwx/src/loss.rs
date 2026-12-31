@@ -9,6 +9,7 @@ cadmpeg_ir::loss_codes! {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum VwxLossCode {
     ContainerNoncanonical,
+    TextReplaced,
     LayoutUnsupported,
     BodyUnreadable,
     BodyScanCapped,
@@ -55,6 +56,7 @@ impl VwxLossCode {
                 "container.noncanonical",
                 LossTaxonomy::NoncanonicalSourceSyntax,
             ),
+            Self::TextReplaced => ("text.replaced", LossTaxonomy::MetadataNotTransferred),
             Self::LayoutUnsupported => {
                 ("layout.unsupported", LossTaxonomy::SourceDialectUnverified)
             }
@@ -166,6 +168,7 @@ mod tests {
     fn loss_codes_match_contract() {
         let expected = [
             (VwxLossCode::ContainerNoncanonical, "container.noncanonical"),
+            (VwxLossCode::TextReplaced, "text.replaced"),
             (VwxLossCode::LayoutUnsupported, "layout.unsupported"),
             (VwxLossCode::BodyUnreadable, "body.unreadable"),
             (VwxLossCode::BodyScanCapped, "body.scan-capped"),

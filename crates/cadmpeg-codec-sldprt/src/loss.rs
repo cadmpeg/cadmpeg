@@ -44,6 +44,8 @@ pub(crate) enum SldprtLossCode {
     MetadataMassPropertiesNotCompared,
     /// A stored preview image has a header that does not read.
     MetadataPreviewUnreadable,
+    /// A stored string holds a code unit that does not decode.
+    MetadataTextReplaced,
     MetadataConfigurationPropertyOwnerAmbiguous,
     MetadataConfigurationPropertyCarrierUnsupported,
     MetadataConfigurationPropertyAliasAmbiguous,
@@ -994,6 +996,7 @@ impl SldprtLossCode {
             Self::MetadataSummaryUnsupported => "metadata.summary-unsupported",
             Self::MetadataMassPropertiesNotCompared => "metadata.mass-properties-not-compared",
             Self::MetadataPreviewUnreadable => "metadata.preview-unreadable",
+            Self::MetadataTextReplaced => "metadata.text-replaced",
             Self::MetadataConfigurationPropertyOwnerAmbiguous => {
                 "metadata.configuration-property-owner-ambiguous"
             }
@@ -1487,9 +1490,9 @@ impl SldprtLossCode {
             | Self::MetadataConfigurationPropertyValueUnsupported
             | Self::MetadataDefaultValueUnsupported
             | Self::MetadataSummaryUnsupported => Severity::Warning,
-            Self::MetadataMassPropertiesNotCompared | Self::MetadataPreviewUnreadable => {
-                Severity::Warning
-            }
+            Self::MetadataMassPropertiesNotCompared
+            | Self::MetadataPreviewUnreadable
+            | Self::MetadataTextReplaced => Severity::Warning,
             Self::AssemblyMatesNotTransferred
             | Self::AssemblyMateUnread
             | Self::AssemblyMateFlipAssumed
@@ -1751,9 +1754,9 @@ impl SldprtLossCode {
             | Self::MetadataConfigurationPropertyValueUnsupported
             | Self::MetadataDefaultValueUnsupported
             | Self::MetadataSummaryUnsupported => LossTaxonomy::AttributesNotTransferred,
-            Self::MetadataMassPropertiesNotCompared | Self::MetadataPreviewUnreadable => {
-                LossTaxonomy::AttributesNotTransferred
-            }
+            Self::MetadataMassPropertiesNotCompared
+            | Self::MetadataPreviewUnreadable
+            | Self::MetadataTextReplaced => LossTaxonomy::AttributesNotTransferred,
             Self::AssemblyComponentsExternal
             | Self::DrawingModelsExternal
             | Self::AssemblyVirtualComponentsNotTransferred
@@ -2226,6 +2229,8 @@ mod tests {
                 "metadata.default-value-unsupported",
                 "metadata.summary-unsupported",
                 "metadata.mass-properties-not-compared",
+                "metadata.preview-unreadable",
+                "metadata.text-replaced",
                 "metadata.configuration-property-owner-ambiguous",
                 "metadata.configuration-property-carrier-unsupported",
                 "metadata.configuration-property-alias-ambiguous",

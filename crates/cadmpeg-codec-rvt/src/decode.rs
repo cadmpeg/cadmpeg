@@ -256,6 +256,11 @@ pub(crate) fn decode(
         dialect::layers(kind, declared),
         attributes,
     ));
+    if ctx.replaced_text() {
+        losses.push(RvtLossCode::TextReplaced.note(
+            "a stored string holds a UTF-16 code unit that does not decode; U+FFFD stands for it",
+        ));
+    }
     let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), false));
     body.losses = losses;
     GivenUpPart::commit_all(

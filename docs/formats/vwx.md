@@ -36,6 +36,8 @@ A byte stream matches `vwx:document` when all of the following hold:
 - The NUL-terminated ASCII banner at `0x0e..0x20` begins with `VW` or `VectorWorks `.
 - Bytes `0x3a..0x46` equal `VectorWorks\0`.
 
+A stored UTF-16LE string with an unpaired surrogate keeps U+FFFD in its place, and `vwx/text.replaced` reports it.
+
 ## 2. Document header record
 
 The document header record spans `[hdr_len, hdr_len + doc_len)`. In 148-byte header documents, its first 4 bytes store `doc_len` again as a little-endian `u32`. A mismatch between the outer header `doc_len` and this little-endian length prefix, or between the declared file length at `0x54` and the actual input length, is noncanonical.

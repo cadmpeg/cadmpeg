@@ -61,6 +61,7 @@ pub(crate) enum RvtLossCode {
     MaterialUnreadable,
     AppearanceAssetUnreadable,
     MaterialValueClamped,
+    TextReplaced,
     ExternalTextureMissing,
     ParameterUnresolved,
     UnitsLegacyLayout,
@@ -250,6 +251,7 @@ impl RvtLossCode {
                 "appearance-asset.unreadable",
                 LossTaxonomy::MetadataNotTransferred,
             ),
+            Self::TextReplaced => ("text.replaced", LossTaxonomy::MetadataNotTransferred),
             Self::MaterialValueClamped => (
                 "material.value-clamped",
                 LossTaxonomy::MaterialNotTransferred,
@@ -431,6 +433,7 @@ mod tests {
                 RvtLossCode::AppearanceAssetUnreadable,
                 "appearance-asset.unreadable",
             ),
+            (RvtLossCode::TextReplaced, "text.replaced"),
             (RvtLossCode::MaterialValueClamped, "material.value-clamped"),
             (
                 RvtLossCode::ExternalTextureMissing,
