@@ -5,6 +5,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::numeric::planar::encloses;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use cadmpeg_core::convert::f64_from_index;
@@ -177,34 +178,6 @@ fn signed_polygon_area_uv(poly: &[[f64; 2]]) -> f64 {
         sum += poly[i][0] * poly[next][1] - poly[next][0] * poly[i][1];
     }
     0.5 * sum
-}
-
-fn point_in_polygon_uv(pt: [f64; 2], poly: &[[f64; 2]]) -> bool {
-    let n = poly.len();
-    if n < 3 {
-        return false;
-    }
-    let mut inside = false;
-    let [px, py] = pt;
-    let Some(mut prev_idx) = n.checked_sub(1) else {
-        return false;
-    };
-    for i in 0..n {
-        let [xi, yi] = poly[i];
-        let [xj, yj] = poly[prev_idx];
-        let crosses = (yi > py) != (yj > py);
-        if crosses {
-            let denom = yj - yi;
-            if denom.abs() > 0.0 {
-                let x_hit = (xj - xi) * (py - yi) / denom + xi;
-                if px < x_hit {
-                    inside = !inside;
-                }
-            }
-        }
-        prev_idx = i;
-    }
-    inside
 }
 
 fn mean_uv(poly: &[[f64; 2]]) -> [f64; 2] {
@@ -478,7 +451,7 @@ pub(crate) fn try_lower_trimmed_face(
             continue;
         }
         let sample = lp.polygon_uv[0];
-        if !point_in_polygon_uv(sample, &prepared_loops[outer_idx].polygon_uv) {
+        if !encloses(prepared_loops[outer_idx].polygon_uv.iter().copied(), sample) {
             return Ok(Err(format!(
                 "loop {idx} is not contained inside outer loop {outer_idx}"
             )));

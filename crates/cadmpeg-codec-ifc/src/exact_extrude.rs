@@ -7,6 +7,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::numeric::planar::encloses;
 use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -36,7 +37,6 @@ const EXTRUSION_Z_EPS: f64 = 1e-7;
 const PERP_XY_EPS: f64 = 1e-7;
 const MIN_LOOP_AREA: f64 = 1e-9;
 const SEG_EPS: f64 = 1e-9;
-const MIN_RAY_DENOM: f64 = 1e-18;
 
 /// Attempts to emit an exact analytic CADIR B-rep `BodyKind::Solid` for an
 /// `IFCEXTRUDEDAREASOLID`. Returns `Ok(None)` when the extrusion should fall
@@ -759,8 +759,8 @@ pub(crate) fn validate_and_normalize_profile(profile: &mut Profile2D) -> bool {
         let start = i.checked_add(1).unwrap_or(clean_voids.len());
         for j in start..clean_voids.len() {
             if rings_intersect(&clean_voids[i], &clean_voids[j])
-                || point_in_ring_2d(clean_voids[i][0], &clean_voids[j])
-                || point_in_ring_2d(clean_voids[j][0], &clean_voids[i])
+                || encloses(clean_voids[j].iter().copied(), clean_voids[i][0])
+                || encloses(clean_voids[i].iter().copied(), clean_voids[j][0])
             {
                 return false;
             }
@@ -782,30 +782,8 @@ fn clean_ring(pts: &mut Vec<Vec2>) {
     *pts = out;
 }
 
-fn point_in_ring_2d(p: Vec2, poly: &[Vec2]) -> bool {
-    let mut inside = false;
-    let n = poly.len();
-    let Some(mut j) = n.checked_sub(1) else {
-        return false;
-    };
-    for i in 0..n {
-        let pi = poly[i];
-        let pj = poly[j];
-        if (pi[1] > p[1]) != (pj[1] > p[1]) {
-            let denom = pj[1] - pi[1];
-            if denom.abs() > MIN_RAY_DENOM
-                && p[0] < (pj[0] - pi[0]) * (p[1] - pi[1]) / denom + pi[0]
-            {
-                inside = !inside;
-            }
-        }
-        j = i;
-    }
-    inside
-}
-
 fn ring_strictly_inside(inner: &[Vec2], outer: &[Vec2]) -> bool {
-    if !inner.iter().all(|&p| point_in_ring_2d(p, outer)) {
+    if !inner.iter().all(|&p| encloses(outer.iter().copied(), p)) {
         return false;
     }
     !rings_intersect(inner, outer)

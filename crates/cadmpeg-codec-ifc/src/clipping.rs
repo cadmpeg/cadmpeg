@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::numeric::planar::encloses;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::math::Point3;
@@ -295,7 +296,7 @@ fn append_cap_loops(
         let best = outers
             .iter()
             .enumerate()
-            .filter(|(_, (outer_pts, _, _))| point_in_polygon_2d(probe, outer_pts))
+            .filter(|(_, (outer_pts, _, _))| encloses(outer_pts.iter().copied(), probe))
             .min_by(|a, b| a.1 .2.total_cmp(&b.1 .2))
             .map(|(idx, _)| idx);
         if let Some(outer_idx) = best {
@@ -322,27 +323,6 @@ fn append_cap_loops(
             }
         }
     }
-}
-
-fn point_in_polygon_2d(p: Vec2, poly: &[Vec2]) -> bool {
-    let mut inside = false;
-    let n = poly.len();
-    let Some(mut j) = n.checked_sub(1) else {
-        return false;
-    };
-    for i in 0..n {
-        let pi = poly[i];
-        let pj = poly[j];
-        let crosses = (pi[1] > p[1]) != (pj[1] > p[1]);
-        if crosses {
-            let denom = pj[1] - pi[1];
-            if denom.abs() > 1e-18 && p[0] < (pj[0] - pi[0]) * (p[1] - pi[1]) / denom + pi[0] {
-                inside = !inside;
-            }
-        }
-        j = i;
-    }
-    inside
 }
 
 const SLICE_OFFSET_EPS: f64 = 1e-4;
@@ -386,7 +366,7 @@ pub(crate) fn clip_mesh_by_polygonal_bounded_half_space(
     // the cut reduces directly to an unbounded half-space clip.
     let all_inside = mesh.vertices.iter().all(|v| {
         let p2 = proj_2d([v.x, v.y, v.z]);
-        point_in_polygon_2d(p2, &poly) || point_on_polygon_edge_2d(p2, &poly)
+        encloses(poly.iter().copied(), p2) || point_on_polygon_edge_2d(p2, &poly)
     });
     if all_inside {
         return clip_mesh_by_half_space(mesh, plane_pt, keep_normal);

@@ -5,6 +5,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::numeric::planar::encloses;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use cadmpeg_core::convert::f64_from_index;
@@ -1377,7 +1378,7 @@ fn classify_loops(loops: &[PreparedLoop]) -> Option<(usize, [f64; 2])> {
             continue;
         }
         let probe = lp.uv_polygon.first().copied()?;
-        if !point_in_polygon_uv(probe, &loops[outer_idx].uv_polygon) {
+        if !encloses(loops[outer_idx].uv_polygon.iter().copied(), probe) {
             return None;
         }
     }
@@ -1694,30 +1695,6 @@ fn signed_polygon_area_uv(poly: &[[f64; 2]]) -> f64 {
         sum += poly[i][0] * poly[next][1] - poly[next][0] * poly[i][1];
     }
     0.5 * sum
-}
-
-fn point_in_polygon_uv(pt: [f64; 2], poly: &[[f64; 2]]) -> bool {
-    let n = poly.len();
-    if n < 3 {
-        return false;
-    }
-    let mut inside = false;
-    let [px, py] = pt;
-    let Some(mut prev) = n.checked_sub(1) else {
-        return false;
-    };
-    for i in 0..n {
-        let [xi, yi] = poly[i];
-        let [xj, yj] = poly[prev];
-        if (yi > py) != (yj > py) {
-            let denom = yj - yi;
-            if denom.abs() > 0.0 && px < (xj - xi) * (py - yi) / denom + xi {
-                inside = !inside;
-            }
-        }
-        prev = i;
-    }
-    inside
 }
 
 fn mean_uv(poly: &[[f64; 2]]) -> [f64; 2] {

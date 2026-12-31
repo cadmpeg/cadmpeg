@@ -2,6 +2,7 @@
 //! Conversion of Revit `Geometry` B-rep records into exact CADIR solid/sheet
 //! topology, surfaces, 3D line carriers, and parameter-space pcurves.
 
+use cadmpeg_ir::numeric::planar::encloses;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_ir::geometry::analytic::LineCurve;
@@ -675,7 +676,7 @@ pub(crate) fn emit_geometry_solid(
                     if i == j || other_area.abs() <= area_uv.abs() {
                         continue;
                     }
-                    if point_in_uv_poly(probe, poly_j) {
+                    if encloses(poly_j.iter().copied(), probe) {
                         depth += 1;
                     }
                 }
@@ -904,24 +905,6 @@ fn signed_uv_area(poly: &[[f64; 2]]) -> f64 {
         sum += a[0] * b[1] - b[0] * a[1];
     }
     0.5 * sum
-}
-
-fn point_in_uv_poly(pt: [f64; 2], poly: &[[f64; 2]]) -> bool {
-    let n = poly.len();
-    if n < 3 {
-        return false;
-    }
-    let mut inside = false;
-    let mut prev = poly[n - 1];
-    for &cur in poly {
-        if ((cur[1] > pt[1]) != (prev[1] > pt[1]))
-            && (pt[0] < (prev[0] - cur[0]) * (pt[1] - cur[1]) / (prev[1] - cur[1]) + cur[0])
-        {
-            inside = !inside;
-        }
-        prev = cur;
-    }
-    inside
 }
 
 enum FacePrep {
@@ -1176,7 +1159,7 @@ fn face_net_area_ft2(graph: &ObjectGraph, pf: &PreparedFace) -> Option<f64> {
             if i == j || uv_j <= uv_i {
                 continue;
             }
-            if point_in_uv_poly(probe, poly_j) {
+            if encloses(poly_j.iter().copied(), probe) {
                 depth += 1;
             }
         }

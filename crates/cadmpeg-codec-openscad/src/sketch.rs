@@ -14,6 +14,7 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::encloses;
 use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, PositiveLength, UnitVector3};
 
 use crate::eval::{Mat2D, Mat4};
@@ -85,7 +86,7 @@ impl Loop2D {
                 let dy = p[1] - center[1];
                 dx * dx + dy * dy < radius * radius
             }
-            Self::Polygon { vertices } => point_in_polygon(p, vertices),
+            Self::Polygon { vertices } => encloses(vertices.iter().copied(), p),
         }
     }
 
@@ -549,27 +550,6 @@ pub(crate) fn signed_area(vertices: &[[f64; 2]]) -> f64 {
         sum += vertices[i][0] * vertices[j][1] - vertices[j][0] * vertices[i][1];
     }
     sum * 0.5
-}
-
-fn point_in_polygon(p: [f64; 2], vertices: &[[f64; 2]]) -> bool {
-    let n = vertices.len();
-    let mut inside = false;
-    let Some(mut j) = n.checked_sub(1) else {
-        return false;
-    };
-    for i in 0..n {
-        let vi = vertices[i];
-        let vj = vertices[j];
-        let straddles = (vi[1] > p[1]) != (vj[1] > p[1]);
-        if straddles {
-            let x_cross = (vj[0] - vi[0]) * (p[1] - vi[1]) / (vj[1] - vi[1]) + vi[0];
-            if p[0] < x_cross {
-                inside = !inside;
-            }
-        }
-        j = i;
-    }
-    inside
 }
 
 fn bboxes_overlap(a: [f64; 4], b: [f64; 4]) -> bool {

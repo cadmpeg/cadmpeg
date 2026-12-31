@@ -4,6 +4,7 @@
 //! (ISO 10303-42 §6.4.37, `swept_area_solid` WR1).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::numeric::planar::encloses;
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -159,7 +160,7 @@ impl Profile {
                     .filter(|&outer| {
                         outer != inner
                             && areas[outer] > areas[inner]
-                            && point_in_polygon(probes[inner], &polygons[outer])
+                            && encloses(polygons[outer].iter().copied(), probes[inner])
                     })
                     .min_by(|&left, &right| areas[left].total_cmp(&areas[right]))
             })
@@ -360,26 +361,6 @@ fn interior_point(polygon: &[[f64; 2]], ccw: bool) -> [f64; 2] {
             (prev[1] + vertex[1] + next[1]) / 3.0,
         ],
     }
-}
-
-fn point_in_polygon([px, py]: [f64; 2], polygon: &[[f64; 2]]) -> bool {
-    let mut inside = false;
-    let count = polygon.len();
-    for index in 0..count {
-        let [ax, ay] = polygon[index];
-        let next = index
-            .checked_add(1)
-            .and_then(|n| n.checked_rem(count))
-            .unwrap_or(0);
-        let [bx, by] = polygon[next];
-        if (ay > py) != (by > py) {
-            let crossing = ax + (py - ay) * (bx - ax) / (by - ay);
-            if px < crossing {
-                inside = !inside;
-            }
-        }
-    }
-    inside
 }
 
 fn nesting_depth(mut index: usize, parents: &[Option<usize>]) -> usize {
