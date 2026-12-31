@@ -12,7 +12,7 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::ids::{FeatureId, SketchId};
 use cadmpeg_ir::design::names::{
-    CodecName, GenerationRole, Generator, NameKind, NativeName, NativeNameValue, TopoName,
+    CodecName, GenerationRole, Generator, NameKind, NativeName, TopoName,
 };
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::design::refs::ConfigurationRef;
@@ -595,10 +595,9 @@ impl<'a> Reader<'a> {
         let assembly = crate::assembly::native::external_definition(&target.assembly, None);
         let path = |place: &ComponentPath| {
             let steps = place.instances.iter().map(|instance| {
-                Some(PathStep::new(StepRef::Native(NativeName {
-                    codec: cadmpeg_ir::codec_id!("sldprt"),
-                    value: NativeNameValue::Text(NonBlankString::new(instance.as_str())?),
-                })))
+                let codec = cadmpeg_ir::codec_id!("sldprt");
+                let name = NativeName::from_text(codec, instance.as_str())?;
+                Some(PathStep::new(StepRef::Native(name)))
             });
             steps.collect::<Option<Vec<_>>>().map(OccurrencePath)
         };

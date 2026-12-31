@@ -17,7 +17,7 @@ use cadmpeg_ir::design::construction::ScalarDimension;
 use cadmpeg_ir::design::curve_points::CurvePoints;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{ParameterId, SketchConstraintId, SketchEntityId};
-use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
+use cadmpeg_ir::design::names::NativeName;
 use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, DistanceAxis, EntityDefinition, EntityRole, Operand, Planar, PlanarCurve,
     RadialMeasure, SketchConstraint, SketchEntity, SketchRelation,
@@ -120,12 +120,10 @@ fn described(
         _ => None,
     };
     point.construction = Some(curve.construction);
-    point.native = stored
-        .and_then(|stored| NonBlankString::new(stored.as_str()))
-        .map(|stored| NativeName {
-            codec: cadmpeg_ir::codec_id!(crate::dialect::registry_ids::FORMAT),
-            value: NativeNameValue::Text(stored),
-        });
+    point.native = stored.and_then(|stored| {
+        let codec = cadmpeg_ir::codec_id!(crate::dialect::registry_ids::FORMAT);
+        NativeName::from_text(codec, stored.as_str())
+    });
     point
 }
 

@@ -252,9 +252,7 @@ pub(crate) fn codec_name(name: &str) -> Option<CodecName> {
 }
 
 pub(crate) fn native_name(value: impl Into<String>) -> Option<NativeName> {
-    Some(native_name_from(NativeNameValue::Text(
-        NonBlankString::new(value.into())?,
-    )))
+    NativeName::from_text(cadmpeg_ir::codec_id!("fcstd"), value)
 }
 
 /// A `FreeCAD` name whose value is already parsed (text, or an integer index).

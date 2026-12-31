@@ -18,7 +18,7 @@ use cadmpeg_ir::math::array::cross;
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_core::text::{NamedCount, NonBlankString};
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{
     AxisValue, Construction, FrameAxis, FrameValue, PlaneValue,
@@ -26,7 +26,7 @@ use cadmpeg_ir::design::construction::{
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
-use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
+use cadmpeg_ir::design::names::NativeName;
 use cadmpeg_ir::design::ops::shared::{
     Alignment, Joint, JointConnector, JointKind, JointMotion, JointOffset,
 };
@@ -439,10 +439,7 @@ fn pick_selection(side: &ConstraintSide<'_>, context: &PickContext) -> OrderedSe
     );
     let pick = Picked {
         context: Some(context.clone()),
-        native: NonBlankString::new(native).map(|text| NativeName {
-            codec: cadmpeg_ir::codec_id!("inventor"),
-            value: NativeNameValue::Text(text),
-        }),
+        native: NativeName::from_text(cadmpeg_ir::codec_id!("inventor"), native),
         ..Picked::new(PickTarget::Native { within: None })
     };
     OrderedSelection::one(Anchor::Current, pick)
