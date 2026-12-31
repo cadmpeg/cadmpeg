@@ -7,7 +7,8 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use super::Read;
-use crate::carchive::reader::WalkedSelection;
+use crate::carchive::lofts;
+use crate::carchive::reader::{WalkedEntity, WalkedSelection};
 use crate::carchive::PatternSeeds;
 use crate::container::{configuration_index, is_configuration, ContainerScan};
 use crate::declaration::schema_one_declarations;
@@ -536,6 +537,25 @@ impl Read<'_> {
             let count = boxes.first()?.count?;
             (usize::from(count) == boxes.len()).then_some(boxes)
         })
+    }
+
+    /// What each guide of the loft `record` names, where its counts cover all its references.
+    pub(in crate::design_v11) fn loft_guides(
+        &self,
+        record: &records::Feature,
+    ) -> Option<Vec<Option<&WalkedEntity>>> {
+        self.held(record, |exact, lane, span| {
+            lofts::guides(exact.loft_parts(lane, span))
+        })
+    }
+
+    /// Whether each reference of the boundary feature `record` is part of a section or of a
+    /// connector.
+    pub(in crate::design_v11) fn covers_boundary(&self, record: &records::Feature) -> bool {
+        let covers = |exact: &ExactProfiles, lane: &str, span: &Range<usize>| {
+            lofts::covers_boundary(exact.loft_parts(lane, span)).then_some(())
+        };
+        self.held(record, covers).is_some()
     }
 
     /// The boxes of the pieces that the object of `record` holds after its
