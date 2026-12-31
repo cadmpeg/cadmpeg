@@ -280,12 +280,12 @@ pub(in crate::families) fn e5_frames(data: &[u8]) -> impl Iterator<Item = E5Reco
 }
 
 fn e5_record(data: &[u8], pos: usize) -> Option<E5Record> {
-    let class_at = pos.checked_add(3_usize)?;
-    let size_at = pos.checked_add(5_usize)?;
+    use crate::layout::e5_record_frame as header;
+    let frame = data.get(pos..)?;
     Some(E5Record {
         pos,
-        class: *data.get(class_at)?,
-        size: View::u16_le_at(data, size_at).map(usize::from)?,
+        class: *frame.get(header::CLASS)?,
+        size: View::u16_le_at(frame, header::PAYLOAD_SIZE).map(usize::from)?,
     })
 }
 
@@ -1053,7 +1053,7 @@ mod tests {
     fn e5_cylinder_admits_a_non_finite_trailing_scalar() {
         use crate::layout::e5_cylinder_payload as chart;
         let mut bytes = cylinder_record(true, [0.0, 1.0], [1.0, 0.0, 0.0]);
-        let at = 13 + chart::LEN;
+        let at = crate::layout::e5_record_frame::LEN + chart::LEN;
         bytes[at..at + 8].copy_from_slice(&f64::NAN.to_le_bytes());
         let record = e5_records(&bytes).next().expect("one record");
         let (_geometry, scale) =

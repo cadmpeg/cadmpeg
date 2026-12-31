@@ -795,14 +795,15 @@ fn e5_record_walk_count(data: &[u8], start: usize) -> (usize, usize) {
 }
 
 fn e5_frame_end(data: &[u8], position: usize) -> Option<usize> {
-    let header = data.get(position..position.checked_add(13)?)?;
+    use crate::layout::e5_record_frame as frame;
+    let header = data.get(position..position.checked_add(frame::LEN)?)?;
     if header[..2] != E5_MARKER[..2]
         || !(E5_RECORD_KINDS.contains(&header[2]) || E5_TEMPLATE_KINDS.contains(&header[2]))
     {
         return None;
     }
-    let size = usize::from(View::u16_le_at(header, 5)?);
-    let end = position.checked_add(size.checked_add(13)?)?;
+    let size = usize::from(View::u16_le_at(header, frame::PAYLOAD_SIZE)?);
+    let end = position.checked_add(size.checked_add(frame::LEN)?)?;
     (end <= data.len()).then_some(end)
 }
 
