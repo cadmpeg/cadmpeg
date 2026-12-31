@@ -12,6 +12,7 @@
 //! radius from both supports of the blend, so it moves square to both contact
 //! normals, and the contact follows it over the curved support.
 
+use crate::precision::MM_PER_METRE;
 use std::cell::RefCell;
 use std::collections::btree_map::{BTreeMap, Entry};
 use std::collections::VecDeque;
@@ -1378,7 +1379,7 @@ impl PointChart {
             .map(|pair| {
                 let chord = pair[1].get().vector_from(pair[0].get());
                 Some((
-                    Point3::distance(pair[0].get(), pair[1].get()) / 1000.0,
+                    Point3::distance(pair[0].get(), pair[1].get()) / MM_PER_METRE,
                     chord.unit()?,
                 ))
             })
@@ -1426,7 +1427,7 @@ impl PointChart {
         // The scale goes on past the first point and the last.
         *parameters.first_mut()? -= self.past[0] * self.base_scale;
         if let [.., beside, last] = self.points.as_slice() {
-            let chord = beside.get().distance(last.get()) / 1000.0;
+            let chord = beside.get().distance(last.get()) / MM_PER_METRE;
             *parameters.last_mut()? += self.past[1] * self.base_scale * steps.last()? / chord;
         }
         let period = parameters.last()? - parameters.first()?;

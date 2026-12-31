@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::collections::insert_agreeing;
 use std::collections::HashMap;
 use std::hash::BuildHasher;
 use std::ops::Range;
@@ -66,10 +67,9 @@ pub(in crate::families) fn insert_frame<S: BuildHasher>(
     bytes: &[u8],
     frame: ObjectFrame,
 ) {
-    let held = frames.entry(frame.object_id).or_insert(Some(frame));
-    if held.is_some_and(|held| !held.stores_record_of(&frame, bytes)) {
-        *held = None;
-    }
+    insert_agreeing(frames, frame.object_id, frame, |held, next| {
+        held.stores_record_of(next, bytes)
+    });
 }
 
 pub(in crate::families) fn is_child_run(bytes: &[u8], start: usize, end: usize) -> bool {
