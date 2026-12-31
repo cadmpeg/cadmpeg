@@ -230,6 +230,11 @@ pub(crate) fn decode(
                     })
                     .collect();
                 scene.assemblies = tree.assemblies;
+                losses.extend(
+                    tree.unread
+                        .into_iter()
+                        .map(|reason| IronCadLossCode::RecordHeaderUnrecognized.note(reason)),
+                );
             }
             if snapshot.stream(PUBLIC_ACCESS).is_none() {
                 losses.push(

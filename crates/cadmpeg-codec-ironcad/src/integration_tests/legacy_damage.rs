@@ -137,6 +137,31 @@ fn a_placement_table_that_does_not_read_is_reported() {
 }
 
 #[test]
+fn a_placement_span_that_ends_before_it_starts_is_reported() {
+    let mut shape_data = vec![0; 32];
+    let good = part(&mut shape_data, &minimal_sat_plane());
+    let reversed = Spans {
+        brep: good.brep,
+        place: (good.place.0, good.place.0 - 4),
+    };
+    let contents = contents(&[(1, "Good", &reversed)]);
+    let result = decode_scene(&[1], &contents, &shape_data);
+    assert_eq!(result.ir().geometry.bodies.len(), 1);
+    assert_eq!(count(&result, IronCadLossCode::PlacementUnbound), 1);
+}
+
+#[test]
+fn a_facet_mesh_record_that_does_not_read_is_reported() {
+    let mut shape_data = vec![0; 32];
+    let good = part(&mut shape_data, &minimal_sat_plane());
+    let mut contents = contents(&[(1, "Good", &good)]);
+    contents.splice(16..16, item(0x0a, 0));
+    let result = decode_scene(&[1], &contents, &shape_data);
+    assert_eq!(result.ir().geometry.bodies.len(), 1);
+    assert_eq!(count(&result, IronCadLossCode::FrameUnreadable), 1);
+}
+
+#[test]
 fn a_second_part_object_with_one_identifier_is_reported() {
     let mut shape_data = vec![0; 32];
     let first = part(&mut shape_data, &minimal_sat_plane());

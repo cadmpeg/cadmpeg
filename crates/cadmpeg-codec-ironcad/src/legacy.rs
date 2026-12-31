@@ -368,7 +368,8 @@ fn parse_part_object_at(bytes: &[u8], start: usize) -> Option<(LegacyPartObject,
                 .and_then(|off| View::u64_le_at(bytes, off))
                 .and_then(|end| usize::try_from(end).ok());
             if let (Some(p_start), Some(p_end)) = (p_start, p_end) {
-                if p_end > p_start {
+                // A span that ends before it starts is kept, so that its read fails.
+                if p_end != p_start {
                     placement_span = Some(p_start..p_end);
                 }
             }
@@ -728,10 +729,16 @@ pub(crate) fn resolve_parts<'a>(
             }
             paint
         });
-        let facet_mesh = part
-            .facet_span
-            .clone()
-            .and_then(|span| crate::appearance::parse_legacy_facet_mesh(shape_data.window(), span));
+        let facet_mesh = part.facet_span.clone().and_then(|span| {
+            let mesh = crate::appearance::parse_legacy_facet_mesh(shape_data.window(), span);
+            if mesh.is_none() {
+                losses.push(IronCadLossCode::FrameUnreadable.note(format!(
+                    "the facet mesh record of legacy part `{}` does not read",
+                    part.name
+                )));
+            }
+            mesh
+        });
         out.push(LegacyPartRecord {
             node: node.clone(),
             name: part.name.clone(),
