@@ -1515,11 +1515,19 @@ fn project_all_dimension_constraints(
                             if matches!(
                                 (&first.geometry, &second.geometry),
                                 (SketchGeometry::Curve(PlanarCurve::Point(point)), _)
-                                    if point_lies_on_sketch_geometry(point.get(), &second.geometry)
+                                    if point_lies_on_sketch_geometry(
+                                        point.get(),
+                                        &second.geometry,
+                                        linear_tolerance,
+                                    )
                             ) || matches!(
                                 (&second.geometry, &first.geometry),
                                 (SketchGeometry::Curve(PlanarCurve::Point(point)), _)
-                                    if point_lies_on_sketch_geometry(point.get(), &first.geometry)
+                                    if point_lies_on_sketch_geometry(
+                                        point.get(),
+                                        &first.geometry,
+                                        linear_tolerance,
+                                    )
                             )
                     );
                 if !is_radial_extension {
@@ -1880,6 +1888,7 @@ fn project_all_dimension_constraints(
                     linear_tolerance,
                 )
             });
+            let mut result_by_size = false;
             let exact = tangent
                 .filter(|_| side == Some(TangentSide::Near))
                 .and_then(|members| near_tangent_definition(members, &parameter_id))
@@ -1894,7 +1903,7 @@ fn project_all_dimension_constraints(
                 })
                 .or_else(|| exact_definition(scope, parameter, &indices, frame.kind_mask(), copied))
                 .or_else(|| {
-                    annotation_offset_dimension_definition(
+                    let definition = annotation_offset_dimension_definition(
                         frame,
                         measured,
                         scope,
@@ -1903,7 +1912,10 @@ fn project_all_dimension_constraints(
                         linear_tolerance,
                         offset_group_companions
                             .contains(&(scope, frame.governing_companion_record_index)),
-                    )
+                    );
+                    // A frame that names one curve leaves its result to the search.
+                    result_by_size = definition.is_some() && indices.len() == 1;
+                    definition
                 })
                 .or_else(|| {
                     let [index] = indices.as_slice() else {
@@ -2001,6 +2013,9 @@ fn project_all_dimension_constraints(
                 }
             };
             let definition = definition.consistent()?;
+            if result_by_size {
+                found_by_size.insert(constraint_id.as_str().to_owned());
+            }
             let native_ref = frame.id.clone();
             Some(dimension_constraint(
                 constraint_id,
@@ -3688,6 +3703,7 @@ pub(crate) fn owners_of_stated_parameters<'a>(
 
 pub(crate) fn project_spatial_dimension_constraints(
     inputs: &DimensionConstraintInputs<'_>,
+    presentation_frames: &[cadmpeg_f3d_native::records::dimensions::DesignDimensionPresentationFrame],
     spatial_sketches: &[crate::design::sketches::SpatialSketch],
     spatial_entities: &[crate::design::sketches::SpatialSketchEntity],
     linear_tolerance: f64,
@@ -3755,7 +3771,12 @@ pub(crate) fn project_spatial_dimension_constraints(
     }
     let payload_frames = frames_in_payloads(annotation_frames);
     let parameters_by_record = parameters_by_record(parameters);
-    let readings = frame_readings(&[], &payload_frames, owners, &parameters_by_record);
+    let readings = frame_readings(
+        presentation_frames,
+        &payload_frames,
+        owners,
+        &parameters_by_record,
+    );
     let effective_value = |parameter: &DesignParameter| {
         native_stream(&parameter.id).map_or_else(
             || parameter.evaluated_value().get(),
@@ -3778,7 +3799,7 @@ pub(crate) fn project_spatial_dimension_constraints(
     }
     let (source_constraints, _) = project_read_dimension_constraints(
         inputs,
-        &[],
+        presentation_frames,
         &planar_ids_of_spatial_sketches(placements, spatial_sketches),
         linear_tolerance,
         &mut BTreeSet::new(),
@@ -6892,7 +6913,7 @@ fn exact_counted_dimension_relation_at_tolerance(
         let SketchGeometry::Curve(PlanarCurve::Point(position)) = point.geometry else {
             return false;
         };
-        point_lies_on_sketch_geometry(position.get(), &geometry.geometry)
+        point_lies_on_sketch_geometry(position.get(), &geometry.geometry, linear_tolerance)
     };
     if point_on_geometry(first, second) || point_on_geometry(second, first) {
         return Some(Definition::Coincident {
@@ -6932,8 +6953,13 @@ fn exact_counted_dimension_relation_at_tolerance(
     )
 }
 
-pub(super) fn point_lies_on_sketch_geometry(point: Point2, geometry: &SketchGeometry) -> bool {
-    point_on_sketch_curve(point, geometry, coordinate_resolution(point, geometry))
+pub(super) fn point_lies_on_sketch_geometry(
+    point: Point2,
+    geometry: &SketchGeometry,
+    linear_tolerance: f64,
+) -> bool {
+    let tolerance = linear_tolerance.max(coordinate_resolution(point, geometry));
+    point_on_sketch_curve(point, geometry, tolerance)
 }
 
 fn spatial_state_zero_group_relation(

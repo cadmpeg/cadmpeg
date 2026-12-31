@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::project_dimension_constraints;
 use super::sketch_entity;
+use super::EPS_DIMENSION_PROJECTION_LINEAR;
 use crate::design::decode::parameters::parse_design_parameter_record;
 use crate::design::dimensions::exact_atomic_constraint;
 use crate::design::dimensions::exact_counted_dimension_relation;
@@ -1139,7 +1140,7 @@ fn single_curve_annotation_projects_parameterized_offset() {
         entity.sketch = sketch.clone();
         entity
     });
-    let constraints = project_dimension_constraints(
+    let (constraints, conflicts) = crate::design::dimensions::project_dimension_constraints(
         &crate::design::dimensions::DimensionConstraintInputs {
             placements: std::slice::from_ref(&placement),
             parameters: std::slice::from_ref(&stale),
@@ -1155,6 +1156,8 @@ fn single_curve_annotation_projects_parameterized_offset() {
             entities: &entities,
         },
         &[],
+        &[],
+        EPS_DIMENSION_PROJECTION_LINEAR,
     );
     assert!(
         constraints.iter().any(|constraint| matches!(
@@ -1163,6 +1166,20 @@ fn single_curve_annotation_projects_parameterized_offset() {
                 if (distance.get() - 2.0).abs() <= 1.0e-9
         )),
         "{constraints:#?}"
+    );
+    // The frame names one curve, so the search by size finds the result.
+    let offset = constraints
+        .iter()
+        .find(|constraint| {
+            matches!(
+                constraint.definition,
+                SketchConstraintDefinition::Offset { .. }
+            )
+        })
+        .expect("the offset");
+    assert!(
+        conflicts.found_by_size.contains(offset.id.as_str()),
+        "{conflicts:#?}"
     );
 }
 
@@ -1732,6 +1749,27 @@ fn a_presentation_frame_angle_holds_within_the_tolerance_of_the_document() {
     );
     assert!(
         matches!(definition, Some(SketchConstraintDefinition::Angle { .. })),
+        "{definition:?}"
+    );
+}
+
+#[test]
+fn a_point_within_the_tolerance_of_a_curve_of_a_group_lies_on_it() {
+    let line = sketch_entity(
+        "generated:test:line#0",
+        SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(10.0, 0.0)).unwrap(),
+    );
+    let point = sketch_entity(
+        "generated:test:point#0",
+        SketchGeometry::point(Point2::new(5.0, 1.0e-7)).unwrap(),
+    );
+    let definition =
+        crate::design::dimensions::state_zero_group_relation(&[&point, &line], 0, 1.0e-5);
+    assert!(
+        matches!(
+            definition,
+            Some(SketchConstraintDefinition::Coincident { .. })
+        ),
         "{definition:?}"
     );
 }

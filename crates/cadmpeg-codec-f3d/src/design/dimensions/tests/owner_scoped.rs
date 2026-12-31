@@ -777,10 +777,12 @@ fn geometric_membership_rejects_large_residuals_and_short_line_false_positives()
     assert!(!point_lies_on_sketch_geometry(
         Point2::new(short_length / 2.0, 0.0001),
         &geometry,
+        0.0,
     ));
     assert!(point_lies_on_sketch_geometry(
         Point2::new(short_length / 2.0, 0.0),
         &geometry,
+        0.0,
     ));
 }
 

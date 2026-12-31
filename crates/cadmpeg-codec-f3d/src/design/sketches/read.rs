@@ -318,6 +318,7 @@ fn constraints(
             let spatial_dim_handle = scope.spawn(|| {
                 crate::design::dimensions::project_spatial_dimension_constraints(
                     &inputs,
+                    sources.presentation_frames,
                     &out.spatial,
                     &out.spatial_entities,
                     sources.linear_tolerance,
@@ -374,6 +375,7 @@ fn constraints(
             ),
             crate::design::dimensions::project_spatial_dimension_constraints(
                 &inputs,
+                sources.presentation_frames,
                 &out.spatial,
                 &out.spatial_entities,
                 sources.linear_tolerance,

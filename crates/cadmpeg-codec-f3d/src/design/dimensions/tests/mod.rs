@@ -53,6 +53,7 @@ fn project_spatial_dimension_constraints(
 ) -> Vec<crate::design::sketches::SpatialSketchConstraint> {
     crate::design::dimensions::project_spatial_dimension_constraints(
         inputs,
+        &[],
         spatial_sketches,
         spatial_entities,
         EPS_DIMENSION_PROJECTION_LINEAR,

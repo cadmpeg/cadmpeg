@@ -773,6 +773,7 @@ fn a_driven_spatial_dimension_measures_the_value_of_its_frame() {
             curves: &[],
             entities: &[],
         },
+        &[],
         std::slice::from_ref(&spatial_sketch),
         &spatial_entities,
     );
@@ -783,6 +784,86 @@ fn a_driven_spatial_dimension_measures_the_value_of_its_frame() {
             constraint.definition,
             crate::design::sketches::SpatialSketchConstraintDefinition::PointDistance { .. }
         )),
+        "{constraints:#?}"
+    );
+}
+
+#[test]
+fn a_driven_spatial_dimension_measures_the_value_of_its_presentation_frame() {
+    let ExactPair {
+        stream,
+        placement,
+        parameter,
+        owner,
+        companion,
+        pair,
+        group,
+        points,
+        ..
+    } = exact_pair();
+    let driven = parameter
+        .with_flags(
+            cadmpeg_f3d_native::records::parameters::DesignParameterFlags {
+                driven: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let spatial_sketch = crate::design::sketches::SpatialSketch {
+        id: crate::record_ids::neutral_spatial_sketch_id(&placement),
+        name: None,
+        visible: None,
+        profiles: Vec::new(),
+        native_ref: Some(placement.id.clone()),
+    };
+    // The points are 2.5 mm apart; the literal states 2 mm.
+    let spatial_entities = points
+        .iter()
+        .zip([0.0, 2.5])
+        .map(|(point, v)| {
+            crate::design::sketches::SpatialSketchEntity::new(
+                cadmpeg_ir::design::ids::SpatialSketchEntityId::mint(format!(
+                    "synthetic:test:id#spatial-point-{}",
+                    point.record_index
+                ))
+                .unwrap(),
+                spatial_sketch.id.clone(),
+                crate::design::sketches::SpatialSketchGeometry::point(
+                    cadmpeg_ir::math::Point3::new(0.0, v, 0.0),
+                )
+                .unwrap(),
+            )
+            .with_native_ref(Some(point.id.clone()))
+        })
+        .collect::<Vec<_>>();
+    let constraints = super::super::project_spatial_dimension_constraints(
+        &crate::design::dimensions::DimensionConstraintInputs {
+            placements: std::slice::from_ref(&placement),
+            parameters: std::slice::from_ref(&driven),
+            owners: std::slice::from_ref(&owner),
+            pairs: std::slice::from_ref(&pair),
+            groups: std::slice::from_ref(&group),
+            annotation_frames: &[],
+            null_pairs: &[],
+            companions: std::slice::from_ref(&companion),
+            recipe_records: &[],
+            points: &points,
+            curves: &[],
+            entities: &[],
+        },
+        &[presentation_of(stream, measured(1, 0.25))],
+        std::slice::from_ref(&spatial_sketch),
+        &spatial_entities,
+    );
+    assert!(
+        matches!(
+            constraints.as_slice(),
+            [crate::design::sketches::SpatialSketchConstraint {
+                definition:
+                    crate::design::sketches::SpatialSketchConstraintDefinition::PointDistance { .. },
+                ..
+            }]
+        ),
         "{constraints:#?}"
     );
 }
