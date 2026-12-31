@@ -11,7 +11,6 @@ pub(crate) enum KompasLossCode {
     ContainerNoncanonical,
     ManifestUnreadable,
     MetadataUnreadable,
-    StreamUnreadable,
     C3dGeometryDecodePending,
     FeatureTreeDecodePending,
     SketchesDecodePending,
@@ -36,7 +35,6 @@ impl KompasLossCode {
             Self::MetadataUnreadable => {
                 ("metadata.unreadable", LossTaxonomy::MetadataNotTransferred)
             }
-            Self::StreamUnreadable => ("stream.unreadable", LossTaxonomy::MetadataNotTransferred),
             Self::C3dGeometryDecodePending => (
                 "c3d-geometry.decode-pending",
                 LossTaxonomy::GeometryNotTransferred,
@@ -95,7 +93,6 @@ mod tests {
             ),
             (KompasLossCode::ManifestUnreadable, "manifest.unreadable"),
             (KompasLossCode::MetadataUnreadable, "metadata.unreadable"),
-            (KompasLossCode::StreamUnreadable, "stream.unreadable"),
             (
                 KompasLossCode::C3dGeometryDecodePending,
                 "c3d-geometry.decode-pending",

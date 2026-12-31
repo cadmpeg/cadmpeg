@@ -10,7 +10,6 @@ cadmpeg_ir::loss_codes! {
 pub(crate) enum CkdLossCode {
     ContainerNoncanonical,
     HeaderUnreadable,
-    StreamUnreadable,
     MetadataUnreadable,
     EntityTablesDecodePending,
     AcisBrepDecodePending,
@@ -29,7 +28,6 @@ impl CkdLossCode {
                 LossTaxonomy::NoncanonicalSourceSyntax,
             ),
             Self::HeaderUnreadable => ("header.unreadable", LossTaxonomy::MetadataNotTransferred),
-            Self::StreamUnreadable => ("stream.unreadable", LossTaxonomy::MetadataNotTransferred),
             Self::MetadataUnreadable => {
                 ("metadata.unreadable", LossTaxonomy::MetadataNotTransferred)
             }
@@ -79,7 +77,6 @@ mod tests {
         let expected = [
             (CkdLossCode::ContainerNoncanonical, "container.noncanonical"),
             (CkdLossCode::HeaderUnreadable, "header.unreadable"),
-            (CkdLossCode::StreamUnreadable, "stream.unreadable"),
             (CkdLossCode::MetadataUnreadable, "metadata.unreadable"),
             (
                 CkdLossCode::EntityTablesDecodePending,

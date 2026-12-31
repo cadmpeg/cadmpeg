@@ -51,4 +51,4 @@ OLE2 disambiguation explicitly rejects SolidWorks (`SwXmlContents`, `Contents/Sw
   - `kompas/drawing-annotations.decode-pending`: dimensions, tolerances, GOST title blocks (stamps), and annotations.
   - `kompas/references.external-unresolved`: external referenced `.m3d`/`.a3d`/`.cdw` files not opened in single-file decode.
   - `kompas/preview.decode-pending`: embedded preview images not transferred.
-  - `kompas/container.noncanonical`, `kompas/manifest.unreadable`, `kompas/metadata.unreadable`, `kompas/stream.unreadable`, `kompas/scan.capped`: non-fatal container/metadata/bound diagnostics.
+  - `kompas/container.noncanonical`, `kompas/manifest.unreadable`, `kompas/metadata.unreadable`, `kompas/scan.capped`: non-fatal container/metadata/bound diagnostics. A stream that the decoder reads and that does not give its bytes is a given-up part: `source.record-unreadable` states its cause and digest, and its damaged chain is not reported a second time.

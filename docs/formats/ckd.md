@@ -50,4 +50,4 @@ At L0 (`DecodeDepth::Design` / `Geometry`), `cadmpeg-codec-ckd` emits explicit `
 - `ckd/layers.decode-pending` — CADKEY / KeyCreator level and layer tables and visibility state.
 - `ckd/layouts.decode-pending` — 2D drawing layouts, detail views, and paper-space sheets.
 - `ckd/notes.decode-pending` — 2D/3D notes, dimensions, and drafting annotations.
-- `ckd/container.noncanonical`, `ckd/header.unreadable`, `ckd/stream.unreadable`, `ckd/metadata.unreadable`, and `ckd/scan.capped` for container/stream/budget faults.
+- `ckd/container.noncanonical`, `ckd/header.unreadable`, `ckd/metadata.unreadable`, and `ckd/scan.capped` for container/stream/budget faults. A stream that the decoder reads and that does not give its bytes is a given-up part: `source.record-unreadable` states its cause and digest, and its damaged chain is not reported a second time.
