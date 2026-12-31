@@ -472,24 +472,23 @@ impl TopoName {
     }
 
     /// The edge between `faces`, with the faces at its `ends`, without an
-    /// index. `None` where the two faces have one name, which every edge
-    /// beside that face would match.
+    /// index. Two faces that the source cannot tell apart are one member.
     #[must_use]
-    pub fn between(faces: [Self; 2], ends: BTreeSet<Self>) -> Option<Self> {
-        let [first, second] = faces;
-        (first != second).then(|| Self::Bounded {
-            faces: BTreeSet::from([first, second]),
+    pub fn between(faces: impl IntoIterator<Item = Self>, ends: BTreeSet<Self>) -> Self {
+        Self::Bounded {
+            faces: faces.into_iter().collect(),
             ends,
             index: None,
-        })
+        }
     }
 
-    /// The vertex where `faces` meet, without an index. `None` where fewer
-    /// than `least` of the names differ.
+    /// The vertex where `faces` meet, without an index.
     #[must_use]
-    pub fn meeting(faces: impl IntoIterator<Item = Self>, least: usize) -> Option<Self> {
-        let faces = faces.into_iter().collect::<BTreeSet<_>>();
-        (faces.len() >= least).then_some(Self::Meeting { faces, index: None })
+    pub fn meeting(faces: impl IntoIterator<Item = Self>) -> Self {
+        Self::Meeting {
+            faces: faces.into_iter().collect(),
+            index: None,
+        }
     }
 
     /// This name and every name nested in it, this name first.

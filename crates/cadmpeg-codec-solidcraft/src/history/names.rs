@@ -157,7 +157,7 @@ pub(super) type Parse = fn(&str, FaceCatalog<'_>) -> Option<TopoName>;
 pub(super) fn parse_edge(name: &str, catalog: FaceCatalog<'_>) -> Option<TopoName> {
     let (first, second) = name.split_once('|')?;
     let faces = [parse_face(first, catalog)?, parse_face(second, catalog)?];
-    TopoName::between(faces, BTreeSet::new())
+    (faces[0] != faces[1]).then(|| TopoName::between(faces, BTreeSet::new()))
 }
 
 pub(super) fn parse_face(name: &str, catalog: FaceCatalog<'_>) -> Option<TopoName> {

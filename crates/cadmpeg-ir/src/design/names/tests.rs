@@ -93,13 +93,3 @@ fn a_body_is_named_only_where_one_feature_claims_it() {
     );
     assert!(!entries.contains_key(&EntityRef::Body(body("two"))));
 }
-
-#[test]
-fn an_edge_takes_two_different_faces_and_a_vertex_the_stated_number() {
-    let face = |name: &str| generated(name, NameKind::Face, None);
-    assert!(TopoName::between([face("a"), face("a")], BTreeSet::new()).is_none());
-    assert!(TopoName::between([face("a"), face("b")], BTreeSet::new()).is_some());
-    let faces = || [face("a"), face("b"), face("b")];
-    assert!(TopoName::meeting(faces(), 3).is_none());
-    assert!(TopoName::meeting(faces(), 2).is_some());
-}

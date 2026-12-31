@@ -245,9 +245,9 @@ fn face_attributes<'a>(
         )
 }
 
-fn meeting(faces: [&Named; 3]) -> Option<Picked> {
-    let name = TopoName::meeting(faces.map(|face| face.name.clone()), 3)?;
-    Some(Picked::new(PickTarget::Entity(name)))
+fn meeting(faces: [&Named; 3]) -> Picked {
+    let name = TopoName::meeting(faces.map(|face| face.name.clone()));
+    Picked::new(PickTarget::Entity(name))
 }
 
 impl Selections {
@@ -558,7 +558,7 @@ impl Selections {
         if caps.next().is_some() {
             return None;
         }
-        meeting([a, b, cap])
+        Some(meeting([a, b, cap]))
     }
 
     pub(crate) fn corner(&self, signature: &str, end: &FaceId) -> Option<Picked> {
@@ -569,7 +569,11 @@ impl Selections {
         let [record] = records.as_slice() else {
             return None;
         };
-        meeting([self.whole(a)?, self.whole(b)?, self.whole(*record)?])
+        Some(meeting([
+            self.whole(a)?,
+            self.whole(b)?,
+            self.whole(*record)?,
+        ]))
     }
 
     pub(crate) fn edge(&self, signature: &str, at: usize) -> Option<Picked> {
@@ -587,7 +591,7 @@ impl Selections {
             }
         };
         let ((first_face, first_name), (second_face, second_name)) = (side(first)?, side(second)?);
-        if first_face.is_some() && first_face == second_face {
+        if first_name == second_name || (first_face.is_some() && first_face == second_face) {
             return None;
         }
         let faces = [first_name.clone(), second_name.clone()];
@@ -596,7 +600,7 @@ impl Selections {
             ..Picked::new(PickTarget::Entity(TopoName::between(
                 faces,
                 BTreeSet::new(),
-            )?))
+            )))
         })
     }
 }
@@ -605,6 +609,26 @@ impl Selections {
 mod tests {
     use super::*;
     use cadmpeg_core::decode::View;
+
+    #[test]
+    fn two_records_of_one_name_are_one_face_of_a_vertex() {
+        let named = |name: u32| Named {
+            face: FaceId::mint(format!("alibre:brep:face#{name}")).unwrap(),
+            name: TopoName::Bounded {
+                faces: BTreeSet::new(),
+                ends: BTreeSet::new(),
+                index: Some(name),
+            },
+            native: String::new(),
+            plane: None,
+        };
+        let (one, two) = (named(1), named(2));
+        let picked = meeting([&one, &one, &two]);
+        let PickTarget::Entity(TopoName::Meeting { faces, .. }) = picked.target else {
+            panic!("a vertex")
+        };
+        assert_eq!(faces.len(), 2);
+    }
 
     #[test]
     fn an_edge_beside_a_split_face_does_not_resolve() {

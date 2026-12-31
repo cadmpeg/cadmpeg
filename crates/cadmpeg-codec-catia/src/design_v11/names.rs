@@ -691,17 +691,13 @@ impl<'r, 'a> Names<'r, 'a> {
                 names,
                 maker,
                 assumed,
-            } => {
-                let mut names = names.into_iter();
-                let (Some(first), Some(second), None) = (names.next(), names.next(), names.next())
-                else {
-                    return Ok(None);
-                };
-                TopoName::between([first, second], BTreeSet::new()).map(|name| Side {
-                    selected: Selected::Entity { name, maker },
-                    assumed,
-                })
-            }
+            } => (names.len() == 2).then(|| Side {
+                selected: Selected::Entity {
+                    name: TopoName::between(names, BTreeSet::new()),
+                    maker,
+                },
+                assumed,
+            }),
             Sides::Planes(feature, planes) => {
                 use PrincipalEntity::{XAxis, XyPlane, XzPlane, YAxis, YzPlane, ZAxis};
                 let entity = match planes.into_iter().collect::<Vec<_>>().as_slice() {
@@ -744,8 +740,11 @@ impl<'r, 'a> Names<'r, 'a> {
                 names,
                 maker,
                 assumed,
-            } => TopoName::meeting(names, 2).map(|name| Side {
-                selected: Selected::Entity { name, maker },
+            } => (names.len() > 1).then(|| Side {
+                selected: Selected::Entity {
+                    name: TopoName::meeting(names),
+                    maker,
+                },
                 assumed: assumed || borders,
             }),
             Sides::Planes(feature, planes) => (planes.len() == 3 && !borders).then_some(Side {
@@ -2225,11 +2224,7 @@ fn passed(
         (NameKind::Vertex, _) => {
             let faces = faces_of(&raw)?;
             (faces.len() > 1).then_some(())?;
-            let meet = |names: Vec<TopoName>| TopoName::Meeting {
-                faces: names.into_iter().collect(),
-                index: None,
-            };
-            made_from(&faces, room, meet, meet).map(Cell::assume)
+            made_from(&faces, room, TopoName::meeting, TopoName::meeting).map(Cell::assume)
         }
         _ => None,
     }
@@ -2251,16 +2246,8 @@ fn edge_between(first: &Entity, second: &Entity, room: &mut usize) -> Option<Cel
     let differ =
         first.name != second.name && faces.iter().all(|face| face.kind == Some(NameKind::Face));
     differ.then_some(())?;
-    let edge = |names: Vec<TopoName>| between(names.into_iter().collect());
+    let edge = |names: Vec<TopoName>| TopoName::between(names, BTreeSet::new());
     made_from(&faces, room, edge, edge).map(Cell::assume)
-}
-
-fn between(faces: BTreeSet<TopoName>) -> TopoName {
-    TopoName::Bounded {
-        faces,
-        ends: BTreeSet::new(),
-        index: None,
-    }
 }
 
 fn stored_index(key: &str) -> Option<u32> {

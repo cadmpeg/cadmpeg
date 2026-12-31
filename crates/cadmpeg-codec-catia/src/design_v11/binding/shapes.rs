@@ -224,8 +224,8 @@ fn state(
             let SplitMode::ByTools {
                 targets,
                 tools: stated,
+                method,
                 kept,
-                ..
             } = &mut split.mode
             else {
                 return Ok(());
@@ -235,6 +235,7 @@ fn state(
             }
             if !tools.is_empty() {
                 *stated = split_tool(tools, reach)?;
+                *method = stated.crossing_method();
             }
             *kept = pieces.map(|pieces| match pieces {
                 KeptPieces::Both => Kept::All { form: None },

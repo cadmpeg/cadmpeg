@@ -236,13 +236,21 @@ fn fields(
             records(&mut delete.faces, &operands.faces, reach)?;
         }
         FeatureOperation::Split(split) => {
-            if let (SplitMode::ByTools { tools, kept, .. }, Some(tool)) =
-                (&mut split.mode, &operands.tool)
+            if let (
+                SplitMode::ByTools {
+                    tools,
+                    method,
+                    kept,
+                    ..
+                },
+                Some(tool),
+            ) = (&mut split.mode, &operands.tool)
             {
                 *kept = operands.kept_against.map(|against| Kept::Side {
                     side: Dimension::Literal(against),
                 });
                 *tools = shapes::split_tool(std::slice::from_ref(tool), reach)?;
+                *method = tools.crossing_method();
             }
         }
         FeatureOperation::Combine(combine) => {
