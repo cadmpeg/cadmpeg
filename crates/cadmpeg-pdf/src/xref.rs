@@ -428,7 +428,7 @@ fn parse_xref_stream_section<'a>(
             let obj_num = start
                 .checked_add(i)
                 .ok_or_else(|| CodecError::Malformed("XRef object number overflow".into()))?;
-            let row = take_at(&decoded, &mut cursor, entry_width)
+            let row = take_at(decoded, &mut cursor, entry_width)
                 .ok_or_else(|| CodecError::Malformed("truncated XRef stream row".into()))?;
 
             let f0 = if w0 == 0 {
