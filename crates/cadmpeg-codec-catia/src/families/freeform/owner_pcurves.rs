@@ -165,46 +165,27 @@ fn edge_curve_point(
 }
 
 fn golden_minimize(
-    mut lo: f64,
-    mut hi: f64,
+    lo: f64,
+    hi: f64,
     mut distance: impl FnMut(f64) -> Result<Option<f64>, CodecError>,
 ) -> Result<Option<(f64, f64)>, CodecError> {
-    const INV_PHI: f64 = 0.618_033_988_749_894_9;
-    const GOLDEN_PARAM_REL_TOL: f64 = 1.0e-12;
-    let mut c = hi - INV_PHI * (hi - lo);
-    let mut d = lo + INV_PHI * (hi - lo);
-    let (Some(mut fc), Some(mut fd)) = (distance(c)?, distance(d)?) else {
-        return Ok(None);
-    };
-    for _ in 0..60 {
-        if (hi - lo) <= GOLDEN_PARAM_REL_TOL * lo.abs().max(hi.abs()).max(1.0) {
-            break;
-        }
-        if fc <= fd {
-            hi = d;
-            d = c;
-            fd = fc;
-            c = hi - INV_PHI * (hi - lo);
-            let Some(next) = distance(c)? else {
-                return Ok(None);
-            };
-            fc = next;
-        } else {
-            lo = c;
-            c = d;
-            fc = fd;
-            d = lo + INV_PHI * (hi - lo);
-            let Some(next) = distance(d)? else {
-                return Ok(None);
-            };
-            fd = next;
-        }
-    }
     let mid = lo.midpoint(hi);
     let Some(fm) = distance(mid)? else {
         return Ok(None);
     };
-    Ok(Some((mid, fm)))
+    let least = cadmpeg_ir::numeric::minimum::Minimum {
+        parameter: mid,
+        value: fm,
+    };
+    match cadmpeg_ir::numeric::minimum::narrowed([lo, hi], least, 60, 0.0, |t| match distance(t) {
+        Ok(Some(value)) => Ok(value),
+        Ok(None) => Err(None),
+        Err(err) => Err(Some(err)),
+    }) {
+        Ok(best) => Ok(Some((best.parameter, best.value))),
+        Err(None) => Ok(None),
+        Err(Some(err)) => Err(err),
+    }
 }
 
 fn locate_unique_parameter(

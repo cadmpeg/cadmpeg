@@ -68,18 +68,13 @@ pub(super) fn declaration_name(
     let record = bytes_at(bytes, central)
         .get(..length)
         .ok_or_else(|| CodecError::malformed("truncated ZIP central record"))?;
-    let mut footer = [0; end_record::LEN];
-    footer[..4].copy_from_slice(b"PK\x05\x06");
-    for field in [
-        end_record::DISK_ENTRIES..const { end_record::DISK_ENTRIES + 2 },
-        end_record::ENTRIES..const { end_record::ENTRIES + 2 },
-    ] {
-        footer[field].copy_from_slice(&1_u16.to_le_bytes());
-    }
     let size = u32::try_from(length)
         .map_err(|_| CodecError::malformed("ZIP central record size exceeds u32"))?;
-    footer[end_record::DIRECTORY_SIZE..const { end_record::DIRECTORY_SIZE + 4 }]
-        .copy_from_slice(&size.to_le_bytes());
+    let mut footer_vec = Vec::with_capacity(end_record::LEN);
+    super::write::push_end_of_central_directory(&mut footer_vec, 1, size, 0);
+    let footer: [u8; end_record::LEN] = footer_vec
+        .try_into()
+        .map_err(|_| CodecError::malformed("ZIP end record length mismatch"))?;
     let reader = DeclarationReader {
         record,
         footer,

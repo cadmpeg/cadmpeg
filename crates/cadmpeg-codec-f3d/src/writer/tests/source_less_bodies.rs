@@ -522,6 +522,7 @@ fn generated_write_restores_asm_history_records_from_the_source_image() {
             cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
             decoded.ir(),
             Some(&crate::writer::KeptArchive::new(&source, &arena)),
+            &mut Vec::new(),
         )
     })
     .expect("the source image reads")

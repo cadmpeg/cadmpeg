@@ -95,17 +95,17 @@ Each type below is given by the JSON Schema of its wire form in the decode sidec
   "description": "How an entity or field value was established from its source.",
   "oneOf": [
     {
-      "description": "Read verbatim from the source stream with no transformation beyond\ndocumented unit conversion.",
+      "description": "Stated by the source. A change of only the unit, the number format, or\nthe stored convention for the same quantity keeps a value byte-exact.",
       "type": "string",
       "const": "byte_exact"
     },
     {
-      "description": "Computed deterministically from byte-exact inputs.",
+      "description": "Computed deterministically from other values.",
       "type": "string",
       "const": "derived"
     },
     {
-      "description": "Filled in from context or convention rather than an explicit source field.",
+      "description": "Supplied from context or convention where the source states no value.",
       "type": "string",
       "const": "inferred"
     },
@@ -184,7 +184,7 @@ Each type below is given by the JSON Schema of its wire form in the decode sidec
   "description": "Exactness of an entity that is not byte-exact.",
   "oneOf": [
     {
-      "description": "Computed deterministically from byte-exact inputs.",
+      "description": "Computed deterministically from other values.",
       "type": "string",
       "const": "derived"
     },

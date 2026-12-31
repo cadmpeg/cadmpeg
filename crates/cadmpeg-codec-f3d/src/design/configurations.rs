@@ -4,6 +4,7 @@
 use cadmpeg_core::container::ContainerRole;
 
 use crate::container::ContainerScan;
+use crate::design::made::MadeBodies;
 use crate::design::parameters::Parameter;
 use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE;
 use crate::loss::named_records::NamedRecords;
@@ -555,11 +556,11 @@ fn read_row(
 }
 
 /// State on each scope the suppression that the active row supplies: the row
-/// supplies the state of a feature whose records do not decide it and which is
-/// not of `producers` (f3d.md §1.2). Returns these states by feature.
+/// supplies the state of a feature whose records do not decide it and which
+/// makes no body (f3d.md §1.2). Returns these states by feature.
 pub(crate) fn configure(
     native: &mut cadmpeg_f3d_native::native::F3dNative,
-    producers: &HashSet<cadmpeg_ir::design::ids::FeatureId>,
+    made: &MadeBodies,
 ) -> BTreeMap<cadmpeg_ir::design::ids::FeatureId, bool> {
     let mut configured = BTreeMap::new();
     let documents = native.design_configurations.iter().collect::<Vec<_>>();
@@ -592,7 +593,7 @@ pub(crate) fn configure(
             continue;
         };
         let feature = crate::record_ids::neutral_feature_id(scope);
-        if scope.stated_suppression().is_none() && !producers.contains(&feature) {
+        if scope.stated_suppression().is_none() && !made.of(&scope.id).makes_a_body() {
             scope.configured_suppression = Some(!computed);
             configured.insert(feature, !computed);
         }

@@ -112,7 +112,7 @@ fn compact_exteriors_bind_for_a_join_from_a_face_without_cap_assumptions() {
                 members: &[],
                 sketches: &sketches,
                 curve_resolution: &SketchCurveSelectionResolution {
-                    groups: &groups,
+                    groups: &crate::design::scope_members::ScopeGroups::of(&groups),
                     paths: EntitySelectionPathResolution {
                         operands: Operands::held(&[]),
                         profile_curves: &selections,

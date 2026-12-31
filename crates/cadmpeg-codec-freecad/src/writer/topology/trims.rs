@@ -553,7 +553,8 @@ impl Shapes<'_, '_, '_, '_> {
     ) -> Option<Lap> {
         let form = chart.form()?;
         let (lap, other) = around.split_first_mut()?;
-        let upward = (lap.winding > 0.0) != chart.reversed;
+        let upward =
+            cadmpeg_ir::geometry::periods::band_above(0, lap.winding > 0.0, chart.reversed);
         let (u, near, far) = if let Some(other) = other.first_mut() {
             if (other.winding > 0.0) == (lap.winding > 0.0) {
                 return None;

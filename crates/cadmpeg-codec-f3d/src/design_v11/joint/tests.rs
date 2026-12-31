@@ -98,6 +98,7 @@ fn connector(operand: Operand, rows: [[f64; 4]; 3]) -> Connector {
         frame: frame(rows),
         member_root: None,
         origin: None,
+        joint_origin: None,
     }
 }
 
@@ -1459,6 +1460,60 @@ fn a_datum_of_another_definition_is_picked_through_its_occurrence() {
         }
     );
     assert_eq!(datum.context, Some(PickContext::Occurrence(path(&["b"]))));
+}
+
+#[test]
+fn a_root_side_picks_the_joint_origin_that_has_a_feature() {
+    let root_path = Operand::root(ZERO_GUID.to_owned(), Vec::new());
+    let unread_path = Operand::native_connector(scope(92), 80);
+    for operand in [root_path.clone(), unread_path] {
+        let pair = joint(
+            "root-origin",
+            92,
+            fixed(),
+            [
+                Connector {
+                    joint_origin: Some(feature_id("origin")),
+                    ..connector(operand, STORED)
+                },
+                connector(on("a"), STORED),
+            ],
+        );
+        let mut features = [joint_origin("origin"), unresolved("root-origin", &pair)];
+        restate(&mut features, &[pair], &[(92, Source::default())]);
+        let side = construction(&the_joint(&features[1]).connectors[0]);
+        assert_eq!(
+            only_pick(side).target,
+            PickTarget::Datum {
+                feature: FeatureId::mint(feature_id("origin")).unwrap(),
+                part: None,
+            }
+        );
+        assert_eq!(side.resolved, FrameValue::from_transform(&frame(STORED)));
+    }
+
+    let unlisted = joint(
+        "root-origin",
+        92,
+        fixed(),
+        [
+            Connector {
+                joint_origin: Some(feature_id("origin")),
+                ..connector(root_path, STORED)
+            },
+            connector(on("a"), STORED),
+        ],
+    );
+    let mut features = [unresolved("root-origin", &unlisted)];
+    restate(&mut features, &[unlisted], &[(92, Source::default())]);
+    assert_eq!(
+        the_joint(&features[0]).connectors[0],
+        JointConnector::on_component(
+            None,
+            cadmpeg_ir::design::selection::Anchor::Current,
+            frame(STORED)
+        )
+    );
 }
 
 #[test]

@@ -157,46 +157,54 @@ pub(super) fn project(
         });
         match built {
             Ok(built) => {
-                out.notes
-                    .push(SldprtLossCode::DesignSheetFlangeReliefUnread.note(format!(
-                        "{}: flange relief settings remain unread in the native record",
-                        features[at].id
-                    )));
+                out.notes.push(
+                    SldprtLossCode::DesignSheetFlangeReliefUnread
+                        .note(format!(
+                            "{}: flange relief settings remain unread in the native record",
+                            features[at].id
+                        ))
+                        .with_entity(features[at].id.as_str()),
+                );
                 if let Some(FlangeWidth::FromEnds { .. }) = &built.flange.width {
-                    out.notes
-                        .push(SldprtLossCode::DesignSheetFlangeExtentAssumed.note(format!(
-                            "{}: the stored extent option of the flange along its edge is not \
+                    out.notes.push(
+                        SldprtLossCode::DesignSheetFlangeExtentAssumed
+                            .note(format!(
+                                "{}: the stored extent option of the flange along its edge is not \
                              read; its distances from the two ends of the edge are those of its \
                              bend in the final body",
-                            features[at].id
-                        )));
+                                features[at].id
+                            ))
+                            .with_entity(features[at].id.as_str()),
+                    );
                 }
                 if built.flange.width.is_none() {
                     out.notes
-                        .push(SldprtLossCode::DesignSheetFlangeExtentUnread.note(format!(
-                            "{}: the extent of the flange along its edges is not read",
-                            features[at].id
-                        )));
+                        .push(SldprtLossCode::DesignSheetFlangeExtentUnread.note_about(
+                            &features[at].id,
+                            "the extent of the flange along its edges is not read",
+                        ));
                 }
                 if built.unplaced {
-                    out.notes
-                        .push(
-                            SldprtLossCode::DesignSheetFlangePositionUnstated.note(format!(
-                            "{}: the outer faces of the sheet and the flange meet at the picked \
+                    out.notes.push(
+                        SldprtLossCode::DesignSheetFlangePositionUnstated.note_about(
+                            &features[at].id,
+                            "the outer faces of the sheet and the flange meet at the picked \
                              edge, and the flange angle is not 90 degrees; the design states no \
                              bend position",
-                            features[at].id
-                        )),
-                        );
+                        ),
+                    );
                 }
                 if !built.unclassed.is_empty() {
-                    out.notes
-                        .push(SldprtLossCode::DesignSheetFlangeSheetAssumed.note(format!(
+                    out.notes.push(
+                        SldprtLossCode::DesignSheetFlangeSheetAssumed
+                            .note(format!(
                             "{}: the records between the wall and the flange that state no class \
                              are read as records that do not change the sheet: {}",
                             features[at].id,
                             NamedCount::of(&built.unclassed),
-                        )));
+                        ))
+                            .with_entity(features[at].id.as_str()),
+                    );
                 }
                 features[at].unstated = Some(cadmpeg_ir::topology::Unstated::Members);
                 restate_native(
