@@ -1168,9 +1168,13 @@ fn a_derived_document_keeps_nothing_stated_of_the_first() {
     let first = CadIr::empty();
     let other = unit_cube().expect("valid cube");
     let checked = Checked::of(&first, vec![finding(None, "error", Severity::Error)]);
-    let input = EncodeInput::checked(&checked).unedited().derived(&other);
+    let input = EncodeInput::checked(&checked)
+        .unedited()
+        .with_spool(&cadmpeg_core::decode::MemorySpool)
+        .derived(&other);
     assert_eq!(input.ir(), &other);
     assert!(!input.unedited);
+    assert!(input.spool.is_none());
     let plan = CoverageEncoder(ArenaCoverage::Complete)
         .plan(input)
         .unwrap();

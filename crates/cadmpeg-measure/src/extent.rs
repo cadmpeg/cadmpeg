@@ -136,7 +136,7 @@ fn piece_ranges(
         piece.t0,
         piece.t1,
         &piece.breaks(),
-        parameter_precision(chart)?,
+        parameter_precision(chart),
     )?;
     let [u, v] = found;
     Ok([
@@ -145,13 +145,13 @@ fn piece_ranges(
     ])
 }
 
-fn parameter_precision(chart: &Chart<'_>) -> Measure<[f64; 2]> {
+fn parameter_precision(chart: &Chart<'_>) -> [f64; 2] {
     if let Chart::Canal(canal) = chart {
         return canal.parameter_resolution();
     }
-    Ok(chart.domain().map_or([0.0; 2], |domain| {
+    chart.domain().map_or([0.0; 2], |domain| {
         domain.map(|[low, high]| INVERSION_PARAMETER_RESOLUTION * (high - low))
-    }))
+    })
 }
 
 pub(crate) fn parameter_ranges(

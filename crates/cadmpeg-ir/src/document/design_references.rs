@@ -5,9 +5,9 @@
 use super::{ArenaName, Model};
 use crate::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use crate::declared_measures::DeclaredTarget;
-use crate::physics::solver::{SolverTarget, SolverValue};
+use crate::drawings::Drawing;
+use crate::physics::solver::{SolverSettings, SolverTarget, SolverValue};
 use crate::pmi::{PmiDefinition, PmiDimensionKind, PmiTarget};
-use crate::presentation::PresentationLayer;
 use crate::products::RepresentationContent;
 use crate::references::InstanceTarget;
 use crate::schema::ArenaRecord;
@@ -21,161 +21,93 @@ enum Fate {
     LeftOut,
 }
 
+/// Calls `$visit` with each model arena that can read the design class, and
+/// with what leaving that class out does to one of its records. This is the
+/// one list: a record reads the design where leaving it out changes it. An
+/// arena whose records are large states that reading itself, so that none is
+/// copied to find it.
 macro_rules! for_each_design_ref_arena {
-    ($mode:ident, $model:ident, $record:ident, $visit:ident) => {{
-        $visit!("appearance_bindings", $model.appearance_bindings, |$record| {
-            $mode!(@target $record.target)
+    ($model:ident, $visit:ident) => {{
+        $visit!(
+            "appearance_bindings",
+            $model.appearance_bindings,
+            |record| { kept_if(target(&mut record.target)) }
+        );
+        $visit!("attributes", $model.attributes, |record| attribute(record));
+        $visit!("pmi", $model.pmi, |record| kept_if(scrub_pmi(record)));
+        $visit!(
+            "presentation_layers",
+            $model.presentation_layers,
+            |record| {
+                let mut changed = false;
+                record.each_item_mut(|item| changed |= target(item));
+                kept_if(changed)
+            }
+        );
+        $visit!("mass_properties", $model.mass_properties, |record| {
+            kept_if(target(&mut record.target))
         });
-        $visit!("attributes", $model.attributes, |$record| {
-            $mode!(@attribute $record)
+        $visit!("rigid_bodies", $model.rigid_bodies, |record| {
+            kept_if(target(&mut record.target))
         });
-        $visit!("pmi", $model.pmi, |$record| {
-            $mode!(@pmi $record)
+        $visit!("colliders", $model.colliders, |record| {
+            kept_if(target(&mut record.target))
         });
-        $visit!("presentation_layers", $model.presentation_layers, |$record| {
-            $mode!(@layer $record)
+        $visit!("articulations", $model.articulations, |record| {
+            let held = record.joint.take().is_some();
+            kept_if(target(&mut record.root) || held)
         });
-        $visit!("mass_properties", $model.mass_properties, |$record| {
-            $mode!(@target $record.target)
+        $visit!("solver_settings", $model.solver_settings, |record| solver(
+            record
+        ));
+        $visit!(
+            "tessellations",
+            $model.tessellations,
+            |record| kept_if(record.state.take().is_some()),
+            reads record.state.is_some()
+        );
+        $visit!("declared_measures", $model.declared_measures, |record| {
+            let state = matches!(record.target, DeclaredTarget::State(_));
+            if state {
+                record.target = DeclaredTarget::Unresolved;
+            }
+            kept_if(state)
         });
-        $visit!("rigid_bodies", $model.rigid_bodies, |$record| {
-            $mode!(@target $record.target)
-        });
-        $visit!("colliders", $model.colliders, |$record| {
-            $mode!(@target $record.target)
-        });
-        $visit!("articulations", $model.articulations, |$record| {
-            $mode!(@articulation $record)
-        });
-        $visit!("solver_settings", $model.solver_settings, |$record| {
-            $mode!(@solver $record)
-        });
-        $visit!("tessellations", $model.tessellations, |$record| {
-            $mode!(@tessellation $record)
-        });
-        $visit!("declared_measures", $model.declared_measures, |$record| {
-            $mode!(@declared_measure $record)
-        });
-        $visit!("drawings", $model.drawings, |$record| {
-            $mode!(@drawing $record)
-        });
-        $visit!("product_definitions", $model.product_definitions, |$record| {
-            $mode!(@product_definition $record)
-        });
-    }};
-}
-
-macro_rules! check_mode {
-    (@target $t:expr) => { $t.reads_design() };
-    (@attribute $r:expr) => { attribute_reads_design($r) };
-    (@pmi $r:expr) => {
-        $r.targets.iter().any(pmi_target_reads_design)
-            || pmi_definition_reads_design(&$r.definition)
-    };
-    (@layer $r:expr) => { layer_reads_design($r) };
-    (@articulation $r:expr) => { $r.root.reads_design() || $r.joint.is_some() };
-    (@solver $r:expr) => {
-        solver_target_reads_design(&$r.target)
-            || $r.values.values().any(|value| {
-                matches!(value, SolverValue::Targets { targets }
-                    if targets.iter().any(solver_target_reads_design))
-            })
-    };
-    (@tessellation $r:expr) => { $r.state.is_some() };
-    (@declared_measure $r:expr) => { matches!($r.target, DeclaredTarget::State(_)) };
-    (@drawing $r:expr) => { $r.shows().iter().any(pmi_target_reads_design) };
-    (@product_definition $r:expr) => {
-        $r.representations
-            .iter()
-            .flatten()
-            .filter_map(|representation| representation.content.as_ref())
-            .any(|content| {
-                matches!(content, RepresentationContent::Listed(listed)
-                    if !listed.features.is_empty())
-            })
-    };
-}
-
-macro_rules! strip_mode {
-    (@target $t:expr) => {
-        kept_if(target(&mut $t))
-    };
-    (@attribute $r:expr) => {
-        attribute($r)
-    };
-    (@pmi $r:expr) => {
-        kept_if(scrub_pmi($r))
-    };
-    (@layer $r:expr) => {{
-        let mut changed = false;
-        $r.each_item_mut(|item| changed |= target(item));
-        kept_if(changed)
-    }};
-    (@articulation $r:expr) => {{
-        let held = $r.joint.take().is_some();
-        kept_if(target(&mut $r.root) || held)
-    }};
-    (@solver $r:expr) => {{
-        if matches!($r.target.entity, SolverTarget::Joint { .. }) {
-            Fate::LeftOut
-        } else {
-            let mut changed = target(&mut $r.target);
-            for value in $r.values.values_mut() {
-                if let SolverValue::Targets { targets: listed } = value {
-                    let before = listed.len();
-                    listed.retain(|listed| !matches!(listed.entity, SolverTarget::Joint { .. }));
-                    changed |= listed.len() != before;
-                    changed |= targets(listed);
+        $visit!("drawings", $model.drawings, |record| drawing(record));
+        $visit!(
+            "product_definitions",
+            $model.product_definitions,
+            |record| {
+                let mut changed = false;
+                for representation in record.representations.iter_mut().flatten() {
+                    if let Some(RepresentationContent::Listed(listed)) = &mut representation.content
+                    {
+                        changed |= !listed.features.is_empty();
+                        listed.features.clear();
+                    }
                 }
+                kept_if(changed)
             }
-            kept_if(changed)
-        }
-    }};
-    (@tessellation $r:expr) => {
-        kept_if($r.state.take().is_some())
-    };
-    (@declared_measure $r:expr) => {{
-        let state = matches!($r.target, DeclaredTarget::State(_));
-        if state {
-            $r.target = DeclaredTarget::Unresolved;
-        }
-        kept_if(state)
-    }};
-    (@drawing $r:expr) => {{
-        match $r.shows_mut() {
-            None => Fate::Untouched,
-            Some(shows) => {
-                let dropped = drop_features(shows);
-                let cleared = targets(shows);
-                if dropped {
-                    $r.unstated = Some(crate::topology::Unstated::Members);
-                }
-                kept_if(dropped || cleared)
-            }
-        }
-    }};
-    (@product_definition $r:expr) => {{
-        let mut changed = false;
-        for representation in $r.representations.iter_mut().flatten() {
-            if let Some(RepresentationContent::Listed(listed)) = &mut representation.content {
-                changed |= !listed.features.is_empty();
-                listed.features.clear();
-            }
-        }
-        kept_if(changed)
+        );
     }};
 }
 
 pub(super) fn holders(model: &Model) -> Vec<(ArenaName, Vec<&str>)> {
     let mut out = Vec::new();
     macro_rules! push_arena {
-        ($name:literal, $arena:expr, |$rec:ident| $pred:expr) => {
+        ($name:literal, $arena:expr, |$rec:ident| $action:expr) => {
             if let Some(arena) = ArenaName::parse($name) {
-                out.push((arena, reading(&$arena, |$rec| $pred)));
+                out.push((arena, reading(&$arena, |$rec| $action)));
+            }
+        };
+        ($name:literal, $arena:expr, |$rec:ident| $action:expr, reads $read:expr) => {
+            if let Some(arena) = ArenaName::parse($name) {
+                let held = $arena.iter().filter(|$rec| $read);
+                out.push((arena, held.map(ArenaRecord::record_identity).collect()));
             }
         };
     }
-    for_each_design_ref_arena!(check_mode, model, record, push_arena);
+    for_each_design_ref_arena!(model, push_arena);
     out
 }
 
@@ -189,7 +121,7 @@ pub(super) fn leave_out(model: &mut Model) -> (Vec<String>, Vec<(ArenaName, Stri
     let mut kept = Vec::new();
     let mut left_out = Vec::new();
     macro_rules! strip_arena {
-        ($name:literal, $arena:expr, |$rec:ident| $action:expr) => {
+        ($name:literal, $arena:expr, |$rec:ident| $action:expr $(, reads $read:expr)?) => {
             if let Some(arena) = ArenaName::parse($name) {
                 for (id, fate) in fates(&mut $arena, |$rec| $action) {
                     match fate {
@@ -201,51 +133,20 @@ pub(super) fn leave_out(model: &mut Model) -> (Vec<String>, Vec<(ArenaName, Stri
             }
         };
     }
-    for_each_design_ref_arena!(strip_mode, model, record, strip_arena);
+    for_each_design_ref_arena!(model, strip_arena);
     (kept, left_out)
 }
 
-fn reading<T: ArenaRecord>(records: &[T], reads: impl Fn(&T) -> bool) -> Vec<&str> {
+/// The ids of the records that `leave` changes, found on a copy of each.
+fn reading<T: ArenaRecord + Clone>(
+    records: &[T],
+    mut leave: impl FnMut(&mut T) -> Fate,
+) -> Vec<&str> {
     records
         .iter()
-        .filter(|record| reads(*record))
+        .filter(|record| leave(&mut T::clone(record)) != Fate::Untouched)
         .map(ArenaRecord::record_identity)
         .collect()
-}
-
-fn solver_target_reads_design(target: &InstanceTarget<SolverTarget>) -> bool {
-    target.reads_design() || matches!(target.entity, SolverTarget::Joint { .. })
-}
-
-fn attribute_reads_design(attribute: &SourceAttribute) -> bool {
-    attribute.target.reads_design()
-        || matches!(
-            attribute.target.entity,
-            AttributeTarget::Configuration(_)
-                | AttributeTarget::Feature(_)
-                | AttributeTarget::Sketch(_)
-                | AttributeTarget::Parameter(_)
-        )
-        || attribute
-            .values
-            .iter()
-            .flatten()
-            .any(|value| matches!(value, AttributeValue::Parameter(_)))
-}
-
-fn layer_reads_design(layer: &PresentationLayer) -> bool {
-    layer.items.iter().any(InstanceTarget::reads_design)
-}
-
-fn pmi_target_reads_design(target: &InstanceTarget<PmiTarget>) -> bool {
-    target.reads_design() || matches!(target.entity, PmiTarget::Feature { .. })
-}
-
-fn pmi_definition_reads_design(definition: &PmiDefinition) -> bool {
-    definition
-        .instance_targets()
-        .into_iter()
-        .any(pmi_target_reads_design)
 }
 
 fn fates<T: ArenaRecord>(
@@ -297,6 +198,34 @@ fn attribute(attribute: &mut SourceAttribute) -> Fate {
         }
     }
     kept_if(changed)
+}
+
+fn solver(settings: &mut SolverSettings) -> Fate {
+    if matches!(settings.target.entity, SolverTarget::Joint { .. }) {
+        return Fate::LeftOut;
+    }
+    let mut changed = target(&mut settings.target);
+    for value in settings.values.values_mut() {
+        if let SolverValue::Targets { targets: listed } = value {
+            let before = listed.len();
+            listed.retain(|listed| !matches!(listed.entity, SolverTarget::Joint { .. }));
+            changed |= listed.len() != before;
+            changed |= targets(listed);
+        }
+    }
+    kept_if(changed)
+}
+
+fn drawing(drawing: &mut Drawing) -> Fate {
+    let Some(shows) = drawing.shows_mut() else {
+        return Fate::Untouched;
+    };
+    let dropped = drop_features(shows);
+    let cleared = targets(shows);
+    if dropped {
+        drawing.unstated = Some(crate::topology::Unstated::Members);
+    }
+    kept_if(dropped || cleared)
 }
 
 fn scrub_pmi(annotation: &mut crate::pmi::PmiAnnotation) -> bool {

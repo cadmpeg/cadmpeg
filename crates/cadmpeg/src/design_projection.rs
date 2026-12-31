@@ -21,7 +21,9 @@ use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::evaluation::Evaluation;
 use cadmpeg_ir::design::expr::{print, ExprError, Expression, ExpressionToken};
-use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily, StoredOrigin};
+use cadmpeg_ir::design::feature::{
+    Feature, FeatureDefinition, FeatureOperation, OperationFamily, StoredOrigin,
+};
 use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, FeatureId, ParameterId};
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
@@ -61,13 +63,15 @@ pub(crate) struct ProjectedFeature<'a> {
 }
 
 impl ProjectedFeature<'_> {
-    pub(crate) fn operation(&self) -> &FeatureOperation {
+    pub(crate) fn definition(&self) -> &FeatureDefinition {
         self.configured
             .as_ref()
             .and_then(|state| state.definition.as_ref())
-            .map_or(&self.feature.definition.operation, |definition| {
-                &definition.operation
-            })
+            .unwrap_or(&self.feature.definition)
+    }
+
+    pub(crate) fn operation(&self) -> &FeatureOperation {
+        &self.definition().operation
     }
 
     pub(crate) fn name(&self) -> Option<&str> {

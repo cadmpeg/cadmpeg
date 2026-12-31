@@ -12,9 +12,7 @@ use cadmpeg_core::text::NonBlankString;
 use crate::validate::design::ops::picks::{self, Class};
 use cadmpeg_ir::design::dimension::{Dimension, ParamRef, ParameterRef, RefTarget};
 use cadmpeg_ir::design::ids::ToolId;
-use cadmpeg_ir::design::names::NameKind;
 use cadmpeg_ir::design::parameter::ParameterValue;
-use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::process::cycle::{Cycle, CycleKind, ProbeTarget};
 use cadmpeg_ir::process::limits::{HeightFrom, HeightRole, RadialLimit, RadiusFrom, RadiusRole};
 use cadmpeg_ir::process::operation::{
@@ -824,15 +822,15 @@ fn check_tool_axis(operation: &Operation, findings: &mut Vec<Finding>) {
             (plane, true, "`in_plane.plane`", "a plane")
         }
         Some(ToolAxisControl::ThroughLine { line }) => {
-            admits = is_line;
+            admits = picks::is_line;
             (line, true, "`through_line.line`", "a line")
         }
         Some(ToolAxisControl::NormalToSurface { surfaces }) => {
-            admits = holds_faces;
+            admits = picks::holds_faces;
             (surfaces, false, "`normal_to_surface.surfaces`", "a face")
         }
         Some(ToolAxisControl::AlongRuling { surfaces }) => {
-            admits = holds_faces;
+            admits = picks::holds_faces;
             (surfaces, false, "`along_ruling.surfaces`", "a face")
         }
         Some(ToolAxisControl::Native(_)) | None => return,
@@ -869,28 +867,6 @@ fn check_tool_axis(operation: &Operation, findings: &mut Vec<Finding>) {
             ),
         );
     }
-}
-
-const fn is_line(class: Class) -> bool {
-    matches!(
-        class,
-        Class::Name(NameKind::Edge | NameKind::Curve)
-            | Class::Datum
-            | Class::SketchFrame
-            | Class::SketchEntity
-            | Class::SpatialSketchEntity
-            | Class::Principal(
-                PrincipalEntity::XAxis | PrincipalEntity::YAxis | PrincipalEntity::ZAxis
-            )
-    )
-}
-
-const fn holds_faces(class: Class) -> bool {
-    picks::is_plane(class)
-        || matches!(
-            class,
-            Class::Name(NameKind::Body) | Class::FeatureResult | Class::SketchRegion
-        )
 }
 
 fn check_wcs(holder: &str, wcs: &Wcs, findings: &mut Vec<Finding>) {

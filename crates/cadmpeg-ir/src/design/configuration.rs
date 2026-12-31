@@ -103,52 +103,6 @@ pub fn replaced(held: &[&Arrangement], arrangement: &Arrangement) -> bool {
     held.iter().any(|existing| existing.replaces(arrangement))
 }
 
-/// Resolves whether `feature` is suppressed: `own` override if stated, else
-/// the feature's literal suppression or the Boolean cache of its bound
-/// parameter (complemented for `Negated`). `None` where neither states it or
-/// the cache is not known.
-///
-/// # Errors
-///
-/// Returns the error from `boolean`.
-pub fn suppressed_in<E>(
-    feature: &super::feature::Feature,
-    own: Option<bool>,
-    mut boolean: impl FnMut(&ParameterId) -> Result<Option<bool>, E>,
-) -> Result<Option<bool>, E> {
-    if let Some(own) = own {
-        return Ok(Some(own));
-    }
-    let Some(dimension) = &feature.suppressed else {
-        return Ok(None);
-    };
-    let Some((parameter, negated)) = dimension.binding() else {
-        return Ok(dimension.literal());
-    };
-    Ok(boolean(parameter)?.and_then(|value| {
-        super::dimension::Dimension::<bool>::from_cache(
-            &super::parameter::ParameterValue::Boolean(value),
-            negated,
-        )
-        .ok()
-    }))
-}
-
-/// Picks the first stated `suppressed` override from `overrides` and resolves
-/// `feature`'s suppression via [`suppressed_in`].
-///
-/// # Errors
-///
-/// Returns the error from `boolean`.
-pub fn suppressed_in_overrides<'a, E>(
-    feature: &super::feature::Feature,
-    overrides: impl IntoIterator<Item = &'a FeatureStateOverride>,
-    boolean: impl FnMut(&ParameterId) -> Result<Option<bool>, E>,
-) -> Result<Option<bool>, E> {
-    let own = overrides.into_iter().find_map(|state| state.suppressed);
-    suppressed_in(feature, own, boolean)
-}
-
 /// Collects the arrangements in force from `chain` followed by `base`, keeping
 /// each arrangement not replaced by an earlier one.
 pub fn active_arrangements<'a>(
@@ -445,6 +399,63 @@ pub struct Overrides {
     /// its scope spans, keyed by definition.
     #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
     pub definitions: BTreeMap<ProductDefinitionId, DefinitionOverride>,
+}
+
+impl Overrides {
+    /// What each of `levels`, nearest first, states for the feature (§5.11).
+    pub fn feature_states<'a>(
+        levels: impl Iterator<Item = &'a Self> + Clone,
+        feature: &'a FeatureId,
+    ) -> impl Iterator<Item = &'a FeatureStateOverride> + Clone {
+        levels.filter_map(move |level| level.features.get(feature))
+    }
+}
+
+/// The override of the parameter at the nearest of `levels` that states one.
+#[must_use]
+pub fn nearest_parameter<'a>(
+    levels: impl IntoIterator<Item = &'a BTreeMap<ParameterId, ParameterOverride>>,
+    parameter: &ParameterId,
+) -> Option<&'a ParameterOverride> {
+    levels.into_iter().find_map(|level| level.get(parameter))
+}
+
+/// The expression of the nearest of `levels` whose override of the parameter
+/// states one.
+#[doc(hidden)]
+#[must_use]
+pub fn nearest_expression<'a>(
+    levels: impl IntoIterator<Item = &'a BTreeMap<ParameterId, ParameterOverride>>,
+    parameter: &ParameterId,
+) -> Option<&'a Expression> {
+    levels
+        .into_iter()
+        .find_map(|level| level.get(parameter)?.expression.as_ref())
+}
+
+/// Where a parameter's cache finds the records it reads.
+#[doc(hidden)]
+pub trait ParameterLookup<'a> {
+    fn parameter(&self, id: &ParameterId) -> Option<&'a DesignParameter>;
+
+    fn program(&self, id: &ParameterProgramId) -> Option<&'a ParameterProgram>;
+
+    /// The cache of `record` under the parameter overrides `levels`, nearest
+    /// first, where `stated` says what the levels state (§5.13).
+    fn cache_over(
+        &self,
+        record: &'a DesignParameter,
+        levels: impl Iterator<Item = &'a BTreeMap<ParameterId, ParameterOverride>> + Clone,
+        stated: Stated,
+    ) -> Option<&'a ParameterValue> {
+        ParameterCaches::new(
+            stated,
+            &|target| nearest_parameter(levels.clone(), target),
+            &|target| self.parameter(target),
+            &|program| self.program(program),
+        )
+        .of(record)
+    }
 }
 
 /// A configuration's own values of a definition's identity fields. A `None`

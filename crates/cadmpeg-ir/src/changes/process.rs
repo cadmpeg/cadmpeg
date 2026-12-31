@@ -17,7 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::caches::{first_by, first_places, parameter_levels, settle, Attempt};
-use crate::design::configuration::Stated;
+use crate::design::configuration::{ParameterLookup, Stated};
 use crate::design::dimension::{Dimension, ParamRef, RefTarget};
 use crate::design::evaluation::EvaluationStatus;
 use crate::design::expr_eval::cache_value;
@@ -95,14 +95,11 @@ impl Order {
         let mut order = Self::default();
         for setup in &ir.process.setups {
             let mut found = Vec::new();
-            let mut stack: Vec<&Step> = setup.steps.iter().rev().collect();
-            while let Some(step) = stack.pop() {
-                match step {
-                    Step::Operation(operation) => found.push(operation.clone()),
-                    Step::Folder { steps, .. } => stack.extend(steps.iter().rev()),
-                    Step::Function(_) => {}
+            Step::visit_all(&setup.steps, |step| {
+                if let Step::Operation(operation) = step {
+                    found.push(operation.clone());
                 }
-            }
+            });
             let mut pending = found.clone();
             while let Some(operation) = pending.pop() {
                 if order.setup_of.contains_key(&operation) {
@@ -279,7 +276,7 @@ impl CadIr {
                             let chain = self.chain_of(configuration)?;
                             let cache = records.cache_over(
                                 held,
-                                &parameter_levels(&chain),
+                                parameter_levels(&chain).into_iter(),
                                 Stated::of(&chain),
                             )?;
                             cache_value(held.kind.as_ref()?, cache)

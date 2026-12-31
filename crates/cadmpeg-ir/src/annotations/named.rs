@@ -18,10 +18,7 @@ pub fn deltas(ir: &CadIr) -> impl Iterator<Item = (&str, &Topology)> {
 pub(crate) fn delta_records(ir: &CadIr) -> BTreeSet<(&str, &str)> {
     deltas(ir)
         .flat_map(|(qualifier, records)| {
-            records
-                .identities()
-                .into_iter()
-                .map(move |record| (qualifier, record))
+            records.identities().map(move |record| (qualifier, record))
         })
         .collect()
 }
@@ -33,7 +30,7 @@ pub fn delta_records_map(
     let mut map: HashMap<&str, HashSet<&str, FastBuildHasher>, FastBuildHasher> =
         HashMap::default();
     for (qualifier, records) in deltas(ir) {
-        let ids = records.identities();
+        let ids: Vec<_> = records.identities().collect();
         let set = map.entry(qualifier).or_insert_with(|| {
             HashSet::with_capacity_and_hasher(ids.len(), FastBuildHasher::default())
         });

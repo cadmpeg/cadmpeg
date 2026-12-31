@@ -10,6 +10,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::convert::Infallible;
 
 use cadmpeg_ir::design::configuration::Arrangement;
 use cadmpeg_ir::design::container::Container;
@@ -75,18 +76,12 @@ impl<'a> Reading<'a> {
     /// Whether a feature is suppressed; `None` where that is a dimension
     /// that is not literal (§10, Bounded values), or is not known.
     pub(super) fn suppressed(self, index: &DesignIndex<'a>, feature: &Feature) -> Option<bool> {
-        let overrides =
+        let states =
             index
                 .records
                 .feature_overrides(&feature.id, self.configuration, self.arrangement)?;
-        cadmpeg_ir::design::configuration::suppressed_in_overrides::<std::convert::Infallible>(
-            feature,
-            overrides,
-            |_| Ok(None),
-        )
-        .ok()
-        .flatten()
-        .or_else(|| feature.suppressed.is_none().then_some(false))
+        let Ok(stated) = feature.suppressed_under(states, |_| Ok::<_, Infallible>(None));
+        stated.or_else(|| feature.suppressed.is_none().then_some(false))
     }
 }
 

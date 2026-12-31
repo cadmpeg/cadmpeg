@@ -112,7 +112,7 @@ use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::evaluation::{
-    BaseChain, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
+    removed_bodies, BaseChain, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily, StoredOrigin};
 use cadmpeg_ir::design::ids::EvaluationId;
@@ -132,6 +132,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{BodyId, Identity, OccurrenceId, ProductDefinitionId, UnknownId};
 use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::native::{native_record_id, NativeToken};
+use cadmpeg_ir::queries::entities::{overlay, overlay_records};
 #[cfg(test)]
 use cadmpeg_ir::queries::state_view::ResolvedStateView;
 use cadmpeg_ir::report::loss::LossNote;
@@ -3405,10 +3406,8 @@ fn earlier_states_deferred<'a>(
                     DeferredItem::Stepped(step) => {
                         for change in &step.delta.changes {
                             if let Some(delta) = change.delta_ref(arena) {
-                                for removed in &delta.removed {
-                                    if let RecordRef::Body(body) = removed {
-                                        held.remove(body);
-                                    }
+                                for body in removed_bodies(&delta.removed) {
+                                    held.remove(body);
                                 }
                             }
                         }
@@ -4144,10 +4143,8 @@ impl WalkBackend for EagerBackend<'_> {
             |observe, held, counted| {
                 for evaluation in evaluations {
                     if let Some(content) = &evaluation.content {
-                        for removed in &content.delta.removed {
-                            if let RecordRef::Body(body) = removed {
-                                held.remove(body);
-                            }
+                        for body in content.delta.removed_bodies() {
+                            held.remove(body);
                         }
                         let inserted = content.delta.records.bodies.iter().map(|body| &body.id);
                         held.extend(inserted.filter(counted));
@@ -7779,29 +7776,6 @@ fn targets(
     (out, items)
 }
 
-fn fold_arena<T, C: ?Sized>(
-    out: &mut Vec<T>,
-    mut next: Vec<T>,
-    removed_ids: &FastSet<&str>,
-    ctx: &C,
-    id: impl for<'a> Fn(&'a T, &'a C) -> &'a str,
-) {
-    if !removed_ids.is_empty() {
-        out.retain(|item| !removed_ids.contains(id(item, ctx)));
-    }
-    if !next.is_empty() {
-        if !out.is_empty() {
-            let written: FastSet<&str> = next.iter().map(|item| id(item, ctx)).collect();
-            out.retain(|item| !written.contains(id(item, ctx)));
-        }
-        if out.is_empty() {
-            *out = std::mem::take(&mut next);
-        } else {
-            out.append(&mut next);
-        }
-    }
-}
-
 fn extend_removed(out: &mut Vec<RecordRef>, next: Vec<RecordRef>) {
     if next.is_empty() {
         return;
@@ -7825,18 +7799,9 @@ fn fold_deltas(deltas: impl IntoIterator<Item = StateDelta>) -> StateDelta {
     };
     for next in iter {
         let removed_ids: FastSet<&str> = next.removed.iter().map(RecordRef::id).collect();
-        macro_rules! overlay {
-            ($($field:ident $arm:ident),*) => {$(
-                fold_arena(
-                    &mut out.records.$field,
-                    next.records.$field,
-                    &removed_ids,
-                    &(),
-                    |item, ()| item.record_identity(),
-                );
-            )*};
-        }
-        topology_arenas!(overlay);
+        overlay(&mut out.records, next.records, &|id| {
+            removed_ids.contains(id)
+        });
         extend_removed(&mut out.removed, next.removed);
     }
     out
@@ -7854,18 +7819,18 @@ fn fold_compact_deltas<'a>(
     out.referenced = None;
     for next in iter {
         let removed_ids: FastSet<&str> = next.removed.iter().map(RecordRef::id).collect();
-        macro_rules! overlay {
+        macro_rules! fold {
             ($($field:ident $arm:ident),*) => {$(
-                fold_arena(
+                overlay_records(
                     &mut out.records.$field,
                     next.records.$field.clone(),
-                    &removed_ids,
+                    &|id| removed_ids.contains(id),
                     global.$field.as_slice(),
                     |edit, arena| edit.resolve(arena).record_identity(),
                 );
             )*};
         }
-        topology_arenas!(overlay);
+        topology_arenas!(fold);
         extend_removed(&mut out.removed, next.removed.clone());
     }
     out
@@ -8328,13 +8293,8 @@ pub(super) trait TopologyIdView<'a> {
 }
 
 impl<'a> TopologyIdView<'a> for &'a Topology {
-    fn for_each_id(self, mut f: impl FnMut(&'a str)) {
-        macro_rules! run {
-            ($($field:ident $arm:ident),*) => {
-                $(for record in &self.$field { f(record.record_identity()); })*
-            };
-        }
-        topology_arenas!(run);
+    fn for_each_id(self, f: impl FnMut(&'a str)) {
+        self.identities().for_each(f);
     }
 }
 

@@ -15,9 +15,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::Literal;
-use crate::design::configuration::{
-    ArrangementRef, DesignConfiguration, ParameterOverride, Stated,
-};
+use crate::design::configuration::ParameterLookup;
+use crate::design::configuration::{DesignConfiguration, ParameterOverride, Stated};
 use crate::design::dimension::{ParameterRef, RefTarget};
 use crate::design::evaluation::EvaluationStatus;
 use crate::design::expr::{print, Expression, ExpressionToken, Neutral, Node as ExprNode};
@@ -28,8 +27,9 @@ use crate::design::expr_eval::{
 use crate::design::feature::FeatureDefinition;
 use crate::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use crate::design::parameter::{FitDeviations, ParameterDefinition, ParameterValue, Tolerance};
-use crate::design::refs::{ConfigurationRef, Member};
+use crate::design::refs::Member;
 use crate::design::scope::DesignScope;
+use crate::design::selection::{OccurrencePath, PathStep, StepRef};
 use crate::design::units::ValueKind;
 use crate::ids::OccurrenceId;
 use crate::queries::history::{
@@ -205,13 +205,13 @@ impl CadIr {
         }
     }
 
-    /// The cache of a prototype parameter in an occurrence of `scope` whose
-    /// own parameter overrides are `entries`: the value `entries` holds, else
-    /// the value in the configuration of its scope that the occurrence uses,
-    /// and then in the arrangements in force there, of each kind the one the
-    /// occurrence names where it names one (§5.1, §5.11, §5.13). `None` where
-    /// the occurrence uses a configuration or an arrangement that the
-    /// parameter's scope does not hold.
+    /// The cache of a parameter that an override of an occurrence of `scope`
+    /// reads, where the occurrence's own parameter overrides are `entries`.
+    /// A parameter of the part in force for the occurrence is read as
+    /// [`CadIr::through_cache`] reads it through that occurrence. A parameter
+    /// of another scope takes `entries`, else its cache in the active
+    /// configuration of its own scope and the arrangements in force there
+    /// (§5.11, §5.13).
     fn occurrence_cache(
         &self,
         records: &ParameterRecords<'_>,
@@ -221,43 +221,22 @@ impl CadIr {
         entries: &ParameterOverrides,
     ) -> Option<Value> {
         let record = records.parameter(parameter)?;
-        let prototype = &record.scope;
-        let configuration = match self.occurrence_configuration(scope, occurrence).ok()? {
-            None => self.active_configuration_of(prototype).ok()?.cloned(),
-            Some(ConfigurationRef::Local(configuration)) => {
-                self.design.configurations.iter().find(|candidate| {
-                    candidate.id == configuration && &candidate.scope == prototype
-                })?;
-                Some(configuration)
-            }
-            Some(ConfigurationRef::Named(_)) => return None,
-        };
-        let mut in_force = Vec::new();
-        for named in &scope.occurrences.get(occurrence)?.arrangements {
-            let ArrangementRef::Local(id) = named else {
-                return None;
-            };
-            in_force.push(
-                self.design
-                    .arrangements
-                    .iter()
-                    .find(|candidate| &candidate.id == id && &candidate.scope == prototype)?,
-            );
+        let path = OccurrencePath(vec![PathStep::new(StepRef::Occurrence(occurrence.clone()))]);
+        if self.places(&path, Some(scope), &record.scope).ok()? {
+            let cache = self
+                .reached_cache(records, record, &path, Some(entries), Some(scope))
+                .ok()??;
+            return cache_value(record.kind.as_ref()?, cache);
         }
-        let own = in_force.len();
-        for arrangement in self
+        let active = self.active_configuration_of(&record.scope).ok()?;
+        let arrangements = self
             .design
-            .arrangements_in_force(prototype, configuration.as_ref())
-            .ok()?
-        {
-            if !crate::design::configuration::replaced(&in_force[..own], arrangement) {
-                in_force.push(arrangement);
-            }
-        }
-        let chain = self.chain_of(configuration.as_ref())?;
+            .arrangements_in_force(&record.scope, active)
+            .ok()?;
+        let chain = self.chain_of(active)?;
         let mut levels = vec![entries];
         levels.extend(
-            in_force
+            arrangements
                 .iter()
                 .map(|arrangement| &arrangement.overrides.parameters),
         );
@@ -265,7 +244,7 @@ impl CadIr {
         let stated = Stated {
             anything: true,
             occurrences: Stated::of(&chain).occurrences
-                || in_force
+                || arrangements
                     .iter()
                     .any(|arrangement| !arrangement.overrides.occurrences.is_empty()),
         };
@@ -709,7 +688,7 @@ fn cache_over_levels(
     let record = records.parameter(parameter)?;
     cache_value(
         record.kind.as_ref()?,
-        records.cache_over(record, levels, stated)?,
+        records.cache_over(record, levels.iter().copied(), stated)?,
     )
 }
 

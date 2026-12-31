@@ -46,8 +46,8 @@ pub(in crate::validate) fn check_with_schedule(
     let mut findings = Vec::new();
     if let Some(file_keys) = closed {
         check_identity_and_order(&index, file_keys, &mut findings)?;
-        super::check_references(ctx, &alone, &index, &mut findings)?;
         check_typed_references(ctx, &alone, &index, &mut findings)?;
+        super::composite::check(&alone, &mut findings);
     }
     match rules {
         NestRules::Admission => {

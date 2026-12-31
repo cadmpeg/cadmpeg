@@ -5288,6 +5288,21 @@ fn model_curve_parameter_near_point_with_tolerance(
                     procedural.definition(),
                 );
             }
+            ProceduralCurveDefinition::TolerantIntersection {
+                construction: intersection,
+                parameterization: Some(parameterization),
+                ..
+            } => {
+                return tolerant_intersection_parameter_near_point(
+                    ctx,
+                    index,
+                    curve_id,
+                    (intersection, parameterization),
+                    point,
+                    seed,
+                    tolerance,
+                );
+            }
             _ => {}
         }
     }
@@ -5310,32 +5325,26 @@ fn model_curve_parameter_near_point_with_tolerance(
             ctx, index, curve_id, offset, point, seed, tolerance,
         );
     }
-    if !matches!(&curve.geometry, CurveGeometry::Procedural { .. }) {
-        let Some(seed) = FiniteReal::new(seed) else {
-            return Ok(None);
-        };
-        let Some(geometry) = curve.geometry.solved() else {
-            return Ok(None);
-        };
-        return direct_curve_parameter_near_point(ctx, geometry, point, seed, tolerance)
-            .map_err(Into::into);
-    }
-    let Some(construction) = curve.geometry.procedural_construction() else {
+    let (Some(seed), Some(geometry)) = (FiniteReal::new(seed), curve.geometry.solved()) else {
         return Ok(None);
     };
-    let Some(procedural) =
-        index.procedural_curves(construction.as_str(), crate::index::StandardIndex)
-    else {
-        return Ok(None);
-    };
-    let crate::geometry::procedural_curves::ProceduralCurveDefinition::TolerantIntersection {
-        construction: intersection,
-        parameterization: Some(parameterization),
-        ..
-    } = procedural.definition()
-    else {
-        return Ok(None);
-    };
+    direct_curve_parameter_near_point(ctx, geometry, point, seed, tolerance).map_err(Into::into)
+}
+
+/// The parameter of the point of a tolerant intersection nearest `point`. The
+/// supports give it, as they give the points of the curve; a cache does not.
+fn tolerant_intersection_parameter_near_point(
+    ctx: &DecodeContext<'_>,
+    index: &crate::index::ModelIndex<'_>,
+    curve_id: &crate::ids::CurveId,
+    (intersection, parameterization): (
+        &crate::geometry::intersection_curves::TolerantIntersectionConstruction,
+        &crate::geometry::intersection_curves::TolerantIntersectionParameterization,
+    ),
+    point: Point3,
+    seed: f64,
+    tolerance: NonNegativeLength,
+) -> Result<Option<FiniteReal>, CodecError> {
     let supports = intersection.supports();
     let own_tolerance = NonNegativeLength::from_assigned_real(intersection.tolerance());
     let admitted_tolerance = if own_tolerance.get() < tolerance.get() {
