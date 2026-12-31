@@ -161,6 +161,21 @@ pub(super) fn face_payloads(facts: &AttributeFacts) -> Vec<(u32, Vec<u32>)> {
         .collect()
 }
 
+/// Whether a `FACE_ID_2001` list of `values` words is longer than a native list: its first hop
+/// wraps the list of another face (§5).
+fn wraps_a_list(values: usize) -> bool {
+    values > *NATIVE_FACE_ID_WIDTHS.end()
+}
+
+/// The wrapped lists by owner, for a read that attaches no attributes.
+pub(super) fn wrapped_face_payloads(facts: &AttributeFacts) -> Vec<(u32, Vec<u32>)> {
+    family_values(facts, FACE_ID, FACE_FIELDS)
+        .filter_map(|(owner, values)| Some((owner, values?)))
+        .filter(|(_, values)| wraps_a_list(values.len()))
+        .map(|(owner, values)| (owner, values.to_vec()))
+        .collect()
+}
+
 pub(super) fn body_payloads(facts: &AttributeFacts) -> Vec<(u32, Vec<u32>)> {
     identity_payloads(facts, BODY_ID, BODY_FIELDS)
 }
@@ -199,7 +214,7 @@ pub(crate) fn wrapped_face_lists(
                     _ => None,
                 })
                 .collect::<Option<Vec<_>>>()?;
-            (values.len() > *NATIVE_FACE_ID_WIDTHS.end()).then(|| NativeIdentity {
+            wraps_a_list(values.len()).then(|| NativeIdentity {
                 target: face.clone(),
                 values,
             })

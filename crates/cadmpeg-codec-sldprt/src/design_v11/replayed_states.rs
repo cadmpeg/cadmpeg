@@ -85,12 +85,8 @@ fn state_records(mut brep: Brep) -> Result<DecodedState, String> {
     }
     let mut annotations = std::mem::take(&mut brep.annotations);
     annotations.retain_provenance(|_| false);
-    let wrapped = crate::brep::attrib::wrapped_face_lists(
-        &brep.attributes,
-        &brep.faces.iter().map(|face| &face.id).collect(),
-    );
     Ok(DecodedState {
-        wrapped,
+        wrapped: std::mem::take(&mut brep.wrapped_face_identities),
         bodies: brep.bodies.iter().map(|body| body.id.clone()).collect(),
         faces: std::mem::take(&mut brep.native_face_identities),
         body_identities: std::mem::take(&mut brep.native_body_identities),
