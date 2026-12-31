@@ -691,19 +691,14 @@ fn lower_characteristic_entry(ctx: &mut CharLowerCtx<'_>, entry: CharEntry<'_>) 
         let mut ann = PmiAnnotation::new(
             pmi_id.clone(),
             targets.clone(),
-            PmiDefinition::GeometricTolerance {
-                tolerance: geom_kind.clone(),
-                magnitude: Some(magnitude),
-                defined_unit: None,
-                defined_area_unit: None,
-                defined_area_second_unit: None,
+            PmiDefinition::geometric_tolerance(
+                geom_kind.clone(),
+                Some(magnitude),
                 datum_system,
+                None,
                 modifiers,
-                displacement: None,
-                maximum_upper: None,
-                composite_of: None,
                 zones,
-            },
+            ),
         );
         ann.name = name
             .or_else(|| nom.and_then(|n| n.name.as_deref()))

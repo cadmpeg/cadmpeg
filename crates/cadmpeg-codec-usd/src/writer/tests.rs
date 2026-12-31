@@ -1830,6 +1830,7 @@ fn a_rootless_assembly_writes_the_occurrences_of_its_top_definition() {
 
     let (text, report) = encode(&ir);
     assert!(text.contains("def Xform \"Placed\""), "{text}");
+    assert!(!text.contains("class \"Prototypes\""), "{text}");
     assert!(
         !report
             .losses

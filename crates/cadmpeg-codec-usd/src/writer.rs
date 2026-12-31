@@ -386,17 +386,24 @@ fn is_part_definition(definition: &ProductDefinition) -> bool {
 
 type FastMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::identity_hash::FastBuildHasher>;
 
+/// The definition that the scene stands for: the one at the top of the
+/// model. A model with several there and no root has none.
+fn root_definition(ir: &CadIr) -> Option<&ProductDefinition> {
+    match top_definitions(&ir.model).as_slice() {
+        [top] => Some(top),
+        _ => None,
+    }
+}
+
 /// The occurrence whose prim is the root prim: the one of a root definition
 /// that is more than the document.
-fn root_prim(ir: &CadIr) -> Option<Occurrence> {
-    let definition = (ir.model.product_definitions.iter())
-        .find(|definition| definition.is_root())
-        .filter(|definition| {
-            !definition.is_document_root()
-                && (definition.source_name.is_some()
-                    || definition.label.is_some()
-                    || !definition.bodies.is_empty())
-        })?;
+fn root_prim(root: Option<&ProductDefinition>) -> Option<Occurrence> {
+    let definition = root.filter(|definition| {
+        !definition.is_document_root()
+            && (definition.source_name.is_some()
+                || definition.label.is_some()
+                || !definition.bodies.is_empty())
+    })?;
     let id = OccurrenceId::mint(format!("{}:root-prim", definition.id.as_str())).ok()?;
     let mut occurrence = Occurrence::new(id, definition.id.clone(), None);
     occurrence.name = definition.name().map(str::to_owned);
@@ -727,6 +734,7 @@ impl<'ir> Writer<'ir> {
         for occurrence in &ir.model.occurrences {
             *uses.entry(&occurrence.prototype).or_default() += 1;
         }
+        let root_definition = root_definition(ir);
         let mut names = Names::default();
         let shared: BTreeMap<ProductDefinitionId, String> = ir
             .model
@@ -735,7 +743,7 @@ impl<'ir> Writer<'ir> {
             .filter(|definition| {
                 let placements = uses.get(&definition.id).copied().unwrap_or_default();
                 let unplaced = placements == 0
-                    && !definition.is_root()
+                    && root_definition.is_none_or(|root| root.id != definition.id)
                     && !matches!(definition.storage, Storage::External(_));
                 (placements > 1 || unplaced)
                     && (!definition.bodies.is_empty()
@@ -844,12 +852,7 @@ impl<'ir> Writer<'ir> {
                 (idx, positions(ir))
             }
         };
-        let root_definition = ir
-            .model
-            .product_definitions
-            .iter()
-            .find(|definition| definition.is_root());
-        let root_prim = root_prim(ir);
+        let root_prim = root_prim(root_definition);
         Ok(Self {
             ir,
             loose,
@@ -985,10 +988,7 @@ impl<'ir> Writer<'ir> {
         let roots: Vec<&Occurrence> = match (&root_prim, root_definition) {
             (Some(root), _) => vec![root],
             (None, Some(definition)) => self.owned_occurrences(definition),
-            (None, None) => top_definitions(&self.ir.model)
-                .into_iter()
-                .flat_map(|definition| self.owned_occurrences(definition))
-                .collect(),
+            (None, None) => Vec::new(),
         };
         let orphans = self
             .ir

@@ -807,22 +807,17 @@ impl Lowering<'_, '_> {
                 id.clone(),
                 name.clone(),
                 targets.clone(),
-                PmiDefinition::GeometricTolerance {
-                    tolerance: segment.kind,
-                    magnitude: None,
-                    defined_unit: None,
-                    defined_area_unit: None,
-                    defined_area_second_unit: None,
-                    datum_system: system,
-                    modifiers: segment.modifiers,
-                    displacement: None,
-                    maximum_upper: None,
-                    composite_of: previous
+                PmiDefinition::geometric_tolerance(
+                    segment.kind,
+                    None,
+                    system,
+                    previous
                         .as_ref()
                         .filter(|(earlier, _)| *earlier == kind)
                         .map(|(_, id)| id.clone()),
+                    segment.modifiers,
                     zones,
-                },
+                ),
                 ir,
             )?;
             add(&mut self.tally.lengths_omitted, 1);
