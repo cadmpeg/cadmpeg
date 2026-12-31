@@ -119,6 +119,75 @@ fn a_layer_stream_that_does_not_unframe_states_the_reason() {
     assert_a_stream_that_does_not_unframe_states_the_reason("Shared Objects");
 }
 
+#[test]
+fn framed_acis_body_without_carriers_charges_blocking_loss() {
+    use crate::test_support::{acis_stream, Sab};
+    use cadmpeg_ir::report::Severity;
+
+    let body = acis_stream(&[
+        Sab::Name("body"),
+        Sab::Ref(-1),
+        Sab::Ref(-1),
+        Sab::Ref(-1),
+        Sab::Ref(-1),
+        Sab::Ref(-1),
+        Sab::Ref(-1),
+        Sab::End,
+    ]);
+    let brep = framed(&node(&[node(&[
+        node(&[node(&[node(&[])]), record(ACIS, &body)]),
+        record(ACIS, &body),
+    ])]));
+    let result = decode(
+        &[
+            (BREP_DATA, &brep),
+            (DOCUMENT_DATA, &[]),
+            (SHAPE_DATA, &framed(&[0; 16])),
+        ],
+        &DecodeOptions::default(),
+    );
+    assert!(!result.report().geometry_transferred());
+    let found = result
+        .report()
+        .losses
+        .iter()
+        .find(|loss| loss.code.local_code() == "geometry.framed-without-carriers")
+        .unwrap_or_else(|| {
+            panic!(
+                "expected geometry.framed-without-carriers loss, got {:?}",
+                result.report().losses
+            )
+        });
+    assert_eq!(found.severity, Severity::Blocking);
+}
+
+#[test]
+fn empty_parasolid_transmit_does_not_charge_framed_without_carriers() {
+    const PARASOLID: u32 = 0x8000_0002;
+    let empty = crate::test_support::parasolid_record(
+        ": TRANSMIT FILE created by modeller version 3401176",
+        0,
+    );
+    let brep = framed(&node(&[node(&[
+        node(&[node(&[node(&[])]), record(PARASOLID, &empty)]),
+        record(PARASOLID, &empty),
+    ])]));
+    let result = decode(
+        &[
+            (BREP_DATA, &brep),
+            (DOCUMENT_DATA, &[]),
+            (SHAPE_DATA, &framed(&[0; 16])),
+        ],
+        &DecodeOptions::default(),
+    );
+    assert!(!result.report().geometry_transferred());
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .all(|loss| loss.code.local_code() != "geometry.framed-without-carriers"));
+}
+
 /// `bytes` with the first two data sectors of the stream of `length` bytes
 /// exchanged in place and in the table, so that its chain is not contiguous.
 fn fragmented(mut bytes: Vec<u8>, content: &[u8]) -> Vec<u8> {
@@ -173,4 +242,32 @@ fn a_spare_stream_whose_joined_copy_has_no_budget_is_given_up_with_its_digest() 
         .retained_records()
         .values()
         .any(|record| record.sha256() == digest && record.data().is_none()));
+}
+
+#[test]
+fn malformed_view_metainfo_and_hsf_streams_stay_pending_with_reason() {
+    for (stream, bad) in [
+        ("View", &[1_u8, 6, 0, 0][..]),
+        ("MetaInfo", &[45_u8, 0, 0, 0][..]),
+        ("HSF", &[11_u8, 0, 0, 0][..]),
+    ] {
+        let result = decode(
+            &[
+                (BREP_DATA, &one_part()),
+                (DOCUMENT_DATA, &[]),
+                (SHAPE_DATA, &framed(&[0; 16])),
+                (stream, bad),
+            ],
+            &DecodeOptions::default(),
+        );
+        assert_eq!(result.ir().geometry.bodies.len(), 1);
+        let messages = pending(&result, stream);
+        let [message] = messages.as_slice() else {
+            panic!("expected one loss for `{stream}`: {messages:?}");
+        };
+        assert!(
+            message.contains(" is not decoded: "),
+            "expected fail-closed reason for `{stream}`, got: {message}"
+        );
+    }
 }

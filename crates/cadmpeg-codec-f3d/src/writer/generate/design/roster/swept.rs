@@ -5,9 +5,13 @@
 //! persistent selection identities, the profile selection, and the tracked
 //! results of the side faces and the body.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::CodecError;
 
-use super::super::base_feature::{timestamp_table, DURATION, EPOCH};
+use super::super::base_feature::{
+    timestamp_table, Dependency, COMPONENT_EDGE, DURATION, EDGE, EPOCH, SKETCH_EDGE,
+};
 use super::super::extrude::profile::ProfileLoop;
 use super::super::frames::DesignRecords;
 use super::super::history::NULL_STATE;
@@ -33,12 +37,89 @@ const HOLE_SENSE: u32 = u32::MAX;
 /// profile selection's is the next (f3d.md §3.1, "Persistent selection
 /// identities": consecutive).
 pub(super) const FIRST_SELECTION_IDENTITY: u64 = 4;
+pub(super) const SECOND_SELECTION_IDENTITY: u64 = FIRST_SELECTION_IDENTITY + 1;
 const FIRST_SIDE_KEY: u64 = 3;
 
 pub(super) fn open_curve_entry(regions: u32) -> String {
     format!(
         "record {regions} (the profile loops list no piece of a sketch curve that ends inside the profile region, f3d-open-items.md DR-654)"
     )
+}
+
+pub(super) fn allocate_stamped(
+    take: &mut impl FnMut(TypeRow) -> Result<u32, CodecError>,
+    row: TypeRow,
+) -> Result<(u32, u32, u32), CodecError> {
+    Ok((
+        take(row)?,
+        take(types::RECORD_TIMESTAMPS)?,
+        take(types::ITEM_TAIL_COMPANION)?,
+    ))
+}
+
+pub(super) fn profile_has_arc(ctx: &Context<'_>, sketch: usize, profile: &[ProfileLoop]) -> bool {
+    profile.iter().any(|profile_loop| {
+        profile_loop.entries.iter().any(|entry| {
+            ctx.sketches
+                .get(sketch)
+                .and_then(|sketch| sketch.curves.get(entry.curve))
+                .is_some_and(|curve| matches!(curve.geometry, CurveGeometry::Arc { .. }))
+        })
+    })
+}
+
+pub(super) struct SweptTopology {
+    pub(super) scope: u32,
+    pub(super) start: u32,
+    pub(super) selections: Vec<(u32, u32)>,
+    pub(super) param_owners: Vec<u32>,
+    pub(super) param_ids: Vec<u32>,
+}
+
+impl SweptTopology {
+    pub(super) fn owners(&self, sort: bool) -> Vec<u32> {
+        let mut owners = Vec::new();
+        for &(group, selection) in &self.selections {
+            owners.extend([group, selection]);
+        }
+        owners.extend(&self.param_owners);
+        owners.push(self.start);
+        if sort {
+            owners.sort_unstable();
+        }
+        owners.push(self.scope);
+        owners
+    }
+
+    pub(super) fn context_members(&self) -> Vec<u32> {
+        let mut members = Vec::new();
+        for &(group, selection) in &self.selections {
+            members.extend([selection, group]);
+        }
+        members.extend(&self.param_owners);
+        members.extend([self.start, self.scope]);
+        members
+    }
+
+    pub(super) fn dependencies(&self, component: u32, profile: u32) -> Vec<Dependency> {
+        let mut inputs = vec![(
+            self.scope,
+            vec![(component, COMPONENT_EDGE), (self.start, EDGE)],
+        )];
+        for &(group, selection) in &self.selections {
+            inputs.push((group, vec![(selection, EDGE)]));
+            inputs.push((selection, vec![(profile, SKETCH_EDGE)]));
+        }
+        inputs.push((
+            self.start,
+            self.selections
+                .iter()
+                .map(|&(g, _)| (g, EDGE))
+                .chain(self.param_owners.iter().map(|&p| (p, EDGE)))
+                .collect(),
+        ));
+        inputs
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -54,10 +135,11 @@ impl ScopeRecords {
         take: &mut impl FnMut(TypeRow) -> Result<u32, CodecError>,
         row: TypeRow,
     ) -> Result<Self, CodecError> {
+        let (record, stamps, companion) = allocate_stamped(take, row)?;
         Ok(Self {
-            record: take(row)?,
-            stamps: take(types::RECORD_TIMESTAMPS)?,
-            companion: take(types::ITEM_TAIL_COMPANION)?,
+            record,
+            stamps,
+            companion,
             tracked: take(types::TRACKED_RESULTS)?,
         })
     }
@@ -75,10 +157,11 @@ impl GroupRecords {
     pub(super) fn allocate(
         take: &mut impl FnMut(TypeRow) -> Result<u32, CodecError>,
     ) -> Result<Self, CodecError> {
+        let (record, stamps, companion) = allocate_stamped(take, types::OPERAND_GROUP)?;
         Ok(Self {
-            record: take(types::OPERAND_GROUP)?,
-            stamps: take(types::RECORD_TIMESTAMPS)?,
-            companion: take(types::ITEM_TAIL_COMPANION)?,
+            record,
+            stamps,
+            companion,
             wrapper: take(types::PLACEMENT_TRACKING_FLAG)?,
         })
     }
@@ -97,10 +180,11 @@ impl StartRecords {
         take: &mut impl FnMut(TypeRow) -> Result<u32, CodecError>,
         row: TypeRow,
     ) -> Result<Self, CodecError> {
+        let (record, stamps, companion) = allocate_stamped(take, row)?;
         Ok(Self {
-            record: take(row)?,
-            stamps: take(types::RECORD_TIMESTAMPS)?,
-            companion: take(types::ITEM_TAIL_COMPANION)?,
+            record,
+            stamps,
+            companion,
             identity: take(types::SELECTION_IDENTITY)?,
         })
     }
@@ -119,10 +203,11 @@ impl SelectionRecords {
     pub(super) fn allocate(
         take: &mut impl FnMut(TypeRow) -> Result<u32, CodecError>,
     ) -> Result<Self, CodecError> {
+        let (record, stamps, companion) = allocate_stamped(take, types::PROFILE_SELECTION)?;
         Ok(Self {
-            record: take(types::PROFILE_SELECTION)?,
-            stamps: take(types::RECORD_TIMESTAMPS)?,
-            companion: take(types::ITEM_TAIL_COMPANION)?,
+            record,
+            stamps,
+            companion,
             regions: take(types::PROFILE_REGIONS)?,
             identity: take(types::SELECTION_IDENTITY)?,
         })
@@ -493,7 +578,7 @@ impl<'a> Swept<'a> {
         }
         out.u32(0);
         out.header(&classes.object, records.regions).zeros(8);
-        self.identity(out, records.identity, FIRST_SELECTION_IDENTITY + 1)
+        self.identity(out, records.identity, SECOND_SELECTION_IDENTITY)
     }
 
     fn curve_entry(
@@ -534,16 +619,24 @@ impl<'a> Swept<'a> {
         let classes = &self.classes;
         let tracked = self.scope.tracked;
         let sides = count(records.sides.len())?;
+        let tracked_count = sides
+            .checked_add(1)
+            .ok_or_else(|| CodecError::NotImplemented("tracked result count overflow".into()))?;
         out.record(&classes.tracked, tracked)
             .zeros(10)
-            .u32(sides + 1);
+            .u32(tracked_count);
         for (key, [entry, _]) in (FIRST_SIDE_KEY..).zip(&records.sides) {
             out.reference(*entry).u64(key);
         }
-        let body_key = FIRST_SIDE_KEY + u64::from(sides);
+        let body_key = FIRST_SIDE_KEY
+            .checked_add(u64::from(sides))
+            .ok_or_else(|| CodecError::NotImplemented("tracked result key overflow".into()))?;
+        let next_key = body_key
+            .checked_add(1)
+            .ok_or_else(|| CodecError::NotImplemented("tracked result key overflow".into()))?;
         out.reference(records.body)
             .u64(body_key)
-            .u64(body_key + 1)
+            .u64(next_key)
             .header(&classes.object, tracked)
             .zeros(9);
         for ((profile_loop, position), [entry, curve]) in entries.into_iter().zip(&records.sides) {
@@ -577,17 +670,23 @@ impl<'a> Swept<'a> {
         let mut sorted = tokens.iter().map(String::as_str).collect::<Vec<_>>();
         sorted.sort_unstable();
         let text = sorted.concat();
+        let offset_count = sorted
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| CodecError::NotImplemented("Design run exceeds u32".into()))?;
         out.record(&classes.body, records.body)
             .zeros(11)
             .lp_utf16(&self.node_guid)?
             .u32(0)
             .u32(1)
             .lp_ascii(&text)?
-            .u32(count(sorted.len() + 1)?);
-        let mut offset = 0usize;
+            .u32(count(offset_count)?);
+        let mut offset = 0_usize;
         for token in &sorted {
             out.u32(count(offset)?);
-            offset += token.len();
+            offset = offset
+                .checked_add(token.len())
+                .ok_or_else(|| CodecError::NotImplemented("token offset overflow".into()))?;
         }
         out.u32(count(offset)?)
             .u64(self.identity)
@@ -614,8 +713,24 @@ impl<'a> Swept<'a> {
         if matches!(curve.geometry, CurveGeometry::Circle { .. }) {
             return Ok([Vec::new(), Vec::new()]);
         }
-        let before = ring[(position + ring.len() - 1) % ring.len()].curve;
-        let after = ring[(position + 1) % ring.len()].curve;
+        let before_index = match position.checked_sub(1) {
+            Some(prev) => prev,
+            None => ring
+                .len()
+                .checked_sub(1)
+                .ok_or_else(|| CodecError::Malformed("empty profile loop".into()))?,
+        };
+        let after_index = match position.checked_add(1) {
+            Some(next) if next < ring.len() => next,
+            Some(_) => 0,
+            None => {
+                return Err(CodecError::NotImplemented(
+                    "profile loop index overflow".into(),
+                ));
+            }
+        };
+        let before = ring[before_index].curve;
+        let after = ring[after_index].curve;
         let (before, after) = (self.curve_identity(before)?, self.curve_identity(after)?);
         Ok(if profile_loop.exterior && entry.reversed {
             [vec![after], vec![before]]

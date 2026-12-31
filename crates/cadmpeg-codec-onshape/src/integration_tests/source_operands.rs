@@ -30,12 +30,7 @@ fn part_studio(fixture_name: &str, mut update: impl FnMut(&mut Value)) -> Vec<u8
 
 fn parameter_wire<'a>(wire: &'a Value, native: &str) -> &'a Value {
     let id = id("parameter", native);
-    wire["design"]["parameters"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|parameter| parameter["id"] == id)
-        .unwrap_or_else(|| panic!("{id} has no design parameter"))
+    cadmpeg_test_support::wire::row(&wire["design"]["parameters"], "id", &id)
 }
 
 fn parameter_loss(result: &cadmpeg_ir::codec::DecodeResult, key: &str, subject: &str) -> bool {

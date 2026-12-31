@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Edge-identity operands, edge operands and the resolved axis they carry.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
@@ -15,8 +16,8 @@ use crate::records::mesh::DesignRelaxedGuidText;
 use crate::records::recipes::DesignAxis;
 use crate::records::references::DesignClassTag;
 use cadmpeg_ir::ids::FaceId;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::FiniteVector3;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::FiniteVector3;
 use serde::Deserialize;
 use serde::Serialize;
 use std::num::NonZeroU32;
@@ -41,7 +42,8 @@ impl DesignEdgeIdentityLayout {
     }
 
     pub fn local_id_offset(self) -> u64 {
-        self.marker_offset() + 1
+        let marker = self.marker_offset();
+        marker.checked_add(1).unwrap_or(marker)
     }
 
     pub fn is_compact(self) -> bool {
@@ -99,44 +101,13 @@ pub struct DesignEdgeIdentityOperand {
 
 impl Serialize for DesignEdgeIdentityOperand {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct WireRef<'a> {
-            id: &'a str,
-            scope_record_index: u32,
-            group_record_index: u32,
-            group_member_ordinal: u32,
-            record_index: u32,
-            byte_offset: u64,
-            class_tag: &'a str,
-            compact_layout: bool,
-            local_id: u64,
-            local_id_offset: u64,
-            asset_id: &'a str,
-            asset_id_offset: u64,
-            context_id: &'a str,
-            context_id_offset: u64,
-            #[serde(flatten, skip_serializing_if = "Option::is_none")]
-            historical: Option<&'a HistoricalBinding>,
-            #[serde(skip_serializing_if = "<[DesignEdgeTreatmentRadiusCandidate]>::is_empty")]
-            treatment_radius_candidates: &'a [DesignEdgeTreatmentRadiusCandidate],
-            #[serde(skip_serializing_if = "<[i64]>::is_empty")]
-            transition_edge_candidates: &'a [i64],
-            #[serde(skip_serializing_if = "<[i64]>::is_empty")]
-            resolved_edge_slots: &'a [i64],
-            #[serde(skip_serializing_if = "Option::is_none")]
-            resolved_edge_slot: Option<i64>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            resolution_identity_id: Option<&'a str>,
-        }
-        WireRef {
+        DesignEdgeIdentityOperandRef {
             id: &self.id,
-            scope_record_index: self.scope_record_index,
             group_record_index: self.group_record_index,
             group_member_ordinal: self.group_member_ordinal,
             record_index: self.record_index(),
             byte_offset: self.byte_offset(),
             class_tag: self.class_tag.as_str(),
-            compact_layout: self.layout.is_compact(),
             local_id: self.local_id,
             local_id_offset: self.local_id_offset(),
             asset_id: self.asset_id.as_str(),
@@ -144,6 +115,8 @@ impl Serialize for DesignEdgeIdentityOperand {
             context_id: self.context_id.as_str(),
             context_id_offset: self.context_id_offset(),
             historical: self.historical.as_ref(),
+            scope_record_index: self.scope_record_index,
+            compact_layout: self.layout.is_compact(),
             treatment_radius_candidates: &self.treatment_radius_candidates,
             transition_edge_candidates: &self.transition_edge_candidates,
             resolved_edge_slots: &self.resolved_edge_slots,
@@ -160,7 +133,11 @@ impl DesignEdgeIdentityOperand {
             draft.record_index,
             draft.byte_offset,
             0,
-            draft.layout.local_id_offset() + 94,
+            draft
+                .layout
+                .local_id_offset()
+                .checked_add(94)
+                .ok_or("local_id_offset overflows")?,
         )?;
         let value = Self {
             frame,
@@ -228,10 +205,12 @@ impl DesignEdgeIdentityOperand {
         (self.asset_id.as_str(), self.context_id.as_str())
     }
     fn asset_id_offset(&self) -> u64 {
-        self.local_id_offset() + 18
+        let base = self.local_id_offset();
+        base.checked_add(18).unwrap_or(base)
     }
     fn context_id_offset(&self) -> u64 {
-        self.local_id_offset() + 94
+        let base = self.local_id_offset();
+        base.checked_add(94).unwrap_or(base)
     }
 }
 
@@ -260,48 +239,55 @@ pub struct DesignEdgeIdentityOperandDraft {
 
 impl DesignEdgeIdentityOperand {
     pub(super) fn local_id_offset(&self) -> u64 {
-        self.byte_offset() + self.layout.local_id_offset()
+        let base = self.byte_offset();
+        base.checked_add(self.layout.local_id_offset())
+            .unwrap_or(base)
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct DesignEdgeIdentityOperandWire {
-    id: String,
-    scope_record_index: u32,
-    group_record_index: u32,
-    group_member_ordinal: u32,
-    record_index: u32,
-    byte_offset: u64,
-    class_tag: String,
-    #[serde(default)]
-    compact_layout: bool,
-    local_id: u64,
-    local_id_offset: u64,
-    asset_id: String,
-    asset_id_offset: u64,
-    context_id: String,
-    context_id_offset: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[serde(flatten, deserialize_with = "deserialize_historical_binding")]
-    historical: Option<HistoricalBinding>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    treatment_radius_candidates: Vec<DesignEdgeTreatmentRadiusCandidate>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    transition_edge_candidates: Vec<i64>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    resolved_edge_slots: Vec<i64>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_resolved_edge_slot"
-    )]
-    resolved_edge_slot: Option<i64>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_resolution_identity_id"
-    )]
-    resolution_identity_id: Option<String>,
+crate::wire_forms::wire_forms! {
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    struct DesignEdgeIdentityOperandWire;
+    #[derive(Serialize)]
+    struct DesignEdgeIdentityOperandRef<'a>;
+    {
+        id: String => &'a str,
+        group_record_index: u32,
+        group_member_ordinal: u32,
+        record_index: u32,
+        byte_offset: u64,
+        class_tag: String => &'a str,
+        local_id: u64,
+        local_id_offset: u64,
+        asset_id: String => &'a str,
+        asset_id_offset: u64,
+        context_id: String => &'a str,
+        context_id_offset: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(flatten, deserialize_with = "deserialize_historical_binding")]
+        historical: Option<HistoricalBinding> => Option<&'a HistoricalBinding>,
+        scope_record_index: u32,
+        #[serde(default)]
+        compact_layout: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        treatment_radius_candidates: Vec<DesignEdgeTreatmentRadiusCandidate> => &'a Vec<DesignEdgeTreatmentRadiusCandidate>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        transition_edge_candidates: Vec<i64> => &'a Vec<i64>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        resolved_edge_slots: Vec<i64> => &'a Vec<i64>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_resolved_edge_slot"
+        )]
+        resolved_edge_slot: Option<i64>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_resolution_identity_id"
+        )]
+        resolution_identity_id: Option<String> => Option<&'a str>,
+    }
 }
 
 impl TryFrom<DesignEdgeIdentityOperandWire> for DesignEdgeIdentityOperand {
@@ -342,36 +328,6 @@ impl TryFrom<DesignEdgeIdentityOperandWire> for DesignEdgeIdentityOperand {
     }
 }
 
-#[cfg(test)]
-impl From<DesignEdgeIdentityOperand> for DesignEdgeIdentityOperandWire {
-    fn from(operand: DesignEdgeIdentityOperand) -> Self {
-        let local_id_offset = operand.local_id_offset();
-        let operand = operand.into_draft();
-        Self {
-            id: operand.id,
-            scope_record_index: operand.scope_record_index,
-            group_record_index: operand.group_record_index,
-            group_member_ordinal: operand.group_member_ordinal,
-            record_index: operand.record_index,
-            byte_offset: operand.byte_offset,
-            class_tag: operand.class_tag.into(),
-            compact_layout: operand.layout.is_compact(),
-            local_id: operand.local_id,
-            local_id_offset,
-            asset_id: operand.asset_id.into(),
-            asset_id_offset: operand.asset_id_offset,
-            context_id: operand.context_id.into(),
-            context_id_offset: operand.context_id_offset,
-            historical: operand.historical,
-            treatment_radius_candidates: operand.treatment_radius_candidates,
-            transition_edge_candidates: operand.transition_edge_candidates,
-            resolved_edge_slots: operand.resolved_edge_slots,
-            resolved_edge_slot: operand.resolved_edge_slot,
-            resolution_identity_id: operand.resolution_identity_id,
-        }
-    }
-}
-
 /// A value that the comparison of two operands leaves out.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Uncompared<T>(pub T);
@@ -382,468 +338,9 @@ impl<T> PartialEq for Uncompared<T> {
     }
 }
 
-/// Edge-selection operand owned by an edge-selecting parameter scope.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(try_from = "DesignEdgeOperandDraft")]
-pub struct DesignEdgeOperand {
-    frame: crate::records::frame_chain::RecordFrameChain,
-    /// Distance from the primary record to the recipe record: `3` after a tail
-    /// marker at record `N + 2`, `2` with a separate tail marker.
-    recipe_index_delta: u32,
-    /// Globally unique deterministic identifier for this native operand.
-    pub id: String,
-    /// Owning parameter-scope record.
-    pub scope_record_index: u32,
-    /// Zero-based position in the scope's ordered reference table.
-    pub scope_reference_ordinal: u32,
-    /// Source per-file dynamic three-digit ASCII primary class tag.
-    pub class_tag: DesignClassTag,
-    /// Byte offset of the same-index paired header.
-    paired_byte_offset: u64,
-    /// Source per-file dynamic three-digit ASCII paired class tag.
-    paired_class_tag: DesignClassTag,
-    /// Byte offset of the recipe record's indexed header.
-    recipe_record_byte_offset: u64,
-    /// Native construction-recipe arena id.
-    pub recipe_id: String,
-    /// Complete recipe-specific prefix before the length-prefixed family name.
-    pub recipe_prefix_bytes: NativeBytes<Vec<u8>>,
-    /// Persistent Design selector/reference entries decoded from the prefix.
-    pub recipe_references: Vec<DesignRecipeReference>,
-    /// Byte offset of the first i32 after the framed recipe-family name.
-    pub recipe_program_offset: u64,
-    /// Complete post-name i32 program ending at the next indexed record.
-    pub recipe_program: Vec<i32>,
-    /// Standard two-side structure decoded from the recipe program.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub recipe_structure: Option<DesignEdgeRecipeStructure>,
-    /// Decode-only diagnostic, omitted from the wire representation.
-    pub recipe_search_exhausted: bool,
-    /// Edges that the endpoint clauses of the recipe bind: for a treatment
-    /// operand, among the edges that the owning transition deletes, and for an
-    /// edge-flange or hem operand, the one edge among those that it deletes or
-    /// updates. For an operand whose record index the preceding state tags one
-    /// edge with, that edge.
-    pub clause_edge_slots: Vec<i64>,
-    /// The edge that the two-clause tail of a `SurfaceExtend` recipe selects,
-    /// when the reading of the operand assumes the rule of the tail.
-    pub two_clause_edge_slot: Uncompared<Option<i64>>,
-    /// Alternate two-clause structure decoded from a `SurfacePatch` or
-    /// `SurfaceExtend` edge recipe program.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub surface_patch_recipe_structure: Option<DesignSurfacePatchRecipeStructure>,
-    /// Ordered local topology references when every nonzero root and side scalar
-    /// is a valid prefix-reference ordinal.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub local_topology_references: Option<Vec<NonZeroU32>>,
-    /// Active solved faces carrying the recipe's persistent Design reference.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub candidate_faces: Vec<FaceId>,
-    /// Candidate faces present in the ASM topology produced by the owning
-    /// edge-treatment feature.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub result_candidate_faces: Vec<FaceId>,
-    /// Stable edge slots on the result candidate-face boundaries.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub result_boundary_edge_slots: Vec<i64>,
-    /// Candidate faces present in the ASM topology immediately preceding the
-    /// owning edge-treatment feature.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub preceding_candidate_faces: Vec<FaceId>,
-    /// Candidate and effective prefix-reference faces in the terminal topology
-    /// used by a suppressed feature.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub terminal_candidate_faces: Vec<FaceId>,
-    /// Preceding candidate faces deleted or updated by the owning feature's
-    /// exact ASM state transition.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub changed_candidate_faces: Vec<FaceId>,
-    /// Stable edge slots on the preceding candidate-face boundaries.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub preceding_boundary_edge_slots: Vec<i64>,
-    /// Stable edge slots on terminal candidate-face boundaries.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub terminal_boundary_edge_slots: Vec<i64>,
-    /// Preceding boundary-edge slots deleted or updated by the owning feature.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub changed_boundary_edge_slots: Vec<i64>,
-    /// Preceding boundary-edge slots deleted by the owning feature.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub deleted_boundary_edge_slots: Vec<i64>,
-    /// Preceding edge slots that the owning feature deletes across its whole transition, whatever face they bound.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub transition_deleted_edge_slots: Vec<i64>,
-    /// Preceding boundary-edge slots assigned a different record revision by
-    /// the owning feature.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub updated_boundary_edge_slots: Vec<i64>,
-    /// Deleted predecessor edges associated with inserted treatment-carrier radii.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub treatment_radius_candidates: Vec<DesignEdgeTreatmentRadiusCandidate>,
-    /// Ordered incident-loop topology for every changed boundary edge.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub changed_boundary_edge_contexts: Vec<DesignHistoricalEdgeContext>,
-    /// Ordered incident-loop topology for terminal candidate-face boundaries
-    /// used by a suppressed feature.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub terminal_boundary_edge_contexts: Vec<DesignHistoricalEdgeContext>,
-    /// Boundary-edge sets of the prefix-reference faces in the terminal
-    /// topology, indexed by zero-based prefix-reference ordinal.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub terminal_reference_edge_slots: Vec<Vec<i64>>,
-    /// Ordered historical topology context for each prefix reference.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub recipe_reference_contexts: Vec<DesignEdgeRecipeReferenceContext>,
-    /// Topology entries grouped by source selector with evaluation-state edge
-    /// context matching the selector's incident-loop boundary counts.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub recipe_selectors: Vec<DesignEdgeRecipeSelectorContext>,
-    /// Historical topology state against which the edge recipe was evaluated.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub recipe_state_id: Option<i64>,
-    /// Stable historical edge slot proven by the selector/reference candidate
-    /// intersection.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub resolved_edge_slot: Option<i64>,
-    /// BREP blob source holding `resolved_edge_slot` when it differs from the
-    /// owning scope's bound history (for example, a cross-body direction edge
-    /// on a rectangular pattern).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub resolved_edge_source: Option<String>,
-    /// Selected historical carrier axis, when exact.
-    #[serde(
-        flatten,
-        serialize_with = "serialize_edge_resolved_axis",
-        deserialize_with = "deserialize_edge_resolved_axis"
-    )]
-    pub resolved_axis: Option<DesignAxis>,
-    /// Identity of the indexed record following the operand frame.
-    pub next_record_index: u32,
-    /// Byte offset of the indexed record following the operand frame.
-    next_byte_offset: u64,
-}
-
-impl Serialize for DesignEdgeOperand {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct BorrowedWire<'a> {
-            id: &'a str,
-            scope_record_index: u32,
-            scope_reference_ordinal: u32,
-            record_index: u32,
-            byte_offset: u64,
-            class_tag: &'a DesignClassTag,
-            paired_byte_offset: u64,
-            paired_class_tag: &'a DesignClassTag,
-            recipe_record_index: u32,
-            recipe_record_byte_offset: u64,
-            recipe_id: &'a str,
-            recipe_prefix_offset: u64,
-            recipe_prefix_bytes: NativeBytes<&'a [u8]>,
-            recipe_references: &'a Vec<DesignRecipeReference>,
-            recipe_program_offset: u64,
-            recipe_program: &'a Vec<i32>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            recipe_structure: Option<&'a DesignEdgeRecipeStructure>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            surface_patch_recipe_structure: Option<&'a DesignSurfacePatchRecipeStructure>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            local_topology_references: Option<&'a Vec<NonZeroU32>>,
-            #[serde(skip_serializing_if = "Vec::is_empty")]
-            candidate_faces: &'a Vec<FaceId>,
-            #[serde(skip_serializing_if = "Vec::is_empty")]
-            result_candidate_faces: &'a Vec<FaceId>,
-            #[serde(skip_serializing_if = "Vec::is_empty")]
-            result_boundary_edge_slots: &'a Vec<i64>,
-            #[serde(skip_serializing_if = "Vec::is_empty")]
-            preceding_candidate_faces: &'a Vec<FaceId>,
-            #[serde(skip_serializing_if = "Vec::is_empty")]
-            terminal_candidate_faces: &'a Vec<FaceId>,
-            #[serde(skip_serializing_if = "Vec::is_empty")]
-            changed_candidate_faces: &'a Vec<FaceId>,
-            #[serde(skip_serializing_if = "Vec::is_empty")]
-            preceding_boundary_edge_slots: &'a Vec<i64>,
-            #[serde(skip_serializing_if = "Vec::is_empty")]
-            terminal_boundary_edge_slots: &'a Vec<i64>,
-            #[serde(skip_serializing_if = "Vec::is_empty")]
-            changed_boundary_edge_slots: &'a Vec<i64>,
-            #[serde(skip_serializing_if = "Vec::is_empty")]
-            deleted_boundary_edge_slots: &'a Vec<i64>,
-            #[serde(skip_serializing_if = "Vec::is_empty")]
-            transition_deleted_edge_slots: &'a Vec<i64>,
-            #[serde(skip_serializing_if = "Vec::is_empty")]
-            clause_edge_slots: &'a Vec<i64>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            two_clause_edge_slot: Option<i64>,
-            #[serde(skip_serializing_if = "Vec::is_empty")]
-            updated_boundary_edge_slots: &'a Vec<i64>,
-            #[serde(skip_serializing_if = "Vec::is_empty")]
-            treatment_radius_candidates: &'a Vec<DesignEdgeTreatmentRadiusCandidate>,
-            #[serde(skip_serializing_if = "Vec::is_empty")]
-            changed_boundary_edge_contexts: &'a Vec<DesignHistoricalEdgeContext>,
-            #[serde(skip_serializing_if = "Vec::is_empty")]
-            terminal_boundary_edge_contexts: &'a Vec<DesignHistoricalEdgeContext>,
-            #[serde(skip_serializing_if = "Vec::is_empty")]
-            terminal_reference_edge_slots: &'a Vec<Vec<i64>>,
-            #[serde(skip_serializing_if = "Vec::is_empty")]
-            recipe_reference_contexts: &'a Vec<DesignEdgeRecipeReferenceContext>,
-            #[serde(skip_serializing_if = "Vec::is_empty")]
-            recipe_selectors: &'a Vec<DesignEdgeRecipeSelectorContext>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            recipe_state_id: Option<i64>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            resolved_edge_slot: Option<i64>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            resolved_edge_source: Option<&'a str>,
-            #[serde(flatten)]
-            resolved_axis: EdgeResolvedAxisWire,
-            next_record_index: u32,
-            next_byte_offset: u64,
-        }
-        BorrowedWire {
-            id: &self.id,
-            scope_record_index: self.scope_record_index,
-            scope_reference_ordinal: self.scope_reference_ordinal,
-            record_index: self.record_index(),
-            byte_offset: self.byte_offset(),
-            class_tag: &self.class_tag,
-            paired_byte_offset: self.paired_byte_offset,
-            paired_class_tag: &self.paired_class_tag,
-            recipe_record_index: self.recipe_record_index(),
-            recipe_record_byte_offset: self.recipe_record_byte_offset,
-            recipe_id: &self.recipe_id,
-            recipe_prefix_offset: self.recipe_prefix_offset(),
-            recipe_prefix_bytes: (&self.recipe_prefix_bytes).into(),
-            recipe_references: &self.recipe_references,
-            recipe_program_offset: self.recipe_program_offset,
-            recipe_program: &self.recipe_program,
-            recipe_structure: self.recipe_structure.as_ref(),
-            surface_patch_recipe_structure: self.surface_patch_recipe_structure.as_ref(),
-            local_topology_references: self.local_topology_references.as_ref(),
-            candidate_faces: &self.candidate_faces,
-            result_candidate_faces: &self.result_candidate_faces,
-            result_boundary_edge_slots: &self.result_boundary_edge_slots,
-            preceding_candidate_faces: &self.preceding_candidate_faces,
-            terminal_candidate_faces: &self.terminal_candidate_faces,
-            changed_candidate_faces: &self.changed_candidate_faces,
-            preceding_boundary_edge_slots: &self.preceding_boundary_edge_slots,
-            terminal_boundary_edge_slots: &self.terminal_boundary_edge_slots,
-            changed_boundary_edge_slots: &self.changed_boundary_edge_slots,
-            deleted_boundary_edge_slots: &self.deleted_boundary_edge_slots,
-            transition_deleted_edge_slots: &self.transition_deleted_edge_slots,
-            clause_edge_slots: &self.clause_edge_slots,
-            two_clause_edge_slot: self.two_clause_edge_slot.0,
-            updated_boundary_edge_slots: &self.updated_boundary_edge_slots,
-            treatment_radius_candidates: &self.treatment_radius_candidates,
-            changed_boundary_edge_contexts: &self.changed_boundary_edge_contexts,
-            terminal_boundary_edge_contexts: &self.terminal_boundary_edge_contexts,
-            terminal_reference_edge_slots: &self.terminal_reference_edge_slots,
-            recipe_reference_contexts: &self.recipe_reference_contexts,
-            recipe_selectors: &self.recipe_selectors,
-            recipe_state_id: self.recipe_state_id,
-            resolved_edge_slot: self.resolved_edge_slot,
-            resolved_edge_source: self.resolved_edge_source.as_deref(),
-            resolved_axis: EdgeResolvedAxisWire::from_axis(self.resolved_axis.as_ref()),
-            next_record_index: self.next_record_index,
-            next_byte_offset: self.next_byte_offset,
-        }
-        .serialize(serializer)
-    }
-}
-
-impl DesignEdgeOperand {
-    pub fn try_new(draft: DesignEdgeOperandDraft) -> Result<Self, String> {
-        if !(draft.byte_offset < draft.paired_byte_offset
-            && draft.paired_byte_offset < draft.recipe_record_byte_offset
-            && draft.recipe_record_byte_offset < draft.next_byte_offset)
-        {
-            return Err(
-                "paired_byte_offset/recipe_record_byte_offset/next_byte_offset must increase"
-                    .into(),
-            );
-        }
-        draft
-            .recipe_record_byte_offset
-            .checked_add(11)
-            .ok_or("recipe_prefix_offset overflows")?;
-        let Some(recipe_index_delta @ (2 | 3)) =
-            draft.recipe_record_index.checked_sub(draft.record_index)
-        else {
-            return Err("recipe_record_index disagrees with frame layout".into());
-        };
-        let frame = crate::records::frame_chain::RecordFrameChain::try_new(
-            draft.record_index,
-            draft.byte_offset,
-            recipe_index_delta,
-            0,
-        )?;
-        let value = Self {
-            frame,
-            recipe_index_delta,
-            id: draft.id,
-            scope_record_index: draft.scope_record_index,
-            scope_reference_ordinal: draft.scope_reference_ordinal,
-            class_tag: draft.class_tag,
-            paired_byte_offset: draft.paired_byte_offset,
-            paired_class_tag: draft.paired_class_tag,
-            recipe_record_byte_offset: draft.recipe_record_byte_offset,
-            recipe_id: draft.recipe_id,
-            recipe_prefix_bytes: (draft.recipe_prefix_bytes),
-            recipe_references: draft.recipe_references,
-            recipe_program_offset: draft.recipe_program_offset,
-            recipe_program: draft.recipe_program,
-            recipe_structure: draft.recipe_structure,
-            recipe_search_exhausted: false,
-            clause_edge_slots: draft.clause_edge_slots,
-            two_clause_edge_slot: Uncompared(draft.two_clause_edge_slot),
-            surface_patch_recipe_structure: draft.surface_patch_recipe_structure,
-            local_topology_references: draft.local_topology_references,
-            candidate_faces: draft.candidate_faces,
-            result_candidate_faces: draft.result_candidate_faces,
-            result_boundary_edge_slots: draft.result_boundary_edge_slots,
-            preceding_candidate_faces: draft.preceding_candidate_faces,
-            terminal_candidate_faces: draft.terminal_candidate_faces,
-            changed_candidate_faces: draft.changed_candidate_faces,
-            preceding_boundary_edge_slots: draft.preceding_boundary_edge_slots,
-            terminal_boundary_edge_slots: draft.terminal_boundary_edge_slots,
-            changed_boundary_edge_slots: draft.changed_boundary_edge_slots,
-            deleted_boundary_edge_slots: draft.deleted_boundary_edge_slots,
-            transition_deleted_edge_slots: draft.transition_deleted_edge_slots,
-            updated_boundary_edge_slots: draft.updated_boundary_edge_slots,
-            treatment_radius_candidates: draft.treatment_radius_candidates,
-            changed_boundary_edge_contexts: draft.changed_boundary_edge_contexts,
-            terminal_boundary_edge_contexts: draft.terminal_boundary_edge_contexts,
-            terminal_reference_edge_slots: draft.terminal_reference_edge_slots,
-            recipe_reference_contexts: draft.recipe_reference_contexts,
-            recipe_selectors: draft.recipe_selectors,
-            recipe_state_id: draft.recipe_state_id,
-            resolved_edge_slot: draft.resolved_edge_slot,
-            resolved_edge_source: draft.resolved_edge_source,
-            resolved_axis: draft.resolved_axis,
-            next_record_index: draft.next_record_index,
-            next_byte_offset: draft.next_byte_offset,
-        };
-        if value.recipe_prefix_offset() != draft.recipe_prefix_offset {
-            return Err("recipe_prefix_offset disagrees with frame layout".into());
-        }
-        Ok(value)
-    }
-    pub fn into_draft(self) -> DesignEdgeOperandDraft {
-        let record_index = self.record_index();
-        let byte_offset = self.byte_offset();
-        let recipe_record_index = self.recipe_record_index();
-        let recipe_prefix_offset = self.recipe_prefix_offset();
-        DesignEdgeOperandDraft {
-            id: self.id,
-            scope_record_index: self.scope_record_index,
-            scope_reference_ordinal: self.scope_reference_ordinal,
-            record_index,
-            byte_offset,
-            class_tag: self.class_tag,
-            paired_byte_offset: self.paired_byte_offset,
-            paired_class_tag: self.paired_class_tag,
-            recipe_record_index,
-            recipe_record_byte_offset: self.recipe_record_byte_offset,
-            recipe_id: self.recipe_id,
-            recipe_prefix_offset,
-            recipe_prefix_bytes: (self.recipe_prefix_bytes),
-            recipe_references: self.recipe_references,
-            recipe_program_offset: self.recipe_program_offset,
-            recipe_program: self.recipe_program,
-            recipe_structure: self.recipe_structure,
-            surface_patch_recipe_structure: self.surface_patch_recipe_structure,
-            local_topology_references: self.local_topology_references,
-            candidate_faces: self.candidate_faces,
-            result_candidate_faces: self.result_candidate_faces,
-            result_boundary_edge_slots: self.result_boundary_edge_slots,
-            preceding_candidate_faces: self.preceding_candidate_faces,
-            terminal_candidate_faces: self.terminal_candidate_faces,
-            changed_candidate_faces: self.changed_candidate_faces,
-            preceding_boundary_edge_slots: self.preceding_boundary_edge_slots,
-            terminal_boundary_edge_slots: self.terminal_boundary_edge_slots,
-            changed_boundary_edge_slots: self.changed_boundary_edge_slots,
-            deleted_boundary_edge_slots: self.deleted_boundary_edge_slots,
-            transition_deleted_edge_slots: self.transition_deleted_edge_slots,
-            clause_edge_slots: self.clause_edge_slots,
-            two_clause_edge_slot: self.two_clause_edge_slot.0,
-            updated_boundary_edge_slots: self.updated_boundary_edge_slots,
-            treatment_radius_candidates: self.treatment_radius_candidates,
-            changed_boundary_edge_contexts: self.changed_boundary_edge_contexts,
-            terminal_boundary_edge_contexts: self.terminal_boundary_edge_contexts,
-            terminal_reference_edge_slots: self.terminal_reference_edge_slots,
-            recipe_reference_contexts: self.recipe_reference_contexts,
-            recipe_selectors: self.recipe_selectors,
-            recipe_state_id: self.recipe_state_id,
-            resolved_edge_slot: self.resolved_edge_slot,
-            resolved_edge_source: self.resolved_edge_source,
-            resolved_axis: self.resolved_axis,
-            next_record_index: self.next_record_index,
-            next_byte_offset: self.next_byte_offset,
-        }
-    }
-    pub fn record_index(&self) -> u32 {
-        self.frame.index(0)
-    }
-    pub fn byte_offset(&self) -> u64 {
-        self.frame.offset(0)
-    }
-    pub fn recipe_record_index(&self) -> u32 {
-        self.frame.index(self.recipe_index_delta)
-    }
-    pub fn recipe_record_byte_offset(&self) -> u64 {
-        self.recipe_record_byte_offset
-    }
-    pub fn recipe_prefix_offset(&self) -> u64 {
-        self.recipe_record_byte_offset + 11
-    }
-    pub fn next_byte_offset(&self) -> u64 {
-        self.next_byte_offset
-    }
-}
-
-/// Unadmitted `DesignEdgeOperand` fields.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[cfg_attr(test, derive(Serialize))]
-pub struct DesignEdgeOperandDraft {
-    /// Globally unique deterministic identifier for this native operand.
-    pub id: String,
-    /// Owning parameter-scope record.
-    pub scope_record_index: u32,
-    /// Zero-based position in the scope's ordered reference table.
-    pub scope_reference_ordinal: u32,
-    /// Primary indexed-record identity named by the scope table.
-    pub record_index: u32,
-    /// Byte offset of the primary indexed-record header.
-    pub byte_offset: u64,
-    /// Source per-file dynamic three-digit ASCII primary class tag.
-    pub class_tag: DesignClassTag,
-    /// Byte offset of the same-index paired header.
-    pub paired_byte_offset: u64,
-    /// Source per-file dynamic three-digit ASCII paired class tag.
-    pub paired_class_tag: DesignClassTag,
-    /// Indexed record containing the edge regeneration recipe.
-    pub recipe_record_index: u32,
-    /// Byte offset of the recipe record's indexed header.
-    pub recipe_record_byte_offset: u64,
-    /// Native construction-recipe arena id.
-    pub recipe_id: String,
-    /// Byte offset of the recipe-specific prefix after the indexed header.
-    pub recipe_prefix_offset: u64,
-    /// Complete recipe-specific prefix before the length-prefixed family name.
-    pub recipe_prefix_bytes: NativeBytes<Vec<u8>>,
-    /// Persistent Design selector/reference entries decoded from the prefix.
-    pub recipe_references: Vec<DesignRecipeReference>,
-    /// Byte offset of the first i32 after the framed recipe-family name.
-    pub recipe_program_offset: u64,
-    /// Complete post-name i32 program ending at the next indexed record.
-    pub recipe_program: Vec<i32>,
-    /// Standard two-side structure decoded from the recipe program.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_recipe_structure"
-    )]
-    pub recipe_structure: Option<DesignEdgeRecipeStructure>,
+/// Candidate, boundary-context, and resolution evidence attached to a [`DesignEdgeOperand`].
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DesignEdgeOperandResolution {
     /// Alternate two-clause structure decoded from a `SurfacePatch` or
     /// `SurfaceExtend` edge recipe program.
     #[serde(
@@ -900,14 +397,6 @@ pub struct DesignEdgeOperandDraft {
     /// Edges that the endpoint clauses of the recipe bind.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub clause_edge_slots: Vec<i64>,
-    /// The edge that the two-clause tail of a `SurfaceExtend` recipe selects,
-    /// when the reading of the operand assumes the rule of the tail.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_two_clause_edge_slot"
-    )]
-    pub two_clause_edge_slot: Option<i64>,
     /// Preceding boundary-edge slots assigned a different record revision by
     /// the owning feature.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -956,77 +445,260 @@ pub struct DesignEdgeOperandDraft {
         deserialize_with = "deserialize_resolved_edge_source"
     )]
     pub resolved_edge_source: Option<String>,
+}
+
+/// Edge-selection operand owned by an edge-selecting parameter scope.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(try_from = "DesignEdgeOperandDraft")]
+pub struct DesignEdgeOperand {
+    frame: super::RecipeOperandFrame,
+    /// Globally unique deterministic identifier for this native operand.
+    pub id: String,
+    /// Owning parameter-scope record.
+    pub scope_record_index: u32,
+    /// Zero-based position in the scope's ordered reference table.
+    pub scope_reference_ordinal: u32,
+    /// Source per-file dynamic three-digit ASCII primary class tag.
+    pub class_tag: DesignClassTag,
+    /// Byte offset of the same-index paired header.
+    paired_byte_offset: u64,
+    /// Source per-file dynamic three-digit ASCII paired class tag.
+    paired_class_tag: DesignClassTag,
+    /// Native construction-recipe arena id.
+    pub recipe_id: String,
+    /// Complete recipe-specific prefix before the length-prefixed family name.
+    pub recipe_prefix_bytes: NativeBytes<Vec<u8>>,
+    /// Persistent Design selector/reference entries decoded from the prefix.
+    pub recipe_references: Vec<DesignRecipeReference>,
+    /// Byte offset of the first i32 after the framed recipe-family name.
+    pub recipe_program_offset: u64,
+    /// Complete post-name i32 program ending at the next indexed record.
+    pub recipe_program: Vec<i32>,
+    /// Standard two-side structure decoded from the recipe program.
+    pub recipe_structure: Option<DesignEdgeRecipeStructure>,
+    /// Decode-only diagnostic, omitted from the wire representation.
+    pub recipe_search_exhausted: bool,
+    /// The edge that the two-clause tail of a `SurfaceExtend` recipe selects,
+    /// when the reading of the operand assumes the rule of the tail.
+    pub two_clause_edge_slot: Uncompared<Option<i64>>,
+    /// Candidate, boundary-context, and resolution evidence.
+    pub resolution: DesignEdgeOperandResolution,
     /// Selected historical carrier axis, when exact.
-    #[serde(
-        flatten,
-        serialize_with = "serialize_edge_resolved_axis",
-        deserialize_with = "deserialize_edge_resolved_axis"
-    )]
     pub resolved_axis: Option<DesignAxis>,
     /// Identity of the indexed record following the operand frame.
     pub next_record_index: u32,
-    /// Byte offset of the indexed record following the operand frame.
-    pub next_byte_offset: u64,
+}
+
+impl std::ops::Deref for DesignEdgeOperand {
+    type Target = DesignEdgeOperandResolution;
+    fn deref(&self) -> &Self::Target {
+        &self.resolution
+    }
+}
+
+impl std::ops::DerefMut for DesignEdgeOperand {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.resolution
+    }
+}
+
+impl Serialize for DesignEdgeOperand {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        DesignEdgeOperandDraftRef {
+            id: &self.id,
+            scope_record_index: self.scope_record_index,
+            scope_reference_ordinal: self.scope_reference_ordinal,
+            record_index: self.record_index(),
+            byte_offset: self.byte_offset(),
+            class_tag: &self.class_tag,
+            paired_byte_offset: self.paired_byte_offset,
+            paired_class_tag: &self.paired_class_tag,
+            recipe_record_index: self.recipe_record_index(),
+            recipe_record_byte_offset: self.recipe_record_byte_offset(),
+            recipe_id: &self.recipe_id,
+            recipe_prefix_offset: self.recipe_prefix_offset(),
+            recipe_prefix_bytes: (&self.recipe_prefix_bytes).into(),
+            recipe_references: &self.recipe_references,
+            recipe_program_offset: self.recipe_program_offset,
+            recipe_program: &self.recipe_program,
+            recipe_structure: self.recipe_structure.as_ref(),
+            two_clause_edge_slot: self.two_clause_edge_slot.0,
+            resolution: &self.resolution,
+            resolved_axis: EdgeResolvedAxisWire::from_axis(self.resolved_axis.as_ref()),
+            next_record_index: self.next_record_index,
+            next_byte_offset: self.next_byte_offset(),
+        }
+        .serialize(serializer)
+    }
+}
+
+impl DesignEdgeOperand {
+    pub fn try_new(draft: DesignEdgeOperandDraft) -> Result<Self, String> {
+        if !(draft.byte_offset < draft.paired_byte_offset
+            && draft.paired_byte_offset < draft.recipe_record_byte_offset
+            && draft.recipe_record_byte_offset < draft.next_byte_offset)
+        {
+            return Err(
+                "paired_byte_offset/recipe_record_byte_offset/next_byte_offset must increase"
+                    .into(),
+            );
+        }
+        draft
+            .recipe_record_byte_offset
+            .checked_add(11)
+            .ok_or("recipe_prefix_offset overflows")?;
+        let Some(recipe_index_delta @ (2 | 3)) =
+            draft.recipe_record_index.checked_sub(draft.record_index)
+        else {
+            return Err("recipe_record_index disagrees with frame layout".into());
+        };
+        let frame = super::RecipeOperandFrame::try_new(
+            draft.record_index,
+            draft.byte_offset,
+            recipe_index_delta,
+            draft.recipe_record_byte_offset,
+            draft.next_byte_offset,
+        )?;
+        let value = Self {
+            frame,
+            id: draft.id,
+            scope_record_index: draft.scope_record_index,
+            scope_reference_ordinal: draft.scope_reference_ordinal,
+            class_tag: draft.class_tag,
+            paired_byte_offset: draft.paired_byte_offset,
+            paired_class_tag: draft.paired_class_tag,
+            recipe_id: draft.recipe_id,
+            recipe_prefix_bytes: draft.recipe_prefix_bytes,
+            recipe_references: draft.recipe_references,
+            recipe_program_offset: draft.recipe_program_offset,
+            recipe_program: draft.recipe_program,
+            recipe_structure: draft.recipe_structure,
+            recipe_search_exhausted: false,
+            two_clause_edge_slot: Uncompared(draft.two_clause_edge_slot),
+            resolution: draft.resolution,
+            resolved_axis: draft.resolved_axis,
+            next_record_index: draft.next_record_index,
+        };
+        if value.recipe_prefix_offset() != draft.recipe_prefix_offset {
+            return Err("recipe_prefix_offset disagrees with frame layout".into());
+        }
+        Ok(value)
+    }
+    pub fn into_draft(self) -> DesignEdgeOperandDraft {
+        let record_index = self.record_index();
+        let byte_offset = self.byte_offset();
+        let recipe_record_index = self.recipe_record_index();
+        let recipe_record_byte_offset = self.recipe_record_byte_offset();
+        let recipe_prefix_offset = self.recipe_prefix_offset();
+        let next_byte_offset = self.next_byte_offset();
+        DesignEdgeOperandDraft {
+            id: self.id,
+            scope_record_index: self.scope_record_index,
+            scope_reference_ordinal: self.scope_reference_ordinal,
+            record_index,
+            byte_offset,
+            class_tag: self.class_tag,
+            paired_byte_offset: self.paired_byte_offset,
+            paired_class_tag: self.paired_class_tag,
+            recipe_record_index,
+            recipe_record_byte_offset,
+            recipe_id: self.recipe_id,
+            recipe_prefix_offset,
+            recipe_prefix_bytes: self.recipe_prefix_bytes,
+            recipe_references: self.recipe_references,
+            recipe_program_offset: self.recipe_program_offset,
+            recipe_program: self.recipe_program,
+            recipe_structure: self.recipe_structure,
+            two_clause_edge_slot: self.two_clause_edge_slot.0,
+            resolution: self.resolution,
+            resolved_axis: self.resolved_axis,
+            next_record_index: self.next_record_index,
+            next_byte_offset,
+        }
+    }
+    pub fn record_index(&self) -> u32 {
+        self.frame.record_index()
+    }
+    pub fn byte_offset(&self) -> u64 {
+        self.frame.byte_offset()
+    }
+    pub fn recipe_record_index(&self) -> u32 {
+        self.frame.recipe_record_index()
+    }
+    pub fn recipe_record_byte_offset(&self) -> u64 {
+        self.frame.recipe_record_byte_offset()
+    }
+    pub fn recipe_prefix_offset(&self) -> u64 {
+        self.frame.recipe_prefix_offset()
+    }
+    pub fn next_byte_offset(&self) -> u64 {
+        self.frame.next_byte_offset()
+    }
+}
+
+crate::wire_forms::wire_forms! {
+    /// Unadmitted `DesignEdgeOperand` fields.
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    pub struct DesignEdgeOperandDraft;
+    #[derive(Serialize)]
+    struct DesignEdgeOperandDraftRef<'a>;
+    {
+        /// Globally unique deterministic identifier for this native operand.
+        pub id: String => &'a str,
+        /// Owning parameter-scope record.
+        pub scope_record_index: u32,
+        /// Zero-based position in the scope's ordered reference table.
+        pub scope_reference_ordinal: u32,
+        /// Primary indexed-record identity named by the scope table.
+        pub record_index: u32,
+        /// Byte offset of the primary indexed-record header.
+        pub byte_offset: u64,
+        /// Source per-file dynamic three-digit ASCII primary class tag.
+        pub class_tag: DesignClassTag => &'a DesignClassTag,
+        /// Byte offset of the same-index paired header.
+        pub paired_byte_offset: u64,
+        /// Source per-file dynamic three-digit ASCII paired class tag.
+        pub paired_class_tag: DesignClassTag => &'a DesignClassTag,
+        /// Indexed record containing the edge regeneration recipe.
+        pub recipe_record_index: u32,
+        /// Byte offset of the recipe record's indexed header.
+        pub recipe_record_byte_offset: u64,
+        /// Native construction-recipe arena id.
+        pub recipe_id: String => &'a str,
+        /// Byte offset of the recipe-specific prefix after the indexed header.
+        pub recipe_prefix_offset: u64,
+        /// Complete recipe-specific prefix before the length-prefixed family name.
+        pub recipe_prefix_bytes: NativeBytes<Vec<u8>> => NativeBytes<&'a [u8]>,
+        /// Persistent Design selector/reference entries decoded from the prefix.
+        pub recipe_references: Vec<DesignRecipeReference> => &'a Vec<DesignRecipeReference>,
+        /// Byte offset of the first i32 after the framed recipe-family name.
+        pub recipe_program_offset: u64,
+        /// Complete post-name i32 program ending at the next indexed record.
+        pub recipe_program: Vec<i32> => &'a Vec<i32>,
+        /// Standard two-side structure decoded from the recipe program.
+        #[serde(default, deserialize_with = "deserialize_recipe_structure", skip_serializing_if = "Option::is_none")]
+        pub recipe_structure: Option<DesignEdgeRecipeStructure> => Option<&'a DesignEdgeRecipeStructure>,
+        /// The edge that the two-clause tail of a `SurfaceExtend` recipe selects,
+        /// when the reading of the operand assumes the rule of the tail.
+        #[serde(default, deserialize_with = "deserialize_two_clause_edge_slot", skip_serializing_if = "Option::is_none")]
+        pub two_clause_edge_slot: Option<i64>,
+        /// Candidate, boundary-context, and resolution evidence.
+        #[serde(flatten)]
+        pub resolution: DesignEdgeOperandResolution => &'a DesignEdgeOperandResolution,
+        /// Selected historical carrier axis, when exact.
+        #[serde(flatten, deserialize_with = "deserialize_edge_resolved_axis")]
+        pub resolved_axis: Option<DesignAxis> => EdgeResolvedAxisWire,
+        /// Identity of the indexed record following the operand frame.
+        pub next_record_index: u32,
+        /// Byte offset of the indexed record following the operand frame.
+        pub next_byte_offset: u64,
+    }
 }
 
 impl TryFrom<DesignEdgeOperandDraft> for DesignEdgeOperand {
     type Error = String;
     fn try_from(draft: DesignEdgeOperandDraft) -> Result<Self, String> {
         Self::try_new(draft)
-    }
-}
-
-#[cfg(test)]
-impl From<DesignEdgeOperand> for DesignEdgeOperandDraft {
-    fn from(value: DesignEdgeOperand) -> Self {
-        let value = value.into_draft();
-        Self {
-            id: value.id,
-            scope_record_index: value.scope_record_index,
-            scope_reference_ordinal: value.scope_reference_ordinal,
-            record_index: value.record_index,
-            byte_offset: value.byte_offset,
-            class_tag: value.class_tag,
-            paired_byte_offset: value.paired_byte_offset,
-            paired_class_tag: value.paired_class_tag,
-            recipe_record_index: value.recipe_record_index,
-            recipe_record_byte_offset: value.recipe_record_byte_offset,
-            recipe_id: value.recipe_id,
-            recipe_prefix_offset: value.recipe_prefix_offset,
-            recipe_prefix_bytes: (value.recipe_prefix_bytes),
-            recipe_references: value.recipe_references,
-            recipe_program_offset: value.recipe_program_offset,
-            recipe_program: value.recipe_program,
-            recipe_structure: value.recipe_structure,
-            surface_patch_recipe_structure: value.surface_patch_recipe_structure,
-            local_topology_references: value.local_topology_references,
-            candidate_faces: value.candidate_faces,
-            result_candidate_faces: value.result_candidate_faces,
-            result_boundary_edge_slots: value.result_boundary_edge_slots,
-            preceding_candidate_faces: value.preceding_candidate_faces,
-            terminal_candidate_faces: value.terminal_candidate_faces,
-            changed_candidate_faces: value.changed_candidate_faces,
-            preceding_boundary_edge_slots: value.preceding_boundary_edge_slots,
-            terminal_boundary_edge_slots: value.terminal_boundary_edge_slots,
-            changed_boundary_edge_slots: value.changed_boundary_edge_slots,
-            deleted_boundary_edge_slots: value.deleted_boundary_edge_slots,
-            transition_deleted_edge_slots: value.transition_deleted_edge_slots,
-            clause_edge_slots: value.clause_edge_slots,
-            two_clause_edge_slot: value.two_clause_edge_slot,
-            updated_boundary_edge_slots: value.updated_boundary_edge_slots,
-            treatment_radius_candidates: value.treatment_radius_candidates,
-            changed_boundary_edge_contexts: value.changed_boundary_edge_contexts,
-            terminal_boundary_edge_contexts: value.terminal_boundary_edge_contexts,
-            terminal_reference_edge_slots: value.terminal_reference_edge_slots,
-            recipe_reference_contexts: value.recipe_reference_contexts,
-            recipe_selectors: value.recipe_selectors,
-            recipe_state_id: value.recipe_state_id,
-            resolved_edge_slot: value.resolved_edge_slot,
-            resolved_edge_source: value.resolved_edge_source,
-            resolved_axis: value.resolved_axis,
-            next_record_index: value.next_record_index,
-            next_byte_offset: value.next_byte_offset,
-        }
     }
 }
 
@@ -1053,19 +725,6 @@ impl EdgeResolvedAxisWire {
             resolved_axis_direction: axis.map(|axis| FiniteVector3::from(axis.direction)),
         }
     }
-}
-
-#[cfg(test)]
-#[allow(clippy::ref_option)]
-fn serialize_edge_resolved_axis<S: serde::Serializer>(
-    axis: &Option<DesignAxis>,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    EdgeResolvedAxisWire {
-        resolved_axis_origin: axis.map(|axis| axis.origin),
-        resolved_axis_direction: axis.map(|axis| FiniteVector3::from(axis.direction)),
-    }
-    .serialize(serializer)
 }
 
 fn deserialize_edge_resolved_axis<'de, D: serde::Deserializer<'de>>(

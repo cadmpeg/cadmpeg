@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Placed carriers, topology-bound plane transfer, and face orientations.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::container::SectionRole;
 use crate::feature::schema::SchemaClass;
 
@@ -12,10 +14,10 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, SurfaceId, UnknownId};
 use cadmpeg_ir::math::period::nearest_turn;
-use cadmpeg_ir::math::planar::encloses;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::numeric::planar::encloses;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::transform::Turn;
-use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::container::ContainerScan;
@@ -37,10 +39,11 @@ use super::planes::{
     placed_planes, topology_bound_plane, BoundaryLine,
 };
 use super::stored_samples::EPS_STORED_SAMPLE;
-use super::vertices::{solved_topological_vertices, VisibleModelCurves};
+use super::vertices::{solve_topological_vertices, VisibleModelCurves};
 use crate::curve::ChartPaths;
 use crate::plane::PlaneEquation;
-use crate::uniqueness::{exactly_one, UniqueById};
+use crate::uniqueness::UniqueById;
+use cadmpeg_core::decode::exactly_one;
 
 const EPS_AGREE: f64 = 1.0e-9;
 const EPS_NEAR_ZERO: f64 = 1.0e-12;
@@ -80,23 +83,28 @@ pub(super) fn stored_plane_contradicts_boundary(
         })
 }
 
+pub(in crate::decode) type CachedTopologicalVertices = BTreeMap<u32, [f64; 3]>;
+
 pub(in crate::decode) fn transfer_topology_bound_planes(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
     nurbs_endpoint_witnesses: &BTreeSet<CurveId>,
+    carrier_state: &PlacedCarrierState<'_>,
     source_carriers: &mut SourceUnitCarriers,
-) -> Result<usize, cadmpeg_core::CodecError> {
-    let carriers = placed_carriers(ctx, scan, ir, source_carriers)?;
-    let solved_vertices = solved_topological_vertices(
+) -> Result<(usize, Option<CachedTopologicalVertices>), cadmpeg_core::CodecError> {
+    let carriers = carrier_state.carriers(ctx, scan, ir, source_carriers)?;
+    let solved_vertices = solve_topological_vertices(
         ctx,
         scan,
         ir,
         &carriers,
         nurbs_endpoint_witnesses,
         source_carriers,
-    )?;
+    )?
+    .points;
+    let mut changed = false;
     let vertex_faces =
         crate::topology::vertex_incident_faces(&scan.topology.vertices, &scan.topology.half_edges);
     let unique_rows = crate::identity::uniquely_identified_rows(&scan.surfaces.rows, |row| row.id);
@@ -118,7 +126,7 @@ pub(in crate::decode) fn transfer_topology_bound_planes(
             visible_surfaces.entry(face_id).or_default().push(index);
         }
     }
-    let mut transferred = 0;
+    let mut transferred = 0_usize;
     for row in unique_rows
         .into_iter()
         .filter(|row| row.kind == crate::surface::SurfaceKind::Plane)
@@ -175,6 +183,12 @@ pub(in crate::decode) fn transfer_topology_bound_planes(
             if !conflict {
                 continue;
             }
+            changed = true;
+            let tag = if existing_count == 1 {
+                "conflicting_topology_plane_carrier"
+            } else {
+                "duplicate_topology_plane_carrier"
+            };
             for &index in existing {
                 source_carriers.replace_surface_geometry(
                     ctx,
@@ -182,6 +196,7 @@ pub(in crate::decode) fn transfer_topology_bound_planes(
                     SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
                         record: geometry_section_record(scan, row.offset)?,
                     }),
+                    tag,
                 )?;
             }
             annotate(
@@ -189,11 +204,7 @@ pub(in crate::decode) fn transfer_topology_bound_planes(
                 &id,
                 "VisibGeom",
                 cadmpeg_core::decode::u64_from_index(row.offset),
-                if existing_count == 1 {
-                    "conflicting_topology_plane_carrier"
-                } else {
-                    "duplicate_topology_plane_carrier"
-                },
+                tag,
                 Exactness::Unknown,
             )?;
             continue;
@@ -202,11 +213,12 @@ pub(in crate::decode) fn transfer_topology_bound_planes(
         let Ok(plane_surface) = cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
             Point3::from(plane.origin),
             normal,
-            cadmpeg_ir::geometry::derive_reference_direction(normal),
+            cadmpeg_ir::scalar::reference::derive_reference_direction(normal),
         ) else {
             continue;
         };
         source_carriers.mark_topology_bound_plane(id.clone());
+        changed = true;
         source_carriers.admit_row_surface(
             ctx,
             ir,
@@ -220,9 +232,19 @@ pub(in crate::decode) fn transfer_topology_bound_planes(
                 object: format_args!("VisibGeom:{}", row.id),
             },
         )?;
-        transferred += 1;
+        transferred = transferred.checked_add(1_usize).ok_or_else(|| {
+            cadmpeg_core::CodecError::malformed("Creo transferred surface count overflow")
+        })?;
     }
-    Ok(transferred)
+    Ok((transferred, (!changed).then_some(solved_vertices)))
+}
+
+pub(in crate::decode) enum TopologicalVertexSource<'a, 's> {
+    Solve {
+        carrier_state: &'a PlacedCarrierState<'s>,
+        nurbs_endpoint_witnesses: &'a BTreeSet<CurveId>,
+    },
+    Cached(CachedTopologicalVertices),
 }
 
 pub(in crate::decode) fn transfer_topology_bound_cylinders(
@@ -230,18 +252,27 @@ pub(in crate::decode) fn transfer_topology_bound_cylinders(
     scan: &ContainerScan,
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
-    nurbs_endpoint_witnesses: &BTreeSet<CurveId>,
+    vertices: TopologicalVertexSource<'_, '_>,
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<usize, cadmpeg_core::CodecError> {
-    let carriers = placed_carriers(ctx, scan, ir, source_carriers)?;
-    let solved_vertices = solved_topological_vertices(
-        ctx,
-        scan,
-        ir,
-        &carriers,
-        nurbs_endpoint_witnesses,
-        source_carriers,
-    )?;
+    let solved_vertices = match vertices {
+        TopologicalVertexSource::Cached(cached) => cached,
+        TopologicalVertexSource::Solve {
+            carrier_state,
+            nurbs_endpoint_witnesses,
+        } => {
+            let carriers = carrier_state.carriers(ctx, scan, ir, source_carriers)?;
+            solve_topological_vertices(
+                ctx,
+                scan,
+                ir,
+                &carriers,
+                nurbs_endpoint_witnesses,
+                source_carriers,
+            )?
+            .points
+        }
+    };
     let model_curves = VisibleModelCurves::new(&ir.geometry.curves);
     let mut face_loops = BTreeMap::<u32, Vec<_>>::new();
     for lp in &scan.topology.loops {
@@ -274,7 +305,8 @@ pub(in crate::decode) fn transfer_topology_bound_cylinders(
     let edge_vertices =
         crate::topology::edge_start_vertex_pairs(&scan.topology.half_edge_vertex_incidence);
     let chart_paths = ChartPaths::new(&scan.curves.two_chart_pcurves);
-    let mut transferred = 0;
+    let unique_rows = crate::uniqueness::UniqueById::new(&scan.surfaces.rows, |row| row.id);
+    let mut transferred = 0_usize;
     for (face_id, loops) in face_loops {
         let existing_indices = existing_visible
             .get(&face_id)
@@ -334,17 +366,22 @@ pub(in crate::decode) fn transfer_topology_bound_cylinders(
             face_id,
         )?;
         let reversed = if replace_unknown {
-            let Some(row) =
-                crate::identity::uniquely_identified_rows(&scan.surfaces.rows, |row| row.id)
-                    .into_iter()
-                    .find(|row| row.id == face_id)
-            else {
+            let Some(row) = unique_rows.get(face_id) else {
                 continue;
             };
             source_carriers.replace_surface_geometry(
                 ctx,
                 &mut ir.geometry.surfaces[existing_indices[0]],
                 geometry,
+                "topology_bound_cylinder",
+            )?;
+            annotate(
+                annotations,
+                &id,
+                "VisibGeom",
+                0,
+                "cylinder_topology_boundary",
+                Exactness::Derived,
             )?;
             row.reversed
         } else {
@@ -359,28 +396,27 @@ pub(in crate::decode) fn transfer_topology_bound_cylinders(
             ) else {
                 continue;
             };
-            source_carriers.admit_surface(
+            if !source_carriers.admit_row_surface(
                 ctx,
                 ir,
-                Surface {
-                    source_object: Some(crate::identity::source_object(format_args!(
-                        "VisibGeom:{face_id}"
-                    ))?),
-                    ..Surface::new(id.clone(), geometry)
+                annotations,
+                id.clone(),
+                geometry,
+                CarrierRecord {
+                    section: "VisibGeom",
+                    offset: 0,
+                    tag: "cylinder_topology_boundary",
+                    object: format_args!("VisibGeom:{face_id}"),
                 },
-            )?;
+            )? {
+                continue;
+            }
             reversed
         };
-        source_carriers.mark_topology_bound_cylinder(id.clone(), reversed);
-        annotate(
-            annotations,
-            &id,
-            "VisibGeom",
-            0,
-            "cylinder_topology_boundary",
-            Exactness::Derived,
-        )?;
-        transferred += 1;
+        source_carriers.mark_topology_bound_cylinder(id, reversed);
+        transferred = transferred.checked_add(1_usize).ok_or_else(|| {
+            cadmpeg_core::CodecError::malformed("Creo transferred surface count overflow")
+        })?;
     }
     Ok(transferred)
 }
@@ -537,7 +573,7 @@ fn topology_bound_cylinder_frame(
             } else {
                 chart = Some(candidate);
             }
-            let transverse = <[f64; 3]>::from(Vector3::from(axis).cross(Vector3::from(reference)));
+            let transverse = crate::vecmath::cross(axis, reference);
             let predicted: [f64; 3] = std::array::from_fn(|index| {
                 reference[index] * first[0].cos() + transverse[index] * first[0].sin()
             });
@@ -560,14 +596,9 @@ fn topology_bound_cylinder_frame(
 }
 
 fn uv_agrees(first: [f64; 2], second: [f64; 2]) -> bool {
-    let scale = first[0]
-        .abs()
-        .max(second[0].abs())
-        .max(first[1].abs())
-        .max(second[1].abs())
-        .max(1.0);
+    let axial_scale = first[1].abs().max(second[1].abs()).max(1.0);
     let delta = nearest_turn(first[0] - second[0], 0.0, std::f64::consts::TAU);
-    delta.abs() <= 1.0e-5 * scale && (first[1] - second[1]).abs() <= 1.0e-5 * scale
+    delta.abs() <= 1.0e-5 && (first[1] - second[1]).abs() <= 1.0e-5 * axial_scale
 }
 
 fn surface_uv(geometry: &SurfaceGeometry, point: [f64; 3]) -> Option<[f64; 2]> {
@@ -632,9 +663,10 @@ fn topology_bound_cylinder_reversed(
             return None;
         }
         let mut twice_area: f64 = 0.0;
-        for index in 0..polygon.len() {
-            let [first_u, first_v] = polygon[index];
-            let [second_u, second_v] = polygon[(index + 1) % polygon.len()];
+        for (&[first_u, first_v], &[second_u, second_v]) in polygon
+            .iter()
+            .zip(polygon.iter().skip(1).chain(polygon.first()))
+        {
             twice_area += first_u * second_v - second_u * first_v;
         }
         for value in polygon.iter().flatten() {
@@ -760,8 +792,9 @@ pub(in crate::decode) fn retain_unresolved_surface_carriers(
     }
     let joined_topology_rows: Vec<_> = scan.curves.joined_topology_rows().cloned().collect();
     for row in crate::identity::uniquely_identified_rows(&joined_topology_rows, |row| row.id) {
-        let (curve_namespace, section_name) = scan.curves.curve_namespace(row.id);
-        let id = crate::identity::compose_checked::<CurveId>(curve_namespace, row.id)?;
+        let vis = scan.curves.visibility(row.id);
+        let section_name = vis.section;
+        let id = crate::identity::compose_checked::<CurveId>(vis.curve, row.id)?;
         if source_carriers.holds_curve(&id) {
             continue;
         }
@@ -789,133 +822,160 @@ pub(in crate::decode) fn retain_unresolved_surface_carriers(
     Ok(())
 }
 
+pub(in crate::decode) struct PlacedCarrierState<'a> {
+    namespaces: NativeSurfaceNamespaces<'a>,
+    placed_planes: BTreeMap<u32, PlaneEquation>,
+    row_ids: BTreeMap<u32, Option<()>>,
+    schema_classes: FeatureSchemaClasses<'a>,
+    visible_parameters: UniqueById<'a, crate::surface::SurfaceParameterRecord>,
+    nonvisible_parameters: UniqueById<'a, crate::surface::SurfaceParameterRecord>,
+}
+
+impl<'a> PlacedCarrierState<'a> {
+    pub(in crate::decode) fn new(
+        scan: &'a ContainerScan,
+    ) -> Result<Self, cadmpeg_core::CodecError> {
+        let rows = scan
+            .surfaces
+            .rows
+            .iter()
+            .chain(&scan.surfaces.nonvisible_rows);
+        Ok(Self {
+            namespaces: NativeSurfaceNamespaces::new(scan),
+            placed_planes: placed_planes(scan)?,
+            row_ids: cadmpeg_core::decode::unique_btree_index(rows.map(|row| (row.id, ()))),
+            schema_classes: FeatureSchemaClasses::new(scan),
+            visible_parameters: UniqueById::new(&scan.surfaces.parameters, |r| r.surface_id),
+            nonvisible_parameters: UniqueById::new(&scan.surfaces.nonvisible_parameters, |r| {
+                r.surface_id
+            }),
+        })
+    }
+
+    pub(in crate::decode) fn carriers(
+        &self,
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        scan: &ContainerScan,
+        ir: &CadIr,
+        source_carriers: &SourceUnitCarriers,
+    ) -> Result<BTreeMap<u32, CarrierEquation>, cadmpeg_core::CodecError> {
+        let mut carriers = BTreeMap::new();
+        let namespaces = &self.namespaces;
+        let model_surfaces = ModelSurfaceIndex::new(&ir.geometry.surfaces);
+        for (&id, &plane) in &self.placed_planes {
+            carriers.insert(id, CarrierEquation::Plane(plane));
+        }
+        let row_ids = &self.row_ids;
+        let schema_classes = &self.schema_classes;
+        for (namespace_rows, parameters) in [
+            (&scan.surfaces.rows, &self.visible_parameters),
+            (&scan.surfaces.nonvisible_rows, &self.nonvisible_parameters),
+        ] {
+            for row in namespace_rows
+                .iter()
+                .filter(|row| row_ids.get(&row.id) == Some(&Some(())))
+            {
+                let model_surface = model_surfaces.named(namespaces.prefix(row.id), row.id);
+                if let Some(carrier) = positional_cylinder_carrier(
+                    ctx,
+                    schema_classes,
+                    row,
+                    parameters,
+                    model_surface.and_then(NamedSurfaces::unique),
+                    source_carriers,
+                )? {
+                    carriers.insert(row.id, carrier);
+                    continue;
+                }
+                let surface = match model_surface {
+                    None => continue,
+                    Some(NamedSurfaces::Unique(surface)) => surface,
+                    Some(NamedSurfaces::Duplicate) => {
+                        carriers.remove(&row.id);
+                        continue;
+                    }
+                };
+                if let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)) =
+                    source_carriers.surface_geometry(surface)
+                {
+                    let plane = PlaneEquation::of(plane_surface);
+                    let agreed = match carriers.get(&row.id) {
+                        Some(CarrierEquation::Plane(existing)) => agreed_plane(&[*existing, plane]),
+                        Some(_) => None,
+                        None => Some(plane),
+                    };
+                    if let Some(plane) = agreed {
+                        carriers.insert(row.id, CarrierEquation::Plane(plane));
+                    } else {
+                        carriers.remove(&row.id);
+                    }
+                } else if let Some(carrier) =
+                    surface_carrier(source_carriers.surface_geometry(surface))
+                {
+                    carriers.insert(row.id, carrier);
+                }
+            }
+        }
+        for plane in &scan.planes.datum_boundary_planes {
+            if namespaces.active_plane(plane.row.id).is_none() {
+                continue;
+            }
+            if let Some(carrier) = model_surfaces
+                .named(namespaces.prefix(plane.row.id), plane.row.id)
+                .and_then(NamedSurfaces::unique)
+                .and_then(|surface| surface_carrier(source_carriers.surface_geometry(surface)))
+            {
+                carriers.insert(plane.row.id, carrier);
+            }
+        }
+        for datum in &scan.planes.datum_cylinders {
+            let Some(surface) = model_surfaces
+                .named(namespaces.prefix(datum.id), datum.id)
+                .and_then(NamedSurfaces::unique)
+            else {
+                carriers.remove(&datum.id);
+                continue;
+            };
+            if let Some(carrier) = surface_carrier(source_carriers.surface_geometry(surface)) {
+                carriers.insert(datum.id, carrier);
+            } else {
+                carriers.remove(&datum.id);
+            }
+        }
+        let model_surfaces_by_id = cadmpeg_core::decode::unique_btree_index(
+            ir.geometry.surfaces.iter().filter_map(|surface| {
+                let id = surface
+                    .id
+                    .as_str()
+                    .strip_prefix("creo:visibgeom:surface#")
+                    .or_else(|| surface.id.as_str().strip_prefix("creo:novisgeom:surface#"))
+                    .and_then(|id| id.parse().ok())?;
+                Some((id, surface))
+            }),
+        );
+        for (id, surface) in model_surfaces_by_id {
+            if row_ids.contains_key(&id) {
+                continue;
+            }
+            let Some(surface) = surface else {
+                carriers.remove(&id);
+                continue;
+            };
+            if let Some(carrier) = surface_carrier(source_carriers.surface_geometry(surface)) {
+                carriers.insert(id, carrier);
+            }
+        }
+        Ok(carriers)
+    }
+}
+
 pub(in crate::decode) fn placed_carriers(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
     ir: &CadIr,
     source_carriers: &SourceUnitCarriers,
 ) -> Result<BTreeMap<u32, CarrierEquation>, cadmpeg_core::CodecError> {
-    let mut carriers = BTreeMap::new();
-    let namespaces = NativeSurfaceNamespaces::new(scan);
-    let model_surfaces = ModelSurfaceIndex::new(&ir.geometry.surfaces);
-    for (id, plane) in placed_planes(scan)? {
-        carriers.insert(id, CarrierEquation::Plane(plane));
-    }
-    let rows = scan
-        .surfaces
-        .rows
-        .iter()
-        .chain(&scan.surfaces.nonvisible_rows);
-    let row_ids = cadmpeg_core::decode::unique_btree_index(rows.map(|row| (row.id, ())));
-    let schema_classes = FeatureSchemaClasses::new(scan);
-    for (namespace_rows, parameters) in [
-        (&scan.surfaces.rows, &scan.surfaces.parameters),
-        (
-            &scan.surfaces.nonvisible_rows,
-            &scan.surfaces.nonvisible_parameters,
-        ),
-    ] {
-        let parameters = UniqueById::new(parameters, |record| record.surface_id);
-        for row in namespace_rows
-            .iter()
-            .filter(|row| row_ids.get(&row.id) == Some(&Some(())))
-        {
-            let model_surface = model_surfaces.named(namespaces.prefix(row.id), row.id);
-            if let Some(carrier) = positional_cylinder_carrier(
-                ctx,
-                &schema_classes,
-                row,
-                &parameters,
-                model_surface.and_then(NamedSurfaces::unique),
-                source_carriers,
-            )? {
-                carriers.insert(row.id, carrier);
-                continue;
-            }
-            let surface = match model_surface {
-                None => continue,
-                Some(NamedSurfaces::Unique(surface)) => surface,
-                Some(NamedSurfaces::Duplicate) => {
-                    carriers.remove(&row.id);
-                    continue;
-                }
-            };
-            if let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)) =
-                source_carriers.surface_geometry(surface)
-            {
-                let plane = PlaneEquation::of(plane_surface);
-                let agreed = match carriers.get(&row.id) {
-                    Some(CarrierEquation::Plane(existing)) => agreed_plane(&[*existing, plane]),
-                    Some(_) => None,
-                    None => Some(plane),
-                };
-                if let Some(plane) = agreed {
-                    carriers.insert(row.id, CarrierEquation::Plane(plane));
-                } else {
-                    carriers.remove(&row.id);
-                }
-            } else if let Some(carrier) = surface_carrier(source_carriers.surface_geometry(surface))
-            {
-                carriers.insert(row.id, carrier);
-            }
-        }
-    }
-    for plane in &scan.planes.datum_boundary_planes {
-        if namespaces.active_plane(plane.row.id).is_none() {
-            continue;
-        }
-        if let Some(carrier) = model_surfaces
-            .named(namespaces.prefix(plane.row.id), plane.row.id)
-            .and_then(NamedSurfaces::unique)
-            .and_then(|surface| surface_carrier(source_carriers.surface_geometry(surface)))
-        {
-            carriers.insert(plane.row.id, carrier);
-        }
-    }
-    for datum in &scan.planes.datum_cylinders {
-        let Some(surface) = model_surfaces
-            .named(namespaces.prefix(datum.id), datum.id)
-            .and_then(NamedSurfaces::unique)
-        else {
-            carriers.remove(&datum.id);
-            continue;
-        };
-        if let Some(carrier) = surface_carrier(source_carriers.surface_geometry(surface)) {
-            carriers.insert(datum.id, carrier);
-        } else {
-            carriers.remove(&datum.id);
-        }
-    }
-    let mut model_surfaces_by_id = BTreeMap::<u32, Vec<&Surface>>::new();
-    for surface in &ir.geometry.surfaces {
-        let Some(id) = surface
-            .id
-            .as_str()
-            .strip_prefix("creo:visibgeom:surface#")
-            .or_else(|| surface.id.as_str().strip_prefix("creo:novisgeom:surface#"))
-            .and_then(|id| id.parse().ok())
-        else {
-            continue;
-        };
-        let surfaces = match model_surfaces_by_id.entry(id) {
-            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::btree_map::Entry::Vacant(entry) => entry.insert(Vec::new()),
-        };
-        surfaces.push(surface);
-    }
-    for (id, model_surfaces) in model_surfaces_by_id {
-        if row_ids.contains_key(&id) {
-            continue;
-        }
-        let Some(surface) = exactly_one(model_surfaces.into_iter()) else {
-            carriers.remove(&id);
-            continue;
-        };
-        if let Some(carrier) = surface_carrier(source_carriers.surface_geometry(surface)) {
-            carriers.insert(id, carrier);
-        }
-    }
-    Ok(carriers)
+    PlacedCarrierState::new(scan)?.carriers(ctx, scan, ir, source_carriers)
 }
 
 fn positional_cylinder_carrier(
@@ -1066,20 +1126,19 @@ fn projected_loop_polygon(
 }
 
 pub(in crate::decode) fn polygon_strictly_contains(polygon: &[[f64; 2]], point: [f64; 2]) -> bool {
-    use cadmpeg_ir::math::{
-        planar::{point_segment_distance, ray_crosses},
-        Point2,
-    };
-    use cadmpeg_ir::units::FinitePoint2;
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::numeric::planar::{point_segment_distance, ray_crosses};
+    use cadmpeg_ir::scalar::FinitePoint2;
     if polygon.len() < 3 {
         return false;
     }
     let point = Point2::new(point[0], point[1]);
     let finite_point = FinitePoint2::new(point);
     let mut inside = false;
-    for index in 0..polygon.len() {
-        let first = polygon[index];
-        let second = polygon[(index + 1) % polygon.len()];
+    for (&first, &second) in polygon
+        .iter()
+        .zip(polygon.iter().skip(1).chain(polygon.first()))
+    {
         let first = Point2::new(first[0], first[1]);
         let second = Point2::new(second[0], second[1]);
         let length = (second.u - first.u).hypot(second.v - first.v);
@@ -1104,35 +1163,76 @@ pub(in crate::decode) fn polygon_strictly_contains(polygon: &[[f64; 2]], point: 
 fn segments_intersect(first: [[f64; 2]; 2], second: [[f64; 2]; 2]) -> bool {
     use cadmpeg_ir::math::Point2;
     let points = [first[0], first[1], second[0], second[1]];
-    let scale = (0..points.len())
-        .flat_map(|first| {
-            (first + 1..points.len()).map(move |second| {
-                (points[first][0] - points[second][0]).hypot(points[first][1] - points[second][1])
-            })
-        })
-        .fold(0.0_f64, f64::max);
+    let mut scale = 0.0_f64;
+    let mut rest = points.as_slice();
+    while let Some((first, tail)) = rest.split_first() {
+        for second in tail {
+            scale = scale.max((first[0] - second[0]).hypot(first[1] - second[1]));
+        }
+        rest = tail;
+    }
     let [a, b, c, d] = points.map(|point| Point2::new(point[0], point[1]));
-    cadmpeg_ir::math::planar::segments_intersect(a, b, c, d, EPS_AGREE * scale)
+    cadmpeg_ir::numeric::planar::segments_intersect(a, b, c, d, EPS_AGREE * scale)
 }
 
 pub(in crate::decode) fn polygon_strictly_contains_polygon(
     outer: &[[f64; 2]],
     inner: &[[f64; 2]],
 ) -> bool {
+    let near = outer_edges_near(outer, inner);
     inner
         .first()
         .is_none_or(|corner| encloses(outer.iter().copied(), *corner))
         && inner
             .iter()
             .copied()
+            // No outer edge near the inner polygon leaves all its points on one side.
+            .take(if near.is_empty() { 1 } else { usize::MAX })
             .all(|point| polygon_strictly_contains(outer, point))
-        && (0..inner.len()).all(|index| {
-            let inner_edge = [inner[index], inner[(index + 1) % inner.len()]];
-            (0..outer.len()).all(|outer_index| {
-                let outer_edge = [outer[outer_index], outer[(outer_index + 1) % outer.len()]];
-                !segments_intersect(inner_edge, outer_edge)
+        && inner
+            .iter()
+            .copied()
+            .zip(inner.iter().copied().skip(1).chain(inner.first().copied()))
+            .all(|(inner_start, inner_end)| {
+                let inner_edge = [inner_start, inner_end];
+                near.iter()
+                    .all(|outer_edge| !segments_intersect(inner_edge, *outer_edge))
             })
+}
+
+/// The edges of `outer` whose box comes within the contact tolerances of the
+/// box of `inner`. Every edge is near when a coordinate is not finite.
+fn outer_edges_near(outer: &[[f64; 2]], inner: &[[f64; 2]]) -> Vec<[[f64; 2]; 2]> {
+    let span = |points: &[[f64; 2]], axis: usize| {
+        points.iter().map(|point| point[axis]).fold(
+            [f64::INFINITY, f64::NEG_INFINITY],
+            |[lower, upper], value| [lower.min(value), upper.max(value)],
+        )
+    };
+    let finite = outer
+        .iter()
+        .chain(inner)
+        .flatten()
+        .all(|value| value.is_finite());
+    let bounds = [span(inner, 0), span(inner, 1)];
+    let reach: f64 = (0..2)
+        .flat_map(|axis| [span(outer, axis), bounds[axis]])
+        .map(|[lower, upper]| upper - lower)
+        .sum();
+    let margin = 2.0 * EPS_AGREE * reach;
+    outer
+        .iter()
+        .copied()
+        .zip(outer.iter().copied().skip(1).chain(outer.first().copied()))
+        .map(|(start, end)| [start, end])
+        .filter(|edge| {
+            !finite
+                || (0..2).all(|axis| {
+                    let [lower, upper] = span(edge, axis);
+                    lower <= bounds[axis][1] + margin && upper >= bounds[axis][0] - margin
+                })
         })
+        .collect()
 }
 
 pub(in crate::decode) fn valid_parameter_polygon(polygon: &[[f64; 2]]) -> bool {
@@ -1156,7 +1256,7 @@ pub(in crate::decode) fn valid_parameter_polygon(polygon: &[[f64; 2]]) -> bool {
             (point[1] - origin[1]) / scale,
         ));
     }
-    cadmpeg_ir::math::planar::polygon_area_twice(&local)
+    cadmpeg_ir::numeric::planar::polygon_area_twice(&local)
         .is_some_and(|area| area.get().abs() > EPS_NEAR_ZERO)
 }
 
@@ -1166,16 +1266,9 @@ pub(in crate::decode) fn enclosing_loop(
     count: usize,
     contains: impl Fn(usize, usize) -> bool,
 ) -> Option<usize> {
-    let holds_all = |outer: usize| (0..count).all(|inner| inner == outer || contains(outer, inner));
-    let outer = exactly_one((0..count).filter(|outer| holds_all(*outer)))?;
-    let hole = |index: &usize| *index != outer;
-    (0..count)
-        .filter(hole)
-        .all(|first| {
-            (0..count)
-                .filter(hole)
-                .all(|second| first == second || !contains(first, second))
-        })
+    let nesting = cadmpeg_ir::design::regions::nesting::Nesting::new(count, contains);
+    let outer = nesting.outermost()?;
+    (nesting.deepest() <= 1 && nesting.inside(outer).len().checked_add(1_usize) == Some(count))
         .then_some(outer)
 }
 
@@ -1186,7 +1279,8 @@ pub(in crate::decode) fn place_on_containing_turn(
     polygons: &mut [Vec<[f64; 2]>],
     periods: [Option<f64>; 2],
 ) {
-    use cadmpeg_ir::math::planar::bounds;
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::numeric::planar::{bounds, find_periodic_lift};
     if periods == [None; 2] || polygons.len() < 2 || polygons.iter().any(Vec::is_empty) {
         return;
     }
@@ -1196,23 +1290,31 @@ pub(in crate::decode) fn place_on_containing_turn(
     };
     let mut order: Vec<_> = (0..polygons.len()).collect();
     order.sort_by(|first, second| extent(&polygons[*second]).total_cmp(&extent(&polygons[*first])));
+    let mut scratch = Vec::new();
     for (rank, &index) in order.iter().enumerate().skip(1) {
-        let [lower, _] = bounds(&polygons[index]);
-        let moved = order[..rank].iter().find_map(|&outer| {
-            let [outer_lower, _] = bounds(&polygons[outer]);
-            let shift: [f64; 2] = std::array::from_fn(|axis| {
-                periods[axis].map_or(0.0, |period| {
-                    ((outer_lower[axis] - lower[axis]) / period).ceil() * period
-                })
-            });
-            let moved: Vec<_> = polygons[index]
-                .iter()
-                .map(|point| [point[0] + shift[0], point[1] + shift[1]])
-                .collect();
-            polygon_strictly_contains_polygon(&polygons[outer], &moved).then_some(moved)
-        });
-        if let Some(moved) = moved {
-            polygons[index] = moved;
+        let first = polygons[index][0];
+        let mut accepted = false;
+        for &outer in &order[..rank] {
+            let [low, high] = bounds(&polygons[outer]);
+            let span = [Point2::from(low), Point2::from(high)];
+            let candidate = &polygons[index];
+            let target = &polygons[outer];
+            match find_periodic_lift(span, Point2::from(first), periods, |lifted| {
+                let shift = [lifted.u - first[0], lifted.v - first[1]];
+                scratch.clear();
+                scratch.extend(candidate.iter().map(|p| [p[0] + shift[0], p[1] + shift[1]]));
+                polygon_strictly_contains_polygon(target, &scratch)
+            }) {
+                Ok(Some(_)) => {
+                    accepted = true;
+                    break;
+                }
+                Ok(None) => {}
+                Err(_) => return,
+            }
+        }
+        if accepted {
+            std::mem::swap(&mut polygons[index], &mut scratch);
         }
     }
 }
@@ -1326,12 +1428,7 @@ pub(in crate::decode) fn native_face_orientations(scan: &ContainerScan) -> BTree
         }
     }
     for plane in &scan.planes.datum_boundary_planes {
-        if plane.admitted(
-            &scan.planes.datum_boundary_planes,
-            &scan.surfaces.rows,
-            &scan.surfaces.nonvisible_rows,
-            &scan.planes.datum_cylinders,
-        ) {
+        if plane.admitted {
             orientations.insert(plane.row.id, plane.row.reversed);
         }
     }
@@ -1447,9 +1544,8 @@ pub(in crate::decode) fn periodic_twin_partners(scan: &ContainerScan) -> BTreeMa
     candidates
         .into_iter()
         .filter_map(|(twin, partners)| {
-            let mut partners = partners.into_iter();
-            let partner = partners.next()?;
-            partners.next().is_none().then_some((twin, partner))
+            let partners = partners.into_iter();
+            cadmpeg_core::decode::exactly_one(partners).map(|partner| (twin, partner))
         })
         .collect()
 }

@@ -7,13 +7,29 @@
 //! lifts in a span counts them before it starts and refuses a span whose
 //! values a shift by one period does not change.
 
+use cadmpeg_ir::math::period::{check_period_resolution, LiftError, PeriodLifts};
+
 use crate::failure::{Missing, Outcome};
 use crate::reason::UnavailableReason;
 
 // resource-cap: MAX_SPAN_LIFTS = 4
 pub(super) const MAX_SPAN_LIFTS: usize = 1 << 16;
 
-fn refused(reason: UnavailableReason, message: &str) -> Missing {
+fn map_error(error: LiftError) -> Missing {
+    let (reason, message) = match error {
+        LiftError::NonFinite => (
+            UnavailableReason::EvaluationNonFinite,
+            "a loop's parameter values left the finite range",
+        ),
+        LiftError::Unresolved => (
+            UnavailableReason::BoundaryPeriodUnresolved,
+            "a loop's parameter values are too large for a shift by one period to change them",
+        ),
+        LiftError::Exhausted => (
+            UnavailableReason::EvaluationWorkExhausted,
+            "a loop segment covers more whole periods than the lift cap",
+        ),
+    };
     Missing {
         reason,
         entity: None,
@@ -22,74 +38,31 @@ fn refused(reason: UnavailableReason, message: &str) -> Missing {
 }
 
 pub(super) fn resolved(values: &[f64], period: f64) -> Outcome<()> {
-    if !(period.is_finite() && period > 0.0) || values.iter().any(|value| !value.is_finite()) {
-        return Err(refused(
-            UnavailableReason::EvaluationNonFinite,
-            "a loop's parameter values left the finite range",
-        ));
-    }
-    let magnitude = values
-        .iter()
-        .fold(0.0_f64, |most, value| most.max(value.abs()));
-    if magnitude + period == magnitude {
-        return Err(refused(
-            UnavailableReason::BoundaryPeriodUnresolved,
-            "a loop's parameter values are too large for a shift by one period to change them",
-        ));
-    }
-    Ok(())
+    check_period_resolution(values, period).map_err(map_error)
 }
 
 pub(super) fn bounded(count: f64) -> Outcome<usize> {
     let count = if count < 0.0 { 0.0 } else { count };
     match cadmpeg_core::convert::truncate_f64_to_usize(count) {
         Some(count) if count <= MAX_SPAN_LIFTS => Ok(count),
-        _ => Err(refused(
-            UnavailableReason::EvaluationWorkExhausted,
-            "a loop segment covers more whole periods than the lift cap",
-        )),
+        _ => Err(map_error(LiftError::Exhausted)),
     }
 }
 
 /// The lifts `x0 + k·period`, for whole `k`, that lie in `[low, high)`, in
-/// increasing order. The walk starts one period below the first multiple
-/// and ends one period above the last, so that rounding of the end
-/// multiples drops no lift.
+/// increasing order.
 #[derive(Debug, Clone)]
-pub(super) struct Lifts {
-    start: f64,
-    period: f64,
-    step: f64,
-    left: usize,
-    low: f64,
-    high: f64,
-}
+pub(super) struct Lifts(PeriodLifts);
 
 impl Lifts {
-    pub(super) fn periodic(x0: f64, [low, high]: [f64; 2], period: f64) -> Outcome<Self> {
-        resolved(&[x0, low, high], period)?;
-        let first = ((low - x0) / period).ceil();
-        let last = ((high - x0) / period).floor();
-        let count = bounded(last - first + 1.0)?;
-        Ok(Self {
-            start: x0 + first * period,
-            period,
-            step: -1.0,
-            left: count + 2,
-            low,
-            high,
-        })
+    pub(super) fn periodic(x0: f64, span: [f64; 2], period: f64) -> Outcome<Self> {
+        PeriodLifts::in_span(x0, span, period, MAX_SPAN_LIFTS, false)
+            .map(Self)
+            .map_err(map_error)
     }
 
-    pub(super) const fn fixed(x0: f64, [low, high]: [f64; 2]) -> Self {
-        Self {
-            start: x0,
-            period: 0.0,
-            step: 0.0,
-            left: 1,
-            low,
-            high,
-        }
+    pub(super) const fn fixed(x0: f64, span: [f64; 2]) -> Self {
+        Self(PeriodLifts::fixed(x0, span, false))
     }
 }
 
@@ -97,15 +70,7 @@ impl Iterator for Lifts {
     type Item = f64;
 
     fn next(&mut self) -> Option<f64> {
-        while let Some(left) = self.left.checked_sub(1) {
-            self.left = left;
-            let lift = self.start + self.step * self.period;
-            self.step += 1.0;
-            if lift >= self.low && lift < self.high {
-                return Some(lift);
-            }
-        }
-        None
+        self.0.next()
     }
 }
 

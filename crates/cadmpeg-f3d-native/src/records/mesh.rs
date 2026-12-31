@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Mesh records: texture tables, scene state and nodes, mesh bodies, collections and mesh features.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::u64_from_index;
 
 use super::identity::{DesignAffineTransform, Located};
 use super::references::DesignClassTag;
+use super::serde_column::SliceColumn;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::AssetId;
 use cadmpeg_ir::native::bytes::NativeBytes;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
 use serde::{Deserialize, Serialize};
 
 pub const MESH_GUID_TYPE_GUID: &str = "A8338A26-5436-433C-8BAC-C3CF024AD595";
@@ -121,21 +123,30 @@ impl DesignOccurrenceKey {
     }
 }
 
+fn try_identity_key(
+    value: String,
+    admit: impl FnOnce(&str) -> bool,
+    err: &'static str,
+) -> Result<cadmpeg_ir::ids::IdentityKey, String> {
+    if !admit(&value) {
+        return Err(err.into());
+    }
+    cadmpeg_ir::ids::IdentityKey::try_new(value).map_err(|error| error.to_string())
+}
+
 impl TryFrom<String> for DesignOccurrenceKey {
     type Error = String;
     fn try_from(value: String) -> Result<Self, Self::Error> {
-        if !Self::is_decimal_key(&value)
-            && !Self::is_library_key(&value)
-            && !crate::bytes::is_guid_relaxed(&value)
-        {
-            return Err(
-                "occurrence key must be a relaxed GUID, a positive decimal key or a library component key"
-                    .into(),
-            );
-        }
-        cadmpeg_ir::ids::IdentityKey::try_new(value)
-            .map(Self)
-            .map_err(|error| error.to_string())
+        try_identity_key(
+            value,
+            |value| {
+                Self::is_decimal_key(value)
+                    || Self::is_library_key(value)
+                    || crate::bytes::is_guid_relaxed(value)
+            },
+            "occurrence key must be a relaxed GUID, a positive decimal key or a library component key",
+        )
+        .map(Self)
     }
 }
 
@@ -194,14 +205,12 @@ impl DesignRelaxedGuidText {
 impl TryFrom<String> for DesignRelaxedGuidText {
     type Error = String;
     fn try_from(value: String) -> Result<Self, Self::Error> {
-        if !crate::bytes::is_guid_relaxed(&value) {
-            return Err(
-                "GUID must be 36 through 38 alphanumeric, hyphen, or underscore characters".into(),
-            );
-        }
-        cadmpeg_ir::ids::IdentityKey::try_new(value)
-            .map(Self)
-            .map_err(|error| error.to_string())
+        try_identity_key(
+            value,
+            crate::bytes::is_guid_relaxed,
+            "GUID must be 36 through 38 alphanumeric, hyphen, or underscore characters",
+        )
+        .map(Self)
     }
 }
 
@@ -274,46 +283,50 @@ impl DesignMeshTextureFile {
         self.archive_entry_name.as_deref()
     }
     fn filename_offset(&self) -> u64 {
-        self.record.byte_offset()
-            + u64_from_index(crate::layout::paramesh_texture_filename_prefix::LEN)
+        let base = self.record.byte_offset();
+        base.checked_add(u64_from_index(
+            crate::layout::paramesh_texture_filename_prefix::LEN,
+        ))
+        .unwrap_or(base)
     }
 }
 
+crate::wire_forms::wire_forms! {
 /// One texture resource owned by a Design mesh feature.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct DesignMeshTextureResourceWire {
-    /// Zero-based position in the serialized flags map.
-    ordinal: u32,
-    /// Stable resource GUID used as the key in both texture maps.
-    resource_guid: DesignGuidText,
-    /// Byte offset of the flags-map GUID payload.
-    flags_guid_offset: u64,
-    /// Opaque resource flags retained without reinterpretation.
-    flags: u32,
-    /// Byte offset of `flags`.
-    flags_offset: u64,
-    /// Zero-based position of the same GUID in the serialized filename map.
-    filename_ordinal: u32,
-    /// Byte offset of the filename-map GUID payload.
-    filename_guid_offset: u64,
-    /// Record storing the archive-entry basename.
-    filename_record: DesignMeshRecordIdentity,
-    /// Byte offset of the filename-record reference.
-    filename_record_reference_offset: u64,
-    /// Archive-entry basename stored by `filename_record`, or the file name of
-    /// the stored path where the archive has no such entry.
-    filename: String,
-    /// Byte offset of the UTF-16LE filename code units.
-    filename_offset: u64,
-    /// Complete matching archive-entry name, where the archive has the file.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_archive_entry_name"
-    )]
-    archive_entry_name: Option<String>,
-    /// Neutral asset of the texture file.
-    asset: AssetId,
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+struct DesignMeshTextureResourceWire;
+#[derive(Serialize)]
+struct DesignMeshTextureResourceWireRef<'a>;
+{
+/// Zero-based position in the serialized flags map.
+ordinal: u32,
+/// Stable resource GUID used as the key in both texture maps.
+resource_guid: DesignGuidText => &'a DesignGuidText,
+/// Byte offset of the flags-map GUID payload.
+flags_guid_offset: u64,
+/// Opaque resource flags retained without reinterpretation.
+flags: u32,
+/// Byte offset of `flags`.
+flags_offset: u64,
+/// Zero-based position of the same GUID in the serialized filename map.
+filename_ordinal: u32,
+/// Byte offset of the filename-map GUID payload.
+filename_guid_offset: u64,
+/// Record storing the archive-entry basename.
+filename_record: DesignMeshRecordIdentity => DesignMeshRecordIdentityWireRef<'a>,
+/// Byte offset of the filename-record reference.
+filename_record_reference_offset: u64,
+/// Archive-entry basename stored by `filename_record`, or the file name of
+/// the stored path where the archive has no such entry.
+filename: String => &'a str,
+/// Byte offset of the UTF-16LE filename code units.
+filename_offset: u64,
+/// Complete matching archive-entry name, where the archive has the file.
+#[serde(default, deserialize_with = "deserialize_archive_entry_name", skip_serializing_if = "Option::is_none")]
+archive_entry_name: Option<String> => Option<&'a str>,
+/// Neutral asset of the texture file.
+asset: AssetId => &'a AssetId,
+}
 }
 
 const MESH_TEXTURE_FLAGS_ENTRY_BYTES: u64 = 4 + 36 + 4;
@@ -340,10 +353,14 @@ impl DesignMeshTextureTable {
     ) -> Result<Self, String> {
         let count =
             u32::try_from(resources.len()).map_err(|_| "textures exceeds the u32 map count")?;
-        let expected = u64_from_index(crate::layout::paramesh_texture_table_prefix::LEN)
-            + 4
-            + u64::from(count)
-                * (MESH_TEXTURE_FLAGS_ENTRY_BYTES + MESH_TEXTURE_FILENAME_ENTRY_BYTES);
+        let expected = u64::from(count)
+            .checked_mul(MESH_TEXTURE_FLAGS_ENTRY_BYTES + MESH_TEXTURE_FILENAME_ENTRY_BYTES)
+            .and_then(|entries| {
+                u64_from_index(crate::layout::paramesh_texture_table_prefix::LEN)
+                    .checked_add(4)
+                    .and_then(|header| header.checked_add(entries))
+            })
+            .ok_or("texture_table_record.frame_length overflows")?;
         if record.frame_length() != expected {
             return Err(
                 "texture_table_record.frame_length must contain exactly both texture maps".into(),
@@ -384,13 +401,22 @@ impl DesignMeshTextureTable {
         resources
     }
     fn flags_count_offset(&self) -> u64 {
-        self.record.byte_offset()
-            + u64_from_index(crate::layout::paramesh_texture_table_prefix::FLAGS_MAP_COUNT)
+        let base = self.record.byte_offset();
+        base.checked_add(u64_from_index(
+            crate::layout::paramesh_texture_table_prefix::FLAGS_MAP_COUNT,
+        ))
+        .unwrap_or(base)
     }
     fn filename_count_offset(&self) -> u64 {
-        self.record.byte_offset()
-            + u64_from_index(crate::layout::paramesh_texture_table_prefix::LEN)
-            + MESH_TEXTURE_FLAGS_ENTRY_BYTES * u64_from_index(self.resources.len())
+        let base = self.record.byte_offset();
+        u64_from_index(self.resources.len())
+            .checked_mul(MESH_TEXTURE_FLAGS_ENTRY_BYTES)
+            .and_then(|entries| {
+                u64_from_index(crate::layout::paramesh_texture_table_prefix::LEN)
+                    .checked_add(entries)
+            })
+            .and_then(|delta| base.checked_add(delta))
+            .unwrap_or(base)
     }
     fn from_wire(
         record: DesignMeshRecordIdentity,
@@ -403,7 +429,10 @@ impl DesignMeshTextureTable {
             crate::layout::paramesh_texture_table_prefix::LEN,
         ));
         let filenames_start = flags_start.and_then(|start| {
-            start.checked_add(MESH_TEXTURE_FLAGS_ENTRY_BYTES * u64::from(count) + 4)
+            u64::from(count)
+                .checked_mul(MESH_TEXTURE_FLAGS_ENTRY_BYTES)
+                .and_then(|entries| entries.checked_add(4))
+                .and_then(|delta| start.checked_add(delta))
         });
         let mut resources = {
             let mut storage = Vec::new();
@@ -412,12 +441,16 @@ impl DesignMeshTextureTable {
         .map_err(|error| error.to_string())?;
         for row in rows {
             let flags_guid = flags_start.and_then(|start| {
-                start.checked_add(MESH_TEXTURE_FLAGS_ENTRY_BYTES * u64::from(row.ordinal) + 4)
+                u64::from(row.ordinal)
+                    .checked_mul(MESH_TEXTURE_FLAGS_ENTRY_BYTES)
+                    .and_then(|offset| offset.checked_add(4))
+                    .and_then(|delta| start.checked_add(delta))
             });
             let filename_guid = filenames_start.and_then(|start| {
-                start.checked_add(
-                    MESH_TEXTURE_FILENAME_ENTRY_BYTES * u64::from(row.filename_ordinal) + 4,
-                )
+                u64::from(row.filename_ordinal)
+                    .checked_mul(MESH_TEXTURE_FILENAME_ENTRY_BYTES)
+                    .and_then(|offset| offset.checked_add(4))
+                    .and_then(|delta| start.checked_add(delta))
             });
             if flags_guid != Some(row.flags_guid_offset)
                 || flags_guid.and_then(|offset| offset.checked_add(36)) != Some(row.flags_offset)
@@ -456,48 +489,6 @@ impl DesignMeshTextureTable {
             return Err("texture_flags_count_offset/texture_filename_count_offset must match the texture maps".into());
         }
         Ok(table)
-    }
-    #[cfg(test)]
-    fn into_wire(
-        self,
-    ) -> (
-        DesignMeshRecordIdentity,
-        u64,
-        u64,
-        Vec<DesignMeshTextureResourceWire>,
-    ) {
-        let flags_count_offset = self.flags_count_offset();
-        let filename_count_offset = self.filename_count_offset();
-        let flags_start = self.record.byte_offset()
-            + u64_from_index(crate::layout::paramesh_texture_table_prefix::LEN);
-        let filenames_start = filename_count_offset + 4;
-        let rows = self
-            .resources
-            .into_iter()
-            .map(|value| {
-                let flags_guid_offset =
-                    flags_start + MESH_TEXTURE_FLAGS_ENTRY_BYTES * u64::from(value.ordinal) + 4;
-                let filename_guid_offset = filenames_start
-                    + MESH_TEXTURE_FILENAME_ENTRY_BYTES * u64::from(value.filename_ordinal)
-                    + 4;
-                DesignMeshTextureResourceWire {
-                    ordinal: value.ordinal,
-                    resource_guid: value.resource_guid,
-                    flags_guid_offset,
-                    flags: value.flags,
-                    flags_offset: flags_guid_offset + 36,
-                    filename_ordinal: value.filename_ordinal,
-                    filename_guid_offset,
-                    filename_record_reference_offset: filename_guid_offset + 36,
-                    filename: value.file.filename().to_owned(),
-                    filename_offset: value.file.filename_offset(),
-                    filename_record: value.file.record,
-                    archive_entry_name: value.file.archive_entry_name,
-                    asset: value.asset,
-                }
-            })
-            .collect();
-        (self.record, flags_count_offset, filename_count_offset, rows)
     }
 }
 
@@ -573,9 +564,13 @@ impl DesignMeshSceneState {
         &self.record
     }
     fn bounds_offsets(&self) -> [u64; 2] {
-        let start = self.record.byte_offset()
-            + u64_from_index(crate::layout::paramesh_scene_state::FOOTER_MASK);
-        [start, start + 24]
+        let base = self.record.byte_offset();
+        let start = base
+            .checked_add(u64_from_index(
+                crate::layout::paramesh_scene_state::FOOTER_MASK,
+            ))
+            .unwrap_or(base);
+        [start, start.checked_add(24).unwrap_or(start)]
     }
     fn from_wire(
         record: DesignMeshRecordIdentity,
@@ -587,12 +582,6 @@ impl DesignMeshSceneState {
             .map(|bounds| DesignMeshSceneBounds::from_wire(&bounds, state.bounds_offsets()))
             .transpose()?;
         Ok(state)
-    }
-    fn into_wire(self) -> (DesignMeshRecordIdentity, Option<DesignMeshSceneBoundsWire>) {
-        let bounds = self
-            .bounds
-            .map(|bounds| bounds.into_wire(self.bounds_offsets()));
-        (self.record.into(), bounds)
     }
 }
 
@@ -648,26 +637,39 @@ impl DesignMeshSceneNode {
                 crate::layout::paramesh_scene_node_placed::FOOTER_MASK
             }
         };
-        let start = self.byte_offset() + u64_from_index(relative);
-        [start, start + 24]
+        let base = self.byte_offset();
+        let start = base.checked_add(u64_from_index(relative)).unwrap_or(base);
+        [start, start.checked_add(24).unwrap_or(start)]
     }
     pub fn transform(&self) -> Option<Located<MeshAffineTransform>> {
         match &self.form {
             DesignMeshSceneNodeForm::Compact(_) => None,
-            DesignMeshSceneNodeForm::Placed { record, transform } => Some(Located {
-                value: *transform,
-                offset: record.byte_offset()
-                    + u64_from_index(crate::layout::paramesh_scene_node_placed::TRANSFORM),
-            }),
+            DesignMeshSceneNodeForm::Placed { record, transform } => {
+                let base = record.byte_offset();
+                Some(Located {
+                    value: *transform,
+                    offset: base
+                        .checked_add(u64_from_index(
+                            crate::layout::paramesh_scene_node_placed::TRANSFORM,
+                        ))
+                        .unwrap_or(base),
+                })
+            }
         }
     }
     fn state_reference_offset(&self) -> u64 {
-        self.byte_offset()
-            + u64_from_index(crate::layout::paramesh_scene_node::SCENE_STATE_REFERENCE)
+        let base = self.byte_offset();
+        base.checked_add(u64_from_index(
+            crate::layout::paramesh_scene_node::SCENE_STATE_REFERENCE,
+        ))
+        .unwrap_or(base)
     }
     fn auxiliary_reference_offset(&self) -> u64 {
-        self.byte_offset()
-            + u64_from_index(crate::layout::paramesh_scene_node::AUXILIARY_RECORD_REFERENCE)
+        let base = self.byte_offset();
+        base.checked_add(u64_from_index(
+            crate::layout::paramesh_scene_node::AUXILIARY_RECORD_REFERENCE,
+        ))
+        .unwrap_or(base)
     }
     fn from_wire(
         record: DesignMeshRecordIdentity,
@@ -683,24 +685,6 @@ impl DesignMeshSceneNode {
             .map(|bounds| DesignMeshSceneBounds::from_wire(&bounds, node.bounds_offsets()))
             .transpose()?;
         Ok(node)
-    }
-    fn into_wire(
-        self,
-    ) -> (
-        DesignMeshRecordIdentity,
-        Option<DesignMeshSceneBoundsWire>,
-        Option<Located<MeshAffineTransform>>,
-    ) {
-        let transform = self.transform();
-        let bounds = self
-            .bounds()
-            .copied()
-            .map(|bounds| bounds.into_wire(self.bounds_offsets()));
-        let record = match self.form {
-            DesignMeshSceneNodeForm::Compact(record) => record.into(),
-            DesignMeshSceneNodeForm::Placed { record, .. } => record.into(),
-        };
-        (record, bounds, transform)
     }
 }
 
@@ -779,13 +763,18 @@ impl DesignMeshGuid {
         self.opaque_run.as_ref()
     }
     fn value_offset(&self) -> u64 {
-        self.record.byte_offset()
-            + u64_from_index(crate::layout::paramesh_guid_join_prefix::FUSION_UUID)
-            + 4
+        let base = self.record.byte_offset();
+        u64_from_index(crate::layout::paramesh_guid_join_prefix::FUSION_UUID)
+            .checked_add(4)
+            .and_then(|delta| base.checked_add(delta))
+            .unwrap_or(base)
     }
     fn entry_reference_offset(&self) -> u64 {
-        self.record.byte_offset()
-            + u64_from_index(crate::layout::paramesh_guid_join_prefix::ENTRY_NAME_BACKLINK)
+        let base = self.record.byte_offset();
+        base.checked_add(u64_from_index(
+            crate::layout::paramesh_guid_join_prefix::ENTRY_NAME_BACKLINK,
+        ))
+        .unwrap_or(base)
     }
 }
 
@@ -802,8 +791,9 @@ impl DesignMeshEntryName {
             .ok()
             .and_then(|units| units.checked_mul(2))
             .and_then(|bytes| {
-                bytes
-                    .checked_add(u64_from_index(crate::layout::paramesh_entry_name_prefix::LEN) + 4)
+                u64_from_index(crate::layout::paramesh_entry_name_prefix::LEN)
+                    .checked_add(4)
+                    .and_then(|header| bytes.checked_add(header))
             });
         if name.is_empty() || expected != Some(record.frame_length()) {
             return Err(
@@ -820,13 +810,18 @@ impl DesignMeshEntryName {
         &self.name
     }
     fn name_offset(&self) -> u64 {
-        self.record.byte_offset()
-            + u64_from_index(crate::layout::paramesh_entry_name_prefix::LEN)
-            + 4
+        let base = self.record.byte_offset();
+        u64_from_index(crate::layout::paramesh_entry_name_prefix::LEN)
+            .checked_add(4)
+            .and_then(|delta| base.checked_add(delta))
+            .unwrap_or(base)
     }
     fn guid_reference_offset(&self) -> u64 {
-        self.record.byte_offset()
-            + u64_from_index(crate::layout::paramesh_entry_name_prefix::GUID_RECORD_REFERENCE)
+        let base = self.record.byte_offset();
+        base.checked_add(u64_from_index(
+            crate::layout::paramesh_entry_name_prefix::GUID_RECORD_REFERENCE,
+        ))
+        .unwrap_or(base)
     }
 }
 
@@ -894,7 +889,10 @@ impl DesignMeshPlacement {
         transform: MeshAffineTransform,
         flagged: bool,
     ) -> Result<Self, String> {
-        if record.frame_length() < u64_from_index(MeshBodyLayout::of(flagged).len) + 11 {
+        let min_len = u64_from_index(MeshBodyLayout::of(flagged).len)
+            .checked_add(11)
+            .ok_or("body layout length overflows")?;
+        if record.frame_length() < min_len {
             return Err("body_record.frame_length must contain the join prefix and final collection reference".into());
         }
         Ok(Self {
@@ -922,7 +920,11 @@ impl DesignMeshPlacement {
             0..=native_frame.len(),
         )
         .ok_or("native mesh-body frame must contain a body name")?;
-        if stored_name != body_name || end > native_frame.len() - 11 {
+        let name_end_limit = native_frame
+            .len()
+            .checked_sub(11)
+            .ok_or("native mesh-body frame is truncated")?;
+        if stored_name != body_name || end > name_end_limit {
             return Err("body_name must match the native mesh-body frame".into());
         }
         self.body_name = Some(body_name);
@@ -937,6 +939,7 @@ impl DesignMeshPlacement {
         native_frame: NativeBytes,
         layout: VariableMeshBodyLayout,
     ) -> Result<Self, String> {
+        const MATRIX_ENTRY_BYTES: usize = 1 + 16 * 8;
         if u64::try_from(native_frame.len()).ok() != Some(record.frame_length()) {
             return Err("native mesh-body frame must match its record extent".into());
         }
@@ -963,22 +966,29 @@ impl DesignMeshPlacement {
                 Some(0) => {
                     let mut cells = [0.0; 16];
                     for (index, cell) in cells.iter_mut().enumerate() {
-                        *cell = cadmpeg_core::decode::View::f64_le_at(
-                            native_frame.as_ref(),
-                            next + 1 + index * 8,
-                        )
-                        .ok_or("matrix payload is truncated")?;
+                        let cell_at = index
+                            .checked_mul(8)
+                            .and_then(|step| step.checked_add(1))
+                            .and_then(|delta| next.checked_add(delta))
+                            .ok_or("matrix payload offset overflows")?;
+                        *cell =
+                            cadmpeg_core::decode::View::f64_le_at(native_frame.as_ref(), cell_at)
+                                .ok_or("matrix payload is truncated")?;
                     }
                     if MeshAffineTransform::new(cells)? != transform {
                         return Err("stored matrices must match the transform".into());
                     }
-                    next += 1 + 16 * 8;
+                    next = next
+                        .checked_add(MATRIX_ENTRY_BYTES)
+                        .ok_or("matrix payload offset overflows")?;
                 }
                 Some(1) => {
                     if MeshAffineTransform::identity() != transform {
                         return Err("compact matrix must use the identity reading".into());
                     }
-                    next += 1;
+                    next = next
+                        .checked_add(1)
+                        .ok_or("matrix payload offset overflows")?;
                 }
                 _ => return Err("matrix presence byte is invalid".into()),
             }
@@ -1051,7 +1061,9 @@ impl DesignMeshPlacement {
         self.transform
     }
     fn offset(&self, field: impl Fn(MeshBodyLayout) -> usize) -> u64 {
-        self.record.byte_offset() + u64_from_index(field(MeshBodyLayout::of(self.flagged)))
+        let base = self.record.byte_offset();
+        base.checked_add(u64_from_index(field(MeshBodyLayout::of(self.flagged))))
+            .unwrap_or(base)
     }
     fn transform_offsets(&self) -> Option<[u64; 2]> {
         if let (Some(layout), Some(frame)) = (&self.variable_layout, &self.native_frame) {
@@ -1061,7 +1073,11 @@ impl DesignMeshPlacement {
             }) {
                 return None;
             }
-            return Some(offsets.map(|offset| self.record.byte_offset() + offset + 1));
+            let base = self.record.byte_offset();
+            return Some([
+                base.checked_add(offsets[0])?.checked_add(1)?,
+                base.checked_add(offsets[1])?.checked_add(1)?,
+            ]);
         }
         Some([
             self.offset(|layout| layout.first_transform),
@@ -1071,7 +1087,11 @@ impl DesignMeshPlacement {
     fn reference_offset(&self, index: usize, field: impl Fn(MeshBodyLayout) -> usize) -> u64 {
         self.variable_layout.as_ref().map_or_else(
             || self.offset(field),
-            |layout| self.record.byte_offset() + layout.reference_offsets[index],
+            |layout| {
+                let base = self.record.byte_offset();
+                base.checked_add(layout.reference_offsets[index])
+                    .unwrap_or(base)
+            },
         )
     }
     fn scope_reference_offset(&self) -> u64 {
@@ -1090,7 +1110,10 @@ impl DesignMeshPlacement {
         self.reference_offset(4, |layout| layout.scene_node_reference)
     }
     fn collection_reference_offset(&self) -> u64 {
-        self.record.byte_offset() + self.record.frame_length() - 11
+        let base = self.record.byte_offset();
+        base.checked_add(self.record.frame_length())
+            .and_then(|end| end.checked_sub(11))
+            .unwrap_or(base)
     }
 }
 
@@ -1176,191 +1199,112 @@ pub struct DesignMeshBody {
     pub tessellation_id: Option<String>,
 }
 
-#[derive(Serialize, Deserialize)]
-struct DesignMeshBodyWire {
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_scope_record_index"
-    )]
-    scope_record_index: Option<u32>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_scope_body_ordinal"
-    )]
-    scope_body_ordinal: Option<u32>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_geometry_scope_record_index"
-    )]
-    geometry_scope_record_index: Option<u32>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_unsettled_scope_record_index"
-    )]
-    unsettled_scope_record_index: Option<u32>,
-    body_words: DesignMeshBodyWords,
-    body_words_offset: u64,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    split_streams: Vec<DesignMeshSplitStream>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_face_group_metadata"
-    )]
-    face_group_metadata: Option<DesignMeshFaceGroups>,
-    /// Mesh-body record carrying placement and graph references.
-    body_record: DesignMeshRecordIdentity,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_body_name"
-    )]
-    body_name: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_body_native_frame"
-    )]
-    body_native_frame: Option<NativeBytes>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_body_variable_layout"
-    )]
-    body_variable_layout: Option<VariableMeshBodyLayout>,
-    /// Entry-name record joining the body to one `.paramesh` archive entry.
-    entry_name_record: DesignMeshRecordIdentity,
-    /// GUID record joining the body to the container's `fusion_uuid`.
-    guid_record: DesignMeshRecordIdentity,
-    /// One-to-one `ParaMesh` wrapper around `body_record`.
-    wrapper_record: DesignMeshRecordIdentity,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_wrapper_opaque_tail"
-    )]
-    wrapper_opaque_tail: Option<NativeBytes>,
-    /// Fixed Scene-state record owned by this mesh body.
-    scene_state_record: DesignMeshRecordIdentity,
-    /// Finite bound carried by the Scene-state footer; absent for its unset sentinel.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_scene_state_bounds"
-    )]
-    scene_state_bounds: Option<DesignMeshSceneBoundsWire>,
-    /// Scene node connecting `body_record` to its state and auxiliary cache.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_scene_node_record"
-    )]
-    scene_node_record: Option<DesignMeshRecordIdentity>,
-    /// Finite bound carried by the Scene-node footer; absent for its unset sentinel.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_scene_node_bounds"
-    )]
-    scene_node_bounds: Option<DesignMeshSceneBoundsWire>,
-    /// Optional row-major affine transform carried by the placed Scene-node form.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_scene_node_transform"
-    )]
-    scene_node_transform: Option<MeshAffineTransform>,
-    /// Byte offset of `scene_node_transform` when present.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_scene_node_transform_offset"
-    )]
-    scene_node_transform_offset: Option<u64>,
-    /// Separately typed Scene auxiliary cache reached through the Scene node.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_scene_auxiliary_record"
-    )]
-    scene_auxiliary_record: Option<DesignMeshRecordIdentity>,
-    /// Typed Design body-owner record referenced by `body_record`.
-    /// Multiple mesh bodies can reference the same owner.
-    owner_record: DesignMeshRecordIdentity,
-    /// Stored `.paramesh` archive-entry basename.
-    entry_name: String,
-    /// Byte offset of the UTF-16LE entry-name code units.
-    entry_name_offset: u64,
-    /// Container identity stored by both Design and `.paramesh` payloads.
-    fusion_uuid: DesignGuidText,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_guid_opaque_bytes"
-    )]
-    guid_opaque_bytes: Option<NativeBytes<[u8; 11]>>,
-    /// Container-local version-4 mesh UUID from protobuf registry field 12,
-    /// when the geometry container joined this Design body.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_container_mesh_uuid"
-    )]
-    container_mesh_uuid: Option<DesignMeshUuid>,
-    /// Byte offset of the ASCII `fusion_uuid` payload.
-    fusion_uuid_offset: u64,
-    /// Equal row-major container-to-model-centimetre affine transform.
-    transform: MeshAffineTransform,
-    /// Byte offsets of the two equal serialized transform blocks.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_transform_offsets"
-    )]
-    transform_offsets: Option<[u64; 2]>,
-    /// Byte offset of the body-to-feature-scope reference.
-    scope_reference_offset: u64,
-    /// Byte offset of the body-to-wrapper reference.
-    wrapper_reference_offset: u64,
-    /// Byte offset of the body-to-owner reference.
-    owner_reference_offset: u64,
-    /// Byte offset of the body-to-GUID reference.
-    guid_reference_offset: u64,
-    /// Byte offset of the body-to-Scene-node reference.
-    scene_node_reference_offset: u64,
-    /// Byte offset of the body's final collection backlink.
-    collection_reference_offset: u64,
-    /// Byte offset of the wrapper's reciprocal body reference.
-    wrapper_body_reference_offset: u64,
-    /// Byte offset of the entry-name record's GUID reference.
-    entry_guid_reference_offset: u64,
-    /// Byte offset of the GUID record's entry-name backlink.
-    guid_entry_reference_offset: u64,
-    /// Byte offset of the Scene node's state-record reference.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_scene_state_reference_offset"
-    )]
-    scene_state_reference_offset: Option<u64>,
-    /// Byte offset of the Scene node's auxiliary-record reference.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_scene_auxiliary_reference_offset"
-    )]
-    scene_auxiliary_reference_offset: Option<u64>,
-    /// Neutral tessellation projected from the joined container, when present.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_tessellation_id"
-    )]
-    tessellation_id: Option<String>,
+crate::wire_forms::wire_forms! {
+#[derive(Deserialize)]
+struct DesignMeshBodyWire;
+#[derive(Serialize)]
+struct DesignMeshBodyWireRef<'a>;
+{
+#[serde(default, deserialize_with = "deserialize_scope_record_index", skip_serializing_if = "Option::is_none")]
+scope_record_index: Option<u32>,
+#[serde(default, deserialize_with = "deserialize_scope_body_ordinal", skip_serializing_if = "Option::is_none")]
+scope_body_ordinal: Option<u32>,
+#[serde(default, deserialize_with = "deserialize_geometry_scope_record_index", skip_serializing_if = "Option::is_none")]
+geometry_scope_record_index: Option<u32>,
+#[serde(default, deserialize_with = "deserialize_unsettled_scope_record_index", skip_serializing_if = "Option::is_none")]
+unsettled_scope_record_index: Option<u32>,
+body_words: DesignMeshBodyWords => &'a DesignMeshBodyWords,
+body_words_offset: u64,
+#[serde(default, skip_serializing_if = "<[DesignMeshSplitStream]>::is_empty")]
+split_streams: Vec<DesignMeshSplitStream> => &'a [DesignMeshSplitStream],
+#[serde(default, deserialize_with = "deserialize_face_group_metadata", skip_serializing_if = "Option::is_none")]
+face_group_metadata: Option<DesignMeshFaceGroups> => Option<&'a DesignMeshFaceGroups>,
+/// Mesh-body record carrying placement and graph references.
+body_record: DesignMeshRecordIdentity => DesignMeshRecordIdentityWireRef<'a>,
+#[serde(default, deserialize_with = "deserialize_body_name", skip_serializing_if = "Option::is_none")]
+body_name: Option<String> => Option<&'a str>,
+#[serde(default, deserialize_with = "deserialize_body_native_frame", skip_serializing_if = "Option::is_none")]
+body_native_frame: Option<NativeBytes> => Option<NativeBytes<&'a [u8]>>,
+#[serde(default, deserialize_with = "deserialize_body_variable_layout", skip_serializing_if = "Option::is_none")]
+body_variable_layout: Option<VariableMeshBodyLayout> => Option<&'a VariableMeshBodyLayout>,
+/// Entry-name record joining the body to one `.paramesh` archive entry.
+entry_name_record: DesignMeshRecordIdentity => DesignMeshRecordIdentityWireRef<'a>,
+/// GUID record joining the body to the container's `fusion_uuid`.
+guid_record: DesignMeshRecordIdentity => DesignMeshRecordIdentityWireRef<'a>,
+/// One-to-one `ParaMesh` wrapper around `body_record`.
+wrapper_record: DesignMeshRecordIdentity => DesignMeshRecordIdentityWireRef<'a>,
+#[serde(default, deserialize_with = "deserialize_wrapper_opaque_tail", skip_serializing_if = "Option::is_none")]
+wrapper_opaque_tail: Option<NativeBytes> => Option<NativeBytes<&'a [u8]>>,
+/// Fixed Scene-state record owned by this mesh body.
+scene_state_record: DesignMeshRecordIdentity => DesignMeshRecordIdentityWireRef<'a>,
+/// Finite bound carried by the Scene-state footer; absent for its unset sentinel.
+#[serde(default, deserialize_with = "deserialize_scene_state_bounds", skip_serializing_if = "Option::is_none")]
+scene_state_bounds: Option<DesignMeshSceneBoundsWire>,
+/// Scene node connecting `body_record` to its state and auxiliary cache.
+#[serde(default, deserialize_with = "deserialize_scene_node_record", skip_serializing_if = "Option::is_none")]
+scene_node_record: Option<DesignMeshRecordIdentity> => Option<DesignMeshRecordIdentityWireRef<'a>>,
+/// Finite bound carried by the Scene-node footer; absent for its unset sentinel.
+#[serde(default, deserialize_with = "deserialize_scene_node_bounds", skip_serializing_if = "Option::is_none")]
+scene_node_bounds: Option<DesignMeshSceneBoundsWire>,
+/// Optional row-major affine transform carried by the placed Scene-node form.
+#[serde(default, deserialize_with = "deserialize_scene_node_transform", skip_serializing_if = "Option::is_none")]
+scene_node_transform: Option<MeshAffineTransform>,
+/// Byte offset of `scene_node_transform` when present.
+#[serde(default, deserialize_with = "deserialize_scene_node_transform_offset", skip_serializing_if = "Option::is_none")]
+scene_node_transform_offset: Option<u64>,
+/// Separately typed Scene auxiliary cache reached through the Scene node.
+#[serde(default, deserialize_with = "deserialize_scene_auxiliary_record", skip_serializing_if = "Option::is_none")]
+scene_auxiliary_record: Option<DesignMeshRecordIdentity> => Option<DesignMeshRecordIdentityWireRef<'a>>,
+/// Typed Design body-owner record referenced by `body_record`.
+/// Multiple mesh bodies can reference the same owner.
+owner_record: DesignMeshRecordIdentity => DesignMeshRecordIdentityWireRef<'a>,
+/// Stored `.paramesh` archive-entry basename.
+entry_name: String => &'a str,
+/// Byte offset of the UTF-16LE entry-name code units.
+entry_name_offset: u64,
+/// Container identity stored by both Design and `.paramesh` payloads.
+fusion_uuid: DesignGuidText => &'a DesignGuidText,
+#[serde(default, deserialize_with = "deserialize_guid_opaque_bytes", skip_serializing_if = "Option::is_none")]
+guid_opaque_bytes: Option<NativeBytes<[u8; 11]>> => Option<NativeBytes<&'a [u8]>>,
+/// Container-local version-4 mesh UUID from protobuf registry field 12,
+/// when the geometry container joined this Design body.
+#[serde(default, deserialize_with = "deserialize_container_mesh_uuid", skip_serializing_if = "Option::is_none")]
+container_mesh_uuid: Option<DesignMeshUuid> => Option<&'a DesignMeshUuid>,
+/// Byte offset of the ASCII `fusion_uuid` payload.
+fusion_uuid_offset: u64,
+/// Equal row-major container-to-model-centimetre affine transform.
+transform: MeshAffineTransform,
+/// Byte offsets of the two equal serialized transform blocks.
+#[serde(default, deserialize_with = "deserialize_transform_offsets", skip_serializing_if = "Option::is_none")]
+transform_offsets: Option<[u64; 2]>,
+/// Byte offset of the body-to-feature-scope reference.
+scope_reference_offset: u64,
+/// Byte offset of the body-to-wrapper reference.
+wrapper_reference_offset: u64,
+/// Byte offset of the body-to-owner reference.
+owner_reference_offset: u64,
+/// Byte offset of the body-to-GUID reference.
+guid_reference_offset: u64,
+/// Byte offset of the body-to-Scene-node reference.
+scene_node_reference_offset: u64,
+/// Byte offset of the body's final collection backlink.
+collection_reference_offset: u64,
+/// Byte offset of the wrapper's reciprocal body reference.
+wrapper_body_reference_offset: u64,
+/// Byte offset of the entry-name record's GUID reference.
+entry_guid_reference_offset: u64,
+/// Byte offset of the GUID record's entry-name backlink.
+guid_entry_reference_offset: u64,
+/// Byte offset of the Scene node's state-record reference.
+#[serde(default, deserialize_with = "deserialize_scene_state_reference_offset", skip_serializing_if = "Option::is_none")]
+scene_state_reference_offset: Option<u64>,
+/// Byte offset of the Scene node's auxiliary-record reference.
+#[serde(default, deserialize_with = "deserialize_scene_auxiliary_reference_offset", skip_serializing_if = "Option::is_none")]
+scene_auxiliary_reference_offset: Option<u64>,
+/// Neutral tessellation projected from the joined container, when present.
+#[serde(default, deserialize_with = "deserialize_tessellation_id", skip_serializing_if = "Option::is_none")]
+tessellation_id: Option<String> => Option<&'a String>,
+}
 }
 
 cadmpeg_core::named_optional_field!(deserialize_scope_body_ordinal, u32, "scope_body_ordinal");
@@ -1423,86 +1367,6 @@ cadmpeg_core::named_optional_field!(
     "scene_auxiliary_reference_offset"
 );
 
-impl From<DesignMeshBody> for DesignMeshBodyWire {
-    fn from(value: DesignMeshBody) -> Self {
-        let wrapper_body_reference_offset = value.wrapper_body_reference_offset();
-        let fusion_uuid_offset = value.guid.value_offset();
-        let guid_entry_reference_offset = value.guid.entry_reference_offset();
-        let entry_name_offset = value.entry.name_offset();
-        let entry_guid_reference_offset = value.entry.guid_reference_offset();
-        let transform_offsets = value.placement.transform_offsets();
-        let scope_reference_offset = value.placement.scope_reference_offset();
-        let wrapper_reference_offset = value.placement.wrapper_reference_offset();
-        let owner_reference_offset = value.placement.owner_reference_offset();
-        let guid_reference_offset = value.placement.guid_reference_offset();
-        let scene_node_reference_offset = value.placement.scene_node_reference_offset();
-        let collection_reference_offset = value.placement.collection_reference_offset();
-        let (scene_state_record, scene_state_bounds) = value.scene_state.into_wire();
-        let mut scene_node_record = None;
-        let mut scene_node_bounds = None;
-        let mut scene_node_transform = None;
-        let mut scene_auxiliary_record = None;
-        let mut scene_state_reference_offset = None;
-        let mut scene_auxiliary_reference_offset = None;
-        if let Some(link) = value.scene_link {
-            scene_state_reference_offset = Some(link.node.state_reference_offset());
-            scene_auxiliary_reference_offset = Some(link.node.auxiliary_reference_offset());
-            let (record, bounds, transform) = link.node.into_wire();
-            scene_node_record = Some(record);
-            scene_node_bounds = bounds;
-            scene_node_transform = transform;
-            scene_auxiliary_record = Some(link.auxiliary_record);
-        }
-        Self {
-            scope_record_index: value.scope_record_index,
-            scope_body_ordinal: value.scope_body_ordinal,
-            geometry_scope_record_index: value.geometry_scope_record_index,
-            unsettled_scope_record_index: value.unsettled_scope_record_index,
-            body_words_offset: value.placement.record().byte_offset()
-                + u64_from_index(crate::layout::paramesh_mesh_body_join_prefix::BODY_WORD),
-            body_words: value.words,
-            split_streams: value.split_streams,
-            face_group_metadata: value.face_group_metadata,
-            body_record: value.placement.record,
-            body_name: value.placement.body_name,
-            body_native_frame: value.placement.native_frame,
-            body_variable_layout: value.placement.variable_layout,
-            entry_name_record: value.entry.record,
-            guid_record: value.guid.record,
-            wrapper_record: value.wrapper_record,
-            wrapper_opaque_tail: value.wrapper_opaque_tail,
-            scene_state_record,
-            scene_state_bounds,
-            scene_node_record,
-            scene_node_bounds,
-            scene_node_transform: scene_node_transform.map(|located| located.value),
-            scene_node_transform_offset: scene_node_transform.map(|located| located.offset),
-            scene_auxiliary_record,
-            owner_record: value.owner_record,
-            entry_name: value.entry.name,
-            entry_name_offset,
-            fusion_uuid: value.guid.value,
-            guid_opaque_bytes: value.guid.opaque_run.map(NativeBytes::new),
-            container_mesh_uuid: value.container_mesh_uuid,
-            fusion_uuid_offset,
-            transform: value.placement.transform,
-            transform_offsets,
-            scope_reference_offset,
-            wrapper_reference_offset,
-            owner_reference_offset,
-            guid_reference_offset,
-            scene_node_reference_offset,
-            collection_reference_offset,
-            wrapper_body_reference_offset,
-            entry_guid_reference_offset,
-            guid_entry_reference_offset,
-            scene_state_reference_offset,
-            scene_auxiliary_reference_offset,
-            tessellation_id: value.tessellation_id,
-        }
-    }
-}
-
 impl TryFrom<DesignMeshBodyWire> for DesignMeshBody {
     type Error = String;
     fn try_from(value: DesignMeshBodyWire) -> Result<Self, String> {
@@ -1512,8 +1376,11 @@ impl TryFrom<DesignMeshBodyWire> for DesignMeshBody {
 
 impl DesignMeshBody {
     fn wrapper_body_reference_offset(&self) -> u64 {
-        self.wrapper_record.byte_offset()
-            + u64_from_index(crate::layout::paramesh_body_wrapper::BODY_REFERENCE)
+        let base = self.wrapper_record.byte_offset();
+        base.checked_add(u64_from_index(
+            crate::layout::paramesh_body_wrapper::BODY_REFERENCE,
+        ))
+        .unwrap_or(base)
     }
     fn from_wire(value: DesignMeshBodyWire) -> Result<Self, String> {
         let wrapper_record = value.wrapper_record;
@@ -1528,9 +1395,9 @@ impl DesignMeshBody {
         if !tail_matches {
             return Err("wrapper_opaque_tail must match the wrapper record extent".into());
         }
-        if wrapper_record.byte_offset()
-            + u64_from_index(crate::layout::paramesh_body_wrapper::BODY_REFERENCE)
-            != value.wrapper_body_reference_offset
+        if wrapper_record.byte_offset().checked_add(u64_from_index(
+            crate::layout::paramesh_body_wrapper::BODY_REFERENCE,
+        )) != Some(value.wrapper_body_reference_offset)
         {
             return Err("wrapper_body_reference_offset must match wrapper_record layout".into());
         }
@@ -1598,9 +1465,11 @@ impl DesignMeshBody {
         let flagged = value.body_variable_layout.as_ref().map_or_else(
             || {
                 value.transform_offsets.is_some_and(|offsets| {
-                    offsets[0]
-                        == value.body_record.byte_offset()
-                            + u64_from_index(MeshBodyLayout::of(true).first_transform)
+                    value
+                        .body_record
+                        .byte_offset()
+                        .checked_add(u64_from_index(MeshBodyLayout::of(true).first_transform))
+                        == Some(offsets[0])
                 })
             },
             |layout| {
@@ -1617,9 +1486,9 @@ impl DesignMeshBody {
             }
             None => flagged,
         };
-        if value.body_words_offset
-            != value.body_record.byte_offset()
-                + u64_from_index(crate::layout::paramesh_mesh_body_join_prefix::BODY_WORD)
+        if value.body_record.byte_offset().checked_add(u64_from_index(
+            crate::layout::paramesh_mesh_body_join_prefix::BODY_WORD,
+        )) != Some(value.body_words_offset)
             || !matches!(
                 (&value.body_words, flag_byte_set),
                 (
@@ -1716,14 +1585,14 @@ impl MeshAffineTransform {
     }
 
     pub fn new(cells: [f64; 16]) -> Result<Self, String> {
-        let rows: [[f64; 4]; 4] = std::array::from_fn(|row| {
-            [
-                cells[4 * row],
-                cells[4 * row + 1],
-                cells[4 * row + 2],
-                cells[4 * row + 3],
-            ]
-        });
+        let [c00, c01, c02, c03, c10, c11, c12, c13, c20, c21, c22, c23, c30, c31, c32, c33] =
+            cells;
+        let rows: [[f64; 4]; 4] = [
+            [c00, c01, c02, c03],
+            [c10, c11, c12, c13],
+            [c20, c21, c22, c23],
+            [c30, c31, c32, c33],
+        ];
         let (_, affine) = DesignAffineTransform::with_map(rows)?;
         Ok(Self {
             affine,
@@ -1744,7 +1613,11 @@ impl MeshAffineTransform {
 impl TryFrom<[[f64; 4]; 4]> for MeshAffineTransform {
     type Error = String;
     fn try_from(rows: [[f64; 4]; 4]) -> Result<Self, Self::Error> {
-        Self::new(std::array::from_fn(|i| rows[i / 4][i % 4]))
+        let [[r00, r01, r02, r03], [r10, r11, r12, r13], [r20, r21, r22, r23], [r30, r31, r32, r33]] =
+            rows;
+        Self::new([
+            r00, r01, r02, r03, r10, r11, r12, r13, r20, r21, r22, r23, r30, r31, r32, r33,
+        ])
     }
 }
 
@@ -1781,8 +1654,12 @@ impl DesignMeshCollectionOwner {
             .checked_sub(record.byte_offset())
             .ok_or("collection_owner_backlink_offset precedes its record")?;
         let backlink = if let Some(count) = name_count {
-            if relative != Self::after_name_backlink(count) || record.frame_length() < relative + 11
-            {
+            let expected =
+                Self::after_name_backlink(count).ok_or("collection_owner_name_count overflows")?;
+            let end = relative
+                .checked_add(11)
+                .ok_or("collection_owner_backlink_offset overflows")?;
+            if relative != expected || record.frame_length() < end {
                 return Err("collection_owner_backlink_offset must follow the collection_owner_name_count name".into());
             }
             DesignMeshCollectionBacklink::AfterName { count }
@@ -1800,7 +1677,7 @@ impl DesignMeshCollectionOwner {
                 >= u64_from_index(crate::layout::paramesh_collection_owner_backlink_prefix::LEN)
         {
             DesignMeshCollectionBacklink::Fixed262
-        } else if relative == record.frame_length() - 11 {
+        } else if record.frame_length().checked_sub(11) == Some(relative) {
             DesignMeshCollectionBacklink::Terminal
         } else {
             return Err("collection_owner_backlink_offset must identify a complete fixed-prefix or terminal reference".into());
@@ -1820,7 +1697,12 @@ impl DesignMeshCollectionOwner {
         if u64::try_from(frame.len()).ok() != Some(record.frame_length()) {
             return Err("collection owner frame length must match its record".into());
         }
-        let name_bytes = MESH_COLLECTION_ENTRY_NAME.encode_utf16().count() * 2 + 4;
+        let name_bytes = MESH_COLLECTION_ENTRY_NAME
+            .encode_utf16()
+            .count()
+            .checked_mul(2)
+            .and_then(|bytes| bytes.checked_add(4))
+            .ok_or("collection entry name length overflows")?;
         let name_at = reference
             .checked_sub(name_bytes)
             .ok_or("collection entry name is truncated")?;
@@ -1833,7 +1715,7 @@ impl DesignMeshCollectionOwner {
         let target = crate::bytes::take_reference(frame.as_ref(), &mut cursor)
             .and_then(|value| value.local().map(|target| target.0))
             .ok_or("collection owner reference must be local")?;
-        if target == 0 || cursor != reference + 11 {
+        if target == 0 || reference.checked_add(11) != Some(cursor) {
             return Err("collection owner reference must be a complete local reference".into());
         }
         Ok(Self {
@@ -1851,6 +1733,7 @@ impl DesignMeshCollectionOwner {
         &self.record
     }
     pub fn backlink_offset(&self) -> u64 {
+        let base = self.record.byte_offset();
         let relative = match &self.backlink {
             DesignMeshCollectionBacklink::Fixed241 => {
                 u64_from_index(crate::layout::paramesh_collection_owner_v17::COLLECTION_BACKLINK)
@@ -1858,11 +1741,20 @@ impl DesignMeshCollectionOwner {
             DesignMeshCollectionBacklink::Fixed262 => u64_from_index(
                 crate::layout::paramesh_collection_owner_backlink_prefix::COLLECTION_BACKLINK,
             ),
-            DesignMeshCollectionBacklink::Terminal => self.record.frame_length() - 11,
-            DesignMeshCollectionBacklink::AfterName { count } => Self::after_name_backlink(*count),
+            DesignMeshCollectionBacklink::Terminal => {
+                let len = self.record.frame_length();
+                if len >= 11 {
+                    len.abs_diff(11)
+                } else {
+                    0
+                }
+            }
+            DesignMeshCollectionBacklink::AfterName { count } => {
+                Self::after_name_backlink(*count).unwrap_or(0)
+            }
             DesignMeshCollectionBacklink::NamedEntry { relative, .. } => *relative,
         };
-        self.record.byte_offset() + relative
+        base.checked_add(relative).unwrap_or(base)
     }
     pub fn name_count(&self) -> Option<u32> {
         match &self.backlink {
@@ -1870,12 +1762,14 @@ impl DesignMeshCollectionOwner {
             _ => None,
         }
     }
-    fn after_name_backlink(count: u32) -> u64 {
-        u64_from_index(
+    fn after_name_backlink(count: u32) -> Option<u64> {
+        const BASE: usize =
             crate::layout::paramesh_collection_owner_backlink_prefix::COLLECTION_BACKLINK
                 + crate::layout::paramesh_collection_owner_v21::LEN
-                - crate::layout::paramesh_collection_owner_v21::NAME_COUNT,
-        ) + 2 * u64::from(count)
+                - crate::layout::paramesh_collection_owner_v21::NAME_COUNT;
+        u64::from(count)
+            .checked_mul(2)
+            .and_then(|bytes| u64_from_index(BASE).checked_add(bytes))
     }
 }
 
@@ -1901,15 +1795,22 @@ impl DesignMeshScope {
         } else {
             crate::layout::paramesh_feature_scope_prefix::LEN
         };
-        if record.frame_length() < u64_from_index(prefix_len) + base_length {
+        let min_len = u64_from_index(prefix_len)
+            .checked_add(base_length)
+            .ok_or("scope prefix length overflows")?;
+        if record.frame_length() < min_len {
             return Err(
                 "scope_record.frame_length() must contain the prefix and closing base".into(),
             );
         }
+        let expected_base_offset = record
+            .byte_offset()
+            .checked_add(record.frame_length())
+            .and_then(|end| end.checked_sub(base_length))
+            .ok_or("scope_base_record offset overflows")?;
         if base_record.record_index() != record.record_index()
             || base_record.frame_length() != base_length
-            || base_record.byte_offset()
-                != record.byte_offset() + record.frame_length() - base_length
+            || base_record.byte_offset() != expected_base_offset
         {
             return Err(
                 "scope_base_record must be the same-index closing base of scope_record".into(),
@@ -1929,12 +1830,13 @@ impl DesignMeshScope {
         self.flagged_word
     }
     pub fn body_count_offset(&self) -> u64 {
-        self.record.byte_offset()
-            + u64_from_index(if self.flagged_word.is_some() {
-                crate::layout::paramesh_flagged_feature_scope_prefix::BODY_COUNT
-            } else {
-                crate::layout::paramesh_feature_scope_prefix::BODY_COUNT
-            })
+        let base = self.record.byte_offset();
+        base.checked_add(u64_from_index(if self.flagged_word.is_some() {
+            crate::layout::paramesh_flagged_feature_scope_prefix::BODY_COUNT
+        } else {
+            crate::layout::paramesh_feature_scope_prefix::BODY_COUNT
+        }))
+        .unwrap_or(base)
     }
     fn prefix_len(&self) -> u64 {
         u64_from_index(if self.flagged_word.is_some() {
@@ -1948,10 +1850,14 @@ impl DesignMeshScope {
     }
     pub fn base_record(&self) -> DesignMeshRecordIdentity {
         let frame_length = u64_from_index(crate::layout::paramesh_feature_scope_base::LEN);
+        let base = self.record.byte_offset();
         DesignMeshRecordIdentity {
             class_tag: self.base_class_tag.clone(),
             record_index: self.record.record_index,
-            byte_offset: self.record.byte_offset() + self.record.frame_length() - frame_length,
+            byte_offset: base
+                .checked_add(self.record.frame_length())
+                .and_then(|end| end.checked_sub(frame_length))
+                .unwrap_or(base),
             frame_length,
         }
     }
@@ -1959,9 +1865,19 @@ impl DesignMeshScope {
         self.owner_record_index.get()
     }
     fn owner_reference_offset(&self) -> u64 {
-        self.record.byte_offset() + self.record.frame_length()
-            - u64_from_index(crate::layout::paramesh_feature_scope_base::LEN)
-            + u64_from_index(crate::layout::paramesh_feature_scope_base::SCOPE_OWNER_REFERENCE)
+        let base = self.record.byte_offset();
+        base.checked_add(self.record.frame_length())
+            .and_then(|end| {
+                end.checked_sub(u64_from_index(
+                    crate::layout::paramesh_feature_scope_base::LEN,
+                ))
+            })
+            .and_then(|start| {
+                start.checked_add(u64_from_index(
+                    crate::layout::paramesh_feature_scope_base::SCOPE_OWNER_REFERENCE,
+                ))
+            })
+            .unwrap_or(base)
     }
 }
 
@@ -2011,51 +1927,76 @@ impl DesignMeshCollection {
         if flagged != flagged_data.is_some() {
             return Err("flagged collection data must match the collection layout".into());
         }
+        let body_bytes = u64::from(body_count)
+            .checked_mul(11)
+            .ok_or("collection body reference run overflows")?;
         if let Some(data) = &flagged_data {
-            let word_offset = record.byte_offset()
-                + u64_from_index(
+            let word_offset = record
+                .byte_offset()
+                .checked_add(u64_from_index(
                     crate::layout::paramesh_flagged_mesh_collection_prefix::FLAGGED_WORD,
-                );
-            let entry_start = record.byte_offset()
-                + prefix
-                + u64_from_index(crate::layout::paramesh_mesh_collection_base_prefix::LEN)
-                + u64::from(body_count) * 11
-                + 4;
-            if data.word_offset != word_offset
-                || (!data.entries.is_empty()
-                    && data.entries.len()
-                        != usize::try_from(body_count).map_err(|_| "body count exceeds usize")?)
-                || data.entries.iter().enumerate().any(|(ordinal, entry)| {
-                    entry.reference_offset != entry_start + u64_from_index(ordinal) * 15
-                        || entry.value_offset != entry.reference_offset + 11
-                        || entry.value != 1
+                ))
+                .ok_or("flagged collection word_offset overflows")?;
+            let entry_start = record
+                .byte_offset()
+                .checked_add(prefix)
+                .and_then(|offset| {
+                    offset.checked_add(u64_from_index(
+                        crate::layout::paramesh_mesh_collection_base_prefix::LEN,
+                    ))
                 })
+                .and_then(|offset| offset.checked_add(body_bytes))
+                .and_then(|offset| offset.checked_add(4))
+                .ok_or("flagged collection entry offset overflows")?;
+            let expected_count =
+                usize::try_from(body_count).map_err(|_| "body count exceeds usize")?;
+            let entries_valid = data.entries.iter().enumerate().all(|(ordinal, entry)| {
+                let reference_offset = u64_from_index(ordinal)
+                    .checked_mul(15)
+                    .and_then(|step| entry_start.checked_add(step));
+                let value_offset = reference_offset.and_then(|offset| offset.checked_add(11));
+                reference_offset == Some(entry.reference_offset)
+                    && value_offset == Some(entry.value_offset)
+                    && entry.value == 1
+            });
+            if data.word_offset != word_offset
+                || (!data.entries.is_empty() && data.entries.len() != expected_count)
+                || !entries_valid
             {
                 return Err("flagged collection fields must match the collection layout".into());
             }
         }
-        let fixed_length =
-            prefix + u64_from_index(crate::layout::paramesh_mesh_collection_base_prefix::LEN) + 11;
-        let body_bytes = u64::from(body_count) * 11;
-        let length = fixed_length + body_bytes;
+        let fixed_length = prefix
+            .checked_add(u64_from_index(
+                crate::layout::paramesh_mesh_collection_base_prefix::LEN,
+            ))
+            .and_then(|len| len.checked_add(11))
+            .ok_or("collection fixed length overflows")?;
+        let length = fixed_length
+            .checked_add(body_bytes)
+            .ok_or("collection length overflows")?;
+        let length_with_word = length.checked_add(4);
+        let flagged_entries_len = u64::from(body_count)
+            .checked_mul(15)
+            .and_then(|bytes| length_with_word?.checked_add(bytes));
         let valid_length = if flagged && body_count != 0 {
             if flagged_data
                 .as_ref()
                 .is_some_and(|data| data.entries.is_empty())
             {
-                record.frame_length() == length || record.frame_length() == length + 4
+                record.frame_length() == length || Some(record.frame_length()) == length_with_word
             } else {
-                record.frame_length() == length + 4 + u64::from(body_count) * 15
+                Some(record.frame_length()) == flagged_entries_len
             }
         } else {
             record.frame_length() == length
-                || (body_count != 0 && record.frame_length() == length + 4)
+                || (body_count != 0 && Some(record.frame_length()) == length_with_word)
         };
         if !valid_length {
             return Err("bodies count must match collection record length and entries".into());
         }
         if base_record.record_index() != record.record_index()
-            || base_record.frame_length() != record.frame_length() - prefix
+            || record.frame_length().checked_sub(prefix) != Some(base_record.frame_length())
         {
             return Err(
                 "collection_base_record must be the same-index nested base of collection_record"
@@ -2093,24 +2034,20 @@ impl DesignMeshCollection {
     pub fn record(&self) -> &DesignMeshRecordIdentity {
         &self.record
     }
-    #[cfg(test)]
-    fn base_record(&self) -> DesignMeshRecordIdentity {
-        let prefix = self.prefix_len();
-        DesignMeshRecordIdentity {
-            class_tag: self.base_class_tag.clone(),
-            record_index: self.record.record_index,
-            byte_offset: self.record.byte_offset() + prefix,
-            frame_length: self.record.frame_length() - prefix,
-        }
-    }
     fn body_count(&self) -> u64 {
         u64::from(self.body_count)
     }
     fn texture_table_reference_offset(&self) -> u64 {
-        self.record.byte_offset() + self.prefix_len() - 11
+        let base = self.record.byte_offset();
+        base.checked_add(self.prefix_len())
+            .and_then(|end| end.checked_sub(11))
+            .unwrap_or(base)
     }
     fn owner_reference_offset(&self) -> u64 {
-        self.record.byte_offset() + self.record.frame_length() - 11
+        let base = self.record.byte_offset();
+        base.checked_add(self.record.frame_length())
+            .and_then(|end| end.checked_sub(11))
+            .unwrap_or(base)
     }
 }
 
@@ -2181,8 +2118,11 @@ impl DesignMeshFeature {
         bodies: Vec<DesignMeshBody>,
         unjoined_bodies: Vec<DesignMeshUnjoinedBody>,
     ) -> Result<Self, String> {
-        let body_count = u32::try_from(bodies.len() + unjoined_bodies.len())
-            .map_err(|_| "bodies count must fit u32")?;
+        let body_count = bodies
+            .len()
+            .checked_add(unjoined_bodies.len())
+            .and_then(|count| u32::try_from(count).ok())
+            .ok_or("bodies count must fit u32")?;
         if collection.body_count() != u64::from(body_count) {
             return Err("bodies count must match collection_record.frame_length".into());
         }
@@ -2230,12 +2170,22 @@ impl DesignMeshFeature {
             if ordinals.windows(2).any(|pair| pair[0] == pair[1]) {
                 return Err("scope body ordinals must be unique".into());
             }
-            let body_bytes = ordinals
-                .last()
-                .map_or(0, |last| (u64::from(*last) + 1) * 11);
+            let body_bytes = match ordinals.last() {
+                None => 0_u64,
+                Some(last) => u64::from(*last)
+                    .checked_add(1)
+                    .and_then(|count| count.checked_mul(11))
+                    .ok_or("bodies reference run overflows")?,
+            };
             let scope_prefix = owner.prefix_len();
             let scope_base_length = u64_from_index(crate::layout::paramesh_feature_scope_base::LEN);
-            if body_bytes > owner.record().frame_length() - scope_prefix - scope_base_length {
+            let available = owner
+                .record()
+                .frame_length()
+                .checked_sub(scope_prefix)
+                .and_then(|rem| rem.checked_sub(scope_base_length))
+                .ok_or("scope_record.frame_length() precedes prefix and closing base")?;
+            if body_bytes > available {
                 return Err("bodies reference run must end before scope_base_record".into());
             }
         }
@@ -2304,17 +2254,24 @@ impl DesignMeshFeature {
             self.bodies.get_mut(ordinal)
         } else {
             self.operation_bodies
-                .get_mut(ordinal - self.bodies.len())
+                .get_mut(ordinal.checked_sub(self.bodies.len())?)
                 .map(|operation| &mut operation.body)
         }
     }
     fn body_count_offsets(&self) -> [u64; 2] {
+        let base = self.collection.record().byte_offset();
         [
-            self.collection.record().byte_offset()
-                + u64_from_index(crate::layout::paramesh_mesh_collection_prefix::BODY_COUNT),
-            self.collection.record().byte_offset()
-                + self.collection.prefix_len()
-                + u64_from_index(crate::layout::paramesh_mesh_collection_base_prefix::BODY_COUNT),
+            base.checked_add(u64_from_index(
+                crate::layout::paramesh_mesh_collection_prefix::BODY_COUNT,
+            ))
+            .unwrap_or(base),
+            base.checked_add(self.collection.prefix_len())
+                .and_then(|offset| {
+                    offset.checked_add(u64_from_index(
+                        crate::layout::paramesh_mesh_collection_base_prefix::BODY_COUNT,
+                    ))
+                })
+                .unwrap_or(base),
         ]
     }
     fn scope_body_reference_offsets(&self) -> impl Iterator<Item = u64> + '_ {
@@ -2322,46 +2279,53 @@ impl DesignMeshFeature {
             let owner = self
                 .scopes()
                 .find(|scope| Some(scope.record().record_index()) == body.scope_record_index)?;
-            Some(
-                owner.record().byte_offset()
-                    + owner.prefix_len()
-                    + 11 * u64::from(body.scope_body_ordinal?),
-            )
+            let step = u64::from(body.scope_body_ordinal?).checked_mul(11)?;
+            owner
+                .record()
+                .byte_offset()
+                .checked_add(owner.prefix_len())?
+                .checked_add(step)
         })
     }
     fn collection_body_reference_offsets(&self) -> impl Iterator<Item = u64> + '_ {
-        let start = self.collection.record().byte_offset()
-            + self.collection.prefix_len()
-            + u64_from_index(crate::layout::paramesh_mesh_collection_base_prefix::LEN);
-        (0..self.collection.body_count()).map(move |ordinal| start + 11 * ordinal)
+        let start = self
+            .collection
+            .record()
+            .byte_offset()
+            .checked_add(self.collection.prefix_len())
+            .and_then(|offset| {
+                offset.checked_add(u64_from_index(
+                    crate::layout::paramesh_mesh_collection_base_prefix::LEN,
+                ))
+            });
+        (0..self.collection.body_count()).filter_map(move |ordinal| {
+            let step = ordinal.checked_mul(11)?;
+            start?.checked_add(step)
+        })
     }
 }
 
-#[derive(Serialize, Deserialize)]
-struct MeshScopeWire {
-    #[serde(rename = "scope_record")]
-    record: DesignMeshRecordIdentity,
-    #[serde(rename = "scope_base_record")]
-    base_record: DesignMeshRecordIdentity,
-    #[serde(rename = "scope_owner_record_index")]
-    owner_record_index: u32,
-    #[serde(rename = "scope_owner_reference_offset")]
-    owner_reference_offset: u64,
-    #[serde(rename = "scope_body_count_offset")]
-    body_count_offset: u64,
-    #[serde(
-        rename = "scope_flagged_word",
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_scope_flagged_word"
-    )]
-    flagged_word: Option<u32>,
-    #[serde(
-        rename = "scope_absent_body_records",
-        default,
-        skip_serializing_if = "Vec::is_empty"
-    )]
-    absent_body_records: Vec<u32>,
+crate::wire_forms::wire_forms! {
+#[derive(Deserialize)]
+struct MeshScopeWire;
+#[derive(Serialize)]
+struct MeshScopeWireRef<'a>;
+{
+#[serde(rename = "scope_record")]
+record: DesignMeshRecordIdentity => DesignMeshRecordIdentityWireRef<'a>,
+#[serde(rename = "scope_base_record")]
+base_record: DesignMeshRecordIdentity => DesignMeshRecordIdentityWireRef<'a>,
+#[serde(rename = "scope_owner_record_index")]
+owner_record_index: u32,
+#[serde(rename = "scope_owner_reference_offset")]
+owner_reference_offset: u64,
+#[serde(rename = "scope_body_count_offset")]
+body_count_offset: u64,
+#[serde(rename = "scope_flagged_word", default, deserialize_with = "deserialize_scope_flagged_word", skip_serializing_if = "Option::is_none")]
+flagged_word: Option<u32>,
+#[serde(rename = "scope_absent_body_records", default, skip_serializing_if = "<[u32]>::is_empty")]
+absent_body_records: Vec<u32> => &'a [u32],
+}
 }
 
 cadmpeg_core::named_optional_field!(deserialize_scope_flagged_word, u32, "scope_flagged_word");
@@ -2388,109 +2352,64 @@ impl TryFrom<MeshScopeWire> for DesignMeshScope {
     }
 }
 
-impl From<DesignMeshScope> for MeshScopeWire {
-    fn from(scope: DesignMeshScope) -> Self {
-        Self {
-            record: scope.record().clone(),
-            base_record: scope.base_record(),
-            owner_record_index: scope.owner_record_index(),
-            owner_reference_offset: scope.owner_reference_offset(),
-            body_count_offset: scope.body_count_offset(),
-            flagged_word: scope.flagged_word(),
-            absent_body_records: scope.absent_body_records,
-        }
-    }
-}
-
+crate::wire_forms::wire_forms! {
 /// One complete `Base Mesh Feature` Design graph.
-#[derive(Serialize, Deserialize)]
-struct DesignMeshFeatureWire {
-    /// Globally unique deterministic identity keyed by the feature-scope record.
-    id: String,
-    scopes: Vec<MeshScopeWire>,
-    /// Typed `ParaMesh` body-collection record.
-    collection_record: DesignMeshRecordIdentity,
-    /// Paired same-index base record inside the collection.
-    collection_base_record: DesignMeshRecordIdentity,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_collection_flagged_data"
-    )]
-    collection_flagged_data: Option<DesignMeshFlaggedCollection>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_collection_received_count"
-    )]
-    collection_received_count: Option<u32>,
-    /// Typed `ParaMesh` texture-table record owned by the collection.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_texture_table_record"
-    )]
-    texture_table_record: Option<DesignMeshRecordIdentity>,
-    body_count_offsets: [u64; 2],
-    /// Ordered mesh-body record identities owned by the feature.
-    body_record_indices: Vec<u32>,
-    /// Scope body-reference offsets of the bodies with a scope ordinal, in body
-    /// order.
-    scope_body_reference_offsets: Vec<u64>,
-    /// Offsets of every body reference of the collection.
-    collection_body_reference_offsets: Vec<u64>,
-    /// Byte offset of the collection's texture-table reference.
-    texture_table_reference_offset: u64,
-    /// Typed Design owner of the mesh-body collection.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_collection_owner_record"
-    )]
-    collection_owner_record: Option<DesignMeshRecordIdentity>,
-    /// Byte offset of the collection's owner reference.
-    collection_owner_reference_offset: u64,
-    /// Byte offset of the owner's reciprocal collection reference.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_collection_owner_backlink_offset"
-    )]
-    collection_owner_backlink_offset: Option<u64>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_collection_owner_name_count"
-    )]
-    collection_owner_name_count: Option<u32>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_collection_owner_native_frame"
-    )]
-    collection_owner_native_frame: Option<NativeBytes>,
-    /// Byte offset of the texture flags-map count.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_texture_flags_count_offset"
-    )]
-    texture_flags_count_offset: Option<u64>,
-    /// Byte offset of the texture filename-map count.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_texture_filename_count_offset"
-    )]
-    texture_filename_count_offset: Option<u64>,
-    /// Mesh bodies in the source collection order.
-    bodies: Vec<DesignMeshBodyWire>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    unjoined_bodies: Vec<DesignMeshUnjoinedBody>,
-    /// Texture resources in flags-map order.
-    textures: Vec<DesignMeshTextureResourceWire>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    operation_bodies: Vec<DesignMeshOperationBody>,
+#[derive(Deserialize)]
+struct DesignMeshFeatureWire;
+#[derive(Serialize)]
+struct DesignMeshFeatureWireRef<'a>;
+{
+/// Globally unique deterministic identity keyed by the feature-scope record.
+id: String => &'a str,
+scopes: Vec<MeshScopeWire> => serialize::ScopeRows<'a>,
+/// Typed `ParaMesh` body-collection record.
+collection_record: DesignMeshRecordIdentity => DesignMeshRecordIdentityWireRef<'a>,
+/// Paired same-index base record inside the collection.
+collection_base_record: DesignMeshRecordIdentity => DesignMeshRecordIdentityWireRef<'a>,
+#[serde(default, deserialize_with = "deserialize_collection_flagged_data", skip_serializing_if = "Option::is_none")]
+collection_flagged_data: Option<DesignMeshFlaggedCollection> => Option<&'a DesignMeshFlaggedCollection>,
+#[serde(default, deserialize_with = "deserialize_collection_received_count", skip_serializing_if = "Option::is_none")]
+collection_received_count: Option<u32>,
+/// Typed `ParaMesh` texture-table record owned by the collection.
+#[serde(default, deserialize_with = "deserialize_texture_table_record", skip_serializing_if = "Option::is_none")]
+texture_table_record: Option<DesignMeshRecordIdentity> => Option<DesignMeshRecordIdentityWireRef<'a>>,
+body_count_offsets: [u64; 2],
+/// Ordered mesh-body record identities owned by the feature.
+body_record_indices: Vec<u32> => SliceColumn<'a, DesignMeshBody, u32>,
+/// Scope body-reference offsets of the bodies with a scope ordinal, in body
+/// order.
+scope_body_reference_offsets: Vec<u64> => serialize::ScopeOffsets<'a>,
+/// Offsets of every body reference of the collection.
+collection_body_reference_offsets: Vec<u64> => serialize::BodyReferenceOffsets,
+/// Byte offset of the collection's texture-table reference.
+texture_table_reference_offset: u64,
+/// Typed Design owner of the mesh-body collection.
+#[serde(default, deserialize_with = "deserialize_collection_owner_record", skip_serializing_if = "Option::is_none")]
+collection_owner_record: Option<DesignMeshRecordIdentity> => Option<DesignMeshRecordIdentityWireRef<'a>>,
+/// Byte offset of the collection's owner reference.
+collection_owner_reference_offset: u64,
+/// Byte offset of the owner's reciprocal collection reference.
+#[serde(default, deserialize_with = "deserialize_collection_owner_backlink_offset", skip_serializing_if = "Option::is_none")]
+collection_owner_backlink_offset: Option<u64>,
+#[serde(default, deserialize_with = "deserialize_collection_owner_name_count", skip_serializing_if = "Option::is_none")]
+collection_owner_name_count: Option<u32>,
+#[serde(default, deserialize_with = "deserialize_collection_owner_native_frame", skip_serializing_if = "Option::is_none")]
+collection_owner_native_frame: Option<NativeBytes> => Option<NativeBytes<&'a [u8]>>,
+/// Byte offset of the texture flags-map count.
+#[serde(default, deserialize_with = "deserialize_texture_flags_count_offset", skip_serializing_if = "Option::is_none")]
+texture_flags_count_offset: Option<u64>,
+/// Byte offset of the texture filename-map count.
+#[serde(default, deserialize_with = "deserialize_texture_filename_count_offset", skip_serializing_if = "Option::is_none")]
+texture_filename_count_offset: Option<u64>,
+/// Mesh bodies in the source collection order.
+bodies: Vec<DesignMeshBodyWire> => SliceColumn<'a, DesignMeshBody, serialize::BodyRef<'a>>,
+#[serde(default, skip_serializing_if = "<[DesignMeshUnjoinedBody]>::is_empty")]
+unjoined_bodies: Vec<DesignMeshUnjoinedBody> => &'a [DesignMeshUnjoinedBody],
+/// Texture resources in flags-map order.
+textures: Vec<DesignMeshTextureResourceWire> => serialize::TextureRows<'a>,
+#[serde(default, skip_serializing_if = "<[DesignMeshOperationBody]>::is_empty")]
+operation_bodies: Vec<DesignMeshOperationBody> => &'a [DesignMeshOperationBody],
+}
 }
 
 cadmpeg_core::named_optional_field!(
@@ -2551,8 +2470,8 @@ impl TryFrom<DesignMeshFeatureWire> for DesignMeshFeature {
         {
             return Err("scope_body_reference_offsets must match the scoped bodies".into());
         }
-        if wire.collection_body_reference_offsets.len()
-            != wire.bodies.len() + wire.unjoined_bodies.len()
+        if wire.bodies.len().checked_add(wire.unjoined_bodies.len())
+            != Some(wire.collection_body_reference_offsets.len())
         {
             return Err("collection_body_reference_offsets must match bodies".into());
         }
@@ -2575,11 +2494,15 @@ impl TryFrom<DesignMeshFeatureWire> for DesignMeshFeature {
         for body in wire.bodies {
             bodies.push(DesignMeshBody::from_wire(body)?);
         }
+        let body_count = bodies
+            .len()
+            .checked_add(wire.unjoined_bodies.len())
+            .and_then(|count| u32::try_from(count).ok())
+            .ok_or("bodies count must fit u32")?;
         let collection = DesignMeshCollection::new(
             wire.collection_record,
             wire.collection_base_record,
-            u32::try_from(bodies.len() + wire.unjoined_bodies.len())
-                .map_err(|_| "bodies count must fit u32")?,
+            body_count,
             wire.collection_flagged_data,
         )?;
         let collection = match wire.collection_received_count {
@@ -2661,64 +2584,6 @@ impl TryFrom<DesignMeshFeatureWire> for DesignMeshFeature {
     }
 }
 
-#[cfg(test)]
-impl From<DesignMeshFeature> for DesignMeshFeatureWire {
-    #[allow(clippy::disallowed_methods)]
-    fn from(value: DesignMeshFeature) -> Self {
-        let mut body_record_indices = Vec::with_capacity(value.bodies.len());
-        let body_count_offsets = value.body_count_offsets();
-        let scope_body_reference_offsets = value.scope_body_reference_offsets().collect();
-        let collection_body_reference_offsets = value.collection_body_reference_offsets().collect();
-        let mut bodies = Vec::with_capacity(value.bodies.len());
-        for body in value.bodies {
-            body_record_indices.push(body.placement.record().record_index());
-            bodies.push(body.into());
-        }
-        let owner = value.collection_owner.as_ref();
-        let collection_owner_backlink_offset =
-            owner.map(DesignMeshCollectionOwner::backlink_offset);
-        let collection_owner_name_count = owner.and_then(DesignMeshCollectionOwner::name_count);
-        let collection_owner_native_frame = owner.and_then(|owner| owner.native_frame().cloned());
-        let table = value.texture_table.map(DesignMeshTextureTable::into_wire);
-        let (
-            texture_table_record,
-            texture_flags_count_offset,
-            texture_filename_count_offset,
-            textures,
-        ) = match table {
-            Some((record, flags, filenames, rows)) => {
-                (Some(record), Some(flags), Some(filenames), rows)
-            }
-            None => (None, None, None, Vec::new()),
-        };
-        Self {
-            operation_bodies: value.operation_bodies,
-            unjoined_bodies: value.unjoined_bodies,
-            body_record_indices,
-            scope_body_reference_offsets,
-            collection_body_reference_offsets,
-            bodies,
-            id: value.id,
-            scopes: value.scopes.into_iter().map(MeshScopeWire::from).collect(),
-            collection_record: value.collection.record().clone(),
-            collection_base_record: value.collection.base_record(),
-            collection_flagged_data: value.collection.flagged_data.clone(),
-            collection_received_count: value.collection.received_count(),
-            texture_table_record,
-            body_count_offsets,
-            texture_table_reference_offset: value.collection.texture_table_reference_offset(),
-            collection_owner_record: value.collection_owner.map(|owner| owner.record),
-            collection_owner_reference_offset: value.collection.owner_reference_offset(),
-            collection_owner_backlink_offset,
-            collection_owner_name_count,
-            collection_owner_native_frame,
-            texture_flags_count_offset,
-            texture_filename_count_offset,
-            textures,
-        }
-    }
-}
-
 /// Exact identity and source extent of one indexed Design mesh record.
 #[derive(Debug, PartialEq, Eq, Deserialize, Clone)]
 #[serde(try_from = "DesignMeshRecordIdentityWire")]
@@ -2765,29 +2630,27 @@ impl DesignMeshRecordIdentity {
     }
 }
 
-/// Exact identity and source extent of one indexed Design mesh record.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct DesignMeshRecordIdentityWire {
-    /// Source per-file dynamic three-digit ASCII class tag.
-    class_tag: String,
-    /// Stream-local indexed-record identity.
-    record_index: u32,
-    /// Byte offset of the indexed header in the Design `BulkStream`.
-    byte_offset: u64,
-    /// Complete primary or nested record length in bytes.
-    frame_length: u64,
+crate::wire_forms::wire_forms! {
+    /// Exact identity and source extent of one indexed Design mesh record.
+    #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+    struct DesignMeshRecordIdentityWire;
+    #[derive(Serialize)]
+    struct DesignMeshRecordIdentityWireRef<'a>;
+    {
+        /// Source per-file dynamic three-digit ASCII class tag.
+        class_tag: String => &'a str,
+        /// Stream-local indexed-record identity.
+        record_index: u32,
+        /// Byte offset of the indexed header in the Design `BulkStream`.
+        byte_offset: u64,
+        /// Complete primary or nested record length in bytes.
+        frame_length: u64,
+    }
 }
 
 impl Serialize for DesignMeshRecordIdentity {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct WireRef<'a> {
-            class_tag: &'a str,
-            record_index: u32,
-            byte_offset: u64,
-            frame_length: u64,
-        }
-        WireRef {
+        DesignMeshRecordIdentityWireRef {
             class_tag: self.class_tag.as_str(),
             record_index: self.record_index.get(),
             byte_offset: self.byte_offset,
@@ -2806,18 +2669,6 @@ impl TryFrom<DesignMeshRecordIdentityWire> for DesignMeshRecordIdentity {
             wire.byte_offset,
             wire.frame_length,
         )
-    }
-}
-
-#[cfg(test)]
-impl From<DesignMeshRecordIdentity> for DesignMeshRecordIdentityWire {
-    fn from(record: DesignMeshRecordIdentity) -> Self {
-        Self {
-            class_tag: record.class_tag.into(),
-            record_index: record.record_index.get(),
-            byte_offset: record.byte_offset,
-            frame_length: record.frame_length,
-        }
     }
 }
 

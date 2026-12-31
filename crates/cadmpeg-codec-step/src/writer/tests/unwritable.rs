@@ -207,6 +207,15 @@ fn a_finite_real_is_a_plain_decimal_with_a_point() {
 }
 
 #[test]
+fn a_new_emitter_does_not_inherit_an_earlier_non_finite_flag() {
+    let dirty = crate::writer::Emitter::new();
+    let _ = crate::writer::Emitter::real(f64::NAN);
+    assert!(dirty.non_finite_seen());
+    let clean = crate::writer::Emitter::new();
+    assert!(!clean.non_finite_seen());
+}
+
+#[test]
 fn the_section_leaves_out_an_instance_with_a_non_finite_value() {
     for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         let mut emitter = crate::writer::Emitter::new();

@@ -1,0 +1,1 @@
+<mujoco model="seed"><worldbody><body><joint/><geom size="1"/></body></worldbody></mujoco>

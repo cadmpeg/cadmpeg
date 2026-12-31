@@ -2,6 +2,8 @@
 //! Wrap the format-independent ASM B-rep graph with Fusion-derived links,
 //! blob-scoped id qualification, and Design body-map selector resolution.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_asm::brep::attributes::attribute_key;
 #[cfg(test)]
 use cadmpeg_asm::brep::decode_with_purpose;
@@ -9,6 +11,7 @@ use cadmpeg_asm::brep::records::BodyNativeKey;
 use cadmpeg_asm::brep::{append_vec, decode_with_header, AsmBrep, DecodePurpose};
 use cadmpeg_asm::ids::IdFormat;
 use cadmpeg_asm::sab::Record;
+use cadmpeg_core::collections::FirstStated;
 use cadmpeg_core::decode::bounded_len;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::records::{
@@ -56,6 +59,10 @@ pub(crate) struct Brep {
     /// Body-map selectors that name two bodies of their blob.
     #[serde(skip)]
     pub(crate) contested_selectors: crate::loss::named_records::NamedRecords,
+    /// Framing diagnostics or unread-tail losses reported while reading the
+    /// underlying ASM/ACIS stream.
+    #[serde(skip)]
+    pub(crate) framing_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
 }
 
 impl Brep {
@@ -64,16 +71,21 @@ impl Brep {
         let mut persistent_design_links = Vec::new();
         let mut persistent_subentity_tags = Vec::new();
         let mut creation_timestamps = Vec::new();
+        let mut framing_losses = Vec::new();
         for attribute in &asm.attributes {
             if let Some(link) = sketch_curve_link(attribute) {
                 sketch_curve_links.push(link);
             }
-            for link in self::persistent_design_links(attribute)? {
-                persistent_design_links.push(link);
+            let (groups, body_loss) = body_link_groups(attribute)?;
+            if let Some(loss) = body_loss {
+                framing_losses.push(loss);
             }
-            for tag in self::persistent_subentity_tags(attribute)? {
-                persistent_subentity_tags.push(tag);
-            }
+            persistent_design_links.extend(groups.into_iter().map(|group| group.link));
+            collect_persistent_subentity_tags(
+                attribute,
+                &mut persistent_subentity_tags,
+                &mut framing_losses,
+            )?;
             if let Some(timestamp) = creation_timestamp(attribute) {
                 creation_timestamps.push(timestamp);
             }
@@ -88,6 +100,7 @@ impl Brep {
             sketch_region_bodies_omitted: crate::loss::named_records::NamedRecords::default(),
             ordinal_blobs: BTreeSet::new(),
             contested_selectors: crate::loss::named_records::NamedRecords::default(),
+            framing_losses,
         })
     }
 
@@ -123,13 +136,13 @@ impl Brep {
         let mut resolved = HashMap::new();
         for selector in selectors.iter().copied().collect::<BTreeSet<_>>() {
             let keys = self.asm.body_native_keys.iter();
-            let body = resolve_map_selector(keys, selector, ordinals).unwrap_or_else(|two| {
-                contested.insert(selector);
-                Some(two.first)
-            });
-            let Some(body) = body else {
+            let Some(found) = resolve_map_selector(keys, selector, ordinals) else {
                 continue;
             };
+            let body = found.value;
+            if found.contested {
+                contested.insert(selector);
+            }
             if resolved.contains_key(body) {
                 contested.insert(selector);
             } else {
@@ -144,6 +157,7 @@ impl Brep {
             .append(&other.sketch_region_bodies_omitted);
         self.ordinal_blobs.append(&mut other.ordinal_blobs);
         self.contested_selectors.append(&other.contested_selectors);
+        self.framing_losses.append(&mut other.framing_losses);
         self.asm.append(other.asm);
         macro_rules! append_derived {
             ($($field:ident),+ $(,)?) => {
@@ -181,8 +195,14 @@ fn model_graph(
     };
     if ctx.wants(cadmpeg_core::decode::Product::ModelingHistory) {
         for attribute in &brep.asm.attributes {
-            brep.persistent_subentity_tags
-                .extend(persistent_subentity_tags(attribute)?);
+            if let Some(loss) = body_link_groups(attribute)?.1 {
+                brep.framing_losses.push(loss);
+            }
+            collect_persistent_subentity_tags(
+                attribute,
+                &mut brep.persistent_subentity_tags,
+                &mut brep.framing_losses,
+            )?;
         }
     }
     Ok(brep)
@@ -307,49 +327,33 @@ pub(crate) fn body_map_reads_ordinals(
     let mut twice = false;
     for selector in live {
         match resolve_map_selector(body_keys.iter(), *selector, false) {
-            Ok(Some(body)) => twice |= !named.insert(body),
+            Some(found) if !found.contested => twice |= !named.insert(found.value),
             _ => return false,
         }
     }
     twice
 }
 
-/// Two bodies of one BREP stream answer to one selector.
-#[derive(Debug)]
-pub(crate) struct AmbiguousSelector<'a> {
-    pub(crate) first: &'a BodyId,
-    selector: u64,
-}
-
-impl std::fmt::Display for AmbiguousSelector<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "F3D body selector {} names two bodies", self.selector)
-    }
-}
-
 /// The body that a body-map selector names: by its ASM body key where the map
-/// does not read ordinals and a body stores that key, else by its ordinal.
+/// does not read ordinals and a body stores that key, else by its ordinal. The
+/// first body stands where two answer.
 pub(crate) fn resolve_map_selector<'a>(
     body_keys: impl Iterator<Item = &'a BodyNativeKey> + Clone,
     selector: u64,
     ordinals: bool,
-) -> Result<Option<&'a BodyId>, AmbiguousSelector<'a>> {
-    let only = |bodies: &mut dyn Iterator<Item = &'a BodyNativeKey>| {
-        let first = bodies.next().map(|body| &body.body);
-        match (first, bodies.next()) {
-            (Some(first), Some(_)) => Err(AmbiguousSelector { first, selector }),
-            _ => Ok(first),
-        }
+) -> Option<FirstStated<&'a BodyId>> {
+    let first = |bodies: &mut dyn Iterator<Item = &'a BodyNativeKey>| {
+        let value = &bodies.next()?.body;
+        let contested = bodies.next().is_some();
+        Some(FirstStated { value, contested })
     };
-    if !ordinals {
-        let mut keyed = body_keys
-            .clone()
-            .filter(|body| body.asm_body_key == Some(selector));
-        if let Some(body) = only(&mut keyed)? {
-            return Ok(Some(body));
-        }
-    }
-    only(&mut body_keys.filter(|body| u64::from(body.body_ordinal) == selector))
+    (!ordinals)
+        .then(|| {
+            let keyed = body_keys.clone();
+            first(&mut keyed.filter(|body| body.asm_body_key == Some(selector)))
+        })
+        .flatten()
+        .or_else(|| first(&mut body_keys.filter(|body| u64::from(body.body_ordinal) == selector)))
 }
 
 struct SketchLinkPayload {
@@ -428,23 +432,28 @@ fn attribute_family(attribute: &SourceAttribute, family: &str) -> Option<usize> 
 
 pub(crate) fn stores_sketch_curve_link(attribute: &SourceAttribute) -> bool {
     attribute_family(attribute, "sketch_attrib_def")
-        .and_then(|family| sketch_link_payload(&attribute.values[family + 1..]))
+        .and_then(|family| family.checked_add(1))
+        .and_then(|start| attribute.values.get(start..))
+        .and_then(sketch_link_payload)
         .is_some()
 }
 
+/// Checks fatal link/tag overflows on `attributes`. Non-fatal malformed tag
+/// groups are reported via `Brep::framing_losses` in `Brep::from_asm` and
+/// `model_graph`, and via the loss returned by [`body_link_groups`].
 pub(crate) fn check_links<'a>(
     attributes: impl IntoIterator<Item = &'a SourceAttribute>,
 ) -> Result<(), CodecError> {
     for attribute in attributes {
-        persistent_design_links(attribute)?;
-        persistent_subentity_tags(attribute)?;
+        body_link_groups(attribute)?;
+        parse_persistent_subentity_tags(attribute)?;
     }
     Ok(())
 }
 
 fn sketch_curve_link(attribute: &SourceAttribute) -> Option<SketchCurveLink> {
     let family = attribute_family(attribute, "sketch_attrib_def")?;
-    let payload = sketch_link_payload(&attribute.values[family + 1..])?;
+    let payload = sketch_link_payload(attribute.values.get(family.checked_add(1)?..)?)?;
     Some(SketchCurveLink {
         id: format!("f3d:design:sketch-curve-link#{}", attribute_key(attribute)),
         target: attribute.target.entity.clone(),
@@ -462,20 +471,26 @@ pub(crate) struct BodyLinkGroup {
     pub(crate) states_length: bool,
 }
 
-pub(crate) fn persistent_design_links(
+fn generic_tag_framing_loss_note(
     attribute: &SourceAttribute,
-) -> Result<Vec<PersistentDesignLink>, CodecError> {
-    Ok(body_link_groups(attribute)?
-        .into_iter()
-        .map(|group| group.link)
-        .collect())
+) -> cadmpeg_ir::report::loss::LossNote {
+    crate::loss::F3dLossCode::PersistentSubentityTagUnreadable.note(format!(
+        "generic_tag_attrib_def attribute {} has a malformed tag group payload; its tags were omitted",
+        attribute_key(attribute)
+    ))
 }
 
 pub(crate) fn body_link_groups(
     attribute: &SourceAttribute,
-) -> Result<Vec<BodyLinkGroup>, CodecError> {
+) -> Result<
+    (
+        Vec<BodyLinkGroup>,
+        Option<cadmpeg_ir::report::loss::LossNote>,
+    ),
+    CodecError,
+> {
     let AttributeTarget::Body(_) = &attribute.target.entity else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), None));
     };
     let Some(GenericTagPayload {
         version,
@@ -483,14 +498,17 @@ pub(crate) fn body_link_groups(
         rest,
     }) = generic_tag_payload(attribute)
     else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), None));
+    };
+    let Ok(group_count) = usize::try_from(group_count) else {
+        return Ok((Vec::new(), Some(generic_tag_framing_loss_note(attribute))));
     };
     let group_width = match version {
         GenericTagVersion::V2 => 4,
         GenericTagVersion::V3 => 5,
     };
     if group_count.checked_mul(group_width) != Some(rest.len()) {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Some(generic_tag_framing_loss_note(attribute))));
     }
     let mut groups = Vec::new();
     for values in rest.chunks_exact(group_width) {
@@ -499,7 +517,7 @@ pub(crate) fn body_link_groups(
             | [Some(AttributeValue::Integer(id_length)), Some(AttributeValue::String(design_id)), Some(AttributeValue::Integer(design_reference)), Some(AttributeValue::Integer(0)), Some(AttributeValue::Integer(0))] => {
                 (*id_length, design_id, *design_reference)
             }
-            _ => return Ok(Vec::new()),
+            _ => return Ok((Vec::new(), Some(generic_tag_framing_loss_note(attribute)))),
         };
         let design_id_text = design_id.to_owned();
         let Ok(design_id) =
@@ -507,7 +525,7 @@ pub(crate) fn body_link_groups(
                 design_id_text,
             )
         else {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), Some(generic_tag_framing_loss_note(attribute))));
         };
         let states_length = i64::try_from(design_id.as_str().len()).ok() == Some(id_length);
         let ordinal = u32::try_from(groups.len()).map_err(|_| {
@@ -528,17 +546,37 @@ pub(crate) fn body_link_groups(
             states_length,
         });
     }
-    Ok(groups)
+    Ok((groups, None))
 }
 
+fn collect_persistent_subentity_tags(
+    attribute: &SourceAttribute,
+    out: &mut Vec<PersistentSubentityTag>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Result<(), CodecError> {
+    let (tags, malformed) = parse_persistent_subentity_tags(attribute)?;
+    if malformed {
+        losses.push(generic_tag_framing_loss_note(attribute));
+    }
+    out.extend(tags);
+    Ok(())
+}
+
+#[cfg(test)]
 fn persistent_subentity_tags(
     attribute: &SourceAttribute,
 ) -> Result<Vec<PersistentSubentityTag>, CodecError> {
+    Ok(parse_persistent_subentity_tags(attribute)?.0)
+}
+
+fn parse_persistent_subentity_tags(
+    attribute: &SourceAttribute,
+) -> Result<(Vec<PersistentSubentityTag>, bool), CodecError> {
     if !matches!(
         attribute.target.entity,
         AttributeTarget::Face(_) | AttributeTarget::Edge(_)
     ) {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), false));
     }
     let Some(GenericTagPayload {
         version,
@@ -546,57 +584,62 @@ fn persistent_subentity_tags(
         rest,
     }) = generic_tag_payload(attribute)
     else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), false));
     };
     let Ok(group_count) = u64::try_from(group_count) else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), true));
     };
     let Some(group_count) = bounded_len(group_count, 4, rest.len()) else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), true));
     };
     let mut position: usize = 0;
     let mut groups = Vec::new();
     for ordinal in 0..group_count {
+        let Some(reference_start) = position.checked_add(4) else {
+            return Ok((Vec::new(), true));
+        };
         let Some(
             [Some(AttributeValue::Integer(selector)), Some(AttributeValue::String(token)), Some(AttributeValue::Integer(token_integer)), Some(AttributeValue::Integer(reference_count))],
-        ) = rest.get(position..position + 4)
+        ) = rest.get(position..reference_start)
         else {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), true));
         };
         let Some(token) = cadmpeg_core::text::NonBlankString::new(token.to_owned()) else {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), true));
         };
         let Ok(token_integer) = u32::try_from(*token_integer) else {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), true));
         };
         if *reference_count < 0 {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), true));
         }
         let Ok(reference_count) = usize::try_from(*reference_count) else {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), true));
         };
-        let reference_start = position + 4;
         let Some(reference_end) = reference_start.checked_add(reference_count) else {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), true));
         };
         let Some(reference_values) = rest.get(reference_start..reference_end) else {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), true));
         };
         let mut design_references = Vec::new();
         for value in reference_values {
             let Some(AttributeValue::Integer(value)) = value else {
-                return Ok(Vec::new());
+                return Ok((Vec::new(), true));
             };
             design_references.push(*value);
         }
         let discriminator = if matches!(version, GenericTagVersion::V3) {
             let Some(Some(AttributeValue::Integer(word))) = rest.get(reference_end) else {
-                return Ok(Vec::new());
+                return Ok((Vec::new(), true));
             };
             let Ok(word) = u32::try_from(*word) else {
-                return Ok(Vec::new());
+                return Ok((Vec::new(), true));
             };
-            position = reference_end + 1;
+            let Some(next_position) = reference_end.checked_add(1) else {
+                return Ok((Vec::new(), true));
+            };
+            position = next_position;
             word
         } else {
             position = reference_end;
@@ -621,9 +664,9 @@ fn persistent_subentity_tags(
         groups.push(group);
     }
     if position != rest.len() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), true));
     }
-    Ok(groups)
+    Ok((groups, false))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -634,20 +677,20 @@ enum GenericTagVersion {
 
 struct GenericTagPayload<'a> {
     version: GenericTagVersion,
-    group_count: usize,
+    group_count: i64,
     rest: &'a [Option<AttributeValue>],
 }
 
 fn generic_tag_payload(attribute: &SourceAttribute) -> Option<GenericTagPayload<'_>> {
     let family = attribute_family(attribute, "generic_tag_attrib_def")?;
-    let values = attribute.values.get(family + 1..)?;
+    let values = attribute.values.get(family.checked_add(1)?..)?;
     let [Some(AttributeValue::Integer(left_version)), Some(AttributeValue::Integer(right_version)), Some(AttributeValue::Integer(-1)), Some(AttributeValue::String(marker)), Some(AttributeValue::Integer(group_count)), rest @ ..] =
         values
     else {
         return None;
     };
 
-    if left_version != right_version || marker != "generic_tag_attrib_def " || *group_count < 0 {
+    if left_version != right_version || marker != "generic_tag_attrib_def " {
         return None;
     }
     let version = match *left_version {
@@ -655,12 +698,9 @@ fn generic_tag_payload(attribute: &SourceAttribute) -> Option<GenericTagPayload<
         3 => GenericTagVersion::V3,
         _ => return None,
     };
-    let Ok(group_count) = usize::try_from(*group_count) else {
-        return None;
-    };
     Some(GenericTagPayload {
         version,
-        group_count,
+        group_count: *group_count,
         rest,
     })
 }
@@ -669,7 +709,7 @@ fn generic_tag_payload(attribute: &SourceAttribute) -> Option<GenericTagPayload<
 pub(crate) fn tracked_pick(attribute: &SourceAttribute) -> Option<u32> {
     let family = attribute_family(attribute, "FPM_tracked_attrib_def")?;
     let [Some(AttributeValue::Integer(1)), Some(AttributeValue::Integer(record))] =
-        attribute.values.get(family + 1..)?
+        attribute.values.get(family.checked_add(1)?..)?
     else {
         return None;
     };
@@ -678,11 +718,13 @@ pub(crate) fn tracked_pick(attribute: &SourceAttribute) -> Option<u32> {
 
 fn creation_timestamp(attribute: &SourceAttribute) -> Option<CreationTimestamp> {
     let family = attribute_family(attribute, "Timestamp_attrib_def")?;
-    let marker = attribute.values.get(family + 1)?;
+    let marker = attribute.values.get(family.checked_add(1)?)?;
     if !matches!(marker, Some(AttributeValue::Integer(1))) {
         return None;
     }
-    let Some(Some(AttributeValue::Float(unix_microseconds))) = attribute.values.get(family + 2)
+    let Some(Some(AttributeValue::Float(unix_microseconds))) = family
+        .checked_add(2)
+        .and_then(|idx| attribute.values.get(idx))
     else {
         return None;
     };

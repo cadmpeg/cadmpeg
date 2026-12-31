@@ -23,6 +23,104 @@ use crate::queries::EditError;
 
 pub mod query;
 
+/// The feature or container that owns a design record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MemberOwner<'a> {
+    Feature(&'a FeatureId),
+    Container(&'a ContainerId),
+}
+
+/// Visits every design record whose ownership derives from a feature or
+/// container: planar and spatial sketches with their entities and constraints,
+/// spreadsheets, parameters, and programs.
+pub(crate) fn visit_owned_by_features<'a>(
+    design: &'a Design,
+    mut visit: impl FnMut(&'static str, &'a str, Option<MemberOwner<'a>>),
+) {
+    let planar: BTreeMap<&str, &'a FeatureId> = design
+        .sketches
+        .iter()
+        .map(|sketch| (sketch.id.as_str(), &sketch.owner))
+        .collect();
+    let spatial: BTreeMap<&str, &'a FeatureId> = design
+        .spatial_sketches
+        .iter()
+        .map(|sketch| (sketch.id.as_str(), &sketch.owner))
+        .collect();
+    let sheets: BTreeMap<&str, &'a FeatureId> = design
+        .features
+        .iter()
+        .filter_map(|feature| match &feature.definition.operation {
+            FeatureOperation::Spreadsheet(sheet) => Some((sheet.as_str(), &feature.id)),
+            _ => None,
+        })
+        .collect();
+    for sketch in &design.sketches {
+        visit(
+            "sketches",
+            sketch.id.as_str(),
+            Some(MemberOwner::Feature(&sketch.owner)),
+        );
+    }
+    for entity in &design.sketch_entities {
+        let owner = planar
+            .get(entity.sketch.as_str())
+            .copied()
+            .map(MemberOwner::Feature);
+        visit("sketch_entities", entity.id.as_str(), owner);
+    }
+    for constraint in &design.sketch_constraints {
+        let owner = planar
+            .get(constraint.sketch.as_str())
+            .copied()
+            .map(MemberOwner::Feature);
+        visit("sketch_constraints", constraint.id.as_str(), owner);
+    }
+    for sketch in &design.spatial_sketches {
+        visit(
+            "spatial_sketches",
+            sketch.id.as_str(),
+            Some(MemberOwner::Feature(&sketch.owner)),
+        );
+    }
+    for entity in &design.spatial_sketch_entities {
+        let owner = spatial
+            .get(entity.sketch.as_str())
+            .copied()
+            .map(MemberOwner::Feature);
+        visit("spatial_sketch_entities", entity.id.as_str(), owner);
+    }
+    for constraint in &design.spatial_sketch_constraints {
+        let owner = spatial
+            .get(constraint.sketch.as_str())
+            .copied()
+            .map(MemberOwner::Feature);
+        visit("spatial_sketch_constraints", constraint.id.as_str(), owner);
+    }
+    for sheet in &design.spreadsheets {
+        let owner = sheets
+            .get(sheet.id.as_str())
+            .copied()
+            .map(MemberOwner::Feature);
+        visit("spreadsheets", sheet.id.as_str(), owner);
+    }
+    for parameter in &design.parameters {
+        let owner = match &parameter.owner {
+            Some(ParameterOwner::Feature(feature)) => Some(MemberOwner::Feature(feature)),
+            Some(ParameterOwner::Container(container)) => Some(MemberOwner::Container(container)),
+            Some(ParameterOwner::Attribute(_)) | None => None,
+        };
+        visit("parameters", parameter.id.as_str(), owner);
+    }
+    for program in &design.programs {
+        visit(
+            "programs",
+            program.id.as_str(),
+            program.owner.as_ref().map(MemberOwner::Feature),
+        );
+    }
+}
+
 /// What a container states of the order of its members (§5.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ContainerOrder {
@@ -53,6 +151,9 @@ impl History {
         let mut nested: BTreeMap<String, Step> = BTreeMap::new();
         for container in &design.containers {
             let id = container.id().as_str().to_owned();
+            if history.members.contains_key(&id) {
+                continue;
+            }
             let order = match container {
                 Container::Ordered { .. } => ContainerOrder::Ordered,
                 Container::Unordered { .. } => ContainerOrder::Unordered,
@@ -103,8 +204,7 @@ impl History {
         history
     }
 
-    pub(crate) fn members_under(&self, member: &Member) -> Vec<Member> {
-        let mut found = Vec::new();
+    fn walk_under(&self, member: &Member, mut visit: impl FnMut(Member)) {
         let mut seen = BTreeSet::new();
         let mut stack = vec![member.clone()];
         while let Some(next) = stack.pop() {
@@ -116,8 +216,13 @@ impl History {
                     stack.extend(members.iter().rev().cloned());
                 }
             }
-            found.push(next);
+            visit(next);
         }
+    }
+
+    pub(crate) fn members_under(&self, member: &Member) -> Vec<Member> {
+        let mut found = Vec::new();
+        self.walk_under(member, |next| found.push(next));
         found
     }
 
@@ -283,21 +388,11 @@ impl History {
 
     pub(super) fn features_of(&self, member: &Member) -> Vec<FeatureId> {
         let mut found = Vec::new();
-        let mut seen = BTreeSet::new();
-        let mut stack = vec![member.clone()];
-        while let Some(next) = stack.pop() {
-            match next {
-                Member::Feature(feature) => found.push(feature),
-                Member::Container(container) => {
-                    if !seen.insert(container.as_str().to_owned()) {
-                        continue;
-                    }
-                    if let Some((_, members)) = self.members.get(container.as_str()) {
-                        stack.extend(members.iter().rev().cloned());
-                    }
-                }
+        self.walk_under(member, |next| {
+            if let Member::Feature(feature) = next {
+                found.push(feature);
             }
-        }
+        });
         found
     }
 

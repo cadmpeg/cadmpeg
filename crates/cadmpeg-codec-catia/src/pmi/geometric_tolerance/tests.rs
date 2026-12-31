@@ -1271,13 +1271,23 @@ fn admitted_8193_trailer_and_unsupported_trailer_are_distinct() {
         ..Options::default()
     }));
     assert_eq!(admitted.main_tolerances, 1);
-    let (ir, unsupported) = decode(&fixture(Options {
-        trailer: 0x55,
-        secondary: 1,
+    let (ir, admitted_9a) = decode(&fixture(Options {
+        trailer: 0x9a,
         ..Options::default()
     }));
-    assert_eq!(unsupported.annotations, 0);
-    assert!(ir.model.pmi.is_empty());
+    assert_eq!(admitted_9a.main_tolerances, 1);
+    assert_eq!(admitted_9a.unresolved_candidates, 0);
+    assert_eq!(admitted_9a.unresolved_magnitudes, 0);
+    assert_eq!(first_magnitude(&ir), Some(0.762));
+    for bad in [0x55, 0x99, 0x9c] {
+        let (ir, unsupported) = decode(&fixture(Options {
+            trailer: bad,
+            secondary: 1,
+            ..Options::default()
+        }));
+        assert_eq!(unsupported.annotations, 0, "trailer {bad:#x}");
+        assert!(ir.model.pmi.is_empty(), "trailer {bad:#x}");
+    }
 }
 
 #[test]
@@ -1504,7 +1514,7 @@ fn another_model_arena_reports_a_generated_tolerance_id_collision() {
     let mut ir = CadIr::empty();
     ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
         cadmpeg_ir::ids::PointId::mint(id.as_str().to_owned()).expect("fixture identity"),
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0))
+        cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0))
             .expect("finite point"),
         None,
     ));

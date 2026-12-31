@@ -3,6 +3,7 @@
 //! record: older derive operations (f3d.md §1.5, "An older derive operation is
 //! stored as one `DerivedContext` record", and f3d-open-items.md, DR-4548 and
 //! DR-4764).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::design::decode::scopes::shared_frames::zero_run_end;
 use std::collections::BTreeSet;
@@ -15,6 +16,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::container::ContainerScan;
+use crate::design::decode::component_bodies::{charge_type_index, owner_container_is_empty};
 use crate::design::decode::external_derive::{
     after_header, external_element, results, ExternalDeriveVersion, BODY_TYPE,
     EXTERNAL_DERIVE_TYPE, KIND as OPERATION_KIND, SKETCH_TYPE,
@@ -25,6 +27,7 @@ use crate::layout::indexed_design_record_header;
 use crate::loss::F3dLossCode;
 use crate::metastream::RecordIndex;
 use cadmpeg_f3d_native::bytes::{lp_utf16_bounded, take_reference, Reference};
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID;
 use cadmpeg_f3d_native::records::entity_header::{SegmentTypeData, DESIGN_MODULE_FUSION};
 use cadmpeg_f3d_native::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID;
@@ -230,8 +233,9 @@ struct Fields<'a> {
 
 impl Fields<'_> {
     fn literal(&mut self, expected: &[u8]) -> Option<()> {
-        let end = self.at.checked_add(expected.len())?;
-        (self.frame.get(self.at..end)? == expected).then_some(())?;
+        let mut end = self.at;
+        (cadmpeg_core::bytes::take_at(self.frame, &mut end, expected.len())? == expected)
+            .then_some(())?;
         self.at = end;
         Some(())
     }
@@ -243,13 +247,13 @@ impl Fields<'_> {
 
     fn number(&mut self) -> Option<u32> {
         let value = View::u32_le_at(self.frame, self.at)?;
-        self.at += 4;
+        self.at = self.at.checked_add(4)?;
         Some(value)
     }
 
     fn long(&mut self) -> Option<u64> {
         let value = View::u64_le_at(self.frame, self.at)?;
-        self.at += 8;
+        self.at = self.at.checked_add(8)?;
         Some(value)
     }
 
@@ -285,7 +289,7 @@ impl Fields<'_> {
             1 => true,
             _ => return None,
         };
-        self.at += 1;
+        self.at = self.at.checked_add(1)?;
         Some(value)
     }
 
@@ -354,6 +358,8 @@ impl Fields<'_> {
 /// What a frame states of the document that it names and of its scopes.
 #[derive(Debug, PartialEq, Eq)]
 struct Parsed {
+    /// The Body-container owner record that a `DerivedContext` record names.
+    owner_record: Option<u32>,
     ordinal: u32,
     source_name: String,
     source_asset: Option<String>,
@@ -393,7 +399,7 @@ fn parse(frame: &[u8], record_index: u32, form: DerivedContextForm) -> Option<Pa
     fields.zeros(10)?;
     fields.guid()?;
     fields.reference()?;
-    fields.reference()?;
+    let owner_record = fields.reference()?;
     fields.guid()?;
     fields.long()?;
     fields.zeros(match form {
@@ -431,7 +437,7 @@ fn parse(frame: &[u8], record_index: u32, form: DerivedContextForm) -> Option<Pa
     }
     fields.reference()?;
     fields.zeros(8)?;
-    for _ in 0..fields.count(2 * REFERENCE_LEN)? {
+    for _ in 0..fields.count(2_usize.checked_mul(REFERENCE_LEN)?)? {
         let scope_record_index = fields.reference()?;
         let count = fields.count(1).filter(|count| *count != 0)?;
         let mut sources = Vec::new();
@@ -486,6 +492,7 @@ fn parse(frame: &[u8], record_index: u32, form: DerivedContextForm) -> Option<Pa
     }
     fields.zeros(1)?;
     (fields.at == frame.len()).then_some(Parsed {
+        owner_record: Some(owner_record),
         ordinal,
         source_name,
         source_asset: Some(asset).filter(|asset| asset != ZERO_GUID),
@@ -562,7 +569,7 @@ fn parse_operation(
     };
     let mut scopes = Vec::new();
     let mut component_sources = Vec::new();
-    let entries = fields.count(1 + 4 + REFERENCE_LEN)?;
+    let entries = fields.count(5_usize.checked_add(REFERENCE_LEN)?)?;
     if entries == 0 {
         return None;
     }
@@ -594,7 +601,7 @@ fn parse_operation(
     }
     let mut listed_sources = Vec::new();
     for listed in OPERATION_LISTS {
-        for _ in 0..fields.count(2 * REFERENCE_LEN)? {
+        for _ in 0..fields.count(2_usize.checked_mul(REFERENCE_LEN)?)? {
             let listed = listed?;
             let element = fields.element(form)?;
             let kind = kind_of(&element, &[listed])?;
@@ -611,6 +618,7 @@ fn parse_operation(
     fields.literal(&[0xFF; 4])?;
     fields.text().filter(|kind| kind == OPERATION_KIND)?;
     let parsed = Parsed {
+        owner_record: None,
         ordinal: fields.number()?,
         source_name,
         source_asset: Some(asset).filter(|asset| asset != ZERO_GUID),
@@ -696,6 +704,20 @@ pub(crate) fn decode(
         let Some(records) = readable(RecordIndex::new(bytes, &meta))? else {
             continue;
         };
+        let registered = if rows
+            .iter()
+            .any(|(_, _, layout)| matches!(layout, Layout::Context(_)))
+        {
+            charge_type_index(ctx, meta.types.iter(), "F3D derived context type index")?;
+            meta.registrations()
+        } else {
+            FastMap::default()
+        };
+        let whole_record = |entity: u64| {
+            let record = records.record(entity, registered.get(&entity).copied().flatten()?)?;
+            let frame = bytes.get(record.frame.start..record.frame.end)?;
+            Some((frame, record.design_type))
+        };
         for (ordinal, row, layout) in rows {
             for entity in row.entities.values().copied().collect::<BTreeSet<_>>() {
                 let read = records.record(entity, ordinal).and_then(|record| {
@@ -708,6 +730,10 @@ pub(crate) fn decode(
                             (parsed, Some(layout.assumed(form)))
                         }
                     };
+                    let empty_body_container = parsed.scopes.is_empty()
+                        && parsed.owner_record.is_some_and(|owner| {
+                            owner_container_is_empty(u64::from(owner), whole_record)
+                        });
                     let byte_offset = u64::try_from(record.frame.start).ok()?;
                     let context = DesignDerivedContext::try_from(Wire {
                         id: super::text::design_record_id(
@@ -716,6 +742,7 @@ pub(crate) fn decode(
                             byte_offset,
                         ),
                         external_derived: assumed.is_some(),
+                        empty_body_container,
                         byte_offset,
                         record_index,
                         ordinal: parsed.ordinal,

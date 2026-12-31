@@ -14,12 +14,13 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
 
 use super::bend::Bend;
-use super::bend_wall::{self, holds, StoredShapes, EPS_PERPENDICULAR, EPS_VERTEX_MM};
+use super::bend_wall::{self, holds, StoredShapes};
 use super::body::ReadBody;
 use super::feature::ReadFeature;
 use super::operand::{Links, ReadSelection, ReadTarget};
 use super::{ObjectRecord, PropertyRecord};
 use crate::native::property;
+use crate::native::{COINCIDENT_MM as EPS_VERTEX_MM, PERPENDICULAR_TOLERANCE as EPS_PERPENDICULAR};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadUnfold {
@@ -88,7 +89,7 @@ fn read_flat(
         _ => return Ok(Err("the standard of its K-factor is not known")),
     }
     let k_factor = stated!(
-        super::scalar_named(ctx, owned, "KFactor")?.filter(|value| value.get() >= 0.0),
+        super::scalar_named(owned, "KFactor").filter(|value| value.get() >= 0.0),
         "its K-factor is not a number of zero or more"
     );
     let face = links.selection(stated!(property(owned, "baseObject"), "it names no face"));

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Recover edge carriers from retained coedge geometry for semantic writers.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -14,16 +16,14 @@ use cadmpeg_ir::eval::composition_bounds::CompositionBound;
 use cadmpeg_ir::eval::end_order::EndMisses;
 use cadmpeg_ir::eval::{
     decode, finite_or_refusal, model_curve_point_by_id, model_surface_point_by_id,
-    nurbs_curve_parameter_domain, nurbs_pcurve_parameter_domain, surface_isocurve,
-    EvaluationFailure,
+    surface_isocurve, EvaluationFailure,
 };
 use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
+use cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry};
-use cadmpeg_ir::geometry::procedural_curves::{
-    DirectedParameterRange, ProceduralCurveDefinition, SupportPcurve,
-};
+use cadmpeg_ir::geometry::procedural_curves::{ProceduralCurveDefinition, SupportPcurve};
 use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry, SolvedSurfaceGeometry,
@@ -33,7 +33,7 @@ use cadmpeg_ir::ids::{CurveId, EdgeId, ProceduralCurveId, SurfaceId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, PcurveUse, Sense};
 
 // resource-cap: MAX_RECOVERY_WORK = N
@@ -528,7 +528,7 @@ fn existing_curve(
     let range = first_use.parameter_range.endpoints();
     let at = |t| {
         work.evaluate(|admission| model_curve_point_by_id(admission, index, &curve.id, t))
-            .map(cadmpeg_ir::units::FinitePoint3::get)
+            .map(cadmpeg_ir::scalar::FinitePoint3::get)
     };
     let (first, last) = (at(range[0])?, at(range[1])?);
     match edge_direction([first, last], [start, end], tolerance)? {
@@ -570,7 +570,7 @@ fn candidate_point(
     work.evaluate(|admission| {
         model_surface_point_by_id(admission, index, &candidate.surface, uv.u, uv.v)
     })
-    .map(cadmpeg_ir::units::FinitePoint3::get)
+    .map(cadmpeg_ir::scalar::FinitePoint3::get)
 }
 
 fn coedge_curves_agree(
@@ -592,7 +592,7 @@ fn coedge_curves_agree(
         let mut range = use_.parameter_range.endpoints();
         let at = |t| {
             work.evaluate(|admission| model_curve_point_by_id(admission, index, &curve.id, t))
-                .map(cadmpeg_ir::units::FinitePoint3::get)
+                .map(cadmpeg_ir::scalar::FinitePoint3::get)
         };
         let (Some(first), Some(last)) = (at(range[0]), at(range[1])) else {
             return false;
@@ -759,7 +759,7 @@ fn certified_composition(
         work.evaluate(|admission| {
             decode::pcurve_uv(admission, candidate.geometry, parameter(fraction))
         })
-        .map(cadmpeg_ir::units::FinitePoint2::get)
+        .map(cadmpeg_ir::scalar::FinitePoint2::get)
     };
     let mut breaks = vec![0.0];
     if let Some(bound) = &bound {
@@ -773,7 +773,9 @@ fn certified_composition(
         breaks.sort_unstable_by(f64::total_cmp);
     }
     breaks.push(1.0);
-    let mut spans = breaks.len() - 1;
+    let Some(mut spans) = breaks.len().checked_sub(1) else {
+        return Composition::Refused;
+    };
     if spans > MAX_CERTIFIED_SPANS {
         return Composition::Refused;
     }
@@ -808,12 +810,12 @@ fn certified_composition(
                 let Some(first) = candidate_point(candidate, a, index, work) else {
                     return Composition::Refused;
                 };
-                cadmpeg_ir::eval::nurbs_surface_parameter_segment_chord_bound_with_budget(
+                cadmpeg_ir::eval::nurbs_surface_parameter_segment_chord_bound(
                     work.context,
                     nurbs,
                     [at(a), at(b)],
                     [first, last],
-                    work.work,
+                    Some(work.work),
                 )
                 .ok()
                 .flatten()
@@ -832,7 +834,10 @@ fn certified_composition(
             if spans >= MAX_CERTIFIED_SPANS {
                 return Composition::Refused;
             }
-            spans += 1;
+            let Some(next_spans) = spans.checked_add(1) else {
+                return Composition::Refused;
+            };
+            spans = next_spans;
             let middle = f64::midpoint(a, b);
             pending.push((middle, b));
             pending.push((a, middle));
@@ -932,22 +937,7 @@ fn exact_curve(
     match candidate.geometry {
         PcurveGeometry::Line(_) => chord(candidate, index, work),
         PcurveGeometry::Nurbs { nurbs } => {
-            let domain = nurbs_pcurve_parameter_domain(
-                nurbs.degree(),
-                nurbs.knots(),
-                nurbs.pole_rows().count(),
-            )?
-            .endpoints();
-            if low < domain[0] || high > domain[1] {
-                return None;
-            }
-            let mut curve = nurbs.lift(point).ok()?;
-            if !ascending {
-                curve.reverse_parameterization_in_range(
-                    FiniteReal::new(low)?,
-                    FiniteReal::new(high)?,
-                )?;
-            }
+            let curve = cadmpeg_ir::eval::approximation::lift_nurbs_on_plane(nurbs, plane, range)?;
             Some((SolvedCurveGeometry::Nurbs(curve), [low, high]))
         }
         PcurveGeometry::Circle(circle) => {

@@ -161,9 +161,37 @@ fn swap_paths(feature: &FeatureId, marks: &mut [Mark], losses: &mut [LossNote]) 
     }
     let code = F3dLossCode::FeatureExtrudeLimitFaceUnresolved.kind();
     let head = format!("feature {feature}: its span ");
-    for loss in losses.iter_mut().filter(|loss| loss.code == code) {
-        if let Some(message) = other(&loss.message, &head, " ") {
-            loss.message = message;
+    for loss in losses
+        .iter_mut()
+        .filter(|loss| loss.code == code && loss.is_about(feature))
+    {
+        let swapped_role = loss.fields().and_then(|fields| {
+            if fields.iter().any(|f| f.as_ref() == "span start") {
+                Some(("span start", "span end"))
+            } else if fields.iter().any(|f| f.as_ref() == "span end") {
+                Some(("span end", "span start"))
+            } else {
+                None
+            }
+        });
+        if let Some((from, to)) = swapped_role {
+            let next_fields: Vec<String> = loss
+                .fields()
+                .into_iter()
+                .flatten()
+                .map(|field| {
+                    if field.as_ref() == from {
+                        to
+                    } else {
+                        field.as_ref()
+                    }
+                    .to_owned()
+                })
+                .collect();
+            if let Some(message) = other(&loss.message, &head, " ") {
+                loss.message = message;
+            }
+            *loss = loss.clone().with_fields(&next_fields);
         }
     }
 }

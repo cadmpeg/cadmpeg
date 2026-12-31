@@ -4,24 +4,30 @@
 //!
 //! [`SlvsCodec`] detects the binary-prefixed `SolveSpaceREVa` text header,
 //! frames `Group`, `Param`, `Request`, `Entity`, `Constraint`, `Style`,
-//! `Surface`, and `Curve` records under decode resource ceilings, extracts
-//! document metadata and external link references, validates non-construction
-//! line, circle, and arc entity curves in millimeters, and reports pending
-//! parametric history, constraint, NURBS surface/curve, and style transfer as
-//! explicit losses.
+//! `Surface`, and `Curve` records under decode resource ceilings, lowers
+//! cached rational Bézier `Surface` and `Curve` records (plus `is_exact=0`
+//! `CurvePt` polylines) into trimmed B-rep topology with shared edges,
+//! vertices, and `radial_next` rings, lowers verified parametric groups,
+//! sketches, constraints, parameters, and styles into neutral design and
+//! presentation records, extracts external link references, and reports
+//! unverified, malformed, or unsupported records as explicit pending losses.
 //!
 //! <!-- generated: capability slvs -->
 //! Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#solvespace-slvs)).
 //! <!-- /generated: capability slvs -->
 
+mod brep;
 mod decode;
+mod design;
 mod dialect;
 mod loss;
 mod parser;
+mod style;
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
+use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded};
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::ContainerSummary;
 
@@ -58,6 +64,10 @@ impl CodecBackend for SlvsCodec {
     }
 }
 
+#[cfg(test)]
+mod brep_tests;
+#[cfg(test)]
+mod design_tests;
 #[cfg(test)]
 mod integration_tests;
 #[cfg(test)]

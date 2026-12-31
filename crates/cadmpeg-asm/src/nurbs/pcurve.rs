@@ -1,21 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Cached parameter-space curve (pcurve) block decoding, patch layouts, and cache entry points.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::kernel_header::RefWidth;
-use crate::nurbs::core::{located_curve, CurveBlock};
+use crate::nurbs::core::{located_curve, CurveBlock, StrideOffsets};
 use crate::nurbs::reader::KnotLayout;
 use crate::nurbs::toks::{self, Cur, LexedPayload};
 use crate::sab::Token;
 use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles, WeightedPole2};
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::NonZeroReal;
-use cadmpeg_ir::units::FinitePoint2;
 
 /// Writable value offsets for one 2D pcurve cache.
 pub struct PcurvePatchLayout {
     /// Tagged-integer payload offset for the curve degree.
     pub degree_value_offset: usize,
-    control_start: usize,
+    first_control_value: usize,
+    first_weight_value: usize,
+    control_end: usize,
     rational: bool,
     /// Number of UV control points.
     pub control_count: usize,
@@ -26,12 +30,16 @@ pub struct PcurvePatchLayout {
 }
 
 impl PcurvePatchLayout {
-    fn control_stride(&self) -> usize {
-        if self.rational {
+    const fn control_stride_for(rational: bool) -> usize {
+        if rational {
             27
         } else {
             18
         }
+    }
+
+    fn control_stride(&self) -> usize {
+        Self::control_stride_for(self.rational)
     }
 
     /// Whether each native pole carries a homogeneous weight.
@@ -41,23 +49,53 @@ impl PcurvePatchLayout {
 
     /// Tagged-double payload offsets in `(u, v)` pole order.
     pub fn control_value_offsets(&self) -> impl ExactSizeIterator<Item = [usize; 2]> + '_ {
-        (0..self.control_count).map(|ordinal| {
-            let u = self.control_start + ordinal * self.control_stride() + 1;
-            [u, u + 9]
-        })
+        StridePairs {
+            next: self.first_control_value,
+            remaining: self.control_count,
+            stride: self.control_stride(),
+        }
     }
 
     /// Tagged-double payload offsets for homogeneous weights.
     pub fn weight_value_offsets(&self) -> impl ExactSizeIterator<Item = usize> + '_ {
-        (0..if self.rational { self.control_count } else { 0 })
-            .map(|ordinal| self.control_start + ordinal * 27 + 19)
+        let count = if self.rational { self.control_count } else { 0 };
+        StrideOffsets::new(self.first_weight_value, count, 27)
     }
 
     /// Offset immediately after the final control component.
     pub fn control_end(&self) -> usize {
-        self.control_start + self.control_count * self.control_stride()
+        self.control_end
     }
 }
+
+struct StridePairs {
+    next: usize,
+    remaining: usize,
+    stride: usize,
+}
+
+impl Iterator for StridePairs {
+    type Item = [usize; 2];
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.remaining == 0 {
+            return None;
+        }
+        let u = self.next;
+        let v = u.checked_add(9)?;
+        self.remaining = self.remaining.checked_sub(1)?;
+        if self.remaining > 0 {
+            self.next = self.next.checked_add(self.stride)?;
+        }
+        Some([u, v])
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (self.remaining, Some(self.remaining))
+    }
+}
+
+impl ExactSizeIterator for StridePairs {}
 
 /// Locate the 2D block of an `exp_par_cur` scope, or the final valid 2D block of
 /// another record, at the stream's known integer width.
@@ -75,13 +113,32 @@ pub fn final_pcurve_patch_layout(record: &[u8], int_width: RefWidth) -> Option<P
             .rev()
             .find_map(|marker| located_pcurve_block(scope, marker))?,
     };
+    let degree_index = start.checked_add(block.degree)?;
+    let control_start = payload.offset(start.checked_add(block.controls.start)?)?;
+    let rational = block.curve.weights().is_some();
+    let control_count = block.curve.control_points().len();
+    let control_end = control_start
+        .checked_add(control_count.checked_mul(PcurvePatchLayout::control_stride_for(rational))?)?;
+    let (first_control_value, first_weight_value) = if control_count == 0 {
+        (control_start, control_start)
+    } else {
+        let first_control = control_start.checked_add(1)?;
+        let first_weight = if rational {
+            control_start.checked_add(19)?
+        } else {
+            control_start
+        };
+        (first_control, first_weight)
+    };
     Some(PcurvePatchLayout {
-        degree_value_offset: payload.value_offset(start + block.degree)?,
-        control_start: payload.offset(start + block.controls.start)?,
-        rational: block.curve.weights().is_some(),
-        control_count: block.curve.control_points().len(),
+        degree_value_offset: payload.value_offset(degree_index)?,
+        first_control_value,
+        first_weight_value,
+        control_end,
+        rational,
+        control_count,
         knots: payload.knot_layout(start, &block.knots)?,
-        periodic_value_offset: payload.value_offset(start + block.degree + 1)?,
+        periodic_value_offset: payload.value_offset(degree_index.checked_add(1)?)?,
     })
 }
 

@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Source-format namespaces retained outside the format-neutral model.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use crate::json_text::{replay, Nesting, MAX_NATIVE_NESTING_DEPTH};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 
-use crate::codec::FormatId;
+use crate::ids::FormatId;
 use crate::report::check::{Check, Finding, RuleName};
 use crate::report::Severity;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
@@ -23,13 +26,13 @@ mod canon;
 pub mod catalogue;
 mod compare;
 mod copy;
+pub(crate) mod pretty;
 /// Native enum classification for privacy projection.
 #[doc(hidden)]
 pub mod privacy;
-#[doc(hidden)]
-pub mod replay;
-#[doc(hidden)]
-pub mod view;
+/// Retained source records without a typed IR interpretation.
+pub mod unknown;
+pub mod writer;
 
 /// The `native_ref` that names the native record `id`, or `None` where `id`
 /// does not have the form of an id and so names no record.
@@ -44,60 +47,6 @@ pub(crate) fn test_ctx() -> DecodeContext<'static> {
     DecodeContext::from_root_bytes(&[], arena, &cadmpeg_core::decode::DecodePolicy::service())
         .expect("empty test input fits the service policy")
         .0
-}
-
-/// Deepest container chain one native record field may hold.
-///
-/// Every descent of a stored field recurses: a typed or value read of the
-/// stored text lifts the parser's limit, [`replay::emit`] starts one parse
-/// per container, and `canon::CanonText` enters one frame per container.
-/// The bound is therefore stated where a field enters the record, so every
-/// reader of a constructed record is already inside it.
-/// It bounds stored text in memory and is deeper than any field a CADIR
-/// document holds, so every such field is read back. A document holds a
-/// native record at its fifth level, and the decode wrapper gives up a record
-/// that passes the document's 128 levels (§2.5).
-// resource-cap: MAX_NATIVE_NESTING_DEPTH = 1
-const MAX_NATIVE_NESTING_DEPTH: usize = 256;
-
-fn nests_too_deep_message() -> String {
-    format!("native value nests deeper than {MAX_NATIVE_NESTING_DEPTH} containers")
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct Nesting {
-    pub(crate) containers: usize,
-    pub(crate) levels: usize,
-}
-
-impl Nesting {
-    fn field(&mut self, value: &Value) -> bool {
-        let mut pending = Vec::new();
-        push_container(&mut pending, value, 2);
-        while let Some((value, depth)) = pending.pop() {
-            if depth > MAX_NATIVE_NESTING_DEPTH + 1 {
-                return false;
-            }
-            self.containers = self.containers.max(depth);
-            let nonempty = match value {
-                Value::Array(items) => {
-                    for item in items {
-                        push_container(&mut pending, item, depth + 1);
-                    }
-                    !items.is_empty()
-                }
-                Value::Object(entries) => {
-                    for entry in entries.values() {
-                        push_container(&mut pending, entry, depth + 1);
-                    }
-                    !entries.is_empty()
-                }
-                _ => false,
-            };
-            self.levels = self.levels.max(depth + usize::from(nonempty));
-        }
-        true
-    }
 }
 
 /// Rewrites every negative zero inside `value` as zero: a document holds one
@@ -117,12 +66,6 @@ fn hold_one_zero(value: &mut Value) {
             }
             Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
         }
-    }
-}
-
-fn push_container<'a>(pending: &mut Vec<(&'a Value, usize)>, value: &'a Value, depth: usize) {
-    if matches!(value, Value::Array(_) | Value::Object(_)) {
-        pending.push((value, depth));
     }
 }
 
@@ -242,7 +185,8 @@ impl From<NativeConvertError> for cadmpeg_core::CodecError {
 
 impl NativeConvertError {
     /// The finding of a codec whose own namespace this error refuses.
-    /// `summary` names what the codec read.
+    /// `summary` names what the codec read, and the finding names the record
+    /// that the error names.
     ///
     /// # Errors
     ///
@@ -256,15 +200,26 @@ impl NativeConvertError {
         if let Some(limit) = self.resource_limit() {
             return Err(cadmpeg_core::CodecError::ResourceLimit(limit));
         }
-        Ok(Finding::new(
+        let mut finding = Finding::new(
             Check::NativeLinks,
             rule,
             Severity::Error,
             format!("{summary}: {self}"),
-        ))
+        );
+        finding.entity = self.record().map(|id| id.as_str().to_owned());
+        Ok(finding)
     }
 
-    fn resource_limit(&self) -> Option<cadmpeg_core::decode::ResourceLimit> {
+    /// The stored record that this error refuses, where it names one.
+    fn record(&self) -> Option<&crate::ids::Identity> {
+        match self {
+            Self::ReadRecord { id, .. } | Self::FieldNestsTooDeep { id, .. } => Some(id),
+            Self::WriteRecord { source, .. } | Self::Arena { source, .. } => source.record(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn resource_limit(&self) -> Option<cadmpeg_core::decode::ResourceLimit> {
         match self {
             Self::Resource(cadmpeg_core::CodecError::ResourceLimit(limit)) => Some(*limit),
             Self::WriteRecord { source, .. } | Self::Arena { source, .. } => {
@@ -272,6 +227,29 @@ impl NativeConvertError {
             }
             _ => None,
         }
+    }
+}
+
+/// Validates a codec's own native namespace, turning a load or validation
+/// [`NativeConvertError`] into one `NativeLinks` finding while keeping resource
+/// limits as errors.
+///
+/// # Errors
+///
+/// Returns [`cadmpeg_core::CodecError::ResourceLimit`] when `validate` hits a
+/// resource limit.
+pub fn validate_own_native(
+    namespace: Option<&NativeNamespace>,
+    rule: RuleName,
+    summary: &str,
+    validate: impl FnOnce(&NativeNamespace) -> Result<Vec<Finding>, NativeConvertError>,
+) -> Result<Vec<Finding>, cadmpeg_core::CodecError> {
+    let Some(namespace) = namespace else {
+        return Ok(Vec::new());
+    };
+    match validate(namespace) {
+        Ok(findings) => Ok(findings),
+        Err(error) => Ok(vec![error.into_finding(rule, summary)?]),
     }
 }
 
@@ -334,13 +312,14 @@ pub struct NativeRecord {
 
 impl NativeRecord {
     const DEPTH_BITS: u32 = (MAX_NATIVE_NESTING_DEPTH + 2).ilog2() + 1;
+    const TWO_DEPTH_BITS: u32 = 2 * Self::DEPTH_BITS;
     const DEPTH_MASK: usize = (1 << Self::DEPTH_BITS) - 1;
 
     fn stored(id: crate::ids::Identity, text: Box<str>, depth: usize, nesting: Nesting) -> Self {
         let depth = if nesting.levels <= Self::DEPTH_MASK {
             depth
                 | (nesting.containers << Self::DEPTH_BITS)
-                | (nesting.levels << (2 * Self::DEPTH_BITS))
+                | (nesting.levels << Self::TWO_DEPTH_BITS)
         } else {
             depth
         };
@@ -348,9 +327,9 @@ impl NativeRecord {
     }
 
     pub(crate) fn nesting(&self) -> Nesting {
-        let levels = self.depth >> (2 * Self::DEPTH_BITS);
+        let levels = self.depth >> Self::TWO_DEPTH_BITS;
         if levels == 0 {
-            return crate::hash::compact_nesting(&self.full_text());
+            return crate::json_text::pretty::compact_nesting(&self.full_text());
         }
         Nesting {
             containers: (self.depth >> Self::DEPTH_BITS) & Self::DEPTH_MASK,
@@ -417,7 +396,7 @@ impl NativeRecord {
                 break;
             }
         }
-        Self::stored(id, text, 1 + usize::from(has_list), nesting)
+        Self::stored(id, text, if has_list { 2 } else { 1 }, nesting)
     }
 
     #[cfg(test)]
@@ -479,7 +458,7 @@ impl NativeRecord {
                 Some(end) => fields_text(json, end).into_boxed_str(),
                 None => json.into(),
             };
-            if out.capacity() > 64 * 1024 {
+            if out.capacity() > const { 64 * 1024 } {
                 *out = Vec::new();
             }
             Ok(Self::stored(id, text, nesting.containers, nesting))
@@ -571,7 +550,7 @@ impl NativeRecord {
         id: crate::ids::Identity,
     ) -> Result<Self, NativeConvertError> {
         let depth = self.depth & Self::DEPTH_MASK;
-        if depth == 0 || depth > MAX_NATIVE_NESTING_DEPTH + 1 {
+        if depth == 0 || depth > const { MAX_NATIVE_NESTING_DEPTH + 1 } {
             return Err(NativeConvertError::NonObject);
         }
         if !self.text.starts_with(ID_MEMBER) && !needs_escape(id.as_str()) {
@@ -580,7 +559,12 @@ impl NativeRecord {
             ctx.retain_bytes(u64_from_index(full_len), "serialize native record")?;
             return Ok(Self::stored(id, self.text.clone(), depth, self.nesting()));
         }
-        let mut json = String::with_capacity(self.text_len() + id.as_str().len() + 16);
+        let cap = self
+            .text_len()
+            .checked_add(id.as_str().len())
+            .and_then(|n| n.checked_add(16))
+            .unwrap_or(self.text_len());
+        let mut json = String::with_capacity(cap);
         let fields_tail = self.fields_tail();
         json.push_str(ID_MEMBER);
         push_json_str(&mut json, id.as_str());
@@ -605,7 +589,7 @@ impl NativeRecord {
         fields_json: String,
     ) -> Result<Self, NativeConvertError> {
         let depth = self.depth & Self::DEPTH_MASK;
-        if depth == 0 || depth > MAX_NATIVE_NESTING_DEPTH + 1 {
+        if depth == 0 || depth > const { MAX_NATIVE_NESTING_DEPTH + 1 } {
             return Err(NativeConvertError::NonObject);
         }
         if !needs_escape(id.as_str()) {
@@ -620,8 +604,13 @@ impl NativeRecord {
             ));
         }
         let fields_tail = fields_json.strip_prefix('{').unwrap_or("}");
-        let mut json =
-            String::with_capacity(ID_MEMBER.len() + id.as_str().len() + fields_json.len() + 16);
+        let cap = ID_MEMBER
+            .len()
+            .checked_add(id.as_str().len())
+            .and_then(|n| n.checked_add(fields_json.len()))
+            .and_then(|n| n.checked_add(16))
+            .unwrap_or(fields_json.len());
+        let mut json = String::with_capacity(cap);
         json.push_str(ID_MEMBER);
         push_json_str(&mut json, id.as_str());
         if fields_tail != "}" {
@@ -639,14 +628,25 @@ impl NativeRecord {
             if let Some(rest) = self.text.strip_prefix(ID_MEMBER) {
                 let bytes = rest.as_bytes();
                 if bytes.first() == Some(&b'"') {
-                    let mut i = 1;
-                    while let Some(offset) = memchr::memchr2(b'"', b'\\', &bytes[i..]) {
-                        let hit = i + offset;
+                    let mut i = 1_usize;
+                    while let Some(offset) = bytes
+                        .get(i..)
+                        .and_then(|slice| memchr::memchr2(b'"', b'\\', slice))
+                    {
+                        let Some(hit) = i.checked_add(offset) else {
+                            break;
+                        };
                         if bytes[hit] == b'"' {
-                            let after = &rest[hit + 1..];
+                            let Some(after_start) = hit.checked_add(1) else {
+                                break;
+                            };
+                            let after = &rest[after_start..];
                             return after.strip_prefix(',').unwrap_or(after);
                         }
-                        i = (hit + 2).min(bytes.len());
+                        i = hit
+                            .checked_add(2)
+                            .filter(|&n| n < bytes.len())
+                            .unwrap_or(bytes.len());
                     }
                 }
             }
@@ -656,13 +656,13 @@ impl NativeRecord {
 
     pub(crate) fn text_len(&self) -> usize {
         match self.text.strip_prefix('{') {
-            Some(fields) if !self.text.starts_with(ID_MEMBER) => {
-                ID_MEMBER.len()
-                    + self.id.as_str().len()
-                    + 2
-                    + usize::from(fields != "}")
-                    + fields.len()
-            }
+            Some(fields) if !self.text.starts_with(ID_MEMBER) => ID_MEMBER
+                .len()
+                .checked_add(self.id.as_str().len())
+                .and_then(|n| n.checked_add(2))
+                .and_then(|n| n.checked_add(usize::from(fields != "}")))
+                .and_then(|n| n.checked_add(fields.len()))
+                .unwrap_or(self.text.len()),
             _ => self.text.len(),
         }
     }
@@ -737,13 +737,19 @@ impl NativeRecord {
             return true;
         }
         if name.len() <= 64 {
-            let mut needle = [0_u8; 67];
-            needle[0] = b'"';
-            needle[1..=name.len()].copy_from_slice(name.as_bytes());
-            needle[name.len() + 1] = b'"';
-            needle[name.len() + 2] = b':';
-            if let Ok(needle) = std::str::from_utf8(&needle[..name.len() + 3]) {
-                return self.text.contains(needle);
+            if let (Some(quote2), Some(colon), Some(end)) = (
+                name.len().checked_add(1),
+                name.len().checked_add(2),
+                name.len().checked_add(3),
+            ) {
+                let mut needle = [0_u8; 67];
+                needle[0] = b'"';
+                needle[1..=name.len()].copy_from_slice(name.as_bytes());
+                needle[quote2] = b'"';
+                needle[colon] = b':';
+                if let Ok(needle) = std::str::from_utf8(&needle[..end]) {
+                    return self.text.contains(needle);
+                }
             }
         }
         self.text.contains(name)
@@ -777,12 +783,12 @@ impl NativeRecord {
         mut json: String,
         depth: usize,
     ) -> Result<Self, NativeConvertError> {
-        if depth == 0 || depth > MAX_NATIVE_NESTING_DEPTH + 1 {
+        if depth == 0 || depth > const { MAX_NATIVE_NESTING_DEPTH + 1 } {
             return Err(NativeConvertError::NonObject);
         }
         check_depth(ctx, depth)?;
         ctx.retain_bytes(u64_from_index(json.len()), "serialize native record")?;
-        let nesting = crate::hash::compact_nesting(&json);
+        let nesting = crate::json_text::pretty::compact_nesting(&json);
         if let Some(end) = plain_id_end(&id, &json) {
             json = fields_text(&json, end);
         }
@@ -876,19 +882,22 @@ fn check_depth(ctx: &DecodeContext<'_>, depth: usize) -> Result<(), NativeConver
 /// Append `text` as a quoted JSON string literal to `out`.
 #[inline]
 pub fn push_json_str(out: &mut String, text: &str) {
+    out.push('"');
+    push_json_str_body(out, text);
+    out.push('"');
+}
+
+pub(super) fn push_json_str_body(out: &mut String, text: &str) {
     if !needs_escape(text) {
-        out.push('"');
         out.push_str(text);
-        out.push('"');
         return;
     }
-    push_json_str_escaped(out, text);
+    push_json_str_escaped_body(out, text);
 }
 
 #[cold]
 #[inline(never)]
-fn push_json_str_escaped(out: &mut String, text: &str) {
-    out.push('"');
+fn push_json_str_escaped_body(out: &mut String, text: &str) {
     let bytes = text.as_bytes();
     let mut start = 0;
     for (i, &b) in bytes.iter().enumerate() {
@@ -901,24 +910,23 @@ fn push_json_str_escaped(out: &mut String, text: &str) {
             b'\r' => "\\r",
             b'\t' => "\\t",
             0x00..=0x1f => {
+                const HEX: &[u8; 16] = b"0123456789abcdef";
                 out.push_str(&text[start..i]);
                 let hi = b >> 4;
                 let lo = b & 0x0f;
-                let hex = |n: u8| char::from(if n < 10 { b'0' + n } else { b'a' + (n - 10) });
                 out.push_str("\\u00");
-                out.push(hex(hi));
-                out.push(hex(lo));
-                start = i + 1;
+                out.push(char::from(HEX[usize::from(hi)]));
+                out.push(char::from(HEX[usize::from(lo)]));
+                start = i.checked_add(1).unwrap_or(text.len());
                 continue;
             }
             _ => continue,
         };
         out.push_str(&text[start..i]);
         out.push_str(esc);
-        start = i + 1;
+        start = i.checked_add(1).unwrap_or(text.len());
     }
     out.push_str(&text[start..]);
-    out.push('"');
 }
 
 fn in_arena<T>(arena: &str, read: Result<T, NativeConvertError>) -> Result<T, NativeConvertError> {
@@ -955,11 +963,17 @@ fn needs_escape(text: &str) -> bool {
 
 #[inline]
 fn full_len_for_plain_id(id: &str, fields_json: &str) -> usize {
-    if fields_json == "{}" {
-        ID_MEMBER.len() + id.len() + 2 + 1
+    let extra = if fields_json == "{}" {
+        1
     } else {
-        ID_MEMBER.len() + id.len() + 2 + fields_json.len()
-    }
+        fields_json.len()
+    };
+    ID_MEMBER
+        .len()
+        .checked_add(id.len())
+        .and_then(|n| n.checked_add(2))
+        .and_then(|n| n.checked_add(extra))
+        .unwrap_or(fields_json.len())
 }
 
 fn plain_id_end(id: &crate::ids::Identity, json: &str) -> Option<usize> {
@@ -972,20 +986,27 @@ fn plain_id_end(id: &crate::ids::Identity, json: &str) -> Option<usize> {
         .strip_prefix('"')?
         .strip_prefix(id)?
         .strip_prefix('"')?;
-    matches!(rest.as_bytes().first(), Some(b',' | b'}')).then(|| json.len() - rest.len())
+    matches!(rest.as_bytes().first(), Some(b',' | b'}'))
+        .then(|| json.len().checked_sub(rest.len()))
+        .flatten()
 }
 
 fn fields_text(json: &str, end: usize) -> String {
     let rest = &json[end..];
     let rest = rest.strip_prefix(',').unwrap_or(rest);
-    let mut text = String::with_capacity(1 + rest.len());
+    let mut text = String::with_capacity(1_usize.checked_add(rest.len()).unwrap_or(rest.len()));
     text.push('{');
     text.push_str(rest);
     text
 }
 
 fn render(id: &crate::ids::Identity, fields: &Map<String, Value>) -> Box<str> {
-    let mut json = String::with_capacity(64 + fields.len() * 24);
+    let cap = fields
+        .len()
+        .checked_mul(24)
+        .and_then(|n| n.checked_add(64))
+        .unwrap_or(64);
+    let mut json = String::with_capacity(cap);
     json.push('{');
     let mut separate = needs_escape(id.as_str());
     if separate {
@@ -1099,7 +1120,7 @@ fn stopped_arena(name: &NonBlankString, source: NativeConvertError) -> NativeCon
     }
 }
 
-impl crate::document::records::RecordWeight for NativeRecord {
+impl crate::arena_records::RecordWeight for NativeRecord {
     const HEAVY: bool = false;
 }
 
@@ -1123,24 +1144,18 @@ impl Serialize for ParallelNativeRefArena<'_> {
 
 fn native_records<R, S>(arena: &[R], serializer: S) -> Result<S::Ok, S::Error>
 where
-    R: std::borrow::Borrow<NativeRecord>
-        + Serialize
-        + Sync
-        + crate::document::records::RecordWeight,
+    R: std::borrow::Borrow<NativeRecord> + Serialize + Sync + crate::arena_records::RecordWeight,
     S: serde::Serializer,
 {
     let heavy = arena.len() >= 4
         && arena.len() < 256
         && arena
             .iter()
-            .map(|record| record.borrow().text.len())
-            .sum::<usize>()
-            >= NATIVE_HEAVY_ARENA_BYTES;
-    if heavy {
-        crate::document::records::heavy_records(&arena, serializer)
-    } else {
-        crate::document::records::records(&arena, serializer)
-    }
+            .try_fold(0_usize, |acc, record| {
+                acc.checked_add(record.borrow().text.len())
+            })
+            .is_none_or(|total| total >= NATIVE_HEAVY_ARENA_BYTES);
+    crate::arena_records::records_by_weight(&arena, serializer, heavy)
 }
 
 /// Source-format arena collection.
@@ -1150,7 +1165,7 @@ where
 pub struct NativeNamespace {
     /// Record arenas keyed by stable arena name.
     #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
-    arenas: BTreeMap<NonBlankString, Vec<NativeRecord>>,
+    pub(crate) arenas: BTreeMap<NonBlankString, Vec<NativeRecord>>,
 }
 
 impl Serialize for NativeNamespace {
@@ -1224,7 +1239,10 @@ impl NativeNamespace {
                     match error {
                         NativeConvertError::WriteRecord { ordinal, source } => {
                             NativeConvertError::WriteRecord {
-                                ordinal: at * chunk + ordinal,
+                                ordinal: at
+                                    .checked_mul(chunk)
+                                    .and_then(|base| base.checked_add(ordinal))
+                                    .unwrap_or(ordinal),
                                 source,
                             }
                         }
@@ -1258,6 +1276,45 @@ impl NativeNamespace {
         Ok(())
     }
 
+    /// Replace an arena with records built from pre-formatted canonical JSON
+    /// text, wrapping non-resource errors with arena and input ordinal context.
+    pub fn set_canonical_arena<I>(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        name: impl AsRef<str>,
+        records: I,
+    ) -> Result<(), NativeConvertError>
+    where
+        I: IntoIterator<Item = Result<(crate::ids::Identity, String, usize), NativeConvertError>>,
+    {
+        let arena = name.as_ref();
+        let name = arena_name(arena)?;
+        let mut stored = Vec::new();
+        for (ordinal, item) in records.into_iter().enumerate() {
+            let record = item.and_then(|(id, json, depth)| {
+                NativeRecord::from_canonical_identity(ctx, id, json, depth)
+            });
+            match record {
+                Ok(record) => stored.push(record),
+                Err(source) if source.resource_limit().is_some() => {
+                    return Err(source);
+                }
+                Err(source) => {
+                    return Err(NativeConvertError::Arena {
+                        arena: arena.to_owned(),
+                        source: Box::new(NativeConvertError::WriteRecord {
+                            ordinal,
+                            source: Box::new(source),
+                        }),
+                    });
+                }
+            }
+        }
+        sort_records(&mut stored);
+        self.arenas.insert(name, stored);
+        Ok(())
+    }
+
     /// Replace an arena with pre-built canonical [`NativeRecord`]s, sorted in
     /// canonical identity order (preserving input order for equal identities).
     pub fn set_arena_records(
@@ -1277,10 +1334,7 @@ impl NativeNamespace {
         T: DeserializeOwned,
         C: TryFrom<Vec<T>, Error = NativeConvertError>,
     {
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let policy = cadmpeg_core::decode::DecodePolicy::default();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy)?;
-        self.arena_as_collection_for_decode(&ctx, name)
+        C::try_from(self.arena_as(name)?)
     }
 
     /// Admits a typed collection under the caller's decode session limits.
@@ -1341,7 +1395,7 @@ impl NativeNamespace {
             return Ok(Vec::new());
         };
         if workers <= 1
-            || records.len() < 2 * ROWS
+            || records.len() < const { 2 * ROWS }
             || cfg!(target_arch = "wasm32")
             || privacy::capturing()
         {
@@ -1360,12 +1414,14 @@ impl NativeNamespace {
             chunks.len(),
             workers,
             cadmpeg_core::parallelism::Window {
-                items: 2 * workers,
+                items: workers.checked_mul(2).unwrap_or(workers),
                 weight: 32 << 20,
             },
             |at| {
                 let rows = &records[chunks[at].clone()];
-                let bytes = rows.iter().map(NativeRecord::text_len).sum::<usize>();
+                let bytes = rows
+                    .iter()
+                    .try_fold(0_usize, |acc, row| acc.checked_add(row.text_len()))?;
                 let arena = cadmpeg_core::decode::DecodeArena::new();
                 let local = checkpoint.resume(&arena);
                 let values = rows
@@ -1423,14 +1479,7 @@ impl NativeNamespace {
         ctx: &'a DecodeContext<'_>,
         name: &str,
     ) -> impl Iterator<Item = Result<T, NativeConvertError>> + 'a {
-        self.arenas
-            .get_key_value(name)
-            .into_iter()
-            .flat_map(move |(arena, records)| {
-                records
-                    .iter()
-                    .map(move |record| read_record(ctx, arena.as_str(), record))
-            })
+        self.arena_iter_as_for_decode_fast(ctx, name, |_| None)
     }
 
     /// Reads typed records lazily under the caller's decode session limits,
@@ -1551,6 +1600,16 @@ impl Native {
         self.0.remove(token.format.as_str())
     }
 
+    /// Removes the namespace of the token's format when it holds no arenas.
+    pub fn remove_if_empty(&mut self, token: NativeToken) {
+        if self
+            .own(token)
+            .is_some_and(|namespace| namespace.arenas().is_empty())
+        {
+            self.own_remove(token);
+        }
+    }
+
     /// The namespace of any format, for code that is not a codec.
     #[doc(hidden)]
     pub fn namespace_any(&self, format: &str) -> Option<&NativeNamespace> {
@@ -1619,15 +1678,15 @@ impl Native {
 
     pub(crate) fn repeated_ids(
         &mut self,
-        differing: crate::document::DifferingCopies,
-    ) -> Vec<crate::document::RepeatedId> {
+        differing: crate::arenas::DifferingCopies,
+    ) -> Vec<crate::arenas::RepeatedId> {
         let mut repeated = Vec::new();
         for (format, namespace) in &mut self.0 {
             for (arena, records) in &mut namespace.arenas {
-                crate::document::drop_repeated_copies(
+                crate::arenas::drop_repeated_copies(
                     records,
                     NativeRecord::id,
-                    &crate::give_up::Arena::Native {
+                    &crate::arenas::Arena::Native {
                         codec: format.as_str().to_owned(),
                         arena: arena.as_str().to_owned(),
                     },
@@ -1651,7 +1710,7 @@ impl Native {
             .iter()
             .take_while(|record| record.id() == id)
             .collect();
-        (!copies.is_empty()).then(|| crate::give_up::record_text(&copies))
+        (!copies.is_empty()).then(|| crate::arenas::record_text(&copies))
     }
 
     pub(crate) fn remove_records(&mut self, codec: &str, arena: &str, id: &str) -> usize {
@@ -1667,41 +1726,15 @@ impl Native {
             .iter()
             .take_while(|record| record.id() == id)
             .count();
-        records.drain(start..start + count);
+        let Some(end) = start.checked_add(count) else {
+            return 0;
+        };
+        records.drain(start..end);
         count
     }
 
-    pub(crate) fn hold_ids(&self, references: &mut crate::give_up::References) {
-        for record in self
-            .0
-            .values()
-            .flat_map(|namespace| namespace.arenas.values().flatten())
-        {
-            references.hold(record.id());
-        }
-    }
-
-    /// Adds the names each namespace record holds to `references`, other
-    /// than the `unknowns` stubs, whose links are a set (§3.3).
-    pub(crate) fn add_holders(&self, references: &mut crate::give_up::References) {
-        for (codec, namespace) in &self.0 {
-            for (arena, records) in &namespace.arenas {
-                if arena.as_str() == "unknowns" {
-                    continue;
-                }
-                let arena = crate::give_up::Arena::Native {
-                    codec: codec.as_str().to_owned(),
-                    arena: arena.as_str().to_owned(),
-                };
-                for record in records {
-                    references.add(&arena, record.id(), record);
-                }
-            }
-        }
-    }
-
-    fn records(&self, arena: &crate::give_up::Arena, id: &str) -> &[NativeRecord] {
-        let crate::give_up::Arena::Native { codec, arena } = arena else {
+    fn records(&self, arena: &crate::arenas::Arena, id: &str) -> &[NativeRecord] {
+        let crate::arenas::Arena::Native { codec, arena } = arena else {
             return &[];
         };
         let Some(records) = self
@@ -1716,26 +1749,28 @@ impl Native {
             .iter()
             .take_while(|record| record.id() == id)
             .count();
-        &records[start..start + length]
+        start
+            .checked_add(length)
+            .map_or(&[][..], |end| &records[start..end])
     }
 
     pub(crate) fn holder(
         &self,
-        arena: &crate::give_up::Arena,
+        arena: &crate::arenas::Arena,
         id: &str,
         gone: &std::collections::BTreeSet<String>,
-    ) -> Option<crate::give_up::Holder> {
+    ) -> Option<crate::arenas::Holder> {
         let names: Vec<(String, String)> = self
             .records(arena, id)
             .iter()
             .filter_map(|record| {
-                crate::give_up::Holder::of(arena, id, record, |text| {
+                crate::arenas::Holder::of(arena, id, record, |text| {
                     gone.get(text).map(String::as_str)
                 })
             })
             .flat_map(|holder| holder.names)
             .collect();
-        (!names.is_empty()).then(|| crate::give_up::Holder {
+        (!names.is_empty()).then(|| crate::arenas::Holder {
             arena: arena.clone(),
             id: id.to_owned(),
             names,
@@ -1744,11 +1779,11 @@ impl Native {
 
     pub(crate) fn remove_ids(
         &mut self,
-        arena: &crate::give_up::Arena,
+        arena: &crate::arenas::Arena,
         ids: &std::collections::BTreeSet<String>,
     ) -> BTreeMap<String, usize> {
         let mut removed = BTreeMap::new();
-        let crate::give_up::Arena::Native { codec, arena } = arena else {
+        let crate::arenas::Arena::Native { codec, arena } = arena else {
             return removed;
         };
         let Some(records) = self
@@ -1760,7 +1795,10 @@ impl Native {
         };
         records.retain(|record| {
             if ids.contains(record.id()) {
-                *removed.entry(record.id().to_owned()).or_insert(0) += 1;
+                let entry = removed.entry(record.id().to_owned()).or_insert(0_usize);
+                if let Some(next) = entry.checked_add(1) {
+                    *entry = next;
+                }
                 false
             } else {
                 true
@@ -1933,7 +1971,7 @@ mod parallel_tests {
         for record in records {
             assert_eq!(
                 record.nesting(),
-                crate::hash::compact_nesting(&record.full_text())
+                crate::json_text::pretty::compact_nesting(&record.full_text())
             );
         }
         values[3] = Value::Null;
@@ -1954,9 +1992,9 @@ mod parallel_tests {
         impl Serialize for SerializationShim<'_> {
             fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
                 if self.heavy {
-                    crate::document::records::heavy_records_for_test(self.records, s, self.workers)
+                    crate::arena_records::heavy_records_for_test(self.records, s, self.workers)
                 } else {
-                    crate::document::records::records_with_standard_for_test(
+                    crate::arena_records::records_with_standard_for_test(
                         self.records,
                         s,
                         self.workers,
@@ -2115,14 +2153,24 @@ mod parallel_tests {
         assert_refused(ns.set_arena(&ctx, "items", &set_records).unwrap_err());
         assert!(set_visits.iter().all(|v| v.load(Ordering::SeqCst) == 2));
 
-        // 3. NativeNamespace::set_arena_forked (multi-record chunked): single pass, no clone,
-        //    refuses 1 byte short.
+        // 3. NativeNamespace::set_arena_forked (multi-record chunked): single pass with room to
+        //    spare, no clone, takes the exact limit, refuses 1 byte short.
         let forked_visits: Vec<AtomicUsize> = ids.iter().map(|_| AtomicUsize::new(0)).collect();
         let forked_records: Vec<PanicOnClone<'_>> = ids
             .iter()
             .zip(&forked_visits)
             .map(|(&id, visits)| PanicOnClone { id, visits })
             .collect();
+        let (arena, policy) = make_ctx(DecodePolicy::service().limits.max_retained_bytes);
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let mut ns = NativeNamespace::default();
+        ns.set_arena_forked(&ctx, Schedule::at_once(4), "items", &forked_records, 2)
+            .unwrap();
+        assert_eq!(ns.arenas()["items"].len(), 5);
+        assert!(forked_visits.iter().all(|v| v.load(Ordering::SeqCst) == 1));
+
+        // Forks that run at once share what the limit leaves. At the exact limit one of them can
+        // be refused, and its records are then serialized again on the context itself.
         let total_5 = sample_len * 5;
         let (arena, policy) = make_ctx(total_5);
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
@@ -2130,7 +2178,6 @@ mod parallel_tests {
         ns.set_arena_forked(&ctx, Schedule::at_once(4), "items", &forked_records, 2)
             .unwrap();
         assert_eq!(ns.arenas()["items"].len(), 5);
-        assert!(forked_visits.iter().all(|v| v.load(Ordering::SeqCst) == 1));
 
         let (arena, policy) = make_ctx(total_5 - 1);
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();

@@ -12,7 +12,8 @@ use cadmpeg_ir::design::names::{NameKind, TopoName};
 use cadmpeg_ir::design::ops::body::{Pattern, PatternSeeds};
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::ops::dressup::{
-    ChamferSize, FilletSet, FilletSize, Hole, HoleBottom, HoleHead, HolePositions, HoleShape,
+    CenterSource, ChamferSize, DepthTo, FilletSet, FilletSize, Hole, HoleBottom, HoleHead,
+    HolePositions, HoleShape,
 };
 use cadmpeg_ir::design::ops::shared::{Limit, PatternLayout, RunSides, Spacing, Span};
 use cadmpeg_ir::design::ops::swept::{
@@ -24,6 +25,7 @@ use cadmpeg_ir::design::options::{
 use cadmpeg_ir::design::parameter::ParameterOwner;
 use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Vector3;
 
 use super::parameters::Bound;
@@ -35,8 +37,70 @@ use crate::loss::FreecadLossCode;
 const OBJECT_Z: i64 = 18;
 /// `PartDesign::Revolution` and `PartDesign::Groove` `Type` index `TwoAngles`.
 const TWO_ANGLES: i64 = 4;
-/// `PartDesign::Hole` `BaseProfileType` bit that places a hole at each point.
-const PROFILE_POINTS: i64 = 1;
+/// The cosine error of two directions that are parallel.
+const PARALLEL: f64 = 1e-9;
+
+/// The `PartDesign::Hole` `BaseProfileType` bit of a center source.
+fn profile_bit(source: CenterSource) -> i64 {
+    match source {
+        CenterSource::Points => 1,
+        CenterSource::Circles => 2,
+        CenterSource::Arcs => 4,
+    }
+}
+
+/// The sketch of the positions of `hole`, the sources that its centers have,
+/// and the entities at whose centers it stands.
+fn hole_centers(
+    ir: &CadIr,
+    hole: &Hole,
+) -> Result<(SketchId, BTreeSet<CenterSource>, BTreeSet<SketchEntityId>), &'static str> {
+    const OTHER: &str = "the hole positions are not centers of one planar sketch";
+    let HolePositions::Points { points, centers } = &hole.positions else {
+        return Err("the hole positions are not sketch points");
+    };
+    let mut sketches = BTreeSet::new();
+    let mut picks = BTreeMap::new();
+    let mut is_whole = false;
+    for picked in named(points) {
+        match &picked.target {
+            PickTarget::Sketch(id) => {
+                sketches.insert(id);
+                is_whole = true;
+            }
+            PickTarget::SketchEntity(id) => {
+                let entity = (ir.design.sketch_entities.iter())
+                    .find(|entity| entity.id == *id)
+                    .ok_or(OTHER)?;
+                let source = sketches::center_source(entity).ok_or(OTHER)?;
+                sketches.insert(&entity.sketch);
+                picks.insert(id.clone(), source);
+            }
+            _ => return Err(OTHER),
+        }
+    }
+    let mut sketches = sketches.into_iter();
+    let (Some(sketch), None) = (sketches.next(), sketches.next()) else {
+        return Err(OTHER);
+    };
+    if is_whole {
+        let sources = (centers.clone()).unwrap_or_else(|| BTreeSet::from([CenterSource::Points]));
+        picks.extend(
+            (ir.design.sketch_entities.iter())
+                .filter(|entity| entity.sketch == *sketch && entity.roles.is_empty())
+                .filter(|entity| !sketches::is_construction(entity))
+                .filter_map(|entity| Some((entity.id.clone(), sketches::center_source(entity)?)))
+                .filter(|(_, source)| sources.contains(source)),
+        );
+        if picks.is_empty() {
+            return Err("its sketch has no center for the hole");
+        }
+        let sources = picks.values().copied().chain(sources).collect();
+        return Ok((sketch.clone(), sources, picks.into_keys().collect()));
+    }
+    let sources = picks.values().copied().collect();
+    Ok((sketch.clone(), sources, picks.into_keys().collect()))
+}
 
 /// Whether the operation adds or removes solid material.
 pub(super) fn is_solid(operation: &FeatureOperation) -> bool {
@@ -810,37 +874,12 @@ impl History {
         feature: &Feature,
         hole: &Hole,
     ) -> Result<(), CodecError> {
-        let HolePositions::Points { points, .. } = &hole.positions else {
-            Self::omit(out, feature, "the hole positions are not sketch points");
-            return Ok(());
-        };
-        let mut sketch_id = None;
-        let mut positions = BTreeSet::new();
-        for picked in named(points) {
-            match &picked.target {
-                PickTarget::Sketch(id) => sketch_id = Some(id.clone()),
-                PickTarget::SketchEntity(entity) => {
-                    if let Some(record) = out
-                        .ir
-                        .design
-                        .sketch_entities
-                        .iter()
-                        .find(|candidate| candidate.id == *entity)
-                    {
-                        sketch_id = Some(record.sketch.clone());
-                        positions.insert(entity.clone());
-                    }
-                }
-                _ => {}
+        let (sketch_id, sources, positions) = match hole_centers(out.ir, hole) {
+            Ok(centers) => centers,
+            Err(reason) => {
+                Self::omit(out, feature, reason);
+                return Ok(());
             }
-        }
-        let Some(sketch_id) = sketch_id else {
-            Self::omit(
-                out,
-                feature,
-                "the hole positions are not in a planar sketch",
-            );
-            return Ok(());
         };
         let HoleShape::Bore(bore) = &hole.shape else {
             Self::omit(out, feature, "the hole shape is not a bore");
@@ -883,16 +922,6 @@ impl History {
             Self::omit(out, feature, "a hole has no base solid");
             return Ok(());
         }
-        if positions.is_empty() {
-            positions = out
-                .ir
-                .design
-                .sketch_entities
-                .iter()
-                .filter(|entity| entity.sketch == sketch_id && entity.roles.is_empty())
-                .map(|entity| entity.id.clone())
-                .collect();
-        }
         let Some(sketch) = self.sketch(out, &sketch_id, body, &positions)? else {
             Self::omit(
                 out,
@@ -901,15 +930,51 @@ impl History {
             );
             return Ok(());
         };
+        let drilled = (sketch.centers.iter())
+            .filter(|(_, source)| sources.contains(source))
+            .map(|(id, _)| id);
+        if !drilled.eq(&positions) {
+            Self::omit(
+                out,
+                feature,
+                "the written sketch has other centers than the hole",
+            );
+            return Ok(());
+        }
+        let normal = sketch.frame.normal();
         let sketch = sketch.name.clone();
+        let resolved = (hole.direction.as_ref()).and_then(|direction| direction.resolved);
+        let reversed = if let Some(resolved) = resolved {
+            let along = dot(triple(Vector3::from(resolved)), normal);
+            if 1.0 - along.abs() > PARALLEL {
+                Self::omit(
+                    out,
+                    feature,
+                    "the hole direction is not normal to its sketch",
+                );
+                return Ok(());
+            }
+            along > 0.0
+        } else {
+            out.loss(
+                FreecadLossCode::WriterDesignReadingAssumed,
+                format!(
+                    "FCStd export drills hole {} against the normal of its sketch, because its \
+                     direction is not read",
+                    feature.id
+                ),
+            );
+            false
+        };
         let name = self.solid(out, body, feature, "PartDesign::Hole")?;
         out.link_sub(&name, "Profile", &sketch, &[])?;
         out.integer(
             &name,
             "BaseProfileType",
             "App::PropertyInteger",
-            PROFILE_POINTS,
+            sources.iter().map(|source| profile_bit(*source)).sum(),
         )?;
+        out.boolean(&name, "Reversed", reversed)?;
         out.bound(&name, "Diameter", "App::PropertyLength", &diameter)?;
         match &depth {
             Some(depth) => {
@@ -919,6 +984,9 @@ impl History {
             None => out.enumeration(&name, "DepthType", 1)?,
         }
         for (stated, part) in [
+            (hole.start.is_some(), "start face"),
+            (!hole.series.is_empty(), "series stages"),
+            (hole.standard.is_some(), "standard size"),
             (hole.thread.is_some(), "thread"),
             (bore.taper.is_some(), "wall taper"),
             (bore.near_chamfer.is_some(), "entry chamfer"),
@@ -960,8 +1028,9 @@ impl History {
             ),
         }
         match &bore.bottom {
-            Some(HoleBottom::DrillPoint { angle, .. }) => {
+            Some(HoleBottom::DrillPoint { angle, depth_to }) => {
                 out.enumeration(&name, "DrillPoint", 1)?;
+                out.boolean(&name, "DrillForDepth", *depth_to == Some(DepthTo::Tip))?;
                 if let Some(bound) = angle.as_ref().and_then(|value| Self::bind(out, value)) {
                     out.bound(
                         &name,

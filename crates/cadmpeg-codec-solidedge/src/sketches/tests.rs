@@ -7,8 +7,9 @@ use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchPlane};
 use cadmpeg_ir::math::{Point2, Vector3};
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::scalar::FinitePoint2;
 
+use crate::test_support::arcs::ArcRecord;
 use crate::test_support::decode;
 use crate::test_support::messages;
 use crate::test_support::standalone_profiles::protrusion_of_profiles;
@@ -17,6 +18,7 @@ use crate::test_support::{
     sketch_document_with_classes, Member2d, ProfileFrame, SKETCH_CLASSES,
 };
 
+mod arc_records;
 mod elliptical_arc;
 
 const EPS_MM: f64 = 1e-9;
@@ -486,14 +488,13 @@ fn curve_role_word_sets_construction_and_centerline_without_loss() {
         TRIANGLE[1],
         TRIANGLE[2],
         Member2d::Circle([0.0, 0.0, 0.005]),
-        Member2d::Arc([0.0, 0.0, 0.005, 0.0, FRAC_PI_2]),
+        Member2d::ArcRecord(ArcRecord {
+            flags: 0x8000_0016,
+            ..ArcRecord::short([0.0, 0.0, 0.005, 0.0, FRAC_PI_2], 1)
+        }),
     ];
     let mut group = profile_group(SET, &XY, 1, 200, &members);
-    for (id, flag) in [
-        (201_u32, 0x8000_0016_u32),
-        (202_u32, 0x8000_0018_u32),
-        (204_u32, 0x8000_0016_u32),
-    ] {
+    for (id, flag) in [(201_u32, 0x8000_0016_u32), (202_u32, 0x8000_0018_u32)] {
         let obj = group.iter_mut().find(|object| object.id == id).unwrap();
         obj.body.extend_from_slice(&flag.to_le_bytes());
     }

@@ -1261,3 +1261,61 @@ fn split_face_tracks_an_earlier_offset_plane_and_refuses_inactive_planes() {
         }
     }
 }
+
+#[test]
+fn split_part_datum_plane_preserves_dependency_with_inactive_path_control() {
+    use std::io::{Cursor, Read, Write};
+    let base = fixture("plate-fillet");
+    let mut zip = zip::ZipArchive::new(Cursor::new(&base)).unwrap();
+    let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let opts = zip::write::SimpleFileOptions::default();
+    let mut state2 = Vec::new();
+    for i in 0..zip.len() {
+        let mut file = zip.by_index(i).unwrap();
+        let name = file.name().unwrap().into_owned();
+        let mut buf = Vec::new();
+        file.read_to_end(&mut buf).unwrap();
+        if name == "partstudios/studio/bodydetails/2.json" {
+            state2 = buf.clone();
+        } else if name == "partstudios/studio/bodydetails/index.json" {
+            buf = b"[2,3]".to_vec();
+        } else if name.ends_with("/features.json") {
+            let mut value: Value = cadmpeg_core::serde_erase::json::from_slice(&buf).unwrap();
+            value["features"][2]["featureType"] = json!("split");
+            value["features"][2]["parameters"] = json!([
+                query("targets", "body"),
+                {"parameterId":"tool","queries":[{
+                    "btType":"BTMIndividualQuery-138",
+                    "queryString":"query=dummyQuery(id+\"split-datum.planeOp\",EntityType.FACE);",
+                    "deterministicIds":["construction-face"]
+                }]},
+                {"parameterId":"splitType","value":"PART"},
+                {"parameterId":"path","value":false}
+            ]);
+            let plane = json!({
+                "btType":"BTMFeature-134","featureId":"split-datum","name":"Split datum",
+                "featureType":"cPlane","suppressed":false,"parameters":[
+                    {"parameterId":"cplaneType","value":"OFFSET"},
+                    {"parameterId":"entities","queries":[{
+                        "btType":"BTMIndividualCreatedByQuery-137","featureId":"Top"
+                    }]},
+                    {"parameterId":"offset","expression":"2 mm"},
+                    {"parameterId":"oppositeDirection","value":false}
+                ]
+            });
+            value["features"].as_array_mut().unwrap().insert(2, plane);
+            value["rollbackIndex"] = json!(4);
+            buf = cadmpeg_core::serde_erase::json::to_vec(&value).unwrap();
+        }
+        out.start_file(name, opts).unwrap();
+        out.write_all(&buf).unwrap();
+    }
+    out.start_file("partstudios/studio/bodydetails/3.json", opts)
+        .unwrap();
+    out.write_all(&state2).unwrap();
+    let bytes = out.finish().unwrap().into_inner();
+    let result = review::decode(&bytes);
+    let op = review::design_operation(result.ir(), "Corner round");
+    assert_eq!(op["kind"], "split", "{:?}", result.report().losses);
+    assert_eq!(op["value"]["mode"]["tools"]["kind"], "plane");
+}

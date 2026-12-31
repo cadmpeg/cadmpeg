@@ -206,12 +206,7 @@ pub fn rectangle(id: u64, name: &str, plane: &Value, corners: [[f64; 2]; 4]) -> 
 
 #[track_caller]
 fn row<'a>(document: &'a Value, list: &str, name: &str) -> &'a Value {
-    document[list]
-        .as_array()
-        .expect("an array of rows")
-        .iter()
-        .find(|row| row["name"] == name)
-        .unwrap_or_else(|| panic!("no {name} in {list} of {document}"))
+    crate::wire::row(&document[list], "name", name)
 }
 
 /// The part that `source`, a `solidcraft/87` document, holds after `decode`.
@@ -254,6 +249,7 @@ pub fn dependency_cut_ir(mut source: Value, decode: impl FnOnce(&Value) -> CadIr
     ir.design.features[0].definition.operation = FeatureOperation::Native {
         kind: cadmpeg_ir::codec_name!("solidcraft:unsupported"),
         marker: None,
+        geometry: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     };

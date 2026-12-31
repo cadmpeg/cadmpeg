@@ -8,6 +8,8 @@
 //! leaves the known grammar states nothing, and the caller selects the bodies
 //! by its other evidence.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -172,7 +174,7 @@ fn named_segments(
 ) -> Option<BTreeMap<u32, BodyState>> {
     let mut named = BTreeMap::new();
     for start in memchr::memmem::find_iter(section, RECORD_PREFIX) {
-        let fields = section.get(start + RECORD_PREFIX.len()..)?;
+        let fields = section.get(start.checked_add(RECORD_PREFIX.len())?..)?;
         let Some(record) = body_record(fields) else {
             if unread_record(fields, RECORD_CLASS) {
                 return None;
@@ -188,6 +190,18 @@ fn named_segments(
         }
     }
     Some(named)
+}
+
+/// Whether the part states that it has no body: its segment index has no body
+/// segment, and its model section has no body record.
+pub(super) fn states_no_body(payload: &[u8]) -> bool {
+    let Some(segments) = segments(payload) else {
+        return false;
+    };
+    !segments.values().any(|segment| body_segment(segment.kind))
+        && model_section(payload, &segments)
+            .and_then(|section| named_segments(section, &segments))
+            .is_some_and(|named| named.is_empty())
 }
 
 /// The segment that owns the stream of a body segment.
@@ -256,12 +270,19 @@ fn colored_records(section: &[u8]) -> usize {
     .into_iter()
     .flat_map(|(prefix, class)| {
         memchr::memmem::find_iter(section, prefix).filter(move |start| {
-            section
-                .get(start + prefix.len()..)
+            (*start)
+                .checked_add(prefix.len())
+                .and_then(|offset| section.get(offset..))
                 .is_some_and(|fields| unread_record(fields, class))
         })
     })
     .count()
+}
+
+fn add_count(count: &mut usize) {
+    if let Some(next) = count.checked_add(1_usize) {
+        *count = next;
+    }
 }
 
 /// The colors of the exported bodies and their faces. `streams` gives the
@@ -289,11 +310,13 @@ pub(super) fn stated_colors(payload: &[u8], streams: &[(usize, usize)]) -> State
             .and_then(|segment| stream_owner(payload, *id, segment))
             .and_then(|owner| segment_streams.of(segments.get(&owner)?))
         else {
-            colors.unresolved += 1;
+            add_count(&mut colors.unresolved);
             continue;
         };
         let color = state.color.and_then(|index| palette.color(index));
-        colors.unresolved += usize::from(color.is_none());
+        if color.is_none() {
+            add_count(&mut colors.unresolved);
+        }
         exported.insert(*id, (stream, color));
         by_stream.entry(stream).or_default().push(color);
     }
@@ -305,11 +328,16 @@ pub(super) fn stated_colors(payload: &[u8], streams: &[(usize, usize)]) -> State
         }
     }
     for start in memchr::memmem::find_iter(section, FACE_RECORD_PREFIX) {
-        let Some(fields) = section.get(start + FACE_RECORD_PREFIX.len()..) else {
+        let Some(fields) = start
+            .checked_add(FACE_RECORD_PREFIX.len())
+            .and_then(|offset| section.get(offset..))
+        else {
             continue;
         };
         let Some(face) = face_record(fields) else {
-            colors.unresolved += usize::from(unread_record(fields, FACE_RECORD_CLASS));
+            if unread_record(fields, FACE_RECORD_CLASS) {
+                add_count(&mut colors.unresolved);
+            }
             continue;
         };
         let Some((stream, body_color)) = exported.get(&face.segment).copied() else {
@@ -319,7 +347,7 @@ pub(super) fn stated_colors(payload: &[u8], streams: &[(usize, usize)]) -> State
             FaceColor::Own(index) => {
                 let color = index.and_then(|index| palette.color(index));
                 if color.is_none() {
-                    colors.unresolved += 1;
+                    add_count(&mut colors.unresolved);
                     continue;
                 }
                 color
@@ -332,7 +360,11 @@ pub(super) fn stated_colors(payload: &[u8], streams: &[(usize, usize)]) -> State
             Entry::Vacant(entry) => {
                 entry.insert(color);
             }
-            Entry::Occupied(entry) => colors.unresolved += usize::from(*entry.get() != color),
+            Entry::Occupied(entry) => {
+                if *entry.get() != color {
+                    add_count(&mut colors.unresolved);
+                }
+            }
         }
     }
     colors
@@ -362,13 +394,15 @@ pub(super) fn exported_streams(
     let segments = segments(payload)?;
     let named = named_segments(model_section(payload, &segments)?, &segments)?;
     let mut owners = BTreeMap::<u32, bool>::new();
-    let mut unnamed_images = 0;
+    let mut unnamed_images: usize = 0;
     for (id, segment) in &segments {
         if !body_segment(segment.kind) {
             continue;
         }
         let exported = named.get(id).is_some_and(|state| state.exported);
-        unnamed_images += usize::from(!named.contains_key(id));
+        if !named.contains_key(id) {
+            unnamed_images = unnamed_images.checked_add(1_usize)?;
+        }
         let owner = stream_owner(payload, *id, segment)?;
         if *owners.entry(owner).or_insert(exported) != exported {
             return None;

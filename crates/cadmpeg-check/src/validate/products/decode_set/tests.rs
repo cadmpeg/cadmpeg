@@ -5,11 +5,12 @@ use crate::validate::products::tests::found;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::check::Finding;
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::source_fidelity::SourceFidelity;
 use cadmpeg_ir::test_support::root_file_source;
+use cadmpeg_ir::ExternalDocument;
 
 fn definition(id: &str) -> ProductDefinitionId {
     id.try_into().unwrap()

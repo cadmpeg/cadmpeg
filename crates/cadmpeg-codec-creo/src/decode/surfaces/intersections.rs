@@ -6,14 +6,14 @@ use cadmpeg_ir::geometry::analytic::EllipseCurve;
 use cadmpeg_ir::geometry::section::{plane_sphere, CylinderSection};
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use crate::decode::analytic::equations::{
     CarrierEquation, ConeEquation, CylinderEquation, SphereEquation, TorusEquation,
 };
 use crate::plane::PlaneEquation;
-use crate::uniqueness::exactly_one;
 use crate::vecmath::dot;
+use cadmpeg_core::decode::exactly_one;
 
 use super::intersection_candidates::{
     apex_plane_cone_generators, axis_containing_plane_torus_circles, circle_candidate,

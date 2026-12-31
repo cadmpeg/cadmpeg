@@ -56,9 +56,9 @@ pub(crate) fn origin_plane_sketch(
     normal: cadmpeg_ir::math::Vector3,
     u_axis: cadmpeg_ir::math::Vector3,
 ) -> crate::sketch::read::ReadSketch {
-    use crate::sketch::read::{ReadSketch, SketchAxes};
+    use crate::sketch::read::{PlaneFrame, ReadSketch};
 
-    let axes = SketchAxes::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0), normal, u_axis)
+    let axes = PlaneFrame::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0), normal, u_axis)
         .expect("sketch plane");
     ReadSketch {
         id,
@@ -66,8 +66,8 @@ pub(crate) fn origin_plane_sketch(
         name: None,
         frame: cadmpeg_ir::design::construction::FrameValue::from_normal_and_u_axis(
             axes.origin,
-            axes.normal,
-            axes.u_axis,
+            axes.normal.into(),
+            axes.u_axis.into(),
         ),
         axes,
         profiles: Vec::new(),
@@ -109,7 +109,8 @@ pub(crate) fn design_node(key: &str, ordinal: u64) -> crate::feature::node::Node
 
 pub(crate) fn root_part_ir() -> cadmpeg_ir::CadIr {
     use cadmpeg_ir::ids::ProductDefinitionId;
-    use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
+    use cadmpeg_ir::products::{ProductDefinition, ProductDefinitionKind};
+    use cadmpeg_ir::ExternalDocument;
 
     let id = mint::<ProductDefinitionId>("inventor:document:product#root");
     let mut definition = ProductDefinition::root(id, ExternalDocument::default());

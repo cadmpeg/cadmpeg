@@ -190,3 +190,82 @@ fn a_spline_group_keeps_a_line_within_the_linear_tolerance_of_its_poles() {
         assert_eq!(control_lines(far), [(far[0], far[1])], "{moved}");
     }
 }
+
+#[test]
+fn invalid_spatial_spline_degrades_to_native_entity() {
+    use crate::design::sketches::SpatialSketchGeometry;
+    use cadmpeg_f3d_native::records::sketch_geometry::{
+        SketchCurveGeometry, SketchCurveIdentity, SketchNurbsGeometry, SketchNurbsPoles,
+    };
+    const SCOPE: &str = "f3d:Design/BulkStream.dat";
+    let class = cadmpeg_f3d_native::records::references::DesignClassTag::try_from("300".to_owned())
+        .expect("class tag");
+    let placement = cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement {
+        display_name: None,
+        frame: cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrame::new(
+            100,
+            cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
+        )
+        .expect("frame"),
+        id: format!("{SCOPE}:placement#100"),
+        scope_record_index: None,
+        entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(
+            "Sketch_42".to_owned(),
+        )
+        .expect("entity ID"),
+        visibility: None,
+        class_tag: class.clone(),
+        record_index: 100,
+        paired_class_tag: class.clone(),
+    };
+    let bad = SketchNurbsGeometry::from_checked_parts(
+        3,
+        cadmpeg_ir::scalar::NonNegativeLength::new(1.0e-3).unwrap(),
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        SketchNurbsPoles::from_checked_points(
+            vec![
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.0, 0.0, 1.0)).unwrap(),
+            ],
+            vec![1.0, 1.0],
+        )
+        .expect("poles"),
+    )
+    .expect("native geometry admits degree 3 with 2 poles");
+    let curve = SketchCurveIdentity {
+        id: format!("{SCOPE}:curve#101"),
+        record_index: 101,
+        owner_reference: Some(42),
+        geometry_group: None,
+        class_tag: class.clone(),
+        byte_offset: 101,
+        geometry_offset: 133,
+        entity_genesis: None,
+        primary_id: std::num::NonZeroU64::new(101).expect("identity"),
+        secondary_id: 0,
+        geometry: Some(SketchCurveGeometry::nurbs_from_parts(None, class, 101, bad)),
+        planar_z_noise: None,
+        tail_marker: None,
+        construction: None,
+        fixed: None,
+    };
+    let result = crate::test_support::with_decode_context(|ctx| {
+        crate::design::sketch_project::project_spatial_sketch_design(
+            ctx,
+            (&[placement], &std::collections::BTreeSet::new()),
+            &[],
+            &[curve],
+            &[],
+            &[],
+            crate::design::sketch_project::SpatialProfileSearch {
+                linear_tolerance: super::EPS_POINT_PROJECTION,
+                work: crate::design::sketch_project::SPATIAL_PROFILE_SEARCH_WORK,
+            },
+        )
+    })
+    .expect("invalid spatial spline must not abort decode");
+    assert_eq!(
+        result.entities[0].geometry,
+        SpatialSketchGeometry::Native { kind: "nurbs" }
+    );
+}

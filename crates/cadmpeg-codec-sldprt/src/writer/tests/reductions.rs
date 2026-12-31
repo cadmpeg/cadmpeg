@@ -18,7 +18,7 @@ fn foreign_cube() -> cadmpeg_ir::CadIr {
 }
 
 #[test]
-fn a_line_edge_range_is_written_bounded_by_its_vertices_and_named() {
+fn a_line_edge_range_that_its_vertices_state_is_not_named() {
     let ir = written_cube();
     assert!(ir
         .geometry
@@ -26,29 +26,36 @@ fn a_line_edge_range_is_written_bounded_by_its_vertices_and_named() {
         .iter()
         .all(|edge| edge.param_range().is_some()));
     let losses = plan_losses(&ir);
-    let note = loss(&losses, "writer.edge-ranges-omitted").unwrap();
-    let edges = ir.geometry.edges.len();
     assert!(
-        note.message.starts_with(&format!("{edges} edge(s)")),
-        "{}",
-        note.message
+        loss(&losses, "writer.edge-ranges-omitted").is_none(),
+        "{losses:#?}"
     );
-    assert!(ir
-        .geometry
-        .edges
-        .iter()
-        .all(|edge| note.message.contains(edge.id.as_str())));
     let decoded = crate::test_support::ir::encode_decode(&ir);
     assert_eq!(decoded.geometry.edges.len(), ir.geometry.edges.len());
-    assert!(decoded
-        .geometry
-        .edges
-        .iter()
-        .all(|edge| edge.param_range().is_none()));
     assert_eq!(
         crate::test_support::ir::sorted_point_positions(&decoded),
         crate::test_support::ir::sorted_point_positions(&ir)
     );
+}
+
+#[test]
+fn a_line_edge_range_that_its_vertices_do_not_state_is_named_alone() {
+    // The first edge runs from (0, 0, 0) to (10, 0, 0) on a line through the
+    // origin, so its vertices state [0, 10].
+    for range in [[0.0, 5.0], [2.0, 10.0], [2.0, 12.0]] {
+        let mut ir = written_cube();
+        let edge = &mut ir.geometry.edges[0];
+        edge.carrier =
+            cadmpeg_ir::topology::EdgeCarrier::new(edge.curve().cloned(), Some(range)).unwrap();
+        let edge = edge.id.as_str().to_owned();
+        let losses = plan_losses(&ir);
+        let note = loss(&losses, "writer.edge-ranges-omitted").unwrap();
+        assert!(
+            note.message.ends_with(&format!(": {edge}")),
+            "{range:?}: {}",
+            note.message
+        );
+    }
 }
 
 fn written_cube() -> cadmpeg_ir::CadIr {
@@ -100,7 +107,7 @@ fn semantic_writer_names_an_edge_range_its_vertices_do_not_fix() {
 fn a_document_with_no_face_writes_an_empty_partition_and_names_it() {
     let mut ir = written_cube();
     let body = ir.geometry.bodies[0].clone();
-    ir.geometry = cadmpeg_ir::document::Topology::default();
+    ir.geometry = cadmpeg_ir::brep::Topology::default();
     ir.geometry.bodies.push(body);
     let losses = plan_losses(&ir);
     assert!(loss(&losses, "output.empty").is_some(), "{losses:#?}");
@@ -127,17 +134,34 @@ fn a_document_with_no_face_writes_an_empty_partition_and_names_it() {
     );
 }
 
+struct NeutralCheck<'a> {
+    ir: &'a cadmpeg_ir::CadIr,
+    report: cadmpeg_ir::report::check::ValidationReport,
+}
+
+impl<'a> NeutralCheck<'a> {
+    fn of(ir: &'a cadmpeg_ir::CadIr) -> Self {
+        Self {
+            ir,
+            report: cadmpeg_check::validate::validate_neutral(ir).unwrap(),
+        }
+    }
+}
+
+impl cadmpeg_ir::codec::write::CheckedDocument for NeutralCheck<'_> {
+    fn input(&self) -> EncodeInput<'_> {
+        EncodeInput::new(self.ir, None)
+    }
+
+    fn report(&self) -> &cadmpeg_ir::report::check::ValidationReport {
+        &self.report
+    }
+}
+
 fn validated_losses(ir: &cadmpeg_ir::CadIr) -> (Vec<LossNote>, usize) {
-    let validation = cadmpeg_check::validate::validate_neutral(ir).unwrap();
-    let plan = SldprtCodec
-        .plan(EncodeInput::new(ir, None).with_validation(&validation))
-        .unwrap();
-    let errors = validation
-        .findings
-        .iter()
-        .filter(|finding| finding.severity >= cadmpeg_ir::report::Severity::Error)
-        .count();
-    (plan.report().losses.clone(), errors)
+    let checked = NeutralCheck::of(ir);
+    let plan = SldprtCodec.plan(EncodeInput::checked(&checked)).unwrap();
+    (plan.report().losses.clone(), checked.report.error_count())
 }
 
 fn invalid_records(losses: &[LossNote]) -> Vec<&str> {
@@ -150,8 +174,12 @@ fn each_error_of_the_given_document_is_charged_once() {
     let point = &mut ir.geometry.points[0];
     let at = point.position().get();
     point.set_position(
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(at.x + 1.0, at.y, at.z))
-            .unwrap(),
+        cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+            at.x + 1.0,
+            at.y,
+            at.z,
+        ))
+        .unwrap(),
     );
     let (losses, errors) = validated_losses(&ir);
     assert!(errors > 0);
@@ -218,10 +246,8 @@ fn an_error_of_a_design_rule_writes_the_part_with_a_loss() {
             ParameterDefinition::Unset,
         )
     });
-    let validation = cadmpeg_check::validate::validate_neutral(&ir).unwrap();
-    let plan = SldprtCodec
-        .plan(EncodeInput::new(&ir, None).with_validation(&validation))
-        .unwrap();
+    let checked = NeutralCheck::of(&ir);
+    let plan = SldprtCodec.plan(EncodeInput::checked(&checked)).unwrap();
     let losses = &plan.report().losses;
     assert!(
         invalid_records(losses)

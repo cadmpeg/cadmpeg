@@ -58,33 +58,34 @@ impl ApplicationError {
         }
     }
 
+    fn refusal_mut(&mut self) -> Option<&mut ConversionRefusal> {
+        match self {
+            Self::Refusal(refusal) | Self::RefusalWithLoad { refusal, .. } => {
+                Some(refusal.as_mut())
+            }
+            Self::Operational(_) => None,
+        }
+    }
+
+    fn resource_limit(limit: ResourceLimit, stage: RefusalStage) -> Self {
+        ConversionRefusal::ResourceLimit { limit, stage }.into()
+    }
+
     #[must_use]
     pub(crate) fn at_stage(mut self, stage: RefusalStage) -> Self {
-        if let Self::Refusal(ref mut refusal)
-        | Self::RefusalWithLoad {
-            ref mut refusal, ..
-        } = self
-        {
-            if let ConversionRefusal::ResourceLimit { stage: current, .. } = refusal.as_mut() {
-                *current = stage;
-            }
+        if let Some(ConversionRefusal::ResourceLimit { stage: current, .. }) = self.refusal_mut() {
+            *current = stage;
         }
         self
     }
 
     #[must_use]
     pub(crate) fn after_edit(mut self, features: &[String]) -> Self {
-        if let Self::Refusal(ref mut refusal)
-        | Self::RefusalWithLoad {
-            ref mut refusal, ..
-        } = self
+        if let Some(ConversionRefusal::EncodeFailed {
+            edited_features, ..
+        }) = self.refusal_mut()
         {
-            if let ConversionRefusal::EncodeFailed {
-                edited_features, ..
-            } = refusal.as_mut()
-            {
-                *edited_features = Some(features.to_vec());
-            }
+            *edited_features = Some(features.to_vec());
         }
         self
     }
@@ -106,12 +107,12 @@ impl From<anyhow::Error> for ApplicationError {
         if let Some(cadmpeg_core::CodecError::ResourceLimit(limit)) =
             error.downcast_ref::<cadmpeg_core::CodecError>()
         {
-            return cadmpeg_core::CodecError::ResourceLimit(*limit).into();
+            return Self::resource_limit(*limit, RefusalStage::Decode);
         }
         if let Some(cadmpeg_ir::codec::write::EncodeError::ResourceLimit(limit)) =
             error.downcast_ref::<cadmpeg_ir::codec::write::EncodeError>()
         {
-            return cadmpeg_core::CodecError::ResourceLimit(*limit).into();
+            return Self::resource_limit(*limit, RefusalStage::Plan);
         }
         Self::Operational(error)
     }
@@ -158,11 +159,9 @@ impl From<serde_json::Error> for ApplicationError {
 impl From<cadmpeg_core::CodecError> for ApplicationError {
     fn from(error: cadmpeg_core::CodecError) -> Self {
         match error {
-            cadmpeg_core::CodecError::ResourceLimit(limit) => ConversionRefusal::ResourceLimit {
-                limit,
-                stage: RefusalStage::Decode,
+            cadmpeg_core::CodecError::ResourceLimit(limit) => {
+                Self::resource_limit(limit, RefusalStage::Decode)
             }
-            .into(),
             error => Self::Operational(error.into()),
         }
     }
@@ -172,11 +171,7 @@ impl From<cadmpeg_ir::codec::write::EncodeError> for ApplicationError {
     fn from(error: cadmpeg_ir::codec::write::EncodeError) -> Self {
         match error {
             cadmpeg_ir::codec::write::EncodeError::ResourceLimit(limit) => {
-                ConversionRefusal::ResourceLimit {
-                    limit,
-                    stage: RefusalStage::Plan,
-                }
-                .into()
+                Self::resource_limit(limit, RefusalStage::Plan)
             }
             error => Self::Operational(error.into()),
         }
@@ -200,7 +195,7 @@ impl ApplicationError {
     #[must_use]
     pub(crate) fn from_decode_failure(
         path: &Path,
-        format_id: cadmpeg_ir::codec::FormatId,
+        format_id: cadmpeg_ir::ids::FormatId,
         failure: DecodeFailure,
     ) -> Self {
         match failure {
@@ -223,13 +218,13 @@ impl ApplicationError {
     #[must_use]
     pub(crate) fn from_codec_failure(
         path: &Path,
-        format_id: cadmpeg_ir::codec::FormatId,
+        format_id: cadmpeg_ir::ids::FormatId,
         operation: &'static str,
         error: cadmpeg_core::CodecError,
     ) -> Self {
         match error {
             cadmpeg_core::CodecError::ResourceLimit(limit) => {
-                cadmpeg_core::CodecError::ResourceLimit(limit).into()
+                Self::resource_limit(limit, RefusalStage::Decode)
             }
             cadmpeg_core::CodecError::Io(error) => Self::Operational(
                 anyhow::Error::new(cadmpeg_core::CodecError::Io(error))
@@ -378,6 +373,8 @@ pub(crate) enum ConversionRefusal {
     },
     StrictMeasureRejected {
         decode_report: Option<DecodeReport>,
+        /// What the loss is of: a measurement or a simulation.
+        operation: &'static str,
         loss: Box<LossNote>,
     },
     StaleStateRejected {
@@ -537,40 +534,24 @@ impl ConversionRefusal {
                 detail: Some(RefusalDetail::Dialects(dialects)),
                 reports: RefusalReports::default(),
             },
-            Self::StrictReadRejected { report, entry } => {
-                let loss = &report.losses[*entry];
-                RefusalEvidence {
-                    code: RefusalCode::StrictDecodeRejected,
-                    message: Cow::Owned(format!(
-                        "the read's strictness refuses {}: {}",
-                        code_name(&loss.code),
-                        loss.message
-                    )),
-                    detail: None,
-                    reports: RefusalReports {
-                        decode: Some(report),
-                        check: None,
-                        export: None,
-                    },
-                }
-            }
-            Self::StrictDecodeRejected { rejection } => {
-                let loss = rejection.loss();
-                RefusalEvidence {
-                    code: RefusalCode::StrictDecodeRejected,
-                    message: Cow::Owned(format!(
-                        "the decode's strictness refuses {}: {}",
-                        code_name(&loss.code),
-                        loss.message
-                    )),
-                    detail: None,
-                    reports: RefusalReports {
-                        decode: Some(rejection.report()),
-                        check: None,
-                        export: None,
-                    },
-                }
-            }
+            Self::StrictReadRejected { report, entry } => strictness_evidence(
+                RefusalCode::StrictDecodeRejected,
+                "read",
+                &report.losses[*entry],
+                RefusalReports {
+                    decode: Some(report),
+                    ..RefusalReports::default()
+                },
+            ),
+            Self::StrictDecodeRejected { rejection } => strictness_evidence(
+                RefusalCode::StrictDecodeRejected,
+                "decode",
+                rejection.loss(),
+                RefusalReports {
+                    decode: Some(rejection.report()),
+                    ..RefusalReports::default()
+                },
+            ),
             Self::CheckFailed {
                 decode_report,
                 validation,
@@ -588,40 +569,29 @@ impl ConversionRefusal {
                 decode_report,
                 validation,
                 rejection,
-            } => {
-                let loss = rejection.loss();
-                RefusalEvidence {
-                    code: RefusalCode::StrictExportRejected,
-                    message: Cow::Owned(format!(
-                        "the write's strictness refuses {}: {}",
-                        code_name(&loss.code),
-                        loss.message
-                    )),
-                    detail: None,
-                    reports: RefusalReports {
-                        decode: decode_report.as_ref(),
-                        check: validation.as_ref(),
-                        export: Some(rejection.report()),
-                    },
-                }
-            }
+            } => strictness_evidence(
+                RefusalCode::StrictExportRejected,
+                "write",
+                rejection.loss(),
+                RefusalReports {
+                    decode: decode_report.as_ref(),
+                    check: validation.as_ref(),
+                    export: Some(rejection.report()),
+                },
+            ),
             Self::StrictMeasureRejected {
                 decode_report,
+                operation,
                 loss,
-            } => RefusalEvidence {
-                code: RefusalCode::StrictMeasureRejected,
-                message: Cow::Owned(format!(
-                    "the measurement's strictness refuses {}: {}",
-                    code_name(&loss.code),
-                    loss.message
-                )),
-                detail: None,
-                reports: RefusalReports {
+            } => strictness_evidence(
+                RefusalCode::StrictMeasureRejected,
+                operation,
+                loss,
+                RefusalReports {
                     decode: decode_report.as_ref(),
-                    check: None,
-                    export: None,
+                    ..RefusalReports::default()
                 },
-            },
+            ),
             Self::StaleStateRejected {
                 message,
                 decode_report,
@@ -747,6 +717,24 @@ impl ConversionRefusal {
     #[must_use]
     pub(crate) fn exit_code(&self) -> u8 {
         self.code().disposition().exit_code
+    }
+}
+
+fn strictness_evidence<'a>(
+    code: RefusalCode,
+    stage: &str,
+    loss: &'a LossNote,
+    reports: RefusalReports<'a>,
+) -> RefusalEvidence<'a> {
+    RefusalEvidence {
+        code,
+        message: Cow::Owned(format!(
+            "the {stage}'s strictness refuses {}: {}",
+            code_name(&loss.code),
+            loss.message
+        )),
+        detail: None,
+        reports,
     }
 }
 

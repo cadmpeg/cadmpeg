@@ -2,29 +2,19 @@
 //! The curve and surface records that the text and the binary form of a shape
 //! set store in one order.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
 use super::record_source::RecordSource;
 use super::{
     extend_periodic_knots, periodic_knot_padding, NestedCurve, NestedCurve2d, NestedSurface,
     NurbsCurve2d, TextCurve, TextCurve2d, TextSurface, MAX_GEOMETRY_NESTING_DEPTH,
 };
-
-pub(super) fn read_table<S: RecordSource, T>(
-    source: &mut S,
-    count: usize,
-    read: impl Fn(&mut S, usize, usize) -> Result<T, CodecError>,
-) -> Result<Vec<T>, CodecError> {
-    let mut records = Vec::new();
-    for index in 1..=count {
-        records.push(read(source, 0, index)?);
-    }
-    Ok(records)
-}
 
 fn within_nesting<S: RecordSource>(_: &S, depth: usize, family: &str) -> Result<(), CodecError> {
     if depth > MAX_GEOMETRY_NESTING_DEPTH {
@@ -36,10 +26,18 @@ fn within_nesting<S: RecordSource>(_: &S, depth: usize, family: &str) -> Result<
     Ok(())
 }
 
+fn next_depth(depth: usize) -> Result<usize, CodecError> {
+    depth
+        .checked_add(1)
+        .ok_or_else(|| CodecError::Malformed("geometry nesting depth overflows".into()))
+}
+
+const KEPT_PCURVE_KNOTS: usize = 2_000_000;
+
 fn unknown_family<S: RecordSource>(
     _: &S,
     family: &str,
-    kind: u8,
+    kind: u64,
     table_index: usize,
 ) -> CodecError {
     CodecError::NotImplemented(format!(
@@ -71,12 +69,18 @@ fn read_direction(
     Ok(direction)
 }
 
+pub(super) fn read_real_pair(
+    source: &mut impl RecordSource,
+    label: &str,
+) -> Result<[FiniteReal; 2], CodecError> {
+    Ok([source.real(label)?, source.real(label)?])
+}
+
 pub(super) fn read_range(
     source: &mut impl RecordSource,
     label: &str,
 ) -> Result<[FiniteReal; 2], CodecError> {
-    let range = [source.real(label)?, source.real(label)?];
-    increasing_range(label, range)
+    increasing_range(label, read_real_pair(source, label)?)
 }
 
 fn nested<T, N>(admit: fn(T) -> Result<N, String>, record: T) -> Result<N, CodecError> {
@@ -89,7 +93,7 @@ pub(super) fn read_curve2d(
     table_index: usize,
 ) -> Result<TextCurve2d, CodecError> {
     within_nesting(source, depth, "parameter-curve")?;
-    Ok(match source.code("2D curve type")? {
+    Ok(match source.family_code("2D curve type")? {
         1 => TextCurve2d::Line {
             origin: source.point2("2D line origin")?,
             direction: source.point2("2D line direction")?,
@@ -140,14 +144,14 @@ pub(super) fn read_curve2d(
             parameter_range: read_range(source, "trimmed 2D curve")?,
             basis: nested(
                 NestedCurve2d::try_new,
-                read_curve2d(source, depth + 1, table_index)?,
+                read_curve2d(source, next_depth(depth)?, table_index)?,
             )?,
         },
         9 => TextCurve2d::Offset {
             distance: source.real("offset 2D curve distance")?,
             basis: nested(
                 NestedCurve2d::try_new,
-                read_curve2d(source, depth + 1, table_index)?,
+                read_curve2d(source, next_depth(depth)?, table_index)?,
             )?,
         },
         other => return Err(unknown_family(source, "2D curve", other, table_index)),
@@ -160,7 +164,7 @@ pub(super) fn read_curve(
     table_index: usize,
 ) -> Result<TextCurve, CodecError> {
     within_nesting(source, depth, "3D curve")?;
-    Ok(match source.code("curve type")? {
+    Ok(match source.family_code("curve type")? {
         1 => TextCurve::Line {
             origin: source.point3("line origin")?,
             direction: source.vector3("line direction")?,
@@ -229,7 +233,7 @@ pub(super) fn read_curve(
             parameter_range: read_range(source, "trimmed curve")?,
             basis: nested(
                 NestedCurve::try_new,
-                read_curve(source, depth + 1, table_index)?,
+                read_curve(source, next_depth(depth)?, table_index)?,
             )?,
         },
         9 => TextCurve::Offset {
@@ -237,7 +241,7 @@ pub(super) fn read_curve(
             direction: read_direction(source, "offset curve direction")?,
             basis: nested(
                 NestedCurve::try_new,
-                read_curve(source, depth + 1, table_index)?,
+                read_curve(source, next_depth(depth)?, table_index)?,
             )?,
         },
         other => return Err(unknown_family(source, "3D curve", other, table_index)),
@@ -262,13 +266,16 @@ pub(super) fn read_surface(
     table_index: usize,
 ) -> Result<TextSurface, CodecError> {
     within_nesting(source, depth, "surface")?;
-    Ok(match source.code("surface type")? {
-        kind @ 1..=5 => read_analytic_surface(source, kind)?,
+    Ok(match source.family_code("surface type")? {
+        kind @ 1..=5 => read_analytic_surface(
+            source,
+            u8::try_from(kind).map_err(|_| CodecError::malformed("surface kind overflow"))?,
+        )?,
         6 => TextSurface::Extrusion {
             direction: read_direction(source, "extrusion direction")?,
             directrix: nested(
                 NestedCurve::try_new,
-                read_curve(source, depth + 1, table_index)?,
+                read_curve(source, next_depth(depth)?, table_index)?,
             )?,
         },
         7 => TextSurface::Revolution {
@@ -276,7 +283,7 @@ pub(super) fn read_surface(
             axis_direction: read_direction(source, "revolution axis direction")?,
             directrix: nested(
                 NestedCurve::try_new,
-                read_curve(source, depth + 1, table_index)?,
+                read_curve(source, next_depth(depth)?, table_index)?,
             )?,
         },
         8 => TextSurface::Nurbs(read_bezier_surface(source)?),
@@ -288,14 +295,14 @@ pub(super) fn read_surface(
             ],
             basis: nested(
                 NestedSurface::try_new,
-                read_surface(source, depth + 1, table_index)?,
+                read_surface(source, next_depth(depth)?, table_index)?,
             )?,
         },
         11 => TextSurface::Offset {
             distance: source.real("offset surface distance")?,
             basis: nested(
                 NestedSurface::try_new,
-                read_surface(source, depth + 1, table_index)?,
+                read_surface(source, next_depth(depth)?, table_index)?,
             )?,
         },
         other => return Err(unknown_family(source, "surface", other, table_index)),
@@ -404,8 +411,12 @@ fn read_bspline<S: RecordSource, P: Clone>(
     let (mut poles, mut weights) = weighted_poles(source, pole_count, rational, pole)?;
     let maximum = knot_bound(source, pole_count, degree)?;
     let knots = read_knots(source, knot_count, degree, maximum)?;
-    let (knots, padding) = normalize_periodic_knots(knots, degree, periodic)?;
-    append_periodic_curve_poles(&mut poles, weights.as_mut(), padding)?;
+    let padding = if periodic {
+        periodic_knot_padding(&knots, degree)?
+    } else {
+        0
+    };
+    let knots = periodic_to_full(knots, &mut poles, weights.as_mut(), padding)?;
     Ok(SplineRecord {
         degree,
         knots,
@@ -514,9 +525,17 @@ pub(super) fn read_knots(
     degree: u32,
     maximum: usize,
 ) -> Result<Vec<FiniteReal>, CodecError> {
+    let max_multiplicity = u64::from(degree)
+        .checked_add(1)
+        .ok_or_else(|| CodecError::Malformed("B-spline degree overflows".into()))?;
     let mut knots = Vec::new();
     for _ in 0..count {
-        let (knot, multiplicity) = source.knot(degree)?;
+        let (knot, multiplicity) = source.knot()?;
+        if !u64::try_from(multiplicity).is_ok_and(|m| m <= max_multiplicity) {
+            return Err(CodecError::Malformed(
+                "B-spline knot multiplicity limit exceeded".into(),
+            ));
+        }
         if knots
             .len()
             .checked_add(multiplicity)
@@ -543,7 +562,13 @@ fn parameter_curve_knot_bound<S: RecordSource>(
     poles: usize,
     degree: u32,
 ) -> Result<usize, CodecError> {
-    Ok(knot_vector_length(poles, degree)?.max(S::KEPT_PCURVE_KNOTS))
+    Ok(knot_vector_length(poles, degree)?.max(KEPT_PCURVE_KNOTS))
+}
+
+fn extend_knots(knots: &[FiniteReal], padding: usize) -> Result<Vec<FiniteReal>, CodecError> {
+    extend_periodic_knots(knots, padding).ok_or_else(|| {
+        CodecError::malformed("periodic B-spline extension has no finite knot vector")
+    })
 }
 
 pub(super) fn normalize_periodic_knots(
@@ -555,20 +580,20 @@ pub(super) fn normalize_periodic_knots(
         return Ok((knots, 0));
     }
     let padding = periodic_knot_padding(&knots, degree)?;
-    let normalized = extend_periodic_knots(&knots, padding).ok_or_else(|| {
-        CodecError::malformed("periodic B-spline extension has no finite knot vector")
-    })?;
+    let normalized = extend_knots(&knots, padding)?;
     Ok((normalized, padding))
 }
 
-fn append_periodic_curve_poles<T: Clone>(
+pub(super) fn periodic_to_full<T: Clone, W: Clone>(
+    knots: Vec<FiniteReal>,
     control_points: &mut Vec<T>,
-    weights: Option<&mut Vec<FiniteReal>>,
+    weights: Option<&mut Vec<W>>,
     padding: usize,
-) -> Result<(), CodecError> {
+) -> Result<Vec<FiniteReal>, CodecError> {
     if padding == 0 {
-        return Ok(());
+        return Ok(knots);
     }
+    let normalized = extend_knots(&knots, padding)?;
     if control_points.len() < padding {
         return Err(CodecError::Malformed(
             "periodic B-spline has insufficient poles".into(),
@@ -583,7 +608,7 @@ fn append_periodic_curve_poles<T: Clone>(
         }
         weights.extend_from_within(..padding);
     }
-    Ok(())
+    Ok(normalized)
 }
 
 pub(super) fn normalize_periodic_surface(
@@ -627,11 +652,28 @@ pub(super) fn normalize_periodic_surface(
         let mut points = Vec::new();
         let mut weights = (old_weights.is_some()).then(Vec::new);
         for u in 0..new_u {
+            let u_source = u.checked_rem(old_u).ok_or_else(|| {
+                CodecError::Malformed("periodic B-spline u pole grid is empty".into())
+            })?;
+            let row_offset = u_source.checked_mul(old_v).ok_or_else(|| {
+                CodecError::Malformed("periodic B-spline pole limit exceeded".into())
+            })?;
             for v in 0..new_v {
-                let source = (u % old_u) * old_v + v % old_v;
-                points.push(old_points[source]);
+                let v_source = v.checked_rem(old_v).ok_or_else(|| {
+                    CodecError::Malformed("periodic B-spline v pole grid is empty".into())
+                })?;
+                let source = row_offset.checked_add(v_source).ok_or_else(|| {
+                    CodecError::Malformed("periodic B-spline pole limit exceeded".into())
+                })?;
+                let point = old_points.get(source).ok_or_else(|| {
+                    CodecError::Malformed("B-spline pole grid cardinality mismatch".into())
+                })?;
+                points.push(*point);
                 if let (Some(source_weights), Some(target_weights)) = (old_weights, &mut weights) {
-                    target_weights.push(source_weights[source]);
+                    let weight = source_weights.get(source).ok_or_else(|| {
+                        CodecError::Malformed("B-spline pole grid cardinality mismatch".into())
+                    })?;
+                    target_weights.push(*weight);
                 }
             }
         }

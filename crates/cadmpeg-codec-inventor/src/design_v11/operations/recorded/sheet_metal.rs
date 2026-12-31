@@ -8,7 +8,7 @@ use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
 use cadmpeg_ir::design::options::{Thickness, WallSide};
 use cadmpeg_ir::design::selection::{Members, OrderedSelection, Picked, Picks};
 use cadmpeg_ir::scalar::{Length, PositiveLength};
-use cadmpeg_ir::units::{NonzeroVector3, UnitVector3};
+use cadmpeg_ir::scalar::{NonzeroVector3, UnitVector3};
 
 use crate::feature::maps::ProfileRead;
 use crate::feature::operation::operands::PlateSide;

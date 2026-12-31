@@ -335,7 +335,7 @@ Tag 7 holds an appearance reference:
 | 4 + `name_length` | 4 | `base_index` (`u32`) |
 | 8 + `name_length` | 17 | `tail` |
 
-The `tail` fields are an open item.
+In the 17-byte `tail`, bytes 0–3 hold a `u32` (`0xffffffff` or 0), byte 4 holds a `u8` (0 or 1), and bytes 5–16 hold twelve `0xff` bytes. The meaning of these `tail` fields is an open item.
 
 ### 5.3 Appearance table
 
@@ -408,7 +408,7 @@ A primitive record holds `u32` vertex indexes; its length is a multiple of 4. Ea
 | `0x0100000b` | 0 | Stream scope marker. |
 | `0x0100000c` | 4 or 8 | `u32` values. |
 | `0x0a` | 12, 16, 20, or 24 | `u32` values. |
-| `0x01000017` | 10 or 22 | When 10 bytes: a `u32`, an `f32` at offset 4, and two bytes. When 22 bytes: contains an `f32` at offset 4. |
+| `0x01000017` | 10 or 22 | When 10 bytes: a `u32`, a finite `f32` at offset 4, and two bytes. When 22 bytes: contains a finite `f32` at offset 4. |
 | `0x01000018` | 11 | `u32`, `u32` (can equal the patch ordinal), three bytes. |
 | `0x1c`, `0x1d` | variable | Line primitives (§7.2). |
 | 0 | 0 | Scope terminator. |

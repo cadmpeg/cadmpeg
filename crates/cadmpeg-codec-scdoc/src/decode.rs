@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `SpaceClaim` / Discovery OPC package metadata and inventory decode.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 
@@ -8,9 +9,9 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
-use cadmpeg_ir::document::SourceMeta;
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{CadIr, SourceFidelity};
 
 use crate::container::{
@@ -129,7 +130,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     };
 
     if !ctx.container_only() {
-        emit_pending_losses(&inventory, document.as_ref(), &mut losses);
+        emit_pending_losses(&inventory, document.as_ref(), &mut losses)?;
     }
 
     let mut ir = CadIr::empty();
@@ -471,8 +472,14 @@ fn emit_pending_losses(
     inventory: &ArchiveInventory,
     document: Option<&DocumentInventory>,
     losses: &mut Vec<LossNote>,
-) {
-    let body_count = document.map_or(0, |d| d.body_count + d.midsurface_body_count);
+) -> Result<(), CodecError> {
+    let body_count = match document {
+        Some(d) => d
+            .body_count
+            .checked_add(d.midsurface_body_count)
+            .ok_or_else(|| CodecError::malformed("SpaceClaim document body count overflow"))?,
+        None => 0,
+    };
     if inventory.sab_count > 0 || inventory.xb_count > 0 || body_count > 0 {
         losses.push(ScdocLossCode::BodyDecodePending.note(format!(
             "geometry stream decoding is pending ({} ACIS .sab, {} Parasolid .x_b, {} nominal bodies)",
@@ -505,6 +512,7 @@ fn emit_pending_losses(
             inventory.discovery_count
         )));
     }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -529,6 +537,13 @@ struct ArchiveInventory {
     thumbnail: Option<ProbedMember>,
 }
 
+fn inc_count(count: &mut u64, label: &str) -> Result<(), CodecError> {
+    *count = count
+        .checked_add(1)
+        .ok_or_else(|| CodecError::malformed(format!("{label} count overflow")))?;
+    Ok(())
+}
+
 impl ArchiveInventory {
     fn scan(
         ctx: &DecodeContext<'_>,
@@ -540,9 +555,9 @@ impl ArchiveInventory {
             if entry.is_folder() {
                 continue;
             }
-            inv.member_count += 1;
+            inc_count(&mut inv.member_count, "archive member")?;
             if container::is_geometry_sab(&entry.name) {
-                inv.sab_count += 1;
+                inc_count(&mut inv.sab_count, "ACIS geometry")?;
                 inv.sab_bytes = inv
                     .sab_bytes
                     .checked_add(entry.uncompressed_size)
@@ -551,11 +566,11 @@ impl ArchiveInventory {
                     container::probe_member_head(ctx, root, entry, MAX_STREAM_PROBE_BYTES)?
                 {
                     if geometry::probe_acis_sab(&head).valid_magic {
-                        inv.sab_valid_magic_count += 1;
+                        inc_count(&mut inv.sab_valid_magic_count, "ACIS valid-magic")?;
                     }
                 }
             } else if container::is_geometry_xb(&entry.name) {
-                inv.xb_count += 1;
+                inc_count(&mut inv.xb_count, "Parasolid geometry")?;
                 inv.xb_bytes = inv
                     .xb_bytes
                     .checked_add(entry.uncompressed_size)
@@ -567,7 +582,7 @@ impl ArchiveInventory {
                 {
                     let probe = geometry::probe_parasolid_xb(&head);
                     if probe.valid_magic {
-                        inv.xb_valid_magic_count += 1;
+                        inc_count(&mut inv.xb_valid_magic_count, "Parasolid valid-magic")?;
                     }
                     if inv.xb_modeller_version.is_none() {
                         inv.xb_modeller_version = probe.modeller_version;
@@ -577,7 +592,7 @@ impl ArchiveInventory {
                     }
                 }
             } else if container::is_discovery_member(&entry.name) {
-                inv.discovery_count += 1;
+                inc_count(&mut inv.discovery_count, "Discovery member")?;
             } else if entry.name.eq_ignore_ascii_case(FACETS_MEMBER) {
                 let valid_magic =
                     container::probe_member_head(ctx, root, entry, MAX_STREAM_PROBE_BYTES)?

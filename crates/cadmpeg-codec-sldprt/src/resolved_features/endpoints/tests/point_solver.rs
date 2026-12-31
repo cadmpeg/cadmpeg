@@ -7,7 +7,7 @@ use crate::records::{
     FeatureInputScalarRole, SketchInputEntity, SketchInputKind,
 };
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FiniteVector;
 use std::collections::HashMap;
 
 fn lane(constraints: &[([u16; 2], f64)]) -> FeatureInputLane {

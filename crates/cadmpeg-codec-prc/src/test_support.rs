@@ -15,22 +15,24 @@ pub(crate) fn zlib_compress(payload: &[u8]) -> Vec<u8> {
 }
 
 /// MSB-first ISO 14739-1 bitstream writer for synthetic test fixtures.
-struct BitWriter {
+pub(crate) struct BitWriter {
     bytes: Vec<u8>,
     current: u8,
     bits_used: u8,
+    double_history: Vec<f64>,
 }
 
 impl BitWriter {
-    const fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self {
             bytes: Vec::new(),
             current: 0,
             bits_used: 0,
+            double_history: Vec::new(),
         }
     }
 
-    fn write_bit(&mut self, bit: bool) {
+    pub(crate) fn write_bit(&mut self, bit: bool) {
         self.current = (self.current << 1) | u8::from(bit);
         self.bits_used += 1;
         if self.bits_used == 8 {
@@ -40,13 +42,19 @@ impl BitWriter {
         }
     }
 
-    fn write_byte(&mut self, byte: u8) {
+    pub(crate) fn write_byte(&mut self, byte: u8) {
         for shift in (0..8).rev() {
             self.write_bit(((byte >> shift) & 1) != 0);
         }
     }
 
-    fn write_u32(&mut self, mut value: u32) {
+    pub(crate) fn write_u32_fixed(&mut self, value: u32, bit_count: u8) {
+        for shift in (0..bit_count).rev() {
+            self.write_bit(((value >> shift) & 1) != 0);
+        }
+    }
+
+    pub(crate) fn write_u32(&mut self, mut value: u32) {
         while value != 0 {
             self.write_bit(true);
             let low = u8::try_from(value & 0xff).unwrap();
@@ -56,7 +64,7 @@ impl BitWriter {
         self.write_bit(false);
     }
 
-    fn write_i32(&mut self, value: i32) {
+    pub(crate) fn write_i32(&mut self, value: i32) {
         if value == 0 {
             self.write_bit(false);
             return;
@@ -82,7 +90,13 @@ impl BitWriter {
         self.write_bit(false);
     }
 
-    fn write_string(&mut self, text: &str) {
+    pub(crate) fn write_uuid(&mut self, uuid: [u32; 4]) {
+        for w in uuid {
+            self.write_u32(w);
+        }
+    }
+
+    pub(crate) fn write_string(&mut self, text: &str) {
         if text.is_empty() {
             self.write_bit(false);
             return;
@@ -94,7 +108,159 @@ impl BitWriter {
         }
     }
 
-    fn finish(mut self) -> Vec<u8> {
+    pub(crate) fn write_optional_string(&mut self, text: Option<&str>) {
+        match text {
+            Some(s) => {
+                self.write_bit(true);
+                self.write_string(s);
+            }
+            None => self.write_bit(false),
+        }
+    }
+
+    pub(crate) fn write_optional_u32(&mut self, value: Option<u32>) {
+        match value {
+            Some(v) => {
+                self.write_bit(true);
+                self.write_u32(v);
+            }
+            None => self.write_bit(false),
+        }
+    }
+
+    pub(crate) fn write_optional_bool(&mut self, value: Option<bool>) {
+        match value {
+            Some(b) => {
+                self.write_bit(true);
+                self.write_bit(b);
+            }
+            None => self.write_bit(false),
+        }
+    }
+
+    /// Clean-room encoder matching `crate::bitstream::BitReader::read_double`.
+    pub(crate) fn write_double(&mut self, value: f64) {
+        if value.to_bits() == 0.0_f64.to_bits() {
+            self.write_bit(false);
+            return;
+        }
+        if value.to_bits() == 1.0_f64.to_bits() {
+            self.write_bit(true);
+            self.write_bit(false);
+            self.write_bit(false);
+            return;
+        }
+        if value.to_bits() == (-1.0_f64).to_bits() {
+            self.write_bit(true);
+            self.write_bit(false);
+            self.write_bit(true);
+            return;
+        }
+        if let Some(pos) = self
+            .double_history
+            .iter()
+            .position(|v| v.to_bits() == value.to_bits())
+        {
+            self.write_bit(true);
+            self.write_bit(true);
+            self.write_u32_fixed(0, 2);
+            self.write_u32(u32::try_from(pos).unwrap());
+            return;
+        }
+        let target_bytes = value.to_be_bytes();
+        // Check whether byte-difference coding against the last history value saves bytes.
+        if let Some(last) = self.double_history.last().copied() {
+            let base_bytes = last.to_be_bytes();
+            let mut mask = 0_u8;
+            let mut diff_count = 0_usize;
+            for i in 0..8 {
+                if target_bytes[i] != base_bytes[i] {
+                    mask |= 1_u8 << i;
+                    diff_count += 1;
+                }
+            }
+            if diff_count <= 5 {
+                self.write_bit(true);
+                self.write_bit(true);
+                self.write_u32_fixed(2, 2);
+                self.write_byte(mask);
+                for (i, &b) in target_bytes.iter().enumerate() {
+                    if (mask & (1_u8 << i)) != 0 {
+                        self.write_byte(b);
+                    }
+                }
+                if value.is_finite() {
+                    self.double_history.push(value);
+                }
+                return;
+            }
+        }
+        // Fallback: full 64-bit IEEE-754 big-endian encoding.
+        self.write_bit(true);
+        self.write_bit(true);
+        self.write_u32_fixed(1, 2);
+        for b in target_bytes {
+            self.write_byte(b);
+        }
+        if value.is_finite() {
+            self.double_history.push(value);
+        }
+    }
+
+    pub(crate) fn write_double_raw(&mut self, value: f64) {
+        self.write_bit(true);
+        self.write_bit(true);
+        self.write_u32_fixed(1, 2);
+        for b in value.to_be_bytes() {
+            self.write_byte(b);
+        }
+        if value.is_finite() {
+            self.double_history.push(value);
+        }
+    }
+
+    pub(crate) fn write_double_diff_from_index(&mut self, base_idx: usize, value: f64) {
+        let base_bytes = self.double_history[base_idx].to_be_bytes();
+        let target_bytes = value.to_be_bytes();
+        let mut mask = 0_u8;
+        for i in 0..8 {
+            if target_bytes[i] != base_bytes[i] {
+                mask |= 1_u8 << i;
+            }
+        }
+        self.write_bit(true);
+        self.write_bit(true);
+        self.write_u32_fixed(3, 2);
+        self.write_u32(u32::try_from(base_idx).unwrap());
+        self.write_byte(mask);
+        for (i, &b) in target_bytes.iter().enumerate() {
+            if (mask & (1_u8 << i)) != 0 {
+                self.write_byte(b);
+            }
+        }
+        if value.is_finite() {
+            self.double_history.push(value);
+        }
+    }
+
+    pub(crate) fn write_vec3(&mut self, v: [f64; 3]) {
+        for c in v {
+            self.write_double(c);
+        }
+    }
+
+    pub(crate) fn write_schema_entries(&mut self, entries: &[(u32, &[u32])]) {
+        self.write_u32(u32::try_from(entries.len()).unwrap());
+        for &(entity_type, tokens) in entries {
+            self.write_u32(entity_type);
+            self.write_u32(u32::try_from(tokens.len()).unwrap());
+            for &tok in tokens {
+                self.write_u32(tok);
+            }
+        }
+    }
+
+    pub(crate) fn finish(mut self) -> Vec<u8> {
         if self.bits_used > 0 {
             self.current <<= 8 - self.bits_used;
             self.bytes.push(self.current);
@@ -164,6 +330,52 @@ pub(crate) fn build_prc_with_uncompressed_file(aux_payload: &[u8]) -> Vec<u8> {
     )
 }
 
+/// Borrowed raw section payloads passed to [`build_prc_with_sections`].
+pub(crate) struct PrcSections<'a> {
+    pub(crate) globals: &'a [u8],
+    pub(crate) tree: &'a [u8],
+    pub(crate) tess: &'a [u8],
+    pub(crate) geom: &'a [u8],
+    pub(crate) extra: &'a [u8],
+    pub(crate) model_file: &'a [u8],
+}
+
+/// Builds a PRC stream with caller-supplied raw section bytes for all sections.
+/// Empty `geom` or `extra` slices produce zero-byte section spans.
+pub(crate) fn build_prc_with_sections(
+    min_ver: u32,
+    auth_ver: u32,
+    uncompressed_aux: &[u8],
+    sections: &PrcSections<'_>,
+) -> Vec<u8> {
+    let compress_opt = |raw: &[u8]| {
+        if raw.is_empty() {
+            Vec::new()
+        } else {
+            zlib_compress(raw)
+        }
+    };
+    let globals = compress_opt(sections.globals);
+    let tree = compress_opt(sections.tree);
+    let tess = compress_opt(sections.tess);
+    let geom = compress_opt(sections.geom);
+    let extra = compress_opt(sections.extra);
+    let model_file_bytes = zlib_compress(sections.model_file);
+    build_prc_raw_compressed(
+        min_ver,
+        auth_ver,
+        uncompressed_aux,
+        &PrcSections {
+            globals: &globals,
+            tree: &tree,
+            tess: &tess,
+            geom: &geom,
+            extra: &extra,
+            model_file: &model_file_bytes,
+        },
+    )
+}
+
 /// Builds a PRC stream with caller-supplied raw `ModelFileData` section bytes
 /// (allowing corrupted zlib or corrupted bitstream tests).
 pub(crate) fn build_prc_custom(
@@ -177,7 +389,36 @@ pub(crate) fn build_prc_custom(
     let tess = zlib_compress(&build_section_bitstream(305));
     let geom = zlib_compress(&build_section_bitstream(306));
     let extra = zlib_compress(&build_section_bitstream(307));
+    build_prc_raw_compressed(
+        min_ver,
+        auth_ver,
+        uncompressed_aux,
+        &PrcSections {
+            globals: &globals,
+            tree: &tree,
+            tess: &tess,
+            geom: &geom,
+            extra: &extra,
+            model_file: model_file_bytes,
+        },
+    )
+}
 
+#[cfg(test)]
+fn build_prc_raw_compressed(
+    min_ver: u32,
+    auth_ver: u32,
+    uncompressed_aux: &[u8],
+    sections: &PrcSections<'_>,
+) -> Vec<u8> {
+    let PrcSections {
+        globals,
+        tree,
+        tess,
+        geom,
+        extra,
+        model_file: model_file_bytes,
+    } = *sections;
     // FileStructureHeader (section 0): 3 + 4 + 4 + 16 + 16 + 4 = 47 bytes.
     let mut fs_header = Vec::with_capacity(47);
     fs_header.extend_from_slice(b"PRC");
@@ -237,11 +478,11 @@ pub(crate) fn build_prc_custom(
     }
     debug_assert_eq!(out.len(), header_len);
     out.extend_from_slice(&fs_header);
-    out.extend_from_slice(&globals);
-    out.extend_from_slice(&tree);
-    out.extend_from_slice(&tess);
-    out.extend_from_slice(&geom);
-    out.extend_from_slice(&extra);
+    out.extend_from_slice(globals);
+    out.extend_from_slice(tree);
+    out.extend_from_slice(tess);
+    out.extend_from_slice(geom);
+    out.extend_from_slice(extra);
     out.extend_from_slice(model_file_bytes);
     debug_assert_eq!(out.len(), file_size);
     out
@@ -325,4 +566,122 @@ pub(crate) fn build_3d_pdf_u3d_only() -> Vec<u8> {
     pdf.extend_from_slice(&u3d);
     pdf.extend_from_slice(b"\nendstream\nendobj\n%%EOF\n");
     pdf
+}
+
+/// Joins PDF indirect object strings with a standard header and EOF marker.
+pub(crate) fn assemble_pdf(objects: &[Vec<u8>]) -> Vec<u8> {
+    let mut pdf = Vec::new();
+    pdf.extend_from_slice(b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n");
+    for obj in objects {
+        pdf.extend_from_slice(obj);
+        if !obj.ends_with(b"\n") {
+            pdf.push(b'\n');
+        }
+    }
+    pdf.extend_from_slice(b"%%EOF\n");
+    pdf
+}
+
+/// Builds a PDF indirect object wrapping a dictionary string.
+pub(crate) fn pdf_dict_obj(obj_num: u32, gen_num: u32, dict: &str) -> Vec<u8> {
+    format!("{obj_num} {gen_num} obj\n{dict}\nendobj\n").into_bytes()
+}
+
+/// Builds a PDF indirect stream object carrying raw or `FlateDecode` bytes.
+pub(crate) fn pdf_stream_obj(
+    obj_num: u32,
+    gen_num: u32,
+    extra_entries: &str,
+    payload: &[u8],
+    flate: bool,
+) -> Vec<u8> {
+    let body = if flate {
+        zlib_compress(payload)
+    } else {
+        payload.to_vec()
+    };
+    let filter = if flate { " /Filter /FlateDecode" } else { "" };
+    let mut out = format!(
+        "{obj_num} {gen_num} obj\n<< {extra_entries}{filter} /Length {} >>\nstream\n",
+        body.len()
+    )
+    .into_bytes();
+    out.extend_from_slice(&body);
+    out.extend_from_slice(b"\nendstream\nendobj\n");
+    out
+}
+
+/// Builds a synthetic ECMA-363-like U3D header prefix for mixed-payload tests.
+pub(crate) fn build_minimal_u3d_payload() -> Vec<u8> {
+    let mut out = Vec::with_capacity(36);
+    out.extend_from_slice(b"U3D\0");
+    out.extend_from_slice(&24_u32.to_le_bytes()); // data_size
+    out.extend_from_slice(&0_u32.to_le_bytes()); // meta_size
+    out.extend_from_slice(&0_i16.to_le_bytes()); // major
+    out.extend_from_slice(&0_i16.to_le_bytes()); // minor
+    out.extend_from_slice(&0_u32.to_le_bytes()); // profile
+    out.extend_from_slice(&36_u32.to_le_bytes()); // decl_size
+    out.extend_from_slice(&36_u64.to_le_bytes()); // file_size
+    out.extend_from_slice(&106_u32.to_le_bytes()); // UTF-8
+    out
+}
+
+/// Builds a two-occurrence review PDF object list with identical view display
+/// names, distinct clipping planes, opposite visibility sets, and a graphic
+/// callout on the first copy.
+pub(crate) fn build_two_occurrence_review_objects(prc_bytes: &[u8]) -> Vec<Vec<u8>> {
+    vec![
+        pdf_dict_obj(1, 0, "<< /Type /Catalog /Pages 2 0 R >>"),
+        pdf_stream_obj(10, 0, "/Type /3D /Subtype /PRC", prc_bytes, true),
+        pdf_dict_obj(
+            20,
+            0,
+            "<< /Type /3DNode /N (Bracket_Copy1) /V true /O 1.0 >>",
+        ),
+        pdf_dict_obj(
+            21,
+            0,
+            "<< /Type /3DNode /N (Bracket_Copy2) /V false /O 0.0 >>",
+        ),
+        pdf_dict_obj(
+            22,
+            0,
+            "<< /Type /3DNode /N (Bracket_Copy1) /V false /O 0.0 >>",
+        ),
+        pdf_dict_obj(
+            23,
+            0,
+            "<< /Type /3DNode /N (Bracket_Copy2) /V true /O 1.0 >>",
+        ),
+        pdf_dict_obj(
+            30,
+            0,
+            "<< /Type /3DCrossSection /C [20.0 0.0 0.0] /O [0.0 90.0 0.0] /PO 0.5 /IV true >>",
+        ),
+        pdf_dict_obj(
+            31,
+            0,
+            "<< /Type /3DCrossSection /C [80.0 0.0 0.0] /O [0.0 90.0 0.0] /PO 0.5 /IV true >>",
+        ),
+        pdf_dict_obj(
+            40,
+            0,
+            "<< /Type /3DView /XN (ReviewView) /IN (ReviewView) /C2W [1 0 0 0 1 0 0 0 1 20 0 100] /CO 100 /P << /Subtype /P /FOV 0.7853981633974483 >> /NA [20 0 R 21 0 R] /SA [30 0 R] >>",
+        ),
+        pdf_dict_obj(
+            41,
+            0,
+            "<< /Type /3DView /XN (ReviewView) /IN (ReviewView) /C2W [1 0 0 0 1 0 0 0 1 80 0 100] /CO 100 /P << /Subtype /P /FOV 0.7853981633974483 >> /NA [22 0 R 23 0 R] /SA [31 0 R] >>",
+        ),
+        pdf_dict_obj(
+            50,
+            0,
+            "<< /Type /Annot /Subtype /3D /NM (ReviewAnnot) /3DD 10 0 R /3DA << /A /PO /D /PI /TB true /NP false >> /3DV 40 0 R /3DVA [40 0 R 41 0 R] >>",
+        ),
+        pdf_dict_obj(
+            60,
+            0,
+            "<< /Type /Annot /Subtype /FreeText /NM (CalloutCopy1) /Contents (POS 0.1 A B) /3DV 40 0 R /3DNode 20 0 R >>",
+        ),
+    ]
 }

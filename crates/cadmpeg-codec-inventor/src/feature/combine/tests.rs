@@ -103,3 +103,15 @@ fn combine_propagates_result_and_feature_entity_refusals() {
         ));
     }
 }
+
+#[test]
+fn combine_refuses_empty_tools_collection() {
+    let source = test_feature(0, 4, &[(0, 1), (1, 2), (2, 3), (3, 4)]);
+    let properties = properties(&[6], &[], 3, false);
+    assert!(stated(&source, |index| {
+        properties
+            .iter()
+            .find(|p| p.identity.record_ordinal + 1 == index)
+    })
+    .is_err());
+}

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Required operation-reference indices with their exact token encoding.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Encoding {
@@ -26,29 +27,37 @@ impl ReferenceIndexToken {
     }
 
     pub(super) fn read_feature(bytes: &[u8]) -> Option<Self> {
-        match bytes {
-            [value @ 0..=0x7f, ..] => Some(Self(Encoding::Direct(*value), 1)),
-            [high @ 0x80..=0x8f, low, ..] => Some(Self(Encoding::Compact([*high, *low]), 2)),
-            [0x90, high, low, ..] => Some(Self(Encoding::Word([0x90, *high, *low]), 3)),
-            _ => None,
+        let &first = bytes.first()?;
+        if !matches!(first, 0x00..=0x90) {
+            return None;
         }
+        let width = super::state_index::index_token_width(first)?;
+        let raw = bytes.get(..width)?;
+        let encoding = match raw {
+            [value] => Encoding::Direct(*value),
+            [high, low] => Encoding::Compact([*high, *low]),
+            [0x90, high, low] => Encoding::Word([0x90, *high, *low]),
+            _ => return None,
+        };
+        Some(Self(encoding, u8::try_from(width).ok()?))
     }
 
     pub(crate) fn from_wire(value: u32, raw: &[u8]) -> Result<Self, &'static str> {
-        let token = Self::read_payload(raw)
+        let tok = Self::read_payload(raw)
             .or_else(|| Self::read_feature(raw))
-            .filter(|token| token.raw().len() == raw.len())
-            .ok_or("raw_object_index: invalid required reference token")?;
-        if token.value() != value {
-            return Err("object_index disagrees with raw_object_index");
-        }
-        Ok(token)
+            .filter(|t| t.raw().len() == raw.len());
+        super::check_wire(
+            tok,
+            |t| t.value() == value,
+            "raw_object_index: invalid required reference token",
+            "object_index disagrees with raw_object_index",
+        )
     }
 
     pub(crate) fn value(self) -> u32 {
         match self.0 {
             Encoding::Direct(value) | Encoding::PayloadByte([_, value]) => u32::from(value),
-            Encoding::Compact([high, low]) => (u32::from(high - 0x80) << 8) | u32::from(low),
+            Encoding::Compact([high, low]) => (u32::from(high & 0x0f) << 8) | u32::from(low),
             Encoding::Word([_, high, low]) | Encoding::PayloadWord([_, high, low]) => {
                 (u32::from(high) << 8) | u32::from(low)
             }
@@ -99,11 +108,12 @@ impl FeatureReferenceToken {
     }
 
     pub(crate) fn from_wire(value: u32, raw: &[u8]) -> Result<Self, &'static str> {
-        let token = Self::read(raw).ok_or("raw_object_index: invalid feature reference token")?;
-        if token.raw().len() != raw.len() || token.value() != value {
-            return Err("object_index/raw_object_index: value or width mismatch");
-        }
-        Ok(token)
+        super::check_wire(
+            Self::read(raw),
+            |t| t.raw().len() == raw.len() && t.value() == value,
+            "raw_object_index: invalid feature reference token",
+            "object_index/raw_object_index: value or width mismatch",
+        )
     }
 
     pub(crate) fn value(self) -> u32 {
@@ -141,11 +151,12 @@ impl CanonicalFeatureReferenceToken {
     }
 
     pub(crate) fn from_wire(value: u32, raw: &[u8]) -> Result<Self, &'static str> {
-        let token = Self::read(raw).ok_or("invalid canonical feature reference token")?;
-        if token.raw().len() != raw.len() || token.value() != value {
-            return Err("object_index/raw_object_index: value or width mismatch");
-        }
-        Ok(token)
+        super::check_wire(
+            Self::read(raw),
+            |t| t.raw().len() == raw.len() && t.value() == value,
+            "invalid canonical feature reference token",
+            "object_index/raw_object_index: value or width mismatch",
+        )
     }
 
     pub(crate) fn value(self) -> u32 {
@@ -171,11 +182,12 @@ impl PayloadIndexToken {
     }
 
     pub(crate) fn from_wire(value: u32, raw: &[u8]) -> Result<Self, &'static str> {
-        let token = Self::read(raw).ok_or("raw_object_index: invalid payload reference token")?;
-        if token.raw().len() != raw.len() || token.value() != value {
-            return Err("object_index/raw_object_index: value or width mismatch");
-        }
-        Ok(token)
+        super::check_wire(
+            Self::read(raw),
+            |t| t.raw().len() == raw.len() && t.value() == value,
+            "raw_object_index: invalid payload reference token",
+            "object_index/raw_object_index: value or width mismatch",
+        )
     }
 
     pub(crate) fn value(self) -> u32 {
@@ -236,7 +248,7 @@ impl TryFrom<ReferenceIndexWire> for PayloadIndexToken {
     }
 }
 
-pub(super) fn checked_token_frame_end<'a>(
+pub(crate) fn checked_token_frame_end<'a>(
     offset: u64,
     fixed_bytes: u64,
     tokens: impl IntoIterator<Item = Option<&'a PayloadIndexToken>>,
@@ -244,31 +256,16 @@ pub(super) fn checked_token_frame_end<'a>(
 ) -> Result<u64, &'static str> {
     let width = tokens
         .into_iter()
-        .map(|token| {
-            token.map_or(1, |token| {
+        .try_fold(0_u64, |total, token| {
+            total.checked_add(token.map_or(1, |token| {
                 cadmpeg_core::decode::u64_from_index(token.raw().len())
-            })
+            }))
         })
-        .sum::<u64>();
+        .ok_or(err)?;
     offset
         .checked_add(fixed_bytes)
         .and_then(|end| end.checked_add(width))
         .ok_or(err)
-}
-
-pub(super) fn located_tokens<const N: usize>(
-    tokens: &[PayloadIndexToken; N],
-    start: u64,
-    mut advance_before: impl FnMut(usize, u64) -> u64,
-) -> [(PayloadIndexToken, u64); N] {
-    let mut at = start;
-    std::array::from_fn(|slot| {
-        at = advance_before(slot, at);
-        let offset = at;
-        let token = tokens[slot];
-        at += cadmpeg_core::decode::u64_from_index(token.raw().len());
-        (token, offset)
-    })
 }
 
 pub(super) fn token_offsets<T>(
@@ -276,22 +273,17 @@ pub(super) fn token_offsets<T>(
     start: u64,
     width: fn(&T) -> usize,
 ) -> impl Iterator<Item = u64> + Clone + '_ {
-    let mut at = start;
-    items.iter().map(move |item| {
-        let offset = at;
-        at += cadmpeg_core::decode::u64_from_index(width(item));
-        offset
-    })
+    super::compact::positioned_compact_stream(items, start, width, |_, offset| offset)
 }
 
-pub(super) fn relocate_token_field(
+pub(super) fn relocate_token_field<'a>(
     origin: u64,
     base: u64,
     fixed_bytes: u64,
-    tokens: &[PayloadIndexToken],
+    tokens: impl IntoIterator<Item = Option<&'a PayloadIndexToken>>,
 ) -> Option<u64> {
     let origin = base.checked_add(origin)?;
-    checked_token_frame_end(origin, fixed_bytes, tokens.iter().map(Some), "").ok()?;
+    checked_token_frame_end(origin, fixed_bytes, tokens, "").ok()?;
     Some(origin)
 }
 

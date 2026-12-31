@@ -5,7 +5,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::test_support::design::{document, id, parameter};
 
 use super::super::fixture::{arrangement, assert_no_design_finding, design_findings};
-use cadmpeg_ir::appearance::AppearancePrecedence;
+use cadmpeg_ir::design::configuration::AppearancePrecedence;
 use cadmpeg_ir::design::configuration::{
     ArrangementAppearance, ArrangementKind, FeatureStateOverride, InstanceAppearance,
     MaterialOverride, MaterialRef, Publication,
@@ -16,7 +16,7 @@ use cadmpeg_ir::design::ops::surface::{MeshFeature, MeshKind};
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterOwner};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::{Anchor, OccurrencePath, Picks, Selection};
-use cadmpeg_ir::design::units::ValueKind;
+use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::Severity;
 
@@ -190,4 +190,102 @@ fn a_publication_names_a_design_scope() {
         "test:design:publication#face",
         "test:design:definition#missing",
     );
+}
+
+#[test]
+fn a_duplicate_increment_error_does_not_suppress_dangling_reference() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::ops::body::{Pattern, PatternInstances, PatternSeeds};
+    use cadmpeg_ir::design::ops::shared::{
+        Increment, LinearLayout, LinearRun, PatternLayout, PatternRun, Spacing,
+    };
+    use cadmpeg_ir::design::selection::Picks;
+    let mut ir = document();
+    let missing: cadmpeg_ir::design::ids::ParameterId = id("parameter", "missing");
+    let run = PatternRun {
+        increments: vec![
+            Increment::new(missing.clone()),
+            Increment::new(missing.clone()),
+        ],
+        ..PatternRun::new(
+            Spacing::Pitch {
+                count: Some(Dimension::Literal(2)),
+                pitch: Some(Dimension::Literal(
+                    cadmpeg_ir::scalar::Length::new(1.0).unwrap(),
+                )),
+            },
+            None,
+        )
+    };
+    let pattern = Pattern::new(
+        PatternSeeds::Features {
+            features: Selection::new(Anchor::Input, Picks::Unread),
+            method: None,
+        },
+        PatternLayout::Linear(LinearLayout::new(LinearRun {
+            direction: cadmpeg_ir::test_support::unsolved_construction(),
+            run,
+        })),
+        PatternInstances::Implicit(Vec::new()),
+    );
+    ir.design.features[0].definition.operation = FeatureOperation::Pattern(Box::new(pattern));
+    let found = design_findings(&ir);
+    assert!(
+        found
+            .iter()
+            .any(|f| f.rule.as_str() == "design.increment-parameter-appears-twice-one-run"),
+        "{found:#?}"
+    );
+    assert!(
+        found.iter().any(|f| {
+            f.rule.as_str() == "design.reference-names-no-record"
+                && f.message.contains("test:design:parameter#missing")
+        }),
+        "dangling reference was suppressed by unrelated error message: {found:#?}"
+    );
+}
+
+/// The records that `design.reference-names-no-record` reports for the first
+/// parameter, read from the text that prints them.
+fn dangling_records_of_the_first_parameter(ir: &CadIr) -> Vec<String> {
+    let owner = ir.design.parameters[0].id.as_str();
+    design_findings(ir)
+        .into_iter()
+        .filter(|finding| {
+            finding.rule.as_str() == "design.reference-names-no-record"
+                && finding.entity.as_deref() == Some(owner)
+        })
+        .map(|finding| finding.message)
+        .collect()
+}
+
+#[test]
+fn an_owner_that_a_rule_reports_missing_is_reported_once() {
+    let mut ir = document();
+    ir.design
+        .parameters
+        .push(parameter("width", ValueKind::Quantity(Quantity::LENGTH)));
+    ir.design.parameters[0].owner = Some(ParameterOwner::Feature(id("feature", "missing")));
+    assert_eq!(
+        dangling_records_of_the_first_parameter(&ir),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn a_missing_scope_is_reported_beside_an_owner_outside_that_scope() {
+    let mut ir = document();
+    ir.design
+        .parameters
+        .push(parameter("width", ValueKind::Quantity(Quantity::LENGTH)));
+    ir.design.parameters[0].owner = Some(ParameterOwner::Feature(id("feature", "extrude")));
+    ir.design.parameters[0].scope = id("definition", "missing");
+    let found = design_findings(&ir);
+    assert!(
+        found
+            .iter()
+            .any(|finding| finding.rule.as_str() == "design.parameter-owner-no-feature-scope"),
+        "{found:#?}"
+    );
+    assert_eq!(dangling_records_of_the_first_parameter(&ir).len(), 1);
 }

@@ -107,7 +107,7 @@ fn moved_first_point(result: &EditableDecodeResult) -> cadmpeg_ir::document::Cad
     let mut edited = result.ir().clone();
     let moved = edited.geometry.points[0].position().get();
     edited.geometry.points[0].set_position(
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             moved.x + 1.0,
             moved.y,
             moved.z,
@@ -190,9 +190,9 @@ fn native_validation_skips_design_intent_links_after_a_contained_failure() {
 
     let mut unmarked = contained.ir().clone();
     f3d_native_mut(&mut unmarked).design_intent_failures.clear();
-    assert!(native_findings(&unmarked)
-        .iter()
-        .any(|message| message == "Fusion Design parameter scope has an invalid paired frame"));
+    assert!(native_findings(&unmarked).iter().any(|message| {
+        message.starts_with("Fusion Design parameter scope has an invalid paired frame")
+    }));
 
     let full = decode(source);
     assert_eq!(native_findings(full.ir()), Vec::<String>::new());
@@ -266,10 +266,10 @@ fn with_unread_primary_header() -> Vec<u8> {
     use std::io::Write;
     let source = SKETCH_CONSTRAINTS.to_vec();
     let mut bulk = Vec::new();
-    crate::test_support::lp_ascii(&mut bulk, "bad");
+    cadmpeg_test_support::bytes::push_lp(&mut bulk, "bad");
     bulk.extend_from_slice(&41u32.to_le_bytes());
     let sibling_start = bulk.len();
-    crate::test_support::lp_ascii(&mut bulk, "256");
+    cadmpeg_test_support::bytes::push_lp(&mut bulk, "256");
     bulk.extend_from_slice(&42u32.to_le_bytes());
     let meta = crate::test_support::streams_fixture::design_metastream_with_records(
         &[(
@@ -539,4 +539,50 @@ fn a_failing_body_reference_tail_record_drops_only_that_record() {
     let _failure = F3dCodec
         .decode(&mut Cursor::new(&mutated), &options)
         .expect_err("a pinned decode refuses the unreadable design record");
+}
+
+#[test]
+fn a_design_stream_with_an_unread_record_index_costs_only_that_stream() {
+    use crate::test_support::empty_attribute_occurrences::{
+        grounded_local_component_design, Grounding,
+    };
+    use crate::test_support::streams_fixture::design_metastream_with_records;
+    let (bulk, readable) = grounded_local_component_design(Grounding {
+        to_parent: &[401],
+        item_type: "54F9ACE8-B5B8-4A6E-B582-64F629511DE4",
+        pin: None,
+    });
+    let archive = |offset| {
+        crate::test_support::body_map_fixture::f3d_with_breps_design_and_assets(
+            &[(
+                "BREP.synthetic.smbh",
+                &synthetic_geometry_with_history_smbh(),
+            )],
+            &bulk,
+            &readable,
+            &[
+                (
+                    "FusionAssetName[Active]/FusionDesignSegmentType2/BulkStream.dat",
+                    &[0; 32],
+                ),
+                (
+                    "FusionAssetName[Active]/FusionDesignSegmentType2/MetaStream.dat",
+                    &design_metastream_with_records(&[], &[(100, offset)]),
+                ),
+            ],
+        )
+    };
+    let whole = decode(archive(0));
+    let result = decode(archive(4096));
+    assert!(!whole.ir().design.features.is_empty());
+    assert_eq!(result.ir().design.features, whole.ir().design.features);
+    assert_eq!(result.ir().geometry.bodies, whole.ir().geometry.bodies);
+    let losses = &result.report().losses;
+    assert!(!losses.iter().any(design_intent_dropped), "{losses:#?}");
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.message.contains("FusionDesignSegmentType2")),
+        "{losses:#?}"
+    );
 }

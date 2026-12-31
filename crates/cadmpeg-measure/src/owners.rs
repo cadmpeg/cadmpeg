@@ -9,7 +9,7 @@ use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{BodyId, ShellId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::topology::body_reach::{BodyIndex, UsedRecord};
+use cadmpeg_ir::queries::body_reach::{BodyIndex, UsedRecord};
 use cadmpeg_ir::topology::owners::BodyOwners;
 use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Shell, Vertex};
 use cadmpeg_ir::CadIr;

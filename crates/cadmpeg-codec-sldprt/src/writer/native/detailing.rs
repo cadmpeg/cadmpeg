@@ -4,6 +4,8 @@
 //! open item EV-19): byte runs, `CString` values, the unit names and
 //! `moLengthUserUnits_c` objects, in stream order.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Detail {
     /// A byte run whose fields `sldprt.md` does not lay out (EV-19); written
@@ -19,14 +21,24 @@ use Detail::{LengthUnit, Run, Text, UnitNames};
 
 const UNIT_NAMES: [&str; 10] = ["m", "mm", "cm", "km", "um", "μm", "nm", "s", "Hz", "Pa"];
 
+const ZERO_RUNS: (usize, usize) = {
+    let mut count = 0_usize;
+    let mut bytes = 0_usize;
+    let mut index = 0_usize;
+    while index < DETAILING_14000.len() {
+        if let Run(length) = DETAILING_14000[index] {
+            if length > 0 {
+                count += 1;
+                bytes += length;
+            }
+        }
+        index += 1;
+    }
+    (count, bytes)
+};
+
 pub(super) fn zero_runs() -> (usize, usize) {
-    DETAILING_14000
-        .iter()
-        .filter_map(|detail| match *detail {
-            Run(length) if length > 0 => Some(length),
-            _ => None,
-        })
-        .fold((0, 0), |(count, bytes), length| (count + 1, bytes + length))
+    ZERO_RUNS
 }
 
 /// The settings of a part of `swVersion` 14000.

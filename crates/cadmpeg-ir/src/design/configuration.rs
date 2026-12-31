@@ -24,8 +24,8 @@ use super::program::{ParameterProgram, ProgramBody, Statement};
 use super::refs::ConfigurationRef;
 use super::selection::{OccurrencePath, Picked, SetSelection};
 use crate::design::ids::{ConfigurationId, FeatureId, ParameterId};
+use crate::design::nested_override::{NestedOverride, RepresentationRef};
 use crate::ids::{AppearanceId, Identity, OccurrenceId, PhysicalMaterialId, ProductDefinitionId};
-use crate::products::{NestedOverride, RepresentationRef};
 use crate::scalar::Fraction;
 use crate::transform::Transform;
 
@@ -370,6 +370,63 @@ pub struct Overrides {
     pub definitions: BTreeMap<ProductDefinitionId, DefinitionOverride>,
 }
 
+impl Overrides {
+    /// What each of `levels`, nearest first, states for the feature (§5.11).
+    pub fn feature_states<'a>(
+        levels: impl Iterator<Item = &'a Self> + Clone,
+        feature: &'a FeatureId,
+    ) -> impl Iterator<Item = &'a FeatureStateOverride> + Clone {
+        levels.filter_map(move |level| level.features.get(feature))
+    }
+}
+
+/// The override of the parameter at the nearest of `levels` that states one.
+#[must_use]
+pub fn nearest_parameter<'a>(
+    levels: impl IntoIterator<Item = &'a BTreeMap<ParameterId, ParameterOverride>>,
+    parameter: &ParameterId,
+) -> Option<&'a ParameterOverride> {
+    levels.into_iter().find_map(|level| level.get(parameter))
+}
+
+/// The expression of the nearest of `levels` whose override of the parameter
+/// states one.
+#[doc(hidden)]
+#[must_use]
+pub fn nearest_expression<'a>(
+    levels: impl IntoIterator<Item = &'a BTreeMap<ParameterId, ParameterOverride>>,
+    parameter: &ParameterId,
+) -> Option<&'a Expression> {
+    levels
+        .into_iter()
+        .find_map(|level| level.get(parameter)?.expression.as_ref())
+}
+
+/// Where a parameter's cache finds the records it reads.
+#[doc(hidden)]
+pub trait ParameterLookup<'a> {
+    fn parameter(&self, id: &ParameterId) -> Option<&'a DesignParameter>;
+
+    fn program(&self, id: &ParameterProgramId) -> Option<&'a ParameterProgram>;
+
+    /// The cache of `record` under the parameter overrides `levels`, nearest
+    /// first, where `stated` says what the levels state (§5.13).
+    fn cache_over(
+        &self,
+        record: &'a DesignParameter,
+        levels: impl Iterator<Item = &'a BTreeMap<ParameterId, ParameterOverride>> + Clone,
+        stated: Stated,
+    ) -> Option<&'a ParameterValue> {
+        ParameterCaches::new(
+            stated,
+            &|target| nearest_parameter(levels.clone(), target),
+            &|target| self.parameter(target),
+            &|program| self.program(program),
+        )
+        .of(record)
+    }
+}
+
 /// A configuration's own values of a definition's identity fields. A `None`
 /// field leaves the resolved value, and an absent `bom_properties` key leaves
 /// that property's resolved value.
@@ -561,6 +618,24 @@ pub struct OccurrenceOverride {
     pub nested: Vec<NestedOverride>,
 }
 
+impl OccurrenceOverride {
+    /// Visits the representation of this override and each nested override
+    /// that states one.
+    pub fn visit_representations<'a>(
+        &'a self,
+        mut visit: impl FnMut(Option<&'a OccurrencePath>, &'a RepresentationRef),
+    ) {
+        if let Some(shown) = &self.representation {
+            visit(None, shown);
+        }
+        for nested in &self.nested {
+            if let Some(shown) = &nested.representation {
+                visit(Some(&nested.path), shown);
+            }
+        }
+    }
+}
+
 /// A material that overrides the base material in a configuration.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -739,6 +814,31 @@ pub struct ArrangementAppearance {
     pub transparency: Option<Fraction>,
 }
 
+/// How an appearance stated in one definition stands against what the
+/// definitions it places state for the entities under its target.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    cadmpeg_derive::DeserializeName,
+)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[derive(cadmpeg_derive::Identities)]
+pub enum AppearancePrecedence {
+    /// The appearance holds over everything the placed definitions state.
+    Outer,
+    /// The appearance holds over what the placed definitions state on its
+    /// own target or a farther one, and under what they state on a nearer one.
+    Nearest,
+}
+
 /// The appearance an arrangement sets on an instance, and how it stands
 /// against what the instance's prototype states (§5.11, §8).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -749,7 +849,7 @@ pub struct InstanceAppearance {
     /// The appearance.
     pub appearance: AppearanceId,
     /// How the appearance stands against what the prototype states.
-    pub precedence: crate::appearance::AppearancePrecedence,
+    pub precedence: crate::design::configuration::AppearancePrecedence,
 }
 
 /// A move of the instances it lists in an arrangement: a `Translate` or

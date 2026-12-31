@@ -5,11 +5,11 @@ use proptest::{prop_assert_eq, proptest};
 use super::Homogeneous;
 use crate::eval::admission::{EvaluationAdmission, EvaluationRefusal};
 use crate::eval::decode::Scratch;
-use crate::units::FinitePoint3;
+use crate::scalar::FinitePoint3;
 
 mod separate_traversals;
 
-fn weight_sum(weight: Option<crate::math::sum::ScaledValue>) -> Homogeneous {
+fn weight_sum(weight: Option<crate::scalar::sum::ScaledValue>) -> Homogeneous {
     Homogeneous {
         values: [None, None, None, weight],
         constant: [None; 3],
@@ -20,7 +20,7 @@ fn weight_sum(weight: Option<crate::math::sum::ScaledValue>) -> Homogeneous {
 fn homogeneous_weights_preserve_early_missing_and_empty_input() {
     let missing = [
         weight_sum(None),
-        weight_sum(crate::math::sum::scaled_finite(1.0)),
+        weight_sum(crate::scalar::sum::scaled_finite(1.0)),
     ];
     for (values, expected) in [(&missing[..], None), (&[][..], Some(Vec::<f64>::new()))] {
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
@@ -34,7 +34,7 @@ fn homogeneous_weights_preserve_early_missing_and_empty_input() {
 fn homogeneous_sum_projects_unit_weight_poles_and_keeps_exact_cancellation() {
     use super::finite_lanes;
     use crate::math::Point3;
-    use crate::units::FinitePoint3;
+    use crate::scalar::FinitePoint3;
     for (points, expected) in [
         (
             [
@@ -76,7 +76,7 @@ fn homogeneous_sum_projects_unit_weight_poles_and_keeps_exact_cancellation() {
 
 #[test]
 fn homogeneous_weights_rescale_the_net_when_a_weight_leaves_the_normal_range() {
-    use crate::math::sum::scaled_finite;
+    use crate::scalar::sum::scaled_finite;
     let normal = [
         weight_sum(scaled_finite(1.0)),
         weight_sum(scaled_finite(2.0)),
@@ -276,7 +276,7 @@ proptest! {
 
 #[test]
 fn project_with_subtract_matches_exact_across_normal_and_cancelling_inputs() {
-    use crate::math::sum::{scaled_finite, ExactSignedSum};
+    use crate::scalar::sum::{scaled_finite, ExactSignedSum};
     use crate::scalar::FiniteReal;
 
     let real = |v: f64| FiniteReal::new(v).expect("finite");

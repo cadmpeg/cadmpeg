@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The scopes that produce the bodies a feature names in its input state.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::insert_unique;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -9,8 +11,6 @@ use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::states::{
     effective_scope_previous_history_state_id, scope_state_pair,
 };
-#[cfg(test)]
-use cadmpeg_f3d_native::history_records::states::{inserts_body, updates_body};
 use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistory};
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::native::F3dNative;
@@ -244,7 +244,11 @@ impl<'a> BodyProducerIndex<'a> {
         let hid = history.id.as_str();
         let states = self.oldest_first.get(hid)?;
         let end = effective_scope_previous_history_state_id(scope, std::slice::from_ref(history))
-            .and_then(|previous| self.state_pos.get(&(hid, previous)).map(|&pos| pos + 1))
+            .and_then(|previous| {
+                self.state_pos
+                    .get(&(hid, previous))
+                    .and_then(|&pos| pos.checked_add(1))
+            })
             .or_else(|| self.state_pos.get(&(hid, result)).copied())?;
         let writers = self.writers_in_history.get(&(hid, slot))?;
         let idx = writers.partition_point(|&pos| pos < end);
@@ -347,14 +351,19 @@ impl<'a> BodyProducerIndex<'a> {
                     .get(&(stream, node.creating_scope_record_index))
                     .copied()?;
                 (graph.history_id(creator) == Some(history.id.as_str())).then_some(())?;
-                created_body(
+                match inserted_bodies(
                     history,
                     creator.history_state_id()?,
                     effective_scope_previous_history_state_id(
                         creator,
                         std::slice::from_ref(history),
                     ),
-                )
+                )?
+                .as_slice()
+                {
+                    [slot] => Some(*slot),
+                    _ => None,
+                }
             }));
         }
         if combine.is_none() && scope.kind() != DesignFeatureKind::Move {
@@ -397,145 +406,16 @@ impl<'a> BodyProducerIndex<'a> {
 pub(crate) fn read<'a>(
     native: &'a F3dNative,
     graph: &ScopeHistoryGraph<'_>,
-    scope: &DesignParameterScope,
+    scope: &'a DesignParameterScope,
 ) -> Vec<&'a DesignParameterScope> {
-    let stream = native_stream(&scope.id);
-    let kind = scope.kind();
-    let history = graph
-        .history_id(scope)
-        .and_then(|id| native.asm_histories.iter().find(|history| history.id == id));
-    let mut produced = Vec::new();
-    for slot in slots(native, graph, scope, history) {
-        let written = history.and_then(|history| {
-            state_scope(native, graph, history, last_writer(history, scope, slot)?)
-        });
-        let inserted = history
-            .and_then(|history| state_scope(native, graph, history, inserter([history], slot)?));
-        let anywhere = || {
-            let state = inserter(&native.asm_histories, slot)?;
-            let mut scopes = native.design_parameter_scopes.iter().filter(|scope| {
-                native_stream(&scope.id) == stream
-                    && graph.history_id(scope).map_or_else(
-                        || scope.history_state_id() == Some(state),
-                        |id| {
-                            native.asm_histories.iter().any(|history| {
-                                history.id == id
-                                    && history
-                                        .states()
-                                        .iter()
-                                        .any(|row| row.state_id == state && inserts_body(row, slot))
-                                    && scope_owns_state(scope, history, state)
-                            })
-                        },
-                    )
-            });
-            let mut exact = scopes
-                .clone()
-                .filter(|scope| scope.history_state_id() == Some(state));
-            if let Some(found) = exact.next() {
-                return exact.next().is_none().then_some(found);
-            }
-            let found = scopes.next()?;
-            scopes.next().is_none().then_some(found)
-        };
-        match kind {
-            DesignFeatureKind::Combine => produced.extend(written.or(inserted)),
-            DesignFeatureKind::Move | DesignFeatureKind::ReverseNormal => {
-                produced.extend(written.into_iter().chain(inserted));
-            }
-            _ => produced.extend(written.into_iter().chain(inserted.or_else(anywhere))),
-        }
-    }
-    let created = scope
-        .combine_operation()
-        .into_iter()
-        .flat_map(|operation| operation.tools.iter())
-        .filter_map(|tool| creator(native, stream, tool.body_node?.creating_scope_record_index));
-    produced.extend(created);
-    produced
+    BodyProducerIndex::new(native, graph).read(native, graph, scope)
 }
 
-#[cfg(test)]
-fn creator<'a>(
-    native: &'a F3dNative,
-    stream: Option<&str>,
-    record: u32,
-) -> Option<&'a DesignParameterScope> {
-    native
-        .design_parameter_scopes
-        .iter()
-        .find(|scope| scope.record_index == record && native_stream(&scope.id) == stream)
-}
-
-#[cfg(test)]
-fn slots(
-    native: &F3dNative,
-    graph: &ScopeHistoryGraph<'_>,
-    scope: &DesignParameterScope,
-    history: Option<&AsmHistory>,
-) -> BTreeSet<i64> {
-    let stream = native_stream(&scope.id);
-    let mut slots = native
-        .design_body_recipe_operands
-        .iter()
-        .filter(|operand| {
-            operand.scope_record_index == scope.record_index && native_stream(&operand.id) == stream
-        })
-        .filter_map(|operand| operand.resolved_body_slot)
-        .collect::<BTreeSet<_>>();
-    let combine = scope.combine_operation();
-    if let Some((operation, history)) = combine
-        .filter(|operation| operation.form == DesignCombineForm::OperandLists)
-        .zip(history)
-    {
-        let nodes = operation.tools.iter().map(|tool| tool.body_node);
-        let nodes = nodes.chain([operation.target_body_node]).flatten();
-        slots.extend(nodes.filter_map(|node| {
-            let creator = creator(native, stream, node.creating_scope_record_index)?;
-            (graph.history_id(creator) == Some(history.id.as_str())).then_some(())?;
-            created_body(
-                history,
-                creator.history_state_id()?,
-                effective_scope_previous_history_state_id(creator, std::slice::from_ref(history)),
-            )
-        }));
-    }
-    if combine.is_none() && scope.kind() != DesignFeatureKind::Move {
-        return slots;
-    }
-    let histories = history.map_or(&native.asm_histories[..], std::slice::from_ref);
-    let Some((history, state, previous)) = scope_state_pair(scope, histories) else {
-        return slots;
-    };
-    let previous = previous.state_id;
-    let Some(operation) = combine else {
-        slots.extend(singleton_body_revision_across_state_chain(
-            history, state, previous,
-        ));
-        return slots;
-    };
-    let target = singleton_revised_input_body_across_state_chain(history, state, previous);
-    slots.extend(target);
-    let tools = operation
-        .tools
-        .iter()
-        .map(|tool| tool.record_index)
-        .collect::<Vec<_>>();
-    let family = stream.zip(target).and_then(|(stream, target)| {
-        combine_recipe_family_tool_slots(
-            (stream, scope.record_index),
-            &tools,
-            previous,
-            target,
-            &native.design_body_recipe_operands,
-            &native.construction_recipes,
-        )
-    });
-    slots.extend(family.into_iter().flatten());
-    slots
-}
-
-fn created_body(history: &AsmHistory, state: i64, previous: Option<i64>) -> Option<i64> {
+pub(super) fn inserted_bodies(
+    history: &AsmHistory,
+    state: i64,
+    previous: Option<i64>,
+) -> Option<Vec<i64>> {
     let chain = previous.and_then(|previous| {
         super::output_chain::OutputChain::resolve(
             std::slice::from_ref(history),
@@ -550,10 +430,7 @@ fn created_body(history: &AsmHistory, state: i64, previous: Option<i64>) -> Opti
         if matches.next().is_some() {
             return None;
         }
-        return match row.transition.as_ref()?.topology.bodies.inserted.as_slice() {
-            [slot] => Some(*slot),
-            _ => None,
-        };
+        return Some(row.transition.as_ref()?.topology.bodies.inserted.clone());
     };
     let outputs = history
         .states()
@@ -567,84 +444,7 @@ fn created_body(history: &AsmHistory, state: i64, previous: Option<i64>) -> Opti
             )
         })
         .collect::<cadmpeg_f3d_native::history_records::fast_map::FastMap<_, _>>();
-    match chain.outputs(&outputs)?.as_slice() {
-        [slot] => Some(*slot),
-        _ => None,
-    }
-}
-
-#[cfg(test)]
-fn inserter<'a>(histories: impl IntoIterator<Item = &'a AsmHistory>, slot: i64) -> Option<i64> {
-    let mut states = histories
-        .into_iter()
-        .flat_map(AsmHistory::states)
-        .filter(|state| inserts_body(state, slot));
-    let state = states.next()?;
-    states.next().is_none().then_some(state.state_id)
-}
-
-#[cfg(test)]
-fn last_writer(history: &AsmHistory, scope: &DesignParameterScope, slot: i64) -> Option<i64> {
-    let result = scope.history_state_id()?;
-    let states = history
-        .states_oldest_first()?
-        .into_iter()
-        .filter_map(|state| history.states().get(state))
-        .collect::<Vec<_>>();
-    let end = effective_scope_previous_history_state_id(scope, std::slice::from_ref(history))
-        .and_then(|previous| {
-            states
-                .iter()
-                .position(|state| state.state_id == previous)
-                .map(|index| index + 1)
-        })
-        .or_else(|| states.iter().position(|state| state.state_id == result))?;
-    states[..end]
-        .iter()
-        .rev()
-        .find(|state| inserts_body(state, slot) || updates_body(state, slot))
-        .map(|state| state.state_id)
-}
-
-#[cfg(test)]
-fn scope_owns_state(scope: &DesignParameterScope, history: &AsmHistory, state: i64) -> bool {
-    let Some(result) = scope.history_state_id() else {
-        return false;
-    };
-    if result == state {
-        return true;
-    }
-    effective_scope_previous_history_state_id(scope, std::slice::from_ref(history))
-        .and_then(|previous| {
-            super::output_chain::OutputChain::resolve(
-                std::slice::from_ref(history),
-                result,
-                previous,
-                Some(&history.id),
-            )
-        })
-        .is_some_and(|chain| chain.states.contains(&state))
-}
-
-#[cfg(test)]
-fn state_scope<'a>(
-    native: &'a F3dNative,
-    graph: &ScopeHistoryGraph<'_>,
-    history: &AsmHistory,
-    state: i64,
-) -> Option<&'a DesignParameterScope> {
-    let mut scopes = native.design_parameter_scopes.iter().filter(|scope| {
-        graph.history_id(scope) == Some(history.id.as_str())
-            && scope_owns_state(scope, history, state)
-    });
-    let mut exact = scopes
-        .clone()
-        .filter(|scope| scope.history_state_id() == Some(state));
-    if let Some(scope) = exact.next() {
-        return exact.next().is_none().then_some(scope);
-    }
-    let scope = scopes.next()?;
-    scopes.next().is_none().then_some(scope)
+    chain.outputs(&outputs)
 }
 
 pub(super) fn combine_recipe_family_tool_slots(

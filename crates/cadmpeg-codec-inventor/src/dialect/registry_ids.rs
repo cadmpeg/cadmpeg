@@ -14,5 +14,9 @@ pub(crate) const FORMAT: &str = "inventor";
 /// Registry-owned dialect id `inventor:cfb3-rse31-meta8`.
 pub(crate) const INVENTOR_CFB3_RSE31_META8: DialectId =
     cadmpeg_core::dialect_id!("inventor:cfb3-rse31-meta8");
+/// Registry-owned dialect id `inventor:idw`.
+pub(crate) const INVENTOR_IDW: DialectId = cadmpeg_core::dialect_id!("inventor:idw");
+/// Registry-owned dialect id `inventor:ipn`.
+pub(crate) const INVENTOR_IPN: DialectId = cadmpeg_core::dialect_id!("inventor:ipn");
 /// Registry-owned dialect id `inventor:unknown`.
 pub(crate) const INVENTOR_UNKNOWN: DialectId = cadmpeg_core::dialect_id!("inventor:unknown");

@@ -119,7 +119,7 @@ mod tests {
     use cadmpeg_ir::design::names::{GenerationRole, NameKind, TopoName};
     use cadmpeg_ir::design::options::NativeOption;
     use cadmpeg_ir::design::selection::{PickTarget, SetSelection};
-    use cadmpeg_ir::units::UnitVector3;
+    use cadmpeg_ir::scalar::UnitVector3;
     use cadmpeg_test_support::design;
 
     #[test]

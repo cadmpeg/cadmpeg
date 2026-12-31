@@ -17,10 +17,10 @@ use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::hash::digest::Sha256Digest;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
-use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::container::{self, EntryContent};
@@ -28,7 +28,7 @@ use crate::loss::NxLossCode;
 use crate::native::operation::History;
 use crate::native::TypedNative;
 use crate::parasolid;
-use crate::scan::{scan, Scan};
+use crate::scan::{scan, BodylessContent, Scan};
 
 mod build;
 mod current_bodies;
@@ -54,6 +54,7 @@ pub(crate) fn decode<'a>(
         .body
         .losses
         .extend(scan.container.deviation_losses());
+    decoded.body.losses.extend(scan.losses.iter().cloned());
     give_up_bounded_om_entries(ctx, &scan, &mut decoded)?;
     Ok(decoded)
 }
@@ -64,7 +65,7 @@ fn decode_scan(
     scan: &Scan<'_>,
     decode_digest: Sha256Digest,
 ) -> Result<Decoded, CodecError> {
-    let (classification, notes) = crate::scan_notes::summarize(scan)?;
+    let (classification, notes) = crate::scan_notes::summarize(scan, bodyless_content(scan))?;
     let (dialects, dialect_losses) = classification.into_report_parts();
 
     let mut admitted_entities = 0_u64;
@@ -203,7 +204,7 @@ fn decoded(
         ctx,
         cadmpeg_ir::ids::ProductDefinitionId::mint(design_v11::PART_ROOT)
             .map_err(CodecError::malformed)?,
-        cadmpeg_ir::products::ExternalDocument::default(),
+        cadmpeg_ir::ExternalDocument::default(),
     )? {
         let root = root.id.clone();
         ir.display_unresolved_meshes(&root);
@@ -231,12 +232,7 @@ fn give_up_bounded_om_entries(
     decoded: &mut Decoded,
 ) -> Result<(), CodecError> {
     for entry in scan.container.bounded_indexed_om_entries() {
-        let why = format!(
-            "The indexed object-model section search in {} reached its work bound of {}; \
-             its remaining sections were skipped.",
-            entry.name,
-            crate::om::MAX_INDEXED_SECTION_REGISTRY_WORK,
-        );
+        let why = container::indexed_om_search_bound_reason(&entry.name);
         let Some((offset, bytes)) = entry.payload_in(&scan.container.data) else {
             decoded
                 .body
@@ -244,8 +240,7 @@ fn give_up_bounded_om_entries(
                 .push(NxLossCode::SourceScanBounded.note(why));
             continue;
         };
-        let end = offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(bytes.len()))
+        let end = crate::om::checked_relocate(offset, bytes.len())
             .ok_or_else(|| CodecError::malformed("NX bounded OM entry span overflows"))?;
         let part = Part::at(
             "nx",
@@ -281,6 +276,7 @@ fn report_untransferred_streams(scan: &Scan, body: &mut DecodeBody, typed_native
     for entry in &scan.container.entries {
         let content = entry.content();
         if content.retains_opaque_payload_at(typed_native == TypedNative::ContainerOnly)
+            && entry.payload_in(&scan.container.data).is_some()
             && !(typed_native == TypedNative::Available
                 && content == EntryContent::SaveToggleInfo
                 && crate::native::toggle::has_complete_saved_toggle_stream(&scan.container))
@@ -349,6 +345,7 @@ fn build_metadata_ir(
             scan,
             &mut annotations,
             &mut unknowns,
+            &mut losses,
             TypedNative::ContainerOnly,
         )?;
     } else {
@@ -430,31 +427,52 @@ fn metadata_part_streams(
         .collect()
 }
 
+/// What a file without an inline Parasolid stream holds, or `None` for a file
+/// that has such a stream. External references that cannot be read count as
+/// those of an assembly.
+pub(crate) fn bodyless_content(scan: &Scan<'_>) -> Option<BodylessContent> {
+    if scan.has_parasolid() {
+        return None;
+    }
+    let container = &scan.container;
+    Some(if !container.has_external_references() {
+        BodylessContent::Unstated
+    } else if container.names_another_part() != Some(false) {
+        BodylessContent::Assembly
+    } else if selection::part_states_no_body(container) {
+        BodylessContent::Part
+    } else {
+        BodylessContent::Unstated
+    })
+}
+
 fn build_container_body(
     scan: &Scan,
     dialect_losses: Vec<LossNote>,
     notes: Vec<String>,
 ) -> cadmpeg_ir::codec::DecodeBody {
-    let assembly = scan.container.has_external_references() && !scan.has_parasolid();
-
-    let loss = if assembly {
-        NxLossCode::AssemblyComponentsExternal.note(
+    let content = bodyless_content(scan);
+    let loss = match content {
+        Some(BodylessContent::Assembly) => NxLossCode::AssemblyComponentsExternal.note(
             "No inline Parasolid geometry: this is an assembly .prt. Component geometry \
              lives in external child .prt files named in EXTREFSTREAM.",
-        )
-    } else {
-        NxLossCode::GeometryNotTransferred.note(
+        ),
+        Some(BodylessContent::Part) => NxLossCode::PartBodyless.note(
+            "The part has no body: its segment index has no body segment, its model section has \
+             no body record, and its external references name no other part.",
+        ),
+        Some(BodylessContent::Unstated) | None => NxLossCode::GeometryNotTransferred.note(
             "No B-rep geometry was transferred: no gate-passing analytic carrier was found \
                       in the embedded Parasolid streams (they may hold only B-spline/procedural \
                       geometry this codec does not yet type). The streams are preserved verbatim as \
                       unknown passthrough records.",
-        )
+        ),
     };
 
     let mut body = {
         let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
             cadmpeg_core::decode::DecodeDepth::Design,
-            false,
+            content == Some(BodylessContent::Part),
         ));
         body.notes = notes;
         body

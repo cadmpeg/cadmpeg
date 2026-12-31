@@ -7,10 +7,7 @@ use std::collections::BTreeMap;
 use super::{
     bore, bottom_edges, current, curve_bottom, hole, place, place_body, rib, ruled, turn_body, with,
 };
-use cadmpeg_ir::design::construction::{
-    kinds, Construction, ConstructionInput, FrameValue, InputReference, InputRole, Relation,
-    Subject,
-};
+use cadmpeg_ir::design::construction::{kinds, Construction, FrameValue};
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
 use cadmpeg_ir::design::refs::{EntityRef, Member};
 use cadmpeg_ir::design::selection::{
@@ -20,9 +17,9 @@ use cadmpeg_ir::design::selection::{
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::Occurrence;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
 
 const CENTER: &str = "design.circle-outline-center-off-entry-plane";
 const RIB: &str = "design.stiffening-rib-point-off-bend";
@@ -110,21 +107,12 @@ fn a_point_under_an_unknown_or_improper_container_placement_is_not_judged() {
 }
 
 fn on_vertex(vertex: EntityRef, at: Point3) -> Construction<kinds::Point> {
-    Construction {
-        inputs: vec![ConstructionInput {
-            role: Some(InputRole {
-                subject: Subject::Whole,
-                relation: Relation::Coincident,
-            }),
-            reference: Some(InputReference::Picks(current(vec![vertex]))),
-            ..ConstructionInput::new()
-        }],
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved: FinitePoint3::new(at),
-        resolved_in: BTreeMap::new(),
-    }
+    Construction::new(
+        vec![cadmpeg_ir::test_support::design::coincident_input(current(
+            vec![vertex],
+        ))],
+        FinitePoint3::new(at),
+    )
 }
 
 fn both(ir: &mut CadIr, position: impl Fn(Point3) -> Point3, rise: f64) -> [usize; 2] {
@@ -263,25 +251,19 @@ fn on_origin(active: f64, large: f64, context: Option<PickContext>) -> Construct
         })
     };
     Construction {
-        inputs: vec![ConstructionInput {
-            role: Some(InputRole {
-                subject: Subject::Whole,
-                relation: Relation::Coincident,
-            }),
-            reference: Some(InputReference::Picks(Selection::new(
-                Anchor::Current,
-                Picks::Named(Members::new(vec![origin]).unwrap()),
-            ))),
-            ..ConstructionInput::new()
-        }],
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved: FinitePoint3::new(Point3::new(0.0, 0.0, active)),
         resolved_in: BTreeMap::from([(
             cadmpeg_ir::test_support::design::id("configuration", "large"),
             FinitePoint3::new(Point3::new(0.0, 0.0, large)).unwrap(),
         )]),
+        ..Construction::new(
+            vec![cadmpeg_ir::test_support::design::coincident_input(
+                Selection::new(
+                    Anchor::Current,
+                    Picks::Named(Members::new(vec![origin]).unwrap()),
+                ),
+            )],
+            FinitePoint3::new(Point3::new(0.0, 0.0, active)),
+        )
     }
 }
 

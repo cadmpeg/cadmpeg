@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! CC0 Fusion API save of an edge flange under a rule of its own.
 
-use crate::test_support::design_facts::{feature, operation, rows, scalar, wire};
+use crate::test_support::design_facts::{feature, operation, scalar, wire};
 
 #[test]
 fn a_rule_states_the_name_and_the_values_that_fusion_shows() {
@@ -12,10 +12,11 @@ fn a_rule_states_the_name_and_the_values_that_fusion_shows() {
     assert!(validation.is_ok(), "{validation:#?}");
     let ir = wire(result.ir());
     let sheet = operation(feature(&ir, "EdgeFlange1"), "sheet_metal");
-    let rule = rows(&ir["design"]["sheet_metal_rules"])
-        .iter()
-        .find(|rule| rule["id"] == sheet["kind"]["value"]["rule"])
-        .unwrap_or_else(|| panic!("the rule of {sheet}"));
+    let rule = cadmpeg_test_support::wire::row(
+        &ir["design"]["sheet_metal_rules"],
+        "id",
+        sheet["kind"]["value"]["rule"].as_str().expect("rule id"),
+    );
     assert_eq!(rule["name"], "R_ef_width", "{rule}");
     let options = &rule["native_options"];
     for (stated, expected) in [

@@ -1,12 +1,14 @@
 //! Imported base bodies: the `moBaseBody_c` head and trailer and the
 //! `moAtom_c` records its head lists.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::View;
 
 use super::super::super::reader::{bad, Ptr, Reader, Res, V};
-use super::{bodyhead, feature, named, objat, FFFEFF, PMARK};
+use super::{bodyhead, feature, named, objat, PMARK};
 
 const BASE_BODY_UNMARKED_ZEROS: usize = 64;
 
@@ -111,7 +113,8 @@ pub(crate) fn atom(r: &mut Reader<'_>) -> Res<V> {
     } else {
         let at = r.p;
         named(r)?;
-        r.copy_bytes(at, r.p - at)?
+        let len = r.p.checked_sub(at).ok_or_else(|| bad("atom header"))?;
+        r.copy_bytes(at, len)?
     };
     let data = r.read_bytes(atom_data::LEN)?;
     Ok(V::map([
@@ -124,14 +127,18 @@ pub(crate) fn basebody_tail(
     r: &mut Reader<'_>,
     properties: &mut BTreeMap<String, String>,
 ) -> Res<V> {
-    if r.zeros(r.p, BASE_BODY_UNMARKED_ZEROS) && r.eq(r.p + BASE_BODY_UNMARKED_ZEROS, &FFFEFF) {
+    if r.zeros(r.p, BASE_BODY_UNMARKED_ZEROS)
+        && r.p
+            .checked_add(BASE_BODY_UNMARKED_ZEROS)
+            .is_some_and(|at| r.eq(at, &STRING_MARKER))
+    {
         // Zero bytes in place of the mark record, then the trailer.
         r.skip(BASE_BODY_UNMARKED_ZEROS);
     } else {
         r.ptr(Some(PMARK))?;
     }
     let mut nm = V::None;
-    if r.eq(r.p, &FFFEFF) {
+    if r.eq(r.p, &STRING_MARKER) {
         properties.insert("BaseBodyTrailerText".into(), r.cstring()?);
         properties.insert("BaseBodyTrailerWord".into(), r.u32()?.to_string());
         let name = r.cstring()?;

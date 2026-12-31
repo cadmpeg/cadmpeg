@@ -35,6 +35,7 @@ mod stored_shape;
 
 pub(crate) mod assembly;
 mod corpus;
+mod drawing;
 mod freedom;
 mod mate_operands;
 mod mates;
@@ -413,7 +414,7 @@ fn a_loft_keeps_its_spline_faces_as_cached_ruled_surfaces() {
 #[test]
 fn a_loft_ruled_surface_reproduces_its_solved_surface() {
     use cadmpeg_ir::eval::admission::EvaluationAdmission;
-    use cadmpeg_ir::eval::decode::{curve_point, surface_point_solved};
+    use cadmpeg_ir::eval::decode::{curve_point, surface_point};
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 
@@ -456,7 +457,7 @@ fn a_loft_ruled_surface_reproduces_its_solved_surface() {
                 .get();
             for j in 0..=SAMPLES {
                 let v = f64::from(j) / f64::from(SAMPLES);
-                let solved = surface_point_solved(EvaluationAdmission::Standard, cache, u, v)
+                let solved = surface_point(EvaluationAdmission::Standard, cache, u, v)
                     .unwrap()
                     .get();
                 let off = (start.x + (end.x - start.x) * v - solved.x)
@@ -468,29 +469,10 @@ fn a_loft_ruled_surface_reproduces_its_solved_surface() {
     }
 }
 
-fn distance_to_segment(
-    point: [f64; 3],
-    start: &cadmpeg_ir::math::Point3,
-    end: &cadmpeg_ir::math::Point3,
-) -> f64 {
-    let step = [end.x - start.x, end.y - start.y, end.z - start.z];
-    let offset = [point[0] - start.x, point[1] - start.y, point[2] - start.z];
-    let length = step.iter().map(|part| part * part).sum::<f64>();
-    let along = step.iter().zip(&offset).map(|(s, o)| s * o).sum::<f64>();
-    let fraction = if length > 0.0 {
-        (along / length).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    (offset[0] - fraction * step[0])
-        .hypot(offset[1] - fraction * step[1])
-        .hypot(offset[2] - fraction * step[2])
-}
-
 #[test]
 fn variable_fillet_pcurves_follow_their_edges_on_the_step_twin_face() {
     use cadmpeg_ir::eval::admission::EvaluationAdmission;
-    use cadmpeg_ir::eval::decode::{curve_point, pcurve_uv, surface_point_solved};
+    use cadmpeg_ir::eval::decode::{curve_point, pcurve_uv, surface_point};
     use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 
     const ON_EDGE_MM: f64 = 0.01;
@@ -581,12 +563,12 @@ fn variable_fillet_pcurves_follow_their_edges_on_the_step_twin_face() {
                 .unwrap()
                 .get();
             let across = uv.u.clamp(0.0, 1.0);
-            let at = surface_point_solved(EvaluationAdmission::Standard, blend, across, uv.v)
+            let at = surface_point(EvaluationAdmission::Standard, blend, across, uv.v)
                 .unwrap()
                 .get();
             let off = on_edge
                 .windows(2)
-                .map(|ends| distance_to_segment([at.x, at.y, at.z], &ends[0], &ends[1]))
+                .map(|ends| at.segment_distance(ends[0], ends[1]))
                 .fold(f64::INFINITY, f64::min);
             assert!(off <= ON_EDGE_MM, "{off} at {t}");
         }
@@ -626,8 +608,9 @@ fn corner_points(ir: &cadmpeg_ir::CadIr) -> Vec<[f64; 3]> {
 fn loft_pcurve_images_follow_their_edges_within_the_cache_fit() {
     use cadmpeg_ir::eval::{
         model_curve_parameter_near_point_in_index_with_tolerance, model_curve_point_by_id,
-        nurbs_pcurve_parameter_domain, nurbs_pcurve_uv, nurbs_surface_partials,
+        nurbs_pcurve_uv, nurbs_surface_partials,
     };
+    use cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain;
     use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
     use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 
@@ -690,7 +673,7 @@ fn loft_pcurve_images_follow_their_edges_within_the_cache_fit() {
             let points = nurbs
                 .control_points()
                 .into_iter()
-                .map(cadmpeg_ir::units::FinitePoint2::get)
+                .map(cadmpeg_ir::scalar::FinitePoint2::get)
                 .collect::<Vec<_>>();
             let weights = nurbs.weights().map(|weights| {
                 weights
@@ -723,7 +706,7 @@ fn loft_pcurve_images_follow_their_edges_within_the_cache_fit() {
                 )
                 .unwrap()
                 .get();
-                let point = nurbs_surface_partials(&ctx, surface, uv.u, uv.v)
+                let point = nurbs_surface_partials(&ctx, surface, uv.u, uv.v, None)
                     .unwrap()
                     .point
                     .get();

@@ -3,6 +3,7 @@
 //!
 //! Additional operation readers register in [`OP_TABLE`] and return a
 //! [`StepOutcome`] without changing the tree or context signatures.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -381,6 +382,7 @@ pub(crate) fn emit_native_step(
     StepOutcome::new(FeatureOperation::Native {
         kind,
         marker: None,
+        geometry: None,
         native_options,
         source_settings,
     })
@@ -426,7 +428,8 @@ fn native_option_for_node(
     if depth > MAX_NATIVE_PARAM_DEPTH || *remaining == 0 || !seen.insert(node_id) {
         return None;
     }
-    *remaining -= 1;
+    *remaining = remaining.checked_sub(1)?;
+    let next_depth = depth.checked_add(1)?;
     let value = match tree.node(node_id) {
         Some(HistoryNode::Literal(lit)) => lit.to_native_option(),
         Some(HistoryNode::VarRef { name }) => Some(NativeOption::text(format!("var:{name}"))),
@@ -439,7 +442,8 @@ fn native_option_for_node(
                 if *remaining == 0 {
                     break;
                 }
-                if let Some(opt) = native_option_for_node(tree, child, depth + 1, remaining, seen) {
+                if let Some(opt) = native_option_for_node(tree, child, next_depth, remaining, seen)
+                {
                     out.push(opt);
                 }
             }
@@ -449,7 +453,7 @@ fn native_option_for_node(
             Some(NativeOption::text(format!("damaged:{reason}")))
         }
         Some(HistoryNode::ExprWrap { target_node, .. }) => {
-            native_option_for_node(tree, *target_node, depth + 1, remaining, seen)
+            native_option_for_node(tree, *target_node, next_depth, remaining, seen)
                 .or_else(|| Some(NativeOption::text(format!("expr_wrap:{target_node}"))))
         }
         Some(HistoryNode::Root { .. } | HistoryNode::Group { .. } | HistoryNode::VarDef { .. })

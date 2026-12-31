@@ -42,7 +42,7 @@ fn inactive_body_pruning_keeps_the_vertex_of_a_kept_vertex_loop() {
     let body = mint::<BodyId>("nx:test:body#other");
     ir.geometry.points.push(Point::new(
         point.clone(),
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(5.0, 5.0, 5.0))
+        cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(5.0, 5.0, 5.0))
             .expect("position"),
         None,
     ));

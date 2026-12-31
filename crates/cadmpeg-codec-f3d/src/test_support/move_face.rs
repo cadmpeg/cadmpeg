@@ -189,9 +189,9 @@ impl MoveFaceFixture {
         }
         let timeline_at = bytes.len();
         if self.with_timeline {
-            super::lp_ascii(&mut bytes, "263");
+            cadmpeg_test_support::bytes::push_lp(&mut bytes, "263");
             bytes.extend_from_slice(&35_u64.to_le_bytes());
-            super::lp_ascii(&mut bytes, "Timeline");
+            cadmpeg_test_support::bytes::push_lp(&mut bytes, "Timeline");
             bytes.extend_from_slice(&[0, 0]);
             super::push_reference_u64(&mut bytes, 17);
             bytes.extend_from_slice(&1_u32.to_le_bytes());

@@ -332,18 +332,13 @@ fn compact_jets_and_b21_lift_using_scaled_analytic_support_charts() {
         panic!("expected bound procedural extrusion surface");
     };
     let [cu_cyl, cv_cyl] = cyl_chart.point([0.25 * std::f64::consts::PI * cyl_radius, 5.0]);
-    let expected_cyl = eval::decode::surface_point_solved(
-        EvaluationAdmission::Standard,
-        &cyl_geom,
-        cu_cyl,
-        cv_cyl,
-    )
-    .expect("cyl pt")
-    .get();
-    let got_ext =
-        eval::decode::surface_point_solved(EvaluationAdmission::Standard, ext_surf, 0.5, 0.0)
-            .expect("ext pt")
+    let expected_cyl =
+        eval::decode::surface_point(EvaluationAdmission::Standard, &cyl_geom, cu_cyl, cv_cyl)
+            .expect("cyl pt")
             .get();
+    let got_ext = eval::decode::surface_point(EvaluationAdmission::Standard, ext_surf, 0.5, 0.0)
+        .expect("ext pt")
+        .get();
     assert!(
         got_ext.distance(expected_cyl) < tol,
         "extrusion directrix did not apply cylinder chart: dist={}",
@@ -360,14 +355,10 @@ fn compact_jets_and_b21_lift_using_scaled_analytic_support_charts() {
         .get();
     let [cu_sph, cv_sph] =
         sph_chart.point([0.25 * std::f64::consts::PI * sph_radius, 0.25 * sph_radius]);
-    let expected_sph = eval::decode::surface_point_solved(
-        EvaluationAdmission::Standard,
-        &sph_geom,
-        cu_sph,
-        cv_sph,
-    )
-    .expect("sph pt")
-    .get();
+    let expected_sph =
+        eval::decode::surface_point(EvaluationAdmission::Standard, &sph_geom, cu_sph, cv_sph)
+            .expect("sph pt")
+            .get();
     assert!(got_sph.distance(expected_sph) < tol);
 
     let (cone_curve, _) = resolver
@@ -379,14 +370,10 @@ fn compact_jets_and_b21_lift_using_scaled_analytic_support_charts() {
         .expect("cone curve pt")
         .get();
     let [cu_cone, cv_cone] = cone_chart.point([0.5 * cone_u_end, 5.0]);
-    let expected_cone = eval::decode::surface_point_solved(
-        EvaluationAdmission::Standard,
-        &cone_geom,
-        cu_cone,
-        cv_cone,
-    )
-    .expect("cone pt")
-    .get();
+    let expected_cone =
+        eval::decode::surface_point(EvaluationAdmission::Standard, &cone_geom, cu_cone, cv_cone)
+            .expect("cone pt")
+            .get();
     assert!(got_cone.distance(expected_cone) < tol);
 
     let (tor_curve, _) = resolver
@@ -398,13 +385,9 @@ fn compact_jets_and_b21_lift_using_scaled_analytic_support_charts() {
         .expect("torus curve pt")
         .get();
     let [cu_tor, cv_tor] = tor_chart.point([0.5 * tor_u_end, 0.5 * tor_v_end]);
-    let expected_tor = eval::decode::surface_point_solved(
-        EvaluationAdmission::Standard,
-        &tor_geom,
-        cu_tor,
-        cv_tor,
-    )
-    .expect("tor pt")
-    .get();
+    let expected_tor =
+        eval::decode::surface_point(EvaluationAdmission::Standard, &tor_geom, cu_tor, cv_tor)
+            .expect("tor pt")
+            .get();
     assert!(got_tor.distance(expected_tor) < tol);
 }

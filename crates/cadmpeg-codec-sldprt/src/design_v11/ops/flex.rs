@@ -9,7 +9,7 @@ use cadmpeg_ir::design::ops::body::{Flex, FlexKind};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length, NonNegativeLength, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
 use super::sizes::{ANGLE, LENGTH};
 use super::Reader;

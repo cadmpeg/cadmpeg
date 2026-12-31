@@ -16,18 +16,16 @@ fn controlled(sides: u32) -> DesignExtrudeScope {
     } else {
         DesignExtrudeExtent::OneSidedThroughAll
     }));
-    let Some(DesignExtrudePrologue::ReferenceAware {
-        direction_face_extend_values,
-        side_extent_discriminators,
-        side_extent_discriminator_offsets,
-        ..
-    }) = &mut stored.extrude_prologue
+    let Some(common) = stored
+        .extrude_prologue
+        .as_mut()
+        .and_then(crate::test_support::extrusion::shifted_mut)
     else {
         panic!("reference-aware prologue")
     };
-    *direction_face_extend_values = [sides, 2];
-    *side_extent_discriminators = [4, if both { 4 } else { 0 }];
-    *side_extent_discriminator_offsets = [77, 90];
+    common.direction_face_extend_values = [sides, 2];
+    common.side_extent_discriminators = [4, if both { 4 } else { 0 }];
+    common.side_extent_discriminator_offsets = [77, 90];
     stored.extrude_side_controls = Some(DesignExtrudeSideControls {
         first: 2,
         second: if both { 2 } else { 0 },
@@ -67,20 +65,22 @@ fn the_typed_spelling_charges_control_word_two() {
 fn legacy_through_all() -> DesignExtrudePrologue {
     DesignExtrudePrologue::LegacyShifted {
         operation_prefix_marker_offset: None,
-        operation: DesignExtrudeOperation::Cut,
-        operation_offset: 27,
-        direction_face_extend_values: [1, 2],
-        side_extent_discriminators: [4, 0],
-        side_extent_discriminator_offsets: [116, 130],
+        common: cadmpeg_f3d_native::records::feature::extrude::ExtrudeShiftedCommon {
+            operation: DesignExtrudeOperation::Cut,
+            operation_offset: 27,
+            direction_face_extend_values: [1, 2],
+            side_extent_discriminators: [4, 0],
+            side_extent_discriminator_offsets: [116, 130],
+            direction_face_extend_offsets: [31, 35],
+            direction_reversed: false,
+            direction_reversed_offset: 39,
+            solid_operation: true,
+            solid_operation_offset: 40,
+            start: DesignExtrudeStart::ProfilePlane,
+            start_offset: 41,
+        },
         extent: Some(DesignExtrudeExtent::OneSidedThroughAll),
         distance_tail: None,
-        direction_face_extend_offsets: [31, 35],
-        direction_reversed: false,
-        direction_reversed_offset: 39,
-        solid_operation: true,
-        solid_operation_offset: 40,
-        start: DesignExtrudeStart::ProfilePlane,
-        start_offset: 41,
     }
 }
 

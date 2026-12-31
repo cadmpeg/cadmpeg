@@ -32,35 +32,18 @@ fn controls(source: &Source<'_>, allowed: &[&str]) -> Reading<()> {
     Ok(())
 }
 
-pub(super) fn extruded_sheets(
-    query: &Value,
-    source: &Source<'_>,
-    context: &Context<'_, '_>,
-) -> Option<Vec<usize>> {
-    let leaves = crate::reader::query::resolved_leaves(query).ok()?;
-    if leaves.is_empty() {
-        return None;
+struct ToolQuery<'a> {
+    query: &'a Value,
+    leaves: Vec<Value>,
+}
+
+impl ToolQuery<'_> {
+    fn non_solid_kind(&self) -> bool {
+        matches!(
+            self.query["entityType"].as_str(),
+            Some("FACE" | "EDGE" | "PLANE" | "SKETCH")
+        )
     }
-    leaves
-        .iter()
-        .map(|leaf| {
-            if leaf["entityType"] != "BODY" || leaf["queryType"] != "SWEPT_BODY" {
-                return None;
-            }
-            let [operation] = leaf["operationId"].as_array()?.as_slice() else {
-                return None;
-            };
-            let native = operation.as_str()?.strip_suffix(".opExtrude")?;
-            let id = crate::reader::id("feature", native);
-            context.sources.features.iter().position(|candidate| {
-                candidate.id == id
-                    && candidate.ordinal < source.ordinal
-                    && candidate.kind() == Some("extrude")
-                    && candidate.peek_tag("bodyType") == Some("SURFACE")
-                    && candidate.peek_tag("surfaceOperationType") == Some("NEW")
-            })
-        })
-        .collect()
 }
 
 const SHEET_OMITTED: &str = "the rollback states omit the sheet tool, also directly after the \
@@ -72,16 +55,46 @@ enum SheetTool {
     Omitted,
 }
 
+fn extruded_sheet_creator(
+    leaf: &Value,
+    source: &Source<'_>,
+    context: &Context<'_, '_>,
+) -> Option<usize> {
+    if leaf["entityType"] != "BODY" || leaf["queryType"] != "SWEPT_BODY" {
+        return None;
+    }
+    let [operation] = leaf["operationId"].as_array()?.as_slice() else {
+        return None;
+    };
+    let native = operation.as_str()?.strip_suffix(".opExtrude")?;
+    let id = crate::reader::id("feature", native);
+    context.sources.features.iter().position(|candidate| {
+        candidate.id == id
+            && candidate.ordinal < source.ordinal
+            && candidate.kind() == Some("extrude")
+            && candidate.peek_tag("bodyType") == Some("SURFACE")
+            && candidate.peek_tag("surfaceOperationType") == Some("NEW")
+    })
+}
+
 fn sheet_tool(
     source: &Source<'_>,
     context: &Context<'_, '_>,
     ids: &[&str],
-    queries: &[Value],
+    queries: &[ToolQuery<'_>],
     input: &[String],
 ) -> Option<SheetTool> {
+    if queries.is_empty() {
+        return None;
+    }
     let mut creators = Vec::new();
-    for query in queries {
-        creators.extend(extruded_sheets(query, source, context)?);
+    for entry in queries {
+        if entry.leaves.is_empty() {
+            return None;
+        }
+        for leaf in &entry.leaves {
+            creators.push(extruded_sheet_creator(leaf, source, context)?);
+        }
     }
     let lists = |bodies: &[String], id: &str| bodies.iter().any(|body| body == id);
     let absent: Vec<_> = ids.iter().filter(|id| !lists(input, id)).collect();
@@ -93,10 +106,12 @@ fn sheet_tool(
         .all(|index| {
             context.sources.features.get(index).is_some_and(|creator| {
                 context.seeds.contains(&creator.id)
-                    && context
-                        .topology
-                        .input_state(creator.ordinal + 1, source.record)
-                        .is_some_and(|after| absent.iter().all(|id| !lists(&after.bodies, id)))
+                    && creator.ordinal.checked_add(1).is_some_and(|after_ordinal| {
+                        context
+                            .topology
+                            .input_state(after_ordinal, source.record)
+                            .is_some_and(|after| absent.iter().all(|id| !lists(&after.bodies, id)))
+                    })
             })
         })
         .then_some(SheetTool::Omitted)
@@ -160,10 +175,24 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
             } else {
                 None
             };
-            if plane.is_none() && crate::reader::features::parameter(source.record, tool).is_ok() {
-                let parameter = crate::reader::features::parameter(source.record, tool)?;
-                for query in crate::reader::rows(parameter, "queries")? {
-                    for leaf in crate::reader::query::resolved_leaves(query)? {
+            let tool_queries = if plane.is_none() {
+                if let Ok(parameter) = crate::reader::features::parameter(source.record, tool) {
+                    crate::reader::rows(parameter, "queries")?
+                        .iter()
+                        .map(|query| {
+                            let leaves = crate::reader::query::resolved_leaves(query)?;
+                            Ok::<_, crate::reader::refusal::Refusal>(ToolQuery { query, leaves })
+                        })
+                        .collect::<Reading<Vec<_>>>()?
+                } else {
+                    Vec::new()
+                }
+            } else {
+                Vec::new()
+            };
+            if plane.is_none() {
+                for entry in &tool_queries {
+                    for leaf in &entry.leaves {
                         let operations = leaf.get("operationId").and_then(Value::as_array);
                         let has_plane = operations.is_some_and(|ids| {
                             ids.iter()
@@ -212,18 +241,11 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
             let retained = source.flag("keepTools")?;
             if !face && !retained && plane.is_none() {
                 let ids = picks::ids(source, tool)?;
-                let queries = crate::reader::rows(
-                    crate::reader::features::parameter(source.record, tool)?,
-                    "queries",
-                )?;
                 let non_solid = !ids.is_empty()
                     && (ids.iter().all(|id| context.states_sketch(id))
-                        || queries.iter().all(|q| {
-                            matches!(q["bodyType"].as_str(), Some("SHEET" | "WIRE"))
-                                || matches!(
-                                    q["entityType"].as_str(),
-                                    Some("FACE" | "EDGE" | "PLANE" | "SKETCH")
-                                )
+                        || tool_queries.iter().all(|entry| {
+                            matches!(entry.query["bodyType"].as_str(), Some("SHEET" | "WIRE"))
+                                || entry.non_solid_kind()
                         }));
                 if !non_solid {
                     let state = crate::reader::features::load(
@@ -235,7 +257,7 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
                     if ids.is_empty() {
                         return Err("tool: the split tool selection is empty".into());
                     }
-                    match sheet_tool(source, context, &ids, queries, &state.input.bodies) {
+                    match sheet_tool(source, context, &ids, &tool_queries, &state.input.bodies) {
                         Some(SheetTool::Listed) => {}
                         Some(SheetTool::Omitted) => {
                             source.assume(OnshapeLossCode::SplitToolStateAssumed, SHEET_OMITTED);
@@ -342,23 +364,45 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
                 )?),
                 tools: if plane.is_some() {
                     SplitTool::Plane(Box::new(
-                        picks::plane_construction(source, tool)?
+                        picks::plane_construction(source, tool, true)?
                             .ok_or("tool: the selected datum plane is unresolved")?,
                     ))
                 } else {
-                    SplitTool::Geometry {
-                        tools: picks::selected_in(source, tool, context.state(source).as_deref())?,
-                        extend: Some(if source.flag("extendToCompletion")? {
-                            ToolExtension::Extended { method: None }
-                        } else {
-                            ToolExtension::Off
-                        }),
-                    }
+                    let tools = picks::selected_in(source, tool, context.state(source).as_deref())?;
+                    let extend = if source.flag("extendToCompletion")? {
+                        ToolExtension::Extended { method: None }
+                    } else {
+                        ToolExtension::Off
+                    };
+                    SplitTool::of(tools, Some(extend))
                 },
                 method: Some(method),
                 kept: Some(kept),
             })));
-            let consumed = super::retained_split_tools(source, context);
+            let consumed: Vec<String> = if !face && !retained {
+                tool_queries
+                    .iter()
+                    .filter(|entry| {
+                        (matches!(entry.query["bodyType"].as_str(), Some("SHEET" | "WIRE"))
+                            || (!entry.leaves.is_empty()
+                                && entry.leaves.iter().all(|leaf| {
+                                    extruded_sheet_creator(leaf, source, context).is_some()
+                                })))
+                            && !entry.non_solid_kind()
+                    })
+                    .flat_map(|entry| {
+                        entry.query["deterministicIds"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                    })
+                    .filter_map(Value::as_str)
+                    .filter(|id| !context.states_sketch(id))
+                    .map(str::to_owned)
+                    .collect()
+            } else {
+                Vec::new()
+            };
             if !consumed.is_empty() {
                 source.assume(
                     OnshapeLossCode::SplitConsumedToolRetained,

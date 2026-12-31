@@ -6,6 +6,8 @@
 //! display boundary into runs. A run between two positions is one use of the
 //! edge row with the same ends and the same points between them.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
@@ -46,6 +48,7 @@ impl StoredBoundaries {
         tables: &VisualizationTables,
         spine: &[u8],
         owners: &[[usize; 2]],
+        whole: &[bool],
     ) -> Result<Option<Self>, CodecError> {
         let Some(spine) = SpineRows::read(ctx, spine)? else {
             return Ok(None);
@@ -82,7 +85,7 @@ impl StoredBoundaries {
         let Some((_, uses, table)) = best else {
             return Ok(None);
         };
-        Ok(uses.into_boundaries(spine, &positions, &table))
+        Ok(uses.into_boundaries(spine, &positions, &table, whole))
     }
 }
 
@@ -323,13 +326,17 @@ impl RowUses {
     }
 
     fn close_by_rows(&mut self) {
-        let points = self.interiors.iter().map(Vec::len).sum::<usize>();
-        let items = points + self.interiors.len() + self.unplaced.len();
-        let budget = WorkBudget::new(
-            items
-                .checked_mul(MAX_CLOSING_STEPS_PER_ITEM)
-                .unwrap_or(items),
-        );
+        let Some(limit) = self
+            .interiors
+            .iter()
+            .try_fold(0_usize, |acc, row| acc.checked_add(row.len()))
+            .and_then(|points| points.checked_add(self.interiors.len()))
+            .and_then(|items| items.checked_add(self.unplaced.len()))
+            .and_then(|items| items.checked_mul(MAX_CLOSING_STEPS_PER_ITEM))
+        else {
+            return;
+        };
+        let budget = WorkBudget::new(limit);
         let mut waiting = BTreeMap::<usize, OpenFace>::new();
         let mut shared = HashMap::<usize, Vec<(usize, [usize; 2])>>::new();
         for face in 0..self.unplaced.len() {
@@ -356,7 +363,10 @@ impl RowUses {
                 continue;
             };
             let rows = std::mem::take(&mut self.unplaced[face]);
-            self.close_face(face, open);
+            if self.close_face(face, open).is_none() {
+                self.unplaced[face] = rows;
+                return;
+            }
             for row in rows {
                 for &(other, place) in shared.get(&row).into_iter().flatten() {
                     let Some(open) = waiting.get_mut(&other) else {
@@ -369,7 +379,9 @@ impl RowUses {
                         queue.remove(&(needs, other));
                     }
                     if let Some(forward) = self.only_direction(row) {
-                        open.direct(place, !forward);
+                        if open.direct(place, !forward).is_none() {
+                            return;
+                        }
                     }
                     if let Some(needs) = open.needs_direction() {
                         queue.insert((needs, other));
@@ -417,11 +429,17 @@ impl RowUses {
         Some(OpenFace::new(loops, chain_cycles(chains)?))
     }
 
-    fn close_face(&mut self, face: usize, open: OpenFace) {
+    fn close_face(&mut self, face: usize, open: OpenFace) -> Option<()> {
+        let undirected_add = open
+            .cycles
+            .iter()
+            .filter(|cycle| cycle.is_undirected())
+            .count();
+        let undirected_boundaries = self.undirected_boundaries.checked_add(undirected_add)?;
+        self.undirected_boundaries = undirected_boundaries;
         let mut loops = open.loops;
         for cycle in open.cycles {
             let along = cycle.votes[1] >= cycle.votes[0];
-            self.undirected_boundaries += usize::from(cycle.is_undirected());
             for link in &cycle.links {
                 if let ChainRows::Unplaced(row) = link.chain.rows {
                     let forward = Some(link.along == along);
@@ -431,6 +449,7 @@ impl RowUses {
             loops.push(cycle.into_rows(along));
         }
         self.closed_by_rows[face] = Some(loops);
+        Some(())
     }
 
     fn placed_rows(&self, runs: &[usize]) -> RowLoop {
@@ -469,7 +488,10 @@ impl RowUses {
             match (through, rows) {
                 (Some(&[row]), _) => self.place(index, row),
                 (None, Some(&[row])) => {
-                    self.inferred_runs += 1;
+                    let Some(next) = self.inferred_runs.checked_add(1) else {
+                        return;
+                    };
+                    self.inferred_runs = next;
                     self.place(index, row);
                 }
                 _ => {}
@@ -497,6 +519,7 @@ impl RowUses {
         spine: SpineRows,
         positions: &StoredPositions,
         table: &BoundTable<'_>,
+        whole: &[bool],
     ) -> Option<StoredBoundaries> {
         let open = (0..self.cycles.len())
             .map(|face| self.is_open(face))
@@ -504,13 +527,15 @@ impl RowUses {
         for uses in &mut self.uses {
             uses.retain(|usage| !open[usage.face]);
         }
-        let mut inferred_owners = 0;
+        let mut inferred_owners = 0_usize;
         let rows = self.owners.iter_mut().zip(&self.uses);
         for ((owners, uses), through) in rows.zip(&self.second_run_through_points) {
             let other = uses.iter().find(|usage| usage.face != owners[0]);
             if let (true, Some(other)) = (owners[0] == owners[1], other) {
                 owners[1] = other.face;
-                inferred_owners += usize::from(!through);
+                if !through {
+                    inferred_owners = inferred_owners.checked_add(1)?;
+                }
             }
         }
         let mut last_direction = self
@@ -531,23 +556,29 @@ impl RowUses {
                     .map(|cycle| self.placed_rows(cycle))
                     .collect()
             };
-            let directed = loops.into_iter().map(|rows| {
-                rows.into_iter()
-                    .map(|(row, forward)| {
-                        let forward = forward.unwrap_or_else(|| {
-                            undirected_boundaries += usize::from(last_direction[row].is_none());
+            let mut face_loops = Vec::with_capacity(loops.len());
+            for rows in loops {
+                let mut directed_rows = Vec::with_capacity(rows.len());
+                for (row, forward) in rows {
+                    let forward = match forward {
+                        Some(forward) => forward,
+                        None => {
+                            if last_direction[row].is_none() {
+                                undirected_boundaries = undirected_boundaries.checked_add(1)?;
+                            }
                             let forward = !last_direction[row].unwrap_or(false);
                             last_direction[row] = Some(forward);
                             forward
-                        });
-                        (row, !forward)
-                    })
-                    .collect::<Vec<_>>()
-            });
-            faces.push(directed.collect::<Vec<_>>());
+                        }
+                    };
+                    directed_rows.push((row, !forward));
+                }
+                face_loops.push(directed_rows);
+            }
+            faces.push(face_loops);
         }
-        let body_kind = self.body_kind(&faces, &open);
-        let edge_vertices = split_shared_positions(&faces, &self.ends, positions);
+        let body_kind = self.body_kind(&faces, &open, whole)?;
+        let edge_vertices = split_shared_positions(&faces, &self.ends, positions)?;
         let edge_samples = table.samples(&spine.edge_rows);
         let topology = StandardTopology::new(&faces, edge_vertices, spine.vertex_points);
         topology.map(|topology| StoredBoundaries {
@@ -572,13 +603,19 @@ impl RowUses {
         })
     }
 
-    fn body_kind(&self, faces: &[Vec<Vec<(usize, bool)>>], open: &[bool]) -> BodyKind {
-        let mut directions = vec![[0usize; 2]; self.owners.len()];
+    fn body_kind(
+        &self,
+        faces: &[Vec<Vec<(usize, bool)>>],
+        open: &[bool],
+        whole: &[bool],
+    ) -> Option<BodyKind> {
+        let mut directions = vec![[0_usize; 2]; self.owners.len()];
         let mut first_face = vec![None; self.owners.len()];
         let mut uses = Vec::new();
         for (face, loops) in faces.iter().enumerate() {
             for &(row, reversed) in loops.iter().flatten() {
-                directions[row][usize::from(reversed)] += 1;
+                let slot = &mut directions[row][usize::from(reversed)];
+                *slot = slot.checked_add(1)?;
                 first_face[row].get_or_insert(face);
                 uses.push((face, row));
             }
@@ -587,7 +624,8 @@ impl RowUses {
         let mut closes = BTreeMap::<usize, bool>::new();
         for (face, loops) in faces.iter().enumerate() {
             if loops.is_empty() && !open[face] {
-                closes.insert(parts[face], false);
+                let closed = whole.get(face).copied().unwrap_or(false);
+                *closes.entry(parts[face]).or_insert(true) &= closed;
             }
         }
         for (row, [forward, reversed]) in directions.into_iter().enumerate() {
@@ -595,14 +633,20 @@ impl RowUses {
                 continue;
             };
             let [left, right] = self.owners[row];
-            let unstated = usize::from(open[left]) + usize::from(left != right && open[right]);
+            let unstated = match (open[left], left != right && open[right]) {
+                (false, false) => 0_usize,
+                (true, false) | (false, true) => 1_usize,
+                (true, true) => 2_usize,
+            };
             let excess = forward.abs_diff(reversed);
-            let closed = excess <= unstated && (unstated - excess).is_multiple_of(2);
+            let closed = unstated
+                .checked_sub(excess)
+                .is_some_and(|slack| slack.is_multiple_of(2));
             *closes.entry(parts[face]).or_insert(true) &= closed;
         }
         let bounded = closes.len();
         let closed = closes.values().filter(|closed| **closed).count();
-        kind_of_closed_groups(closed, bounded)
+        Some(kind_of_closed_groups(closed, bounded))
     }
 }
 
@@ -636,14 +680,15 @@ impl ChainCycle {
         self.votes == [0, 0]
     }
 
-    fn new(links: Vec<Link>) -> Self {
-        let mut votes = [0; 2];
+    fn new(links: Vec<Link>) -> Option<Self> {
+        let mut votes = [0_usize; 2];
         for link in &links {
             if let Some(forward) = link.chain.forward {
-                votes[usize::from(forward == link.along)] += 1;
+                let slot = &mut votes[usize::from(forward == link.along)];
+                *slot = slot.checked_add(1)?;
             }
         }
-        Self { links, votes }
+        Some(Self { links, votes })
     }
 
     fn into_rows(self, along: bool) -> RowLoop {
@@ -696,17 +741,33 @@ impl OpenFace {
         (self.contradicted == 0).then_some(self.undirected > 0)
     }
 
-    fn direct(&mut self, [cycle, link]: [usize; 2], forward: bool) {
+    fn direct(&mut self, [cycle, link]: [usize; 2], forward: bool) -> Option<()> {
         let cycle = &mut self.cycles[cycle];
-        self.contradicted -= usize::from(cycle.is_contradicted());
-        self.undirected -= usize::from(cycle.is_undirected());
+        let old_contradicted = usize::from(cycle.is_contradicted());
+        let old_undirected = usize::from(cycle.is_undirected());
         let link = &mut cycle.links[link];
-        if let Some(stated) = link.chain.forward.replace(forward) {
-            cycle.votes[usize::from(stated == link.along)] -= 1;
+        let mut votes = cycle.votes;
+        if let Some(stated) = link.chain.forward {
+            let slot = &mut votes[usize::from(stated == link.along)];
+            *slot = slot.checked_sub(1)?;
         }
-        cycle.votes[usize::from(forward == link.along)] += 1;
-        self.contradicted += usize::from(cycle.is_contradicted());
-        self.undirected += usize::from(cycle.is_undirected());
+        let slot = &mut votes[usize::from(forward == link.along)];
+        *slot = slot.checked_add(1)?;
+        let next_contradicted = usize::from(votes[0] > 0 && votes[1] > 0);
+        let next_undirected = usize::from(votes == [0, 0]);
+        let contradicted = self
+            .contradicted
+            .checked_sub(old_contradicted)?
+            .checked_add(next_contradicted)?;
+        let undirected = self
+            .undirected
+            .checked_sub(old_undirected)?
+            .checked_add(next_undirected)?;
+        link.chain.forward = Some(forward);
+        cycle.votes = votes;
+        self.contradicted = contradicted;
+        self.undirected = undirected;
+        Some(())
     }
 }
 
@@ -726,7 +787,12 @@ fn chain_cycles(chains: Vec<RowChain>) -> Option<Vec<ChainCycle>> {
         let mut links = Vec::new();
         let [mut index, mut entered] = [first, 0];
         while let Some(chain) = chains[index].take() {
-            let left = [index, 1 - entered];
+            let other_end = match entered {
+                0 => 1_usize,
+                1 => 0_usize,
+                _ => return None,
+            };
+            let left = [index, other_end];
             let next = meeting[&chain.ends[left[1]]]
                 .iter()
                 .find(|end| **end != left)?;
@@ -737,7 +803,7 @@ fn chain_cycles(chains: Vec<RowChain>) -> Option<Vec<ChainCycle>> {
             [index, entered] = *next;
         }
         if !links.is_empty() {
-            cycles.push(ChainCycle::new(links));
+            cycles.push(ChainCycle::new(links)?);
         }
     }
     Some(cycles)
@@ -786,7 +852,8 @@ impl PointOrder {
             };
             let (along, against) = (steps(true), steps(false));
             if along != against {
-                votes[usize::from(along > against)] += places.len();
+                let slot = &mut votes[usize::from(along > against)];
+                *slot = slot.checked_add(places.len())?;
             }
         }
         (votes[0] != votes[1]).then_some(votes[1] > votes[0])
@@ -797,7 +864,7 @@ fn split_shared_positions(
     faces: &[Vec<Vec<(usize, bool)>>],
     ends: &[[usize; 2]],
     positions: &StoredPositions,
-) -> Vec<[usize; 2]> {
+) -> Option<Vec<[usize; 2]>> {
     let mut pairs = ends
         .iter()
         .map(|pair| pair.map(|position| positions.vertices[position][0]))
@@ -807,17 +874,18 @@ fn split_shared_positions(
         .iter()
         .all(|vertices| vertices.len() == 1)
     {
-        return pairs;
+        return Some(pairs);
     }
-    let mut fans = (0..2 * ends.len()).collect::<Vec<_>>();
+    let fan_len = ends.len().checked_mul(2)?;
+    let mut fans = (0..fan_len).collect::<Vec<_>>();
     for rows in faces.iter().flatten() {
         let next = rows.iter().cycle().skip(1);
         for (&(row, reversed), &(next, next_reversed)) in rows.iter().zip(next) {
-            disjoint_set::union(
-                &mut fans,
-                2 * row + usize::from(!reversed),
-                2 * next + usize::from(next_reversed),
-            );
+            let left = row.checked_mul(2)?.checked_add(usize::from(!reversed))?;
+            let right = next
+                .checked_mul(2)?
+                .checked_add(usize::from(next_reversed))?;
+            disjoint_set::union(&mut fans, left, right);
         }
     }
     let mut fans_at = HashMap::<usize, HashMap<usize, usize>>::new();
@@ -829,13 +897,14 @@ fn split_shared_positions(
             };
             let known = fans_at.entry(*position).or_default();
             let next = known.len();
+            let fan_index = row.checked_mul(2)?.checked_add(end)?;
             let fan = *known
-                .entry(disjoint_set::root(&mut fans, 2 * row + end))
+                .entry(disjoint_set::root(&mut fans, fan_index))
                 .or_insert(next);
             pairs[row][end] = vertices[fan.min(last)];
         }
     }
-    pairs
+    Some(pairs)
 }
 
 #[cfg(test)]

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The source document of a derive operation.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::text::is_guid_hyphenated;
 use serde::{Deserialize, Serialize};
 
@@ -133,6 +135,10 @@ pub struct DesignDerivedContext {
     /// Whether this is an `ExternalDerived` record, of a version from `0` to `3`.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub external_derived: bool,
+    /// Whether a `DerivedContext` record names no scope and the Body container
+    /// of its owner record is read and lists no body.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub empty_body_container: bool,
     pub byte_offset: u64,
     pub record_index: u32,
     pub ordinal: u32,
@@ -164,6 +170,8 @@ pub struct Wire {
     pub id: String,
     #[serde(default)]
     pub external_derived: bool,
+    #[serde(default)]
+    pub empty_body_container: bool,
     pub byte_offset: u64,
     pub record_index: u32,
     pub ordinal: u32,
@@ -237,7 +245,7 @@ impl TryFrom<Wire> for DesignDerivedContext {
             .scopes
             .iter()
             .flat_map(|scope| scope.sources.iter().flatten());
-        if distinct.len() != wire.scopes.len() + wire.component_scopes.len()
+        if wire.scopes.len().checked_add(wire.component_scopes.len()) != Some(distinct.len())
             || distinct.contains(&0)
             || distinct.contains(&wire.record_index)
             || wire.component_scopes.is_empty() != wire.component_sources.is_empty()
@@ -255,9 +263,13 @@ impl TryFrom<Wire> for DesignDerivedContext {
         {
             return Err("derived context has an invalid scope run".into());
         }
+        if wire.empty_body_container && (wire.external_derived || !distinct.is_empty()) {
+            return Err("derived context with a scope states an empty Body container".into());
+        }
         Ok(Self {
             id: wire.id,
             external_derived: wire.external_derived,
+            empty_body_container: wire.empty_body_container,
             byte_offset: wire.byte_offset,
             record_index: wire.record_index,
             ordinal: wire.ordinal,

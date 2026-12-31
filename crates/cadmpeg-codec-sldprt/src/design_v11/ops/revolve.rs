@@ -17,11 +17,12 @@ use cadmpeg_ir::design::ops::swept::Revolve;
 use cadmpeg_ir::design::options::{Boolean, SolidOutput, SymmetricMeasure};
 use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};
 use cadmpeg_ir::design::selection::PickTarget;
-use cadmpeg_ir::geometry::{parallel, SurfaceGeometry};
+use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{Angle, PositiveAngle};
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::topology::parallel;
 
 use super::super::swept::Context;
 use super::super::typed::{counted_note, named, profile_differs, profile_unchecked};
@@ -31,6 +32,8 @@ use super::swept::{source_boolean, Profiles, SourceBoolean};
 use super::Reader;
 use crate::carchive::reader::WalkedEntity;
 use crate::classification::{native_object_class, FeatureClass, NativeClassKind};
+use crate::design_read::relations::ArrayKind;
+use crate::history::parameters::EndConditionToken as Token;
 use crate::loss::SldprtLossCode;
 use crate::records::classify;
 use crate::resolved_features::assembly::is_supplemental_config_lane;
@@ -38,7 +41,8 @@ use crate::resolved_features::axes::{
     profile_axis, AxisSource, PlacedProfile, RevolutionInput, EPS_AXES_AXIS_IN_PLANE_DIRECTION_E9,
 };
 use crate::resolved_features::component_paths::is_profile_feature_object;
-use crate::sole::same_ends;
+use crate::resolved_features::profiles::ExactProfiles;
+use crate::sole::{same_ends, sole};
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
 const EPS_REVOLVE_ANGLE_RAD: f64 = 1e-9;
@@ -247,15 +251,16 @@ pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
         derived_chord,
         sketch.as_ref(),
     );
-    let two_sided = record
+    let end_condition = record
         .properties
         .get("EndCondition")
-        .is_some_and(|condition| condition.eq_ignore_ascii_case("TwoSided"));
+        .map(|condition| Token::parse(condition));
+    let two_sided = end_condition == Some(Some(Token::TwoSided));
     let has_second =
         record.parameters.contains_key("Angle2") || record.parameters.contains_key("D2");
-    let symmetric = record.properties.get("EndCondition").map_or_else(
+    let symmetric = end_condition.map_or_else(
         || context.read.turn_end(record) == Some(MID_PLANE),
-        |condition| condition.eq_ignore_ascii_case("Symmetric"),
+        |condition| condition == Some(Token::Symmetric),
     );
     let unstated = has_second && !record.properties.contains_key("EndCondition");
     let span = if symmetric {
@@ -375,7 +380,10 @@ impl<'a> Reader<'a> {
         let revolve = (self.feature.id.clone(), self.feature.name.clone());
         self.out.revolves.sense.push(revolve);
         self.inferred("definition.operation.value.span");
-        let face = self.context.read.turn_face(self.record);
+        let face = self
+            .context
+            .read
+            .held(self.record, ExactProfiles::turn_face);
         let plane = face.filter(|face| match face {
             WalkedEntity::Datum(source) => self
                 .preceding(*source)
@@ -494,7 +502,7 @@ impl<'a> Reader<'a> {
         let spans = |on: &OnAxis<'_>| line.segment.is_some_and(|segment| on.spans(segment));
         let mut spanning = lines.iter().filter(|&on| spans(on));
         let first_spanning = spanning.next();
-        let sole_spanning = first_spanning.filter(|_| spanning.next().is_none());
+        let sole_spanning = sole(first_spanning.iter().copied().chain(spanning));
         let chord = derived_chord.and_then(|chord| lines.iter().find(|on| on.spans(chord)));
         let picked = read.or(first_spanning).or(chord).or(lines.first());
         let pick = (
@@ -564,9 +572,14 @@ struct OnAxis<'a> {
     along: bool,
 }
 
+fn sub_vec(a: Vector3, b: Vector3) -> Vector3 {
+    Vector3::new(a.x - b.x, a.y - b.y, a.z - b.z)
+}
+
 impl OnAxis<'_> {
     fn spans(&self, segment: [Vector3; 2]) -> bool {
-        let at = |point: Vector3, other: Vector3| (point - other).norm() <= LINEAR_RESOLUTION_MM;
+        let at =
+            |point: Vector3, other: Vector3| sub_vec(point, other).norm() <= LINEAR_RESOLUTION_MM;
         same_ends(self.ends, segment, at)
     }
 }
@@ -602,12 +615,9 @@ fn on_axis<'a>(
         .iter()
         .filter(|entity| &entity.sketch == sketch)
         .filter_map(|entity| {
-            let curve = match &entity.definition {
-                EntityDefinition::Free(curve) => curve,
-                EntityDefinition::Defined { solved, .. } => solved.as_ref()?,
-            };
+            let curve = entity.definition.solved_curve()?;
             let ends = line_on_axis(&frame, curve, line)?;
-            let along = (ends[1] - ends[0]).dot(direction) > 0.0;
+            let along = sub_vec(ends[1], ends[0]).dot(direction) > 0.0;
             Some(OnAxis {
                 line: entity,
                 ends,
@@ -615,6 +625,12 @@ fn on_axis<'a>(
             })
         })
         .collect::<Vec<_>>();
+    if lines
+        .iter()
+        .any(|on| !context.deleted.contains(&on.line.id))
+    {
+        lines.retain(|on| !context.deleted.contains(&on.line.id));
+    }
     lines.sort_by_key(|on| on.line.construction != Some(true));
     Some(lines)
 }
@@ -624,6 +640,11 @@ fn line_record<'a>(
     position: u16,
     context: &'a Context<'_>,
 ) -> Option<&'a SketchEntity<Planar>> {
+    let slot = (sketch.clone(), ArrayKind::Line, position);
+    if let Some(entity) = context.slots.get(&slot) {
+        let line = super::outside::kept(context, entity);
+        return context.entities.iter().find(|entity| &entity.id == line);
+    }
     let mut lines = Vec::new();
     // A curve of an unread kind can be a line.
     let mut unread = false;
@@ -724,8 +745,13 @@ fn surface_axis(sketch: &SketchId, context: &Context<'_>) -> Option<AxisValue> {
             SurfaceGeometry::Procedural { .. } => None,
         });
     for (point, unit) in axes {
-        let point = point.get();
-        let direction = *unit.as_raw();
+        let Some((canon_origin, canon_unit)) =
+            parallel::canonical_axis_line(point.get(), unit, EPS_REVOLVE_ANGLE_RAD)
+        else {
+            continue;
+        };
+        let point = canon_origin.get();
+        let direction = *canon_unit.as_raw();
         let Some(distance) = LinearForm::toward_normal_in_plane(
             &frame,
             point,
@@ -738,7 +764,7 @@ fn surface_axis(sketch: &SketchId, context: &Context<'_>) -> Option<AxisValue> {
         let line = (Vector3::new(point.x, point.y, point.z), direction);
         if found.as_ref().is_some_and(|axis| {
             parallel::lines(
-                (point, unit),
+                (point, canon_unit),
                 (axis.origin.get(), axis.direction),
                 EPS_REVOLVE_ANGLE_RAD,
             )
@@ -757,8 +783,8 @@ fn surface_axis(sketch: &SketchId, context: &Context<'_>) -> Option<AxisValue> {
             return None;
         }
         found = Some(AxisValue {
-            origin: FinitePoint3::new(point)?,
-            direction: unit,
+            origin: canon_origin,
+            direction: canon_unit,
         });
     }
     found
@@ -769,10 +795,7 @@ fn profile_curves<'a>(sketch: &SketchId, context: &'a Context<'_>) -> Option<Vec
         .entities
         .iter()
         .filter(|entity| &entity.sketch == sketch && entity.construction != Some(true))
-        .map(|entity| match &entity.definition {
-            EntityDefinition::Free(curve) => Some(curve),
-            EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-        })
+        .map(|entity| entity.definition.solved_curve())
         .collect()
 }
 
@@ -786,13 +809,21 @@ fn line_on_axis(
     };
     let origin = from_origin(frame.origin);
     let (u, v) = (Vector3::from(frame.x_axis), Vector3::from(frame.y_axis));
-    let place = |p: cadmpeg_ir::units::FinitePoint2| origin + u.scale(p.u) + v.scale(p.v);
+    let place = |p: cadmpeg_ir::scalar::FinitePoint2| {
+        let du = u.scale(p.u);
+        let dv = v.scale(p.v);
+        Vector3::new(
+            origin.x + du.x + dv.x,
+            origin.y + du.y + dv.y,
+            origin.z + du.z + dv.z,
+        )
+    };
     let dist = |p: Vector3| {
-        let offset = p - line_origin;
-        (offset - direction.scale(offset.dot(direction))).norm()
+        let offset = sub_vec(p, line_origin);
+        sub_vec(offset, direction.scale(offset.dot(direction))).norm()
     };
     let (start, end) = (place(*start), place(*end));
-    ((end - start).norm() > LINEAR_RESOLUTION_MM
+    (sub_vec(end, start).norm() > LINEAR_RESOLUTION_MM
         && dist(start) <= LINEAR_RESOLUTION_MM
         && dist(end) <= LINEAR_RESOLUTION_MM)
         .then_some([start, end])

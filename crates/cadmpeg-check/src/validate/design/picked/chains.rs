@@ -11,7 +11,8 @@
 //! ends are one node where they are one vertex or lie within the linear
 //! tolerance of each other.
 
-use cadmpeg_ir::disjoint_set;
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -25,14 +26,18 @@ use cadmpeg_ir::design::options::{
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::regions::chains;
 use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picked, Selection, SetSelection};
-use cadmpeg_ir::geometry::SolvedCurveGeometry;
+use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::EdgeCarrier;
 
+use super::super::fit::{collinear_points, curve_is_straight};
 use super::super::matching::StateTopology;
 use super::super::ops::picks::{class, is_point_or_plane, Class};
 use super::apart::{apart, curve_distance, placed_position};
-use super::{all_entities, entities, picks, planar, Entity, InState, Probe};
+use super::{
+    all_from, all_of_kind, all_resolvable_picks, has_resolvable_picks, picks, planar, push_ids,
+    resolve_pick_ids, resolve_selection_ids, sole_of_kind, Entity, InState, Probe,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Shape {
@@ -54,18 +59,15 @@ impl Chain<'_> {
     }
 }
 
-fn edges<'a, O: MemberOrder>(
-    state: &InState<'a>,
+fn edges_from<'a>(
     topology: &StateTopology<'a>,
-    selection: &'a Selection<O>,
+    groups: &[Option<Vec<&'a str>>],
 ) -> Option<BTreeSet<&'a str>> {
-    all_entities(&state.matcher, topology, selection)?
-        .into_iter()
-        .map(|entity| match entity {
-            Entity::Edge(edge) => Some(edge),
-            _ => None,
-        })
-        .collect()
+    all_of_kind(topology, groups, |entity| match entity {
+        Entity::Edge(edge) => Some(edge),
+        _ => None,
+    })
+    .map(BTreeSet::from_iter)
 }
 
 fn chain<'a>(
@@ -118,27 +120,13 @@ struct Linked {
 }
 
 fn link(points: &[Point3], curves: &[[usize; 2]], tolerance: f64) -> Linked {
-    let mut parent: Vec<usize> = (0..points.len()).collect();
-    let mut order: Vec<usize> = (0..points.len()).collect();
-    order.sort_unstable_by(|&a, &b| points[a].x.total_cmp(&points[b].x));
-    let reach = tolerance * (1.0 + 8.0 * f64::EPSILON);
-    for (at, &first) in order.iter().enumerate() {
-        for &second in &order[at + 1..] {
-            if points[second].x - points[first].x > reach {
-                break;
-            }
-            if points[first].vector_from(points[second]).norm() <= tolerance {
-                disjoint_set::union(&mut parent, second, first);
-            }
-        }
-    }
-    let node: Vec<usize> = (0..points.len())
-        .map(|at| disjoint_set::root(&mut parent, at))
-        .collect();
+    let node = PointGrid::<_, 3>::of(tolerance, points.iter().copied()).joints();
     let ends: Vec<[usize; 2]> = curves.iter().map(|ends| ends.map(|at| node[at])).collect();
-    let mut degree = vec![0; points.len()];
+    let mut degree = vec![0_usize; points.len()];
     for &at in ends.iter().flatten() {
-        degree[at] += 1;
+        if let Some(next) = degree[at].checked_add(1_usize) {
+            degree[at] = next;
+        }
     }
     let shape = match chains::chains(&ends).as_slice() {
         [] | [chains::Chain::Closed(_)] => Shape::Closed,
@@ -153,31 +141,24 @@ fn link(points: &[Point3], curves: &[[usize; 2]], tolerance: f64) -> Linked {
     }
 }
 
-fn one_vertex<'a, O: MemberOrder>(
-    state: &InState<'a>,
+fn one_vertex<'a>(
     topology: &StateTopology<'a>,
-    selection: &'a Selection<O>,
+    groups: &[Option<Vec<&'a str>>],
 ) -> Option<&'a str> {
-    match all_entities(&state.matcher, topology, selection)?.as_slice() {
-        [Entity::Vertex(vertex)] => Some(vertex),
+    sole_of_kind(topology, groups, |entity| match entity {
+        Entity::Vertex(vertex) => Some(vertex),
         _ => None,
-    }
+    })
 }
 
-fn on_line(topology: &StateTopology<'_>, edge: &str) -> Option<bool> {
+fn on_line(topology: &StateTopology<'_>, edge: &str, tolerance: f64) -> Option<bool> {
     let (EdgeCarrier::Curve(curve) | EdgeCarrier::Bounded(curve, _)) =
         &topology.edges.get(edge)?.carrier
     else {
         return None;
     };
-    match topology.curves.get(curve.as_str())?.geometry.solved()? {
-        SolvedCurveGeometry::Line(_) => Some(true),
-        SolvedCurveGeometry::Circle(_)
-        | SolvedCurveGeometry::Ellipse(_)
-        | SolvedCurveGeometry::Parabola(_)
-        | SolvedCurveGeometry::Hyperbola(_) => Some(false),
-        _ => None,
-    }
+    let geometry = topology.curves.get(curve.as_str())?.geometry.solved()?;
+    curve_is_straight(geometry, tolerance)
 }
 
 fn support(condition: &SectionCondition) -> Option<&SetSelection> {
@@ -226,11 +207,17 @@ impl<'a> Probe<'_, 'a> {
         }
         let mut found = Vec::new();
         for state in self.states(&selection.at) {
-            let Some(topology) = state.matcher.topology() else {
+            let groups = resolve_selection_ids(&state.matcher, selection);
+            if groups.iter().any(Option::is_none) {
+                continue;
+            }
+            let mut seeds = Vec::new();
+            push_ids(&groups, &mut seeds);
+            let Some(topology) = self.topology_for(&state, &seeds, false) else {
                 continue;
             };
-            let Some(chain) = edges(&state, topology, selection)
-                .and_then(|edges| chain(topology, &edges, self.linear))
+            let Some(chain) = edges_from(&topology, &groups)
+                .and_then(|edges| chain(&topology, &edges, self.linear))
             else {
                 continue;
             };
@@ -239,38 +226,44 @@ impl<'a> Probe<'_, 'a> {
         found
     }
 
-    fn shapes<O: MemberOrder>(&self, selection: &'a Selection<O>) -> BTreeSet<Shape> {
+    fn shapes<O: MemberOrder>(
+        &self,
+        selection: &'a Selection<O>,
+    ) -> Result<BTreeSet<Shape>, cadmpeg_core::decode::ResourceLimit> {
         let mut shapes: BTreeSet<Shape> = self
             .chains(selection)
             .into_iter()
             .map(|(_, chain)| chain.shape)
             .collect();
-        shapes.extend(sketch::shape(self.index, selection, self.linear));
-        shapes
+        shapes.extend(sketch::shape(self.index, selection, self.linear)?);
+        Ok(shapes)
     }
 
-    pub(super) fn chain_operation(&mut self, operation: &'a FeatureOperation) {
+    pub(super) fn chain_operation(
+        &mut self,
+        operation: &'a FeatureOperation,
+    ) -> Result<(), cadmpeg_core::decode::ResourceLimit> {
         match operation {
-            FeatureOperation::Extrude(extrude) => self.wall(&extrude.profile, &extrude.output),
-            FeatureOperation::Revolve(revolve) => self.wall(&revolve.profile, &revolve.output),
+            FeatureOperation::Extrude(extrude) => self.wall(&extrude.profile, &extrude.output)?,
+            FeatureOperation::Revolve(revolve) => self.wall(&revolve.profile, &revolve.output)?,
             FeatureOperation::Sweep(sweep) => {
                 if let SweepSection::Profile(profile) = &sweep.section {
-                    self.wall(profile, &sweep.output);
+                    self.wall(profile, &sweep.output)?;
                 }
-                self.path(&sweep.path, "Sweep.path");
+                self.path(&sweep.path, "Sweep.path")?;
                 self.spine_limits(Some(&sweep.path), &sweep.limits);
                 for guide in &sweep.guides {
-                    self.path(&guide.path, "SweepGuide.path");
+                    self.path(&guide.path, "SweepGuide.path")?;
                 }
             }
             FeatureOperation::Loft(loft) => {
                 for guide in &loft.guides {
-                    self.path(&guide.path, "Guide.path");
+                    self.path(&guide.path, "Guide.path")?;
                 }
                 match &loft.spine {
-                    Some(Spine::Path { path, .. }) => self.path(path, "Spine::Path.path"),
+                    Some(Spine::Path { path, .. }) => self.path(path, "Spine::Path.path")?,
                     Some(Spine::Centerline { path, .. }) => {
-                        self.path(path, "Spine::Centerline.path");
+                        self.path(path, "Spine::Centerline.path")?;
                     }
                     _ => {}
                 }
@@ -282,7 +275,7 @@ impl<'a> Probe<'_, 'a> {
                     ..
                 } = &sheet.kind
                 {
-                    self.contour(profile, vertex_bends);
+                    self.contour(profile, vertex_bends)?;
                 }
             }
             FeatureOperation::Patch(patch) => {
@@ -321,26 +314,36 @@ impl<'a> Probe<'_, 'a> {
             }
             _ => {}
         }
+        Ok(())
     }
 
     /// A path's resolved edges form one connected chain (§6).
-    fn path<O: MemberOrder>(&mut self, path: &'a Selection<O>, field: &str) {
-        let shapes = self.shapes(path);
+    fn path<O: MemberOrder>(
+        &mut self,
+        path: &'a Selection<O>,
+        field: &str,
+    ) -> Result<(), cadmpeg_core::decode::ResourceLimit> {
+        let shapes = self.shapes(path)?;
         if shapes.contains(&Shape::Branched) || shapes.contains(&Shape::Disconnected) {
             self.error(cadmpeg_ir::rule!(
                 "design.path-picks-not-one-chain",
                 "the edges {field} picks do not form one connected chain"
             ));
         }
+        Ok(())
     }
 
     /// A thin wall's side and corners fit whether its profile's edges form
     /// an open or a closed chain, and a round corner meets only lines (§6).
-    fn wall<O: MemberOrder>(&mut self, profile: &'a Selection<O>, output: &'a SolidOutput) {
+    fn wall<O: MemberOrder>(
+        &mut self,
+        profile: &'a Selection<O>,
+        output: &'a SolidOutput,
+    ) -> Result<(), cadmpeg_core::decode::ResourceLimit> {
         let Some(BodyForm::Thin(wall)) = &output.body else {
-            return;
+            return Ok(());
         };
-        let shapes = self.shapes(profile);
+        let shapes = self.shapes(profile)?;
         let closed = shapes.contains(&Shape::Closed);
         let open = shapes.contains(&Shape::Open);
         for thickness in std::iter::once(&wall.thickness).chain(&wall.start) {
@@ -372,6 +375,7 @@ impl<'a> Probe<'_, 'a> {
         if let Some(CornerRound::Round(_)) = &wall.corner_round {
             self.round_corners(profile);
         }
+        Ok(())
     }
 
     /// `CornerRound::Round` occurs only with a profile whose picked curves
@@ -383,17 +387,18 @@ impl<'a> Probe<'_, 'a> {
                 "CornerRound::Round occurs with a profile that picks curve {curve}, which is no line segment"
             ));
         }
-        let mut curved = BTreeSet::new();
-        for state in self.states(&profile.at) {
-            let Some(topology) = state.matcher.topology() else {
-                continue;
-            };
-            for edge in edges(&state, topology, profile).into_iter().flatten() {
-                if on_line(topology, edge) == Some(false) {
-                    curved.insert(edge);
+        let curved: BTreeSet<_> = self.collect_across_states(
+            profile,
+            true,
+            false,
+            |_, topology, groups, curved: &mut BTreeSet<_>| {
+                for edge in edges_from(topology, groups).into_iter().flatten() {
+                    if on_line(topology, edge, self.linear) == Some(false) {
+                        curved.insert(edge);
+                    }
                 }
-            }
-        }
+            },
+        );
         for edge in curved {
             self.error(cadmpeg_ir::rule!(
                 "design.round-corner-profile-not-lines",
@@ -407,22 +412,40 @@ impl<'a> Probe<'_, 'a> {
         let [first, ..] = edges else {
             return;
         };
-        if edges.iter().any(|edge| edge.curve.at != first.curve.at) {
+        if edges
+            .iter()
+            .any(|edge| edge.curve.at != first.curve.at || !all_resolvable_picks(&edge.curve))
+        {
             return;
         }
         let mut shapes = BTreeSet::new();
         for state in self.states(&first.curve.at) {
-            let Some(topology) = state.matcher.topology() else {
+            let mut seeds = Vec::new();
+            let mut all_groups = Vec::with_capacity(edges.len());
+            let mut complete = true;
+            for edge in edges {
+                let groups = resolve_selection_ids(&state.matcher, &edge.curve);
+                if groups.iter().any(Option::is_none) {
+                    complete = false;
+                    break;
+                }
+                push_ids(&groups, &mut seeds);
+                all_groups.push(groups);
+            }
+            if !complete {
+                continue;
+            }
+            let Some(topology) = self.topology_for(&state, &seeds, false) else {
                 continue;
             };
-            let found: Option<BTreeSet<&str>> = edges
+            let found: Option<BTreeSet<&str>> = all_groups
                 .iter()
-                .map(|edge| self::edges(&state, topology, &edge.curve))
+                .map(|groups| edges_from(&topology, groups))
                 .try_fold(BTreeSet::new(), |mut all, some| {
                     all.extend(some?);
                     Some(all)
                 });
-            if let Some(chain) = found.and_then(|found| chain(topology, &found, self.linear)) {
+            if let Some(chain) = found.and_then(|found| chain(&topology, &found, self.linear)) {
                 shapes.insert(chain.shape);
             }
         }
@@ -443,27 +466,38 @@ impl<'a> Probe<'_, 'a> {
             let Some(faces) = edge.condition.as_ref().and_then(support) else {
                 continue;
             };
-            if faces.at != edge.curve.at {
+            if faces.at != edge.curve.at
+                || !all_resolvable_picks(&edge.curve)
+                || !all_resolvable_picks(faces)
+            {
                 continue;
             }
             for state in self.states(&edge.curve.at) {
-                let Some(topology) = state.matcher.topology() else {
+                let curve_groups = resolve_selection_ids(&state.matcher, &edge.curve);
+                if curve_groups.iter().any(Option::is_none) {
+                    continue;
+                }
+                let face_groups = resolve_selection_ids(&state.matcher, faces);
+                if face_groups.iter().any(Option::is_none) {
+                    continue;
+                }
+                let mut seeds = Vec::new();
+                push_ids(&curve_groups, &mut seeds);
+                push_ids(&face_groups, &mut seeds);
+                let Some(topology) = self.topology_for(&state, &seeds, false) else {
                     continue;
                 };
-                let Some(curve) = self::edges(&state, topology, &edge.curve) else {
+                let Some(curve) = edges_from(&topology, &curve_groups) else {
                     continue;
                 };
-                for entity in all_entities(&state.matcher, topology, faces)
-                    .into_iter()
-                    .flatten()
-                {
+                for entity in all_from(&topology, &face_groups).into_iter().flatten() {
                     let Entity::Face(face) = entity else {
                         continue;
                     };
                     let separate = curve
                         .iter()
-                        .all(|&edge| apart(topology, face, edge, self.linear) == Some(true));
-                    if separate && !touches(topology, face, &curve) {
+                        .all(|&edge| apart(&topology, face, edge, self.linear) == Some(true));
+                    if separate && !touches(&topology, face, &curve) {
                         off.insert(face);
                     }
                 }
@@ -481,29 +515,30 @@ impl<'a> Probe<'_, 'a> {
     /// or wire edges (§6.6). An edge that no face loop of the state uses, a
     /// wire edge among them, is not judged.
     fn natural<O: MemberOrder>(&mut self, selection: &'a Selection<O>) {
-        let mut loose = BTreeSet::new();
-        for state in self.states(&selection.at) {
-            let Some(topology) = state.matcher.topology() else {
-                continue;
-            };
-            let Some(picked) = edges(&state, topology, selection) else {
-                continue;
-            };
-            for &edge in &picked {
-                let Some(loops) = topology.edge_loops.get(edge) else {
-                    continue;
+        let loose: BTreeSet<_> = self.collect_across_states(
+            selection,
+            true,
+            true,
+            |_, topology, groups, loose: &mut BTreeSet<_>| {
+                let Some(picked) = edges_from(topology, groups) else {
+                    return;
                 };
-                let whole = loops.iter().any(|id| {
-                    topology
-                        .loop_edges
-                        .get(id)
-                        .is_some_and(|all| all.iter().all(|edge| picked.contains(edge)))
-                });
-                if !whole {
-                    loose.insert(edge);
+                for &edge in &picked {
+                    let Some(loops) = topology.edge_loops.get(edge) else {
+                        continue;
+                    };
+                    let whole = loops.iter().any(|id| {
+                        topology
+                            .loop_edges
+                            .get(id)
+                            .is_some_and(|all| all.iter().all(|edge| picked.contains(edge)))
+                    });
+                    if !whole {
+                        loose.insert(edge);
+                    }
                 }
-            }
-        }
+            },
+        );
         for edge in loose {
             self.error(cadmpeg_ir::rule!(
                 "design.natural-extend-edge-not-loop",
@@ -535,23 +570,29 @@ impl<'a> Probe<'_, 'a> {
                     class == Class::Unknown || is_point_or_plane(class)
                 })
                 .collect();
-            if judged.is_empty() {
+            if judged.is_empty() || !judged.iter().any(|pick| super::is_resolvable_pick(pick)) {
                 continue;
             }
             for state in self.states(&target.at) {
-                let Some(topology) = state.matcher.topology() else {
+                let groups: Vec<_> = judged
+                    .iter()
+                    .map(|pick| resolve_pick_ids(&state.matcher, pick))
+                    .collect();
+                let mut seeds = Vec::new();
+                push_ids(&groups, &mut seeds);
+                let Some(topology) = self.topology_for(&state, &seeds, false) else {
                     continue;
                 };
-                let resolved = judged
+                let resolved = groups
                     .iter()
-                    .filter_map(|pick| entities(&state.matcher, topology, pick))
+                    .filter_map(|group| super::entities_from(&topology, group.as_deref()))
                     .flatten();
                 for entity in resolved {
                     match entity {
                         Entity::Edge(id) | Entity::Body(id) => {
                             shapeless.insert(id);
                         }
-                        Entity::Face(face) if planar(topology, face) == Some(false) => {
+                        Entity::Face(face) if planar(&topology, face) == Some(false) => {
                             shapeless.insert(face);
                         }
                         Entity::Face(_) | Entity::Vertex(_) | Entity::Other => {}
@@ -567,21 +608,32 @@ impl<'a> Probe<'_, 'a> {
                 .map(move |target| (spine, target))
         });
         for (spine, target) in spine_targets {
+            if !all_resolvable_picks(spine) || !has_resolvable_picks(target) {
+                continue;
+            }
             for state in self.states(&spine.at) {
-                let Some(topology) = state.matcher.topology() else {
+                let spine_groups = resolve_selection_ids(&state.matcher, spine);
+                if spine_groups.iter().any(Option::is_none) {
+                    continue;
+                }
+                let target_groups = resolve_selection_ids(&state.matcher, target);
+                if target_groups.iter().any(Option::is_none) {
+                    continue;
+                }
+                let mut seeds = Vec::new();
+                push_ids(&spine_groups, &mut seeds);
+                push_ids(&target_groups, &mut seeds);
+                let Some(topology) = self.topology_for(&state, &seeds, false) else {
                     continue;
                 };
-                let Some(path) = edges(&state, topology, spine) else {
+                let Some(path) = edges_from(&topology, &spine_groups) else {
                     continue;
                 };
-                for entity in all_entities(&state.matcher, topology, target)
-                    .into_iter()
-                    .flatten()
-                {
+                for entity in all_from(&topology, &target_groups).into_iter().flatten() {
                     let separate = match entity {
                         Entity::Face(face) if !shapeless.contains(face) => path
                             .iter()
-                            .all(|&edge| apart(topology, face, edge, self.linear) == Some(true))
+                            .all(|&edge| apart(&topology, face, edge, self.linear) == Some(true))
                             .then_some(face),
                         Entity::Vertex(vertex) => {
                             let ends = path.iter().any(|&edge| {
@@ -589,9 +641,9 @@ impl<'a> Probe<'_, 'a> {
                                     record.vertices().any(|end| end.as_str() == vertex)
                                 })
                             });
-                            let far = placed_position(topology, vertex).is_some_and(|point| {
+                            let far = placed_position(&topology, vertex).is_some_and(|point| {
                                 path.iter().all(|&edge| {
-                                    curve_distance(topology, edge, point)
+                                    curve_distance(&topology, edge, point)
                                         .is_some_and(|distance| distance > self.linear)
                                 })
                             });
@@ -619,9 +671,13 @@ impl<'a> Probe<'_, 'a> {
 
     /// A `ContourFlange.profile`'s picks form one open chain, and each
     /// `VertexBend.vertex` picks a vertex of it where two pieces meet (§6.6).
-    fn contour<O: MemberOrder>(&mut self, profile: &'a Selection<O>, bends: &'a [VertexBend]) {
+    fn contour<O: MemberOrder>(
+        &mut self,
+        profile: &'a Selection<O>,
+        bends: &'a [VertexBend],
+    ) -> Result<(), cadmpeg_core::decode::ResourceLimit> {
         let chains = self.chains(profile);
-        let sketched = sketch::shape(self.index, profile, self.linear);
+        let sketched = sketch::shape(self.index, profile, self.linear)?;
         if chains.iter().any(|(_, chain)| chain.shape != Shape::Open)
             || sketched.is_some_and(|shape| shape != Shape::Open)
         {
@@ -632,15 +688,20 @@ impl<'a> Probe<'_, 'a> {
         }
         let mut apart = BTreeSet::new();
         let vertices = bends.iter().map(|bend| &bend.vertex);
-        for vertex in vertices.filter(|vertex| vertex.at == profile.at) {
+        for vertex in
+            vertices.filter(|vertex| vertex.at == profile.at && all_resolvable_picks(vertex))
+        {
             for (state, chain) in &chains {
                 if !matches!(chain.shape, Shape::Open | Shape::Closed) || chain.node.is_empty() {
                     continue;
                 }
-                let Some(topology) = state.matcher.topology() else {
+                let groups = resolve_selection_ids(&state.matcher, vertex);
+                let mut seeds = Vec::new();
+                push_ids(&groups, &mut seeds);
+                let Some(topology) = self.topology_for(state, &seeds, false) else {
                     continue;
                 };
-                let Some(id) = one_vertex(state, topology, vertex) else {
+                let Some(id) = one_vertex(&topology, &groups) else {
                     continue;
                 };
                 if chain.degree_at(id) != Some(2) {
@@ -654,6 +715,7 @@ impl<'a> Probe<'_, 'a> {
                 "VertexBend.vertex picks {vertex}, which is no vertex where two pieces of the profile chain meet"
             ));
         }
+        Ok(())
     }
 
     /// A `chain_start` resolves to an end vertex of the chain (§6.4).
@@ -665,18 +727,21 @@ impl<'a> Probe<'_, 'a> {
         let Some(start) = &stations.chain_start else {
             return;
         };
-        if start.at != edges.at {
+        if start.at != edges.at || !all_resolvable_picks(start) {
             return;
         }
         let mut off = BTreeSet::new();
         for (state, chain) in self.chains(edges) {
-            let Some(topology) = state.matcher.topology() else {
-                continue;
-            };
             if chain.node.is_empty() {
                 continue;
             }
-            let Some(vertex) = one_vertex(&state, topology, start) else {
+            let groups = resolve_selection_ids(&state.matcher, start);
+            let mut seeds = Vec::new();
+            push_ids(&groups, &mut seeds);
+            let Some(topology) = self.topology_for(&state, &seeds, false) else {
+                continue;
+            };
+            let Some(vertex) = one_vertex(&topology, &groups) else {
                 continue;
             };
             let end = match (chain.shape, chain.degree_at(vertex)) {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sampled minima of a parameter objective over selected knot spans.
 
-use cadmpeg_ir::math::minimum::{narrowed, Minimum};
+use cadmpeg_ir::numeric::minimum::{narrowed, Minimum};
 
 use super::{f64_from_index, INVERSE_SAMPLE_COUNT, NEAREST_REFINEMENTS};
 
@@ -40,7 +40,8 @@ where
             else {
                 return Ok(None);
             };
-            let Some(parameter) = cadmpeg_ir::math::interpolate(start, end, position / span_count)
+            let Some(parameter) =
+                cadmpeg_ir::scalar::interpolate(start, end, position / span_count)
             else {
                 return Ok(None);
             };

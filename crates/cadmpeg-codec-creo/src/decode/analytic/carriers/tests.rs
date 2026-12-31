@@ -247,8 +247,8 @@ fn duplicate_model_surface_ids_remove_native_carrier() {
         .push(crate::surface::OutlinePlane {
             surface_id: 7,
             origin: [0.0, 0.0, 0.0],
-            normal: cadmpeg_ir::units::UnitVector3::Z_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+            normal: cadmpeg_ir::scalar::UnitVector3::Z_AXIS,
+            u_axis: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
             offset: 0,
         });
     let mut ir = CadIr::empty();
@@ -614,13 +614,17 @@ fn topology_bound_cylinder_transfer_fixture(
 fn topology_bound_cylinder_replaces_an_unknown_visible_carrier() {
     let (scan, mut ir) = topology_bound_cylinder_transfer_fixture([0x01, 0xf6], [10, 11]);
     let mut carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    let carrier_state = super::PlacedCarrierState::new(&scan).expect("carrier state");
     let transferred = crate::decode::with_service_context(|ctx| {
         transfer_topology_bound_cylinders(
             ctx,
             &scan,
             &mut ir,
             &mut cadmpeg_ir::annotations::AnnotationBuilder::new(),
-            &BTreeSet::new(),
+            super::TopologicalVertexSource::Solve {
+                carrier_state: &carrier_state,
+                nurbs_endpoint_witnesses: &BTreeSet::new(),
+            },
             &mut carriers,
         )
     })
@@ -798,4 +802,94 @@ fn topology_bound_cylinder_winding_sums_each_loop_with_its_holes() {
         ),
         Some(false)
     );
+}
+
+#[test]
+fn uv_agrees_does_not_scale_angle_tolerance_by_axial_height() {
+    assert!(!super::uv_agrees([0.0, 10_000.0], [0.05, 10_000.0]));
+    assert!(super::uv_agrees([0.0, 10_000.0], [0.0, 10_000.05]));
+    assert!(super::uv_agrees(
+        [0.0, 10_000.0],
+        [std::f64::consts::TAU, 10_000.0]
+    ));
+    assert!(!super::uv_agrees([0.0, 10_000.0], [0.0, 10_001.0]));
+}
+
+#[test]
+fn a_polygon_inside_another_one_is_found_from_the_near_edges() {
+    // The answer with every pair of edges.
+    let from_all_edges = |outer: &[[f64; 2]], inner: &[[f64; 2]]| {
+        let edge =
+            |points: &[[f64; 2]], index: usize| [points[index], points[(index + 1) % points.len()]];
+        inner
+            .first()
+            .is_none_or(|corner| super::encloses(outer.iter().copied(), *corner))
+            && inner
+                .iter()
+                .all(|point| super::polygon_strictly_contains(outer, *point))
+            && (0..inner.len()).all(|index| {
+                (0..outer.len())
+                    .all(|other| !super::segments_intersect(edge(inner, index), edge(outer, other)))
+            })
+    };
+    let square =
+        |left: f64, right: f64| vec![[left, left], [right, left], [right, right], [left, right]];
+    let outer = square(0.0, 10.0);
+    // The boxes are 10 and 3 long on both axes.
+    let margin = 2.0 * super::EPS_AGREE * (10.0 + 3.0 + 10.0 + 3.0);
+    for (left, near, inside) in [
+        (3.0, 0, true),
+        (1.01 * margin, 0, true),
+        (0.99 * margin, 2, true),
+        (0.0, 2, false),
+        (-0.99 * margin, 2, false),
+        (-1.0, 2, false),
+        (-3.0 - 0.99 * margin, 2, false),
+        (-3.0 - 1.01 * margin, 0, false),
+    ] {
+        let inner: Vec<_> = square(0.0, 3.0)
+            .iter()
+            .map(|point| point.map(|value| value + left))
+            .collect();
+        assert_eq!(
+            super::outer_edges_near(&outer, &inner).len(),
+            near,
+            "{left}"
+        );
+        assert_eq!(
+            super::polygon_strictly_contains_polygon(&outer, &inner),
+            inside,
+            "{left}"
+        );
+        assert_eq!(from_all_edges(&outer, &inner), inside, "{left}");
+    }
+
+    // Every edge is near when a coordinate is not finite.
+    let with = |mut points: Vec<[f64; 2]>, value: f64| {
+        points[2][0] = value;
+        points
+    };
+    for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        for (outer, inner) in [
+            (outer.clone(), with(square(2.0, 3.0), value)),
+            (with(outer.clone(), value), square(2.0, 3.0)),
+        ] {
+            assert_eq!(super::outer_edges_near(&outer, &inner).len(), outer.len());
+            assert_eq!(
+                super::polygon_strictly_contains_polygon(&outer, &inner),
+                from_all_edges(&outer, &inner),
+                "{value}"
+            );
+        }
+    }
+    for (outer, inner) in [
+        (outer.clone(), Vec::new()),
+        (Vec::new(), square(2.0, 3.0)),
+        (Vec::new(), Vec::new()),
+    ] {
+        assert_eq!(
+            super::polygon_strictly_contains_polygon(&outer, &inner),
+            from_all_edges(&outer, &inner)
+        );
+    }
 }

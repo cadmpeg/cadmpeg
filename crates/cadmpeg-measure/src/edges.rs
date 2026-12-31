@@ -9,6 +9,8 @@
 //! An edge with no vertex admits its curve record's whole domain where the
 //! record is closed.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::boundary::EdgeGeometry;
 use crate::value::BoundaryBox;
 use crate::value::BoxValue;
@@ -28,7 +30,7 @@ use crate::canonical::{exactness, Carrier};
 use crate::context::{Eval, Work};
 use crate::failure::{settle, Measure, MeasureFailure, Missing, Outcome};
 use crate::geom::{combine, Aabb};
-use crate::length::{curve_length, Length};
+use crate::length::{curve_length, quadrature_length, Length};
 use crate::owners::Owners;
 use crate::quadrature::{extrema, integrate_point, RuleSpec, Target, GK15};
 use crate::reason::UnavailableReason;
@@ -83,13 +85,13 @@ pub(crate) fn measure_edge<'a, 'ir>(
         edge.end()
             .and_then(|vertex| vertex_tolerance(vertex.as_str())),
     ];
-    let alpha = allowance(linear, local.into_iter().flatten());
     let fit = edge
         .carrier
         .curve()
         .and_then(|curve| owners.curve(curve.as_str()))
         .and_then(|curve| owners.curve_cache_fit(curve))
         .map(|fit| fit * placement.scale);
+    let alpha = allowance(linear, local.into_iter().flatten().chain(fit));
     let tau = model_tolerance(linear, local.into_iter().flatten().chain(fit));
     let start = edge
         .start()
@@ -103,7 +105,7 @@ pub(crate) fn measure_edge<'a, 'ir>(
         match (body, edge.carrier.curve()) {
             (Err(missing), _) => Err(missing.failure()),
             (Ok(_), Some(curve)) => match owners.curve(curve.as_str()) {
-                Some(record) => CurveChart::new(record, placement).map(Arc::new),
+                Some(record) => CurveChart::new(&owners.index, record, placement).map(Arc::new),
                 None => Err(missing(
                     UnavailableReason::CarrierUnresolved,
                     id,
@@ -258,10 +260,7 @@ fn pcurve_trace<'a>(
         })?;
     let carrier = Carrier::resolve_in(owners, surface, ends.placement)?;
     let chart = &carrier.chart()?.clone().collapsing_within(ends.tau);
-    let (start, end) = match coedge.sense {
-        cadmpeg_ir::topology::Sense::Forward => (ends.start, ends.end),
-        cadmpeg_ir::topology::Sense::Reversed => (ends.end, ends.start),
-    };
+    let [start, end] = coedge.sense.along([ends.start, ends.end]);
     let frame = UseFrame {
         owners,
         chart,
@@ -270,7 +269,9 @@ fn pcurve_trace<'a>(
         end,
         closed: closed(edge),
         curve: None,
-        edge_range: edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+        edge_range: edge
+            .param_range()
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
     };
     let resolved = frame.resolve(eval, &coedge.pcurves, true)?;
     let scale = start.distance(end).max(ends.alpha);
@@ -299,15 +300,9 @@ fn pcurve_trace<'a>(
             &GK15,
             RuleSpec::gk15(Target::outer([scale])),
         )?;
-        if !integral.converged {
-            return Err(MeasureFailure::unavailable(
-                UnavailableReason::QuadratureNotConverged,
-                None,
-                "the length quadrature did not converge",
-            ));
-        }
-        length.value += integral.value[0];
-        length.numeric_error += integral.error[0];
+        let part = quadrature_length(integral, None)?;
+        length.value += part.value;
+        length.numeric_error += part.numeric_error;
     }
     let degenerate = single_vertex(edge) && length.value <= ends.alpha;
     if degenerate {
@@ -420,7 +415,7 @@ fn interval(
     let t_start = parameter(start, seed)?;
     let t_end = parameter(end, domain.map_or(t_start, |[_, upper]| upper))?;
     if let Some(period) = chart.period() {
-        let span = (t_end - t_start).rem_euclid(period);
+        let span = f64::rem_euclid(t_end - t_start, period);
         if span == 0.0 {
             return Err(unresolved(
                 "the vertices of an open edge invert to one parameter",

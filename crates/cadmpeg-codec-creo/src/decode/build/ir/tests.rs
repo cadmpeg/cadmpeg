@@ -12,8 +12,8 @@ use crate::surface::{LocalSystemClassification, PlaneLocalSystem};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::scalar::PositiveReal;
-use cadmpeg_ir::units::FiniteVector;
 
 fn inch_strip(positions: Vec<[f64; 3]>) -> ContainerScan<'static> {
     let mut scan = scan_bytes_ok(crate::test_support::build_prt("strip", &[]));
@@ -78,6 +78,7 @@ fn display_tessellation_retained_bytes_refuse_past_the_session_allowance() {
         &scan,
         &mut ir,
         &mut cadmpeg_ir::AnnotationBuilder::new(),
+        &mut Vec::new(),
     )
     .expect_err("three vertices exceed one retained byte");
     assert!(matches!(error, CodecError::ResourceLimit(_)));
@@ -177,8 +178,8 @@ fn first_instance_prototype_chart_takes_precedence_over_a_neutral_outline_chart(
     scan.planes.outlines.push(crate::surface::OutlinePlane {
         surface_id: 17,
         origin: [0.0, 0.0, 2.0],
-        normal: cadmpeg_ir::units::UnitVector3::Z_AXIS,
-        u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+        normal: cadmpeg_ir::scalar::UnitVector3::Z_AXIS,
+        u_axis: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
         offset: 5,
     });
     let frame = |height: f64, axis: [f64; 3]| ([0.0, 0.0, height], axis, [-1.0, 0.0, 0.0]);
@@ -279,13 +280,13 @@ fn datum_planes_that_share_an_id_give_no_carrier() {
 fn a_small_circle_with_uneven_stored_ends_is_transferred() {
     let mut scan = crate::test_support::empty_container_scan();
     let point =
-        |point: [f64; 3]| cadmpeg_ir::units::FinitePoint3::new(point.into()).expect("point");
+        |point: [f64; 3]| cadmpeg_ir::scalar::FinitePoint3::new(point.into()).expect("point");
     scan.references.circles.push(
         crate::reference::ReferenceCircle::try_new(
             7,
             crate::reference::ReferenceCircleCenter::Diameter,
             cadmpeg_ir::scalar::PositiveLength::new(0.02).expect("radius"),
-            cadmpeg_ir::units::UnitVector3::Z_AXIS,
+            cadmpeg_ir::scalar::UnitVector3::Z_AXIS,
             [point([0.0, 0.0, 0.0]), point([0.04, 0.0, 1.0e-10])],
             8,
         )
@@ -298,9 +299,87 @@ fn a_small_circle_with_uneven_stored_ends_is_transferred() {
             &scan,
             &mut ir,
             &mut cadmpeg_ir::AnnotationBuilder::new(),
+            &mut Vec::new(),
             &mut SourceUnitCarriers::default(),
         )
     })
     .expect("one circle does not stop the decode");
     assert_eq!(ir.geometry.curves.len(), 1);
+}
+
+#[test]
+fn overflowing_display_strip_skips_only_the_strip_with_a_loss() {
+    let scan = inch_strip(vec![[1.0e308, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
+    let mut ir = CadIr::empty();
+    let mut losses = Vec::new();
+    let result = crate::decode::with_service_context(|ctx| {
+        transfer_display_tessellations(
+            ctx,
+            &scan,
+            &mut ir,
+            &mut cadmpeg_ir::AnnotationBuilder::new(),
+            &mut losses,
+        )
+    });
+    assert!(
+        result.is_ok(),
+        "overflowing display strip must not abort model decode: {result:?}"
+    );
+    assert!(ir.model.tessellations.is_empty());
+    assert!(losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::CreoLossCode::TriangleStripUnread.kind()));
+}
+
+#[test]
+fn degenerate_reference_circle_records_a_loss() {
+    let mut scan = scan_bytes_ok(crate::test_support::build_prt("refcircle", &[]));
+    let point =
+        |point: [f64; 3]| cadmpeg_ir::scalar::FinitePoint3::new(point.into()).expect("point");
+    scan.references.circles.push(
+        crate::reference::ReferenceCircle::try_new(
+            9,
+            crate::reference::ReferenceCircleCenter::Stored(point([0.0, 0.0, 0.0])),
+            cadmpeg_ir::scalar::PositiveLength::new(1.0e-13).expect("tiny radius"),
+            cadmpeg_ir::scalar::UnitVector3::Z_AXIS,
+            [point([0.0, 0.0, 0.0]), point([0.0, 0.0, 0.0])],
+            12,
+        )
+        .expect("tiny circle accepted by ReferenceCircle::try_new"),
+    );
+    let built = crate::decode::with_service_context(|ctx| {
+        let token = cadmpeg_ir::codec::Codec::native_token(&crate::CreoCodec);
+        let classification = crate::dialect::classify(&scan)?;
+        super::build_ir(ctx, token, &scan, &classification)
+    })
+    .expect("build_ir");
+    assert!(
+        built
+            .transfer_losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::CreoLossCode::ReferenceRowUnread.kind()),
+        "expected ReferenceRowUnread for degenerate reference circle: {:?}",
+        built.transfer_losses
+    );
+}
+
+#[test]
+fn stored_hole_places_leave_the_converted_geometry_unchanged() {
+    use cadmpeg_ir::codec::Codec;
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/nist-pmi/creo/nist_ctc_01_asme1_rd_cr10030.prt.5");
+    let mut scan = scan_bytes_ok(std::fs::read(path).expect("read corpus part"));
+    let classification = crate::dialect::classify(&scan).expect("classify corpus part");
+    let token = crate::CreoCodec.native_token();
+    assert!(!scan.features.hole_places.is_empty());
+    let placed = crate::decode::with_service_context(|ctx| {
+        super::build_ir(ctx, token, &scan, &classification)
+    })
+    .expect("build with stored placements");
+    scan.features.hole_places.clear();
+    let original = crate::decode::with_service_context(|ctx| {
+        super::build_ir(ctx, token, &scan, &classification)
+    })
+    .expect("build without stored placements");
+    assert_eq!(placed.ir.geometry, original.ir.geometry);
 }

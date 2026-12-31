@@ -52,3 +52,35 @@ fn band_streams_are_segments_only_in_segment_bands_and_a_repeat_is_kept_out() {
     assert_eq!(streams.repeated[0].1, "rse-metadata");
     assert_eq!(streams.repeated[0].2, ids[2]);
 }
+
+#[test]
+fn segment_version_major_falls_back_to_meta_header_when_registry_is_absent() {
+    let mut headers = [0_u16; 8];
+    headers[5] = 0x0219;
+    assert_eq!(crate::rse::meta_version_major(&headers), 0x19);
+
+    let bytes = crate::test_support::test_fixtures::primary_envelope_fixture();
+    let arena = DecodeArena::new();
+    let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+        .expect("synthetic container fits policy");
+    let snapshot = CompoundSnapshot::new(&ctx, root).expect("synthetic container");
+    let mut inventory = crate::rse::RseInventory::build(
+        &ctx,
+        &snapshot,
+        &mut cadmpeg_container::compound::ledger::StreamLedger::default(),
+    )
+    .expect("RSe inventory");
+    let segment = inventory
+        .segments
+        .iter_mut()
+        .find(|segment| matches!(segment.meta, crate::rse::SegmentMetaState::Parsed(_)))
+        .expect("parsed segment");
+    segment.registry = None;
+    let meta_version = segment.version_major().expect("parsed metadata version");
+    segment.registry = Some(crate::rse::RegistryJoin {
+        version_major: meta_version.wrapping_add(1),
+    });
+    assert_eq!(segment.version_major(), Some(meta_version.wrapping_add(1)));
+    segment.registry = None;
+    assert_eq!(segment.version_major(), Some(meta_version));
+}

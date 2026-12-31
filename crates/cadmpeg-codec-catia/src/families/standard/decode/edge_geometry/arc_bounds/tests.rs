@@ -2,8 +2,8 @@
 //! Distinct circular arcs selected by source face bounds.
 
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength};
-use cadmpeg_ir::units::UnitVector3;
 
 use super::bounded_circle_branch;
 use crate::families::standard::records::StandardFaceBounds;

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Surface, curve, sketch-segment, and design-constraint transfer coverage.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::CodecError;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -46,17 +48,19 @@ pub(super) fn source_section_ref<'a>(scan: &'a ContainerScan<'_>, offset: usize)
         )
 }
 
+const SURFACE_FAMILY_NAMES: [&str; 8] = [
+    "plane",
+    "cylinder",
+    "cone",
+    "torus_or_sphere",
+    "spline",
+    "fillet",
+    "extrusion",
+    "revolution",
+];
+
 pub(super) fn surface_family(kind: crate::surface::SurfaceKind) -> &'static str {
-    match kind {
-        crate::surface::SurfaceKind::Plane => "plane",
-        crate::surface::SurfaceKind::Cylinder => "cylinder",
-        crate::surface::SurfaceKind::Cone => "cone",
-        crate::surface::SurfaceKind::TorusOrSphere => "torus_or_sphere",
-        crate::surface::SurfaceKind::Spline => "spline",
-        crate::surface::SurfaceKind::Fillet => "fillet",
-        crate::surface::SurfaceKind::Revolution => "revolution",
-        crate::surface::SurfaceKind::Extrusion(_) => "extrusion",
-    }
+    SURFACE_FAMILY_NAMES[surface_family_index(kind)]
 }
 
 pub(super) const SURFACE_KINDS: [crate::surface::SurfaceKind; 8] = [
@@ -141,8 +145,12 @@ impl SurfaceTransferCoverage {
         self.ambiguous_rows
     }
 
-    fn record_ambiguous_rows(&mut self, count: usize) {
-        self.ambiguous_rows += count;
+    fn record_ambiguous_rows(&mut self, count: usize) -> Result<(), CodecError> {
+        self.ambiguous_rows = self
+            .ambiguous_rows
+            .checked_add(count)
+            .ok_or_else(|| CodecError::malformed("ambiguous surface row count overflows usize"))?;
+        Ok(())
     }
 
     pub(super) fn family(&self, kind: crate::surface::SurfaceKind) -> (usize, usize) {
@@ -153,19 +161,45 @@ impl SurfaceTransferCoverage {
         self.unknown_by_family[surface_family_index(kind)]
     }
 
-    fn record_source_row(&mut self, kind: crate::surface::SurfaceKind) {
-        self.unique_rows += 1;
-        self.by_family[surface_family_index(kind)].0 += 1;
+    fn record_source_row(&mut self, kind: crate::surface::SurfaceKind) -> Result<(), CodecError> {
+        self.unique_rows = self
+            .unique_rows
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("unique surface row count overflows usize"))?;
+        let slot = &mut self.by_family[surface_family_index(kind)].0;
+        *slot = slot
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("surface family row count overflows usize"))?;
+        Ok(())
     }
 
-    fn record_transferred_row(&mut self, kind: crate::surface::SurfaceKind) {
-        self.transferred_rows += 1;
-        self.by_family[surface_family_index(kind)].1 += 1;
+    fn record_transferred_row(
+        &mut self,
+        kind: crate::surface::SurfaceKind,
+    ) -> Result<(), CodecError> {
+        self.transferred_rows = self.transferred_rows.checked_add(1).ok_or_else(|| {
+            CodecError::malformed("transferred surface row count overflows usize")
+        })?;
+        let slot = &mut self.by_family[surface_family_index(kind)].1;
+        *slot = slot.checked_add(1).ok_or_else(|| {
+            CodecError::malformed("transferred surface family count overflows usize")
+        })?;
+        Ok(())
     }
 
-    fn record_retained_unknown_row(&mut self, kind: crate::surface::SurfaceKind) {
-        self.retained_unknown_rows += 1;
-        self.unknown_by_family[surface_family_index(kind)] += 1;
+    fn record_retained_unknown_row(
+        &mut self,
+        kind: crate::surface::SurfaceKind,
+    ) -> Result<(), CodecError> {
+        self.retained_unknown_rows =
+            self.retained_unknown_rows.checked_add(1).ok_or_else(|| {
+                CodecError::malformed("retained unknown surface row count overflows usize")
+            })?;
+        let slot = &mut self.unknown_by_family[surface_family_index(kind)];
+        *slot = slot
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("unknown surface family count overflows usize"))?;
+        Ok(())
     }
 }
 
@@ -197,24 +231,49 @@ impl CurveTransferCoverage {
         self.ambiguous_rows
     }
 
-    fn record_ambiguous_rows(&mut self, count: usize) {
-        self.ambiguous_rows += count;
+    fn record_ambiguous_rows(&mut self, count: usize) -> Result<(), CodecError> {
+        self.ambiguous_rows = self
+            .ambiguous_rows
+            .checked_add(count)
+            .ok_or_else(|| CodecError::malformed("ambiguous curve row count overflows usize"))?;
+        Ok(())
     }
 
-    fn record_source_row(&mut self, type_byte: u8) {
-        self.unique_rows += 1;
-        charged_map_entry(&mut self.by_type, type_byte).0 += 1;
+    fn record_source_row(&mut self, type_byte: u8) -> Result<(), CodecError> {
+        self.unique_rows = self
+            .unique_rows
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("unique curve row count overflows usize"))?;
+        let slot = &mut charged_map_entry(&mut self.by_type, type_byte).0;
+        *slot = slot
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("curve type row count overflows usize"))?;
         charged_map_entry(&mut self.unknown_by_type, type_byte);
+        Ok(())
     }
 
-    fn record_transferred_row(&mut self, type_byte: u8) {
-        self.transferred_rows += 1;
-        charged_map_entry(&mut self.by_type, type_byte).1 += 1;
+    fn record_transferred_row(&mut self, type_byte: u8) -> Result<(), CodecError> {
+        self.transferred_rows = self
+            .transferred_rows
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("transferred curve row count overflows usize"))?;
+        let slot = &mut charged_map_entry(&mut self.by_type, type_byte).1;
+        *slot = slot
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("transferred curve type count overflows usize"))?;
+        Ok(())
     }
 
-    fn record_retained_unknown_row(&mut self, type_byte: u8) {
-        self.retained_unknown_rows += 1;
-        *charged_map_entry(&mut self.unknown_by_type, type_byte) += 1;
+    fn record_retained_unknown_row(&mut self, type_byte: u8) -> Result<(), CodecError> {
+        self.retained_unknown_rows =
+            self.retained_unknown_rows.checked_add(1).ok_or_else(|| {
+                CodecError::malformed("retained unknown curve row count overflows usize")
+            })?;
+        let slot = charged_map_entry(&mut self.unknown_by_type, type_byte);
+        *slot = slot
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("unknown curve type count overflows usize"))?;
+        Ok(())
     }
 
     pub(super) fn by_type(&self) -> &BTreeMap<u8, (usize, usize)> {
@@ -259,11 +318,16 @@ impl SketchSegmentTransferCoverage {
         family: crate::coverage::SketchSegmentFamily,
         count: usize,
     ) {
-        self.family_mut(family).0 += count;
+        let slot = &mut self.family_mut(family).0;
+        if let Some(next) = slot.checked_add(count) {
+            *slot = next;
+        }
     }
 
     pub(super) fn record_resolved_geometry(&mut self, count: usize) {
-        self.resolved_geometry += count;
+        if let Some(next) = self.resolved_geometry.checked_add(count) {
+            self.resolved_geometry = next;
+        }
     }
 
     pub(super) fn record_family_resolution(
@@ -271,7 +335,10 @@ impl SketchSegmentTransferCoverage {
         family: crate::coverage::SketchSegmentFamily,
         count: usize,
     ) {
-        self.family_mut(family).1 += count;
+        let slot = &mut self.family_mut(family).1;
+        if let Some(next) = slot.checked_add(count) {
+            *slot = next;
+        }
     }
 
     pub(super) fn decoded_rows(&self) -> usize {
@@ -349,7 +416,9 @@ pub(super) fn design_constraint_transfer_coverage<'a>(
         let Some((sketch, _)) = constraint.id.as_str().split_once(id_marker) else {
             continue;
         };
-        coverage.transferred += 1;
+        if let Some(next) = coverage.transferred.checked_add(1) {
+            coverage.transferred = next;
+        }
         let native_kind_text = match &constraint.kind {
             SectionRelationKind::Native { native_kind, .. } => {
                 native_kind.as_str().strip_prefix(native_kind_prefix)
@@ -358,21 +427,36 @@ pub(super) fn design_constraint_transfer_coverage<'a>(
         };
         let native_kind = native_kind_text.and_then(|kind| kind.parse().ok());
         if native_kind_text.is_some() {
-            coverage.native += 1;
+            if let Some(next) = coverage.native.checked_add(1) {
+                coverage.native = next;
+            }
         }
         if let Some(native_kind) = native_kind {
-            *charged_map_entry(&mut coverage.native_by_kind, native_kind) += 1;
+            let slot = charged_map_entry(&mut coverage.native_by_kind, native_kind);
+            if let Some(next) = slot.checked_add(1) {
+                *slot = next;
+            }
             if constraint.active == Some(true) {
-                *charged_map_entry(&mut coverage.active_native_by_kind, native_kind) += 1;
+                let slot = charged_map_entry(&mut coverage.active_native_by_kind, native_kind);
+                if let Some(next) = slot.checked_add(1) {
+                    *slot = next;
+                }
             }
         }
         if constraint.active == Some(true) {
-            coverage.active += 1;
+            if let Some(next) = coverage.active.checked_add(1) {
+                coverage.active = next;
+            }
             if let Some(kind) = native_kind_text {
-                coverage.active_native += 1;
+                if let Some(next) = coverage.active_native.checked_add(1) {
+                    coverage.active_native = next;
+                }
                 let sketch = sketch.replace("sketch_constraint#", "sketch#");
                 let kinds = charged_map_entry(&mut coverage.active_native_by_sketch, sketch);
-                *charged_map_entry(kinds, kind.to_owned()) += 1;
+                let slot = charged_map_entry(kinds, kind.to_owned());
+                if let Some(next) = slot.checked_add(1) {
+                    *slot = next;
+                }
             }
         }
     }
@@ -435,19 +519,19 @@ pub(super) fn curve_transfer_coverage(
         rows.len()
             .checked_sub(unique_rows.len())
             .ok_or_else(|| CodecError::malformed("unique row count exceeds source row count"))?,
-    );
+    )?;
     let unique_ids = unique_rows.iter().map(|row| row.id).collect();
     coverage.names = UntransferredRows::new(rows.iter().map(|row| row.id), &unique_ids);
     for row in unique_rows {
-        coverage.record_source_row(row.type_byte);
+        coverage.record_source_row(row.type_byte)?;
         if transferred_ids.contains(&row.id) {
-            coverage.record_transferred_row(row.type_byte);
+            coverage.record_transferred_row(row.type_byte)?;
         } else {
             let kind = format!("type 0x{:02x}", row.type_byte);
             coverage.names.push(kind, row.id);
         }
         if unknown_ids.contains(&row.id) {
-            coverage.record_retained_unknown_row(row.type_byte);
+            coverage.record_retained_unknown_row(row.type_byte)?;
         }
     }
     Ok(coverage)
@@ -486,7 +570,7 @@ pub(super) fn surface_transfer_coverage(
     {
         extrusion_surfaces.insert(id);
     }
-    let mut transferred = Vec::new();
+    let mut transferred = BTreeMap::<u32, Vec<crate::surface::SurfaceKind>>::new();
     for surface in surfaces {
         let Some(id) = surface
             .source_object
@@ -504,7 +588,10 @@ pub(super) fn surface_transfer_coverage(
         if solved_kind.is_none() && extra.is_none() {
             continue;
         }
-        transferred.push((id, [solved_kind, extra]));
+        transferred
+            .entry(id)
+            .or_default()
+            .extend([solved_kind, extra].into_iter().flatten());
     }
     let mut unknown_ids = BTreeSet::new();
     for id in surfaces
@@ -534,31 +621,30 @@ pub(super) fn surface_transfer_coverage(
         rows.len()
             .checked_sub(unique_rows.len())
             .ok_or_else(|| CodecError::malformed("unique row count exceeds source row count"))?,
-    );
+    )?;
     let unique_ids = unique_rows.iter().map(|row| row.id).collect();
     coverage.names = UntransferredRows::new(rows.iter().map(|row| row.id), &unique_ids);
     for row in unique_rows {
-        coverage.record_source_row(row.kind);
-        if transferred.iter().any(|(id, kinds)| {
-            *id == row.id
-                && kinds.iter().flatten().any(|kind| {
-                    kind.same_family(row.kind)
-                        || (matches!(
-                            row.kind,
-                            crate::surface::SurfaceKind::Fillet
-                                | crate::surface::SurfaceKind::Revolution
-                                | crate::surface::SurfaceKind::Extrusion(_)
-                        ) && *kind == crate::surface::SurfaceKind::Spline)
-                })
+        coverage.record_source_row(row.kind)?;
+        if transferred.get(&row.id).is_some_and(|kinds| {
+            kinds.iter().any(|kind| {
+                kind.same_family(row.kind)
+                    || (matches!(
+                        row.kind,
+                        crate::surface::SurfaceKind::Fillet
+                            | crate::surface::SurfaceKind::Revolution
+                            | crate::surface::SurfaceKind::Extrusion(_)
+                    ) && *kind == crate::surface::SurfaceKind::Spline)
+            })
         }) {
-            coverage.record_transferred_row(row.kind);
+            coverage.record_transferred_row(row.kind)?;
         } else {
             coverage
                 .names
                 .push(surface_family(row.kind).to_owned(), row.id);
         }
         if unknown_ids.contains(&row.id) {
-            coverage.record_retained_unknown_row(row.kind);
+            coverage.record_retained_unknown_row(row.kind)?;
         }
     }
     Ok(coverage)

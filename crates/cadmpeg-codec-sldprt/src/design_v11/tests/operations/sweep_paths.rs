@@ -11,7 +11,9 @@ use cadmpeg_test_support::bytes::push_fields;
 /// A part with the sketch `Sketch1`, whose curves have the chain identifiers 27,
 /// 24 and 4, and a feature `Last` of `class`. The picks are those of the curves 4
 /// and 27.
-fn with_chained_sketch(class: &str) -> (CadIr, DesignRead, SldprtNative, [PickTarget; 2]) {
+pub(super) fn with_chained_sketch(
+    class: &str,
+) -> (CadIr, DesignRead, SldprtNative, [PickTarget; 2]) {
     let ir = part_with_history(
         br#"<Keywords Name="Part">
             <Sketch Name="Sketch1" Type="ProfileFeature" id="8"><Dimension Name="D1">50</Dimension><Dimension Name="D2">30</Dimension><Dimension Name="D3">10</Dimension></Sketch>
@@ -89,6 +91,41 @@ fn a_walked_path_takes_the_curves_that_its_chain_names() {
     }
 }
 
+#[test]
+fn sweep_does_not_prove_orientation_from_a_different_walked_path() {
+    let (ir, read, native, _) = with_chained_sketch("moSweep_c");
+    let lane = &native.feature_input_lanes[0];
+    let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
+    let sweep = crate::carchive::reader::WalkedSweep {
+        curve: crate::carchive::reader::WalkedSweepCurve::None,
+        options: Some(crate::carchive::reader::WalkedSweepOptions {
+            thin: None,
+            diameter_m: None,
+        }),
+        name: "Last".to_owned(),
+        section: None,
+        path: Some(7),
+        chain: None,
+        partial: false,
+    };
+    walk_of(&mut exact, &lane.id).sweeps = vec![sweep];
+    let mut objects = super::super::objects(&native.feature_histories, &native.feature_input_lanes);
+    objects.witnessed.exact_profiles = &exact;
+    objects.sweeps.insert(
+        record_id(&native, "Last"),
+        crate::resolved_features::sweeps::SweepOperands {
+            path: Some(record_id(&native, "Sketch1")),
+            radius: None,
+        },
+    );
+    let (timeline, _, _) =
+        super::super::typed_timeline_with_read(&ir, &native, None, objects, &read);
+    let Operation::Sweep(sweep) = &timeline_feature(&timeline, "Last").definition.operation else {
+        panic!("sweep")
+    };
+    assert_eq!(sweep.controls.orientation, None);
+}
+
 /// A guide of a loft that is one contour of a sketch takes the curves of that
 /// contour. A guide that the walk does not give stays unread.
 #[test]
@@ -110,6 +147,7 @@ fn a_loft_guide_takes_the_curves_of_its_contour() {
         sections: Ok(vec![Ok(sketch.clone()), Ok(sketch)]),
         guides: Ok(vec![None, None, None]),
         short_form: false,
+        guide_short_form: false,
     };
     objects.lofts.insert(loft, operands);
     let (timeline, _, _) =
@@ -193,5 +231,50 @@ fn a_walked_path_without_a_chain_takes_the_whole_spatial_sketch() {
             _ => None,
         };
         assert_eq!(target, whole.then_some(PickTarget::FeatureResult(sketch)));
+    }
+}
+
+/// The listed sections replace the stored ones, and the stored guides keep the form that they
+/// were read in.
+#[test]
+fn a_loft_of_listed_sections_reports_the_assumed_form_of_its_guides_alone() {
+    use crate::carchive::reader::WalkedEntity;
+    use crate::carchive::references::ReferenceList;
+
+    let (ir, read, native, _) = with_chained_sketch("moBlend_c");
+    let lane = &native.feature_input_lanes[0];
+    let name = lane.names.iter().find(|name| name.value == "Last");
+    let at = usize::try_from(name.unwrap().offset).unwrap();
+    let (sketch, loft) = (record_id(&native, "Sketch1"), record_id(&native, "Last"));
+    for guide_short_form in [true, false] {
+        let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
+        let sections = vec![Some(WalkedEntity::Curve(8)); 2];
+        let list = ReferenceList {
+            at,
+            items: Some(sections),
+        };
+        walk_of(&mut exact, &lane.id).reference_lists = vec![list];
+        let mut objects =
+            super::super::objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.witnessed.exact_profiles = &exact;
+        let operands = LoftOperands {
+            sections: Ok(vec![Ok(sketch.clone()), Err("unread".to_owned())]),
+            guides: Ok(vec![None]),
+            short_form: true,
+            guide_short_form,
+        };
+        objects.lofts.insert(loft.clone(), operands);
+        let (timeline, _, typed) =
+            super::super::typed_timeline_with_read(&ir, &native, None, objects, &read);
+        let feature = timeline_feature(&timeline, "Last");
+        let Operation::Loft(loft) = &feature.definition.operation else {
+            panic!("loft")
+        };
+        assert_eq!(super::sketch_sections(loft), 2);
+        let form = super::super::noted(
+            &typed.operations,
+            crate::loss::SldprtLossCode::FeatureComponentSourceFormAssumed,
+        );
+        assert_eq!(form.is_some(), guide_short_form);
     }
 }

@@ -6,13 +6,15 @@
 //! only in a compact display mesh. A roster is a result when its lifted
 //! vertices account for those coordinates.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use super::decode::E5Carriers;
 use super::graph::{E5Body, E5Face, E5Graph, E5Rosters, E5Topology};
@@ -356,7 +358,7 @@ struct Group<'a> {
 
 impl StoredResults {
     fn read(file: &[u8], meshes: bool, stored_node_positions: StoredNodePositions) -> Option<Self> {
-        let tables = crate::container::counted_vertex_tables(file);
+        let (tables, _truncated) = crate::container::counted_vertex_tables(file);
         if !tables.is_empty() {
             return Some(Self::new(&tables, true));
         }
@@ -384,7 +386,7 @@ impl StoredResults {
                     stored.positions.push(point.get())
                 });
                 if exact {
-                    stored.multiplicity[class] += 1;
+                    increment(&mut stored.multiplicity[class]);
                 }
                 named.push(class);
             }
@@ -392,7 +394,7 @@ impl StoredResults {
             if !exact {
                 named.dedup();
                 for &class in &named {
-                    stored.multiplicity[class] += 1;
+                    increment(&mut stored.multiplicity[class]);
                 }
             }
             stored.populations.push(named);
@@ -412,26 +414,28 @@ impl StoredResults {
         let mut free = vec![0usize; self.multiplicity.len()];
         for vertex in vertices {
             if let Some(class) = self.nearest(vertex.get(), RESULT_VERTEX_TOLERANCE) {
-                free[class] += 1;
+                increment(&mut free[class]);
             }
         }
-        let mut unread = 0;
+        let mut unread = 0_usize;
         let mut populations: Vec<&Vec<usize>> = self.populations.iter().collect();
         populations.sort_by_key(|population| population.len());
         for population in populations {
             let taken = population
                 .iter()
                 .take_while(|&&class| {
-                    let left = free[class].checked_sub(1);
-                    free[class] = left.unwrap_or(0);
-                    left.is_some()
+                    let Some(left) = free[class].checked_sub(1_usize) else {
+                        return false;
+                    };
+                    free[class] = left;
+                    true
                 })
                 .count();
             if taken < population.len() {
                 for &class in &population[..taken] {
-                    free[class] += 1;
+                    increment(&mut free[class]);
                 }
-                unread += 1;
+                increment(&mut unread);
             }
         }
         unread
@@ -443,8 +447,8 @@ impl StoredResults {
             .iter()
             .map(|&vertex| {
                 let class = self.nearest(vertex, RESULT_VERTEX_TOLERANCE)?;
-                let count = used.entry(class).or_default();
-                *count += 1;
+                let count: &mut usize = used.entry(class).or_default();
+                *count = count.checked_add(1_usize)?;
                 (*count <= self.multiplicity[class]).then_some(class)
             })
             .collect();
@@ -478,8 +482,7 @@ impl StoredResults {
         }
         let mut read = vec![false; self.populations.len()];
         let mut taken = HashSet::new();
-        for index in 0..self.populations.len() {
-            let population = &self.populations[index];
+        for (index, population) in self.populations.iter().enumerate() {
             let Some(rosters) = by_positions
                 .get(population)
                 .filter(|_| self.exact && !read[index])
@@ -549,13 +552,15 @@ impl StoredResults {
     ) -> Option<Vec<usize>> {
         let mut free = BTreeMap::<usize, usize>::new();
         for &class in population {
-            *free.entry(class).or_default() += 1;
+            let count: &mut usize = free.entry(class).or_default();
+            *count = count.checked_add(1_usize)?;
         }
         held.sort_by_key(|group| group.positions.len());
         let mut uses = BTreeMap::<usize, usize>::new();
         for group in &held {
             for &class in group.positions {
-                *uses.entry(class).or_default() += group.rosters.len();
+                let count: &mut usize = uses.entry(class).or_default();
+                *count = count.checked_add(group.rosters.len())?;
             }
         }
         for index in 0..held.len() {
@@ -564,24 +569,31 @@ impl StoredResults {
             let excess = group
                 .positions
                 .iter()
-                .map(|class| uses[class].max(free[class]) - free[class])
+                .map(|class| {
+                    if uses[class] >= free[class] {
+                        uses[class].abs_diff(free[class])
+                    } else {
+                        0
+                    }
+                })
                 .max()
                 .unwrap_or(0);
-            let stage = held[index + 1..]
+            let stage = held
+                .get(index.checked_add(1_usize)?..)?
                 .iter()
                 .any(|longer| contains_all(longer.positions, group.positions));
             let dropped = match (stage, group.equal) {
                 (true, true) => excess.min(kept),
                 (true, false) if excess > 0 => kept,
-                (false, true) => excess.min(kept - 1),
+                (false, true) => excess.min(kept.checked_sub(1_usize)?),
                 (_, false) => 0,
             };
             for class in group.positions {
                 if let Some(uses) = uses.get_mut(class) {
-                    *uses -= dropped;
+                    *uses = uses.checked_sub(dropped)?;
                 }
             }
-            held[index].rosters.truncate(kept - dropped);
+            held[index].rosters.truncate(kept.checked_sub(dropped)?);
         }
         let accounted = if self.exact {
             uses.len() == free.len() && uses == free
@@ -594,6 +606,13 @@ impl StoredResults {
         };
         let rosters: Vec<usize> = held.into_iter().flat_map(|group| group.rosters).collect();
         (accounted && !rosters.is_empty()).then_some(rosters)
+    }
+}
+
+fn increment(slot: &mut usize) {
+    debug_assert!(*slot < usize::MAX);
+    if let Some(next) = slot.checked_add(1_usize) {
+        *slot = next;
     }
 }
 

@@ -201,8 +201,8 @@ fn an_unranged_edge_whose_curve_misses_its_vertices_is_refused() {
     use cadmpeg_ir::geometry::{analytic::CircleCurve, Curve, CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::ids::{CurveId, EdgeId, PointId, VertexId};
     use cadmpeg_ir::math::Vector3;
+    use cadmpeg_ir::scalar::FinitePoint3;
     use cadmpeg_ir::topology::{Edge, EdgeCarrier, Point, Vertex};
-    use cadmpeg_ir::units::FinitePoint3;
 
     let mut ir = cadmpeg_ir::CadIr::empty();
     let p0 = PointId::mint("test:model:point#0").unwrap();
@@ -261,8 +261,8 @@ fn a_closed_non_periodic_bspline_away_from_its_vertex_is_refused() {
     use cadmpeg_ir::geometry::nurbs::NurbsCurve;
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::ids::{CurveId, EdgeId, PointId, VertexId};
+    use cadmpeg_ir::scalar::FinitePoint3;
     use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
-    use cadmpeg_ir::units::FinitePoint3;
 
     let mut ir = cadmpeg_ir::CadIr::empty();
     let p0 = PointId::mint("test:model:point#0").unwrap();

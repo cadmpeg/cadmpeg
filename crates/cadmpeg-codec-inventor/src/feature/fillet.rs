@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Constant-radius fillet operands and refusal causes.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 pub(super) mod variable;
 
@@ -37,7 +38,7 @@ pub(crate) enum NativeReason {
 }
 
 impl NativeReason {
-    pub(crate) fn note(self) -> cadmpeg_ir::report::loss::LossNote {
+    fn note_for(self, corner: bool) -> cadmpeg_ir::report::loss::LossNote {
         let reason = match self {
             Self::VariableSets => {
                 "slot 1 variable-radius set collection is unresolved or empty".into()
@@ -76,8 +77,18 @@ impl NativeReason {
             Self::Radius => "edge-set radius length is unresolved or nonpositive".into(),
             Self::Result => "result-body collection is unresolved".into(),
         };
-        crate::loss::InventorLossCode::FeatureFilletOperandsNative
-            .note(format!("Retained Inventor fillet natively: {reason}."))
+        let (code, kind) = if corner {
+            (
+                crate::loss::InventorLossCode::FeatureSheetMetalCornerRoundOperandsNative,
+                "sheet-metal corner round",
+            )
+        } else {
+            (
+                crate::loss::InventorLossCode::FeatureFilletOperandsNative,
+                "fillet",
+            )
+        };
+        code.note(format!("Retained Inventor {kind} natively: {reason}."))
     }
 }
 
@@ -85,7 +96,7 @@ pub(crate) fn native_loss(
     reason: NativeReason,
     corner: bool,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    (corner || reason != NativeReason::EmptyItems).then(|| reason.note())
+    (corner || reason != NativeReason::EmptyItems).then(|| reason.note_for(corner))
 }
 
 const FORMLESS_SLOTS: usize = 10;
@@ -209,10 +220,10 @@ pub(crate) fn operands<'a>(
     Ok(operands)
 }
 
-pub(crate) fn empty_sets<'a>(
+pub(crate) fn edge_set_summary<'a>(
     source: &PmDcFeature,
     property: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
-) -> usize {
+) -> (usize, Vec<bool>, bool) {
     let Some(PmDcFeaturePropertyKind::References {
         family: PmDcFeatureReferenceFamily::FilletEdgeSets,
         items,
@@ -223,9 +234,10 @@ pub(crate) fn empty_sets<'a>(
         .and_then(|slot| property(*slot))
         .map(|p| &p.kind)
     else {
-        return 0;
+        return (0, Vec::new(), false);
     };
-    items
+    let (mut listed, mut any_empty) = (Vec::new(), false);
+    let empty = items
         .references()
         .iter()
         .filter(|reference| {
@@ -234,42 +246,23 @@ pub(crate) fn empty_sets<'a>(
             else {
                 return false;
             };
-            property(*edges).is_some_and(|collection| {
-                super::edge_selection::all_items_empty(collection, &property)
-            })
-        })
-        .count()
-}
-
-pub(crate) fn listed_set_forms<'a>(
-    source: &PmDcFeature,
-    property: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
-) -> Vec<bool> {
-    let Some(PmDcFeaturePropertyKind::References {
-        family: PmDcFeatureReferenceFamily::FilletEdgeSets,
-        items,
-    }) = source
-        .properties
-        .references()
-        .first()
-        .and_then(|slot| property(*slot))
-        .map(|p| &p.kind)
-    else {
-        return Vec::new();
-    };
-    items
-        .references()
-        .iter()
-        .filter_map(|reference| {
-            let PmDcFeaturePropertyKind::FilletEdgeSet { edges, .. } =
-                property(*reference).map(|p| &p.kind)?
-            else {
-                return None;
+            let Some(collection) = property(*edges) else {
+                return false;
             };
-            let counts = super::edge_selection::count_items(property(*edges)?, &property)?;
-            (counts.listed > 0).then_some(counts.empty > 0)
+            let (counts, has_empty) =
+                super::edge_selection::item_counts_and_empty(collection, &property);
+            any_empty |= has_empty;
+            match counts {
+                Some(counts) if counts.listed == 0 => true,
+                Some(counts) => {
+                    listed.push(counts.empty > 0);
+                    false
+                }
+                None => false,
+            }
         })
-        .collect()
+        .count();
+    (empty, listed, any_empty)
 }
 
 pub(crate) fn explicit_selection_controls<'a>(

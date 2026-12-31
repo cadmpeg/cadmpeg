@@ -22,16 +22,16 @@ use cadmpeg_ir::scalar::FiniteReal;
 
 use super::{governing_rule, governing_rule_id, millimetres, option_key};
 use crate::extents::{
-    finite_depth, nonnegative_length, positive_depth, positive_length, profile_side, FeatureSlots,
+    finite_depth, nonnegative_length, positive_depth, positive_length, FeatureSlots,
 };
 use crate::feature_list::{native, project_part_functions, Listed};
 use crate::layout::contour_slots;
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
-use crate::slots::is;
 use crate::slots::ScalarSlot::Double;
+use crate::slots::{is, profile_side};
 
-mod side;
+pub(super) mod side;
 
 const FUNCTION: &str = "JMBaseContourFlangeFunction";
 
@@ -56,6 +56,7 @@ pub(crate) fn project(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     listed: &[Listed],
+    variables: &super::VariableObjects,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
@@ -238,7 +239,41 @@ pub(crate) fn project(
                             }
                         }
                     });
+            let mut controls = super::contour_controls::Reader {
+                cluster,
+                types,
+                object,
+                end,
+                options: NativeOptions::new(),
+                unread: Vec::new(),
+                native: Vec::new(),
+                allowance: None,
+            };
+            let has_controls =
+                crate::extents::optional_slot(object, end, contour_slots::MITER_POSITION)
+                    .is_ok_and(|position| position.is_some());
+            let method_absent =
+                crate::extents::optional_slot(object, end, contour_slots::BEND_METHOD)
+                    .is_ok_and(|method| method.is_none());
+            let rule_named = if method_absent && !has_controls {
+                true
+            } else {
+                controls.method(false, variables, governing_rule(ir).is_some())
+            };
+            if has_controls {
+                controls.miter(false);
+                match controls.code(contour_slots::FIRST_CODE, "contour_code") {
+                    Some(57) => {}
+                    Some(code) => controls.unread.push(format!("unknown contour code {code}")),
+                    None => {}
+                }
+            }
+            for reason in &controls.unread {
+                unread(losses, entry, reason);
+            }
+            native_options.extend(controls.options);
             let incomplete = losses.len() != loss_start;
+            losses.extend(controls.native);
             losses.extend(assumed);
             if !has_profile {
                 let mut operation = feature.definition.operation.clone();
@@ -256,12 +291,11 @@ pub(crate) fn project(
             } else {
                 "its neutral factor is not stated"
             };
-            losses.push(
-            SolidEdgeLossCode::SheetMetalContourFlangeUnread.note(format!(
-                "the contour flange of feature object {entry:#x} states its profile, bend radius and extent; \
-                 {neutral_factor_note}; its reliefs and width are not stated"
-            )),
-        );
+            if !has_controls {
+                losses.push(SolidEdgeLossCode::SheetMetalContourFlangeUnread.note(format!(
+                    "the contour flange of feature object {entry:#x} states its profile, bend radius and extent; {neutral_factor_note}; its end controls are not stated"
+                )));
+            }
             let operation = if let (Some(profile), Some(radius), Some(amount), Some(side)) =
                 (typed_profile, radius_value, distance, projection)
             {
@@ -271,6 +305,7 @@ pub(crate) fn project(
                     (false, false) => Span::one_side(Limit::Amount(amount)),
                 };
                 FeatureOperation::SheetMetal(Box::new(SheetMetal {
+                    allowance: controls.allowance,
                     native_options,
                     ..SheetMetal::new(SheetMetalKind::ContourFlange {
                         profile,
@@ -289,7 +324,7 @@ pub(crate) fn project(
                             ..BendSpec::new()
                         },
                         vertex_bends: Vec::new(),
-                        rule: governing_rule_id(ir),
+                        rule: governing_rule_id(ir).filter(|_| rule_named),
                     })
                 }))
             } else {

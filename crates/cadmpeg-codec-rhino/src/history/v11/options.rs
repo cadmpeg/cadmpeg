@@ -2,6 +2,8 @@
 //! The native options of Rhino records: one named key for each stored value
 //! (`docs/formats/rhino_3dm.md`, Native feature options).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
@@ -14,7 +16,7 @@ use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsS
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, RightHandedUnitCoordinateFrame};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3, RightHandedUnitCoordinateFrame};
 
 use crate::decoded_curve::DecodedCurve;
 use crate::settings::{scaled_point, MillimeterScale, Xform};
@@ -45,8 +47,10 @@ impl<'c, 'd> Options<'c, 'd> {
     }
 
     pub(crate) fn set(&mut self, key: &str, value: NativeOption) -> Result<(), CodecError> {
+        let count = value_count(&value)
+            .ok_or_else(|| CodecError::malformed("Rhino v11 native option count overflows"))?;
         self.ctx.charge_entities(
-            cadmpeg_core::decode::u64_from_index(value_count(&value)),
+            cadmpeg_core::decode::u64_from_index(count),
             "project Rhino v11 native option",
         )?;
         self.map.insert(codec_name(key)?, value);
@@ -103,13 +107,11 @@ impl<'c, 'd> Options<'c, 'd> {
         value: [f64; 3],
         scale: Option<MillimeterScale>,
     ) -> Result<(), CodecError> {
-        if value.into_iter().any(is_unset) {
-            return Ok(());
-        }
-        match millimetres(value, scale) {
-            Some(point) => self.set(key, NativeOption::Point(point)),
-            None => self.set(&format!("{key}.file_units"), reals(value)),
-        }
+        self.scaled_option(
+            key,
+            value,
+            millimetres(value, scale).map(NativeOption::Point),
+        )
     }
 
     pub(super) fn points(
@@ -134,12 +136,23 @@ impl<'c, 'd> Options<'c, 'd> {
         value: &Xform,
         scale: Option<MillimeterScale>,
     ) -> Result<(), CodecError> {
-        let entries = value.0.get();
+        let scaled = scale
+            .and_then(|scale| value.to_millimetres(scale))
+            .map(|value| transform_option(&value));
+        self.scaled_option(key, value.0.get(), scaled)
+    }
+
+    fn scaled_option<const N: usize>(
+        &mut self,
+        key: &str,
+        entries: [f64; N],
+        scaled: Option<NativeOption>,
+    ) -> Result<(), CodecError> {
         if entries.into_iter().any(is_unset) {
             return Ok(());
         }
-        match scale.and_then(|scale| value.to_millimetres(scale)) {
-            Some(value) => self.set(key, transform_option(&value)),
+        match scaled {
+            Some(option) => self.set(key, option),
             None => self.set(&format!("{key}.file_units"), reals(entries)),
         }
     }
@@ -155,7 +168,7 @@ impl<'c, 'd> Options<'c, 'd> {
             key,
             &entries,
             |value| {
-                let value = Xform(cadmpeg_ir::units::FiniteVector::new(value)?);
+                let value = Xform(cadmpeg_ir::scalar::FiniteVector::new(value)?);
                 Some(transform_option(&value.to_millimetres(scale?)?))
             },
             reals,
@@ -525,10 +538,12 @@ pub(super) fn uuid(value: &Uuid) -> NativeOption {
     NativeOption::text(value.to_string())
 }
 
-pub(super) fn value_count(option: &NativeOption) -> usize {
+pub(super) fn value_count(option: &NativeOption) -> Option<usize> {
     match option {
-        NativeOption::List(values) => 1 + values.iter().map(value_count).sum::<usize>(),
-        _ => 1,
+        NativeOption::List(values) => values
+            .iter()
+            .try_fold(1_usize, |acc, item| acc.checked_add(value_count(item)?)),
+        _ => Some(1),
     }
 }
 

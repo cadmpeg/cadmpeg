@@ -1,27 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Stored sheet-metal construction controls.
 
-use super::{bound, picks, signed, source_profile, Context, Source};
+use super::{bound, picks, signed_angle, source_profile, Context, Source};
 use crate::loss::OnshapeLossCode;
 use crate::reader::features;
 use crate::reader::refusal::Reading;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ops::sheet_metal::{
     BendAllowance, BendPosition, BendSet, BendSpec, Convert, ConvertFrom, CornerBreak, Flange,
     FlangeHeight, HeightDatum, Hem, HemForm, NormalSide, RadiusSide, Relief, ReliefShape,
     SheetMetal, SheetMetalKind, SheetMetalRule,
 };
-use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeLength, PositiveLength};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, NonNegativeLength, PositiveLength};
 
 const RIGHT_ANGLE_TOLERANCE: f64 = 1e-9;
-
-fn owned(source: &Source<'_>, role: &str) -> Option<ParameterId> {
-    source.parameters.iter().find_map(|parameter| {
-        matches!(parameter.kind, crate::reader::parameter::Kind::Quantity(value) if value == role)
-            .then(|| parameter.id.clone())
-    })
-}
 
 fn role(key: &str) -> Option<&'static str> {
     Some(match key {
@@ -91,18 +83,16 @@ pub(super) fn project<'a>(
     let positive = |key| {
         source
             .quantity(key, PositiveLength::new)
-            .map(|v| bound(role(key).and_then(|role| context.owned(source, role)), v))
+            .map(|v| bound(role(key).and_then(|role| source.owned_parameter(role)), v))
     };
     match source.kind() {
         Some("sheetMetalStart") => {
             source.required_flag("oppositeDirection")?;
             if source.tag("process") == Some("EXTRUDE") {
-                for key in [
-                    "oppositeExtrudeDirection",
-                    "symmetric",
-                    "hasSecondDirection",
-                ] {
-                    source.required_flag(key)?;
+                features::check_symmetric_bound(source.record)?;
+                source.required_flag(features::extrude_reversal_key(source.record))?;
+                if source.tag("endBound") != Some("SYMMETRIC") {
+                    source.required_flag("hasSecondDirection")?;
                 }
             }
         }
@@ -131,7 +121,44 @@ pub(super) fn project<'a>(
                 profile: source_profile(source, "sketchCurves", context)?,
                 edges: None,
                 width: None,
-                extent: Some(extrusion_span(source)?),
+                extent: Some({
+                    let reversed = source.flag(features::extrude_reversal_key(source.record))?;
+                    let symmetric = source.symmetric_extrude()?;
+                    source.usage.account(&["symmetric"]);
+                    let end = match source.tag("endBound") {
+                        Some("BLIND" | "SYMMETRIC") => {
+                            cadmpeg_ir::design::ops::shared::Limit::Amount(super::signed_length(
+                                source,
+                                "depth",
+                                source.owned_parameter(features::extrude_depth_role(symmetric)),
+                                false,
+                            )?)
+                        }
+                        Some("THROUGH_ALL") => cadmpeg_ir::design::ops::shared::Limit::ThroughAll,
+                        _ => return Err("sheet-metal extrusion bound remains native".into()),
+                    };
+                    let second = (!symmetric && source.flag("hasSecondDirection")?).then(|| {
+                        super::second_end(
+                            source,
+                            source.owned_parameter("AgainstDistance"),
+                            reversed,
+                        )?
+                        .filter(|limit| {
+                            !matches!(limit, cadmpeg_ir::design::ops::shared::Limit::Next)
+                        })
+                        .ok_or_else(|| {
+                            super::Refusal::from(
+                                "sheet-metal second extrusion bound remains native",
+                            )
+                        })
+                    });
+                    let span = features::assemble_extrusion_span(end, symmetric, second)?;
+                    if reversed {
+                        span.turned()
+                    } else {
+                        span
+                    }
+                }),
                 thickness: Some(cadmpeg_ir::design::options::Thickness::OneSide {
                     value: Some(positive("thickness")?),
                     side: Some(if source.flag("oppositeDirection")? {
@@ -146,11 +173,7 @@ pub(super) fn project<'a>(
             }
         }
         Some("sheetMetalStart") if source.tag("process") == Some("CONVERT") => {
-            SheetMetalKind::Convert(conversion(
-                source,
-                context.state(source).as_deref(),
-                rule_id.clone(),
-            )?)
+            SheetMetalKind::Convert(conversion(source, context, rule_id.clone())?)
         }
         Some("sheetMetalFlange") => {
             if source.tag("limitType") != Some("BLIND") {
@@ -170,14 +193,18 @@ pub(super) fn project<'a>(
             let position = flange_position(source.tag("flangeAlignment"))?;
             let input = context.state(source);
             let ids = picks::references(source, "edges")?;
-            let edges =
-                picks::selection(picks::edge_picks(source, "edges", &ids, input.as_deref())?)?;
+            let edges = picks::selection(picks::witnessed_picks(
+                source,
+                "edges",
+                &ids,
+                input.as_deref(),
+                picks::WitnessKind::Edge,
+            )?)?;
             let reverse = source.required_flag("oppositeDirection")?;
-            let angle = signed(
+            let angle = signed_angle(
                 source,
                 "bendAngle",
-                context.owned(source, "Angle"),
-                || source.quantity("bendAngle", |v| Angle::new(if reverse { -v } else { v })),
+                source.owned_parameter("Angle"),
                 reverse,
             )?;
 
@@ -187,17 +214,16 @@ pub(super) fn project<'a>(
                 .then_some(HeightDatum::OuterSharp);
             let radius = if source.required_flag("useDefaultRadius")? {
                 Some(bound(
-                    context.owned(
-                        shared.ok_or("shared sheet-metal radius is unresolved")?,
-                        "Radius",
-                    ),
+                    shared
+                        .ok_or("shared sheet-metal radius is unresolved")?
+                        .owned_parameter("Radius"),
                     shared
                         .ok_or("shared sheet-metal radius is unresolved")?
                         .quantity_value("radius", NonNegativeLength::new)?,
                 ))
             } else {
                 Some(bound(
-                    context.owned(source, "Radius"),
+                    source.owned_parameter("Radius"),
                     source.quantity("bendRadius", NonNegativeLength::new)?,
                 ))
             };
@@ -220,8 +246,13 @@ pub(super) fn project<'a>(
         Some("sheetMetalHem") => {
             let input = context.state(source);
             let ids = picks::references(source, "edges")?;
-            let edges =
-                picks::selection(picks::edge_picks(source, "edges", &ids, input.as_deref())?)?;
+            let edges = picks::selection(picks::witnessed_picks(
+                source,
+                "edges",
+                &ids,
+                input.as_deref(),
+                picks::WitnessKind::Edge,
+            )?)?;
             let form = hem_form(source, shared)?;
             let position = hem_position(source.tag("hemAlignment"))?;
             SheetMetalKind::Hem(Hem {
@@ -263,62 +294,61 @@ fn corner_break(
         return Err("allowEdgeOverflow has no corner-break form".into());
     }
     source.usage.account(&["allowEdgeOverflow", "keepEdges"]);
-    let (shape, size) = match source.tag("blendType") {
-        Some("FILLET") => {
-            if source
-                .tag("crossSection")
-                .is_some_and(|value| value != "CIRCULAR")
-                || source
-                    .tag("blendControlType")
-                    .is_some_and(|value| value != "RADIUS")
-            {
-                return Err("a filleted corner break requires a circular radius form".into());
-            }
-            if source.flag("isAsymmetric")? {
-                return Err("an asymmetric corner break has no corner-break form".into());
-            }
-            source.usage.account(&[
-                "chamferMethod",
-                "chamferType",
-                "width",
-                "width1",
-                "width2",
-                "angle",
-                "filletWidth",
-                "otherRadius",
-                "flipAsymmetric",
-                "oppositeDirection",
-                "directionOverrides",
-                "rho",
-                "magnitude",
-            ]);
-            (CornerBreak::Round, positive("radius")?)
+    source.tag("blendType");
+    let (shape, size) = if source.quantity_active("radius") {
+        if source
+            .tag("crossSection")
+            .is_some_and(|value| value != "CIRCULAR")
+            || source
+                .tag("blendControlType")
+                .is_some_and(|value| value != "RADIUS")
+        {
+            return Err("a filleted corner break requires a circular radius form".into());
         }
-        Some("CHAMFER") => {
-            if source.tag("chamferType") != Some("EQUAL_OFFSETS")
-                || source.tag("chamferMethod") != Some("FACE_OFFSET")
-            {
-                return Err("a chamfered corner break requires equal face offsets".into());
-            }
-            source.usage.account(&[
-                "crossSection",
-                "blendControlType",
-                "radius",
-                "isAsymmetric",
-                "filletWidth",
-                "otherRadius",
-                "flipAsymmetric",
-                "oppositeDirection",
-                "directionOverrides",
-                "width1",
-                "width2",
-                "angle",
-                "rho",
-                "magnitude",
-            ]);
-            (CornerBreak::Chamfer, positive("width")?)
+        if source.flag("isAsymmetric")? {
+            return Err("an asymmetric corner break has no corner-break form".into());
         }
-        _ => return Err("blendType is neither FILLET nor CHAMFER".into()),
+        source.usage.account(&[
+            "chamferMethod",
+            "chamferType",
+            "width",
+            "width1",
+            "width2",
+            "angle",
+            "filletWidth",
+            "otherRadius",
+            "flipAsymmetric",
+            "oppositeDirection",
+            "directionOverrides",
+            "rho",
+            "magnitude",
+        ]);
+        (CornerBreak::Round, positive("radius")?)
+    } else if source.quantity_active("width") {
+        if source.tag("chamferType") != Some("EQUAL_OFFSETS")
+            || source.tag("chamferMethod") != Some("FACE_OFFSET")
+        {
+            return Err("a chamfered corner break requires equal face offsets".into());
+        }
+        source.usage.account(&[
+            "crossSection",
+            "blendControlType",
+            "radius",
+            "isAsymmetric",
+            "filletWidth",
+            "otherRadius",
+            "flipAsymmetric",
+            "oppositeDirection",
+            "directionOverrides",
+            "width1",
+            "width2",
+            "angle",
+            "rho",
+            "magnitude",
+        ]);
+        (CornerBreak::Chamfer, positive("width")?)
+    } else {
+        return Err("blendType is neither FILLET nor CHAMFER".into());
     };
     Ok(SheetMetalKind::BreakCorner {
         corners: picks::selected(source, "entities")?,
@@ -363,13 +393,13 @@ fn hem_form(source: &Source<'_>, shared: Option<&Source<'_>>) -> Reading<HemForm
     let positive = |key| {
         source
             .quantity(key, PositiveLength::new)
-            .map(|v| bound(role(key).and_then(|role| owned(source, role)), v))
+            .map(|v| bound(role(key).and_then(|role| source.owned_parameter(role)), v))
     };
     let form = match source.tag("hemType") {
         Some("ROLLED") => HemForm::Rolled {
             radius: Some(positive("innerRadius")?),
             angle: Some(bound(
-                owned(source, "Angle"),
+                source.owned_parameter("Angle"),
                 source.quantity("angle", Angle::new)?,
             )),
         },
@@ -390,7 +420,7 @@ fn hem_form(source: &Source<'_>, shared: Option<&Source<'_>>) -> Reading<HemForm
                     gap: Some(minimal_gap(shared)?),
                 });
             }
-            if owned(source, "Radius").is_some() {
+            if source.owned_parameter("Radius").is_some() {
                 return Err("explicit straight hem radius requires a scaled gap expression".into());
             }
             let radius = source.quantity("innerRadius", PositiveLength::new)?;
@@ -437,7 +467,7 @@ fn shared_bend(source: &Source<'_>) -> BendSpec {
         radius: source
             .quantity("radius", NonNegativeLength::new)
             .ok()
-            .map(|v| bound(owned(source, "Radius"), v)),
+            .map(|v| bound(source.owned_parameter("Radius"), v)),
         radius_side: Some(RadiusSide::Inside),
         relief: match source.peek_tag("defaultBendReliefStyle") {
             Some("OBROUND") => {
@@ -468,11 +498,11 @@ pub(in crate::reader::design) fn rule(
         thickness: source
             .quantity("thickness", PositiveLength::new)
             .ok()
-            .map(|v| bound(owned(source, "Thickness"), v)),
+            .map(|v| bound(source.owned_parameter("Thickness"), v)),
         allowance: by_factor
             .then(|| source.quantity("kFactor", FiniteReal::new).ok())
             .flatten()
-            .map(|v| BendAllowance::KFactor(bound(owned(source, "KFactor"), v))),
+            .map(|v| BendAllowance::KFactor(bound(source.owned_parameter("KFactor"), v))),
         native_options: super::super::options::stored(
             source
                 .record
@@ -489,58 +519,27 @@ pub(in crate::reader::design) fn rule(
 fn minimal_gap(
     shared: Option<&Source<'_>>,
 ) -> Reading<cadmpeg_ir::design::dimension::Dimension<PositiveLength>> {
+    let shared = shared.ok_or("shared minimal clearance is unresolved")?;
     Ok(bound(
-        owned(
-            shared.ok_or("shared minimal clearance is unresolved")?,
-            "MinimalClearance",
-        ),
-        shared
-            .ok_or("shared minimal clearance is unresolved")?
-            .quantity_value("minimalClearance", PositiveLength::new)?,
+        shared.owned_parameter("MinimalClearance"),
+        shared.quantity_value("minimalClearance", PositiveLength::new)?,
     ))
-}
-
-fn extrusion_span(source: &Source<'_>) -> Reading<cadmpeg_ir::design::ops::shared::Span<Length>> {
-    use cadmpeg_ir::design::ops::shared::{Limit, Span};
-    use cadmpeg_ir::design::options::SymmetricMeasure;
-    let reversed = source.flag("oppositeExtrudeDirection")?;
-    let end = match source.tag("endBound") {
-        Some("BLIND") => {
-            let parameter = owned(source, "AlongDistance");
-            Limit::Amount(super::signed_length(source, "depth", parameter, false)?)
-        }
-        Some("THROUGH_ALL") => Limit::ThroughAll,
-        _ => return Err("sheet-metal extrusion bound remains native".into()),
-    };
-    let symmetric = source.flag("symmetric")?;
-    let span = match end {
-        Limit::Amount(total) if symmetric => Span::symmetric(total, SymmetricMeasure::Total),
-        end if symmetric => Span::each_side(end),
-        end if source.flag("hasSecondDirection")? => {
-            let start = super::second_end(source, owned(source, "AgainstDistance"), reversed)?
-                .filter(|limit| !matches!(limit, Limit::Next))
-                .ok_or("sheet-metal second extrusion bound remains native")?;
-            Span::between(start, end)
-        }
-        end => Span::one_side(end),
-    };
-    Ok(if reversed { span.turned() } else { span })
 }
 
 fn conversion(
     source: &Source<'_>,
-    state: Option<&crate::reader::topology::InputState>,
+    context: &Context<'_, '_>,
     rule: Option<cadmpeg_ir::design::ids::SheetMetalRuleId>,
 ) -> Reading<Convert> {
     Ok(Convert {
         thickness: Some(bound(
-            owned(source, "Thickness"),
+            source.owned_parameter("Thickness"),
             source.quantity("thickness", PositiveLength::new)?,
         )),
         rule,
         ..Convert::new(
             picks::selected(source, "parts")?,
-            picks::selected_in(source, "faces", state)?,
+            picks::selected_in(source, "faces", context.state(source).as_deref())?,
             ConvertFrom::ThinSolid,
             shared_bend(source),
         )

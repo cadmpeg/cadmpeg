@@ -18,7 +18,7 @@ use super::{
     legacy_body_ownership_is_unambiguous, native_parameter_loop_polygon,
     ordered_native_parameter_face_loops, split_neutral_component_shells, transfer_native_brep,
     BrepFaceCandidateIndexes, BrepTransferDiagnostics, FaceAdmissionDetail, FaceAdmissionRejection,
-    NativeBrepCurveEvidence, NativeCurveEvidence, NativePcurveCandidates, NativeSurfaceNamespaces,
+    NativeBrepInputs, NativeCurveEvidence, NativePcurveCandidates, NativeSurfaceNamespaces,
     NeutralShellSpec,
 };
 
@@ -33,6 +33,8 @@ mod face_references;
 mod loop_ring;
 mod planar_face_transfer;
 mod polar_paths;
+mod ruled_faces;
+mod ruling_slits;
 mod semicircle;
 mod split_shells;
 mod stated_paths;
@@ -662,8 +664,8 @@ fn native_brep_rejects_ambiguous_model_carriers() {
         .push(crate::surface::OutlinePlane {
             surface_id: 5,
             origin: [0.0, 0.0, 0.0],
-            normal: cadmpeg_ir::units::UnitVector3::Z_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+            normal: cadmpeg_ir::scalar::UnitVector3::Z_AXIS,
+            u_axis: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
             offset: 0,
         });
     scan.planes
@@ -810,13 +812,16 @@ fn native_brep_rejects_ambiguous_model_carriers() {
         ir.geometry.curves.extend([curve.clone(), curve]);
     }
 
+    let carrier_state =
+        crate::decode::analytic::carriers::PlacedCarrierState::new(&scan).expect("carrier state");
     let counts = crate::decode::with_service_context(|ctx| {
         transfer_native_brep(
             ctx,
             &scan,
             &mut ir,
             &mut AnnotationBuilder::new(),
-            NativeBrepCurveEvidence {
+            NativeBrepInputs {
+                carriers: &carrier_state,
                 derived_intersections: &BTreeSet::new(),
                 nurbs_endpoints: &BTreeSet::new(),
             },
@@ -881,13 +886,16 @@ fn native_brep_rejects_ambiguous_model_carriers() {
         plane_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
     ));
 
+    let carrier_state =
+        crate::decode::analytic::carriers::PlacedCarrierState::new(&scan).expect("carrier state");
     let counts = crate::decode::with_service_context(|ctx| {
         transfer_native_brep(
             ctx,
             &scan,
             &mut ir,
             &mut AnnotationBuilder::new(),
-            NativeBrepCurveEvidence {
+            NativeBrepInputs {
+                carriers: &carrier_state,
                 derived_intersections: &BTreeSet::new(),
                 nurbs_endpoints: &BTreeSet::new(),
             },
@@ -1111,7 +1119,7 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
         for (id, center) in [(5, -2.0), (6, -2.0), (7, second_center), (8, second_center)] {
             curves.push(Curve {
                 parameter_range: Some(
-                    cadmpeg_ir::topology::IncreasingParameterInterval::new([
+                    cadmpeg_ir::scalar::IncreasingParameterInterval::new([
                         0.0,
                         if half_turn {
                             std::f64::consts::PI
@@ -1359,7 +1367,7 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
                 scalar_tokens: Vec::new(),
                 references: Vec::new(),
                 opaque_spans: Vec::new(),
-                reference_geometry: [0; 2],
+                reference_geometry: [Some(0); 2],
                 offset: 0,
                 body_offset: 0,
                 suffix_offset: 0,
@@ -1368,7 +1376,11 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
             assert_eq!(
                 matches!(
                     crate::decode::sweep::revolution_carriers::generator_carrier(
-                        &scan, &edge, points
+                        &crate::decode::sweep::revolution_carriers::RevolutionBoundaries::new(
+                            &scan
+                        ),
+                        &edge,
+                        points
                     ),
                     Some(Ok(_))
                 ),
@@ -1391,7 +1403,7 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
                 points.reverse();
             }
             let interval = crate::decode::sweep::revolution_carriers::circle_parameter_range(
-                &scan,
+                &crate::decode::sweep::revolution_carriers::RevolutionBoundaries::new(&scan),
                 &mut geometry,
                 [11, 9],
                 points,
@@ -1412,7 +1424,7 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
         let mut geometry = circle;
         assert!(matches!(
             crate::decode::sweep::revolution_carriers::circle_parameter_range(
-                &scan,
+                &crate::decode::sweep::revolution_carriers::RevolutionBoundaries::new(&scan),
                 &mut geometry,
                 [11, 9],
                 [[0.0, 5.0, 4.0], [-2.0, 3.0, 4.0]],
@@ -1502,13 +1514,16 @@ fn assert_sampled_curve_transfer_withdraws_losses(
     let mut losses = [10, 11]
         .map(|face| crate::decode::analytic::pcurves::sampled_path_loss(7, face))
         .to_vec();
+    let carrier_state =
+        crate::decode::analytic::carriers::PlacedCarrierState::new(&scan).expect("carrier state");
     crate::decode::with_service_context(|ctx| {
         transfer_native_brep(
             ctx,
             &scan,
             &mut ir,
             &mut AnnotationBuilder::new(),
-            NativeBrepCurveEvidence {
+            NativeBrepInputs {
+                carriers: &carrier_state,
                 derived_intersections: &BTreeSet::new(),
                 nurbs_endpoints: &BTreeSet::new(),
             },
@@ -1717,8 +1732,8 @@ fn cap_edges_whose_values_form_no_carrier_are_charged() {
         .map(|(_, plane, height)| crate::surface::OutlinePlane {
             surface_id: plane,
             origin: [0.0, height, 0.0],
-            normal: cadmpeg_ir::units::UnitVector3::Y_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+            normal: cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
+            u_axis: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
             offset: 0,
         })
         .to_vec();
@@ -1741,11 +1756,10 @@ fn cap_edges_whose_values_form_no_carrier_are_charged() {
             curve_id,
             center_row_frame: [2.0, 3.0],
             radius_mm: 0.0,
-            sample_direction_row_frame: cadmpeg_ir::units::HypotDirection2::normalized_with_length(
-                [1.0, 0.0],
-            )
-            .expect("unit sample direction")
-            .0,
+            sample_direction_row_frame:
+                cadmpeg_ir::scalar::HypotDirection2::normalized_with_length([1.0, 0.0])
+                    .expect("unit sample direction")
+                    .0,
             angle_parameter: crate::curve::Fc05AngleParameterRelation::Inconsistent,
             cap_ordinate_row_frame: Some(height),
             point_count: 8,
@@ -1778,15 +1792,14 @@ fn cap_edges_whose_values_form_no_carrier_are_charged() {
     crate::decode::with_service_context(|ctx| {
         let annotations = &mut AnnotationBuilder::new();
         let carriers = &mut crate::decode::source_carriers::SourceUnitCarriers::default();
-        crate::decode::surfaces::transfer_fc05_cap_circles(
+        crate::decode::surfaces::fc05::transfer_fc05_cap_cylinders(
             ctx,
             &scan,
             &mut ir,
             annotations,
             &mut losses,
             carriers,
-        )?;
-        super::transfer_cap_pair_cylinders(ctx, &scan, &mut ir, annotations, &mut losses, carriers)
+        )
     })
     .expect("transfer cap edges");
     assert!(ir.geometry.surfaces.is_empty() && ir.geometry.curves.is_empty());
@@ -1800,5 +1813,158 @@ fn cap_edges_whose_values_form_no_carrier_are_charged() {
             CreoLossCode::VisibGeomCurveUntransferred.kind(),
             CreoLossCode::VisibGeomSurfaceUntransferred.kind(),
         ]
+    );
+}
+
+#[test]
+fn cap_pair_cylinder_reconciles_origin_against_resolved_tangent_plane() {
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.surfaces.rows.extend([
+        crate::surface::SurfaceRow {
+            id: 7,
+            kind: crate::surface::SurfaceKind::Cylinder,
+            feature_id: 4,
+            reversed: false,
+            boundary_type: crate::surface::BoundaryType::Code01,
+            next_surface: 0,
+            offset: 0,
+        },
+        crate::surface::SurfaceRow {
+            id: 1,
+            kind: crate::surface::SurfaceKind::Plane,
+            feature_id: 4,
+            reversed: false,
+            boundary_type: crate::surface::BoundaryType::Code01,
+            next_surface: 0,
+            offset: 0,
+        },
+    ]);
+    let heights = [(11_u32, 21_u32, 0.0_f64), (12, 22, 10.0)];
+    scan.planes.outlines = heights
+        .map(|(_, id, height)| crate::surface::OutlinePlane {
+            surface_id: id,
+            origin: [0.0, height, 0.0],
+            normal: cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
+            u_axis: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
+            offset: 0,
+        })
+        .to_vec();
+    scan.curves
+        .topology_rows
+        .extend(
+            heights.map(|(curve, plane, _)| crate::curve::CurveTopologyRow {
+                id: curve,
+                type_byte: 5,
+                feature_id: 4,
+                directions: [0; 2],
+                faces: [
+                    std::num::NonZeroU32::new(7),
+                    std::num::NonZeroU32::new(plane),
+                ],
+                next_edges: [0; 2],
+                offset: 0,
+            }),
+        );
+    // Edge connecting cylinder 7 to resolved tangent plane 1 (x = 3.0 -> tangent to ref center x = 2.0, r = 1.0).
+    scan.curves
+        .topology_rows
+        .push(crate::curve::CurveTopologyRow {
+            id: 13,
+            type_byte: 0,
+            feature_id: 4,
+            directions: [0; 2],
+            faces: [std::num::NonZeroU32::new(7), std::num::NonZeroU32::new(1)],
+            next_edges: [0; 2],
+            offset: 0,
+        });
+    scan.curves.fc05_circles = heights
+        .map(|(curve_id, _, height)| crate::curve::Fc05Circle {
+            curve_id,
+            center_row_frame: [0.0, 0.0],
+            radius_mm: 1.0,
+            sample_direction_row_frame:
+                cadmpeg_ir::scalar::HypotDirection2::normalized_with_length([1.0, 0.0])
+                    .expect("unit sample direction")
+                    .0,
+            angle_parameter: crate::curve::Fc05AngleParameterRelation::Inconsistent,
+            cap_ordinate_row_frame: Some(height),
+            point_count: 8,
+            max_residual: 0.0,
+            offset: 0,
+        })
+        .to_vec();
+    scan.references.circles.push(
+        crate::reference::ReferenceCircle::try_new(
+            11,
+            crate::reference::ReferenceCircleCenter::Stored(
+                cadmpeg_ir::scalar::FinitePoint3::new([2.0, 0.0, 0.0].into())
+                    .expect("finite center"),
+            ),
+            cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("positive radius"),
+            cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
+            [
+                cadmpeg_ir::scalar::FinitePoint3::new([3.0, 0.0, 0.0].into())
+                    .expect("finite start"),
+                cadmpeg_ir::scalar::FinitePoint3::new([2.0, 0.0, 1.0].into()).expect("finite end"),
+            ],
+            8,
+        )
+        .expect("reference circle"),
+    );
+    scan.curves
+        .fc05_cylinder_cap_pairs
+        .push(crate::curve::Fc05CylinderCapPair {
+            surface_id: 7,
+            cap_edges: heights
+                .map(
+                    |(curve_id, cap_plane_id, height)| crate::curve::Fc05CapEdge {
+                        curve_id,
+                        cap_plane_id,
+                        cap_ordinate_row_frame: height,
+                    },
+                )
+                .to_vec(),
+            center_row_frame: [0.0, 0.0],
+            radius_mm: 1.0,
+            reference_direction_row_frame: [1.0, 0.0],
+            parameter_sense: crate::curve::ParameterSense::Increasing,
+            cap_ordinates_row_frame: vec![0.0, 10.0],
+            offset: 0,
+        });
+    let mut ir = CadIr::empty();
+    ir.geometry.surfaces.push(model_surface(
+        1,
+        plane_geometry([3.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+    ));
+    let mut losses = Vec::new();
+    crate::decode::with_service_context(|ctx| {
+        let annotations = &mut AnnotationBuilder::new();
+        let carriers = &mut crate::decode::source_carriers::SourceUnitCarriers::default();
+        crate::decode::surfaces::fc05::transfer_fc05_cap_cylinders(
+            ctx,
+            &scan,
+            &mut ir,
+            annotations,
+            &mut losses,
+            carriers,
+        )
+    })
+    .expect("transfer cap pair cylinder");
+    let cylinder = ir
+        .geometry
+        .surfaces
+        .iter()
+        .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#7")
+        .expect("transferred cylinder");
+    let cadmpeg_ir::geometry::SurfaceGeometry::Solved(
+        cadmpeg_ir::geometry::SolvedSurfaceGeometry::Cylinder(cylinder),
+    ) = &cylinder.geometry
+    else {
+        panic!("expected cylinder geometry");
+    };
+    assert!(
+        (cylinder.origin().get().x - 2.0).abs() < 1.0e-9,
+        "expected reconciled x=2.0, got {}",
+        cylinder.origin().get().x
     );
 }

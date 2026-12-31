@@ -13,9 +13,10 @@ use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::{PickContext, Picks};
 use cadmpeg_ir::ids::ProductDefinitionId;
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Unstated;
+use cadmpeg_ir::ExternalDocument;
 use cadmpeg_ir::{CadIr, Exactness};
 
 use super::super::exactness::{Mark, MarkOwner};
@@ -47,6 +48,7 @@ fn context(record_index: u32, scopes: &[&[Option<Element>]]) -> DesignDerivedCon
     DesignDerivedContext::try_from(Wire {
         id: format!("{STREAM}:design-derived-context#{record_index}"),
         external_derived: false,
+        empty_body_container: false,
         byte_offset: u64::from(record_index),
         record_index,
         ordinal: 1,
@@ -127,7 +129,7 @@ fn link(
     } else {
         "the derive record is read in the form that the version of its base type is assumed to select"
     };
-    let document = "the document `Source v17` that it names as the source of the derive";
+    let document = "the document \"Source v17\" that it names as the source of the derive";
     let read = if field == "value.origin.source" {
         format!("{form}, {document}, and the bodies with the source identity of its root component as the source bodies")
     } else {
@@ -165,6 +167,7 @@ fn native() -> FeatureOperation {
     FeatureOperation::Native {
         kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), "item").unwrap(),
         marker: None,
+        geometry: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     }
@@ -296,11 +299,18 @@ fn the_item_of_a_derive_of_components_names_what_its_link_leaves_out() {
     assert_eq!(
         losses,
         [
-            F3dLossCode::FeatureDesignOperandOmitted.note(format!(
-                "feature {}: the design operation does not state the source components and joints that the derive record lists, the source occurrences and the scopes that insert them, the frame of the derived bodies, the associativity of the link.",
-                item.id
-            )),
-            F3dLossCode::FeatureDerivedSourceAssumed.note(format!("feature {}: {assumed}.", item.id)),
+            super::super::omitted_operands_loss(
+                &item.id,
+                [
+                    "the source components and joints that the derive record lists",
+                    "the source occurrences and the scopes that insert them",
+                    "the frame of the derived bodies",
+                    "the associativity of the link",
+                ],
+            ),
+            F3dLossCode::FeatureDerivedSourceAssumed
+                .note(format!("feature {}: {assumed}.", item.id))
+                .with_entity(item.id.as_str()),
         ]
     );
 }
@@ -501,15 +511,64 @@ fn only_the_native_item_of_a_record_without_a_scope_becomes_a_link() {
         .flat_map(|feature| {
             let assumed = linked(&contexts[0], &[]).assumed;
             [
-                F3dLossCode::FeatureDesignOperandOmitted.note(format!(
-                    "feature {feature}: the design operation does not state the source bodies (the derive record names none for the feature), the frame of the derived bodies, the associativity of the link."
-                )),
+                super::super::omitted_operands_loss(
+                    feature,
+                    [
+                        "the source bodies (the derive record names none for the feature)",
+                        "the frame of the derived bodies",
+                        "the associativity of the link",
+                    ],
+                ),
                 F3dLossCode::FeatureDerivedSourceAssumed
-                    .note(format!("feature {feature}: {assumed}.")),
+                    .note(format!("feature {feature}: {assumed}."))
+                    .with_entity(feature.as_str()),
             ]
         })
         .collect::<Vec<_>>();
     assert_eq!(losses, expected);
+}
+
+#[test]
+fn an_item_states_an_empty_body_list_only_where_the_file_lists_no_body() {
+    let mut empty = context(40, &[]);
+    empty.empty_body_container = true;
+    for (context, stated) in [
+        (empty, true),
+        (context(40, &[]), false),
+        (component_context(40), false),
+    ] {
+        let mut projected = Projected::default();
+        let item = feature(40, native());
+        let key = (STREAM.to_owned(), 40);
+        projected.items.insert(item.id.clone(), key);
+        projected.features.push(item);
+        let mut documents = BTreeMap::from([(String::new(), projected)]);
+        let (mut marks, mut incomplete, mut losses) = (Vec::new(), BTreeSet::new(), Vec::new());
+        link_items(
+            &mut documents,
+            &index(&[context]),
+            &[],
+            (&mut marks, &mut incomplete),
+            &mut losses,
+        );
+        let operation = &documents[""].features[0].definition.operation;
+        let FeatureOperation::Stored { bodies, .. } = operation else {
+            panic!("a stored feature: {operation:?}");
+        };
+        assert_eq!(*bodies, stated.then(Vec::new));
+        let omitted = losses
+            .iter()
+            .find(|loss| loss.code == F3dLossCode::FeatureDesignOperandOmitted.kind())
+            .expect("the omitted operands");
+        let names_frame = omitted.message.contains("the frame of the derived bodies");
+        assert_eq!(names_frame, !stated, "{}", omitted.message);
+        let assumed = losses
+            .iter()
+            .find(|loss| loss.code == F3dLossCode::FeatureDerivedSourceAssumed.kind())
+            .expect("the assumed readings");
+        let names_container = assumed.message.contains("empty Body container");
+        assert_eq!(names_container, stated, "{}", assumed.message);
+    }
 }
 
 /// A design with one feature for each of `contexts`, linked to its source.
@@ -596,7 +655,7 @@ fn a_message_names_a_document_whose_stored_name_is_a_path_without_its_folders() 
         record.source_name = path.to_owned();
         let link = linked(&record, &Context::new(&record).scopes([41]).unwrap());
         assert!(
-            link.assumed.contains("the document `Other v17`"),
+            link.assumed.contains("the document \"Other v17\""),
             "{}",
             link.assumed
         );
@@ -609,7 +668,7 @@ fn a_message_names_a_document_whose_stored_name_is_a_path_without_its_folders() 
 fn shared(record: u32, name: &str, other: &str, first: u32) -> LossNote {
     let [id, first] = [record, first].map(|record| context(record, &[]).id);
     F3dLossCode::FeatureDerivedSourceAssumed.note(format!(
-        "derive record {id}: the document `{name}` has {other} than the document `Source v17` of derive record {first} with the same stored version, and both are read as one (DR-4509)."
+        "derive record {id}: the document {name:?} has {other} than the document \"Source v17\" of derive record {first} with the same stored version, and both are read as one (DR-4509)."
     ))
 }
 
@@ -661,7 +720,7 @@ fn the_records_of_one_asset_and_name_share_one_definition() {
 fn unversioned(what: &str) -> LossNote {
     let [first, second] = [40, 50].map(|record| context(record, &[]).id);
     F3dLossCode::FeatureDerivedSourceAssumed.note(format!(
-        "derive record {second}: the document `Source v17` has {what} of the document `Source v17` of derive record {first} and no stored version, and both are read as one (DR-4509)."
+        "derive record {second}: the document \"Source v17\" has {what} of the document \"Source v17\" of derive record {first} and no stored version, and both are read as one (DR-4509)."
     ))
 }
 
@@ -760,12 +819,12 @@ fn a_derive_links_the_definition_that_the_document_has_of_its_source() {
             ""
         };
         F3dLossCode::FeatureDerivedSourceAssumed.note(format!(
-            "no other definition is read as the derive source `Source v17`, which stays an external document of its own{tail}. The decoder does not compare the derived references that no other derive links (DR-4509)."
+            "no other definition is read as the derive source \"Source v17\", which stays an external document of its own{tail}. The decoder does not compare the derived references that no other derive links (DR-4509)."
         ))
     };
     let by_version = |shown: &str| {
         F3dLossCode::FeatureDerivedSourceAssumed.note(format!(
-            "the derive links the external document {shown} as the source `Source v17` by its stored version URN alone (DR-4509)."
+            "the derive links the external document {shown} as the source \"Source v17\" by its stored version URN alone (DR-4509)."
         ))
     };
     for (rows, archive, target, expected) in [
@@ -773,13 +832,13 @@ fn a_derive_links_the_definition_that_the_document_has_of_its_source() {
             vec![external.clone()],
             false,
             &external.id,
-            by_version("Label external"),
+            by_version("\"Label external\""),
         ),
         (
             vec![external.clone()],
             true,
             &external.id,
-            by_version("Label external"),
+            by_version("\"Label external\""),
         ),
         (
             vec![unnamed.clone()],
@@ -826,12 +885,12 @@ fn a_loss_names_the_definitions_that_state_one_source_version() {
             } else {
                 "external document"
             };
-            format!("{kind} Label {at}")
+            format!("{kind} \"Label {at}\"")
         });
         assert_eq!(
             losses,
             [F3dLossCode::FeatureDerivedSourceAssumed.note(format!(
-                "the derive links the {first} as the source `Source v17` by its stored version URN alone, and these definitions have the same one: {second}, {third} (DR-4509)."
+                "the derive links the {first} as the source \"Source v17\" by its stored version URN alone, and these definitions have the same one: {second}, {third} (DR-4509)."
             ))]
         );
     }
@@ -863,13 +922,16 @@ fn a_loss_names_a_document_by_the_file_name_of_its_path() {
         loss.message.clone()
     };
     let text = message(&paths.map(|path| at(path, path, false)));
-    assert_eq!(text.matches("external document Source.f3d (").count(), 2);
-    assert!(text.contains(", external document Other.f3d (DR-4509)."));
+    assert_eq!(
+        text.matches("external document \"Source.f3d\" (").count(),
+        2
+    );
+    assert!(text.contains(", external document \"Other.f3d\" (DR-4509)."));
     // A reference to a document that the decode also read.
     let path = paths[0];
     let text = message(&[at("reference", path, false), at("file", path, true)]);
-    assert!(text.contains("links the document Source.f3d as"));
-    assert!(text.contains(": external document Source.f3d (DR-4509)."));
+    assert!(text.contains("links the document \"Source.f3d\" as"));
+    assert!(text.contains(": external document \"Source.f3d\" (DR-4509)."));
 }
 
 #[test]

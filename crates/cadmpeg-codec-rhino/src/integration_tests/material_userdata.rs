@@ -98,7 +98,9 @@ fn materials_that_share_a_uuid_both_stay_under_their_own_identity() {
     assert_eq!(
         losses
             .iter()
-            .filter(|loss| loss.message.contains("2 material source identities"))
+            .filter(|loss| loss
+                .message
+                .contains("1 repeated material source identities"))
             .count(),
         1,
         "{losses:#?}"

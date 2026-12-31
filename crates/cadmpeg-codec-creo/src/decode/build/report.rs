@@ -5,8 +5,6 @@ use crate::container::SectionRole;
 use std::collections::BTreeSet;
 
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
-use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 
 use crate::container::{self, ContainerScan};
@@ -17,53 +15,19 @@ use super::super::surfaces::brep::BrepTransferDiagnostics;
 use super::report_coverage::{push_configuration_driver_loss, push_undecoded_row_losses};
 use super::report_losses::{
     push_brep_transfer_note, push_carrier_transfer_notes, push_partial_record_losses,
-    push_report_loss, push_structural_layer_notes, push_unevaluated_expression_losses,
-    push_unread_legacy_rows,
+    push_structural_layer_notes, push_unevaluated_expression_losses, push_unread_legacy_rows,
 };
 use cadmpeg_ir::codec::DecodeBody;
 
 pub(in super::super) fn has_transferred_geometry(ir: &CadIr, sections: &[Section]) -> bool {
-    let geometry = &ir.geometry;
-    !geometry.points.is_empty()
-        || !geometry.vertices.is_empty()
-        || !geometry.edges.is_empty()
-        || !geometry.coedges.is_empty()
-        || !geometry.loops.is_empty()
-        || !geometry.faces.is_empty()
-        || !geometry.shells.is_empty()
-        || !geometry.regions.is_empty()
-        || !geometry.bodies.is_empty()
-        || geometry.surfaces.iter().any(|surface| {
-            surface
-                .geometry
-                .solved()
-                .is_some_and(|solved| !matches!(solved, SolvedSurfaceGeometry::Unknown { .. }))
-        })
-        || geometry.curves.iter().any(|curve| {
-            curve
-                .geometry
-                .solved()
-                .is_some_and(|solved| !matches!(solved, SolvedCurveGeometry::Unknown { .. }))
-        })
-        || !geometry.subds.is_empty()
-        || !geometry.pcurves.is_empty()
-        || geometry.procedural_surfaces.iter().any(|surface| {
-            !matches!(
-                surface.definition(),
-                ProceduralSurfaceDefinition::Unknown { .. }
-            )
-        })
-        || geometry.procedural_curves.iter().any(|curve| {
-            !matches!(
-                curve.definition(),
-                ProceduralCurveDefinition::Unknown { .. }
-            )
-        })
+    ir.has_transferred_geometry()
+        || !ir.geometry.shells.is_empty()
+        || !ir.geometry.regions.is_empty()
+        || !ir.geometry.bodies.is_empty()
         || sections
             .iter()
             .flat_map(|section| &section.curves)
             .any(|curve| !matches!(curve.stored.geometry, SectionGeometry::Native { .. }))
-        || !ir.model.tessellations.is_empty()
 }
 
 pub(in super::super) fn build_report(
@@ -94,9 +58,7 @@ pub(in super::super) fn build_report(
     let mut losses = Vec::new();
     losses.extend(scan.framing.local_work_cap_losses.iter().cloned());
     for offset in &scan.framing.unowned_physical_geometry {
-        push_report_loss(
-            &mut losses,
-            CreoLossCode::PhysicalGeometryOwnerUnresolved,
+        CreoLossCode::PhysicalGeometryOwnerUnresolved.push(&mut losses,
             format_args!(
                 "Physical DEPDB_DATA section at byte {offset} contains geometry-looking labels \
                  without a proven visible-geometry namespace owner; its complete bytes are retained."
@@ -110,30 +72,45 @@ pub(in super::super) fn build_report(
 
     let srf = OptionalCount(scan.framing.census.srf_array_count);
     let crv = OptionalCount(scan.framing.census.crv_array_count);
-    push_report_loss(&mut losses, CreoLossCode::ContainerCensus, format_args!(
-        "PSB container decoded structurally: {} section(s), {} layout, VisibGeom namespace \
-         census srf_array={srf} / crv_array={crv}; {} typed surface rows, {} labeled curve \
-         prototypes, {} canonical curve-topology rows, and {} closed native loops were decoded. \
-         Outline-backed planes, guarded non-axis support frames, complete ND first-instance \
-         plane, cylinder, cone, torus, and interpolation-spline prototypes, unbound straight positional \
-         surface-of-extrusion planes, \
-         topology-bound planes with analytic boundary carriers, `fc 05` cylinders with a \
-         resolved axis-normal cap plane, four-entry two-cap and blind \
-         circular-sweep cylinders, \
-         four-entry simple-hole cylinders with complete cap outlines, radius-anchored \
-         class-911 counterbore and bore patches, and compact simple-hole cylinders with \
-         complete positional carriers, complementary split-outline cylinders \
-         bound to an axis-normal plane, complete positional cylinder bodies, \
-         complete local-system and planar-envelope positional cones, and complete \
-         local-system positional tori transfer as carriers; \
-         other parameter bodies remain structural records.",
-        scan.framing.sections.len(),
-        scan.framing.layout.token(),
-        scan.surfaces.rows.len(),
-        scan.curves.prototypes.len(),
-        scan.curves.topology_rows.len(),
-        scan.topology.loops.len(),
-    ));
+    let transferred_surfaces = ir
+        .geometry
+        .surfaces
+        .iter()
+        .filter(|surface| {
+            surface
+                .geometry
+                .solved()
+                .is_some_and(|solved| !matches!(solved, SolvedSurfaceGeometry::Unknown { .. }))
+        })
+        .count();
+    let transferred_curves = ir
+        .geometry
+        .curves
+        .iter()
+        .filter(|curve| {
+            curve
+                .geometry
+                .solved()
+                .is_some_and(|solved| !matches!(solved, SolvedCurveGeometry::Unknown { .. }))
+        })
+        .count();
+    CreoLossCode::ContainerCensus.push(
+        &mut losses,
+        format_args!(
+            "PSB container decoded structurally: {} section(s), {} layout, VisibGeom namespace \
+         census srf_array={srf} / crv_array={crv}; {} typed surface rows ({transferred_surfaces} \
+         transferred surface carrier(s)), {} labeled curve prototypes, {} canonical \
+         curve-topology rows ({transferred_curves} transferred curve carrier(s)), {} closed \
+         native loops, and {} display tessellation(s).",
+            scan.framing.sections.len(),
+            scan.framing.layout.token(),
+            scan.surfaces.rows.len(),
+            scan.curves.prototypes.len(),
+            scan.curves.topology_rows.len(),
+            scan.topology.loops.len(),
+            ir.model.tessellations.len(),
+        ),
+    );
 
     let transferred_plane_ids: BTreeSet<_> = ir
         .geometry
@@ -165,10 +142,16 @@ pub(in super::super) fn build_report(
     push_partial_record_losses(&mut losses, scan);
     push_unread_legacy_rows(&mut losses, scan)?;
 
-    push_brep_transfer_note(&mut losses, brep_diagnostics, &ir.geometry, geom_sections)?;
+    push_brep_transfer_note(
+        &mut losses,
+        scan,
+        brep_diagnostics,
+        &ir.geometry,
+        geom_sections,
+    )?;
 
-    push_carrier_transfer_notes(&mut losses, scan, &coverage, container_only);
-    push_structural_layer_notes(&mut losses, scan);
+    push_carrier_transfer_notes(&mut losses, scan, &coverage, container_only)?;
+    push_structural_layer_notes(&mut losses, scan, &coverage, brep_diagnostics);
     push_undecoded_row_losses(&mut losses, scan)?;
     push_configuration_driver_loss(&mut losses, scan.framing.family_table);
     if !container_only {

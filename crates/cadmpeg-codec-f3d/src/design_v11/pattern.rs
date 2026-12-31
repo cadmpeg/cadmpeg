@@ -1,29 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rectangular patterns in the v11 design layer (§6.5).
 
-use cadmpeg_ir::design::construction::Construction;
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use cadmpeg_ir::design::construction::{AxisValue, Construction};
 use std::collections::HashMap;
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::names::InstanceIndex;
-use cadmpeg_ir::design::ops::body::{
-    InstanceChange, InstanceOverride, PatternMethod, PatternSeeds,
-};
+use cadmpeg_ir::design::ops::body::{PatternMethod, PatternSeeds};
 use cadmpeg_ir::design::ops::shared::{
     LinearLayout, LinearRun, PatternLayout, PatternRun, RunSides, Spacing,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions, SymmetricMeasure};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner, ParameterValue};
-use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
+use cadmpeg_ir::design::selection::{PickTarget, Picked};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
-use cadmpeg_ir::units::UnitVector3;
 
 use super::body::{input, Source, MM_PER_CM};
 use super::parameters::OwnerPlace;
-use super::pattern_layouts::{pattern, seeds};
+use super::pattern_layouts::{apply_suppressed, check_suppressed_in_run, PatternOptions};
+use super::read::AxisHolder;
 use crate::design::feature_project::pattern_seeds::{
     payload_conflicts, BODY_SEED, FACE_SEED, FEATURE_SEED,
 };
@@ -138,17 +139,19 @@ pub(crate) fn type_sketch_counts(
 }
 
 pub(super) fn has_role(parameter: &DesignParameter, role: &str) -> bool {
-    matches!(
-        parameter.source_settings.get(&cadmpeg_ir::codec_name!("f3d:role")),
-        Some(NativeOption::Text(Dimension::Literal(name))) if name.as_str() == role
-    )
+    parameter
+        .source_settings
+        .get(&cadmpeg_ir::codec_name!("f3d:role"))
+        .and_then(NativeOption::literal_text)
+        == Some(role)
 }
 
 fn type_count(parameter: &mut DesignParameter, places: &HashMap<String, OwnerPlace>) -> bool {
     if !matches!(
         parameter.kind,
-        Some(ValueKind::Quantity(_) | ValueKind::Native(_))
-    ) {
+        Some(ValueKind::Quantity(Quantity::REAL) | ValueKind::Native(_))
+    ) || parameter.unit.is_some()
+    {
         return false;
     }
     let value = match &parameter.value {
@@ -213,8 +216,11 @@ pub(super) fn rectangular(
         });
         let generated = generated.filter(|_| active[axis]);
         if let (Some(generated), Some(record)) = (generated, direction) {
-            if 1.0 - Vector3::from(generated).dot(Vector3::from(record))
-                > EPS_DIRECTION_AGREEMENT
+            if crate::design::face_resolve::parallel_vectors(
+                generated.into(),
+                record.into(),
+                EPS_DIRECTION_AGREEMENT,
+            ) != Some(cadmpeg_ir::topology::Sense::Forward)
             {
                 source.assume(
                     F3dLossCode::FeatureRectangularPatternDirectionRecordDisagrees,
@@ -242,34 +248,32 @@ pub(super) fn rectangular(
         second: Some(second?),
         ..LinearLayout::new(first?)
     });
-    let mut native_options = NativeOptions::new();
     let run = source.scope.component_pattern.as_ref();
-    if run.is_some()
+    let is_component_pattern = run.is_some()
         || matches!(
             stored.instances(),
             Some(DesignRectangularPatternInstances::Components { .. })
-        )
-    {
-        if let Some(distribution) = stored.distribution() {
-            insert_compute_option(&mut native_options, distribution.compute_option.value);
-        } else {
+        );
+    let distribution = stored.distribution();
+    let compute_option = distribution.map(|d| d.compute_option.value);
+    let suppressed = distribution.map(|d| d.suppressed.value.as_slice());
+    let sides_stated = (0..2).all(|axis| !active[axis] || symmetric(stored, axis).is_some());
+    if is_component_pattern {
+        let mut native_options = NativeOptions::new();
+        if !sides_stated {
             source.unstated("the sides of the runs");
         }
+        match compute_option {
+            Some(option) => insert_compute_option(&mut native_options, option),
+            None => source.unstated(COMPUTE_OPTION),
+        }
+        check_suppressed_in_run(run, suppressed, source);
         let index = |position| match (run, active) {
             (Some(run), _) => keyed_instance(stored, run.key(position)?),
             (None, [true, false]) => instance(stored, [position, 0]),
             (None, [false, true]) => instance(stored, [0, position]),
             (None, _) => None,
         };
-        let held = |key: &u32| {
-            run.is_some_and(|run| run.instances.iter().any(|instance| instance.key == *key))
-        };
-        if stored
-            .distribution()
-            .is_some_and(|distribution| distribution.suppressed.value.iter().any(held))
-        {
-            source.unstated("a suppressed instance");
-        }
         let instances = super::place::instances(index, source);
         return Some(super::place::pattern(
             layout,
@@ -278,44 +282,34 @@ pub(super) fn rectangular(
             source,
         ));
     }
-    let mut seeds = seeds(source);
-    let mut instances = Vec::new();
-    let mut source_settings = NativeOptions::new();
-    match stored.distribution() {
-        Some(distribution) => {
-            if let Some(conflicts) = payload_conflicts(distribution, Some(seed_kind(&seeds))) {
-                source.assume(
-                    F3dLossCode::FeaturePatternPayloadSeedUnconfirmed,
-                    format_args!(
-                        "the seeds are those of the operand groups, and pattern payload record {} {conflicts}",
-                        distribution.record_index
-                    ),
-                );
-            }
-            state_compute_option(
-                distribution.compute_option.value,
-                &mut seeds,
-                [&mut native_options, &mut source_settings],
-                source,
-            );
-            for key in &distribution.suppressed.value {
-                match keyed_instance(stored, *key) {
-                    Some(index) => instances.push(InstanceOverride {
-                        index,
-                        change: InstanceChange::Skipped,
-                    }),
-                    None => source.unstated("a suppressed instance"),
-                }
-            }
-        }
-        None => source.unstated("the sides of the runs"),
+    let mut seeds = super::pattern_layouts::seeds(source);
+    if let Some(conflicts) = distribution
+        .and_then(|distribution| payload_conflicts(distribution, Some(seed_kind(&seeds))))
+    {
+        source.assume(
+            F3dLossCode::FeaturePatternPayloadSeedUnconfirmed,
+            format_args!(
+                "the seeds are those of the operand groups, and pattern payload record {} {conflicts}",
+                distribution.map_or(0, |d| d.record_index)
+            ),
+        );
     }
-    let mut operation = pattern(seeds, layout, instances, native_options);
-    if let FeatureOperation::Pattern(pattern) = &mut operation {
-        pattern.source_settings = source_settings;
+    let instances = apply_suppressed(suppressed, |key| keyed_instance(stored, key), None, source);
+    let mut options = PatternOptions::default();
+    if !sides_stated {
+        source.unstated("the sides of the runs");
     }
-    Some(operation)
+    match compute_option {
+        Some(option) => state_compute_option(option, &mut seeds, &mut options, source),
+        None => source.unstated(COMPUTE_OPTION),
+    }
+    Some(super::pattern_layouts::pattern(
+        seeds, layout, instances, options,
+    ))
 }
+
+/// The operand that a pattern without a read payload does not state.
+pub(super) const COMPUTE_OPTION: &str = "the Compute option";
 
 pub(super) fn seed_kind(seeds: &PatternSeeds) -> u32 {
     match seeds {
@@ -328,7 +322,7 @@ pub(super) fn seed_kind(seeds: &PatternSeeds) -> u32 {
 pub(super) fn state_compute_option(
     option: u32,
     seeds: &mut PatternSeeds,
-    [native_options, source_settings]: [&mut NativeOptions; 2],
+    [native_options, source_settings]: &mut PatternOptions,
     source: &mut Source<'_>,
 ) {
     let options = match (seeds, option) {
@@ -366,6 +360,15 @@ fn keyed_instance(
     instance(stored, suppressed_instance_position(key)?)
 }
 
+pub(super) fn alternating(steps: i32) -> i32 {
+    if steps % 2 == 0 {
+        steps / 2
+    } else {
+        // The negative of `steps / 2 + 1`.
+        !(steps / 2)
+    }
+}
+
 fn instance(
     stored: &DesignRectangularPatternConstruction,
     position: [u32; 2],
@@ -375,11 +378,14 @@ fn instance(
         let position = i32::try_from(position[axis])
             .ok()
             .filter(|_| position[axis] < counts[axis])?;
-        let symmetric = symmetric(stored, axis).unwrap_or(false);
-        Some(match (symmetric, position % 2) {
-            (false, _) => position,
-            (true, 0) => -(position / 2),
-            (true, _) => position / 2 + 1,
+        if position == 0 {
+            return Some(0);
+        }
+        let symmetric = symmetric(stored, axis)?;
+        Some(if symmetric {
+            alternating(position).checked_neg()?
+        } else {
+            position
         })
     });
     Some(InstanceIndex(vec![index[0]?, index[1]?]))
@@ -409,38 +415,49 @@ fn displacement(stored: &DesignRectangularPatternConstruction, position: usize) 
     ))
 }
 
-fn origin_axis(
+/// The pick of the axis or sketch curve that the selection of `record` names,
+/// unless the pattern's own component holds the entity and its line does not lie
+/// along `direction`.
+fn named_direction(
     record: &DesignRectangularPatternDirection,
     direction: Option<UnitVector3>,
     source: &mut Source<'_>,
-) -> Option<PrincipalEntity> {
-    if record.selection_kind != 8 {
-        return None;
-    }
-    let axis = source
-        .read
-        .origin_axis(source.scope, record.selection_identity?.value)?;
-    let (entity, name, unit) = [
-        (PrincipalEntity::XAxis, "X", Vector3::new(1.0, 0.0, 0.0)),
-        (PrincipalEntity::YAxis, "Y", Vector3::new(0.0, 1.0, 0.0)),
-        (PrincipalEntity::ZAxis, "Z", Vector3::new(0.0, 0.0, 1.0)),
-    ]
-    .get(axis)
-    .copied()?;
-    let along = direction.is_some_and(|direction| {
-        1.0 - Vector3::from(direction).dot(unit).abs() <= EPS_DIRECTION_AGREEMENT
-    });
-    if !along {
+) -> Option<Picked> {
+    let named = source.read.direction_entity(
+        source.scope,
+        &record.selection_entity?,
+        source.component,
+        source.feature,
+    )?;
+    let along = |line: &AxisValue| {
+        direction.is_some_and(|direction| {
+            crate::design::face_resolve::parallel_vectors(
+                direction.into(),
+                line.direction.into(),
+                EPS_DIRECTION_AGREEMENT,
+            )
+            .is_some()
+        })
+    };
+    let elsewhere = matches!(named.holder, AxisHolder::Other { .. });
+    let stands = named.line.is_none() || named.present_line().is_some_and(along);
+    if named.straight == Some(false) || !(stands || elsewhere) {
         source.assume(
             F3dLossCode::FeatureRectangularPatternDirectionRecordDisagrees,
             format_args!(
-                "the selection of direction record {} names the origin {name} axis, which does not lie along the direction; the direction pick stays native",
+                "the selection of direction record {} names an axis or a sketch line that does not lie along the direction; the direction pick stays native",
                 record.record_index
             ),
         );
         return None;
     }
-    Some(entity)
+    if !stands {
+        source.assume(
+            F3dLossCode::FeaturePatternAxisComponentAssumed,
+            "the component that holds the entity of the direction is assumed to have stood along the direction when the pattern was made (DR-95)",
+        );
+    }
+    Some(named.pick(record.selection_record_index))
 }
 
 fn run(
@@ -460,26 +477,21 @@ fn run(
         Length::new(extent)?,
         extent,
         Quantity::LENGTH,
-        stored.owner_record_indices[axis + 2],
+        stored.owner_record_indices[axis.checked_add(2)?],
     );
     let count = source.counted(count, stored.owner_record_indices[axis]);
     let selection = match record {
         Some(record) => {
-            let mut pick = source
+            let pick = source
                 .read
                 .pick(source.scope, record.selection_record_index);
             let native = pick.target == PickTarget::Native { within: None }
                 && pick.witness.is_none()
                 && pick.resolved.is_none();
-            if let Some(entity) = native
-                .then(|| origin_axis(record, direction, source))
-                .flatten()
-            {
-                pick.target = PickTarget::Principal {
-                    entity,
-                    container: None,
-                };
-            }
+            let named = native
+                .then(|| named_direction(record, direction, source))
+                .flatten();
+            let pick = named.unwrap_or(pick);
             Some(source.selection(vec![pick], "a direction"))
         }
         None if stored.active_directions()[axis] && direction.is_none() => {

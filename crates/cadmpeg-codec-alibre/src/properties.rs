@@ -17,12 +17,12 @@
 //! `__ConstituentMinorVersions\...` pairs. Entries with `flags == 0` hold
 //! document provenance metadata (timestamps, authors, version comment) and
 //! transfer-size bookkeeping (`TotalSize`, `TransferSize`).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::View;
 
-use crate::container::DocumentKind;
 use crate::part21::{Part21, Value};
 use crate::references::framed_text;
 
@@ -34,6 +34,9 @@ const TYPE_EMPTY: i32 = -1;
 const FLAGS_META: i32 = 0;
 const FLAGS_PROFILE: i32 = 1;
 const FLAGS_CONSTITUENTS: i32 = -111;
+
+/// `PROP_DATA` `subType` integer observed for Alibre Design drawings (`.AD_DRW`).
+pub(crate) const DRAWING_SUBTYPE: i32 = 3;
 
 const REAL_TOLERANCE: f64 = 1e-12;
 
@@ -79,6 +82,186 @@ pub(crate) struct StepDocumentProperties {
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct PropMetadata {
     pub(crate) attributes: BTreeMap<String, String>,
+}
+
+/// Drawing metadata read from `PROP_DATA` without requiring a matching
+/// `STEP_DATA` `PROFILE` for every key.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct DrawingPropRead {
+    pub(crate) attributes: BTreeMap<String, String>,
+    pub(crate) title: Option<String>,
+    pub(crate) number: Option<String>,
+    pub(crate) description: Option<String>,
+    pub(crate) revision: Option<String>,
+    pub(crate) carried: bool,
+}
+
+/// Returns the `subType` profile integer from `PROP_DATA` when the stream
+/// parses cleanly.
+pub(crate) fn drawing_subtype(stream: View<'_>) -> Option<i32> {
+    let entries = parse(stream)?;
+    match entries.get("subType")?.single(FLAGS_PROFILE)? {
+        PropValue::Int(value) => Some(*value),
+        _ => None,
+    }
+}
+
+/// Parse `PROP_DATA` for a drawing document, extracting provenance, version,
+/// and document identity fields. `carried` is true only when every entry in
+/// the stream matches a known key and type and `TotalSize == TransferSize`
+/// (when both are present).
+pub(crate) fn read_drawing(stream: View<'_>) -> Option<DrawingPropRead> {
+    let entries = parse(stream)?;
+    if entries.is_empty() {
+        return None;
+    }
+    let mut out = DrawingPropRead {
+        carried: true,
+        ..DrawingPropRead::default()
+    };
+    let mut total_size: Option<&str> = None;
+    let mut transfer_size: Option<&str> = None;
+
+    for (key, entry) in &entries {
+        match *key {
+            "Creation_Time"
+            | "Last_Modification_Time"
+            | "Last_Accessed_Time"
+            | "Creation_Author"
+            | "Last_Modification_Author"
+            | "Last_Accessed_Author"
+            | "Version_Comment" => {
+                if let Some(value) = entry.string(FLAGS_META) {
+                    if !value.is_empty() {
+                        out.attributes
+                            .insert(key.to_ascii_lowercase(), value.to_owned());
+                    }
+                } else {
+                    out.carried = false;
+                }
+            }
+            "TotalSize" => {
+                if let Some(value) = entry.string(FLAGS_META).filter(|v| is_ascii_digits(v)) {
+                    total_size = Some(value);
+                } else {
+                    out.carried = false;
+                }
+            }
+            "TransferSize" => {
+                if let Some(value) = entry.string(FLAGS_META).filter(|v| is_ascii_digits(v)) {
+                    transfer_size = Some(value);
+                } else {
+                    out.carried = false;
+                }
+            }
+            "name" | "Title" => {
+                if let Some(value) = entry
+                    .string(FLAGS_PROFILE)
+                    .or_else(|| entry.string(FLAGS_META))
+                {
+                    if !value.is_empty() && out.title.is_none() {
+                        out.title = Some(value.to_owned());
+                    }
+                } else {
+                    out.carried = false;
+                }
+            }
+            "number" | "DrawingNumber" => {
+                if let Some(value) = entry
+                    .string(FLAGS_PROFILE)
+                    .or_else(|| entry.string(FLAGS_META))
+                {
+                    if !value.is_empty() && out.number.is_none() {
+                        out.number = Some(value.to_owned());
+                    }
+                } else {
+                    out.carried = false;
+                }
+            }
+            "description" | "Description" => {
+                if let Some(value) = entry
+                    .string(FLAGS_PROFILE)
+                    .or_else(|| entry.string(FLAGS_META))
+                {
+                    if !value.is_empty() && out.description.is_none() {
+                        out.description = Some(value.to_owned());
+                    }
+                } else {
+                    out.carried = false;
+                }
+            }
+            "revision" | "Revision" => {
+                if let Some(value) = entry
+                    .string(FLAGS_PROFILE)
+                    .or_else(|| entry.string(FLAGS_META))
+                {
+                    if !value.is_empty() && out.revision.is_none() {
+                        out.revision = Some(value.to_owned());
+                    }
+                } else {
+                    out.carried = false;
+                }
+            }
+            "__MinorVersionNumber" => {
+                if let Some(value) = entry.string(FLAGS_PROFILE) {
+                    if !value.is_empty() {
+                        out.attributes
+                            .insert("minor_version_number".to_owned(), value.to_owned());
+                    }
+                } else {
+                    out.carried = false;
+                }
+            }
+            "stepFileVersion" => {
+                if let Some(value) = entry.string(FLAGS_PROFILE) {
+                    if !value.is_empty() {
+                        out.attributes
+                            .insert("step_file_version".to_owned(), value.to_owned());
+                    }
+                } else {
+                    out.carried = false;
+                }
+            }
+            "Hatch Category" | "Hatch Pattern Name" => {
+                if entry.string(FLAGS_PROFILE).is_none() {
+                    out.carried = false;
+                }
+            }
+            "subType"
+            | "secureObjectType"
+            | "snapshot_outdated"
+            | "Hatching Color"
+            | "Hatching Line Weight" => {
+                if !matches!(entry.single(FLAGS_PROFILE), Some(PropValue::Int(_))) {
+                    out.carried = false;
+                }
+            }
+            "Hatching Angle" | "Hatching Scale" => {
+                if !matches!(entry.single(FLAGS_PROFILE), Some(PropValue::Real(_))) {
+                    out.carried = false;
+                }
+            }
+            "__ConstituentMinorVersions" => {
+                let strings_ok = entry.flags == FLAGS_CONSTITUENTS
+                    && entry
+                        .values
+                        .iter()
+                        .all(|value| matches!(value, PropValue::String(_)));
+                if !strings_ok {
+                    out.carried = false;
+                }
+            }
+            _ => out.carried = false,
+        }
+    }
+
+    if let (Some(total), Some(transfer)) = (total_size, transfer_size) {
+        if total != transfer {
+            out.carried = false;
+        }
+    }
+
+    Some(out)
 }
 
 fn parse(mut stream: View<'_>) -> Option<BTreeMap<&'_ str, Entry<'_>>> {
@@ -213,7 +396,7 @@ pub(crate) fn step_document_properties(part: &Part21) -> StepDocumentProperties 
 pub(crate) fn read_and_verify(
     stream: View<'_>,
     part: &Part21,
-    kind: DocumentKind,
+    include_step_file_version: bool,
 ) -> Option<PropMetadata> {
     let entries = parse(stream)?;
     if entries.is_empty() {
@@ -263,7 +446,7 @@ pub(crate) fn read_and_verify(
                 }
                 let attribute = match *key {
                     "__MinorVersionNumber" => Some("minor_version_number"),
-                    "stepFileVersion" if kind == DocumentKind::Part => Some("step_file_version"),
+                    "stepFileVersion" if include_step_file_version => Some("step_file_version"),
                     _ => None,
                 };
                 if let Some(attribute) = attribute.filter(|_| !value.is_empty()) {
@@ -454,8 +637,8 @@ ENDSEC;",
         assert_eq!(identity.description.as_deref(), Some("Bracket"));
 
         let bytes = sample_prop_bytes();
-        let meta = read_and_verify(View::over_retained(&bytes), &part, DocumentKind::Part)
-            .expect("verified PROP_DATA");
+        let meta =
+            read_and_verify(View::over_retained(&bytes), &part, true).expect("verified PROP_DATA");
         assert_eq!(
             meta.attributes.get("creation_time").map(String::as_str),
             Some("01 Jan 2026 00:00:00 GMT")
@@ -485,9 +668,7 @@ ENDSEC;",
         let part = sample_step();
         let mut with_extra = sample_prop_bytes();
         push_string_entry(&mut with_extra, "CustomProperty", FLAGS_PROFILE, &["value"]);
-        assert!(
-            read_and_verify(View::over_retained(&with_extra), &part, DocumentKind::Part).is_none()
-        );
+        assert!(read_and_verify(View::over_retained(&with_extra), &part, true).is_none());
 
         let mut wrong_subtype = sample_prop_bytes();
         let last_int = wrong_subtype
@@ -495,17 +676,10 @@ ENDSEC;",
             .position(|window| window == b"subType")
             .unwrap();
         wrong_subtype[last_int + b"subType".len() + 12] = 9;
-        assert!(read_and_verify(
-            View::over_retained(&wrong_subtype),
-            &part,
-            DocumentKind::Part
-        )
-        .is_none());
+        assert!(read_and_verify(View::over_retained(&wrong_subtype), &part, true).is_none());
 
         let mut truncated = sample_prop_bytes();
         truncated.pop();
-        assert!(
-            read_and_verify(View::over_retained(&truncated), &part, DocumentKind::Part).is_none()
-        );
+        assert!(read_and_verify(View::over_retained(&truncated), &part, true).is_none());
     }
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The places and the extent codes of the current reference-aware Extrude
 //! prologue (§3.1), for its decoder and for the native check.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{index_from_u64, u64_from_index};
 use cadmpeg_f3d_native::bytes::empty_prologue_end;
@@ -111,7 +112,9 @@ pub(super) fn plain_anchor(
     record_index: u32,
 ) -> Option<DesignExtrudePrologueReference> {
     let offset = |place: usize| start.checked_add(place).map(u64_from_index);
-    let padding = marker.unwrap_or(operation) - PLAIN_ANCHOR_PADDING;
+    let padding = marker
+        .unwrap_or(operation)
+        .checked_sub(PLAIN_ANCHOR_PADDING)?;
     Some(DesignExtrudePrologueReference {
         record_index,
         type_guid: None,
@@ -146,7 +149,7 @@ fn prefix_stores(
                     prefix.operation == operation
                         && prefix
                             .group
-                            .and_then(|group| start.checked_add(group + 1))
+                            .and_then(|group| start.checked_add(group.checked_add(1)?))
                             .map(u64_from_index)
                             == Some(reference.record_index_offset)
                 })
@@ -169,6 +172,7 @@ pub(crate) fn settled_extent(direction: u32, codes: [u32; 2]) -> Option<DesignEx
         (2, [2, 0 | 2]) => Some(DesignExtrudeExtent::TwoSidedToFaces),
         (2, [1, 1]) => Some(DesignExtrudeExtent::TwoSidedDistance),
         (2, [1, 4]) => Some(DesignExtrudeExtent::TwoSidedDistanceThroughAll),
+        (2, [4, 1]) => Some(DesignExtrudeExtent::TwoSidedThroughAllDistance),
         (2, [4, 4]) => Some(DesignExtrudeExtent::TwoSidedThroughAll),
         (3, [1, 0]) => Some(DesignExtrudeExtent::SymmetricDistance),
         (3, [4, 4]) => Some(DesignExtrudeExtent::SymmetricThroughAll),
@@ -204,18 +208,18 @@ pub(super) fn stores(
 ) -> Option<bool> {
     let DesignExtrudePrologue::ReferenceAware {
         reference,
-        operation_offset,
-        side_extent_discriminators: codes,
-        side_extent_discriminator_offsets: [first_offset, second_offset],
+        common,
         first_side_target_ordinal,
         distance_tail,
         opaque_distance_word,
         extent: stated,
-        ..
     } = prologue
     else {
         return None;
     };
+    let operation_offset = common.operation_offset;
+    let codes = common.side_extent_discriminators;
+    let [first_offset, second_offset] = common.side_extent_discriminator_offsets;
     let is_typed = scope.has_typed_references();
     let operation_at = index_from_u64(operation_offset)?;
     let operation = operation_at.checked_sub(start)?;
@@ -233,11 +237,12 @@ pub(super) fn stores(
         opaque_distance_word,
     };
 
-    let slot = if is_typed {
+    let slot = (if is_typed {
         TYPED_LOCAL_REFERENCE_LEN
     } else {
         MARKED_REFERENCE_LEN
-    } - 1;
+    })
+    .checked_sub(1)?;
     let slots = operation_at
         .checked_add(extrude_fields::LEN + 7)?
         .checked_add(if target {
@@ -268,7 +273,7 @@ pub(super) fn stores(
     Some(
         prefix_stores(start, is_typed, operation, reference)
             && reference.is_none_or(|reference| scope.names_record(reference.record_index))
-            && present <= 7 * slot
+            && present <= slot.checked_mul(7)?
             && present.is_multiple_of(slot)
             && second_side == Some(second)
             && second.checked_add(4)? <= count_at

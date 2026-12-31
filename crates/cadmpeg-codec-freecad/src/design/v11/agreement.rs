@@ -4,8 +4,8 @@
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_ir::design::dimension::ParameterRef;
-use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken, Neutral, Node};
-use cadmpeg_ir::design::expr_eval::{cache_value, evaluate, EvalError, Value};
+use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral, Node};
+use cadmpeg_ir::design::expr_eval::{cache_value, evaluate, kind_value, EvalError, Value};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::report::loss::LossNote;
@@ -63,15 +63,20 @@ pub(super) fn check(
                 spelling(&held),
                 source.expression,
             )));
-            Some((index, source.expression.clone(), references(tree)))
+            Some((
+                index,
+                source.expression.clone(),
+                tree.references().into_iter().cloned().collect::<Vec<_>>(),
+            ))
         })
         .collect::<Vec<_>>();
-    for (index, text, unplaced) in disagreements {
-        parameters[index].definition = ParameterDefinition::Expression(Expression::Source {
-            dialect: ExpressionDialect::FreeCad,
-            tokens: vec![ExpressionToken::Text(text)],
-            unplaced,
-        });
+    for (index, text, others) in disagreements {
+        parameters[index].definition = ParameterDefinition::Expression(Expression::source(
+            ExpressionDialect::FreeCad,
+            &text,
+            [],
+            others,
+        ));
     }
 }
 
@@ -84,16 +89,6 @@ fn tree(parameter: &DesignParameter) -> Option<&Node<ParameterRef>> {
 
 fn held(parameter: &DesignParameter) -> Option<Value> {
     cache_value(parameter.kind.as_ref()?, parameter.value.as_ref()?)
-}
-
-fn references(tree: &Node<ParameterRef>) -> Vec<ParameterRef> {
-    let mut found = Vec::new();
-    for reference in tree.references() {
-        if !found.contains(reference) {
-            found.push(reference.clone());
-        }
-    }
-    found
 }
 
 struct Values {
@@ -141,7 +136,12 @@ impl Values {
                             continue;
                         }
                     }
-                    self.evaluate(expression).ok()
+                    self.evaluate(expression).ok().and_then(|found| {
+                        let Some(kind) = record.and_then(|record| record.kind.as_ref()) else {
+                            return Some(found);
+                        };
+                        cache_value(kind, &kind_value(kind, found).ok()?)
+                    })
                 }
             };
             self.known.insert(id.to_owned(), value);

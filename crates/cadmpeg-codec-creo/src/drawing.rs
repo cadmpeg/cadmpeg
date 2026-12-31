@@ -2,6 +2,8 @@
 //! Drawing metadata and sheet structure from `Dwg_Models`, `Dwg_Objects`,
 //! `Dwg_Drawing`, and `DwgData` sections of a Creo `.drw` file.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::bytes::find_from;
 use cadmpeg_core::decode::View;
 
@@ -14,7 +16,7 @@ const FORMAT_INFO_FIELD: &[u8] = b"\xe0\x00format_info\0\xe3\xe0\x01size_flag\0"
 const VIEW_PTRS_FIELD: &[u8] = b"\xe0\x00view_ptrs\0";
 
 /// Exact scale factor from Creo `saved_unit` code to millimetres.
-const MM_PER_INCH: f64 = 25.4;
+const MM_PER_INCH: f64 = cadmpeg_ir::design::units::UnitSymbol::In.canonical().0;
 const SAVED_UNIT_INCH: u32 = 0x01;
 const SAVED_UNIT_MM: u32 = 0x0b;
 
@@ -188,14 +190,14 @@ fn parse_model_names(payload: &[u8], base: usize) -> Vec<ReferencedModel> {
             break;
         };
         let mut view = View::over_retained(payload);
-        if view.seek(after).is_none() || expect(&mut view, &[0xf8]).is_none() {
-            from = next_from;
-            continue;
-        }
-        let Some(count) = complete_compact(&mut view).and_then(|count| {
-            view.counted(u64::from(count), 1)
-                .map(cadmpeg_core::decode::BoundedCount::get)
-        }) else {
+        let Some(count) = view
+            .seek(after)
+            .and_then(|()| crate::psb::array_count(&mut view, complete_compact))
+            .and_then(|count| {
+                view.counted(u64::from(count), 1)
+                    .map(cadmpeg_core::decode::BoundedCount::get)
+            })
+        else {
             from = next_from;
             continue;
         };
@@ -306,9 +308,7 @@ fn parse_one_sheet(
     let mut sheet_name = None;
     if let Some(rel) = name_rel {
         view.skip(rel.checked_add(name_marker.len())?)?;
-        if view.unread().first() == Some(&0xf2) {
-            view.skip(1)?;
-        }
+        crate::psb::consume_if(&mut view, 0xf2)?;
         format_name = cstr(&mut view);
         if expect(&mut view, b"\xe0\x01page_number\0").is_some() {
             page_number = signed_compact(&mut view);
@@ -323,9 +323,7 @@ fn parse_one_sheet(
             draw_scale = scalar_value(&mut view);
         }
         if expect(&mut view, b"\xe0\x01attributes\0").is_some() {
-            if view.unread().first() == Some(&0xf1) {
-                view.skip(1)?;
-            }
+            crate::psb::consume_if(&mut view, 0xf1)?;
             complete_compact(&mut view)?;
         }
         sheet_name = optional_cstr_field(&mut view, b"\xe0\nsheet_name\0");
@@ -359,14 +357,14 @@ fn parse_view_arrays(payload: &[u8], base: usize) -> Vec<ViewArrayRecord> {
             break;
         };
         let mut view = View::over_retained(payload);
-        if view.seek(after).is_none() || expect(&mut view, &[0xf8]).is_none() {
-            from = next_from;
-            continue;
-        }
-        let Some(declared) = complete_compact(&mut view).and_then(|count| {
-            view.counted(u64::from(count), 1)
-                .map(cadmpeg_core::decode::BoundedCount::get)
-        }) else {
+        let Some(declared) = view
+            .seek(after)
+            .and_then(|()| crate::psb::array_count(&mut view, complete_compact))
+            .and_then(|count| {
+                view.counted(u64::from(count), 1)
+                    .map(cadmpeg_core::decode::BoundedCount::get)
+            })
+        else {
             from = next_from;
             continue;
         };
@@ -396,22 +394,22 @@ fn parse_first_view_header(slice: &[u8]) -> Option<ViewHeader> {
     let window = &slice[..limit];
     let id = find_from(window, ID, 0).and_then(|at| {
         let mut view = View::over_retained(window);
-        view.seek(at + ID.len())?;
+        view.seek(at.checked_add(ID.len())?)?;
         complete_compact(&mut view)
     });
     let name = find_from(window, NAME, 0).and_then(|at| {
         let mut view = View::over_retained(window);
-        view.seek(at + NAME.len())?;
+        view.seek(at.checked_add(NAME.len())?)?;
         cstr(&mut view)
     });
     let page_id = find_from(window, PAGE_ID, 0).and_then(|at| {
         let mut view = View::over_retained(window);
-        view.seek(at + PAGE_ID.len())?;
+        view.seek(at.checked_add(PAGE_ID.len())?)?;
         complete_compact(&mut view)
     });
     let model_name = find_from(window, MODEL_NAME, 0).and_then(|at| {
         let mut view = View::over_retained(window);
-        view.seek(at + MODEL_NAME.len())?;
+        view.seek(at.checked_add(MODEL_NAME.len())?)?;
         cstr(&mut view)
     });
     if id.is_none() && name.is_none() && page_id.is_none() && model_name.is_none() {

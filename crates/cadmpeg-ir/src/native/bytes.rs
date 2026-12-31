@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact native payload bytes with a hexadecimal wire representation.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::fmt;
 use std::ops::{Deref, DerefMut};
 
@@ -40,11 +42,11 @@ impl<I: Iterator<Item = u8> + Clone> fmt::Display for IteratorBytes<I> {
         let mut bytes = self.0.clone();
         let mut buffer = [0u8; 256];
         loop {
-            let mut len = 0;
+            let mut len = 0_usize;
             for target in &mut buffer {
                 let Some(byte) = bytes.next() else { break };
                 *target = byte;
-                len += 1;
+                len = len.checked_add(1).ok_or(fmt::Error)?;
             }
             if len == 0 {
                 return Ok(());
@@ -182,13 +184,15 @@ impl<T: AsRef<[u8]>> AsRef<[u8]> for NativeBytes<T> {
 impl<T: AsRef<[u8]>> fmt::Display for NativeBytes<T> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         const HEX: &[u8; 16] = b"0123456789abcdef";
-        let mut output = [0u8; 512];
-        for chunk in self.as_ref().chunks(output.len() / 2) {
+        const CHUNK_BYTES: usize = 256;
+        let mut output = [0u8; CHUNK_BYTES * 2];
+        for chunk in self.as_ref().chunks(CHUNK_BYTES) {
             for (byte, pair) in chunk.iter().zip(output.chunks_exact_mut(2)) {
                 pair[0] = HEX[usize::from(byte >> 4)];
                 pair[1] = HEX[usize::from(byte & 15)];
             }
-            let text = std::str::from_utf8(&output[..chunk.len() * 2]).map_err(|_| fmt::Error)?;
+            let hex_len = chunk.len().checked_mul(2).ok_or(fmt::Error)?;
+            let text = std::str::from_utf8(&output[..hex_len]).map_err(|_| fmt::Error)?;
             formatter.write_str(text)?;
         }
         Ok(())
@@ -213,11 +217,19 @@ impl<'de, T: TryFrom<Vec<u8>>> Deserialize<'de> for NativeBytes<T> {
             }
 
             fn visit_str<E: serde::de::Error>(self, text: &str) -> Result<Self::Value, E> {
-                fn digit(byte: u8) -> u8 {
+                fn digit<E: serde::de::Error>(byte: u8) -> Result<u8, E> {
+                    let invalid =
+                        || E::custom("native bytes must be an even-length hexadecimal string");
                     match byte {
-                        b'0'..=b'9' => byte - b'0',
-                        b'a'..=b'f' => byte - b'a' + 10,
-                        _ => byte - b'A' + 10,
+                        b'0'..=b'9' => byte.checked_sub(b'0').ok_or_else(invalid),
+                        b'a'..=b'f' => byte
+                            .checked_sub(b'a')
+                            .and_then(|v| v.checked_add(10))
+                            .ok_or_else(invalid),
+                        _ => byte
+                            .checked_sub(b'A')
+                            .and_then(|v| v.checked_add(10))
+                            .ok_or_else(invalid),
                     }
                 }
                 if !text.len().is_multiple_of(2)
@@ -231,8 +243,8 @@ impl<'de, T: TryFrom<Vec<u8>>> Deserialize<'de> for NativeBytes<T> {
                 let bytes = text
                     .as_bytes()
                     .chunks_exact(2)
-                    .map(|pair| (digit(pair[0]) << 4) | digit(pair[1]))
-                    .collect::<Vec<_>>();
+                    .map(|pair| Ok((digit(pair[0])? << 4) | digit(pair[1])?))
+                    .collect::<Result<Vec<_>, E>>()?;
                 T::try_from(bytes)
                     .map(NativeBytes::from)
                     .map_err(|_| E::custom("native byte string has the wrong payload length"))

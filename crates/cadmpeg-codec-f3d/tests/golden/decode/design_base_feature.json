@@ -265,6 +265,7 @@
       ],
       "occurrences": [],
       "drawings": [],
+      "saved_views": [],
       "tessellations": [],
       "appearances": [
         {
@@ -320,6 +321,11 @@
       "point_clouds": []
     },
     "design": {
+      "cable_routes": [],
+      "configuration_rules": [],
+      "contact_sets": [],
+      "motion_studies": [],
+      "motion_traces": [],
       "scopes": [],
       "containers": [],
       "features": [],
@@ -337,7 +343,8 @@
       "arrangements": [],
       "publications": [],
       "evaluations": [],
-      "names": []
+      "names": [],
+      "welds": []
     },
     "process": {
       "setups": [],
@@ -1168,6 +1175,18 @@
         },
         "severity": "warning",
         "message": "Body f3d:brep:entity#1 names the physical material PrismMaterial-018 (99999999-8888-8777-A666-555555555555), which no Protein library of the document states once; its physical material and density stay unbound."
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "namespace": "f3d",
+            "code": "sketch.container-undecoded",
+            "kind": "reference_graph_not_closed"
+          }
+        },
+        "severity": "warning",
+        "message": "1 sketch container record(s) in FusionAssetName[Active]/Design1/BulkStream.dat have type version 4, whose visibility and name the decoder does not read: 277"
       },
       {
         "code": {

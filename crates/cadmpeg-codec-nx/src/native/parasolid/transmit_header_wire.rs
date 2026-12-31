@@ -6,7 +6,6 @@ use cadmpeg_parasolid::records::deltas::transmit_state::TransmitState;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Deserialize)]
-#[cfg_attr(test, derive(Serialize))]
 pub(super) struct TransmitHeaderWire {
     id: String,
     stream_ordinal: u32,
@@ -17,20 +16,19 @@ pub(super) struct TransmitHeaderWire {
     inflated_offset: u64,
 }
 
-#[derive(Serialize)]
-struct TransmitHeaderRef<'a> {
-    id: &'a str,
-    stream_ordinal: u32,
-    #[serde(flatten)]
-    state: &'a TransmitState,
-    byte_len: u64,
-    sha256: &'a cadmpeg_ir::hash::digest::Sha256Digest,
-    inflated_offset: u64,
-}
-
 impl Serialize for ParasolidDeltasTransmitHeader {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        TransmitHeaderRef {
+        #[derive(Serialize)]
+        struct View<'a> {
+            id: &'a str,
+            stream_ordinal: u32,
+            #[serde(flatten)]
+            state: &'a TransmitState,
+            byte_len: u64,
+            sha256: &'a cadmpeg_ir::hash::digest::Sha256Digest,
+            inflated_offset: u64,
+        }
+        View {
             id: &self.id,
             stream_ordinal: self.stream_ordinal,
             state: &self.state,
@@ -39,20 +37,6 @@ impl Serialize for ParasolidDeltasTransmitHeader {
             inflated_offset: 0,
         }
         .serialize(serializer)
-    }
-}
-
-#[cfg(test)]
-impl From<ParasolidDeltasTransmitHeader> for TransmitHeaderWire {
-    fn from(header: ParasolidDeltasTransmitHeader) -> Self {
-        Self {
-            id: header.id,
-            stream_ordinal: header.stream_ordinal,
-            state: header.state,
-            byte_len: header.byte_len,
-            sha256: header.sha256,
-            inflated_offset: 0,
-        }
     }
 }
 

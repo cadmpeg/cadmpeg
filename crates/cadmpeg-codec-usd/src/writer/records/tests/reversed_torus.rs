@@ -2,7 +2,7 @@
 //! A reversed torus record and the chart that maps stated parameters to it.
 
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::decode::surface_point_solved;
+use cadmpeg_ir::eval::decode::surface_point;
 use cadmpeg_ir::geometry::analytic::TorusSurface;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -47,10 +47,10 @@ fn a_reversed_torus_record_takes_its_points_through_the_chart() {
             .expect("the record states a torus"),
         );
         for (u, v) in [(0.0, 0.0), (0.7, 1.9), (-2.5, 4.0), (3.0, -0.4)] {
-            let stated = surface_point_solved(EvaluationAdmission::Standard, &reversed, u, v)
+            let stated = surface_point(EvaluationAdmission::Standard, &reversed, u, v)
                 .expect("the stated torus has a point")
                 .get();
-            let recorded = surface_point_solved(
+            let recorded = surface_point(
                 EvaluationAdmission::Standard,
                 &written,
                 chart.u.apply(u),

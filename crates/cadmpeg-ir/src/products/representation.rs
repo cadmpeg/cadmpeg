@@ -8,10 +8,10 @@ use cadmpeg_derive::DeserializeName;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::ExternalDocument;
 use crate::design::ids::FeatureId;
 use crate::design::selection::OccurrencePath;
 use crate::ids::{BodyId, OccurrenceId};
+use crate::provenance::ExternalDocument;
 
 /// A named content of a definition. Its name is unique in the definition.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
@@ -59,24 +59,6 @@ pub struct ListedContent {
     pub features: Vec<FeatureId>,
     /// Occurrences the definition owns.
     pub occurrences: Vec<OccurrenceId>,
-}
-
-/// The content of its prototype that an occurrence shows.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(
-    tag = "kind",
-    content = "value",
-    rename_all = "snake_case",
-    deny_unknown_fields
-)]
-#[derive(cadmpeg_derive::Identities)]
-pub enum RepresentationRef {
-    /// The prototype's full content.
-    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
-    Full,
-    /// The prototype's representation of this name.
-    Named(NonBlankString),
 }
 
 /// A rule over the instances inside a definition.

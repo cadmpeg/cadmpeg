@@ -70,7 +70,7 @@ fn replacement_boolean_bytes_select_the_historical_body_and_offset_plane() {
     bytes.extend_from_slice(&0_u32.to_le_bytes());
     bytes.push(1);
     let parsed = crate::test_support::test_fixtures::parse(&bytes, |ctx, source| {
-        crate::feature::parse_boolean(ctx, source, 19)
+        crate::feature::parse_boolean_property(ctx, source, 19, "feature Boolean", false)
     })
     .expect("true Boolean bytes");
     fixture.properties[1] = Located::new(
@@ -100,7 +100,7 @@ fn replacement_boolean_bytes_select_the_historical_body_and_offset_plane() {
     );
     assert_eq!(
         plane.normal,
-        cadmpeg_ir::units::UnitVector3::normalized(cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0))
+        cadmpeg_ir::scalar::UnitVector3::normalized(cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0))
             .expect("normal")
     );
     assert_eq!(plane.record, fixture.planes[0].id());

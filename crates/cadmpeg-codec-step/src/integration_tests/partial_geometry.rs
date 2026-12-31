@@ -2,10 +2,10 @@
 
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::PcurveId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::topology::{BodyKind, EdgeCarrier, PcurveUse};
 
 use crate::loss::StepLossCode;
@@ -72,7 +72,8 @@ fn recovered_wire_keeps_its_body_placement() {
 
 #[test]
 fn a_mesh_only_export_is_not_reported_as_empty() {
-    use cadmpeg_ir::tessellation::{Tessellation, TessellationId, TessellationMesh};
+    use cadmpeg_ir::ids::TessellationId;
+    use cadmpeg_ir::tessellation::{Tessellation, TessellationMesh};
 
     let mut ir = cadmpeg_ir::CadIr::empty();
     ir.model.tessellations.push(
@@ -318,7 +319,8 @@ fn a_document_that_states_nothing_is_written_empty() {
 
 #[test]
 fn stated_structure_without_geometry_is_not_empty() {
-    use cadmpeg_ir::products::{ExternalDocument, ProductDefinition};
+    use cadmpeg_ir::products::ProductDefinition;
+    use cadmpeg_ir::ExternalDocument;
 
     let mut ir = cadmpeg_ir::CadIr::empty();
     let mut root = ProductDefinition::root(

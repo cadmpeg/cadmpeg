@@ -1,5 +1,7 @@
 //! Sketch projection from B-rep geometry.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::assembly::contains_ascii_case_insensitive;
 use super::datums::coplanar;
 use super::names::configuration;
@@ -497,7 +499,9 @@ fn project_brep(
                         }
                         refusals.push((edge_refusals.join("; "), loop_id, id));
                         refused_edges.insert(&edge.id);
-                        minted += 1;
+                        minted = minted.checked_add(1_usize).ok_or_else(|| {
+                            cadmpeg_core::CodecError::malformed("sketch entity count overflow")
+                        })?;
                         continue;
                     };
                     let straight = edge
@@ -537,7 +541,9 @@ fn project_brep(
                     );
                     let index_id = id.clone();
                     edge_entities.insert(&edge.id, (index_id, start_aligned));
-                    minted += 1;
+                    minted = minted.checked_add(1_usize).ok_or_else(|| {
+                        cadmpeg_core::CodecError::malformed("sketch entity count overflow")
+                    })?;
                     (id, start_aligned)
                 };
                 if edge.curve().is_some()
@@ -570,9 +576,15 @@ fn project_brep(
             if height.abs() > tolerance.max(LINEAR_RESOLUTION_MM) {
                 continue;
             }
+            let Some(ordinal) = entities
+                .len()
+                .checked_sub(first_entity)
+                .and_then(|extra| minted.checked_add(extra))
+            else {
+                continue;
+            };
             let Ok(id) = SketchEntityId::mint(format!(
-                "sldprt:model:sketch-entity#{block_offset}:{stream_ordinal}:{face_ordinal}:{}",
-                minted + (entities.len() - first_entity)
+                "sldprt:model:sketch-entity#{block_offset}:{stream_ordinal}:{face_ordinal}:{ordinal}"
             )) else {
                 continue;
             };
@@ -725,7 +737,14 @@ fn orient_closed_profile_by_topology(profile: &mut [SketchEntityUse], entities: 
         let Some(current) = entities.get(&use_.entity) else {
             return;
         };
-        let Some(next) = entities.get(&profile[(index + 1) % profile.len()].entity) else {
+        let Some(next_use) = index
+            .checked_add(1_usize)
+            .and_then(|next| next.checked_rem(profile.len()))
+            .and_then(|next| profile.get(next))
+        else {
+            return;
+        };
+        let Some(next) = entities.get(&next_use.entity) else {
             return;
         };
         let [start, end] = current.endpoint_refs.as_slice() else {
@@ -858,7 +877,7 @@ mod projected_brep_output_tests {
             )],
             points: vec![Point::new(
                 point_id,
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
                     .expect("finite position"),
                 None,
             )],

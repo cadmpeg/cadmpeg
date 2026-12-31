@@ -46,7 +46,7 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Question.** What neutral form do these have: a mirror that joins its copies, a path pattern whose copies turn with the path, a sweep held by a direction or by rails, a loft whose rails stretch it, and a coil on a sketch profile?
 
-**Known.** Each is a native operation. A pattern about a model face, edge, or construction axis uses the axis stored with it; a path pattern with `flip` or `orient` true stays native. A sweep carries its orientation (perpendicular or parallel), twist, and end scale; a sweep with `guide`, `taper`, `thin`, or non-empty `rails` stays native. A loft carries its rails with the default fit; a loft with `guides`, `centerline`, `start`, `end`, or `rail_fit` other than `scale` stays native.
+**Known.** Each is a native operation. A pattern about a model face, edge, or construction axis uses the axis stored with it; a path pattern with `flip` or `orient` true stays native. A sweep carries its orientation (perpendicular or parallel), twist, and end scale; a sweep with `guide`, `taper`, `thin`, or non-empty `rails` stays native and reports `solidcraft/history.undecoded` until real files settle the JSON schema and direction conventions for those fields. A loft carries its rails with the default fit; a loft with `guides`, `centerline`, `start`, `end`, or `rail_fit` other than `scale` stays native.
 
 **Need.** A design for each form, read against the neutral operation, to fix the operand and direction conventions.
 
@@ -78,31 +78,31 @@ This document uses ASD-STE100 Simplified Technical English.
 
 ### SC-06. Application data without a neutral record
 
-**Question.** Which neutral records hold the look of a whole component, the named views, the render setups, the metadata, the plugin data, the browser groups, and the placement of a canvas?
+**Question.** Which neutral records hold the look of a whole component, the render setups, the metadata, the plugin data, the browser groups, and the placement of a canvas?
 
-**Known.** A note is a PMI note, a canvas image is an embedded asset, and a point cloud is a neutral cloud placed in the design. Each other section is a retained record with identity and digest, and a rewrite keeps it.
+**Known.** A note is a PMI note, a canvas image is an embedded asset, and a point cloud is a neutral cloud placed in the design. A named view or a saved section is a saved view. Each other section is a retained record with identity and digest, and a rewrite keeps it.
 
-**Need.** Neutral records for a placed image, a camera view, and the application settings.
+**Need.** Neutral records for a placed image and the application settings.
 
 ## 4. Assembly
 
-### SC-07. Joints and motion without a neutral form
+### SC-07. Joints without a neutral form
 
-**Question.** What neutral form do these have: a joint whose snap is on geometry, a joint of the pin-slot, planar, point-on-plane, point-on-line, or line-on-plane kind, the joint links, and the motion studies?
+**Question.** What neutral form do these have: a joint whose snap is on geometry, or a joint of the pin-slot, planar, point-on-plane, point-on-line, or line-on-plane kind?
 
-**Known.** A rigid, revolute, slider, cylindrical, ball, parallel, perpendicular, or angle joint maps to its neutral family. The angle of an angle joint is a tilt that the kind carries. An `axis` snap that names a decoded construction axis of the occurrence's component (by feature id or unique name) resolves to its connector frame; where both snaps name a datum plane or axis, `flip` false gives aligned z axes and `flip` true gives opposed z axes. A snap on a face or a circular edge needs the frame of that geometry in the evaluated model. The neutral point-on-axis family states the origin of the first connector against the axis of the second, the reverse of the SolidCraft point-on-line. The other kinds, the links, and the studies stay in the retained document (`solidcraft/assembly.joint-unresolved`, `solidcraft/assembly.links-undecoded`).
+**Known.** A rigid, revolute, slider, cylindrical, ball, parallel, perpendicular, or angle joint maps to its neutral family. The angle of an angle joint is a tilt that the kind carries. An `axis` snap that names a decoded construction axis of the occurrence's component (by feature id or unique name) resolves to its connector frame; where both snaps name a datum plane or axis, `flip` false gives aligned z axes and `flip` true gives opposed z axes. A snap on a face or a circular edge needs the frame of that geometry in the evaluated model. The neutral point-on-axis family states the origin of the first connector against the axis of the second, the reverse of the SolidCraft point-on-line. The other kinds stay in the retained document (`solidcraft/assembly.joint-unresolved`). A joint link, a contact, a motion study, or a trace that names such a joint stays there also (`solidcraft/assembly.motion-undecoded`).
 
 **Need.** The frame of a named face or edge from the cache decoder (SC-02), and a design for each other kind to fix its connector frames.
 
 ## 5. Earlier formats
 
-### SC-08. Migration defaults and unapplied name-mark steps
+### SC-08. Migration loss codes and unapplied name-mark steps
 
-**Question.** How should the decoder record exactness and transfer losses for defaults synthesized while upgrading an earlier format, and for stored-name upgrade steps that are not applied?
+**Question.** How should the decoder record transfer losses for defaults synthesized while upgrading an earlier format, and for stored-name upgrade steps that are not applied?
 
-**Known.** Upgrading an earlier document to the current format (`solidcraft.md` section 3.10, `src/migrate.rs`) synthesizes default values that the file did not store: the pre-format-6 XZ origin plane frame (`+X`, `+Z`), `participants` set to `["*"]` on non-sketch features in component designs before format 5, format-3 body look records with name `"Custom"` and opacity `1.0`, and `through_all_by_direction` set to `true` on `extrude` features with `through_all: true` and no `to` target before format 52. Those upgraded fields enter the neutral IR without `Inferred` exactness notes or migration loss codes. The upgrade steps that only mark stored topology names (the legacy `?` mark on face names before format 14 and the piece order of a split) are not applied, so those stored names remain as written in the source document.
+**Known.** Upgrading an earlier document to the current format (`solidcraft.md` section 3.10, `src/migrate.rs`) synthesizes default values that the file did not store: the pre-format-6 XZ origin plane frame (`+X`, `+Z`, noted as `Derived` on `sketch.plane`), `participants` set to `["*"]` on non-sketch features in component designs before format 5 (`Inferred` on `feature.definition`), format-3 body look records with name `"Custom"` and opacity `1.0` (`Inferred` on `appearance.name` and `appearance.base_color` when not shared with an unmigrated look), and `through_all_by_direction` set to `true` on `extrude` features with `through_all: true` and no `to` target before format 52 (`Inferred` on `feature.definition`). Those upgrades carry exactness annotations, but no migration loss codes. The upgrade steps that only mark stored topology names (the legacy `?` mark on face names before format 14 and the piece order of a split) are not applied, so those stored names remain as written in the source document.
 
-**Need.** Exactness annotations or migration loss codes for synthesized upgrade defaults, and a specification decision on whether stored-name upgrade marks belong in decoded native selections.
+**Need.** Migration loss codes if required alongside exactness annotations, and a specification decision on whether stored-name upgrade marks belong in decoded native selections.
 
 ## 6. Pending format changes and cache reductions
 
@@ -137,3 +137,37 @@ This document uses ASD-STE100 Simplified Technical English.
 **Known.** With `distance2`, the start cap is `bottom` or `top`. With one side, it is `start`. The reader and the writer name the caps of an extrude through all in both directions as those of one side.
 
 **Need.** A document that picks a cap of an extrude through all in both directions.
+
+## 7. Expression and pattern count conventions
+
+### SC-11. Non-integer pattern count expressions
+
+**Question.** When a pattern count expression evaluates to a non-integer value such as `2.4`, `2.6`, or `0.6`, does the evaluator round, truncate, clamp, or refuse it?
+
+**Known.** The decoder rounds non-integer pattern count values to the nearest integer in `[1, u32::MAX]` and charges `solidcraft/history.pattern-count-rounded` when the evaluated value differs from the rounded integer by more than `1e-9`.
+
+**Need.** A design containing rectangular, circular, and path patterns with count expressions `2.4`, `2.6`, and `0.6`, saved after evaluation, to compare the resulting instance counts or error.
+
+### SC-12. Precedence of unit-named parameters after a number
+
+**Question.** When a design defines a parameter whose name matches a unit name (for example `m` with expression `5`), does `2 m` evaluate as juxtaposed multiplication (`10`) or as a unit suffix (`2000 mm`)?
+
+**Known.** Both unit suffixes and juxtaposed multiplication (`2 width`) are valid syntax. The decoder resolves a name that matches a defined parameter as the parameter both when it stands alone and when it follows a unitless number, and charges `solidcraft/history.unit-param-assumed` when a referenced expression contains such a name.
+
+**Need.** A design defining a unitless parameter named `m` with value `5` and expressions `m`, `2 * m`, and `2 m`, evaluated to compare their resulting values.
+
+### SC-13. Precedence of unary minus before exponentiation
+
+**Question.** Does `-2^2` evaluate as `(-2)^2` (`+4`) or as `-(2^2)` (`-4`)?
+
+**Known.** The decoder groups unary minus inside the power base (`(-2)^2 = +4`) and charges `solidcraft/history.power-sign-assumed` when an unparenthesized minus precedes `^`.
+
+**Need.** A design defining a parameter with expression `-2^2`, evaluated to compare its stored value against `+4` and `-4`.
+
+### SC-14. Revolve side of a profile spanning the axis
+
+**Question.** When a partial revolve's profile crosses the revolution axis, does `SolidCraft` determine the side from the mean of the bounding curve endpoints or from the profile's area centroid?
+
+**Known.** The decoder uses the mean of the endpoints of the curves bounding the chosen profiles (`docs/formats/solidcraft.md`) and charges `solidcraft/history.revolve-side-assumed` when a partial revolve's profile spans the axis.
+
+**Need.** A partial-turn design whose profile spans the revolution axis with one side subdivided into many short edges, saved after evaluation, to compare against the endpoint mean and the area centroid.

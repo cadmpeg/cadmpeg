@@ -390,6 +390,7 @@ fn chamfer_followed_by_spanning_parameter_point_terminates() {
     );
     let faces = crate::test_support::with_service_context(|_ctx| {
         crate::native::chamfer::consolidated_chamfers(&bytes, &records, &[])
+            .expect("valid consolidated chamfer scan")
     });
     assert_eq!(faces.len(), 1);
     assert!(faces[0].parameter_points.is_empty());

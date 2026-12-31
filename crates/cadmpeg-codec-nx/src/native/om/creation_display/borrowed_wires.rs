@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Borrowed serialization of creation-display row forms.
 
+use super::super::column_row::wire::{LinkedRowEncodingWire, TargetRowEncodingWire};
 use super::{RmCreationDisplayDataEncoding, RmCreationDisplayDataRelation, CLASS_NAME};
 use crate::om::compact::RawCompactIndex;
 use serde::ser::SerializeMap;
@@ -16,55 +17,33 @@ enum EncodingView {
         index_source_offsets: [u64; 4],
     },
     Linked {
-        discriminator: crate::om::discriminators::LinkedIndexDiscriminator,
-        target_index: u32,
-        raw_target_index: RawCompactIndex,
-        target_index_source_offset: u64,
-        indices: [u32; 3],
-        raw_indices: [RawCompactIndex; 3],
-        index_source_offsets: [u64; 3],
-        flag: crate::om::discriminators::LinkedIndexFlag,
-        mode: crate::om::discriminators::IndexRowMode,
+        #[serde(flatten)]
+        fields: LinkedRowEncodingWire<RawCompactIndex>,
     },
     Target {
-        target_index: u32,
-        raw_target_index: RawCompactIndex,
-        target_index_source_offset: u64,
-        indices: [u32; 3],
-        raw_indices: [RawCompactIndex; 3],
-        index_source_offsets: [u64; 3],
-        mode: crate::om::discriminators::IndexRowMode,
+        #[serde(flatten)]
+        fields: TargetRowEncodingWire<RawCompactIndex>,
     },
 }
 
 impl From<&RmCreationDisplayDataEncoding> for EncodingView {
     fn from(value: &RmCreationDisplayDataEncoding) -> Self {
         match value {
-            RmCreationDisplayDataEncoding::Index(row) => Self::Index {
-                flag: u8::from(row.flag()),
-                indices: row.indices().map(|index| index.atom.value()),
-                raw_indices: row.indices().map(|index| RawCompactIndex(index.atom)),
-                index_source_offsets: row.indices().map(|index| index.offset),
-            },
+            RmCreationDisplayDataEncoding::Index(row) => {
+                let (indices, raw_indices, index_source_offsets) =
+                    super::super::column_row::wire::index_columns(&row.indices(), RawCompactIndex);
+                Self::Index {
+                    flag: u8::from(row.flag()),
+                    indices,
+                    raw_indices,
+                    index_source_offsets,
+                }
+            }
             RmCreationDisplayDataEncoding::Linked { row, .. } => Self::Linked {
-                discriminator: row.discriminator(),
-                target_index: row.target_index().atom.value(),
-                raw_target_index: RawCompactIndex(row.target_index().atom),
-                target_index_source_offset: row.target_index().offset,
-                indices: row.indices().map(|index| index.atom.value()),
-                raw_indices: row.indices().map(|index| RawCompactIndex(index.atom)),
-                index_source_offsets: row.indices().map(|index| index.offset),
-                flag: row.flag(),
-                mode: row.mode(),
+                fields: LinkedRowEncodingWire::from_borrowed(row),
             },
             RmCreationDisplayDataEncoding::Target { row, .. } => Self::Target {
-                target_index: row.target_index().atom.value(),
-                raw_target_index: RawCompactIndex(row.target_index().atom),
-                target_index_source_offset: row.target_index().offset,
-                indices: row.indices().map(|index| index.atom.value()),
-                raw_indices: row.indices().map(|index| RawCompactIndex(index.atom)),
-                index_source_offsets: row.indices().map(|index| index.offset),
-                mode: row.mode(),
+                fields: TargetRowEncodingWire::from_borrowed(row),
             },
         }
     }
@@ -81,8 +60,13 @@ impl Serialize for RmCreationDisplayDataRelation {
             RmCreationDisplayDataEncoding::Target { .. } => None,
         };
         if let Some(first) = first {
-            wire.serialize_entry("first_index", &first.atom.value())?;
-            wire.serialize_entry("raw_first_index", &RawCompactIndex(first.atom))?;
+            crate::native::features::borrowed_wires::serialize_token_pair(
+                &mut wire,
+                "first_index",
+                "raw_first_index",
+                first.atom.value(),
+                first.atom.raw(),
+            )?;
             wire.serialize_entry("first_index_source_offset", &first.offset)?;
         }
         wire.serialize_entry("class_name", CLASS_NAME)?;

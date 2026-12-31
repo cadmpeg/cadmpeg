@@ -410,7 +410,7 @@ fn a_tiny_shell_scales_chord_without_one_millimeter_floor() {
     for point in &mut ir.geometry.points {
         let p = point.position().get();
         let scaled = Point3::new(p.x * scale, p.y * scale, p.z * scale);
-        point.set_position(cadmpeg_ir::units::FinitePoint3::new(scaled).unwrap());
+        point.set_position(cadmpeg_ir::scalar::FinitePoint3::new(scaled).unwrap());
     }
     for surface in &mut ir.geometry.surfaces {
         if let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) = &surface.geometry {

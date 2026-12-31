@@ -226,6 +226,24 @@ fn process_native_refs_resolve() {
 }
 
 #[test]
+fn toolpath_native_ref_must_resolve() {
+    let record = "sldprt:native:setup#0";
+    let missing = "sldprt:native:tp#missing";
+    let mut ir = with_native_record(record);
+    ir.process.toolpaths[0].content = cadmpeg_ir::process::toolpath::ToolpathContent::Native(
+        cadmpeg_core::nonblank_literal!("sldprt:native:tp#missing"),
+    );
+    let findings = process_findings(&ir);
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.rule.as_str() == "process.native-ref-does-not-resolve"
+                && f.message.contains(missing)),
+        "expected process.native-ref-does-not-resolve for {missing}, got: {findings:?}"
+    );
+}
+
+#[test]
 fn unresolved_function_refs_are_reported_in_step_order() {
     let function = |key: &str| FunctionStep {
         native_ref: Some(

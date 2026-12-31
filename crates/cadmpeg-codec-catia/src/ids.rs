@@ -1,8 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Admission of native identities for neutral history references.
 
+use std::fmt::Display;
+
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::ids::{Identity, IdentityComponent};
+use cadmpeg_ir::ids::{Identity, IdentityComponent, IdentityError};
+
+pub(crate) fn scoped_id<T>(
+    scope: &str,
+    kind: &str,
+    key: impl Display,
+    mint: impl FnOnce(String) -> Result<T, IdentityError>,
+) -> Result<T, CodecError> {
+    mint(format!("catia:{scope}:{kind}#{key}")).map_err(CodecError::malformed)
+}
 
 pub(crate) fn neutral_history_id(
     native_id: &str,

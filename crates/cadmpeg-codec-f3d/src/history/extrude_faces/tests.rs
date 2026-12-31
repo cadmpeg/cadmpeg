@@ -3,6 +3,7 @@ use super::*;
 use crate::design::extrude_travel::ExtrudeTravel;
 use crate::design::face_resolve::tests::start_geometry_fixture;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::design::scope_histories::ScopeHistories;
 use crate::test_support::extrusion::{distance, extrusion, travel as travel_of};
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
@@ -140,6 +141,9 @@ impl Fixture {
             std::slice::from_ref(&self.sketch),
             &mut Inputs {
                 resolution: ExtrudeFaceResolution {
+                    places: &crate::design::scope_members::OperandPlaces::of(std::slice::from_ref(
+                        &self.operand,
+                    )),
                     faces: &self.faces,
                     surfaces: &self.surfaces,
                     groups: std::slice::from_ref(&self.group),
@@ -149,7 +153,7 @@ impl Fixture {
                 },
                 targets: &self.targets,
                 histories: &[],
-                scope_histories: &HashMap::new(),
+                scope_histories: &ScopeHistories::default(),
             },
         )
         .unwrap();

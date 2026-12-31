@@ -7,7 +7,7 @@ use super::{
     model_surface_jet, EvaluationFailure, SurfaceJet, SurfaceOrder, SurfaceSecondPartials,
 };
 use crate::math::Point3;
-use crate::units::{FinitePoint3, FiniteVector3};
+use crate::scalar::{FinitePoint3, FiniteVector3};
 
 pub(in crate::eval) fn model_surface_second_partials_by_id(
     admission: EvaluationAdmission<'_, '_>,

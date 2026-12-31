@@ -2,7 +2,6 @@
 
 use super::{settle, widen};
 use crate::annotations::{AnnotationBuilder, Annotations, StreamHandle};
-use crate::codec::loss::DecodeLossCode;
 use crate::codec::{DecodeBody, DecodeResult, Decoded};
 use crate::examples::unit_cube;
 use crate::geometry::pcurve::{
@@ -10,13 +9,14 @@ use crate::geometry::pcurve::{
 };
 use crate::math::{Point3, Vector3};
 use crate::provenance::Exactness;
+use crate::report::loss::decode::DecodeLossCode;
+use crate::scalar::FinitePoint3;
 use crate::source_fidelity::SourceFidelity;
 use crate::test_support::vertex_tolerance::{
     assert_close, assert_widened_in_deltas, chained_corner_points, delta_vertex_tolerance,
     moved_corner_gap, moved_origin_corner, moved_point, vertex_id, vertex_tolerance,
 };
 use crate::topology::PcurveUse;
-use crate::units::FinitePoint3;
 use crate::CadIr;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::BTreeMap;
@@ -56,6 +56,7 @@ fn a_vertex_off_the_ends_of_its_edges_states_its_largest_distance_marked_derived
         decoded,
         crate::format_id!("test"),
         &crate::report::strictness::Strictness::default(),
+        crate::codec::ContentDigest::Record,
     )
     .unwrap();
     ctx.finish_session().unwrap();
@@ -532,4 +533,308 @@ fn settling_stops_unsettled_after_one_measure_more_than_the_geometry_holds_verti
     assert_eq!(again, 2);
     assert!(!settled.settled);
     assert_eq!(settled.widened, BTreeMap::from([("a".into(), 3.0)]));
+}
+
+fn single_edge_ir(
+    curve_geometry: crate::geometry::CurveGeometry,
+    curve_range: Option<[f64; 2]>,
+    edge_range: [f64; 2],
+    start_pos: Point3,
+    end_pos: Point3,
+) -> CadIr {
+    use crate::geometry::Curve;
+    use crate::ids::{CurveId, EdgeId, PointId, VertexId};
+    use crate::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
+
+    let mut ir = CadIr::empty();
+    let p0 = PointId::mint("test:model:point#0").unwrap();
+    let p1 = PointId::mint("test:model:point#1").unwrap();
+    let v0 = VertexId::mint("test:model:vertex#0").unwrap();
+    let v1 = VertexId::mint("test:model:vertex#1").unwrap();
+    let c0 = CurveId::mint("test:model:curve#0").unwrap();
+    let e0 = EdgeId::mint("test:model:edge#0").unwrap();
+    ir.geometry.points.push(Point::new(
+        p0.clone(),
+        FinitePoint3::new(start_pos).unwrap(),
+        None,
+    ));
+    ir.geometry.points.push(Point::new(
+        p1.clone(),
+        FinitePoint3::new(end_pos).unwrap(),
+        None,
+    ));
+    ir.geometry.vertices.push(Vertex::new(v0.clone(), p0));
+    ir.geometry.vertices.push(Vertex::new(v1.clone(), p1));
+    ir.geometry.curves.push(Curve {
+        parameter_range: curve_range
+            .map(|r| crate::scalar::IncreasingParameterInterval::new(r).unwrap()),
+        ..Curve::new(c0.clone(), curve_geometry)
+    });
+    ir.geometry.edges.push(Edge {
+        ends: Some(EdgeEnds { start: v0, end: v1 }),
+        ..Edge::new(e0, EdgeCarrier::new(Some(c0), Some(edge_range)).unwrap())
+    });
+    ir
+}
+
+#[test]
+fn a_vertex_on_an_unbounded_parabola_or_hyperbola_widens_to_its_distance() {
+    use crate::geometry::analytic::{HyperbolaCurve, ParabolaCurve};
+    use crate::geometry::{CurveGeometry, SolvedCurveGeometry};
+
+    let axis = Vector3::new(0.0, 0.0, 1.0);
+    let major = Vector3::new(1.0, 0.0, 0.0);
+    let cases = [
+        (
+            "parabola",
+            CurveGeometry::Solved(SolvedCurveGeometry::Parabola(
+                ParabolaCurve::try_new(Point3::new(0.0, 0.0, 0.0), axis, major, 1.0).unwrap(),
+            )),
+            Point3::new(0.0, 0.0, 0.02),
+            Point3::new(1.0, 2.0, 0.0),
+        ),
+        (
+            "hyperbola",
+            CurveGeometry::Solved(SolvedCurveGeometry::Hyperbola(
+                HyperbolaCurve::try_new(Point3::new(0.0, 0.0, 0.0), axis, major, 1.0, 1.0).unwrap(),
+            )),
+            Point3::new(1.0, 0.0, 0.02),
+            Point3::new(1.0_f64.cosh(), 1.0_f64.sinh(), 0.0),
+        ),
+    ];
+    for (name, geometry, start_pos, end_pos) in cases {
+        let mut ir = single_edge_ir(geometry.clone(), None, [0.0, 1.0], start_pos, end_pos);
+        ir.tolerances.linear = crate::scalar::PositiveLength::new(1e-6).unwrap();
+        let mut annotations = Annotations::default();
+        widen(&mut ir, &mut annotations, &DecodePolicy::default());
+        let widened = vertex_tolerance(&ir.geometry, 0);
+        assert!(
+            widened.is_some_and(|tol| (tol - 0.02).abs() <= 1e-12),
+            "{name}: expected tolerance ~= 0.02, got {widened:?}"
+        );
+
+        // A vertex lying 0.02 from the curve at t = 1.0 (not t = 0.0) while
+        // the edge ends at t = 0.0 (far away) must NOT be widened.
+        let near_t1 = Point3::new(end_pos.x, end_pos.y, 0.02);
+        let mut far = single_edge_ir(geometry, None, [0.0, 1.0], near_t1, end_pos);
+        far.tolerances.linear = crate::scalar::PositiveLength::new(1e-6).unwrap();
+        let mut annotations = Annotations::default();
+        widen(&mut far, &mut annotations, &DecodePolicy::default());
+        assert_eq!(
+            vertex_tolerance(&far.geometry, 0),
+            None,
+            "{name}: vertex far from t=0 but near t=1 must not be widened"
+        );
+    }
+}
+
+#[test]
+fn a_vertex_near_a_closer_curve_branch_between_samples_is_not_widened() {
+    use crate::geometry::nurbs::{NurbsCurve, NurbsPoles3};
+    use crate::geometry::{CurveGeometry, SolvedCurveGeometry};
+
+    // Degree-1 polyline over [0, 1]: at t = 0 it is at distance 1.5 from the
+    // vertex (0, 0, 0); at t = 32/64 it sits at distance 1.0 (the lowest of
+    // the 65 uniform samples); between samples 16/64 and 17/64 it dips to
+    // distance 0.01 (both surrounding samples are at distance 1.1).
+    let knots = vec![
+        0.0,
+        0.0,
+        15.0 / 64.0,
+        16.0 / 64.0,
+        16.5 / 64.0,
+        17.0 / 64.0,
+        18.0 / 64.0,
+        32.0 / 64.0,
+        1.0,
+        1.0,
+    ];
+    let points = vec![
+        Point3::new(1.5, 0.0, 0.0),
+        Point3::new(0.0, 1.2, 0.0),
+        Point3::new(0.0, 1.1, 0.0),
+        Point3::new(0.0, 0.01, 0.0),
+        Point3::new(0.0, 1.1, 0.0),
+        Point3::new(0.0, 1.2, 0.0),
+        Point3::new(0.0, 1.0, 0.0),
+        Point3::new(1.5, 0.0, 0.0),
+    ];
+    let nurbs = NurbsCurve::new(1, knots, NurbsPoles3::Polynomial { points }, false).unwrap();
+    let mut ir = single_edge_ir(
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
+        Some([0.0, 1.0]),
+        [0.0, 1.0],
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(1.5, 0.0, 0.0),
+    );
+    let mut annotations = Annotations::default();
+    widen(&mut ir, &mut annotations, &DecodePolicy::default());
+    assert_eq!(
+        vertex_tolerance(&ir.geometry, 0),
+        None,
+        "vertex must not be widened against a curve that passes within 0.01"
+    );
+}
+
+#[test]
+fn nurbs_distance_handles_diagonal_cubic_rational_cubic_tiny_distance_and_many_spans() {
+    use super::{curve_distance, nurbs_distance, NurbsDistance};
+    use crate::geometry::nurbs::{NurbsCurve, NurbsPoles3};
+    use crate::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
+    use crate::ids::CurveId;
+
+    let value_of = |res: Option<NurbsDistance>| match res.expect("must not return None") {
+        NurbsDistance::Exact(d) | NurbsDistance::UpperBound(d) => d,
+    };
+
+    // 1. Diagonal cubic quarter-circle arc (k = 4*(sqrt(2)-1)/3).
+    let k = 0.552_284_749_830_793_6_f64;
+    let arc = NurbsCurve::new(
+        3,
+        vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        NurbsPoles3::Polynomial {
+            points: vec![
+                Point3::new(1.0, 0.0, 0.0),
+                Point3::new(1.0, k, 0.0),
+                Point3::new(k, 1.0, 0.0),
+                Point3::new(0.0, 1.0, 0.0),
+            ],
+        },
+        false,
+    )
+    .unwrap();
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
+    let arc_curve = Curve::new(
+        CurveId::mint("test:model:curve#arc").unwrap(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(arc.clone())),
+    );
+    for (query, expected) in [
+        (Point3::new(0.0, 0.0, 0.0), 1.0),
+        (Point3::new(0.3, 0.3, 0.0), 1.0 - (0.3_f64 * 2.0_f64.sqrt())),
+        (Point3::new(1.5, 1.5, 0.0), (1.5_f64 * 2.0_f64.sqrt()) - 1.0),
+        (
+            Point3::new(0.7, 0.7, 0.01),
+            (0.7_f64 * 2.0_f64.sqrt() - 1.0).hypot(0.01),
+        ),
+    ] {
+        let got = value_of(nurbs_distance(&arc, None, query));
+        assert!(
+            (got - expected).abs() <= 1e-3,
+            "arc at {query:?}: expected {expected}, got {got}"
+        );
+        let fallback_got = curve_distance(&ctx, &arc_curve, query).unwrap().unwrap();
+        assert!(
+            (fallback_got - expected).abs() <= 1e-3,
+            "curve_distance arc at {query:?}: expected {expected}, got {fallback_got}"
+        );
+    }
+
+    // 2. Rational cubic queried at (0, 0.2, 0).
+    let rational = NurbsCurve::from_lanes(
+        3,
+        vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        vec![
+            Point3::new(1.0, 0.0, 0.0),
+            Point3::new(1.0, 1.0, 0.0),
+            Point3::new(0.0, 4.0, 0.0),
+            Point3::new(-1.0, 0.0, 0.0),
+        ],
+        Some(vec![1.0, 2.0, 0.5, 1.0]),
+        false,
+    )
+    .unwrap();
+    let rational_query = Point3::new(0.0, 0.2, 0.0);
+    let rat_got = value_of(nurbs_distance(&rational, None, rational_query));
+    assert!(
+        (rat_got - 0.840_042_510_441_339).abs() <= 1e-6,
+        "rational cubic: got {rat_got}"
+    );
+
+    // 3. Quadratic Bezier with true distance 5e-14 (below old 1e-12 floor).
+    let tiny = NurbsCurve::new(
+        2,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        NurbsPoles3::Polynomial {
+            points: vec![
+                Point3::new(1e-12, 0.0, 0.0),
+                Point3::new(0.0, 1e-13, 0.0),
+                Point3::new(-1e-12, 0.0, 0.0),
+            ],
+        },
+        false,
+    )
+    .unwrap();
+    let tiny_got = nurbs_distance(&tiny, None, Point3::new(0.0, 0.0, 0.0)).unwrap();
+    let NurbsDistance::Exact(tiny_d) = tiny_got else {
+        panic!("expected Exact for tiny quadratic");
+    };
+    assert!(
+        (tiny_d - 5e-14).abs() <= 1e-20,
+        "tiny quadratic: expected 5e-14, got {tiny_d}"
+    );
+
+    // 4. 3,000-span polyline with wide-bbox spans ahead of a close span at d = 0.1.
+    let span_count = 3000_usize;
+    let mut knots = Vec::with_capacity(span_count + 3);
+    knots.push(0.0);
+    for i in 0..=span_count {
+        knots.push(f64::from(u32::try_from(i).unwrap()));
+    }
+    knots.push(f64::from(u32::try_from(span_count).unwrap()));
+    let mut points = Vec::with_capacity(span_count + 1);
+    for i in 0..=span_count {
+        if i == span_count - 1 {
+            points.push(Point3::new(0.0, 0.1, 0.0));
+        } else if i % 2 == 0 {
+            points.push(Point3::new(-10.0, 10.0, 0.0));
+        } else {
+            points.push(Point3::new(10.0, 10.0, 0.0));
+        }
+    }
+    let many = NurbsCurve::new(1, knots, NurbsPoles3::Polynomial { points }, false).unwrap();
+    let many_got = value_of(nurbs_distance(&many, None, Point3::new(0.0, 0.0, 0.0)));
+    assert!(
+        (many_got - 0.1).abs() <= 1e-6,
+        "3000-span curve: expected 0.1, got {many_got}"
+    );
+}
+
+#[test]
+fn parabola_distance_scales_when_discriminant_overflows() {
+    use super::parabola_distance;
+    use crate::geometry::analytic::ParabolaCurve;
+    use crate::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
+    use crate::ids::CurveId;
+
+    let parabola = ParabolaCurve::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        1.0,
+    )
+    .unwrap();
+    let curve = Curve::new(
+        CurveId::mint("test:model:curve#parabola").unwrap(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Parabola(parabola)),
+    );
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
+
+    // Discriminant (q/2)^2 overflows in unscaled form when py = 1e160.
+    let d1 = parabola_distance(&ctx, &curve, &parabola, Point3::new(0.0, 1e160, 0.0))
+        .unwrap()
+        .expect("scaled cubic handles py = 1e160");
+    assert!(d1.is_finite() && d1 <= 1e160, "got {d1}");
+
+    // At (1e160, 1e160, 0), t = 1e80 gives distance ~1e160, strictly below
+    // vertex distance sqrt(2) * 1e160.
+    let d2 = parabola_distance(&ctx, &curve, &parabola, Point3::new(1e160, 1e160, 0.0))
+        .unwrap()
+        .expect("scaled cubic handles px = py = 1e160");
+    let vertex_dist = 2.0_f64.sqrt() * 1e160;
+    assert!(
+        d2.is_finite() && d2 < 0.9 * vertex_dist,
+        "expected distance below vertex {vertex_dist}, got {d2}"
+    );
 }

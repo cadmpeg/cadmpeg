@@ -8,7 +8,7 @@ use cadmpeg_ir::design::ids::{SpatialSketchEntityId, SpatialSketchId};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use super::relations::SketchNativeOperand;
 
@@ -30,6 +30,8 @@ pub(crate) struct SpatialSketchEntity {
     pub(crate) endpoint_refs: Vec<String>,
     pub(crate) geometry: SpatialSketchGeometry,
     pub(crate) helper: Option<super::sketches::Helper>,
+    /// The record of the sketch object that states the entity, where no marker record does.
+    pub(crate) list_record: Option<super::sketches::ListRecord>,
 }
 
 impl SpatialSketchEntity {
@@ -47,6 +49,7 @@ impl SpatialSketchEntity {
             endpoint_refs: Vec::new(),
             geometry,
             helper: None,
+            list_record: None,
         }
     }
 
@@ -211,6 +214,14 @@ pub(crate) enum SpatialSketchConstraintDefinitionInput {
         line: SpatialSketchEntityId,
         parameter: ParameterId,
     },
+    PointPointDistance {
+        points: [SpatialSketchEntityId; 2],
+        parameter: ParameterId,
+    },
+    LineLineAngle {
+        lines: [SpatialSketchEntityId; 2],
+        parameter: ParameterId,
+    },
     Native {
         native_kind: NonBlankString,
         parameter: Option<ParameterId>,
@@ -235,6 +246,14 @@ impl TryFrom<SpatialSketchConstraintDefinitionInput> for SpatialSketchConstraint
             SpatialSketchConstraintDefinitionInput::PointLineDistance { point, line, .. } => {
                 point != line
             }
+            SpatialSketchConstraintDefinitionInput::PointPointDistance {
+                points: [first, second],
+                ..
+            }
+            | SpatialSketchConstraintDefinitionInput::LineLineAngle {
+                lines: [first, second],
+                ..
+            } => first != second,
             SpatialSketchConstraintDefinitionInput::Native { operands, .. } => !operands.is_empty(),
         };
         if !valid {

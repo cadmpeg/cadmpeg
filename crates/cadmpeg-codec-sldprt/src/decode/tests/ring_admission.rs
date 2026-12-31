@@ -4,8 +4,8 @@
 use std::io::Cursor;
 
 use cadmpeg_core::decode::DecodePolicy;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::SldprtLossCode;

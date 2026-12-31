@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Solid feature parameter forms.
 use super::{
-    axis_construction, boolean, bound, features, picks, signed, Angle, Cause, Construction,
+    axis_construction, boolean, bound, features, picks, signed_angle, Cause, Construction,
     ConstructionInput, Context, Dimension, FeatureOperation, Length, OnshapeLossCode, Reading,
     Refusal, Source,
 };
@@ -14,7 +14,7 @@ use cadmpeg_ir::design::ops::shared::{MirrorLayout, PatternLayout};
 use cadmpeg_ir::design::options::Thickness;
 use cadmpeg_ir::design::selection::Picked;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 pub(super) fn loss(kind: Option<&str>) -> Option<OnshapeLossCode> {
     Some(match kind? {
@@ -59,15 +59,15 @@ pub(super) fn transform(
             frame: None,
             delta: [
                 Some(bound(
-                    context.owned(source, "TranslationX"),
+                    source.owned_parameter("TranslationX"),
                     source.quantity("dx", Length::new)?,
                 )),
                 Some(bound(
-                    context.owned(source, "TranslationY"),
+                    source.owned_parameter("TranslationY"),
                     source.quantity("dy", Length::new)?,
                 )),
                 Some(bound(
-                    context.owned(source, "TranslationZ"),
+                    source.owned_parameter("TranslationZ"),
                     source.quantity("dz", Length::new)?,
                 )),
             ],
@@ -77,15 +77,10 @@ pub(super) fn transform(
                 .axis(source.record, "transformAxis")?;
             source.usage.account(&["transformAxis"]);
             let reverse = source.required_flag("oppositeDirection")?;
-            let angle = signed(
+            let angle = signed_angle(
                 source,
                 "angle",
-                context.owned(source, "AlongAngle"),
-                || {
-                    source.quantity_value("angle", |value| {
-                        Angle::new(if reverse { -value } else { value })
-                    })
-                },
+                source.owned_parameter("AlongAngle"),
                 reverse,
             )?;
             TransformStep::Rotate {
@@ -272,22 +267,23 @@ pub(super) fn thicken(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
             "keeping the source sheets has no typed thicken disposition",
         ));
     }
-    let thickness = if source.required_flag("midplane")? {
+    source.required_flag("midplane")?;
+    let thickness = if source.quantity_active("thickness") {
         source
             .usage
             .account(&["thickness1", "thickness2", "oppositeDirection"]);
         Thickness::Symmetric(bound(
-            context.owned(source, "MidplaneThickness"),
+            source.owned_parameter("MidplaneThickness"),
             source.quantity("thickness", PositiveLength::new)?,
         ))
     } else {
         source.usage.account(&["thickness"]);
         let first = bound(
-            context.owned(source, "FirstWallThickness"),
+            source.owned_parameter("FirstWallThickness"),
             source.quantity("thickness1", Length::new)?,
         );
         let second = bound(
-            context.owned(source, "SecondWallThickness"),
+            source.owned_parameter("SecondWallThickness"),
             source.quantity("thickness2", Length::new)?,
         );
         let (outside, inside) = if source.required_flag("oppositeDirection")? {

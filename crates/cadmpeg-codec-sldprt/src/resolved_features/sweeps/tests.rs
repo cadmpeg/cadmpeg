@@ -197,8 +197,12 @@ fn input_along(mut lane: FeatureInputLane, spatial: bool, circular: bool) -> Inp
 }
 
 fn apply(input: &mut Input) -> Vec<LossNote> {
+    read(input).0
+}
+
+fn read(input: &mut Input) -> (Vec<LossNote>, HashMap<String, SweepPath>) {
     let mut losses = Vec::new();
-    sweeps(
+    let paths = sweeps(
         &input.nodes,
         std::slice::from_ref(&input.history),
         std::slice::from_ref(&input.lane),
@@ -210,7 +214,7 @@ fn apply(input: &mut Input) -> Vec<LossNote> {
         &mut losses,
         &|_| None,
     );
-    losses
+    (losses, paths)
 }
 
 #[test]
@@ -221,8 +225,8 @@ fn two_stored_wire_contacts_charge_the_retained_path() {
     let (_, _, options) = operand(&mut payload, false, false);
     payload.truncate(options + 105);
     input.lane.native_payload = payload.into();
-    let losses = apply(&mut input);
-    assert!(charged(&losses, SldprtLossCode::FeatureSweepPathRetained));
+    let (_, paths) = read(&mut input);
+    assert!(matches!(paths["sweep"], SweepPath::Retained(_)));
     assert!(input.entities.is_empty());
 }
 
@@ -239,7 +243,7 @@ fn configuration_geometry_must_agree_before_global_path_binding() {
     let point = sketch.point(2).unwrap();
     other.native_payload[point + 82..point + 90].copy_from_slice(&0.010f64.to_le_bytes());
     let mut losses = Vec::new();
-    sweeps(
+    let paths = sweeps(
         &input.nodes,
         &[input.history],
         &[input.lane, other],
@@ -252,7 +256,7 @@ fn configuration_geometry_must_agree_before_global_path_binding() {
         &|_| None,
     );
     assert!(input.spatial_entities.is_empty());
-    assert!(charged(&losses, SldprtLossCode::FeatureSweepPathRetained));
+    assert!(matches!(paths["sweep"], SweepPath::Retained(_)));
 }
 
 #[test]
@@ -264,10 +268,6 @@ fn an_existing_path_is_not_replaced() {
     *path = true;
     assert!(apply(&mut input).is_empty());
     assert!(input.entities.is_empty());
-}
-
-fn charged(losses: &[LossNote], code: SldprtLossCode) -> bool {
-    losses.iter().any(|note| note.code == code.kind())
 }
 
 fn other_configuration(lane: &FeatureInputLane) -> FeatureInputLane {
@@ -314,7 +314,6 @@ fn a_configuration_path_that_differs_in_its_last_digits_is_the_same_path() {
             &mut losses,
             &|_| None,
         );
-        assert!(!charged(&losses, SldprtLossCode::FeatureSweepPathRetained));
         assert!(matches!(
             paths["sweep"],
             SweepPath::Planar(_) | SweepPath::Spatial(_)
@@ -348,4 +347,44 @@ fn configurations_that_disagree_on_the_diameter_keep_the_path() {
     other.native_payload.truncate(at - 40);
     assert_eq!(read(&other, None), PositiveLength::new(4.0));
     assert_eq!(read(&other, Some(1)), PositiveLength::new(4.0));
+}
+
+#[test]
+fn sweep_options_guard_scale_thin_and_zero_lead() {
+    use crate::layout::sweep_options as options;
+
+    let input = input(false, true);
+    let base = input.lane.native_payload.clone();
+    let opt = base
+        .windows(8)
+        .position(|bytes| bytes == 0.008_f64.to_le_bytes())
+        .unwrap()
+        - options::DIAMETER;
+
+    // Non-unit scale must not yield a circular radius.
+    let mut bad_scale = input.lane.clone();
+    bad_scale.native_payload[opt + options::SCALE..opt + options::SCALE + 8]
+        .copy_from_slice(&2.0_f64.to_le_bytes());
+    let read = read::path(&bad_scale, 0..bad_scale.native_payload.len());
+    assert_eq!(read.operand().and_then(|op| op.radius_mm), None);
+
+    // Invalid thin byte (> 1) must not yield a circular radius.
+    let mut bad_thin = input.lane.clone();
+    bad_thin.native_payload[opt + options::THIN] = 2;
+    let read = read::path(&bad_thin, 0..bad_thin.native_payload.len());
+    assert_eq!(read.operand().and_then(|op| op.radius_mm), None);
+
+    // Zero lead bytes between the 8x 0xff suffix and sweep_options must still decode.
+    let mut zero_lead = input.lane.clone();
+    let mut payload = base[..opt - 6].to_vec();
+    payload.extend_from_slice(&base[opt..]);
+    zero_lead.native_payload = payload.into();
+    let read = read::path(&zero_lead, 0..zero_lead.native_payload.len());
+    assert_eq!(read.operand().and_then(|op| op.radius_mm), Some(4.0));
+
+    // Six non-zero bytes between the 8x 0xff suffix and sweep_options must be rejected.
+    let mut garbage_lead = input.lane.clone();
+    garbage_lead.native_payload[opt - 1] = 1;
+    let read = read::path(&garbage_lead, 0..garbage_lead.native_payload.len());
+    assert_eq!(read.operand().and_then(|op| op.radius_mm), None);
 }

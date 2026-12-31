@@ -1,28 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Lower source-bound directed line cycles into planar sheet components.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashSet;
 use std::fmt::Display;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationStorage;
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::brep::Topology;
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
-    BodyId, CoedgeId, CurveId, EdgeId, FaceId, IdentityError, LoopId, PointId, RegionId, ShellId,
-    SurfaceId, VertexId,
+    BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PointId, RegionId, ShellId, SurfaceId,
+    VertexId,
 };
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
-use cadmpeg_ir::math::{planar::polygon_area_twice, Point2, Vector3};
+use cadmpeg_ir::math::{Point2, Vector3};
+use cadmpeg_ir::numeric::planar::polygon_area_twice;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceLoops, IncreasingParameterInterval, Loop,
-    LoopBoundary, LoopRing, Point, Region, Sense, Shell, Vertex,
+    Body, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop, LoopBoundary, LoopRing,
+    Point, Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::checked::{ExactHypotUnitVector3, UnitFrame3};
@@ -48,9 +53,9 @@ struct Prepared {
 fn sheet_id<T>(
     kind: &str,
     key: impl Display,
-    mint: impl FnOnce(String) -> Result<T, IdentityError>,
+    mint: impl FnOnce(String) -> Result<T, cadmpeg_ir::ids::IdentityError>,
 ) -> Result<T, CodecError> {
-    mint(format!("catia:outer-sheet:{kind}#{key}")).map_err(CodecError::malformed)
+    crate::ids::scoped_id("outer-sheet", kind, key, mint)
 }
 
 fn lifted(plan: &SheetPlan, point: Point2) -> Option<FinitePoint3> {
@@ -147,7 +152,15 @@ fn prepare_component(
     let mut coedges = Vec::new();
     for (index, line) in lines.iter().enumerate() {
         let [start, end] = ports(line);
-        let next = ports(&lines[(index + 1) % lines.len()])[0];
+        let next_index = index
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("outer sheet line index overflow"))?;
+        let next_line = if next_index == lines.len() {
+            &lines[0]
+        } else {
+            &lines[next_index]
+        };
+        let next = ports(next_line)[0];
         if start.0 == end.0 || start.1 == end.1 || end != next || !vertices.insert(start.0) {
             return Ok(false);
         }

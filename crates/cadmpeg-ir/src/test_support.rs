@@ -3,16 +3,16 @@
 
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
+use crate::brep::Topology;
 use crate::design::construction::{Construction, ConstructionKind};
 use crate::design::dimension::ParameterRef;
 use crate::design::expr::{Neutral, Node, UnaryOp};
 use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use crate::design::ids::{FeatureId, ParameterId};
 use crate::design::parameter::{DesignParameter, ParameterDefinition};
-use crate::document::Topology;
+use crate::design::parameter::{FitZone, LimitsAndFits};
 use crate::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use crate::ids::{ProductDefinitionId, UnknownId};
-use crate::pmi::{FitZone, LimitsAndFits};
 use crate::process::technology::Technology;
 use crate::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -89,6 +89,7 @@ pub mod pmi;
 pub mod presentation;
 pub mod process;
 pub mod round_trip;
+pub mod scope_records;
 pub mod stand_ins;
 #[cfg(test)]
 pub(crate) mod sweep;
@@ -115,8 +116,8 @@ pub fn bare_feature(id: FeatureId, operation: FeatureOperation) -> Feature {
     Feature::new(id, FeatureDefinition::new(operation))
 }
 
-pub fn root_file_source() -> crate::document::SourceMeta {
-    crate::document::SourceMeta::classified(
+pub fn root_file_source() -> crate::provenance::SourceMeta {
+    crate::provenance::SourceMeta::classified(
         cadmpeg_core::dialect::DialectLayers::of(cadmpeg_core::dialect::DialectMatch::admitted(
             cadmpeg_core::dialect_id!("test:root"),
         )),
@@ -189,4 +190,19 @@ pub fn quarter_turn_z(x: f64, y: f64, z: f64) -> crate::transform::Transform {
         [0.0, 0.0, 1.0, z],
     ])
     .expect("finite quarter turn")
+}
+
+pub fn z_helix_frame(
+    center: crate::math::Point3,
+    radius: f64,
+    rise: f64,
+    handedness: f64,
+) -> crate::geometry::helix::HelixFrame {
+    crate::geometry::helix::HelixFrame {
+        center,
+        major: crate::math::Vector3::new(radius, 0.0, 0.0),
+        minor: crate::math::Vector3::new(0.0, radius * handedness, 0.0),
+        pitch: crate::math::Vector3::new(0.0, 0.0, rise),
+        axis: crate::math::Vector3::new(0.0, 0.0, 1.0),
+    }
 }

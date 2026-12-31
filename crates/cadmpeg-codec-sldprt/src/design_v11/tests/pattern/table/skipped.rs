@@ -13,7 +13,7 @@ use super::super::super::super::configurations::Configurations;
 use super::super::super::super::read::selections::Hops;
 use super::super::super::{assert_no_design_findings, no_ids, objects, timeline_feature};
 use super::{numerical_csys_lane, run_table_pattern, seed_list, table_pattern_part, unread_for};
-use crate::carchive::reader::{TablePatternData, TablePatternSkipped};
+use crate::carchive::reader::{TablePatternData, TablePatternSkipped, TableReference};
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::datums::Datums;
 use crate::resolved_features::walked_patterns::WalkedPatterns;
@@ -46,7 +46,7 @@ fn a_table_pattern_projects_skipped_rows_and_falls_back_to_loss_on_invalid_rows(
         points: vec![[0.045, 0.015], [0.075, 0.015], [0.040, 0.045]],
         coordinate_system: Some(24),
         reference_point: [0.015, 0.015, 0.010],
-        has_selected_reference_point: false,
+        reference: TableReference::Centroid,
         skipped_instances: TablePatternSkipped::Rows(vec![2]),
     };
     let single_run = run_table_pattern(Some(frame), Some(single));
@@ -69,7 +69,7 @@ fn a_table_pattern_projects_skipped_rows_and_falls_back_to_loss_on_invalid_rows(
         ],
         coordinate_system: Some(24),
         reference_point: [0.015, 0.015, 0.010],
-        has_selected_reference_point: false,
+        reference: TableReference::Centroid,
         skipped_instances: TablePatternSkipped::Rows(vec![4, 1]),
     };
     let multi_run = run_table_pattern(Some(frame), Some(multiple));
@@ -96,7 +96,7 @@ fn a_table_pattern_projects_skipped_rows_and_falls_back_to_loss_on_invalid_rows(
             points,
             coordinate_system: Some(24),
             reference_point: [0.015, 0.015, 0.010],
-            has_selected_reference_point: false,
+            reference: TableReference::Centroid,
             skipped_instances: skipped,
         };
         let bad_run = run_table_pattern(Some(frame), Some(bad_table));
@@ -115,7 +115,28 @@ fn a_table_pattern_projects_skipped_rows_and_falls_back_to_loss_on_invalid_rows(
 
 #[test]
 fn a_table_pattern_inherits_and_overrides_skipped_instances_across_configurations() {
-    let mut ir = table_pattern_part();
+    configured_table(false);
+}
+
+#[test]
+fn a_table_pattern_inherits_and_clears_the_native_point_with_the_skips() {
+    configured_table(true);
+}
+
+fn configured_table(with_point: bool) {
+    let mut ir = if with_point {
+        super::super::super::part_with_history(
+            br#"<Keywords Name="Part"><Feature Name="Hole1" id="12"/><Feature Name="Csys1" Type="CoordSys" id="24"/><Sketch Name="Sketch1" id="8"/><Feature Name="TablePat1" Type="TablePattern" id="36"/></Keywords>"#,
+            &[
+                ("moICE_c", "Hole1", 12),
+                ("moCoordSys_c", "Csys1", 24),
+                ("moProfileFeature_c", "Sketch1", 8),
+                ("moTablePattern_c", "TablePat1", 36),
+            ],
+        )
+    } else {
+        table_pattern_part()
+    };
     let native = crate::test_support::native::sldprt_native(&ir);
     let csys_record_id = native.feature_histories[0].features[1].id.clone();
     let lanes = [
@@ -163,10 +184,18 @@ fn a_table_pattern_inherits_and_overrides_skipped_instances_across_configuration
         points: vec![[0.045, 0.015], [0.075, 0.015], [0.040, 0.045]],
         coordinate_system: Some(24),
         reference_point: [0.015, 0.015, 0.010],
-        has_selected_reference_point: false,
+        reference: TableReference::Centroid,
         skipped_instances: skipped,
     };
 
+    let parent_table = |rows| TablePatternData {
+        reference: if with_point {
+            TableReference::SketchPoint { sketch: 8, slot: 0 }
+        } else {
+            TableReference::Centroid
+        },
+        ..make_table(TablePatternSkipped::Rows(rows))
+    };
     let walked = WalkedPatterns::from([
         (
             lanes[0].id.clone(),
@@ -176,15 +205,11 @@ fn a_table_pattern_inherits_and_overrides_skipped_instances_across_configuration
         ),
         (
             lanes[1].id.clone(),
-            vec![seed_list(Some(make_table(TablePatternSkipped::Rows(
-                vec![3, 1],
-            ))))],
+            vec![seed_list(Some(parent_table(vec![3, 1])))],
         ),
         (
             lanes[2].id.clone(),
-            vec![seed_list(Some(make_table(TablePatternSkipped::Rows(
-                vec![1, 3],
-            ))))],
+            vec![seed_list(Some(parent_table(vec![1, 3])))],
         ),
         (
             lanes[3].id.clone(),
@@ -267,7 +292,15 @@ fn a_table_pattern_inherits_and_overrides_skipped_instances_across_configuration
     )
     .unwrap();
 
-    assert!(typed.configured_unread.is_empty());
+    if with_point {
+        let pat = timeline_feature(&timeline, "TablePat1");
+        assert_eq!(
+            unread_for(&typed.configured_unread, &pat.id),
+            HashSet::from(["the selected reference point of a table-driven pattern"])
+        );
+    } else {
+        assert!(typed.configured_unread.is_empty());
+    }
 
     let scope_def = ir.design.scopes[0].definition.clone();
     let make_config = |id: &ConfigurationId, parent: Option<ConfigurationId>| DesignConfiguration {
@@ -361,6 +394,28 @@ fn a_table_pattern_inherits_and_overrides_skipped_instances_across_configuration
         pattern_instances_of(effective_definition(&cleared_id)),
         &PatternInstances::Implicit(Vec::new())
     );
+
+    if with_point {
+        for (id, selected) in [
+            (&default_id, false),
+            (&parent_id, true),
+            (&inherited_id, true),
+            (&changed_id, false),
+            (&cleared_id, false),
+        ] {
+            let FeatureOperation::Pattern(pattern) = &effective_definition(id).operation else {
+                panic!("pattern")
+            };
+            assert_eq!(
+                pattern
+                    .native_options
+                    .keys()
+                    .any(|key| key.as_str() == "sldprt:table_pattern_reference_selection"),
+                selected
+            );
+        }
+        return;
+    }
 
     // A derived configuration with unreadable skipped instances resets inherited skips to empty
     // and reports the skipped-instance unread operand.

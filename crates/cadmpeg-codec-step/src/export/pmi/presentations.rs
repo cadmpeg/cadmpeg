@@ -11,13 +11,13 @@ use cadmpeg_ir::pmi::{
     PresentationForm, TextAnchor, VerticalAnchor,
 };
 use cadmpeg_ir::products::{ProductDefinition, Storage};
+use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::tessellation::Meshed;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
 
 use super::dimensions::shows;
-use super::{DrawingPlacement, Plan, Writer};
+use super::{DrawingPlacement, Plan, Writer, SHAPE_ASPECT};
 use crate::dialect::StepSchema;
 use crate::export::drawing::flat_placement;
 use crate::export::representations::Uses;
@@ -203,6 +203,7 @@ impl<'a> Writer<'_, 'a> {
                     self.charges.not_written(annotation, why);
                     continue;
                 };
+                self.check_dimension_presentations(annotation, presentation, true);
                 if annotation.visible == Some(false) {
                     hidden.push((annotation.id.as_str(), item));
                 }
@@ -218,16 +219,22 @@ impl<'a> Writer<'_, 'a> {
             }
             let placement = placement.as_ref();
             let space = spaces.entry(shape.map(|shape| shape.0)).or_default();
-            let Some(item) = self.drawn(annotation, presentation, placement, &meshes, space) else {
+            let Some((item, text_written)) =
+                self.drawn(annotation, presentation, placement, &meshes, space)
+            else {
                 let why = "a presentation draws nothing that has a place in the file";
                 self.charges.not_written(annotation, why);
                 continue;
             };
+            self.check_dimension_presentations(annotation, presentation, text_written);
             space.items.push(item);
             if annotation.visible == Some(false) {
                 hidden.push((annotation.id.as_str(), item));
             }
             self.records.insert(annotation.id.as_str(), item);
+            if let Some(shape) = shape {
+                self.emitted_counts.entry(shape.0).or_default().annotations += 1;
+            }
             let definitions = self.definitions(annotation, presentation, shape);
             space.links.push((item, definitions));
             if shape.is_none() {
@@ -262,7 +269,7 @@ impl<'a> Writer<'_, 'a> {
         placement: Option<&Placement>,
         meshes: &[Ref],
         space: &mut Space,
-    ) -> Option<Ref> {
+    ) -> Option<(Ref, bool)> {
         let plane = match placement {
             Some(Placement::Plane { plane, .. }) => Some(plane),
             _ => None,
@@ -337,7 +344,7 @@ impl<'a> Writer<'_, 'a> {
                 .reduced(annotation, "the point that lies at its placement");
         }
         self.place(annotation, placement, literal.is_some(), item, space);
-        Some(item)
+        Some((item, literal.is_some()))
     }
 
     fn place(
@@ -589,7 +596,7 @@ impl<'a> Writer<'_, 'a> {
         let side = self.side_of_shape(&targets, shape.unwrap_or(self.aspects.default_shape));
         self.charge_lost(annotation, &side);
         if !side.parts.is_empty() {
-            definitions.push(self.plain_aspect(&side));
+            definitions.push(self.aspect(&side, &[SHAPE_ASPECT]));
         }
         definitions
     }

@@ -5,6 +5,7 @@
 //! deterministic first-seen arena order, then the other ids. A state then holds
 //! a slot per index, and the records that reference an id are those of the
 //! graph's referrers of the id that the state holds.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -14,18 +15,25 @@ use cadmpeg_core::decode::{index_from_u32, DecodeContext};
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 
-use super::super::{records, Located};
-use crate::document::Topology;
+use super::super::Located;
+use crate::brep::Topology;
 use crate::identity_hash::FastBuildHasher;
-use crate::index::identities::{FlatStrMap, IdentitySet};
+use crate::index::identities::{hash_str, FlatStrMap, IdentitySet};
 use crate::index::ModelIndex;
+use crate::schema::EntitySchema;
 
 const BLOCK: usize = 4096;
+const INDEX_SHARDS: usize = 16;
+
+#[inline]
+fn index_shard(hash: u64) -> usize {
+    usize::try_from((hash >> 48) & 15).unwrap_or(0)
+}
 
 pub struct RefGraph<'a> {
     records: Vec<&'a str>,
     others: Vec<Box<str>>,
-    index: FlatStrMap<'a, u32>,
+    index: [FlatStrMap<'a, u32>; INDEX_SHARDS],
     starts: HashMap<usize, u32, FastBuildHasher>,
     located: Vec<Located<'a>>,
     own: Vec<u32>,
@@ -47,6 +55,12 @@ fn index_u32(value: usize) -> Result<u32, CodecError> {
         .map_err(|_| CodecError::malformed("resolved states hold too many records to index"))
 }
 
+fn ceil_div(n: usize, d: usize) -> Option<usize> {
+    n.checked_sub(1_usize)
+        .and_then(|last| last.checked_div(d))
+        .and_then(|q| q.checked_add(1_usize))
+}
+
 impl<'a> RefGraph<'a> {
     pub fn new(
         ctx: &DecodeContext<'_>,
@@ -62,55 +76,87 @@ impl<'a> RefGraph<'a> {
                 continue;
             }
             starts.insert(address, index_u32(located.len())?);
-            let arena_records = records(topology);
-            located.reserve(arena_records.len());
-            names.reserve(arena_records.len());
-            for (arena, id, index) in arena_records {
-                let slot = index_u32(located.len())?;
-                located.push(Located {
-                    arena,
-                    topology,
-                    index,
-                    slot,
-                });
-                names.push(id);
+            macro_rules! push_arena {
+                ($field:ident, $arena:ident) => {
+                    for (index, record) in topology.$field.iter().enumerate() {
+                        let slot = index_u32(located.len())?;
+                        located.push(Located {
+                            arena: super::super::Arena::$arena,
+                            topology,
+                            index,
+                            slot,
+                        });
+                        names.push(EntitySchema::identity(record));
+                    }
+                };
             }
+            push_arena!(bodies, Body);
+            push_arena!(regions, Region);
+            push_arena!(shells, Shell);
+            push_arena!(faces, Face);
+            push_arena!(loops, Loop);
+            push_arena!(coedges, Coedge);
+            push_arena!(edges, Edge);
+            push_arena!(vertices, Vertex);
+            push_arena!(points, Point);
+            push_arena!(surfaces, Surface);
+            push_arena!(curves, Curve);
+            push_arena!(subds, Subd);
+            push_arena!(pcurves, Pcurve);
+            push_arena!(procedural_surfaces, ProceduralSurface);
+            push_arena!(procedural_curves, ProceduralCurve);
         }
         index_u32(located.len())?.checked_add(1).ok_or_else(|| {
             CodecError::malformed("resolved states hold too many records to index")
         })?;
         let workers = cadmpeg_core::parallelism();
-        let mut records = Vec::with_capacity(names.len());
-        let mut index = FlatStrMap::with_capacity(names.len());
-        let mut own = Vec::with_capacity(names.len());
-        for &id in &names {
-            let next = index_u32(records.len())?;
-            let at = *index.entry_or_insert_with(id, || {
-                records.push(id);
-                next
-            });
-            own.push(at);
-        }
+        let (records, index, own) = build_dedup_index(&names, workers)?;
         drop(names);
+        let block = if workers > 1 && located.len() >= 1024 {
+            workers
+                .checked_mul(4_usize)
+                .and_then(|divisor| located.len().checked_div(divisor))
+                .map_or(BLOCK, |size| size.clamp(256, BLOCK))
+        } else {
+            BLOCK
+        };
         let blocks = (0..located.len())
-            .step_by(BLOCK)
-            .map(|start| start..located.len().min(start + BLOCK))
+            .step_by(block)
+            .map(|start| {
+                let end = start
+                    .checked_add(block)
+                    .map_or(located.len(), |end| end.min(located.len()));
+                start..end
+            })
             .collect::<Vec<_>>();
         let read = |ctx: &DecodeContext<'_>, block: &Range<usize>| -> Result<Block, CodecError> {
+            let target_cap = block
+                .len()
+                .checked_mul(2_usize)
+                .ok_or_else(|| CodecError::malformed("resolved state block target overflow"))?;
             let mut read = Block {
                 ends: Vec::with_capacity(block.len()),
-                targets: Vec::with_capacity(block.len() * 2),
+                targets: Vec::with_capacity(target_cap),
                 others: Vec::new(),
             };
             let mut others: HashMap<String, u32, FastBuildHasher> = HashMap::default();
             for slot in block.clone() {
                 located[slot].visit_references(ctx, &mut |target| {
-                    let target = match index.get(target) {
+                    let hash = hash_str(target);
+                    let target = match index[index_shard(hash)].get_with_hash(target, hash) {
                         Some(&target) => target,
                         None => match others.get(target) {
                             Some(&other) => other,
                             None => {
-                                let other = index_u32(records.len() + read.others.len())?;
+                                let total = records
+                                    .len()
+                                    .checked_add(read.others.len())
+                                    .ok_or_else(|| {
+                                        CodecError::malformed(
+                                            "resolved states hold too many records to index",
+                                        )
+                                    })?;
+                                let other = index_u32(total)?;
                                 others.insert(target.to_owned(), other);
                                 read.others.push(target.to_owned());
                                 other
@@ -125,8 +171,14 @@ impl<'a> RefGraph<'a> {
             Ok(read)
         };
         let read_blocks = ctx.try_map_ordered_with(Schedule::at_once(workers), &blocks, read)?;
-        let total_targets: usize = read_blocks.iter().map(|b| b.targets.len()).sum();
-        let total_others: usize = read_blocks.iter().map(|b| b.others.len()).sum();
+        let total_targets: usize = read_blocks
+            .iter()
+            .try_fold(0_usize, |acc, b| acc.checked_add(b.targets.len()))
+            .ok_or_else(|| CodecError::malformed("resolved state target count overflow"))?;
+        let total_others: usize = read_blocks
+            .iter()
+            .try_fold(0_usize, |acc, b| acc.checked_add(b.others.len()))
+            .ok_or_else(|| CodecError::malformed("resolved state other-id count overflow"))?;
         let mut others: Vec<Box<str>> = Vec::with_capacity(total_others);
         let mut other_index: HashMap<String, u32, FastBuildHasher> =
             HashMap::with_capacity_and_hasher(total_others, FastBuildHasher::default());
@@ -140,14 +192,21 @@ impl<'a> RefGraph<'a> {
                     if let Some(&at) = other_index.get(&other) {
                         return Ok(at);
                     }
-                    let at = index_u32(records.len() + others.len())?;
+                    let total = records.len().checked_add(others.len()).ok_or_else(|| {
+                        CodecError::malformed("resolved states hold too many records to index")
+                    })?;
+                    let at = index_u32(total)?;
                     others.push(other.clone().into_boxed_str());
                     other_index.insert(other, at);
                     Ok(at)
                 })
                 .collect::<Result<Vec<_>, CodecError>>()?;
             let offset = index_u32(targets.len())?;
-            ends.extend(block.ends.iter().map(|&end| end + offset));
+            for &end in &block.ends {
+                ends.push(end.checked_add(offset).ok_or_else(|| {
+                    CodecError::malformed("resolved state target offset overflow")
+                })?);
+            }
             targets.extend(block.targets.iter().map(|&target| {
                 match index_from_u32(target).checked_sub(records.len()) {
                     Some(other) => numbered[other],
@@ -156,7 +215,10 @@ impl<'a> RefGraph<'a> {
             }));
         }
         index_u32(targets.len())?;
-        let num_ids = records.len() + others.len();
+        let num_ids = records
+            .len()
+            .checked_add(others.len())
+            .ok_or_else(|| CodecError::malformed("resolved state record count overflow"))?;
         let (referrer_ends, referrers) =
             build_csr_referrers(located.len(), num_ids, &ends, &targets, workers)?;
         let leaves = match ids {
@@ -190,11 +252,18 @@ impl<'a> RefGraph<'a> {
     }
 
     pub(in crate::queries::states) fn len(&self) -> usize {
-        self.records.len() + self.others.len()
+        let mut total = self.records.len();
+        if let Some(sum) = total.checked_add(self.others.len()) {
+            total = sum;
+        }
+        total
     }
 
     pub(in crate::queries::states) fn id(&self, id: &str) -> Option<u32> {
-        self.index.get(id).copied()
+        let hash = hash_str(id);
+        self.index[index_shard(hash)]
+            .get_with_hash(id, hash)
+            .copied()
     }
 
     pub(in crate::queries::states) fn name(&self, id: u32) -> &str {
@@ -225,17 +294,17 @@ impl<'a> RefGraph<'a> {
 
     pub(in crate::queries::states) fn targets(&self, slot: u32) -> &[u32] {
         let at = index_from_u32(slot);
-        let start = if at == 0 { 0 } else { self.ends[at - 1] };
+        let start = at
+            .checked_sub(1_usize)
+            .map_or(0_u32, |prev| self.ends[prev]);
         &self.targets[index_from_u32(start)..index_from_u32(self.ends[at])]
     }
 
     pub(in crate::queries::states) fn referrers(&self, id: u32) -> &[u32] {
         let at = index_from_u32(id);
-        let start = if at == 0 {
-            0
-        } else {
-            self.referrer_ends[at - 1]
-        };
+        let start = at
+            .checked_sub(1_usize)
+            .map_or(0_u32, |prev| self.referrer_ends[prev]);
         &self.referrers[index_from_u32(start)..index_from_u32(self.referrer_ends[at])]
     }
 
@@ -247,6 +316,145 @@ impl<'a> RefGraph<'a> {
     }
 }
 
+type DedupIndex<'a> = (Vec<&'a str>, [FlatStrMap<'a, u32>; INDEX_SHARDS], Vec<u32>);
+type HashedEntry<'a> = (u32, &'a str, u64);
+
+struct ShardOut<'a> {
+    shard: usize,
+    map: FlatStrMap<'a, u32>,
+    uniques: Vec<HashedEntry<'a>>,
+    slot_pairs: Vec<(u32, u32)>,
+}
+
+fn build_dedup_index<'a>(names: &[&'a str], workers: usize) -> Result<DedupIndex<'a>, CodecError> {
+    if workers < 2 || names.len() < 16_384 {
+        let mut records = Vec::with_capacity(names.len());
+        let mut index: [FlatStrMap<'a, u32>; INDEX_SHARDS] =
+            std::array::from_fn(|_| FlatStrMap::new());
+        let mut own = Vec::with_capacity(names.len());
+        for &id in names {
+            let hash = hash_str(id);
+            let next = index_u32(records.len())?;
+            let at = *index[index_shard(hash)].entry_or_insert_with_hash(id, hash, || {
+                records.push(id);
+                next
+            });
+            own.push(at);
+        }
+        return Ok((records, index, own));
+    }
+    let chunk_count = workers.min(names.len().div_ceil(4_096)).max(1);
+    let chunk_len = ceil_div(names.len(), chunk_count)
+        .ok_or_else(|| CodecError::malformed("dedup chunk length overflow"))?;
+    let schedule = Schedule::at_once(workers);
+    let hashed_chunks = schedule.map(chunk_count, |c| {
+        let start = c.checked_mul(chunk_len).map_or(names.len(), |s| s);
+        let end = start
+            .checked_add(chunk_len)
+            .map_or(names.len(), |end| end.min(names.len()));
+        let mut buckets: [Vec<HashedEntry<'a>>; INDEX_SHARDS] = std::array::from_fn(|_| Vec::new());
+        if start < end {
+            for (offset, &id) in names[start..end].iter().enumerate() {
+                if let Some(slot) = start
+                    .checked_add(offset)
+                    .and_then(|pos| u32::try_from(pos).ok())
+                {
+                    let hash = hash_str(id);
+                    buckets[index_shard(hash)].push((slot, id, hash));
+                }
+            }
+        }
+        buckets
+    });
+    let mut shard_inputs: [Vec<Vec<HashedEntry<'a>>>; INDEX_SHARDS] =
+        std::array::from_fn(|_| Vec::with_capacity(chunk_count));
+    for buckets in hashed_chunks {
+        for (s, bucket) in buckets.into_iter().enumerate() {
+            shard_inputs[s].push(bucket);
+        }
+    }
+    let jobs: Vec<_> = shard_inputs.into_iter().enumerate().collect();
+    let shards_out = schedule.map_owned(jobs, |(shard, lists)| {
+        let est: usize = lists.iter().map(Vec::len).fold(0_usize, |acc, len| {
+            let mut total = acc;
+            if let Some(next) = acc.checked_add(len) {
+                total = next;
+            }
+            total
+        });
+        let mut map: FlatStrMap<'a, u32> = FlatStrMap::with_capacity(est);
+        let mut uniques: Vec<HashedEntry<'a>> = Vec::new();
+        let mut slot_pairs: Vec<(u32, u32)> = Vec::with_capacity(est);
+        for list in lists {
+            for (slot, id, hash) in list {
+                let next = u32::try_from(uniques.len()).unwrap_or(0);
+                let local_id = *map.entry_or_insert_with_hash(id, hash, || {
+                    uniques.push((slot, id, hash));
+                    next
+                });
+                slot_pairs.push((slot, local_id));
+            }
+        }
+        ShardOut {
+            shard,
+            map,
+            uniques,
+            slot_pairs,
+        }
+    });
+    let total_unique: usize = shards_out
+        .iter()
+        .try_fold(0_usize, |acc, s| acc.checked_add(s.uniques.len()))
+        .ok_or_else(|| CodecError::malformed("dedup unique count overflow"))?;
+    let mut order: Vec<(u32, usize, u32)> = Vec::with_capacity(total_unique);
+    for s in &shards_out {
+        for (local_id, &(first_slot, _, _)) in s.uniques.iter().enumerate() {
+            order.push((first_slot, s.shard, index_u32(local_id)?));
+        }
+    }
+    order.sort_unstable_by_key(|&(first_slot, _, _)| first_slot);
+    let mut records = Vec::with_capacity(total_unique);
+    let mut remap: [Vec<u32>; INDEX_SHARDS] = std::array::from_fn(|_| Vec::new());
+    for s in &shards_out {
+        remap[s.shard].resize(s.uniques.len(), 0);
+    }
+    for (global_idx, &(_, shard, local_id)) in order.iter().enumerate() {
+        let global_id = index_u32(global_idx)?;
+        let local_idx = index_from_u32(local_id);
+        remap[shard][local_idx] = global_id;
+        records.push(shards_out[shard].uniques[local_idx].1);
+    }
+    drop(order);
+    let mut own = vec![0_u32; names.len()];
+    for s in &shards_out {
+        let table = &remap[s.shard];
+        for &(slot, local_id) in &s.slot_pairs {
+            own[index_from_u32(slot)] = table[index_from_u32(local_id)];
+        }
+    }
+    let remapped = schedule.map_owned(
+        shards_out.into_iter().zip(remap).collect::<Vec<_>>(),
+        |(s, table)| {
+            let ShardOut {
+                shard: _,
+                map: old_map,
+                uniques,
+                slot_pairs: _,
+            } = s;
+            drop(old_map);
+            let mut map: FlatStrMap<'a, u32> = FlatStrMap::with_capacity(uniques.len());
+            for (local_id, (_, id, hash)) in uniques.into_iter().enumerate() {
+                map.insert_with_hash(id, hash, table[local_id]);
+            }
+            map
+        },
+    );
+    let mut iter = remapped.into_iter();
+    let index: [FlatStrMap<'a, u32>; INDEX_SHARDS] =
+        std::array::from_fn(|_| iter.next().unwrap_or_default());
+    Ok((records, index, own))
+}
+
 fn build_csr_referrers(
     slot_count: usize,
     num_ids: usize,
@@ -254,26 +462,36 @@ fn build_csr_referrers(
     targets: &[u32],
     workers: usize,
 ) -> Result<(Vec<u32>, Vec<u32>), CodecError> {
-    if targets.len() < 16_384 || workers <= 1 || num_ids < workers * 64 {
+    if targets.len() < 16_384
+        || workers <= 1
+        || workers.checked_mul(64_usize).is_none_or(|w| num_ids < w)
+    {
         let mut referrer_ends: Vec<u32> = std::iter::repeat_n(0_u32, num_ids).collect();
         for &target in targets {
-            referrer_ends[index_from_u32(target)] += 1;
+            let slot = &mut referrer_ends[index_from_u32(target)];
+            *slot = slot
+                .checked_add(1_u32)
+                .ok_or_else(|| CodecError::malformed("referrer count overflow"))?;
         }
-        let mut total = 0;
+        let mut total = 0_u32;
         for end in &mut referrer_ends {
-            total += *end;
+            total = total
+                .checked_add(*end)
+                .ok_or_else(|| CodecError::malformed("referrer offset overflow"))?;
             *end = total;
         }
         let mut referrers = vec![0_u32; targets.len()];
         let mut fill = referrer_ends.clone();
         for (slot, at) in (0..slot_count).zip(0..index_u32(slot_count)?).rev() {
-            let start = if slot == 0 { 0 } else { ends[slot - 1] };
+            let start = slot.checked_sub(1_usize).map_or(0_u32, |prev| ends[prev]);
             for &target in targets[index_from_u32(start)..index_from_u32(ends[slot])]
                 .iter()
                 .rev()
             {
                 let fill = &mut fill[index_from_u32(target)];
-                *fill -= 1;
+                *fill = fill
+                    .checked_sub(1_u32)
+                    .ok_or_else(|| CodecError::malformed("referrer fill underflow"))?;
                 referrers[index_from_u32(*fill)] = at;
             }
         }
@@ -281,23 +499,28 @@ fn build_csr_referrers(
     }
     index_u32(slot_count)?;
     let buckets = workers;
-    let stride = num_ids.div_ceil(buckets);
+    let stride = ceil_div(num_ids, buckets)
+        .ok_or_else(|| CodecError::malformed("referrer bucket stride overflow"))?;
     let chunk_count = workers.min(slot_count.div_ceil(4096)).max(1);
-    let chunk_len = slot_count.div_ceil(chunk_count);
+    let chunk_len = ceil_div(slot_count, chunk_count)
+        .ok_or_else(|| CodecError::malformed("referrer chunk length overflow"))?;
     let schedule = Schedule::at_once(workers);
     let chunk_edges = schedule.map(chunk_count, |c| {
-        let s_start = c * chunk_len;
-        let s_end = (s_start + chunk_len).min(slot_count);
+        let s_start = c.checked_mul(chunk_len).map_or(slot_count, |s| s);
+        let s_end = s_start
+            .checked_add(chunk_len)
+            .map_or(slot_count, |end| end.min(slot_count));
         let mut local: Vec<Vec<(u32, u32)>> = (0..buckets).map(|_| Vec::new()).collect();
         for slot in s_start..s_end {
-            let t_start = if slot == 0 { 0 } else { ends[slot - 1] };
+            let t_start = slot.checked_sub(1_usize).map_or(0_u32, |prev| ends[prev]);
             let t_end = ends[slot];
             let Ok(slot_u32) = u32::try_from(slot) else {
                 break;
             };
             for &target in &targets[index_from_u32(t_start)..index_from_u32(t_end)] {
-                let b = index_from_u32(target) / stride;
-                local[b].push((slot_u32, target));
+                if let Some(b) = index_from_u32(target).checked_div(stride) {
+                    local[b].push((slot_u32, target));
+                }
             }
         }
         local
@@ -314,10 +537,15 @@ fn build_csr_referrers(
     let mut bucket_starts = Vec::with_capacity(buckets);
     let mut running = 0_usize;
     for b_chunks in &bucket_chunks {
-        let size: usize = b_chunks.iter().map(Vec::len).sum();
+        let size: usize = b_chunks
+            .iter()
+            .try_fold(0_usize, |acc, v| acc.checked_add(v.len()))
+            .ok_or_else(|| CodecError::malformed("referrer bucket size overflow"))?;
         bucket_starts.push(running);
         bucket_sizes.push(size);
-        running += size;
+        running = running
+            .checked_add(size)
+            .ok_or_else(|| CodecError::malformed("referrer running offset overflow"))?;
     }
     let mut referrer_ends: Vec<u32> = std::iter::repeat_n(0_u32, num_ids).collect();
     let mut referrers = vec![0_u32; targets.len()];
@@ -325,12 +553,12 @@ fn build_csr_referrers(
     let mut ends_rest = referrer_ends.as_mut_slice();
     let mut refs_rest = referrers.as_mut_slice();
     for (b, b_chunks) in bucket_chunks.into_iter().enumerate() {
-        let b_start = b * stride;
-        let b_len = if num_ids > b_start {
-            stride.min(num_ids - b_start)
-        } else {
-            0
-        };
+        let b_start = b
+            .checked_mul(stride)
+            .ok_or_else(|| CodecError::malformed("referrer bucket start overflow"))?;
+        let b_len = num_ids
+            .checked_sub(b_start)
+            .map_or(0_usize, |rem| stride.min(rem));
         let (ends_slice, e_tail) = ends_rest.split_at_mut(b_len);
         ends_rest = e_tail;
         let (refs_slice, r_tail) = refs_rest.split_at_mut(bucket_sizes[b]);
@@ -346,7 +574,11 @@ fn build_csr_referrers(
             let mut counts = vec![0_u32; ends_slice.len()];
             for edges in &b_chunks {
                 for &(_, target) in edges {
-                    counts[index_from_u32(target) - b_start] += 1;
+                    if let Some(idx) = index_from_u32(target).checked_sub(b_start) {
+                        if let Some(next) = counts[idx].checked_add(1_u32) {
+                            counts[idx] = next;
+                        }
+                    }
                 }
             }
             let Ok(base_u32) = u32::try_from(b_base) else {
@@ -356,15 +588,25 @@ fn build_csr_referrers(
             for (cnt, dst) in counts.iter_mut().zip(ends_slice.iter_mut()) {
                 let c = *cnt;
                 *cnt = local_total;
-                local_total += c;
-                *dst = base_u32 + local_total;
+                let Some(next_total) = local_total.checked_add(c) else {
+                    return;
+                };
+                local_total = next_total;
+                let Some(end_val) = base_u32.checked_add(local_total) else {
+                    return;
+                };
+                *dst = end_val;
             }
             for edges in &b_chunks {
                 for &(slot, target) in edges {
-                    let idx = index_from_u32(target) - b_start;
+                    let Some(idx) = index_from_u32(target).checked_sub(b_start) else {
+                        continue;
+                    };
                     let pos = index_from_u32(counts[idx]);
                     refs_slice[pos] = slot;
-                    counts[idx] += 1;
+                    if let Some(next) = counts[idx].checked_add(1_u32) {
+                        counts[idx] = next;
+                    }
                 }
             }
         },
@@ -391,7 +633,7 @@ impl Slots {
         let (page, entry) = (at / PAGE, at % PAGE);
         if page >= self.pages.len() {
             slot?;
-            self.pages.resize(page + 1, None);
+            self.pages.resize(page.checked_add(1_usize)?, None);
         }
         let page = match &mut self.pages[page] {
             Some(page) => page,
@@ -400,7 +642,10 @@ impl Slots {
                 empty.insert(Box::new([0; PAGE]))
             }
         };
-        let stored = slot.map_or(0, |slot| slot + 1);
+        let stored = match slot {
+            Some(slot) => slot.checked_add(1_u32)?,
+            None => 0_u32,
+        };
         std::mem::replace(&mut page[entry], stored).checked_sub(1)
     }
 
@@ -414,10 +659,8 @@ impl Slots {
                     .iter()
                     .enumerate()
                     .filter_map(move |(entry, &stored)| {
-                        Some((
-                            u32::try_from(page * PAGE + entry).ok()?,
-                            stored.checked_sub(1)?,
-                        ))
+                        let base = page.checked_mul(PAGE)?.checked_add(entry)?;
+                        Some((u32::try_from(base).ok()?, stored.checked_sub(1)?))
                     })
             })
     }
@@ -427,6 +670,7 @@ thread_local! {
     static SPARE: RefCell<Vec<Vec<u64>>> = const { RefCell::new(Vec::new()) };
 }
 
+#[derive(Default)]
 pub(super) struct Marks {
     words: Vec<u64>,
     touched: Vec<u32>,
@@ -444,6 +688,17 @@ impl Marks {
         }
     }
 
+    pub(in crate::queries::states) fn reset(&mut self, len: usize) {
+        for word in self.touched.drain(..) {
+            self.words[index_from_u32(word)] = 0;
+        }
+        let needed = len.div_ceil(64);
+        if self.words.len() < needed {
+            self.words.resize(needed, 0);
+        }
+    }
+
+    #[inline]
     pub(in crate::queries::states) fn insert(&mut self, id: u32) -> bool {
         let (word, bit) = (index_from_u32(id / 64), 1_u64 << (id % 64));
         let Some(slot) = self.words.get_mut(word) else {
@@ -464,15 +719,18 @@ impl Marks {
         touched.sort_unstable();
         touched.into_iter().flat_map(move |word| {
             let bits = self.words[index_from_u32(word)];
-            (0..64)
-                .filter(move |bit| bits & (1 << bit) != 0)
-                .map(move |bit| word * 64 + bit)
+            (0_u32..64_u32)
+                .filter(move |bit| bits & (1_u64 << bit) != 0)
+                .filter_map(move |bit| word.checked_mul(64_u32)?.checked_add(bit))
         })
     }
 }
 
 impl Drop for Marks {
     fn drop(&mut self) {
+        if self.words.is_empty() {
+            return;
+        }
         for &word in &self.touched {
             self.words[index_from_u32(word)] = 0;
         }
@@ -489,11 +747,11 @@ impl Drop for Marks {
 #[cfg(test)]
 mod tests {
     use super::RefGraph;
-    use crate::document::Topology;
+    use crate::brep::Topology;
     use crate::ids::PointId;
     use crate::math::Point3;
+    use crate::scalar::FinitePoint3;
     use crate::topology::Point;
-    use crate::units::FinitePoint3;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
     fn make_point(id: &str, x: f64) -> Point {
@@ -553,5 +811,27 @@ mod tests {
             assert_eq!(graph.own(slot), id);
             assert_eq!(graph.record_name(id), Some(pt.id.as_str()));
         }
+    }
+
+    #[test]
+    fn ref_graph_adaptive_blocks_match_serial_and_parallel() {
+        let mut topo = Topology::default();
+        for idx in 0..2048_usize {
+            let id = format!("test:brep/adaptive/brep:point#{idx:04}");
+            topo.points
+                .push(make_point(&id, f64::from(u32::try_from(idx).unwrap())));
+        }
+        let run = || {
+            let arena = DecodeArena::new();
+            let (ctx, _) =
+                DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
+            let graph = RefGraph::new(&ctx, std::iter::once(&topo), None).unwrap();
+            let count = u32::try_from(graph.record_count()).unwrap();
+            let targets: Vec<Vec<u32>> = (0..count).map(|s| graph.targets(s).to_vec()).collect();
+            let referrers: Vec<Vec<u32>> =
+                (0..count).map(|id| graph.referrers(id).to_vec()).collect();
+            (count, targets, referrers)
+        };
+        assert_eq!(cadmpeg_core::parallelism::serially(run), run());
     }
 }

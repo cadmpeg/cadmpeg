@@ -17,7 +17,7 @@ use super::ids::{ParameterId, SketchEntityId};
 use super::names::{CodecName, NativeName, NativeNameValue};
 use super::ops::sketch::{
     AngleOperands, Contact, DefiningRole, DistanceAxis, Operand, PlanarCurve, RadialMeasure,
-    SketchConstraint, SketchRelation, SketchSpace,
+    SketchConstraint, SketchRelation, SketchSpace, SpatialCurve,
 };
 use super::options::{NativeOption, NativeOptions};
 use super::selection::{Anchor, Members, PickTarget, Picked, Picks, PrincipalEntity, Selection};
@@ -144,17 +144,72 @@ pub enum EntityClass {
     Curve,
 }
 
+impl EntityClass {
+    /// Whether this class is a point.
+    #[must_use]
+    pub const fn suits_point(self) -> bool {
+        matches!(self, Self::Point)
+    }
+
+    /// Whether this class is a line.
+    #[must_use]
+    pub const fn suits_line(self) -> bool {
+        matches!(self, Self::Line)
+    }
+
+    /// Whether this class is a circle or circular arc.
+    #[must_use]
+    pub const fn suits_circle(self) -> bool {
+        matches!(self, Self::Circle)
+    }
+
+    /// Whether this class is a curve (not a point).
+    #[must_use]
+    pub const fn suits_curve(self) -> bool {
+        !matches!(self, Self::Point)
+    }
+
+    /// Whether this class is circular or elliptic.
+    #[must_use]
+    pub const fn suits_concentric(self) -> bool {
+        matches!(self, Self::Circle | Self::Ellipse)
+    }
+
+    /// Whether this class accepts a radial constraint with `measure`.
+    #[must_use]
+    pub const fn suits_radial(self, measure: RadialMeasure) -> bool {
+        match measure {
+            RadialMeasure::Radius | RadialMeasure::Diameter => self.suits_concentric(),
+            RadialMeasure::MajorRadius | RadialMeasure::MinorRadius => {
+                matches!(self, Self::Ellipse)
+            }
+        }
+    }
+
+    /// Whether this class and boundedness accept a midpoint curve operand.
+    #[must_use]
+    pub const fn suits_midpoint(self, bounded: bool) -> bool {
+        bounded && self.suits_curve()
+    }
+
+    /// Whether this class and boundedness accept an angle sweep operand.
+    #[must_use]
+    pub const fn suits_sweep(self, bounded: bool) -> bool {
+        bounded && self.suits_concentric()
+    }
+}
+
 impl From<&PlanarCurve> for EntityClass {
     fn from(curve: &PlanarCurve) -> Self {
         match curve {
-            PlanarCurve::Point(_) => Self::Point,
+            PlanarCurve::Point(_) | PlanarCurve::Spatial(SpatialCurve::Point(_)) => Self::Point,
             PlanarCurve::Line { .. } | PlanarCurve::InfiniteLine { .. } => Self::Line,
             PlanarCurve::Circle { .. } | PlanarCurve::Arc { .. } => Self::Circle,
             PlanarCurve::Ellipse { .. } => Self::Ellipse,
             PlanarCurve::Parabola { .. }
             | PlanarCurve::Hyperbola { .. }
             | PlanarCurve::Nurbs(_)
-            | PlanarCurve::Spatial(_) => Self::Curve,
+            | PlanarCurve::Spatial(SpatialCurve::Bounded(_)) => Self::Curve,
         }
     }
 }
@@ -173,6 +228,10 @@ pub trait SketchPlaces<S: SketchSpace> {
 
     /// The class of `entity`, `None` where its curve is not read.
     fn class(&self, entity: &S::Entity) -> Option<EntityClass>;
+
+    /// Whether `entity` is bounded (an arc rather than a full circle, or an
+    /// elliptic arc rather than a full ellipse). `None` where unknown.
+    fn bounded(&self, entity: &S::Entity) -> Option<bool>;
 }
 
 /// What a relation record states on the places that it names.
@@ -372,14 +431,7 @@ where
         let relation = match self {
             Self::Coincident(members) => return coincident(members, places),
             Self::Radial { of, measure } => {
-                let takes = |class| match measure {
-                    RadialMeasure::Radius | RadialMeasure::Diameter => {
-                        matches!(class, EntityClass::Circle | EntityClass::Ellipse)
-                    }
-                    RadialMeasure::MajorRadius | RadialMeasure::MinorRadius => {
-                        class == EntityClass::Ellipse
-                    }
-                };
+                let takes = |class: EntityClass| class.suits_radial(*measure);
                 if !of.iter().all(|of| places.class(of).is_none_or(takes)) {
                     return None;
                 }
@@ -401,7 +453,7 @@ where
             }
             Self::Length(of) => {
                 let value = length(value)?;
-                let line = places.class(of) == Some(EntityClass::Line);
+                let line = places.class(of).is_some_and(EntityClass::suits_line);
                 let ends = [CurvePoint::Start, CurvePoint::End].map(|end| (*of, Some(end)));
                 match line.then(|| operands(ends, places)).flatten() {
                     Some([a, b]) => SketchRelation::Distance {
@@ -418,13 +470,11 @@ where
                 }
             }
             Self::Concentric(pair) => {
-                let [a, b] = classed(*pair, places, |class| {
-                    matches!(class, EntityClass::Circle | EntityClass::Ellipse)
-                })?;
+                let [a, b] = classed(*pair, places, EntityClass::suits_concentric)?;
                 SketchRelation::Concentric { a, b }
             }
             Self::Coradial(pair) => {
-                let [a, b] = classed(*pair, places, |class| class == EntityClass::Circle)?;
+                let [a, b] = classed(*pair, places, EntityClass::suits_circle)?;
                 let equal = SketchRelation::Equal {
                     members: vec![a.clone(), b.clone()],
                 };
@@ -463,10 +513,16 @@ where
                 SketchRelation::Vertical { a, b }
             }
             Self::Midpoint { point, of } => {
-                let [point] = classed([*point], places, |class| class == EntityClass::Point)?;
+                let [point] = classed([*point], places, EntityClass::suits_point)?;
                 let Operand::Entity(point) = point else {
                     return None;
                 };
+                if places
+                    .class(of)
+                    .is_some_and(|class| !class.suits_midpoint(places.bounded(of).unwrap_or(true)))
+                {
+                    return None;
+                }
                 let of = places.entity(of);
                 SketchRelation::Midpoint { point, of }
             }
@@ -510,9 +566,7 @@ where
                 }
             }
             Self::Angle(pair) => SketchRelation::Angle {
-                between: AngleOperands::Between(classed(*pair, places, |class| {
-                    class == EntityClass::Line
-                })?),
+                between: AngleOperands::Between(classed(*pair, places, EntityClass::suits_line)?),
                 sector: None,
                 value: angle(value)?,
             },
@@ -521,11 +575,19 @@ where
                 sector: None,
                 value: angle(value)?,
             },
-            Self::Sweep(of) => SketchRelation::Angle {
-                between: AngleOperands::Sweep(S::Entity::clone(of)),
-                sector: None,
-                value: angle(value)?,
-            },
+            Self::Sweep(of) => {
+                if places
+                    .class(of)
+                    .is_some_and(|class| !class.suits_sweep(places.bounded(of).unwrap_or(true)))
+                {
+                    return None;
+                }
+                SketchRelation::Angle {
+                    between: AngleOperands::Sweep(S::Entity::clone(of)),
+                    sector: None,
+                    value: angle(value)?,
+                }
+            }
             Self::Other(_) => return None,
         };
         Some(Statement::Relations(relation, Vec::new()))
@@ -604,10 +666,10 @@ fn level<S: SketchSpace>(
     places: &mut impl SketchPlaces<S>,
 ) -> Option<(Operand<S>, Option<Operand<S>>)> {
     let Some(second) = second else {
-        let [line] = classed([first], places, |class| class == EntityClass::Line)?;
+        let [line] = classed([first], places, EntityClass::suits_line)?;
         return Some((line, None));
     };
-    let [a, b] = classed([first, second], places, |class| class == EntityClass::Point)?;
+    let [a, b] = classed([first, second], places, EntityClass::suits_point)?;
     Some((a, Some(b)))
 }
 
@@ -629,7 +691,7 @@ fn touching<S: SketchSpace>(
         _ => return None,
     };
     let curves = pair.map(|(entity, _)| (entity, None));
-    let curves = classed(curves, places, |class| class != EntityClass::Point)?;
+    let curves = classed(curves, places, EntityClass::suits_curve)?;
     Some((curves, contact))
 }
 
@@ -652,12 +714,12 @@ fn ordered<'a, S: SketchSpace>(
 }
 
 fn equal<S: SketchSpace>(entities: &[&S::Entity], places: &impl SketchPlaces<S>) -> Option<()> {
-    let all = |wanted| {
+    let all = |takes: fn(EntityClass) -> bool| {
         entities
             .iter()
-            .all(|entity| places.class(entity).is_none_or(|class| class == wanted))
+            .all(|entity| places.class(entity).is_none_or(takes))
     };
-    (all(EntityClass::Line) || all(EntityClass::Circle)).then_some(())
+    (all(EntityClass::suits_line) || all(EntityClass::suits_circle)).then_some(())
 }
 
 fn coincident<S: SketchSpace + Clone>(

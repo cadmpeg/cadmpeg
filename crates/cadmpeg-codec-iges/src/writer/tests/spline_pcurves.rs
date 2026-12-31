@@ -11,8 +11,8 @@ use cadmpeg_ir::geometry::pcurve::{
 };
 use cadmpeg_ir::ids::PcurveId;
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::transform::Transform2;
-use cadmpeg_ir::units::FiniteVector;
 
 use super::super::spline_pcurve;
 

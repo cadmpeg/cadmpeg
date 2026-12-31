@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Persistent string-table and element-map recovery.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -177,7 +178,10 @@ pub(crate) fn parse(
             if !framed {
                 return Ok(None);
             }
-            let new_layout = node.attribute("new").is_some_and(|value| value != "0");
+            let new_layout = node
+                .attribute("new")
+                .and_then(crate::native::parse_int_flag)
+                == Some(true);
             let data_node = if new_layout {
                 string_hasher_successor(node)?
             } else {
@@ -527,11 +531,11 @@ fn validate_string_hasher_node(
     }
 
     let mut marker_index = None;
-    let mut marker_count = 0;
+    let mut marker_count: usize = 0;
     let mut part_index = None;
-    let mut part_count = 0;
+    let mut part_count: usize = 0;
     let mut successor_index = None;
-    let mut successor_count = 0;
+    let mut successor_count: usize = 0;
     for (index, child) in parent
         .children()
         .filter(roxmltree::Node::is_element)
@@ -539,15 +543,21 @@ fn validate_string_hasher_node(
     {
         if child.has_tag_name("StringHasher") {
             marker_index = Some(index);
-            marker_count += 1;
+            marker_count = marker_count
+                .checked_add(1)
+                .ok_or_else(|| CodecError::Malformed("StringHasher count overflow".into()))?;
         }
         if child.has_tag_name("Part") {
             part_index = Some(index);
-            part_count += 1;
+            part_count = part_count
+                .checked_add(1)
+                .ok_or_else(|| CodecError::Malformed("Part carrier count overflow".into()))?;
         }
         if child.has_tag_name("StringHasher2") {
             successor_index = Some(index);
-            successor_count += 1;
+            successor_count = successor_count
+                .checked_add(1)
+                .ok_or_else(|| CodecError::Malformed("StringHasher2 count overflow".into()))?;
         }
     }
     if marker_count != 1 {
@@ -560,9 +570,17 @@ fn validate_string_hasher_node(
             "StringHasher is not owned by a direct Part carrier".into(),
         ));
     }
-    let new_layout = node.attribute("new").is_some_and(|value| value != "0");
+    let new_layout = match node.attribute("new") {
+        None => false,
+        Some(value) => crate::native::parse_int_flag(value).ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "StringHasher new attribute {value:?} is not an integer flag"
+            ))
+        })?,
+    };
     if new_layout {
-        if successor_count != 1 || successor_index != marker_index.map(|index| index + 1) {
+        let expected_successor = marker_index.and_then(|index| index.checked_add(1));
+        if successor_count != 1 || successor_index != expected_successor {
             return Err(CodecError::Malformed(
                 "StringHasher new=1 is not followed by one direct StringHasher2".into(),
             ));
@@ -587,9 +605,9 @@ fn direct_element_map<'a, 'input>(
     let mut part = None;
     let mut marker = None;
     let mut map = None;
-    let mut part_count = 0;
-    let mut marker_count = 0;
-    let mut map_count = 0;
+    let mut part_count: usize = 0;
+    let mut marker_count: usize = 0;
+    let mut map_count: usize = 0;
     for (index, node) in root
         .children()
         .filter(roxmltree::Node::is_element)
@@ -597,15 +615,21 @@ fn direct_element_map<'a, 'input>(
     {
         if node.has_tag_name("Part") {
             part = Some((index, node));
-            part_count += 1;
+            part_count = part_count
+                .checked_add(1)
+                .ok_or_else(|| CodecError::Malformed("Part carrier count overflow".into()))?;
         }
         if node.has_tag_name("ElementMap") {
             marker = Some((index, node));
-            marker_count += 1;
+            marker_count = marker_count
+                .checked_add(1)
+                .ok_or_else(|| CodecError::Malformed("ElementMap marker count overflow".into()))?;
         }
         if node.has_tag_name("ElementMap2") {
             map = Some((index, node));
-            map_count += 1;
+            map_count = map_count.checked_add(1).ok_or_else(|| {
+                CodecError::Malformed("ElementMap2 carrier count overflow".into())
+            })?;
         }
     }
     if part_count > 1 {
@@ -657,7 +681,7 @@ fn direct_element_map<'a, 'input>(
             "ElementMap2 requires a new ElementMap marker".into(),
         ));
     }
-    if map_index != marker_index + 1 {
+    if Some(map_index) != marker_index.checked_add(1) {
         return Err(CodecError::Malformed(
             "ElementMap2 is not the direct successor of ElementMap".into(),
         ));
@@ -894,7 +918,12 @@ fn legacy_map_payload(
         let (indexed_name, index) = split_indexed_name(&record.indexed_name)?;
         let names = groups.entry(indexed_name).or_default();
         if names.len() <= index {
-            let additional = index + 1 - names.len();
+            let additional = index
+                .checked_add(1)
+                .and_then(|needed| needed.checked_sub(names.len()))
+                .ok_or_else(|| {
+                    CodecError::Malformed("legacy element map index overflows".into())
+                })?;
             let bytes = u64_from_index(additional)
                 .checked_mul(u64_from_index(std::mem::size_of::<Vec<ElementMappedName>>()))
                 .ok_or_else(|| CodecError::Malformed("legacy element map size overflows".into()))?;
@@ -936,7 +965,8 @@ fn split_indexed_name(value: &str) -> Result<(String, usize), CodecError> {
         .as_bytes()
         .iter()
         .rposition(|character| !character.is_ascii_digit())
-        .map_or(0, |position| position + 1);
+        .map_or(Some(0), |position| position.checked_add(1))
+        .ok_or_else(|| CodecError::Malformed("legacy indexed-name offset overflows".into()))?;
     let (type_name, suffix) = value.split_at(suffix_start);
     if type_name.is_empty()
         || !type_name
@@ -1002,13 +1032,8 @@ fn parse_count(node: roxmltree::Node<'_, '_>, kind: &str) -> Result<usize, Codec
 }
 
 fn require_bool(value: &str) -> Result<bool, CodecError> {
-    match value {
-        "0" | "false" => Ok(false),
-        "1" | "true" => Ok(true),
-        _ => Err(CodecError::malformed(format_args!(
-            "invalid boolean {value:?}"
-        ))),
-    }
+    crate::native::parse_int_flag(value)
+        .ok_or_else(|| CodecError::malformed(format_args!("invalid integer flag {value:?}")))
 }
 
 fn parse_decimal(value: &str, field: &str) -> Result<i64, CodecError> {
@@ -1030,9 +1055,26 @@ fn parse_hex(value: &str, field: &str) -> Result<i64, CodecError> {
     if digits.is_empty() {
         return Err(CodecError::malformed(format_args!("empty {field}")));
     }
-    let value = i64::from_str_radix(digits, 16)
+    if !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(CodecError::malformed(format_args!(
+            "invalid {field} {value:?}"
+        )));
+    }
+    let magnitude = u64::from_str_radix(digits, 16)
         .map_err(|_| CodecError::malformed(format_args!("invalid {field} {value:?}")))?;
-    Ok(if negative { -value } else { value })
+    if negative {
+        if magnitude == 1_u64 << 63 {
+            Ok(i64::MIN)
+        } else {
+            i64::try_from(magnitude)
+                .ok()
+                .and_then(i64::checked_neg)
+                .ok_or_else(|| CodecError::malformed(format_args!("invalid {field} {value:?}")))
+        }
+    } else {
+        i64::try_from(magnitude)
+            .map_err(|_| CodecError::malformed(format_args!("invalid {field} {value:?}")))
+    }
 }
 
 fn parse_string_table(
@@ -1074,14 +1116,25 @@ fn parse_string_table(
         let flags_field = fields.next().ok_or_else(|| {
             CodecError::Malformed("string-table record has incomplete numeric header".into())
         })?;
-        let relative = encoded_id_field.starts_with('-');
-        let encoded_id = parse_hex(encoded_id_field, "string id")?;
-        let string_id = if relative {
-            previous_id
-                .checked_add(-encoded_id)
-                .ok_or_else(|| CodecError::Malformed("relative string id overflows".into()))?
+        let (relative, string_id) = if let Some(digits) = encoded_id_field.strip_prefix('-') {
+            if digits.is_empty() {
+                return Err(CodecError::Malformed("empty string id".into()));
+            }
+            if !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                return Err(CodecError::malformed(format_args!(
+                    "invalid string id {encoded_id_field:?}"
+                )));
+            }
+            let magnitude = u64::from_str_radix(digits, 16).map_err(|_| {
+                CodecError::malformed(format_args!("invalid string id {encoded_id_field:?}"))
+            })?;
+            let string_id = i128::from(previous_id)
+                .checked_add(i128::from(magnitude))
+                .and_then(|value| i64::try_from(value).ok())
+                .ok_or_else(|| CodecError::Malformed("relative string id overflows".into()))?;
+            (true, string_id)
         } else {
-            encoded_id
+            (false, parse_hex(encoded_id_field, "string id")?)
         };
         let flags = u64::from_str_radix(flags_field, 16)
             .map_err(|_| CodecError::Malformed("invalid string-table flags".into()))?;
@@ -1152,29 +1205,45 @@ impl<'a> TextScanner<'a> {
     }
 
     fn skip_whitespace(&mut self) {
-        while let Some(character) = self.text[self.position..].chars().next() {
+        while let Some(character) = self
+            .text
+            .get(self.position..)
+            .and_then(|rest| rest.chars().next())
+        {
             if !character.is_whitespace() {
                 break;
             }
-            self.position += character.len_utf8();
+            let Some(next) = self.position.checked_add(character.len_utf8()) else {
+                break;
+            };
+            self.position = next;
         }
     }
 
     fn token(&mut self) -> Result<&'a str, CodecError> {
         self.skip_whitespace();
         let start = self.position;
-        while let Some(character) = self.text[self.position..].chars().next() {
+        while let Some(character) = self
+            .text
+            .get(self.position..)
+            .and_then(|rest| rest.chars().next())
+        {
             if character.is_whitespace() {
                 break;
             }
-            self.position += character.len_utf8();
+            self.position = self
+                .position
+                .checked_add(character.len_utf8())
+                .ok_or_else(|| CodecError::Malformed("string-table cursor overflows".into()))?;
         }
         if start == self.position {
             return Err(CodecError::Malformed(
                 "string table ends before declared count".into(),
             ));
         }
-        Ok(&self.text[start..self.position])
+        self.text
+            .get(start..self.position)
+            .ok_or_else(|| CodecError::Malformed("string-table token bounds are invalid".into()))
     }
 
     fn encoded_text(&mut self) -> Result<String, CodecError> {
@@ -1186,7 +1255,10 @@ impl<'a> TextScanner<'a> {
             .get(self.position)
             .is_some_and(u8::is_ascii_digit)
         {
-            self.position += 1;
+            self.position = self
+                .position
+                .checked_add(1)
+                .ok_or_else(|| CodecError::Malformed("string-table cursor overflows".into()))?;
         }
         if count_start == self.position || self.text.as_bytes().get(self.position) != Some(&b':') {
             return Err(CodecError::Malformed(
@@ -1194,18 +1266,35 @@ impl<'a> TextScanner<'a> {
             ));
         }
         let line_count = parse_usize(&self.text[count_start..self.position], "text line count")?;
-        self.position += 1;
+        self.position = self
+            .position
+            .checked_add(1)
+            .ok_or_else(|| CodecError::Malformed("string-table cursor overflows".into()))?;
         let content_start = self.position;
         for _ in 0..=line_count {
-            let remaining = &self.text[self.position..];
+            let remaining = self
+                .text
+                .get(self.position..)
+                .ok_or_else(|| CodecError::Malformed("string-table cursor overflows".into()))?;
             let Some(newline) = remaining.find('\n') else {
                 return Err(CodecError::Malformed(
                     "string-table text ends before its line delimiter".into(),
                 ));
             };
-            self.position += newline + 1;
+            self.position = self
+                .position
+                .checked_add(newline)
+                .and_then(|pos| pos.checked_add(1))
+                .ok_or_else(|| CodecError::Malformed("string-table cursor overflows".into()))?;
         }
-        Ok(self.text[content_start..self.position - 1].to_owned())
+        let content_end = self
+            .position
+            .checked_sub(1)
+            .ok_or_else(|| CodecError::Malformed("string-table text underflows".into()))?;
+        self.text
+            .get(content_start..content_end)
+            .map(str::to_owned)
+            .ok_or_else(|| CodecError::Malformed("string-table text bounds are invalid".into()))
     }
 
     fn is_done(&self) -> bool {
@@ -1365,8 +1454,8 @@ fn parse_mapped_name(encoded: &str, postfixes: &[String]) -> Result<ElementMappe
                 .map_err(|_| CodecError::Malformed("negative mapped-name postfix index".into()))
         })?;
     let mut resolved = base;
-    if postfix_index != 0 {
-        resolved.push_str(postfixes.get(postfix_index - 1).ok_or_else(|| {
+    if let Some(postfix_slot) = postfix_index.checked_sub(1) {
+        resolved.push_str(postfixes.get(postfix_slot).ok_or_else(|| {
             CodecError::Malformed("mapped-name postfix index is out of range".into())
         })?);
     }

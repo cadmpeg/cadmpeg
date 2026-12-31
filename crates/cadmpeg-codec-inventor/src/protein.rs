@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Inventor Protein package framing and inventory.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::num::NonZeroU32;
 
@@ -106,7 +107,7 @@ fn parse_stream<'a>(
         .window()
         .len()
         .checked_sub(protein_header::LEN)
-        .ok_or_else(|| CodecError::Malformed("Inventor Protein header is truncated".into()))?;
+        .ok_or_else(|| CodecError::truncated(source.location_at(source.end()), "Protein header"))?;
     if usize::try_from(declared_len.get())
         .map_err(|_| CodecError::Malformed("Inventor numeric value exceeds target range".into()))?
         != payload_len
@@ -115,8 +116,12 @@ fn parse_stream<'a>(
             "Inventor Protein declares {declared_len} bytes but stores {payload_len}"
         )));
     }
+    let payload_start = source
+        .start()
+        .checked_add(protein_header::LEN)
+        .ok_or_else(|| CodecError::Malformed("Inventor Protein payload offset overflows".into()))?;
     let payload = source
-        .child(source.start() + protein_header::LEN, source.end())
+        .child(payload_start, source.end())
         .ok_or_else(|| CodecError::Malformed("Inventor Protein payload range is invalid".into()))?;
     let archive = ArchiveSnapshot::new(ctx, payload)?;
     Ok(ParsedProtein::Package {
@@ -133,6 +138,7 @@ pub(crate) fn fuzz_parse_stream(ctx: &DecodeContext<'_>, source: View<'_>) {
 #[derive(Default)]
 pub(crate) struct ProteinInstances<'a> {
     pub(crate) members: Vec<ProteinInstanceRecords>,
+    pub(crate) definitions: cadmpeg_protein::catalog::DefinitionCatalog,
     outcomes: Vec<PartOutcome<'a>>,
 }
 
@@ -169,6 +175,11 @@ fn decode_instances_from<'a>(
     archive: &ArchiveSnapshot<'a>,
     payload: View<'a>,
 ) -> Result<ProteinInstances<'a>, CodecError> {
+    enum NonSchemaMember {
+        Instances(cadmpeg_protein::DecodeOutcome),
+        Definitions(cadmpeg_protein::catalog::DefinitionCatalog),
+    }
+
     let mut output = ProteinInstances::default();
     if let Some(reason) = archive.recovery_reason() {
         let (offset, bytes) = archive
@@ -202,6 +213,12 @@ fn decode_instances_from<'a>(
         members.filter(|(_, entry)| !cadmpeg_protein::is_schema_entry(&entry.name))
     {
         let (outcome, decoded) = read_member(ctx, archive, payload, ordinal, entry, || {
+            if entry.name.ends_with("DefinitionIteratorProperties.bin") {
+                let bytes = archive.open(ctx, &entry.name)?;
+                let frames = cadmpeg_protein::framing::record_frames(bytes.window())?;
+                return cadmpeg_protein::catalog::decode_definition_catalog(&frames)
+                    .map(|catalog| Some(NonSchemaMember::Definitions(catalog)));
+            }
             if !entry.name.ends_with("InstanceProperties.bin") {
                 return Ok(None);
             }
@@ -210,15 +227,22 @@ fn decode_instances_from<'a>(
             if catalog.is_empty() {
                 return Ok(None);
             }
-            cadmpeg_protein::decode_frames(ctx, &mut catalog, &frames).map(Some)
+            cadmpeg_protein::decode_frames(ctx, &mut catalog, &frames)
+                .map(|decoded| Some(NonSchemaMember::Instances(decoded)))
         })?;
         output.outcomes.push(outcome);
-        if let Some(decoded) = decoded {
-            output.members.push(ProteinInstanceRecords {
-                entry_name: entry.name.clone(),
-                records: decoded.records,
-                rejected: decoded.rejected,
-            });
+        match decoded {
+            Some(NonSchemaMember::Instances(decoded)) => {
+                output.members.push(ProteinInstanceRecords {
+                    entry_name: entry.name.clone(),
+                    records: decoded.records,
+                    rejected: decoded.rejected,
+                });
+            }
+            Some(NonSchemaMember::Definitions(definitions)) => {
+                output.definitions.merge(definitions);
+            }
+            None => {}
         }
     }
     Ok(output)
@@ -257,13 +281,16 @@ fn member_part<'a>(
     ordinal: usize,
     entry: &EntryRecord,
 ) -> Result<Part<'a>, CodecError> {
-    let (offset, bytes) =
-        entry
-            .evidence(payload)
-            .map_or((entry.declaration_range().start, &[][..]), |stored| {
-                let offset = u64_from_index(stored.start() - payload.start());
-                (offset, stored.window())
-            });
+    let (offset, bytes) = match entry.evidence(payload) {
+        Some(stored) => {
+            let offset =
+                u64_from_index(stored.start().checked_sub(payload.start()).ok_or_else(|| {
+                    CodecError::malformed("Inventor Protein member precedes payload start")
+                })?);
+            (offset, stored.window())
+        }
+        None => (entry.declaration_range().start, &[][..]),
+    };
     Ok(Part::at(
         "inventor",
         "protein-member",

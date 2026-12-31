@@ -65,6 +65,35 @@ fn parser_enforces_the_part21_header_contract() {
     }
 }
 
+fn header_with_timestamp(timestamp: &str) -> String {
+    format!(
+        "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;2');FILE_NAME('name','{timestamp}',('author'),('organization'),'preprocessor','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;"
+    )
+}
+
+fn timestamp_diagnostic(timestamp: &str) -> bool {
+    let (_, diagnostics) = crate::test_support::with_service_context(
+        header_with_timestamp(timestamp).as_bytes(),
+        crate::parse::parse_inner,
+    )
+    .expect("header parses");
+    diagnostics.iter().any(|diagnostic| {
+        diagnostic.kind == crate::parse::ParseDiagnosticKind::HeaderMetadataNoncanonical
+            && diagnostic.message.contains("timestamp")
+    })
+}
+
+#[test]
+fn hour_24_is_only_midnight_and_second_60_is_not_a_second() {
+    assert!(!timestamp_diagnostic("2026-02-28T24:00:00"));
+    assert!(!timestamp_diagnostic("2026-02-28T24:00:00.000"));
+    assert!(!timestamp_diagnostic("2026-02-28T23:59:59.5"));
+    assert!(timestamp_diagnostic("2026-02-28T24:00:00.5"));
+    assert!(timestamp_diagnostic("2026-02-28T24:00:00.0001"));
+    assert!(timestamp_diagnostic("2026-02-28T12:00:60"));
+    assert!(timestamp_diagnostic("2026-02-28T23:59:60"));
+}
+
 #[test]
 fn parser_validates_header_string_bounds_timestamps_and_schema_identifiers() {
     fn source(file_name: &str, schema: &str, extra: &str) -> String {
@@ -374,6 +403,7 @@ fn parser_enforces_legacy_implementation_level_restrictions() {
     for (level, message) in [
         ("2;1", "2;1 forbids SIGNATURE sections"),
         ("3;1", "3;1 forbids SIGNATURE sections"),
+        ("4;1", "4;1 forbids SIGNATURE sections"),
     ] {
         let source = format!(
             "{}SIGNATURE;{DETACHED_CMS} ENDSEC;",
@@ -418,13 +448,6 @@ fn parser_enforces_edition_three_conformance_classes() {
     assert_recovered_diagnostic(
         &p21_exchange("4;1", "ANCHOR;<item>=#1;ENDSEC;DATA;#1=ITEM();ENDSEC;"),
         "4;1 forbids ANCHOR and REFERENCE sections",
-    );
-    assert_recovered_diagnostic(
-        &format!(
-            "{}SIGNATURE;{DETACHED_CMS} ENDSEC;",
-            p21_exchange("4;1", "DATA;#1=ITEM();ENDSEC;")
-        ),
-        "4;1 forbids SIGNATURE sections",
     );
     for (level, body, message) in [
         (
@@ -507,41 +530,29 @@ fn parser_validates_optional_header_entities_and_data_section_targets() {
 
 #[test]
 fn parser_enforces_data_section_parameter_shape_and_multiplicity() {
-    let cases = [
+    for (body, keyword) in [
+        ("DATA;#1=ITEM();ENDSEC;DATA;#2=ITEM();ENDSEC;", "DATA"),
         (
-            "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=ITEM();ENDSEC;DATA;#2=ITEM();ENDSEC;END-ISO-10303-21;",
+            "DATA;#1=ITEM();ENDSEC;DATA('section',('AP242'));#2=ITEM();ENDSEC;",
             "DATA",
         ),
         (
-            "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=ITEM();ENDSEC;DATA('section',('AP242'));#2=ITEM();ENDSEC;END-ISO-10303-21;",
+            "DATA('section',('AP242'));#1=ITEM();ENDSEC;DATA('section',('AP242'));#2=ITEM();ENDSEC;",
             "DATA",
         ),
-        (
-            "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA('section',('AP242'));#1=ITEM();ENDSEC;DATA('section',('AP242'));#2=ITEM();ENDSEC;END-ISO-10303-21;",
-            "DATA",
-        ),
-        (
-            "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA('section');#1=ITEM();ENDSEC;END-ISO-10303-21;",
-            "DATA",
-        ),
-        (
-            "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA('section',('AP214'));#1=ITEM();ENDSEC;END-ISO-10303-21;",
-            "FILE_SCHEMA",
-        ),
-        (
-            "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242','AP214'));ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;",
-            "FILE_SCHEMA",
-        ),
-    ];
-
-    for (source, keyword) in cases {
-        assert_refused(source, keyword);
+        ("DATA('section');#1=ITEM();ENDSEC;", "DATA"),
+        ("DATA('section',('AP214'));#1=ITEM();ENDSEC;", "FILE_SCHEMA"),
+    ] {
+        assert_exchange_refused("4;1", body, keyword);
     }
+    assert_refused(
+        "ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242','AP214'));ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;",
+        "FILE_SCHEMA",
+    );
 
-    let source = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242','AP214'));ENDSEC;DATA('section-1',('AP242'));#1=ITEM();ENDSEC;DATA('section-2',('AP214'));#2=ITEM();ENDSEC;END-ISO-10303-21;";
-    let (exchange, _) =
-        crate::test_support::with_service_context(source, crate::parse::parse_inner)
-            .expect("valid named DATA sections");
+    let (exchange, _) = parse_p21(
+        b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242','AP214'));ENDSEC;DATA('section-1',('AP242'));#1=ITEM();ENDSEC;DATA('section-2',('AP214'));#2=ITEM();ENDSEC;END-ISO-10303-21;",
+    );
     assert_eq!(exchange.data().len(), 2);
 }
 

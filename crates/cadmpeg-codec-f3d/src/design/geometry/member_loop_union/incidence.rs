@@ -1,20 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Validate line and arc fragment ordinals against the participating curve graph.
 
-use super::super::counted_incidence::{coincident_interval_overlap, COVERAGE_GAP_TOLERANCE};
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use super::super::counted_incidence::fragments_cover_pieces;
 use super::super::curve_pieces::{circle_angles, circle_pieces, numbered, CurvePieces};
 use super::super::{
-    boundary_use_carrier, on_same_circle, point_distance, sketch_entity_endpoints,
-    sketch_geometry_point, ArrangementCurveKind, CodecError, DecodeContext, Point2,
-    ProfileGeometryWork,
+    boundary_use_carrier, curve_part, on_same_circle, point_distance, sketch_entity_endpoints,
+    ArrangementCurveKind, CodecError, DecodeContext, Point2, ProfileGeometryWork,
 };
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profiles::SketchProfileBoundaryUse;
 use crate::design::sketches::{SketchEntity, SketchEntityUse, SketchGeometry};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
-use cadmpeg_ir::math::planar::same_circle;
-use cadmpeg_ir::math::planar::segment::{spans_cover, PlanarSegment};
 use cadmpeg_ir::math::point_grid::PointGrid;
+use cadmpeg_ir::numeric::planar::same_circle;
+use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 
 use std::collections::HashSet;
 
@@ -24,6 +25,12 @@ pub(super) enum PieceReading {
     CoincidentCircleAssumed,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum BoundaryMatch {
+    ExactEdge { assume_twin_circles: bool },
+    CoveredByBoundary,
+}
+
 pub(super) fn validate(
     entities: &[SketchEntity],
     members: &[(SketchEntityUse, [u32; 2])],
@@ -31,8 +38,14 @@ pub(super) fn validate(
     tolerance: f64,
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
-    assume_twin_circles: bool,
+    boundary_match: BoundaryMatch,
 ) -> Result<Option<PieceReading>, CodecError> {
+    let assume_twin_circles = matches!(
+        boundary_match,
+        BoundaryMatch::ExactEdge {
+            assume_twin_circles: true
+        }
+    );
     let Some((pieces, reading)) = member_pieces(
         entities,
         members,
@@ -52,8 +65,15 @@ pub(super) fn validate(
     else {
         return Ok(None);
     };
-    let lie_on_edges = pieces.iter().all(|piece| is_edge(piece, &edges, tolerance));
-    Ok(lie_on_edges.then_some(reading))
+    let matched = match boundary_match {
+        BoundaryMatch::ExactEdge { .. } => {
+            pieces.iter().all(|piece| is_edge(piece, &edges, tolerance))
+        }
+        BoundaryMatch::CoveredByBoundary => pieces
+            .iter()
+            .all(|piece| piece.covered_by(&edges, tolerance)),
+    };
+    Ok(matched.then_some(reading))
 }
 
 /// Whether `piece` has the points of one edge, in either traversal direction.
@@ -91,37 +111,6 @@ fn is_edge(piece: &PlanarSegment, edges: &[PlanarSegment], tolerance: f64) -> bo
     })
 }
 
-pub(super) fn lie_on_boundary(
-    entities: &[SketchEntity],
-    members: &[(SketchEntityUse, [u32; 2])],
-    boundary: &[SketchProfileBoundaryUse],
-    tolerance: f64,
-    work: &ProfileGeometryWork,
-    ctx: &DecodeContext<'_>,
-) -> Result<bool, CodecError> {
-    let Some((pieces, _)) = member_pieces(
-        entities,
-        members,
-        boundary.len(),
-        tolerance,
-        work,
-        ctx,
-        false,
-    )?
-    else {
-        return Ok(false);
-    };
-    let edges = boundary
-        .iter()
-        .map(|use_| boundary_use_carrier(use_, entities, Some(work)))
-        .collect::<Option<Vec<_>>>();
-    Ok(edges.is_some_and(|edges| {
-        pieces
-            .iter()
-            .all(|piece| piece.covered_by(&edges, tolerance))
-    }))
-}
-
 fn twin_circle_piece_at_pi(
     angles: &[f64],
     ordinal: u32,
@@ -142,7 +131,7 @@ fn twin_circle_piece_at_pi(
 
 fn angle_at_pi(angle: f64, tolerance: f64) -> bool {
     use std::f64::consts::{PI, TAU};
-    let offset = (angle - PI).rem_euclid(TAU);
+    let offset = f64::rem_euclid(angle - PI, TAU);
     offset.min(TAU - offset) <= tolerance
 }
 
@@ -182,16 +171,15 @@ pub(super) fn validate_twin_circle_coincident(
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<PieceReading>, CodecError> {
-    if !entities
-        .len()
-        .checked_mul(entities.len())
-        .and_then(|count| count.checked_add(members.len().checked_mul(ring.fragments.len())?))
-        .is_some_and(|count| work.arrangement.charge_by(count))
-    {
-        work.note(ProfileNotes::ARRANGEMENT_SKIPPED);
-        return Ok(None);
-    }
-    let Some(nodes) = arrangement_nodes(entities, tolerance, ctx)? else {
+    let Some(nodes) = charged_arrangement_nodes(
+        entities,
+        members.len(),
+        ring.fragments.len(),
+        tolerance,
+        work,
+        ctx,
+    )?
+    else {
         return Ok(None);
     };
     let mut resolved: Vec<(&SketchEntity, [f64; 2])> = Vec::new();
@@ -243,7 +231,10 @@ pub(super) fn validate_twin_circle_coincident(
         }
         let (entity_i, span_i, angular_i) = pending_pi[i];
         let mut match_index = None;
-        for j in (i + 1)..pending_pi.len() {
+        let Some(j_start) = i.checked_add(1_usize) else {
+            continue;
+        };
+        for j in j_start..pending_pi.len() {
             if paired[j] {
                 continue;
             }
@@ -264,45 +255,56 @@ pub(super) fn validate_twin_circle_coincident(
         paired[j] = true;
         resolved.push((entity_i, merged));
     }
-    let mut frag_covered: Vec<Vec<[f64; 2]>> = vec![Vec::new(); ring.fragments.len()];
-    let mut piece_covered: Vec<Vec<[f64; 2]>> = vec![Vec::new(); resolved.len()];
-    for (frag_index, fragment) in ring.fragments.iter().enumerate() {
-        let Some([f_lo, f_hi]) = fragment.range else {
-            return Ok(None);
-        };
-        let Some(frag_entity) = entities
-            .iter()
-            .find(|entity| entity.id() == &fragment.curve.entity)
-        else {
-            return Ok(None);
-        };
-        for (piece_index, (piece_entity, piece_span)) in resolved.iter().enumerate() {
-            let named = if fragment.coincident.is_empty() {
+    let Some(fragments) = ring
+        .fragments
+        .iter()
+        .map(|fragment| {
+            let range = fragment.range?;
+            let entity = entities
+                .iter()
+                .find(|entity| entity.id() == &fragment.curve.entity)?;
+            Some((fragment, entity, range))
+        })
+        .collect::<Option<Vec<_>>>()
+    else {
+        return Ok(None);
+    };
+    let covered = fragments_cover_pieces(
+        &fragments,
+        &resolved,
+        tolerance,
+        ctx,
+        |piece| *piece,
+        |fragment, (piece_entity, _)| {
+            if fragment.coincident.is_empty() {
                 fragment.curve.entity == *piece_entity.id()
             } else {
                 fragment.names_entity(piece_entity.id())
-            };
-            if !named {
-                continue;
             }
-            for overlap in coincident_interval_overlap(
-                frag_entity,
-                [f_lo, f_hi],
-                piece_entity,
-                *piece_span,
-                tolerance,
-                ctx,
-            )? {
-                frag_covered[frag_index].push(overlap.0);
-                piece_covered[piece_index].push(overlap.1);
-            }
-        }
-    }
-    let covered = frag_covered
-        .iter_mut()
-        .chain(&mut piece_covered)
-        .all(|spans| spans_cover(spans, [0.0, 1.0], COVERAGE_GAP_TOLERANCE));
+        },
+        |_, _, _| Ok(false),
+    )?;
     Ok(covered.then_some(PieceReading::CoincidentCircleAssumed))
+}
+
+fn charged_arrangement_nodes(
+    entities: &[SketchEntity],
+    members_len: usize,
+    target_len: usize,
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<PointGrid<Point2, 2>>, CodecError> {
+    if !entities
+        .len()
+        .checked_mul(entities.len())
+        .and_then(|count| count.checked_add(members_len.checked_mul(target_len)?))
+        .is_some_and(|count| work.arrangement.charge_by(count))
+    {
+        work.note(ProfileNotes::ARRANGEMENT_SKIPPED);
+        return Ok(None);
+    }
+    arrangement_nodes(entities, tolerance, ctx)
 }
 
 fn arrangement_nodes(
@@ -323,7 +325,13 @@ fn arrangement_nodes(
     }
     let mut met = Vec::new();
     for (index, left) in curves.iter().enumerate() {
-        for right in &curves[index + 1..] {
+        let Some(rest) = index
+            .checked_add(1_usize)
+            .and_then(|start| curves.get(start..))
+        else {
+            continue;
+        };
+        for right in rest {
             if !left.meet(right, tolerance, &mut met) {
                 return Ok(None);
             }
@@ -384,16 +392,9 @@ fn member_pieces(
     }) {
         return Ok(None);
     }
-    if !entities
-        .len()
-        .checked_mul(entities.len())
-        .and_then(|count| count.checked_add(members.len().checked_mul(boundary_len)?))
-        .is_some_and(|count| work.arrangement.charge_by(count))
-    {
-        work.note(ProfileNotes::ARRANGEMENT_SKIPPED);
-        return Ok(None);
-    }
-    let Some(nodes) = arrangement_nodes(entities, tolerance, ctx)? else {
+    let Some(nodes) =
+        charged_arrangement_nodes(entities, members.len(), boundary_len, tolerance, work, ctx)?
+    else {
         return Ok(None);
     };
     let mut pieces = Vec::new();
@@ -425,15 +426,13 @@ fn member_pieces(
                 }
                 None => None,
             };
-            let Some([start_angle, end_angle]) = piece else {
+            let Some(piece) = piece else {
                 return Ok(None);
             };
-            pieces.push(PlanarSegment::Arc {
-                center: center.get(),
-                radius: *radius,
-                start_angle,
-                end_angle,
-            });
+            let Some(segment) = curve_part(&entity.geometry, piece) else {
+                return Ok(None);
+            };
+            pieces.push(segment);
             continue;
         }
         let Some(span) = CurvePieces::of(entity, nodes.points(), tolerance)
@@ -441,22 +440,10 @@ fn member_pieces(
         else {
             return Ok(None);
         };
-        if let SketchGeometry::Curve(PlanarCurve::Arc { center, radius, .. }) = &entity.geometry {
-            pieces.push(PlanarSegment::Arc {
-                center: center.get(),
-                radius: *radius,
-                start_angle: span[0],
-                end_angle: span[1],
-            });
-        } else {
-            let Some(a) = sketch_geometry_point(&entity.geometry, span[0], ctx)? else {
-                return Ok(None);
-            };
-            let Some(b) = sketch_geometry_point(&entity.geometry, span[1], ctx)? else {
-                return Ok(None);
-            };
-            pieces.push(PlanarSegment::Line { start: a, end: b });
-        }
+        let Some(segment) = curve_part(&entity.geometry, span) else {
+            return Ok(None);
+        };
+        pieces.push(segment);
     }
     Ok(Some((pieces, reading)))
 }

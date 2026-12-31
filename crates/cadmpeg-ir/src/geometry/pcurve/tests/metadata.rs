@@ -7,7 +7,7 @@ use crate::geometry::pcurve::{
     admit_pcurve_fit_tolerance, admit_pcurve_parameter_range, PcurveGeneralForm, PcurveInlineForm,
     PcurveMetadata,
 };
-use crate::units::FiniteVector;
+use crate::scalar::FiniteVector;
 
 #[test]
 fn pcurve_metadata_preserves_directed_and_zero_width_ranges() {
@@ -27,7 +27,7 @@ fn pcurve_metadata_preserves_directed_and_zero_width_ranges() {
         assert_eq!(
             general
                 .parameter_range()
-                .map(crate::units::FiniteVector::get),
+                .map(crate::scalar::FiniteVector::get),
             Some(range)
         );
         assert_eq!(json::to_value(&general).unwrap(), wire);
@@ -126,7 +126,7 @@ fn pcurve_range_admission_and_mutation_reject_nonfinite_endpoints() {
     assert_eq!(
         general
             .parameter_range()
-            .map(crate::units::FiniteVector::get),
+            .map(crate::scalar::FiniteVector::get),
         Some([3.0, -2.0])
     );
     {

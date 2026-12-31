@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::{Cursor, MeshOperationFraming, MeshOperationRecords};
 use crate::layout::mesh_tessellate_operand as operand;
 use crate::layout::mesh_tessellate_scope_prefix as prefix;
@@ -39,18 +41,17 @@ impl MeshOperationRecords<'_> {
         ctx: &DecodeContext<'_>,
         index: u32,
     ) -> Result<Result<MeshTessellateScope, MeshOperationFraming>, CodecError> {
-        let record = match self.record(
+        self.decode_record(
             index,
-            "tessellate scope record",
-            SCOPE_TYPE_GUID,
-            SCOPE_BASE_TYPE_GUID,
-            "Fusion",
-            Some(SCOPE_TYPE_VERSION),
-        ) {
-            Ok(record) => record,
-            Err(error) => return Ok(Err(error)),
-        };
-        read_scope(ctx, record.window())
+            &super::RecordSpec {
+                label: "tessellate scope record",
+                type_guid: SCOPE_TYPE_GUID,
+                base_type_guid: SCOPE_BASE_TYPE_GUID,
+                module: "Fusion",
+                version: Some(SCOPE_TYPE_VERSION),
+            },
+            |record| read_scope(ctx, record.window()),
+        )
     }
 
     pub(crate) fn tessellate_operand(
@@ -95,10 +96,13 @@ pub(crate) fn read_scope(
     if bytes.get(prefix::FLAG) != Some(&prefix::FLAG_VALUE) {
         return Ok(Err(MeshOperationFraming("tessellate scope flag")));
     }
-    let mut cursor = Cursor {
+    let mut cursor = match Cursor::at(
         bytes,
-        at: prefix::EDGE_LENGTH_OWNER,
-        deviations: Vec::new(),
+        prefix::EDGE_LENGTH_OWNER,
+        "tessellate owner reference",
+    ) {
+        Ok(cursor) => cursor,
+        Err(error) => return Ok(Err(error)),
     };
     let mut parsed = MeshTessellateScope {
         owners: [None; 4],
@@ -116,7 +120,7 @@ pub(crate) fn read_scope(
                 Err(error) => return Ok(Err(error)),
             }
         }
-        if cursor.at != prefix::OPERAND_COUNT {
+        if cursor.view.position() != prefix::OPERAND_COUNT {
             return Ok(Err(MeshOperationFraming("tessellate owner reference")));
         }
         let declared = match cursor.u32("tessellate operand count") {
@@ -124,7 +128,7 @@ pub(crate) fn read_scope(
             Err(error) => return Ok(Err(error)),
         };
         parsed.operand_count = Some(declared);
-        let Some(count) = bounded_count(u64::from(declared), 1, bytes.len() - cursor.at) else {
+        let Some(count) = bounded_count(u64::from(declared), 1, cursor.view.remaining()) else {
             return Ok(Err(MeshOperationFraming("tessellate operand count")));
         };
         parsed.operands = ctx.alloc_filled_bounded(count, None, "F3D mesh tessellate operands")?;
@@ -167,13 +171,13 @@ pub(crate) fn read_operand(bytes: &[u8]) -> Result<MeshTessellateOperand, MeshOp
     if !zeros_in(bytes, operand::ZERO_RUN_10..operand::GROUP_REFERENCE) {
         return Err(MeshOperationFraming("tessellation operand prefix"));
     }
-    let mut cursor = Cursor {
+    let mut cursor = Cursor::at(
         bytes,
-        at: operand::GROUP_REFERENCE,
-        deviations: Vec::new(),
-    };
+        operand::GROUP_REFERENCE,
+        "tessellation operand group reference",
+    )?;
     let group = cursor.reference("tessellation operand group reference")?;
-    if cursor.at != operand::BODY_REFERENCE {
+    if cursor.view.position() != operand::BODY_REFERENCE {
         return Err(MeshOperationFraming("tessellation operand group reference"));
     }
     let body = cursor.reference("tessellation operand body reference")?;
@@ -191,7 +195,7 @@ pub(crate) fn read_operand(bytes: &[u8]) -> Result<MeshTessellateOperand, MeshOp
     Ok(MeshTessellateOperand {
         group,
         body,
-        end: cursor.at,
+        end: cursor.view.position(),
         deviations: cursor.deviations,
     })
 }

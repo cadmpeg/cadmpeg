@@ -230,14 +230,8 @@ fn append_generated_variable_blend_interp_value(bytes: &mut Vec<u8>) {
     for value in [0.5, 1.5, 0.25, 0.75] {
         t_dbl(bytes, value);
     }
-    bytes.push(0x13);
-    for value in [1.0f64, 2.0, 3.0] {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    bytes.push(0x14);
-    for value in [0.0f64, 0.0, 1.0] {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
+    t_pos(bytes, [1.0, 2.0, 3.0]);
+    t_vec(bytes, [0.0, 0.0, 1.0]);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

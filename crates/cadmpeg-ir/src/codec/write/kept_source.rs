@@ -12,7 +12,8 @@ use cadmpeg_core::CodecError;
 
 use super::target::ResolvedWrite;
 use super::{Consumption, EncodeInput, ExportBody};
-use crate::codec::{DecodeFailure, DecodeResult, Decoded, FormatId};
+use crate::codec::{DecodeFailure, DecodeResult, Decoded};
+use crate::ids::FormatId;
 use crate::report::strictness::Strictness;
 
 /// The source file that the fidelity of a document keeps.

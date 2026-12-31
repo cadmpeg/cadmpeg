@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `Vectorworks` `.vwx` document decode.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
@@ -8,11 +10,12 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::design::units::UnitSystem;
-use cadmpeg_ir::document::SourceMeta;
 use cadmpeg_ir::native::NativeToken;
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition};
+use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::up_axis::UpAxis;
+use cadmpeg_ir::ExternalDocument;
+use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{CadIr, SourceFidelity};
 use memchr::memmem;
 
@@ -45,7 +48,7 @@ const MAX_PARASOLID_HEADER_WINDOW: usize = 256;
 const PARASOLID_MAGIC: &[u8] = b"PS\x00\x00";
 const PARASOLID_TRANSMIT_MARKER: &[u8] = b"TRANSMIT FILE";
 const PARASOLID_SCHEMA_PREFIX: &[u8] = b"SCH_";
-const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+use cadmpeg_ir::assets::PNG_MAGIC as PNG_SIGNATURE;
 
 #[derive(Debug, Default)]
 struct PayloadInventory {
@@ -395,10 +398,14 @@ pub(crate) fn decode(
                             }
                         }
                         if entry.owner_layer_record.is_some() {
-                            linked_layer += 1;
+                            linked_layer = linked_layer.checked_add(1).ok_or_else(|| {
+                                CodecError::Malformed("linked layer counter overflow".into())
+                            })?;
                         }
                         if entry.owner_symdef_record.is_some() {
-                            linked_symdef += 1;
+                            linked_symdef = linked_symdef.checked_add(1).ok_or_else(|| {
+                                CodecError::Malformed("linked symdef counter overflow".into())
+                            })?;
                         }
                     }
                     if linked_layer > 0 {
@@ -447,10 +454,8 @@ pub(crate) fn decode(
                 }
                 solid_hints.extend(shapes_outcome.owner_hints);
                 transferred = solids_outcome.has_geometry
-                    || !ir.geometry.bodies.is_empty()
-                    || !ir.model.tessellations.is_empty()
-                    || !ir.geometry.surfaces.is_empty()
-                    || !ir.geometry.points.is_empty();
+                    || ir.has_transferred_geometry()
+                    || !ir.geometry.bodies.is_empty();
 
                 let structure_outcome = structure::decode_structure(
                     &StructureInputs {
@@ -515,9 +520,13 @@ pub(crate) fn decode(
                         solids_outcome.undecoded_parasolid_streams
                     )));
                 }
-                let unread_records = count_unread_records(&tree);
+                let unread_records = count_unread_records(&tree)?;
                 if !unread_records.is_empty() {
-                    let total: u64 = unread_records.values().sum();
+                    let total: u64 = unread_records.values().try_fold(0_u64, |acc, &n| {
+                        acc.checked_add(n).ok_or_else(|| {
+                            CodecError::Malformed("unread record total overflow".into())
+                        })
+                    })?;
                     let detail = unread_records
                         .iter()
                         .map(|(rt, n)| format!("{rt}={n}"))
@@ -549,9 +558,9 @@ pub(crate) fn decode(
     })
 }
 
-fn count_unread_records(tree: &RecordTree<'_>) -> BTreeMap<u8, u64> {
+fn count_unread_records(tree: &RecordTree<'_>) -> Result<BTreeMap<u8, u64>, CodecError> {
     use crate::records::kind;
-    let mut unread = BTreeMap::new();
+    let mut unread: BTreeMap<u8, u64> = BTreeMap::new();
     for rec in tree.iter() {
         let rt = rec.rec_type();
         let handled = matches!(
@@ -618,10 +627,13 @@ fn count_unread_records(tree: &RecordTree<'_>) -> BTreeMap<u8, u64> {
                 | kind::VIEWPORT
         );
         if !handled {
-            *unread.entry(rt).or_default() += 1;
+            let entry = unread.entry(rt).or_default();
+            *entry = entry
+                .checked_add(1)
+                .ok_or_else(|| CodecError::Malformed("unread record counter overflow".into()))?;
         }
     }
-    unread
+    Ok(unread)
 }
 
 fn inventory_payloads(
@@ -632,7 +644,7 @@ fn inventory_payloads(
     let ps_finder = memmem::Finder::new(PARASOLID_MAGIC);
     let transmit_finder = memmem::Finder::new(PARASOLID_TRANSMIT_MARKER);
     let schema_finder = memmem::Finder::new(PARASOLID_SCHEMA_PREFIX);
-    let png_finder = memmem::Finder::new(PNG_SIGNATURE);
+    let png_finder = memmem::Finder::new(&PNG_SIGNATURE);
 
     for rec in tree.iter() {
         let payload = rec.payload();

@@ -2,7 +2,7 @@
 use super::super::{
     direct_curve_parameter_near_point, map_nurbs_curve_parameter, nurbs_curve_parameter_near_point,
     nurbs_curve_parameter_near_point_with_nonnegative_tolerance, nurbs_curve_speed_bound,
-    nurbs_pcurve_contains_point, nurbs_surface_parameter_near_point,
+    nurbs_pcurve_contains_point, nurbs_surface_parameter_and_point_near_point,
 };
 use super::law_operand;
 use crate::eval::sweep_law::{scalar_sweep_law_differential, scalar_unary_sweep_law_differential};
@@ -30,12 +30,13 @@ fn numerical_followup_surface_projection_is_independent_of_scale() {
         )
         .unwrap();
         let target = Point3::new(0.3 * scale, 0.4 * scale, 0.);
-        let uv = nurbs_surface_parameter_near_point(
+        let uv = nurbs_surface_parameter_and_point_near_point(
             crate::eval::admission::EvaluationAdmission::Standard,
             &surface,
             target,
             Some(Point2::new(0., 0.)),
         )
+        .map(|found| found.map(|(uv, _)| uv))
         .expect("compute the NURBS surface parameter near point")
         .unwrap();
         assert!((uv.u - 0.3).abs() <= 8.0 * f64::EPSILON);

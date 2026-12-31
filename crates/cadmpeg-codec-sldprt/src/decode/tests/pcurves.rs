@@ -210,7 +210,7 @@ fn a_great_circle_pcurve_keeps_its_latitude_within_the_poles() {
                     .rem_euclid(std::f64::consts::TAU);
                 [start, start + sweep]
             },
-            cadmpeg_ir::units::FiniteVector::get,
+            cadmpeg_ir::scalar::FiniteVector::get,
         );
         for (parameter, vertex) in [
             (first, &edge.ends.as_ref().unwrap().start),
@@ -332,7 +332,7 @@ fn linear_nurbs_surface_boundary_gets_affine_line_pcurve() {
             .iter()
             .find(|edge| edge.id.as_str().ends_with("edge#41"))
             .and_then(cadmpeg_ir::topology::Edge::param_range)
-            .map(cadmpeg_ir::units::FiniteVector::get),
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([0.0, 1000.0])
     );
     assert!(cadmpeg_check::validate::validate_neutral(result.ir())
@@ -365,7 +365,7 @@ fn bounded_planar_line_pcurve_keeps_the_curve_parameterization() {
             .iter()
             .find(|edge| edge.id.as_str().ends_with("edge#41"))
             .and_then(cadmpeg_ir::topology::Edge::param_range)
-            .map(cadmpeg_ir::units::FiniteVector::get),
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([-500.0, 500.0])
     );
     assert!(cadmpeg_check::validate::validate_neutral(result.ir())
@@ -646,7 +646,8 @@ fn a_vertexless_b_curve_ring_edge_spans_its_knot_domain() {
         edge.ends.as_ref().unwrap().end
     );
     assert_eq!(
-        edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+        edge.param_range()
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([0.0, 4.0])
     );
 }

@@ -21,7 +21,7 @@ use std::num::{NonZeroU64, NonZeroUsize};
 
 use crate::brep::ShapePayloadMeta;
 use crate::native::{
-    malformed, parse_bool, properties_by_owner, ContainerNode,
+    malformed, properties_by_owner, property_bool_word, ContainerNode,
     CopyOnChangePolicy as NativeCopyOnChangePolicy, LinkArrayCardinality, LinkOccurrence,
     ObjectRecord, ProductNode, ProductNodeRecord, PropertyRecord,
 };
@@ -29,16 +29,16 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{
-    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
-};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::topology::Body;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::ExternalDocument;
 
 pub(crate) mod array_layout;
 pub(crate) mod copies;
+pub(crate) mod selections;
 
 // resource-cap: MAX_LINK_ARRAY_ELEMENTS = 2
 const MAX_LINK_ARRAY_ELEMENTS: usize = 1_000_000;
@@ -52,6 +52,7 @@ pub(crate) struct ProductNodes {
     pub(crate) deferred: Vec<Deferred>,
     pub(crate) mirrors: Vec<copies::ComponentMirror>,
     pub(crate) patterns: Vec<array_layout::CopyPattern>,
+    pub(crate) consumed_path_arrays: HashSet<String>,
 }
 
 pub(crate) struct UnresolvedLink {
@@ -76,7 +77,7 @@ enum Stored<'a, T> {
     Unreadable(&'a PropertyRecord, CodecError),
 }
 
-impl<T> Stored<'_, T> {
+impl<'a, T> Stored<'a, T> {
     fn read(self) -> Option<T> {
         match self {
             Self::Read(value) => Some(value),
@@ -84,29 +85,31 @@ impl<T> Stored<'_, T> {
         }
     }
 
-    fn reported(self, losses: &mut Vec<LossNote>) -> Result<Option<T>, CodecError> {
+    fn resolve(
+        self,
+        on_unreadable: impl FnOnce(&'a PropertyRecord, GivenUpRecord),
+    ) -> Result<Option<T>, CodecError> {
         match self {
             Self::Absent => Ok(None),
             Self::Read(value) => Ok(Some(value)),
             Self::Unreadable(property, error) => {
-                give_up(losses, property, error, None)?;
+                on_unreadable(property, given_up(property, error, None)?);
                 Ok(None)
             }
         }
     }
 
+    fn reported(self, losses: &mut Vec<LossNote>) -> Result<Option<T>, CodecError> {
+        self.resolve(|_, record| losses.push(record.loss()))
+    }
+
     fn deferred(self, deferred: &mut Vec<Deferred>) -> Result<Option<T>, CodecError> {
-        match self {
-            Self::Absent => Ok(None),
-            Self::Read(value) => Ok(Some(value)),
-            Self::Unreadable(property, error) => {
-                deferred.push(Deferred {
-                    object: property.owner.clone(),
-                    record: given_up(property, error, None)?,
-                });
-                Ok(None)
-            }
-        }
+        self.resolve(|property, record| {
+            deferred.push(Deferred {
+                object: property.owner.clone(),
+                record,
+            });
+        })
     }
 }
 
@@ -115,7 +118,7 @@ fn stored<'a, T>(
     name: &str,
     read: impl FnOnce(&'a PropertyRecord) -> Result<T, CodecError>,
 ) -> Stored<'a, T> {
-    let Some(property) = owned.iter().copied().find(|property| property.name == name) else {
+    let Some(property) = crate::native::property(owned, name) else {
         return Stored::Absent;
     };
     match read(property) {
@@ -146,10 +149,7 @@ pub(crate) fn stored_frame(
     owned: &[&PropertyRecord],
     name: &str,
 ) -> Result<Option<FiniteFrame>, CodecError> {
-    let property = owned
-        .iter()
-        .copied()
-        .find(|property| property.name == name && property.unreadable().is_none());
+    let property = crate::native::property(owned, name).filter(|p| p.unreadable().is_none());
     Ok(readable_property(losses, property, placement_matrix)?.flatten())
 }
 
@@ -244,17 +244,17 @@ pub(crate) fn transfer(
             (
                 linked_target(
                     &owned,
-                    ("LinkedObject", "App::PropertyXLink", "XLink"),
+                    ("LinkedObject", "App::PropertyXLink"),
                     &mut prototype_unreadable,
                 ),
                 linked_target(
                     &owned,
-                    ("LinkCopyOnChangeSource", "App::PropertyXLink", "XLink"),
+                    ("LinkCopyOnChangeSource", "App::PropertyXLink"),
                     &mut copy_unreadable,
                 ),
                 linked_target(
                     &owned,
-                    ("LinkCopyOnChangeGroup", "App::PropertyLink", "Link"),
+                    ("LinkCopyOnChangeGroup", "App::PropertyLink"),
                     &mut copy_unreadable,
                 ),
             )
@@ -275,7 +275,7 @@ pub(crate) fn transfer(
             membership.extend(copy_unreadable);
             dropped_links.push(DroppedLink {
                 object,
-                listed: match owned.iter().find(|property| property.name == "ElementList") {
+                listed: match crate::native::property(&owned, "ElementList") {
                     Some(property) => dropped_element_names(ctx, property)?,
                     None => Vec::new(),
                 },
@@ -398,9 +398,7 @@ pub(crate) fn transfer(
                             "LinkCopyOnChangeTouched",
                         ]
                         .into_iter()
-                        .find_map(|name| {
-                            owned.iter().copied().find(|property| property.name == name)
-                        });
+                        .find_map(|name| crate::native::property(&owned, name));
                         if let Some(property) = payload {
                             give_up(losses, property, malformed(error), None)?;
                         }
@@ -408,7 +406,11 @@ pub(crate) fn transfer(
                     }
                 };
                 ProductNode::Occurrence(Box::new(LinkOccurrence {
-                    members,
+                    container: ContainerNode {
+                        members,
+                        local_transform,
+                        placement_property,
+                    },
                     prototype: prototype_link
                         .as_ref()
                         .and_then(|link| link.object())
@@ -417,8 +419,6 @@ pub(crate) fn transfer(
                         .as_ref()
                         .and_then(|link| link.document())
                         .cloned(),
-                    local_transform,
-                    placement_property,
                     array: crate::native::LinkArray::new(
                         element_count,
                         element_transforms,
@@ -480,6 +480,7 @@ pub(crate) fn transfer(
         deferred,
         mirrors: Vec::new(),
         patterns: Vec::new(),
+        consumed_path_arrays: HashSet::new(),
     })
 }
 
@@ -534,7 +535,7 @@ fn drop_link_elements(
         elements.insert(object.id().as_str(), object);
         if let Some(owner) = by_owner
             .get(object.id().as_str())
-            .and_then(|owned| owned.iter().find(|property| property.name == "_LinkOwner"))
+            .and_then(|owned| crate::native::property(owned, "_LinkOwner"))
             .and_then(|property| link_owner(property).ok())
             .filter(|&owner| owner != 0)
         {
@@ -584,18 +585,18 @@ fn drop_link_elements(
 
 fn linked_target<'a>(
     owned: &[&'a PropertyRecord],
-    (name, expected_type, root): (&str, &str, &str),
+    (name, expected_type): (&str, &str),
     unreadable: &mut Vec<(&'a PropertyRecord, CodecError)>,
 ) -> Option<crate::native::LinkTarget> {
     sole(
         stored(owned, name, |property| {
-            let (expected_type, root) =
+            let expected_type =
                 if name == "LinkedObject" && property.type_name == "App::PropertyLink" {
-                    ("App::PropertyLink", "Link")
+                    "App::PropertyLink"
                 } else {
-                    (expected_type, root)
+                    expected_type
                 };
-            Ok(single_link(property, expected_type, root, name)?.cloned())
+            Ok(single_link(property, expected_type, name)?.cloned())
         }),
         unreadable,
     )
@@ -603,17 +604,9 @@ fn linked_target<'a>(
 }
 
 fn link_owner(property: &PropertyRecord) -> Result<i64, CodecError> {
-    let value = single_value(property, "App::PropertyInteger", "_LinkOwner", "Integer")?;
-    value
-        .attributes
-        .get("value")
-        .and_then(|value| value.parse().ok())
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "product property {} has no integer value",
-                property.id
-            ))
-        })
+    single_parsed_value(property, "App::PropertyInteger", "_LinkOwner", |raw| {
+        raw.parse().ok()
+    })
 }
 
 fn placement_value<T>(
@@ -748,6 +741,7 @@ pub(crate) struct Sources<'a> {
     pub(crate) payloads: &'a [ShapePayloadMeta],
     pub(crate) bodies: &'a [Body],
     pub(crate) tessellations: &'a [Tessellation],
+    pub(crate) selections: &'a HashMap<String, Option<selections::Content>>,
 }
 
 pub(crate) fn transfer_neutral(
@@ -928,6 +922,7 @@ pub(crate) fn definition_shape_owners<'a>(
         .collect())
 }
 
+/// Position residual (mm) and axis-matrix residual for matching object and body transforms.
 const EPS_RESIDUAL: f64 = 1.0e-9;
 const EPS_RESIDUAL_AXES: f64 = 1.0e-12;
 
@@ -946,6 +941,7 @@ fn project(
         payloads,
         bodies,
         tessellations,
+        selections,
     } = *sources;
     let records = nodes.records.as_slice();
     let properties_by_owner = properties_by_owner(properties);
@@ -955,10 +951,18 @@ fn project(
         object_by_id,
         datum_objects,
         link_objects,
-        objects: component_objects,
+        objects: mut component_objects,
         placed: mut placed_objects,
         link_prototypes,
     } = Components::new(records, joints, objects, &parent_map)?;
+    component_objects.extend(
+        records
+            .iter()
+            .filter(|record| selections.get(&record.object).is_some_and(Option::is_some))
+            .map(|record| record.object.as_str()),
+    );
+    component_objects.sort_unstable();
+    component_objects.dedup();
     let dropped_link =
         |object: &str| link_objects.contains(object) && !record_by_object.contains_key(object);
 
@@ -1157,6 +1161,25 @@ fn project(
         .copied()
         .collect::<HashSet<_>>();
     let content_cycles = content_cycle_nodes(&record_by_object, &shape_owners);
+    let array_objects = records
+        .iter()
+        .filter(|record| {
+            matches!(record.node, ProductNode::Occurrence(_))
+                && link_prototypes.contains(record.object.as_str())
+                && !shape_owners.contains(record.object.as_str())
+                && matches!(
+                    restored_cardinality(
+                        record,
+                        properties_by_owner
+                            .get(record.object.as_str())
+                            .map_or(&[][..], Vec::as_slice)
+                    ),
+                    LinkArrayCardinality::Elements(_)
+                )
+        })
+        .map(|record| record.object.as_str())
+        .collect::<HashSet<_>>();
+    placed_objects.extend(array_objects.iter().copied());
     let mut charged_links = HashSet::new();
     let mut transforms = HashMap::new();
     let mut occurrences = Vec::new();
@@ -1173,7 +1196,12 @@ fn project(
         let count = occurrence_count(record, cardinality)?.get();
         let is_array = matches!(cardinality, LinkArrayCardinality::Elements(_));
         let expanded = show_element(record, owned);
-        let listing = listing(record, &parent_map);
+        let grouped_array = array_objects.contains(record.object.as_str());
+        let listing = if grouped_array {
+            vec![Some(record.object.as_str())]
+        } else {
+            listing(record, &parent_map)
+        };
         if listing.is_empty() {
             continue;
         }
@@ -1182,9 +1210,10 @@ fn project(
             .local_transform()
             .map(FiniteFrame::transform)
             .or_else(|| placements_by_object.get(record.object.as_str()).copied())
-            .filter(|_| !is_product)
+            .filter(|_| !is_product && !grouped_array)
             .unwrap_or_default();
-        let record_unplaced = !is_product && unplaced.contains(record.object.as_str());
+        let record_unplaced =
+            !is_product && !grouped_array && unplaced.contains(record.object.as_str());
         let resolved = linked_prototype(
             ctx,
             record,
@@ -1199,6 +1228,7 @@ fn project(
                 shape_owners: &shape_owners,
                 objects: &object_by_id,
                 properties: &properties_by_owner,
+                selections,
             },
             &mut Links {
                 transforms: &mut transforms,
@@ -1289,7 +1319,11 @@ fn project(
                     Some(element_scale),
                     Prototype::At(prototype_transform),
                 ) => {
-                    let scale = link_scale_transform(record.scale().unwrap_or([1.0; 3]))?;
+                    let scale = link_scale_transform(if grouped_array {
+                        [1.0; 3]
+                    } else {
+                        record.scale().unwrap_or([1.0; 3])
+                    })?;
                     let element_scale = link_scale_transform(element_scale)?;
                     let composed = own_placement
                         .compose(scale)
@@ -1426,7 +1460,10 @@ fn project(
                 .filter(|value| !value.is_empty()),
             title: None,
             bom_properties,
-            bodies: definition_bodies,
+            bodies: selections
+                .get(object)
+                .and_then(Option::as_ref)
+                .map_or(definition_bodies, |content| content.bodies.clone()),
             native_ref: native_record_id((*object).to_owned()),
             storage: cadmpeg_ir::products::Storage::Embedded,
             occurrences: Vec::new(),
@@ -1463,7 +1500,7 @@ fn project(
         .filter(|object| placed_objects.contains(**object))
     {
         let unknown = unplaced.contains(*object);
-        let local_transform = (!unknown).then(|| {
+        let mut local_transform = (!unknown).then(|| {
             record_by_object
                 .get(*object)
                 .and_then(|record| record.local_transform())
@@ -1471,6 +1508,28 @@ fn project(
                 .or_else(|| placements_by_object.get(*object).copied())
                 .unwrap_or_default()
         });
+        if array_objects.contains(*object) {
+            let scale = record_by_object
+                .get(*object)
+                .and_then(|record| record.scale())
+                .unwrap_or([1.0; 3]);
+            if let Some(placement) = local_transform {
+                local_transform = match placement.compose(link_scale_transform(scale)?) {
+                    Ok(transform) => Some(transform),
+                    Err(error) => {
+                        deferred.push(Deferred {
+                            object: (*object).to_owned(),
+                            record: GivenUpRecord::new(
+                                Identity::try_from(*object).map_err(CodecError::malformed)?,
+                                Cause::Undecoded,
+                                format_args!("array placement and scale do not compose: {error}"),
+                            ),
+                        });
+                        None
+                    }
+                };
+            }
+        }
         for (position, container) in parent_map.containers(object).into_iter().enumerate() {
             let id = if position == 0 {
                 container_occurrence_id(object)?
@@ -1635,6 +1694,7 @@ struct Placements<'a> {
     shape_owners: &'a HashSet<&'a str>,
     objects: &'a HashMap<&'a str, &'a ObjectRecord>,
     properties: &'a HashMap<&'a str, Vec<&'a PropertyRecord>>,
+    selections: &'a HashMap<String, Option<selections::Content>>,
 }
 
 struct Links<'a> {
@@ -1719,6 +1779,22 @@ fn compose_prototype(
                 record.object
             )));
     }
+    if !cyclic && !record.linked_subelements().is_empty() {
+        resolved.object = placements
+            .selections
+            .get(&record.object)
+            .and_then(Option::as_ref)
+            .map(|_| record.object.clone());
+        if let Some(content) = placements
+            .selections
+            .get(&record.object)
+            .and_then(Option::as_ref)
+            .filter(|_| follows)
+        {
+            resolved.transform = Prototype::At(content.root);
+        }
+        return Ok(resolved);
+    }
     let mut nested = Prototype::At(Transform::identity());
     let mut scale = [1.0; 3];
     if let Some(target) = target {
@@ -1731,34 +1807,26 @@ fn compose_prototype(
                 restored_cardinality(target, owned),
                 LinkArrayCardinality::Elements(_)
             );
-        let unstated = if own_shape || cyclic {
-            None
-        } else if array {
-            Some("array link")
-        } else if target.linked_subelements().is_empty() {
-            None
-        } else {
-            Some("subelement link")
-        };
-        if let Some(kind) = unstated {
-            links
-                .losses
-                .push(FreecadLossCode::FeatureLinkContentUnresolved.note(format!(
-                    "link {} targets {kind} {prototype}; its target definition is retained, \
-                 and the content chain does not state its content",
-                    record.object
-                )));
+        let boundary = array
+            && !own_shape
+            && !cyclic
+            && !placements.content_cycles.contains(prototype)
+            && !placements.followed_cycles.contains(prototype);
+        if boundary {
+            scale = target.scale().unwrap_or([1.0; 3]);
         }
         // A cyclic chain is followed for its placement only, which ends at a link that does not
         // follow its linked object.
-        if matches!(target.node, ProductNode::Occurrence(_)) && !own_shape && (follows || !cyclic) {
+        if matches!(target.node, ProductNode::Occurrence(_))
+            && !own_shape
+            && !boundary
+            && (follows || !cyclic)
+        {
             let content = linked_prototype(ctx, target, records, placements, links)?;
             links.depth += 1;
             nested = content.transform;
-            if !cyclic && unstated.is_none() {
+            if !cyclic {
                 resolved.object = content.object;
-            }
-            if unstated.is_none() {
                 scale = target.scale().unwrap_or([1.0; 3]);
             }
             if target.external_document().is_some() {
@@ -1778,7 +1846,7 @@ fn compose_prototype(
                 record.object
             )));
     }
-    if !follows {
+    if !follows && cyclic {
         return Ok(resolved);
     }
     let nested = match nested {
@@ -1788,21 +1856,39 @@ fn compose_prototype(
             return Ok(resolved);
         }
     };
-    if let Some(owner) = placements.dropped_elements.get(prototype) {
-        resolved.transform = Prototype::Unknown(owner.clone());
-        return Ok(resolved);
-    }
-    if placements.unplaced.contains(prototype) {
-        resolved.transform = Prototype::Unknown(prototype.to_owned());
-        return Ok(resolved);
-    }
-    // The bodies of an own shape are in the frame of its root location, which `placed` holds.
-    let placement = target
-        .filter(|_| !own_shape)
-        .and_then(ProductNodeRecord::local_transform)
-        .map(FiniteFrame::transform)
-        .or_else(|| placements.placed.get(prototype).copied())
-        .unwrap_or_default();
+    // A link that does not follow its linked object leaves out that object's own placement
+    // only. The scale and the content placement of a linked link still apply.
+    let placement = if follows {
+        if let Some(owner) = placements.dropped_elements.get(prototype) {
+            resolved.transform = Prototype::Unknown(owner.clone());
+            return Ok(resolved);
+        }
+        if placements.unplaced.contains(prototype) {
+            resolved.transform = Prototype::Unknown(prototype.to_owned());
+            return Ok(resolved);
+        }
+        // The bodies of an own shape are in the frame of its root location, which `placed` holds.
+        target
+            .filter(|_| !own_shape)
+            .and_then(ProductNodeRecord::local_transform)
+            .map(FiniteFrame::transform)
+            .or_else(|| placements.placed.get(prototype).copied())
+            .unwrap_or_default()
+    } else {
+        let unread_scale = !own_shape
+            && placements.unplaced.contains(prototype)
+            && target.is_some_and(|target| target.scale().is_none())
+            && placements.properties.get(prototype).is_some_and(|owned| {
+                owned
+                    .iter()
+                    .any(|property| matches!(property.name.as_str(), "Scale" | "ScaleVector"))
+            });
+        if unread_scale {
+            resolved.transform = Prototype::Unknown(prototype.to_owned());
+            return Ok(resolved);
+        }
+        Transform::identity()
+    };
     resolved.transform = match placement
         .compose(link_scale_transform(scale)?)
         .and_then(|transform| transform.compose(nested))
@@ -1920,10 +2006,7 @@ impl<'a> ParentMap<'a> {
                     Some(ProductNode::Part(container)) => {
                         map.parts.insert(id);
                         (
-                            owned
-                                .iter()
-                                .copied()
-                                .find(|property| property.name == "Group"),
+                            crate::native::property(owned, "Group"),
                             container.members.iter().map(String::as_str).collect(),
                         )
                     }
@@ -2109,6 +2192,11 @@ pub(crate) fn link_occurrence_count(
     let properties_by_owner = properties_by_owner(properties);
     let element_objects = listed_link_element_objects(records, objects);
     let parent_map = ParentMap::new(records, objects, &properties_by_owner);
+    let targeted = records
+        .iter()
+        .filter(|record| record.external_document().is_none())
+        .filter_map(ProductNodeRecord::prototype)
+        .collect::<HashSet<_>>();
     let mut total = 0_u64;
     for record in records
         .iter()
@@ -2126,6 +2214,20 @@ pub(crate) fn link_occurrence_count(
                 .ok_or_else(|| {
                     CodecError::malformed("FCStd link occurrence count overflows u64")
                 })?;
+        let count = count
+            .checked_add(
+                if matches!(record.node, ProductNode::Occurrence(_))
+                    && targeted.contains(record.object.as_str())
+                    && matches!(cardinality, LinkArrayCardinality::Elements(_))
+                {
+                    cadmpeg_core::decode::u64_from_index(
+                        parent_map.containers(&record.object).len(),
+                    )
+                } else {
+                    0
+                },
+            )
+            .ok_or_else(|| CodecError::malformed("FCStd array container count overflows u64"))?;
         total = total
             .checked_add(count)
             .ok_or_else(|| CodecError::malformed("FCStd link occurrence count overflows u64"))?;
@@ -2149,68 +2251,64 @@ fn parse_placement_list(
     property: &PropertyRecord,
     entries: &BTreeMap<String, View<'_>>,
 ) -> Result<Vec<FiniteFrame>, CodecError> {
-    let Some(view) = side_bytes(
+    read_real_list::<7>(
         property,
         "App::PropertyPlacementList",
         "PlacementList",
         entries,
     )?
-    else {
-        return Ok(Vec::new());
-    };
-    real_list::read::<7>(view)
-        .map_err(|fault| CodecError::malformed(format_args!("PlacementList {fault}")))?
-        .iter()
-        .map(|values| {
-            placement_components(values.as_raw()).ok_or_else(|| {
-                CodecError::Malformed("PlacementList contains an invalid placement value".into())
-            })
+    .iter()
+    .map(|values| {
+        placement_components(values.as_raw()).ok_or_else(|| {
+            CodecError::Malformed("PlacementList contains an invalid placement value".into())
         })
-        .collect()
+    })
+    .collect()
 }
 
 pub(crate) fn parse_vector_list(
     property: &PropertyRecord,
     entries: &BTreeMap<String, View<'_>>,
-) -> Result<Vec<cadmpeg_ir::units::FiniteVector<3>>, CodecError> {
-    let Some(view) = side_bytes(property, "App::PropertyVectorList", "VectorList", entries)? else {
-        return Ok(Vec::new());
-    };
-    real_list::read(view)
-        .map_err(|fault| CodecError::malformed(format_args!("{} {fault}", property.name)))
+) -> Result<Vec<cadmpeg_ir::scalar::FiniteVector<3>>, CodecError> {
+    read_real_list(property, "App::PropertyVectorList", "VectorList", entries)
 }
 
-fn side_bytes<'a>(
+fn read_real_list<const N: usize>(
     property: &PropertyRecord,
     expected_type: &str,
     name: &str,
-    entries: &BTreeMap<String, View<'a>>,
-) -> Result<Option<View<'a>>, CodecError> {
+    entries: &BTreeMap<String, View<'_>>,
+) -> Result<Vec<cadmpeg_ir::scalar::FiniteVector<N>>, CodecError> {
     require_root(property, expected_type, name, name)?;
-    if property.side_entries().len() > 1 {
-        return Err(CodecError::malformed(format_args!(
-            "product property {} has multiple {name} side entries",
-            property.id
-        )));
-    }
-    let Some(entry) = property.side_entries().first() else {
-        return Ok(None);
-    };
-    let Some(view) = entries.get(entry).copied() else {
-        return Err(CodecError::malformed(format_args!(
-            "{property_id} references missing {entry}",
-            property_id = property.id
-        )));
-    };
-    Ok(Some(view))
+    real_list::read_property_list(property, |entry| entries.get(entry).copied()).map_err(|fault| {
+        match fault {
+            real_list::EntryReadFault::Multiple => CodecError::malformed(format_args!(
+                "product property {} has multiple {name} side entries",
+                property.id
+            )),
+            real_list::EntryReadFault::Missing(entry) => {
+                CodecError::malformed(format_args!("{} references missing {entry}", property.id))
+            }
+            real_list::EntryReadFault::Payload(fault) => {
+                CodecError::malformed(format_args!("{name} {fault}"))
+            }
+        }
+    })
 }
 
 fn single_link<'a>(
     property: &'a PropertyRecord,
     expected_type: &str,
-    root: &str,
     name: &str,
 ) -> Result<Option<&'a crate::native::LinkTarget>, CodecError> {
+    let root = crate::property_type::property_type(expected_type)
+        .and_then(|spec| spec.root)
+        .ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "product property {} has unsupported link type {expected_type} for {name}",
+                property.id
+            ))
+        })?;
     require_root(property, expected_type, name, root)?;
     if property.links().len() != 1 {
         return Err(CodecError::malformed(format_args!(
@@ -2255,12 +2353,7 @@ fn require_root(
         )));
     }
     if property.values().first().map(|value| value.tag.as_str()) != Some(root)
-        || property
-            .values()
-            .iter()
-            .filter(|value| value.tag == root)
-            .count()
-            != 1
+        || crate::facts::unrepeated(property, root).is_none()
     {
         return Err(CodecError::malformed(format_args!(
             "product property {} requires one {root} value for {name}",
@@ -2274,15 +2367,28 @@ fn single_value<'a>(
     property: &'a PropertyRecord,
     expected_type: &str,
     name: &str,
-    root: &str,
-) -> Result<&'a crate::native::ValueRecord, CodecError> {
-    require_root(property, expected_type, name, root)?;
-    property.sole_value(root).ok_or_else(|| {
+) -> Result<(&'static str, &'a crate::native::ValueRecord), CodecError> {
+    if property.type_name != expected_type {
+        return Err(CodecError::malformed(format_args!(
+            "product property {} has runtime type {}, expected {expected_type} for {name}",
+            property.id, property.type_name
+        )));
+    }
+    let root = crate::property_type::property_type(expected_type)
+        .and_then(|spec| spec.root)
+        .ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "product property {} has no root tag for {expected_type} ({name})",
+                property.id
+            ))
+        })?;
+    let value = property.sole_value(root).ok_or_else(|| {
         CodecError::malformed(format_args!(
-            "product property {} has multiple values for {name}",
+            "product property {} requires one {root} value for {name}",
             property.id
         ))
-    })
+    })?;
+    Ok((root, value))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -2306,7 +2412,7 @@ fn product_kind(kind: &str) -> Option<ProductKind> {
 }
 
 fn metadata_string(properties: &[&PropertyRecord], name: &str) -> Option<String> {
-    let property = properties.iter().find(|property| property.name == name)?;
+    let property = crate::native::property(properties, name)?;
     if property.type_name != "App::PropertyString" {
         return None;
     }
@@ -2314,41 +2420,38 @@ fn metadata_string(properties: &[&PropertyRecord], name: &str) -> Option<String>
     value.attributes.get("value").cloned()
 }
 
-fn bool_value(property: &PropertyRecord, name: &str) -> Result<bool, CodecError> {
-    let value = single_value(property, "App::PropertyBool", name, "Bool")?;
+pub(super) fn single_parsed_value<T>(
+    property: &PropertyRecord,
+    type_name: &str,
+    name: &str,
+    parse: impl FnOnce(&str) -> Option<T>,
+) -> Result<T, CodecError> {
+    let (tag, value) = single_value(property, type_name, name)?;
     let Some(value) = value.attributes.get("value") else {
         return Err(CodecError::malformed(format_args!(
-            "product property {} has no Bool value",
+            "product property {} has no {tag} value",
             property.id
         )));
     };
-    parse_bool(value).ok_or_else(|| {
+    parse(value).ok_or_else(|| {
         CodecError::malformed(format_args!(
-            "product property {} has an invalid Bool value",
+            "product property {} has an invalid {tag} value",
             property.id
         ))
     })
 }
 
+fn bool_value(property: &PropertyRecord, name: &str) -> Result<bool, CodecError> {
+    single_parsed_value(property, "App::PropertyBool", name, property_bool_word)
+}
+
 fn element_count(property: &PropertyRecord) -> Result<u64, CodecError> {
-    let value = single_value(
+    let value = single_parsed_value(
         property,
         "App::PropertyIntegerConstraint",
         "ElementCount",
-        "Integer",
+        |raw| raw.parse::<i64>().ok(),
     )?;
-    let Some(value) = value.attributes.get("value") else {
-        return Err(CodecError::malformed(format_args!(
-            "product property {} has no Integer value",
-            property.id
-        )));
-    };
-    let Ok(value) = value.parse::<i64>() else {
-        return Err(CodecError::malformed(format_args!(
-            "product property {} has an invalid Integer value",
-            property.id
-        )));
-    };
     let count = u64::try_from(value).map_err(|_| malformed("negative ElementCount"))?;
     if usize::try_from(count).map_or(true, |count| count > MAX_LINK_ARRAY_ELEMENTS) {
         return Err(CodecError::malformed(format_args!(
@@ -2361,14 +2464,14 @@ fn element_count(property: &PropertyRecord) -> Result<u64, CodecError> {
 
 fn copy_on_change_value(property: &PropertyRecord) -> Result<NativeCopyOnChangePolicy, CodecError> {
     let raw = Enumeration::of(property)
-        .and_then(|_| property.values()[0].attributes.get("value"))
+        .and_then(Enumeration::raw_index)
         .ok_or_else(|| {
             CodecError::malformed(format_args!(
                 "product property {} has no enumeration value",
                 property.id
             ))
         })?;
-    NativeCopyOnChangePolicy::from_raw(raw.clone()).map_err(CodecError::malformed)
+    NativeCopyOnChangePolicy::from_raw(raw.to_owned()).map_err(CodecError::malformed)
 }
 
 fn scale_property<'a>(
@@ -2389,14 +2492,15 @@ fn scale_property<'a>(
         return Stored::Read(vector);
     }
     match stored(owned, "Scale", |property| {
-        let value = single_value(property, "App::PropertyFloat", "Scale", "Float")?;
-        let Some(value) = value.attributes.get("value") else {
-            return Err(CodecError::malformed(format_args!(
-                "product property {} has no Float value",
+        single_parsed_value(property, "App::PropertyFloat", "Scale", |raw| {
+            crate::native::parse_finite(raw).and_then(FiniteReal::new)
+        })
+        .map_err(|_| {
+            CodecError::malformed(format_args!(
+                "product property {} has an invalid finite value for Scale",
                 property.id
-            )));
-        };
-        parse_finite(value, property, "Scale")
+            ))
+        })
     }) {
         Stored::Absent => Stored::Read(restore_uniform.then_some([FiniteReal::ONE; 3].into())),
         Stored::Read(value) => Stored::Read(Some([value; 3].into())),
@@ -2405,63 +2509,22 @@ fn scale_property<'a>(
 }
 
 fn vector_property(property: &PropertyRecord) -> Result<FiniteVector<3>, CodecError> {
-    let value = single_value(
-        property,
-        "App::PropertyVector",
-        "ScaleVector",
-        "PropertyVector",
-    )?;
-    let component = |name: &str| {
-        let Some(value) = value.attributes.get(name) else {
-            return Err(CodecError::malformed(format_args!(
-                "product property {} has no {name} vector component",
-                property.id
-            )));
-        };
-        parse_finite(value, property, "ScaleVector")
-    };
-    Ok([
-        component("valueX")?,
-        component("valueY")?,
-        component("valueZ")?,
-    ]
-    .into())
-}
-
-fn parse_finite(
-    value: &str,
-    property: &PropertyRecord,
-    name: &str,
-) -> Result<FiniteReal, CodecError> {
-    let Some(value) = value.parse::<f64>().ok().and_then(FiniteReal::new) else {
-        return Err(CodecError::malformed(format_args!(
-            "product property {} has an invalid finite value for {name}",
+    let (_, value) = single_value(property, "App::PropertyVector", "ScaleVector")?;
+    crate::facts::vector_value(value).ok_or_else(|| {
+        CodecError::malformed(format_args!(
+            "product property {} has an invalid finite value for ScaleVector",
             property.id
-        )));
-    };
-    Ok(value)
+        ))
+    })
 }
 
 fn bool_list(property: &PropertyRecord, name: &str) -> Result<Vec<bool>, CodecError> {
-    let value = single_value(property, "App::PropertyBoolList", name, "BoolList")?;
-    let Some(encoded) = value.attributes.get("value") else {
-        return Err(CodecError::malformed(format_args!(
-            "product property {} has no BoolList value",
-            property.id
-        )));
-    };
-    if encoded.bytes().any(|byte| !matches!(byte, b'0' | b'1')) {
-        return Err(CodecError::malformed(format_args!(
-            "product property {} has an invalid BoolList bit string",
-            property.id
-        )));
-    }
-    // FreeCAD writes the most-significant bit first: the rightmost source bit
-    // belongs to element zero. The raw XML remains on the property record;
-    // this projection follows the element order used by the other carriers.
-    let mut values = Vec::new();
-    values.extend(encoded.bytes().rev().map(|byte| byte == b'1'));
-    Ok(values)
+    single_parsed_value(property, "App::PropertyBoolList", name, |encoded| {
+        encoded
+            .bytes()
+            .all(|byte| matches!(byte, b'0' | b'1'))
+            .then(|| encoded.bytes().rev().map(|byte| byte == b'1').collect())
+    })
 }
 
 pub(crate) fn product_cycle_nodes<'a>(

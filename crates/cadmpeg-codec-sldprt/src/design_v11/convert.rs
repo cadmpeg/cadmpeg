@@ -17,7 +17,7 @@ use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::names::{NameKind, NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::sheet_metal::{
-    BendSpec, Convert, ConvertBend, ConvertFrom, RadiusSide, SheetMetal, SheetMetalKind,
+    BendSpec, Convert, ConvertBend, ConvertFrom, RadiusSide, SheetMetalKind,
 };
 use cadmpeg_ir::design::selection::{
     Anchor, Members, NativeOwner, PickTarget, Picked, Picks, RuleTerm, SelectionRule, SetSelection,
@@ -46,15 +46,10 @@ pub(super) fn project(
 ) -> Converted {
     let mut out = Converted::default();
     for conversion in conversions {
-        let Some(feature) = features.iter_mut().find(|feature| {
-            feature
-                .native_ref
-                .as_ref()
-                .map(cadmpeg_ir::ids::Identity::as_str)
-                == Some(conversion.feature.as_str())
-        }) else {
+        let Some(at) = super::sheet_metal::position(features, conversion.feature.as_str()) else {
             continue;
         };
+        let feature = &mut features[at];
         if !matches!(
             feature.definition.operation,
             FeatureOperation::Native { .. }
@@ -71,9 +66,10 @@ pub(super) fn project(
                 if let Some(radius) = radius {
                     out.bound.push((radius, Quantity::LENGTH));
                 }
-                feature.definition.operation = FeatureOperation::SheetMetal(Box::new(
-                    SheetMetal::new(SheetMetalKind::Convert(convert)),
-                ));
+                super::sheet_metal::restate_native(
+                    &mut feature.definition.operation,
+                    SheetMetalKind::Convert(convert),
+                );
                 feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
                 out.unstated.push(feature.id.clone());
             }

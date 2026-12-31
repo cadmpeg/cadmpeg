@@ -55,6 +55,7 @@ fn project_spatial_dimension_constraints(
         spatial_entities,
         EPS_DIMENSION_PROJECTION_LINEAR,
     )
+    .constraints
 }
 
 fn presentation_frame(
@@ -141,6 +142,8 @@ fn millimetre_parameter(
 mod numerical_ranges;
 
 mod container_companions;
+mod frames_outside_payloads;
+mod spatial_typed_frames;
 mod typed_frames;
 
 pub(super) fn sketch_entity(
@@ -162,8 +165,8 @@ pub(super) fn ellipse(
         id,
         crate::design::sketches::SketchGeometry::Curve(
             cadmpeg_ir::design::ops::sketch::PlanarCurve::Ellipse {
-                center: cadmpeg_ir::units::FinitePoint2::new(center).unwrap(),
-                major: cadmpeg_ir::units::UnitVector2::new([1.0, 0.0]).unwrap(),
+                center: cadmpeg_ir::scalar::FinitePoint2::new(center).unwrap(),
+                major: cadmpeg_ir::scalar::UnitVector2::new([1.0, 0.0]).unwrap(),
                 radii: [
                     cadmpeg_ir::scalar::PositiveLength::new(4.0).unwrap(),
                     cadmpeg_ir::scalar::PositiveLength::new(2.0).unwrap(),

@@ -2,28 +2,45 @@
 //! Read-only decoder for `AutoCAD` DWG drawing files (`.dwg`) into
 //! [`cadmpeg_ir::CadIr`].
 //!
-//! [`DwgCodec`] detects `AutoCAD` R13 through R2018+ DWG headers (`AC1012`
-//! through `AC1032`), inspects section locators and paged section directories
-//! (including R2004/R2010/R2013/R2018 masked headers and R2007 Reed-Solomon
-//! system pages), extracts preview and summary/application metadata under
-//! decode resource ceilings, and reports pending object database and embedded
-//! ACIS data-storage decoding as explicit losses.
+//! [`DwgCodec`] detects `AutoCAD` pre-R13 legacy drawings (`AC1.40`, `AC2.10`,
+//! `AC1003`, `AC1004`, `AC1006`, `AC1009`) and R13 through R2018+ DWG headers
+//! (`AC1012` through `AC1032`), opens legacy fixed-table and R13+ flat, paged,
+//! and Reed-Solomon containers, reads header variables, tables, classes, handle
+//! maps (with second-header fallback on R13–R2000), framed object records, and
+//! `AcDb:AcDsPrototype_1b` storage into a unified drawing database, and maps
+//! geometry, solids, structure, annotations, appearances, media, and proxies
+//! into neutral CADIR with explicit losses for unread or unmapped records.
 //!
 //! <!-- generated: capability dwg -->
-//! Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#autocad-dwg)).
+//! Support: L3 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#autocad-dwg)).
 //! <!-- /generated: capability dwg -->
 
+mod acds;
+mod bits;
 mod checksum;
 mod compress;
 mod container;
+mod database;
 mod decode;
 mod dialect;
+mod dispatch;
+mod entities;
+mod ids;
+mod legacy;
+mod looks;
 mod loss;
 mod metadata;
+mod model;
+mod owners;
+mod proxy;
+mod record;
+mod space;
+mod structure;
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
+use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded};
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::ContainerSummary;
 
@@ -39,7 +56,7 @@ impl CodecBackend for DwgCodec {
         _ctx: &DecodeContext<'_>,
         prefix: View<'_>,
     ) -> Result<Confidence, CodecError> {
-        Ok(container::detect(prefix))
+        Ok(decode::detect(prefix))
     }
 
     fn inspect_impl(
@@ -47,19 +64,21 @@ impl CodecBackend for DwgCodec {
         ctx: &DecodeContext<'_>,
         root: View<'_>,
     ) -> Result<ContainerSummary, CodecError> {
-        container::summary(ctx, root)
+        decode::inspect(ctx, root)
     }
 
     fn decode_impl(
         &self,
         ctx: &DecodeContext<'_>,
-        _token: NativeToken,
+        token: NativeToken,
         root: View<'_>,
     ) -> Result<Decoded, CodecError> {
-        decode::decode(ctx, root)
+        decode::decode(ctx, token, root)
     }
 }
 
+#[cfg(test)]
+mod golden_tests;
 #[cfg(test)]
 mod integration_tests;
 #[cfg(test)]

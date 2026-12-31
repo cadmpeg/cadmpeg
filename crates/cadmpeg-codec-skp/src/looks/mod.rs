@@ -3,6 +3,8 @@
 //! bindings, per-face UV placements, tag colours/line styles, and viewport
 //! styles from [`SkpModel`] into CADIR.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod materials;
 mod styles;
 
@@ -11,7 +13,8 @@ use std::io::{self, Write};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ResourceDimension};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::appearance::{AppearanceBinding, AppearancePrecedence, AppearanceTarget};
+use cadmpeg_ir::appearance::{AppearanceBinding, AppearanceTarget};
+use cadmpeg_ir::design::configuration::AppearancePrecedence;
 use cadmpeg_ir::ids::{AppearanceId, Identity, IdentityError, NativeId};
 use cadmpeg_ir::native::{NativeRecord, NativeToken};
 use cadmpeg_ir::report::loss::LossNote;

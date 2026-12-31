@@ -32,7 +32,7 @@ fn fixtures() -> Vec<(String, Vec<u8>)> {
     fixtures
 }
 
-fn shape_entries(bytes: &[u8]) -> Vec<(String, usize)> {
+fn stored_entries(bytes: &[u8]) -> Vec<(String, usize)> {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, root) = DecodeContext::from_root_bytes(bytes, &arena, &policy).unwrap();
@@ -40,17 +40,22 @@ fn shape_entries(bytes: &[u8]) -> Vec<(String, usize)> {
     snapshot
         .entries()
         .iter()
-        .filter(|entry| {
-            std::path::Path::new(&entry.name)
-                .extension()
-                .is_some_and(|extension| extension.eq_ignore_ascii_case("brp"))
-        })
         .filter_map(|entry| {
             let range = entry.stored_range().ok()?;
             (range.end > range.start)
                 .then(|| (entry.name.clone(), usize::try_from(range.start).unwrap()))
         })
         .collect()
+}
+
+fn shape_entries(bytes: &[u8]) -> Vec<(String, usize)> {
+    let mut entries = stored_entries(bytes);
+    entries.retain(|(name, _)| {
+        std::path::Path::new(name)
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("brp"))
+    });
+    entries
 }
 
 fn objects(ir: &cadmpeg_ir::CadIr) -> Vec<ObjectRecord> {
@@ -107,8 +112,8 @@ fn unreadable_messages(result: &cadmpeg_ir::DecodeResult) -> Vec<String> {
         .collect()
 }
 
-fn corrupt(original: &[u8], entries: &[&str]) -> Vec<u8> {
-    let payloads = shape_entries(original);
+pub(super) fn corrupt(original: &[u8], entries: &[&str]) -> Vec<u8> {
+    let payloads = stored_entries(original);
     let mut changed = original.to_vec();
     for entry in entries {
         let (_, payload) = payloads

@@ -6,6 +6,8 @@
 //! `0x48`-byte header in format versions `195`/`199` or the `0x50`-byte header
 //! in format versions `203..=232`).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{utf16le, utf16le_units, View};
 
 /// Common payload-relative offset of the 2D plan bounding box
@@ -234,9 +236,9 @@ impl BBox2 {
     /// Empty containers store `[-f64::MAX, f64::MAX, f64::MAX, -f64::MAX]`.
     pub(super) fn read(payload: &[u8]) -> Option<Self> {
         let top = View::f64_le_at(payload, BBOX_OFF)?;
-        let left = View::f64_le_at(payload, BBOX_OFF + 8)?;
-        let bottom = View::f64_le_at(payload, BBOX_OFF + 16)?;
-        let right = View::f64_le_at(payload, BBOX_OFF + 24)?;
+        let left = View::f64_le_at(payload, BBOX_OFF.checked_add(8)?)?;
+        let bottom = View::f64_le_at(payload, BBOX_OFF.checked_add(16)?)?;
+        let right = View::f64_le_at(payload, BBOX_OFF.checked_add(24)?)?;
         if !top.is_finite() || !left.is_finite() || !bottom.is_finite() || !right.is_finite() {
             return None;
         }
@@ -270,7 +272,8 @@ impl BBox2 {
 pub(super) fn matrix3_at(payload: &[u8], off: usize) -> Option<[f64; 9]> {
     let mut out = [0.0; 9];
     for (i, slot) in out.iter_mut().enumerate() {
-        let v = View::f64_le_at(payload, off + i * 8)?;
+        let field_off = off.checked_add(i.checked_mul(8)?)?;
+        let v = View::f64_le_at(payload, field_off)?;
         if !v.is_finite() {
             return None;
         }
@@ -281,26 +284,21 @@ pub(super) fn matrix3_at(payload: &[u8], off: usize) -> Option<[f64; 9]> {
 
 /// Whether `m` (row-major 3x3) is orthonormal within `1e-4`.
 pub(super) fn is_orthonormal(m: [f64; 9]) -> bool {
-    let rows = [[m[0], m[1], m[2]], [m[3], m[4], m[5]], [m[6], m[7], m[8]]];
-    for i in 0..3 {
-        let norm2 = rows[i][0] * rows[i][0] + rows[i][1] * rows[i][1] + rows[i][2] * rows[i][2];
-        if (norm2 - 1.0).abs() > 1.0e-4 {
-            return false;
-        }
-        for j in (i + 1)..3 {
-            let dot = rows[i][0] * rows[j][0] + rows[i][1] * rows[j][1] + rows[i][2] * rows[j][2];
-            if dot.abs() > 1.0e-4 {
-                return false;
-            }
-        }
-    }
-    true
+    cadmpeg_ir::transform::Transform::affine([
+        [m[0], m[1], m[2], 0.0],
+        [m[3], m[4], m[5], 0.0],
+        [m[6], m[7], m[8], 0.0],
+    ])
+    .is_some_and(|transform| transform.rigid_deviation() <= 1.0e-4)
 }
 
 /// Decode a NUL-terminated UTF-16LE string from a fixed-capacity slot,
 /// rejecting control characters below `0x20` (other than empty).
 pub(super) fn decode_utf16le_cstr_printable(bytes: &[u8]) -> Option<String> {
-    let end = utf16le_units(bytes).take_while(|unit| *unit != 0).count() * 2;
+    let end = utf16le_units(bytes)
+        .take_while(|unit| *unit != 0)
+        .count()
+        .checked_mul(2)?;
     let text = utf16le(bytes.get(..end)?)?;
     if text.chars().any(|character| character < ' ') {
         return None;
@@ -309,26 +307,15 @@ pub(super) fn decode_utf16le_cstr_printable(bytes: &[u8]) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
-/// Identify PNG or JPEG image bytes by magic prefix.
-pub(super) fn image_media_type(bytes: &[u8]) -> Option<&'static str> {
-    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        Some("image/png")
-    } else if bytes.starts_with(b"\xff\xd8\xff") {
-        Some("image/jpeg")
-    } else {
-        None
-    }
-}
-
 /// Check if an optional 16-byte `dexa` metadata header sits at `start`,
 /// returning the adjusted image byte start offset.
 pub(super) fn skip_dexa_prefix(payload: &[u8], start: usize) -> usize {
-    if start + 16 <= payload.len()
-        && &payload[start..start + 4] == b"\x00\x00\x00\x0c"
-        && &payload[start + 4..start + 8] == b"dexa"
-    {
-        start + 16
-    } else {
-        start
-    }
+    start
+        .checked_add(16)
+        .filter(|&end| {
+            payload
+                .get(start..end)
+                .is_some_and(|header| header.starts_with(b"\x00\x00\x00\x0cdexa"))
+        })
+        .unwrap_or(start)
 }

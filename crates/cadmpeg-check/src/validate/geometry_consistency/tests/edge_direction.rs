@@ -103,3 +103,45 @@ fn a_rangeless_edge_on_part_of_its_curve_has_no_direction_finding() {
     });
     assert_eq!(against_curve_findings(&ir), 0);
 }
+
+#[test]
+fn a_vertexless_edge_on_a_placed_open_carrier_is_flagged() {
+    use cadmpeg_ir::geometry::analytic::LineCurve;
+    use cadmpeg_ir::geometry::PlacedCurve;
+    use cadmpeg_ir::math::Vector3;
+    use cadmpeg_ir::transform::Transform;
+
+    let mut ir = unit_cube().expect("valid unit cube fixture");
+    let curve_id = ir.geometry.edges[0].curve().cloned().expect("edge curve");
+    let curve = ir
+        .geometry
+        .curves
+        .iter_mut()
+        .find(|curve| curve.id == curve_id)
+        .expect("edge curve");
+    let line = SolvedCurveGeometry::Line(
+        LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)).expect("line"),
+    );
+    let placement = Transform::affine([
+        [1.0, 0.0, 0.0, 1.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ])
+    .expect("placement");
+    curve.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Transformed(
+        PlacedCurve::try_new(Box::new(line), placement).expect("placed curve"),
+    ));
+    curve.parameter_range = None;
+    ir.geometry.edges[0].ends = None;
+    ir.geometry.edges[0].set_param_range(None);
+    let report = validate_neutral(&ir).expect("validate the neutral model");
+    assert!(
+        report.findings.iter().any(|finding| {
+            finding.check == Check::GeometricConsistency
+                && finding.entity.as_deref() == Some(ir.geometry.edges[0].id.as_str())
+                && finding.rule.as_str() == "geometry_consistency.edge-no-vertex-lies-open-carrier"
+        }),
+        "expected open-carrier finding on placed line edge, got: {:?}",
+        report.findings
+    );
+}

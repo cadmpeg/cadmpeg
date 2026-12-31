@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bind axial assembly operand targets and joint-origin frames from assemblies.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::combine::{take_external_reference_identity, take_external_selector_head};
+use super::component_constructions::component_insert_is_active;
 use super::shared_frames::exact_indexed_header_at;
 use super::shared_frames::exact_same_segment_record_reference;
 use super::shared_frames::marked_record_reference;
@@ -195,6 +197,7 @@ pub(super) fn bind_axial_assembly_operand_targets(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scopes: &mut [DesignParameterScope],
+    losses: &mut Vec<LossNote>,
 ) {
     let mut bindings = Vec::new();
     for (ordinal, scope) in scopes.iter().enumerate() {
@@ -209,16 +212,22 @@ pub(super) fn bind_axial_assembly_operand_targets(
         else {
             continue;
         };
-        let Some(first) =
+        let Some((first, first_chosen)) =
             exact_assembly_axial_operand_target(bytes, records, scope, &frames[0], scopes)
         else {
             continue;
         };
-        let Some(second) =
+        let Some((second, second_chosen)) =
             exact_assembly_axial_operand_target(bytes, records, scope, &frames[1], scopes)
         else {
             continue;
         };
+        if first_chosen || second_chosen {
+            losses.push(F3dLossCode::AssemblyConnectorOperandsAssumed.note(format!(
+                "{}: the role of a joint operand does not decide its Component Insert; the operand is assumed to be the occurrence of the one insert that carries the role or, of several, of the one that is neither suppressed nor rolled back (open item DR-4567)",
+                scope.id
+            )));
+        }
 
         bindings.push((
             ordinal,
@@ -256,17 +265,27 @@ struct ExactIndexedRecordPair {
     paired_byte_offset: usize,
 }
 
+/// Whether `scope` is a Component Insert whose role is not read.
+fn carries_unread_role(scope: &DesignParameterScope) -> bool {
+    scope.kind() == scope::DesignFeatureKind::ComponentInsert
+        && scope.component_insert_construction().is_none()
+}
+
+/// The target of one operand of `assembly`, with whether it is assumed: it is
+/// the one active insert among several of its role, or an insert that is not
+/// active beside one whose role is not read.
 fn exact_assembly_axial_operand_target(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     assembly: &DesignParameterScope,
     frame: &DesignAssemblyOperandFrame,
     scopes: &[DesignParameterScope],
-) -> Option<DesignAssemblyAxialOperandTarget> {
+) -> Option<(DesignAssemblyAxialOperandTarget, bool)> {
+    let mut chosen = false;
     let component = exact_assembly_axial_component_operand(bytes, records, assembly, frame)
         .and_then(|component| {
             let role = &component.selectors[0].occurrence_role;
-            let component_insert = sole(scopes.iter().filter(|scope| {
+            let carries_role = |scope: &&DesignParameterScope| {
                 scope.kind() == scope::DesignFeatureKind::ComponentInsert
                     && scope
                         .component_insert_construction()
@@ -275,7 +294,17 @@ fn exact_assembly_axial_operand_target(
                                 .neutron_role
                                 .eq_ignore_ascii_case(role.as_str())
                         })
-            }))?;
+            };
+            let inserts = || scopes.iter().filter(carries_role);
+            let active =
+                |insert: &DesignParameterScope| component_insert_is_active(bytes, records, insert);
+            let component_insert = if let Some(insert) = sole(inserts()) {
+                chosen = scopes.iter().any(carries_unread_role) && !active(insert);
+                insert
+            } else {
+                chosen = true;
+                sole(inserts().filter(|insert| active(insert)))?
+            };
             Some(
                 DesignAssemblyAxialOperandTarget::ComponentInsertOccurrence {
                     component_insert_scope_record_index: component_insert.record_index,
@@ -307,7 +336,8 @@ fn exact_assembly_axial_operand_target(
         _ => None,
     };
     match (component, root) {
-        (Some(target), None) | (None, Some(target)) => Some(target),
+        (Some(target), None) => Some((target, chosen)),
+        (None, Some(target)) => Some((target, false)),
         _ => None,
     }
 }
@@ -581,25 +611,29 @@ fn exact_single_joint_origin_frame(
     }
     let start = usize::try_from(scope.byte_offset()).ok()?;
     if usize::try_from(scope.paired_byte_offset()).ok()? != start.checked_add(604)?
-        || bytes.get(start + 11..start + 24)? != [0; 13]
-        || bytes.get(start + 29..start + 36)? != [0; 7]
-        || bytes.get(start + 169..start + 175)? != [0; 6]
-        || View::u32_le_at(bytes, start + 175)? != 1
+        || bytes.get(start.checked_add(11)?..start.checked_add(24)?)? != [0; 13]
+        || bytes.get(start.checked_add(29)?..start.checked_add(36)?)? != [0; 7]
+        || bytes.get(start.checked_add(169)?..start.checked_add(175)?)? != [0; 6]
+        || View::u32_le_at(bytes, start.checked_add(175)?)? != 1
     {
         return None;
     }
-    let reference_record_index = marked_record_reference(bytes, start + 24)?;
-    let joint_origin_record_index = marked_record_reference(bytes, start + 164)?;
+    let reference_record_index = marked_record_reference(bytes, start.checked_add(24)?)?;
+    let joint_origin_record_index = marked_record_reference(bytes, start.checked_add(164)?)?;
     if reference_record_index == joint_origin_record_index {
         return None;
     }
-    let transform = rigid_transform_at(bytes, start + 36)?;
+    let transform_at = start.checked_add(36)?;
+    let transform = rigid_transform_at(bytes, transform_at)?;
     Some((
         joint_origin_record_index,
         ScopePlacementFrame {
             transform,
-            transform_offset: u64::try_from(start + 36).ok()?,
-            reference: Some((reference_record_index, u64::try_from(start + 25).ok()?)),
+            transform_offset: u64::try_from(transform_at).ok()?,
+            reference: Some((
+                reference_record_index,
+                u64::try_from(start.checked_add(25)?).ok()?,
+            )),
         },
     ))
 }

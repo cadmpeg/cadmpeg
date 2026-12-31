@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //! NURBS surface boundaries and extrusion-plane generator curves.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::lane_refusal::JoinedLaneRecords;
 use crate::vecmath::normalize;
-use cadmpeg_ir::geometry::{
-    nurbs::{
-        sameness::ParameterRelation, NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface,
-        SurfaceParameterAxis,
-    },
-    CurveGeometry, SolvedCurveGeometry,
+use cadmpeg_ir::geometry::nurbs::{
+    NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, SurfaceParameterAxis,
 };
+use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::topology::sameness::ParameterRelation;
 use cadmpeg_ir::topology::Sense;
-use cadmpeg_ir::units::FinitePoint3;
 
 use crate::decode::quadratic::{real_roots, Coefficient};
 use crate::plane::PlaneEquation;
@@ -23,19 +23,6 @@ const EPS_BOUNDARY_EXTENT: f64 = 1.0e-9;
 const EPS_WEIGHT_SYMMETRY: f64 = 1.0e-12;
 const EPS_SPLINE_AGREEMENT: f64 = 1.0e-12;
 const EPS_ENDPOINT_AGREEMENT: f64 = 1.0e-12;
-
-fn report_cubic_generator_loss(
-    surface_id: u32,
-    refused: &[String],
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) {
-    let message = format!(
-        "VisibGeom surface row {surface_id} states no cubic-extrusion plane generator \
-     carrier: {}",
-        JoinedLaneRecords(refused)
-    );
-    losses.push(crate::loss::CreoLossCode::NurbsBoundaryCarrierUnresolved.note(message));
-}
 
 struct NurbsSurfaceBoundary {
     curve: NurbsCurve,
@@ -59,13 +46,30 @@ fn nurbs_surface_boundaries(nurbs: &NurbsSurface) -> Vec<NurbsSurfaceBoundary> {
         return Vec::new();
     }
     let (u_count, v_count) = (nurbs.u_count(), nurbs.v_count());
-    let u_row = |u: usize| (0..v_count).map(|v| u * v_count + v).collect();
-    let v_row = |v: usize| (0..u_count).map(|u| u * v_count + v).collect();
+    let (Some(last_u), Some(last_v)) = (u_count.checked_sub(1), v_count.checked_sub(1)) else {
+        return Vec::new();
+    };
+    let u_row = |u: usize| {
+        let base = u.checked_mul(v_count)?;
+        (0..v_count)
+            .map(|v| base.checked_add(v))
+            .collect::<Option<Vec<_>>>()
+    };
+    let v_row = |v: usize| {
+        (0..u_count)
+            .map(|u| u.checked_mul(v_count)?.checked_add(v))
+            .collect::<Option<Vec<_>>>()
+    };
+    let (Some(u_first), Some(u_last), Some(v_first), Some(v_last)) =
+        (u_row(0), u_row(last_u), v_row(0), v_row(last_v))
+    else {
+        return Vec::new();
+    };
     [
-        (SurfaceParameterAxis::U, false, u_row(0)),
-        (SurfaceParameterAxis::U, true, u_row(u_count - 1)),
-        (SurfaceParameterAxis::V, false, v_row(0)),
-        (SurfaceParameterAxis::V, true, v_row(v_count - 1)),
+        (SurfaceParameterAxis::U, false, u_first),
+        (SurfaceParameterAxis::U, true, u_last),
+        (SurfaceParameterAxis::V, false, v_first),
+        (SurfaceParameterAxis::V, true, v_last),
     ]
     .into_iter()
     .filter_map(|(fixed, upper, control_indices)| {
@@ -120,10 +124,12 @@ pub(in super::super) fn nurbs_plane_boundary_curve(
         .then_some(())?;
     let v_count = nurbs.v_count();
     (v_count > 0).then_some(())?;
-    let mut candidates = boundaries.into_iter().filter(|boundary| {
+    let candidates = boundaries.into_iter().filter(|boundary| {
         boundary.control_indices.iter().all(|index| {
-            nurbs
-                .pole(*index / v_count, *index % v_count)
+            index
+                .checked_div(v_count)
+                .zip(index.checked_rem(v_count))
+                .and_then(|(u, v)| nurbs.pole(u, v))
                 .is_some_and(|point| signed_distance(&point).abs() <= tolerance)
         }) && {
             let outside = || {
@@ -137,8 +143,7 @@ pub(in super::super) fn nurbs_plane_boundary_curve(
                     || outside().all(|distance| distance < -tolerance))
         }
     });
-    let boundary = candidates.next()?;
-    candidates.next().is_none().then_some(())?;
+    let boundary = cadmpeg_core::decode::exactly_one(candidates)?;
     Some(CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
         boundary.curve,
     )))
@@ -229,8 +234,8 @@ fn generator_separates_control_nets(
         let offset = offset(&point);
         let angle = dot(second_axis, offset).atan2(dot(first_axis, offset));
         [
-            (angle + std::f64::consts::FRAC_PI_2).rem_euclid(std::f64::consts::TAU),
-            (angle - std::f64::consts::FRAC_PI_2).rem_euclid(std::f64::consts::TAU),
+            f64::rem_euclid(angle + std::f64::consts::FRAC_PI_2, std::f64::consts::TAU),
+            f64::rem_euclid(angle - std::f64::consts::FRAC_PI_2, std::f64::consts::TAU),
         ]
     }) {
         boundary_angles.push(angle);
@@ -239,10 +244,13 @@ fn generator_separates_control_nets(
     let tolerance = point_tolerance(first_poles().chain(second_poles())).unwrap_or(f64::INFINITY);
     for index in 0..boundary_angles.len() {
         let start = boundary_angles[index];
-        let end = if index + 1 == boundary_angles.len() {
+        let Some(next_index) = index.checked_add(1) else {
+            return false;
+        };
+        let end = if next_index == boundary_angles.len() {
             boundary_angles[0] + std::f64::consts::TAU
         } else {
-            boundary_angles[index + 1]
+            boundary_angles[next_index]
         };
         let angle = f64::midpoint(start, end);
         let normal = [
@@ -342,25 +350,31 @@ impl CubicRoots {
     }
 
     fn push(&mut self, value: f64) {
-        if let Some(slot) = self.values.get_mut(self.len) {
+        if let (Some(slot), Some(next_len)) =
+            (self.values.get_mut(self.len), self.len.checked_add(1))
+        {
             *slot = value;
-            self.len += 1;
+            self.len = next_len;
         }
     }
 
     fn sort_and_dedup(&mut self) {
         self.values[..self.len].sort_by(f64::total_cmp);
-        let mut unique = 0;
+        let mut unique = 0_usize;
         for index in 0..self.len {
-            if unique == 0
-                || !matches!(
-                    ((self.values[index] - self.values[unique - 1]).abs())
+            let distinct = match unique.checked_sub(1) {
+                None => true,
+                Some(previous) => !matches!(
+                    ((self.values[index] - self.values[previous]).abs())
                         .partial_cmp(&(EPS_CUBIC_PARAM)),
                     Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
-                )
-            {
+                ),
+            };
+            if distinct {
                 self.values[unique] = self.values[index];
-                unique += 1;
+                if let Some(next_unique) = unique.checked_add(1) {
+                    unique = next_unique;
+                }
             }
         }
         self.len = unique;
@@ -520,21 +534,24 @@ pub(in super::super) fn cubic_extrusion_plane_generator_curve(
         let mut poles = [first_pole; 8];
         let mut weights = [1.0; 8];
         for (index, pole) in poles.iter_mut().enumerate() {
-            let (u, v) = (index / 2, index % 2);
+            let (Some(u), Some(v)) = (index.checked_div(2), index.checked_rem(2)) else {
+                return None;
+            };
             *pole = nurbs.pole(u, v)?;
             if matches!(nurbs.pole_grid(), NurbsPoleGrid::Rational { .. }) {
                 weights[index] = nurbs.weight(u, v)?.get();
             }
         }
-        (0..4)
-            .all(|u| {
-                scalar_near(
-                    weights[2 * u],
-                    weights[2 * u + 1],
-                    EPS_WEIGHT_SYMMETRY * weights[2 * u],
-                )
-            })
+        for u in 0_usize..4 {
+            let base = u.checked_mul(2)?;
+            let next = base.checked_add(1)?;
+            scalar_near(
+                weights[base],
+                weights[next],
+                EPS_WEIGHT_SYMMETRY * weights[base],
+            )
             .then_some(())?;
+        }
         let generator = [
             poles[1].x - poles[0].x,
             poles[1].y - poles[0].y,
@@ -553,32 +570,28 @@ pub(in super::super) fn cubic_extrusion_plane_generator_curve(
                 .map(f64::abs)
                 .fold(1.0, f64::max);
         (generator.iter().copied().all(f64::is_finite)
-            && dot(normal, generator).abs() <= structural_tolerance
-            && (0..4).all(|u| {
-                let current = [
-                    poles[2 * u + 1].x - poles[2 * u].x,
-                    poles[2 * u + 1].y - poles[2 * u].y,
-                    poles[2 * u + 1].z - poles[2 * u].z,
-                ];
-                dot(
-                    [
-                        current[0] - generator[0],
-                        current[1] - generator[1],
-                        current[2] - generator[2],
-                    ],
-                    [
-                        current[0] - generator[0],
-                        current[1] - generator[1],
-                        current[2] - generator[2],
-                    ],
-                )
-                .sqrt()
-                    <= structural_tolerance
-            }))
-        .then_some(())?;
-        let signed: [f64; 4] = std::array::from_fn(|u| {
-            let point = poles[2 * u];
-            weights[2 * u]
+            && dot(normal, generator).abs() <= structural_tolerance)
+            .then_some(())?;
+        for u in 0_usize..4 {
+            let base = u.checked_mul(2)?;
+            let next = base.checked_add(1)?;
+            let current = [
+                poles[next].x - poles[base].x,
+                poles[next].y - poles[base].y,
+                poles[next].z - poles[base].z,
+            ];
+            let diff = [
+                current[0] - generator[0],
+                current[1] - generator[1],
+                current[2] - generator[2],
+            ];
+            (dot(diff, diff).sqrt() <= structural_tolerance).then_some(())?;
+        }
+        let mut signed = [0.0; 4];
+        for (u, slot) in signed.iter_mut().enumerate() {
+            let base = u.checked_mul(2)?;
+            let point = poles[base];
+            *slot = weights[base]
                 * dot(
                     normal,
                     [
@@ -586,8 +599,8 @@ pub(in super::super) fn cubic_extrusion_plane_generator_curve(
                         point.y - plane.origin[1],
                         point.z - plane.origin[2],
                     ],
-                )
-        });
+                );
+        }
         let [cubic, quadratic, linear, constant] = plane_distance_coefficients(signed);
         let weight_scale = weights.iter().copied().fold(1.0, f64::max);
         let roots =
@@ -602,29 +615,27 @@ pub(in super::super) fn cubic_extrusion_plane_generator_curve(
             3.0 * parameter.powi(2) * (1.0 - parameter),
             parameter.powi(3),
         ];
-        let evaluated = |v: usize| {
-            let weight = (0..4)
-                .map(|u| bernstein[u] * weights[2 * u + v])
-                .sum::<f64>();
-            let coordinate = |coordinate: fn(&Point3) -> f64| {
-                (0..4)
-                    .map(|u| {
-                        bernstein[u] * weights[2 * u + v] * coordinate(poles[2 * u + v].as_raw())
-                    })
-                    .sum::<f64>()
-                    / weight
-            };
-            (
-                Point3::new(
-                    coordinate(|point| point.x),
-                    coordinate(|point| point.y),
-                    coordinate(|point| point.z),
-                ),
-                weight,
-            )
+        let evaluated = |v: usize| -> Option<(Point3, f64)> {
+            let mut weight = 0.0_f64;
+            for (u, &basis) in bernstein.iter().enumerate() {
+                let index = u.checked_mul(2)?.checked_add(v)?;
+                weight += basis * weights[index];
+            }
+            let mut x = 0.0_f64;
+            let mut y = 0.0_f64;
+            let mut z = 0.0_f64;
+            for (u, &basis) in bernstein.iter().enumerate() {
+                let index = u.checked_mul(2)?.checked_add(v)?;
+                let factor = basis * weights[index];
+                let point = poles[index].as_raw();
+                x += factor * point.x;
+                y += factor * point.y;
+                z += factor * point.z;
+            }
+            Some((Point3::new(x / weight, y / weight, z / weight), weight))
         };
-        let first = evaluated(0);
-        let second = evaluated(1);
+        let first = evaluated(0)?;
+        let second = evaluated(1)?;
         let weights = matches!(nurbs.pole_grid(), NurbsPoleGrid::Rational { .. })
             .then(|| vec![first.1, second.1]);
         let curve = match NurbsCurve::from_lanes(
@@ -654,7 +665,14 @@ pub(in super::super) fn cubic_extrusion_plane_generator_curve(
     if refused.is_empty() {
         return recognized;
     }
-    report_cubic_generator_loss(surface_id, &refused, losses);
+    crate::loss::CreoLossCode::NurbsBoundaryCarrierUnresolved.push(
+        losses,
+        format_args!(
+            "VisibGeom surface row {surface_id} states no cubic-extrusion plane generator \
+             carrier: {}",
+            JoinedLaneRecords(&refused)
+        ),
+    );
     None
 }
 

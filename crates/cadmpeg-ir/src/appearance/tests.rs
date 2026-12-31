@@ -47,7 +47,8 @@ fn occurrence_and_record_targets_and_a_bindings_native_ref_read_back() {
 
 #[test]
 fn a_binding_states_its_precedence_and_a_definition_target_by_name() {
-    use super::{AppearanceBinding, AppearancePrecedence, AppearanceTarget};
+    use super::{AppearanceBinding, AppearanceTarget};
+    use crate::design::configuration::AppearancePrecedence;
     let wire = cadmpeg_core::json!({
         "id": "test:model:appearance-binding#1",
         "target": {"entity": {"kind": "definition", "value": "test:model:product#assembly"}},
@@ -94,7 +95,7 @@ fn an_arrangement_appearance_states_its_precedence_with_its_appearance() {
         read.appearance
             .as_ref()
             .map(|appearance| appearance.precedence),
-        Some(super::AppearancePrecedence::Outer)
+        Some(crate::design::configuration::AppearancePrecedence::Outer)
     );
     assert_eq!(json::to_value(&read).unwrap(), wire);
 
@@ -142,4 +143,25 @@ fn unstated_texture_controls_are_omitted_and_null_is_refused() {
         invalid[key] = serde_json::Value::Null;
         assert!(json::from_value::<BumpMap>(invalid).is_err(), "{key}");
     }
+}
+
+#[test]
+fn decompose_uv_linear_preserves_first_column_and_signed_area() {
+    use super::decompose_uv_linear;
+    let (scale, rotation, exact) = decompose_uv_linear([3.0, 4.0], [-8.0, 6.0], 1e-12);
+    assert!(exact);
+    assert!((scale[0] - 5.0).abs() <= 1e-12);
+    assert!((scale[1] - 10.0).abs() <= 1e-12);
+    assert!((rotation - 4.0_f64.atan2(3.0)).abs() <= 1e-12);
+
+    let (scale, rotation, exact) = decompose_uv_linear([2.0, 0.0], [1.0, 3.0], 1e-12);
+    assert!(!exact);
+    assert!((scale[0] - 2.0).abs() <= 1e-12);
+    assert!((scale[1] - 3.0).abs() <= 1e-12);
+    assert!((scale[0] * scale[1] - 6.0).abs() <= 1e-12);
+    assert!(rotation.abs() <= 1e-12);
+
+    let (scale, _, exact) = decompose_uv_linear([1.0, 0.0], [0.0, -2.0], 1e-12);
+    assert!(exact);
+    assert!((scale[1] + 2.0).abs() <= 1e-12);
 }

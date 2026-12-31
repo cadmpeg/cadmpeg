@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::decode::operands::face_sources::indexed_operand_headers;
 use crate::design::decode::operands::sketch_profiles::bind_sketch_profiles;
 use crate::test_support::multiple_profiles::fixture;
 use cadmpeg_core::serde_erase::json;
@@ -19,7 +20,7 @@ fn bound_losses(
         bind_sketch_profiles(
             scan,
             std::slice::from_mut(scope),
-            headers,
+            &indexed_operand_headers(headers),
             entities,
             &mut Vec::new(),
         )

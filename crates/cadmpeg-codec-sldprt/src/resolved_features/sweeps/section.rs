@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The cross-section that the object of a sweep references.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::super::scalars::FeatureObjectNames;
 use super::super::selections::{
     compact_child_prefix_at, compact_general_curve_ref_at, compact_profile_general_curve_ref_at,
@@ -130,7 +132,7 @@ fn unclassed(payload: &[u8], start: usize) -> Vec<Candidate> {
         if compact_profile_general_curve_ref_at(payload, offset) {
             candidates.push(Candidate {
                 offset,
-                prefix: Some(offset + 6),
+                prefix: offset.checked_add(6_usize),
             });
         }
     }

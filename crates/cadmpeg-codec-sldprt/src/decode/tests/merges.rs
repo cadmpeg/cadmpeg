@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_ir::pmi::PmiTarget;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::Point;
-use cadmpeg_ir::units::FinitePoint3;
 
 use super::super::{merge_brep, Brep};
 

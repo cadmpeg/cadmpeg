@@ -4,7 +4,8 @@
 use crate::design::selection::{OccurrencePath, PathStep, StepRef};
 use crate::document::CadIr;
 use crate::ids::{BodyId, ProductDefinitionId};
-use crate::products::{ExternalDocument, InstanceBodies, ProductDefinition, Storage};
+use crate::products::{InstanceBodies, ProductDefinition, Storage};
+use crate::provenance::ExternalDocument;
 use crate::topology::{Body, BodyKind};
 
 fn body(id: &str) -> Body {

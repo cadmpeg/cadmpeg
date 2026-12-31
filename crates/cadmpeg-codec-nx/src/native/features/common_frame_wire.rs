@@ -114,6 +114,28 @@ pub(super) struct TerminalFrameWire {
     object_index_source_offset: u64,
 }
 
+fn serialize_frame_suffix<M: SerializeMap>(
+    wire: &mut M,
+    suffix: &CommonFrameSuffix<Option<String>>,
+) -> Result<(), M::Error> {
+    super::borrowed_wires::serialize_token_pair(
+        wire,
+        "local_ordinal",
+        "raw_local_ordinal",
+        suffix.local_ordinal(),
+        suffix.raw_local_ordinal(),
+    )?;
+    wire.serialize_entry("object_index", &suffix.object_index())?;
+    wire.serialize_entry(
+        "raw_object_index",
+        &NativeBytes::from(suffix.raw_object_index()),
+    )?;
+    if let Some(value) = suffix.target().and_then(Option::as_deref) {
+        wire.serialize_entry("data_block", value)?;
+    }
+    Ok(())
+}
+
 impl Serialize for FeatureOperationCommonFrame {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let frame = &self.frame;
@@ -141,19 +163,7 @@ impl Serialize for FeatureOperationCommonFrame {
             &NativeBytes::from(frame.split_tracking_data()),
         )?;
         wire.serialize_entry("group_count", &frame.group_count())?;
-        wire.serialize_entry("local_ordinal", &suffix.local_ordinal())?;
-        wire.serialize_entry(
-            "raw_local_ordinal",
-            &NativeBytes::from(suffix.raw_local_ordinal()),
-        )?;
-        wire.serialize_entry("object_index", &suffix.object_index())?;
-        wire.serialize_entry(
-            "raw_object_index",
-            &NativeBytes::from(suffix.raw_object_index()),
-        )?;
-        if let Some(value) = suffix.target().and_then(Option::as_deref) {
-            wire.serialize_entry("data_block", value)?;
-        }
+        serialize_frame_suffix(&mut wire, suffix)?;
         wire.serialize_entry(
             "byte_len",
             &(cadmpeg_core::decode::u64_from_index(frame.byte_len())),
@@ -177,19 +187,7 @@ impl Serialize for FeatureOperationTerminalFrame {
         if let Some(value) = &self.immediate_common_frame {
             wire.serialize_entry("immediate_common_frame", value)?;
         }
-        wire.serialize_entry("local_ordinal", &suffix.local_ordinal())?;
-        wire.serialize_entry(
-            "raw_local_ordinal",
-            &NativeBytes::from(suffix.raw_local_ordinal()),
-        )?;
-        wire.serialize_entry("object_index", &suffix.object_index())?;
-        wire.serialize_entry(
-            "raw_object_index",
-            &NativeBytes::from(suffix.raw_object_index()),
-        )?;
-        if let Some(value) = suffix.target().and_then(Option::as_deref) {
-            wire.serialize_entry("data_block", value)?;
-        }
+        serialize_frame_suffix(&mut wire, suffix)?;
         wire.serialize_entry("source_offset", &frame.offset())?;
         wire.serialize_entry("object_index_source_offset", &frame.object_index_offset())?;
         wire.end()
@@ -307,14 +305,15 @@ impl TryFrom<TerminalFrameWire> for FeatureOperationTerminalFrame {
             wire.object_index,
             &wire.raw_object_index,
         )?;
-        let frame = TerminalFrame::<u64, Option<String>>::new(
-            suffix.with_target(wire.data_block)?,
-            wire.source_offset,
-        )
-        .ok_or("source_offset: terminal-frame end overflows")?;
-        if wire.object_index_source_offset != frame.object_index_offset() {
-            return Err("object_index_source_offset disagrees with terminal frame");
-        }
+        let frame = crate::om::check_wire(
+            TerminalFrame::<u64, Option<String>>::new(
+                suffix.with_target(wire.data_block)?,
+                wire.source_offset,
+            ),
+            |frame| wire.object_index_source_offset == frame.object_index_offset(),
+            "source_offset: terminal-frame end overflows",
+            "object_index_source_offset disagrees with terminal frame",
+        )?;
         Ok(Self {
             id: wire.id,
             operation_record: wire.operation_record,

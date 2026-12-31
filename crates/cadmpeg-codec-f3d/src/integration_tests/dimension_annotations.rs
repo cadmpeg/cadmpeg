@@ -19,10 +19,8 @@ fn point_entity(ir: &Value, native: &cadmpeg_f3d_native::native::F3dNative, inde
         .iter()
         .find(|point| point.record_index == index)
         .unwrap();
-    let entity = rows(&ir["design"]["sketch_entities"])
-        .iter()
-        .find(|entity| entity["native_ref"] == source.id.as_str())
-        .unwrap();
+    let entity =
+        cadmpeg_test_support::wire::row(&ir["design"]["sketch_entities"], "native_ref", &source.id);
     entity["id"].as_str().unwrap().to_owned()
 }
 

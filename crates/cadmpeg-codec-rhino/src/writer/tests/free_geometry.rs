@@ -29,7 +29,7 @@ fn source_less_points_round_trip_across_target_versions() {
     let mut ir = CadIr::empty();
     ir.geometry.points.push(Point::new(
         PointId::mint("rhino:test:point#a").expect("identity grammar"),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.25, -2.5, 3.75))
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.25, -2.5, 3.75))
             .expect("a finite position is a point"),
         None,
     ));
@@ -72,7 +72,7 @@ fn coarse_absolute_tolerance_writes_valid_independent_relative_tolerance() {
         cadmpeg_ir::scalar::PositiveLength::new(2.0).expect("positive finite tolerance");
     ir.geometry.points.push(Point::new(
         PointId::mint("rhino:test:point#coarse-tolerance").expect("identity grammar"),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
             .expect("a finite position is a point"),
         None,
     ));
@@ -130,7 +130,7 @@ fn free_curve_without_a_3dm_form_is_omitted_and_named() {
     ));
     ir.geometry.points.push(Point::new(
         PointId::mint("rhino:test:point#kept").expect("identity grammar"),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
             .expect("a finite position is a point"),
         None,
     ));
@@ -321,7 +321,7 @@ fn standalone_mesh_round_trips_across_archive_versions() {
     let mut ir = CadIr::empty();
     ir.model.tessellations.push(
         Tessellation::new(
-            cadmpeg_ir::tessellation::TessellationId::mint("cadir:model:tessellation#mesh")
+            cadmpeg_ir::ids::TessellationId::mint("cadir:model:tessellation#mesh")
                 .expect("valid identity"),
             cadmpeg_ir::tessellation::TessellationMesh::from_list_lanes(
                 vec![
@@ -374,7 +374,7 @@ fn standalone_mesh_round_trips_across_archive_versions() {
         .expect("valid triangle group partition")
         .with_texture_coordinates(vec![cadmpeg_ir::tessellation::TextureCoordinates {
             values: vec![
-                cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
+                cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
                     0.0, 0.5
                 ))
                 .expect("finite coordinates");
@@ -409,7 +409,7 @@ fn standalone_mesh_round_trips_across_archive_versions() {
 #[track_caller]
 fn assert_mesh_x_is_a_writer_limit(x: f64) {
     let mesh = Tessellation::new(
-        cadmpeg_ir::tessellation::TessellationId::mint("cadir:model:tessellation#wide-coordinates")
+        cadmpeg_ir::ids::TessellationId::mint("cadir:model:tessellation#wide-coordinates")
             .expect("valid identity"),
         cadmpeg_ir::tessellation::TessellationMesh::List {
             vertices: vec![
@@ -441,7 +441,7 @@ fn mesh_precision_is_target_specific_and_reported() {
     let mut ir = CadIr::empty();
     ir.model.tessellations.push(
         Tessellation::new(
-            cadmpeg_ir::tessellation::TessellationId::mint("cadir:model:tessellation#precision")
+            cadmpeg_ir::ids::TessellationId::mint("cadir:model:tessellation#precision")
                 .expect("valid identity"),
             cadmpeg_ir::tessellation::TessellationMesh::List {
                 vertices: vec![
@@ -527,7 +527,7 @@ fn mesh_auxiliary_channels_round_trip_by_kind() {
     .collect::<Vec<_>>();
     ir.model.tessellations.push(
         cadmpeg_ir::tessellation::Tessellation::new(
-            cadmpeg_ir::tessellation::TessellationId::mint("cadir:model:tessellation#channels")
+            cadmpeg_ir::ids::TessellationId::mint("cadir:model:tessellation#channels")
                 .expect("valid identity"),
             cadmpeg_ir::tessellation::TessellationMesh::List {
                 vertices,
@@ -568,10 +568,8 @@ fn mesh_channel_bytes_cannot_impersonate_nested_chunk_framing() {
     uv_data[4..12].copy_from_slice(&160_i64.to_le_bytes());
     ir.model.tessellations.push(
         Tessellation::new(
-            cadmpeg_ir::tessellation::TessellationId::mint(
-                "cadir:model:tessellation#chunk-like-channel",
-            )
-            .expect("valid identity"),
+            cadmpeg_ir::ids::TessellationId::mint("cadir:model:tessellation#chunk-like-channel")
+                .expect("valid identity"),
             cadmpeg_ir::tessellation::TessellationMesh::List {
                 vertices: vec![
                     Point3::new(0.0, 0.0, 0.0),
@@ -655,7 +653,7 @@ fn point_cloud_body(kind: cadmpeg_ir::topology::BodyKind) -> CadIr {
             .push(cadmpeg_ir::topology::Vertex::new(vertex, point.clone()));
         ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
             point,
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(
                 cadmpeg_core::convert::f64_from_index(index)
                     .expect("fixture index is exactly representable"),
                 cadmpeg_core::convert::f64_from_index(index)
@@ -771,7 +769,7 @@ fn supported_decoded_geometry_can_be_edited_and_rewritten() {
     let mut source = CadIr::empty();
     source.geometry.points.push(Point::new(
         PointId::mint("cadir:model:point#retained").expect("identity grammar"),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
             .expect("a finite position is a point"),
         None,
     ));
@@ -790,7 +788,7 @@ fn supported_decoded_geometry_can_be_edited_and_rewritten() {
     let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
     assert!(decoded.ir().native.namespace_any("rhino").is_some());
     decoded.ir_mut().geometry.points[0].set_position(
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(4.0, 5.0, 6.0))
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(4.0, 5.0, 6.0))
             .expect("a finite position is a point"),
     );
 
@@ -884,7 +882,7 @@ fn standalone_support_points_and_curves_are_withheld_with_counted_export_loss() 
         "test:model:point#independent"
             .try_into()
             .expect("synthetic support fixture is admitted"),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
             .expect("synthetic support fixture is admitted"),
         None,
     ));
@@ -892,7 +890,7 @@ fn standalone_support_points_and_curves_are_withheld_with_counted_export_loss() 
         "test:model:point#support"
             .try_into()
             .expect("synthetic support fixture is admitted"),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(4.0, 5.0, 6.0))
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(4.0, 5.0, 6.0))
             .expect("synthetic support fixture is admitted"),
         Some(support.clone()),
     ));
@@ -903,9 +901,9 @@ fn standalone_support_points_and_curves_are_withheld_with_counted_export_loss() 
                 .try_into()
                 .expect("synthetic support fixture is admitted"),
             CurveGeometry::Solved(SolvedCurveGeometry::Line(LineCurve::new(
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                     .expect("synthetic support fixture is admitted"),
-                cadmpeg_ir::units::UnitVector3::X_AXIS,
+                cadmpeg_ir::scalar::UnitVector3::X_AXIS,
             ))),
         )
     });
@@ -1033,7 +1031,7 @@ fn free_composite_of_lines(
     let curves = lines
         .iter()
         .map(|(key, origin, direction, domain)| Curve {
-            parameter_range: cadmpeg_ir::topology::IncreasingParameterInterval::new(*domain),
+            parameter_range: cadmpeg_ir::scalar::IncreasingParameterInterval::new(*domain),
             ..Curve::new(
                 CurveId::mint(format!("rhino:test:curve#{key}")).expect("identity grammar"),
                 CurveGeometry::Solved(SolvedCurveGeometry::Line(
@@ -1052,7 +1050,7 @@ fn free_composite_of_lines(
         })
         .collect::<Vec<_>>();
     let joined = Curve {
-        parameter_range: cadmpeg_ir::topology::IncreasingParameterInterval::new(range),
+        parameter_range: cadmpeg_ir::scalar::IncreasingParameterInterval::new(range),
         ..Curve::new(
             CurveId::mint("rhino:test:curve#joined").expect("identity grammar"),
             CurveGeometry::Solved(SolvedCurveGeometry::Composite {
@@ -1270,7 +1268,7 @@ fn the_curve_of_a_coedge_is_named_and_is_no_curve_object() {
     beside.id = cadmpeg_ir::ids::CurveId::mint("test:model:curve#beside").expect("an identity");
     ir.geometry.coedges[0].use_curve = Some(cadmpeg_ir::topology::CoedgeUseCurve {
         curve: beside.id.clone(),
-        parameter_range: cadmpeg_ir::topology::ParameterInterval::new([0.0, 1.0])
+        parameter_range: cadmpeg_ir::scalar::ParameterInterval::new([0.0, 1.0])
             .expect("an interval"),
     });
     let coedge = ir.geometry.coedges[0].id.to_string();

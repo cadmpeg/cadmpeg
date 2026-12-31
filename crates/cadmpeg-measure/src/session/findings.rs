@@ -23,10 +23,13 @@
 //! a slice of one findings allowance; an item whose slice runs out gives no finding, and
 //! one [`Check::MeasurementIncomplete`] info finding states how many faces
 //! and bodies the pass did not check.
+
 //!
 //! A body that a declared measure covers is measured first, under a second
 //! allowance, for its row. The pass reads those results and measures only
 //! what that work did not finish.
+
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::FastMap;
 use std::collections::{BTreeMap, BTreeSet};
@@ -44,7 +47,7 @@ use cadmpeg_ir::topology::{Edge, Face, LoopBoundary};
 use super::cut::{Every, MeasureRun};
 use super::frontier::{run_frontier, FrontierMode, FrontierOutcome, FrontierRun};
 use super::{face_weight, faces_by_inverted_boundary, placement_in, MeasureSession};
-use crate::body::{shell_closed, BodyInput};
+use crate::body::{body_shells_open, BodyInput};
 use crate::boundary::EdgeGeometry;
 use crate::budget::{ItemKind, PassAllowance};
 use crate::cached_values::Placement;
@@ -96,6 +99,38 @@ impl<'ir> MeasureSession<'_, 'ir> {
     ) -> Result<(Vec<Finding>, Vec<BodyMeasures>), ResourceLimit> {
         let pass = self.pass("measurement findings allowance")?;
         let row_pass = self.pass("measurement pass allowance")?;
+        let geometry = &self.input.ir.geometry;
+        let has_procedural = geometry.surfaces.iter().any(|surface| {
+            matches!(
+                surface.geometry,
+                cadmpeg_ir::geometry::SurfaceGeometry::Procedural { .. }
+            )
+        });
+        if has_procedural {
+            // `Stage::checks` visits every face in `geometry.faces` (even when
+            // `declared_scope` is empty in `orientation_findings`), so sample
+            // all faces and only edges used by `declared_scope` or those faces.
+            let needed_faces: BTreeSet<&'ir str> =
+                geometry.faces.iter().map(|face| face.id.as_str()).collect();
+            let mut needed_edges: BTreeSet<&'ir str> = declared_scope
+                .iter()
+                .flat_map(|body| self.owners.body_edges(body))
+                .collect();
+            for face in &geometry.faces {
+                needed_edges.extend(self.owners.face_edges(face));
+            }
+            let surfaces =
+                self.procedural_surfaces(&needed_faces, &needed_edges, std::iter::empty())?;
+            let sampled = self.sample_procedural(ctx, surfaces)?;
+            if !sampled.is_empty() {
+                let prepared = MeasureSession {
+                    input: self.input,
+                    options: self.options.clone(),
+                    owners: self.owners.with_samples(&sampled),
+                };
+                return prepared.findings_under(ctx, &pass, &row_pass, declared_scope);
+            }
+        }
         self.findings_under(ctx, &pass, &row_pass, declared_scope)
     }
 
@@ -147,7 +182,9 @@ impl<'ir> MeasureSession<'_, 'ir> {
                 continue;
             }
             if !measured.finished(owners, id) {
-                unchecked_bodies += 1;
+                if let Some(next) = unchecked_bodies.checked_add(1_usize) {
+                    unchecked_bodies = next;
+                }
                 continue;
             }
             if let Some(conflict) = bodies.volume_conflict(body) {
@@ -224,7 +261,7 @@ impl<'ir> MeasureSession<'_, 'ir> {
                 },
             },
             |start, end| {
-                let mut out = Vec::with_capacity(end - start);
+                let mut out = Vec::with_capacity(end.checked_sub(start)?);
                 for face in &faces[start..end] {
                     let local_pass = PassAllowance::with_limits(face_limit, face_limit, edge_limit);
                     let slice = local_pass.face_slice();
@@ -522,7 +559,11 @@ impl<'ir> Stage<'_, 'ir> {
         let bodies = &self.measurer.input.ir.geometry.bodies;
         bodies
             .iter()
-            .filter(|body| member(body.id.as_str()) && all_shells_closed(owners, edges, body))
+            .filter(|body| {
+                member(body.id.as_str())
+                    && body_shells_open(owners, edges, body)
+                        .is_some_and(|(shells, open)| !shells.is_empty() && open.is_empty())
+            })
             .map(|body| body.id.as_str())
             .collect()
     }
@@ -689,23 +730,6 @@ impl<'ir> Stage<'_, 'ir> {
         )?;
         Ok(())
     }
-}
-
-fn all_shells_closed<'ir>(
-    owners: &Owners<'_, 'ir>,
-    edges: &FastMap<&'ir str, EdgeGeometry<'_>>,
-    body: &cadmpeg_ir::topology::Body,
-) -> bool {
-    let Some(regions) = owners.complete_body_shells(&body.id) else {
-        return false;
-    };
-    let no_faces = crate::fast_map();
-    let mut shells = regions
-        .into_iter()
-        .flatten()
-        .filter_map(|shell| owners.shell(shell.as_str()))
-        .peekable();
-    shells.peek().is_some() && shells.all(|shell| shell_closed(owners, &no_faces, edges, shell))
 }
 
 fn can_settle_by_sign(

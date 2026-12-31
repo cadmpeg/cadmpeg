@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::combine::{DesignExternalDocument, DesignExternalSelectorHead};
 use super::hole::DesignHoleConstruction;
 use super::work_geometry::DesignWorkPointConstruction;
@@ -12,7 +14,6 @@ use crate::records::serde_column::SliceColumn;
 use crate::records::sketch_placement::SketchPlacementMatrix;
 use crate::records::topology::entity_selection::SelectionSerializationForm;
 use cadmpeg_ir::scalar::FiniteReal;
-use serde::ser::SerializeStruct;
 use serde::{Deserialize, Serialize};
 
 /// Domain of the two scalar limits carried by a legacy As-built scope.
@@ -139,29 +140,18 @@ impl DesignAssemblyLegacyOperands {
         [&self.point.selection, &self.hole.selection]
     }
 
-    pub fn frames(
-        &self,
-        solved: &DesignAssemblySolvedFrame,
-    ) -> Result<[DesignAssemblyOperandFrame; 2], String> {
+    pub fn frames(&self, solved: &DesignAssemblySolvedFrame) -> [DesignAssemblyOperandFrame; 2] {
         let references = self.references();
         let positions = [
             self.point.construction.position,
             self.hole.construction.position,
         ];
-        let frames: [Result<DesignAssemblyOperandFrame, String>; 2] = [0, 1].map(|index| {
-            let mut transform = solved.transform.rows();
-            for (row, value) in positions[index].into_iter().enumerate() {
-                transform[row][3] = value.get();
-            }
-            Ok(DesignAssemblyOperandFrame {
-                reference_record_index: references[index].value,
-                reference_offset: references[index].offset,
-                transform: transform.try_into()?,
-                transform_offset: solved.transform_offset,
-            })
-        });
-        let [first, second] = frames;
-        Ok([first?, second?])
+        [0, 1].map(|index| DesignAssemblyOperandFrame {
+            reference_record_index: references[index].value,
+            reference_offset: references[index].offset,
+            transform: solved.transform.with_translation(positions[index]),
+            transform_offset: solved.transform_offset,
+        })
     }
 
     fn from_wire(
@@ -211,7 +201,7 @@ impl DesignAssemblyLegacyOperands {
                 reference_offset: hole.frame.reference_offset,
             },
         );
-        if [point.frame, hole.frame] != carriers.frames(solved)? {
+        if [point.frame, hole.frame] != carriers.frames(solved) {
             return Err(
                 "legacy_operand_carriers frame disagrees with construction and solved_frame".into(),
             );
@@ -220,23 +210,28 @@ impl DesignAssemblyLegacyOperands {
     }
 }
 
-/// Exact construction and face-selection pair carried by a legacy 421-byte
-/// `As-built` operand.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct DesignAssemblyLegacyOperandWire {
-    /// Primary construction record named by the scope reference table.
-    construction_record_index: u32,
-    /// Byte offset of the primary construction record header.
-    construction_byte_offset: u64,
-    /// Dynamic class of the primary construction record.
-    construction_class_tag: String,
-    /// Exact point or point-and-direction construction.
-    construction: DesignAssemblyLegacyConstruction,
-    /// Face-selection record paired with the construction record.
-    selection: DesignAssemblyLegacySelection,
-    /// Connector-local frame derived from the stored solved-frame orientation
-    /// and this operand's construction position.
-    frame: DesignAssemblyOperandFrame,
+crate::wire_forms::wire_forms! {
+    /// Exact construction and face-selection pair carried by a legacy 421-byte
+    /// `As-built` operand.
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    struct DesignAssemblyLegacyOperandWire;
+    #[derive(Serialize)]
+    struct DesignAssemblyLegacyOperandWireRef<'a>;
+    {
+        /// Primary construction record named by the scope reference table.
+        construction_record_index: u32,
+        /// Byte offset of the primary construction record header.
+        construction_byte_offset: u64,
+        /// Dynamic class of the primary construction record.
+        construction_class_tag: String => &'a str,
+        /// Exact point or point-and-direction construction.
+        construction: DesignAssemblyLegacyConstruction => LegacyConstructionOut<'a>,
+        /// Face-selection record paired with the construction record.
+        selection: DesignAssemblyLegacySelection => &'a DesignAssemblyLegacySelection,
+        /// Connector-local frame derived from the stored solved-frame orientation
+        /// and this operand's construction position.
+        frame: DesignAssemblyOperandFrame => &'a DesignAssemblyOperandFrame,
+    }
 }
 
 /// Construction carrier family used by a legacy 421-byte `As-built` operand.
@@ -449,7 +444,7 @@ impl DesignAssemblyAlignment {
                 carriers,
                 solved_frame,
                 ..
-            } => carriers.as_ref()?.operands.frames(solved_frame).ok(),
+            } => Some(carriers.as_ref()?.operands.frames(solved_frame)),
             DesignAssemblyAlignmentForm::DatumEnvelope { .. }
             | DesignAssemblyAlignmentForm::LimitsOnly { .. } => None,
         }
@@ -462,28 +457,27 @@ impl DesignAssemblyAlignment {
         }
     }
 
-    pub fn operand_qualifiers(&self) -> Option<[DesignAssemblyOperandQualifier; 2]> {
+    fn qualified_operands(&self) -> Option<&[DesignQualifiedAssemblyOperand; 2]> {
         match self.form.as_ref()? {
-            DesignAssemblyAlignmentForm::Qualified(operands) => {
-                Some(operands.each_ref().map(|operand| operand.qualifier.clone()))
-            }
+            DesignAssemblyAlignmentForm::Qualified(operands) => Some(operands),
             _ => None,
         }
     }
 
+    pub fn operand_qualifiers(&self) -> Option<[DesignAssemblyOperandQualifier; 2]> {
+        Some(
+            self.qualified_operands()?
+                .each_ref()
+                .map(|operand| operand.qualifier.clone()),
+        )
+    }
+
     pub fn operand_path_refs(&self) -> Option<[&DesignAssemblyOperandPath; 2]> {
-        match self.form.as_ref()? {
-            DesignAssemblyAlignmentForm::Qualified(operands) => {
-                let [Some(first), Some(second)] = operands
-                    .each_ref()
-                    .map(|operand| operand.qualifier.occurrence_path())
-                else {
-                    return None;
-                };
-                Some([first, second])
-            }
-            _ => None,
-        }
+        let [first, second] = self.qualified_operands()?;
+        Some([
+            first.qualifier.occurrence_path()?,
+            second.qualifier.occurrence_path()?,
+        ])
     }
 
     pub fn limits(&self) -> Option<&DesignAssemblyLimits> {
@@ -504,43 +498,47 @@ impl DesignAssemblyAlignment {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct DesignAssemblyAlignmentSerde {
+crate::wire_forms::wire_forms! {
+#[derive(Deserialize)]
+struct DesignAssemblyAlignmentSerde;
+#[derive(Serialize)]
+struct DesignAssemblyAlignmentSerdeRef<'a>;
+{
     angle: f64,
     offset: [f64; 3],
-    owner_record_indices: Vec<u32>,
-    value_offsets: Vec<u64>,
+    owner_record_indices: Vec<u32> => SliceColumn<'a, Located<u32>, u32>,
+    value_offsets: Vec<u64> => SliceColumn<'a, Located<u32>, u64>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_operand_frames"
     )]
-    operand_frames: Option<[DesignAssemblyOperandFrame; 2]>,
+    operand_frames: Option<[DesignAssemblyOperandFrame; 2]> => Option<[&'a DesignAssemblyOperandFrame; 2]>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_legacy_operand_carriers"
     )]
-    legacy_operand_carriers: Option<[DesignAssemblyLegacyOperandWire; 2]>,
+    legacy_operand_carriers: Option<[DesignAssemblyLegacyOperandWire; 2]> => Option<[DesignAssemblyLegacyOperandWireRef<'a>; 2]>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_solved_frame"
     )]
-    solved_frame: Option<DesignAssemblySolvedFrame>,
+    solved_frame: Option<DesignAssemblySolvedFrame> => Option<&'a DesignAssemblySolvedFrame>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_operand_qualifiers"
     )]
-    operand_qualifiers: Option<[DesignAssemblyOperandQualifier; 2]>,
+    operand_qualifiers: Option<[DesignAssemblyOperandQualifier; 2]> => Option<[&'a DesignAssemblyOperandQualifier; 2]>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_limits"
     )]
     #[serde(alias = "angular_limits")]
-    limits: Option<DesignAssemblyLimits>,
+    limits: Option<DesignAssemblyLimits> => Option<&'a DesignAssemblyLimits>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -552,43 +550,44 @@ struct DesignAssemblyAlignmentSerde {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_frame_sense"
     )]
-    frame_sense: Option<DesignJointFrameSense>,
+    frame_sense: Option<DesignJointFrameSense> => Option<&'a DesignJointFrameSense>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_additional_owner_run"
     )]
-    additional_owner_run: Option<DesignAssemblyOwnerRun>,
+    additional_owner_run: Option<DesignAssemblyOwnerRun> => Option<&'a DesignAssemblyOwnerRun>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_additional_tail_reference"
     )]
-    additional_tail_reference: Option<Located<u32>>,
+    additional_tail_reference: Option<Located<u32>> => Option<&'a Located<u32>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_tail_links"
     )]
-    tail_links: Option<DesignAssemblyOwnerRun>,
+    tail_links: Option<DesignAssemblyOwnerRun> => Option<&'a DesignAssemblyOwnerRun>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_joint_reference"
     )]
-    joint_reference: Option<Located<u32>>,
+    joint_reference: Option<Located<u32>> => Option<&'a Located<u32>>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_joint_code"
     )]
-    joint_code: Option<Located<u32>>,
-    #[serde(default)]
+    joint_code: Option<Located<u32>> => Option<&'a Located<u32>>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     paths_place_occurrences: bool,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    additional_operand_frames: Vec<DesignAssemblyOperandFrame>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    additional_operand_qualifiers: Vec<DesignAssemblyOperandQualifier>,
+    #[serde(default, skip_serializing_if = "SliceColumn::is_empty")]
+    additional_operand_frames: Vec<DesignAssemblyOperandFrame> => SliceColumn<'a, DesignQualifiedAssemblyOperand, &'a DesignAssemblyOperandFrame>,
+    #[serde(default, skip_serializing_if = "SliceColumn::is_empty")]
+    additional_operand_qualifiers: Vec<DesignAssemblyOperandQualifier> => SliceColumn<'a, DesignQualifiedAssemblyOperand, &'a DesignAssemblyOperandQualifier>,
+}
 }
 
 cadmpeg_core::named_optional_field!(
@@ -641,7 +640,7 @@ impl TryFrom<DesignAssemblyAlignmentSerde> for DesignAssemblyAlignment {
             ),
             (Some(carriers), Some(solved_frame), frames, None, limits, None) => {
                 let operands = DesignAssemblyLegacyOperands::from_wire(carriers, &solved_frame)?;
-                let derived_frames = operands.frames(&solved_frame)?;
+                let derived_frames = operands.frames(&solved_frame);
                 if frames.as_ref().is_some_and(|frames| frames != &derived_frames) {
                     return Err("operand_frames must match legacy_operand_carriers frames".into());
                 }
@@ -693,46 +692,24 @@ impl TryFrom<DesignAssemblyAlignmentSerde> for DesignAssemblyAlignment {
 
 impl Serialize for DesignAssemblyAlignment {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut record = serializer.serialize_struct("DesignAssemblyAlignmentSerde", 19)?;
-        record.serialize_field("angle", &self.angle.get())?;
-        record.serialize_field("offset", &self.offset.map(FiniteReal::get))?;
-        record.serialize_field(
-            "owner_record_indices",
-            &SliceColumn::new(&self.owners, |owner| owner.value),
-        )?;
-        record.serialize_field(
-            "value_offsets",
-            &SliceColumn::new(&self.owners, |owner| owner.offset),
-        )?;
-        match self.form.as_ref() {
-            None => {}
-            Some(DesignAssemblyAlignmentForm::DatumEnvelope {
-                joint_origin_scope_record_index,
-            }) => {
-                record.serialize_field(
-                    "joint_origin_scope_record_index",
-                    joint_origin_scope_record_index,
-                )?;
-            }
-            Some(DesignAssemblyAlignmentForm::LimitsOnly { limits }) => {
-                record.serialize_field("limits", limits)?;
-            }
+        let solved = match self.form.as_ref() {
             Some(DesignAssemblyAlignmentForm::Solved {
                 solved_frame,
-                limits,
-                carriers,
-            }) => {
-                if let Some(carriers) = carriers {
-                    let frames = carriers
-                        .operands
-                        .frames(solved_frame)
-                        .map_err(serde::ser::Error::custom)?;
-                    if carriers.frames_field_present {
-                        record.serialize_field("operand_frames", &frames)?;
-                    }
-                    let [point_frame, hole_frame] = frames;
-                    let legacy = [
-                        LegacyOperandOut {
+                carriers: Some(carriers),
+                ..
+            }) => Some((carriers, carriers.operands.frames(solved_frame))),
+            _ => None,
+        };
+        let mut wire = DesignAssemblyAlignmentSerdeRef {
+            angle: self.angle.get(),
+            offset: self.offset.map(FiniteReal::get),
+            owner_record_indices: SliceColumn::new(&self.owners, |owner| owner.value),
+            value_offsets: SliceColumn::new(&self.owners, |owner| owner.offset),
+            operand_frames: None,
+            legacy_operand_carriers: solved.as_ref().map(
+                |(carriers, [point_frame, hole_frame])| {
+                    [
+                        DesignAssemblyLegacyOperandWireRef {
                             construction_record_index: carriers
                                 .operands
                                 .point
@@ -752,9 +729,9 @@ impl Serialize for DesignAssemblyAlignment {
                                 &carriers.operands.point.construction,
                             ),
                             selection: &carriers.operands.point.selection,
-                            frame: &point_frame,
+                            frame: point_frame,
                         },
-                        LegacyOperandOut {
+                        DesignAssemblyLegacyOperandWireRef {
                             construction_record_index: carriers
                                 .operands
                                 .hole
@@ -774,73 +751,60 @@ impl Serialize for DesignAssemblyAlignment {
                                 &carriers.operands.hole.construction,
                             ),
                             selection: &carriers.operands.hole.selection,
-                            frame: &hole_frame,
+                            frame: hole_frame,
                         },
-                    ];
-                    record.serialize_field("legacy_operand_carriers", &legacy)?;
-                }
-                record.serialize_field("solved_frame", solved_frame)?;
-                if let Some(limits) = limits {
-                    record.serialize_field("limits", limits)?;
-                }
+                    ]
+                },
+            ),
+            solved_frame: None,
+            operand_qualifiers: None,
+            limits: None,
+            joint_origin_scope_record_index: None,
+            frame_sense: self.frame_sense.as_ref(),
+            additional_owner_run: self.additional_owner_run.as_ref(),
+            additional_tail_reference: self.additional_tail_reference.as_ref(),
+            tail_links: self.tail_links.as_ref(),
+            joint_reference: self.joint_reference.as_ref(),
+            joint_code: self.joint_code.as_ref(),
+            paths_place_occurrences: self.paths_place_occurrences,
+            additional_operand_frames: SliceColumn::new(&self.additional_members, |member| {
+                &member.frame
+            }),
+            additional_operand_qualifiers: SliceColumn::new(&self.additional_members, |member| {
+                &member.qualifier
+            }),
+        };
+        match self.form.as_ref() {
+            None => {}
+            Some(DesignAssemblyAlignmentForm::DatumEnvelope {
+                joint_origin_scope_record_index,
+            }) => wire.joint_origin_scope_record_index = Some(*joint_origin_scope_record_index),
+            Some(DesignAssemblyAlignmentForm::LimitsOnly { limits }) => {
+                wire.limits = Some(limits);
+            }
+            Some(DesignAssemblyAlignmentForm::Solved {
+                solved_frame,
+                limits,
+                ..
+            }) => {
+                wire.operand_frames = solved
+                    .as_ref()
+                    .filter(|(carriers, _)| carriers.frames_field_present)
+                    .map(|(_, frames)| frames.each_ref());
+                wire.solved_frame = Some(solved_frame);
+                wire.limits = limits.as_ref();
             }
             Some(DesignAssemblyAlignmentForm::Frames { frames }) => {
-                record.serialize_field("operand_frames", frames)?;
+                wire.operand_frames = Some(frames.each_ref());
             }
             Some(DesignAssemblyAlignmentForm::Qualified(operands)) => {
-                let frames = operands.each_ref().map(|operand| &operand.frame);
-                let qualifiers = operands.each_ref().map(|operand| &operand.qualifier);
-                record.serialize_field("operand_frames", &frames)?;
-                record.serialize_field("operand_qualifiers", &qualifiers)?;
+                wire.operand_frames = Some(operands.each_ref().map(|operand| &operand.frame));
+                wire.operand_qualifiers =
+                    Some(operands.each_ref().map(|operand| &operand.qualifier));
             }
         }
-        if let Some(run) = &self.additional_owner_run {
-            record.serialize_field("additional_owner_run", run)?;
-        }
-        if let Some(reference) = &self.additional_tail_reference {
-            record.serialize_field("additional_tail_reference", reference)?;
-        }
-        if let Some(links) = &self.tail_links {
-            record.serialize_field("tail_links", links)?;
-        }
-        if let Some(reference) = &self.joint_reference {
-            record.serialize_field("joint_reference", reference)?;
-        }
-        if let Some(code) = &self.joint_code {
-            record.serialize_field("joint_code", code)?;
-        }
-        if self.paths_place_occurrences {
-            record.serialize_field("paths_place_occurrences", &true)?;
-        }
-        if let Some(sense) = &self.frame_sense {
-            record.serialize_field("frame_sense", sense)?;
-        }
-        if !self.additional_members.is_empty() {
-            let frames = self
-                .additional_members
-                .iter()
-                .map(|member| &member.frame)
-                .collect::<Vec<_>>();
-            let qualifiers = self
-                .additional_members
-                .iter()
-                .map(|member| &member.qualifier)
-                .collect::<Vec<_>>();
-            record.serialize_field("additional_operand_frames", &frames)?;
-            record.serialize_field("additional_operand_qualifiers", &qualifiers)?;
-        }
-        record.end()
+        wire.serialize(serializer)
     }
-}
-
-#[derive(Serialize)]
-struct LegacyOperandOut<'a> {
-    construction_record_index: u32,
-    construction_byte_offset: u64,
-    construction_class_tag: &'a str,
-    construction: LegacyConstructionOut<'a>,
-    selection: &'a DesignAssemblyLegacySelection,
-    frame: &'a DesignAssemblyOperandFrame,
 }
 
 #[derive(Serialize)]
@@ -1022,32 +986,6 @@ pub struct DesignAssemblyOperandPath {
 
 type LocatedColumn<'a, T, U> = SliceColumn<'a, Located<T>, U>;
 
-#[derive(Serialize)]
-struct DesignAssemblyOperandPathRef<'a> {
-    link: &'a DesignAssemblyOperandPathLink,
-    record_index: u32,
-    class_tag: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    type_guid: Option<&'a DesignRelaxedGuidText>,
-    byte_offset: u64,
-    occurrence_guids: LocatedColumn<'a, DesignOccurrenceKey, &'a DesignOccurrenceKey>,
-    occurrence_guid_offsets: LocatedColumn<'a, DesignOccurrenceKey, u64>,
-    #[serde(skip_serializing_if = "SliceColumn::is_empty")]
-    identity_guids: LocatedColumn<'a, DesignRelaxedGuidText, &'a DesignRelaxedGuidText>,
-    #[serde(skip_serializing_if = "SliceColumn::is_empty")]
-    identity_guid_offsets: LocatedColumn<'a, DesignRelaxedGuidText, u64>,
-    #[serde(skip_serializing_if = "SliceColumn::is_empty")]
-    occurrence_list_keys: LocatedColumn<'a, DesignOccurrenceKey, &'a DesignOccurrenceKey>,
-    #[serde(skip_serializing_if = "SliceColumn::is_empty")]
-    occurrence_list_key_offsets: LocatedColumn<'a, DesignOccurrenceKey, u64>,
-    #[serde(skip_serializing_if = "<[usize]>::is_empty")]
-    occurrence_list_lengths: &'a [usize],
-    #[serde(skip_serializing_if = "SliceColumn::is_empty")]
-    identity_pair_words: LocatedColumn<'a, u32, &'a u32>,
-    #[serde(skip_serializing_if = "SliceColumn::is_empty")]
-    identity_pair_word_offsets: LocatedColumn<'a, u32, u64>,
-}
-
 impl Serialize for DesignAssemblyOperandPath {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let keys = self.occurrence_lists.concat();
@@ -1078,49 +1016,59 @@ impl Serialize for DesignAssemblyOperandPath {
     }
 }
 
-/// Counted occurrence path qualifying one assembly operand construction.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct DesignAssemblyOperandPathWire {
-    /// Exact ordered scope-to-locator-to-wrapper reference chain.
-    link: DesignAssemblyOperandPathLink,
-    /// Path-record index.
-    record_index: u32,
-    /// Indexed-record class carrying this path.
-    class_tag: String,
-    /// Type GUID that admitted the path record, when its type admitted it.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_path_type_guid"
-    )]
-    type_guid: Option<DesignRelaxedGuidText>,
-    /// Byte offset of the indexed header.
-    byte_offset: u64,
-    /// Ordered occurrence keys, or the zero key of a document-root path.
-    occurrence_guids: Vec<DesignOccurrenceKey>,
-    /// Byte offsets of the UTF-16 GUID code units parallel to `occurrence_guids`.
-    occurrence_guid_offsets: Vec<u64>,
-    /// Ordered identity GUIDs of each path record; a root path has two.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    identity_guids: Vec<DesignRelaxedGuidText>,
-    /// Byte offsets parallel to `identity_guids`.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    identity_guid_offsets: Vec<u64>,
-    /// Keys of the occurrence identity lists after the identity GUIDs.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    occurrence_list_keys: Vec<DesignOccurrenceKey>,
-    /// Byte offsets parallel to `occurrence_list_keys`.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    occurrence_list_key_offsets: Vec<u64>,
-    /// The number of keys of each list, in stored order.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    occurrence_list_lengths: Vec<usize>,
-    /// The word after each u32 value 2 that closes an identity pair.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    identity_pair_words: Vec<u32>,
-    /// Byte offsets parallel to `identity_pair_words`.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    identity_pair_word_offsets: Vec<u64>,
+crate::wire_forms::wire_forms! {
+    /// Counted occurrence path qualifying one assembly operand construction.
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    struct DesignAssemblyOperandPathWire;
+    #[derive(Serialize)]
+    struct DesignAssemblyOperandPathRef<'a>;
+    {
+        /// Exact ordered scope-to-locator-to-wrapper reference chain.
+        link: DesignAssemblyOperandPathLink => &'a DesignAssemblyOperandPathLink,
+        /// Path-record index.
+        record_index: u32,
+        /// Indexed-record class carrying this path.
+        class_tag: String => &'a str,
+        /// Type GUID that admitted the path record, when its type admitted it.
+        #[serde(default, deserialize_with = "deserialize_path_type_guid", skip_serializing_if = "Option::is_none")]
+        type_guid: Option<DesignRelaxedGuidText> => Option<&'a DesignRelaxedGuidText>,
+        /// Byte offset of the indexed header.
+        byte_offset: u64,
+        /// Ordered occurrence keys, or the zero key of a document-root path.
+        occurrence_guids: Vec<DesignOccurrenceKey> => LocatedColumn<'a, DesignOccurrenceKey, &'a DesignOccurrenceKey>,
+        /// Byte offsets of the UTF-16 GUID code units parallel to `occurrence_guids`.
+        occurrence_guid_offsets: Vec<u64> => LocatedColumn<'a, DesignOccurrenceKey, u64>,
+        /// Ordered identity GUIDs of each path record; a root path has two.
+        #[serde(default, skip_serializing_if = "SliceColumn::is_empty")]
+        identity_guids: Vec<DesignRelaxedGuidText> => LocatedColumn<'a, DesignRelaxedGuidText, &'a DesignRelaxedGuidText>,
+        /// Byte offsets parallel to `identity_guids`.
+        #[serde(default, skip_serializing_if = "SliceColumn::is_empty")]
+        identity_guid_offsets: Vec<u64> => LocatedColumn<'a, DesignRelaxedGuidText, u64>,
+        /// Keys of the occurrence identity lists after the identity GUIDs.
+        #[serde(default, skip_serializing_if = "SliceColumn::is_empty")]
+        occurrence_list_keys: Vec<DesignOccurrenceKey> => LocatedColumn<'a, DesignOccurrenceKey, &'a DesignOccurrenceKey>,
+        /// Byte offsets parallel to `occurrence_list_keys`.
+        #[serde(default, skip_serializing_if = "SliceColumn::is_empty")]
+        occurrence_list_key_offsets: Vec<u64> => LocatedColumn<'a, DesignOccurrenceKey, u64>,
+        /// The number of keys of each list, in stored order.
+        #[serde(default, skip_serializing_if = "<[usize]>::is_empty")]
+        occurrence_list_lengths: Vec<usize> => &'a [usize],
+        /// The word after each u32 value 2 that closes an identity pair.
+        #[serde(default, skip_serializing_if = "SliceColumn::is_empty")]
+        identity_pair_words: Vec<u32> => LocatedColumn<'a, u32, &'a u32>,
+        /// Byte offsets parallel to `identity_pair_words`.
+        #[serde(default, skip_serializing_if = "SliceColumn::is_empty")]
+        identity_pair_word_offsets: Vec<u64> => LocatedColumn<'a, u32, u64>,
+    }
+}
+
+/// Whether a typed path with these GUIDs names the document root.
+fn names_root(
+    occurrence_guids: &[Located<DesignOccurrenceKey>],
+    identity_guids: &[Located<DesignRelaxedGuidText>],
+) -> bool {
+    matches!(occurrence_guids, [root] if root.value.as_str() == "00000000-0000-0000-0000-000000000000")
+        && identity_guids.len() == 2
 }
 
 impl DesignAssemblyOperandPath {
@@ -1162,33 +1110,19 @@ impl DesignAssemblyOperandPath {
             Some(_) => return Err("type_guid names no occurrence-path record type".into()),
             None => false,
         };
-        let legacy_pair = !typed
-            && matches!(
-                (link.locator_class_tag.as_str(), class_tag.as_str()),
-                ("363", "386") | ("378", "359")
-            );
-        if occurrence_guids.is_empty() || (legacy_pair && occurrence_guids.len() != 1) {
+        if occurrence_guids.is_empty() {
             return Err("occurrence_guids has invalid assembly path arity".into());
         }
-        let root_path = occurrence_guids.len() == 1
-            && occurrence_guids[0].value.as_str() == "00000000-0000-0000-0000-000000000000"
-            && identity_guids.len() == 2;
         let identity_arity = if typed {
-            root_path || !identity_guids.is_empty() && identity_guids.len().is_multiple_of(4)
-        } else if legacy_pair {
-            identity_guids.len() == 1
+            names_root(&occurrence_guids, &identity_guids)
+                || !identity_guids.is_empty() && identity_guids.len().is_multiple_of(4)
         } else {
-            match class_tag.as_str() {
-                "294" | "299" | "307" | "386" | "390" | "412" => identity_guids.len() == 4,
-                "329" => matches!(identity_guids.len(), 0 | 4),
-                "330" => !identity_guids.is_empty() && identity_guids.len().is_multiple_of(4),
-                _ => false,
-            }
+            identity_guids.len().is_multiple_of(4)
+                || occurrence_guids.len() == 1 && identity_guids.len() == 1
         };
         if !identity_arity {
-            return Err("identity_guids has invalid assembly path class arity".into());
+            return Err("identity_guids has invalid assembly path arity".into());
         }
-        let follows_byte_offset = typed || (!legacy_pair && class_tag.as_str() != "412");
         for (field, offsets) in [
             (
                 "occurrence_guids",
@@ -1208,7 +1142,7 @@ impl DesignAssemblyOperandPath {
             if !offsets.windows(2).all(|pair| pair[0] < pair[1]) {
                 return Err(format!("{field} offsets must strictly increase"));
             }
-            if follows_byte_offset && offsets.iter().any(|offset| *offset <= byte_offset) {
+            if typed && offsets.iter().any(|offset| *offset <= byte_offset) {
                 return Err(format!("{field} offsets must follow byte_offset"));
             }
         }
@@ -1242,15 +1176,14 @@ impl DesignAssemblyOperandPath {
             && self.occurrence_lists().is_empty()
             && u64::try_from(first.value.as_str().encode_utf16().count())
                 .ok()
-                .and_then(|units| first.offset.checked_add(4 + 2 * units))
+                .and_then(|units| units.checked_mul(2))
+                .and_then(|bytes| bytes.checked_add(4))
+                .and_then(|bytes| first.offset.checked_add(bytes))
                 == Some(second.offset)
     }
 
     pub fn is_root(&self) -> bool {
-        self.admitted_by_type()
-            && self.occurrence_guids.len() == 1
-            && self.occurrence_guids[0].value.as_str() == "00000000-0000-0000-0000-000000000000"
-            && self.identity_guids.len() == 2
+        self.admitted_by_type() && names_root(&self.occurrence_guids, &self.identity_guids)
     }
     pub fn byte_offset(&self) -> u64 {
         self.byte_offset
@@ -1312,8 +1245,8 @@ impl DesignAssemblyOperandPath {
         if self.is_root() || continuation.is_root() {
             return None;
         }
-        let typed = self.admitted_by_type() && continuation.admitted_by_type();
-        if !typed && (self.class_tag.as_str() != "330" || continuation.class_tag.as_str() != "330")
+        if self.admitted_by_type() != continuation.admitted_by_type()
+            || !self.admitted_by_type() && self.class_tag != continuation.class_tag
         {
             return None;
         }
@@ -1406,50 +1339,6 @@ impl TryFrom<DesignAssemblyOperandPathWire> for DesignAssemblyOperandPath {
         )?
         .with_occurrence_lists(lists)?
         .with_identity_pair_words(words)
-    }
-}
-
-#[cfg(test)]
-impl From<DesignAssemblyOperandPath> for DesignAssemblyOperandPathWire {
-    fn from(path: DesignAssemblyOperandPath) -> Self {
-        let (occurrence_guids, occurrence_guid_offsets) = path
-            .occurrence_guids
-            .into_iter()
-            .map(|guid| (guid.value, guid.offset))
-            .unzip();
-        let (identity_guids, identity_guid_offsets) = path
-            .identity_guids
-            .into_iter()
-            .map(|guid| (guid.value, guid.offset))
-            .unzip();
-        let occurrence_list_lengths = path.occurrence_lists.iter().map(Vec::len).collect();
-        let (occurrence_list_keys, occurrence_list_key_offsets) = path
-            .occurrence_lists
-            .into_iter()
-            .flatten()
-            .map(|key| (key.value, key.offset))
-            .unzip();
-        let (identity_pair_words, identity_pair_word_offsets) = path
-            .identity_pair_words
-            .into_iter()
-            .map(|word| (word.value, word.offset))
-            .unzip();
-        Self {
-            link: path.link,
-            record_index: path.record_index,
-            class_tag: path.class_tag.into(),
-            type_guid: path.type_guid,
-            byte_offset: path.byte_offset,
-            occurrence_guids,
-            occurrence_guid_offsets,
-            identity_guids,
-            identity_guid_offsets,
-            occurrence_list_keys,
-            occurrence_list_key_offsets,
-            occurrence_list_lengths,
-            identity_pair_words,
-            identity_pair_word_offsets,
-        }
     }
 }
 

@@ -13,10 +13,10 @@ use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength, PositiveReal};
-use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint2, UnitVector2};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
-use crate::uniqueness::exactly_one;
+use cadmpeg_core::decode::exactly_one;
 
 pub(super) mod relation;
 
@@ -96,6 +96,23 @@ fn positive(length: Length, message: &'static str) -> Result<PositiveLength, &'s
 
 const CIRCULAR: &str = "section circular geometry requires a finite center and a positive radius";
 
+/// The two endpoints when their separation exceeds `1e-12` at the section scale.
+pub(in crate::decode) fn distinct_section_endpoints(
+    start: Point2,
+    end: Point2,
+) -> Option<(Point2, Point2)> {
+    const EPS_POINT_NONZERO: f64 = 1.0e-12;
+    let scale = start
+        .u
+        .abs()
+        .max(start.v.abs())
+        .max(end.u.abs())
+        .max(end.v.abs())
+        .max(1.0);
+    (((end.u - start.u) / scale).hypot((end.v - start.v) / scale) > EPS_POINT_NONZERO)
+        .then_some((start, end))
+}
+
 impl SectionGeometry {
     pub(super) fn point(position: Point2) -> Result<Self, &'static str> {
         Ok(Self::Point {
@@ -104,11 +121,12 @@ impl SectionGeometry {
     }
 
     pub(super) fn line(start: Point2, end: Point2) -> Result<Self, &'static str> {
-        const LINE: &str = "section line endpoints must be finite";
-        Ok(Self::Line {
-            start: finite(start, LINE)?,
-            end: finite(end, LINE)?,
-        })
+        const FINITE: &str = "section line endpoints must be finite";
+        let start = finite(start, FINITE)?;
+        let end = finite(end, FINITE)?;
+        distinct_section_endpoints(start.get(), end.get())
+            .ok_or("section line endpoints must be separated at the section scale")?;
+        Ok(Self::Line { start, end })
     }
 
     pub(super) fn reference_line(origin: Point2, direction: Point2) -> Result<Self, &'static str> {
@@ -275,6 +293,19 @@ impl SectionGeometry {
     }
 }
 
+pub(super) fn note_construction_inferred(
+    sketch: &SketchId,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
+    let note = crate::loss::CreoLossCode::FeatureSectionConstructionInferred.note(format!(
+        "Sketch {sketch} assumes class from profile membership for rows without a stored class, \
+         or construction for points incident only to construction rows"
+    ));
+    if !losses.contains(&note) {
+        losses.push(note);
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct SectionUse {
     pub(super) entity: SketchEntityId,
@@ -285,7 +316,7 @@ pub(super) struct SectionUse {
 pub(super) struct SectionEntity {
     pub(super) id: SketchEntityId,
     pub(super) geometry: SectionGeometry,
-    pub(super) construction: bool,
+    pub(super) construction: Option<bool>,
     pub(super) endpoint_refs: Vec<String>,
     pub(super) native_ref: Option<String>,
 }
@@ -303,9 +334,7 @@ impl SectionCurve {
     ) -> Result<Self, CodecError> {
         let millimetres = match length_scale_mm {
             Some(scale) => stored.geometry.scaled(scale).ok_or_else(|| {
-                CodecError::NotImplemented(
-                    "section geometry cannot be represented in millimeters".into(),
-                )
+                CodecError::malformed("section geometry cannot be represented in millimeters")
             })?,
             None => stored.geometry.clone(),
         };
@@ -339,9 +368,7 @@ impl SectionFrame {
         Ok(Self {
             origin: match length_scale_mm {
                 Some(scale) => origin.scaled(scale).ok_or_else(|| {
-                    CodecError::NotImplemented(
-                        "section origin cannot be represented in millimeters".into(),
-                    )
+                    CodecError::malformed("section origin cannot be represented in millimeters")
                 })?,
                 None => origin,
             },
@@ -380,7 +407,7 @@ pub(super) mod test_support {
         SectionEntity {
             id: id.clone(),
             geometry,
-            construction: false,
+            construction: Some(false),
             endpoint_refs: Vec::new(),
             native_ref: None,
         }
@@ -444,7 +471,7 @@ mod tests {
             SectionEntity {
                 id: mint::<SketchEntityId>("creo:test:sketch_entity#1"),
                 geometry,
-                construction: false,
+                construction: Some(false),
                 endpoint_refs: Vec::new(),
                 native_ref: None,
             },
@@ -540,10 +567,20 @@ mod tests {
     }
 
     #[test]
+    fn a_line_refuses_ends_that_are_not_separated_at_its_scale() {
+        let end = Point2::new(1.0, 2.0);
+        assert!(SectionGeometry::line(end, end).is_err());
+        let far = 1.0e6;
+        assert!(
+            SectionGeometry::line(Point2::new(far, 0.0), Point2::new(far + 1.0e-7, 0.0)).is_err()
+        );
+    }
+
+    #[test]
     fn a_length_outside_the_millimetre_range_refuses_the_curve() {
         let line = SectionGeometry::line(Point2::new(f64::MAX, 0.0), Point2::new(2.0, 0.0))
             .expect("finite line");
-        assert!(matches!(read(line), Err(CodecError::NotImplemented(_))));
+        assert!(matches!(read(line), Err(CodecError::Malformed(_))));
     }
 
     #[test]
@@ -562,7 +599,7 @@ mod tests {
         assert_eq!(frame.u_axis.get(), Vector3::new(1.0, 0.0, 0.0));
         assert!(matches!(
             read(Point3::new(f64::MAX, 0.0, 0.0)),
-            Err(CodecError::NotImplemented(_))
+            Err(CodecError::Malformed(_))
         ));
     }
 }

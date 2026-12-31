@@ -51,7 +51,7 @@ fn native_parameter_loops_admit_circle_arc_and_line_chord() {
     ]);
     let circle = Curve {
         parameter_range: Some(
-            cadmpeg_ir::topology::IncreasingParameterInterval::new([
+            cadmpeg_ir::scalar::IncreasingParameterInterval::new([
                 0.0,
                 std::f64::consts::FRAC_PI_2,
             ])
@@ -224,7 +224,7 @@ fn native_parameter_loops_order_a_circle_arc_segment_with_a_polygon() {
     }
     let circle = Curve {
         parameter_range: Some(
-            cadmpeg_ir::topology::IncreasingParameterInterval::new([
+            cadmpeg_ir::scalar::IncreasingParameterInterval::new([
                 0.0,
                 std::f64::consts::FRAC_PI_2,
             ])

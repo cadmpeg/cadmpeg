@@ -2,6 +2,8 @@
 //! Operands of compact features (§7.3.3): the records that a feature's named
 //! fields select, and the values that those records store.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -20,16 +22,17 @@ use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, FiniteReal, InteriorAngle, Length, PositiveLength, SlopeAngle};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, InteriorAngle, Length, PositiveReal, SlopeAngle};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
-use super::dimensions::{feature_id, parameter_id, scalar_kind, Found};
+use super::dimensions::{parameter_id, scalar_kind, Found};
 use super::names::Names;
 use super::placements::{principal_plane, Placements};
 use crate::classes;
 use crate::loss::CatiaLossCode;
 use crate::math::degrees_to_radians;
 use crate::native::display::stated_text;
+use crate::native::member_feature_id;
 use crate::native::named_records::{NamedRecord, NamedRecords};
 use crate::native::named_value::StoredValue;
 use crate::operation::shape::{Heading, OptionValue};
@@ -42,6 +45,47 @@ use crate::sketch_record::{ProfileMarks, SketchRecord};
 
 mod shapes;
 mod sheet_metal;
+
+/// The values that a stored field takes: their kind, and the range that the
+/// neutral dimension admits. Angles are stored in degrees.
+#[derive(Clone, Copy)]
+enum Domain {
+    Length,
+    PositiveLength,
+    UnsignedLength,
+    NonZeroLength,
+    Angle,
+    InteriorAngle,
+    SlopeAngle,
+    PositiveReal,
+    NonZeroReal,
+    Count,
+}
+
+impl Domain {
+    const fn kind(self) -> ScalarKind {
+        match self {
+            Self::Length | Self::PositiveLength | Self::UnsignedLength | Self::NonZeroLength => {
+                ScalarKind::Length
+            }
+            Self::Angle | Self::InteriorAngle | Self::SlopeAngle => ScalarKind::Angle,
+            Self::PositiveReal | Self::NonZeroReal => ScalarKind::Real,
+            Self::Count => ScalarKind::Integer,
+        }
+    }
+
+    fn holds(self, stored: f64) -> bool {
+        match self {
+            Self::Length | Self::Angle => true,
+            Self::PositiveLength | Self::PositiveReal => PositiveReal::new(stored).is_some(),
+            Self::UnsignedLength => stored >= 0.0,
+            Self::NonZeroLength | Self::NonZeroReal => stored != 0.0,
+            Self::InteriorAngle => InteriorAngle::new(degrees_to_radians(stored)).is_some(),
+            Self::SlopeAngle => SlopeAngle::new(degrees_to_radians(stored)).is_some(),
+            Self::Count => stored >= 1.0,
+        }
+    }
+}
 
 const SKETCH_CURVE: &str = "FeatureWIREREDGE";
 
@@ -137,15 +181,17 @@ pub(super) struct Open {
     pub(super) unplaced: Vec<String>,
     surface_sides: Vec<String>,
     surface_readings: Vec<String>,
+    continuity_assumed: Vec<String>,
     unread_profiles: Vec<String>,
     profile_identities: Vec<String>,
     profile_marks: Vec<String>,
     sheet_readings: Vec<String>,
+    missing: Vec<String>,
     external: BTreeSet<String>,
 }
 
 impl Open {
-    fn marks(&self) -> [usize; 18] {
+    fn marks(&self) -> [usize; 19] {
         let Self {
             unread,
             limits,
@@ -161,10 +207,12 @@ impl Open {
             unplaced,
             surface_sides,
             surface_readings,
+            continuity_assumed,
             unread_profiles,
             sheet_readings,
             profile_identities,
             profile_marks,
+            missing: _,
             external: _,
         } = self;
         [
@@ -186,10 +234,11 @@ impl Open {
             sheet_readings.len(),
             profile_identities.len(),
             profile_marks.len(),
+            continuity_assumed.len(),
         ]
     }
 
-    fn truncate(&mut self, marks: [usize; 18]) {
+    fn truncate(&mut self, marks: [usize; 19]) {
         let Self {
             unread,
             limits,
@@ -205,10 +254,12 @@ impl Open {
             unplaced,
             surface_sides,
             surface_readings,
+            continuity_assumed,
             unread_profiles,
             sheet_readings,
             profile_identities,
             profile_marks,
+            missing: _,
             external: _,
         } = self;
         unread.truncate(marks[0]);
@@ -229,6 +280,7 @@ impl Open {
         sheet_readings.truncate(marks[15]);
         profile_identities.truncate(marks[16]);
         profile_marks.truncate(marks[17]);
+        continuity_assumed.truncate(marks[18]);
     }
 
     /// Removes the sense charges of the records that `stated` names.
@@ -239,6 +291,11 @@ impl Open {
 
     pub(super) fn push_to(self, losses: &mut Vec<LossNote>) {
         for (features, code, statement) in [
+            (
+                self.missing,
+                CatiaLossCode::DesignOperandsUnread,
+                "feature(s) list an entity that has no record, and are stated without it",
+            ),
             (
                 self.unread,
                 CatiaLossCode::DesignOperandsUnread,
@@ -308,6 +365,11 @@ impl Open {
                 self.surface_readings,
                 CatiaLossCode::DesignSurfaceReadingAssumed,
                 "feature(s) are stated under an assumed reading of a stored mode number or of an element's role",
+            ),
+            (
+                self.continuity_assumed,
+                CatiaLossCode::DesignContinuityAssumed,
+                "feature(s) state a supported blend limit or fill boundary whose continuity is absent or unknown, read as point contact",
             ),
             (
                 self.unread_profiles,
@@ -432,6 +494,7 @@ pub(super) struct Reader<'r, 'a> {
     pub(super) curves: SketchCurves<'r>,
     pub(super) reads: WorkBudget,
     pub(super) read_refused: Cell<bool>,
+    pub(super) missing_record: Cell<bool>,
     pub(super) reached: BTreeSet<u32>,
     pub(super) entered: BTreeSet<u32>,
     pub(super) elements: BTreeMap<u32, Option<shapes::Element>>,
@@ -500,12 +563,16 @@ impl<'r, 'a> Reader<'r, 'a> {
         };
         self.own(record, &mut values)?;
         self.read_refused.set(false);
+        self.missing_record.set(false);
         let marks = self.open.marks();
         let mut operands = self.stored(record, class)?;
         if self.read_refused.get() {
             self.open.truncate(marks);
             self.open.unread.push(record.object.id.clone());
             return Ok((Operands::default(), values));
+        }
+        if self.missing_record.get() {
+            self.open.missing.push(record.object.id.clone());
         }
         for target in operands.targets_mut() {
             if self.is_external(target.entity_id) {
@@ -517,6 +584,15 @@ impl<'r, 'a> Reader<'r, 'a> {
                 self.open.external.insert(target.native_ref.clone());
             } else if let Some(selected) = self.names.pick(target.entity_id, entity_id)? {
                 target.selected = Some(Box::new(selected));
+            }
+        }
+        if let Some(crate::operation::shape::Shape::Transform {
+            motion: crate::operation::shape::Motion::Translate { direction, .. },
+            ..
+        }) = operands.shape.as_ref().and_then(|s| s.shape.as_ref())
+        {
+            if !self.settled_direction(direction) {
+                self.open.senses.push(record.object.id.clone());
             }
         }
         if let Some(sketch) = self.withheld(record, class)? {
@@ -575,14 +651,38 @@ impl<'r, 'a> Reader<'r, 'a> {
             "Rib" | "Slot" => self.sweep(record)?,
             "Stiffener" => self.stiffener(record)?,
             "Hole" | "CATSm_Hole3D" => self.hole(record)?,
-            "EdgeFillet" => self.fillet(record)?,
+            "EdgeFillet" => Operands {
+                fillets: self.edge_sets(record, Self::fillet_size)?,
+                ..Operands::default()
+            },
             "TritangentFillet" => self.round(record)?,
-            "Chamfer" => self.chamfer(record)?,
-            "Shell" => self.shell(record)?,
+            "Chamfer" => Operands {
+                chamfers: self.edge_sets(record, |reader, ribbon| reader.chamfer_size(ribbon))?,
+                ..Operands::default()
+            },
+            "Shell" => {
+                let mut thickness = self.offsets(record, "ExtOffset", "IntOffset")?;
+                let outside = self.value(record, "ExtOffset", ScalarKind::Length)?;
+                if outside.is_some_and(|outside| outside.stored != 0.0) {
+                    thickness = self.assumed_side(record, thickness);
+                }
+                Operands {
+                    thickness,
+                    faces: self.targets(record, "FaceList")?,
+                    ..Operands::default()
+                }
+            }
             "Draft" => self.draft(record)?,
-            "ThickSurface" => self.thick_surface(record)?,
+            "ThickSurface" => {
+                let thickness = self.offsets(record, "TopOffset", "BotOffset")?;
+                Operands {
+                    thickness: self.assumed_side(record, thickness),
+                    tool: self.only(record, "Surface")?,
+                    ..Operands::default()
+                }
+            }
             "Thickness" => Operands {
-                offset: self.length(record, "Thickness")?,
+                offset: self.parameter(record, "Thickness", Domain::Length)?,
                 faces: self.targets(record, "FaceList")?,
                 ..Operands::default()
             },
@@ -678,13 +778,42 @@ impl<'r, 'a> Reader<'r, 'a> {
         self.named.record(self.graph, Self::chosen(record, name)?)
     }
 
+    fn selected<T>(
+        &self,
+        record: &NamedRecord<'a>,
+        name: &str,
+        read: impl FnOnce(&'r NamedRecord<'a>) -> Result<Option<T>, CodecError>,
+    ) -> Result<Option<T>, CodecError> {
+        match self.select(record, name) {
+            Some(selected) => read(selected),
+            None => Ok(None),
+        }
+    }
+
     fn records(&self, record: &NamedRecord<'a>, name: &str) -> Vec<&'r NamedRecord<'a>> {
+        self.record_slots(record, name)
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+
+    fn record_slots(
+        &self,
+        record: &NamedRecord<'a>,
+        name: &str,
+    ) -> Vec<Option<&'r NamedRecord<'a>>> {
         record
             .fields()
             .entities(name)
             .iter()
             .take_while(|_| self.charge_read())
-            .filter_map(|&entity_id| self.named.record(self.graph, entity_id))
+            .map(|&entity_id| {
+                let listed = self.named.record(self.graph, entity_id);
+                if listed.is_none() {
+                    self.missing_record.set(true);
+                }
+                listed
+            })
             .collect()
     }
 
@@ -701,61 +830,21 @@ impl<'r, 'a> Reader<'r, 'a> {
         name: &str,
         kind: ScalarKind,
     ) -> Result<Option<Value>, CodecError> {
-        let Some(target) = self.select(record, name) else {
-            return Ok(None);
-        };
-        Ok(value(target)?.filter(|value| value.kind == kind))
+        self.selected(record, name, |target| {
+            Ok(value(target)?.filter(|value| value.kind == kind))
+        })
     }
 
     fn parameter(
         &self,
         record: &NamedRecord<'a>,
         name: &str,
-        kind: ScalarKind,
-        accepts: impl FnOnce(f64) -> bool,
+        domain: Domain,
     ) -> Result<Option<ParameterId>, CodecError> {
         Ok(self
-            .value(record, name, kind)?
-            .filter(|value| accepts(value.stored))
+            .value(record, name, domain.kind())?
+            .filter(|value| domain.holds(value.stored))
             .map(|value| value.id))
-    }
-
-    fn length(
-        &self,
-        record: &NamedRecord<'a>,
-        name: &str,
-    ) -> Result<Option<ParameterId>, CodecError> {
-        self.parameter(record, name, ScalarKind::Length, |_| true)
-    }
-
-    fn positive(
-        &self,
-        record: &NamedRecord<'a>,
-        name: &str,
-    ) -> Result<Option<ParameterId>, CodecError> {
-        self.parameter(record, name, ScalarKind::Length, |stored| {
-            PositiveLength::new(stored).is_some()
-        })
-    }
-
-    fn unsigned(
-        &self,
-        record: &NamedRecord<'a>,
-        name: &str,
-        kind: ScalarKind,
-    ) -> Result<Option<ParameterId>, CodecError> {
-        self.parameter(record, name, kind, |stored| stored >= 0.0)
-    }
-
-    fn interior(
-        &self,
-        record: &NamedRecord<'a>,
-        name: &str,
-    ) -> Result<Option<Dimension<InteriorAngle>>, CodecError> {
-        let inside = |stored| InteriorAngle::new(degrees_to_radians(stored)).is_some();
-        Ok(self
-            .parameter(record, name, ScalarKind::Angle, inside)?
-            .map(Dimension::Parameter))
     }
 
     fn kind(&self, record: &NamedRecord<'a>) -> Option<(&'a str, i32)> {
@@ -767,7 +856,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         let Some(record) = self.named.record(self.graph, entity_id) else {
             return Ok(None);
         };
-        let feature = feature_id(self.graph_offset, entity_id)?;
+        let feature = member_feature_id(self.graph_offset, entity_id)?;
         let native_ref = record.object.id.clone();
         if self.is_external(entity_id) {
             return Ok(Some(Target {
@@ -862,7 +951,10 @@ impl<'r, 'a> Reader<'r, 'a> {
                 break;
             }
             if seen.insert(entity_id) {
-                targets.extend(self.target(entity_id)?);
+                match self.target(entity_id)? {
+                    Some(target) => targets.push(target),
+                    None => self.missing_record.set(true),
+                }
             }
         }
         Ok(targets)
@@ -886,18 +978,23 @@ impl<'r, 'a> Reader<'r, 'a> {
         })
     }
 
+    pub(super) fn settled_plane(&mut self, tool: &Target) -> bool {
+        tool.is_plane()
+            && self
+                .places
+                .of(tool.entity_id)
+                .is_some_and(|position| !position.assumed)
+    }
+
     fn split(&mut self, record: &NamedRecord<'a>) -> Result<Operands, CodecError> {
         let mut operands = self.tool(record, "SplitPlane")?;
         if operands.tool.is_some() {
-            operands.kept_against = switch(record, "SplitType");
+            operands.kept_against = record.properties().flag("SplitType");
         }
-        let settled_plane = operands.tool.as_ref().is_some_and(|tool| {
-            tool.is_plane()
-                && self
-                    .places
-                    .of(tool.entity_id)
-                    .is_some_and(|position| !position.assumed)
-        });
+        let settled_plane = operands
+            .tool
+            .as_ref()
+            .is_some_and(|tool| self.settled_plane(tool));
         if operands.kept_against.is_some() && !settled_plane {
             self.open.surface_sides.push(record.object.id.clone());
         }
@@ -916,7 +1013,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         &self,
         record: &NamedRecord<'a>,
     ) -> Result<Option<&'r SketchRecord>, CodecError> {
-        let feature = feature_id(self.graph_offset, record.entity.entity_id)?;
+        let feature = member_feature_id(self.graph_offset, record.entity.entity_id)?;
         Ok(self.sketches.get(&feature).copied())
     }
 
@@ -1017,9 +1114,14 @@ impl<'r, 'a> Reader<'r, 'a> {
                 self.keep_through_next(limit, role, &mut options);
             }
         }
-        let lengths = self
-            .limit_length(record, "StartLimit")?
-            .zip(self.limit_length(record, "EndLimit")?);
+        let length = |role| {
+            self.selected(record, role, |limit| {
+                self.value(limit, "Length", ScalarKind::Length)
+            })
+        };
+        let lengths = length("StartLimit")?
+            .zip(length("EndLimit")?)
+            .map(|(start, end)| (start.stored, end.stored));
         let (direction, reversed) = self.heading_of_extrude(record)?;
         let both = self.both(record, start, end, || End::Limit(Limit::Unread));
         let (ends, reversed) = match both {
@@ -1050,22 +1152,9 @@ impl<'r, 'a> Reader<'r, 'a> {
             let thickness = self.offsets(record, "ThickThin2", "ThickThin1")?;
             return Ok(self.assumed_side(record, thickness));
         }
-        let thickness = self.positive(record, "ThickThin1")?;
+        let thickness = self.parameter(record, "ThickThin1", Domain::PositiveLength)?;
         let thickness = self.assumed_side(record, thickness);
         Ok(thickness.map(|id| Thickness::Symmetric(Dimension::Parameter(id))))
-    }
-
-    fn limit_length(
-        &self,
-        record: &NamedRecord<'a>,
-        role: &str,
-    ) -> Result<Option<f64>, CodecError> {
-        let Some(limit) = self.select(record, role) else {
-            return Ok(None);
-        };
-        Ok(self
-            .value(limit, "Length", ScalarKind::Length)?
-            .map(|length| length.stored))
     }
 
     fn heading_of_extrude(
@@ -1078,7 +1167,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         let Some(along) = self.select(direction, "Direction") else {
             return Ok((None, None));
         };
-        let reversed = switch(direction, "Rev");
+        let reversed = direction.properties().flag("Rev");
         if Some(along.entity.entity_id) == record.fields().entity("Profile") {
             return Ok((Some(Heading::Profile), reversed));
         }
@@ -1089,7 +1178,12 @@ impl<'r, 'a> Reader<'r, 'a> {
             Some(components) => Some(Heading::Vector(components)),
             None => self.target(along.entity.entity_id)?.map(Heading::Element),
         };
-        if along.is_some() {
+        let settled = reversed.is_some()
+            && matches!(
+                &along,
+                Some(Heading::Element(target)) if self.settled_plane(target)
+            );
+        if along.is_some() && !settled {
             self.open.senses.push(record.object.id.clone());
         }
         Ok((along, reversed))
@@ -1135,7 +1229,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         };
         if LENGTH_LIMITS.contains(&number) {
             return Ok(self
-                .length(limit, "Length")?
+                .parameter(limit, "Length", Domain::Length)?
                 .map(|length| End::Limit(Limit::Amount(Dimension::Parameter(length)))));
         }
         if NEXT_LIMITS.contains(&number) || number == LAST_LIMIT {
@@ -1151,10 +1245,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         let Some(target) = self.only(limit, "Init")? else {
             return Ok(None);
         };
-        let offset = self
-            .value(limit, "OffsetFromSurface", ScalarKind::Length)?
-            .filter(|offset| offset.stored != 0.0)
-            .map(|offset| offset.id);
+        let offset = self.parameter(limit, "OffsetFromSurface", Domain::NonZeroLength)?;
         Ok(Some(End::Element { target, offset }))
     }
 
@@ -1355,7 +1446,7 @@ impl<'r, 'a> Reader<'r, 'a> {
 
     fn stiffener(&mut self, record: &NamedRecord<'a>) -> Result<Operands, CodecError> {
         let thickness = self
-            .positive(record, "ThicknessValue")?
+            .parameter(record, "ThicknessValue", Domain::PositiveLength)?
             .map(|id| Thickness::Symmetric(Dimension::Parameter(id)));
         if thickness.is_some() {
             self.open.sides.push(record.object.id.clone());
@@ -1368,10 +1459,7 @@ impl<'r, 'a> Reader<'r, 'a> {
     }
 
     fn hole(&mut self, record: &NamedRecord<'a>) -> Result<Operands, CodecError> {
-        let positions_sketch = match self.select(record, "Sketch") {
-            Some(sketch) => self.sketch(sketch)?,
-            None => None,
-        };
+        let positions_sketch = self.selected(record, "Sketch", |sketch| self.sketch(sketch))?;
         let positions = positions_sketch.map(|sketch| sketch.id.clone());
         let (hole_section, section_sketch) = match self.select(record, "Profile") {
             Some(profile) => {
@@ -1419,7 +1507,7 @@ impl<'r, 'a> Reader<'r, 'a> {
             hole_extent = self.known_end(limit)?;
             self.keep_through_next(limit, "StartLimit", &mut options);
             if hole_extent.is_none() {
-                if let Some(length) = self.length(limit, "Length")? {
+                if let Some(length) = self.parameter(limit, "Length", Domain::Length)? {
                     self.open.limits.push(record.object.id.clone());
                     hole_extent = Some(End::Limit(Limit::Amount(Dimension::Parameter(length))));
                 }
@@ -1431,7 +1519,9 @@ impl<'r, 'a> Reader<'r, 'a> {
             hole_bottom = match record.properties().integer("BottomType") {
                 Some(0) if !bounded => Some(HoleBottom::Flat),
                 Some(1) => Some(HoleBottom::DrillPoint {
-                    angle: self.interior(limit, "BottomAngle")?,
+                    angle: self
+                        .parameter(limit, "BottomAngle", Domain::InteriorAngle)?
+                        .map(Dimension::Parameter),
                     depth_to: Some(DepthTo::Shoulder),
                 }),
                 Some(2) if bounded => Some(HoleBottom::Trimmed),
@@ -1460,7 +1550,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         } else {
             None
         };
-        let hole_diameter = self.positive(record, "Diameter")?;
+        let hole_diameter = self.parameter(record, "Diameter", Domain::PositiveLength)?;
         let hole_recess = self.recess(record)?;
         Ok(Operands {
             hole_positions: positions,
@@ -1510,7 +1600,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         let length = |name| -> Result<Option<Value>, CodecError> {
             Ok(self
                 .value(record, name, ScalarKind::Length)?
-                .filter(|value| PositiveLength::new(value.stored).is_some()))
+                .filter(|value| Domain::PositiveLength.holds(value.stored)))
         };
         let dimension = |value: Value| Dimension::Parameter(value.id);
         let major = length(major)?;
@@ -1522,10 +1612,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         let pitch = length(pitch)?;
         let depth = length(depth)?;
         let standard = match (standard, self.text(record, "ThreadDescription")) {
-            (Some(standard), Some(size)) => Some(StandardSize {
-                size: Some(Dimension::Literal(size)),
-                ..StandardSize::new(standard)
-            }),
+            (Some(standard), Some(size)) => Some(StandardSize::sized(standard, Some(size))),
             (standard, size) => {
                 for (name, text) in [(standard_key, standard), ("ThreadDescription", size)] {
                     options.extend(text.map(|text| (name.to_owned(), OptionValue::Text(text))));
@@ -1563,12 +1650,16 @@ impl<'r, 'a> Reader<'r, 'a> {
                 ..Recess::default()
             });
         };
-        let diameter = self.positive(stored, "Diameter")?.map(Dimension::Parameter);
-        let depth = self.positive(stored, "Depth")?.map(Dimension::Parameter);
+        let diameter = self
+            .parameter(stored, "Diameter", Domain::PositiveLength)?
+            .map(Dimension::Parameter);
+        let depth = self
+            .parameter(stored, "Depth", Domain::PositiveLength)?
+            .map(Dimension::Parameter);
         let angle = self.value(stored, "Angle", ScalarKind::Angle)?;
         let interior = angle
             .as_ref()
-            .filter(|value| InteriorAngle::new(degrees_to_radians(value.stored)).is_some())
+            .filter(|value| Domain::InteriorAngle.holds(value.stored))
             .map(|value| Dimension::Parameter(value.id.clone()));
         let mode = stored.properties().integer("Mode");
         let class = stored.class();
@@ -1669,13 +1760,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         Ok(sets.into_iter().map(|(set, _)| set).collect())
     }
 
-    fn fillet(&mut self, record: &NamedRecord<'a>) -> Result<Operands, CodecError> {
-        Ok(Operands {
-            fillets: self.edge_sets(record, Self::fillet_size)?,
-            ..Operands::default()
-        })
-    }
-
     fn fillet_size(
         &mut self,
         ribbon: &NamedRecord<'a>,
@@ -1684,7 +1768,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         match ribbon.class() {
             CONSTANT_RIBBON if lacks(ribbon, &["Radius"]) => Ok(StoredSize::Absent),
             CONSTANT_RIBBON => {
-                let size = self.positive(ribbon, "Radius")?;
+                let size = self.parameter(ribbon, "Radius", Domain::PositiveLength)?;
                 Ok(StoredSize::Stored {
                     complete: size.is_some(),
                     size: size.map(BallRadius::Constant),
@@ -1726,7 +1810,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         Ok(Some(RadiusAt {
             point,
             at,
-            radius: self.unsigned(stored, "Radius", ScalarKind::Length)?,
+            radius: self.parameter(stored, "Radius", Domain::UnsignedLength)?,
         }))
     }
 
@@ -1749,13 +1833,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         })
     }
 
-    fn chamfer(&mut self, record: &NamedRecord<'a>) -> Result<Operands, CodecError> {
-        Ok(Operands {
-            chamfers: self.edge_sets(record, |reader, ribbon| reader.chamfer_size(ribbon))?,
-            ..Operands::default()
-        })
-    }
-
     fn chamfer_size(
         &self,
         ribbon: &NamedRecord<'a>,
@@ -1763,10 +1840,14 @@ impl<'r, 'a> Reader<'r, 'a> {
         if lacks(ribbon, &["Length1", "Length2", "Angle"]) {
             return Ok(StoredSize::Absent);
         }
-        let first = self.positive(ribbon, "Length1")?.map(Dimension::Parameter);
+        let first = self
+            .parameter(ribbon, "Length1", Domain::PositiveLength)?
+            .map(Dimension::Parameter);
         let (size, complete) = match ribbon.properties().integer("Mode").unwrap_or(1) {
             0 => {
-                let second = self.positive(ribbon, "Length2")?.map(Dimension::Parameter);
+                let second = self
+                    .parameter(ribbon, "Length2", Domain::PositiveLength)?
+                    .map(Dimension::Parameter);
                 let complete = first.is_some() && second.is_some();
                 let read = first.is_some() || second.is_some();
                 (
@@ -1775,7 +1856,9 @@ impl<'r, 'a> Reader<'r, 'a> {
                 )
             }
             1 => {
-                let angle = self.interior(ribbon, "Angle")?;
+                let angle = self
+                    .parameter(ribbon, "Angle", Domain::InteriorAngle)?
+                    .map(Dimension::Parameter);
                 let complete = first.is_some() && angle.is_some();
                 let read = first.is_some() || angle.is_some();
                 let size = ChamferSize::DistanceAngle {
@@ -1815,33 +1898,10 @@ impl<'r, 'a> Reader<'r, 'a> {
         }))
     }
 
-    fn shell(&mut self, record: &NamedRecord<'a>) -> Result<Operands, CodecError> {
-        let mut thickness = self.offsets(record, "ExtOffset", "IntOffset")?;
-        let outside = self.value(record, "ExtOffset", ScalarKind::Length)?;
-        if outside.is_some_and(|outside| outside.stored != 0.0) {
-            thickness = self.assumed_side(record, thickness);
-        }
-        Ok(Operands {
-            thickness,
-            faces: self.targets(record, "FaceList")?,
-            ..Operands::default()
-        })
-    }
-
-    fn thick_surface(&mut self, record: &NamedRecord<'a>) -> Result<Operands, CodecError> {
-        let thickness = self.offsets(record, "TopOffset", "BotOffset")?;
-        Ok(Operands {
-            thickness: self.assumed_side(record, thickness),
-            tool: self.only(record, "Surface")?,
-            ..Operands::default()
-        })
-    }
-
     fn draft(&mut self, record: &NamedRecord<'a>) -> Result<Operands, CodecError> {
         let angle = self
-            .value(record, "Angle", ScalarKind::Angle)?
-            .filter(|value| SlopeAngle::new(degrees_to_radians(value.stored)).is_some())
-            .map(|value| Dimension::Parameter(value.id));
+            .parameter(record, "Angle", Domain::SlopeAngle)?
+            .map(Dimension::Parameter);
         let pull = self.select(record, "PullDir").and_then(|pull| {
             let [x, y, z] = reals(pull, ["XVector", "YVector", "ZVector"])?;
             UnitVector3::normalized(Vector3::new(x, y, z))
@@ -1874,16 +1934,6 @@ impl<'r, 'a> Reader<'r, 'a> {
         Ok(seeds)
     }
 
-    fn count(
-        &self,
-        record: &NamedRecord<'a>,
-        name: &str,
-    ) -> Result<Option<Dimension<u32>>, CodecError> {
-        Ok(self
-            .parameter(record, name, ScalarKind::Integer, |stored| stored >= 1.0)?
-            .map(Dimension::Parameter))
-    }
-
     fn seed(&self, record: &NamedRecord<'a>, name: &str) -> Option<Dimension<u32>> {
         let position = self.select(record, name)?.value()?.integer()?;
         u32::try_from(position)
@@ -1901,7 +1951,9 @@ impl<'r, 'a> Reader<'r, 'a> {
     ) -> Result<PatternRun<Q>, CodecError> {
         Ok(PatternRun {
             spacing: Spacing::Pitch {
-                count: self.count(record, count)?,
+                count: self
+                    .parameter(record, count, Domain::Count)?
+                    .map(Dimension::Parameter),
                 pitch: self
                     .value(record, step, kind)?
                     .map(|value| Dimension::Parameter(value.id)),
@@ -2006,7 +2058,9 @@ impl<'r, 'a> Reader<'r, 'a> {
         )?;
         if record.properties().integer("CompleteCrown") == Some(1) {
             angular.spacing = Spacing::Fit {
-                count: self.count(record, "AngularNumber")?,
+                count: self
+                    .parameter(record, "AngularNumber", Domain::Count)?
+                    .map(Dimension::Parameter),
             };
         } else if !self.full_turn(record)? {
             self.open.senses.push(record.object.id.clone());
@@ -2031,14 +2085,6 @@ impl<'r, 'a> Reader<'r, 'a> {
             Some(plane) => self.pattern(record, Layout::Mirror { plane }),
             None => Ok(Operands::default()),
         }
-    }
-}
-
-fn switch(record: &NamedRecord<'_>, name: &str) -> Option<bool> {
-    match record.properties().integer(name)? {
-        0 => Some(false),
-        1 => Some(true),
-        _ => None,
     }
 }
 

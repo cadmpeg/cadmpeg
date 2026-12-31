@@ -8,14 +8,17 @@
 //! describe the CADIR bytes is ignored with `sidecar.stale`, and the document
 //! loads without it.
 
-use std::cell::{Cell, RefCell};
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use std::cell::RefCell;
 use std::fs::File;
-use std::io::{self, BufWriter, Write};
+use std::io::{self, BufWriter, Seek, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, bail, Context, Result};
 use cadmpeg_core::decode::{
-    DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, ResourceLimits, Spool,
+    DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, ResourceLimits, Spool, SpoolStorage,
+    StoredBytes,
 };
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{ExportPlan, PlannedOutput};
@@ -87,6 +90,13 @@ impl ReportDestination {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OptionalFileDestination(pub Option<FileDestination>);
 
+pub(crate) fn bool_flag(id: &'static str, long: &'static str, help: &'static str) -> clap::Arg {
+    clap::Arg::new(id)
+        .long(long)
+        .help(help)
+        .action(clap::ArgAction::SetTrue)
+}
+
 impl clap::Args for OptionalFileDestination {
     fn augment_args(command: clap::Command) -> clap::Command {
         command
@@ -98,12 +108,11 @@ impl clap::Args for OptionalFileDestination {
                     .help("Output file; omit it or pass - for standard output")
                     .value_parser(clap::value_parser!(PathBuf)),
             )
-            .arg(
-                clap::Arg::new("force")
-                    .long("force")
-                    .help("Replace an existing output or report file")
-                    .action(clap::ArgAction::SetTrue),
-            )
+            .arg(bool_flag(
+                "force",
+                "force",
+                "Replace an existing output or report file",
+            ))
     }
 
     fn augment_args_for_update(command: clap::Command) -> clap::Command {
@@ -179,12 +188,11 @@ impl clap::Args for ReportFile {
     fn augment_args(command: clap::Command) -> clap::Command {
         command
             .arg(report_arg("Write the JSON command report to this file"))
-            .arg(
-                clap::Arg::new("force")
-                    .long("force")
-                    .help("Replace an existing report file")
-                    .action(clap::ArgAction::SetTrue),
-            )
+            .arg(bool_flag(
+                "force",
+                "force",
+                "Replace an existing report file",
+            ))
     }
 
     fn augment_args_for_update(command: clap::Command) -> clap::Command {
@@ -226,6 +234,24 @@ pub(crate) fn read_bounded(path: &Path, limits: ResourceLimits) -> Result<Vec<u8
     Ok(bytes)
 }
 
+pub(crate) fn hash_file(path: &Path) -> Result<Sha256Digest> {
+    struct HashWriter<'a>(&'a mut Sha256);
+    impl Write for HashWriter<'_> {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.update(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    let mut hasher = Sha256::new();
+    io::copy(&mut file, &mut HashWriter(&mut hasher))
+        .with_context(|| format!("hashing {}", path.display()))?;
+    Ok(Sha256Digest::from_bytes(hasher.finalize().into()))
+}
+
 pub(crate) fn read_bounded_text(path: &Path, max_bytes: u64) -> Result<String, CodecError> {
     let limits = ResourceLimits {
         max_input_bytes: max_bytes,
@@ -239,7 +265,7 @@ pub(crate) fn read_bounded_text(path: &Path, max_bytes: u64) -> Result<String, C
 pub(crate) enum SidecarLoad {
     Absent,
     Matching(Box<DecodeSidecar>, Vec<LossNote>),
-    Stale(LossNote),
+    Stale(Box<LossNote>),
 }
 
 pub(crate) fn load_matching_sidecar(
@@ -258,13 +284,13 @@ pub(crate) fn load_matching_sidecar(
         return Ok(SidecarLoad::Absent);
     }
     let stale = |reason: String| {
-        SidecarLoad::Stale(
+        SidecarLoad::Stale(Box::new(
             LossNote::new(
                 sidecar_stale_kind(),
                 format!("decode sidecar {} is ignored: {reason}", path.display()),
             )
             .with_severity(Severity::Warning),
-        )
+        ))
     };
     let text = match read_bounded_text(&path, max_bytes) {
         Ok(text) => text,
@@ -365,11 +391,25 @@ pub(crate) fn check_plan_outputs(
     let mut seen = std::collections::HashMap::new();
     let mut report_path = None;
     for path in paths {
-        if path != &destination.path {
+        // The write makes the folder of a companion, which then has no file.
+        let folder = parent_dir(path);
+        let held = path == &destination.path || folder.exists();
+        if held && !folder.is_dir() {
+            bail!(
+                "{} is no folder and cannot hold {}",
+                folder.display(),
+                path.display()
+            );
+        }
+        if held && path != &destination.path {
             check_output_path(input, path, destination.overwrite)?;
         }
         if paths.len() > 1 || report.is_some() {
-            let absolute = absolute_output_path(path)?;
+            let absolute = if held {
+                absolute_output_path(path)?
+            } else {
+                path.clone()
+            };
             if let Some(earlier) = seen.insert(absolute.clone(), path) {
                 bail!(
                     "CAD output and CAD output resolve to the same path {}; choose distinct output paths",
@@ -379,6 +419,13 @@ pub(crate) fn check_plan_outputs(
             if let Some(report) = report {
                 if report_path.is_none() {
                     report_path = Some(absolute_output_path(&report.path)?);
+                }
+                if !held && report_path == Some(absolute_output_path(folder)?) {
+                    bail!(
+                        "the command report and the folder of {} resolve to the same path {}; choose distinct output paths",
+                        path.display(),
+                        folder.display()
+                    );
                 }
                 if report_path.as_ref() == Some(&absolute) {
                     bail!(
@@ -396,27 +443,74 @@ fn write_bytes_atomic(output: &Path, bytes: &[u8]) -> Result<()> {
     write_atomic(output, |writer| Ok(writer.write_all(bytes)?))
 }
 
-fn write_atomic(output: &Path, write: impl FnOnce(&mut dyn Write) -> Result<()>) -> Result<()> {
+fn create_temp(output: &Path) -> Result<tempfile::NamedTempFile> {
     let parent = parent_dir(output);
-    let temporary = tempfile::NamedTempFile::new_in(parent)
-        .with_context(|| format!("creating temporary output in {}", parent.display()))?;
-    let mut buffered = BufWriter::with_capacity(1 << 20, temporary);
-    write(&mut buffered)
-        .with_context(|| format!("writing temporary output for {}", output.display()))?;
-    buffered
-        .into_inner()
-        .map_err(io::IntoInnerError::into_error)
-        .with_context(|| format!("writing temporary output for {}", output.display()))?
+    tempfile::NamedTempFile::new_in(parent)
+        .with_context(|| format!("creating temporary output in {}", parent.display()))
+}
+
+fn persist_temp(temporary: tempfile::NamedTempFile, output: &Path) -> Result<()> {
+    temporary
         .persist(output)
         .map_err(|error| error.error)
         .with_context(|| format!("persisting temporary output to {}", output.display()))?;
     Ok(())
 }
 
+fn write_atomic(output: &Path, write: impl FnOnce(&mut dyn Write) -> Result<()>) -> Result<()> {
+    let temporary = create_temp(output)?;
+    let mut buffered = BufWriter::with_capacity(1 << 20, temporary);
+    write(&mut buffered)
+        .with_context(|| format!("writing temporary output for {}", output.display()))?;
+    let temporary = buffered
+        .into_inner()
+        .map_err(io::IntoInnerError::into_error)
+        .with_context(|| format!("writing temporary output for {}", output.display()))?;
+    persist_temp(temporary, output)
+}
+
+fn write_pipelined<T>(
+    output: &Path,
+    label: &str,
+    capacity: usize,
+    hash: bool,
+    write: impl FnOnce(&mut dyn Write) -> Result<T>,
+) -> Result<(T, Option<Sha256Digest>)> {
+    let mut temporary = create_temp(output)?;
+    let (value, temporary, sha256) = if cadmpeg_core::parallelism() > 1 {
+        let mut writer = SpoolWriter::start(temporary, Vec::new(), hash)
+            .with_context(|| format!("starting {label} writer for {}", output.display()))?;
+        let value = write(&mut writer)
+            .with_context(|| format!("writing {label} for {}", output.display()))?;
+        let (temporary, sha256) = writer
+            .finish_with_digest()
+            .with_context(|| format!("flushing {label} for {}", output.display()))?;
+        (value, temporary, sha256)
+    } else {
+        let mut sink = TempFileWriter {
+            file: &mut temporary,
+            hasher: hash.then(Sha256::new),
+        };
+        let mut writer = BufWriter::with_capacity(capacity, &mut sink);
+        let value = write(&mut writer)
+            .with_context(|| format!("writing {label} for {}", output.display()))?;
+        writer
+            .flush()
+            .with_context(|| format!("flushing {label} for {}", output.display()))?;
+        drop(writer);
+        let sha256 = sink.finish();
+        (value, temporary, sha256)
+    };
+    persist_temp(temporary, output)?;
+    Ok((value, sha256))
+}
+
 pub(crate) struct WrittenFile {
     pub(crate) path: PathBuf,
     pub(crate) entities: usize,
     pub(crate) sha256: Sha256Digest,
+    /// Whether another written file names this one, such as a mesh.
+    pub(crate) companion: bool,
 }
 
 const SPOOL_CHUNK_BYTES: usize = 4 << 20;
@@ -437,16 +531,18 @@ impl SpoolChunk {
     }
 }
 
+type SpoolResult = (tempfile::NamedTempFile, Option<Sha256Digest>);
+
 #[derive(Debug)]
 struct SpoolWriter {
     buf: Vec<u8>,
     tx: Option<std::sync::mpsc::SyncSender<SpoolChunk>>,
     recycle: std::sync::mpsc::Receiver<Vec<u8>>,
-    handle: Option<std::thread::JoinHandle<io::Result<tempfile::NamedTempFile>>>,
+    handle: Option<std::thread::JoinHandle<io::Result<SpoolResult>>>,
 }
 
 impl SpoolWriter {
-    fn start(file: tempfile::NamedTempFile, buf: Vec<u8>) -> io::Result<Self> {
+    fn start(file: tempfile::NamedTempFile, buf: Vec<u8>, hash: bool) -> io::Result<Self> {
         let (data_tx, data_rx) = std::sync::mpsc::sync_channel::<SpoolChunk>(SPOOL_INFLIGHT_CHUNKS);
         let (recycle_tx, recycle_rx) =
             std::sync::mpsc::sync_channel::<Vec<u8>>(SPOOL_INFLIGHT_CHUNKS);
@@ -454,8 +550,13 @@ impl SpoolWriter {
             .name("cadmpeg-spool".into())
             .spawn(move || {
                 let mut file = file;
+                let mut hasher = hash.then(Sha256::new);
                 while let Ok(chunk) = data_rx.recv() {
-                    file.write_all(chunk.as_slice())?;
+                    let bytes = chunk.as_slice();
+                    file.write_all(bytes)?;
+                    if let Some(hasher) = &mut hasher {
+                        hasher.update(bytes);
+                    }
                     if let SpoolChunk::Owned(mut buf) = chunk {
                         buf.clear();
                         if let Err(err) = recycle_tx.try_send(buf) {
@@ -463,7 +564,8 @@ impl SpoolWriter {
                         }
                     }
                 }
-                Ok(file)
+                let sha256 = hasher.map(|h| Sha256Digest::from_bytes(h.finalize().into()));
+                Ok((file, sha256))
             })?;
         Ok(Self {
             buf,
@@ -485,12 +587,16 @@ impl SpoolWriter {
         self.send(SpoolChunk::Shared(chunk))
     }
 
-    fn finish(mut self) -> io::Result<tempfile::NamedTempFile> {
+    fn finish(self) -> io::Result<tempfile::NamedTempFile> {
+        self.finish_with_digest().map(|(file, _)| file)
+    }
+
+    fn finish_with_digest(mut self) -> io::Result<SpoolResult> {
         self.flush()?;
         self.join()
     }
 
-    fn join(&mut self) -> io::Result<tempfile::NamedTempFile> {
+    fn join(&mut self) -> io::Result<SpoolResult> {
         drop(self.tx.take());
         self.handle
             .take()
@@ -502,7 +608,9 @@ impl SpoolWriter {
 
 impl Write for SpoolWriter {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        let space = SPOOL_CHUNK_BYTES - self.buf.len();
+        let Some(space) = SPOOL_CHUNK_BYTES.checked_sub(self.buf.len()) else {
+            return Err(io::Error::other("spool buffer exceeded chunk capacity"));
+        };
         self.buf.reserve_exact(space);
         let taken = bytes.len().min(space);
         self.buf.extend_from_slice(&bytes[..taken]);
@@ -533,7 +641,7 @@ fn spool_closed() -> io::Error {
 }
 
 #[derive(Debug)]
-enum SpoolStorage {
+enum SpoolFile {
     Direct {
         file: tempfile::NamedTempFile,
         buf: Vec<u8>,
@@ -542,7 +650,7 @@ enum SpoolStorage {
     Closed,
 }
 
-impl SpoolStorage {
+impl SpoolFile {
     fn direct(file: tempfile::NamedTempFile) -> Self {
         Self::Direct {
             file,
@@ -553,7 +661,7 @@ impl SpoolStorage {
     fn threaded(&mut self) -> io::Result<&mut SpoolWriter> {
         if matches!(self, Self::Direct { .. }) {
             if let Self::Direct { file, buf } = std::mem::replace(self, Self::Closed) {
-                *self = Self::Threaded(SpoolWriter::start(file, buf)?);
+                *self = Self::Threaded(SpoolWriter::start(file, buf, false)?);
             }
         }
         match self {
@@ -564,10 +672,16 @@ impl SpoolStorage {
 
     fn append(&mut self, bytes: &[u8]) -> io::Result<()> {
         if let Self::Direct { file, buf } = self {
-            if buf.len() + bytes.len() < SPOOL_CHUNK_BYTES {
-                buf.reserve_exact(SPOOL_CHUNK_BYTES - buf.len());
-                buf.extend_from_slice(bytes);
-                return Ok(());
+            if buf
+                .len()
+                .checked_add(bytes.len())
+                .is_some_and(|total| total < SPOOL_CHUNK_BYTES)
+            {
+                if let Some(space) = SPOOL_CHUNK_BYTES.checked_sub(buf.len()) {
+                    buf.reserve_exact(space);
+                    buf.extend_from_slice(bytes);
+                    return Ok(());
+                }
             }
             if cadmpeg_core::parallelism() <= 1 {
                 return write_through(file, buf, bytes);
@@ -607,80 +721,75 @@ fn write_through(
     file.write_all(bytes)
 }
 
+/// Temporary files in the directory of an output, one for each payload
+/// rendered for it.
 #[derive(Debug)]
 pub(crate) struct PayloadSpool {
     dir: PathBuf,
-    storage: RefCell<SpoolStorage>,
-    holds: Cell<bool>,
-    failure: RefCell<Option<io::Error>>,
+    first: RefCell<Option<tempfile::NamedTempFile>>,
 }
 
 impl PayloadSpool {
+    /// `None` where the directory takes no temporary file.
     pub(crate) fn beside(output: &Path) -> Option<Self> {
         let dir = parent_dir(output).to_owned();
-        let file = Self::create(&dir).ok()?;
+        let first = tempfile::NamedTempFile::new_in(&dir).ok()?;
         Some(Self {
             dir,
-            storage: RefCell::new(SpoolStorage::direct(file)),
-            holds: Cell::new(false),
-            failure: RefCell::new(None),
+            first: RefCell::new(Some(first)),
         })
-    }
-
-    fn create(dir: &Path) -> io::Result<tempfile::NamedTempFile> {
-        tempfile::NamedTempFile::new_in(dir)
-    }
-
-    fn record(&self, result: io::Result<()>) {
-        if let Err(error) = result {
-            self.failure.borrow_mut().get_or_insert(error);
-        }
-    }
-
-    fn persist(self, output: &Path) -> Result<()> {
-        let written = match self.failure.into_inner() {
-            Some(error) => Err(error),
-            None => self.storage.into_inner().finish(),
-        };
-        let mut file = written
-            .with_context(|| format!("writing temporary output for {}", output.display()))?;
-        file.flush()
-            .with_context(|| format!("flushing temporary output for {}", output.display()))?;
-        file.persist(output)
-            .map_err(|error| error.error)
-            .with_context(|| format!("persisting temporary output to {}", output.display()))?;
-        Ok(())
     }
 }
 
 impl Spool for PayloadSpool {
-    fn restart(&self) {
-        if self.failure.borrow().is_some() || !self.holds.get() {
-            return;
-        }
-        match Self::create(&self.dir) {
-            Ok(file) => {
-                *self.storage.borrow_mut() = SpoolStorage::direct(file);
-                self.holds.set(false);
-            }
-            Err(error) => self.record(Err(error)),
+    fn open(&self) -> Box<dyn SpoolStorage> {
+        let file = self
+            .first
+            .take()
+            .map_or_else(|| tempfile::NamedTempFile::new_in(&self.dir), Ok);
+        Box::new(OpenPayload(file.map(SpoolFile::direct)))
+    }
+}
+
+#[derive(Debug)]
+struct OpenPayload(io::Result<SpoolFile>);
+
+impl OpenPayload {
+    fn write(&mut self, write: impl FnOnce(&mut SpoolFile) -> io::Result<()>) {
+        if let Err(error) = self.0.as_mut().map_or(Ok(()), write) {
+            self.0 = Err(error);
         }
     }
+}
 
-    fn append(&self, bytes: &[u8]) {
-        if self.failure.borrow().is_some() || bytes.is_empty() {
-            return;
-        }
-        self.holds.set(true);
-        self.record(self.storage.borrow_mut().append(bytes));
+impl SpoolStorage for OpenPayload {
+    fn append(&mut self, bytes: &[u8]) {
+        self.write(|file| file.append(bytes));
     }
 
-    fn append_shared(&self, chunk: std::sync::Arc<Vec<u8>>) {
-        if self.failure.borrow().is_some() || chunk.is_empty() {
-            return;
-        }
-        self.holds.set(true);
-        self.record(self.storage.borrow_mut().append_shared(chunk));
+    fn append_shared(&mut self, chunk: std::sync::Arc<Vec<u8>>) {
+        self.write(|file| file.append_shared(chunk));
+    }
+
+    fn finish(self: Box<Self>) -> Box<dyn StoredBytes> {
+        Box::new(StoredPayload(self.0.and_then(SpoolFile::finish)))
+    }
+}
+
+#[derive(Debug)]
+struct StoredPayload(io::Result<tempfile::NamedTempFile>);
+
+impl StoredBytes for StoredPayload {
+    fn save(self: Box<Self>, output: &Path) -> io::Result<()> {
+        self.0?.persist(output)?;
+        Ok(())
+    }
+
+    fn write_to(self: Box<Self>, writer: &mut dyn Write) -> io::Result<()> {
+        let mut file = self.0?;
+        file.rewind()?;
+        io::copy(&mut file, writer)?;
+        Ok(())
     }
 }
 
@@ -694,34 +803,43 @@ fn parent_dir(output: &Path) -> &Path {
 pub(crate) fn write_plan_atomic(
     output: &Path,
     plan: ExportPlan,
-    spool: Option<PayloadSpool>,
 ) -> Result<(ExportReport, Vec<WrittenFile>)> {
     let entities: Vec<usize> = plan.censuses().iter().map(EntityCensus::total).collect();
-    if let Some(sha256) = plan.spooled().cloned() {
-        let spool = spool.ok_or_else(|| {
-            anyhow!(
-                "the plan for {} wrote its payload to a spool the write does not hold",
-                output.display()
-            )
-        })?;
-        spool.persist(output)?;
-        let report = plan.write_to(&mut io::sink())?;
-        let written = WrittenFile {
-            path: output.to_owned(),
-            entities: entities.first().copied().unwrap_or_default(),
-            sha256,
-        };
-        return Ok((report, vec![written]));
-    }
+    let plan = match plan.into_spooled() {
+        Ok((report, payload)) => {
+            let written = WrittenFile {
+                path: output.to_owned(),
+                entities: entities.first().copied().unwrap_or_default(),
+                sha256: payload.sha256().clone(),
+                companion: false,
+            };
+            payload
+                .save(output)
+                .with_context(|| format!("saving temporary output as {}", output.display()))?;
+            return Ok((report, vec![written]));
+        }
+        Err(plan) => *plan,
+    };
     if output_paths(output, plan.outputs()) != [output] {
+        let counted = plan.outputs().iter().zip(entities);
+        let counted = counted.filter(|(planned, _)| !planned.companion);
+        let counted: Vec<usize> = counted.map(|(_, entities)| entities).collect();
+        let mut counted = counted.into_iter();
         let mut written = Vec::new();
         let result = plan.write_each(|planned, bytes| {
             let path = output_path(output, planned);
+            std::fs::create_dir_all(parent_dir(&path))?;
             write_bytes_atomic(&path, bytes).map_err(io::Error::other)?;
+            let entities = if planned.companion {
+                None
+            } else {
+                counted.next()
+            };
             written.push(WrittenFile {
                 path,
-                entities: entities.get(written.len()).copied().unwrap_or_default(),
+                entities: entities.unwrap_or_default(),
                 sha256: Sha256Digest::from_bytes(Sha256::digest(bytes).into()),
+                companion: planned.companion,
             });
             Ok(())
         });
@@ -736,36 +854,18 @@ pub(crate) fn write_plan_atomic(
                 paths.join(", ")
             )
         })?;
+        written.sort_by_key(|file| file.companion);
         return Ok((report, written));
     }
-    let parent = parent_dir(output);
-    let mut temporary = tempfile::NamedTempFile::new_in(parent)
-        .with_context(|| format!("creating temporary output in {}", parent.display()))?;
-    let (report, sha256) = if cadmpeg_core::parallelism() > 1 {
-        write_plan_pipelined(output, &mut temporary, plan)?
-    } else {
-        let mut sink = TempFileWriter {
-            file: &mut temporary,
-            hasher: Sha256::new(),
-        };
-        let mut writer = BufWriter::with_capacity(1 << 20, &mut sink);
-        let report = plan
-            .write_to(&mut writer)
-            .with_context(|| format!("writing temporary output for {}", output.display()))?;
-        writer
-            .flush()
-            .with_context(|| format!("flushing temporary output for {}", output.display()))?;
-        drop(writer);
-        (report, sink.finish())
-    };
-    temporary
-        .persist(output)
-        .map_err(|error| error.error)
-        .with_context(|| format!("persisting temporary output to {}", output.display()))?;
+    let (report, sha256) = write_pipelined(output, "temporary output", 1 << 20, true, |writer| {
+        Ok(plan.write_to(writer)?)
+    })?;
+    let sha256 = sha256.ok_or_else(|| anyhow!("spool writer did not compute digest"))?;
     let written = WrittenFile {
         path: output.to_owned(),
         entities: entities.first().copied().unwrap_or_default(),
         sha256,
+        companion: false,
     };
     Ok((report, vec![written]))
 }
@@ -830,36 +930,11 @@ fn write_decode_sidecar<R: serde::Serialize + ?Sized>(
             cadir_path.display()
         ));
     };
-    let parent = parent_dir(path);
-    let temporary = tempfile::NamedTempFile::new_in(parent)
-        .with_context(|| format!("creating temporary output in {}", parent.display()))?;
-    let temporary = if cadmpeg_core::parallelism() > 1 {
-        let mut writer = SpoolWriter::start(temporary, Vec::new())
-            .with_context(|| format!("starting sidecar writer for {}", path.display()))?;
-        DecodeSidecar::write_bound(&mut writer, cadir_sha256, report, fidelity, annotations)
-            .with_context(|| format!("writing decode sidecar {}", path.display()))?;
-        writer
-            .write_all(b"\n")
-            .with_context(|| format!("writing decode sidecar {}", path.display()))?;
-        writer
-            .finish()
-            .with_context(|| format!("flushing decode sidecar {}", path.display()))?
-    } else {
-        let mut writer = BufWriter::with_capacity(2 << 20, temporary);
-        DecodeSidecar::write_bound(&mut writer, cadir_sha256, report, fidelity, annotations)
-            .with_context(|| format!("writing decode sidecar {}", path.display()))?;
-        writer
-            .write_all(b"\n")
-            .with_context(|| format!("writing decode sidecar {}", path.display()))?;
-        writer
-            .into_inner()
-            .map_err(io::IntoInnerError::into_error)
-            .with_context(|| format!("flushing decode sidecar {}", path.display()))?
-    };
-    temporary
-        .persist(path)
-        .map_err(|error| error.error)
-        .with_context(|| format!("persisting temporary output to {}", path.display()))?;
+    write_pipelined(path, "decode sidecar", 2 << 20, false, |writer| {
+        DecodeSidecar::write_bound(writer, cadir_sha256, report, fidelity, annotations)?;
+        writer.write_all(b"\n")?;
+        Ok(())
+    })?;
     Ok(())
 }
 
@@ -872,131 +947,28 @@ pub(crate) enum SidecarPersistOutcome {
 
 struct TempFileWriter<'a> {
     file: &'a mut tempfile::NamedTempFile,
-    hasher: Sha256,
+    hasher: Option<Sha256>,
 }
 
 impl TempFileWriter<'_> {
-    fn finish(self) -> Sha256Digest {
-        Sha256Digest::from_bytes(self.hasher.finalize().into())
+    fn finish(self) -> Option<Sha256Digest> {
+        self.hasher
+            .map(|hasher| Sha256Digest::from_bytes(hasher.finalize().into()))
     }
 }
 
 impl Write for TempFileWriter<'_> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         let written = self.file.write(bytes)?;
-        self.hasher.update(&bytes[..written]);
+        if let Some(hasher) = &mut self.hasher {
+            hasher.update(&bytes[..written]);
+        }
         Ok(written)
     }
 
     fn flush(&mut self) -> io::Result<()> {
         self.file.flush()
     }
-}
-
-fn write_plan_pipelined(
-    output: &Path,
-    temporary: &mut tempfile::NamedTempFile,
-    plan: ExportPlan,
-) -> Result<(ExportReport, Sha256Digest)> {
-    const CHUNK_BYTES: usize = 2 << 20;
-    const INFLIGHT_CHUNKS: usize = 4;
-
-    struct PipelinedFileSink<'a> {
-        file: &'a mut tempfile::NamedTempFile,
-        buf: Vec<u8>,
-        tx: Option<std::sync::mpsc::SyncSender<Vec<u8>>>,
-        recycle: std::sync::mpsc::Receiver<Vec<u8>>,
-    }
-
-    impl PipelinedFileSink<'_> {
-        fn send_buf(&mut self) {
-            if self.buf.is_empty() {
-                return;
-            }
-            if let Some(tx) = &self.tx {
-                let next = self
-                    .recycle
-                    .try_recv()
-                    .unwrap_or_else(|_| Vec::with_capacity(CHUNK_BYTES));
-                let full = std::mem::replace(&mut self.buf, next);
-                if tx.send(full).is_err() {
-                    self.tx = None;
-                }
-            }
-        }
-    }
-
-    impl Write for PipelinedFileSink<'_> {
-        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-            let slice = &bytes[..bytes.len().min(CHUNK_BYTES)];
-            let written = self.file.write(slice)?;
-            if self.tx.is_some() {
-                let mut rest = &slice[..written];
-                while !rest.is_empty() {
-                    let Some(space) = CHUNK_BYTES.checked_sub(self.buf.len()) else {
-                        self.send_buf();
-                        continue;
-                    };
-                    if space == 0 {
-                        self.send_buf();
-                        continue;
-                    }
-                    let take = rest.len().min(space);
-                    self.buf.extend_from_slice(&rest[..take]);
-                    rest = &rest[take..];
-                    if self.buf.len() >= CHUNK_BYTES {
-                        self.send_buf();
-                    }
-                }
-            }
-            Ok(written)
-        }
-
-        fn flush(&mut self) -> io::Result<()> {
-            self.file.flush()
-        }
-    }
-
-    let (data_tx, data_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(INFLIGHT_CHUNKS);
-    let (recycle_tx, recycle_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(INFLIGHT_CHUNKS);
-
-    std::thread::scope(|scope| {
-        let hasher = scope.spawn(move || {
-            let mut hasher = Sha256::new();
-            while let Ok(mut chunk) = data_rx.recv() {
-                hasher.update(&chunk);
-                chunk.clear();
-                if let Err(err) = recycle_tx.try_send(chunk) {
-                    drop(err);
-                }
-            }
-            Sha256Digest::from_bytes(hasher.finalize().into())
-        });
-
-        let mut sink = PipelinedFileSink {
-            file: temporary,
-            buf: Vec::with_capacity(CHUNK_BYTES),
-            tx: Some(data_tx),
-            recycle: recycle_rx,
-        };
-        let mut writer = BufWriter::with_capacity(CHUNK_BYTES, &mut sink);
-        let report = plan
-            .write_to(&mut writer)
-            .with_context(|| format!("writing temporary output for {}", output.display()))?;
-        writer
-            .flush()
-            .with_context(|| format!("flushing temporary output for {}", output.display()))?;
-        drop(writer);
-        sink.send_buf();
-        drop(sink.tx.take());
-        let sha256 = hasher.join().map_err(|_| {
-            anyhow!(
-                "digest worker thread panicked while writing {}",
-                output.display()
-            )
-        })?;
-        Ok((report, sha256))
-    })
 }
 
 #[cfg(test)]
@@ -1090,6 +1062,36 @@ mod tests {
             check_plan_outputs(&input, &destination(dir.path(), false), None, &paths).unwrap_err();
         assert!(error.to_string().contains("pass --force"), "{error}");
         check_plan_outputs(&input, &destination(dir.path(), true), None, &paths).unwrap();
+    }
+
+    #[test]
+    fn a_companion_can_be_in_a_folder_that_is_not_there_yet() {
+        let dir = tempfile::tempdir().unwrap();
+        let (input, paths) = plan_paths(dir.path(), &["meshes/a.stl", "meshes/b.stl"]);
+        let check = |overwrite, paths: &[_]| {
+            check_plan_outputs(&input, &destination(dir.path(), overwrite), None, paths)
+        };
+        check(false, &paths).unwrap();
+        assert!(!dir.path().join("meshes").exists());
+        let mut report = destination(dir.path(), false);
+        report.path = dir.path().join("meshes");
+        let output = destination(dir.path(), false);
+        let error = check_plan_outputs(&input, &output, Some(&report), &paths).unwrap_err();
+        assert!(error.to_string().contains("the same path"), "{error}");
+        let twice = [paths[1].clone(), paths[1].clone()];
+        assert!(check(false, &twice).is_err());
+        std::fs::create_dir(dir.path().join("meshes")).unwrap();
+        std::fs::write(&paths[2], b"kept").unwrap();
+        let error = check(false, &paths).unwrap_err();
+        assert!(error.to_string().contains("pass --force"), "{error}");
+        check(true, &paths).unwrap();
+        std::fs::remove_file(&paths[2]).unwrap();
+        std::fs::remove_dir(dir.path().join("meshes")).unwrap();
+        std::fs::write(dir.path().join("meshes"), b"a file").unwrap();
+        for overwrite in [false, true] {
+            let error = check(overwrite, &paths).unwrap_err();
+            assert!(error.to_string().contains("is no folder"), "{error}");
+        }
     }
 
     #[test]

@@ -31,15 +31,38 @@ use cadmpeg_f3d_native::records::parameters::{
     DesignParameter, DesignParameterCompanion, DesignParameterKind, DesignParameterOwner,
 };
 
-pub(crate) const DESIGN_LENGTH_TO_MILLIMETRE: f64 = 10.0;
+pub(crate) use cadmpeg_f3d_native::records::DESIGN_LENGTH_TO_MILLIMETRE;
 
-pub(super) fn design_length(parameter: &DesignParameter) -> Option<cadmpeg_ir::scalar::Length> {
-    let value = parameter.evaluated_value().get() * 10.0;
+fn design_scalar<T>(
+    parameter: &DesignParameter,
+    unit_ok: fn(&str) -> bool,
+    scale: f64,
+    wrap: fn(f64) -> Option<T>,
+) -> Option<T> {
     (parameter
         .unit()
         .map(|field| field.value.as_str())
-        .is_some_and(design_length_unit))
-    .then_some(cadmpeg_ir::scalar::Length::new(value)?)
+        .is_some_and(unit_ok))
+    .then(|| wrap(parameter.evaluated_value().get() * scale))
+    .flatten()
+}
+
+pub(super) fn design_length(parameter: &DesignParameter) -> Option<cadmpeg_ir::scalar::Length> {
+    design_scalar(
+        parameter,
+        design_length_unit,
+        DESIGN_LENGTH_TO_MILLIMETRE,
+        cadmpeg_ir::scalar::Length::new,
+    )
+}
+
+pub(super) fn design_angle(parameter: &DesignParameter) -> Option<cadmpeg_ir::scalar::Angle> {
+    design_scalar(
+        parameter,
+        design_angle_unit,
+        1.0,
+        cadmpeg_ir::scalar::Angle::new,
+    )
 }
 
 pub(crate) fn design_length_unit(unit: &str) -> bool {
@@ -209,6 +232,7 @@ impl Parameter {
         };
         match unit.as_deref() {
             None => Some((Quantity::REAL, *value)),
+            Some(unit) if design_no_unit(unit) => Some((Quantity::REAL, *value)),
             Some(unit) if design_length_unit(unit) => Some((
                 Quantity::LENGTH,
                 FiniteReal::new(value.get() * DESIGN_LENGTH_TO_MILLIMETRE)?,
@@ -383,12 +407,12 @@ pub(crate) fn read(inputs: &Inputs<'_>, losses: &mut Vec<LossNote>) -> Vec<Param
         })
         .collect::<Vec<_>>();
     bind_names(&mut parameters, &feature_order);
-    open_cycles(&mut parameters);
+    open_cycles(&mut parameters, losses);
     parameters.sort_by(|left, right| left.id.cmp(&right.id));
     parameters
 }
 
-fn open_cycles(parameters: &mut [Parameter]) {
+fn open_cycles(parameters: &mut [Parameter], losses: &mut Vec<LossNote>) {
     let by_id = parameters
         .iter()
         .enumerate()
@@ -414,6 +438,10 @@ fn open_cycles(parameters: &mut [Parameter]) {
         .collect::<Vec<_>>();
     for (index, needed) in closing {
         parameters[index].dependencies.retain(|id| *id != needed);
+        losses.push(F3dLossCode::ParameterDependencyCycleBroken.note(format!(
+            "Parameter {} dropped cyclic dependency on {} to break a same-owner expression cycle.",
+            parameters[index].id, needed
+        )));
     }
 }
 
@@ -630,4 +658,58 @@ fn bind_names(parameters: &mut [Parameter], feature_order: &HashMap<FeatureId, u
 
 pub(crate) fn expression_identifiers(expression: &str) -> impl Iterator<Item = &str> {
     lex::lex(expression).filter_map(|(_, word, kind)| (kind == lex::Kind::Name).then_some(word))
+}
+
+const FUSION_UNITS: [cadmpeg_ir::design::units::UnitSymbol; 7] = [
+    cadmpeg_ir::design::units::UnitSymbol::Mm,
+    cadmpeg_ir::design::units::UnitSymbol::Cm,
+    cadmpeg_ir::design::units::UnitSymbol::M,
+    cadmpeg_ir::design::units::UnitSymbol::In,
+    cadmpeg_ir::design::units::UnitSymbol::Ft,
+    cadmpeg_ir::design::units::UnitSymbol::Deg,
+    cadmpeg_ir::design::units::UnitSymbol::Rad,
+];
+
+pub(crate) fn fusion_unit(
+    unit: &cadmpeg_ir::design::units::Unit,
+    quantity: Quantity,
+) -> Option<cadmpeg_ir::design::units::UnitSymbol> {
+    unit.symbol()
+        .filter(|symbol| FUSION_UNITS.contains(symbol) && symbol.canonical().1 == quantity)
+}
+
+pub(crate) fn quantity_literal(
+    value: f64,
+    unit: Option<cadmpeg_ir::design::units::UnitSymbol>,
+) -> Option<String> {
+    let factor = unit.map_or(1.0, |unit| unit.canonical().0);
+    let number = value / factor;
+    let text = cadmpeg_ir::design::expr::format_number(number.abs()).ok()?;
+    let sign = if number < 0.0 { "-" } else { "" };
+    Some(match unit {
+        Some(unit) => format!("{sign}{text} {}", unit.name()),
+        None => format!("{sign}{text}"),
+    })
+}
+
+pub(crate) fn fusion_literal(value: f64, unit: &cadmpeg_ir::design::units::Unit) -> Option<String> {
+    use cadmpeg_ir::design::units::UnitSymbol;
+    if unit.0.is_empty() {
+        return cadmpeg_ir::design::expr::format_number(value).ok();
+    }
+    let symbol = unit.symbol()?;
+    if FUSION_UNITS.contains(&symbol) {
+        return Some(format!(
+            "{} {}",
+            cadmpeg_ir::design::expr::format_number(value).ok()?,
+            symbol.name()
+        ));
+    }
+    let (scale, quantity) = symbol.canonical();
+    let written = match quantity {
+        Quantity::LENGTH => UnitSymbol::Mm,
+        Quantity::ANGLE => UnitSymbol::Rad,
+        _ => return None,
+    };
+    quantity_literal(value * scale, Some(written))
 }

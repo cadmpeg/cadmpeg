@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::Curve;
-use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 
 use crate::test_support::circle_curve;
 use crate::topology::{HalfEdgeId, Side};

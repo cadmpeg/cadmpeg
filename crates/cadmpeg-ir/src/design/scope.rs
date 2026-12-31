@@ -12,12 +12,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::configuration::{ArrangementRef, ParameterOverride};
-use super::container::{Container, UnorderedKind};
 use super::evaluation::CurrentState;
-use super::feature::Feature;
 use super::ids::{ArrangementId, ConfigurationId, ContainerId, ParameterId};
-use super::refs::{ConfigurationRef, Member};
-use crate::document::{CadIr, Design};
+use super::refs::{ConfigurationRef, Position};
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 
 /// The design of one product definition.
@@ -65,7 +62,37 @@ pub struct DesignScope {
 
 arena_record!(DesignScope, DesignScope, definition);
 
+/// Two states stand at one position, which names none.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy)]
+pub struct SharedPosition;
+
+/// The one item of `items`, or `None` where there is none.
+///
+/// # Errors
+///
+/// Returns [`SharedPosition`] where there are two.
+#[doc(hidden)]
+pub fn at_most_one<T>(mut items: impl Iterator<Item = T>) -> Result<Option<T>, SharedPosition> {
+    let first = items.next();
+    if items.next().is_some() {
+        return Err(SharedPosition);
+    }
+    Ok(first)
+}
+
 impl DesignScope {
+    /// The place in `current` of the one state at `at`, or `None` where no
+    /// state stands there.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SharedPosition`] where two stand there, which name none.
+    pub(crate) fn current_place(&self, at: &Position) -> Result<Option<usize>, SharedPosition> {
+        let states = self.current.iter().enumerate();
+        at_most_one(states.filter_map(|(place, state)| (&state.at == at).then_some(place)))
+    }
+
     /// The scope of `definition` with no design.
     #[must_use]
     pub fn new(definition: ProductDefinitionId) -> Self {
@@ -79,54 +106,6 @@ impl DesignScope {
             unproduced: BTreeSet::new(),
             unstated: None,
         }
-    }
-}
-
-impl Design {
-    /// Adds `features` and the unordered group `id` that lists them: records
-    /// of a source that states no order between them.
-    pub fn add_feature_group(&mut self, id: ContainerId, features: Vec<Feature>) {
-        self.containers.push(Container::Unordered {
-            id,
-            name: None,
-            kind: UnorderedKind::Group,
-            members: features
-                .iter()
-                .map(|feature| Member::Feature(feature.id.clone()))
-                .collect(),
-        });
-        self.features.extend(features);
-    }
-}
-
-impl CadIr {
-    /// The design scope of `definition`. A document without one takes a scope
-    /// after its others that states no design, and as unproduced the bodies
-    /// that the document holds for it.
-    pub fn scope_entry(&mut self, definition: &ProductDefinitionId) -> &mut DesignScope {
-        let scopes = &self.design.scopes;
-        let held = scopes
-            .iter()
-            .position(|scope| &scope.definition == definition);
-        let at = held.unwrap_or_else(|| {
-            let mut scope = DesignScope::new(definition.clone());
-            scope.unproduced = self.unproduced_bodies(&scope);
-            self.design.scopes.push(scope);
-            self.design.scopes.len() - 1
-        });
-        &mut self.design.scopes[at]
-    }
-
-    /// Adds `features` as the unordered group `id` at the root of the design
-    /// scope of `definition`: assembly records that belong to no part history.
-    pub fn add_scope_group(
-        &mut self,
-        definition: &ProductDefinitionId,
-        id: ContainerId,
-        features: Vec<Feature>,
-    ) {
-        self.design.add_feature_group(id.clone(), features);
-        self.scope_entry(definition).roots.push(id);
     }
 }
 
@@ -177,44 +156,6 @@ impl OccurrenceDesign {
             grounded: Some(true),
             ..Self::default()
         }
-    }
-}
-
-impl CadIr {
-    /// The design scope a writer writes as the design of the document: the
-    /// one scope, or of several that of a definition that no occurrence
-    /// places, a root definition ([`ProductDefinition::is_root`]) before
-    /// another, else that of a placed root definition. `None` where every
-    /// scope of several is that of a placed component.
-    ///
-    /// [`ProductDefinition::is_root`]: crate::products::ProductDefinition::is_root
-    #[must_use]
-    pub fn root_scope(&self) -> Option<&DesignScope> {
-        let scopes = match self.design.scopes.as_slice() {
-            [] => return None,
-            [only] => return Some(only),
-            scopes => scopes,
-        };
-        let placed = crate::products::placed_definitions(&self.model);
-        let roots: BTreeSet<&ProductDefinitionId> = self
-            .model
-            .product_definitions
-            .iter()
-            .filter(|definition| definition.is_root())
-            .map(|definition| &definition.id)
-            .collect();
-        scopes
-            .iter()
-            .map(|scope| {
-                let definition = &scope.definition;
-                (
-                    (placed.contains(definition), !roots.contains(definition)),
-                    scope,
-                )
-            })
-            .filter(|(order, _)| *order != (true, true))
-            .min_by_key(|(order, _)| *order)
-            .map(|(_, scope)| scope)
     }
 }
 

@@ -13,8 +13,7 @@ use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::nurbs::homogeneous::HomogeneousSpline;
 use cadmpeg_ir::geometry::pcurve::image::CurveImage;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
-use cadmpeg_ir::geometry::periods::{Joint, LoopWalk};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+use cadmpeg_ir::geometry::periods::LoopWalk;
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::{CoedgeId, EdgeId, LoopId, PcurveId, VertexId};
@@ -22,8 +21,9 @@ use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::period::whole_periods;
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::scalar::DirectedParameterRange;
+use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::topology::{Coedge, Edge, LoopBoundary, PcurveUse, Sense};
-use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_lower::parameter_line::ParameterLine;
 
 use super::super::exact::projected::{Projection, Support};
@@ -125,6 +125,8 @@ enum Path {
         edge: EdgeId,
         projection: Projection,
     },
+    /// A pcurve traced along an edge on a sphere or torus via `revolved_trace`.
+    Traced(HomogeneousSpline),
     /// The pcurves that the coedge states, joined and run along it.
     Stated(HomogeneousSpline),
 }
@@ -143,18 +145,18 @@ impl Trace {
             Path::Line(line) => return line.ends(self.sense),
             Path::Stated(spline) => return super::spline_ends(spline).map(Point2::from),
             Path::Projected { projection, .. } => projection.ends(),
+            Path::Traced(spline) => super::spline_ends(spline).map(Point2::from),
         };
-        match self.sense {
-            Sense::Forward => [start, end],
-            Sense::Reversed => [end, start],
-        }
+        self.sense.along([start, end])
     }
 
     fn shift(&mut self, shift: [f64; 2]) {
         match &mut self.path {
             Path::Line(line) => line.shift(shift),
             Path::Projected { projection, .. } => projection.shift(shift[0]),
-            Path::Stated(spline) => super::shift_spline(spline, shift),
+            Path::Traced(spline) | Path::Stated(spline) => {
+                super::shift_spline(spline, shift);
+            }
         }
     }
 
@@ -168,7 +170,9 @@ impl Trace {
                 ])
             }
             Path::Projected { projection, .. } => Some(projection.hull().into()),
-            Path::Stated(spline) => super::parameter_bounds(super::spline_points([spline])),
+            Path::Traced(spline) | Path::Stated(spline) => {
+                super::parameter_bounds(super::spline_points([spline]))
+            }
         }
     }
 }
@@ -196,7 +200,7 @@ fn patch_pcurves(surface: &str, traces: &[Trace]) -> Result<(Hull, Vec<PatchPcur
         u = [u[0].min(trace_u[0]), u[1].max(trace_u[1])];
         v = [v[0].min(trace_v[0]), v[1].max(trace_v[1])];
     }
-    if !(u[0] < u[1] && v[0] < v[1]) {
+    if !crate::wire::is_increasing_interval(u) || !crate::wire::is_increasing_interval(v) {
         return Err("its edges span no parameter area of its surface".into());
     }
     for _ in 0..=MAX_HULL_WIDENINGS {
@@ -439,8 +443,28 @@ pub(super) fn state(
         .map(|(position, coedge)| (coedge.id.clone(), position))
         .collect::<HashMap<_, _>>();
     for trace in computed {
-        let Path::Line(line) = trace.path else {
-            continue;
+        let (nurbs, [from, to], isoparametric) = match trace.path {
+            Path::Line(line) => {
+                let Some(nurbs) = line.spline() else {
+                    continue;
+                };
+                (nurbs, line.range(), Some(true))
+            }
+            Path::Traced(spline) => {
+                let Ok(PcurveGeometry::Nurbs { nurbs }) = super::exact::pcurve_geometry(spline)
+                else {
+                    continue;
+                };
+                let Some([first, last]) = cadmpeg_ir::geometry::nurbs::nurbs_domain_knots(
+                    nurbs.degree(),
+                    nurbs.knots().as_slice(),
+                    nurbs.pole_rows().count(),
+                ) else {
+                    continue;
+                };
+                (nurbs, [first, last], None)
+            }
+            Path::Projected { .. } | Path::Stated(_) => continue,
         };
         let Some(id) = super::derived_id(trace.coedge.as_str(), "pcurve", "analytic")
             .and_then(|id| PcurveId::try_from(id).ok())
@@ -450,8 +474,7 @@ pub(super) fn state(
         if pcurves.contains(&id) {
             continue;
         }
-        let [from, to] = line.range();
-        let (Some(nurbs), Some(range)) = (line.spline(), FiniteVector::new([from, to])) else {
+        let Some(range) = FiniteVector::new([from, to]) else {
             continue;
         };
         let parameter_range = match trace.sense {
@@ -463,7 +486,7 @@ pub(super) fn state(
         };
         let coedge = &mut ir.geometry.coedges[position];
         coedge.pcurves = vec![PcurveUse {
-            isoparametric: Some(true),
+            isoparametric,
             parameter_range,
             ..PcurveUse::new(id.clone())
         }];
@@ -481,17 +504,6 @@ pub(super) fn state(
 }
 
 impl FaceChart<'_, '_> {
-    /// Whether a use with the tolerance `tolerance` that starts at the height `v`
-    /// goes on from the use before it.
-    fn meets(&self, joint: Joint, v: f64, tolerance: f64) -> bool {
-        let climb = match self.form.profile {
-            RevolvedProfile::Ruled { .. } => 1.0,
-            RevolvedProfile::Circular { radius, .. } => radius.abs().max(1.0),
-        };
-        joint.gap[0].abs() * self.form.radius_at(v).abs().max(1.0) <= tolerance
-            && joint.gap[1].abs() * climb <= tolerance
-    }
-
     /// The traces of a loop, each moved by the whole periods that start it where
     /// the one before it ends. A stated pcurve keeps its place, and the first
     /// trace starts within the first turn where the loop has none.
@@ -503,7 +515,10 @@ impl FaceChart<'_, '_> {
         for trace in &traced {
             let ends = trace.ends().map(<[f64; 2]>::from);
             let joint = walk.joint(ends);
-            if !self.meets(joint, ends[0][1], trace.tolerance.max(before)) {
+            if !self
+                .form
+                .meets(joint.gap, ends[0][1], trace.tolerance.max(before))
+            {
                 return Err(format!(
                     "coedge {} starts {:?} from the end of the coedge before it in the \
                      parameters of its surface",
@@ -525,7 +540,8 @@ impl FaceChart<'_, '_> {
             return Err("a loop of the face has no edge".into());
         };
         let tolerance = first.tolerance.max(last);
-        if closing.shift != [0.0; 2] || !self.meets(closing, first.ends()[0].v, tolerance) {
+        if closing.shift != [0.0; 2] || !self.form.meets(closing.gap, first.ends()[0].v, tolerance)
+        {
             return Err(format!(
                 "the loop of coedge {} does not close in the parameters of its surface",
                 first.coedge.as_str()
@@ -600,6 +616,19 @@ impl FaceChart<'_, '_> {
                 tolerance,
             )? {
                 return Ok(Ok(Path::Line(line)));
+            }
+        }
+        if let RevolvedProfile::Circular { .. } = self.form.profile {
+            if let Some(solved_surface) = super::solved_surface(self.surface) {
+                if let Some(nurbs) = cadmpeg_lower::revolved_trace::revolved_trace(
+                    EvaluationAdmission::Write(ctx),
+                    solved_surface,
+                    solved,
+                    range,
+                    0.5 * tolerance,
+                )? {
+                    return Ok(Ok(Path::Traced(HomogeneousSpline::from(&nurbs))));
+                }
             }
         }
         Ok(projected_support(&self.form)

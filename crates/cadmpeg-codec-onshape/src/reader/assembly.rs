@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bundle product structure projection.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::external::Reference;
 use super::{empty, id, optional_rows, rows, studio, text, Mapping, Model, Report, Session};
 use crate::archive::Bundle;
@@ -11,14 +13,17 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::codec::Decoded;
+use cadmpeg_ir::design::nested_override::RepresentationRef;
 use cadmpeg_ir::ids::{component, BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{
-    ExternalDocument, ListedContent, Occurrence, ProductDefinition, ProductDefinitionKind,
-    Representation, RepresentationContent, RepresentationRef, Storage,
+    ListedContent, Occurrence, ProductDefinition, ProductDefinitionKind, Representation,
+    RepresentationContent, Storage,
 };
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::Cause;
+use cadmpeg_ir::ExternalDocument;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -27,10 +32,17 @@ pub(in crate::reader) mod mates;
 
 const ASSEMBLY_DEPTH: usize = 64;
 
+#[derive(Clone)]
 enum Rows<'v> {
     Read(&'v [Value]),
     Bounded(String),
     Malformed(String),
+}
+
+#[derive(Clone)]
+struct AssemblyRows<'v> {
+    instances: Rows<'v>,
+    features: Rows<'v>,
 }
 
 fn split_rows<'v>(row: &'v Value, field: &str) -> Rows<'v> {
@@ -430,6 +442,7 @@ pub(super) fn read<'a>(
         joint_ids: BTreeSet::new(),
         mates: Vec::new(),
         grounded: BTreeSet::new(),
+        subassembly_rows: BTreeMap::new(),
         count: 0,
         mate_work: 0,
         mate_notes: 0,
@@ -447,6 +460,7 @@ pub(super) fn read<'a>(
             Some(Transform::identity()),
             false,
             &format!("{definition_path}#/rootAssembly"),
+            None,
         )?;
         structure_root = Some(product.clone());
         if let Some(position) = structure.products.get(&product) {
@@ -496,7 +510,7 @@ pub(super) fn read<'a>(
                 .source_holds(cadmpeg_core::decode::ArenaClass::Design);
         }
     } else if let Some(root) = root {
-        cadmpeg_ir::design::projection::project_layer(
+        cadmpeg_ir::changes::projection::project_layer(
             ctx,
             &cadmpeg_ir::codec_id!("onshape"),
             &mut model.ir,
@@ -645,8 +659,7 @@ pub(super) fn strip_existing_components(
         }
         keys.extend(definition.component_key().map(str::to_owned));
         if let Storage::File { document, .. } = &definition.storage {
-            let path = document.path.as_ref();
-            paths.extend(path.map(|path| component_label(path.as_str())));
+            paths.extend(document.path.clone());
         }
         false
     });
@@ -656,11 +669,14 @@ pub(super) fn strip_existing_components(
     part.retain_records(&|id| component::key(id).is_none_or(|key| !keys.contains(key)));
     part.body
         .losses
-        .retain(|loss| !paths.iter().any(|path| loss.message.starts_with(path)));
+        .retain(|loss| !paths.iter().any(|path| loss.is_about(path)));
 }
 
-pub(super) fn component_label(path: &str) -> String {
-    format!("{path}: ")
+/// `loss` of the final geometry that the component file `path` holds, stated
+/// for the document that holds the component.
+pub(super) fn of_component(mut loss: LossNote, path: &str) -> LossNote {
+    loss.message.insert_str(0, &format!("{path}: "));
+    loss.about(path)
 }
 
 struct StudioInfo {
@@ -692,6 +708,7 @@ struct Structure<'a, 'ctx> {
     joint_ids: BTreeSet<cadmpeg_ir::products::JointId>,
     mates: Vec<mates::Mate>,
     grounded: BTreeSet<OccurrenceId>,
+    subassembly_rows: BTreeMap<index::DefinitionKey, AssemblyRows<'a>>,
     count: usize,
     mate_work: usize,
     mate_notes: usize,
@@ -731,7 +748,8 @@ impl Structure<'_, '_> {
             Some(self.placements.get(&mate.listed)?.prototype.clone())
         };
         let local = |path: &[String]| {
-            (mate.listed.len() + 1..=path.len())
+            let start = mate.listed.len().checked_add(1)?;
+            (start..=path.len())
                 .map(|level| {
                     self.placements
                         .get(&path[..level])
@@ -788,10 +806,17 @@ fn representation_name(
         names.insert(base.as_str().to_owned(), 2);
         return Ok(base);
     };
-    for suffix in next..=names.len() + 2 {
+    let limit = names
+        .len()
+        .checked_add(2)
+        .ok_or_else(|| Error::Decode("part representation identity limit overflow".to_owned()))?;
+    for suffix in next..=limit {
         let candidate = format!("{}-{suffix}", base.as_str());
         if !names.contains_key(&candidate) {
-            names.insert(base.as_str().to_owned(), suffix + 1);
+            let next_suffix = suffix.checked_add(1).ok_or_else(|| {
+                Error::Decode("part representation identity suffix overflow".to_owned())
+            })?;
+            names.insert(base.as_str().to_owned(), next_suffix);
             names.insert(candidate.clone(), 2);
             return NonBlankString::new(candidate)
                 .ok_or_else(|| Error::Decode("part representation identity is blank".to_owned()));
@@ -814,15 +839,39 @@ fn transform(value: &Value) -> Mapping<Transform> {
             .filter(|v| v.is_finite())
             .ok_or("transform coefficient must be finite")?;
     }
-    let rows =
-        std::array::from_fn(|row| std::array::from_fn(|column| coefficients[4 * row + column]));
+    let rows = [
+        [
+            coefficients[0],
+            coefficients[1],
+            coefficients[2],
+            coefficients[3],
+        ],
+        [
+            coefficients[4],
+            coefficients[5],
+            coefficients[6],
+            coefficients[7],
+        ],
+        [
+            coefficients[8],
+            coefficients[9],
+            coefficients[10],
+            coefficients[11],
+        ],
+        [
+            coefficients[12],
+            coefficients[13],
+            coefficients[14],
+            coefficients[15],
+        ],
+    ];
     let transform = Transform::from_matrix(rows).ok_or("transform bottom row is invalid")?;
     PositiveReal::new(MM_PER_METRE)
         .and_then(|scale| transform.scaled_translation(scale))
         .ok_or_else(|| "transform exceeds finite coordinates".into())
 }
 
-impl Structure<'_, '_> {
+impl<'a> Structure<'a, '_> {
     fn insert_product(&mut self, product: ProductDefinition) {
         self.products.insert(
             product.id.clone(),
@@ -841,7 +890,10 @@ impl Structure<'_, '_> {
         }
         self.ctx
             .charge_entities(1, "Onshape assembly mate and parameter work")?;
-        self.mate_work += 1;
+        self.mate_work = self
+            .mate_work
+            .checked_add(1)
+            .ok_or_else(|| Error::Decode("assembly mate work count overflow".to_owned()))?;
         Ok(true)
     }
     fn mate_loss(
@@ -852,35 +904,58 @@ impl Structure<'_, '_> {
         detail: impl Into<String>,
     ) -> Result<(), Error> {
         if *level_notes >= MATE_NOTES_PER_LEVEL || self.mate_notes >= MATE_NOTE_LIMIT {
-            self.omitted_mate_notes += 1;
+            self.omitted_mate_notes = self
+                .omitted_mate_notes
+                .checked_add(1)
+                .ok_or_else(|| Error::Decode("omitted mate note count overflow".to_owned()))?;
         } else {
             self.ctx
                 .charge_entities(1, "Onshape assembly mate diagnostic")?;
             self.report.push_coded(subject, code, detail);
-            *level_notes += 1;
-            self.mate_notes += 1;
+            *level_notes = level_notes
+                .checked_add(1)
+                .ok_or_else(|| Error::Decode("level mate note count overflow".to_owned()))?;
+            self.mate_notes = self
+                .mate_notes
+                .checked_add(1)
+                .ok_or_else(|| Error::Decode("mate note count overflow".to_owned()))?;
         }
         Ok(())
     }
     fn level(
         &mut self,
-        assembly: &Value,
+        assembly: &'a Value,
         path: &[String],
         parent: Option<Transform>,
         suppressed: bool,
         source: &str,
+        definition_key: Option<index::DefinitionKey>,
     ) -> Result<ProductDefinitionId, Error> {
         let _depth = self.ctx.enter_nested("Onshape assembly structure")?;
         let pid = product_id(&format!("assembly:{}", key(path)))?;
         let mut product = ProductDefinition::new(pid.clone(), Storage::Embedded);
         product.kind = Some(ProductDefinitionKind::Assembly);
-        let instances = match split_rows(assembly, "instances") {
-            Rows::Read(rows) => rows,
+        let parsed = if let Some(key) = definition_key {
+            self.subassembly_rows
+                .entry(key)
+                .or_insert_with(|| AssemblyRows {
+                    instances: split_rows(assembly, "instances"),
+                    features: split_rows(assembly, "features"),
+                })
+                .clone()
+        } else {
+            AssemblyRows {
+                instances: split_rows(assembly, "instances"),
+                features: split_rows(assembly, "features"),
+            }
+        };
+        let instances = match &parsed.instances {
+            Rows::Read(rows) => *rows,
             Rows::Bounded(reason) => {
                 self.report.push_coded(
                     &key(path),
                     OnshapeLossCode::AssemblyRecordUnsupported,
-                    reason,
+                    reason.clone(),
                 );
                 &[]
             }
@@ -892,7 +967,7 @@ impl Structure<'_, '_> {
                         Cause::Unreadable,
                         OnshapeLossCode::AssemblyRecordUnsupported,
                     ),
-                    reason,
+                    reason.clone(),
                 );
                 &[]
             }
@@ -907,7 +982,10 @@ impl Structure<'_, '_> {
                 );
                 break;
             }
-            self.count += 1;
+            self.count = self
+                .count
+                .checked_add(1)
+                .ok_or_else(|| Error::Decode("assembly occurrence count overflow".to_owned()))?;
             self.ctx.charge_entities(3, "Onshape assembly instance")?;
             let record = format!("{source}/instances/{position}");
             let native = match text(instance, "id") {
@@ -967,7 +1045,7 @@ impl Structure<'_, '_> {
         }
         self.ctx.charge_entities(1, "Onshape assembly definition")?;
         self.insert_product(product);
-        mates::project(self, assembly, path, suppressed, source)?;
+        mates::project(self, assembly, &parsed.features, path, suppressed, source)?;
         Ok(pid)
     }
 
@@ -1038,7 +1116,15 @@ impl Structure<'_, '_> {
                 let prototype = match sub {
                     Some((position, sub)) if path.len() < ASSEMBLY_DEPTH => {
                         let source = format!("{}#/subAssemblies/{position}", self.definition);
-                        self.level(sub, &path, trusted_world, suppressed, &source)?
+                        let definition_key = self.index.definition_key(instance);
+                        self.level(
+                            sub,
+                            &path,
+                            trusted_world,
+                            suppressed,
+                            &source,
+                            Some(definition_key),
+                        )?
                     }
                     Some(_) => {
                         self.report.push_coded(

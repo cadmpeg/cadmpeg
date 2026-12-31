@@ -16,7 +16,7 @@ pub(crate) fn lane_marker(
     let mut marker = SketchInputEntity::new(id, "lane", ordinal, offset, kind);
     marker.feature_ref = Some(feature.into());
     marker.state_value = cadmpeg_ir::scalar::FiniteReal::new(1.0);
-    marker.coordinates_m = coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
+    marker.coordinates_m = coordinates_m.and_then(cadmpeg_ir::scalar::FiniteVector::new);
     marker
 }
 

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Alignment and style parsing for HOOPS drawing text.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::pmi::{HorizontalAnchor, TextAnchor, VerticalAnchor};
 
 use super::super::tree::latin1;
@@ -15,7 +17,7 @@ const SLOT_LINE: u32 = 0x02;
 const SLOT_EDGE: u32 = 0x04;
 const SLOT_TEXT: u32 = 0x08;
 
-pub(super) fn decode_alignment(byte: u8) -> Option<TextAnchor> {
+pub(in crate::hsf) fn decode_alignment(byte: u8) -> Option<TextAnchor> {
     if byte == ALIGN_LEFT_BASELINE {
         return Some(TextAnchor {
             horizontal: HorizontalAnchor::Left,
@@ -74,17 +76,25 @@ pub(super) fn format_named_style(style: NamedStyle<'_>) -> String {
     }
 }
 
-pub(super) fn apply_colour(
+pub(in crate::hsf) fn colour_targets(mask: u32) -> (bool, bool) {
+    let geom = mask & !COLOUR_EXTENSION_MASK;
+    (
+        geom == 0 || geom & (SLOT_LINE | SLOT_EDGE | SLOT_FACE) != 0,
+        geom == 0 || geom & SLOT_TEXT != 0,
+    )
+}
+
+pub(in crate::hsf) fn apply_colour(
     mask: u32,
     rgb: [u8; 3],
     line_rgb: &mut Option<[u8; 3]>,
     text_rgb: &mut Option<[u8; 3]>,
 ) {
-    let geom = mask & !COLOUR_EXTENSION_MASK;
-    if geom == 0 || geom & (SLOT_LINE | SLOT_EDGE | SLOT_FACE) != 0 {
+    let (line, text) = colour_targets(mask);
+    if line {
         *line_rgb = Some(rgb);
     }
-    if geom == 0 || geom & SLOT_TEXT != 0 {
+    if text {
         *text_rgb = Some(rgb);
     }
 }

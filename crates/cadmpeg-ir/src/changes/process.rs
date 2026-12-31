@@ -15,10 +15,9 @@
 //! takes it.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::hash::Hash;
 
-use super::caches::{first_places, parameter_levels, settle, Attempt};
-use crate::design::configuration::Stated;
+use super::caches::{first_by, first_places, parameter_levels, settle, Attempt};
+use crate::design::configuration::{ParameterLookup, Stated};
 use crate::design::dimension::{Dimension, ParamRef, RefTarget};
 use crate::design::evaluation::EvaluationStatus;
 use crate::design::expr::{Expression, Neutral};
@@ -44,17 +43,6 @@ mod tests;
 struct Order {
     steps: BTreeMap<SetupId, Vec<OperationId>>,
     setup_of: BTreeMap<OperationId, SetupId>,
-}
-
-fn first_by_id<'a, K: Eq + Hash, T>(
-    records: &'a [T],
-    id: impl Fn(&'a T) -> &'a K,
-) -> HashMap<&'a K, &'a T> {
-    let mut found = HashMap::with_capacity(records.len());
-    for record in records {
-        found.entry(id(record)).or_insert(record);
-    }
-    found
 }
 
 struct Machining<'a> {
@@ -108,14 +96,11 @@ impl Order {
         let mut order = Self::default();
         for setup in &ir.process.setups {
             let mut found = Vec::new();
-            let mut stack: Vec<&Step> = setup.steps.iter().rev().collect();
-            while let Some(step) = stack.pop() {
-                match step {
-                    Step::Operation(operation) => found.push(operation.clone()),
-                    Step::Folder { steps, .. } => stack.extend(steps.iter().rev()),
-                    Step::Function(_) => {}
+            Step::visit_all(&setup.steps, |step| {
+                if let Step::Operation(operation) = step {
+                    found.push(operation.clone());
                 }
-            }
+            });
             let mut pending = found.clone();
             while let Some(operation) = pending.pop() {
                 if order.setup_of.contains_key(&operation) {
@@ -291,7 +276,7 @@ impl CadIr {
                         let chain = self.chain_of(configuration)?;
                         let cache = records.cache_over(
                             held,
-                            &parameter_levels(&chain),
+                            parameter_levels(&chain).into_iter(),
                             Stated::of(&chain),
                         )?;
                         cache_value(held.kind.as_ref()?, cache)
@@ -381,11 +366,11 @@ impl CadIr {
             return Ok(());
         }
         let machining = Machining {
-            operations: first_by_id(&self.process.operations, |record| &record.id),
-            presets: first_by_id(&self.process.presets, |record| &record.id),
-            groups: first_by_id(&self.process.groups, |record| &record.id),
+            operations: first_by(&self.process.operations, |record| &record.id, |_, r| r),
+            presets: first_by(&self.process.presets, |record| &record.id, |_, r| r),
+            groups: first_by(&self.process.groups, |record| &record.id, |_, r| r),
         };
-        let setups = first_by_id(&self.process.setups, |record| &record.id);
+        let setups = first_by(&self.process.setups, |record| &record.id, |_, r| r);
         let order = Order::new(self, &machining.operations);
         let reads = self.process_reads(history)?;
         let scope_of = |setup: Option<&SetupId>| {

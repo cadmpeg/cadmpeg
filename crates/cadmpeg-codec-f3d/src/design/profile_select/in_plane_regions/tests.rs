@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::scope_histories::ScopeHistories;
+use crate::design::scope_members::Operands;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use super::{interval, InPlaneSketch};
@@ -14,7 +16,7 @@ use crate::loss::F3dLossCode;
 use crate::test_support::region_selection::sketch_placement;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_f3d_native::ids::{native_stream, neutral_spatial_sketch_curve_id};
+use cadmpeg_f3d_native::ids::{native_stream, neutral_sketch_curve_id};
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
 };
@@ -23,7 +25,7 @@ use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOp
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
 const TOLERANCE: f64 = 1.0e-6;
 const EPS_PARAMETER: f64 = 1.0e-9;
@@ -196,21 +198,30 @@ fn with_extrude<T>(
     regions: &[&[&[Member]]],
     run: impl FnOnce(&mut Extrusion<'_>, &ExtrudeBindInputs<'_>) -> T,
 ) -> (ProfileRef, bool, T) {
+    with_extrude_of(&curves(), regions, run)
+}
+
+/// [`with_extrude`] over a Sketch of `curves`.
+fn with_extrude_of<T>(
+    curves: &[(u32, SketchCurveGeometry)],
+    regions: &[&[&[Member]]],
+    run: impl FnOnce(&mut Extrusion<'_>, &ExtrudeBindInputs<'_>) -> T,
+) -> (ProfileRef, bool, T) {
     let placements = [sketch_placement()];
     let id = crate::record_ids::neutral_spatial_sketch_id(&placements[0]);
-    let entities: Vec<_> = curves()
+    let entities: Vec<_> = curves
         .iter()
         .map(|(primary, geometry)| {
             SpatialSketchEntity::new(
-                neutral_spatial_sketch_curve_id(&id, u64::from(*primary), 0),
+                neutral_sketch_curve_id(&id, u64::from(*primary), 0),
                 id.clone(),
                 placed(geometry),
             )
         })
         .collect();
-    let identities: Vec<_> = curves()
-        .into_iter()
-        .map(|(primary, geometry)| identity(primary, geometry))
+    let identities: Vec<_> = curves
+        .iter()
+        .map(|(primary, geometry)| identity(*primary, geometry.clone()))
         .collect();
     let spatial_sketches = [SpatialSketch {
         id,
@@ -244,7 +255,7 @@ fn with_extrude<T>(
                 curve_resolution: &SketchCurveSelectionResolution {
                     groups: &[],
                     paths: EntitySelectionPathResolution {
-                        operands: &[],
+                        operands: Operands::held(&[]),
                         profile_curves: &[],
                         placements: &placements,
                         curve_identities: &identities,
@@ -259,7 +270,7 @@ fn with_extrude<T>(
                     spatial_sketches: &spatial_sketches,
                     spatial_entities: &entities,
                     histories: &[],
-                    scope_histories: &std::collections::HashMap::new(),
+                    scope_histories: &ScopeHistories::default(),
                     linear_tolerance: TOLERANCE,
                     angular_tolerance: 1.0e-9,
                     profile_work: &work,
@@ -284,7 +295,7 @@ fn names_in_plane_curves(ring: &[Member]) -> bool {
         let sketch = crate::record_ids::neutral_spatial_sketch_id(
             &inputs.curve_resolution.paths.placements[0],
         );
-        InPlaneSketch::read(stream, operand, &sketch, inputs)
+        InPlaneSketch::read(stream, operand, (&sketch, 0.0), inputs)
             .unwrap()
             .unwrap()
             .holds_every_member(
@@ -305,7 +316,7 @@ fn assert_pieces(profile: &ProfileRef, expected: &[(u32, Option<[f64; 2]>)]) {
     };
     assert_eq!(pieces.len(), expected.len(), "{pieces:?}");
     for (primary, interval) in expected {
-        let entity = neutral_spatial_sketch_curve_id(sketch, u64::from(*primary), 0);
+        let entity = neutral_sketch_curve_id(sketch, u64::from(*primary), 0);
         let piece = pieces
             .iter()
             .find(|piece| piece.entity == entity)
@@ -343,6 +354,48 @@ fn a_ring_of_pieces_states_the_pieces_around_its_region() {
         codes,
         [F3dLossCode::FeatureSpatialProfileTransitionAssumed.kind()]
     );
+}
+
+/// The curves of the Sketch, each lifted by the height that `height` gives for
+/// it.
+fn lifted(height: impl Fn(u32) -> f64) -> Vec<(u32, SketchCurveGeometry)> {
+    let mut curves = curves();
+    for (primary, geometry) in &mut curves {
+        let lift = |point: &mut FinitePoint3| {
+            let held = point.get();
+            *point = finite(held.x, held.y, held.z + height(*primary));
+        };
+        match geometry {
+            SketchCurveGeometry::Line { start, end, .. } => {
+                lift(start);
+                lift(end);
+            }
+            SketchCurveGeometry::Arc { center, .. } => lift(center),
+            _ => panic!("a line or a circle"),
+        }
+    }
+    curves
+}
+
+#[test]
+fn curves_in_a_plane_along_the_sketch_plane_bound_the_regions_there() {
+    let bound_over = |curves: &[(u32, SketchCurveGeometry)]| {
+        with_extrude_of(curves, &[&[&LEFT_CELL]], |extrusion, inputs| {
+            bind_extrude_profile_selections(std::slice::from_mut(extrusion), inputs).unwrap()
+        })
+    };
+    let (flat, _, _) = bound(&[&[&LEFT_CELL]]);
+    assert!(matches!(flat, ProfileRef::SpatialSketchPieces { .. }));
+    let (raised, inferred, losses) = bound_over(&lifted(|_| -25.0));
+    assert_eq!(raised, flat);
+    assert!(inferred);
+    let codes: Vec<_> = losses.iter().map(|loss| loss.code.clone()).collect();
+    assert_eq!(
+        codes,
+        [F3dLossCode::FeatureSpatialProfileTransitionAssumed.kind()]
+    );
+    let (unlike, _, _) = bound_over(&lifted(|primary| if primary == POST { 3.0 } else { 5.0 }));
+    assert!(matches!(unlike, ProfileRef::SpatialSketchSelection { .. }));
 }
 
 #[test]

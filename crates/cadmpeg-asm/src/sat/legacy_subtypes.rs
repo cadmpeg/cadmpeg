@@ -2,8 +2,8 @@
 //! ACIS 1.x through 7.0 unstamped text subtype grammars (`asm.md` §7.2, §7.5).
 
 use super::{
-    bs_curve_block, bs_surface_block, nullable_bs2, nullable_surface_flex, sense_word, take_slot,
-    type_subtype, BsKind, Cur, Prim, Slot, Token, CLOSURE, SINGULARITY,
+    bs_curve_block, bs_surface_block, nullable_bs2, nullable_surface_flex, sense_word,
+    surface_approx_tail, take_slot, type_subtype, BsKind, Cur, Prim, Slot, Token, CLOSURE,
 };
 
 fn legacy_counted_string(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<String> {
@@ -230,41 +230,11 @@ pub(super) fn offsetintcur_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>)
     Some(())
 }
 
-/// Unstamped ACIS 5.0–7.0 surface tail:
-/// - `full <bs_surface> <tol> <6 float_arrays>`
-/// - `none <4 opt_bounds> <2 closures> <2 singularities> <6 float_arrays>`
-fn acis_surface_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<()> {
-    match cur.word()? {
-        "full" => {
-            cur.push_token(out, Token::Enum(0));
-            bs_surface_block(cur, out)?;
-            let tolerance = cur.num()?;
-            let tolerance = cur.length(tolerance)?;
-            cur.push_token(out, Token::Double(tolerance));
-        }
-        "none" => {
-            cur.push_token(out, Token::Enum(2));
-            for _ in 0..4 {
-                cur.opt_bound(out)?;
-            }
-            cur.enum_word(CLOSURE, out)?;
-            cur.enum_word(CLOSURE, out)?;
-            cur.enum_word(SINGULARITY, out)?;
-            cur.enum_word(SINGULARITY, out)?;
-        }
-        _ => return None,
-    }
-    for _ in 0..6 {
-        cur.float_array(out)?;
-    }
-    Some(())
-}
-
 /// Unstamped ACIS 1.7–7.0 `exactsur` payload after the subtype name.
 pub(super) fn exactsur_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<()> {
     match cur.peek()? {
         Prim::Word(word) if word == "full" => {
-            acis_surface_tail(cur, out)?;
+            surface_approx_tail(cur, out)?;
             for _ in 0..4 {
                 cur.opt_bound(out)?;
             }
@@ -294,7 +264,7 @@ pub(super) fn sumsur_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Op
         }
         return Some(());
     }
-    acis_surface_tail(cur, out)
+    surface_approx_tail(cur, out)
 }
 
 /// Unstamped ACIS 5.0–7.0 `rotsur` payload after the subtype name.
@@ -302,7 +272,7 @@ pub(super) fn rotsur_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Op
     embedded_curve(cur, out)?;
     take_slot(cur, Slot::P, out)?;
     take_slot(cur, Slot::VUnit, out)?;
-    acis_surface_tail(cur, out)
+    surface_approx_tail(cur, out)
 }
 
 /// Unstamped ACIS 5.0–7.0 `netsur` payload after the subtype name.
@@ -337,7 +307,7 @@ pub(super) fn netsur_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Op
             take_slot(cur, Slot::S, out)?;
         }
     }
-    acis_surface_tail(cur, out)
+    surface_approx_tail(cur, out)
 }
 
 /// Unstamped ACIS 6.0–7.0 `sweepsur` payload after the subtype name.
@@ -360,18 +330,25 @@ pub(super) fn sweepsur_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> 
     for _ in 0..3 {
         law_text_expression(cur, out)?;
     }
-    acis_surface_tail(cur, out)
+    surface_approx_tail(cur, out)
 }
 
-/// Unstamped ACIS 5.0–6.0 `skinsur` payload after the subtype name:
-/// `FALSE ISO SKIN <count> (<5 doubles> <curve> <vec3> <surf> <d> <law>)* <long> <surface_tail>`.
+/// Unstamped ACIS 5.0–6.0 and revision-flagged `skinsur` payload after the
+/// subtype name: `(FALSE ISO SKIN | <long> <3 bools>) <count> (<5 doubles> <curve> <vec3> <surf> <d> <law> [null_pcurve])* <long> <surface_tail>`.
 pub(super) fn skinsur_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<()> {
-    for expected in ["FALSE", "ISO", "SKIN"] {
-        let word = cur.word()?;
-        if word != expected {
-            return None;
+    if matches!(cur.peek(), Some(Prim::Word(word)) if word == "FALSE") {
+        for expected in ["FALSE", "ISO", "SKIN"] {
+            let word = cur.word()?;
+            if word != expected {
+                return None;
+            }
+            cur.push_text_token(out, word, false);
         }
-        cur.push_text_token(out, word, false);
+    } else {
+        take_slot(cur, Slot::L, out)?;
+        for _ in 0..3 {
+            take_slot(cur, Slot::B, out)?;
+        }
     }
     let count = cur.long()?;
     let count_usize = usize::try_from(count).ok()?;
@@ -392,10 +369,14 @@ pub(super) fn skinsur_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> O
         cur.push_text_token(out, surf, false);
         take_slot(cur, Slot::D, out)?;
         let _law = legacy_counted_string(cur, out)?;
+        if matches!(cur.peek(), Some(Prim::Word(word)) if word == "null_pcurve") {
+            let word = cur.word()?;
+            cur.push_text_token(out, word, false);
+        }
     }
     let mode = cur.long()?;
     cur.push_token(out, Token::Long(mode));
-    acis_surface_tail(cur, out)
+    surface_approx_tail(cur, out)
 }
 
 /// Unstamped ACIS 6.0 `pipesur` payload after the subtype name.
@@ -414,5 +395,45 @@ pub(super) fn pipesur_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> O
     }
     cur.opt_bound(out)?;
     cur.opt_bound(out)?;
-    acis_surface_tail(cur, out)
+    surface_approx_tail(cur, out)
+}
+
+/// Unstamped ACIS 5.0 `rbblnsur` rolling-ball blend payload after the subtype
+/// name: two `blendsupsur` supports (with nullable curve, nullable 2D B-spline
+/// pcurve, and position), spine curve, signed radius offsets, `no_radius`, four
+/// optional bounds, integer, two lengths, integer, and a `full`/`summary`/`none`
+/// surface approximation tail.
+pub(super) fn rbblnsur_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<()> {
+    for _ in 0..2 {
+        let kind = legacy_counted_string(cur, out)?;
+        if !matches!(kind.as_str(), "blendsupsur" | "blend_support_surface") {
+            return None;
+        }
+        let surface = nullable_surface_flex(cur, out, true)?;
+        match cur.peek()? {
+            Prim::Word(word) if word == "null_curve" => {
+                cur.bump();
+                cur.push_token(out, Token::Ident("null_curve".into()));
+            }
+            _ => embedded_curve(cur, out)?,
+        }
+        nullable_bs2(cur, surface, out)?;
+        take_slot(cur, Slot::P, out)?;
+    }
+    embedded_curve(cur, out)?;
+    take_slot(cur, Slot::DLen, out)?;
+    take_slot(cur, Slot::DLen, out)?;
+    let radius_kind = cur.word()?;
+    if radius_kind != "no_radius" {
+        return None;
+    }
+    cur.push_text_token(out, radius_kind, false);
+    for _ in 0..4 {
+        cur.opt_bound(out)?;
+    }
+    take_slot(cur, Slot::L, out)?;
+    take_slot(cur, Slot::DLen, out)?;
+    take_slot(cur, Slot::DLen, out)?;
+    take_slot(cur, Slot::L, out)?;
+    surface_approx_tail(cur, out)
 }

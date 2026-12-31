@@ -2,6 +2,8 @@
 //! The knots and poles of a spline as a record can state them that admits no
 //! interior multiplicity above the degree.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface};
 use cadmpeg_ir::math::Point3;
@@ -113,18 +115,19 @@ pub fn weighted_pole(n: &NurbsSurface, u: usize, v: usize) -> (Point3, f64) {
 
 impl<F: Fn(usize, usize) -> (Point3, f64)> Direction<'_, F> {
     fn breaks(&self) -> impl Iterator<Item = Break> + '_ {
-        let mut before = 0;
+        let mut before = 0_usize;
         let runs = self.knots.chunk_by(|left, right| left == right);
         runs.filter_map(move |run| {
             let start = before;
-            before += run.len();
+            before = before.checked_add(run.len())?;
             let interior = start > 0 && before < self.knots.len();
-            (interior && run.len() > self.degree && !self.periodic && self.degree > 0).then(|| {
-                Break {
-                    knot: run[0],
-                    last: start - 1,
-                    first: before - self.degree - 1,
-                }
+            if !(interior && run.len() > self.degree && !self.periodic && self.degree > 0) {
+                return None;
+            }
+            Some(Break {
+                knot: run[0],
+                last: start.checked_sub(1)?,
+                first: before.checked_sub(self.degree)?.checked_sub(1)?,
             })
         })
     }
@@ -198,9 +201,9 @@ impl<F: Fn(usize, usize) -> (Point3, f64)> Direction<'_, F> {
         if let (false, 1.., [first, interior @ .., last]) =
             (self.periodic, self.degree, &mut multiplicities[..])
         {
-            let full = self.degree + 1;
-            next = *first - full.min(*first);
-            end -= *last - full.min(*last);
+            let full = self.degree.checked_add(1)?;
+            next = (*first).checked_sub(full.min(*first))?;
+            end = end.checked_sub((*last).checked_sub(full.min(*last))?)?;
             for multiplicity in [first, last] {
                 *multiplicity = full.min(*multiplicity);
             }
@@ -216,7 +219,7 @@ impl<F: Fn(usize, usize) -> (Point3, f64)> Direction<'_, F> {
             }
             poles.extend((next..=at.last).map(|pole| (pole, factor)));
             factor *= (self.pole)(at.last, 0).1 / (self.pole)(at.first, 0).1;
-            next = at.first + 1;
+            next = at.first.checked_add(1)?;
         }
         poles.extend((next..end).map(|pole| (pole, factor)));
         let stated = poles

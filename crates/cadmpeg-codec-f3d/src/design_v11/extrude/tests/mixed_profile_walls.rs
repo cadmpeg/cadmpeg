@@ -53,6 +53,7 @@ fn thin_region(members: &[u32], location: DesignExtrudeWallLocation, shown: bool
             )),
             axis: None,
             axis_sense: None,
+            axis_stored: false,
             inferred: false,
         });
     } else {
@@ -136,6 +137,7 @@ fn a_face_beside_a_chain_of_curves_keeps_the_side_of_the_wall() {
                     profile: Some(DesignSelectedProfile::Entities(vec![curve])),
                     axis: None,
                     axis_sense: None,
+                    axis_stored: false,
                     inferred: false,
                 });
             let stated = document.stated();

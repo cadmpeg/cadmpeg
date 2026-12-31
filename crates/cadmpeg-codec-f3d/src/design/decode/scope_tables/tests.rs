@@ -109,7 +109,12 @@ impl Default for Tables {
     }
 }
 
-type Attached = (PersistentIdentities, Vec<Vec<u32>>, Vec<Vec<u32>>);
+type Attached = (
+    PersistentIdentities,
+    Vec<Vec<u32>>,
+    Vec<Vec<u32>>,
+    Vec<LossNote>,
+);
 
 fn attached(tables: Tables) -> Attached {
     let types: Vec<(&str, &str, u32, &str, &[u64])> = vec![
@@ -163,7 +168,9 @@ fn attached(tables: Tables) -> Attached {
             )
             .unwrap()
         });
-        let mut identities = with_decode_context(|ctx| attach(ctx, scan, &mut scopes)).unwrap();
+        let mut losses = Vec::new();
+        let mut identities =
+            with_decode_context(|ctx| attach(ctx, scan, &mut scopes, &mut losses)).unwrap();
         (
             identities.remove(&stream).unwrap_or_default(),
             scopes
@@ -174,6 +181,7 @@ fn attached(tables: Tables) -> Attached {
                 .iter()
                 .map(|scope| scope.result_sketches.clone())
                 .collect(),
+            losses,
         )
     })
 }
@@ -187,30 +195,35 @@ fn the_tables_of_several_timeline_contexts_state_their_entries_together() {
     id(&mut more, 12);
     count(&mut more, 0);
     push_marked_reference(&mut more, CONTEXT);
-    let (identities_of, ..) = attached(Tables {
+    let (identities_of, _, _, losses) = attached(Tables {
         second_identities: more,
         ..Tables::default()
     });
+    assert!(losses.is_empty());
     assert_eq!(
         identities_of,
         BTreeMap::from([(100, 10), (101, 10), (102, 11), (200, 12)])
     );
-    let (contradicted, ..) = attached(Tables {
+    let (contradicted, _, _, losses) = attached(Tables {
         identities: identities(&[(102, 11)]),
         second_identities: identities(&[(102, 12)]),
         ..Tables::default()
     });
     assert!(contradicted.is_empty());
-    let (_, unread, _) = attached(Tables {
+    assert_eq!(losses.len(), 1);
+    assert_eq!(losses[0].code, F3dLossCode::ScopeTableUnread.kind());
+    let (_, unread, _, losses) = attached(Tables {
         second_linked: vec![0; 4],
         ..Tables::default()
     });
     assert!(unread.iter().all(Vec::is_empty));
+    assert_eq!(losses.len(), 1);
+    assert_eq!(losses[0].code, F3dLossCode::ScopeTableUnread.kind());
 }
 
 #[test]
 fn a_sketch_that_two_result_owners_list_is_a_result_of_neither() {
-    let (_, _, sketches) = attached(Tables {
+    let (_, _, sketches, _) = attached(Tables {
         owners: [result_owner(12, true), result_owner(11, true)],
         ..Tables::default()
     });

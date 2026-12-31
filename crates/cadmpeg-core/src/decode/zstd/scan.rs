@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Scan-budget admission around the shared Zstandard block reader.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::{
     frame_header, skip_body, ActiveFrame, FrameFacts, FrameFault, BLOCK_BYTES, MAX_DECODER_WINDOW,
@@ -59,7 +60,11 @@ pub(crate) fn decode(source: View<'_>, budget: &ScanBudget<'_>) -> Result<Vec<u8
             admit_window(&facts, budget)?;
         }
         let end = skip_body(body, facts.as_ref(), || budget.check())?;
-        let frame = input.req_take_child(end.position() - start)?;
+        let frame_len = end
+            .position()
+            .checked_sub(start)
+            .ok_or_else(|| StopReason::Malformed("Zstandard frame length underflow".into()))?;
+        let frame = input.req_take_child(frame_len)?;
         let Some(facts) = facts else {
             continue;
         };
@@ -114,14 +119,14 @@ pub(crate) fn decode(source: View<'_>, budget: &ScanBudget<'_>) -> Result<Vec<u8
                 output.extend_from_slice(&chunk[..count]);
                 let kept = u64_from_index(count);
                 chunk_lease.keep(kept);
-                output_lease.adopt(kept);
+                output_lease.adopt(kept)?;
             }
             let decoded_bound = active
                 .produced
                 .checked_add(active.window)
                 .ok_or(StopReason::ExpandedBytes)?;
             if reserved > decoded_bound {
-                budget.release_expansion(reserved - decoded_bound);
+                budget.release_expansion(reserved.abs_diff(decoded_bound));
                 reserved = decoded_bound;
             }
         }

@@ -2,6 +2,8 @@
 //! The native features of objects whose construction has no neutral form
 //! (`docs/formats/rhino_3dm.md`, Native feature options).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -10,11 +12,11 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::ids::IdentityKey;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::FiniteVector;
 
 use super::options::{
     codec_name, index, length, real, transform_option, value_count, weighted, Options, Space,
@@ -38,8 +40,23 @@ pub(crate) struct PendingNative {
 
 impl PendingNative {
     pub(crate) fn value_count(&self) -> usize {
-        let options = self.native_options.values().map(value_count);
-        options.chain(self.picks.values().map(Vec::len)).sum()
+        let mut total = 0_usize;
+        for option in self.native_options.values() {
+            let Some(count) = value_count(option) else {
+                return usize::MAX;
+            };
+            let Some(next) = total.checked_add(count) else {
+                return usize::MAX;
+            };
+            total = next;
+        }
+        for picks in self.picks.values() {
+            let Some(next) = total.checked_add(picks.len()) else {
+                return usize::MAX;
+            };
+            total = next;
+        }
+        total
     }
 }
 

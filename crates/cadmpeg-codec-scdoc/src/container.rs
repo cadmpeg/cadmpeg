@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `SpaceClaim` / Discovery OPC ZIP detection, opening, member classification,
 //! and bounded entry reading.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeMap;
 
@@ -188,7 +189,7 @@ pub(crate) fn summary(
     }
 
     let entries = snapshot.container_entries(entry_role);
-    Ok(ContainerSummary::classified(
+    Ok(ContainerSummary::new(
         dialect.layers(declared),
         ContainerKind::Zip,
         entries,

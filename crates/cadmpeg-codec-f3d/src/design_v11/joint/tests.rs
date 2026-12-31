@@ -3,7 +3,8 @@
 use super::*;
 use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::products::{ExternalDocument, Storage};
+use cadmpeg_ir::products::Storage;
+use cadmpeg_ir::ExternalDocument;
 use cadmpeg_test_support::design::bare_feature;
 
 use crate::test_support::component_occurrence;
@@ -203,6 +204,7 @@ fn joint_origin(key: &str) -> Feature {
         FeatureOperation::Native {
             kind: codec_name("JointOrigin").unwrap(),
             marker: None,
+            geometry: None,
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
         },
@@ -1575,4 +1577,47 @@ fn a_group_root_member_names_the_owning_definition() {
     let group = rigid_group(&features[0]);
     assert_eq!(group.members, [path(&[]), path(&["c"])].into());
     assert_eq!(features[0].component, Some(definition("part-a")));
+}
+
+#[test]
+fn places_matches_ir_placements_first_wins_on_duplicate_owner() {
+    let shared = occurrence("shared");
+    let mut first = ProductDefinition::new(definition("first"), Storage::Embedded);
+    first.occurrences = vec![shared.clone()];
+    let mut second = ProductDefinition::new(definition("second"), Storage::Embedded);
+    second.occurrences = vec![shared.clone()];
+    let definitions = [first, second];
+    let occurrences = [Occurrence::new(
+        shared.clone(),
+        definition("part"),
+        Some(Transform::identity()),
+    )];
+    let ir_placements = cadmpeg_ir::products::Placements::new(&definitions, &occurrences);
+    let places = Places::new(&definitions, &occurrences, &OperandKeys::new(&[], &[], &[]));
+    let expected = ir_placements.owner(&shared).map(|def| &def.id);
+    assert_eq!(places.owner(&shared), expected);
+}
+
+#[test]
+fn a_yielding_key_of_another_document_leaves_the_occurrence_of_a_settled_key() {
+    let mut model = Model::new();
+    let insert =
+        crate::test_support::keyed_insert("f3d:k1@Design1/BulkStream.dat", (90, 9), CARRIED, true);
+    model.occurrences[3].native_ref = cadmpeg_ir::native::native_record_id(insert.id.clone());
+    let key = CARRIED.to_owned().try_into().unwrap();
+    let carriers = [carrier()];
+    for (carriers, reached) in [(&carriers[..], "part-c"), (&[], "part-b")] {
+        let scopes = [insert.clone()];
+        if carriers.is_empty() {
+            model.definitions[1].occurrences.push(occurrence("d"));
+            model.definitions.pop();
+        }
+        let keys = OperandKeys::new(carriers, &[], &scopes).among(&model.occurrences);
+        let places = Places::new(&model.definitions, &model.occurrences, &keys);
+        let owner = definition("root");
+        let named = places
+            .named_since(std::slice::from_ref(&key), &owner)
+            .unwrap();
+        assert_eq!(*named.definition, definition(reached));
+    }
 }

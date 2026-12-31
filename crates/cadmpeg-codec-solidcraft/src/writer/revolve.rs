@@ -4,10 +4,9 @@
 use super::lower::Lineage;
 use crate::history::{self, PROFILE_ON_AXIS_MM};
 use cadmpeg_core::{json, CodecError};
-use cadmpeg_ir::design::construction::{InputReference, PostStep};
-use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
-use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Sketch, SketchPlane};
+use cadmpeg_ir::design::ops::sketch::{Sketch, SketchPlane};
 use cadmpeg_ir::design::ops::swept::Revolve;
 use cadmpeg_ir::design::options::{BodyForm, LoopNesting, SymmetricMeasure};
 use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};
@@ -15,6 +14,7 @@ use cadmpeg_ir::design::regions::Arrangement;
 use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::Angle;
 use serde_json::Value;
 
 fn refuse(message: &str) -> CodecError {
@@ -77,10 +77,7 @@ fn turns_from_normal(
                 .get(&usage.entity)
                 .copied()
                 .ok_or_else(|| refuse("profile entity is missing"))?;
-            let geometry = match &entity.definition {
-                EntityDefinition::Free(curve) => Some(curve),
-                EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-            };
+            let geometry = entity.definition.solved_curve();
             ranges.extend(geometry.and_then(|curve| toward_normal.range(curve)));
         }
     }
@@ -107,13 +104,8 @@ pub(super) fn record(
     let (sketch, sketch_id, profiles) =
         super::extrude::profile(ir, lineage, &revolve.profile, revolve.loops)?;
     let construction = revolve.axis.as_ref().ok_or_else(|| refuse("has no axis"))?;
-    let mut reversed = false;
-    for step in &construction.after {
-        match step {
-            PostStep::Flip(Dimension::Literal(value)) => reversed ^= *value,
-            _ => return Err(refuse("has unsupported axis steps")),
-        }
-    }
+    let mut reversed = super::planes::literal_flip(&construction.after)
+        .ok_or_else(|| refuse("has unsupported axis steps"))?;
     let (axis, axis_origin, axis_dir) = if let [input] = construction.inputs.as_slice() {
         if input.value.is_some() {
             return Err(refuse("has unsupported axis input"));
@@ -184,10 +176,7 @@ pub(super) fn record(
                     .and_then(|map| map.0.get(entity))
                     .and_then(|entry| entry.curve_id.as_ref())
                     .ok_or_else(|| refuse("axis curve has not been written"))?;
-                let geometry = match &entity_data.definition {
-                    EntityDefinition::Free(curve) => Some(curve),
-                    EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-                };
+                let geometry = entity_data.definition.solved_curve();
                 let Some([a, b]) = geometry.and_then(super::sketch::line_points) else {
                     return Err(refuse("axis curve is not a line"));
                 };
@@ -228,14 +217,16 @@ pub(super) fn record(
         axis_origin,
         axis_dir.scale(if reversed { -1.0 } else { 1.0 }),
     )?;
+    let negative_sense = |value| {
+        let turn = ir.dimension_value(value).ok().flatten().map(Angle::get);
+        if turn.is_some_and(|turn| turn < 0.0) {
+            -1.0
+        } else {
+            1.0
+        }
+    };
     let angle = |value| {
-        super::expr::dimension(
-            Some(value),
-            &lineage.parameters,
-            cadmpeg_ir::scalar::Angle::get,
-            " rad",
-        )
-        .map(|text| {
+        super::expr::dimension(Some(value), &lineage.parameters, Angle::get, " rad").map(|text| {
             if sign_reversed {
                 format!("-({text})")
             } else {
@@ -244,30 +235,38 @@ pub(super) fn record(
         })
     };
     let mut result = json!({"id":id,"name":name,"suppressed":suppressed,"type":"revolve","sketch":sketch_id,"profiles":profiles,"axis":axis,"operation":super::extrude::operation(revolve.output.boolean.as_ref())?});
+    let check_turn = |value, sides: f64| {
+        let turn = ir.dimension_value(value).ok().flatten().map(Angle::get);
+        if turn.is_some_and(|turn| history::stated_turn(sides * turn).is_none()) {
+            return Err(refuse("has an angle outside one turn"));
+        }
+        Ok(())
+    };
     match &revolve.span {
         Some(Span::Between { start, end }) if matches!(start.as_ref(), Limit::AtOrigin) => {
             match end.as_ref() {
                 Limit::ThroughAll => {
                     result["angle"] = json!(if sign_reversed { "-360 deg" } else { "360 deg" });
                 }
-                Limit::Amount(value) => result["angle"] = json!(angle(value)?),
+                Limit::Amount(value) => {
+                    // The reader takes a negative one-sided angle as the other sense.
+                    check_turn(value, negative_sense(value))?;
+                    result["angle"] = json!(angle(value)?);
+                }
                 _ => return Err(refuse("has unsupported span")),
             }
         }
         Some(Span::Between { start, end }) => match (start.as_ref(), end.as_ref()) {
             (Limit::Amount(second), Limit::Amount(first)) => {
+                check_turn(second, 1.0)?;
+                check_turn(first, 1.0)?;
                 let (first, second) = if sign_reversed {
                     (second, first)
                 } else {
                     (first, second)
                 };
                 let dimension = |value| {
-                    super::expr::dimension(
-                        Some(value),
-                        &lineage.parameters,
-                        cadmpeg_ir::scalar::Angle::get,
-                        " rad",
-                    )
+                    super::expr::dimension(Some(value), &lineage.parameters, Angle::get, " rad")
                 };
                 result["angle"] = json!(dimension(first)?);
                 result["angle2"] = json!(dimension(second)?);
@@ -279,6 +278,12 @@ pub(super) fn record(
             measure: Some(measure),
             limit: None,
         }) => {
+            let sides = if *measure == SymmetricMeasure::PerSide {
+                2.0
+            } else {
+                1.0
+            };
+            check_turn(value, sides * negative_sense(value))?;
             let text = angle(value)?;
             result["angle"] = json!(if *measure == SymmetricMeasure::PerSide {
                 format!("2 * ({text})")
@@ -291,4 +296,153 @@ pub(super) fn record(
     }
     super::extrude::set_targets(&mut result, lineage, revolve.output.boolean.as_ref())?;
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cadmpeg_ir::design::construction::{AxisValue, Construction};
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::selection::{BoundaryUse, SketchRegion};
+    use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
+
+    /// A revolve of a rectangle about a free line, with its sketch written.
+    fn lowered_revolve() -> (
+        serde_json::Value,
+        CadIr,
+        super::super::lower::Lineage,
+        Revolve,
+    ) {
+        let doc = json!({
+            "format": "solidcraft/87",
+            "name": "Rev",
+            "units": "mm",
+            "params": [],
+            "features": [
+                cadmpeg_test_support::solidcraft::rectangle(
+                    1,
+                    "Sketch",
+                    &json!({"type": "origin", "name": "XY"}),
+                    [[2.0, 0.0], [5.0, 0.0], [5.0, 3.0], [2.0, 3.0]],
+                ),
+                {
+                    "id": 2,
+                    "name": "Rev1",
+                    "type": "revolve",
+                    "sketch": 1,
+                    "profiles": {"type": "all"},
+                    "axis": {"type": "world", "axis": "Y"},
+                    "angle": "90 deg",
+                    "operation": "new_body"
+                }
+            ]
+        });
+        let ir = crate::test_support::design_ir(&doc);
+        let mut lowered = super::super::lower::lower(&ir).unwrap();
+        let sketch = &ir.design.sketches[0];
+        let (_, entities) = super::super::sketch::record(
+            &super::super::sketch::SketchSource::new(&ir),
+            &sketch.id,
+            lowered.features[0].id,
+            "Sketch",
+            false,
+            false,
+            &lowered.lineage,
+        )
+        .unwrap();
+        lowered.lineage.sketches.insert(sketch.id.clone(), entities);
+        let FeatureOperation::Revolve(rev) = &lowered.features[1].feature.definition.operation
+        else {
+            panic!("revolve");
+        };
+        let mut rev = rev.as_ref().clone();
+        rev.axis = Some(Construction::new(
+            vec![],
+            Some(AxisValue {
+                origin: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+                direction: UnitVector3::Y_AXIS,
+            }),
+        ));
+        (doc, ir, lowered.lineage, rev)
+    }
+
+    #[test]
+    fn free_line_axis_round_trips() {
+        let (doc, ir, lineage, rev) = lowered_revolve();
+        let written = record(&ir, &lineage, &rev, 2, "Rev1", false).unwrap();
+        assert_eq!(written["axis"]["type"], "line");
+        let mut round_trip_doc = doc.clone();
+        round_trip_doc["features"][1] = written;
+        let round_trip = crate::test_support::design_ir(&round_trip_doc);
+        assert!(
+            matches!(
+                round_trip.design.features[1].definition.operation,
+                FeatureOperation::Revolve(_)
+            ),
+            "free line axis decoded as {:?}",
+            round_trip.design.features[1].definition.operation
+        );
+    }
+
+    #[test]
+    fn an_angle_that_the_reader_refuses_is_not_written() {
+        use cadmpeg_ir::design::dimension::Dimension;
+        let (_, ir, lineage, rev) = lowered_revolve();
+        let turn = |degrees: f64| {
+            Limit::Amount(Dimension::Literal(
+                Angle::new(degrees.to_radians()).unwrap(),
+            ))
+        };
+        for span in [
+            Span::between(turn(-10.0), turn(90.0)),
+            Span::between(turn(90.0), turn(0.0)),
+            Span::between(turn(90.0), turn(400.0)),
+            Span::one_side(turn(0.0)),
+            Span::one_side(turn(400.0)),
+        ] {
+            let mut rev = rev.clone();
+            rev.span = Some(span);
+            let written = record(&ir, &lineage, &rev, 2, "Rev1", false);
+            assert!(
+                matches!(written, Err(CodecError::NotImplemented(_))),
+                "{:?}: {written:?}",
+                rev.span
+            );
+        }
+    }
+
+    #[test]
+    fn every_level_refuses_one_region_of_a_sketch() {
+        use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+        let (_, mut ir, lineage, mut rev) = lowered_revolve();
+        let sketch = ir.design.sketches[0].id.clone();
+        let edges = ir
+            .design
+            .sketch_entities
+            .iter()
+            .filter(|entity| entity.sketch == sketch)
+            .filter(|entity| {
+                entity.construction != Some(true)
+                    && !matches!(
+                        entity.definition.solved_curve(),
+                        Some(PlanarCurve::Point(_))
+                    )
+            })
+            .map(|entity| BoundaryUse::whole(entity.id.clone()))
+            .collect();
+        ir.design.sketches[0].loops.clear();
+        rev.loops = Some(LoopNesting::EveryLevel);
+        rev.profile = cadmpeg_test_support::design::picked(PickTarget::SketchRegion {
+            sketch,
+            region: SketchRegion {
+                outer: edges,
+                ..SketchRegion::new()
+            },
+        });
+        let written = record(&ir, &lineage, &rev, 2, "Rev1", false);
+        assert!(
+            matches!(&written, Err(CodecError::NotImplemented(reason)) if reason.contains("loop nesting")),
+            "{written:?}"
+        );
+    }
 }

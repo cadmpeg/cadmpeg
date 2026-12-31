@@ -15,6 +15,7 @@ pub(super) fn xt_loss(fact: &XtLoss) -> LossNote {
         XtLoss::PrimaryEdgeUnresolved { .. }
         | XtLoss::PrimaryNodeUnresolved { .. }
         | XtLoss::PrimaryFramingStopped { .. }
+        | XtLoss::PrimaryUserFieldsUnread { .. }
         | XtLoss::WireTopologyNotTransferred { .. }
         | XtLoss::CoedgeCurveUnresolved { .. }
         | XtLoss::CoedgeCurveOwnerAbsent { .. }
@@ -34,9 +35,11 @@ pub(super) fn xt_loss(fact: &XtLoss) -> LossNote {
         | XtLoss::PcurveDomainExtended { .. }
         | XtLoss::CarrierBlendSectionOrderAssumed { .. }
         | XtLoss::IntersectionOffEdgeBoundaryAssumed { .. }
+        | XtLoss::IntersectionCacheToleranceRaised { .. }
         | XtLoss::IntersectionSeamArcAssumed { .. }
         | XtLoss::IntersectionChartCountAssumed { .. } => Code::GeometryCarrierAssumed,
         XtLoss::CarrierPolylineNotTransferred { .. }
+        | XtLoss::CarrierSurfaceProfileUnresolved { .. }
         | XtLoss::IntersectionRecordUnresolved { .. }
         | XtLoss::IntersectionIdentityDuplicated { .. } => Code::GeometryCarrierNotTransferred,
         XtLoss::CarrierMeshNotTransferred { .. } => Code::GeometryMeshBodyNotTransferred,

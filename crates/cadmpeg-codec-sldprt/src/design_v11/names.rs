@@ -34,6 +34,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::unique_entries;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::names::{
@@ -41,7 +42,6 @@ use cadmpeg_ir::design::names::{
     NativeNameValue, TopoName,
 };
 use cadmpeg_ir::design::refs::EntityRef;
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::{BodyId, FaceId};
 use cadmpeg_ir::topology::Face;
 

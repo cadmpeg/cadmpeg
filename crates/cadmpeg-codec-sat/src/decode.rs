@@ -12,11 +12,12 @@ use cadmpeg_core::dialect::{DialectLayers, DialectMatch};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationBuilder;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
-use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
+use cadmpeg_ir::SourceMeta;
 use std::collections::BTreeMap;
 
 use crate::detect::{classify, header_attributes, StreamKind};
@@ -94,11 +95,15 @@ fn decode_binary(
         ));
     };
     let mut extensions = None;
+    let mut unread_tail = None;
+    let mut unmarked_end = false;
     let payload = if ctx.container_only() {
         None
     } else {
         let solved = frame_binary(ctx, bytes, stream, header)?;
         extensions = solved.removed.loss_text();
+        unmarked_end = solved.end == sab::PartitionEnd::Unmarked;
+        unread_tail = solved.unread_tail_loss();
         Some(decode_with_header(
             ctx,
             &solved.records,
@@ -124,12 +129,32 @@ fn decode_binary(
         None,
         layers(&evidence),
     )?;
-    let whole = extensions.is_some().then_some(RECORD_EXTENSIONS);
+    let whole = if extensions.is_some() {
+        Some(RECORD_EXTENSIONS)
+    } else {
+        unread_tail.is_some().then_some(UNREAD_PART)
+    };
     if let Some(text) = extensions {
         result.body.losses.push(
             SatLossCode::SourceRecordExtensionsUnprojected
                 .note(format!("{text}; complete stream retained")),
         );
+    }
+    if let Some(text) = unread_tail {
+        let code = if unmarked_end {
+            SatLossCode::FramingTerminatorMissing
+        } else {
+            SatLossCode::FramingRecordsUnread
+        };
+        let retained_clause = if whole.is_some() {
+            "complete stream retained"
+        } else {
+            "independent records retained"
+        };
+        result
+            .body
+            .losses
+            .push(code.note(format!("{text}; {retained_clause}")));
     }
     let header_span = header
         .metadata
@@ -154,6 +179,7 @@ fn decode_text(
         concatenated_streams,
         unread_stream_layout,
         legacy_context,
+        removed_extensions,
     ) = if ctx.container_only() {
         let (header, branch) = sat::parse_container(bytes).map_err(|failure| {
             failure.into_codec_error(ctx, |error| {
@@ -163,7 +189,17 @@ fn decode_text(
                 )
             })
         })?;
-        (header, branch, None, Vec::new(), None, false, false, false)
+        (
+            header,
+            branch,
+            None,
+            Vec::new(),
+            None,
+            false,
+            false,
+            false,
+            None,
+        )
     } else {
         let stream = sat::parse(ctx, bytes).map_err(|failure| {
             failure.into_codec_error(ctx, |error| {
@@ -182,6 +218,7 @@ fn decode_text(
             stream.concatenated_streams,
             stream.unread_stream_layout,
             stream.legacy_cache_tail_records > 0,
+            stream.removed.loss_text(),
         )
     };
     let header = text_header.as_kernel_header();
@@ -250,7 +287,12 @@ fn decode_text(
         None,
         &mut result.body.losses,
     );
-    if extensions {
+    if let Some(text) = removed_extensions {
+        result.body.losses.push(
+            SatLossCode::SourceRecordExtensionsUnprojected
+                .note(format!("{text}; complete stream retained")),
+        );
+    } else if extensions {
         result.body.losses.push(SatLossCode::SourceRecordExtensionsUnprojected.note(
             "ACIS base extension integers and class-specific tails have no neutral projection; shared entity fields decoded; complete stream retained"));
     }
@@ -393,7 +435,7 @@ fn build_result(
     let mut given_up = Vec::new();
     let mut kept = Vec::with_capacity(remainder.unknowns.len());
     for record in std::mem::take(&mut remainder.unknowns) {
-        if RetainedKind::of(&record) != Some(RetainedKind::Shell) {
+        if remainder.retained_kinds.get(record.id()).copied() != Some(RetainedKind::Shell) {
             kept.push(record);
             continue;
         }
@@ -425,16 +467,14 @@ fn build_result(
         )?);
     }
 
-    let geometry_transferred = !(ir.geometry.surfaces.is_empty()
-        && ir.geometry.points.is_empty()
-        && ir.geometry.faces.is_empty());
+    let geometry_transferred = ir.has_transferred_geometry();
     losses.extend(dialect_loss(&kernel));
     if !geometry_transferred {
         let branch = text_dialect.map_or(String::new(), |dialect| {
             format!(" The stream ends with `{}`.", dialect.end_record())
         });
         losses.push(SatLossCode::GeometryFramedWithoutCarriers.note(format!(
-            "the stream framed but its records decoded no surfaces, points, or faces; its \
+            "the stream framed but its records decoded no geometry carriers; its \
              version or branch is outside the ASM decoders' coverage.{branch}"
         )));
     }
@@ -478,6 +518,7 @@ fn build_result(
         &mut source_fidelity,
         FORMAT,
         remainder.unknowns,
+        &remainder.retained_kinds,
     )?;
     GivenUpPart::commit_all(
         given_up,
@@ -518,7 +559,11 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> LossNote {
         | AsmLoss::TolerantCoedgeExtensionTailUnread { .. } => {
             SatLossCode::SourceRecordExtensionsUnprojected
         }
-        AsmLoss::RecordsUnread(_) => SatLossCode::FramingRecordsUnread,
+        AsmLoss::RecordsUnread(_) | AsmLoss::DuplicateRecordIndices { .. } => {
+            SatLossCode::FramingRecordsUnread
+        }
+        AsmLoss::PcurveTailFlagsDropped { .. } => SatLossCode::SourceRecordExtensionsUnprojected,
+        AsmLoss::PcurveIntervalFallback { .. } => SatLossCode::GeometryPcurveUndecoded,
         AsmLoss::UnmappedSupportChart { .. } | AsmLoss::SupportPcurveDropped { .. } => {
             SatLossCode::GeometrySupportChartUnresolved
         }

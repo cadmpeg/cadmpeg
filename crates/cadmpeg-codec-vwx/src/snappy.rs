@@ -5,6 +5,8 @@
 //! blocks, each framed as a little-endian `u32` compressed byte length
 //! followed by a raw `Snappy` block stream.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{
     index_from_u32, u64_from_index, DecodeContext, ExpandSpec, View, WorkBudget,
 };
@@ -20,17 +22,19 @@ const MAX_SNAPPY_VARINT_BYTES: usize = 5;
 /// After at least 1 byte for the length varint and 2 bytes for the initial
 /// literal (1 output byte), each 3-byte copy-2 element emits at most 64 bytes;
 /// 1 or 2 trailing bytes add at most 1 (literal extension) or 11 (copy-1).
-fn max_snappy_uncompressed(compressed_len: u64) -> u64 {
-    if compressed_len < 3 {
-        return 0;
-    }
-    let rem = compressed_len - 3;
-    let tail = match rem % 3 {
+fn max_snappy_uncompressed(compressed_len: u64) -> Option<u64> {
+    let Some(rem) = compressed_len.checked_sub(3) else {
+        return Some(0);
+    };
+    let tail: u64 = match rem % 3 {
         0 => 0,
         1 => 1,
         _ => 11,
     };
-    1 + (rem / 3) * 64 + tail
+    (rem / 3)
+        .checked_mul(64)
+        .and_then(|n| n.checked_add(1))
+        .and_then(|n| n.checked_add(tail))
 }
 
 /// Result of walking the `u32` LE block framing without decompressing payloads.
@@ -187,8 +191,9 @@ fn validate_and_sum_blocks(body: View<'_>, work: &WorkBudget) -> BlockPlan {
             ));
         };
         let block_u64 = u64::from(uncompressed_len);
-        let max_output = max_snappy_uncompressed(u64::from(compressed_len));
-        if block_u64 > max_output {
+        if let Some(max_output) =
+            max_snappy_uncompressed(u64::from(compressed_len)).filter(|&bound| block_u64 > bound)
+        {
             return BlockPlan::Unreadable(format!(
                 "Snappy block {block_index} declares {block_u64} uncompressed bytes above format bound {max_output}"
             ));
@@ -216,7 +221,7 @@ fn decompress_block(mut input: View<'_>, out: &mut Vec<u8>, work: &WorkBudget) -
     let Some(expected_u32) = read_varint_u32(&mut input) else {
         return BlockOutcome::Unreadable("invalid uncompressed length varint");
     };
-    if u64::from(expected_u32) > max_output {
+    if max_output.is_some_and(|bound| u64::from(expected_u32) > bound) {
         return BlockOutcome::Unreadable("block uncompressed length exceeds format bound");
     }
     let expected_len = index_from_u32(expected_u32);
@@ -275,10 +280,18 @@ fn decompress_block(mut input: View<'_>, out: &mut Vec<u8>, work: &WorkBudget) -
             } else {
                 let mut remaining = copy_len;
                 while remaining > 0 {
-                    let avail = out.len() - src_start;
+                    let Some(avail) = out.len().checked_sub(src_start) else {
+                        return BlockOutcome::Unreadable("invalid Snappy backreference offset");
+                    };
                     let take = remaining.min(avail);
-                    out.extend_from_within(src_start..src_start + take);
-                    remaining -= take;
+                    let Some(src_end) = src_start.checked_add(take) else {
+                        return BlockOutcome::Unreadable("Snappy backreference index overflow");
+                    };
+                    out.extend_from_within(src_start..src_end);
+                    let Some(next_remaining) = remaining.checked_sub(take) else {
+                        return BlockOutcome::Unreadable("Snappy copy length underflow");
+                    };
+                    remaining = next_remaining;
                 }
             }
         }
@@ -293,14 +306,15 @@ fn decompress_block(mut input: View<'_>, out: &mut Vec<u8>, work: &WorkBudget) -
 }
 
 fn read_varint_u32(input: &mut View<'_>) -> Option<u32> {
+    const LAST_SNAPPY_VARINT_INDEX: usize = MAX_SNAPPY_VARINT_BYTES - 1;
     let mut value: u32 = 0;
     for byte_index in 0..MAX_SNAPPY_VARINT_BYTES {
         let byte = input.u8()?;
         let shift = u32::try_from(byte_index).ok()?.checked_mul(7)?;
-        if byte_index == MAX_SNAPPY_VARINT_BYTES - 1 && (byte & 0xf0) != 0 {
+        if byte_index == LAST_SNAPPY_VARINT_INDEX && (byte & 0xf0) != 0 {
             return None;
         }
-        value |= u32::from(byte & 0x7f) << shift;
+        value |= u32::from(byte & 0x7f).checked_shl(shift)?;
         if (byte & 0x80) == 0 {
             return Some(value);
         }
@@ -404,15 +418,16 @@ mod tests {
 
     #[test]
     fn bounds_block_uncompressed_length_by_compressed_size() {
-        assert_eq!(super::max_snappy_uncompressed(0), 0);
-        assert_eq!(super::max_snappy_uncompressed(1), 0);
-        assert_eq!(super::max_snappy_uncompressed(2), 0);
-        assert_eq!(super::max_snappy_uncompressed(3), 1);
-        assert_eq!(super::max_snappy_uncompressed(4), 2);
-        assert_eq!(super::max_snappy_uncompressed(5), 12);
-        assert_eq!(super::max_snappy_uncompressed(6), 65);
-        assert_eq!(super::max_snappy_uncompressed(7), 66);
-        assert_eq!(super::max_snappy_uncompressed(8), 76);
+        assert_eq!(super::max_snappy_uncompressed(0), Some(0));
+        assert_eq!(super::max_snappy_uncompressed(1), Some(0));
+        assert_eq!(super::max_snappy_uncompressed(2), Some(0));
+        assert_eq!(super::max_snappy_uncompressed(3), Some(1));
+        assert_eq!(super::max_snappy_uncompressed(4), Some(2));
+        assert_eq!(super::max_snappy_uncompressed(5), Some(12));
+        assert_eq!(super::max_snappy_uncompressed(6), Some(65));
+        assert_eq!(super::max_snappy_uncompressed(7), Some(66));
+        assert_eq!(super::max_snappy_uncompressed(8), Some(76));
+        assert_eq!(super::max_snappy_uncompressed(u64::MAX), None);
 
         // 6-byte block declaring 16 MiB must fail pre-validation before expansion.
         let hostile_block = [0x80_u8, 0x80, 0x80, 0x08, 0x00, b'A'];

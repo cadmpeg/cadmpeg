@@ -16,7 +16,7 @@ use cadmpeg_f3d_native::records::topology::sketch_profile::{
 };
 use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
 const STREAM: &str = "stream";
 

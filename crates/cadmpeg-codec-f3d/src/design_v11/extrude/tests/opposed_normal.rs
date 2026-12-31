@@ -52,8 +52,12 @@ fn an_undecided_side_keeps_the_sketch_normal_and_is_charged() {
     let stated = opposed(by(8.0), None).stated();
     assert_eq!(reversed(&stated), Some(false));
     assert!(stated.noted(OPPOSED) && !stated.noted(BY_CAPS));
-    let through_all = opposed(document(to(DesignExtrudeExtent::OneSidedThroughAll)), None);
-    assert!(through_all.stated().noted(OPPOSED));
+    for extent in [
+        DesignExtrudeExtent::OneSidedThroughAll,
+        DesignExtrudeExtent::TwoSidedThroughAllDistance,
+    ] {
+        assert!(opposed(document(to(extent)), None).stated().noted(OPPOSED));
+    }
     for extent in [
         DesignExtrudeExtent::SymmetricThroughAll,
         DesignExtrudeExtent::TwoSidedThroughAll,
@@ -150,9 +154,26 @@ fn caps_turn_the_direction_only_in_the_known_component_of_the_sketch() {
     assert!(!turned(owned(Some(component("a")), Some(component("b")))));
     for owner in [None, Some(component("a"))] {
         assert!(turned(owned(owner.clone(), None)));
-        let mut several = owned(owner, None);
+        let mut several = owned(owner.clone(), None);
         several.records.design_component_naming_spaces = [4, 9].map(naming_space).to_vec();
         assert!(!turned(several));
+
+        let mut registered = owned(owner, None);
+        registered.records.design_component_naming_spaces = vec![naming_space(4)];
+        registered.records.design_types = vec![
+            cadmpeg_f3d_native::records::entity_header::SegmentType::try_new(
+                "f3d:Design/MetaStream.dat:design-type#0".to_owned(),
+                crate::design::test_support::design_type(
+                    "11111111-2222-3333-4444-555555555555",
+                    Some("21F379C8-CAFD-4985-B461-767673A4C502"),
+                    0,
+                    "Component",
+                    vec![9],
+                ),
+            )
+            .unwrap(),
+        ];
+        assert!(!turned(registered));
     }
 }
 

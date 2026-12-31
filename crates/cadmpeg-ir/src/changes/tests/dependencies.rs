@@ -12,7 +12,7 @@ use crate::design::spreadsheet::{CellAddress, Spreadsheet, SpreadsheetCell};
 use crate::queries::history::query::{DependencyEdge, DependencyImpact, HistoryEntry};
 use crate::queries::history::DependencyEdgeKind::*;
 use crate::queries::history::DependencyNode;
-use crate::units::FinitePoint2;
+use crate::scalar::FinitePoint2;
 
 fn f(key: u32) -> DependencyNode {
     DependencyNode::Feature(feature(key))
@@ -187,6 +187,7 @@ fn state_reads_keep_peers_and_prior_features_but_exclude_the_reader() {
             FeatureOperation::Native {
                 kind: crate::codec_name!("test:op"),
                 marker: None,
+                geometry: None,
                 native_options: NativeOptions::from([(
                     crate::codec_name!("test:inputs"),
                     NativeOption::OrderedSelection(Selection::new(at, Picks::Unread)),
@@ -384,6 +385,7 @@ fn sketch_records_and_sheet_cells_contribute_reads_to_their_owners() {
             FeatureOperation::Native {
                 kind: crate::codec_name!("test:op"),
                 marker: None,
+                geometry: None,
                 native_options: NativeOptions::from([(
                     crate::codec_name!("test:profile"),
                     NativeOption::OrderedSelection(Selection::new(
@@ -801,4 +803,15 @@ fn the_first_of_two_evaluations_of_one_id_states_what_it_reads() {
         index.dependents([f(2)]).evaluations,
         BTreeSet::from([id("evaluation", 1)])
     );
+}
+
+#[test]
+fn a_removal_refuses_two_current_states_at_one_position() {
+    let mut document = grouped();
+    let scope = &mut document.design.scopes[0];
+    scope.current.push(scope.current[2].clone());
+    assert!(matches!(
+        document.remove_member(&member(3)),
+        Err(EditError::Malformed(_))
+    ));
 }

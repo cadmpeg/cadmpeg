@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Preserve passthrough PSB sections and emit legacy persistence arenas.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::container::SectionRole;
 
@@ -19,7 +20,7 @@ use crate::container::{self, ContainerScan};
 use super::super::native::annotate;
 use super::super::native::emit_arena;
 use super::super::native::emit_canonical_arena;
-use cadmpeg_ir::unknown::UnknownRecord;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 
 pub(super) fn preserve_passthrough_sections(
     ctx: &DecodeContext<'_>,
@@ -31,10 +32,7 @@ pub(super) fn preserve_passthrough_sections(
         section.role() == SectionRole::PsbGeometry
             || section.role() == SectionRole::Thumbnail
             || section.name() == "NeuPrtSld"
-            || scan
-                .references
-                .unresolved_conic_sections
-                .contains(&section.offset())
+            || scan.references.unread_sections.contains(&section.offset())
             || (section.name() == "DEPDB_DATA"
                 && scan
                     .framing
@@ -88,10 +86,7 @@ pub(super) fn preserve_passthrough_sections(
                 Exactness::ByteExact,
             )
         } else if section.name() == "NeuPrtSld"
-            || scan
-                .references
-                .unresolved_conic_sections
-                .contains(&section.offset())
+            || scan.references.unread_sections.contains(&section.offset())
         {
             (
                 section_bytes,
@@ -101,31 +96,49 @@ pub(super) fn preserve_passthrough_sections(
             )
         } else if section.role() == SectionRole::Thumbnail {
             if raw_is_compressed {
-                let Some(expanded) = container::expanded_section_for(scan, section) else {
-                    continue;
-                };
-                let Some(marker_offset) =
-                    cadmpeg_core::bytes::find(&expanded.data, container::JPEG_MAGIC)
-                else {
-                    continue;
-                };
-                (
-                    &expanded.data[marker_offset..],
-                    expanded.source_offset,
-                    "jpeg_thumbnail",
-                    Exactness::Derived,
-                )
-            } else {
-                let Some(marker_offset) =
-                    cadmpeg_core::bytes::find(section_bytes, container::JPEG_MAGIC)
-                else {
-                    continue;
-                };
+                if let Some(expanded) = container::expanded_section_for(scan, section) {
+                    if let Some(marker_offset) =
+                        cadmpeg_core::bytes::find(&expanded.data, &cadmpeg_ir::assets::JPEG_MAGIC)
+                    {
+                        (
+                            &expanded.data[marker_offset..],
+                            expanded.source_offset,
+                            "jpeg_thumbnail",
+                            Exactness::Derived,
+                        )
+                    } else {
+                        (
+                            expanded.data.as_slice(),
+                            expanded.source_offset,
+                            "opaque_thumbnail_section",
+                            Exactness::Unknown,
+                        )
+                    }
+                } else {
+                    (
+                        section_bytes,
+                        section.offset(),
+                        "opaque_thumbnail_section",
+                        Exactness::Unknown,
+                    )
+                }
+            } else if let Some(marker_offset) =
+                cadmpeg_core::bytes::find(section_bytes, &cadmpeg_ir::assets::JPEG_MAGIC)
+            {
                 (
                     &section_bytes[marker_offset..],
-                    section.offset() + marker_offset,
+                    section.offset().checked_add(marker_offset).ok_or_else(|| {
+                        CodecError::malformed("thumbnail marker offset exceeds usize")
+                    })?,
                     "jpeg_thumbnail",
                     Exactness::ByteExact,
+                )
+            } else {
+                (
+                    section_bytes,
+                    section.offset(),
+                    "opaque_thumbnail_section",
+                    Exactness::Unknown,
                 )
             }
         } else {
@@ -392,5 +405,20 @@ mod tests {
             *records[0].untyped(),
             std::collections::BTreeSet::from([ArenaClass::Model, ArenaClass::Design])
         );
+    }
+
+    #[test]
+    fn a_thumbnail_section_without_jpeg_magic_is_retained() {
+        let mut scan = crate::test_support::empty_container_scan();
+        let data = b"THMB_IMG_MAIN\0\0not-a-jpeg-payload".to_vec();
+        scan.framing.sections.push(
+            crate::container::Section::scan("THMB_IMG_MAIN".to_owned(), 0, data.len(), None, &data)
+                .expect("section extent")
+                .section,
+        );
+        scan.framing.data = data.into();
+        let records = preserved(&scan);
+        assert_eq!(records.len(), 1);
+        assert!(records[0].id().as_str().contains("THMB_IMG_MAIN"));
     }
 }

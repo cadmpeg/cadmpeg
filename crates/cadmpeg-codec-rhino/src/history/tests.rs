@@ -125,7 +125,8 @@ fn projection_links_unique_prior_producers_and_preserves_native_parameters() {
             &records,
             &mut ir,
         )
-        .expect("history projection"),
+        .expect("history projection")
+        .dropped_dependencies,
         0
     );
     let records = ir
@@ -157,7 +158,8 @@ fn projection_counts_dependency_with_ambiguous_producers() {
             &records,
             &mut ir,
         )
-        .expect("history projection"),
+        .expect("history projection")
+        .dropped_dependencies,
         1
     );
 }
@@ -570,5 +572,97 @@ pub(crate) fn scan_decodes_history_identity_dependencies_and_typed_values() {
             .as_ref()
             .map(cadmpeg_ir::ids::Identity::as_str),
         Some("rhino:history:record#00000001-0002-0003-0405-060708090a0b")
+    );
+}
+
+#[test]
+fn malformed_history_record_emits_coded_warning() {
+    let archive = ArchiveVersion::V8;
+    let bad = crc_chunk(archive, 0x2000_807b, &[0xde, 0xad]);
+    let bytes = minimal_document(
+        "80",
+        &[
+            crc_table(archive, 0x1000_0014, &[]),
+            crc_table(archive, 0x1000_0015, &[]),
+            crc_table(archive, 0x1000_0013, &[]),
+            crc_table(archive, 0x1000_0026, &[bad]),
+        ],
+    );
+    let scan = crate::container::scan_owned(bytes).expect("history table");
+    assert!(
+        scan.warnings.iter().any(|w| w.code.is_some()),
+        "{:?}",
+        scan.warnings
+    );
+}
+
+#[test]
+fn embedded_history_geometry_crc_warning_is_preserved() {
+    let archive = ArchiveVersion::V8;
+    let mut bad_uuid_chunk = crc_chunk(archive, 0x0002_fffb, &[1; 16]);
+    let last = bad_uuid_chunk.len() - 1;
+    bad_uuid_chunk[last] ^= 1;
+    let mut wrapper_body = bad_uuid_chunk;
+    wrapper_body.extend(crc_chunk(archive, 0x0002_fffc, &[]));
+    wrapper_body.extend(crate::test_support::test_dump::short_chunk(
+        archive,
+        0x8002_7fff,
+        0,
+    ));
+    let wrapper = crate::test_support::test_dump::long_chunk(archive, 0x0002_7ffa, &wrapper_body);
+    let mut list_body = 1_i32.to_le_bytes().to_vec();
+    list_body.extend(wrapper);
+    let geom_value = value(10, &anonymous_value(0, &list_body));
+    let record = source_band_history_record_with_major(archive, 1, 1, 1, &[geom_value]);
+    let bytes = minimal_document(
+        "80",
+        &[
+            crc_table(archive, 0x1000_0014, &[]),
+            crc_table(archive, 0x1000_0015, &[]),
+            crc_table(archive, 0x1000_0013, &[]),
+            crc_table(archive, 0x1000_0026, &[record]),
+        ],
+    );
+    let scan = crate::container::scan_owned(bytes).expect("history table");
+    assert!(
+        scan.warnings
+            .iter()
+            .any(|w| w.code == Some(crate::loss::RhinoLossCode::IntegrityFailure)),
+        "{:?}",
+        scan.warnings
+    );
+}
+
+#[test]
+fn repeated_ambiguous_antecedent_counts_once() {
+    let records = [
+        record(1, 11, &[], &[40]),
+        record(2, 12, &[], &[40]),
+        record(3, 13, &[40, 40], &[41]),
+    ];
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    let dropped = project(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
+        &records,
+        &mut ir,
+    )
+    .expect("history projection")
+    .dropped_dependencies;
+    assert_eq!(dropped, 1);
+}
+
+#[test]
+fn duplicate_history_record_uuid_reports_duplicate_record_resolved() {
+    let records = [record(1, 11, &[], &[40]), record(1, 12, &[], &[41])];
+    let mut scan = crate::test_support::test_dump::scan_with_objects(&[]);
+    scan.history = records.to_vec();
+    let result = crate::decode::decode_for_test(&scan);
+    assert!(
+        result.report().losses.iter().any(|loss| {
+            loss.code == crate::loss::RhinoLossCode::DuplicateRecordResolved.kind()
+        }),
+        "{:?}",
+        result.report().losses
     );
 }

@@ -4,6 +4,7 @@
 //! The status record of operand record `N` is record `N + 2`, or a separate
 //! record after the operand. The nested record of an operand with a separate
 //! status record is `N + 2` instead of `N + 3`.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::design::decode::dimension_frames::adjacent_recipes;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
@@ -14,9 +15,97 @@ use crate::layout::{
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::bytes::property_block::PropertyBlock;
-use cadmpeg_f3d_native::bytes::take_reference;
+use cadmpeg_f3d_native::bytes::{take_reference, TYPED_LOCAL_REFERENCE_LEN};
 
 const REFERENCE_LEN: usize = 11;
+
+/// Closing reference sequence of a selection record before its paired header:
+/// status reference, two- or three-byte flag separator, reference to
+/// `record_index + 1`, zero byte, and owner-scope reference.
+pub(in crate::design::decode) struct SelectionClose<'a> {
+    pub(in crate::design::decode) status_at: usize,
+    pub(in crate::design::decode) status: u32,
+    pub(in crate::design::decode) separator: &'a [u8],
+    pub(in crate::design::decode) owner: u32,
+    pub(in crate::design::decode) paired_at: usize,
+}
+
+fn take_local_u32(bytes: &[u8], cursor: &mut usize) -> Option<u32> {
+    let start = *cursor;
+    let reference = take_reference(bytes, cursor)?;
+    let target = u32::try_from(reference.local()?.0).ok()?;
+    let width = cursor.checked_sub(start)?;
+    matches!(width, REFERENCE_LEN | TYPED_LOCAL_REFERENCE_LEN).then_some(target)
+}
+
+/// Read the closing reference sequence starting at `at`.
+///
+/// Matches a two-byte or three-byte separator between the status reference and
+/// the reference to `record_index + 1`. When `expected_paired_at` is `Some`,
+/// the closing must end exactly there.
+pub(in crate::design::decode) fn selection_close(
+    bytes: &[u8],
+    at: usize,
+    record_index: u32,
+    expected_paired_at: Option<usize>,
+) -> Option<SelectionClose<'_>> {
+    let next_index = record_index.checked_add(1)?;
+    let mut after_status = at;
+    let status = take_local_u32(bytes, &mut after_status)?;
+    let width = after_status.checked_sub(at)?;
+    for sep_len in [2usize, 3] {
+        let sep_end = after_status.checked_add(sep_len)?;
+        let Some(separator) = bytes.get(after_status..sep_end) else {
+            continue;
+        };
+        let mut cursor = sep_end;
+        let next_start = cursor;
+        if take_local_u32(bytes, &mut cursor) != Some(next_index)
+            || cursor.checked_sub(next_start) != Some(width)
+        {
+            continue;
+        }
+        if bytes.get(cursor) != Some(&0) {
+            continue;
+        }
+        let Some(next) = cursor.checked_add(1_usize) else {
+            continue;
+        };
+        cursor = next;
+        let owner_start = cursor;
+        let Some(owner) = take_local_u32(bytes, &mut cursor) else {
+            continue;
+        };
+        if cursor.checked_sub(owner_start) != Some(width) {
+            continue;
+        }
+        if expected_paired_at.is_some_and(|expected| cursor != expected) {
+            continue;
+        }
+        return Some(SelectionClose {
+            status_at: at,
+            status,
+            separator,
+            owner,
+            paired_at: cursor,
+        });
+    }
+    None
+}
+
+/// Check the closing sequence for a fixed expected status (`record_index + 2`)
+/// and owner scope.
+pub(in crate::design::decode) fn exact_selection_close(
+    bytes: &[u8],
+    at: usize,
+    record_index: u32,
+    scope_record_index: u32,
+    expected_paired_at: Option<usize>,
+) -> Option<SelectionClose<'_>> {
+    let close = selection_close(bytes, at, record_index, expected_paired_at)?;
+    (Some(close.status) == record_index.checked_add(2) && close.owner == scope_record_index)
+        .then_some(close)
+}
 
 pub(super) const NESTED_AFTER_MARKER: u32 = 3;
 
@@ -31,23 +120,30 @@ pub(super) fn is_following_tail_marker(
     let &[target] = records.offsets(record_index) else {
         return false;
     };
-    target >= after && is_status_record(bytes, records, target).unwrap_or(false)
+    target >= after && status_references(bytes, records, target).is_some()
 }
 
-fn is_status_record(bytes: &[u8], records: &IndexedRecordOffsets, start: usize) -> Option<bool> {
+/// The targets and the inline type GUIDs of the references of the complete
+/// status record at `start`.
+pub(super) fn status_references<'a>(
+    bytes: &'a [u8],
+    records: &IndexedRecordOffsets,
+    start: usize,
+) -> Option<Vec<(u64, Option<&'a str>)>> {
     let body = start.checked_add(indexed_header::LEN)?;
     let frame = bytes.get(start..records.next_offset(body)?)?;
     if frame.get(status_record::ZERO_RUN_9..status_record::PROPERTY_BLOCK)? != [0; 9] {
         return None;
     }
     let mut at = PropertyBlock::read(frame, status_record::PROPERTY_BLOCK)?.end();
-    let references = View::u32_le_at(frame, at)?;
-    at += size_of::<u32>();
-    for _ in 0..references {
-        take_reference(frame, &mut at)?.into_local()?;
+    let count = View::u32_le_at(frame, at)?;
+    at = at.checked_add(size_of::<u32>())?;
+    let mut references = Vec::new();
+    for _ in 0..count {
+        references.push(take_reference(frame, &mut at)?.into_local()?);
     }
     View::u32_le_at(frame, at)?;
-    Some(at + size_of::<u32>() == frame.len())
+    (at.checked_add(size_of::<u32>()) == Some(frame.len())).then_some(references)
 }
 
 /// Distance from the operand record at `start` to its nested record.
@@ -119,18 +215,28 @@ impl NestedRecord {
         if !self.separate_status {
             return true;
         }
-        let mut position = self.at + indexed_header::LEN;
+        let Some(mut position) = self.at.checked_add(indexed_header::LEN) else {
+            return false;
+        };
         while let Some(header) = records
             .next_header(position)
             .filter(|header| header.offset < recipe_at)
         {
-            let body = header.offset + indexed_header::LEN;
+            let Some(body) = header.offset.checked_add(indexed_header::LEN) else {
+                return false;
+            };
             if Some(header.record_index) == self.record_index.checked_add(1)
-                || bytes.get(body..body + 8) == Some(&[0; 8])
+                || body
+                    .checked_add(8_usize)
+                    .and_then(|end| bytes.get(body..end))
+                    == Some(&[0; 8])
             {
                 return false;
             }
-            position = header.offset + 1;
+            let Some(next) = header.offset.checked_add(1_usize) else {
+                return false;
+            };
+            position = next;
         }
         true
     }
@@ -167,28 +273,40 @@ fn names_separate_marker(
     start: usize,
     record_index: u32,
 ) -> Option<bool> {
+    let ordinary = record_index.checked_add(2)?;
+    let close = tail_close(bytes, records, start, record_index)?;
+    let after = close.paired_at.checked_add(indexed_header::LEN)?;
+    Some(close.status > ordinary && is_following_tail_marker(bytes, records, close.status, after))
+}
+
+/// The status record that the tail of the operand record at `start` names.
+pub(super) fn tail_status(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    start: usize,
+    record_index: u32,
+) -> Option<u32> {
+    tail_close(bytes, records, start, record_index).map(|close| close.status)
+}
+
+fn tail_close<'a>(
+    bytes: &'a [u8],
+    records: &IndexedRecordOffsets,
+    start: usize,
+    record_index: u32,
+) -> Option<SelectionClose<'a>> {
+    const CANDIDATE_LENGTHS: [usize; 4] = [
+        3 * REFERENCE_LEN + 3,
+        3 * REFERENCE_LEN + 4,
+        3 * TYPED_LOCAL_REFERENCE_LEN + 3,
+        3 * TYPED_LOCAL_REFERENCE_LEN + 4,
+    ];
     let body = start.checked_add(indexed_header::LEN)?;
     let paired_at = records.first_at_or_after(body, record_index)?;
-    let owner_at = paired_at.checked_sub(REFERENCE_LEN)?;
-    let separator_at = owner_at.checked_sub(1)?;
-    let first_nested_at = separator_at.checked_sub(REFERENCE_LEN)?;
-    marked_record_reference(bytes, owner_at)?;
-    if bytes.get(separator_at) != Some(&0)
-        || marked_record_reference(bytes, first_nested_at) != record_index.checked_add(1)
-    {
-        return None;
-    }
-    let ordinary = record_index.checked_add(2)?;
-    let after = paired_at.checked_add(indexed_header::LEN)?;
-    Some([2usize, 3].into_iter().any(|flag_bytes| {
-        first_nested_at
-            .checked_sub(REFERENCE_LEN + flag_bytes)
-            .filter(|&at| at >= body)
-            .and_then(|at| marked_record_reference(bytes, at))
-            .is_some_and(|marker| {
-                marker > ordinary && is_following_tail_marker(bytes, records, marker, after)
-            })
-    }))
+    CANDIDATE_LENGTHS.into_iter().find_map(|length| {
+        let status_at = paired_at.checked_sub(length).filter(|&at| at >= body)?;
+        selection_close(bytes, status_at, record_index, Some(paired_at))
+    })
 }
 
 pub(super) fn sketch_profile_selection_delta(

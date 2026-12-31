@@ -286,7 +286,7 @@ fn a_pole_loop_is_dropped_and_its_face_written() {
     ir.geometry.pcurves.push(pcurve);
     ir.geometry.points.push(Point::new(
         point.clone(),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.5, 0.5, 0.0)).expect("finite"),
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.5, 0.5, 0.0)).expect("finite"),
         None,
     ));
     ir.geometry
@@ -360,7 +360,8 @@ fn an_open_edge_with_no_stated_range_is_written_between_its_vertices() {
         .map(|edge| {
             (
                 edge.id.to_string(),
-                edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+                edge.param_range()
+                    .map(cadmpeg_ir::scalar::FiniteVector::get),
             )
         })
         .collect::<Vec<_>>();
@@ -434,8 +435,12 @@ fn an_open_edge_whose_vertex_misses_its_spline_is_written_with_record_invalid() 
     let position = row.position().get();
     *row = cadmpeg_ir::topology::Point::new(
         point,
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(position.x, position.y + 1.0, position.z))
-            .expect("finite"),
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(
+            position.x,
+            position.y + 1.0,
+            position.z,
+        ))
+        .expect("finite"),
         None,
     );
     ir.geometry
@@ -738,6 +743,155 @@ fn a_carrier_whose_encoding_fails_still_drops_its_body() {
         !charges(&report, &F3dLossCode::WriterFaceOmitted.kind().to_string()),
         "{:#?}",
         report.losses
+    );
+}
+
+#[test]
+fn bounded_hyperbola_edge_keeps_its_faces() {
+    use cadmpeg_ir::geometry::analytic::HyperbolaCurve;
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture");
+    let edge = &mut ir.geometry.edges[0];
+    let curve = edge.curve().cloned().expect("a cube edge curve");
+    edge.carrier =
+        cadmpeg_ir::topology::EdgeCarrier::new(Some(curve.clone()), Some([0.0, 1.0])).unwrap();
+    ir.geometry
+        .curves
+        .iter_mut()
+        .find(|row| row.id == curve)
+        .expect("the edge's curve")
+        .geometry = CurveGeometry::Solved(SolvedCurveGeometry::Hyperbola(
+        HyperbolaCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+            1.0,
+        )
+        .unwrap(),
+    ));
+    let (_, decoded) = write(&ir);
+    assert_eq!(decoded.geometry.faces.len(), 6);
+}
+
+#[test]
+fn cacheless_intersection_curve_is_fitted_and_keeps_its_faces() {
+    use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
+    use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry};
+    use cadmpeg_ir::geometry::procedural_curves::{ProceduralCurveDefinition, SupportPcurve};
+    use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
+    use cadmpeg_ir::geometry::{ProceduralCurve, SolvedSurfaceGeometry};
+    use cadmpeg_ir::math::Point2;
+
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture");
+    let edge = ir.geometry.edges[0].clone();
+    let curve_id = edge.curve().cloned().expect("a cube edge curve");
+    let ends = edge.ends.clone().expect("cube edge ends");
+    let face_surface = ir
+        .geometry
+        .coedges
+        .iter()
+        .find(|coedge| coedge.edge == edge.id)
+        .and_then(|coedge| {
+            ir.geometry
+                .loops
+                .iter()
+                .find(|lp| lp.id == coedge.owner_loop)
+                .and_then(|lp| ir.geometry.faces.iter().find(|face| face.id == lp.face))
+        })
+        .map(|face| face.surface.clone())
+        .expect("adjacent face surface");
+    let Some(SolvedSurfaceGeometry::Plane(plane)) = ir
+        .geometry
+        .surfaces
+        .iter()
+        .find(|surface| surface.id == face_surface)
+        .and_then(|surface| surface.geometry.solved())
+    else {
+        panic!("cube face should be a plane");
+    };
+    let origin = plane.origin().get();
+    let normal = *plane.frame().axis().as_raw();
+    let u_axis = *plane.frame().reference().as_raw();
+    let v_axis = normal.cross(u_axis);
+    let vertex_uv = |vertex_id: &cadmpeg_ir::ids::VertexId| {
+        let p = ir
+            .geometry
+            .vertices
+            .iter()
+            .find(|v| &v.id == vertex_id)
+            .and_then(|v| ir.geometry.points.iter().find(|pt| pt.id == v.point))
+            .expect("vertex point")
+            .position()
+            .get();
+        let d = Vector3::new(p.x - origin.x, p.y - origin.y, p.z - origin.z);
+        Point2::new(d.dot(u_axis), d.dot(v_axis))
+    };
+    let uv0 = vertex_uv(&ends.start);
+    let uv1 = vertex_uv(&ends.end);
+    let range = edge.param_range().expect("cube edge range").get();
+    let span = range[1] - range[0];
+    let line_pcurve = LinePcurve::try_new(
+        Point2::new(
+            uv0.u - (uv1.u - uv0.u) * range[0] / span,
+            uv0.v - (uv1.v - uv0.v) * range[0] / span,
+        ),
+        Point2::new((uv1.u - uv0.u) / span, (uv1.v - uv0.v) / span),
+    )
+    .expect("line pcurve along edge");
+    let construction =
+        cadmpeg_ir::ids::ProceduralCurveId::mint("generated:test:intersection#0").unwrap();
+    let context = IntcurveSupportContext::without_discontinuities(
+        [
+            IntcurveSupportSide {
+                surface: Some(face_surface),
+                pcurve: Some(SupportPcurve {
+                    geometry: PcurveGeometry::Line(line_pcurve),
+                    parameter_range: None,
+                }),
+                ..IntcurveSupportSide::new()
+            },
+            IntcurveSupportSide::new(),
+        ],
+        range,
+    )
+    .unwrap();
+    ir.geometry.procedural_curves.push(ProceduralCurve::new(
+        construction.clone(),
+        ProceduralCurveDefinition::SurfaceCurve {
+            family: SurfaceCurveFamily::Parametric {
+                context,
+                tail: None,
+            },
+            fit_tolerance: None,
+        },
+    ));
+    ir.geometry
+        .curves
+        .iter_mut()
+        .find(|row| row.id == curve_id)
+        .unwrap()
+        .geometry = CurveGeometry::Procedural {
+        construction,
+        cache: None,
+    };
+    let (report, decoded) = write(&ir);
+    assert!(
+        report.losses.iter().any(|loss| {
+            loss.code == F3dLossCode::WriterEdgeCurvesFitted.kind()
+                && loss
+                    .message
+                    .contains("fitted to it within the model tolerance")
+        }),
+        "{:#?}",
+        report.losses
+    );
+    assert_eq!(decoded.geometry.faces.len(), 6);
+    assert_eq!(decoded.geometry.bodies.len(), 1);
+    assert_eq!(
+        decoded.geometry.bodies[0].kind,
+        cadmpeg_ir::topology::BodyKind::Solid
     );
 }
 

@@ -1019,11 +1019,14 @@ fn an_emitted_mesh_from_outer_tables_charges_no_unread_table() {
 }
 
 fn e5_surface_scale(stream: &[u8]) -> [f64; 2] {
-    let surfaces = crate::families::e5::records::e5_surfaces(
-        stream,
-        &|at| at,
-        &mut crate::nurbs::LaneRefusals::new(),
-    )
+    let surfaces = crate::test_support::with_service_context(|ctx| {
+        crate::families::e5::records::e5_surfaces(
+            ctx,
+            stream,
+            &|at| at,
+            &mut crate::nurbs::LaneRefusals::new(),
+        )
+    })
     .expect("decode the E5 surfaces");
     let uv = surfaces
         .first()

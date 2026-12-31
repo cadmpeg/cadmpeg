@@ -8,11 +8,13 @@
 //! sense agrees with the outward normal of the standard torus, and to the
 //! right where it does not.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::f64::consts::TAU;
 
-use cadmpeg_ir::geometry::periods::{band_above, ring_band, RingBand};
+use cadmpeg_ir::geometry::periods::{band_above, ring_band, RingBand, RING_BAND_SLACK};
 
-use super::{periodic_span, whole_turns, Brep, LoopTrace, Turns, FULL_TURN};
+use super::{periodic_span, whole_turns, Brep, LoopTrace, Turns};
 use crate::brep::{AnalyticSurface, SurfaceKind};
 
 pub(super) fn tube_band(
@@ -54,14 +56,14 @@ pub(super) fn tube_band(
         [middle(first), middle(second)],
         [above(first), above(second)],
         TAU,
-        FULL_TURN * TAU,
+        RING_BAND_SLACK,
     ) else {
         return undecided("both loops have the face on the same side");
     };
     if lift == 0.0 {
         return unchanged(turns);
     }
-    let upper = &rings[1 - lower];
+    let upper = &rings[usize::from(lower == 0)];
     for oriented in &upper.uses {
         match turns.iter_mut().find(|(index, _)| index == oriented) {
             Some((_, shift)) => shift[1] += lift * TAU,

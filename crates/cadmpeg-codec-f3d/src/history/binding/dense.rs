@@ -2,6 +2,8 @@
 //! Dense slot/part identifiers, reusable generation-stamped mark sets, and
 //! compact inline lists for incremental history planning.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use std::collections::hash_map::Entry;
 
@@ -49,6 +51,7 @@ impl DenseId for PartId {
 #[derive(Default)]
 pub(super) struct SlotInterner {
     direct_cap: usize,
+    total_len: usize,
     overflow: FastMap<i64, SlotId>,
     overflow_slots: Vec<i64>,
 }
@@ -57,6 +60,7 @@ impl SlotInterner {
     pub(super) fn new(direct_cap: usize) -> Self {
         Self {
             direct_cap,
+            total_len: direct_cap,
             overflow: FastMap::default(),
             overflow_slots: Vec::new(),
         }
@@ -64,7 +68,7 @@ impl SlotInterner {
 
     #[inline]
     pub(super) fn len(&self) -> usize {
-        self.direct_cap + self.overflow_slots.len()
+        self.total_len
     }
 
     #[inline]
@@ -98,7 +102,9 @@ impl SlotInterner {
             Entry::Vacant(entry) => {
                 let raw = self.direct_cap.checked_add(self.overflow_slots.len())?;
                 let id = SlotId(u32::try_from(raw).ok()?);
+                let next_len = raw.checked_add(1)?;
                 self.overflow_slots.push(slot);
+                self.total_len = next_len;
                 entry.insert(id);
                 Some(id)
             }
@@ -108,10 +114,10 @@ impl SlotInterner {
     #[inline]
     pub(super) fn slot(&self, id: SlotId) -> i64 {
         let index = id.idx();
-        if index < self.direct_cap {
-            i64::from(id.0)
+        if let Some(offset) = index.checked_sub(self.direct_cap) {
+            self.overflow_slots[offset]
         } else {
-            self.overflow_slots[index - self.direct_cap]
+            i64::from(id.0)
         }
     }
 }
@@ -164,7 +170,10 @@ impl<Id: DenseId> MarkSet<Id> {
     pub(super) fn insert(&mut self, id: Id) -> bool {
         let idx = id.idx();
         if idx >= self.marks.len() {
-            self.marks.resize(idx + 1, 0);
+            let Some(needed) = idx.checked_add(1) else {
+                return false;
+            };
+            self.marks.resize(needed, 0);
         }
         if self.marks[idx] == self.gen {
             false
@@ -206,122 +215,6 @@ impl<Id: DenseId> MarkSet<Id> {
         self.clear();
         self.ensure_cap(other.marks.len());
         self.extend(other.items.iter().copied());
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Default)]
-pub(super) enum SmallList<T> {
-    #[default]
-    Empty,
-    One(T),
-    Two(T, T),
-    Many(Vec<T>),
-}
-
-impl<T: Copy + PartialEq> SmallList<T> {
-    #[inline]
-    pub(super) fn is_empty(&self) -> bool {
-        matches!(self, Self::Empty)
-    }
-
-    #[inline]
-    pub(super) fn contains(&self, value: &T) -> bool {
-        match self {
-            Self::Empty => false,
-            Self::One(a) => a == value,
-            Self::Two(a, b) => a == value || b == value,
-            Self::Many(items) => items.contains(value),
-        }
-    }
-
-    #[inline]
-    pub(super) fn push_unchecked(&mut self, value: T) {
-        match self {
-            Self::Empty => *self = Self::One(value),
-            Self::One(a) => *self = Self::Two(*a, value),
-            Self::Two(a, b) => *self = Self::Many(vec![*a, *b, value]),
-            Self::Many(items) => items.push(value),
-        }
-    }
-
-    #[inline]
-    pub(super) fn insert_unique(&mut self, value: T) -> bool {
-        if self.contains(&value) {
-            return false;
-        }
-        self.push_unchecked(value);
-        true
-    }
-
-    #[inline]
-    pub(super) fn swap_remove(&mut self, value: &T) -> bool {
-        match self {
-            Self::Empty => false,
-            Self::One(a) => {
-                if a == value {
-                    *self = Self::Empty;
-                    true
-                } else {
-                    false
-                }
-            }
-            Self::Two(a, b) => {
-                if a == value {
-                    *self = Self::One(*b);
-                    true
-                } else if b == value {
-                    *self = Self::One(*a);
-                    true
-                } else {
-                    false
-                }
-            }
-            Self::Many(items) => {
-                let Some(pos) = items.iter().position(|item| item == value) else {
-                    return false;
-                };
-                items.swap_remove(pos);
-                if items.len() == 2 {
-                    *self = Self::Two(items[0], items[1]);
-                } else if items.len() == 1 {
-                    *self = Self::One(items[0]);
-                } else if items.is_empty() {
-                    *self = Self::Empty;
-                }
-                true
-            }
-        }
-    }
-
-    #[inline]
-    pub(super) fn iter(&self) -> SmallListIter<'_, T> {
-        match self {
-            Self::Empty => SmallListIter::Inline([None, None], 0),
-            Self::One(a) => SmallListIter::Inline([Some(*a), None], 0),
-            Self::Two(a, b) => SmallListIter::Inline([Some(*a), Some(*b)], 0),
-            Self::Many(items) => SmallListIter::Slice(items.iter()),
-        }
-    }
-}
-
-pub(super) enum SmallListIter<'a, T> {
-    Inline([Option<T>; 2], usize),
-    Slice(std::slice::Iter<'a, T>),
-}
-
-impl<T: Copy> Iterator for SmallListIter<'_, T> {
-    type Item = T;
-
-    #[inline]
-    fn next(&mut self) -> Option<Self::Item> {
-        match self {
-            Self::Inline(pair, pos) => {
-                let item = pair.get(*pos).copied().flatten()?;
-                *pos += 1;
-                Some(item)
-            }
-            Self::Slice(iter) => iter.next().copied(),
-        }
     }
 }
 

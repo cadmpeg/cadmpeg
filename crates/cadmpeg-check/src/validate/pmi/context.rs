@@ -13,7 +13,7 @@ use cadmpeg_core::collections::insert_consistent;
 use std::cell::OnceCell;
 use std::collections::HashMap;
 
-use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
+use cadmpeg_ir::design::selection::OccurrencePath;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::pmi::{PmiAnnotation, PmiDimension, PmiDimensionKind, PmiTarget};
@@ -166,10 +166,7 @@ impl<'a> Context<'a> {
     }
 
     fn path_definition(&self, path: &OccurrencePath) -> Option<&'a str> {
-        let step = path.0.first()?;
-        let StepRef::Occurrence(occurrence) = &step.occurrence else {
-            return None;
-        };
+        let occurrence = path.first_occurrence_id()?;
         self.occurrence_definition
             .get(occurrence.as_str())
             .copied()

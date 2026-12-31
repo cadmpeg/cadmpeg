@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::{dependency_cycle_broken, parameter_flattened};
+use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef};
 use cadmpeg_ir::design::expr::{
     AddOp, BinaryOp, Constant, Expression, Function, MulOp, Node, UnaryOp, WriterExpression,
@@ -288,26 +288,15 @@ pub(super) fn formula_of<'a>(
 fn check(
     parameter: &DesignParameter,
     scope: &ProductDefinitionId,
-    rows: &BTreeMap<&ParameterId, usize>,
+    ids: &std::collections::BTreeSet<&ParameterId>,
 ) -> Result<(), CodecError> {
-    let id = &parameter.id;
     if &parameter.scope != scope {
-        return Err(unsupported(format!("parameter {id}: foreign scope")));
+        return Err(unsupported(format!(
+            "parameter {}: foreign scope",
+            parameter.id
+        )));
     }
-    let ParameterDefinition::Expression(Expression::Neutral(tree)) = &parameter.definition else {
-        return Ok(());
-    };
-    let mut targets = tree
-        .0
-        .references()
-        .into_iter()
-        .filter_map(ParameterRef::local);
-    match targets.find(|target| !rows.contains_key(target)) {
-        Some(target) => Err(CodecError::malformed(format_args!(
-            "parameter {id}: unresolved parameter reference to {target}"
-        ))),
-        None => Ok(()),
-    }
+    super::records::check_local_targets(parameter, ids)
 }
 
 impl Parameters {
@@ -322,14 +311,12 @@ impl Parameters {
                 "parameter count exceeds the FreeCAD sheet row limit",
             ));
         }
+        let ids = super::records::check_unique_parameter_ids(records)?;
         let by_id: BTreeMap<_, _> = records.iter().map(|p| (&p.id, p)).collect();
-        if by_id.len() != records.len() {
-            return Err(CodecError::malformed("duplicate parameter id"));
-        }
         let rows: BTreeMap<_, _> = by_id.keys().copied().zip(1..).collect();
         let parameters = by_id.into_values().collect::<Vec<_>>();
         for parameter in &parameters {
-            check(parameter, scope, &rows)?;
+            check(parameter, scope, &ids)?;
         }
         let quantity = |index: usize| match parameters[index].kind {
             Some(ValueKind::Quantity(quantity)) => Some(quantity),
@@ -428,13 +415,13 @@ impl Parameters {
             .iter()
             .map(|(index, reason)| (parameters[*index].id.clone(), text(reason)))
             .collect::<BTreeMap<_, _>>();
-        losses.extend(parameter_flattened(
+        losses.extend(ListedExportLoss::ParameterFlattened.note(
             "FCStd",
             "writes these parameters as their stored values: a spreadsheet cell has no form for \
              their expressions",
             flattened,
         ));
-        losses.extend(parameter_flattened(
+        losses.extend(ListedExportLoss::ParameterFlattened.note(
             "FCStd",
             "omits these parameters: they have no expression that a spreadsheet cell can hold and \
              no usable stored value",
@@ -442,7 +429,7 @@ impl Parameters {
                 .iter()
                 .map(|(id, reason)| format!("{id} ({reason})")),
         ));
-        losses.extend(dependency_cycle_broken(
+        losses.extend(ListedExportLoss::DependencyCycleBroken.note(
             "FCStd",
             "writes these parameters as their stored values, each on the edge that closes a \
              cycle of parameter references, which a spreadsheet cannot hold",

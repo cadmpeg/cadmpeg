@@ -146,29 +146,29 @@ fn slot_fillet_scan() -> crate::container::ContainerScan<'static> {
         crate::surface::OutlinePlane {
             surface_id: 1,
             origin: [0.0, 0.0, 0.0],
-            normal: cadmpeg_ir::units::UnitVector3::X_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::Y_AXIS,
+            normal: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
+            u_axis: cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
             offset: 1,
         },
         crate::surface::OutlinePlane {
             surface_id: 2,
             origin: [1.0, 0.0, 0.0],
-            normal: cadmpeg_ir::units::UnitVector3::X_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::Y_AXIS,
+            normal: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
+            u_axis: cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
             offset: 2,
         },
         crate::surface::OutlinePlane {
             surface_id: 3,
             origin: [0.0, -1.0, 0.0],
-            normal: cadmpeg_ir::units::UnitVector3::Y_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+            normal: cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
+            u_axis: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
             offset: 3,
         },
         crate::surface::OutlinePlane {
             surface_id: 4,
             origin: [0.0, 1.0, 0.0],
-            normal: cadmpeg_ir::units::UnitVector3::Y_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+            normal: cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
+            u_axis: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
             offset: 4,
         },
         z_outline_plane(5, -1.0, 5),
@@ -428,7 +428,7 @@ fn inline_type24_frame_is_admitted_in_a_round_feature() {
 fn bounded_positional_frame_is_admitted_in_a_round_feature() {
     let mut scan = inline_type24_scan();
     scan.surfaces.parameters[0].body = Vec::new();
-    let slots = cadmpeg_ir::units::FiniteVector::new([
+    let slots = cadmpeg_ir::scalar::FiniteVector::new([
         1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
     ])
     .expect("finite frame");
@@ -837,14 +837,14 @@ fn reference_circle(
     crate::reference::ReferenceCircle::try_new(
         entity_id,
         crate::reference::ReferenceCircleCenter::Stored(
-            cadmpeg_ir::units::FinitePoint3::new(center.into()).expect("finite circle center"),
+            cadmpeg_ir::scalar::FinitePoint3::new(center.into()).expect("finite circle center"),
         ),
         cadmpeg_ir::scalar::PositiveLength::new(2.0).expect("positive radius"),
-        cadmpeg_ir::units::UnitVector3::new(cadmpeg_ir::math::Vector3::from(axis))
+        cadmpeg_ir::scalar::UnitVector3::new(cadmpeg_ir::math::Vector3::from(axis))
             .expect("unit axis"),
         [
-            cadmpeg_ir::units::FinitePoint3::new(start.into()).expect("finite start"),
-            cadmpeg_ir::units::FinitePoint3::new(end.into()).expect("finite end"),
+            cadmpeg_ir::scalar::FinitePoint3::new(start.into()).expect("finite start"),
+            cadmpeg_ir::scalar::FinitePoint3::new(end.into()).expect("finite end"),
         ],
         0,
     )

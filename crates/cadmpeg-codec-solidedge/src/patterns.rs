@@ -11,8 +11,14 @@
 //! direction byte, that turning direction is assumed and adds
 //! `feature.pattern-sense-assumed`. Stored lengths are metres and stored
 //! angles are radians; the design states millimetres.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+mod mirrored;
+mod occurrences;
 
 use std::collections::{BTreeMap, BTreeSet};
+
+use occurrences::Occurrences;
 
 use cadmpeg_core::decode::{bounded_len, View};
 use cadmpeg_ir::design::construction::{
@@ -21,17 +27,18 @@ use cadmpeg_ir::design::construction::{
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::{InstanceIndex, TopoName};
-use cadmpeg_ir::design::ops::body::{Pattern, PatternInstances, PatternSeeds};
+use cadmpeg_ir::design::ops::body::{
+    InstanceChange, InstanceOverride, Pattern, PatternInstances, PatternSeeds,
+};
 use cadmpeg_ir::design::ops::shared::{
     CircularLayout, LinearLayout, LinearRun, MirrorLayout, PatternLayout, PatternRun, RunSides,
     Spacing,
 };
-use cadmpeg_ir::design::selection::PickTarget;
+use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{Angle, FinitePoint3, Length, UnitVector3};
 
 use crate::collection::flagged_objects;
 use crate::extents::model_point;
@@ -42,20 +49,21 @@ use crate::extents::PART_CLASS;
 use crate::face_names::{face_topo_name, is_blend_operation, ProducerLink, ProducerLinks};
 use crate::feature_list::{
     apply, feature_id, feature_indices, function_name, function_span, Kind, Listed, ListedIndex,
-    GROUP_CLASS, PLANE_CLASS,
+    CONSTRUCTION_CLASS, GROUP_CLASS, PLANE_CLASS,
 };
 use crate::layout::{
-    arc_2d, dummy_fast_pattern_slots, fast_mirror_seed_list, fast_mirror_slots,
-    fast_pattern_seed_list, line_2d, mirror_group, pattern_group, pattern_group_older,
-    pattern_result_group, smart_pattern_driver, smart_pattern_group,
+    dummy_fast_pattern_slots, fast_mirror_seed_list, fast_mirror_slots, fast_pattern_seed_list,
+    line_2d, mirror_group, pattern_group, pattern_group_older, pattern_result_group,
+    smart_pattern_driver,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::part_groups::mirror_group as mirror_group_of;
-use crate::proxy::counted_name_end;
+use crate::proxy::{counted_name_end, edge_selection, PROXY_CLASS};
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::selection::input_selection;
+use crate::sketches::arc_record::ArcLayout;
 use crate::sketches::{profile_frame, profile_members, PROFILE_AFTER_NAME_SHORT};
-use crate::slots::{named, real_at, MARK_REF};
+use crate::slots::{double_object, named, real_at, MARK_REF};
 use crate::units::MM_PER_M;
 
 /// The function of the part that stores a pattern's profile (§8.1).
@@ -77,6 +85,23 @@ const USER_DEFINED_PATTERN_FUNCTION: &[u8] = b"JMUserDefinedPatternFunction\0";
 const PATTERN_2D_CLASS: &str = "CLSID_JPattern2d";
 const PROFILE_CLASS: &str = "CLSID_JProfile";
 const PATTERN_3D_CURVE_CLASS: &str = "CLSID_JMPattern3dCurve";
+/// Counted function name and fixed offsets of `CLSID_JMPattern3dCurve` (§8.3).
+const PATTERN_3D_CURVE_FUNCTION: &[u8] = b"JMPattern3dCurveAssocFunc\0";
+const CURVE_PATTERN_COUNT: usize = 36;
+const CURVE_PATTERN_FIRST_STATION: usize = 50;
+const CURVE_PATTERN_NEXT_STATION: usize = 98;
+const CURVE_PATTERN_STATION_STRIDE: usize = 58;
+const CURVE_PATTERN_STATION_TAG: u16 = 0x0022;
+const CURVE_PATTERN_NAME_HEADER: usize = PATTERN_3D_CURVE_FUNCTION.len() + WORD;
+const CURVE_PATTERN_VECTOR_LEN: usize = 3 * REAL;
+const CURVE_PATTERN_FIRST_TANGENT: usize = CURVE_PATTERN_FIRST_STATION + CURVE_PATTERN_VECTOR_LEN;
+/// Reference-triple offsets relative to the end of `JMPattern3dCurveAssocFunc\0` (§8.3).
+const CURVE_PATTERN_DRIVE_SLOT: usize = 116;
+const CURVE_PATTERN_COUNT_SLOT: usize = 228;
+const CURVE_PATTERN_PITCH_SLOT: usize = 256;
+const CURVE_PATTERN_STATION_TOL_M: f64 = 1e-5;
+const CURVE_PATTERN_COUNT_TOL: f64 = 1e-9;
+const CURVE_PATTERN_UNIT_TOL: f64 = 1e-6;
 const LINE_CLASS: &str = "CLSID_JLine2d";
 const ARC_CLASS: &str = "CLSID_JArc2d";
 /// Object offset of the word that precedes the mirror plane identifier for a
@@ -122,16 +147,11 @@ const FAST_PATTERN_SEED_LAYOUT: CarrierSeedLayout = CarrierSeedLayout {
 };
 /// Prefix of each `OccFor<seed_id>\0` entry name in a mirror copy list (§8.3).
 const OCC_FOR_PREFIX: &[u8] = b"OccFor";
-/// The header words at offsets 44, 48, and 52 of a smart pattern group (§8.3).
-const SMART_HEADER_WORDS: [u32; 3] = [1, 0, 1];
 /// The header words at offsets 44, 48, and 52 of a result or hole group (§8.3).
 const RESULT_HEADER_WORDS: [u32; 3] = [1, 1, 1];
-/// Separator word between counted names in a smart pattern, result, or hole
+/// Separator word between counted names in a result or hole
 /// group (§8.3).
 const LIST_FLAG_SEPARATOR: u32 = 1;
-/// Word terminating the occurrence names before the seed count in a smart
-/// pattern group (§8.3).
-const LIST_TERMINATOR: u32 = 0;
 /// Word between the seed identifiers and the result list in a smart pattern
 /// group (§8.3).
 const SMART_RESULTS_SEPARATOR: u32 = 1;
@@ -159,14 +179,16 @@ const KIND_CIRCULAR: u32 = 2;
 const REFERENCE_TAG: u32 = 0x10;
 const REFERENCE_MARK: u32 = 0x8000_0000;
 const WORD: usize = 4;
+const TWO_WORDS: usize = 2 * WORD;
+const MIN_SEPARATOR_NAME_BYTES: usize = WORD + 1;
 const TRIPLE: usize = 12;
 const REAL: usize = 8;
 
 /// Operands of a listed `JMSmartPatternFunction` group (§8.3).
 pub(crate) struct SmartPattern {
     pub(crate) seeds: Vec<u32>,
-    pub(crate) results: Vec<u32>,
-    occurrences: usize,
+    pub(crate) results: Option<Vec<u32>>,
+    occurrences: Occurrences,
     name_end: usize,
 }
 
@@ -206,7 +228,7 @@ fn read_separator_names(
     let mut at = start;
     let mut names = Vec::with_capacity(bounded_len(
         u64::try_from(count).ok()?,
-        WORD + 1,
+        MIN_SEPARATOR_NAME_BYTES,
         bytes.len().checked_sub(start)?,
     )?);
     for index in 0..count {
@@ -216,13 +238,13 @@ fn read_separator_names(
         }
         names.push(name);
         at = end;
-        if index + 1 < count {
+        if index.checked_add(1)? < count {
             if View::u32_le_at(bytes, at)? != LIST_FLAG_SEPARATOR
                 || View::u32_le_at(bytes, at.checked_add(WORD)?)? != LIST_FLAG_SEPARATOR
             {
                 return None;
             }
-            at = at.checked_add(2 * WORD)?;
+            at = at.checked_add(TWO_WORDS)?;
         } else {
             if View::u32_le_at(bytes, at)? != last_sep {
                 return None;
@@ -283,34 +305,15 @@ pub(crate) fn mirror_copy_operands(group: &Object<'_>) -> Option<(Vec<u32>, u32)
 /// of a `JMSmartPatternFunction` group (§8.3).
 pub(crate) fn smart_pattern_operands(group: &Object<'_>) -> Option<SmartPattern> {
     let name_end = counted_name_end(group.bytes, SMART_PATTERN_FUNCTION)?;
-    let occurrences = usize::try_from(View::u32_le_at(
-        group.bytes,
-        smart_pattern_group::OCCURRENCE_COUNT,
-    )?)
-    .ok()?;
-    if occurrences < 2
-        || occurrences > group.bytes.len() / (WORD + 1)
-        || !header_words_match(group.bytes, smart_pattern_group::HEADER, SMART_HEADER_WORDS)
-    {
-        return None;
-    }
-    let (_, seeds_at) = read_separator_names(
-        group.bytes,
-        smart_pattern_group::LEN,
-        occurrences,
-        LIST_TERMINATOR,
-    )?;
+    let (occurrences, seeds_at) = occurrences::smart_entries(group)?;
     let (seeds, at) = crate::counted_words::<Vec<_>>(group.bytes, seeds_at)?;
     if seeds.is_empty() {
         return None;
     }
-    if View::u32_le_at(group.bytes, at)? != SMART_RESULTS_SEPARATOR {
-        return None;
-    }
-    let results = flagged_objects(group.bytes, at.checked_add(WORD)?)?;
-    if results.len() != occurrences.checked_sub(1)? {
-        return None;
-    }
+    let results = (View::u32_le_at(group.bytes, at)? == SMART_RESULTS_SEPARATOR)
+        .then(|| flagged_objects(group.bytes, at.checked_add(WORD)?))
+        .flatten()
+        .filter(|results| Some(results.len()) == occurrences.active_copies());
     Some(SmartPattern {
         seeds,
         results,
@@ -319,13 +322,14 @@ pub(crate) fn smart_pattern_operands(group: &Object<'_>) -> Option<SmartPattern>
     })
 }
 
-/// Read the entry names and form-3 `CLSID_JMPart` list of a group using the
+/// Read the entry names and form-3 object list of a group using the
 /// `[count, 1, 1, 1]` header and `[1, 1]` name separators (§8.3).
 fn read_result_group<'a>(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     object: &'a Object<'_>,
     expected_count: Option<usize>,
+    allowed_classes: &[&str],
 ) -> Option<(Vec<&'a [u8]>, Vec<u32>)> {
     let count = usize::try_from(View::u32_le_at(
         object.bytes,
@@ -356,7 +360,7 @@ fn read_result_group<'a>(
         .iter()
         .all(|&part_id| {
             cluster
-                .object_of_class(types, part_id, PART_CLASS)
+                .object_of_classes(types, part_id, allowed_classes)
                 .is_some()
         })
         .then_some((names, parts))
@@ -371,7 +375,8 @@ pub(crate) fn smart_pattern_result_parts(
     seed_count: usize,
 ) -> Option<Vec<u32>> {
     let result = cluster.object_of_class(types, id, GROUP_CLASS)?;
-    read_result_group(cluster, types, &result, Some(seed_count)).map(|(_, parts)| parts)
+    read_result_group(cluster, types, &result, Some(seed_count), &[PART_CLASS])
+        .map(|(_, parts)| parts)
 }
 
 /// The child `JMHoleFunction` identifiers of a listed
@@ -382,7 +387,7 @@ pub(crate) fn user_defined_hole_group_parts(
     group: &Object<'_>,
 ) -> Option<Vec<u32>> {
     counted_name_end(group.bytes, USER_DEFINED_PATTERN_FUNCTION)?;
-    let (_, parts) = read_result_group(cluster, types, group, None)?;
+    let (_, parts) = read_result_group(cluster, types, group, None, &[PART_CLASS])?;
     parts
         .iter()
         .all(|&part_id| {
@@ -552,79 +557,398 @@ fn read_pattern(
     seeds: &Seeds<'_, '_>,
     group: &Object<'_>,
     carrier: &CarrierPart<'_>,
-) -> Result<(FeatureOperation, Option<u8>), String> {
+    losses: &mut Vec<LossNote>,
+) -> Result<ReadPattern, String> {
     let Seeds { cluster, types, .. } = *seeds;
     let layout = (carrier.function == FAST_PATTERN_FUNCTION).then_some(FAST_PATTERN_SEED_LAYOUT);
     let stored = carrier_seeds(group, carrier, layout)?;
     let seeds = seeds.selection(group.id, stored)?;
     let profile = slot(&carrier.part, carrier.end, PROFILE_AFTER_NAME_SHORT)?;
+    read_profile_pattern(seeds, cluster, types, profile, None, group.id, losses)
+}
+
+struct ReadPattern {
+    operation: FeatureOperation,
+    arc_direction: Option<u8>,
+    normal: UnitVector3,
+}
+
+fn read_profile_pattern(
+    seeds: PatternSeeds,
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    profile: u32,
+    stated: Option<&Occurrences>,
+    group: u32,
+    losses: &mut Vec<LossNote>,
+) -> Result<ReadPattern, String> {
     let (frame, object) = pattern_2d_of_profile(cluster, types, profile)?;
     let base = parameter_base(types, &object)?;
-    let (layout, arc_direction) =
-        sketch_layout_with_direction(cluster, types, &frame, &object, base)?;
-    Ok((pattern(seeds, layout), arc_direction))
-}
-
-fn expected_instances(layout: &PatternLayout) -> Option<usize> {
-    match layout {
-        PatternLayout::Linear(linear) => {
-            let count_of = |pattern_run: &PatternRun<Length>| match pattern_run.spacing {
-                Spacing::Pitch {
-                    count: Some(Dimension::Literal(value)),
-                    ..
-                } => usize::try_from(value).ok(),
-                _ => None,
-            };
-            let first = count_of(&linear.first.run)?;
-            let second = match &linear.second {
-                Some(second) => count_of(&second.run)?,
-                None => 1,
-            };
-            first.checked_mul(second)
-        }
-        PatternLayout::Circular(circular) => match circular.angular.spacing {
-            Spacing::Pitch {
-                count: Some(Dimension::Literal(value)),
-                ..
-            } => usize::try_from(value).ok(),
-            _ => None,
-        },
-        _ => None,
+    let SketchLayout {
+        layout,
+        arc_direction,
+        arc_field_assumed,
+        arc_unread,
+    } = sketch_layout_with_arc(cluster, types, &frame, &object, base)?;
+    if arc_unread {
+        return Err("the pattern arc has an unknown record length".to_owned());
     }
+    let counts = occurrences::parameter_counts(&object, base)?;
+    if stated.is_some_and(|stated| {
+        stated.counts()[0].checked_mul(stated.counts()[1]) != counts[0].checked_mul(counts[1])
+    }) {
+        return Err("the group counts do not match the pattern-2d counts".to_owned());
+    }
+    let (table, doubt) = match (occurrences::table(&object, base, counts), stated) {
+        (Ok(table), stated) => {
+            let differs = stated.is_some_and(|stated| *stated != table);
+            (
+                Some(table),
+                differs.then_some(
+                    "the group and occurrence table differ; the table prevails".to_owned(),
+                ),
+            )
+        }
+        (Err(_), Some(stated)) if stated.counts() == counts => (Some(stated.clone()), None),
+        (Err(reason), _) => (None, Some(reason)),
+    };
+    let two_runs = matches!(&layout, PatternLayout::Linear(linear) if linear.second.is_some());
+    let mut skipped = table
+        .map(|table| table.skipped(two_runs))
+        .transpose()?
+        .unwrap_or_default();
+    if arc_direction == Some(0) {
+        if let PatternLayout::Circular(circular) = &layout {
+            if let Spacing::Pitch {
+                pitch: Some(Dimension::Literal(step)),
+                ..
+            } = circular.angular.spacing
+            {
+                if is_full_turn(counts[0], step.get()) {
+                    for index in &mut skipped {
+                        let coordinate = u32::try_from(index.0[0])
+                            .map_err(|_| "a skipped index does not fit".to_owned())?;
+                        let flipped = counts[0].checked_sub(coordinate).ok_or_else(|| {
+                            "a skipped index exceeds the pattern count".to_owned()
+                        })?;
+                        index.0[0] = i32::try_from(flipped)
+                            .map_err(|_| "a skipped index does not fit".to_owned())?;
+                    }
+                    skipped.sort_by(|left, right| left.0.cmp(&right.0));
+                }
+            }
+        }
+    }
+    if let Some(reason) = doubt {
+        losses.push(
+            SolidEdgeLossCode::FeaturePatternOccurrencesUnread.note(format!(
+                "the occurrence table of pattern {group:#x} is uncertain: {reason}"
+            )),
+        );
+    }
+    if arc_field_assumed {
+        losses.push(SolidEdgeLossCode::SketchArcFieldAssumed.note(format!(
+            "the arc of pattern {group:#x} has a value other than zero between the radius and the \
+             direction; the value is assumed not to change the pattern"
+        )));
+    }
+    let mut operation = pattern(seeds, layout);
+    if let FeatureOperation::Pattern(pat) = &mut operation {
+        pat.instances = PatternInstances::Implicit(
+            skipped
+                .into_iter()
+                .map(|index| InstanceOverride {
+                    index,
+                    change: InstanceChange::Skipped,
+                })
+                .collect(),
+        );
+    }
+    Ok(ReadPattern {
+        operation,
+        arc_direction,
+        normal: frame.z_axis,
+    })
 }
 
-/// The pattern of a listed `JMSmartPatternFunction` group whose driver at
-/// `name_end + 68` is a `CLSID_JProfile` with one `CLSID_JPattern2d` (§8.3).
+struct SmartRead {
+    operation: FeatureOperation,
+    arc_direction: Option<u8>,
+}
+
+fn check_curve_station_vectors(
+    bytes: &[u8],
+    point_at: usize,
+    tangent_at: usize,
+) -> Result<(), String> {
+    for axis in 0_usize..3 {
+        let coord_at = axis
+            .checked_mul(REAL)
+            .and_then(|offset| point_at.checked_add(offset))
+            .ok_or_else(|| "a curve-pattern station point offset overflows".to_owned())?;
+        let coord = View::f64_le_at(bytes, coord_at)
+            .ok_or_else(|| "a curve-pattern station point is truncated".to_owned())?;
+        if !coord.is_finite() {
+            return Err("a curve-pattern station point is not finite".to_owned());
+        }
+    }
+    let ty_at = tangent_at
+        .checked_add(REAL)
+        .ok_or_else(|| "a curve-pattern station tangent offset overflows".to_owned())?;
+    let tz_at = ty_at
+        .checked_add(REAL)
+        .ok_or_else(|| "a curve-pattern station tangent offset overflows".to_owned())?;
+    let tx = View::f64_le_at(bytes, tangent_at)
+        .ok_or_else(|| "a curve-pattern station tangent is truncated".to_owned())?;
+    let ty = View::f64_le_at(bytes, ty_at)
+        .ok_or_else(|| "a curve-pattern station tangent is truncated".to_owned())?;
+    let tz = View::f64_le_at(bytes, tz_at)
+        .ok_or_else(|| "a curve-pattern station tangent is truncated".to_owned())?;
+    let len = tx.hypot(ty).hypot(tz);
+    if !len.is_finite() || (len - 1.0).abs() > CURVE_PATTERN_UNIT_TOL {
+        return Err("a curve-pattern station tangent is not a unit vector".to_owned());
+    }
+    Ok(())
+}
+
+fn curve_pattern_double(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    driver: &Object<'_>,
+    name_end: usize,
+    offset: usize,
+    what: &str,
+) -> Result<f64, String> {
+    let at = name_end
+        .checked_add(offset)
+        .ok_or_else(|| format!("curve-pattern {what} slot offset overflows"))?;
+    let id = reference_triple_id(driver.bytes, at)
+        .ok_or_else(|| format!("curve-pattern {what} reference triple does not read"))?;
+    double_object(cluster, types, id).ok_or_else(|| {
+        format!("the curve-pattern {what} object does not hold a finite double value")
+    })
+}
+
+/// The path pattern of a `CLSID_JMPattern3dCurve` driver object (§8.3).
+fn read_curve_pattern(
+    seeds: &Seeds<'_, '_>,
+    group: &Object<'_>,
+    smart: &SmartPattern,
+    driver: &Object<'_>,
+    losses: &mut Vec<LossNote>,
+) -> Result<SmartRead, String> {
+    let Seeds { cluster, types, .. } = *seeds;
+    let name_end = counted_name_end(driver.bytes, PATTERN_3D_CURVE_FUNCTION).ok_or_else(|| {
+        "the CLSID_JMPattern3dCurve driver lacks JMPattern3dCurveAssocFunc".to_owned()
+    })?;
+    let name_at = name_end
+        .checked_sub(CURVE_PATTERN_NAME_HEADER)
+        .ok_or_else(|| "the curve-pattern driver function name offset underflows".to_owned())?;
+    let count = View::u32_le_at(driver.bytes, CURVE_PATTERN_COUNT)
+        .ok_or_else(|| "the curve-pattern driver is too short for its count".to_owned())?;
+    if count < 2 {
+        return Err("the curve-pattern driver states fewer than two instances".to_owned());
+    }
+    if smart.occurrences.counts() != [count, 1] {
+        return Err(
+            "the smart pattern group counts do not match the curve-pattern count".to_owned(),
+        );
+    }
+    let count_value = curve_pattern_double(
+        cluster,
+        types,
+        driver,
+        name_end,
+        CURVE_PATTERN_COUNT_SLOT,
+        "count",
+    )?;
+    if !count_value.is_finite() || (count_value - f64::from(count)).abs() > CURVE_PATTERN_COUNT_TOL
+    {
+        return Err("the curve-pattern scalar count does not match the station count".to_owned());
+    }
+    let pitch_m = curve_pattern_double(
+        cluster,
+        types,
+        driver,
+        name_end,
+        CURVE_PATTERN_PITCH_SLOT,
+        "pitch",
+    )?;
+    if !pitch_m.is_finite() || pitch_m <= 0.0 {
+        return Err("the curve-pattern spacing is not a positive finite length".to_owned());
+    }
+    let station_end = CURVE_PATTERN_NEXT_STATION
+        .checked_add(
+            count
+                .checked_sub(1)
+                .and_then(|n| usize::try_from(n).ok())
+                .and_then(|n| n.checked_mul(CURVE_PATTERN_STATION_STRIDE))
+                .ok_or_else(|| "the curve-pattern station table overflows".to_owned())?,
+        )
+        .ok_or_else(|| "the curve-pattern station table overflows".to_owned())?;
+    if station_end > name_at {
+        return Err("the curve-pattern station table runs past its function name".to_owned());
+    }
+    check_curve_station_vectors(
+        driver.bytes,
+        CURVE_PATTERN_FIRST_STATION,
+        CURVE_PATTERN_FIRST_TANGENT,
+    )?;
+    for k in 1_u32..count {
+        let index = k
+            .checked_sub(1)
+            .and_then(|n| usize::try_from(n).ok())
+            .ok_or_else(|| "a curve-pattern station index overflows".to_owned())?;
+        let base = index
+            .checked_mul(CURVE_PATTERN_STATION_STRIDE)
+            .and_then(|offset| CURVE_PATTERN_NEXT_STATION.checked_add(offset))
+            .ok_or_else(|| "a curve-pattern station offset overflows".to_owned())?;
+        if View::u16_le_at(driver.bytes, base) != Some(CURVE_PATTERN_STATION_TAG) {
+            return Err("a curve-pattern station has an unexpected tag".to_owned());
+        }
+        let arc_length_at = base
+            .checked_add(2)
+            .ok_or_else(|| "a curve-pattern station arc length offset overflows".to_owned())?;
+        let arc_length = View::f64_le_at(driver.bytes, arc_length_at)
+            .ok_or_else(|| "a curve-pattern station arc length is truncated".to_owned())?;
+        if !arc_length.is_finite()
+            || (arc_length - f64::from(k) * pitch_m).abs() > CURVE_PATTERN_STATION_TOL_M
+        {
+            return Err(
+                "the curve-pattern stations are not uniformly spaced at the stated pitch"
+                    .to_owned(),
+            );
+        }
+        let point_at = base
+            .checked_add(10)
+            .ok_or_else(|| "a curve-pattern station point offset overflows".to_owned())?;
+        let tangent_at = point_at
+            .checked_add(CURVE_PATTERN_VECTOR_LEN)
+            .ok_or_else(|| "a curve-pattern station tangent offset overflows".to_owned())?;
+        check_curve_station_vectors(driver.bytes, point_at, tangent_at)?;
+    }
+    let drive_at = name_end
+        .checked_add(CURVE_PATTERN_DRIVE_SLOT)
+        .ok_or_else(|| "curve-pattern drive curve slot offset overflows".to_owned())?;
+    let drive_id = reference_triple_id(driver.bytes, drive_at)
+        .ok_or_else(|| "curve-pattern drive curve reference triple does not read".to_owned())?;
+    let drive_proxy = named_of_class(
+        cluster,
+        types,
+        drive_id,
+        "curve-pattern drive curve",
+        PROXY_CLASS,
+    )?;
+    let (path, path_complete) = edge_selection(&drive_proxy);
+    if !matches!(path.picks, Picks::Named(_)) {
+        return Err("the curve-pattern drive curve proxy stores no readable edge".to_owned());
+    }
+    let pitch_mm = Length::new(pitch_m * MM_PER_M)
+        .ok_or_else(|| "the curve-pattern spacing overflows millimetres".to_owned())?;
+    let selection = seeds.selection(group.id, smart.seeds.clone())?;
+    let run = PatternRun::new(
+        Spacing::Pitch {
+            count: Some(Dimension::Literal(count)),
+            pitch: Some(Dimension::Literal(pitch_mm)),
+        },
+        Some(RunSides::One),
+    );
+    let skipped = smart.occurrences.skipped(false)?;
+    let mut operation = pattern(
+        selection,
+        PatternLayout::Path {
+            path,
+            run,
+            orientation: None,
+        },
+    );
+    if let FeatureOperation::Pattern(pat) = &mut operation {
+        pat.instances = PatternInstances::Implicit(
+            skipped
+                .into_iter()
+                .map(|index| InstanceOverride {
+                    index,
+                    change: InstanceChange::Skipped,
+                })
+                .collect(),
+        );
+    }
+    if smart.results.is_none() {
+        losses.push(SolidEdgeLossCode::FeaturePatternOccurrencesUnread.note(
+            "the smart pattern result list does not read; the layout is retained without copy ownership",
+        ));
+    }
+    if !path_complete {
+        losses.push(SolidEdgeLossCode::FeatureSelectionUnread.note(format!(
+            "the drive curve of curve smart pattern {:#x}: a record of the edge object does not \
+             read",
+            group.id
+        )));
+    }
+    losses.push(SolidEdgeLossCode::FeaturePatternCurveAssumed.note(format!(
+        "smart pattern {:#x} follows curve driver {:#x}: the path edge, count, and uniform \
+         arc-length pitch are read; the orientation mode, anchor point, and secondary curve slots \
+         remain unconfirmed and unstated",
+        group.id, driver.id
+    )));
+    Ok(SmartRead {
+        operation,
+        arc_direction: None,
+    })
+}
+
+fn same_seed_set(a: &[u32], b: &[u32]) -> bool {
+    a.len() == b.len()
+        && a.iter().copied().collect::<BTreeSet<_>>() == b.iter().copied().collect::<BTreeSet<_>>()
+}
+
+/// The pattern of a listed `JMSmartPatternFunction` group (§8.3).
 fn read_smart_pattern(
     seeds: &Seeds<'_, '_>,
     group: &Object<'_>,
     smart: &SmartPattern,
-) -> Result<(FeatureOperation, Option<u8>), String> {
+    losses: &mut Vec<LossNote>,
+) -> Result<SmartRead, String> {
     let Seeds { cluster, types, .. } = *seeds;
+    match carrier_seed_list(group, smart.name_end, FAST_PATTERN_SEED_LAYOUT) {
+        CarrierSeedList::Absent => {}
+        CarrierSeedList::Seeds(ids) if same_seed_set(&ids, &smart.seeds) => {}
+        _ => losses.push(SolidEdgeLossCode::FeaturePatternSeedsAssumed.note(format!(
+            "smart pattern {:#x}: the seed list after its function name does not read or differs; the seed list of the group entries is assumed",
+            group.id
+        ))),
+    }
     let driver_id = slot(group, smart.name_end, smart_pattern_driver::DRIVER)
         .map_err(|reason| format!("smart pattern driver slot at name end + 68: {reason}"))?;
     let (_, class) = named(cluster, types, driver_id, "smart pattern driver")?;
     if class == PATTERN_3D_CURVE_CLASS {
-        return Err(
-            "the smart pattern follows a 3D curve (CLSID_JMPattern3dCurve), which is not read"
-                .to_owned(),
-        );
+        let driver = cluster
+            .object_of_class(types, driver_id, PATTERN_3D_CURVE_CLASS)
+            .ok_or_else(|| "the curve-pattern driver object is absent".to_owned())?;
+        return read_curve_pattern(seeds, group, smart, &driver, losses);
     }
     if class != PROFILE_CLASS {
         return Err(format!("the smart pattern driver slot names class {class}"));
     }
-    let (frame, object) = pattern_2d_of_profile(cluster, types, driver_id)?;
-    let base = parameter_base(types, &object)?;
-    let (layout, arc_direction) =
-        sketch_layout_with_direction(cluster, types, &frame, &object, base)?;
-    if expected_instances(&layout) != Some(smart.occurrences) {
-        return Err(format!(
-            "the pattern occurrence count {} does not match the pattern-2d counts",
-            smart.occurrences
+    let selection = seeds.selection(group.id, smart.seeds.clone())?;
+    let read = read_profile_pattern(
+        selection,
+        cluster,
+        types,
+        driver_id,
+        Some(&smart.occurrences),
+        group.id,
+        losses,
+    )?;
+    if smart.results.is_none() {
+        losses.push(SolidEdgeLossCode::FeaturePatternOccurrencesUnread.note(
+            "the smart pattern result list does not read; the layout is retained without copy ownership",
         ));
     }
-    let seeds = seeds.selection(group.id, smart.seeds.clone())?;
-    Ok((pattern(seeds, layout), arc_direction))
+    Ok(SmartRead {
+        operation: read.operation,
+        arc_direction: read.arc_direction,
+    })
 }
 
 /// The offset `E` of the parameters of a part pattern's pattern-2d object: the
@@ -649,8 +973,22 @@ fn parameter_base(types: &TypeTable, object: &Object<'_>) -> Result<usize, Strin
     Ok(older.unwrap_or(after))
 }
 
+/// The layout that a pattern-2d object states (§8.1).
+struct SketchLayout {
+    layout: PatternLayout,
+    /// The direction byte of the arc of a circular pattern.
+    arc_direction: Option<u8>,
+    /// Whether the arc of a circular pattern stores a value in the field of
+    /// unknown meaning (§5.2).
+    arc_field_assumed: bool,
+    /// Whether the arc of a circular pattern has a record length without a
+    /// known layout. The circular layout then states no axis.
+    arc_unread: bool,
+}
+
 /// The layout of the pattern-2d object `object` in the profile frame `frame`,
-/// whose parameters stand at the offset `base` (§8.1).
+/// whose parameters stand at the offset `base` (§8.1). A circular layout states
+/// no axis when its arc has a record length without a known layout.
 pub(crate) fn sketch_layout(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -658,16 +996,16 @@ pub(crate) fn sketch_layout(
     object: &Object<'_>,
     base: usize,
 ) -> Result<PatternLayout, String> {
-    sketch_layout_with_direction(cluster, types, frame, object, base).map(|(layout, _)| layout)
+    sketch_layout_with_arc(cluster, types, frame, object, base).map(|read| read.layout)
 }
 
-fn sketch_layout_with_direction(
+fn sketch_layout_with_arc(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     frame: &FrameValue,
     object: &Object<'_>,
     base: usize,
-) -> Result<(PatternLayout, Option<u8>), String> {
+) -> Result<SketchLayout, String> {
     let after = |offset: usize| {
         base.checked_add(offset)
             .ok_or_else(|| "an offset overflows".to_owned())
@@ -705,24 +1043,32 @@ fn sketch_layout_with_direction(
                     "first",
                 )?)
             });
-            Ok((layout, None))
+            Ok(SketchLayout {
+                layout,
+                arc_direction: None,
+                arc_field_assumed: false,
+                arc_unread: false,
+            })
         }
         KIND_CIRCULAR => {
             let arcs = referenced(cluster, types, object, ARC_CLASS);
             let Some(arc) = arcs.first() else {
                 return Err("a circular pattern references no arc".to_owned());
             };
-            let arc_direction = arc
-                .bytes
-                .get(arc_2d::DIRECTION)
-                .copied()
+            let fields = ArcLayout::of(arc.bytes);
+            let arc_direction = fields
+                .and_then(|fields| fields.direction(arc.bytes))
                 .filter(|&dir| dir == 0 || dir == 1);
-            let [u, v] = pair(arc, arc_2d::CENTER_X, "pattern arc")?;
-            let centre = model_point(frame, u * MM_PER_M, v * MM_PER_M);
-            let axis = AxisValue {
-                origin: finite_point(centre)?,
-                direction: frame.z_axis,
-            };
+            let axis = fields
+                .map(|fields| {
+                    let [u, v] = pair(arc, fields.center_x, "pattern arc")?;
+                    let centre = model_point(frame, u * MM_PER_M, v * MM_PER_M);
+                    Ok::<_, String>(AxisValue {
+                        origin: finite_point(centre)?,
+                        direction: frame.z_axis,
+                    })
+                })
+                .transpose()?;
             let instances = count(first_count, "first")?;
             if first_step == 0.0 {
                 return Err("the angle between instances is zero".to_owned());
@@ -731,12 +1077,18 @@ fn sketch_layout_with_direction(
                 .ok_or_else(|| "the angle between instances is not finite".to_owned())?;
             let layout = PatternLayout::Circular(CircularLayout::new(
                 Construction::<kinds::Axis> {
-                    resolved: Some(axis),
+                    resolved: axis,
                     ..Construction::default()
                 },
                 run(instances, Dimension::Literal(step)),
             ));
-            Ok((layout, arc_direction))
+            Ok(SketchLayout {
+                layout,
+                arc_direction,
+                arc_field_assumed: fields
+                    .is_some_and(|fields| fields.unidentified_value(arc.bytes)),
+                arc_unread: fields.is_none(),
+            })
         }
         other => Err(format!("the pattern kind {other} is not 1 or 2")),
     }
@@ -776,6 +1128,8 @@ struct Seeds<'a, 'b> {
     types: &'a TypeTable,
     listed: &'a ListedIndex<'a>,
     prior: CopyIndex,
+    listed_ids: &'a BTreeSet<u32>,
+    fast_patterns: BTreeMap<u32, u32>,
 }
 
 impl Seeds<'_, '_> {
@@ -862,7 +1216,10 @@ fn mirror_seeds(group: &Object<'_>) -> Result<(Vec<u32>, usize), String> {
     if stored.is_empty() {
         return Err("the mirror has no seed".to_owned());
     }
-    let plane_at = seeds_end - mirror_group::FIRST_SEED + MIRROR_PLANE_BASE;
+    let plane_at = seeds_end
+        .checked_sub(mirror_group::FIRST_SEED)
+        .and_then(|size| size.checked_add(MIRROR_PLANE_BASE))
+        .ok_or_else(|| "the mirror plane offset overflows".to_owned())?;
     Ok((stored, plane_at))
 }
 
@@ -892,9 +1249,11 @@ fn mirror_layout(
 fn read_mirror(
     seeds: &Seeds<'_, '_>,
     group: &Object<'_>,
-    stored: Vec<u32>,
+    stored: &[u32],
     plane: u32,
+    losses: &mut Vec<LossNote>,
 ) -> Result<FeatureOperation, String> {
+    let (stored, patterns) = mirrored::resolve(seeds, stored);
     let seeds_read = seeds.selection(group.id, stored)?;
     let plane = named_of_class(
         seeds.cluster,
@@ -903,16 +1262,23 @@ fn read_mirror(
         "mirror plane",
         PLANE_CLASS,
     )?;
+    if !patterns.is_empty() {
+        return mirrored::read(seeds, group, seeds_read, &patterns, &plane, losses);
+    }
     let layout = mirror_layout(seeds.listed, group, &plane)?;
     Ok(pattern(seeds_read, layout))
 }
 
 /// The mirror of a group that stores its seeds and plane at fixed offsets
 /// (§8.2).
-fn read_copy_mirror(seeds: &Seeds<'_, '_>, group: &Object<'_>) -> Result<FeatureOperation, String> {
+fn read_copy_mirror(
+    seeds: &Seeds<'_, '_>,
+    group: &Object<'_>,
+    losses: &mut Vec<LossNote>,
+) -> Result<FeatureOperation, String> {
     let (stored, plane_at) = mirror_seeds(group)?;
     let plane = word(group, plane_at, "mirror plane")?;
-    read_mirror(seeds, group, stored, plane)
+    read_mirror(seeds, group, &stored, plane, losses)
 }
 
 struct CarrierPart<'a> {
@@ -1007,10 +1373,10 @@ fn carrier_seed_list(part: &Object<'_>, end: usize, layout: CarrierSeedLayout) -
     if View::u32_le_at(part.bytes, tag_at) != Some(layout.tag_value) {
         return CarrierSeedList::Absent;
     }
-    let Some(count_raw) = end
-        .checked_add(layout.count)
-        .and_then(|at| View::u32_le_at(part.bytes, at))
-    else {
+    let Some(count_at) = end.checked_add(layout.count) else {
+        return CarrierSeedList::Invalid;
+    };
+    let Some(count_raw) = View::u32_le_at(part.bytes, count_at) else {
         return CarrierSeedList::Invalid;
     };
     let Some(mark) = end
@@ -1032,8 +1398,8 @@ fn carrier_seed_list(part: &Object<'_>, end: usize, layout: CarrierSeedLayout) -
     let Some(first) = end.checked_add(layout.first_seed) else {
         return CarrierSeedList::Invalid;
     };
-    let seeds = crate::counted_rows(part.bytes, end + layout.count, first, FAST_SEED_STRIDE)
-        .and_then(|(rows, _)| {
+    let seeds =
+        crate::counted_rows(part.bytes, count_at, first, FAST_SEED_STRIDE).and_then(|(rows, _)| {
             rows.chunks_exact(FAST_SEED_STRIDE)
                 .map(|row| View::u32_le_at(row, 0))
                 .collect::<Option<Vec<_>>>()
@@ -1050,11 +1416,12 @@ fn read_fast_mirror(
     seeds: &Seeds<'_, '_>,
     group: &Object<'_>,
     carrier: &CarrierPart<'_>,
+    losses: &mut Vec<LossNote>,
 ) -> Result<FeatureOperation, String> {
     let stored = carrier_seeds(group, carrier, Some(FAST_MIRROR_SEED_LAYOUT))?;
     let plane = slot(&carrier.part, carrier.end, fast_mirror_slots::PLANE)
         .map_err(|reason| format!("plane slot at name end + 68: {reason}"))?;
-    read_mirror(seeds, group, stored, plane)
+    read_mirror(seeds, group, &stored, plane, losses)
 }
 
 /// The copy-list identifier and `(seed, copy)` pairs of a
@@ -1071,7 +1438,13 @@ pub(crate) fn mirror_copy_entries(
         return None;
     }
     let copies_obj = cluster.object_of_class(types, copy_list_id, GROUP_CLASS)?;
-    let (names, copies) = read_result_group(cluster, types, &copies_obj, Some(seeds.len()))?;
+    let (names, copies) = read_result_group(
+        cluster,
+        types,
+        &copies_obj,
+        Some(seeds.len()),
+        &[PART_CLASS, CONSTRUCTION_CLASS],
+    )?;
     let mut pairs = Vec::with_capacity(seeds.len());
     for ((&seed_id, &copy_id), entry_name) in seeds.iter().zip(&copies).zip(&names) {
         if listed_ids.contains(&copy_id) {
@@ -1120,11 +1493,11 @@ fn smart_pattern_instance_index(
     let Some(FeatureOperation::Pattern(pat)) = operation else {
         return None;
     };
-    if !matches!(pat.instances, PatternInstances::Implicit(_)) {
+    let PatternInstances::Implicit(overrides) = &pat.instances else {
         return None;
-    }
+    };
     let occ = u32::try_from(result_idx.checked_add(1)?).ok()?;
-    match &pat.layout {
+    let instance = match &pat.layout {
         PatternLayout::Linear(linear) if linear.second.is_none() => {
             let Spacing::Pitch {
                 count: Some(Dimension::Literal(count)),
@@ -1157,8 +1530,26 @@ fn smart_pattern_instance_index(
             };
             Some(InstanceIndex(vec![i32::try_from(coord).ok()?]))
         }
+        PatternLayout::Path { run, .. } => {
+            let Spacing::Pitch {
+                count: Some(Dimension::Literal(count)),
+                ..
+            } = run.spacing
+            else {
+                return None;
+            };
+            i32::try_from(occ)
+                .ok()
+                .filter(|_| occ < count)
+                .map(|k| InstanceIndex(vec![k]))
+        }
         _ => None,
-    }
+    };
+    instance.filter(|index| {
+        !overrides.iter().any(|instance| {
+            instance.index == *index && matches!(instance.change, InstanceChange::Skipped)
+        })
+    })
 }
 
 fn pattern_seed_name(
@@ -1247,11 +1638,13 @@ fn record_group_links(
             arc_direction,
             operation,
         } => {
-            for (result_idx, parts) in parts_by_result.into_iter().enumerate() {
+            for (position, parts) in smart.occurrences.copy_positions().zip(parts_by_result) {
                 let Some(parts) = parts else {
                     continue;
                 };
-                let instance = smart_pattern_instance_index(operation, result_idx, arc_direction);
+                let instance = position.checked_sub(1).and_then(|result_idx| {
+                    smart_pattern_instance_index(operation, result_idx, arc_direction)
+                });
                 for (&seed_id, &copy_id) in smart.seeds.iter().zip(&parts) {
                     if listed.contains(copy_id) {
                         continue;
@@ -1284,12 +1677,16 @@ fn record_group_links(
                 let Some(seed_obj) = cluster.object(seed_id) else {
                     return false;
                 };
-                if types.class_name(seed_obj.form, seed_obj.flags) != Some(PART_CLASS) {
-                    return true;
-                }
+                let seed_class = types.class_name(seed_obj.form, seed_obj.flags);
                 let Some(copy_obj) = cluster.object(copy_id) else {
                     return false;
                 };
+                if seed_class != types.class_name(copy_obj.form, copy_obj.flags) {
+                    return false;
+                }
+                if seed_class != Some(PART_CLASS) {
+                    return true;
+                }
                 let seed_fn = function_name(&seed_obj);
                 seed_fn.is_some() && seed_fn == function_name(&copy_obj)
             });
@@ -1338,6 +1735,8 @@ pub(crate) fn project(
         types,
         listed: &listed_index,
         prior: CopyIndex::new(),
+        listed_ids: &listed_ids,
+        fast_patterns: BTreeMap::new(),
     };
     let mut producer_links = ProducerLinks::default();
     for entry in listed.iter().filter(|entry| entry.kind == Kind::Group) {
@@ -1357,7 +1756,7 @@ pub(crate) fn project(
             Ok(Some(carrier)) => {
                 let res = if carrier.function == FAST_MIRROR_FUNCTION {
                     (
-                        read_fast_mirror(&seeds, &group, &carrier),
+                        read_fast_mirror(&seeds, &group, &carrier, losses),
                         "fast mirror",
                         carrier.seed_override.is_some(),
                     )
@@ -1367,26 +1766,25 @@ pub(crate) fn project(
                     } else {
                         "pattern"
                     };
-                    let read = read_pattern(&seeds, &group, &carrier);
-                    arc_direction = read.as_ref().ok().and_then(|&(_, direction)| direction);
-                    (read.map(|(operation, _)| operation), what, false)
+                    let read = read_pattern(&seeds, &group, &carrier, losses);
+                    arc_direction = read.as_ref().ok().and_then(|read| read.arc_direction);
+                    (read.map(|read| read.operation), what, false)
                 };
                 carrier_for_link = Some(carrier);
                 res
             }
             Ok(None) => {
                 if let Some(mirror) = &own_mirror {
-                    let stored = mirror.seeds.clone();
                     (
-                        read_mirror(&seeds, &group, stored, mirror.plane),
+                        read_mirror(&seeds, &group, &mirror.seeds, mirror.plane, losses),
                         "mirror",
                         false,
                     )
                 } else if let Some(smart) = smart_pattern_operands(&group) {
-                    let read = read_smart_pattern(&seeds, &group, &smart);
-                    arc_direction = read.as_ref().ok().and_then(|&(_, direction)| direction);
+                    let read = read_smart_pattern(&seeds, &group, &smart, losses);
+                    arc_direction = read.as_ref().ok().and_then(|read| read.arc_direction);
                     smart_for_link = Some((smart, arc_direction));
-                    (read.map(|(operation, _)| operation), "smart pattern", false)
+                    (read.map(|read| read.operation), "smart pattern", false)
                 } else if let Some(holes) = user_defined_hole_group_parts(cluster, types, &group) {
                     (
                         Err(format!(
@@ -1400,15 +1798,16 @@ pub(crate) fn project(
                 } else {
                     mirror_entries = mirror_copy_entries(cluster, types, &listed_ids, &group)
                         .map(|(_, pairs)| pairs);
-                    (read_copy_mirror(&seeds, &group), "mirror", false)
+                    (read_copy_mirror(&seeds, &group, losses), "mirror", false)
                 }
             }
         };
         let smart_parts = if let Some((smart, _)) = smart_for_link.as_ref() {
-            let mut parts_by_result = Vec::with_capacity(smart.results.len());
+            let mut parts_by_result =
+                Vec::with_capacity(smart.results.as_ref().map_or(0, Vec::len));
             let mut copies = BTreeSet::new();
             let mut all_valid = true;
-            for &result_id in &smart.results {
+            for &result_id in smart.results.as_deref().unwrap_or_default() {
                 if listed_ids.contains(&result_id) {
                     all_valid = false;
                     parts_by_result.push(None);
@@ -1439,6 +1838,11 @@ pub(crate) fn project(
             }
             None
         };
+        if let Some(carrier) = &carrier_for_link {
+            if carrier.function == FAST_PATTERN_FUNCTION && !listed_ids.contains(&carrier.part.id) {
+                seeds.fast_patterns.insert(carrier.part.id, group.id);
+            }
+        }
         let projected = match read {
             Ok(operation) => {
                 if what == "fast mirror" && !wrapped_fast_mirror {

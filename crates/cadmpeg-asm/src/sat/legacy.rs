@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! ACIS text layouts with versioned base fields and geometry tails.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::{take_slot, Cur, Prim, Slot, Token, TypedRecordFailure};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::units::reference::ReferenceRule;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::reference::ReferenceRule;
+use cadmpeg_ir::scalar::UnitVector3;
 use Slot::{DLen, DLenSentinel, OptB, Sense, Sides, Sub, UvSense, VLen, VUnit, B, D, L, P, R, S};
 
 pub(super) fn cache_tail(
@@ -113,7 +114,8 @@ pub(super) fn type_record(
                 if head == "cone" && index == 5 && save_format < 106 {
                     continue;
                 }
-                if head == "cone" && save_format < 103 && index == slots.len() - 1 {
+                if head == "cone" && save_format < 103 && slots.len().checked_sub(1) == Some(index)
+                {
                     cur.push_token(out, Token::False);
                     continue;
                 }
@@ -208,6 +210,7 @@ pub(super) fn type_extended_record(
     scale: f64,
     save_format: u32,
     out: &mut Vec<Token>,
+    removed: &mut crate::sab::ExtendedBaseRemoval,
 ) -> Result<Option<bool>, TypedRecordFailure> {
     if !matches!(prims.get(2), Some(Prim::Integer(_)))
         || !matches!(prims.get(3), Some(Prim::Ref(_)))
@@ -226,13 +229,15 @@ pub(super) fn type_extended_record(
             used_legacy_cache_tail: false,
         };
         out.clear();
+        let mut base_value = None;
+        let mut body_value = None;
         let matched = (|| {
             take_slot(&mut cur, R, out)?;
             take_slot(&mut cur, L, out)?;
-            cur.long()?;
+            base_value = Some(cur.long()?);
             take_slot(&mut cur, R, out)?;
             if head == "body" && matches!(cur.peek(), Some(Prim::Integer(_))) {
-                cur.long()?;
+                body_value = Some(cur.long()?);
             }
             for slot in slots.get(3..)? {
                 if matches!(head, "edge" | "tedge")
@@ -254,7 +259,15 @@ pub(super) fn type_extended_record(
         match (cur.resource, cur.failure) {
             (Some(error), _) => return Err(TypedRecordFailure::Resource(error)),
             (_, Some(error)) => return Err(TypedRecordFailure::Type(error)),
-            _ if matched => return Ok(Some(cur.used_legacy_cache_tail)),
+            _ if matched => {
+                if let Some(value) = base_value {
+                    removed.record_base(value);
+                }
+                if let Some(value) = body_value {
+                    removed.record_body(value);
+                }
+                return Ok(Some(cur.used_legacy_cache_tail));
+            }
             _ => {}
         }
     }

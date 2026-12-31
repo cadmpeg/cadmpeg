@@ -2,6 +2,7 @@ use super::*;
 use crate::test_support::records::feature_lane;
 use crate::test_support::sketch_records::coded_point_record;
 use crate::test_support::sketch_records::{sketch_record_head, spline_record};
+use cadmpeg_test_support::bytes::push_fields;
 
 const EPS_ELLIPSE_TEST: f64 = 1.0e-9;
 
@@ -182,14 +183,14 @@ fn a_spline_reads_with_each_word_that_the_layout_admits_before_its_knots() {
     let ends = memchr::memmem::find(&payload, &ends).unwrap();
     let word = ends + 16 + 8;
     assert_eq!(payload[word..word + 4], 9_u32.to_le_bytes());
-    for admitted in [9_u32, 13, 15] {
+    for admitted in [9_u32, 11, 13, 15] {
         payload[word..word + 4].copy_from_slice(&admitted.to_le_bytes());
         let spline = read(&payload, record, &millimetres);
         assert!(matches!(spline, Some(Ok(_))), "{admitted}");
     }
-    for other in [0_u32, 11] {
+    for other in [0_u32, 7] {
         payload[word..word + 4].copy_from_slice(&other.to_le_bytes());
-        assert!(spline_conflict(&payload, record).contains("9, 13 or 15"));
+        assert!(spline_conflict(&payload, record).contains("9, 11, 13 or 15"));
     }
 }
 
@@ -341,7 +342,7 @@ fn a_helper_line_of_value_zero_joins_points_where_curves_end() {
 }
 
 #[test]
-fn a_curve_record_of_a_deleted_entity_is_a_helper() {
+fn a_curve_record_of_a_deleted_entity_or_an_absent_copy_is_a_helper() {
     let Sample {
         mut payload, line, ..
     } = sample();
@@ -349,8 +350,11 @@ fn a_curve_record_of_a_deleted_entity_is_a_helper() {
         payload[line + SELECTOR..line + SELECTOR + 2].copy_from_slice(&selector.to_le_bytes());
         helper_record(&payload, &SketchRecordLists::new(&payload), line, None)
     };
-    for selector in [1, 5, 9, 13, 69, 133, 261, 325] {
+    for selector in [1, 9] {
         assert_eq!(helper(selector), Some(Helper::Stated), "{selector}");
+    }
+    for selector in [0, 5, 13, 69, 133, 261, 325] {
+        assert_eq!(helper(selector), Some(Helper::Deleted), "{selector}");
     }
     for selector in [4, 12, 65, 68, 132, 260] {
         assert_eq!(helper(selector), None, "{selector}");
@@ -414,6 +418,142 @@ fn a_fit_point_that_a_spline_passes_fast_is_on_the_spline() {
     let payload = spline_through(&[[a, b], [0.0, 0.0], [c, d]], &[0, 1, 2], &knots, &poles);
     let entity = read(&payload, last_curve(&payload), &millimetres);
     assert!(matches!(entity, Some(Ok(_))), "{entity:?}");
+}
+
+/// `docs/formats/sldprt.md` §2.3: the ends of a spline can trim a longer curve. The curve
+/// (t, t (1 - t)) / 10 m passes (0.025, 0.018 75) at t = 1/4 and (0.05, 0.025) at t = 1/2.
+#[test]
+fn the_endpoints_of_a_spline_trim_a_longer_curve() {
+    let poles = [[0.0, 0.0, 0.0], [0.05, 0.05, 0.0], [0.1, 0.0, 0.0]];
+    let knots = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+    let ends = [[0.025, 0.018_75], [0.05, 0.025]];
+    let read = |places: &[[f64; 2]]| {
+        let payload = spline_through(places, &[0, 1], &knots, &poles);
+        read(&payload, last_curve(&payload), &millimetres)
+    };
+    let Some(Ok(entity)) = read(&ends) else {
+        panic!("a trimmed spline");
+    };
+    let SketchGeometryDefinition::Nurbs { curve } = entity.geometry.definition() else {
+        panic!("a spline");
+    };
+    let PcurveNurbsPoles::Polynomial { points } = curve.pole_rows() else {
+        panic!("no weights");
+    };
+    let expected = [[25.0, 18.75], [37.5, 25.0], [50.0, 25.0]];
+    assert_eq!(points.len(), expected.len());
+    for (point, [u, v]) in points.iter().zip(expected) {
+        let point = point.get();
+        assert!((point.u - u).hypot(point.v - v) < 1e-5, "{points:?}");
+    }
+    let [start, end] = ends;
+    let off = [[start, [0.05, 0.026]], [end, start]];
+    for places in off {
+        let Some(Err(ChordConflict::SplineUnread(reason))) = read(&places) else {
+            panic!("no part of the curve");
+        };
+        assert!(reason.contains("ends off"));
+    }
+}
+
+/// A closed spline whose one endpoint point record stands away from its seam stays whole.
+#[test]
+fn a_closed_spline_with_one_endpoint_is_whole() {
+    let poles = [
+        [0.0, 0.0, 0.0],
+        [0.03, 0.0, 0.0],
+        [0.0, 0.03, 0.0],
+        [0.0; 3],
+    ];
+    let knots = [0.0, 0.0, 0.0, 0.0, 2.0, 2.0, 2.0, 2.0];
+    let at = [0.011_25, 0.011_25];
+    let payload = spline_through(&[at], &[0, 0], &knots, &poles);
+    let entity = read(&payload, last_curve(&payload), &millimetres);
+    let Some(Ok(entity)) = entity else {
+        panic!("a closed spline: {entity:?}");
+    };
+    let SketchGeometryDefinition::Nurbs { curve } = entity.geometry.definition() else {
+        panic!("a spline");
+    };
+    assert_eq!(curve.knots().to_vec(), knots);
+}
+
+/// `docs/formats/sldprt.md` §2.3: a spline can hold another value in place of the f64 `-1`, and a
+/// line cannot.
+#[test]
+fn a_spline_with_a_value_in_place_of_minus_one_reads() {
+    let (mut payload, _, record) = spline_sample(&[0.0, 0.0, 0.0, 1.0, 1.0, 1.0], 0);
+    let value = record + CURRENT_FIELDS + MINUS_ONE;
+    payload[value..value + 8].copy_from_slice(&0.0094_f64.to_le_bytes());
+    let spline = read(&payload, record, &millimetres);
+    assert!(matches!(spline, Some(Ok(_))), "{spline:?}");
+    let lane = feature_lane("sldprt:feature-input:synthetic#1", payload.clone());
+    let lanes = std::slice::from_ref(&lane);
+    let cache = LaneScanCache::new(&[], lanes);
+    let mut losses = Vec::new();
+    report_unread_records(lanes, &cache, &|_| None, &mut losses);
+    let codes = losses.iter().map(|loss| loss.code.clone());
+    let assumed = SldprtLossCode::SketchSplineValueAssumed.kind();
+    assert_eq!(codes.collect::<Vec<_>>(), [assumed]);
+    let sense = record + CURRENT_FIELDS + SENSE;
+    payload[sense..sense + 4].copy_from_slice(&[0; 4]);
+    assert!(read(&payload, record, &millimetres).is_none());
+}
+
+/// The list and the handles of a spline can have class tags of the long form.
+#[test]
+fn a_spline_whose_list_has_a_long_class_tag_reads() {
+    let (payload, _, record) = spline_sample(&[0.0, 0.0, 0.0, 1.0, 1.0, 1.0], 0);
+    let list = record + CURRENT_FIELDS + SPLINE_POINT_LIST;
+    let after = memchr::memmem::find(&payload, &(-1000.0_f64).to_le_bytes()).unwrap();
+    let mut long = payload[..list].to_vec();
+    push_fields(&mut long, "ff 7f 3f c2 00 80 u16:3");
+    for slot in 0..3 {
+        push_fields(
+            &mut long,
+            &format!("ff 7f 85 08 01 80 u16:{slot} i32:-1 u32:0"),
+        );
+    }
+    push_fields(&mut long, "00*8");
+    long.extend_from_slice(&payload[after..]);
+    let spline = read(&long, record, &millimetres);
+    assert!(matches!(spline, Some(Ok(_))), "{spline:?}");
+}
+
+/// `docs/formats/sldprt.md` §2.3: a style spline without knots is the Bézier curve of the point
+/// records that its list names.
+#[test]
+fn a_style_spline_is_the_bezier_curve_of_its_control_points() {
+    let places = [[0.0, 0.0], [0.03, 0.02], [0.01, 0.02], [0.04, 0.0]];
+    let mut payload = vec![0; 7];
+    header(&mut payload, 4);
+    for [u, v] in places {
+        point(&mut payload, u, v);
+    }
+    payload.extend_from_slice(&0u32.to_le_bytes());
+    let record = spline_record(&mut payload, &[0, 2, 1, 3], &[], &[], 0);
+    let sense = record + CURRENT_FIELDS + SENSE;
+    payload[sense..sense + 4].copy_from_slice(&STYLE_SPLINE_SENSE.to_le_bytes());
+    let ends = [(-1000.0_f64).to_le_bytes(); 2].concat();
+    let after = memchr::memmem::find(&payload, &ends).unwrap() + 16;
+    assert!(spline_conflict(&payload, record).contains("style spline"));
+    payload.resize(after, 0);
+    push_fields(&mut payload, "00*60 u16:1 00*40");
+    let Some(Ok(entity)) = read(&payload, record, &millimetres) else {
+        panic!("a style spline");
+    };
+    let SketchGeometryDefinition::Nurbs { curve } = entity.geometry.definition() else {
+        panic!("a spline");
+    };
+    let PcurveNurbsPoles::Polynomial { points } = curve.pole_rows() else {
+        panic!("no weights");
+    };
+    let points = points.iter().map(|point| [point.get().u, point.get().v]);
+    let expected = [[0.0, 0.0], [10.0, 20.0], [30.0, 20.0], [40.0, 0.0]];
+    for ([u, v], [x, y]) in points.zip(expected) {
+        assert!((u - x).hypot(v - y) < 1e-9);
+    }
+    assert_eq!((curve.degree(), curve.knots().len()), (3, 8));
 }
 
 #[test]
@@ -642,4 +782,61 @@ fn the_line_records_of_a_sketch_include_the_projected_ones() {
     // The count takes in the arc, so the run is not one of lines.
     payload[first - 14..first - 10].copy_from_slice(&4_u32.to_le_bytes());
     assert_eq!(line_records(&payload, points[0]), None);
+}
+
+/// `docs/formats/sldprt.md`, "Sketch objects": a point record of mask `10 00` or `5e 00` writes two
+/// coordinates and keeps its place in the point array, and one of mask `5e 00` is a helper.
+#[test]
+fn a_point_array_holds_the_points_of_a_text_and_of_mask_10() {
+    let mut payload = vec![0; 7];
+    header(&mut payload, 3);
+    let places = [[0.01, 0.02], [0.03, 0.0], [0.0, 0.04]];
+    let points = places.map(|[u, v]| point(&mut payload, u, v));
+    for (at, mask) in points.into_iter().zip([0x5e_u16, 0x10, 0x1e]) {
+        payload[at + 64..at + 66].copy_from_slice(&mask.to_le_bytes());
+    }
+    payload.extend_from_slice(&0u32.to_le_bytes());
+    let line = curve(&mut payload, 1, 2, 0, None);
+
+    let lists = SketchRecordLists::new(&payload);
+    let ends = [Some(points[1]), Some(points[2])];
+    assert_eq!(lists.curve_points(&payload, line), Some(ends));
+    for (at, place) in points.into_iter().zip(places) {
+        assert_eq!(point_coordinates(&payload, at), Some(place));
+    }
+    let helpers = points.map(|at| helper_record(&payload, &lists, at, None));
+    assert_eq!(helpers[0], Some(Helper::Stated));
+    assert_eq!(helpers[1], helpers[2]);
+}
+
+/// `docs/formats/sldprt.md`, "Sketch objects": the object of a projected line can hold the records
+/// of another sketch. The lines after it are lines of the sketch around it.
+#[test]
+fn a_line_after_the_object_of_a_projected_line_ends_on_the_points_of_its_own_sketch() {
+    let mut payload = vec![0; 7];
+    header(&mut payload, 3);
+    let places = [[0.0, 0.0], [0.01, 0.0], [0.0, 0.01]];
+    let points = places.map(|[u, v]| point(&mut payload, u, v));
+    header(&mut payload, 3);
+    let first = curve(&mut payload, 0, 1, 0, None);
+    let projected = curve(&mut payload, 0, 0, 0, None);
+    let object = projected + head::OBJECT_POINTER;
+    payload[object..object + 2].copy_from_slice(&0x8021_u16.to_le_bytes());
+    header(&mut payload, 2);
+    let held = [[0.05, 0.0], [0.06, 0.0]].map(|[u, v]| point(&mut payload, u, v));
+    header(&mut payload, 1);
+    let inner = curve(&mut payload, 0, 1, 0, None);
+    point(&mut payload, 0.07, 0.0);
+    let last = curve(&mut payload, 1, 2, 0, None);
+    let later = curve(&mut payload, 0, 1, 0, None);
+
+    let lists = SketchRecordLists::new(&payload);
+    let ends = |line, [a, b]: [usize; 2]| {
+        assert_eq!(lists.curve_points(&payload, line), Some([Some(a), Some(b)]));
+    };
+    ends(first, [points[0], points[1]]);
+    ends(inner, held);
+    ends(last, [points[1], points[2]]);
+    // The count of the lines leaves no place for another.
+    ends(later, held);
 }

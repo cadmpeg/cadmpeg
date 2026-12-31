@@ -3,8 +3,11 @@
 //! revolution-surface boundary loops, complementary two-edge circular loops,
 //! and unambiguous face-box evidence.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::{analytic_surface_parameters, edge_range::conic_angle_within};
 use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface, EllipseCurve};
 use cadmpeg_ir::ids::EdgeId;
@@ -23,10 +26,9 @@ use super::{
     ordered_range, rational_pcurve_arc, standard_circle_axis_from_carrier, unwrap_angle,
     witness_arc_end, CadIr, CurveGeometry, CurveId, DecodeContext, HashMap, Point3,
     SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry, SurfaceId,
-    ANALYTIC_CURVE_ENDPOINT_TOLERANCE, CYLINDER_PLANE_CONIC_TOLERANCE, EDGE_TOLERANCE_LIMIT_MM,
-    EPS_STANDARD_DECODE_GEOMETRY,
+    ANALYTIC_CURVE_ENDPOINT_TOLERANCE, EDGE_TOLERANCE_LIMIT_MM, EPS_STANDARD_DECODE_GEOMETRY,
 };
-use crate::families::standard::decode::face_carriers::standard_ordinal;
+use crate::families::standard::decode::face_carriers::StatedBounds;
 use crate::families::standard::decode::sphere_charts;
 use crate::places::Places;
 
@@ -210,6 +212,7 @@ pub(in crate::families::standard::decode) fn ranges(
             continue;
         }
         active_ranges.remove(&row);
+        recovered.insert(row, None);
     }
 
     let commit_proposals = |proposals: BTreeMap<usize, Option<RecoveredArc>>,
@@ -462,9 +465,9 @@ pub(in crate::families::standard::decode) fn ranges(
             }
             let bounds = incident_bounds(incident_faces, face_bounds);
             let proposed = if let Some(circle) = edge_circle(row) {
-                unambiguous_box_circle_range(circle, ends, &bounds)
+                unambiguous_box_conic_range(circle, ends, &bounds)
             } else if let Some(ellipse) = edge_ellipse(row) {
-                unambiguous_box_ellipse_range(ellipse, ends, &bounds)
+                unambiguous_box_conic_range(ellipse, ends, &bounds)
             } else {
                 None
             };
@@ -482,7 +485,7 @@ pub(in crate::families::standard::decode) fn ranges(
         }
 
         let mut broke_pair = false;
-        'pair_search: for (face_idx, face_topology) in topology.faces().iter().enumerate() {
+        for (face_idx, face_topology) in topology.faces().iter().enumerate() {
             for boundary in face_topology.boundaries() {
                 let [u0, u1] = boundary.coedges() else {
                     continue;
@@ -544,7 +547,6 @@ pub(in crate::families::standard::decode) fn ranges(
                     &mut conflicted,
                 ) {
                     broke_pair = true;
-                    break 'pair_search;
                 }
             }
         }
@@ -661,11 +663,11 @@ fn repair_revolution_single_wire_winding<'a>(
             let row_bounds = bounds_of(row);
             let bounds_excess = match edge_curve_geom(row) {
                 Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle))) => {
-                    let (raw, adm) = circle_bounds_gaps(circle, ordered, &row_bounds);
+                    let (raw, adm) = conic_bounds_gaps(circle, ordered, &row_bounds);
                     (adm > 0.0).then_some(raw)
                 }
                 Some(CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse))) => {
-                    let (raw, adm) = ellipse_bounds_gaps(ellipse, ordered, &row_bounds);
+                    let (raw, adm) = conic_bounds_gaps(ellipse, ordered, &row_bounds);
                     (adm > 0.0).then_some(raw)
                 }
                 _ => None,
@@ -718,7 +720,7 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     places: &Places,
-    face_bounds: &[Option<StandardFaceBounds>],
+    face_bounds: &StatedBounds<'_>,
     sampled: &BTreeSet<EdgeId>,
     annotations: &mut cadmpeg_ir::AnnotationBuilder<
         impl cadmpeg_ir::annotations::AnnotationStorage,
@@ -736,8 +738,7 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
 
     let mut edge_bounds = vec![Vec::new(); ir.geometry.edges.len()];
     for face in &ir.geometry.faces {
-        let bounds = standard_ordinal(face).and_then(|ordinal| *face_bounds.get(ordinal)?);
-        let Some(bounds) = bounds else {
+        let Some(bounds) = face_bounds.of(face) else {
             continue;
         };
         let uses = face.loops.stated().filter_map(|id| places.uses(ir, id));
@@ -779,12 +780,9 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
                 curve,
                 range: ir.geometry.edges[edge]
                     .param_range()
-                    .map(cadmpeg_ir::units::FiniteVector::get),
+                    .map(cadmpeg_ir::scalar::FiniteVector::get),
                 ends,
-                walk: match coedge.sense {
-                    Sense::Forward => [start, end],
-                    Sense::Reversed => [end, start],
-                },
+                walk: coedge.sense.along([start, end]),
                 fixed: sampled.contains(&ir.geometry.edges[edge].id),
             };
             let Some(edge) = loop_edge(ctx, &chart, &arc, &edge_bounds[edge])? else {
@@ -829,7 +827,9 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
         };
         Some(PartnerArc {
             circle,
-            range: edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+            range: edge
+                .param_range()
+                .map(cadmpeg_ir::scalar::FiniteVector::get),
             ends: places.edge_ends(ir, place)?,
         })
     });
@@ -876,20 +876,11 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
             _ => None,
         };
         let edge = &mut ir.geometry.edges[ei];
-        let had_range = edge.param_range().is_some();
-        let Ok(carrier) =
-            cadmpeg_ir::topology::EdgeCarrier::new(edge.curve().cloned(), Some(ordered))
-        else {
+        let Ok(had_range) = super::super::apply_edge_range(edge, ordered, need_swap) else {
             continue;
         };
-        edge.carrier = carrier;
         if !had_range {
             annotations.derived(&edge.id, "carrier.param_range")?;
-        }
-        if need_swap {
-            if let Some(ends) = &mut edge.ends {
-                std::mem::swap(&mut ends.start, &mut ends.end);
-            }
         }
         for &ci in &coedges_by_edge[ei] {
             let coedge = &mut ir.geometry.coedges[ci];
@@ -937,7 +928,7 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
                 if let Some((ref geom, range, fit_tolerance, isoparametric)) = rebuilt {
                     if once_used_pcurves.contains(&usage.pcurve) {
                         if let Some(&pi) = places.pcurves.get(&usage.pcurve) {
-                            let param_meta = cadmpeg_ir::units::FiniteVector::new(range)
+                            let param_meta = cadmpeg_ir::scalar::FiniteVector::new(range)
                                 .ok_or(
                                     cadmpeg_ir::geometry::pcurve::PcurveMetadata::NON_FINITE_PARAMETER_RANGE,
                                 )
@@ -959,12 +950,16 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
                         }
                     }
                 }
-                dropped_pcurve_uses += 1;
+                dropped_pcurve_uses = dropped_pcurve_uses
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("dropped pcurve count overflow"))?;
                 removed_pcurves.insert(usage.pcurve);
             }
             coedge.pcurves = kept_pcurves;
         }
-        applied += 1;
+        applied = applied
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("repaired winding edge count overflow"))?;
     }
 
     if dropped_pcurve_uses > 0 {
@@ -1005,7 +1000,8 @@ fn rebuild_flipped_planar_circle_pcurve(
     };
     let normal = *plane.frame().axis().as_raw();
     let center = circle.center().get();
-    if circle.frame().axis().as_raw().cross(normal).norm() > PLANE_CIRCLE_TOL
+    if circle.frame().axis().as_raw().cross(normal).norm() * circle.radius().get()
+        > PLANE_CIRCLE_TOL
         || center.vector_from(plane.origin().get()).dot(normal).abs() > PLANE_CIRCLE_TOL
     {
         return None;
@@ -1044,17 +1040,7 @@ fn rebuild_flipped_planar_circle_pcurve(
     Some((geometry, plane_range))
 }
 
-pub(super) fn circle_point_at(circle: &CircleCurve, angle: f64) -> Point3 {
-    let center = circle.center().get();
-    let reference = *circle.frame().reference().as_raw();
-    let tangent = circle.frame().axis().as_raw().cross(reference);
-    let r = circle.radius().get();
-    Point3::new(
-        center.x + r * (angle.cos() * reference.x + angle.sin() * tangent.x),
-        center.y + r * (angle.cos() * reference.y + angle.sin() * tangent.y),
-        center.z + r * (angle.cos() * reference.z + angle.sin() * tangent.z),
-    )
-}
+pub(super) use crate::math::circle_point as circle_point_at;
 
 pub(super) fn shorter_arc((forward, backward): ([f64; 2], [f64; 2])) -> [f64; 2] {
     let forward = ordered_range(forward);
@@ -1145,8 +1131,8 @@ pub(super) fn conic_arcs(
 ) -> Option<([f64; 2], [f64; 2])> {
     let angle = |point| conic_angle_within(conic, point, EDGE_TOLERANCE_LIMIT_MM);
     let [first, last] = [angle(ends[0])?, angle(ends[1])?];
-    let forward = (last - first).rem_euclid(std::f64::consts::TAU);
-    let backward = (first - last).rem_euclid(std::f64::consts::TAU);
+    let forward = f64::rem_euclid(last - first, std::f64::consts::TAU);
+    let backward = f64::rem_euclid(first - last, std::f64::consts::TAU);
     if forward.min(backward) <= EPS_STANDARD_DECODE_GEOMETRY {
         return None;
     }
@@ -1159,33 +1145,54 @@ fn circle_arcs(circle: &CircleCurve, ends: [Point3; 2]) -> Option<([f64; 2], [f6
     conic_arcs(&SolvedCurveGeometry::Circle(*circle), ends)
 }
 
-fn circle_frame_axes(circle: &CircleCurve) -> (Point3, Vector3, Vector3, f64) {
-    let center = circle.center().get();
-    let r = circle.radius().get();
-    let reference = *circle.frame().reference().as_raw();
-    let tangent = circle.frame().axis().as_raw().cross(reference);
-    (center, reference.scale(r), tangent.scale(r), r)
+fn scaled_frame_axes(
+    center: Point3,
+    frame: &cadmpeg_ir::scalar::OrthonormalFrame3,
+    major: f64,
+    minor: f64,
+) -> (Point3, Vector3, Vector3, f64) {
+    let reference = *frame.reference().as_raw();
+    let tangent = frame.axis().as_raw().cross(reference);
+    (center, reference.scale(major), tangent.scale(minor), minor)
 }
 
-fn ellipse_frame_axes(ellipse: &EllipseCurve) -> (Point3, Vector3, Vector3, f64) {
-    let center = ellipse.center().get();
-    let reference = *ellipse.frame().reference().as_raw();
-    let tangent = ellipse.frame().axis().as_raw().cross(reference);
-    let minor = ellipse.minor_radius().get();
-    (
-        center,
-        reference.scale(ellipse.major_radius().get()),
-        tangent.scale(minor),
-        minor,
-    )
+trait ConicCurve {
+    fn frame_axes(&self) -> (Point3, Vector3, Vector3, f64);
+    fn arcs(&self, ends: [Point3; 2]) -> Option<([f64; 2], [f64; 2])>;
 }
 
-fn circle_bounds_gaps(
-    circle: &CircleCurve,
+impl ConicCurve for CircleCurve {
+    fn frame_axes(&self) -> (Point3, Vector3, Vector3, f64) {
+        let r = self.radius().get();
+        scaled_frame_axes(self.center().get(), self.frame(), r, r)
+    }
+
+    fn arcs(&self, ends: [Point3; 2]) -> Option<([f64; 2], [f64; 2])> {
+        circle_arcs(self, ends)
+    }
+}
+
+impl ConicCurve for EllipseCurve {
+    fn frame_axes(&self) -> (Point3, Vector3, Vector3, f64) {
+        scaled_frame_axes(
+            self.center().get(),
+            self.frame(),
+            self.major_radius().get(),
+            self.minor_radius().get(),
+        )
+    }
+
+    fn arcs(&self, ends: [Point3; 2]) -> Option<([f64; 2], [f64; 2])> {
+        conic_arcs(&SolvedCurveGeometry::Ellipse(*self), ends)
+    }
+}
+
+fn conic_bounds_gaps<C: ConicCurve>(
+    conic: &C,
     ordered: [f64; 2],
     bounds: &[StandardFaceBounds],
 ) -> (f64, f64) {
-    let (center, cosine, sine, _) = circle_frame_axes(circle);
+    let (center, cosine, sine, _) = conic.frame_axes();
     arc_bounds::branch_bounds_gaps(center, cosine, sine, ordered, bounds)
 }
 
@@ -1194,16 +1201,7 @@ pub(super) fn circle_bounds_excess(
     ordered: [f64; 2],
     bounds: &[StandardFaceBounds],
 ) -> f64 {
-    circle_bounds_gaps(circle, ordered, bounds).0
-}
-
-fn ellipse_bounds_gaps(
-    ellipse: &EllipseCurve,
-    ordered: [f64; 2],
-    bounds: &[StandardFaceBounds],
-) -> (f64, f64) {
-    let (center, cosine, sine, _) = ellipse_frame_axes(ellipse);
-    arc_bounds::branch_bounds_gaps(center, cosine, sine, ordered, bounds)
+    conic_bounds_gaps(circle, ordered, bounds).0
 }
 
 pub(super) fn ellipse_bounds_excess(
@@ -1211,7 +1209,7 @@ pub(super) fn ellipse_bounds_excess(
     ordered: [f64; 2],
     bounds: &[StandardFaceBounds],
 ) -> f64 {
-    ellipse_bounds_gaps(ellipse, ordered, bounds).0
+    conic_bounds_gaps(ellipse, ordered, bounds).0
 }
 
 fn merge_proposal(
@@ -1296,8 +1294,21 @@ fn angle_strictly_in_periodic_arc(angle: f64, range: [f64; 2]) -> bool {
     let lo = range[0].min(range[1]);
     let hi = range[0].max(range[1]);
     let span = hi - lo;
-    let delta = (angle - lo).rem_euclid(std::f64::consts::TAU);
+    let delta = f64::rem_euclid(angle - lo, std::f64::consts::TAU);
     delta > AZIMUTH_ENDPOINT_MARGIN_RAD && delta < span - AZIMUTH_ENDPOINT_MARGIN_RAD
+}
+
+/// Returns `Some(true)` if `theta` lies strictly in `pos` only, `Some(false)`
+/// if strictly in `neg` only, and `None` if ambiguous or on neither arc.
+fn classify_periodic_angle(theta: f64, pos: [f64; 2], neg: [f64; 2]) -> Option<bool> {
+    match (
+        angle_strictly_in_periodic_arc(theta, pos),
+        angle_strictly_in_periodic_arc(theta, neg),
+    ) {
+        (true, false) => Some(true),
+        (false, true) => Some(false),
+        _ => None,
+    }
 }
 
 fn circle_range_from_revolution_witnesses(
@@ -1323,7 +1334,12 @@ fn circle_range_from_revolution_witnesses(
     let mut saw_neg = false;
     for &ArcWitness { point, beside } in witnesses {
         let offset = point.vector_from(surf_origin);
-        let radial = offset - surf_axis.scale(offset.dot(surf_axis));
+        let axial_part = surf_axis.scale(offset.dot(surf_axis));
+        let radial = Vector3::new(
+            offset.x - axial_part.x,
+            offset.y - axial_part.y,
+            offset.z - axial_part.z,
+        );
         if radial.norm() <= ANALYTIC_CURVE_ENDPOINT_TOLERANCE {
             continue;
         }
@@ -1331,11 +1347,9 @@ fn circle_range_from_revolution_witnesses(
         if !theta.is_finite() {
             continue;
         }
-        let in_pos = angle_strictly_in_periodic_arc(theta, pos);
-        let in_neg = angle_strictly_in_periodic_arc(theta, neg);
-        if in_pos == in_neg {
+        let Some(in_pos) = classify_periodic_angle(theta, pos, neg) else {
             continue;
-        }
+        };
         if in_pos == beside {
             saw_neg = true;
         } else {
@@ -1366,42 +1380,28 @@ fn ellipse_range_from_cylinder_witnesses(
     witnesses: &[Point3],
     bounds: &[StandardFaceBounds],
 ) -> Option<[f64; 2]> {
-    let cyl_axis = *cylinder.frame().axis().as_raw();
-    let cyl_origin = cylinder.origin().get();
-    let cyl_radius = cylinder.radius().get();
-    let normal = *ellipse.frame().axis().as_raw();
-    let axis_dot_normal = cyl_axis.dot(normal);
-    if !axis_dot_normal.is_finite() || axis_dot_normal.abs() <= CYLINDER_PLANE_CONIC_TOLERANCE {
-        return None;
-    }
     let conic = SolvedCurveGeometry::Ellipse(*ellipse);
     let (pos, neg) = conic_arcs(&conic, ends)?;
 
     let mut saw_pos = false;
     let mut saw_neg = false;
     for &w in witnesses {
-        let offset = w.vector_from(cyl_origin);
-        let radial = offset - cyl_axis.scale(offset.dot(cyl_axis));
-        let norm = radial.norm();
-        if !norm.is_finite() || norm <= ANALYTIC_CURVE_ENDPOINT_TOLERANCE {
+        let Some(projected) = super::arc_bounds::project_witness_to_cylinder_ellipse(
+            w,
+            cylinder,
+            ellipse,
+            ANALYTIC_CURVE_ENDPOINT_TOLERANCE,
+        ) else {
             continue;
-        }
-        let radial_point = cyl_origin.translated(radial.scale(cyl_radius / norm), 1.0);
-        let axial = ellipse.center().get().vector_from(radial_point).dot(normal) / axis_dot_normal;
-        if !axial.is_finite() {
-            continue;
-        }
-        let projected = radial_point.translated(cyl_axis, axial);
+        };
         let Some(theta) = conic_angle_within(&conic, projected, ANALYTIC_CURVE_ENDPOINT_TOLERANCE)
         else {
             continue;
         };
-        let in_pos = angle_strictly_in_periodic_arc(theta, pos);
-        let in_neg = angle_strictly_in_periodic_arc(theta, neg);
-        if in_pos && !in_neg {
-            saw_pos = true;
-        } else if in_neg && !in_pos {
-            saw_neg = true;
+        match classify_periodic_angle(theta, pos, neg) {
+            Some(true) => saw_pos = true,
+            Some(false) => saw_neg = true,
+            None => {}
         }
     }
     let (selected, other) = match (saw_pos, saw_neg) {
@@ -1446,7 +1446,13 @@ fn facing_angle(known: &CircleCurve, range: [f64; 2], target: &CircleCurve) -> f
     let mid_angle = range[0].midpoint(range[1]);
     let known_ref = *known.frame().reference().as_raw();
     let known_tan = known.frame().axis().as_raw().cross(known_ref);
-    let mid_dir = known_ref.scale(mid_angle.cos()) + known_tan.scale(mid_angle.sin());
+    let cos_part = known_ref.scale(mid_angle.cos());
+    let sin_part = known_tan.scale(mid_angle.sin());
+    let mid_dir = Vector3::new(
+        cos_part.x + sin_part.x,
+        cos_part.y + sin_part.y,
+        cos_part.z + sin_part.z,
+    );
 
     let target_ref = *target.frame().reference().as_raw();
     let target_tan = target.frame().axis().as_raw().cross(target_ref);
@@ -1474,13 +1480,7 @@ fn complementary_circle_range(
     if !mid_theta.is_finite() {
         return None;
     }
-    let in_pos = angle_strictly_in_periodic_arc(mid_theta, pos);
-    let in_neg = angle_strictly_in_periodic_arc(mid_theta, neg);
-    match (in_pos, in_neg) {
-        (true, false) => Some(neg),
-        (false, true) => Some(pos),
-        _ => None,
-    }
+    classify_periodic_angle(mid_theta, pos, neg).map(|in_pos| if in_pos { neg } else { pos })
 }
 
 /// True when the stored face boxes contradict `selected_excess` and satisfy
@@ -1497,17 +1497,16 @@ fn bounds_contradict_arc(selected_excess: f64, other_excess: f64, scale: f64) ->
             >= BOX_DISAMBIGUATION_RATIO * other_excess.max(ANALYTIC_CURVE_ENDPOINT_TOLERANCE)
 }
 
-fn unambiguous_box_conic_range(
-    center: Point3,
-    cosine: Vector3,
-    sine: Vector3,
-    scale: f64,
-    (pos, neg): ([f64; 2], [f64; 2]),
+fn unambiguous_box_conic_range<C: ConicCurve>(
+    conic: &C,
+    ends: [Point3; 2],
     bounds: &[StandardFaceBounds],
 ) -> Option<([f64; 2], Option<f64>)> {
     if bounds.is_empty() {
         return None;
     }
+    let (pos, neg) = conic.arcs(ends)?;
+    let (center, cosine, sine, scale) = conic.frame_axes();
     let (pos_gap, pos_admitted) = arc_bounds::branch_bounds_gaps(center, cosine, sine, pos, bounds);
     let (neg_gap, neg_admitted) =
         arc_bounds::branch_bounds_gaps(center, cosine, sine, ordered_range(neg), bounds);
@@ -1520,29 +1519,9 @@ fn unambiguous_box_conic_range(
     None
 }
 
-fn unambiguous_box_circle_range(
-    circle: &CircleCurve,
-    ends: [Point3; 2],
-    bounds: &[StandardFaceBounds],
-) -> Option<([f64; 2], Option<f64>)> {
-    let arcs = circle_arcs(circle, ends)?;
-    let (center, cosine, sine, radius) = circle_frame_axes(circle);
-    unambiguous_box_conic_range(center, cosine, sine, radius, arcs, bounds)
-}
-
 struct AntipodalAssignment {
     ranges: [[f64; 2]; 2],
     inferred: bool,
-}
-
-fn unambiguous_box_ellipse_range(
-    ellipse: &EllipseCurve,
-    ends: [Point3; 2],
-    bounds: &[StandardFaceBounds],
-) -> Option<([f64; 2], Option<f64>)> {
-    let arcs = conic_arcs(&SolvedCurveGeometry::Ellipse(*ellipse), ends)?;
-    let (center, cosine, sine, minor) = ellipse_frame_axes(ellipse);
-    unambiguous_box_conic_range(center, cosine, sine, minor, arcs, bounds)
 }
 
 fn assign_antipodal_semicircle_pair(
@@ -1572,43 +1551,50 @@ fn assign_antipodal_semicircle_pair(
         );
         let offset = center.vector_from(circle.center().get());
         let axis = *circle.frame().axis().as_raw();
-        let radial = offset - axis.scale(offset.dot(axis));
+        let axial_part = axis.scale(offset.dot(axis));
+        let radial = Vector3::new(
+            offset.x - axial_part.x,
+            offset.y - axial_part.y,
+            offset.z - axial_part.z,
+        );
         if radial.norm() <= ANALYTIC_CURVE_ENDPOINT_TOLERANCE {
             return None;
         }
         let reference = *circle.frame().reference().as_raw();
         let tangent = axis.cross(reference);
         let theta = radial.dot(tangent).atan2(radial.dot(reference));
-        let in_pos = angle_strictly_in_periodic_arc(theta, pos);
-        let in_neg = angle_strictly_in_periodic_arc(theta, neg);
-        match (in_pos, in_neg) {
-            (true, false) => Some(pos),
-            (false, true) => Some(neg),
-            _ => None,
-        }
+        classify_periodic_angle(theta, pos, neg).map(|in_pos| if in_pos { pos } else { neg })
     };
 
     if let (Some(f0), Some(f1)) = (other_face(e0), other_face(e1)) {
         if f0 != f1 {
             let (pos1, neg1) = circle_arcs(c1, ends1)?;
-            if let (Some(r0), Some(r1)) = (
-                pick_from_center(c0, pos0, neg0, f0),
-                pick_from_center(c1, pos1, neg1, f1),
-            ) {
-                let comp1 = complementary_circle_range(
-                    c0,
-                    [r0[0].min(r0[1]), r0[0].max(r0[1])],
-                    c1,
-                    ends1,
-                )?;
-                if (comp1[0] - r1[0]).abs() <= EPS_STANDARD_DECODE_GEOMETRY
-                    && (comp1[1] - r1[1]).abs() <= EPS_STANDARD_DECODE_GEOMETRY
-                {
-                    return Some(AntipodalAssignment {
-                        ranges: [r0, r1],
-                        inferred: false,
-                    });
+            let pick0 = pick_from_center(c0, pos0, neg0, f0);
+            let pick1 = pick_from_center(c1, pos1, neg1, f1);
+            let comp = |circle, r: [f64; 2], other_circle, other_ends| {
+                complementary_circle_range(
+                    circle,
+                    [r[0].min(r[1]), r[0].max(r[1])],
+                    other_circle,
+                    other_ends,
+                )
+            };
+            let settled = match (pick0, pick1) {
+                (Some(r0), Some(r1)) => {
+                    let comp1 = comp(c0, r0, c1, ends1)?;
+                    ((comp1[0] - r1[0]).abs() <= EPS_STANDARD_DECODE_GEOMETRY
+                        && (comp1[1] - r1[1]).abs() <= EPS_STANDARD_DECODE_GEOMETRY)
+                        .then_some([r0, r1])
                 }
+                (Some(r0), None) => Some([r0, comp(c0, r0, c1, ends1)?]),
+                (None, Some(r1)) => Some([comp(c1, r1, c0, ends0)?, r1]),
+                (None, None) => None,
+            };
+            if let Some(ranges) = settled {
+                return Some(AntipodalAssignment {
+                    ranges,
+                    inferred: false,
+                });
             }
         }
     }
@@ -1650,7 +1636,9 @@ fn translated_range(
         target_radials
             .into_iter()
             .zip(other)
-            .all(|(a, b)| (a - b).norm() <= tolerance)
+            .all(|(a, b): (Vector3, Vector3)| {
+                Vector3::new(a.x - b.x, a.y - b.y, a.z - b.z).norm() <= tolerance
+            })
     };
     if !matches(witness_radials) && !matches([witness_radials[1], witness_radials[0]]) {
         return None;
@@ -1658,7 +1646,13 @@ fn translated_range(
     let witness_reference = *witness.frame().reference().as_raw();
     let witness_tangent = witness.frame().axis().as_raw().cross(witness_reference);
     let midpoint = range[0].midpoint(range[1]);
-    let radial = witness_reference.scale(midpoint.cos()) + witness_tangent.scale(midpoint.sin());
+    let cos_part = witness_reference.scale(midpoint.cos());
+    let sin_part = witness_tangent.scale(midpoint.sin());
+    let radial = Vector3::new(
+        cos_part.x + sin_part.x,
+        cos_part.y + sin_part.y,
+        cos_part.z + sin_part.z,
+    );
     let reference = *target.frame().reference().as_raw();
     let tangent = target.frame().axis().as_raw().cross(reference);
     let angle = |v: Vector3| v.dot(tangent).atan2(v.dot(reference));
@@ -1809,7 +1803,7 @@ mod tests {
             None
         );
         let (short, _) =
-            unambiguous_box_circle_range(&circle, ends, &[bounds]).expect("pass 3 short arc");
+            unambiguous_box_conic_range(&circle, ends, &[bounds]).expect("pass 3 short arc");
         assert!((short[0] - start).abs() < 1.0e-12);
         assert!((short[1] - end).abs() < 1.0e-12);
     }
@@ -1875,7 +1869,7 @@ mod tests {
             ellipse_range_from_cylinder_witnesses(&cylinder, &ellipse, ends, &witnesses, &[bounds],),
             None
         );
-        let (short, excess) = unambiguous_box_ellipse_range(&ellipse, ends, &[bounds])
+        let (short, excess) = unambiguous_box_conic_range(&ellipse, ends, &[bounds])
             .expect("pass 3 short ellipse arc");
         assert_eq!(excess, None);
         assert!((short[0] - start).abs() < 1.0e-12);
@@ -1908,7 +1902,7 @@ mod tests {
             sphere_radius: cadmpeg_ir::scalar::NonNegativeLength::new(12.0).unwrap(),
         };
         let (range, excess) =
-            unambiguous_box_circle_range(&circle, ends, &[bounds]).expect("circle branch");
+            unambiguous_box_conic_range(&circle, ends, &[bounds]).expect("circle branch");
         assert!((range[0] - 0.0).abs() < 1.0e-12);
         assert!((range[1] - PI).abs() < 1.0e-12);
         let gap = excess.expect("excess above standard allowance must be reported");
@@ -1954,7 +1948,7 @@ mod tests {
             sphere_radius: NonNegativeLength::new(2.0).unwrap(),
         };
         let (range, excess) =
-            unambiguous_box_circle_range(&circle, ends, &[bounds]).expect("short circle branch");
+            unambiguous_box_conic_range(&circle, ends, &[bounds]).expect("short circle branch");
         assert!(range[0].abs() < 1.0e-12);
         assert!((range[1] - end_angle).abs() < 1.0e-12);
         let gap = excess.expect("excess above standard allowance must be reported");
@@ -2027,27 +2021,27 @@ mod tests {
 
         // Both arcs fit.
         let both_fit = make_box([0.0, 0.0, 0.0], [10.0, 5.0, 0.1], 12.0);
-        assert!(unambiguous_box_ellipse_range(&ellipse, ends, &[both_fit]).is_none());
+        assert!(unambiguous_box_conic_range(&ellipse, ends, &[both_fit]).is_none());
 
         // Both arcs miss by more than min(0.05 * minor_radius, 0.5 mm) = 0.25 mm.
         let both_miss = make_box([5.0, 2.5, 0.0], [4.7, 2.2, 0.1], 6.0);
-        assert!(unambiguous_box_ellipse_range(&ellipse, ends, &[both_miss]).is_none());
+        assert!(unambiguous_box_conic_range(&ellipse, ends, &[both_miss]).is_none());
 
         // Short arc misses by 0.05 mm; complement misses by 0.40 mm (< 10 * 0.05 mm).
         let under_ratio = make_box([-0.025, 0.2, 0.0], [9.975, 4.8, 0.1], 12.0);
-        assert!(unambiguous_box_ellipse_range(&ellipse, ends, &[under_ratio]).is_none());
+        assert!(unambiguous_box_conic_range(&ellipse, ends, &[under_ratio]).is_none());
 
         // Short arc misses by 0.10 mm (<= 0.25 mm); complement misses by 5.0 mm.
         let excess_box = make_box([5.0, 2.45, 0.0], [5.0, 2.45, 0.1], 6.0);
         let (range, excess) =
-            unambiguous_box_ellipse_range(&ellipse, ends, &[excess_box]).expect("short arc");
+            unambiguous_box_conic_range(&ellipse, ends, &[excess_box]).expect("short arc");
         assert!(range[0].abs() < 1.0e-12);
         assert!((range[1] - std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
         assert!((excess.expect("reported raw excess") - 0.1).abs() < 1.0e-12);
 
         // One box separates the arcs cleanly and a second ties at zero.
         let box_pos = make_box([5.0, 2.5, 0.0], [5.0, 2.5, 0.1], 6.0);
-        let (range, excess) = unambiguous_box_ellipse_range(&ellipse, ends, &[box_pos, both_fit])
+        let (range, excess) = unambiguous_box_conic_range(&ellipse, ends, &[box_pos, both_fit])
             .expect("short arc wins overall");
         assert!(range[0].abs() < 1.0e-12);
         assert!((range[1] - std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
@@ -2059,9 +2053,9 @@ mod tests {
         use cadmpeg_ir::document::CadIr;
         use cadmpeg_ir::geometry::{Curve, Surface};
         use cadmpeg_ir::ids::{CurveId, EdgeId, SurfaceId};
+        use cadmpeg_ir::scalar::FinitePoint3;
         use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength};
         use cadmpeg_ir::topology::{Edge, EdgeCarrier};
-        use cadmpeg_ir::units::FinitePoint3;
 
         let radius = 10.0_f64;
         let sqrt3 = 3.0_f64.sqrt();
@@ -2251,12 +2245,12 @@ mod tests {
             VertexId,
         };
         use cadmpeg_ir::math::Point2;
+        use cadmpeg_ir::scalar::FinitePoint3;
+        use cadmpeg_ir::scalar::FiniteVector;
         use cadmpeg_ir::topology::{
             Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing,
             PcurveUse, Point, Sense, Vertex,
         };
-        use cadmpeg_ir::units::FinitePoint3;
-        use cadmpeg_ir::units::FiniteVector;
         use cadmpeg_ir::Exactness;
 
         fn add_circle(ir: &mut CadIr, idx: usize, z: f64, r: f64) -> CurveId {
@@ -2496,7 +2490,11 @@ mod tests {
                       sampled: &BTreeSet<EdgeId>,
                       annotations: &mut AnnotationBuilder<_>,
                       refusal: &mut crate::nurbs::LaneRefusals| {
-            repair_ir_revolution_winding(&ctx, ir, &places, &[], sampled, annotations, refusal)
+            let bounds = StatedBounds {
+                families: &crate::face_family::FaceFamilies::default(),
+                of_rows: &[],
+            };
+            repair_ir_revolution_winding(&ctx, ir, &places, &bounds, sampled, annotations, refusal)
                 .expect("winding repair succeeds")
         };
         let kept = repair(&mut ir, &sampled, &mut annotations, &mut refusal);
@@ -2546,6 +2544,194 @@ mod tests {
                     .get(&cadmpeg_ir::field_name!("geometry"))
                     .copied()),
             Some(Exactness::Derived)
+        );
+    }
+
+    #[test]
+    fn overlapping_circle_arc_on_sphere_is_cleared_in_recovered() {
+        use cadmpeg_ir::document::CadIr;
+        use cadmpeg_ir::geometry::analytic::SphereSurface;
+        use cadmpeg_ir::geometry::{Curve, Surface};
+        use cadmpeg_ir::ids::{CurveId, EdgeId, SurfaceId};
+        use cadmpeg_ir::scalar::FinitePoint3;
+        use cadmpeg_ir::topology::{Edge, EdgeCarrier};
+
+        let radius = 5.0_f64;
+        let p0 = Point3::new(radius, 0.0, 0.0);
+        let p1 = Point3::new(0.0, radius, 0.0);
+        let p2 = Point3::new(-radius, 0.0, 0.0);
+        let points = [p0, p1, p2];
+
+        let mut ir = CadIr::empty();
+        let surf_id = SurfaceId::mint("catia:test:sphere#0").expect("surf");
+        let sphere = SphereSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            radius,
+        )
+        .expect("sphere");
+        ir.geometry.surfaces.push(Surface::new(
+            surf_id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere)),
+        ));
+        let equator = CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            radius,
+        )
+        .expect("equator");
+        let c0 = CurveId::mint("catia:test:circle#0").expect("c0");
+        let c1 = CurveId::mint("catia:test:circle#1").expect("c1");
+        let c2 = CurveId::mint("catia:test:circle#2").expect("c2");
+        for cid in [&c0, &c1, &c2] {
+            ir.geometry.curves.push(Curve::new(
+                cid.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Circle(equator)),
+            ));
+        }
+        // Edge 0 spans [0, PI] (from p0 to p2 via p1), overlapping edge 1's endpoint p1.
+        ir.geometry.edges.push(Edge::new(
+            EdgeId::mint("catia:test:edge#0").expect("e0"),
+            EdgeCarrier::new(Some(c0), Some([0.0, PI])).expect("carrier0"),
+        ));
+        ir.geometry.edges.push(Edge::new(
+            EdgeId::mint("catia:test:edge#1").expect("e1"),
+            EdgeCarrier::new(Some(c1), Some([std::f64::consts::FRAC_PI_2, PI])).expect("carrier1"),
+        ));
+        ir.geometry.edges.push(Edge::new(
+            EdgeId::mint("catia:test:edge#2").expect("e2"),
+            EdgeCarrier::new(Some(c2), Some([0.0, std::f64::consts::FRAC_PI_2])).expect("carrier2"),
+        ));
+
+        let bindings = [(surf_id.clone(), false, 0)];
+        let surface_indices = HashMap::from([(surf_id, 0)]);
+        let curve_indices = ir
+            .geometry
+            .curves
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (c.id.clone(), i))
+            .collect();
+        let supports: Vec<_> = (0..3)
+            .map(|i| StandardCurveSupport {
+                pos: i,
+                tag: u32::try_from(i + 1).expect("small tag"),
+                faces: [0, 0],
+                geometry: StandardCurveGeometry::Circle {
+                    center: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("finite"),
+                    radius: cadmpeg_ir::scalar::PositiveLength::new(radius).expect("positive"),
+                },
+            })
+            .collect();
+        let edge_vertices = [[0, 2], [2, 1], [1, 0]];
+        let topology = StandardTopology::new(
+            &[vec![vec![(0, false), (1, false), (2, false)]]],
+            edge_vertices.to_vec(),
+            points
+                .iter()
+                .map(|&p| FinitePoint3::new(p).expect("finite"))
+                .collect(),
+        )
+        .expect("topology");
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let recovered = ranges(
+            &ctx,
+            &CylindricalArcInputs {
+                ir: &ir,
+                bindings: &bindings,
+                surface_indices: &surface_indices,
+                curve_indices: &curve_indices,
+                supports: &supports,
+                face_bounds: &[None],
+                topology: &topology,
+                sampled: &[false; 3],
+            },
+            |row| edge_vertices[row].map(|v| points[v]),
+            |v| points[v],
+        )
+        .expect("ranges succeed");
+        assert_eq!(recovered.get(&0), Some(&None));
+    }
+
+    #[test]
+    fn tilted_large_radius_circle_is_not_flattened_to_plane_pcurve() {
+        let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .expect("plane"),
+        ));
+        let tilt = 0.0019_f64;
+        let circle = CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, tilt.sin(), tilt.cos()),
+            Vector3::new(1.0, 0.0, 0.0),
+            500.0,
+        )
+        .expect("tilted circle");
+        let mut refusal = crate::nurbs::LaneRefusals::new();
+        assert!(super::rebuild_flipped_planar_circle_pcurve(
+            &plane,
+            &circle,
+            [0.0, 1.0],
+            &mut refusal
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn single_face_box_settles_antipodal_semicircle_pair() {
+        let make_circle = |z: f64| {
+            CircleCurve::try_new(
+                Point3::new(0.0, 0.0, z),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                1.0,
+            )
+            .expect("circle")
+        };
+        let c0 = make_circle(0.0);
+        let c1 = make_circle(0.0);
+        let ends = [Point3::new(1.0, 0.0, 0.0), Point3::new(-1.0, 0.0, 0.0)];
+        let make_support = |pos: usize, faces: [usize; 2]| StandardCurveSupport {
+            pos,
+            tag: u32::try_from(pos + 1).expect("small tag"),
+            faces,
+            geometry: StandardCurveGeometry::Circle {
+                center: cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                    .expect("finite"),
+                radius: cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("positive"),
+            },
+        };
+        let supports = [make_support(0, [0, 1]), make_support(1, [0, 2])];
+        let neg_box = StandardFaceBounds {
+            aabb_center: [0.0, -1.0, 0.0]
+                .map(|v| cadmpeg_ir::scalar::FiniteReal::new(v).expect("finite")),
+            aabb_half_extents: [1.0, 0.5, 1.0]
+                .map(|v| cadmpeg_ir::scalar::NonNegativeLength::new(v).expect("nonneg")),
+            sphere_center: [0.0, 0.0, 0.0]
+                .map(|v| cadmpeg_ir::scalar::FiniteReal::new(v).expect("finite")),
+            sphere_radius: cadmpeg_ir::scalar::NonNegativeLength::new(1.0).expect("nonneg"),
+        };
+        let face_bounds = [None, None, Some(neg_box)];
+        let assignment = super::assign_antipodal_semicircle_pair(
+            0,
+            (0, &c0, ends),
+            (1, &c1, ends),
+            &supports,
+            &face_bounds,
+        )
+        .expect("assignment");
+        assert!(!assignment.inferred, "single face box must settle the pair");
+        let mid = 0.5 * (assignment.ranges[1][0] + assignment.ranges[1][1]);
+        assert!(
+            mid.sin() < 0.0,
+            "second arc must pass through negative y, got {:?}",
+            assignment.ranges[1]
         );
     }
 }

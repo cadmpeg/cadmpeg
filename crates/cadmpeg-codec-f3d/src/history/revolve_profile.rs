@@ -6,7 +6,7 @@
 //! the side of the axis on which the boundary of the face lies directs the
 //! axis.
 
-use std::collections::HashMap;
+use crate::design::scope_histories::ScopeHistories;
 
 use cadmpeg_ir::math::{Point3, Vector3};
 
@@ -21,7 +21,7 @@ const EPS_SAME_NORMAL: f64 = 1.0e-9;
 
 pub(crate) fn orient_face_profiles(
     revolutions: &mut [Revolution<'_>],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &ScopeHistories,
     histories: &[AsmHistory],
     tolerances: (f64, f64),
 ) {
@@ -41,7 +41,7 @@ pub(crate) fn orient_face_profiles(
         let axis = (axis.origin.get(), *axis.direction.as_raw());
         let Some(state) = super::face_selections::scope_selection_state(
             revolution.scope,
-            scope_histories,
+            scope_histories.of(&revolution.scope.id),
             histories,
             |_, _| false,
         ) else {
@@ -79,7 +79,12 @@ fn against(
         let outward = topology.outward_normal(*slot)?.unit()?;
         match normal {
             None => normal = Some(outward),
-            Some(held) if 1.0 - held.dot(outward) <= EPS_SAME_NORMAL => {}
+            Some(held)
+                if crate::design::face_resolve::parallel_vectors(
+                    held,
+                    outward,
+                    EPS_SAME_NORMAL,
+                ) == Some(cadmpeg_ir::topology::Sense::Forward) => {}
             Some(_) => return None,
         }
         points.extend(face_points.stated(*slot));

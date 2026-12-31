@@ -184,25 +184,6 @@ deliberate transfer boundary from an unsupported promoted rule when the
 silence, ground, and reopening condition exist only implicitly in prose and
 code.
 
-### QA-12. Earth-anchor unset-zero witness
-
-**Question.** Which test fails when the earth-anchor unset-zero cutoff
-(`2348834428`, `opennurbs_3dm_settings.cpp:4535-4546`) chooses the wrong branch?
-
-**Known.** Synthetic boundary tests now cover the archive-60 minor-0
-dimension-style arrow-block UUID cutoff (`2348833437`), the archive-60
-packed-`2.0` material form and cutoff (`2348833910`), valid OpenNURBS writer
-versions across written archive versions 50/60/70/80, trimless legacy major-2
-Brep edges, the Brep solid-cache cutoff (`200210020` vs `200210019`), and
-malformed-first duplicate gradient userdata. No test covers a zero-valued
-earth anchor at or below `2348834428` because `settings.rs`
-(`parse_earth_anchor`) does not admit earth-anchor coordinates into neutral or
-native data.
-
-**Need.** When earth-anchor coordinates enter typed admission, add a witness
-at `2348834428` and `2348834429` asserting that the unset-zero reset applies
-only at or below `2348834428`.
-
 ### PC-01. Polycurve endpoints moved to an invented midpoint
 
 **Question.** What neutral geometry can transfer from an `ON_PolyCurve` whose
@@ -210,7 +191,7 @@ adjacent child endpoints do not agree?
 
 **Known.** `rhino_3dm.md` §12.6 states that the source validity rule rejects a
 gap between adjacent children. The same section defines a CADIR midpoint
-repair. `crates/cadmpeg-codec-rhino/src/curves.rs:1505-1571` computes the midpoint
+repair. `crates/cadmpeg-codec-rhino/src/nurbs_join.rs:137-206` computes the midpoint
 of every unequal adjacent endpoint pair, replaces the last control point of the
 preceding segment and the first control point of the next segment with that
 midpoint, and reports the distance moved. The joined neutral NURBS therefore
@@ -247,7 +228,7 @@ error in a successful report.
 **Question.** What parity evidence does the ignored OpenNURBS object-walk gate
 provide for the transfer floor?
 
-**Known.** `integration_tests.rs:1688-1690` marks
+**Known.** `integration_tests.rs:1093-1094` marks
 `opennurbs_object_walk_and_transfer_floor` with `#[ignore = "requires
 OPENNURBS_ROOT and an openNURBS example_read executable"]`. The gate needs
 `OPENNURBS_ROOT` with a built `example_read` binary, 153 example files, and
@@ -258,24 +239,6 @@ Ignored tests stay out of the normal fast suite, so routine verification misses 
 **Need.** A regularly executed parity witness: either run the ignored gate in
 an environment with its prerequisites and record the outcome, or check in a
 runnable witness set with the same totals so the fast suite covers the floor.
-
-### TP-01. Decoder output fails geometric-consistency validation
-
-**Question.** Which topology and geometry can the decoder return as a
-successful Rhino decode?
-
-**Known.** `decode::stage_brep` builds the draft of each Brep, also of a V1
-one. It does not test geometric consistency. Returned models can fail final
-geometric consistency: edge curves miss their
-declared vertex positions, and pcurves mapped through their face surfaces miss
-the same vertices. The observed displacement reaches `190.716486` model
-units. The same defect is present in archive-2 and current class-table Breps,
-so it is not confined to V1 framing.
-
-**Need.** Every Brep transfer path must establish edge/vertex and
-pcurve/surface consistency before commit. A failing candidate must remain
-opaque or retain only independently valid carriers; a successful decode must
-pass the same geometric checks used by `cadmpeg check`.
 
 ### OF-01. V1 settings records with no typed reading
 
@@ -340,8 +303,8 @@ is a member of an instance definition is retained and charges
 **Question.** How can Rhino quadrilateral and n-gon face identity survive in
 neutral tessellation?
 
-**Known.** `mesh.rs:549` triangulates faces into a flat triangle list (`triangulate_faces` at `mesh.rs:707`), and
-`decode.rs:3365-3428` (`commit_mesh`) reports every quad through
+**Known.** `mesh.rs:510` triangulates faces into a flat triangle list (`triangulate_faces` at `mesh.rs:674`), and
+`decode.rs:3080` (`commit_mesh`) reports every quad through
 `mesh.quad-topology-triangulated` and every n-gon through
 `mesh.ngon-grouping-dropped`. A mesh with many quads produces one loss per
 mesh and no machine-readable relation from the emitted triangles back to the
@@ -403,10 +366,10 @@ definition, or definition member cannot be expanded?
 **Known.** Under proper rigid transforms, instance expansion preserves
 revolution, axis-revolution, sum, and extrusion procedural surfaces
 (`place_procedural_surface` in `decode.rs`) and removes links to dropped
-procedural carriers via `drop_expansion_links` (`decode.rs:1652`, `2087`).
+procedural carriers via `drop_expansion_links` (`decode.rs:1545`, `1955`).
 Remaining instance diagnostics cover non-rigid or non-affine transforms, other
 procedural constructions, missing definitions, and undecoded definition
-members. `decode.rs:2408-2416` then leaves retained instance-reference records
+members. `decode.rs:2274` then leaves retained instance-reference records
 in `object.family-not-transferred`. The document can lose occurrence structure
 even when the definition and exact untransformed carriers remain available.
 
@@ -420,13 +383,15 @@ relationship.
 **Question.** What validation work may one object commit perform as the Rhino
 model grows?
 
-**Known.** `decode.rs:637` calls `try_admit_append`, which uses
+**Known.** `decode.rs` calls `try_admit_append`, which uses
 `AdmittedState` (`crates/cadmpeg-check/src/validate/admit/incremental.rs`) with
 hashed identity lookup (`FastBuildHasher`) to validate independent appended
-graphs without re-validating the accumulated document. History records also
+graphs without re-validating the accumulated document. Modern and V1 Brep
+commits validate each staged Brep against `DRAFT_CORE` via `admit_brep_draft`
+before commit. History records also
 bypass full-model re-validation by writing directly into the document.
 When an appended graph shares neutral references or touches dirty native
-unknowns or annotations, `incremental.rs:177` still falls back to combined
+unknowns or annotations, `incremental.rs` still falls back to combined
 `admit_with_annotations` over the restored candidate. The previously recorded
 timing (for an archive of 69 object records, 27 decoded: 8.36 seconds full
 check, 0.02 seconds container-only, 4.7 seconds emitted 49 MiB CADIR) predates

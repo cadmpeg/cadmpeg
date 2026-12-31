@@ -248,7 +248,7 @@ fn forward_reverse_repeated_and_sibling_branches_match_independent_resolution() 
             1,
             StateBase::Evaluation(id("evaluation", 10)),
             StateDelta {
-                records: crate::document::Topology {
+                records: crate::brep::Topology {
                     bodies: vec![body(20_001, Some("branch-a"))],
                     ..Default::default()
                 },
@@ -262,7 +262,7 @@ fn forward_reverse_repeated_and_sibling_branches_match_independent_resolution() 
             1,
             StateBase::Evaluation(id("evaluation", 10)),
             StateDelta {
-                records: crate::document::Topology {
+                records: crate::brep::Topology {
                     bodies: vec![body(20_002, Some("branch-b"))],
                     ..Default::default()
                 },
@@ -385,6 +385,23 @@ fn scaling_counters_grow_with_unique_ancestry_not_sum_of_ancestry_lengths() {
 }
 
 #[test]
+fn a_session_applies_each_delta_of_a_long_chain_once_for_all_its_positions() {
+    let n = 120_u32;
+    let ir = chain_document(n, true, 10);
+    let limits = ResourceLimits::default();
+    let scope = id("definition", 1);
+    let mut session = ir.evaluation_resolver();
+    for key in 1..=n {
+        let at = position(key + 1);
+        let found = session.usable_state_at(&scope, None, [&at], &limits);
+        assert_eq!(found, ir.usable_state_at(&scope, None, [&at], &limits));
+        let (evaluation, _) = found.expect("no ceiling").expect("a usable state");
+        assert_eq!(evaluation.id, id("evaluation", key));
+    }
+    assert_eq!(session.stats().applied_deltas, usize::try_from(n).unwrap());
+}
+
+#[test]
 fn hashed_identities_scale_with_base_plus_deltas_when_modifying_large_arena() {
     let base_bodies = 200_u32;
     let chain_len = 80_u32;
@@ -487,7 +504,7 @@ fn duplicate_ids_preserve_first_match_semantics() {
         1,
         StateBase::Empty,
         StateDelta {
-            records: crate::document::Topology {
+            records: crate::brep::Topology {
                 bodies: vec![body(1, Some("first"))],
                 ..Default::default()
             },
@@ -499,7 +516,7 @@ fn duplicate_ids_preserve_first_match_semantics() {
         2,
         StateBase::Empty,
         StateDelta {
-            records: crate::document::Topology {
+            records: crate::brep::Topology {
                 bodies: vec![body(99, Some("second"))],
                 ..Default::default()
             },
@@ -709,7 +726,7 @@ fn resolve_with_parent_advances_incrementally_and_preserves_scope_and_limits() {
         9,
         StateBase::Evaluation(id("evaluation", 30)),
         StateDelta {
-            records: crate::document::Topology {
+            records: crate::brep::Topology {
                 bodies: vec![body(50_001, Some("unowned-body"))],
                 ..Default::default()
             },

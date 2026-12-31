@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::scope_histories::ScopeHistories;
+use crate::design::scope_members::Operands;
 use crate::test_support::stream_sketch_curve;
 
 use super::{
@@ -16,7 +18,7 @@ use crate::design::sketches::{
     SpatialSketchEntityUse, SpatialSketchGeometry, SpatialSketchProfile,
 };
 use crate::record_ids::{neutral_sketch_id, neutral_spatial_sketch_id};
-use cadmpeg_f3d_native::ids::{neutral_sketch_curve_id, neutral_spatial_sketch_curve_id};
+use cadmpeg_f3d_native::ids::neutral_sketch_curve_id;
 use cadmpeg_f3d_native::records::{
     sketch_geometry::SketchCurveIdentity,
     sketch_placement::DesignSketchPlacement,
@@ -36,14 +38,17 @@ use cadmpeg_f3d_native::records::{
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use selection_fixtures::{bind_sketch_profiles, circle_region_scope, loop_selection};
 
+mod absent_sketch_faces;
+mod beside_splines;
 mod coincident_losses;
 mod counted_regions;
 mod crossing_loops;
 mod fast_index_and_lpt;
+mod historical_selection_rules;
 mod later_curve_boundary;
 mod loft_section_faces;
 mod loft_sketch_profile_binding;
@@ -54,11 +59,14 @@ mod revolve_rings;
 mod section_bindings;
 pub(super) mod selection_fixtures;
 mod spatial_transition;
+mod sweep_curve_selections;
+mod sweep_spatial_sections;
+mod turned_bodies;
 mod typed_regions;
 mod unnamed_split;
 mod unprofiled_curves;
 
-fn group() -> DesignConstructionOperandGroup {
+pub(super) fn group() -> DesignConstructionOperandGroup {
     DesignConstructionOperandGroup::try_from(
         cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroupDraft {
             paired_class_tag: "277".to_owned().try_into().unwrap(),
@@ -155,9 +163,9 @@ pub(super) fn placement() -> DesignSketchPlacement {
 }
 
 /// The histories of a document that binds no scope to one of them.
-fn no_scope_histories() -> &'static HashMap<String, String> {
-    static NONE: std::sync::LazyLock<HashMap<String, String>> =
-        std::sync::LazyLock::new(HashMap::new);
+fn no_scope_histories() -> &'static ScopeHistories {
+    static NONE: std::sync::LazyLock<ScopeHistories> =
+        std::sync::LazyLock::new(ScopeHistories::default);
     &NONE
 }
 
@@ -176,7 +184,7 @@ fn planar_resolution<'a>(
         angular_tolerance: 1.0e-9,
         paths: EntitySelectionPathResolution {
             profile_curves: &[],
-            operands,
+            operands: Operands::held(operands),
             placements,
             curve_identities,
             sketches,
@@ -209,7 +217,7 @@ fn spatial_line(
     end: Point3,
 ) -> SpatialSketchEntity {
     SpatialSketchEntity::new(
-        neutral_spatial_sketch_curve_id(sketch, primary_id, 0),
+        neutral_sketch_curve_id(sketch, primary_id, 0),
         sketch.clone(),
         SpatialSketchGeometry::line(start, end).unwrap(),
     )
@@ -226,7 +234,7 @@ fn spatial_profile(
         primary_ids
             .iter()
             .map(|primary_id| SpatialSketchEntityUse {
-                entity: neutral_spatial_sketch_curve_id(sketch, *primary_id, 0),
+                entity: neutral_sketch_curve_id(sketch, *primary_id, 0),
                 reversed: false,
             })
             .collect(),
@@ -309,7 +317,7 @@ fn spatial_extrude_profile_uses_persistent_curve_member_without_history() {
         )
         .unwrap();
         let profile_work = ProfileGeometryWork::new();
-        let scope_histories = HashMap::new();
+        let scope_histories = ScopeHistories::default();
         let resolution = ExtrudeProfileResolution {
             entities: &[],
             spatial_sketches: &[],
@@ -413,7 +421,7 @@ fn loft_spatial_profile_regions_collapse_coincident_curve_revisions() {
         stream_sketch_curve(31, 200, 0),
         stream_sketch_curve(32, 201, 0),
     ];
-    let entity_id = |primary| neutral_spatial_sketch_curve_id(&sketch_id, primary, 0);
+    let entity_id = |primary| neutral_sketch_curve_id(&sketch_id, primary, 0);
     let circle = |primary, radius, normal| {
         SpatialSketchEntity::new(
             entity_id(primary),
@@ -517,12 +525,12 @@ fn loft_spatial_profile_regions_collapse_coincident_curve_revisions() {
     let resolution = SketchProfileResolution {
         entities: &[],
         histories: &[],
-        scope_histories: &HashMap::new(),
+        scope_histories: &ScopeHistories::default(),
         linear_tolerance: 1.0e-7,
         angular_tolerance: 1.0e-9,
         paths: EntitySelectionPathResolution {
             profile_curves: &[],
-            operands: &[],
+            operands: Operands::held(&[]),
             placements: &placements,
             curve_identities: &curves,
             sketches: &[],
@@ -605,7 +613,7 @@ fn loft_spatial_profile_regions_collapse_coincident_curve_revisions() {
     else {
         panic!("unexpected branch")
     };
-    *center = cadmpeg_ir::units::FinitePoint3::new(Point3 {
+    *center = cadmpeg_ir::scalar::FinitePoint3::new(Point3 {
         x: 0.1,
         ..center.get()
     })
@@ -762,7 +770,7 @@ fn entity_selection_profile_requires_unique_profile_membership() {
     let operands = [operand(10, 0, 100), operand(11, 1, 200)];
     let resolution = EntitySelectionPathResolution {
         profile_curves: &[],
-        operands: &operands,
+        operands: Operands::held(&operands),
         placements: std::slice::from_ref(&placement),
         curve_identities: &curves,
         sketches: &sketches,
@@ -784,7 +792,7 @@ fn entity_selection_profile_requires_unique_profile_membership() {
     });
     let ambiguous_resolution = EntitySelectionPathResolution {
         profile_curves: &[],
-        operands: &operands,
+        operands: Operands::held(&operands),
         placements: std::slice::from_ref(&placement),
         curve_identities: &curves,
         sketches: &sketches,

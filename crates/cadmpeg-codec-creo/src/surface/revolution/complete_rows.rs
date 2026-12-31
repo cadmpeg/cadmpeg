@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Complete cone, torus, and sphere rows: limits, corners, frame, and suffix.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::super::{
     ApexConeHalfAngle, InlineSurfaceBody, InlineSurfaceCarrier, InlineType26MinorRadius,
     PositionalConeFrame, PositionalTorusFrame, SurfaceKind, SurfaceParameterRecord,
@@ -34,45 +36,20 @@ struct Frame {
 }
 
 fn constant(selector: u8) -> Option<f64> {
-    use std::f64::consts::{FRAC_PI_2, PI, TAU};
-    Some(match selector {
-        0x04 => 1.0_f64.next_down(),
-        0x05 => -1.0_f64.next_down(),
-        0x0b => 0.06,
-        0x0c => 0.1,
-        0x0d => 0.25,
-        0x0e => 0.5,
-        0x0f => 1.0,
-        0x10 => -1.0,
-        0x11 => PI,
-        0x12 => FRAC_PI_2,
-        0x13 => TAU,
-        0x14 => 3.0 * FRAC_PI_2,
-        0x15 => -PI,
-        0x16 => -FRAC_PI_2,
-        0x17 => -TAU,
-        _ => return None,
-    })
+    matches!(selector, 0x04..=0x05 | 0x0b..=0x17)
+        .then(|| scalar::named_constant(selector))
+        .flatten()
 }
 
 fn token(view: &mut View<'_>, previous: Option<f64>) -> Option<(f64, usize)> {
     let head = view.u8()?;
     let value = match head {
-        0xe4..=0xe6 => return Some((previous?, usize::from(head - 0xe3))),
-        0x00..=0x02 => {
-            let mut raw = constant(view.u8()?)?.to_be_bytes();
-            let low = usize::from(head) + 1;
-            raw.get_mut(8_usize.checked_sub(low)?..)?
-                .copy_from_slice(view.take(low)?);
-            // endian-exception: reconstructed-scalar
-            f64::from_be_bytes(raw)
+        0xe4..=0xe6 => {
+            let at = view.read_len().checked_sub(1)?;
+            let (count, _) = psb::repeat_run(view.window(), at, |_, _| None)?;
+            return Some((previous?, count));
         }
-        0xa4 => {
-            let mut raw = [0xbf, 0xc0, 0, 0, 0, 0, 0, 0];
-            raw[2..].copy_from_slice(view.take(6)?);
-            // endian-exception: reconstructed-scalar
-            f64::from_be_bytes(raw)
-        }
+        0x00..=0x02 => scalar::replaced_constant(head, view, constant)?,
         _ => match constant(head) {
             Some(value) => value,
             None => crate::scalar::frame_scalar(head, view)?,
@@ -84,14 +61,12 @@ fn token(view: &mut View<'_>, previous: Option<f64>) -> Option<(f64, usize)> {
 fn slots<const N: usize>(view: &mut View<'_>) -> Option<[f64; N]> {
     let mut values = [0.0; N];
     let mut slot = 0_usize;
-    let mut previous = None;
-    while slot < N {
+    let mut cursor = view.read_len();
+    scalar::fill_scalar_runs(&mut values, &mut slot, &mut cursor, N, |at, previous| {
+        view.seek(at)?;
         let (value, count) = token(view, previous)?;
-        let next = slot.checked_add(count)?;
-        values.get_mut(slot..next)?.fill(value);
-        previous = Some(value);
-        slot = next;
-    }
+        Some((value, count, view.read_len()))
+    })?;
     Some(values)
 }
 
@@ -102,16 +77,6 @@ fn run<const N: usize>(body: &[u8], offset: usize) -> Option<([f64; N], usize)> 
     Some((values, view.read_len()))
 }
 
-fn skip_optional_ref(body: &[u8], offset: usize) -> Option<usize> {
-    if body.get(offset) == Some(&psb::token::ENTITY_REF) {
-        psb::reference_id(body, offset.checked_add(1)?)
-            .ok()
-            .map(|(_, end)| end)
-    } else {
-        Some(offset)
-    }
-}
-
 fn read_envelope(body: &[u8]) -> Option<(Envelope, usize)> {
     let ([u0, v0, u1, v1, x0, y0, z0, x1, y1, z1], end) = run::<10>(body, 0)?;
     let envelope = Envelope {
@@ -119,7 +84,28 @@ fn read_envelope(body: &[u8]) -> Option<(Envelope, usize)> {
         upper: [u1, v1],
         corners: [[x0, y0, z0], [x1, y1, z1]],
     };
-    Some((envelope, skip_optional_ref(body, end)?))
+    Some((envelope, psb::skip_entity_ref(body, end)?))
+}
+
+/// The length of an envelope that a prototype record of its own family follows.
+pub(in crate::surface) fn envelope_len_before_prototype(
+    kind: SurfaceKind,
+    body: &[u8],
+) -> Option<usize> {
+    let labels: &[&[u8]] = match kind {
+        SurfaceKind::Cone => &[b"\xe0\x00srf_prim_ptr(cone)\0"],
+        SurfaceKind::TorusOrSphere => &[
+            b"\xe0\x00srf_prim_ptr(torus)\0",
+            b"\xe0\x00srf_prim_ptr(sphere)\0",
+        ],
+        _ => return None,
+    };
+    let (_, end) = read_envelope(body)?;
+    let record = body.get(end..)?;
+    labels
+        .iter()
+        .any(|label| record.starts_with(label))
+        .then_some(end)
 }
 
 fn read_frame(body: &[u8], offset: usize) -> Option<(Frame, usize)> {
@@ -159,24 +145,6 @@ fn torus_suffix(major: f64, minor: f64) -> Option<Suffix> {
     (major >= 0.0 && minor > 0.0).then_some(Suffix::Torus { major, minor })
 }
 
-fn angles_inside(interval: [f64; 2], candidate: f64) -> [Option<f64>; 4] {
-    let [lower, upper] = interval;
-    let lift = |angle: f64| {
-        let lifted = lower + (angle - lower).rem_euclid(std::f64::consts::TAU);
-        (lifted <= upper + EPS_INLINE_WITNESS).then_some(lifted)
-    };
-    [
-        Some(lower),
-        Some(upper),
-        lift(candidate),
-        lift(candidate + std::f64::consts::PI),
-    ]
-}
-
-fn angular_span_valid(lower: f64, upper: f64) -> bool {
-    upper > lower && upper - lower <= std::f64::consts::TAU + EPS_INLINE_WITNESS
-}
-
 fn coordinate_extent(
     envelope: &Envelope,
     frame: &Frame,
@@ -197,10 +165,7 @@ fn coordinate_extent(
         low = low.min(value);
         high = high.max(value);
     };
-    for u in angles_inside([u0, u1], transverse.atan2(reference))
-        .into_iter()
-        .flatten()
-    {
+    for u in super::super::arc_extreme_angles(reference, transverse, [u0, u1]) {
         let radial = reference * u.cos() + transverse * u.sin();
         match suffix {
             Suffix::Cone { half_angle } => {
@@ -209,10 +174,7 @@ fn coordinate_extent(
                 }
             }
             Suffix::Torus { major, minor } => {
-                for v in angles_inside([v0, v1], axis.atan2(radial))
-                    .into_iter()
-                    .flatten()
-                {
+                for v in super::super::arc_extreme_angles(radial, axis, [v0, v1]) {
                     include(origin + (major + minor * v.cos()) * radial + minor * v.sin() * axis);
                 }
             }
@@ -234,9 +196,9 @@ fn extent_scale(envelope: &Envelope, frame: &Frame) -> f64 {
 fn reproduces_extent(envelope: &Envelope, frame: &Frame, suffix: Suffix) -> Option<bool> {
     let [u0, v0] = envelope.lower;
     let [u1, v1] = envelope.upper;
-    (angular_span_valid(u0, u1) && v1 > v0).then_some(())?;
+    (super::super::angular_interval_valid([u0, u1]) && v1 > v0).then_some(())?;
     if matches!(suffix, Suffix::Torus { .. }) {
-        angular_span_valid(v0, v1).then_some(())?;
+        super::super::angular_interval_valid([v0, v1]).then_some(())?;
     }
     let [first, second] = envelope.corners;
     let tolerance = EPS_INLINE_WITNESS * extent_scale(envelope, frame);
@@ -245,8 +207,8 @@ fn reproduces_extent(envelope: &Envelope, frame: &Frame, suffix: Suffix) -> Opti
     for (index, (a, b)) in first.into_iter().zip(second).enumerate() {
         let [low, high] = coordinate_extent(envelope, frame, suffix, index)?;
         let on_axis = frame.axis.get(index)?.abs() >= 1.0 - super::super::EPS_INLINE_FRAME;
-        for excess in [a.min(b) - low, high - a.max(b)] {
-            (excess >= -tolerance).then_some(())?;
+        let stored = [a.min(b), a.max(b)];
+        for excess in super::super::box_interval_excess(stored, [low, high], tolerance)? {
             let shortened = excess > tolerance;
             inside = inside.checked_add(usize::from(shortened))?;
             inside_on_axis |= shortened && on_axis;
@@ -321,6 +283,7 @@ pub(in crate::surface) fn inline_body(kind: SurfaceKind, body: &[u8]) -> Option<
         rotation_cylinder: false,
         type26_minor_radius,
         withheld_cone_origin_start: None,
+        ruled: None,
     })
 }
 

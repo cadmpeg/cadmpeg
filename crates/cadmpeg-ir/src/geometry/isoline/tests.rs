@@ -102,7 +102,7 @@ fn an_isocurve_has_the_points_of_its_surface() {
                         SurfaceParameterAxis::V => (t, at),
                     };
                     let admission = EvaluationAdmission::Standard;
-                    let expected = decode::surface_point_solved(admission, &surface, u, v)
+                    let expected = decode::surface_point(admission, &surface, u, v)
                         .expect("surface point")
                         .get();
                     let point = decode::curve_point(admission, &geometry, curve.parameter(t))

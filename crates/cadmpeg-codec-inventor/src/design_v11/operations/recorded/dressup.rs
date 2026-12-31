@@ -7,12 +7,13 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{kinds, Construction};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::ops::{body as body_ops, dressup as new};
 use cadmpeg_ir::design::options::{Boolean, NativeOption, SheetOutput, Solidify, Thickness};
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3};
 use cadmpeg_ir::scalar::{Length, PositiveLength, SlopeAngle};
-use cadmpeg_ir::units::UnitVector3;
-use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
 
 use crate::feature::operation::operands::{
     ChamferSize, EdgeRead, FaceRead, FilletSet, Hole, HoleEnd, HoleHead, UnreadChamfer,
@@ -222,10 +223,10 @@ pub(super) fn shell(
 pub(super) fn thicken(
     faces: &FaceRead,
     thickness: PositiveLength,
-    controls: Option<(u16, u16)>,
+    controls: Option<(Option<u16>, u16)>,
 ) -> Projected<FeatureOperation> {
     Ok(FeatureOperation::Thicken(Box::new(new::Thicken {
-        thickness: Some(match controls.map(|c| c.0) {
+        thickness: Some(match controls.and_then(|c| c.0) {
             Some(2) => Thickness::Symmetric(Dimension::Literal(thickness)),
             Some(side) => Thickness::OneSide {
                 value: Some(Dimension::Literal(thickness)),
@@ -237,20 +238,11 @@ pub(super) fn thicken(
             },
             None => wall(thickness),
         }),
-        boolean: Some(if controls.is_some_and(|c| c.1 == 1) {
-            cadmpeg_ir::design::options::Boolean::NewBody
-        } else {
-            cadmpeg_ir::design::options::Boolean::Apply {
-                op: if controls.is_some_and(|c| c.1 == 2) {
-                    cadmpeg_ir::design::options::BooleanOp::Cut
-                } else {
-                    cadmpeg_ir::design::options::BooleanOp::Join
-                },
-                targets: Some(cadmpeg_ir::design::options::Targets::unread(
-                    cadmpeg_ir::design::selection::Anchor::Input,
-                )),
-            }
-        }),
+        boolean: Some(super::super::swept::boolean(match controls.map(|c| c.1) {
+            Some(1) => crate::feature::operation::BodyBoolean::NewBody,
+            Some(2) => crate::feature::operation::BodyBoolean::Cut,
+            _ => crate::feature::operation::BodyBoolean::Join,
+        })),
         ..new::Thicken::new(selections::faces(faces)?)
     })))
 }
@@ -302,6 +294,26 @@ pub(super) fn move_faces(
     )))
 }
 
+/// The native options that keep the designation and the class of a thread
+/// with no stored standard, which no size can name.
+fn unsized_thread<'a>(
+    standard: Option<&NonBlankString>,
+    designation: Option<&'a NonBlankString>,
+    class: Option<&'a NonBlankString>,
+) -> impl Iterator<Item = (CodecName, NativeOption)> + 'a {
+    let lost = standard.is_none();
+    [
+        (
+            cadmpeg_ir::codec_name!("inventor:thread_designation"),
+            designation,
+        ),
+        (cadmpeg_ir::codec_name!("inventor:thread_class"), class),
+    ]
+    .into_iter()
+    .filter(move |_| lost)
+    .filter_map(|(key, text)| Some((key, NativeOption::Text(Dimension::Literal(text?.clone())))))
+}
+
 pub(super) fn hole(hole: &Hole) -> Projected<FeatureOperation> {
     let center = |point: &FinitePoint3| Construction::<kinds::Point> {
         resolved: Some(*point),
@@ -331,9 +343,8 @@ pub(super) fn hole(hole: &Hole) -> Projected<FeatureOperation> {
         },
         thread: hole.thread.as_ref().map(|fields| new::ThreadSpec {
             standard: fields.standard.as_ref().map(|standard| new::StandardSize {
-                size: fields.designation.clone().map(Dimension::Literal),
                 class: fields.class.clone(),
-                ..new::StandardSize::new(standard.clone())
+                ..new::StandardSize::sized(standard.clone(), fields.designation.clone())
             }),
             minor_diameter: fields.minor_diameter.map(Dimension::Literal),
             pitch: fields.pitch.map(Dimension::Literal),
@@ -342,6 +353,17 @@ pub(super) fn hole(hole: &Hole) -> Projected<FeatureOperation> {
         targets: Some(cadmpeg_ir::design::options::Targets::unread(
             cadmpeg_ir::design::selection::Anchor::Input,
         )),
+        native_options: hole
+            .thread
+            .iter()
+            .flat_map(|fields| {
+                unsized_thread(
+                    fields.standard.as_ref(),
+                    fields.designation.as_ref(),
+                    fields.class.as_ref(),
+                )
+            })
+            .collect(),
         ..new::Hole::new(
             new::HolePositions::Placed(hole.points.iter().map(center).collect()),
             new::HoleShape::Bore(bore(&hole.head, hole.diameter)),
@@ -399,16 +421,15 @@ pub(super) fn thread(
     standard: Option<&NonBlankString>,
     designation: Option<&NonBlankString>,
 ) -> Projected<FeatureOperation> {
-    Ok(FeatureOperation::Thread(Box::new(new::Thread::new(
-        selections::faces(face)?,
-        new::ThreadSpec {
-            standard: standard.map(|standard| new::StandardSize {
-                size: designation.cloned().map(Dimension::Literal),
-                ..new::StandardSize::new(standard.clone())
-            }),
-            major_diameter: diameter.map(Dimension::Literal),
-            pitch: pitch.map(Dimension::Literal),
-            ..new::ThreadSpec::new()
-        },
-    ))))
+    let spec = new::ThreadSpec {
+        standard: standard
+            .map(|standard| new::StandardSize::sized(standard.clone(), designation.cloned())),
+        major_diameter: diameter.map(Dimension::Literal),
+        pitch: pitch.map(Dimension::Literal),
+        ..new::ThreadSpec::new()
+    };
+    Ok(FeatureOperation::Thread(Box::new(new::Thread {
+        native_options: unsized_thread(standard, designation, None).collect(),
+        ..new::Thread::new(selections::faces(face)?, spec)
+    })))
 }

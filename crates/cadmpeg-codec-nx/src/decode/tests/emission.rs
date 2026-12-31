@@ -15,6 +15,7 @@ use crate::test_support::test_bytes::zlib_compress;
 use crate::test_support::test_deltas::circle_topology_partition_stream;
 use crate::test_support::test_deltas::ellipse_topology_partition_stream;
 use crate::test_support::test_deltas::topology_with_escaped_geometry_envelopes;
+use crate::test_support::test_om::model_section_payload;
 use crate::test_support::test_om::offset_only_indexed_om_section_with_control;
 use crate::test_support::test_prt::prt_with_named_payloads;
 use crate::test_support::test_prt::prt_with_partition;
@@ -22,6 +23,7 @@ use crate::test_support::test_prt::single_part_prt;
 use crate::test_support::test_prt::topology_part_prt;
 use crate::test_support::test_prt::without_footer;
 use crate::test_support::test_streams::external_reference_stream;
+use crate::test_support::test_streams::external_reference_stream_with_strings;
 use crate::test_support::test_streams::pcurve_topology_partition_stream;
 use crate::test_support::test_streams::quarter_disc_topology_partition_stream;
 use crate::test_support::test_streams::shared_region_shells_partition_stream;
@@ -149,7 +151,8 @@ fn closed_null_vertex_edges_on_circles_and_ellipses_run_one_full_turn() {
             .is_some_and(|start| start.as_str().contains("closed-edge")));
         assert_eq!(edge.start(), edge.end());
         assert_eq!(
-            edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+            edge.param_range()
+                .map(cadmpeg_ir::scalar::FiniteVector::get),
             Some([0.0, std::f64::consts::TAU])
         );
         assert_valid_ir(&ir);
@@ -195,7 +198,8 @@ fn closed_null_vertex_edges_on_trimmed_circles_take_no_full_turn() {
     let position = vertex_position(&ir, start);
     assert!(position.x.abs() < 1e-9 && (position.y - 10.0).abs() < 1e-9 && position.z.abs() < 1e-9);
     assert_ne!(
-        edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+        edge.param_range()
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([0.0, std::f64::consts::TAU])
     );
     assert_valid_ir(&ir);
@@ -233,7 +237,8 @@ fn closed_null_vertex_edges_ending_at_a_partner_vertex_take_no_full_turn() {
     let edge = ir.geometry.edges.first().expect("closed edge");
     assert_ne!(edge.start(), edge.end());
     assert_ne!(
-        edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+        edge.param_range()
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([0.0, std::f64::consts::TAU])
     );
     assert_valid_ir(&ir);
@@ -308,7 +313,7 @@ fn decode_retains_topology_owned_point_at_origin() {
         graph
             .get(NodeKind::Point, 11)
             .and_then(cadmpeg_parasolid::xt::topology::Node::point_position)
-            .map(cadmpeg_ir::units::FinitePoint3::get),
+            .map(cadmpeg_ir::scalar::FinitePoint3::get),
         Some(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0))
     );
     let result = decode_prt(prt_with_partition(&stream));
@@ -648,7 +653,7 @@ fn decode_assigns_descending_pcurve_trim_to_the_coedge_use() {
     assert_eq!(
         result.ir().geometry.coedges[0].pcurves[0]
             .parameter_range
-            .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints),
+            .map(cadmpeg_ir::scalar::DirectedParameterRange::endpoints),
         Some([1.0, 0.0])
     );
     assert_valid_ir(result.ir());
@@ -661,7 +666,7 @@ fn decode_omits_surface_curve_missing_tolerance_sentinel() {
     put_f64(
         &mut stream,
         surface_curve + 25,
-        cadmpeg_parasolid::xt::driver::MISSING_TOLERANCE,
+        cadmpeg_parasolid::records::fields::NULL_REAL,
     );
     let result = decode_prt(prt_with_partition(&stream));
 
@@ -1035,7 +1040,7 @@ fn decode_does_not_report_assembly_placements_for_inline_external_metadata() {
 fn decode_reports_external_assembly_boundary_without_inline_geometry() {
     let file = prt_with_named_payloads(&[(
         "/Root/UG_PART/ExternalReferences",
-        external_reference_stream(),
+        external_reference_stream_with_strings(&["assembly.prt", "child.prt", "dir", "load"]),
     )]);
     let result = decode_prt(file);
 
@@ -1053,6 +1058,42 @@ fn decode_reports_external_assembly_boundary_without_inline_geometry() {
         .losses
         .iter()
         .any(|loss| loss.code == NxLossCode::AssemblyOccurrencesUnresolved.kind()));
+}
+
+#[test]
+fn decode_reports_a_part_without_a_body() {
+    use cadmpeg_ir::report::Severity;
+
+    let own_name = || external_reference_stream_with_strings(&["own.prt", "code", "dir", "load"]);
+    let bodyless = decode_prt(prt_with_named_payloads(&[
+        ("/Root/UG_PART/UG_PART", model_section_payload()),
+        ("/Root/UG_PART/ExternalReferences", own_name()),
+    ]));
+    let report = bodyless.report();
+    assert!(report.losses.iter().any(|loss| {
+        loss.code == NxLossCode::PartBodyless.kind() && loss.severity == Severity::Info
+    }));
+    assert!(!report
+        .losses
+        .iter()
+        .any(|loss| loss.severity == Severity::Blocking));
+    assert!(report.geometry_transferred());
+    assert_valid_ir(bodyless.ir());
+
+    // Without a segment index, nothing states that the part has no body.
+    let unstated = decode_prt(prt_with_named_payloads(&[(
+        "/Root/UG_PART/ExternalReferences",
+        own_name(),
+    )]));
+    let codes: Vec<_> = unstated
+        .report()
+        .losses
+        .iter()
+        .map(|loss| loss.code.clone())
+        .collect();
+    assert!(codes.contains(&NxLossCode::GeometryNotTransferred.kind()));
+    assert!(!codes.contains(&NxLossCode::PartBodyless.kind()));
+    assert!(!codes.contains(&NxLossCode::AssemblyComponentsExternal.kind()));
 }
 
 #[test]
@@ -1103,6 +1144,30 @@ fn decode_reports_untransferred_repeated_component_uses() {
         .losses
         .iter()
         .any(|loss| loss.code == NxLossCode::AssemblyOccurrencesUnresolved.kind()));
+}
+
+#[test]
+fn damaged_fast_load_structure_reports_an_unreadable_roster() {
+    let envelope = vec![0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0, 0, 0, 1];
+    let files = [
+        prt_with_named_payloads(&[
+            ("/Root/FastLoad/Structure", envelope.clone()),
+            ("/Root/FastLoad/Structure", envelope.clone()),
+        ]),
+        prt_with_named_payloads(&[("/Root/FastLoad/Structure", envelope)]),
+    ];
+    for file in files {
+        let result = decode_prt(file);
+        assert!(result.ir().model.occurrences.is_empty());
+        assert!(
+            result.report().losses.iter().any(|loss| {
+                loss.code == cadmpeg_ir::unknown::part::Cause::Unreadable.kind()
+                    && loss.message.contains("component roster")
+            }),
+            "{:?}",
+            result.report().losses
+        );
+    }
 }
 
 mod document_metadata;

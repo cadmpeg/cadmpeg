@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::container::Container;
+use crate::container::{is_part_name, Container};
 
 const ORDER_CODE: &str = "O";
 const RESTRICT_CODE: &str = "R";
@@ -12,11 +12,6 @@ const RESTRICT_CODE: &str = "R";
 pub(in crate::native) struct AssemblyChildren {
     pub(in crate::native) names: Vec<String>,
     pub(in crate::native) restricted: bool,
-}
-
-fn is_part_name(name: &str) -> bool {
-    name.rsplit_once('.')
-        .is_some_and(|(stem, extension)| !stem.is_empty() && extension.eq_ignore_ascii_case("prt"))
 }
 
 fn ordered_children(strings: &[String], entries: &[[u32; 4]]) -> AssemblyChildren {

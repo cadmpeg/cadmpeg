@@ -5,6 +5,8 @@
 //! roster" and "Type table"). Each GUID is spelled as the type table stores
 //! it.
 
+use super::super::types;
+use super::sketches::{ORIGIN_AXES, ORIGIN_PLANES, ORIGIN_POINT};
 use crate::writer::generate::presentation::TypeRow;
 
 const fn row(
@@ -49,15 +51,7 @@ pub(super) const ONE_BODY: [(u32, TypeRow); 214] = [
             "",
         ),
     ),
-    (
-        3,
-        row(
-            cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID,
-            Some("42054630-20A0-40E1-B969-CFE9E742F5C9"),
-            23,
-            "Fusion",
-        ),
-    ),
+    (3, types::COMPONENT_AGGREGATE),
     (
         4,
         row(
@@ -157,24 +151,8 @@ pub(super) const ONE_BODY: [(u32, TypeRow); 214] = [
             "Component",
         ),
     ),
-    (
-        17,
-        row(
-            "B0556F58-EE09-46A7-B18F-E296F48E5B13",
-            Some("A7AEA631-985B-4DD1-8CE2-DE2C-14B54081"),
-            4,
-            "CommonData",
-        ),
-    ),
-    (
-        18,
-        row(
-            "E276745D-D84E-40D5-88BC-8C94DD4ACCDF",
-            Some("98542EB9-A4F2-4137-A808-DBB5B3CD6159"),
-            1,
-            "CommonData",
-        ),
-    ),
+    (17, types::PARAMETER_COLLECTION),
+    (18, types::COLLECTION_COMPANION),
     (
         19,
         row(
@@ -220,78 +198,14 @@ pub(super) const ONE_BODY: [(u32, TypeRow); 214] = [
             "Fusion",
         ),
     ),
-    (
-        24,
-        row(
-            "2972A3B8-3627-49BC-8C3D-18707605EC44",
-            Some("A7AEA631-985B-4DD1-8CE2-DE2C-14B54081"),
-            1,
-            "Geometry",
-        ),
-    ),
-    (
-        25,
-        row(
-            "0E18EEF2-0D6F-480C-997E-5EBC7369AE5F",
-            Some("1E5F6CE7-7544-4DE1-8C7B-6BACF6DC8E40"),
-            0,
-            "Geometry",
-        ),
-    ),
-    (
-        26,
-        row(
-            "19031004-3AB6-4D13-ABBF-C51EE214688D",
-            Some("1E5F6CE7-7544-4DE1-8C7B-6BACF6DC8E40"),
-            0,
-            "Geometry",
-        ),
-    ),
-    (
-        27,
-        row(
-            "19031004-3AB6-4D13-ABBF-C51EE214688D",
-            Some("1E5F6CE7-7544-4DE1-8C7B-6BACF6DC8E40"),
-            0,
-            "Geometry",
-        ),
-    ),
-    (
-        28,
-        row(
-            "19031004-3AB6-4D13-ABBF-C51EE214688D",
-            Some("1E5F6CE7-7544-4DE1-8C7B-6BACF6DC8E40"),
-            0,
-            "Geometry",
-        ),
-    ),
-    (
-        29,
-        row(
-            "8D424E29-DE23-4B1F-A3AD-84C52A497D1A",
-            Some("1E5F6CE7-7544-4DE1-8C7B-6BACF6DC8E40"),
-            1,
-            "Geometry",
-        ),
-    ),
-    (
-        30,
-        row(
-            "8D424E29-DE23-4B1F-A3AD-84C52A497D1A",
-            Some("1E5F6CE7-7544-4DE1-8C7B-6BACF6DC8E40"),
-            1,
-            "Geometry",
-        ),
-    ),
-    (
-        31,
-        row(
-            "8D424E29-DE23-4B1F-A3AD-84C52A497D1A",
-            Some("1E5F6CE7-7544-4DE1-8C7B-6BACF6DC8E40"),
-            1,
-            "Geometry",
-        ),
-    ),
+    (24, types::ORIGIN),
+    (ORIGIN_POINT, types::ORIGIN_POINT),
+    (ORIGIN_AXES, types::ORIGIN_AXIS),
+    (ORIGIN_AXES + 1, types::ORIGIN_AXIS),
+    (ORIGIN_AXES + 2, types::ORIGIN_AXIS),
+    (ORIGIN_PLANES, types::ORIGIN_PLANE),
+    (ORIGIN_PLANES + 1, types::ORIGIN_PLANE),
+    (ORIGIN_PLANES + 2, types::ORIGIN_PLANE),
     (
         32,
         row(
@@ -1633,15 +1547,7 @@ pub(super) const ONE_BODY: [(u32, TypeRow); 214] = [
             "Fusion",
         ),
     ),
-    (
-        187,
-        row(
-            "D3937028-C20C-4E65-B010-94AD418A5C20",
-            Some("63D6AD42-466A-40B7-9CCD-EB21BC500EF6"),
-            19,
-            "Body",
-        ),
-    ),
+    (187, types::BODY_REFERENCE),
     (
         188,
         row(
@@ -1732,168 +1638,24 @@ pub(super) const ONE_BODY: [(u32, TypeRow); 214] = [
             "Body",
         ),
     ),
-    (
-        198,
-        row(
-            "C3423E04-7E85-4B44-8E31-A5FA9C100052",
-            Some("CB844AB6-240D-4fc9-9C9F-3679DC896D6F"),
-            2,
-            "Fusion",
-        ),
-    ),
-    (
-        199,
-        row(
-            "3A6D1E62-99F8-4E32-BAAA-DBA0A2CFB27C",
-            Some("834C9DEF-4C39-4587-A08D-A5BD1267B7B4"),
-            0,
-            "Fusion",
-        ),
-    ),
-    (
-        200,
-        row(
-            "B65B5682-9355-44C7-8AFC-823058C4A36B",
-            Some("98542EB9-A4F2-4137-A808-DBB5B3CD6159"),
-            0,
-            "Fusion",
-        ),
-    ),
-    (
-        201,
-        row(
-            "B13113CC-031E-4F93-8240-C4C10728869F",
-            Some("98542EB9-A4F2-4137-A808-DBB5B3CD6159"),
-            0,
-            "Fusion",
-        ),
-    ),
-    (
-        202,
-        row(
-            "12D00AC0-B828-48C8-9740-80C4D992DB65",
-            Some("98542EB9-A4F2-4137-A808-DBB5B3CD6159"),
-            0,
-            "Fusion",
-        ),
-    ),
-    (
-        203,
-        row(
-            "5D89B935-3F04-4CAB-81F5-E7B309E7E13F",
-            Some("98542EB9-A4F2-4137-A808-DBB5B3CD6159"),
-            1,
-            "Fusion",
-        ),
-    ),
-    (
-        204,
-        row(
-            "016D8C93-144B-4352-9299-98FA738BD4FF",
-            Some("98542EB9-A4F2-4137-A808-DBB5B3CD6159"),
-            2,
-            "Fusion",
-        ),
-    ),
-    (
-        205,
-        row(
-            "5D15E992-1E93-4D79-A553-10D2624148AE",
-            Some("D0D7E795-ECF7-48A8-A7A3-F983C5A29F8B"),
-            1,
-            "Fusion",
-        ),
-    ),
-    (
-        206,
-        row(
-            "6CCF41D5-40BE-48ED-A834-18F3EAED6C57",
-            Some("98542EB9-A4F2-4137-A808-DBB5B3CD6159"),
-            1,
-            "Fusion",
-        ),
-    ),
-    (
-        207,
-        row(
-            "2F4C1849-1A5A-4F6C-A086-8DD445CBF94B",
-            Some("98542EB9-A4F2-4137-A808-DBB5B3CD6159"),
-            3,
-            "Fusion",
-        ),
-    ),
-    (
-        208,
-        row(
-            "549FBB80-B890-473E-A5C0-415D3D9BF4E6",
-            Some("98542EB9-A4F2-4137-A808-DBB5B3CD6159"),
-            4,
-            "Fusion",
-        ),
-    ),
-    (
-        209,
-        row(
-            "D7015B81-AB4D-4C89-BED7-AA4411E1964A",
-            Some("2FCB0587-233E-449B-9724-9AAE5AA23647"),
-            4,
-            "Fusion",
-        ),
-    ),
-    (
-        210,
-        row(
-            "6CCF41D5-40BE-48ED-A834-18F3EAED6C57",
-            Some("98542EB9-A4F2-4137-A808-DBB5B3CD6159"),
-            1,
-            "Fusion",
-        ),
-    ),
-    (
-        211,
-        row(
-            "5FBE538E-139B-46D4-BCAF-CC796D1E1F78",
-            Some("98542EB9-A4F2-4137-A808-DBB5B3CD6159"),
-            0,
-            "Fusion",
-        ),
-    ),
-    (
-        212,
-        row(
-            "B7F34D7B-DAC4-41A5-B67D-D672537C3BFA",
-            Some("CB844AB6-240D-4fc9-9C9F-3679DC896D6F"),
-            2,
-            "Fusion",
-        ),
-    ),
-    (
-        213,
-        row(
-            "493A89BA-E146-498D-9033-2783FE727AF4",
-            Some("D0D7E795-ECF7-48A8-A7A3-F983C5A29F8B"),
-            3,
-            "Fusion",
-        ),
-    ),
-    (
-        214,
-        row(
-            "6CCF41D5-40BE-48ED-A834-18F3EAED6C57",
-            Some("98542EB9-A4F2-4137-A808-DBB5B3CD6159"),
-            1,
-            "Fusion",
-        ),
-    ),
-    (
-        215,
-        row(
-            "D3937028-C20C-4E65-B010-94AD418A5C20",
-            Some("63D6AD42-466A-40B7-9CCD-EB21BC500EF6"),
-            19,
-            "Body",
-        ),
-    ),
+    (198, types::TIMELINE_CONTEXT),
+    (199, types::OWNER_COLLECTION),
+    (200, types::CONTEXT_MEMBERS),
+    (201, types::DEPENDENCIES),
+    (202, types::CONTEXT_12D00AC0),
+    (203, types::PERSISTENT_IDS),
+    (204, types::CONTEXT_016D8C93),
+    (205, types::COMPONENT_RECORD),
+    (206, types::RECORD_TIMESTAMPS),
+    (207, types::TIMELINE),
+    (208, types::CONTEXT_COMPONENT_LINK),
+    (209, types::BASE_FEATURE),
+    (210, types::RECORD_TIMESTAMPS),
+    (211, types::ITEM_TAIL_COMPANION),
+    (212, types::TRACKED_RESULTS),
+    (213, types::RESULT_OWNER),
+    (214, types::RECORD_TIMESTAMPS),
+    (215, types::BODY_REFERENCE),
     (
         219,
         row(
@@ -1930,15 +1692,7 @@ pub(super) const ONE_BODY: [(u32, TypeRow); 214] = [
             "Scene",
         ),
     ),
-    (
-        223,
-        row(
-            "5988EB6C-011B-4012-B500-089A713F57BF",
-            Some("5C069ACB-169F-4555-9792-815B4671DDA0"),
-            2,
-            "Fusion",
-        ),
-    ),
+    (223, types::BODY_TRACKING),
     (
         224,
         row(
@@ -2006,22 +1760,12 @@ pub(super) const EMPTY_ROWS: [TypeRow; 49] = [
         0,
         "",
     ),
-    row(
-        "42054630-20A0-40E1-B969-CFE9E742F5C9",
-        Some("EAF14CD0-75FD-4770-9C01-ABF1A66C2BCA"),
-        16,
-        "Component",
-    ),
+    types::AGGREGATE,
     row("45BC3A57-B585-4245-A04C-130090F875CA", None, 0, ""),
     row("4C835764-5BAB-4421-B5D2-06015BEF6EB2", None, 4, ""),
     row("5852F708-9AA6-47F7-BD5A-2A5A6B56B327", None, 0, ""),
     row("5A484388-9F39-4745-80CE-FACDA0029438", None, 0, ""),
-    row(
-        "5C069ACB-169F-4555-9792-815B4671DDA0",
-        Some("CB844AB6-240D-4fc9-9C9F-3679DC896D6F"),
-        1,
-        "EntityTracking",
-    ),
+    types::TRACKING_ENTRY,
     row(
         "5EAF2F0F-4AEE-4f20-B569-119A7BD1F36D",
         Some("E47053DB-8AF6-4521-81D6-523964C0C97A"),

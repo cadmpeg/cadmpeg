@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sampled intersections of a fillet or other solved surface with an analytic face.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::{decode::DecodeContext, CodecError};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -92,7 +94,7 @@ fn interpolate_variable(samples: &[(f64, f64)], value: f64) -> Option<f64> {
             return Some(x0 + fraction * (x1 - x0));
         }
     }
-    Some(samples[samples.len() - 1].1)
+    Some(samples.last()?.1)
 }
 
 #[derive(Clone, Copy)]
@@ -376,18 +378,13 @@ fn carrier_with_domain(
             point: analytic_point,
         });
     }
-    let forward = points_agree_within(samples[0].point, endpoints[0], EPS_STORED_SAMPLE)
-        && points_agree_within(
-            samples[samples.len() - 1].point,
-            endpoints[1],
-            EPS_STORED_SAMPLE,
-        );
-    let reversed = points_agree_within(samples[0].point, endpoints[1], EPS_STORED_SAMPLE)
-        && points_agree_within(
-            samples[samples.len() - 1].point,
-            endpoints[0],
-            EPS_STORED_SAMPLE,
-        );
+    let (Some(first_sample), Some(last_sample)) = (samples.first(), samples.last()) else {
+        return Ok(None);
+    };
+    let forward = points_agree_within(first_sample.point, endpoints[0], EPS_STORED_SAMPLE)
+        && points_agree_within(last_sample.point, endpoints[1], EPS_STORED_SAMPLE);
+    let reversed = points_agree_within(first_sample.point, endpoints[1], EPS_STORED_SAMPLE)
+        && points_agree_within(last_sample.point, endpoints[0], EPS_STORED_SAMPLE);
     match (forward, reversed) {
         (true, false) => {}
         (false, true) => samples.reverse(),
@@ -423,8 +420,11 @@ fn carrier_with_domain(
         })
         .collect();
     interpolation_samples.sort_by(|left, right| left.0.total_cmp(&right.0));
-    let s_start = samples[0].parameter(parameter_axis);
-    let s_end = samples[samples.len() - 1].parameter(parameter_axis);
+    let (Some(first_sample), Some(last_sample)) = (samples.first(), samples.last()) else {
+        return Ok(None);
+    };
+    let s_start = first_sample.parameter(parameter_axis);
+    let s_end = last_sample.parameter(parameter_axis);
     if !s_start.is_finite() || !s_end.is_finite() || (s_end - s_start).abs() <= EPS_PARAMETER {
         return Ok(None);
     }
@@ -626,7 +626,7 @@ mod tests {
                 (0.5, [0.0, 1.0, 0.0]),
                 (1.0, [-1.0, 0.0, 0.0]),
             ] {
-                let point = cadmpeg_ir::eval::decode::curve_point_solved(ctx, &solved, parameter)
+                let point = cadmpeg_ir::eval::decode::curve_point(ctx, &solved, parameter)
                     .expect("curve point")
                     .get();
                 for (actual, expected) in [point.x, point.y, point.z].into_iter().zip(expected) {

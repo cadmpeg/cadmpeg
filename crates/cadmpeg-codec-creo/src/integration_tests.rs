@@ -3,12 +3,20 @@
 
 use cadmpeg_test_support::bytes::{push_fields, set_fields};
 
+mod appearance;
+mod blend_edges;
 mod construction_planes;
 mod cylinder_rows;
+mod datum_steps;
 mod general_tolerance;
+mod hole_places;
+mod metadata;
 mod pmi;
+mod pmi_notes;
 mod revolved_rows;
 mod row_owners;
+mod ruled_surfaces;
+mod sketch_arc_sense;
 
 use crate::test_support::positional_cylinder_frame;
 use crate::test_support::visible_surface;
@@ -23,12 +31,12 @@ use crate::test_support::visibgeom_payload;
 use std::io::Cursor;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::options::{Boolean, BooleanOp};
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::{Curve, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::topology::BodyKind;
@@ -85,6 +93,8 @@ fn nist_ctc_01_brep_agrees_with_its_step_twin() {
     .expect("validate the model and fidelity");
     assert!(fidelity.is_ok(), "{fidelity:#?}");
     assert!(result.ir().native.namespace_any("creo").is_some());
+    sketch_arc_sense::nist_ctc_01_saved_arc_keeps_its_left_half(&result);
+    metadata::nist_ctc_01_states_the_parameters_of_its_author(&result);
     nist_ctc_01_surface_frames_and_boundary_vertex_match_source(&result);
     nist_ctc_01_rounded_hexagon_has_oblique_cylinder_intersection(&result);
     nist_ctc_01_cylinder_intersections_have_surface_curves(&result);
@@ -97,6 +107,7 @@ fn nist_ctc_01_brep_agrees_with_its_step_twin() {
     nist_ctc_01_disjoint_planar_regions_keep_their_bores(&result);
     nist_ctc_01_closed_solid_volume_accounts_for_native_blind_cut(&result);
     pmi::nist_ctc_01_transfers_geometric_tolerance_types_and_magnitudes(result.ir());
+    datum_steps::nist_ctc_01_lists_every_datum_row(result.ir());
     nist_ctc_01_definition_states_its_general_tolerance(result.ir());
 }
 
@@ -713,7 +724,7 @@ fn a_complete_rotation_frame_wins_over_a_coordinate_axis_frame() {
     let (bounds, corners, _) =
         bounded_rotation_envelope(&envelope, &crate::scalar::ScalarCache::default())
             .expect("coordinate-axis envelope");
-    let identity = cadmpeg_ir::units::FiniteVector::new([
+    let identity = cadmpeg_ir::scalar::FiniteVector::new([
         1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
     ])
     .expect("finite frame");

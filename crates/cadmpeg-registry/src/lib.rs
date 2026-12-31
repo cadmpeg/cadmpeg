@@ -35,7 +35,10 @@ pub use disposition::{
 };
 pub use encoders::build_encoder;
 pub use format::Format;
-pub use identify::{resolve_and_inspect_with, InspectError, Inspected, DETECTION_PREFIX_LEN};
+pub use identify::{
+    read_and_resolve_seekable_source, resolve_and_inspect_with, InspectError, Inspected,
+    DETECTION_PREFIX_LEN,
+};
 pub use registry::{headline_level, support, DialectEntry, RegistryLoadError};
 pub use views::{
     dialect_provenance, dialect_table, format_rows, DialectProvenance, DialectTableError,
@@ -45,4 +48,4 @@ pub use views::{
 /// Library entry points for reproducible fragments.
 pub mod repro;
 mod validation;
-pub use validation::{check_with_context, validate_native, GeometryFindings};
+pub use validation::{check_with_context, validate_native, Checked, GeometryFindings};

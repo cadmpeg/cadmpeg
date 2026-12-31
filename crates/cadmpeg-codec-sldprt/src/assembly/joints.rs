@@ -9,6 +9,7 @@
 //! do not resolve to an occurrence, keeps its joint with native picks: the
 //! surface string that the mate stores for each face of two components, in the
 //! occurrence of its component, or else the stored component names.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -26,13 +27,20 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{
     Anchor, Members, OrderedSelection, PickContext, PickTarget, Picked, Picks, Selection, Witness,
 };
+use cadmpeg_ir::geometry::analytic::{
+    CircleCurve, ConeSurface, CylinderSurface, LineCurve, PlaneSurface, SphereSurface,
+};
+use cadmpeg_ir::geometry::{InlineCurve, InlineSurface};
 use cadmpeg_ir::ids::{IdentityKey, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition};
-use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::queries::joint_sides::ROTATION_TOLERANCE;
+use cadmpeg_ir::scalar::reference::ReferenceRule;
+use cadmpeg_ir::scalar::{
+    Angle, FinitePoint3, Length, NonNegativeLength, NonZeroLength, OrthonormalFrame3,
+    PositiveLength, PositiveReal, UnitVector3,
+};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::reference::ReferenceRule;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use crate::carchive::reader::V;
 use crate::sole::sole;
@@ -238,6 +246,11 @@ struct Operand<'t> {
     kind: EntityKind,
     origin: Option<[f64; 3]>,
     axis: Option<[f64; 3]>,
+    /// The radius of a cylinder, a circle, a sphere, or a cone at its origin,
+    /// in millimetres.
+    radius: Option<f64>,
+    /// The half angle in radians of a cone that narrows along its axis.
+    half_angle: Option<f64>,
     lost: bool,
 }
 
@@ -268,8 +281,8 @@ fn operand<'t>(value: &V, tree: &'t Tree) -> Operand<'t> {
     let point = |at: usize| -> Option<[f64; 3]> {
         Some([
             *geometry.get(at)?,
-            *geometry.get(at + 1)?,
-            *geometry.get(at + 2)?,
+            *geometry.get(at.checked_add(1)?)?,
+            *geometry.get(at.checked_add(2)?)?,
         ])
     };
     let (origin, axis) = match kind {
@@ -281,6 +294,12 @@ fn operand<'t>(value: &V, tree: &'t Tree) -> Operand<'t> {
         EntityKind::Point | EntityKind::Sphere => (point(0), None),
         EntityKind::Other => (None, None),
     };
+    let radius = match kind {
+        EntityKind::Cylinder | EntityKind::Circle | EntityKind::Cone => geometry.get(6),
+        EntityKind::Sphere => geometry.get(3),
+        _ => None,
+    };
+    let half_angle = (kind == EntityKind::Cone).then(|| geometry.get(7).copied());
     let name = value
         .get("identity")
         .as_str()
@@ -294,8 +313,14 @@ fn operand<'t>(value: &V, tree: &'t Tree) -> Operand<'t> {
         kind,
         origin: origin.map(|point| point.map(|value| value * NATIVE_TO_IR)),
         axis,
+        radius: radius.map(|radius| radius * NATIVE_TO_IR),
+        half_angle: half_angle.flatten(),
         lost,
     }
+}
+
+fn framed(axis: UnitVector3) -> Option<OrthonormalFrame3> {
+    OrthonormalFrame3::from_units(axis, ReferenceRule::SLDPRT_MATE.direction(axis))
 }
 
 fn normalised(vector: [f64; 3]) -> Option<[f64; 3]> {
@@ -322,10 +347,62 @@ impl Operand<'_> {
         UnitVector3::normalized(self.local()?.apply_vector(Vector3::new(x, y, z))?.get())
     }
 
+    /// The radius in the coordinates of the component.
+    fn local_radius(&self) -> Option<f64> {
+        let (_, scale) = self.local()?.scaled_rigid(ROTATION_TOLERANCE)?;
+        Some(self.radius? * scale.get())
+    }
+
+    /// The line or the circle in the coordinates of the component.
+    fn local_curve(&self) -> Option<InlineCurve> {
+        let origin = self.local_point()?;
+        let axis = self.local_direction()?;
+        Some(match self.kind {
+            EntityKind::Line => InlineCurve::Line(LineCurve::new(origin, axis)),
+            EntityKind::Circle => InlineCurve::Circle(CircleCurve::new(
+                origin,
+                framed(axis)?,
+                PositiveLength::new(self.local_radius()?)?,
+            )),
+            _ => return None,
+        })
+    }
+
+    /// The surface of a plane, a cylinder, a cone, or a sphere in the
+    /// coordinates of the component.
+    fn local_surface(&self) -> Option<InlineSurface> {
+        let origin = self.local_point()?;
+        Some(match self.kind {
+            EntityKind::Plane => {
+                InlineSurface::Plane(PlaneSurface::new(origin, framed(self.local_direction()?)?))
+            }
+            EntityKind::Cylinder => InlineSurface::Cylinder(CylinderSurface::new(
+                origin,
+                framed(self.local_direction()?)?,
+                PositiveLength::new(self.local_radius()?)?,
+            )),
+            EntityKind::Cone => InlineSurface::Cone(ConeSurface::new(
+                origin,
+                framed(self.local_direction()?)?,
+                NonNegativeLength::new(self.local_radius()?)?,
+                PositiveReal::ONE,
+                Angle::new(-self.half_angle?)?,
+            )),
+            EntityKind::Sphere => InlineSurface::Sphere(SphereSurface::new(
+                origin,
+                framed(UnitVector3::Z_AXIS)?,
+                NonZeroLength::new(self.local_radius()?)?,
+            )),
+            _ => return None,
+        })
+    }
+
     fn pick(&self) -> Option<Picked> {
         let witness = Witness {
             point: self.local_point(),
             direction: self.local_direction(),
+            curves: self.local_curve().into_iter().collect(),
+            surface: self.local_surface(),
             ..Witness::default()
         };
         let witness = (witness.point.is_some() || witness.direction.is_some()).then_some(witness);
@@ -504,11 +581,14 @@ impl Form {
     }
 
     /// Whether a connector on an entity of `kind` relates the picked entity
-    /// itself (§6.7, Connectors): every connector of a tangent or rigid
-    /// joint, and an entity of a concentric joint that has no axis.
-    fn entity(&self, kind: EntityKind) -> bool {
+    /// itself (§6.7, Connectors): every connector of a rigid joint, each
+    /// entity of a tangent joint but a plane that another entity touches, and an
+    /// entity of a concentric joint that has no axis. `planar` states that
+    /// both entities that the joint relates are planes.
+    fn entity(&self, kind: EntityKind, planar: bool) -> bool {
         match self {
-            Self::Pairwise(Pairwise::Tangent | Pairwise::Rigid) => true,
+            Self::Pairwise(Pairwise::Rigid) => true,
+            Self::Pairwise(Pairwise::Tangent) => planar || kind != EntityKind::Plane,
             Self::Pairwise(Pairwise::Concentric) => !kind.axial(),
             _ => false,
         }
@@ -524,11 +604,39 @@ pub(super) fn project(records: &[&MateRecord], walked: Option<&[V]>, tree: &Tree
     let mut used = BTreeSet::new();
     for record in records {
         let mate = walked.and_then(|walked| {
-            let (index, mate) = walked.iter().enumerate().find(|(index, mate)| {
-                !used.contains(index) && mate.get("name").as_str() == Some(record.name.as_str())
-            })?;
-            used.insert(index);
-            Some(mate)
+            let mut name_first = None;
+            let mut name_count = 0_usize;
+            let mut class_first = None;
+            let mut class_count = 0_usize;
+            for (index, candidate) in walked.iter().enumerate() {
+                if used.contains(&index) || candidate.get("name").as_str() != Some(&record.name) {
+                    continue;
+                }
+                name_first.get_or_insert((index, candidate));
+                if let Some(next) = name_count.checked_add(1) {
+                    name_count = next;
+                }
+                if record
+                    .class
+                    .as_deref()
+                    .is_some_and(|class| candidate.get("class").as_str() == Some(class))
+                {
+                    class_first.get_or_insert((index, candidate));
+                    if let Some(next) = class_count.checked_add(1) {
+                        class_count = next;
+                    }
+                }
+            }
+            let (chosen, count) = if let Some(found) = class_first {
+                (found, class_count)
+            } else {
+                (name_first?, name_count)
+            };
+            if count > 1 {
+                joints.assumed.push(record.name.clone());
+            }
+            used.insert(chosen.0);
+            Some(chosen.1)
         });
         let feature = feature(record, mate, tree, &mut joints);
         joints.features.push(feature);
@@ -588,13 +696,21 @@ fn feature(record: &MateRecord, mate: Option<&V>, tree: &Tree, joints: &mut Join
     if related().any(|operand| operand.kind == EntityKind::Other) {
         reasons.push("a mated entity has reference geometry of no read kind".to_owned());
     }
+    let planar = operands
+        .iter()
+        .take(2)
+        .all(|operand| operand.kind == EntityKind::Plane);
     let connect = |index: usize| match operands.get(index) {
-        Some(operand) => operand.connector(form.entity(operand.kind)),
+        Some(operand) => operand.connector(form.entity(operand.kind, planar)),
         None if operands.is_empty() => faces
             .as_ref()
             .and_then(|faces| faces.get(index).cloned())
             .unwrap_or_else(|| component_connector(record, index, tree)),
         None => JointConnector::Entity(unread()),
+    };
+    let concentric = match record.lock_rotation {
+        Some(true) => JointKind::ConcentricLocked,
+        Some(false) | None => JointKind::Concentric,
     };
     let mut native_options = NativeOptions::new();
     let extra = |options: &mut NativeOptions, from: usize| {
@@ -647,10 +763,13 @@ fn feature(record: &MateRecord, mate: Option<&V>, tree: &Tree, joints: &mut Join
                     [connect(0), connect(1)]
                 }
             };
-            (connectors, JointKind::Concentric)
+            (connectors, concentric)
         }
         Form::Width => {
-            let pair = |first: usize| match (operands.get(first), operands.get(first + 1)) {
+            let pair = |first: usize| match (
+                operands.get(first),
+                first.checked_add(1).and_then(|second| operands.get(second)),
+            ) {
                 (Some(a), Some(b)) => {
                     let picks = [a.pick(), b.pick()];
                     match picks {
@@ -735,7 +854,7 @@ fn feature(record: &MateRecord, mate: Option<&V>, tree: &Tree, joints: &mut Join
             let connectors = [connect(0), connect(1)];
             let kind = match pairwise {
                 Pairwise::Coincident => JointKind::Coincident { offset: None },
-                Pairwise::Concentric => JointKind::Concentric,
+                Pairwise::Concentric => concentric,
                 Pairwise::Distance => JointKind::Distance {
                     distance: record
                         .distance
@@ -800,13 +919,6 @@ fn feature(record: &MateRecord, mate: Option<&V>, tree: &Tree, joints: &mut Join
             (connectors, kind)
         }
     };
-    if let Some(lock) = record.lock_rotation {
-        insert(
-            &mut native_options,
-            "lock_rotation",
-            NativeOption::Bool(Dimension::Literal(lock)),
-        );
-    }
     if let Some(flip) = record.dimension_flip {
         insert(
             &mut native_options,

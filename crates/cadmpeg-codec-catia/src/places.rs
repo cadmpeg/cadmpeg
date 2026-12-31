@@ -112,7 +112,7 @@ impl Places {
         let [start, end] = range.get();
         let parameter = start * (1.0 - fraction) + end * fraction;
         let point = cadmpeg_ir::eval::decode::curve_point(admission, curve, parameter);
-        Ok(cadmpeg_ir::eval::finite_or_refusal(point)?.map(cadmpeg_ir::units::FinitePoint3::get))
+        Ok(cadmpeg_ir::eval::finite_or_refusal(point)?.map(cadmpeg_ir::scalar::FinitePoint3::get))
     }
 
     pub(crate) fn loop_ring(

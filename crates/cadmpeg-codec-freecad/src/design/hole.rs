@@ -4,8 +4,8 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{FiniteReal, InteriorAngle, Length, PositiveLength, PositiveReal};
-use cadmpeg_ir::units::UnitVector3;
 
 use super::operand::{allow_multi, Links, ReadMultiFace, ReadProfile};
 use super::{
@@ -129,38 +129,30 @@ pub(super) fn read(
     if !(centers.points || centers.circles || centers.arcs) {
         return Ok(None);
     }
-    let diameter = required!(positive(ctx, properties, "Diameter")?);
+    let diameter = required!(positive(properties, "Diameter"));
     let legacy_cut_types = program_version
-        .and_then(freecad_program_version)
+        .and_then(crate::native::freecad_program_version)
         .is_some_and(|version| version < (0, 21));
-    let cut = match required!(enumeration_selector(properties, "HoleCutType", 0)) {
-        0 => ReadCut::Plain,
-        1 => required!(counterbore(ctx, properties)?),
-        2 => required!(countersink(ctx, properties)?),
-        3 if !legacy_cut_types => ReadCut::Counterdrill {
-            diameter: required!(positive(ctx, properties, "HoleCutDiameter")?),
-            depth: required!(positive(ctx, properties, "HoleCutDepth")?),
-            angle: required!(angle(ctx, properties, "HoleCutCountersinkAngle")?),
-        },
-        3 | 5 if legacy_cut_types => required!(counterbore(ctx, properties)?),
-        4 if legacy_cut_types => required!(countersink(ctx, properties)?),
-        _ => return Ok(None),
-    };
+    let cut = required!(read_cut(
+        properties,
+        required!(enumeration_selector(properties, "HoleCutType", 0)),
+        legacy_cut_types,
+    ));
     let depth = match required!(enumeration_selector(properties, "DepthType", 0)) {
-        0 => Some(required!(positive(ctx, properties, "Depth")?)),
+        0 => Some(required!(positive(properties, "Depth"))),
         1 => None,
         _ => return Ok(None),
     };
     let bottom = match required!(enumeration_selector(properties, "DrillPoint", 1)) {
         0 => ReadBottom::Flat,
         1 => ReadBottom::Angled {
-            angle: required!(angle(ctx, properties, "DrillPointAngle")?),
+            angle: required!(angle(properties, "DrillPointAngle")),
             to_tip: required!(bool_selector(ctx, properties, "DrillForDepth", false)?),
         },
         _ => return Ok(None),
     };
     let taper = if required!(bool_selector(ctx, properties, "Tapered", false)?) {
-        Some(required!(angle(ctx, properties, "TaperedAngle")?))
+        Some(required!(angle(properties, "TaperedAngle")))
     } else {
         None
     };
@@ -200,8 +192,8 @@ fn read_thread(
     let fit = if threaded {
         ReadFit::Threaded {
             class: enumeration_label(properties, "ThreadClass").map(str::to_owned),
-            pitch: positive(ctx, properties, "ThreadPitch")?,
-            major_diameter: positive(ctx, properties, "ThreadDiameter")?,
+            pitch: positive(properties, "ThreadPitch"),
+            major_diameter: positive(properties, "ThreadDiameter"),
         }
     } else {
         ReadFit::Clearance {
@@ -226,7 +218,7 @@ fn read_thread(
         },
         depth: match required!(enumeration_selector(properties, "ThreadDepthType", 0)) {
             0 => ReadThreadDepth::HoleDepth,
-            1 => ReadThreadDepth::Blind(required!(positive(ctx, properties, "ThreadDepth")?)),
+            1 => ReadThreadDepth::Blind(required!(positive(properties, "ThreadDepth"))),
             2 => ReadThreadDepth::Standard,
             _ => return Ok(None),
         },
@@ -237,68 +229,64 @@ fn read_thread(
             false
         )?) {
             Some(Length::from_assigned_real(required!(scalar_named(
-                ctx,
                 properties,
                 "CustomThreadClearance",
-            )?)))
+            ))))
         } else {
             None
         },
     }))
 }
 
-fn positive(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-    name: &str,
-) -> Result<Option<PositiveLength>, CodecError> {
-    Ok(scalar_named(ctx, properties, name)?
+fn positive(properties: &[&PropertyRecord], name: &str) -> Option<PositiveLength> {
+    scalar_named(properties, name)
         .and_then(PositiveReal::from_finite)
-        .map(PositiveLength::from_assigned_positive_real))
+        .map(PositiveLength::from_assigned_positive_real)
 }
 
-fn angle(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-    name: &str,
-) -> Result<Option<InteriorAngle>, CodecError> {
-    Ok(scalar_named(ctx, properties, name)?
+fn angle(properties: &[&PropertyRecord], name: &str) -> Option<InteriorAngle> {
+    scalar_named(properties, name)
         .map(FiniteReal::get)
         .filter(|value| *value < 180.0)
-        .and_then(|value| InteriorAngle::new(value.to_radians())))
+        .and_then(|value| InteriorAngle::new(value.to_radians()))
 }
 
-fn counterbore(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-) -> Result<Option<ReadCut>, CodecError> {
-    Ok(Some(ReadCut::Counterbore {
-        diameter: required!(positive(ctx, properties, "HoleCutDiameter")?),
-        depth: required!(positive(ctx, properties, "HoleCutDepth")?),
-    }))
-}
-
-fn countersink(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-) -> Result<Option<ReadCut>, CodecError> {
-    Ok(Some(ReadCut::Countersink {
-        diameter: required!(positive(ctx, properties, "HoleCutDiameter")?),
-        angle: required!(angle(ctx, properties, "HoleCutCountersinkAngle")?),
-    }))
-}
-
-pub(crate) fn freecad_program_version(value: &str) -> Option<(u64, u64)> {
-    value
-        .split(|character: char| !character.is_ascii_digit() && character != '.')
-        .filter(|part| part.contains('.'))
-        .find_map(|part| {
-            let mut components = part.split('.');
-            Some((
-                components.next()?.parse().ok()?,
-                components.next()?.parse().ok()?,
-            ))
-        })
+fn read_cut(properties: &[&PropertyRecord], cut_type: u64, legacy: bool) -> Option<ReadCut> {
+    enum Kind {
+        Plain,
+        Counterbore,
+        Countersink,
+        Counterdrill,
+    }
+    let kind = match (cut_type, legacy) {
+        (0, _) => Kind::Plain,
+        (1, _) | (3 | 5, true) => Kind::Counterbore,
+        (2, _) | (4, true) => Kind::Countersink,
+        (3, false) => Kind::Counterdrill,
+        _ => return None,
+    };
+    if matches!(kind, Kind::Plain) {
+        return Some(ReadCut::Plain);
+    }
+    let diameter = positive(properties, "HoleCutDiameter")?;
+    let depth = || positive(properties, "HoleCutDepth");
+    let sink_angle = || angle(properties, "HoleCutCountersinkAngle");
+    Some(match kind {
+        Kind::Plain => ReadCut::Plain,
+        Kind::Counterbore => ReadCut::Counterbore {
+            diameter,
+            depth: depth()?,
+        },
+        Kind::Countersink => ReadCut::Countersink {
+            diameter,
+            angle: sink_angle()?,
+        },
+        Kind::Counterdrill => ReadCut::Counterdrill {
+            diameter,
+            depth: depth()?,
+            angle: sink_angle()?,
+        },
+    })
 }
 
 fn thread_standard(value: u64) -> Option<&'static str> {

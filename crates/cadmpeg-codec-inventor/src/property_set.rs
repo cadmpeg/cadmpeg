@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The property sets of a document.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -8,7 +9,9 @@ use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot, CompoundStrea
 use cadmpeg_container::property_set::frame::{
     Dictionary, NamePadding, PropertySetStream as OleStream, Section, SectionEntry,
 };
-use cadmpeg_container::property_set::value::{code_page, Form, Value, ValueHeader};
+use cadmpeg_container::property_set::value::{
+    code_page, Form, Value, ValueHeader, CODE_PAGE_WIN1252,
+};
 use cadmpeg_container::property_set::{
     Fault, DOCUMENT_SUMMARY_INFORMATION, PID_CODE_PAGE, PID_DICTIONARY, SUMMARY_INFORMATION,
 };
@@ -25,8 +28,6 @@ use crate::streams::stream_part;
 const MAX_STREAM_SIZE: usize = 2_097_152;
 // resource-cap: MAX_PROPERTIES = 2
 const MAX_PROPERTIES: usize = 65_536;
-
-const DEFAULT_CODE_PAGE: u16 = 1252;
 
 #[derive(Debug)]
 pub(crate) struct PropertySetStream<'a> {
@@ -263,8 +264,9 @@ fn walk_property_set<'a>(
     }
     let mut sections = Vec::new();
     for (ordinal, entry) in entries.iter().enumerate() {
-        let upper = entries
-            .get(ordinal + 1)
+        let upper = ordinal
+            .checked_add(1)
+            .and_then(|next| entries.get(next))
             .map_or(bytes.len(), |next| next.offset.min(bytes.len()));
         let slot = bytes.get(entry.offset..upper).unwrap_or_default();
         let frame = frame_section(source, list_end, entry.offset, upper);
@@ -284,8 +286,16 @@ fn frame_section(
     offset: usize,
     upper: usize,
 ) -> Result<Section<'_>, CodecError> {
+    let start = source
+        .start()
+        .checked_add(offset)
+        .ok_or_else(|| CodecError::malformed("OLE property-set section start overflows"))?;
+    let end = source
+        .start()
+        .checked_add(upper)
+        .ok_or_else(|| CodecError::malformed("OLE property-set section end overflows"))?;
     let slot = source
-        .child(source.start() + offset, source.start() + upper)
+        .child(start, end)
         .filter(|_| offset >= list_end && offset.is_multiple_of(4))
         .ok_or_else(|| {
             CodecError::malformed(
@@ -312,7 +322,12 @@ fn parse_section<'a>(
     }
     let slots = section.slots(ctx)?;
     if let Some(first) = slots.iter().next() {
-        let gap = section.list_end()..first.view.start() - section.view.start();
+        let gap_end = first
+            .view
+            .start()
+            .checked_sub(section.view.start())
+            .ok_or_else(|| CodecError::malformed("OLE property-set slot precedes section start"))?;
+        let gap = section.list_end()..gap_end;
         require_zero(
             section.view.window().get(gap).unwrap_or_default(),
             "property-directory gap",
@@ -331,7 +346,7 @@ fn parse_section<'a>(
             (PropertyValue::Dictionary, None)
         } else {
             let (type_code, value) =
-                parse_typed_value(slot.view, stated_code_page.unwrap_or(DEFAULT_CODE_PAGE))?;
+                parse_typed_value(slot.view, stated_code_page.unwrap_or(CODE_PAGE_WIN1252))?;
             code_page_text |= uses_code_page(type_code, value);
             let scalar = scalar_text(value)?;
             (PropertyValue::Typed { type_code, value }, scalar)
@@ -396,7 +411,7 @@ fn parse_dictionary(
 ) -> Result<BTreeMap<u32, String>, CodecError> {
     let mut entries = Dictionary::read(
         view,
-        code_page.unwrap_or(DEFAULT_CODE_PAGE),
+        code_page.unwrap_or(CODE_PAGE_WIN1252),
         dictionary_padding(fmtid, code_page),
     )?;
     let count = entries.left();

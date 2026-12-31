@@ -269,8 +269,8 @@ fn the_stored_sketch_origin_is_the_frame_origin_and_no_entity() {
 
 #[test]
 fn ellipse_loci_name_the_center_and_only_bounded_ends() {
+    use cadmpeg_ir::scalar::FinitePoint2;
     use cadmpeg_ir::scalar::PositiveLength;
-    use cadmpeg_ir::units::FinitePoint2;
 
     for (range, locus, role, expected) in [
         (

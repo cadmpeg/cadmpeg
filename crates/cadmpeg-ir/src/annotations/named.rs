@@ -5,22 +5,20 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::{AnnotationKey, AnnotationTarget, Annotations};
-use crate::document::{ArenaHome, CadIr, Topology};
+use crate::brep::Topology;
+use crate::document::{ArenaHome, CadIr};
 use crate::identity_hash::FastBuildHasher;
 use crate::native::NativeRecord;
 
 #[doc(hidden)]
 pub fn deltas(ir: &CadIr) -> impl Iterator<Item = (&str, &Topology)> {
-    crate::give_up::stored(ir).map(|(_, id, delta)| (id, &delta.records))
+    crate::document::stored_deltas(ir).map(|(_, id, delta)| (id, &delta.records))
 }
 
 pub(crate) fn delta_records(ir: &CadIr) -> BTreeSet<(&str, &str)> {
     deltas(ir)
         .flat_map(|(qualifier, records)| {
-            records
-                .identities()
-                .into_iter()
-                .map(move |record| (qualifier, record))
+            records.identities().map(move |record| (qualifier, record))
         })
         .collect()
 }
@@ -32,7 +30,7 @@ pub fn delta_records_map(
     let mut map: HashMap<&str, HashSet<&str, FastBuildHasher>, FastBuildHasher> =
         HashMap::default();
     for (qualifier, records) in deltas(ir) {
-        let ids = records.identities();
+        let ids: Vec<_> = records.identities().collect();
         let set = map.entry(qualifier).or_insert_with(|| {
             HashSet::with_capacity_and_hasher(ids.len(), FastBuildHasher::default())
         });
@@ -168,6 +166,29 @@ impl Annotations {
     pub fn remove_record(&mut self, id: &str) {
         self.provenance.remove(id);
         self.exactness.remove(id);
+    }
+
+    /// Removes the annotations of each entity whose id is in `dropped`.
+    pub fn remove_records_batch(&mut self, dropped: &HashSet<&str, FastBuildHasher>) {
+        if dropped.is_empty() {
+            return;
+        }
+        let max_len = self.provenance.len().max(self.exactness.len());
+        if dropped.len() <= 32
+            || dropped
+                .len()
+                .checked_mul(32)
+                .is_some_and(|scaled| scaled < max_len)
+        {
+            for &id in dropped {
+                self.remove_record(id);
+            }
+            return;
+        }
+        self.provenance
+            .retain(|key, _| !dropped.contains(key.as_str()));
+        self.exactness
+            .retain(|key, _| !dropped.contains(key.as_str()));
     }
 
     /// Retains each key whose [`AnnotationKey::owner`] is a record of `ir`

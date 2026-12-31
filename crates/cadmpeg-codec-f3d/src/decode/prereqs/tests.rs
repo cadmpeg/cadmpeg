@@ -131,7 +131,7 @@ fn prereq_mode_prefilter_keeps_placements_joints_and_parameter_owners() {
         record_index: 900,
         scope_record_index: 103,
         local_ordinal: 0,
-        evaluated_value: 2.0,
+        evaluated_value: cadmpeg_ir::scalar::FiniteReal::new(2.0).unwrap(),
         evaluated_value_offset: 40,
         parameter_record_index: 901,
         owned_ordinal: 0,

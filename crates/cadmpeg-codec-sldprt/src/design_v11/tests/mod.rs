@@ -53,6 +53,14 @@ fn decoded_history(keywords: &[u8], classes: &[(&str, &str, u32)]) -> DecodeResu
     ))
 }
 
+fn feature_named<'a>(ir: &'a CadIr, name: &str) -> &'a cadmpeg_ir::design::feature::Feature {
+    ir.design
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some(name))
+        .unwrap()
+}
+
 pub(crate) fn part_with_history(keywords: &[u8], classes: &[(&str, &str, u32)]) -> CadIr {
     decoded_history(keywords, classes).ir().clone()
 }
@@ -121,9 +129,9 @@ fn objects<'a>(
         &[],
         histories,
         lanes,
-        (None, None),
+        (None, None, None),
         witnessed(),
-        &crate::resolved_features::stream_votes::StreamVotes::default(),
+        &mut crate::resolved_features::stream_votes::StreamVotes::default(),
     )
     .unwrap()
 }
@@ -935,7 +943,7 @@ fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
     ir.design.features = timeline.features;
     ir.design.parameters = parameters;
     ir.design.sketches = sketches.records;
-    cadmpeg_ir::design::projection::name_sketch_owners(
+    cadmpeg_ir::changes::projection::name_sketch_owners(
         &mut ir.design,
         &cadmpeg_ir::codec_id!("sldprt"),
     );
@@ -1157,11 +1165,7 @@ fn timeline_feature<'a>(
     timeline: &'a super::tree::Timeline,
     name: &str,
 ) -> &'a cadmpeg_ir::design::feature::Feature {
-    timeline
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some(name))
-        .unwrap()
+    &timeline.features[member_position(timeline, name)]
 }
 
 #[test]
@@ -1226,7 +1230,7 @@ fn a_reference_dimension_makes_the_tree_parameter_it_binds_driven() {
     ir.design.features = timeline.features;
     ir.design.parameters = parameters;
     ir.design.sketches = sketches.records;
-    cadmpeg_ir::design::projection::name_sketch_owners(
+    cadmpeg_ir::changes::projection::name_sketch_owners(
         &mut ir.design,
         &cadmpeg_ir::codec_id!("sldprt"),
     );
@@ -1447,7 +1451,7 @@ fn assert_sketch_stated(
     ir.design.features = timeline.features.clone();
     ir.design.parameters = parameters;
     ir.design.sketches = typed.sketches.records.clone();
-    cadmpeg_ir::design::projection::name_sketch_owners(
+    cadmpeg_ir::changes::projection::name_sketch_owners(
         &mut ir.design,
         &cadmpeg_ir::codec_id!("sldprt"),
     );
@@ -1620,6 +1624,50 @@ const NESTED_FOLDERS: &[u8] = br#"<Keywords Name="Bracket">
                 </Feature>
             </Feature>
         </Keywords>"#;
+
+/// The history of an inserted part brings an Origin feature of its own, whose number another
+/// node of the part has.
+#[test]
+fn a_further_origin_lies_on_the_first_one() {
+    use cadmpeg_ir::design::construction::InputReference;
+    use cadmpeg_ir::design::selection::{PickTarget, Picks};
+
+    let keywords = br#"<Keywords Name="Part">
+        <Sketch Name="Origin" Type="Origin" id="5"/>
+        <Extrusion Name="Boss" Type="BossExtrude" id="7"/>
+        <Sketch Name="Inner Origin" Type="Origin" id="4"/>
+    </Keywords>"#;
+    let origin = "moOriginProfileFeature_c";
+    let ir = part_with_history(
+        keywords,
+        &[(origin, "Origin", 5), (origin, "Inner Origin", 4)],
+    );
+    let target = |name: &str| {
+        let FeatureOperation::Datum(datum) = &design::feature(&ir, name).definition.operation
+        else {
+            panic!("{name} is no datum");
+        };
+        let DatumElement::Points(points) = &datum.element else {
+            panic!("{name} is no point");
+        };
+        let Some(InputReference::Picks(selection)) = &points[0].inputs[0].reference else {
+            panic!("{name} picks nothing");
+        };
+        let Picks::Named(picks) = &selection.picks else {
+            panic!("{name} names nothing");
+        };
+        picks.as_slice()[0].target.clone()
+    };
+    assert!(matches!(target("Origin"), PickTarget::Principal { .. }));
+    let first = design::feature(&ir, "Origin").id.clone();
+    assert_eq!(
+        target("Inner Origin"),
+        PickTarget::Datum {
+            feature: first,
+            part: None
+        }
+    );
+}
 
 #[test]
 fn folder_without_a_member_run_is_reported_and_end_marker_is_not_a_folder() {
@@ -1796,6 +1844,7 @@ mod revolve;
 mod rollback;
 mod scene_lights;
 mod short_guide;
+mod sketch_groups;
 mod sketch_kinds;
 mod sketch_text;
 pub(crate) mod state_zero;

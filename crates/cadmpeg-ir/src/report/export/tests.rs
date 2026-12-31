@@ -7,8 +7,8 @@ use cadmpeg_core::dialect::DialectId;
 
 #[test]
 fn a_native_export_report_states_its_payload_and_names_its_target() {
-    let report = ExportReport::native(
-        cadmpeg_core::dialect_id!("step:ap242-e3"),
+    let report = ExportReport::new(
+        Some(cadmpeg_core::dialect_id!("step:ap242-e3")),
         EntityCensus::new(CensusBasis::TargetRecords),
         crate::report::export::WritePath::Synthesized {
             fidelity: crate::report::export::SynthesisFidelity::NotProvided {},
@@ -76,8 +76,8 @@ fn label(value: &str) -> cadmpeg_core::text::NonBlankString {
 }
 
 fn bare_native() -> ExportReport {
-    ExportReport::native(
-        cadmpeg_core::dialect_id!("step:ap242-e3"),
+    ExportReport::new(
+        Some(cadmpeg_core::dialect_id!("step:ap242-e3")),
         EntityCensus::new(CensusBasis::TargetRecords),
         crate::report::export::WritePath::Synthesized {
             fidelity: crate::report::export::SynthesisFidelity::NotProvided {},
@@ -219,6 +219,7 @@ fn a_feature_operation_kind_follows_the_operation() {
     let native = FeatureOperation::Native {
         kind: crate::codec_name!("test:op"),
         marker: None,
+        geometry: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     };

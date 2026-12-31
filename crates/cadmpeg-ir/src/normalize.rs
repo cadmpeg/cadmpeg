@@ -91,6 +91,12 @@ fn normalize_in(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Vec<String>, 
     records.arena(&mut design.configurations)?;
     records.arena(&mut design.arrangements)?;
     records.arena(&mut design.publications)?;
+    records.arena(&mut design.welds)?;
+    records.arena(&mut design.cable_routes)?;
+    records.arena(&mut design.motion_studies)?;
+    records.arena(&mut design.motion_traces)?;
+    records.arena(&mut design.contact_sets)?;
+    records.arena(&mut design.configuration_rules)?;
     records.arena(&mut process.setups)?;
     records.arena(&mut process.operations)?;
     records.arena(&mut process.features)?;

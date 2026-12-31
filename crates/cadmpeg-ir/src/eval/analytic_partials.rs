@@ -29,8 +29,8 @@ pub(super) fn analytic_surface_partials(
             let v_axis = normal.cross(*u_axis);
             Some(SurfaceSecondPartials {
                 point: offset(origin, &[(u, *u_axis), (v, v_axis)]),
-                du: *u_axis,
-                dv: v_axis,
+                du: first(order, || *u_axis),
+                dv: first(order, || v_axis),
                 duu: zero,
                 duv: zero,
                 dvv: zero,
@@ -53,11 +53,13 @@ pub(super) fn analytic_surface_partials(
                         (v, *axis),
                     ],
                 ),
-                du: vector_sum(&[
-                    (-radius * sine, *ref_direction),
-                    (radius * cosine, transverse),
-                ]),
-                dv: *axis,
+                du: first(order, || {
+                    vector_sum(&[
+                        (-radius * sine, *ref_direction),
+                        (radius * cosine, transverse),
+                    ])
+                }),
+                dv: first(order, || *axis),
                 duu: second(order, || {
                     vector_sum(&[
                         (-radius * cosine, *ref_direction),
@@ -89,15 +91,19 @@ pub(super) fn analytic_surface_partials(
                         (v, *axis),
                     ],
                 ),
-                du: vector_sum(&[
-                    (-local_radius * sine, *ref_direction),
-                    (local_radius * ratio * cosine, transverse),
-                ]),
-                dv: vector_sum(&[
-                    (radial_slope * cosine, *ref_direction),
-                    (radial_slope * ratio * sine, transverse),
-                    (1.0, *axis),
-                ]),
+                du: first(order, || {
+                    vector_sum(&[
+                        (-local_radius * sine, *ref_direction),
+                        (local_radius * ratio * cosine, transverse),
+                    ])
+                }),
+                dv: first(order, || {
+                    vector_sum(&[
+                        (radial_slope * cosine, *ref_direction),
+                        (radial_slope * ratio * sine, transverse),
+                        (1.0, *axis),
+                    ])
+                }),
                 duu: second(order, || {
                     vector_sum(&[
                         (-local_radius * cosine, *ref_direction),
@@ -132,15 +138,19 @@ pub(super) fn analytic_surface_partials(
                         (radius * v_sine, *axis),
                     ],
                 ),
-                du: vector_sum(&[
-                    (-radius * v_cosine * u_sine, *ref_direction),
-                    (radius * v_cosine * u_cosine, transverse),
-                ]),
-                dv: vector_sum(&[
-                    (-radius * v_sine * u_cosine, *ref_direction),
-                    (-radius * v_sine * u_sine, transverse),
-                    (radius * v_cosine, *axis),
-                ]),
+                du: first(order, || {
+                    vector_sum(&[
+                        (-radius * v_cosine * u_sine, *ref_direction),
+                        (radius * v_cosine * u_cosine, transverse),
+                    ])
+                }),
+                dv: first(order, || {
+                    vector_sum(&[
+                        (-radius * v_sine * u_cosine, *ref_direction),
+                        (-radius * v_sine * u_sine, transverse),
+                        (radius * v_cosine, *axis),
+                    ])
+                }),
                 duu: second(order, || {
                     vector_sum(&[
                         (-radius * v_cosine * u_cosine, *ref_direction),
@@ -190,18 +200,22 @@ pub(super) fn analytic_surface_partials(
                         (minor_radius * v_sine, *axis),
                     ],
                 ),
-                du: vector_sum(&[
-                    (-ring * u_sine, *ref_direction),
-                    (ring * u_cosine, transverse),
-                ]),
-                dv: vector_sum(&[
-                    (
-                        -direction * minor_radius * v_sine * u_cosine,
-                        *ref_direction,
-                    ),
-                    (-direction * minor_radius * v_sine * u_sine, transverse),
-                    (direction * minor_radius * v_cosine, *axis),
-                ]),
+                du: first(order, || {
+                    vector_sum(&[
+                        (-ring * u_sine, *ref_direction),
+                        (ring * u_cosine, transverse),
+                    ])
+                }),
+                dv: first(order, || {
+                    vector_sum(&[
+                        (
+                            -direction * minor_radius * v_sine * u_cosine,
+                            *ref_direction,
+                        ),
+                        (-direction * minor_radius * v_sine * u_sine, transverse),
+                        (direction * minor_radius * v_cosine, *axis),
+                    ])
+                }),
                 duu: second(order, || {
                     vector_sum(&[
                         (-ring * u_cosine, *ref_direction),
@@ -230,9 +244,16 @@ pub(super) fn analytic_surface_partials(
     }
 }
 
+fn first(order: PartialOrder, partial: impl FnOnce() -> Vector3) -> Vector3 {
+    match order {
+        PartialOrder::Point => Vector3::new(0.0, 0.0, 0.0),
+        PartialOrder::First | PartialOrder::Second => partial(),
+    }
+}
+
 fn second(order: PartialOrder, partial: impl FnOnce() -> Vector3) -> Vector3 {
     match order {
-        PartialOrder::First => Vector3::new(0.0, 0.0, 0.0),
+        PartialOrder::Point | PartialOrder::First => Vector3::new(0.0, 0.0, 0.0),
         PartialOrder::Second => partial(),
     }
 }

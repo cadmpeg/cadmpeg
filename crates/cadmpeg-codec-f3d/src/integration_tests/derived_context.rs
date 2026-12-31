@@ -19,9 +19,10 @@ use crate::design::decode::external_derive::EXTERNAL_DERIVE_TYPE;
 use crate::loss::F3dLossCode;
 use crate::test_support::assembly_fixture::{f3z_archive, redirections_json};
 use crate::test_support::record_archive::RecordArchive;
-use crate::test_support::{lp_ascii, lp_utf16, push_reference_u64};
+use crate::test_support::{lp_utf16, push_reference_u64};
 use crate::F3dCodec;
 use cadmpeg_f3d_native::records::feature::derived_context::ZERO_GUID;
+use cadmpeg_test_support::bytes::push_lp;
 
 const RECORD: u32 = 470;
 const GUID: &str = "1111abcd-2222-4333-8444-555555555555";
@@ -47,7 +48,7 @@ fn record(name: &str, asset: &str, version: Option<&str>) -> Vec<u8> {
         body.extend_from_slice(&[1, 0, 0, 0, 0]);
         lp_utf16(&mut body, asset);
         body.push(0);
-        lp_ascii(&mut body, ROOT_TYPE);
+        push_lp(&mut body, ROOT_TYPE);
         lp_utf16(&mut body, GUID);
         body.push(1);
         lp_utf16(&mut body, GUID);
@@ -154,7 +155,8 @@ fn assumed(result: &DecodeResult) -> (usize, Vec<&str>) {
 /// Whether each other loss of `result` names the derive source that keeps its
 /// own definition, and whether it names an archive.
 fn apart(result: &DecodeResult) -> Vec<bool> {
-    let start = format!("no other definition is read as the derive source `{NAME}`, which stays ");
+    let start =
+        format!("no other definition is read as the derive source \"{NAME}\", which stays ");
     let (_, others) = assumed(result);
     others
         .iter()
@@ -299,7 +301,7 @@ fn the_two_derive_records_of_one_source_version_link_one_external_document() {
             assert_eq!(linked, if shared { 3 } else { 1 });
             let (_, others) = assumed(&result);
             let united = format!(
-                "the derive links the external document Bracket.f3d as the source `{NAME}` by its stored version URN alone (DR-4509)."
+                "the derive links the external document \"Bracket.f3d\" as the source \"{NAME}\" by its stored version URN alone (DR-4509)."
             );
             let losses = &result.report().losses;
             assert!(losses
@@ -394,7 +396,7 @@ fn a_derive_links_the_external_document_that_its_design_references_at_its_versio
                 assert_eq!(
                     assumed(&result).1,
                     [format!(
-                        "the derive links the external document child.f3d as the source `{NAME}` by its stored version URN alone (DR-4509)."
+                        "the derive links the external document \"child.f3d\" as the source \"{NAME}\" by its stored version URN alone (DR-4509)."
                     )]
                 );
             } else {

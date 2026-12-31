@@ -6,9 +6,11 @@
 //! Base Feature commits one state that inserts every entity slot of the
 //! solved model except slot `0`.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::record_residual_unavailable;
+use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::writer::generate::native_bytes::{
@@ -22,7 +24,7 @@ pub(super) const NULL_STATE: u32 = u32::MAX;
 /// stores. asm-open-items.md HS-02 leaves open what it counts.
 const HISTORY_ENTRY_COUNT: i64 = 1;
 const SNAPSHOT_FLAGS: u64 = 2;
-const SNAPSHOT_SCALE: f64 = 10.0;
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as SNAPSHOT_SCALE;
 
 pub(in crate::writer::generate) fn with_insertion_history(
     smbh: &[u8],
@@ -31,12 +33,12 @@ pub(in crate::writer::generate) fn with_insertion_history(
     let framed = cadmpeg_asm::edit::AsmEditSet::frame(smbh)?;
     let (boards, unreached) = boards(framed.records(), states)?;
     let mut notes = Vec::new();
-    notes.extend(record_residual_unavailable(
+    notes.extend(ListedExportLoss::RecordResidualUnavailable.note(
         "F3D",
         &format!("writes history_entry_count {HISTORY_ENTRY_COUNT}, the least value the field stores, which asm-open-items.md HS-02 leaves open"),
         ["the history_stream record of the B-rep stream (its history_entry_count)"],
     ));
-    notes.extend(record_residual_unavailable(
+    notes.extend(ListedExportLoss::RecordResidualUnavailable.note(
         "F3D",
         "inserts these ASM records in the bulletin board of the first history state after the root state: no result body reaches them, and f3d.md §3.1 states the records of a state only as the records of its body",
         unreached
@@ -48,7 +50,9 @@ pub(in crate::writer::generate) fn with_insertion_history(
     let root = i64::from(ROOT_STATE);
     let count = i64::try_from(boards.len())
         .map_err(|_| CodecError::NotImplemented("history state count exceeds i64".into()))?;
-    let head = root + count;
+    let head = root
+        .checked_add(count)
+        .ok_or_else(|| CodecError::NotImplemented("history state count exceeds i64".into()))?;
     // Node `n` is the state `head - n / 2` for even `n` and `root + n / 2`
     // for odd `n`; the records stand in node order (f3d.md §3.1, "History
     // chain").
@@ -73,13 +77,13 @@ pub(in crate::writer::generate) fn with_insertion_history(
     }
     bytes.push(0x11);
     for &state in &order {
-        delta_state(
-            &mut bytes,
-            state,
-            [node(state + 1), node(state - 1), node(state)],
-        )?;
-        if let Some(slots) = usize::try_from(state - root - 1)
-            .ok()
+        let next_state = state.checked_add(1).map_or(-1, node);
+        let prev_state = state.checked_sub(1).map_or(-1, node);
+        delta_state(&mut bytes, state, [next_state, prev_state, node(state)])?;
+        if let Some(slots) = state
+            .checked_sub(root)
+            .and_then(|delta| delta.checked_sub(1))
+            .and_then(|delta| usize::try_from(delta).ok())
             .and_then(|at| boards.get(at))
         {
             native_i64(&mut bytes, 1);
@@ -114,8 +118,11 @@ fn node_order(root: i64, head: i64) -> Vec<i64> {
         if low < high {
             order.push(low);
         }
-        high -= 1;
-        low += 1;
+        let (Some(next_high), Some(next_low)) = (high.checked_sub(1), low.checked_add(1)) else {
+            break;
+        };
+        high = next_high;
+        low = next_low;
     }
     order
 }
@@ -236,25 +243,34 @@ pub(in crate::writer::generate) fn with_header(
 ) -> Result<Vec<u8>, CodecError> {
     const MAGIC: &[u8] = b"ASM BinaryFile8";
     const FLAGS: usize = 39;
+    const FLAGS_END: usize = FLAGS + 8;
     const STRING: u8 = 0x07;
     const DOUBLE: u8 = 0x06;
     let malformed = || CodecError::Malformed("the generated B-rep stream header".into());
     if !stream.starts_with(MAGIC) {
         return Err(malformed());
     }
-    let mut at = FLAGS + 8;
+    let mut at = FLAGS_END;
     for _ in 0..3 {
         if stream.get(at) != Some(&STRING) {
             return Err(malformed());
         }
-        let length = usize::from(*stream.get(at + 1).ok_or_else(malformed)?);
-        at += 2 + length;
+        let length_at = at.checked_add(1).ok_or_else(malformed)?;
+        let length = usize::from(*stream.get(length_at).ok_or_else(malformed)?);
+        at = at
+            .checked_add(2)
+            .and_then(|next| next.checked_add(length))
+            .ok_or_else(malformed)?;
     }
-    if stream.get(at) != Some(&DOUBLE) || stream.len() < at + 9 {
+    let scale_start = at.checked_add(1).ok_or_else(malformed)?;
+    let scale_end = at.checked_add(9).ok_or_else(malformed)?;
+    if stream.get(at) != Some(&DOUBLE) || stream.len() < scale_end {
         return Err(malformed());
     }
     let mut out = stream.to_vec();
-    out[FLAGS..FLAGS + 8].copy_from_slice(&flags.to_le_bytes());
-    out[at + 1..at + 9].copy_from_slice(&scale.to_le_bytes());
+    cadmpeg_core::bytes::overwrite(&mut out, FLAGS, &flags.to_le_bytes())
+        .map_err(|_| malformed())?;
+    cadmpeg_core::bytes::overwrite(&mut out, scale_start, &scale.to_le_bytes())
+        .map_err(|_| malformed())?;
     Ok(out)
 }

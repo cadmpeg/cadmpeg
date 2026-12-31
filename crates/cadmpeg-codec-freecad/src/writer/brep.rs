@@ -30,14 +30,14 @@ pub fn plan_brep_file(
     ctx: &DecodeContext<'_>,
     input: EncodeInput<'_>,
 ) -> Result<ExportBody, CodecError> {
-    let ir = input.ir;
+    let ir = input.ir();
     let display = DisplayIndex::of(ir);
     let (complete, mut losses) =
         match without_partial_topology(ctx, ir, "BREP", "its shells are written as a compound")? {
             Some((complete, losses)) => (Cow::Owned(complete), losses),
             None => (Cow::Borrowed(ir), Vec::new()),
         };
-    let placed = match cadmpeg_ir::products::placed::placements(&complete) {
+    let placed = match cadmpeg_ir::queries::placed::placements(&complete) {
         Ok(placements) => placements.bodies,
         Err(reason) => {
             losses.push(FreecadLossCode::WriterRecordOmitted.note(format!(

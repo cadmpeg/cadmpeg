@@ -9,8 +9,11 @@ use super::StateResolutionError;
 use crate::design::evaluation::{
     CurrentState, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
-use crate::design::refs::{Position, RecordRef};
+use crate::design::ids::ConfigurationId;
+use crate::design::refs::Position;
+use crate::design::scope::at_most_one;
 use crate::design::state_chain::{Chain, ChainWalk, StateLink};
+use crate::document::Design;
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, ProductDefinitionId};
 use crate::CadIr;
@@ -37,6 +40,52 @@ impl<'a, C> StateChain<'a, C> {
             .iter()
             .filter_map(|evaluation| Some(&evaluation.content.as_ref()?.delta))
     }
+}
+
+/// Whether `current`, as the root of a state chain for `scope` and
+/// `configuration`, is current and belongs to the active configuration of
+/// `scope`.
+#[must_use]
+pub fn is_usable_root(
+    design: &Design,
+    scope: &ProductDefinitionId,
+    configuration: Option<&ConfigurationId>,
+    current: &CurrentState,
+) -> bool {
+    current.status == EvaluationStatus::Current
+        && design.scopes.iter().any(|held| {
+            held.definition == *scope && held.active_configuration.as_ref() == configuration
+        })
+}
+
+/// Whether `evaluation` belongs to `scope` and `configuration` and is current.
+#[must_use]
+pub fn evaluation_holds(
+    scope: &ProductDefinitionId,
+    configuration: Option<&ConfigurationId>,
+    evaluation: &Evaluation,
+) -> bool {
+    evaluation.scope == *scope
+        && evaluation.configuration.as_ref() == configuration
+        && evaluation.status == EvaluationStatus::Current
+}
+
+/// Whether `chain` is usable for `scope` and `configuration`: its root (when
+/// stated) satisfies `root_ok` and every evaluation in the chain satisfies
+/// [`evaluation_holds`].
+#[must_use]
+pub fn is_usable_chain<C: Copy>(
+    scope: &ProductDefinitionId,
+    configuration: Option<&ConfigurationId>,
+    chain: &StateChain<'_, C>,
+    root_ok: impl FnOnce(C) -> bool,
+) -> bool {
+    chain.root.is_none_or(root_ok)
+        && chain
+            .evaluations
+            .iter()
+            .copied()
+            .all(|evaluation| evaluation_holds(scope, configuration, evaluation))
 }
 
 /// The base chains of a set of evaluations, each walked once.
@@ -278,11 +327,9 @@ impl<'a, C: Copy> StateChains<'a, C> {
     }
 
     fn current_at(&self, scope: &ProductDefinitionId, at: &Position) -> Option<C> {
-        self.current
-            .get(scope.as_str())?
-            .iter()
-            .find(|(position, _)| *position == at)
-            .map(|(_, state)| *state)
+        let states = self.current.get(scope.as_str())?.iter();
+        let state = at_most_one(states.filter(|(position, _)| *position == at));
+        state.ok()?.map(|(_, state)| *state)
     }
 }
 
@@ -365,10 +412,8 @@ impl<'a> StateBodies<'a> {
             next = self.chains.walk(at).base;
         };
         for delta in deltas.into_iter().rev() {
-            for removed in &delta.removed {
-                if let RecordRef::Body(body) = removed {
-                    bodies.remove(body.as_str());
-                }
+            for body in delta.removed_bodies() {
+                bodies.remove(body.as_str());
             }
             bodies.extend(delta.records.bodies.iter().map(|body| body.id.as_str()));
         }

@@ -18,10 +18,26 @@ pub(crate) fn append_group(
     role: u32,
     member: u32,
 ) {
+    append_group_with_locators(records, scope, group, role, member, [None; 2]);
+}
+
+pub(crate) fn append_group_with_locators(
+    records: &mut RecordArchive,
+    scope: u32,
+    group: u32,
+    role: u32,
+    member: u32,
+    locators: [Option<u32>; 2],
+) {
     let mut body = vec![0; 10];
     body.extend_from_slice(&1_u32.to_le_bytes());
     push_reference_u64(&mut body, u64::from(member));
-    body.extend_from_slice(&[0, 0]);
+    for locator in locators {
+        match locator {
+            Some(locator) => push_reference_u64(&mut body, u64::from(locator)),
+            None => body.push(0),
+        }
+    }
     body.extend_from_slice(&0_u32.to_le_bytes());
     body.extend_from_slice(&(u64::from(role) << 32).to_le_bytes());
     body.extend_from_slice(&[0; 10]);

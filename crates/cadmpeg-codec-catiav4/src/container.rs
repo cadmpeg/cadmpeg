@@ -2,6 +2,8 @@
 //! CATIA V4 80-byte-framed `.model` header detection, chunk framing, control
 //! block decoding, and bounded element inventory parsing.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::container::{ContainerEntry, ContainerRole, EntryStorage, VerbatimLabel};
@@ -22,6 +24,9 @@ pub(crate) const RECORD_LEN: usize = 80;
 pub(crate) const MAGIC_OFFSET: usize = RECORD_LEN;
 /// 8-byte ASCII signature in Record 1.
 pub(crate) const CATIA_MAGIC: &[u8; 8] = b"CATIA   ";
+const MAGIC_END: usize = MAGIC_OFFSET + CATIA_MAGIC.len();
+const REC1_ZEROS_END: usize = MAGIC_OFFSET + 32;
+const REC1_END: usize = RECORD_LEN * 2;
 /// Offset of the first framed chunk header (immediately after Records 0, 1, 2).
 pub(crate) const HEADER_LEN: usize = RECORD_LEN * 3;
 /// Minimum prefix needed for reliable detection (Records 0..=3).
@@ -34,6 +39,7 @@ pub(crate) const SENTINEL_WORD: u32 = 0xFFFF_FFFF;
 pub(crate) const ELEMENT_NAME_MARKER: [u8; 8] = [0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x02];
 /// Length in bytes of an element name following [`ELEMENT_NAME_MARKER`].
 pub(crate) const ELEMENT_NAME_LEN: usize = 8;
+const ELEMENT_NAME_END: usize = 24 + ELEMENT_NAME_LEN;
 /// Minimum control-block (Chunk 0) byte length containing core word counts and summary counts.
 const MIN_CONTROL_HEADER_LEN: usize = 0xA8;
 /// Upper bound on Chunk 0 length accepted during header detection.
@@ -136,10 +142,10 @@ pub(crate) fn detect(prefix: View<'_>) -> Confidence {
     if bytes.len() < DETECT_PREFIX_LEN {
         return Confidence::No;
     }
-    if bytes.get(MAGIC_OFFSET..MAGIC_OFFSET + CATIA_MAGIC.len()) != Some(CATIA_MAGIC.as_slice()) {
+    if bytes.get(MAGIC_OFFSET..MAGIC_END) != Some(CATIA_MAGIC.as_slice()) {
         return Confidence::No;
     }
-    let Some(rec1_zeros) = bytes.get(MAGIC_OFFSET + CATIA_MAGIC.len()..MAGIC_OFFSET + 32) else {
+    let Some(rec1_zeros) = bytes.get(MAGIC_END..REC1_ZEROS_END) else {
         return Confidence::No;
     };
     if !rec1_zeros.iter().all(|&b| b == 0) {
@@ -180,7 +186,7 @@ pub(crate) fn open(
     let bytes = root.window();
     let mut losses = Vec::new();
 
-    if bytes.len() % RECORD_LEN != 0 {
+    if !bytes.len().is_multiple_of(RECORD_LEN) {
         losses.push(CatiaV4LossCode::ContainerNoncanonical.note(format!(
             "file length {} is not a multiple of the 80-byte logical record size",
             bytes.len()
@@ -192,7 +198,12 @@ pub(crate) fn open(
 
     let control = chunks
         .first()
-        .and_then(|chunk| bytes.get(chunk.payload_offset..chunk.payload_offset + chunk.payload_len))
+        .and_then(|chunk| {
+            chunk
+                .payload_offset
+                .checked_add(chunk.payload_len)
+                .and_then(|end| bytes.get(chunk.payload_offset..end))
+        })
         .and_then(|payload| parse_control_header(payload, &mut losses));
 
     if let Some(ctrl) = &control {
@@ -203,7 +214,10 @@ pub(crate) fn open(
         chunks
             .get(1)
             .and_then(|chunk| {
-                bytes.get(chunk.payload_offset..chunk.payload_offset + chunk.payload_len)
+                chunk
+                    .payload_offset
+                    .checked_add(chunk.payload_len)
+                    .and_then(|end| bytes.get(chunk.payload_offset..end))
             })
             .map(|payload| scan_data_chunk(payload, work, &mut losses))
     } else {
@@ -319,7 +333,7 @@ pub(crate) fn summary(
         ));
     }
 
-    Ok(ContainerSummary::classified(
+    Ok(ContainerSummary::new(
         dialect::layers(opened.header.kind, declared),
         ContainerKind::Binary,
         entries,
@@ -351,10 +365,10 @@ fn parse_file_header(bytes: &[u8]) -> Result<FileHeader, CodecError> {
         .get(0..RECORD_LEN)
         .ok_or_else(|| CodecError::Malformed("CATIA V4 header Record 0 truncated".into()))?;
     let rec1 = bytes
-        .get(RECORD_LEN..RECORD_LEN * 2)
+        .get(RECORD_LEN..REC1_END)
         .ok_or_else(|| CodecError::Malformed("CATIA V4 header Record 1 truncated".into()))?;
     let rec2 = bytes
-        .get(RECORD_LEN * 2..HEADER_LEN)
+        .get(REC1_END..HEADER_LEN)
         .ok_or_else(|| CodecError::Malformed("CATIA V4 header Record 2 truncated".into()))?;
 
     let model_name = ebcdic::decode_cp037_trimmed(rec0);
@@ -378,7 +392,10 @@ fn parse_chunks(bytes: &[u8], losses: &mut Vec<LossNote>) -> (Vec<ChunkSpan>, us
     let mut sentinel_count = 0usize;
     let mut pos = HEADER_LEN;
 
-    while let Some(hdr) = bytes.get(pos..pos + RECORD_LEN) {
+    while let Some(payload_offset) = pos.checked_add(RECORD_LEN) {
+        let Some(hdr) = bytes.get(pos..payload_offset) else {
+            break;
+        };
         let Some(raw_len) = View::u32_be_at(hdr, 0) else {
             break;
         };
@@ -391,8 +408,14 @@ fn parse_chunks(bytes: &[u8], losses: &mut Vec<LossNote>) -> (Vec<ChunkSpan>, us
                     "terminator record at offset {pos} contains non-0x40 padding bytes"
                 )));
             }
-            sentinel_count += 1;
-            pos += RECORD_LEN;
+            let Some(next_sentinels) = sentinel_count.checked_add(1) else {
+                losses.push(
+                    CatiaV4LossCode::BodyScanCapped.note("terminator sentinel count overflow"),
+                );
+                break;
+            };
+            sentinel_count = next_sentinels;
+            pos = payload_offset;
             continue;
         }
         if sentinel_count > 0 {
@@ -413,7 +436,6 @@ fn parse_chunks(bytes: &[u8], losses: &mut Vec<LossNote>) -> (Vec<ChunkSpan>, us
             break;
         }
         let payload_len = index_from_u32(raw_len);
-        let payload_offset = pos + RECORD_LEN;
         let Some(payload_end) = payload_offset.checked_add(payload_len) else {
             losses.push(CatiaV4LossCode::ContainerNoncanonical.note(format!(
                 "chunk length {raw_len} at offset {pos} overflows file offset"
@@ -428,11 +450,16 @@ fn parse_chunks(bytes: &[u8], losses: &mut Vec<LossNote>) -> (Vec<ChunkSpan>, us
             )));
             break;
         }
-        let rem = payload_len % RECORD_LEN;
+        let Some(rem) = payload_len.checked_rem(RECORD_LEN) else {
+            break;
+        };
         let padded_len = if rem == 0 {
             payload_len
         } else {
-            match payload_len.checked_add(RECORD_LEN - rem) {
+            match RECORD_LEN
+                .checked_sub(rem)
+                .and_then(|pad| payload_len.checked_add(pad))
+            {
                 Some(v) => v,
                 None => {
                     losses.push(CatiaV4LossCode::ContainerNoncanonical.note(format!(
@@ -491,10 +518,9 @@ fn parse_chunks(bytes: &[u8], losses: &mut Vec<LossNote>) -> (Vec<ChunkSpan>, us
             CatiaV4LossCode::ContainerNoncanonical
                 .note("container ended without 0xFFFFFFFF terminator records"),
         );
-    } else if pos < bytes.len() {
+    } else if let Some(trailing) = bytes.len().checked_sub(pos).filter(|&n| n > 0) {
         losses.push(CatiaV4LossCode::ContainerNoncanonical.note(format!(
-            "{} trailing byte(s) remain past the last complete 80-byte record",
-            bytes.len() - pos
+            "{trailing} trailing byte(s) remain past the last complete 80-byte record"
         )));
     }
 
@@ -585,14 +611,15 @@ fn validate_chunk_word_counts(
 
 fn scan_data_chunk(payload: &[u8], work: &WorkBudget, losses: &mut Vec<LossNote>) -> DataInventory {
     let mut inv = DataInventory::default();
-    let end = if payload.len() >= TRAILER_TAG_LEN
-        && payload
-            .get(payload.len() - TRAILER_TAG_LEN..)
-            .is_some_and(|s| s.starts_with(b"TCX-"))
-    {
-        payload.len() - TRAILER_TAG_LEN
-    } else {
-        payload.len()
+    let end = match payload.len().checked_sub(TRAILER_TAG_LEN) {
+        Some(tag_start)
+            if payload
+                .get(tag_start..)
+                .is_some_and(|s| s.starts_with(b"TCX-")) =>
+        {
+            tag_start
+        }
+        _ => payload.len(),
     };
 
     let mut pos = 0usize;
@@ -604,7 +631,10 @@ fn scan_data_chunk(payload: &[u8], work: &WorkBudget, losses: &mut Vec<LossNote>
             )));
             return inv;
         }
-        let Some(word_len_u32) = View::u32_be_at(payload, pos + 4) else {
+        let Some(word_len_u32) = pos
+            .checked_add(4)
+            .and_then(|off| View::u32_be_at(payload, off))
+        else {
             inv.truncated_or_malformed = true;
             losses.push(CatiaV4LossCode::HeaderUnreadable.note(format!(
                 "truncated data record header at offset {pos} of {end} bytes"
@@ -648,7 +678,7 @@ fn scan_data_chunk(payload: &[u8], work: &WorkBudget, losses: &mut Vec<LossNote>
         if let Some(raw_name) = record
             .get(16..24)
             .filter(|m| *m == ELEMENT_NAME_MARKER.as_slice())
-            .and_then(|_| record.get(24..24 + ELEMENT_NAME_LEN))
+            .and_then(|_| record.get(24..ELEMENT_NAME_END))
         {
             if let Some(name) = ascii_trimmed(raw_name) {
                 let Some(next_named) = inv.named_element_count.checked_add(1) else {
@@ -662,7 +692,12 @@ fn scan_data_chunk(payload: &[u8], work: &WorkBudget, losses: &mut Vec<LossNote>
                         .take_while(|c| c.is_ascii_alphabetic() || *c == '_')
                         .collect();
                     if !prefix.is_empty() {
-                        *inv.prefix_counts.entry(prefix).or_insert(0) += 1;
+                        let count = inv.prefix_counts.entry(prefix).or_insert(0);
+                        let Some(next_prefix) = count.checked_add(1) else {
+                            inv.truncated_or_malformed = true;
+                            return inv;
+                        };
+                        *count = next_prefix;
                     }
                     if name == "*BASIC" {
                         parse_basic_record(record, &mut inv.basic);
@@ -696,18 +731,23 @@ fn parse_basic_record(record: &[u8], out: &mut BasicMetadata) {
     let Some(marker_pos) = find_subsequence(record, b"CATIA SOLUTIONS V4") else {
         return;
     };
-    if let Some(release_slice) = record.get(marker_pos..marker_pos + 48) {
+    if let Some(release_slice) = marker_pos
+        .checked_add(48)
+        .and_then(|end| record.get(marker_pos..end))
+    {
         if out.release.is_none() {
             out.release = ascii_trimmed(release_slice);
         }
     }
-    if marker_pos >= 24 {
-        if let Some(user_slice) = record.get(marker_pos - 24..marker_pos - 14) {
+    if let (Some(user_start), Some(ts_start)) =
+        (marker_pos.checked_sub(24), marker_pos.checked_sub(14))
+    {
+        if let Some(user_slice) = record.get(user_start..ts_start) {
             if out.creator_user.is_none() {
                 out.creator_user = ascii_trimmed(user_slice);
             }
         }
-        if let Some(ts_slice) = record.get(marker_pos - 14..marker_pos) {
+        if let Some(ts_slice) = record.get(ts_start..marker_pos) {
             if out.modified_timestamp.is_none() {
                 out.modified_timestamp = ascii_trimmed(ts_slice);
             }
@@ -717,12 +757,18 @@ fn parse_basic_record(record: &[u8], out: &mut BasicMetadata) {
 
 fn extract_capability_tags(record: &[u8], out: &mut Vec<String>) {
     let mut i = 0usize;
-    while i + 4 <= record.len() && out.len() < MAX_CAPABILITY_TAGS {
-        if record.get(i..i + 4) == Some(b"CAT_".as_slice()) {
+    while let Some(tag_end) = i.checked_add(4).filter(|&end| end <= record.len()) {
+        if out.len() >= MAX_CAPABILITY_TAGS {
+            break;
+        }
+        if record.get(i..tag_end) == Some(b"CAT_".as_slice()) {
             let mut end = i;
             while let Some(&b) = record.get(end) {
                 if b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_' {
-                    end += 1;
+                    let Some(next) = end.checked_add(1) else {
+                        break;
+                    };
+                    end = next;
                 } else {
                     break;
                 }
@@ -736,7 +782,10 @@ fn extract_capability_tags(record: &[u8], out: &mut Vec<String>) {
             }
             i = end;
         } else {
-            i += 1;
+            let Some(next) = i.checked_add(1) else {
+                break;
+            };
+            i = next;
         }
     }
 }

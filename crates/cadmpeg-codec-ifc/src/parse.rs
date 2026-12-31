@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Bounded ISO 10303-21 Part 21 header and entity inventory parser for IFC.
+//! Bounded ISO 10303-21 Part 21 header, inventory, and typed entity-graph parser for IFC.
+
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -17,6 +19,159 @@ pub(crate) const MAX_ENTITY_WORK: usize = 2_000_000;
 
 // resource-cap: MAX_COLLECTED_LABELS = 1
 const MAX_COLLECTED_LABELS: usize = 16;
+
+// resource-cap: MAX_HEADER_DEPTH = 1
+const MAX_HEADER_DEPTH: usize = 16;
+
+// resource-cap: MAX_ARG_DEPTH = 1
+const MAX_ARG_DEPTH: usize = 32;
+
+/// Typed ISO 10303-21 Part 21 parameter value.
+#[derive(Debug, Clone)]
+pub(crate) enum IfcValue {
+    Null,
+    Derived,
+    Ref(u64),
+    Int(i64),
+    Real(f64),
+    String(Vec<u8>),
+    Enum(String),
+    Typed { name: String, value: Box<IfcValue> },
+    List(Vec<IfcValue>),
+    Other,
+}
+
+impl IfcValue {
+    pub(crate) fn as_ref_id(&self) -> Option<u64> {
+        match self {
+            Self::Ref(id) => Some(*id),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn as_number(&self) -> Option<f64> {
+        match self {
+            Self::Real(v) => v.is_finite().then_some(*v),
+            Self::Int(v) => cadmpeg_core::convert::f64_from_i64(*v),
+            Self::Typed { value, .. } => value.as_number(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn as_int(&self) -> Option<i64> {
+        match self {
+            Self::Int(v) => Some(*v),
+            Self::Typed { value, .. } => value.as_int(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn as_enum(&self) -> Option<&str> {
+        match self {
+            Self::Enum(name) => Some(name.as_str()),
+            Self::Typed { value, .. } => value.as_enum(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn as_bool(&self) -> Option<bool> {
+        match self.as_enum()? {
+            "T" | "TRUE" => Some(true),
+            "F" | "FALSE" => Some(false),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn as_list(&self) -> Option<&[IfcValue]> {
+        match self {
+            Self::List(items) => Some(items.as_slice()),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn as_string_bytes(&self) -> Option<&[u8]> {
+        match self {
+            Self::String(bytes) => Some(bytes.as_slice()),
+            Self::Typed { value, .. } => value.as_string_bytes(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn unwrap_typed(&self) -> (&str, &IfcValue) {
+        match self {
+            Self::Typed { name, value } => (name.as_str(), value.as_ref()),
+            _ => ("", self),
+        }
+    }
+}
+
+/// One parsed `DATA;` section entity instance.
+#[derive(Debug, Clone)]
+pub(crate) struct EntityRecord {
+    pub(crate) id: u64,
+    pub(crate) type_name: String,
+    pub(crate) args: Vec<IfcValue>,
+}
+
+impl EntityRecord {
+    pub(crate) fn arg(&self, index: usize) -> Option<&IfcValue> {
+        self.args.get(index)
+    }
+
+    pub(crate) fn ref_arg(&self, index: usize) -> Option<u64> {
+        self.args.get(index).and_then(IfcValue::as_ref_id)
+    }
+
+    pub(crate) fn number_arg(&self, index: usize) -> Option<f64> {
+        self.args.get(index).and_then(IfcValue::as_number)
+    }
+
+    pub(crate) fn enum_arg(&self, index: usize) -> Option<&str> {
+        self.args.get(index).and_then(IfcValue::as_enum)
+    }
+
+    pub(crate) fn bool_arg(&self, index: usize) -> Option<bool> {
+        self.args.get(index).and_then(IfcValue::as_bool)
+    }
+
+    pub(crate) fn list_arg(&self, index: usize) -> Option<&[IfcValue]> {
+        self.args.get(index).and_then(IfcValue::as_list)
+    }
+
+    pub(crate) fn string_arg(
+        &self,
+        index: usize,
+        direct: DirectText,
+        losses: &mut Vec<LossNote>,
+    ) -> Option<String> {
+        let bytes = self.args.get(index)?.as_string_bytes()?;
+        decode_non_empty_string(bytes, direct, losses)
+    }
+}
+
+/// Indexed Part 21 entity graph for semantic IFC projection.
+#[derive(Debug, Default)]
+pub(crate) struct EntityGraph {
+    pub(crate) entities: BTreeMap<u64, EntityRecord>,
+    pub(crate) by_type: BTreeMap<String, Vec<u64>>,
+}
+
+impl EntityGraph {
+    pub(crate) fn get(&self, id: u64) -> Option<&EntityRecord> {
+        self.entities.get(&id)
+    }
+
+    pub(crate) fn ids_of_type(&self, upper_type: &str) -> &[u64] {
+        self.by_type.get(upper_type).map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn insert(&mut self, record: EntityRecord) {
+        let id = record.id;
+        let type_name = record.type_name.clone();
+        self.entities.insert(id, record);
+        self.by_type.entry(type_name).or_default().push(id);
+    }
+}
 
 /// Extracted ISO 10303-21 `HEADER;` metadata for an IFC exchange.
 #[derive(Debug, Default)]
@@ -38,7 +193,7 @@ pub(crate) struct HeaderMetadata {
 }
 
 impl HeaderMetadata {
-    fn direct_text(&self) -> DirectText {
+    pub(crate) fn direct_text(&self) -> DirectText {
         match self.implementation_level.as_deref() {
             Some(level) if level.trim().starts_with('3') => DirectText::Utf8,
             _ => DirectText::Latin1,
@@ -87,11 +242,12 @@ pub(crate) struct DataInventory {
     pub(crate) scan_capped: bool,
 }
 
-/// Parsed IFC exchange metadata and optional `DATA;` inventory.
+/// Parsed IFC exchange metadata, `DATA;` inventory, and optional entity graph.
 #[derive(Debug, Default)]
 pub(crate) struct ParsedIfc {
     pub(crate) header: HeaderMetadata,
     pub(crate) inventory: DataInventory,
+    pub(crate) graph: EntityGraph,
     pub(crate) losses: Vec<LossNote>,
 }
 
@@ -105,21 +261,48 @@ pub(crate) fn parse_header(
     parse_header_with_lexer(&mut lexer)
 }
 
-/// Parses the `HEADER;` section and scans `DATA;` sections under `work`.
+/// Parses the `HEADER;` section and scans `DATA;` sections into inventory only.
 pub(crate) fn parse_exchange(
     bytes: &[u8],
     ctx: &DecodeContext<'_>,
     work: &WorkBudget,
+) -> Result<ParsedIfc, CodecError> {
+    parse_exchange_inner(bytes, ctx, work, false)
+}
+
+/// Parses the `HEADER;` section and `DATA;` sections into both inventory and
+/// typed entity graph under `work`.
+pub(crate) fn parse_exchange_graph(
+    bytes: &[u8],
+    ctx: &DecodeContext<'_>,
+    work: &WorkBudget,
+) -> Result<ParsedIfc, CodecError> {
+    parse_exchange_inner(bytes, ctx, work, true)
+}
+
+fn parse_exchange_inner(
+    bytes: &[u8],
+    ctx: &DecodeContext<'_>,
+    work: &WorkBudget,
+    collect_graph: bool,
 ) -> Result<ParsedIfc, CodecError> {
     let mut lexer = Lexer::new(bytes, ctx);
     lexer.set_literal_admission(LiteralAdmission::Metadata);
     let header = parse_header_with_lexer(&mut lexer)?;
     let mut losses = header.losses.clone();
     let direct = header.direct_text();
-    let inventory = scan_data_sections(&mut lexer, direct, work, &mut losses);
+    let mut graph = EntityGraph::default();
+    let inventory = scan_data_sections(
+        &mut lexer,
+        direct,
+        work,
+        &mut losses,
+        collect_graph.then_some(&mut graph),
+    );
     Ok(ParsedIfc {
         header,
         inventory,
+        graph,
         losses,
     })
 }
@@ -210,17 +393,17 @@ fn parse_header_with_lexer(lexer: &mut Lexer<'_, '_, '_>) -> Result<HeaderMetada
     Ok(header)
 }
 
-fn parse_file_description(args: &[Arg], header: &mut HeaderMetadata) {
+fn parse_file_description(args: &[IfcValue], header: &mut HeaderMetadata) {
     // Parse implementation_level first so FILE_DESCRIPTION strings pick the right text mode.
-    if let Some(Arg::String(bytes)) = args.get(1) {
+    if let Some(IfcValue::String(bytes)) = args.get(1) {
         if let Some(level) = decode_ifc_string(bytes, DirectText::Latin1, &mut header.losses) {
             header.implementation_level = Some(level);
         }
     }
     let direct = header.direct_text();
-    if let Some(Arg::List(items)) = args.first() {
+    if let Some(IfcValue::List(items)) = args.first() {
         for item in items {
-            if let Arg::String(bytes) = item {
+            if let IfcValue::String(bytes) = item {
                 if let Some(text) = decode_ifc_string(bytes, direct, &mut header.losses) {
                     header.descriptions.push(text);
                 }
@@ -229,48 +412,48 @@ fn parse_file_description(args: &[Arg], header: &mut HeaderMetadata) {
     }
 }
 
-fn parse_file_name(args: &[Arg], header: &mut HeaderMetadata) {
+fn parse_file_name(args: &[IfcValue], header: &mut HeaderMetadata) {
     let direct = header.direct_text();
-    if let Some(Arg::String(bytes)) = args.first() {
+    if let Some(IfcValue::String(bytes)) = args.first() {
         header.file_name = decode_non_empty_string(bytes, direct, &mut header.losses);
     }
-    if let Some(Arg::String(bytes)) = args.get(1) {
+    if let Some(IfcValue::String(bytes)) = args.get(1) {
         header.time_stamp = decode_non_empty_string(bytes, direct, &mut header.losses);
     }
-    if let Some(Arg::List(items)) = args.get(2) {
+    if let Some(IfcValue::List(items)) = args.get(2) {
         for item in items {
-            if let Arg::String(bytes) = item {
+            if let IfcValue::String(bytes) = item {
                 if let Some(text) = decode_non_empty_string(bytes, direct, &mut header.losses) {
                     header.authors.push(text);
                 }
             }
         }
     }
-    if let Some(Arg::List(items)) = args.get(3) {
+    if let Some(IfcValue::List(items)) = args.get(3) {
         for item in items {
-            if let Arg::String(bytes) = item {
+            if let IfcValue::String(bytes) = item {
                 if let Some(text) = decode_non_empty_string(bytes, direct, &mut header.losses) {
                     header.organizations.push(text);
                 }
             }
         }
     }
-    if let Some(Arg::String(bytes)) = args.get(4) {
+    if let Some(IfcValue::String(bytes)) = args.get(4) {
         header.preprocessor_version = decode_non_empty_string(bytes, direct, &mut header.losses);
     }
-    if let Some(Arg::String(bytes)) = args.get(5) {
+    if let Some(IfcValue::String(bytes)) = args.get(5) {
         header.originating_system = decode_non_empty_string(bytes, direct, &mut header.losses);
     }
-    if let Some(Arg::String(bytes)) = args.get(6) {
+    if let Some(IfcValue::String(bytes)) = args.get(6) {
         header.authorization = decode_non_empty_string(bytes, direct, &mut header.losses);
     }
 }
 
-fn parse_file_schema(args: &[Arg], header: &mut HeaderMetadata) {
+fn parse_file_schema(args: &[IfcValue], header: &mut HeaderMetadata) {
     let direct = header.direct_text();
-    if let Some(Arg::List(items)) = args.first() {
+    if let Some(IfcValue::List(items)) = args.first() {
         for item in items {
-            if let Arg::String(bytes) = item {
+            if let IfcValue::String(bytes) = item {
                 if let Some(text) = decode_non_empty_string(bytes, direct, &mut header.losses) {
                     header.file_schema.push(text);
                 }
@@ -283,11 +466,28 @@ fn parse_file_schema(args: &[Arg], header: &mut HeaderMetadata) {
     }
 }
 
+fn inc_counter(counter: &mut usize) -> bool {
+    let Some(next) = (*counter).checked_add(1) else {
+        return false;
+    };
+    *counter = next;
+    true
+}
+
+fn cap_inventory(inventory: &mut DataInventory, losses: &mut Vec<LossNote>) {
+    inventory.scan_capped = true;
+    losses.push(IfcLossCode::DataScanCapped.note(format!(
+        "DATA section scan stopped after {} entities due to work or counter cap",
+        inventory.total_entities
+    )));
+}
+
 fn scan_data_sections(
     lexer: &mut Lexer<'_, '_, '_>,
     direct: DirectText,
     work: &WorkBudget,
     losses: &mut Vec<LossNote>,
+    mut graph: Option<&mut EntityGraph>,
 ) -> DataInventory {
     let mut inventory = DataInventory::default();
     let mut seen_ids: BTreeSet<u64> = BTreeSet::new();
@@ -304,7 +504,10 @@ fn scan_data_sections(
             skip_until_semicolon_soft(lexer);
             continue;
         }
-        inventory.section_count += 1;
+        if !inc_counter(&mut inventory.section_count) {
+            cap_inventory(&mut inventory, losses);
+            return inventory;
+        }
         // Skip optional DATA(...) section parameter list and trailing semicolon.
         skip_until_semicolon_soft(lexer);
 
@@ -318,7 +521,10 @@ fn scan_data_sections(
                 return inventory;
             }
             let Some(tok) = next_token_soft(lexer) else {
-                inventory.syntax_errors += 1;
+                if !inc_counter(&mut inventory.syntax_errors) {
+                    cap_inventory(&mut inventory, losses);
+                    return inventory;
+                }
                 break;
             };
             match tok.kind {
@@ -327,155 +533,106 @@ fn scan_data_sections(
                     break;
                 }
                 TokenKind::Instance(id) => {
-                    if !seen_ids.insert(id) {
-                        inventory.duplicate_entity_ids += 1;
+                    let is_unique = seen_ids.insert(id);
+                    if !is_unique && !inc_counter(&mut inventory.duplicate_entity_ids) {
+                        cap_inventory(&mut inventory, losses);
+                        return inventory;
                     }
                     let Some(eq_tok) = next_token_soft(lexer) else {
-                        inventory.syntax_errors += 1;
+                        if !inc_counter(&mut inventory.syntax_errors) {
+                            cap_inventory(&mut inventory, losses);
+                            return inventory;
+                        }
                         break;
                     };
                     if !matches!(eq_tok.kind, TokenKind::Equals) {
-                        inventory.syntax_errors += 1;
+                        if !inc_counter(&mut inventory.syntax_errors) {
+                            cap_inventory(&mut inventory, losses);
+                            return inventory;
+                        }
                         skip_until_semicolon_soft(lexer);
                         continue;
                     }
                     let Some(type_tok) = next_token_soft(lexer) else {
-                        inventory.syntax_errors += 1;
+                        if !inc_counter(&mut inventory.syntax_errors) {
+                            cap_inventory(&mut inventory, losses);
+                            return inventory;
+                        }
                         break;
                     };
                     let TokenKind::Name(entity_name) = type_tok.kind else {
-                        inventory.syntax_errors += 1;
+                        if !inc_counter(&mut inventory.syntax_errors) {
+                            cap_inventory(&mut inventory, losses);
+                            return inventory;
+                        }
                         skip_until_semicolon_soft(lexer);
                         continue;
                     };
                     let upper = entity_name.to_ascii_uppercase();
-                    inventory.total_entities += 1;
-                    *inventory.entity_counts.entry(upper.clone()).or_insert(0) += 1;
-
-                    if is_product_entity(&upper) {
-                        inventory.product_count += 1;
+                    if !inc_counter(&mut inventory.total_entities) {
+                        cap_inventory(&mut inventory, losses);
+                        return inventory;
                     }
-                    if is_geometry_entity(&upper) {
-                        inventory.geometry_count += 1;
-                    }
-                    if is_property_entity(&upper) {
-                        inventory.property_count += 1;
+                    let entry = inventory.entity_counts.entry(upper.clone()).or_insert(0);
+                    if !inc_counter(entry) {
+                        cap_inventory(&mut inventory, losses);
+                        return inventory;
                     }
 
-                    match upper.as_str() {
-                        "IFCPROJECT" => {
-                            if let Some(args) = read_entity_args_soft(lexer) {
-                                if inventory.projects.len() < MAX_COLLECTED_LABELS {
-                                    inventory.projects.push(ProjectSummary {
-                                        global_id: arg_string(
-                                            args.first(),
-                                            direct,
-                                            &mut scratch_losses,
-                                        ),
-                                        name: arg_string(args.get(2), direct, &mut scratch_losses),
-                                        description: arg_string(
-                                            args.get(3),
-                                            direct,
-                                            &mut scratch_losses,
-                                        ),
-                                    });
-                                }
-                            } else {
-                                inventory.syntax_errors += 1;
+                    if is_product_entity(&upper) && !inc_counter(&mut inventory.product_count) {
+                        cap_inventory(&mut inventory, losses);
+                        return inventory;
+                    }
+                    if is_geometry_entity(&upper) && !inc_counter(&mut inventory.geometry_count) {
+                        cap_inventory(&mut inventory, losses);
+                        return inventory;
+                    }
+                    if is_property_entity(&upper) && !inc_counter(&mut inventory.property_count) {
+                        cap_inventory(&mut inventory, losses);
+                        return inventory;
+                    }
+
+                    let need_args = graph.is_some() || needs_inventory_args(&upper);
+                    if need_args {
+                        let Some(args) = read_entity_args_soft(lexer) else {
+                            if !inc_counter(&mut inventory.syntax_errors) {
+                                cap_inventory(&mut inventory, losses);
+                                return inventory;
+                            }
+                            continue;
+                        };
+                        if !update_inventory_from_args(
+                            &upper,
+                            &args,
+                            direct,
+                            &mut inventory,
+                            &mut scratch_losses,
+                        ) {
+                            cap_inventory(&mut inventory, losses);
+                            return inventory;
+                        }
+                        if is_unique {
+                            if let Some(target_graph) = graph.as_deref_mut() {
+                                target_graph.insert(EntityRecord {
+                                    id,
+                                    type_name: upper,
+                                    args,
+                                });
                             }
                         }
-                        "IFCSITE" => {
-                            inventory.site_count += 1;
-                            capture_named_entity(
-                                lexer,
-                                2,
-                                direct,
-                                &mut inventory.site_names,
-                                &mut inventory.syntax_errors,
-                                &mut scratch_losses,
-                            );
+                    } else {
+                        if !update_inventory_counts(&upper, &mut inventory) {
+                            cap_inventory(&mut inventory, losses);
+                            return inventory;
                         }
-                        "IFCBUILDING" => {
-                            inventory.building_count += 1;
-                            capture_named_entity(
-                                lexer,
-                                2,
-                                direct,
-                                &mut inventory.building_names,
-                                &mut inventory.syntax_errors,
-                                &mut scratch_losses,
-                            );
-                        }
-                        "IFCBUILDINGSTOREY" => {
-                            inventory.storey_count += 1;
-                            capture_named_entity(
-                                lexer,
-                                2,
-                                direct,
-                                &mut inventory.storey_names,
-                                &mut inventory.syntax_errors,
-                                &mut scratch_losses,
-                            );
-                        }
-                        "IFCSPACE" => {
-                            inventory.space_count += 1;
-                            skip_until_semicolon_soft(lexer);
-                        }
-                        "IFCFACILITY" | "IFCFACILITYPART" | "IFCBRIDGE" | "IFCROAD"
-                        | "IFCRAILWAY" | "IFCMARINEFACILITY" => {
-                            inventory.facility_count += 1;
-                            skip_until_semicolon_soft(lexer);
-                        }
-                        "IFCSIUNIT" => {
-                            if let Some(args) = read_entity_args_soft(lexer) {
-                                if inventory.si_units.len() < MAX_COLLECTED_LABELS {
-                                    if let Some(unit) = format_si_unit(&args) {
-                                        inventory.si_units.push(unit);
-                                    }
-                                }
-                            } else {
-                                inventory.syntax_errors += 1;
-                            }
-                        }
-                        "IFCCONVERSIONBASEDUNIT" => {
-                            if let Some(args) = read_entity_args_soft(lexer) {
-                                if inventory.conversion_units.len() < MAX_COLLECTED_LABELS {
-                                    if let Some(name) =
-                                        arg_string(args.get(2), direct, &mut scratch_losses)
-                                    {
-                                        if !inventory.conversion_units.contains(&name) {
-                                            inventory.conversion_units.push(name);
-                                        }
-                                    }
-                                }
-                            } else {
-                                inventory.syntax_errors += 1;
-                            }
-                        }
-                        "IFCAPPLICATION" => {
-                            if let Some(args) = read_entity_args_soft(lexer) {
-                                if inventory.applications.len() < MAX_COLLECTED_LABELS {
-                                    let version =
-                                        arg_string(args.get(1), direct, &mut scratch_losses);
-                                    let full_name =
-                                        arg_string(args.get(2), direct, &mut scratch_losses);
-                                    if version.is_some() || full_name.is_some() {
-                                        inventory
-                                            .applications
-                                            .push(ApplicationSummary { version, full_name });
-                                    }
-                                }
-                            } else {
-                                inventory.syntax_errors += 1;
-                            }
-                        }
-                        _ => {
-                            skip_until_semicolon_soft(lexer);
-                        }
+                        skip_until_semicolon_soft(lexer);
                     }
                 }
                 _ => {
-                    inventory.syntax_errors += 1;
+                    if !inc_counter(&mut inventory.syntax_errors) {
+                        cap_inventory(&mut inventory, losses);
+                        return inventory;
+                    }
                     skip_until_semicolon_soft(lexer);
                 }
             }
@@ -491,26 +648,122 @@ fn scan_data_sections(
     inventory
 }
 
-fn capture_named_entity(
-    lexer: &mut Lexer<'_, '_, '_>,
-    name_index: usize,
-    direct: DirectText,
-    out: &mut Vec<String>,
-    syntax_errors: &mut usize,
-    scratch_losses: &mut Vec<LossNote>,
-) {
-    if let Some(args) = read_entity_args_soft(lexer) {
-        if out.len() < MAX_COLLECTED_LABELS {
-            if let Some(name) = arg_string(args.get(name_index), direct, scratch_losses) {
-                out.push(name);
-            }
-        }
-    } else {
-        *syntax_errors += 1;
+fn needs_inventory_args(upper: &str) -> bool {
+    matches!(
+        upper,
+        "IFCPROJECT"
+            | "IFCSITE"
+            | "IFCBUILDING"
+            | "IFCBUILDINGSTOREY"
+            | "IFCSIUNIT"
+            | "IFCCONVERSIONBASEDUNIT"
+            | "IFCAPPLICATION"
+    )
+}
+
+fn update_inventory_counts(upper: &str, inventory: &mut DataInventory) -> bool {
+    match upper {
+        "IFCSPACE" => inc_counter(&mut inventory.space_count),
+        "IFCFACILITY" | "IFCFACILITYPART" | "IFCBRIDGE" | "IFCROAD" | "IFCRAILWAY"
+        | "IFCMARINEFACILITY" => inc_counter(&mut inventory.facility_count),
+        _ => true,
     }
 }
 
-fn format_si_unit(args: &[Arg]) -> Option<String> {
+fn update_inventory_from_args(
+    upper: &str,
+    args: &[IfcValue],
+    direct: DirectText,
+    inventory: &mut DataInventory,
+    scratch_losses: &mut Vec<LossNote>,
+) -> bool {
+    match upper {
+        "IFCPROJECT" => {
+            if inventory.projects.len() < MAX_COLLECTED_LABELS {
+                inventory.projects.push(ProjectSummary {
+                    global_id: arg_string(args.first(), direct, scratch_losses),
+                    name: arg_string(args.get(2), direct, scratch_losses),
+                    description: arg_string(args.get(3), direct, scratch_losses),
+                });
+            }
+            true
+        }
+        "IFCSITE" => {
+            if !inc_counter(&mut inventory.site_count) {
+                return false;
+            }
+            capture_named_from_args(args, 2, direct, &mut inventory.site_names, scratch_losses);
+            true
+        }
+        "IFCBUILDING" => {
+            if !inc_counter(&mut inventory.building_count) {
+                return false;
+            }
+            capture_named_from_args(
+                args,
+                2,
+                direct,
+                &mut inventory.building_names,
+                scratch_losses,
+            );
+            true
+        }
+        "IFCBUILDINGSTOREY" => {
+            if !inc_counter(&mut inventory.storey_count) {
+                return false;
+            }
+            capture_named_from_args(args, 2, direct, &mut inventory.storey_names, scratch_losses);
+            true
+        }
+        "IFCSIUNIT" => {
+            if inventory.si_units.len() < MAX_COLLECTED_LABELS {
+                if let Some(unit) = format_si_unit(args) {
+                    inventory.si_units.push(unit);
+                }
+            }
+            true
+        }
+        "IFCCONVERSIONBASEDUNIT" => {
+            if inventory.conversion_units.len() < MAX_COLLECTED_LABELS {
+                if let Some(name) = arg_string(args.get(2), direct, scratch_losses) {
+                    if !inventory.conversion_units.contains(&name) {
+                        inventory.conversion_units.push(name);
+                    }
+                }
+            }
+            true
+        }
+        "IFCAPPLICATION" => {
+            if inventory.applications.len() < MAX_COLLECTED_LABELS {
+                let version = arg_string(args.get(1), direct, scratch_losses);
+                let full_name = arg_string(args.get(2), direct, scratch_losses);
+                if version.is_some() || full_name.is_some() {
+                    inventory
+                        .applications
+                        .push(ApplicationSummary { version, full_name });
+                }
+            }
+            true
+        }
+        _ => update_inventory_counts(upper, inventory),
+    }
+}
+
+fn capture_named_from_args(
+    args: &[IfcValue],
+    name_index: usize,
+    direct: DirectText,
+    out: &mut Vec<String>,
+    scratch_losses: &mut Vec<LossNote>,
+) {
+    if out.len() < MAX_COLLECTED_LABELS {
+        if let Some(name) = arg_string(args.get(name_index), direct, scratch_losses) {
+            out.push(name);
+        }
+    }
+}
+
+fn format_si_unit(args: &[IfcValue]) -> Option<String> {
     let unit_type = arg_enum(args.get(1))?;
     let prefix = arg_enum(args.get(2));
     let name = arg_enum(args.get(3))?;
@@ -520,7 +773,7 @@ fn format_si_unit(args: &[Arg]) -> Option<String> {
     }
 }
 
-fn is_product_entity(upper: &str) -> bool {
+pub(crate) fn is_product_entity(upper: &str) -> bool {
     matches!(
         upper,
         "IFCWALL"
@@ -572,6 +825,23 @@ fn is_product_entity(upper: &str) -> bool {
     )
 }
 
+pub(crate) fn is_spatial_entity(upper: &str) -> bool {
+    matches!(
+        upper,
+        "IFCPROJECT"
+            | "IFCSITE"
+            | "IFCBUILDING"
+            | "IFCBUILDINGSTOREY"
+            | "IFCSPACE"
+            | "IFCFACILITY"
+            | "IFCFACILITYPART"
+            | "IFCBRIDGE"
+            | "IFCROAD"
+            | "IFCRAILWAY"
+            | "IFCMARINEFACILITY"
+    )
+}
+
 fn is_geometry_entity(upper: &str) -> bool {
     matches!(
         upper,
@@ -617,33 +887,27 @@ fn is_property_entity(upper: &str) -> bool {
             | "IFCMATERIAL"
             | "IFCMATERIALLAYERSET"
             | "IFCMATERIALCONSTITUENTSET"
+            | "IFCMATERIALPROFILE"
+            | "IFCMATERIALPROFILESET"
+            | "IFCMATERIALPROFILESETUSAGE"
             | "IFCSTYLEDITEM"
     )
 }
 
-#[derive(Debug, Clone)]
-enum Arg {
-    String(Vec<u8>),
-    Enum(String),
-    List(Vec<Arg>),
-    Other,
+fn arg_string(
+    arg: Option<&IfcValue>,
+    direct: DirectText,
+    losses: &mut Vec<LossNote>,
+) -> Option<String> {
+    arg.and_then(IfcValue::as_string_bytes)
+        .and_then(|bytes| decode_non_empty_string(bytes, direct, losses))
 }
 
-fn arg_string(arg: Option<&Arg>, direct: DirectText, losses: &mut Vec<LossNote>) -> Option<String> {
-    match arg {
-        Some(Arg::String(bytes)) => decode_non_empty_string(bytes, direct, losses),
-        _ => None,
-    }
+fn arg_enum(arg: Option<&IfcValue>) -> Option<&str> {
+    arg.and_then(IfcValue::as_enum)
 }
 
-fn arg_enum(arg: Option<&Arg>) -> Option<&str> {
-    match arg {
-        Some(Arg::Enum(name)) => Some(name.as_str()),
-        _ => None,
-    }
-}
-
-fn decode_non_empty_string(
+pub(crate) fn decode_non_empty_string(
     bytes: &[u8],
     direct: DirectText,
     losses: &mut Vec<LossNote>,
@@ -653,7 +917,7 @@ fn decode_non_empty_string(
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
-fn decode_ifc_string(
+pub(crate) fn decode_ifc_string(
     bytes: &[u8],
     direct: DirectText,
     losses: &mut Vec<LossNote>,
@@ -715,7 +979,7 @@ fn skip_until_semicolon_soft(lexer: &mut Lexer<'_, '_, '_>) {
     }
 }
 
-fn read_statement_args(lexer: &mut Lexer<'_, '_, '_>) -> Result<Vec<Arg>, CodecError> {
+fn read_statement_args(lexer: &mut Lexer<'_, '_, '_>) -> Result<Vec<IfcValue>, CodecError> {
     let Some(open) = next_token_or_err(lexer)? else {
         return Ok(Vec::new());
     };
@@ -730,19 +994,24 @@ fn read_statement_args(lexer: &mut Lexer<'_, '_, '_>) -> Result<Vec<Arg>, CodecE
     Ok(args)
 }
 
-fn read_entity_args_soft(lexer: &mut Lexer<'_, '_, '_>) -> Option<Vec<Arg>> {
+fn read_entity_args_soft(lexer: &mut Lexer<'_, '_, '_>) -> Option<Vec<IfcValue>> {
     let open = next_token_soft(lexer)?;
     if !matches!(open.kind, TokenKind::LParen) {
-        skip_until_semicolon_soft(lexer);
+        if !matches!(open.kind, TokenKind::Semicolon) {
+            skip_until_semicolon_soft(lexer);
+        }
         return None;
     }
-    let args = read_arg_list_soft(lexer, 0)?;
-    skip_until_semicolon_soft(lexer);
+    let mut terminated_by_semicolon = false;
+    let args = read_arg_list_soft(lexer, 0, &mut terminated_by_semicolon)?;
+    if !terminated_by_semicolon {
+        skip_until_semicolon_soft(lexer);
+    }
     Some(args)
 }
 
-fn read_arg_list(lexer: &mut Lexer<'_, '_, '_>, depth: usize) -> Result<Vec<Arg>, CodecError> {
-    if depth >= 16 {
+fn read_arg_list(lexer: &mut Lexer<'_, '_, '_>, depth: usize) -> Result<Vec<IfcValue>, CodecError> {
+    if depth >= MAX_HEADER_DEPTH {
         return Err(CodecError::malformed("IFC header nesting exceeds limit"));
     }
     let mut items = Vec::new();
@@ -750,31 +1019,110 @@ fn read_arg_list(lexer: &mut Lexer<'_, '_, '_>, depth: usize) -> Result<Vec<Arg>
         match tok.kind {
             TokenKind::RParen => return Ok(items),
             TokenKind::Comma => {}
-            TokenKind::String(bytes) => items.push(Arg::String(bytes)),
-            TokenKind::Enumeration(name) => items.push(Arg::Enum(name)),
-            TokenKind::LParen => items.push(Arg::List(read_arg_list(lexer, depth + 1)?)),
+            TokenKind::Omitted => items.push(IfcValue::Null),
+            TokenKind::Derived => items.push(IfcValue::Derived),
+            TokenKind::Instance(id) => items.push(IfcValue::Ref(id)),
+            TokenKind::Integer(v) => items.push(IfcValue::Int(v)),
+            TokenKind::Real(v) => items.push(IfcValue::Real(v.get())),
+            TokenKind::String(bytes) => items.push(IfcValue::String(bytes)),
+            TokenKind::Enumeration(name) => items.push(IfcValue::Enum(name)),
+            TokenKind::LParen => {
+                let next_depth = depth
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("IFC header nesting exceeds limit"))?;
+                items.push(IfcValue::List(read_arg_list(lexer, next_depth)?));
+            }
             TokenKind::Semicolon => return Ok(items),
-            _ => items.push(Arg::Other),
+            _ => items.push(IfcValue::Other),
         }
     }
     Ok(items)
 }
 
-fn read_arg_list_soft(lexer: &mut Lexer<'_, '_, '_>, depth: usize) -> Option<Vec<Arg>> {
-    if depth >= 16 {
+fn read_arg_list_soft(
+    lexer: &mut Lexer<'_, '_, '_>,
+    depth: usize,
+    terminated_by_semicolon: &mut bool,
+) -> Option<Vec<IfcValue>> {
+    if depth >= MAX_ARG_DEPTH {
         skip_until_semicolon_soft(lexer);
+        *terminated_by_semicolon = true;
         return None;
     }
     let mut items = Vec::new();
+    let mut pending_typed: Option<String> = None;
     while let Some(tok) = next_token_soft(lexer) {
         match tok.kind {
-            TokenKind::RParen => return Some(items),
-            TokenKind::Comma => {}
-            TokenKind::String(bytes) => items.push(Arg::String(bytes)),
-            TokenKind::Enumeration(name) => items.push(Arg::Enum(name)),
-            TokenKind::LParen => items.push(Arg::List(read_arg_list_soft(lexer, depth + 1)?)),
-            TokenKind::Semicolon => return Some(items),
-            _ => items.push(Arg::Other),
+            TokenKind::RParen => {
+                if let Some(name) = pending_typed.take() {
+                    items.push(IfcValue::Enum(name));
+                }
+                return Some(items);
+            }
+            TokenKind::Comma => {
+                if let Some(name) = pending_typed.take() {
+                    items.push(IfcValue::Enum(name));
+                }
+            }
+            TokenKind::Omitted => {
+                pending_typed = None;
+                items.push(IfcValue::Null);
+            }
+            TokenKind::Derived => {
+                pending_typed = None;
+                items.push(IfcValue::Derived);
+            }
+            TokenKind::Instance(id) => {
+                pending_typed = None;
+                items.push(IfcValue::Ref(id));
+            }
+            TokenKind::Integer(v) => {
+                pending_typed = None;
+                items.push(IfcValue::Int(v));
+            }
+            TokenKind::Real(v) => {
+                pending_typed = None;
+                items.push(IfcValue::Real(v.get()));
+            }
+            TokenKind::String(bytes) => {
+                pending_typed = None;
+                items.push(IfcValue::String(bytes));
+            }
+            TokenKind::Enumeration(name) => {
+                pending_typed = None;
+                items.push(IfcValue::Enum(name));
+            }
+            TokenKind::Name(name) => {
+                pending_typed = Some(name.to_ascii_uppercase());
+            }
+            TokenKind::LParen => {
+                let next_depth = depth.checked_add(1)?;
+                let mut sub = read_arg_list_soft(lexer, next_depth, terminated_by_semicolon)?;
+                if let Some(name) = pending_typed.take() {
+                    let inner = if sub.len() == 1 {
+                        sub.pop().unwrap_or(IfcValue::Null)
+                    } else {
+                        IfcValue::List(sub)
+                    };
+                    items.push(IfcValue::Typed {
+                        name,
+                        value: Box::new(inner),
+                    });
+                } else {
+                    items.push(IfcValue::List(sub));
+                }
+                if *terminated_by_semicolon {
+                    return None;
+                }
+            }
+            TokenKind::Semicolon => {
+                *terminated_by_semicolon = true;
+                return None;
+            }
+            _ => {
+                pending_typed = None;
+                items.push(IfcValue::Other);
+            }
         }
     }
     None

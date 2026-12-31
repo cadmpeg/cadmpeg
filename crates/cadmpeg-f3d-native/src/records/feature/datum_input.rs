@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The entities that the input records of a datum and the limits of an Extrude
-//! select.
+//! The entities that the input records of a datum, the limits of an Extrude and
+//! the targets of a Decal select.
 
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use serde::{Deserialize, Serialize};
 
 /// The kind of a B-rep entity that a datum input selects.
@@ -14,8 +14,9 @@ pub enum DesignDatumEntityKind {
     Vertex,
 }
 
-/// The B-rep entity that the recipe of a datum input names in the input state
-/// of the datum, in agreement with the stored geometry of the datum.
+/// The B-rep entity that the recipe of a datum input or of a Decal target names
+/// in the input state, in agreement with the stored geometry of the datum or
+/// with the placement of the Decal.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DesignDatumEntity {
@@ -31,13 +32,14 @@ pub struct DesignDatumEntity {
     pub brep_source: Option<String>,
     /// Whether other named entities agree or cannot be compared with the
     /// stored geometry. Of several that agree, the one whose neighbours carry
-    /// the most names of the recipe is stated.
+    /// the most names of the recipe is stated. Also set for the face of a Decal
+    /// target that the names alone select, because no named face agrees.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ranked: bool,
 }
 
-/// One record that a datum takes as its input, or that limits an Extrude at a
-/// point. An input that selects neither an entity nor a sketch point is
+/// One record that a datum takes as its input, that limits an Extrude at a
+/// point, or that is a target of a Decal. An input that selects neither an entity nor a sketch point is
 /// unresolved.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

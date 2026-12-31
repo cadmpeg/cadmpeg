@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Face motion classification and historical transition face binding.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::transform::{Transform, Turn};
-use cadmpeg_ir::units::UnitVector3;
 
 use crate::design::components::neutral_motion;
 
@@ -17,12 +19,12 @@ const EPS_MOVE_FACE_MOTION_ROUNDING: f64 = 32.0 * f64::EPSILON;
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum FaceMotion {
     Translate {
-        direction: cadmpeg_ir::units::DirectionAboveEpsilon,
+        direction: cadmpeg_ir::scalar::DirectionAboveEpsilon,
         distance: cadmpeg_ir::scalar::Length,
     },
     Rotate {
-        axis_origin: cadmpeg_ir::units::FinitePoint3,
-        axis_dir: cadmpeg_ir::units::DirectionAboveEpsilon,
+        axis_origin: cadmpeg_ir::scalar::FinitePoint3,
+        axis_dir: cadmpeg_ir::scalar::DirectionAboveEpsilon,
         angle: cadmpeg_ir::scalar::Angle,
     },
     Transform {
@@ -35,7 +37,8 @@ pub(crate) enum FaceMotion {
 
 /// The motion of a stored Move Face matrix.
 pub(crate) fn move_face_motion(transform: &[[f64; 4]; 4]) -> Option<FaceMotion> {
-    use cadmpeg_ir::units::{DirectionAboveEpsilon, FinitePoint3, ProperRigidTransform};
+    use cadmpeg_ir::scalar::{DirectionAboveEpsilon, FinitePoint3};
+    use cadmpeg_ir::transform::ProperRigidTransform;
 
     let transform = neutral_motion(*transform)?;
     let rows = transform.affine_rows();
@@ -45,7 +48,13 @@ pub(crate) fn move_face_motion(transform: &[[f64; 4]; 4]) -> Option<FaceMotion> 
         let direction = *axis.as_raw();
         if translation.dot(direction) == 0.0 {
             let cotangent = (angle.get() * 0.5).tan().recip();
-            let center = (translation + direction.cross(translation).scale(cotangent)).scale(0.5);
+            let turned_translation = direction.cross(translation).scale(cotangent);
+            let center = Vector3::new(
+                translation.x + turned_translation.x,
+                translation.y + turned_translation.y,
+                translation.z + turned_translation.z,
+            )
+            .scale(0.5);
             if let Some(axis_origin) = FinitePoint3::new(Point3::new(center.x, center.y, center.z))
             {
                 let turned = Turn::new(axis, angle.get()).transform(axis_origin.get());

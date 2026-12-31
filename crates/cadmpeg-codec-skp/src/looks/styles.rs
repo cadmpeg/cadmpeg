@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Line styles, tag looks, viewport display styles, and rendering-options fallback.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::appearance::{
-    Appearance, AppearanceBinding, AppearancePrecedence, AppearanceTarget,
-};
+use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+use cadmpeg_ir::design::configuration::AppearancePrecedence;
 use cadmpeg_ir::ids::AppearanceId;
 use cadmpeg_ir::native::NativeRecord;
 use cadmpeg_ir::topology::Color;

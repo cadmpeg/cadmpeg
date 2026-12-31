@@ -13,7 +13,7 @@ use std::process::Output;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::IR_VERSION;
 
-use crate::binary_support::cadmpeg;
+use crate::binary_support::{assert_inspect_envelope, cadmpeg};
 
 #[cfg(any(
     feature = "f3d",
@@ -155,9 +155,8 @@ fn f3d_scan_lists_text_and_json_under_both_limit_profiles() {
     assert!(output.status.success());
     let value: serde_json::Value = json::from_slice(&output.stdout).expect("json");
     assert_eq!(value["ir_version"], IR_VERSION);
-    assert_eq!(value["command"], "inspect");
     assert_eq!(value["status"], "ok");
-    assert_eq!(value["subcommand"], "features");
+    assert_inspect_envelope(&value, "features");
     assert_eq!(value["scan"]["format"], "f3d");
     assert_eq!(value["scan"]["census"]["complete"], true);
     assert_eq!(value["scan"]["census"]["total"], 5);
@@ -215,9 +214,8 @@ fn input_cap_json_emits_versioned_refusal_report() {
     assert_eq!(output.status.code(), Some(2));
     let value: serde_json::Value = json::from_slice(&output.stdout).expect("refusal json");
     assert_eq!(value["ir_version"], IR_VERSION);
-    assert_eq!(value["command"], "inspect");
     assert_eq!(value["status"], "failed");
-    assert_eq!(value["subcommand"], "features");
+    assert_inspect_envelope(&value, "features");
     assert_eq!(value["refusal"]["code"], "resource_limit");
     assert_eq!(
         value["refusal"]["resource"],

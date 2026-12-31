@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Historical edge-operand binding tests.
 
+use crate::design::scope_histories::HistoryDraft;
 use crate::history::edge_operand_history::bind_edge_operand_history_candidates;
 use cadmpeg_core::serde_erase::json;
-use std::collections::HashMap;
 
 #[test]
 fn sole_transition_deletion_does_not_supply_operand_identity() {
@@ -92,7 +92,8 @@ fn sole_transition_deletion_does_not_supply_operand_identity() {
         false,
         vec![previous, current],
     );
-    let scope_histories = HashMap::from([(scope.id.clone(), history.id.clone())]);
+    let scope_histories =
+        crate::test_support::history::drafted_histories([(scope.id.clone(), history.id.clone())]);
 
     bind_edge_operand_history_candidates(
         std::slice::from_mut(&mut operand),
@@ -173,7 +174,7 @@ fn a_rebind_that_stops_before_the_transition_clears_its_deleted_edges() {
         &[],
         &[],
         std::slice::from_ref(&history),
-        &HashMap::new(),
+        &HistoryDraft::default(),
     )
     .unwrap();
 
@@ -183,21 +184,24 @@ fn a_rebind_that_stops_before_the_transition_clears_its_deleted_edges() {
 #[test]
 fn primary_reference_edges_bind_in_the_named_input_topology() {
     use cadmpeg_f3d_native::history_records::{
-        AsmDeltaState, AsmHistoricalCoedge, AsmHistoricalPersistentSubentityTag,
-        AsmHistoricalRelation, AsmHistoricalTopology,
+        AsmDeltaState, AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTopology,
     };
     use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-    use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
     let program = [
         -1, -1, 2, 0, -1, 1, -1, 2, -1, 3, 1, -1, 0, -1, 2, -1, 0, 0, -1, 3, 0, -1, 0, -1, 0, -1,
         0, 0, -1,
     ];
     for kind in [DesignFeatureKind::Fillet, DesignFeatureKind::Chamfer] {
-        for (second_edges, truncate, missing, expected) in [
-            (vec![31, 32], false, false, Some(31)),
-            (vec![30, 31], false, false, None),
-            (vec![31, 32], true, false, None),
-            (vec![31, 32], false, true, None),
+        // The own reference 50 of a recipe with a closing table names both
+        // faces.
+        let closing =
+            crate::test_support::recipe_prefix::recipe_prefix(&[&[("1", &[50])]], &[&[("", &[9])]]);
+        for (second_edges, truncate, missing, prefix, own, expected) in [
+            (vec![31, 32], false, false, Vec::new(), 23, Some(31)),
+            (vec![31, 32], false, false, closing, 50, Some(31)),
+            (vec![30, 31], false, false, Vec::new(), 23, None),
+            (vec![31, 32], true, false, Vec::new(), 23, None),
+            (vec![31, 32], false, true, Vec::new(), 23, None),
         ] {
             let stream = "f3d:Design/BulkStream.dat";
             let mut scope = DesignParameterScope::try_empty(
@@ -237,6 +241,7 @@ fn primary_reference_edges_bind_in_the_named_input_topology() {
                     "next_record_index": 24,
                     "next_byte_offset": 160
                 })).unwrap();
+            operand.recipe_prefix_bytes = prefix.into();
             operand.recipe_structure =
                 crate::design::decode::operands::recipe_structure::edge_recipe_structure(
                     &cadmpeg_core::decode::test_support::service_decode_context(),
@@ -258,15 +263,8 @@ fn primary_reference_edges_bind_in_the_named_input_topology() {
                     .into(),
                 persistent_subentity_tags: [(10, "first"), (20, "second")]
                     .into_iter()
-                    .map(|(entity_ref, token)| AsmHistoricalPersistentSubentityTag {
-                        entity_kind: AsmHistoricalEntityKind::Face,
-                        entity_ref,
-                        selector: 1,
-                        token: token.into(),
-                        token_integer: 0,
-                        discriminator: 0,
-                        design_references: vec![50].into(),
-                        ordinal: 0,
+                    .map(|(entity_ref, token)| {
+                        crate::test_support::history::face_name_tag(entity_ref, token, &[50])
                     })
                     .collect(),
                 ..Default::default()
@@ -342,11 +340,14 @@ fn primary_reference_edges_bind_in_the_named_input_topology() {
                 design: None,
                 recipe_index: 0,
                 record_index: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
-                    value: 23,
+                    value: own,
                     offset: 32,
                 }),
             };
-            let owners = HashMap::from([(scope.id.clone(), history.id.clone())]);
+            let owners = crate::test_support::history::drafted_histories([(
+                scope.id.clone(),
+                history.id.clone(),
+            )]);
             bind_edge_operand_history_candidates(
                 std::slice::from_mut(&mut operand),
                 &[scope],
@@ -567,7 +568,10 @@ fn first_side_faces_share_the_operand_edge(
                 offset: 32,
             }),
         };
-        let owners = HashMap::from([(scope.id.clone(), history.id.clone())]);
+        let owners = crate::test_support::history::drafted_histories([(
+            scope.id.clone(),
+            history.id.clone(),
+        )]);
         bind_edge_operand_history_candidates(
             std::slice::from_mut(&mut operand),
             &[scope],
@@ -591,8 +595,8 @@ fn first_side_faces_share_the_operand_edge(
                     == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Revolve)
                 .and_then(
                     |_| cadmpeg_f3d_native::records::recipes::DesignAxis::from_parts(
-                        cadmpeg_ir::units::FinitePoint3::new(Point3::new(-5.0, 0.0, 0.0))?,
-                        cadmpeg_ir::units::FiniteVector3::new(Vector3::new(0.0, 1.0, 0.0))?,
+                        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(-5.0, 0.0, 0.0))?,
+                        cadmpeg_ir::scalar::FiniteVector3::new(Vector3::new(0.0, 1.0, 0.0))?,
                     )
                 ),
             "{second_token}"
@@ -696,12 +700,10 @@ fn side_one_support_faces_prove_an_edge_on_the_candidate_face_boundaries_and_inf
 #[test]
 fn cross_history_pattern_direction_edge_binds_only_a_unique_same_member_sibling() {
     use cadmpeg_f3d_native::history_records::{
-        AsmDeltaState, AsmHistoricalCoedge, AsmHistoricalPersistentSubentityTag,
-        AsmHistoricalRelation, AsmHistoricalTopology,
+        AsmDeltaState, AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTopology,
     };
     use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
     use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
-    use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
     use cadmpeg_f3d_native::records::topology::edge_recipe::{
         DesignEdgeRecipeStructure, DesignTopologyRecipeSide,
     };
@@ -822,15 +824,8 @@ fn cross_history_pattern_direction_edge_binds_only_a_unique_same_member_sibling(
             Vec::new(),
         )
     };
-    let tag = |entity_ref, token: &str| AsmHistoricalPersistentSubentityTag {
-        entity_ref,
-        entity_kind: AsmHistoricalEntityKind::Face,
-        selector: 1,
-        token: token.into(),
-        token_integer: 0,
-        discriminator: 0,
-        design_references: vec![303].into(),
-        ordinal: 0,
+    let tag = |entity_ref, token: &str| {
+        crate::test_support::history::face_name_tag(entity_ref, token, &[303])
     };
     let sibling_topology = || AsmHistoricalTopology {
         faces: vec![10, 20].into(),
@@ -937,7 +932,10 @@ fn cross_history_pattern_direction_edge_binds_only_a_unique_same_member_sibling(
     );
 
     let scope = make_scope(DesignFeatureKind::RPattern);
-    let scope_histories = HashMap::from([(scope.id.clone(), own_history.id.clone())]);
+    let scope_histories = crate::test_support::history::drafted_histories([(
+        scope.id.clone(),
+        own_history.id.clone(),
+    )]);
     let mut operand = make_operand();
     let histories = vec![own_history.clone(), sibling_history.clone()];
     bind_edge_operand_history_candidates(
@@ -979,7 +977,10 @@ fn cross_history_pattern_direction_edge_binds_only_a_unique_same_member_sibling(
     assert_eq!(cross_member.resolved_edge_source, None);
 
     let fillet_scope = make_scope(DesignFeatureKind::Fillet);
-    let fillet_histories = HashMap::from([(fillet_scope.id.clone(), own_history.id.clone())]);
+    let fillet_histories = crate::test_support::history::drafted_histories([(
+        fillet_scope.id.clone(),
+        own_history.id.clone(),
+    )]);
     let mut fillet_operand = make_operand();
     let histories = vec![
         own_history,

@@ -91,7 +91,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `component` | `u32` | little | spec | one qualified component reference |
+| 0 | 4 | `component` | `u32` | little | spec | one component reference |
 
 ## `pm_dc_derived_component_fields`
 
@@ -547,6 +547,59 @@ Spec §10 · layout: byte offsets · size: 94 B
 | 88 | 1 | `state` | `u8` | little | spec | state u8 |
 | 89 | 4 | `values` | `u16[2]` | little | spec | values u16[2] |
 | 93 | 1 | `terminal_state` | `u8` | little | spec | terminal_state u8 |
+
+## `ufrx_model_state_suffix_head`
+
+Spec §8 · layout: byte offsets · size: 10 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 10 | `bytes` | `bytes[10]` | little | spec | 10-byte head |
+
+## `ufrx_model_state_suffix_tail`
+
+Spec §8 · layout: byte offsets · size: 67 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 67 | `bytes` | `bytes[67]` | little | spec | 67-byte tail |
+
+## `ufrx_occurrence_pattern_table`
+
+Spec §8 · layout: byte offsets · size: 4 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `pattern_count` | `u32` | little | spec | pattern_count u32 |
+
+## `ufrx_occurrence_pattern`
+
+Spec §8 · layout: byte offsets · size: 16 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `pattern_number` | `u32` | little | spec | pattern_number u32 |
+| 4 | 8 | `extents` | `u32[2]` | little | spec | extents u32[2] |
+| 12 | 4 | `source_count` | `u32` | little | spec | source_count u32 |
+
+## `ufrx_occurrence_pattern_source`
+
+Spec §8 · layout: byte offsets · size: 8 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `source_occurrence_id` | `u32` | little | spec | source_occurrence_id u32 |
+| 4 | 4 | `copy_count` | `u32` | little | spec | copy_count u32 |
+
+## `ufrx_occurrence_pattern_copy`
+
+Spec §8 · layout: byte offsets · size: 16 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `state` | `u32` | little | spec | state u32 |
+| 4 | 8 | `position` | `u32[2]` | little | spec | position u32[2] |
+| 12 | 4 | `copy_occurrence_id` | `u32` | little | spec | copy_occurrence_id u32 |
 
 ## `ufrx_occurrence_prefix`
 

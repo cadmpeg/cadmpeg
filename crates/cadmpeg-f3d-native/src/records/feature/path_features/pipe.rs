@@ -5,6 +5,8 @@
 //! once by a typed scalar owner, the settings record, a construction group, a
 //! group member, or the optional point-selection pair.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::DesignPipeConstruction;
 use crate::ids::design_segment;
 use crate::records::decal::DesignRecordHeader;
@@ -215,7 +217,7 @@ impl<'a> PipeIndex<'a> {
         for id in members.values().copied() {
             let (data, _) = self.typed(segment, id)?;
             if has_type(data, SETTINGS_GUID, SETTINGS_BASE, &[1]) {
-                settings += 1;
+                settings = settings.checked_add(1)?;
                 if !claimed.insert(id) {
                     return None;
                 }

@@ -8,6 +8,8 @@
 //! (units, precision, title, description, geographic location, north, shadow
 //! settings, and classification schema names).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod attrs;
 mod layers;
 #[cfg(test)]
@@ -21,13 +23,12 @@ use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::ids::{AppearanceId, AttributeId, BodyId, LayerId, ProductDefinitionId};
 use cadmpeg_ir::presentation::PresentationItem;
-use cadmpeg_ir::products::{
-    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
-};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::up_axis::UpAxis;
 use cadmpeg_ir::CadIr;
+use cadmpeg_ir::ExternalDocument;
 
 use crate::ids;
 use crate::loss::SkpLossCode;
@@ -678,7 +679,10 @@ impl<'a, 'ctx> StructureConverter<'a, 'ctx> {
                     color[node] = 2;
                     continue;
                 }
-                stack.push((node, next_inst + 1));
+                let next = next_inst
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::Malformed("skp cycle dfs index overflow".into()))?;
+                stack.push((node, next));
                 let target = insts[next_inst].definition.index();
                 if target == 0 || target >= def_count || self.def_id_by_idx[target].is_none() {
                     continue;

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Byte-pattern search and printable-string extraction.
+
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 use std::num::NonZeroUsize;
 
 mod pattern;
@@ -73,14 +75,26 @@ pub(super) fn find_all(
         .iter()
         .enumerate()
         .find_map(|(index, byte)| byte.map(|byte| (index, byte)));
-    let last_start = haystack.len() - pattern.len();
+    let Some(last_start) = haystack.len().checked_sub(pattern.len()) else {
+        return hits;
+    };
     let mut start = 0usize;
     while start <= last_start {
         let candidate = match anchor {
-            Some((index, byte)) => match memchr::memchr(byte, &haystack[start + index..]) {
-                Some(found) => start + found,
-                None => break,
-            },
+            Some((index, byte)) => {
+                let Some(search_start) = start.checked_add(index) else {
+                    break;
+                };
+                match memchr::memchr(byte, &haystack[search_start..]) {
+                    Some(found) => {
+                        let Some(found_at) = start.checked_add(found) else {
+                            break;
+                        };
+                        found_at
+                    }
+                    None => break,
+                }
+            }
             None => start,
         };
         if candidate > last_start {
@@ -92,16 +106,23 @@ pub(super) fn find_all(
                 break;
             }
         }
-        start = candidate + 1;
+        let Some(next) = candidate.checked_add(1_usize) else {
+            break;
+        };
+        start = next;
     }
     hits
 }
 
 fn matches_at(haystack: &[u8], at: usize, pattern: &[PatternByte]) -> bool {
-    pattern
-        .iter()
-        .zip(&haystack[at..at + pattern.len()])
-        .all(|(expected, actual)| expected.is_none_or(|byte| byte == *actual))
+    at.checked_add(pattern.len())
+        .and_then(|end| haystack.get(at..end))
+        .is_some_and(|slice| {
+            pattern
+                .iter()
+                .zip(slice)
+                .all(|(expected, actual)| expected.is_none_or(|byte| byte == *actual))
+        })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -162,23 +183,27 @@ const fn is_printable(byte: u8) -> bool {
 
 fn encoded_runs(bytes: &[u8], min_len: usize, encoding: StringEncoding) -> Vec<FoundString> {
     let width = match encoding {
-        StringEncoding::Ascii => 1,
-        StringEncoding::Utf16le => 2,
+        StringEncoding::Ascii => 1_usize,
+        StringEncoding::Utf16le => 2_usize,
     };
     let mut out = Vec::new();
-    let mut start = 0usize;
+    let mut start = 0_usize;
     let mut run = String::new();
-    let mut index = 0usize;
+    let mut index = 0_usize;
     while index < bytes.len() {
-        let unit = bytes
-            .get(index..index + width)
+        let unit = index
+            .checked_add(width)
+            .and_then(|end| bytes.get(index..end))
             .filter(|unit| is_printable(unit[0]) && unit[1..].iter().all(|&byte| byte == 0));
         if let Some(unit) = unit {
             if run.is_empty() {
                 start = index;
             }
             run.push(char::from(unit[0]));
-            index += width;
+            let Some(next) = index.checked_add(width) else {
+                break;
+            };
+            index = next;
             continue;
         }
         if long_enough(&run, min_len) {
@@ -190,7 +215,10 @@ fn encoded_runs(bytes: &[u8], min_len: usize, encoding: StringEncoding) -> Vec<F
         } else {
             run.clear();
         }
-        index += 1;
+        let Some(next) = index.checked_add(1_usize) else {
+            break;
+        };
+        index = next;
     }
     if long_enough(&run, min_len) {
         out.push(FoundString {

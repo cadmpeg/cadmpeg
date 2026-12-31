@@ -1,14 +1,16 @@
 //! Line reference directions and revolution axis inputs.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::component_paths::is_profile_feature_object;
 use super::curves::compact_bounded_curve_tangent;
 use super::endpoints::coordinate_rosters::CoordinateRosters;
 use super::endpoints::{
     compact_indexed_curve_endpoint_indices, extended_wide_horizontal_relation_endpoint_indices,
-    marker_is_selected_construction_line, roster_curve_endpoint_markers, sorted_markers,
+    feature_roster, marker_is_selected_construction_line, roster_curve_endpoint_markers,
     wide_indexed_curve_endpoint_indices,
 };
-use super::grid::{native_cell, QUANTUM};
+use super::grid::QUANTUM;
 use super::scalars::{FeatureObjectNames, FeatureObjects};
 use super::transforms::{frame_marker_transform, MarkerTransform};
 use super::turn_sense::{turn_sense, TurnSense};
@@ -25,7 +27,8 @@ use crate::layout::temporary_axis_reference_nine_scalar as temporary_axis;
 use crate::records::FeatureSource;
 use crate::records::ObjectId;
 use crate::records::{FeatureInputLane, FeatureInputName, SketchInputEntity, SketchInputKind};
-use crate::sole::{sole, unanimous};
+use crate::resolved_features::sweeps::paths::same_point;
+use crate::sole::{sole, unanimous, unanimous_by};
 use crate::stored::{millimetres, triple, NATIVE_TO_IR};
 use cadmpeg_core::decode::index_from_u64;
 use cadmpeg_core::decode::u64_from_index;
@@ -35,10 +38,11 @@ use cadmpeg_ir::design::construction::{AxisValue, FrameValue};
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};
-use cadmpeg_ir::geometry::{parallel, Surface, SurfaceGeometry};
+use cadmpeg_ir::geometry::{Surface, SurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::units::{SumSquaresUnitVector3, UnitVector3};
+use cadmpeg_ir::scalar::{SumSquaresUnitVector3, UnitVector3};
+use cadmpeg_ir::topology::parallel;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
@@ -71,18 +75,18 @@ fn square_sum_unit_direction(values: [f64; 3]) -> Option<UnitVector3> {
 /// (sldprt.md §2).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct LineTail {
-    pub(super) origin: cadmpeg_ir::units::FinitePoint3,
+    pub(super) origin: cadmpeg_ir::scalar::FinitePoint3,
     pub(super) direction: UnitVector3,
-    pub(super) end: cadmpeg_ir::units::FinitePoint3,
+    pub(super) end: cadmpeg_ir::scalar::FinitePoint3,
 }
 
 pub(super) fn line_segment(
-    origin: cadmpeg_ir::units::FinitePoint3,
+    origin: cadmpeg_ir::scalar::FinitePoint3,
     direction: UnitVector3,
     length: f64,
 ) -> Option<(
-    cadmpeg_ir::units::FinitePoint3,
-    cadmpeg_ir::units::FinitePoint3,
+    cadmpeg_ir::scalar::FinitePoint3,
+    cadmpeg_ir::scalar::FinitePoint3,
 )> {
     if !length.is_finite() || length <= 0.0 || length > 1.0e6 {
         return None;
@@ -90,7 +94,7 @@ pub(super) fn line_segment(
     let length = length * NATIVE_TO_IR;
     let start = origin.get();
     let direction = direction.as_raw();
-    let end = cadmpeg_ir::units::FinitePoint3::new(Point3::new(
+    let end = cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(
         start.x + length * direction.x,
         start.y + length * direction.y,
         start.z + length * direction.z,
@@ -103,7 +107,8 @@ fn line_reference_tail(payload: &[u8], tail: usize) -> Option<LineTail> {
     if tail.point.iter().any(|value| value.abs() > 1.0e6) {
         return None;
     }
-    let direction = square_sum_unit_direction(tail.direction)?;
+    let [x, y, z] = tail.direction;
+    let direction = UnitVector3::normalized(Vector3::new(x, y, z))?;
     let (origin, end) = line_segment(tail.origin()?, direction, tail.length)?;
     Some(LineTail {
         origin,
@@ -124,7 +129,9 @@ pub(super) struct LineBlock {
 const HANDLE: [u8; 4] = [0xc7, 0xcf, 0xff, 0xff];
 
 fn is_handle(payload: &[u8], at: usize) -> bool {
-    payload.get(at..at + HANDLE.len()) == Some(HANDLE.as_slice())
+    at.checked_add(HANDLE.len())
+        .and_then(|end| payload.get(at..end))
+        == Some(HANDLE.as_slice())
 }
 
 /// Where the tail of the line block whose first handle word stands at `start`
@@ -140,19 +147,27 @@ fn line_block_tail(payload: &[u8], object_start: usize, start: usize) -> Option<
     if !is_handle(payload, start) || follows_handle() {
         return None;
     }
-    let handle_count = (0..4)
-        .take_while(|index| is_handle(payload, start + index * HANDLE.len()))
+    let handle_count = (0_usize..4)
+        .take_while(|index| {
+            index
+                .checked_mul(HANDLE.len())
+                .and_then(|offset| start.checked_add(offset))
+                .is_some_and(|at| is_handle(payload, at))
+        })
         .count();
     if !(2..=3).contains(&handle_count) {
         return None;
     }
-    let handles_end = start + handle_count * HANDLE.len();
+    let handles_end = start.checked_add(handle_count.checked_mul(HANDLE.len())?)?;
     let version = versioned::VERSION..versioned::VERSION + 4;
     let field = |offset: usize, value: &[u8]| {
-        payload.get(handles_end + offset..handles_end + offset + value.len()) == Some(value)
+        handles_end
+            .checked_add(offset)
+            .and_then(|s| s.checked_add(value.len()).and_then(|e| payload.get(s..e)))
+            == Some(value)
     };
     GAPS.step_by(4).find_map(|gap| {
-        let tail = handles_end + gap;
+        let tail = handles_end.checked_add(gap)?;
         let zero_gap = payload.get(handles_end..tail).is_some_and(|bytes| {
             bytes
                 .iter()
@@ -162,7 +177,7 @@ fn line_block_tail(payload: &[u8], object_start: usize, start: usize) -> Option<
         let versioned_gap = gap == versioned::LEN
             && handle_count == 3
             && field(versioned::ZERO_WORD, &versioned::ZERO_WORD_VALUE)
-            && View::u32_le_at(payload, handles_end + versioned::VERSION)
+            && View::u32_le_at(payload, handles_end.checked_add(versioned::VERSION)?)
                 .is_some_and(|version| version != 0)
             && field(versioned::ZERO_RUN, &versioned::ZERO_RUN_VALUE)
             && field(versioned::MARKER, &versioned::MARKER_VALUE)
@@ -175,13 +190,17 @@ fn line_block_tail(payload: &[u8], object_start: usize, start: usize) -> Option<
 }
 
 fn is_class_boundary(payload: &[u8], at: usize) -> bool {
-    payload.get(at..at + CLASS_MARKER.len()) == Some(CLASS_MARKER)
+    at.checked_add(CLASS_MARKER.len())
+        .and_then(|end| payload.get(at..end))
+        == Some(CLASS_MARKER)
         || View::u16_le_at(payload, at).is_some_and(is_class_token)
 }
 
 fn declares_temporary_axis(payload: &[u8], at: usize) -> bool {
     let field = |offset: usize, value: &[u8]| {
-        payload.get(at + offset..at + offset + value.len()) == Some(value)
+        at.checked_add(offset)
+            .and_then(|s| s.checked_add(value.len()).and_then(|e| payload.get(s..e)))
+            == Some(value)
     };
     field(
         temporary_axis::CLASS_MARKER,
@@ -218,9 +237,11 @@ pub(super) fn line_blocks(
     let block = |start: usize| {
         let (tail, line) = line_block_tail(payload, object_start, start)?;
         let declaration = start.checked_sub(temporary_axis::HANDLES);
-        let after = tail + record_tail::LEN;
+        let after = tail.checked_add(record_tail::LEN)?;
         if declaration.is_some_and(|at| declares_temporary_axis(payload, at))
-            || payload.get(tail + record_tail::ZERO..after)
+            || tail
+                .checked_add(record_tail::ZERO)
+                .and_then(|s| payload.get(s..after))
                 != Some(record_tail::ZERO_VALUE.as_slice())
         {
             return None;
@@ -228,10 +249,14 @@ pub(super) fn line_blocks(
         let terminated = is_class_boundary(payload, after);
         let flagged = !terminated
             && payload.get(after).is_some_and(|flag| *flag <= 1)
-            && payload.get(after + 1..).is_some_and(|bytes| {
-                let padding = bytes.iter().take_while(|byte| **byte == 0).count();
-                is_class_boundary(payload, after + 1 + padding)
-            });
+            && after
+                .checked_add(1)
+                .and_then(|next| payload.get(next..).map(|bytes| (next, bytes)))
+                .is_some_and(|(next, bytes)| {
+                    let padding = bytes.iter().take_while(|byte| **byte == 0).count();
+                    next.checked_add(padding)
+                        .is_some_and(|pos| is_class_boundary(payload, pos))
+                });
         Some(LineBlock {
             start,
             line,
@@ -353,9 +378,9 @@ pub(super) fn typed_linear_pattern_dimensions<'a>(
 pub(super) struct LineReference {
     pub(super) source: u32,
     pub(super) line: Option<u16>,
-    pub(super) origin: cadmpeg_ir::units::FinitePoint3,
+    pub(super) origin: cadmpeg_ir::scalar::FinitePoint3,
     pub(super) direction: UnitVector3,
-    pub(super) end: Option<cadmpeg_ir::units::FinitePoint3>,
+    pub(super) end: Option<cadmpeg_ir::scalar::FinitePoint3>,
 }
 
 fn revolution_line_reference_inputs(
@@ -372,15 +397,17 @@ fn revolution_line_reference_inputs(
     let payload = &payload[..super::DeclaredEnd::of(object_end, payload.len())?.get()];
     let word = |at: usize| View::u32_le_at(payload, at);
     let source_cell = |offset: usize| {
-        let source = word(offset + source_cell::SOURCE)?;
-        let identity = word(offset + source_cell::IDENTITY)?;
-        let token = View::u16_le_at(payload, offset + source_cell::TOKEN)?;
-        let line = View::u16_le_at(payload, offset + source_cell::LINE)?;
-        let marker = offset + source_cell::MARKER;
+        let source = word(offset.checked_add(source_cell::SOURCE)?)?;
+        let identity = word(offset.checked_add(source_cell::IDENTITY)?)?;
+        let token = View::u16_le_at(payload, offset.checked_add(source_cell::TOKEN)?)?;
+        let line = View::u16_le_at(payload, offset.checked_add(source_cell::LINE)?)?;
+        let marker = offset.checked_add(source_cell::MARKER)?;
         (profile_sources.contains(&source)
             && identity != 0
             && is_class_token(token)
-            && payload.get(marker..marker + source_cell::MARKER_VALUE.len())
+            && marker
+                .checked_add(source_cell::MARKER_VALUE.len())
+                .and_then(|stop| payload.get(marker..stop))
                 == Some(&source_cell::MARKER_VALUE))
         .then_some((source, Some(line)))
     };
@@ -390,10 +417,10 @@ fn revolution_line_reference_inputs(
             (cell >= object_start).then(|| source_cell(cell))?
         };
         if word(handles.checked_sub(28)?)? == 0
-            || word(handles - 24)? != 1
-            || word(handles - 20)? != 0
-            || word(handles - 16)? == 0
-            || payload.get(handles - 12..handles) != Some(&[0; 12])
+            || word(handles.checked_sub(24)?)? != 1
+            || word(handles.checked_sub(20)?)? != 0
+            || word(handles.checked_sub(16)?)? == 0
+            || payload.get(handles.checked_sub(12)?..handles) != Some(&[0; 12])
         {
             return None;
         }
@@ -416,28 +443,48 @@ fn revolution_line_reference_inputs(
             continue;
         };
         let own = own_source(start);
-        let record_end = tail + record_tail::ZERO;
+        let Some(record_end) = tail.checked_add(record_tail::ZERO) else {
+            continue;
+        };
         let padding = lookahead[record_end..]
             .iter()
             .take(LONGEST_PADDING)
             .take_while(|byte| **byte == 0)
             .count();
         let nested = || {
-            let end = lookahead.get(record_end..record_end + nested_end::LEN);
+            let end = record_end
+                .checked_add(nested_end::LEN)
+                .and_then(|stop| lookahead.get(record_end..stop));
             end.is_some_and(|end| {
                 end[nested_end::ZERO..nested_end::SELECTOR] == nested_end::ZERO_VALUE
                     && end[nested_end::SELECTOR] != 0
             })
         };
         // The low byte of a token can be zero.
-        let bounded = is_class_boundary(lookahead, record_end + padding)
-            || padding > 0 && is_class_boundary(lookahead, record_end + padding - 1);
+        let bounded = record_end.checked_add(padding).is_some_and(|pos| {
+            is_class_boundary(lookahead, pos)
+                || (padding > 0
+                    && pos
+                        .checked_sub(1)
+                        .is_some_and(|prev| is_class_boundary(lookahead, prev)))
+        });
         if !(bounded || own.is_some() && nested()) {
             continue;
         }
         let versioned = || {
-            let handles = (0..3).take_while(|index| is_handle(payload, start + index * 4));
-            word(start + handles.count() * 4 + versioned::VERSION).is_some_and(|word| word != 0)
+            let handles = (0_usize..3)
+                .take_while(|index| {
+                    index
+                        .checked_mul(4)
+                        .and_then(|offset| start.checked_add(offset))
+                        .is_some_and(|at| is_handle(payload, at))
+                })
+                .count();
+            handles
+                .checked_mul(4)
+                .and_then(|offset| start.checked_add(offset)?.checked_add(versioned::VERSION))
+                .and_then(word)
+                .is_some_and(|word| word != 0)
         };
         let source = own.or_else(|| versioned().then(|| object_source(start)).flatten());
         if let Some((source, slot)) = source {
@@ -485,9 +532,15 @@ pub(super) fn temporary_axis_reference(
     let runs = memchr::memmem::find_iter(payload_to_end, &temporary_axis::HANDLES_VALUE);
     unanimous(runs.filter_map(|handles| {
         // Offsets of the layout begin at the declaration, which the handles fix.
-        let at = |offset: usize| handles + offset - temporary_axis::HANDLES;
-        let zero = at(temporary_axis::ZERO_BEFORE_VERSION);
-        if payload.get(zero..zero + temporary_axis::ZERO_BEFORE_VERSION_VALUE.len())
+        let at = |offset: usize| {
+            handles
+                .checked_add(offset)?
+                .checked_sub(temporary_axis::HANDLES)
+        };
+        let zero = at(temporary_axis::ZERO_BEFORE_VERSION)?;
+        if zero
+            .checked_add(temporary_axis::ZERO_BEFORE_VERSION_VALUE.len())
+            .and_then(|stop| payload.get(zero..stop))
             != Some(&temporary_axis::ZERO_BEFORE_VERSION_VALUE)
             || !is_named(handles)
         {
@@ -495,7 +548,7 @@ pub(super) fn temporary_axis_reference(
         }
         let mut frame = [0.0; 9];
         for (index, scalar) in frame.iter_mut().enumerate() {
-            let offset = at(temporary_axis::AXIS_FRAME) + index * 8;
+            let offset = at(temporary_axis::AXIS_FRAME)?.checked_add(index.checked_mul(8)?)?;
             let value = View::f64_le_at(payload, offset)?;
             if !value.is_finite() || value.abs() > 1.0e6 {
                 return None;
@@ -504,29 +557,21 @@ pub(super) fn temporary_axis_reference(
         }
         let origin = millimetres([frame[3], frame[4], frame[5]])?;
         let direction = square_sum_unit_direction([frame[6], frame[7], frame[8]])?;
-        let tail = payload.get(at(temporary_axis::LEN)..end)?;
+        let tail = payload.get(at(temporary_axis::LEN)?..end)?;
         let compact = tail.get(axis_compact_end::ZERO..axis_compact_end::PROLOGUE)
             == Some(axis_compact_end::ZERO_VALUE.as_slice())
             && tail.get(axis_compact_end::PROLOGUE..axis_compact_end::LEN)
                 == Some(axis_compact_end::PROLOGUE_VALUE.as_slice());
-        let declared = (|| {
-            if tail.get(axis_declared_end::ZERO..axis_declared_end::CLASS_MARKER)
-                != Some(axis_declared_end::ZERO_VALUE.as_slice())
-                || tail.get(axis_declared_end::CLASS_MARKER..axis_declared_end::NAME_LENGTH)
-                    != Some(axis_declared_end::CLASS_MARKER_VALUE.as_slice())
-            {
-                return None;
-            }
-            let length = usize::from(View::u16_le_at(tail, axis_declared_end::NAME_LENGTH)?);
-            let name =
-                tail.get(axis_declared_end::LEN..axis_declared_end::LEN.checked_add(length)?)?;
-            (!name.is_empty()
-                && name
-                    .iter()
-                    .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_'))
-            .then_some(())
-        })()
-        .is_some();
+        let declared = tail.get(axis_declared_end::ZERO..axis_declared_end::CLASS_MARKER)
+            == Some(axis_declared_end::ZERO_VALUE.as_slice())
+            && tail.get(axis_declared_end::CLASS_MARKER..axis_declared_end::NAME_LENGTH)
+                == Some(axis_declared_end::CLASS_MARKER_VALUE.as_slice())
+            && crate::declaration::declaration_at(tail, axis_declared_end::CLASS_MARKER)
+                .is_some_and(|declared| {
+                    declared
+                        .body()
+                        .is_some_and(|body| body >= axis_declared_end::LEN)
+                });
         (compact != declared).then_some(AxisValue { origin, direction })
     }))
 }
@@ -537,7 +582,7 @@ pub(crate) struct RevolutionInput {
     pub(crate) axis: Option<AxisValue>,
     pub(crate) sense: Option<TurnSense>,
     pub(crate) line: Option<u16>,
-    pub(crate) axis_end: Option<cadmpeg_ir::units::FinitePoint3>,
+    pub(crate) axis_end: Option<cadmpeg_ir::scalar::FinitePoint3>,
     tails: Tails,
     pub(crate) first_of_several: bool,
 }
@@ -586,6 +631,13 @@ impl RevolutionInput {
 pub(crate) struct RevolutionInputs<'a> {
     pub(crate) sources: HashMap<&'a str, u32>,
     pub(crate) inputs: HashMap<String, RevolutionInput>,
+}
+
+/// The components of a direction, to compare them as [`same_point`] compares
+/// coordinates.
+fn direction_point(direction: cadmpeg_ir::scalar::UnitVector3) -> Point3 {
+    let direction = Vector3::from(direction);
+    Point3::new(direction.x, direction.y, direction.z)
 }
 
 pub(crate) fn revolution_inputs<'a>(
@@ -649,7 +701,7 @@ pub(crate) fn revolution_inputs<'a>(
     let mut inputs = HashMap::<String, Vec<Option<AxisValue>>>::new();
     let mut senses = HashMap::<String, Vec<Option<TurnSense>>>::new();
     let mut lines = HashMap::<String, Vec<Option<u16>>>::new();
-    let mut ends = HashMap::<String, Vec<Option<cadmpeg_ir::units::FinitePoint3>>>::new();
+    let mut ends = HashMap::<String, Vec<Option<cadmpeg_ir::scalar::FinitePoint3>>>::new();
     let mut tail_read = HashSet::<String>::new();
     let mut tail_conflict = HashSet::<String>::new();
     for (lane, names) in lanes.iter().zip(&lane_names) {
@@ -732,7 +784,17 @@ pub(crate) fn revolution_inputs<'a>(
         let known = profile_source_owner
             .get(&id)
             .and_then(|owner| profile_sources.get(*owner));
-        let axis = unanimous(votes).flatten();
+        let axis = unanimous_by(votes, |left, right| match (left, right) {
+            (Some(left), Some(right)) => {
+                same_point(left.origin.get(), right.origin.get())
+                    && same_point(
+                        direction_point(left.direction),
+                        direction_point(right.direction),
+                    )
+            }
+            (left, right) => left == right,
+        })
+        .flatten();
         stated.insert(
             id.clone(),
             RevolutionInput {
@@ -742,7 +804,12 @@ pub(crate) fn revolution_inputs<'a>(
                     .filter(|profile| known.is_some_and(|known| known.contains(profile))),
                 sense: axis.as_ref().and_then(|_| unanimous(senses.remove(&id)?)?),
                 line: axis.as_ref().and_then(|_| unanimous(lines.remove(&id)?)?),
-                axis_end: axis.as_ref().and_then(|_| unanimous(ends.remove(&id)?)?),
+                axis_end: axis.as_ref().and_then(|_| {
+                    unanimous_by(ends.remove(&id)?, |left, right| match (left, right) {
+                        (Some(left), Some(right)) => same_point(left.get(), right.get()),
+                        (left, right) => left == right,
+                    })?
+                }),
                 tails: if axis.is_some() && tail_read.contains(&id) {
                     Tails::Taken
                 } else if tail_read.contains(&id) || tail_conflict.contains(&id) {
@@ -944,7 +1011,7 @@ pub(crate) struct PlacedProfile<'a> {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum AxisSource {
-    SelectedChord([cadmpeg_ir::units::FinitePoint3; 2]),
+    SelectedChord([cadmpeg_ir::scalar::FinitePoint3; 2]),
     Derived,
 }
 
@@ -997,7 +1064,9 @@ fn profile_roster_construction_axis(
         if !marker_is_selected_construction_line(&lane.native_payload, offset) {
             continue;
         }
-        marked += 1;
+        if let Some(next) = marked.checked_add(1) {
+            marked = next;
+        }
         let endpoints = roster_curve_endpoint_markers(&lane.native_payload, marker, &markers);
         let [start, end] = endpoints.as_slice() else {
             continue;
@@ -1043,7 +1112,7 @@ fn profile_roster_construction_axis(
         return profile_generated_surface_axis(lane, profile, &markers, &transform, surfaces)
             .map(|axis| (axis, AxisSource::Derived));
     };
-    let project = |point: [f64; 2]| transform.place(native_cell(point));
+    let project = |point: [f64; 2]| transform.place_native(point);
     let (Some(start), Some(end)) = (project(native_start), project(native_end)) else {
         return None;
     };
@@ -1063,8 +1132,8 @@ fn profile_roster_construction_axis(
         return None;
     }
     let (Some(origin), Some(chord_end), Some(direction)) = (
-        cadmpeg_ir::units::FinitePoint3::new(start),
-        cadmpeg_ir::units::FinitePoint3::new(end),
+        cadmpeg_ir::scalar::FinitePoint3::new(start),
+        cadmpeg_ir::scalar::FinitePoint3::new(end),
         UnitVector3::normalized_by_square_sum_division(delta),
     ) else {
         return None;
@@ -1103,7 +1172,7 @@ fn profile_generated_surface_axis(
         axis.origin = origin;
     } else {
         let projection = origin_offset.dot(direction);
-        let projected_origin = cadmpeg_ir::units::FinitePoint3::new(Point3::new(
+        let projected_origin = cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(
             axis.origin.x + projection * direction.x,
             axis.origin.y + projection * direction.y,
             axis.origin.z + projection * direction.z,
@@ -1135,7 +1204,7 @@ fn profile_generated_surface_axis(
             }
             endpoint_ids.insert(endpoint.id());
             let coordinates = endpoint.coordinates_m?;
-            let height = form.at(transform.place(native_cell(coordinates.get()))?);
+            let height = form.at(transform.place_native(coordinates.get())?);
             observed_two |= observed_one;
             observed_one = true;
             points = points.and(Side::of([height; 2], LINE_TOLERANCE));
@@ -1148,39 +1217,22 @@ fn common_generated_surface_axis(surfaces: &[Surface]) -> Option<AxisValue> {
     const DIRECTION_TOLERANCE: f64 = 1e-9;
     const LINE_TOLERANCE: f64 = 1e-6;
 
-    let mut axes = surfaces
-        .iter()
-        .filter_map(|surface| match &surface.geometry {
-            SurfaceGeometry::Solved(surface) => surface.revolution_axis(),
-            SurfaceGeometry::Procedural { .. } => None,
-        })
-        .map(|(origin, direction)| (origin.get(), direction));
-    let (origin, mut direction) = axes.next()?;
-    let second = axes.next()?;
-    if !std::iter::once(second).chain(axes).all(|axis| {
-        parallel::lines((origin, direction), axis, DIRECTION_TOLERANCE)
-            .is_some_and(|(_, distance)| distance <= LINE_TOLERANCE)
-    }) {
-        return None;
-    }
-    let raw = *direction.as_raw();
-    if raw.x < -DIRECTION_TOLERANCE
-        || (raw.x.abs() <= DIRECTION_TOLERANCE && raw.y < -DIRECTION_TOLERANCE)
-        || (raw.x.abs() <= DIRECTION_TOLERANCE && raw.y.abs() <= DIRECTION_TOLERANCE && raw.z < 0.0)
-    {
-        direction = direction.reversed();
-    }
-    let direction_raw = *direction.as_raw();
-    let origin_projection = Vector3::new(origin.x, origin.y, origin.z).dot(direction_raw);
-    let origin = Point3::new(
-        origin.x - origin_projection * direction_raw.x,
-        origin.y - origin_projection * direction_raw.y,
-        origin.z - origin_projection * direction_raw.z,
-    );
-    Some(AxisValue {
-        origin: cadmpeg_ir::units::FinitePoint3::new(origin)?,
-        direction,
-    })
+    let (origin, direction) = parallel::common_axis_line(
+        surfaces
+            .iter()
+            .filter_map(|surface| match &surface.geometry {
+                SurfaceGeometry::Solved(surface) => {
+                    let (origin, direction) = surface.revolution_axis()?;
+                    Some((origin.get(), direction))
+                }
+                SurfaceGeometry::Procedural { .. } => None,
+            }),
+        2,
+        DIRECTION_TOLERANCE,
+        LINE_TOLERANCE,
+        DIRECTION_TOLERANCE,
+    )?;
+    Some(AxisValue { origin, direction })
 }
 
 fn profile_curve_endpoint_ids<'a>(
@@ -1270,7 +1322,7 @@ fn profile_roster_origin_axis_endpoints(
             .filter_map(|marker| {
                 marker
                     .coordinates_m
-                    .map(cadmpeg_ir::units::FiniteVector::get)
+                    .map(cadmpeg_ir::scalar::FiniteVector::get)
             })
             .filter(|[u, v]| {
                 let relative_u = u - origin_u;
@@ -1301,7 +1353,7 @@ fn profile_roster_principal_axis_endpoints(
             .filter_map(|marker| {
                 marker
                     .coordinates_m
-                    .map(cadmpeg_ir::units::FiniteVector::get)
+                    .map(cadmpeg_ir::scalar::FiniteVector::get)
             })
             .filter(|[u, v]| {
                 (u * axis_v - v * axis_u).abs()
@@ -1343,14 +1395,20 @@ fn profile_roster_implicit_axis_endpoints<'a>(
         if marker.feature_ref.as_deref() != Some(profile_native) {
             return false;
         }
-        let current_code_two = lane
-            .native_payload
-            .get(offset..offset + SKETCH_MARKER.len())
+        let current_code_two = offset
+            .checked_add(SKETCH_MARKER.len())
+            .and_then(|end| lane.native_payload.get(offset..end))
             == Some(SKETCH_MARKER)
-            && lane.native_payload.get(offset + 17..offset + 21) == Some(&2u32.to_le_bytes())
+            && offset
+                .checked_add(17)
+                .zip(offset.checked_add(21))
+                .and_then(|(s, e)| lane.native_payload.get(s..e))
+                == Some(&2u32.to_le_bytes())
             && (compact_indexed_curve_endpoint_indices(&lane.native_payload, offset).is_some()
                 || wide_indexed_curve_endpoint_indices(&lane.native_payload, offset).is_some());
-        let detailed_indexed_curve = View::u32_le_at(&lane.native_payload, offset + 17)
+        let detailed_indexed_curve = offset
+            .checked_add(17)
+            .and_then(|at| View::u32_le_at(&lane.native_payload, at))
             .is_some_and(|code| matches!(code, 0 | 2))
             && compact_bounded_curve_tangent(&lane.native_payload, offset).is_some();
         current_code_two || detailed_indexed_curve
@@ -1381,7 +1439,11 @@ fn profile_roster_implicit_axis_endpoints<'a>(
         .copied()
         .filter(|marker| {
             index_from_u64(marker.offset()).is_some_and(|offset| {
-                lane.native_payload.get(offset + 76..offset + 80) == Some(&1u32.to_le_bytes())
+                offset
+                    .checked_add(76)
+                    .zip(offset.checked_add(80))
+                    .and_then(|(s, e)| lane.native_payload.get(s..e))
+                    == Some(&1u32.to_le_bytes())
             })
         })
         .take(3)
@@ -1393,7 +1455,7 @@ fn profile_roster_implicit_axis_endpoints<'a>(
         }
     }
     if let [end] = selected_endpoints.as_slice() {
-        let owned = sorted_markers(markers.iter().copied(), Some(profile_native), |_| true);
+        let owned = feature_roster(markers.iter().copied(), Some(profile_native));
         if let Some(start) = owned
             .windows(2)
             .find_map(|pair| (pair[1].id() == end.id()).then_some(pair[0]))
@@ -1464,7 +1526,7 @@ fn bounded_profile_axis_endpoints(
     let [Some(start), Some(end)] = endpoints.map(|endpoint| {
         endpoint
             .coordinates_m
-            .map(cadmpeg_ir::units::FiniteVector::get)
+            .map(cadmpeg_ir::scalar::FiniteVector::get)
     }) else {
         return false;
     };
@@ -1501,7 +1563,7 @@ fn bounded_profile_axis_coordinates(
         .then_some(
             marker
                 .coordinates_m
-                .map(cadmpeg_ir::units::FiniteVector::get),
+                .map(cadmpeg_ir::scalar::FiniteVector::get),
         )
         .flatten()
     });

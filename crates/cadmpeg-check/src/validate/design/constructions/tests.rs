@@ -18,10 +18,10 @@ use cadmpeg_ir::design::selection::{
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::normalize::normalize;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::test_support::design::document;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
 
 const IDENTITY: &str = "design.placement-no-inputs-no-bound-step";
 
@@ -48,9 +48,8 @@ fn placed_at(z: f64) -> CadIr {
 }
 
 fn identity_findings(ir: &CadIr) -> Vec<String> {
-    design_findings(ir)
+    crate::validate::design::fixture::design_rule_findings(ir, IDENTITY, None)
         .into_iter()
-        .filter(|finding| finding.rule.as_str() == IDENTITY)
         .filter_map(|finding| finding.entity)
         .collect()
 }

@@ -24,6 +24,11 @@ pub(super) fn entity(key: &str) -> SketchEntityId {
 }
 
 pub(crate) fn read_fixture(diameter: f64) -> (CadIr, DesignRead) {
+    fixture_of_class(diameter, "moExtrusion_c")
+}
+
+/// [`read_fixture`] whose extrusion is an object of `class`.
+fn fixture_of_class(diameter: f64, class: &str) -> (CadIr, DesignRead) {
     let keywords = format!(
         r#"<Keywords Name="Block">
         <Feature Name="Front" id="2"/><Feature Name="Top" id="3"/><Feature Name="Right" id="4"/>
@@ -43,7 +48,7 @@ pub(crate) fn read_fixture(diameter: f64) -> (CadIr, DesignRead) {
             ("moRefPlane_c", "Right", 4),
             ("moOriginProfileFeature_c", "Origin", 106),
             ("moProfileFeature_c", "Sketch1", 8),
-            ("moExtrusion_c", "Boss", 7),
+            (class, "Boss", 7),
         ],
     );
     read_fixture_for(ir)
@@ -336,7 +341,7 @@ fn project_read_with_loss(
     ir.design.features = timeline.features;
     ir.design.parameters = parameters;
     ir.design.sketches = std::mem::take(&mut typed.sketches.records);
-    cadmpeg_ir::design::projection::name_sketch_owners(
+    cadmpeg_ir::changes::projection::name_sketch_owners(
         &mut ir.design,
         &cadmpeg_ir::codec_id!("sldprt"),
     );
@@ -388,6 +393,55 @@ fn an_extrude_picks_its_whole_sketch() {
     )
     .is_none());
     assert_no_design_findings(&ir);
+}
+
+/// `docs/formats/sldprt.md`: a curve of state `0` stands outside the profile of its sketch.
+#[test]
+fn a_sheet_picks_the_curves_of_the_stored_profile_alone() {
+    let (mut ir, mut read) = fixture_of_class(10.0, "moExtruRefSurface_c");
+    let sketch = read.sketches[0].id.clone();
+    let mut diagonal = line(&sketch, "diagonal", [0.0, 0.0], [50.0, 30.0]);
+    diagonal.read_construction(false);
+    read.sketch_entities.push(diagonal);
+    let outline = [("l0", false), ("l1", false), ("l2", false), ("l3", false)];
+    set_read_profiles(&mut read, &[&outline, &[("hole", false)]]);
+    let outside = HashSet::from([entity("diagonal")]);
+    let (extrude, typed) = project_read(&mut ir, &read, &outside);
+    let curves = ["l0", "l1", "l2", "l3", "hole"].map(|key| PickTarget::SketchEntity(entity(key)));
+    assert_eq!(targets(&extrude), curves);
+    let differs = SldprtLossCode::DesignExtrudeProfileDiffers;
+    assert!(noted(&typed.operation_notes(), differs).is_none());
+}
+
+/// `docs/formats/sldprt.md`: a line across the stored profile divides it and leaves the same solid.
+#[test]
+fn a_solid_picks_the_stored_profile_that_a_line_divides() {
+    let (mut ir, mut read) = read_fixture(10.0);
+    let sketch = read.sketches[0].id.clone();
+    let mut across = line(&sketch, "across", [0.0, 5.0], [50.0, 5.0]);
+    across.read_construction(false);
+    read.sketch_entities.push(across);
+    let outline = [("l0", false), ("l1", false), ("l2", false), ("l3", false)];
+    set_read_profiles(&mut read, &[&outline, &[("hole", false)]]);
+    let (extrude, typed) = project_read(&mut ir, &read, &HashSet::new());
+    let targets = targets(&extrude);
+    let [PickTarget::SketchRegion { region, .. }] = targets.as_slice() else {
+        panic!("one region, not {targets:?}");
+    };
+    let entities = |uses: &[cadmpeg_ir::design::selection::BoundaryUse]| {
+        let entities = uses.iter().map(|usage| usage.entity.clone());
+        entities.collect::<Vec<_>>()
+    };
+    assert_eq!(
+        entities(&region.outer),
+        ["l0", "l1", "l2", "l3"].map(entity)
+    );
+    let [hole] = region.holes.as_slice() else {
+        panic!("one hole, not {:?}", region.holes);
+    };
+    assert_eq!(entities(hole), [entity("hole")]);
+    let differs = SldprtLossCode::DesignExtrudeProfileDiffers;
+    assert!(noted(&typed.operation_notes(), differs).is_none());
 }
 
 #[test]

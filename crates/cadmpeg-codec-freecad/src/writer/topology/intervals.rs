@@ -3,7 +3,7 @@
 
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::OrthonormalFrame3;
+use cadmpeg_ir::scalar::OrthonormalFrame3;
 
 /// The angle of `point` on the conic of `frame` and radii `major`, `minor`,
 /// when the point lies on the conic within `tolerance`.
@@ -71,7 +71,7 @@ pub(super) fn interval_from_ends(
             let knots = curve.knots().as_slice();
             let points = curve.control_points();
             let (first, last) = (knots.first()?, knots.last()?);
-            let clamped_at = |point: Option<&cadmpeg_ir::units::FinitePoint3>, end: Point3| {
+            let clamped_at = |point: Option<&cadmpeg_ir::scalar::FinitePoint3>, end: Point3| {
                 point.is_some_and(|p| p.get().distance(end) <= tolerance)
             };
             (first < last && clamped_at(points.first(), start) && clamped_at(points.last(), end))

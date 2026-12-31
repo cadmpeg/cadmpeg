@@ -21,38 +21,12 @@ fn layer(body: &str) -> String {
     format!("#usda 1.0\n(\n    metersPerUnit = 0.001\n)\ndef NurbsPatch \"P\"\n{{\n{body}}}\n")
 }
 
-/// Homogeneous de Boor evaluation of a NURBS curve at `t`.
-fn de_boor(degree: usize, knots: &[f64], points: &[[f64; 4]], t: f64) -> [f64; 3] {
-    let last = points.len() - 1;
-    let span = if t >= knots[last + 1] {
-        last
-    } else {
-        (degree..=last)
-            .rev()
-            .find(|index| knots[*index] <= t)
-            .unwrap()
-    };
-    let mut work: Vec<[f64; 4]> = points[span - degree..=span].to_vec();
-    for level in 1..=degree {
-        for j in (level..=degree).rev() {
-            let index = span - degree + j;
-            let alpha = (t - knots[index]) / (knots[index + degree + 1 - level] - knots[index]);
-            let before = work[j - 1];
-            for (value, earlier) in work[j].iter_mut().zip(before) {
-                *value = alpha * *value + (1.0 - alpha) * earlier;
-            }
-        }
-    }
-    let row = work[degree];
-    [row[0] / row[3], row[1] / row[3], row[2] / row[3]]
-}
-
 fn bezier(points: &[[f64; 3]], s: f64) -> [f64; 3] {
-    let homogeneous: Vec<[f64; 4]> = points.iter().map(|p| [p[0], p[1], p[2], 1.0]).collect();
+    let weights = vec![1.0; points.len()];
     let degree = points.len() - 1;
     let mut knots = vec![0.0; degree + 1];
     knots.extend(std::iter::repeat_n(1.0, degree + 1));
-    de_boor(degree, &knots, &homogeneous, s)
+    crate::brep::nurbs::point_at(degree, &knots, points, &weights, s).unwrap()
 }
 
 fn edge_samples(ir: &CadIr) -> Vec<Vec<[f64; 3]>> {
@@ -74,13 +48,12 @@ fn edge_samples(ir: &CadIr) -> Vec<Vec<[f64; 3]>> {
                 || vec![1.0; nurbs.pole_count()],
                 |weights| weights.iter().map(|weight| weight.get()).collect(),
             );
-            let points: Vec<[f64; 4]> = nurbs
+            let points: Vec<[f64; 3]> = nurbs
                 .control_points()
                 .iter()
-                .zip(weights)
-                .map(|(point, weight)| {
+                .map(|point| {
                     let point = point.get();
-                    [point.x * weight, point.y * weight, point.z * weight, weight]
+                    [point.x, point.y, point.z]
                 })
                 .collect();
             let degree = usize::try_from(nurbs.degree()).unwrap();
@@ -89,12 +62,14 @@ fn edge_samples(ir: &CadIr) -> Vec<Vec<[f64; 3]>> {
             FRACTIONS
                 .iter()
                 .map(|fraction| {
-                    de_boor(
+                    crate::brep::nurbs::point_at(
                         degree,
                         nurbs.knots().as_slice(),
                         &points,
+                        &weights,
                         low + fraction * (high - low),
                     )
+                    .unwrap()
                 })
                 .collect()
         })
@@ -523,7 +498,7 @@ fn an_authored_range_bounds_the_face() {
 }
 
 fn without_brep_array(text: &str) -> String {
-    let start = text.find("def BrepArray").expect("a BrepArray prim");
+    let start = text.find("def PrelimBrep").expect("a PrelimBrep prim");
     let mut depth = 0_usize;
     let mut end = start;
     for (offset, character) in text[start..].char_indices() {
@@ -549,7 +524,7 @@ fn a_trimmed_patch_round_trips_through_its_trim_curves() {
     ir.geometry.curves[0].geometry =
         CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None });
     let (text, _) = encode(&ir);
-    assert!(!text.contains("def BrepArray"), "{text}");
+    assert!(!text.contains("def PrelimBrep"), "{text}");
     assert!(text.contains("trimCurve:points"), "{text}");
     let second = decode(&text);
     assert_square_with_hole(&second, ROUNDED);
@@ -583,7 +558,7 @@ fn bounded_patches_round_trip_through_a_brep_array() {
     ] {
         let first = decode(&text);
         let (written, _) = encode(first.ir());
-        assert!(written.contains("def BrepArray"), "{written}");
+        assert!(written.contains("def PrelimBrep"), "{written}");
         let second = decode(&written);
         assert_valid(&second);
         assert_eq!(shape(second.ir()), shape(first.ir()), "{written}");
@@ -636,7 +611,7 @@ fn a_pole_with_no_trim_curve_leaves_the_other_trims_of_its_brep_array() {
         }
         assert!(poles > 0);
         let (written, report) = encode(&ir);
-        assert!(written.contains("def BrepArray"), "{written}");
+        assert!(written.contains("def PrelimBrep"), "{written}");
         assert!(written.contains("brep:curveUv:nurb"), "{written}");
         let reported =
             |code: UsdLossCode| report.losses.iter().any(|loss| loss.code == code.kind());
@@ -717,6 +692,6 @@ fn unclassified_loops_write_no_trim_curves_without_a_brep_array() {
     ir.geometry.curves[0].geometry =
         CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None });
     let (text, _) = encode(&ir);
-    assert!(!text.contains("def BrepArray"), "{text}");
+    assert!(!text.contains("def PrelimBrep"), "{text}");
     assert!(!text.contains("trimCurve"), "{text}");
 }

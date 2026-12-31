@@ -2,9 +2,8 @@
 //! Surface inversion regressions.
 
 use super::bilinear_surface;
-use super::nurbs_surface_parameter_near_point;
+use super::nurbs_surface_parameter_and_point_near_point;
 use super::nurbs_surface_parameter_within_tolerance;
-use super::nurbs_surface_parameter_within_tolerance_with_budget;
 use super::NurbsSurface;
 use super::NurbsSurfaceAxis;
 use super::NurbsSurfaceLanes;
@@ -35,7 +34,8 @@ fn nurbs_surface_inverse_distinguishes_closest_and_tolerance_contracts() {
         &surface,
         point,
         None,
-        0.19
+        0.19,
+        None,
     )
     .expect("find the NURBS surface parameters within tolerance")
     .is_none());
@@ -44,7 +44,8 @@ fn nurbs_surface_inverse_distinguishes_closest_and_tolerance_contracts() {
         &surface,
         point,
         None,
-        0.2 + EPS_INVERSE_CONTRACT_MARGIN
+        0.2 + EPS_INVERSE_CONTRACT_MARGIN,
+        None,
     )
     .expect("find the NURBS surface parameters within tolerance")
     .is_some());
@@ -68,7 +69,7 @@ fn a_surface_inverse_keeps_searching_when_the_distance_gap_crosses_its_tolerance
     .expect("skew bilinear patch");
     let point = Point3::new(1.5, 1.05, 0.0);
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let fitting = nurbs_surface_parameter_within_tolerance(&ctx, &surface, point, None, 0.06)
+    let fitting = nurbs_surface_parameter_within_tolerance(&ctx, &surface, point, None, 0.06, None)
         .expect("solve within tolerance")
         .expect("the point at u=0.5,v=1 is only 0.05 away");
     let mapped = crate::eval::decode::nurbs_surface_point(
@@ -80,7 +81,7 @@ fn a_surface_inverse_keeps_searching_when_the_distance_gap_crosses_its_tolerance
     .expect("surface point");
     assert!(mapped.get().distance(point) <= 0.06);
     assert!(
-        nurbs_surface_parameter_within_tolerance(&ctx, &surface, point, None, 0.04)
+        nurbs_surface_parameter_within_tolerance(&ctx, &surface, point, None, 0.04, None)
             .expect("solve below minimum distance")
             .is_none()
     );
@@ -106,13 +107,13 @@ fn a_fit_below_the_numeric_floor_is_found_or_exhausts_its_work() {
     let point = Point3::new(0.0, 0.5, 0.0);
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let budget = WorkBudget::new(1 << 14);
-    let result = nurbs_surface_parameter_within_tolerance_with_budget(
+    let result = nurbs_surface_parameter_within_tolerance(
         &ctx,
         &surface,
         point,
         None,
         FIT_TOLERANCE,
-        &budget,
+        Some(&budget),
     )
     .expect("fit search");
     if let Some(parameters) = result {
@@ -156,10 +157,16 @@ fn a_fit_search_splits_the_axis_that_still_has_representable_midpoints() {
             .expect("patch with one indivisible parameter span");
         let point = Point3::new(0.0, 0.0, 0.0);
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        let parameters =
-            nurbs_surface_parameter_within_tolerance(&ctx, &surface, point, None, FIT_TOLERANCE)
-                .expect("inverse")
-                .expect("the lower corner fits and the quadratic axis can still be split");
+        let parameters = nurbs_surface_parameter_within_tolerance(
+            &ctx,
+            &surface,
+            point,
+            None,
+            FIT_TOLERANCE,
+            None,
+        )
+        .expect("inverse")
+        .expect("the lower corner fits and the quadratic axis can still be split");
         let mapped = crate::eval::decode::nurbs_surface_point(
             crate::eval::admission::EvaluationAdmission::Standard,
             &surface,
@@ -192,10 +199,16 @@ fn a_fit_search_tests_the_corners_of_an_indivisible_patch() {
         .expect("patch with indivisible parameter spans");
         let point = Point3::new(scale, 0.0, 0.0);
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        let parameters =
-            nurbs_surface_parameter_within_tolerance(&ctx, &surface, point, None, FIT_TOLERANCE)
-                .expect("inverse")
-                .expect("the upper u and lower v corner fits exactly");
+        let parameters = nurbs_surface_parameter_within_tolerance(
+            &ctx,
+            &surface,
+            point,
+            None,
+            FIT_TOLERANCE,
+            None,
+        )
+        .expect("inverse")
+        .expect("the upper u and lower v corner fits exactly");
         let mapped = crate::eval::decode::nurbs_surface_point(
             crate::eval::admission::EvaluationAdmission::Standard,
             &surface,
@@ -222,8 +235,8 @@ fn rounded_patch_midpoints_keep_their_control_bounds() {
         .map(|i| {
             let x: f64 = (0..=i)
                 .map(|k| {
-                    power[k] * crate::eval::bezier::binomial_coefficient(i, k).unwrap()
-                        / crate::eval::bezier::binomial_coefficient(4, k).unwrap()
+                    power[k] * crate::geometry::nurbs::bezier::binomial(i, k).unwrap()
+                        / crate::geometry::nurbs::bezier::binomial(4, k).unwrap()
                 })
                 .sum();
             vec![Point3::new(x, 0.0, 0.0), Point3::new(x, 1.0, 0.0)]
@@ -256,7 +269,7 @@ fn rounded_patch_midpoints_keep_their_control_bounds() {
     .expect("known representable fit");
     assert!(known.get().distance(point) <= FIT_TOLERANCE);
     let parameters =
-        nurbs_surface_parameter_within_tolerance(&ctx, &surface, point, None, FIT_TOLERANCE)
+        nurbs_surface_parameter_within_tolerance(&ctx, &surface, point, None, FIT_TOLERANCE, None)
             .expect("inverse")
             .expect("the quartic has a fitting representable root");
     let mapped = crate::eval::decode::nurbs_surface_point(
@@ -275,13 +288,13 @@ fn nurbs_surface_inverse_admits_its_tolerance_before_the_search() {
     let point = Point3::new(0.3, 0.7, 0.2);
     let budget = || WorkBudget::new(crate::eval::DEFAULT_NURBS_SURFACE_INVERSION_WORK);
     for tolerance in [-1.0e-12, f64::NAN, f64::INFINITY] {
-        assert!(nurbs_surface_parameter_within_tolerance_with_budget(
+        assert!(nurbs_surface_parameter_within_tolerance(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &surface,
             point,
             None,
             tolerance,
-            &budget(),
+            Some(&budget()),
         )
         .expect("find the NURBS surface parameters within tolerance")
         .is_none());
@@ -299,13 +312,13 @@ fn nurbs_surface_inverse_admits_its_tolerance_before_the_search() {
     assert!(parameters.is_some());
     assert_eq!(
         parameters,
-        nurbs_surface_parameter_within_tolerance_with_budget(
+        nurbs_surface_parameter_within_tolerance(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &surface,
             point,
             None,
             tolerance.get(),
-            &budget(),
+            Some(&budget()),
         )
         .expect("find the NURBS surface parameters within tolerance")
     );
@@ -317,26 +330,26 @@ fn budgeted_nurbs_surface_inverse_stops_before_unbounded_patch_work() {
     let point = Point3::new(0.3, 0.7, 0.0);
     let budget = WorkBudget::new(0);
 
-    assert!(nurbs_surface_parameter_within_tolerance_with_budget(
+    assert!(nurbs_surface_parameter_within_tolerance(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &surface,
         point,
         None,
         EPS_SURFACE_INVERSE_FIT,
-        &budget,
+        Some(&budget),
     )
     .expect("find the NURBS surface parameters within tolerance")
     .is_none());
     assert!(budget.exhausted());
 
     let budget = WorkBudget::new(10_000);
-    let parameters = nurbs_surface_parameter_within_tolerance_with_budget(
+    let parameters = nurbs_surface_parameter_within_tolerance(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &surface,
         point,
         None,
         EPS_SURFACE_INVERSE_FIT,
-        &budget,
+        Some(&budget),
     )
     .expect("find the NURBS surface parameters within tolerance")
     .expect("a valid surface fits within a larger caller-owned budget");
@@ -373,8 +386,13 @@ fn a_fit_on_a_large_surface_costs_the_work_of_the_spans_near_the_point() {
         .get();
     let search = |point| {
         let budget = WorkBudget::new(SPANS);
-        let found = nurbs_surface_parameter_within_tolerance_with_budget(
-            &ctx, &surface, point, None, 1.0e-6, &budget,
+        let found = nurbs_surface_parameter_within_tolerance(
+            &ctx,
+            &surface,
+            point,
+            None,
+            1.0e-6,
+            Some(&budget),
         )
         .expect("fit search");
         assert!(!budget.exhausted());
@@ -396,13 +414,13 @@ fn assert_seeded_search_exhausts(
 ) {
     let exhausted_ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let exhausted_budget = WorkBudget::new(cap);
-    let exhausted = nurbs_surface_parameter_within_tolerance_with_budget(
+    let exhausted = nurbs_surface_parameter_within_tolerance(
         &exhausted_ctx,
         surface,
         point,
         Some(seed),
         fit_tolerance,
-        &exhausted_budget,
+        Some(&exhausted_budget),
     );
     assert_eq!(exhausted, Ok(None));
     assert!(exhausted_budget.exhausted());
@@ -425,13 +443,13 @@ fn budgeted_nurbs_surface_inverse_accepts_a_fit_qualified_seed_first() {
     let point = Point3::new(0.3, 0.7, 0.0);
     assert_seeded_search_exhausts(&surface, point, Point2::new(0.3, 0.7), FIT_TOLERANCE, 12);
     let budget = WorkBudget::new(20);
-    let parameters = nurbs_surface_parameter_within_tolerance_with_budget(
+    let parameters = nurbs_surface_parameter_within_tolerance(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &surface,
         point,
         Some(Point2::new(0.3, 0.7)),
         FIT_TOLERANCE,
-        &budget,
+        Some(&budget),
     )
     .expect("find the NURBS surface parameters within tolerance")
     .expect("a fit-qualified continuation seed does not need global search");
@@ -449,13 +467,13 @@ fn budgeted_nurbs_surface_inverse_refines_an_approximate_seed_before_global_sear
     let point = Point3::new(0.3, 0.7, 0.0);
     assert_seeded_search_exhausts(&surface, point, Point2::new(0.29, 0.69), FIT_TOLERANCE, 64);
     let budget = WorkBudget::new(32768);
-    let parameters = nurbs_surface_parameter_within_tolerance_with_budget(
+    let parameters = nurbs_surface_parameter_within_tolerance(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &surface,
         point,
         Some(Point2::new(0.29, 0.69)),
         FIT_TOLERANCE,
-        &budget,
+        Some(&budget),
     )
     .expect("find the NURBS surface parameters within tolerance")
     .expect("a nearby seed should be refined before global patch search");
@@ -469,12 +487,13 @@ fn budgeted_nurbs_surface_inverse_refines_an_approximate_seed_before_global_sear
 fn nurbs_surface_local_inverse_returns_a_forward_checked_candidate() {
     let surface = bilinear_surface();
     let point = Point3::new(0.3, 0.7, 0.2);
-    let parameters = nurbs_surface_parameter_near_point(
+    let parameters = nurbs_surface_parameter_and_point_near_point(
         crate::eval::admission::EvaluationAdmission::Standard,
         &surface,
         point,
         None,
     )
+    .map(|found| found.map(|(uv, _)| uv))
     .expect("compute the NURBS surface parameter near point")
     .expect("bounded local surface candidate");
     let mapped = crate::eval::decode::nurbs_surface_point(
@@ -519,6 +538,7 @@ fn nurbs_surface_inverse_handles_rational_internal_spans() {
         point.get(),
         None,
         EPS_SURFACE_INVERSE_FIT,
+        None,
     )
     .expect("find the NURBS surface parameters within tolerance")
     .expect("rational multi-span inverse");
@@ -540,26 +560,28 @@ fn nurbs_surface_local_inverse_answers_alike_whether_or_not_it_is_charged() {
                     Some(Point2::new(0.9, 0.1)),
                     Some(Point2::new(0.2, 0.6)),
                 ] {
-                    let unsliced = nurbs_surface_parameter_near_point(
+                    let unsliced = nurbs_surface_parameter_and_point_near_point(
                         crate::eval::admission::EvaluationAdmission::Standard,
                         &surface,
                         point,
                         seed,
                     )
+                    .map(|found| found.map(|(uv, _)| uv))
                     .expect("an unsliced inverse is not refused");
                     let budget = WorkBudget::new(1 << 40);
                     let sliced = crate::eval::admission::EvaluationAdmission::Standard
                         .within_work_slice(&budget, |admission| {
                             Ok::<_, crate::eval::EvaluationFailure<()>>(
-                                nurbs_surface_parameter_near_point(
+                                nurbs_surface_parameter_and_point_near_point(
                                     admission, &surface, point, seed,
-                                ),
+                                )
+                                .map(|found| found.map(|(uv, _)| uv)),
                             )
                         })
                         .expect("an ample slice is not exhausted")
                         .expect("a sliced inverse is not refused");
                     consumed += budget.consumed();
-                    let bits = |parameters: Option<crate::units::FinitePoint2>| {
+                    let bits = |parameters: Option<crate::scalar::FinitePoint2>| {
                         parameters
                             .map(|parameters| [parameters.u.to_bits(), parameters.v.to_bits()])
                     };
@@ -595,7 +617,8 @@ fn surface_inversion_with_its_point_answers_as_inversion_then_evaluation() {
         for point in [Point3::new(1.3, 1.1, 0.7), Point3::new(2.5, 0.4, 2.0)] {
             for seed in [None, Some(Point2::new(0.9, 0.1))] {
                 let parameters =
-                    nurbs_surface_parameter_near_point(standard(), &surface, point, seed)
+                    nurbs_surface_parameter_and_point_near_point(standard(), &surface, point, seed)
+                        .map(|found| found.map(|(uv, _)| uv))
                         .expect("an unlimited inversion")
                         .expect("a candidate");
                 let (with_point, position) =
@@ -714,9 +737,10 @@ fn surface_inversions_that_pay_their_work_at_once_answer_and_charge_as_each_step
                     let answer = crate::eval::admission::EvaluationAdmission::Decode(ctx)
                         .within_work_slice(budget, |admission| {
                             Ok::<_, crate::eval::EvaluationFailure<()>>(
-                                nurbs_surface_parameter_near_point(
+                                nurbs_surface_parameter_and_point_near_point(
                                     admission, &surface, point, seed,
-                                ),
+                                )
+                                .map(|found| found.map(|(uv, _)| uv)),
                             )
                         });
                     format!("{answer:?}")
@@ -733,13 +757,13 @@ fn surface_inversions_that_pay_their_work_at_once_answer_and_charge_as_each_step
                     format!("{answer:?}")
                 });
                 charged += answers_and_charges_as_each_step(&|ctx, budget| {
-                    let answer = nurbs_surface_parameter_within_tolerance_with_budget(
+                    let answer = nurbs_surface_parameter_within_tolerance(
                         ctx,
                         &surface,
                         point,
                         seed,
                         EPS_SURFACE_INVERSE_FIT,
-                        budget,
+                        Some(budget),
                     );
                     format!("{answer:?}")
                 });
@@ -752,12 +776,13 @@ fn surface_inversions_that_pay_their_work_at_once_answer_and_charge_as_each_step
 #[test]
 fn a_search_from_no_seed_answers_alike_after_another_surface_takes_its_place() {
     let search = |surface: &NurbsSurface, point: Point3| {
-        nurbs_surface_parameter_near_point(
+        nurbs_surface_parameter_and_point_near_point(
             crate::eval::admission::EvaluationAdmission::Standard,
             surface,
             point,
             None,
         )
+        .map(|found| found.map(|(uv, _)| uv))
         .expect("an unsliced search is not refused")
         .map(|parameters| [parameters.u.to_bits(), parameters.v.to_bits()])
     };
@@ -785,9 +810,12 @@ fn a_search_from_no_seed_charges_alike_whether_or_not_its_thread_has_the_grid() 
         sliced_inversion(budget, false, &|ctx, budget| {
             let answer = crate::eval::admission::EvaluationAdmission::Decode(ctx)
                 .within_work_slice(budget, |admission| {
-                    Ok::<_, crate::eval::EvaluationFailure<()>>(nurbs_surface_parameter_near_point(
-                        admission, surface, point, None,
-                    ))
+                    Ok::<_, crate::eval::EvaluationFailure<()>>(
+                        nurbs_surface_parameter_and_point_near_point(
+                            admission, surface, point, None,
+                        )
+                        .map(|found| found.map(|(uv, _)| uv)),
+                    )
                 });
             format!("{answer:?}")
         })
@@ -862,7 +890,9 @@ fn surface_jets_that_pay_their_work_at_once_answer_and_charge_as_each_step() {
                 charged += answers_and_charges_as_each_step(&|ctx, budget| {
                     let answer = crate::eval::admission::EvaluationAdmission::Decode(ctx)
                         .within_work_slice(budget, |admission| {
-                            crate::eval::nurbs_surface_second_partials(admission, &surface, u, v)
+                            crate::eval::nurbs_surface_second_partials(
+                                admission, &surface, u, v, None,
+                            )
                         });
                     format!("{answer:?}")
                 });
@@ -920,12 +950,13 @@ fn periodic_nurbs_inversion_wraps_seed_across_the_seam() {
     let target = crate::eval::decode::nurbs_surface_point(admission, &surface, 0.5, TAU - 0.1)
         .unwrap()
         .get();
-    let solved = crate::eval::nurbs_surface_parameter_near_point(
+    let solved = crate::eval::nurbs_surface_parameter_and_point_near_point(
         admission,
         &surface,
         target,
         Some(crate::math::Point2::new(0.5, 0.05)),
     )
+    .map(|found| found.map(|(uv, _)| uv))
     .unwrap()
     .expect("wraps across v seam");
     let image = crate::eval::decode::nurbs_surface_point(
@@ -971,7 +1002,7 @@ fn a_tilted_patch_clears_a_point_whose_nearest_parameters_run_out_of_work() {
     );
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let work = || WorkBudget::new(100_000);
-    assert!(crate::eval::nurbs_surface_closest_parameter_with_budget(
+    let nearest = crate::eval::nurbs_surface_closest_parameter_with_budget(
         &ctx,
         &surface,
         point,
@@ -979,7 +1010,9 @@ fn a_tilted_patch_clears_a_point_whose_nearest_parameters_run_out_of_work() {
         &work(),
     )
     .expect("search the nearest parameters")
-    .is_none());
+    .expect("separating plane bound solves the tilted patch within budget");
+    assert!((nearest.u - 0.3).abs() < 1.0e-6, "got u={}", nearest.u);
+    assert!((nearest.v - 0.7).abs() < 1.0e-6, "got v={}", nearest.v);
     let clears = |point, radius| {
         crate::eval::surface_clearance::nurbs_surface_clears_point_with_budget(
             &surface,
@@ -1000,5 +1033,126 @@ fn a_tilted_patch_clears_a_point_whose_nearest_parameters_run_out_of_work() {
             &WorkBudget::new(3),
         ),
         None
+    );
+}
+
+#[test]
+fn a_point_in_the_middle_of_a_max_width_surface_has_parameters() {
+    let half = f64::MAX / 2.0;
+    let axis = NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
+    let surface = NurbsSurface::from_lanes(
+        axis.clone(),
+        axis,
+        NurbsSurfaceLanes::new(
+            vec![
+                vec![
+                    Point3::new(-half, -half, 0.0),
+                    Point3::new(-half, half, 0.0),
+                ],
+                vec![Point3::new(half, -half, 0.0), Point3::new(half, half, 0.0)],
+            ],
+            None,
+        ),
+        false,
+    )
+    .expect("max-width surface");
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let nearest = crate::eval::nurbs_surface_closest_parameter_with_budget(
+        &ctx,
+        &surface,
+        Point3::new(0.0, 0.0, 0.0),
+        None,
+        &WorkBudget::new(100_000),
+    )
+    .expect("no resource limit")
+    .expect("closest parameter exists for max-width surface");
+    assert!((nearest.u - 0.5).abs() < 1.0e-9, "u={}", nearest.u);
+    assert!((nearest.v - 0.5).abs() < 1.0e-9, "v={}", nearest.v);
+}
+
+#[test]
+fn a_max_width_plane_finds_a_third_point_with_and_without_a_seed() {
+    let max = f64::MAX;
+    let axis = NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
+    let surface = NurbsSurface::from_lanes(
+        axis.clone(),
+        axis,
+        NurbsSurfaceLanes::new(
+            vec![
+                vec![Point3::new(-max, -max, 0.0), Point3::new(-max, max, 0.0)],
+                vec![Point3::new(max, -max, 0.0), Point3::new(max, max, 0.0)],
+            ],
+            None,
+        ),
+        false,
+    )
+    .expect("full-range max-width plane");
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let target = Point3::new(-max / 3.0, -max / 3.0, 0.0);
+    for seed in [None, Some(Point2::new(0.5, 0.5))] {
+        let (uv, _) = crate::eval::near_point::nurbs_surface_parameter_and_point_near_point(
+            crate::eval::admission::EvaluationAdmission::Decode(&ctx),
+            &surface,
+            target,
+            seed,
+            None,
+        )
+        .expect("no resource limit")
+        .expect("max-width plane finds a third point");
+        assert!(
+            (uv.u - 1.0 / 3.0).abs() < 1.0e-9 && (uv.v - 1.0 / 3.0).abs() < 1.0e-9,
+            "seed={seed:?} uv={uv:?}"
+        );
+    }
+}
+
+#[test]
+fn a_restart_that_runs_out_of_work_keeps_the_initial_foot() {
+    let u_count = 33usize;
+    let mut u_knots = vec![0.0; 4];
+    for i in 1..=(u_count - 4) {
+        u_knots.push(
+            f64::from(u32::try_from(i).unwrap()) / f64::from(u32::try_from(u_count - 3).unwrap()),
+        );
+    }
+    u_knots.extend([1.0; 4]);
+    let u_axis = NurbsSurfaceAxis::new(3, u_knots, false);
+    let v_axis = NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
+    let denom = f64::from(u32::try_from(u_count - 1).unwrap());
+    let rows: Vec<Vec<Point3>> = (0..u_count)
+        .map(|i| {
+            let u = f64::from(u32::try_from(i).unwrap()) / denom;
+            let x = 100.0 * u;
+            let z = 20.0 * (std::f64::consts::TAU * 8.0 * u).sin();
+            vec![Point3::new(x, -10.0, z), Point3::new(x, 10.0, z)]
+        })
+        .collect();
+    let surface =
+        NurbsSurface::from_lanes(u_axis, v_axis, NurbsSurfaceLanes::new(rows, None), false)
+            .unwrap();
+    let point = crate::eval::decode::nurbs_surface_point(
+        crate::eval::admission::EvaluationAdmission::Standard,
+        &surface,
+        1.0 / 32.0,
+        0.5,
+    )
+    .unwrap()
+    .get();
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let full = WorkBudget::new(100_000);
+    let exact = crate::eval::nurbs_surface_closest_parameter_with_budget(
+        &ctx, &surface, point, None, &full,
+    )
+    .unwrap()
+    .expect("full budget solves the folded surface");
+    let full_work = full.consumed();
+    let tight = WorkBudget::new(full_work.checked_sub(1).expect("restart consumes work"));
+    let found = crate::eval::nurbs_surface_closest_parameter_with_budget(
+        &ctx, &surface, point, None, &tight,
+    )
+    .unwrap();
+    assert!(
+        found.is_some(),
+        "tight budget {full_work}-1 (exact={exact:?}) must keep the initial foot instead of returning None"
     );
 }

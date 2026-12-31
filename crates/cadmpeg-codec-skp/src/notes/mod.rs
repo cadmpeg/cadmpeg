@@ -7,6 +7,8 @@
 //! definition and scaled occurrence transform); this module avoids duplicating
 //! them.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod annotations;
 mod datums;
 mod views;
@@ -16,17 +18,17 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::Appearance;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::dimension::Dimension as IrDimension;
 use cadmpeg_ir::design::names::{CodecId, CodecName};
 use cadmpeg_ir::design::options::{state_option, NativeOption, NativeOptions};
-use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::drawings::DrawingId;
+use cadmpeg_ir::ids::DrawingId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::CadIr;
 
 use crate::ids;
@@ -432,7 +434,12 @@ pub(super) fn frame_from_z_and_x(
     }
     let z = z_raw.unit()?;
     let x_given = x_raw.unit()?;
-    let across = x_given - z.scale(z.dot(x_given));
+    let projected = z.scale(z.dot(x_given));
+    let across = Vector3::new(
+        x_given.x - projected.x,
+        x_given.y - projected.y,
+        x_given.z - projected.z,
+    );
     if across.norm() <= MIN_ORTH_NORM {
         return None;
     }
@@ -443,24 +450,20 @@ pub(super) fn frame_from_x_hint(origin: FinitePoint3, x_raw: Vector3) -> Option<
     let x = (x_raw.norm() > MIN_DIR_NORM)
         .then(|| x_raw.unit())
         .flatten()?;
-    let hint = if x.dot(Vector3::new(0.0, 0.0, 1.0)).abs() > 0.9 {
-        Vector3::new(0.0, 1.0, 0.0)
-    } else {
-        Vector3::new(0.0, 0.0, 1.0)
-    };
-    finish_frame(origin, x.cross(hint).unit()?, x)
+    let y = *cadmpeg_ir::scalar::reference::ReferenceRule::SKP_X_HINT
+        .direction(UnitVector3::new(x)?)
+        .as_raw();
+    finish_frame(origin, y, x)
 }
 
 pub(super) fn frame_from_z_hint(origin: FinitePoint3, z_raw: Vector3) -> Option<FrameValue> {
     let z = (z_raw.norm() > MIN_DIR_NORM)
         .then(|| z_raw.unit())
         .flatten()?;
-    let hint = if z.dot(Vector3::new(0.0, 0.0, 1.0)).abs() > 0.9 {
-        Vector3::new(1.0, 0.0, 0.0)
-    } else {
-        Vector3::new(0.0, 0.0, 1.0)
-    };
-    finish_frame(origin, z, hint.cross(z).unit()?)
+    let x = *cadmpeg_ir::scalar::reference::ReferenceRule::SKP_Z_HINT
+        .direction(UnitVector3::new(z)?)
+        .as_raw();
+    finish_frame(origin, z, x)
 }
 
 #[cfg(test)]

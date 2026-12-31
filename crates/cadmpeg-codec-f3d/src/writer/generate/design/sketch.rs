@@ -8,6 +8,8 @@
 //! the coincidence of those ends, and a dimension as a Fusion sketch
 //! dimension that owns its parameter.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 pub(super) mod dimensions;
 
 use cadmpeg_ir::math::array::cross;
@@ -30,8 +32,8 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::units::FinitePoint2;
 
 use crate::loss::F3dLossCode;
 use dimensions::{Candidate, PlannedDimension, Tolerances};
@@ -40,14 +42,14 @@ use super::super::reduce::named_loss;
 use super::expression;
 use super::item::unwritten_beside;
 use super::parameters::{OwnedParameter, ParameterPlan};
+use super::MIN_LINEAR_TOLERANCE;
 use cadmpeg_ir::design::units::UnitSymbol;
 
 /// The largest sine of the angle between a sketch normal and the normal of
 /// its origin plane.
 const NORMAL_SINE: f64 = 4.472_135_953_881_545e-5;
 const AXIS_TOLERANCE: f64 = 1e-9;
-const MIN_LINEAR_TOLERANCE: f64 = 1e-5;
-const MM_PER_CM: f64 = 10.0;
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as MM_PER_CM;
 const FULL_TURN: f64 = std::f64::consts::TAU;
 const TILTED: &str = "lies on a plane tilted from every origin plane";
 const OFF_ROLE: &str = "the point lies off that place of the curve, so the curve does not use it";
@@ -57,7 +59,8 @@ const EXTRA_OFFSET: &str = "0.00 mm";
 
 /// An origin plane of the design, with the frame Fusion stores for a sketch
 /// on it (f3d.md §3.1, "Sketch placement on an origin plane").
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, cadmpeg_derive::WireCode)]
+#[wire(repr = u32, start = 0, method = ordinal)]
 pub(super) enum OriginPlane {
     Xy,
     Xz,
@@ -103,14 +106,6 @@ impl OriginPlane {
             Self::Xy => "XY",
             Self::Xz => "XZ",
             Self::Yz => "YZ",
-        }
-    }
-
-    pub(super) const fn ordinal(self) -> u32 {
-        match self {
-            Self::Xy => 0,
-            Self::Xz => 1,
-            Self::Yz => 2,
         }
     }
 
@@ -163,7 +158,7 @@ impl PlannedPlane<'_> {
         ]
     }
 
-    fn note(&self, index: usize) -> LossNote {
+    fn note(&self, number: usize) -> LossNote {
         let sketches = self
             .sketches
             .iter()
@@ -196,8 +191,7 @@ impl PlannedPlane<'_> {
             },
         );
         F3dLossCode::WriterSketchSupportSubstituted.note(format!(
-            "F3D places sketches {sketches} on construction plane {}, offset {} from {}{parameter}: {support}",
-            index + 1,
+            "F3D places sketches {sketches} on construction plane {number}, offset {} from {}{parameter}: {support}",
             self.expression,
             self.base.name(),
         ))
@@ -418,7 +412,8 @@ impl SketchPlan<'_> {
         let mut ordinal = 1u32;
         for (position, item) in self.items.iter_mut().enumerate() {
             if let Some(plane) = self.planes.iter_mut().find(|plane| plane.first == position) {
-                if let Some(next) = ordinal.checked_add(2) {
+                if let (Some(second), Some(next)) = (ordinal.checked_add(1), ordinal.checked_add(2))
+                {
                     plane.parameters = Some([
                         parameters.owned(
                             ordinal,
@@ -428,7 +423,7 @@ impl SketchPlan<'_> {
                             false,
                         ),
                         parameters.owned(
-                            ordinal + 1,
+                            second,
                             EXTRA_OFFSET.to_owned(),
                             UnitSymbol::Mm,
                             0.0,
@@ -467,11 +462,9 @@ impl SketchPlan<'_> {
     }
 
     pub(super) fn into_losses(self) -> Vec<LossNote> {
-        let planes = self
-            .planes
-            .iter()
-            .enumerate()
-            .map(|(index, plane)| plane.note(index))
+        let planes = (1_usize..)
+            .zip(&self.planes)
+            .map(|(number, plane)| plane.note(number))
             .collect::<Vec<_>>();
         let unwritten = named_loss(
             F3dLossCode::WriterDesignRecordOmitted,
@@ -607,6 +600,7 @@ impl<'a> SketchPlan<'a> {
                     None => {
                         let expression = expression::quantity_literal(offset, Some(UnitSymbol::Mm))
                             .ok_or("states a plane offset with no Fusion literal")?;
+                        let index = self.planes.len();
                         self.planes.push(PlannedPlane {
                             base,
                             offset: offset / MM_PER_CM,
@@ -616,7 +610,7 @@ impl<'a> SketchPlan<'a> {
                             sketches: Vec::new(),
                             parameters: None,
                         });
-                        self.planes.len() - 1
+                        index
                     }
                 };
                 self.planes[index].sketches.push(id);
@@ -1140,8 +1134,9 @@ impl<'a> PlannedSketch<'a> {
                     OFF_ROLE,
                 );
             }
+            let index = self.points.len();
             self.points.push(at);
-            self.points.len() - 1
+            index
         };
         match curve {
             PlanarCurve::Line { start, end } => {
@@ -1167,7 +1162,7 @@ impl<'a> PlannedSketch<'a> {
                 let (center, radius) = (center.get(), radius.get());
                 let (start, end) = (start.get(), end.get());
                 let [from, to] = curve.ends().ok_or("an end of the arc is not finite")?;
-                let mut span = (end - start).rem_euclid(FULL_TURN);
+                let mut span = f64::rem_euclid(end - start, FULL_TURN);
                 if span == 0.0 {
                     span = FULL_TURN;
                 }
@@ -1179,7 +1174,7 @@ impl<'a> PlannedSketch<'a> {
                 } else {
                     (frame.angle(end), source_end, source_start)
                 };
-                let mut first = first.rem_euclid(FULL_TURN);
+                let mut first = f64::rem_euclid(first, FULL_TURN);
                 if first + span > FULL_TURN {
                     first -= FULL_TURN;
                 }

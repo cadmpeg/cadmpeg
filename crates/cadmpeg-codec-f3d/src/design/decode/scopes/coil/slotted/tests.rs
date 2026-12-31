@@ -8,6 +8,7 @@ use cadmpeg_f3d_native::records::feature::coil::{
 };
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::identity::MaybeRecordedValue;
 
 const NEW_BODY: [u32; 8] = [201, 202, 203, 204, 205, 206, 207, 208];
 const BOOLEAN: [u32; 10] = [201, 202, 203, 204, 205, 206, 207, 208, 209, 210];
@@ -25,6 +26,7 @@ struct Form {
     operation: u32,
     typed: bool,
     matrix: bool,
+    prefixed: bool,
 }
 
 const FORM: Form = Form {
@@ -32,6 +34,7 @@ const FORM: Form = Form {
     operation: 4,
     typed: false,
     matrix: false,
+    prefixed: true,
 };
 
 fn reference(bytes: &mut Vec<u8>, target: u32, typed: bool) {
@@ -48,7 +51,9 @@ fn prologue(form: Form) -> Vec<u8> {
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"371", 330);
     bytes.extend_from_slice(&[0; 9]);
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
+    if form.prefixed {
+        bytes.extend_from_slice(&1_u32.to_le_bytes());
+    }
     bytes.extend_from_slice(&[0, 1]);
     bytes.extend_from_slice(&form.operation.to_le_bytes());
     bytes.extend_from_slice(&form.extent.to_le_bytes());
@@ -109,10 +114,8 @@ fn a_slotted_coil_reads_each_extent_in_both_reference_spellings() {
                 let coil = parse(&bytes, &NEW_BODY).expect("a slotted coil");
                 let read = coil.discriminators;
                 let extent = read.extent.map(|extent| match extent {
-                    cadmpeg_f3d_native::records::identity::MaybeRecordedValue::Located(value) => {
-                        value
-                    }
-                    cadmpeg_f3d_native::records::identity::MaybeRecordedValue::Unlocated(_) => {
+                    MaybeRecordedValue::Located(value) => value,
+                    MaybeRecordedValue::Unlocated(_) => {
                         panic!("the extent word is stored")
                     }
                 });
@@ -140,6 +143,92 @@ fn a_slotted_coil_reads_each_extent_in_both_reference_spellings() {
             }
         }
     }
+}
+
+#[test]
+fn a_prologue_without_its_prefix_word_stores_the_same_fields_four_bytes_earlier() {
+    for (extent, members, operation) in [
+        (1, NEW_BODY.as_slice(), 4),
+        (2, NEW_BODY.as_slice(), 4),
+        (3, NEW_BODY.as_slice(), 4),
+        (2, BOOLEAN.as_slice(), 2),
+    ] {
+        for (typed, matrix) in [(false, false), (false, true), (true, false), (true, true)] {
+            let form = Form {
+                extent,
+                operation,
+                typed,
+                matrix,
+                prefixed: true,
+            };
+            let prefixed = parse(&prologue(form), members).expect("a prefixed coil");
+            let bytes = prologue(Form {
+                prefixed: false,
+                ..form
+            });
+            let coil = parse(&bytes, members).expect("an unprefixed coil");
+            assert_eq!(
+                coil.transform.map(|stored| stored.transform.rows()),
+                matrix.then_some(LOCAL)
+            );
+            let (read, whole) = (coil.discriminators, prefixed.discriminators);
+            assert_eq!(read.operation, whole.operation);
+            assert_eq!(read.clockwise, whole.clockwise);
+            assert_eq!(read.section, whole.section);
+            assert_eq!(read.section_placement, whole.section_placement);
+            assert_eq!(read.operation_offset, 22);
+            assert_eq!(read.clockwise_offset, Some(21));
+            let words = |coil: &super::CoilDiscriminators| {
+                let extent = match coil.extent {
+                    Some(MaybeRecordedValue::Located(word)) => word,
+                    other => panic!("the extent word is stored, found {other:?}"),
+                };
+                (
+                    extent.value,
+                    [
+                        Some(extent.offset),
+                        coil.section_placement_offset,
+                        coil.section_offset,
+                    ],
+                )
+            };
+            let ((extent, at), (whole_extent, whole_at)) = (words(&read), words(&whole));
+            assert_eq!(extent, whole_extent);
+            assert_eq!(at.map(|offset| offset.map(|offset| offset + 4)), whole_at);
+        }
+    }
+}
+
+#[test]
+fn an_unprefixed_coil_refuses_a_foreign_prologue() {
+    let bytes = prologue(Form {
+        prefixed: false,
+        ..FORM
+    });
+    // The zero run, the left-hand Boolean, the operation, the extent, the
+    // diameter reference, the null height, the separator byte, the placement
+    // reference, the identity byte, the section position, and the section
+    // shape.
+    for (offset, value) in [
+        (11, 1),
+        (20, 1),
+        (21, 2),
+        (22, 5),
+        (26, 1),
+        (26, 5),
+        (31, 90),
+        (41, 1),
+        (42, 0),
+        (66, 203),
+        (76, 2),
+        (88, 4),
+        (103, 5),
+    ] {
+        let mut broken = bytes.clone();
+        broken[offset] = value;
+        assert!(parse(&broken, &NEW_BODY).is_none(), "offset {offset}");
+    }
+    assert!(parse(&bytes, &BOOLEAN).is_none());
 }
 
 #[test]

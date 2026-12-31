@@ -23,13 +23,13 @@ use crate::design::options::{
 };
 use crate::design::selection::{OrderedSelection, SetSelection};
 use crate::design::units::PositiveArea;
-use crate::geometry::parallel;
+use crate::scalar::UnitVector3;
 use crate::scalar::{
     Angle, FiniteReal, Fraction, Length, NonNegativeLength, NonZeroLength, PositiveLength,
     PositiveReal,
 };
+use crate::topology::parallel;
 use crate::topology::Sense;
-use crate::units::UnitVector3;
 
 const EPS_PROFILE_NORMAL_SINE: f64 = 4.472_135_954e-5;
 
@@ -1648,6 +1648,14 @@ pub struct Section {
         deserialize_with = "deserialize_spine_point"
     )]
     pub spine_point: Option<Construction<kinds::Point>>,
+}
+
+impl Section {
+    /// A plain section whose profile lies where it is stated.
+    #[must_use]
+    pub fn of(profile: ProfileRef) -> Self {
+        Self::new(SectionForm::Profile(profile))
+    }
 }
 
 /// A loft section's profile and where it lies.

@@ -7,10 +7,12 @@
 //! that is a conic is not straight; the plane is checked through the far end
 //! of each edge, within the linear tolerance.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeSet;
 
 use cadmpeg_ir::design::construction::{InputReference, Relation};
-use cadmpeg_ir::design::selection::{Picked, Picks};
+use cadmpeg_ir::design::selection::Picked;
 use cadmpeg_ir::ids::VertexId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::check::Finding;
@@ -19,6 +21,7 @@ use cadmpeg_ir::topology::{Edge, EdgeCarrier};
 use super::fit::{curved, may_be_straight_edge};
 use super::index::DesignIndex;
 use super::matching::{Matcher, Matchers, StateTopology};
+use super::ops::picks;
 use super::selections::{anchored_states, Site};
 use super::Held;
 
@@ -40,10 +43,9 @@ pub(super) fn check<'a>(
                 else {
                     continue;
                 };
-                let Picks::Named(picks) = &selection.picks else {
+                let Some(picks) = picks::named(selection) else {
                     continue;
                 };
-                let picks = picks.as_slice();
                 if picks.len() != 4 || picks.iter().any(|pick| !may_be_straight_edge(index, pick)) {
                     continue;
                 }
@@ -73,14 +75,14 @@ fn check_fold(matcher: &Matcher<'_>, picks: &[Picked], linear: f64) -> Option<&'
     let topology = matcher.topology()?;
     let edges = picks
         .iter()
-        .map(|pick| picked_edge(matcher, topology, pick))
+        .map(|pick| picked_edge(matcher, &topology, pick))
         .collect::<Option<Vec<&Edge>>>()?;
     let straight = edges.iter().all(|edge| match &edge.carrier {
         EdgeCarrier::Curve(curve) | EdgeCarrier::Bounded(curve, _) => topology
             .curves
             .get(curve.as_str())
             .and_then(|curve| curve.geometry.solved())
-            .is_none_or(|carrier| !curved(carrier)),
+            .is_none_or(|carrier| !curved(carrier, linear)),
         EdgeCarrier::Free | EdgeCarrier::Endpoints(_) => true,
     });
     if !straight {
@@ -111,7 +113,12 @@ fn check_fold(matcher: &Matcher<'_>, picks: &[Picked], linear: f64) -> Option<&'
         .collect::<Option<Vec<Vector3>>>()?;
     let mut normal = Vector3::new(0.0, 0.0, 0.0);
     for (at, first) in spokes.iter().enumerate() {
-        for second in &spokes[at + 1..] {
+        for second in at
+            .checked_add(1_usize)
+            .and_then(|start| spokes.get(start..))
+            .into_iter()
+            .flatten()
+        {
             let cross = first.cross(*second);
             if cross.norm() > normal.norm() {
                 normal = cross;

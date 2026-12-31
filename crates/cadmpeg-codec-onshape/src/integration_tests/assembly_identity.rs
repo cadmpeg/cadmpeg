@@ -414,10 +414,9 @@ fn the_root_definition_states_the_bundle_document() {
     assert_eq!(
         root.storage,
         cadmpeg_ir::products::Storage::File {
-            document: cadmpeg_ir::products::ExternalDocument {
+            document: cadmpeg_ir::ExternalDocument {
                 version: cadmpeg_core::text::NonBlankString::new("microversion"),
-                ..cadmpeg_ir::products::ExternalDocument::document_id("document")
-                    .with_object("assembly")
+                ..cadmpeg_ir::ExternalDocument::document_id("document").with_object("assembly")
             },
             source: None,
         }
@@ -442,9 +441,9 @@ fn a_part_of_another_microversion_names_it_as_an_unread_external_target() {
         .unwrap();
     assert_eq!(
         external.storage,
-        cadmpeg_ir::products::Storage::External(cadmpeg_ir::products::ExternalDocument {
+        cadmpeg_ir::products::Storage::External(cadmpeg_ir::ExternalDocument {
             version: cadmpeg_core::text::NonBlankString::new("earlier"),
-            ..cadmpeg_ir::products::ExternalDocument::document_id("document").with_object("studio")
+            ..cadmpeg_ir::ExternalDocument::document_id("document").with_object("studio")
         })
     );
     assert_eq!(
@@ -555,5 +554,38 @@ fn stored_mate_limits_keep_bounds_and_source_parameters() {
         };
         assert_eq!(model.ir.design.parameters.len(), expected, "{kind}");
         assert_eq!(limits.is_empty(), expected == 0, "{kind}");
+    }
+}
+
+#[test]
+fn enabled_unknown_switch_and_unrelated_parameter_report_unresolved_limits() {
+    for (parameters, expected) in [
+        (
+            json!([{"parameterId":"enableAngularOffset","value":true}]),
+            "enableAngularOffset",
+        ),
+        (
+            json!([{"parameterId":"limitsEnabled","value":false},{"parameterId":"customLimitStiffness","value":5.0}]),
+            "customLimitStiffness",
+        ),
+    ] {
+        let mut def = definition();
+        def["rootAssembly"]["features"] = json!([mate("nativeMate", "REVOLUTE")]);
+        let bytes = edited(def, |members| {
+            members["assemblies/assembly/features.json"]["features"] =
+                json!([{"featureId":"nativeMate","parameters":parameters}]);
+        });
+        let (_, report) = decode(&bytes);
+        assert_eq!(
+            count(
+                &report,
+                "onshape/assembly.mate-limits-unresolved",
+                expected,
+                Charge::Note
+            ),
+            1,
+            "{parameters}: {:?}",
+            report.losses()
+        );
     }
 }

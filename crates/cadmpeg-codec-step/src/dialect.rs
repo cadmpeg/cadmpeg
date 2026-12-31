@@ -411,16 +411,6 @@ macro_rules! writer_vocabulary {
     ($(#[$all_meta:meta])* $count:literal; $($variant:ident),+ $(,)?) => {
         $(#[$all_meta])*
         pub(crate) const ALL: [Self; $count] = [$(Self::$variant),+];
-        pub(crate) const TARGETS: &'static [TargetDescriptor] = &[
-            $(Self::$variant.descriptor()),+
-        ];
-        pub(crate) const fn from_target_index(index: usize) -> Option<Self> {
-            if index < Self::ALL.len() {
-                Some(Self::ALL[index])
-            } else {
-                None
-            }
-        }
     };
 }
 
@@ -441,6 +431,7 @@ impl StepSchema {
     );
 
     pub(crate) const DEFAULT_INDEX: usize = 2;
+    #[cfg(test)]
     pub(crate) const DEFAULT: Self = Self::ALL[Self::DEFAULT_INDEX];
 
     /// Exact schema identifier written in `FILE_SCHEMA`.
@@ -494,9 +485,111 @@ impl StepSchema {
         self.supports_tessellation()
     }
 
+    /// Whether the schema carries mass, centre-of-mass, moments-of-inertia,
+    /// directional thermal-expansion, and temperature-applicability material
+    /// property records.
+    pub(crate) const fn supports_mass_property_records(self) -> bool {
+        self.supports_semantic_pmi()
+    }
+
+    /// Whether the schema defines `local_b_spline` and
+    /// `locally_refined_spline_{curve,surface,volume}` (plus their rational
+    /// subtypes). Introduced in AP242 Edition 2.
+    pub(crate) const fn supports_locally_refined_splines(self) -> bool {
+        matches!(self, Self::Ap242Edition2 | Self::Ap242Edition3)
+    }
+
+    /// Whether the schema defines `action_method_with_associated_documents`.
+    pub(crate) const fn supports_action_method_with_documents(self) -> bool {
+        matches!(
+            self,
+            Self::Ap214 | Self::Ap242Edition1 | Self::Ap242Edition2 | Self::Ap242Edition3
+        )
+    }
+
+    /// Whether the schema defines `applied_action_assignment`,
+    /// `applied_organization_assignment`, and
+    /// `applied_person_and_organization_assignment`.
+    pub(crate) const fn supports_applied_manufacturing_assignments(self) -> bool {
+        !matches!(self, Self::Ap203Edition1)
+    }
+
+    /// Whether the schema defines `procedural_shape_representation_sequence`,
+    /// `explicit_constraint`, and `variational_current_representation_relationship`.
+    pub(crate) const fn supports_design_recipes(self) -> bool {
+        matches!(
+            self,
+            Self::Ap242Edition1 | Self::Ap242Edition2 | Self::Ap242Edition3
+        )
+    }
+
+    /// Whether the schema supports `APPLIED_*_ASSIGNMENT`,
+    /// `SERIAL_NUMBERED_EFFECTIVITY`, and `CONFIGURATION_DESIGN` links.
+    pub(crate) const fn supports_applied_configuration_assignments(self) -> bool {
+        !matches!(self, Self::Ap203Edition1)
+    }
+
+    /// Whether the schema supports AP242 assembly geometric constraints,
+    /// kinematic joint pairs, mechanism states, and motion sequences.
+    pub(crate) const fn supports_kinematics(self) -> bool {
+        matches!(
+            self,
+            Self::Ap242Edition1 | Self::Ap242Edition2 | Self::Ap242Edition3
+        )
+    }
+
+    /// Whether the schema supports AP242 electrical wire harness exchange.
+    pub(crate) const fn supports_harness(self) -> bool {
+        matches!(
+            self,
+            Self::Ap242Edition1 | Self::Ap242Edition2 | Self::Ap242Edition3
+        )
+    }
+
+    /// Whether the schema defines AP242 additive manufacturing build setup
+    /// entities (`ADDITIVE_MANUFACTURING_SETUP*`, build plate, support
+    /// structure geometry, and additive feature relationships).
+    pub(crate) const fn supports_additive_manufacturing(self) -> bool {
+        matches!(self, Self::Ap242Edition3)
+    }
+
+    /// Whether the schema supports AP242 composite laminate tables, sequences,
+    /// cores, ply pieces, zones, and validation properties.
+    pub(crate) const fn supports_laminate_tables(self) -> bool {
+        matches!(
+            self,
+            Self::Ap242Edition1 | Self::Ap242Edition2 | Self::Ap242Edition3
+        )
+    }
+
+    /// Whether the schema natively defines AP242 Edition 4 point, line, and
+    /// area composite instruction entities (`POINT_ZONE_GIVEN_BY_POINT`,
+    /// `GUIDE_CURVE`, `FIBRE_ORIENTATION_TOLERANCE_REGION`).
+    ///
+    /// AP242 Edition 4 is read-only pending a writable E4 target, so every
+    /// currently writable schema returns `false` and must emit named losses
+    /// before any widening.
+    pub(crate) const fn supports_e4_composite_instructions(self) -> bool {
+        match self {
+            Self::Ap203Edition1
+            | Self::Ap203Edition2
+            | Self::Ap214
+            | Self::Ap242Edition1
+            | Self::Ap242Edition2
+            | Self::Ap242Edition3 => false,
+        }
+    }
+
     /// Whether the schema holds `cartesian_transformation_operator_3d`.
     pub(crate) const fn supports_operator_3d(self) -> bool {
         !matches!(self, Self::Ap203Edition1)
+    }
+
+    pub(crate) const fn operator_2d_entity(self) -> &'static str {
+        match self {
+            Self::Ap203Edition1 => "CARTESIAN_TRANSFORMATION_OPERATOR",
+            _ => "CARTESIAN_TRANSFORMATION_OPERATOR_2D",
+        }
     }
 
     pub(crate) const fn supports_visibility(self) -> bool {
@@ -543,6 +636,73 @@ impl StepSchema {
                 "ap242_managed_model_based_3d_engineering",
                 2022,
             ),
+        }
+    }
+}
+
+/// Every write target exposed by [`crate::StepCodec`]'s encoder catalog.
+///
+/// The first six rows delegate directly to [`StepSchema`] (Part 21 clear-text
+/// exchanges). The two AP242 XML rows emit BO-Model XML (ISO/TS 10303-3001) and
+/// Domain Model XML (ISO/TS 10303-4442) packages respectively.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum StepWriteTarget {
+    Part21(StepSchema),
+    Ap242BoModelXml,
+    Ap242DomainModelXml,
+}
+
+impl StepWriteTarget {
+    pub(crate) const ALL: [Self; 8] = [
+        Self::Part21(StepSchema::Ap203Edition1),
+        Self::Part21(StepSchema::Ap203Edition2),
+        Self::Part21(StepSchema::Ap214),
+        Self::Part21(StepSchema::Ap242Edition1),
+        Self::Part21(StepSchema::Ap242Edition2),
+        Self::Part21(StepSchema::Ap242Edition3),
+        Self::Ap242BoModelXml,
+        Self::Ap242DomainModelXml,
+    ];
+
+    pub(crate) const TARGETS: &'static [TargetDescriptor] = &[
+        Self::ALL[0].descriptor(),
+        Self::ALL[1].descriptor(),
+        Self::ALL[2].descriptor(),
+        Self::ALL[3].descriptor(),
+        Self::ALL[4].descriptor(),
+        Self::ALL[5].descriptor(),
+        Self::ALL[6].descriptor(),
+        Self::ALL[7].descriptor(),
+    ];
+
+    pub(crate) const DEFAULT_INDEX: usize = StepSchema::DEFAULT_INDEX;
+    pub(crate) const DEFAULT: Self = Self::ALL[Self::DEFAULT_INDEX];
+
+    pub(crate) const fn from_target_index(index: usize) -> Option<Self> {
+        if index < Self::ALL.len() {
+            Some(Self::ALL[index])
+        } else {
+            None
+        }
+    }
+
+    pub(crate) const fn descriptor(self) -> TargetDescriptor {
+        match self {
+            Self::Part21(schema) => schema.descriptor(),
+            Self::Ap242BoModelXml => TargetDescriptor {
+                id: STEP_AP242_BO_MODEL_XML,
+                aliases: ["ap242-bo-model-xml", "bo-model-xml", "stpx-bo"].as_slice(),
+            },
+            Self::Ap242DomainModelXml => TargetDescriptor {
+                id: STEP_AP242_DOMAIN_MODEL_XML,
+                aliases: [
+                    "ap242-domain-model-xml",
+                    "domain-model-xml",
+                    "stpx",
+                    "stpxz",
+                ]
+                .as_slice(),
+            },
         }
     }
 }

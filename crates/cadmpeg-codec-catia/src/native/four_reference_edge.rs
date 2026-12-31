@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Complete compact class-0x5e records with four unassigned operands.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -123,19 +124,6 @@ impl TryFrom<FourReferenceEdgeWire> for CatiaConsolidatedFourReferenceEdge {
     }
 }
 
-fn candidates<'a>(
-    bytes: &'a [u8],
-    records: &'a [ConsolidatedRecord],
-) -> impl Iterator<Item = (&'a ConsolidatedRecord, &'a [u8], Fields)> + 'a {
-    records
-        .iter()
-        .filter(|record| record.family() == ConsolidatedFamily::B && record.class() == 0x5e)
-        .filter_map(|record| {
-            let payload = bytes.get(record.payload()?)?;
-            Some((record, payload, fields(payload)?))
-        })
-}
-
 fn admit(
     ctx: &DecodeContext<'_>,
     ordinal: usize,
@@ -162,14 +150,18 @@ pub(super) fn derive(
     bytes: &[u8],
     records: &[ConsolidatedRecord],
 ) -> Result<Vec<CatiaConsolidatedFourReferenceEdge>, CodecError> {
-    super::admit_records(
+    super::derive_consolidated_records(
         ctx,
-        candidates(bytes, records)
-            .enumerate()
-            .map(|(ordinal, (record, payload, parsed))| {
-                admit(ctx, ordinal, record, payload, parsed)
-            }),
-        "admit CATIA four-reference edges",
+        bytes,
+        records,
+        (
+            ConsolidatedFamily::B,
+            0x5e,
+            "admit CATIA four-reference edges",
+        ),
+        |_| true,
+        fields,
+        admit,
     )
 }
 

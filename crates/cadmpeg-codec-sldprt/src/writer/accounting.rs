@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Count records omitted inside arenas written by the semantic exporter.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use crate::loss::SldprtLossCode;
@@ -83,7 +85,7 @@ pub(super) fn losses(ir: &CadIr, regenerated_brep: bool) -> Vec<LossNote> {
                     ) && curve
                         .id
                         .as_str()
-                        .starts_with("sldprt:brep:curve#sphere-seam-face:")
+                        .starts_with(crate::writer::DERIVED_SEAM_CURVE_PREFIX)
                 })
                 .count(),
             SldprtLossCode::WriterSphereSeamCurvesOmitted,
@@ -180,10 +182,12 @@ pub(super) fn losses(ir: &CadIr, regenerated_brep: bool) -> Vec<LossNote> {
                 | MeshProperty::CornerNormals
                 | MeshProperty::Channels => continue,
             };
-            unwritten_properties
+            let entry = unwritten_properties
                 .entry(property)
-                .or_insert((0, record))
-                .0 += count;
+                .or_insert((0_usize, record));
+            if let Some(next) = entry.0.checked_add(count) {
+                entry.0 = next;
+            }
         }
     }
     for (count, record) in unwritten_properties.into_values() {
@@ -308,17 +312,21 @@ impl UnwrittenAttributes {
         grouped
             .into_iter()
             .filter_map(|((held, reason), ids)| match (reason, held) {
-                (Unwritten::TooWide, held) => cadmpeg_ir::codec::write::value_unwritable(
-                    "SLDPRT",
-                    &format!(
-                        "names sldprt metadata attribute records that {}, {}",
-                        reason.stated(),
-                        reason.instead(held)
-                    ),
-                    ids,
-                ),
-                (_, Held::Source) => cadmpeg_ir::codec::write::edit_dropped(
+                (Unwritten::TooWide, held) => {
+                    cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+                        "SLDPRT",
+                        &format!(
+                            "names sldprt metadata attribute records that {}, {}",
+                            reason.stated(),
+                            reason.instead(held)
+                        ),
+                        ids,
+                    )
+                }
+                (_, Held::Source) => cadmpeg_ir::codec::write::ListedExportLoss::EditDropped(
                     EntityKind::SourceAttribute,
+                )
+                .note(
                     "SLDPRT",
                     &format!(
                         "names sldprt metadata attribute records that {}, {}",

@@ -17,6 +17,8 @@
 //!     newly added seeds and newly inserted edges from live nodes (even when the suspect set
 //!     is empty), and reports `gained` and `lost` separately.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::VecDeque;
 use std::hash::{BuildHasher, Hasher};
 
@@ -156,7 +158,9 @@ impl<T: Copy> SmallU32Vec<T> {
                 let n = usize::from(*len);
                 if n < 4 {
                     buf[n] = val;
-                    *len += 1;
+                    if let Some(next) = len.checked_add(1_u8) {
+                        *len = next;
+                    }
                 } else {
                     let mut v = Vec::with_capacity(8);
                     v.extend_from_slice(buf);
@@ -172,11 +176,9 @@ impl<T: Copy> SmallU32Vec<T> {
     fn pop(&mut self) -> Option<T> {
         match self {
             Self::Inline { len, buf } => {
-                if *len == 0 {
-                    return None;
-                }
-                *len -= 1;
-                Some(buf[usize::from(*len)])
+                let next = len.checked_sub(1_u8)?;
+                *len = next;
+                Some(buf[usize::from(next)])
             }
             Self::Many(v) => v.pop(),
         }
@@ -186,10 +188,14 @@ impl<T: Copy> SmallU32Vec<T> {
     fn swap_remove(&mut self, idx: usize) -> T {
         match self {
             Self::Inline { len, buf } => {
-                let last = usize::from(*len) - 1;
+                let next_len = len.checked_sub(1_u8);
+                assert!(next_len.is_some(), "SmallU32Vec::swap_remove on empty vec");
                 let removed = buf[idx];
-                buf[idx] = buf[last];
-                *len -= 1;
+                if let Some(next) = next_len {
+                    let last = usize::from(next);
+                    buf[idx] = buf[last];
+                    *len = next;
+                }
                 removed
             }
             Self::Many(v) => v.swap_remove(idx),
@@ -228,6 +234,21 @@ struct StringInterner {
     overflow: Option<Box<FastMap<Box<str>, NodeId>>>,
 }
 
+fn bump_counter(counter: &mut u64) {
+    if let Some(next) = counter.checked_add(1_u64) {
+        *counter = next;
+    }
+}
+
+fn intern_bucket_capacity(len: usize, additional: usize) -> Option<usize> {
+    let needed_entries = len.checked_add(additional)?;
+    let scaled = needed_entries.checked_mul(10_usize)?;
+    scaled
+        .checked_div(7_usize)
+        .map(|v| v.max(64_usize))
+        .and_then(usize::checked_next_power_of_two)
+}
+
 impl StringInterner {
     fn new() -> Self {
         Self {
@@ -240,17 +261,19 @@ impl StringInterner {
     }
 
     fn reserve(&mut self, additional: usize) {
-        self.spans.reserve(additional);
-        if let Some(extra_bytes) = additional.checked_mul(28) {
-            self.buf.reserve(extra_bytes);
+        let Some(min_buckets) = intern_bucket_capacity(self.len, additional) else {
+            return;
+        };
+        if self.spans.try_reserve(additional).is_err() {
+            return;
         }
-        let needed_entries = self.len.checked_add(additional).unwrap_or(self.len);
-        let min_buckets = needed_entries
-            .checked_mul(10)
-            .map_or(64, |v| (v / 7).max(64))
-            .next_power_of_two();
+        if let Some(extra_bytes) = additional.checked_mul(28_usize) {
+            if self.buf.try_reserve(extra_bytes).is_err() {
+                return;
+            }
+        }
         if min_buckets > self.buckets.len() {
-            self.rehash(min_buckets);
+            self.rehash_if_valid(min_buckets);
         }
     }
 
@@ -279,7 +302,45 @@ impl StringInterner {
             return false;
         }
         let start = index_from_u32(span.start);
-        &self.buf[start..start + bytes.len()] == bytes
+        start
+            .checked_add(bytes.len())
+            .and_then(|end| self.buf.get(start..end))
+            == Some(bytes)
+    }
+
+    #[inline]
+    fn name_matches(&self, node: NodeId, id: &str) -> bool {
+        let idx = node.index();
+        if node == NodeId::SUPER_ROOT || idx >= self.spans.len() {
+            return false;
+        }
+        let span = self.spans[idx];
+        if span.len != 0 {
+            return self.eq_name_bytes(node.0, id.as_bytes());
+        }
+        if id.is_empty() {
+            if self.buckets.is_empty() {
+                return false;
+            }
+            let hash = Self::hash_bytes(&[]);
+            let mask = self.buckets.len().abs_diff(1);
+            let mut bidx = Self::bucket_index(hash, mask);
+            loop {
+                let b = self.buckets[bidx];
+                if b.node == 0 {
+                    return false;
+                }
+                if b.hash == hash && b.node == node.0 && self.spans[index_from_u32(b.node)].len == 0
+                {
+                    return true;
+                }
+                bidx = bidx.checked_add(1).map_or(0, |n| n & mask);
+            }
+        }
+        self.overflow
+            .as_deref()
+            .and_then(|ov| ov.get(id))
+            .is_some_and(|&mapped| mapped == node)
     }
 
     fn get_or_insert_with(
@@ -297,7 +358,9 @@ impl StringInterner {
         let empty_slot = if self.buckets.is_empty() {
             None
         } else {
-            let mask = self.buckets.len() - 1;
+            let mask = self.buckets.len().checked_sub(1_usize).ok_or_else(|| {
+                CodecError::malformed("an F3D interner bucket table is unexpectedly empty")
+            })?;
             let mut idx = Self::bucket_index(hash, mask);
             loop {
                 let b = self.buckets[idx];
@@ -307,71 +370,113 @@ impl StringInterner {
                 if b.hash == hash && self.eq_name_bytes(b.node, bytes) {
                     return Ok(NodeId(b.node));
                 }
-                idx = (idx + 1) & mask;
+                idx = idx.checked_add(1_usize).ok_or_else(|| {
+                    CodecError::malformed("an F3D interner probe index overflows usize")
+                })? & mask;
             }
         };
 
         let node = alloc_node()?;
         let node_idx = node.index();
         if node_idx >= self.spans.len() {
-            self.spans.resize(node_idx + 1, NameSpan::default());
+            let new_len = node_idx.checked_add(1_usize).ok_or_else(|| {
+                CodecError::malformed("an F3D interner span table length overflows usize")
+            })?;
+            self.spans.resize(new_len, NameSpan::default());
         }
-        let fits_inline = u16::try_from(bytes.len()).is_ok()
-            && self
-                .buf
-                .len()
-                .checked_add(bytes.len())
-                .and_then(|end| u32::try_from(end).ok())
-                .is_some();
-        if !fits_inline {
+        let inline_span = u16::try_from(bytes.len()).ok().and_then(|len| {
+            let start = u32::try_from(self.buf.len()).ok()?;
+            let end = self.buf.len().checked_add(bytes.len())?;
+            u32::try_from(end).ok()?;
+            Some((start, len))
+        });
+        let Some((start, len)) = inline_span else {
             self.overflow
                 .get_or_insert_with(|| Box::new(FastMap::default()))
                 .insert(id.into(), node);
             return Ok(node);
-        }
-        let start = u32::try_from(self.buf.len()).unwrap_or(0);
-        let len = u16::try_from(bytes.len()).unwrap_or(0);
+        };
         self.buf.extend_from_slice(bytes);
         self.spans[node_idx] = NameSpan { start, len };
 
+        let next_len = self
+            .len
+            .checked_add(1_usize)
+            .ok_or_else(|| CodecError::malformed("an F3D interner entry count overflows usize"))?;
+        let has_load_headroom = next_len
+            .checked_mul(10_usize)
+            .zip(self.buckets.len().checked_mul(7_usize))
+            .is_some_and(|(lhs, rhs)| lhs < rhs);
         match empty_slot {
-            Some(idx) if (self.len + 1) * 10 < self.buckets.len() * 7 => {
+            Some(idx) if has_load_headroom => {
                 self.buckets[idx] = InternBucket { hash, node: node.0 };
             }
             _ => {
                 let next_cap = if self.buckets.is_empty() {
-                    64
+                    64_usize
                 } else {
-                    self.buckets.len() * 2
+                    self.buckets.len().checked_mul(2_usize).ok_or_else(|| {
+                        CodecError::malformed("an F3D interner bucket capacity overflows usize")
+                    })?
                 };
-                self.rehash(next_cap);
-                let mask = self.buckets.len() - 1;
+                self.rehash(next_cap)?;
+                let mask = self.buckets.len().checked_sub(1_usize).ok_or_else(|| {
+                    CodecError::malformed("an F3D interner bucket table is unexpectedly empty")
+                })?;
                 let mut idx = Self::bucket_index(hash, mask);
                 while self.buckets[idx].node != 0 {
-                    idx = (idx + 1) & mask;
+                    idx = idx.checked_add(1_usize).ok_or_else(|| {
+                        CodecError::malformed("an F3D interner probe index overflows usize")
+                    })? & mask;
                 }
                 self.buckets[idx] = InternBucket { hash, node: node.0 };
             }
         }
-        self.len += 1;
+        self.len = next_len;
         Ok(node)
     }
 
-    fn rehash(&mut self, new_cap: usize) {
+    fn rehash_if_valid(&mut self, new_cap: usize) {
+        if let Some(mask) = new_cap.checked_sub(1_usize) {
+            let mut next = Vec::with_capacity(new_cap);
+            next.resize(new_cap, InternBucket::default());
+            for b in &self.buckets {
+                if b.node == 0 {
+                    continue;
+                }
+                let mut idx = Self::bucket_index(b.hash, mask);
+                while next[idx].node != 0 {
+                    let Some(step) = idx.checked_add(1_usize) else {
+                        return;
+                    };
+                    idx = step & mask;
+                }
+                next[idx] = *b;
+            }
+            self.buckets = next;
+        }
+    }
+
+    fn rehash(&mut self, new_cap: usize) -> Result<(), CodecError> {
+        let mask = new_cap.checked_sub(1_usize).ok_or_else(|| {
+            CodecError::malformed("an F3D interner rehash capacity must be nonzero")
+        })?;
         let mut next = Vec::with_capacity(new_cap);
         next.resize(new_cap, InternBucket::default());
-        let mask = new_cap - 1;
         for b in &self.buckets {
             if b.node == 0 {
                 continue;
             }
             let mut idx = Self::bucket_index(b.hash, mask);
             while next[idx].node != 0 {
-                idx = (idx + 1) & mask;
+                idx = idx.checked_add(1_usize).ok_or_else(|| {
+                    CodecError::malformed("an F3D interner probe index overflows usize")
+                })? & mask;
             }
             next[idx] = *b;
         }
         self.buckets = next;
+        Ok(())
     }
 }
 
@@ -510,6 +615,12 @@ impl WitnessReachGraph {
         })
     }
 
+    /// Returns whether `node` was interned with the exact identity string `id`.
+    #[inline]
+    pub(crate) fn name_matches(&self, node: NodeId, id: &str) -> bool {
+        self.names.name_matches(node, id)
+    }
+
     /// Whether `node` is currently reachable from the active seed set.
     #[inline]
     pub(crate) fn is_reached(&self, node: NodeId) -> bool {
@@ -543,7 +654,11 @@ impl WitnessReachGraph {
 
         let (edge_id, gen) = if let Some(reused) = self.free_edges.pop() {
             let idx = reused.index();
-            let gen = self.edge_generations[idx].checked_add(1).unwrap_or(1);
+            let gen = self.edge_generations[idx]
+                .checked_add(1_u32)
+                .ok_or_else(|| {
+                    CodecError::malformed("an F3D retention graph edge generation overflows u32")
+                })?;
             self.edge_generations[idx] = gen;
             (reused, gen)
         } else {
@@ -614,7 +729,7 @@ impl WitnessReachGraph {
             }
         }
 
-        self.counters.unlink_steps += 1;
+        bump_counter(&mut self.counters.unlink_steps);
 
         if self.witness_edge[dst_idx] == Some(edge) {
             self.detach_witness(record.dst);
@@ -634,7 +749,8 @@ impl WitnessReachGraph {
         live_bodies: &[NodeId],
         keyed_bodies: &FastSet<NodeId>,
     ) -> Result<ReachUpdate<'_>, CodecError> {
-        let mut seeds = Vec::with_capacity(selected_bodies.len() + live_bodies.len());
+        let mut seeds = Vec::with_capacity(selected_bodies.len());
+        seeds.reserve(live_bodies.len());
         seeds.extend_from_slice(selected_bodies);
         for &body in live_bodies {
             if !keyed_bodies.contains(&body) {
@@ -670,7 +786,7 @@ impl WitnessReachGraph {
             self.state[r_idx] = ReachState::Suspect;
             self.suspects.push(root);
             self.cut_stack.push(root);
-            self.counters.bfs_visits += 1;
+            bump_counter(&mut self.counters.bfs_visits);
 
             while let Some(node) = self.cut_stack.pop() {
                 let n_idx = node.index();
@@ -679,12 +795,12 @@ impl WitnessReachGraph {
                     self.witness_parent[c_idx] = None;
                     self.witness_edge[c_idx] = None;
                     self.witness_child_pos[c_idx] = NONE_POS;
-                    self.counters.witness_child_steps += 1;
+                    bump_counter(&mut self.counters.witness_child_steps);
                     if self.state[c_idx] == ReachState::Live {
                         self.state[c_idx] = ReachState::Suspect;
                         self.suspects.push(child);
                         self.cut_stack.push(child);
-                        self.counters.bfs_visits += 1;
+                        bump_counter(&mut self.counters.bfs_visits);
                     }
                 }
             }
@@ -700,7 +816,7 @@ impl WitnessReachGraph {
             }
             let mut anchor: Option<(NodeId, EdgeId)> = None;
             for &edge in self.in_edges[s_idx].as_slice() {
-                self.counters.in_edge_scans += 1;
+                bump_counter(&mut self.counters.in_edge_scans);
                 if let Some(rec) = self.edges[edge.index()] {
                     if self.state[rec.src.index()] == ReachState::Live {
                         anchor = Some((rec.src, edge));
@@ -735,7 +851,7 @@ impl WitnessReachGraph {
                     self.attach_witness(rec.src, rec.dst, edge)?;
                     self.gained.push(rec.dst);
                     self.rescue_queue.push_back(rec.dst);
-                    self.counters.bfs_visits += 1;
+                    bump_counter(&mut self.counters.bfs_visits);
                 }
                 ReachState::Suspect => {
                     self.state[dst_idx] = ReachState::Live;
@@ -762,14 +878,14 @@ impl WitnessReachGraph {
                         self.state[dst_idx] = ReachState::Live;
                         self.attach_witness(node, dst, edge)?;
                         self.rescue_queue.push_back(dst);
-                        self.counters.bfs_visits += 1;
+                        bump_counter(&mut self.counters.bfs_visits);
                     }
                     ReachState::Unreachable => {
                         self.state[dst_idx] = ReachState::Live;
                         self.attach_witness(node, dst, edge)?;
                         self.gained.push(dst);
                         self.rescue_queue.push_back(dst);
-                        self.counters.bfs_visits += 1;
+                        bump_counter(&mut self.counters.bfs_visits);
                     }
                     ReachState::Live => {}
                 }
@@ -850,7 +966,7 @@ impl WitnessReachGraph {
         self.witness_parent[c_idx] = Some(parent);
         self.witness_edge[c_idx] = Some(edge);
         self.witness_child_pos[c_idx] = pos;
-        self.counters.witness_child_steps += 1;
+        bump_counter(&mut self.counters.witness_child_steps);
         Ok(())
     }
 
@@ -870,7 +986,7 @@ impl WitnessReachGraph {
                 self.witness_child_pos[moved.index()] = moved_pos;
             }
         }
-        self.counters.witness_child_steps += 1;
+        bump_counter(&mut self.counters.witness_child_steps);
     }
 
     /// Reference full BFS from the currently active `SUPER_ROOT` seed edges (test-only oracle).
@@ -1260,5 +1376,46 @@ mod tests {
         assert_eq!(c.in_edge_scans, u64::try_from(REPARENTS).unwrap());
 
         graph.assert_invariants();
+    }
+
+    #[test]
+    fn intern_bucket_capacity_returns_none_on_overflow_instead_of_panicking() {
+        assert_eq!(intern_bucket_capacity(0, 0), Some(64));
+        assert_eq!(intern_bucket_capacity(0, usize::MAX), None);
+        assert_eq!(intern_bucket_capacity(10, usize::MAX - 5), None);
+        assert_eq!(intern_bucket_capacity(usize::MAX / 10 + 1, 0), None);
+        let mut interner = StringInterner::new();
+        interner.reserve(usize::MAX);
+        assert!(interner.buckets.is_empty());
+    }
+
+    #[test]
+    fn add_edge_rejects_generation_overflow_instead_of_wrapping() {
+        let mut graph = WitnessReachGraph::new();
+        let a = graph.intern("f3d:body:a").unwrap();
+        let b = graph.intern("f3d:body:b").unwrap();
+        let edge = graph.add_edge(a, b).unwrap();
+        assert!(graph.remove_edge(edge));
+        graph.edge_generations[edge.index()] = u32::MAX;
+        assert!(graph.add_edge(a, b).is_err());
+    }
+
+    #[test]
+    fn name_matches_distinguishes_overflow_anonymous_and_empty_names() {
+        let mut graph = WitnessReachGraph::new();
+        let normal = graph.intern("f3d:body:normal").unwrap();
+        let empty = graph.intern("").unwrap();
+        let long_str = "x".repeat(usize::from(u16::MAX) + 1);
+        let overflow = graph.intern(&long_str).unwrap();
+        let anon = graph.add_node().unwrap();
+
+        assert!(graph.name_matches(normal, "f3d:body:normal"));
+        assert!(!graph.name_matches(normal, ""));
+        assert!(graph.name_matches(empty, ""));
+        assert!(!graph.name_matches(empty, "f3d:body:normal"));
+        assert!(graph.name_matches(overflow, &long_str));
+        assert!(!graph.name_matches(overflow, ""));
+        assert!(!graph.name_matches(anon, ""));
+        assert!(!graph.name_matches(NodeId::SUPER_ROOT, ""));
     }
 }

@@ -14,7 +14,8 @@ use crate::design::ids::ParameterId;
 use crate::design::options::{LimitOffset, NativeOptions, PathRef, SymmetricMeasure};
 use crate::design::selection::{OrderedSelection, SetSelection};
 use crate::scalar::{
-    Angle, FiniteReal, Fraction, Length, NonNegativeLength, NonNegativeReal, PositiveReal,
+    Angle, FiniteReal, Fraction, Length, NonNegativeLength, NonNegativeReal, PositiveLength,
+    PositiveReal,
 };
 
 /// A size measured on the radius or on the diameter, as the source states
@@ -28,7 +29,7 @@ use crate::scalar::{
     rename_all = "snake_case",
     deny_unknown_fields,
     bound(
-        serialize = "Q: Serialize, P: Serialize",
+        serialize = "Q: Serialize + crate::design::dimension::DimensionStructName, P: Serialize",
         deserialize = "Q: ::serde::de::DeserializeOwned, P: ::serde::de::DeserializeOwned"
     )
 )]
@@ -50,7 +51,7 @@ pub enum RadialDimension<Q, P = ParameterId> {
     rename_all = "snake_case",
     deny_unknown_fields,
     bound(
-        serialize = "Q: Serialize",
+        serialize = "Q: Serialize + crate::design::dimension::DimensionStructName",
         deserialize = "Q: ::serde::de::DeserializeOwned"
     )
 )]
@@ -164,7 +165,7 @@ impl<Q> Span<Q> {
     rename_all = "snake_case",
     deny_unknown_fields,
     bound(
-        serialize = "Q: Serialize",
+        serialize = "Q: Serialize + crate::design::dimension::DimensionStructName",
         deserialize = "Q: ::serde::de::DeserializeOwned"
     )
 )]
@@ -248,7 +249,7 @@ impl<Q> Span<Q> {
     rename_all = "snake_case",
     deny_unknown_fields,
     bound(
-        serialize = "Q: Serialize",
+        serialize = "Q: Serialize + crate::design::dimension::DimensionStructName",
         deserialize = "Q: ::serde::de::DeserializeOwned"
     )
 )]
@@ -601,7 +602,7 @@ pub struct LinearRun {
 #[serde(
     deny_unknown_fields,
     bound(
-        serialize = "Q: Serialize",
+        serialize = "Q: Serialize + crate::design::dimension::DimensionStructName",
         deserialize = "Q: ::serde::de::DeserializeOwned"
     )
 )]
@@ -654,7 +655,7 @@ impl<Q> PatternRun<Q> {
     rename_all = "snake_case",
     deny_unknown_fields,
     bound(
-        serialize = "Q: Serialize",
+        serialize = "Q: Serialize + crate::design::dimension::DimensionStructName",
         deserialize = "Q: ::serde::de::DeserializeOwned"
     )
 )]
@@ -699,7 +700,7 @@ pub enum RunSides<Q> {
     rename_all = "snake_case",
     deny_unknown_fields,
     bound(
-        serialize = "Q: Serialize",
+        serialize = "Q: Serialize + crate::design::dimension::DimensionStructName",
         deserialize = "Q: ::serde::de::DeserializeOwned"
     )
 )]
@@ -809,7 +810,7 @@ pub enum Spacing<Q> {
     rename_all = "snake_case",
     deny_unknown_fields,
     bound(
-        serialize = "Q: Serialize",
+        serialize = "Q: Serialize + crate::design::dimension::DimensionStructName",
         deserialize = "Q: ::serde::de::DeserializeOwned"
     )
 )]
@@ -996,6 +997,14 @@ pub struct Joint {
         deserialize_with = "deserialize_alignment"
     )]
     pub alignment: Option<Alignment>,
+    /// Whether a solver keeps the joint out of the articulation of the
+    /// components that it connects, as a joint that closes a loop of it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_outside_articulation"
+    )]
+    pub outside_articulation: Option<bool>,
     /// Source options whose effect is not established.
     #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
     pub native_options: NativeOptions,
@@ -1244,6 +1253,10 @@ pub enum JointKind {
     },
     /// A source joint kind whose meaning is not established.
     Native(NonBlankString),
+    /// Two axes coincide, and neither component turns about them against the
+    /// other.
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
+    ConcentricLocked,
 }
 
 /// The degrees of freedom a motion joint leaves. An axis is an axis of the
@@ -1388,7 +1401,7 @@ pub enum AxisLimits {
 #[serde(
     deny_unknown_fields,
     bound(
-        serialize = "Q: Serialize",
+        serialize = "Q: Serialize + crate::design::dimension::DimensionStructName",
         deserialize = "Q: ::serde::de::DeserializeOwned"
     )
 )]
@@ -1476,8 +1489,85 @@ pub enum Coupling {
         )]
         pitch: Option<Dimension<Length>>,
     },
+    /// The second joint's coordinate is `ratio` times the first's, plus
+    /// `offset`.
+    Linear {
+        /// The coordinate of each joint that the relation couples.
+        axes: [DriveAxis; 2],
+        /// The change of the second coordinate per unit of the first, in
+        /// radians or millimetres.
+        ratio: FiniteReal,
+        /// The second coordinate where the first is zero, in radians or
+        /// millimetres.
+        offset: FiniteReal,
+    },
+    /// A cam that turns with the first joint and a follower that moves with
+    /// the second, held in contact.
+    Cam(Box<Cam>),
     /// A source coupling whose meaning is not established.
     Native(NonBlankString),
+}
+
+/// A cam and its follower.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
+pub struct Cam {
+    /// The closed profile of the cam. `None` where the source keeps only
+    /// `lift`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_profile"
+    )]
+    pub profile: Option<OrderedSelection>,
+    /// What touches the profile.
+    pub follower: CamFollower,
+    /// The coordinate of the second joint that the cam moves.
+    pub axis: DriveAxis,
+    /// The follower's tip or roller centre, where the follower swings about
+    /// its joint's axis.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_tip"
+    )]
+    pub tip: Option<JointConnector>,
+    /// Whether the follower comes to the cam from the opposite side of its
+    /// line, or swings to it the other way.
+    pub reversed: bool,
+    /// The second joint's coordinate at equal steps of one turn of the
+    /// first joint, from its zero, in radians or millimetres: a cache of
+    /// the profile. Empty where the source stores none.
+    pub lift: Vec<FiniteReal>,
+}
+
+/// What touches the profile of a cam.
+#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
+pub enum CamFollower {
+    /// A point.
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
+    Knife,
+    /// A roller.
+    Roller {
+        /// The roller's radius.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_radius"
+        )]
+        radius: Option<Dimension<PositiveLength>>,
+    },
+    /// A flat face square to the follower's line.
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
+    Flat,
+    /// A follower that the source does not state.
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
+    Unread,
 }
 
 /// A motor or spring on one degree of freedom of a motion joint. Its output is
@@ -1734,7 +1824,15 @@ pub enum PathRollControl {
     },
 }
 
+cadmpeg_core::named_optional_field!(deserialize_profile<T>, T, "profile");
+cadmpeg_core::named_optional_field!(deserialize_radius<T>, T, "radius");
+cadmpeg_core::named_optional_field!(deserialize_tip<T>, T, "tip");
 cadmpeg_core::named_optional_field!(deserialize_alignment<T>, T, "alignment");
+cadmpeg_core::named_optional_field!(
+    deserialize_outside_articulation,
+    bool,
+    "outside_articulation"
+);
 cadmpeg_core::named_optional_field!(deserialize_angle<T>, T, "angle");
 cadmpeg_core::named_optional_field!(deserialize_axes<T>, T, "axes");
 cadmpeg_core::named_optional_field!(deserialize_contact<T>, T, "contact");

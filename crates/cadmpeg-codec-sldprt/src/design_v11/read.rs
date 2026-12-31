@@ -20,7 +20,7 @@ use crate::resolved_features::feature_sources::FeatureIndex;
 use crate::resolved_features::holes::catalog::HoleData;
 use crate::resolved_features::holes::hole_data;
 use crate::resolved_features::projections::VariableFilletObjects;
-use crate::resolved_features::scalars::LaneObjects;
+use crate::resolved_features::scalars::{name_values, FeatureObjects, LaneObjects};
 use crate::sole::sole;
 
 use self::objects::Objects;
@@ -38,6 +38,8 @@ pub(super) struct Read<'a> {
     records: HistoryFeatures<'a>,
     fillets: VariableFilletObjects<'a>,
     holes: OnceCell<HashMap<String, HoleData>>,
+    objects_by_lane: HashMap<&'a str, FeatureObjects<'a, 'a>>,
+    named_lengths: HashMap<(&'a str, &'a str), Vec<(&'a FeatureInputLane, u64)>>,
 }
 
 impl<'a> Read<'a> {
@@ -50,6 +52,31 @@ impl<'a> Read<'a> {
         objects: Objects<'a>,
         tolerances: Tolerances,
     ) -> Self {
+        let objects_by_lane = lanes
+            .iter()
+            .map(|lane| (lane.id.as_str(), FeatureObjects::new(histories, lane)))
+            .collect();
+        let mut named_lengths =
+            HashMap::<(&'a str, &'a str), Vec<(&'a FeatureInputLane, u64)>>::new();
+        for lane in lanes {
+            let names = name_values(lane);
+            for scalar in &lane.scalars {
+                if scalar.archive_class != Some(records::ArchiveParameterClass::Length) {
+                    continue;
+                }
+                let (Some(feature), Some(&name), Some(value)) = (
+                    scalar.feature_ref.as_deref(),
+                    names.get(scalar.name.as_str()),
+                    scalar.value,
+                ) else {
+                    continue;
+                };
+                named_lengths
+                    .entry((feature, name))
+                    .or_default()
+                    .push((lane, value.get().to_bits()));
+            }
+        }
         Self {
             histories,
             lanes,
@@ -62,7 +89,19 @@ impl<'a> Read<'a> {
             records: HistoryFeatures::new(histories),
             fillets: VariableFilletObjects::new(histories, lanes),
             holes: OnceCell::new(),
+            objects_by_lane,
+            named_lengths,
         }
+    }
+
+    pub(super) fn lane_objects(&self, lane: &FeatureInputLane) -> Option<&FeatureObjects<'a, 'a>> {
+        self.objects_by_lane.get(lane.id.as_str())
+    }
+
+    pub(super) fn named_lengths(
+        &self,
+    ) -> &HashMap<(&'a str, &'a str), Vec<(&'a FeatureInputLane, u64)>> {
+        &self.named_lengths
     }
 
     pub(super) fn tag_classes(&self) -> &crate::resolved_features::side_generators::LaneTagClasses {
@@ -90,11 +129,8 @@ impl<'a> Read<'a> {
     }
 
     pub(super) fn children(&self, owner: &records::Feature) -> Vec<&'a records::Feature> {
-        let children = match owner.properties.get("DissectableChildren") {
-            Some(children) => children
-                .split(',')
-                .filter_map(|source| source.trim().parse().ok())
-                .collect(),
+        let children = match owner.dissectable_children() {
+            Some(children) => children.filter_map(|source| source.parse().ok()).collect(),
             None => self.walked_children(owner),
         };
         children
@@ -102,6 +138,20 @@ impl<'a> Read<'a> {
             .filter_map(|source| self.record_of_source(source))
             .filter(|child| classify(child) == Some(FeatureClass::Sketch))
             .collect()
+    }
+
+    /// Whether the dimension `name` of `owner` is that of a sketch that the feature consumes: such a
+    /// sketch states the same text under that name.
+    pub(super) fn shows_sketch_dimension(&self, owner: &records::Feature, name: &str) -> bool {
+        let Some(text) = owner.parameters.get(name) else {
+            return false;
+        };
+        let mut sketches = self.children(owner);
+        if sketches.is_empty() {
+            sketches.extend(self.profile(owner).and_then(|id| self.record_of_id(id)));
+        }
+        let mut sketches = sketches.iter();
+        sketches.any(|sketch| sketch.parameters.get(name) == Some(text))
     }
 
     pub(super) fn profile(&self, owner: &records::Feature) -> Option<&str> {
@@ -202,15 +252,31 @@ impl<'a> Read<'a> {
     /// The record with the number `source`. Where an inserted part keeps the numbers of its own
     /// features, a node of the document can share one, and no operand names that node.
     pub(super) fn record_of_source(&self, source: u32) -> Option<&'a records::Feature> {
-        let numbered = |record: &records::Feature| record.source_value() == Some(source);
-        self.unique(numbered)
-            .or_else(|| self.unique(|record| numbered(record) && !is_document_node(record)))
+        record_of_source(self.histories, source)
     }
 
     fn unique(&self, holds: impl Fn(&records::Feature) -> bool) -> Option<&'a records::Feature> {
         let records = self.histories.iter().flat_map(|history| &history.features);
         crate::sole::sole(records.filter(|record| holds(record)))
     }
+}
+
+/// The record with the number `source`. Where an inserted part keeps the numbers of its own
+/// features, a node of the document can share one, and no operand names that node.
+pub(in crate::design_v11::read) fn record_of_source(
+    histories: &[FeatureHistory],
+    source: u32,
+) -> Option<&records::Feature> {
+    let unique = |holds: &dyn Fn(&records::Feature) -> bool| {
+        crate::sole::sole(
+            histories
+                .iter()
+                .flat_map(|history| &history.features)
+                .filter(|record| holds(record)),
+        )
+    };
+    let numbered = |record: &records::Feature| record.source_value() == Some(source);
+    unique(&numbered).or_else(|| unique(&|record| numbered(record) && !is_document_node(record)))
 }
 
 /// Whether `record` is a node of the feature tree that is no feature.

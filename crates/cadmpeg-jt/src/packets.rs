@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Siemens JT Int32 Compressed Data Packet Mk. 2 and vertex-attribute decoders.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -68,8 +69,11 @@ impl<'a> MsbBitReader<'a> {
         let mut value = 0u32;
         for _ in 0..count {
             let byte = *self.bytes.get(self.bit / 8)?;
-            value = (value << 1) | u32::from((byte >> (7 - self.bit % 8)) & 1);
-            self.bit += 1;
+            let bit_in_byte = u32::try_from(self.bit % 8).ok()?;
+            let shift = 7_u32.checked_sub(bit_in_byte)?;
+            let bit = byte.checked_shr(shift)? & 1;
+            value = (value << 1) | u32::from(bit);
+            self.bit = self.bit.checked_add(1)?;
         }
         Some(value)
     }
@@ -77,9 +81,11 @@ impl<'a> MsbBitReader<'a> {
     fn finish_zero_padding(self) -> Option<usize> {
         let byte_len = self.bit.div_ceil(8);
         if !self.bit.is_multiple_of(8) {
-            let used = self.bit % 8;
-            let last = *self.bytes.get(byte_len - 1)?;
-            if last & ((1 << (8 - used)) - 1) != 0 {
+            let used = u32::try_from(self.bit % 8).ok()?;
+            let last = *self.bytes.get(byte_len.checked_sub(1)?)?;
+            let unused = 8_u32.checked_sub(used)?;
+            let mask = 1_u8.checked_shl(unused)?.checked_sub(1)?;
+            if last & mask != 0 {
                 return None;
             }
         }
@@ -119,12 +125,15 @@ pub fn unpack_predictor(residuals: &[i32], predictor: Predictor) -> Vec<i32> {
     }
     let mut values = Vec::new();
     for (index, &residual) in residuals.iter().enumerate() {
-        if index < 4 {
-            values.push(residual);
-            continue;
-        }
+        let previous = match values.last().copied() {
+            Some(value) if index >= 4 => value,
+            _ => {
+                values.push(residual);
+                continue;
+            }
+        };
         // wrapping-exception: JT Int32 predictor and packet integer addition is modulo 2^32
-        values.push(residual.wrapping_add(values[index - 1]));
+        values.push(residual.wrapping_add(previous));
     }
     values
 }
@@ -221,12 +230,14 @@ impl NormalCode {
             .filter(|value| *value < (1_u32 << bits.0))?;
         Some(Self {
             value,
-            shift: 13 - bits.0,
+            shift: 13_u8.checked_sub(bits.0)?,
         })
     }
 
-    fn index(self, parity: u32) -> u32 {
-        (self.value + parity) << self.shift
+    fn index(self, parity: u32) -> Option<u32> {
+        self.value
+            .checked_add(parity)?
+            .checked_shl(u32::from(self.shift))
     }
 }
 
@@ -236,8 +247,8 @@ fn deering_normal(
     theta: NormalCode,
     psi: NormalCode,
 ) -> Option<[FiniteBinary32; 3]> {
-    let theta_index = theta.index(u32::from(sextant.is_odd()));
-    let psi_index = psi.index(0);
+    let theta_index = theta.index(u32::from(sextant.is_odd()))?;
+    let psi_index = psi.index(0)?;
     let table_size = f64::from(1_u32 << 13);
     let maximum_psi = 0.615_479_709_f64;
     let theta_angle = (maximum_psi * (table_size - f64::from(theta_index)) / table_size)
@@ -267,6 +278,48 @@ fn deering_normal(
     ])
 }
 
+fn decode_lossless_components(
+    ctx: &DecodeContext<'_>,
+    work_bound: &ArithmeticWorkBound,
+    bytes: &[u8],
+    cursor: &mut usize,
+    count: usize,
+    component_count: usize,
+    predictor: Predictor,
+) -> Result<Option<Vec<Vec<FiniteBinary32>>>, CodecError> {
+    let mut components = Vec::new();
+    for _ in 0..component_count {
+        let Some((exponents, exponent_len)) =
+            decode_int32_cdp2(ctx, work_bound, bytes.get(*cursor..).unwrap_or_default())?
+        else {
+            return Ok(None);
+        };
+        let Some(next) = cursor.checked_add(exponent_len) else {
+            return Ok(None);
+        };
+        *cursor = next;
+        let Some((mantissae, mantissa_len)) =
+            decode_int32_cdp2(ctx, work_bound, bytes.get(*cursor..).unwrap_or_default())?
+        else {
+            return Ok(None);
+        };
+        let Some(next) = cursor.checked_add(mantissa_len) else {
+            return Ok(None);
+        };
+        *cursor = next;
+        if exponents.len() != count || mantissae.len() != count {
+            return Ok(None);
+        }
+        let exponents = unpack_predictor(&exponents, predictor);
+        let mantissae = unpack_predictor(&mantissae, predictor);
+        let Some(component) = lossless_coordinate_component(&exponents, &mantissae) else {
+            return Ok(None);
+        };
+        components.push(component);
+    }
+    Ok(Some(components))
+}
+
 /// Decodes a JT 9 compressed vertex-normal array (lossless or Deering-quantized).
 pub fn decode_vertex_normals(
     ctx: &DecodeContext<'_>,
@@ -282,19 +335,15 @@ pub fn decode_vertex_normals(
         }
         let mut cursor = 6usize;
         let normals = if expected_bits == 0 {
-            let mut components = Vec::new();
-            for _ in 0..3 {
-                let (exponents, exponent_len) =
-                    propagate_resource!(decode_int32_cdp2(ctx, work_bound, bytes.get(cursor..)?))?;
-                cursor = cursor.checked_add(exponent_len)?;
-                let (mantissae, mantissa_len) =
-                    propagate_resource!(decode_int32_cdp2(ctx, work_bound, bytes.get(cursor..)?))?;
-                cursor = cursor.checked_add(mantissa_len)?;
-                if exponents.len() != count || mantissae.len() != count {
-                    return None;
-                }
-                components.push(lossless_coordinate_component(&exponents, &mantissae)?);
-            }
+            let components = propagate_resource!(decode_lossless_components(
+                ctx,
+                work_bound,
+                bytes,
+                &mut cursor,
+                count,
+                3,
+                Predictor::Null,
+            ))?;
             let mut normals = Vec::new();
             for ((x, y), z) in components[0].iter().zip(&components[1]).zip(&components[2]) {
                 normals.push([*x, *y, *z]);
@@ -357,24 +406,22 @@ pub fn decode_vertex_texture_coordinates(
         let mut cursor = 6usize;
         let mut components = Vec::new();
         if expected_bits == 0 {
-            for _ in 0..component_count {
-                let (exponents, exponent_len) =
-                    propagate_resource!(decode_int32_cdp2(ctx, work_bound, bytes.get(cursor..)?))?;
-                cursor = cursor.checked_add(exponent_len)?;
-                let (mantissae, mantissa_len) =
-                    propagate_resource!(decode_int32_cdp2(ctx, work_bound, bytes.get(cursor..)?))?;
-                cursor = cursor.checked_add(mantissa_len)?;
-                if exponents.len() != count || mantissae.len() != count {
-                    return None;
-                }
-                components.push(lossless_coordinate_component(&exponents, &mantissae)?);
-            }
+            components = propagate_resource!(decode_lossless_components(
+                ctx,
+                work_bound,
+                bytes,
+                &mut cursor,
+                count,
+                component_count,
+                Predictor::Null,
+            ))?;
         } else {
             let mut ranges = Vec::new();
             for _ in 0..component_count {
-                let minimum = View::f32_le_at(bytes, cursor)?;
-                let maximum = View::f32_le_at(bytes, cursor + 4)?;
-                let bits = *bytes.get(cursor + 8)?;
+                let mut header = View::over_retained(bytes.get(cursor..)?);
+                let minimum = header.f32_le()?;
+                let maximum = header.f32_le()?;
+                let bits = header.u8()?;
                 if bits != expected_bits {
                     return None;
                 }
@@ -441,21 +488,15 @@ pub fn decode_vertex_colors(
         }
         let mut cursor = 6usize;
         let colors = if expected_bits == 0 {
-            let mut components = Vec::new();
-            for _ in 0..component_count {
-                let (exponents, exponent_len) =
-                    propagate_resource!(decode_int32_cdp2(ctx, work_bound, bytes.get(cursor..)?))?;
-                cursor = cursor.checked_add(exponent_len)?;
-                let (mantissae, mantissa_len) =
-                    propagate_resource!(decode_int32_cdp2(ctx, work_bound, bytes.get(cursor..)?))?;
-                cursor = cursor.checked_add(mantissa_len)?;
-                if exponents.len() != count || mantissae.len() != count {
-                    return None;
-                }
-                let exponents = unpack_predictor(&exponents, Predictor::Lag1);
-                let mantissae = unpack_predictor(&mantissae, Predictor::Lag1);
-                components.push(lossless_coordinate_component(&exponents, &mantissae)?);
-            }
+            let components = propagate_resource!(decode_lossless_components(
+                ctx,
+                work_bound,
+                bytes,
+                &mut cursor,
+                count,
+                component_count,
+                Predictor::Lag1,
+            ))?;
             let mut colors = Vec::new();
             for index in 0..count {
                 colors.push([
@@ -491,9 +532,10 @@ pub fn decode_vertex_colors(
                 }
             } else {
                 for _ in 0..4 {
-                    let minimum = View::f32_le_at(bytes, cursor)?;
-                    let maximum = View::f32_le_at(bytes, cursor + 4)?;
-                    let bits = *bytes.get(cursor + 8)?;
+                    let mut header = View::over_retained(bytes.get(cursor..)?);
+                    let minimum = header.f32_le()?;
+                    let maximum = header.f32_le()?;
+                    let bits = header.u8()?;
                     if bits == 0 || bits > 8 {
                         return None;
                     }
@@ -607,7 +649,7 @@ fn dequantize_uniform(code: u32, range: QuantizedRange, bits: u8) -> Option<Fini
     let maximum_code = if bits == 32 {
         u32::MAX
     } else {
-        (1_u32 << bits) - 1
+        1_u32.checked_shl(u32::from(bits))?.checked_sub(1)?
     };
     if code > maximum_code {
         return None;
@@ -632,21 +674,16 @@ pub fn decode_vertex_coordinates(
         let mut components = Vec::new();
         for component in 0..3 {
             if quantization_bits[component] == 0 {
-                let (exponent_residuals, exponent_len) =
-                    propagate_resource!(decode_int32_cdp2(ctx, work_bound, bytes.get(cursor..)?))?;
-                cursor = cursor.checked_add(exponent_len)?;
-                let (mantissa_residuals, mantissa_len) =
-                    propagate_resource!(decode_int32_cdp2(ctx, work_bound, bytes.get(cursor..)?))?;
-                cursor = cursor.checked_add(mantissa_len)?;
-                if exponent_residuals.len() != vertex_count
-                    || mantissa_residuals.len() != vertex_count
-                {
-                    return None;
-                }
-                components.push(lossless_coordinate_component(
-                    &unpack_predictor(&exponent_residuals, Predictor::Lag1),
-                    &unpack_predictor(&mantissa_residuals, Predictor::Lag1),
-                )?);
+                let mut decoded = propagate_resource!(decode_lossless_components(
+                    ctx,
+                    work_bound,
+                    bytes,
+                    &mut cursor,
+                    vertex_count,
+                    1,
+                    Predictor::Lag1,
+                ))?;
+                components.push(decoded.pop()?);
             } else {
                 let (residuals, byte_len) =
                     propagate_resource!(decode_int32_cdp2(ctx, work_bound, bytes.get(cursor..)?))?;
@@ -693,72 +730,8 @@ pub fn frame_int32_cdp2(
     work_bound: &ArithmeticWorkBound,
     bytes: &[u8],
 ) -> Result<Option<(u32, u8, usize)>, CodecError> {
-    let decoded: Option<Result<_, CodecError>> = (|| {
-        let _depth = propagate_resource!(ctx.enter_nested("frame JT integer packet"));
-        let value_count = read_u32(bytes, 0)?;
-        if usize::try_from(value_count).ok()? > MAX_ARITHMETIC_VALUES {
-            return None;
-        }
-        if value_count == 0 {
-            return Some(Ok((0, 0, 4)));
-        }
-        let &codec = bytes.get(4)?;
-        if codec == 4 {
-            let &chop_bits = bytes.get(5)?;
-            if chop_bits == 0 {
-                let (nested_count, _, nested_len) =
-                    propagate_resource!(frame_int32_cdp2(ctx, work_bound, bytes.get(6..)?))?;
-                return (nested_count == value_count).then_some(Ok((
-                    value_count,
-                    codec,
-                    6 + nested_len,
-                )));
-            }
-            let &span_bits = bytes.get(10)?;
-            if chop_bits > span_bits || span_bits > 32 {
-                return None;
-            }
-            let (msb_count, _, msb_len) =
-                propagate_resource!(frame_int32_cdp2(ctx, work_bound, bytes.get(11..)?))?;
-            let (lsb_count, _, lsb_len) = propagate_resource!(frame_int32_cdp2(
-                ctx,
-                work_bound,
-                bytes.get(11 + msb_len..)?
-            ))?;
-            return (msb_count == value_count && lsb_count == value_count)
-                .then_some((value_count, codec, 11 + msb_len + lsb_len))
-                .map(Ok);
-        }
-        if !matches!(codec, 1 | 3) {
-            return None;
-        }
-        let code_bit_len = usize::try_from(read_u32(bytes, 5)?).ok()?;
-        let code_byte_len = code_bit_len.div_ceil(32).checked_mul(4)?;
-        let mut cursor = 9_usize.checked_add(code_byte_len)?;
-        bytes.get(..cursor)?;
-        if codec == 1 {
-            return Some(Ok((value_count, codec, cursor)));
-        }
-        let (entries, context_len) = parse_probability_context(bytes.get(cursor..)?)?;
-        cursor = cursor.checked_add(context_len)?;
-        let code_words = bytes.get(9..9 + code_byte_len)?;
-        let symbols = decode_arithmetic(
-            code_words,
-            code_bit_len,
-            usize::try_from(value_count).ok()?,
-            &entries,
-            work_bound,
-        )?;
-        let escape_count = symbols.iter().filter(|value| value.is_none()).count();
-        let (out_of_band_count, _, out_of_band_len) =
-            propagate_resource!(frame_int32_cdp2(ctx, work_bound, bytes.get(cursor..)?))?;
-        if usize::try_from(out_of_band_count).ok()? != escape_count {
-            return None;
-        }
-        cursor = cursor.checked_add(out_of_band_len)?;
-        Some(Ok((value_count, codec, cursor)))
-    })();
-    decoded.transpose()
+    Ok(int32_cdp2(ctx, work_bound, bytes, false)?
+        .map(|(value_count, codec, _, byte_len)| (value_count, codec, byte_len)))
 }
 
 fn parse_probability_context(bytes: &[u8]) -> Option<(Vec<ProbabilityEntry>, usize)> {
@@ -779,7 +752,8 @@ fn parse_probability_context(bytes: &[u8]) -> Option<(Vec<ProbabilityEntry>, usi
         .len()
         .checked_mul(8)?
         .checked_sub(bits.bit)?;
-    (entry_bits > 0 && entry_count <= available_bits / entry_bits).then_some(())?;
+    let max_entries = available_bits.checked_div(entry_bits)?;
+    (entry_count <= max_entries).then_some(())?;
     let mut entries = Vec::new();
     for _ in 0..entry_count {
         let symbol = i32::try_from(i64::from(bits.read(symbol_bits)?).checked_sub(2)?).ok()?;
@@ -793,7 +767,7 @@ fn parse_probability_context(bytes: &[u8]) -> Option<(Vec<ProbabilityEntry>, usi
         });
     }
     let bit_bytes = bits.finish_zero_padding()?;
-    Some((entries, 2 + bit_bytes))
+    Some((entries, 2_usize.checked_add(bit_bytes)?))
 }
 
 struct CodeBits<'a> {
@@ -804,6 +778,9 @@ struct CodeBits<'a> {
 
 impl CodeBits<'_> {
     fn read(&mut self, count: u8) -> Option<u32> {
+        if count > 32 {
+            return None;
+        }
         let end = self.bit.checked_add(usize::from(count))?;
         if end > self.bit_len {
             return None;
@@ -820,7 +797,10 @@ impl CodeBits<'_> {
         Some(match count {
             0 => 0,
             32 => raw.cast_signed(),
-            _ => (raw << (32 - count)).cast_signed() >> (32 - count),
+            _ => {
+                let shift = 32_u32.checked_sub(u32::from(count))?;
+                raw.checked_shl(shift)?.cast_signed().checked_shr(shift)?
+            }
         })
     }
 
@@ -829,11 +809,12 @@ impl CodeBits<'_> {
             return None;
         }
         let word_index = self.bit / 32;
-        let bit_index = self.bit % 32;
-        let offset = word_index * 4;
+        let bit_index = u32::try_from(self.bit % 32).ok()?;
+        let offset = word_index.checked_mul(4)?;
         let word = View::u32_le_at(self.words, offset)?;
-        self.bit += 1;
-        u16::try_from((word >> (31 - bit_index)) & 1).ok()
+        self.bit = self.bit.checked_add(1)?;
+        let shift = 31_u32.checked_sub(bit_index)?;
+        u16::try_from(word.checked_shr(shift)? & 1).ok()
     }
 }
 
@@ -889,14 +870,12 @@ fn decode_arithmetic(
     if total == 0 || total > u32::from(u16::MAX) {
         return None;
     }
-    let mut sum = 0;
-    let ends: Vec<_> = entries
-        .iter()
-        .map(|entry| {
-            sum += entry.occurrence_count;
-            sum
-        })
-        .collect();
+    let mut sum = 0u32;
+    let mut ends = Vec::with_capacity(entries.len());
+    for entry in entries {
+        sum = sum.checked_add(entry.occurrence_count)?;
+        ends.push(sum);
+    }
     let mut bits = CodeBits {
         words: code_words,
         bit_len: code_bit_len,
@@ -910,14 +889,23 @@ fn decode_arithmetic(
     let mut high = u16::MAX;
     let mut values = Vec::new();
     for _ in 0..value_count {
-        let range = u32::from(high.checked_sub(low)?) + 1;
-        let scaled = ((u32::from(code.checked_sub(low)?) + 1) * total - 1) / range;
+        let range = u32::from(high.checked_sub(low)?).checked_add(1)?;
+        let scaled = u32::from(code.checked_sub(low)?)
+            .checked_add(1)?
+            .checked_mul(total)?
+            .checked_sub(1)?
+            .checked_div(range)?;
         let index = ends.partition_point(|&end| end <= scaled);
         let entry = entries.get(index)?;
-        let entry_high = ends[index];
-        let cumulative = entry_high - entry.occurrence_count;
-        high = low.checked_add(u16::try_from((range * entry_high) / total - 1).ok()?)?;
-        low = low.checked_add(u16::try_from((range * cumulative) / total).ok()?)?;
+        let entry_high = *ends.get(index)?;
+        let cumulative = entry_high.checked_sub(entry.occurrence_count)?;
+        let high_offset = range
+            .checked_mul(entry_high)?
+            .checked_div(total)?
+            .checked_sub(1)?;
+        let low_offset = range.checked_mul(cumulative)?.checked_div(total)?;
+        high = low.checked_add(u16::try_from(high_offset).ok()?)?;
+        low = low.checked_add(u16::try_from(low_offset).ok()?)?;
         loop {
             if ((high ^ low) & 0x8000) == 0 {
             } else if low & 0x4000 != 0 && high & 0x4000 == 0 {
@@ -970,15 +958,15 @@ fn decode_bitlength(
         if maximum < minimum {
             return None;
         }
-        let span = u32::try_from(i64::from(maximum) - i64::from(minimum)).ok()?;
+        let span = u32::try_from(i64::from(maximum).checked_sub(i64::from(minimum))?).ok()?;
         let width = if span == 0 {
             0
         } else {
-            u8::try_from(u32::BITS - span.leading_zeros()).ok()?
+            u8::try_from(u32::BITS.checked_sub(span.leading_zeros())?).ok()?
         };
         for _ in 0..value_count {
             let code = bits.read(width)?;
-            let value = i64::from(minimum) + i64::from(code);
+            let value = i64::from(minimum).checked_add(i64::from(code))?;
             if value > i64::from(maximum) {
                 return None;
             }
@@ -991,8 +979,10 @@ fn decode_bitlength(
         if delta_bits == 0 || run_bits == 0 {
             return None;
         }
-        let minimum_delta = -(1_i32 << (delta_bits - 1));
-        let maximum_delta = (1_i32 << (delta_bits - 1)) - 1;
+        let delta_shift = u32::from(delta_bits.checked_sub(1)?);
+        let half_delta = 1_i32.checked_shl(delta_shift)?;
+        let minimum_delta = half_delta.checked_neg()?;
+        let maximum_delta = half_delta.checked_sub(1)?;
         let mut width = 0i32;
         while values.len() < value_count {
             loop {
@@ -1024,43 +1014,77 @@ pub fn decode_int32_cdp2(
     work_bound: &ArithmeticWorkBound,
     bytes: &[u8],
 ) -> Result<Option<(Vec<i32>, usize)>, CodecError> {
+    Ok(
+        int32_cdp2(ctx, work_bound, bytes, true)?
+            .map(|(_, _, values, byte_len)| (values, byte_len)),
+    )
+}
+
+type Cdp2Packet = (u32, u8, Vec<i32>, usize);
+
+fn int32_cdp2(
+    ctx: &DecodeContext<'_>,
+    work_bound: &ArithmeticWorkBound,
+    bytes: &[u8],
+    decode_values: bool,
+) -> Result<Option<Cdp2Packet>, CodecError> {
     let decoded: Option<Result<_, CodecError>> = (|| {
-        let _depth = propagate_resource!(ctx.enter_nested("decode JT integer packet"));
-        let value_count = usize::try_from(read_u32(bytes, 0)?).ok()?;
+        let _depth = propagate_resource!(ctx.enter_nested(if decode_values {
+            "decode JT integer packet"
+        } else {
+            "frame JT integer packet"
+        }));
+        let raw_count = read_u32(bytes, 0)?;
+        let value_count = usize::try_from(raw_count).ok()?;
         if value_count > MAX_ARITHMETIC_VALUES {
             return None;
         }
         if value_count == 0 {
-            return Some(Ok((Vec::new(), 4)));
+            return Some(Ok((0, 0, Vec::new(), 4)));
         }
         let &codec = bytes.get(4)?;
         if codec == 4 {
             let &chop_bits = bytes.get(5)?;
             if chop_bits == 0 {
-                let (values, nested_len) =
-                    propagate_resource!(decode_int32_cdp2(ctx, work_bound, bytes.get(6..)?))?;
-                return (values.len() == value_count).then_some(Ok((values, 6 + nested_len)));
+                let (nested_count, _, values, nested_len) = propagate_resource!(int32_cdp2(
+                    ctx,
+                    work_bound,
+                    bytes.get(6..)?,
+                    decode_values,
+                ))?;
+                return (nested_count == raw_count).then_some(Ok((
+                    raw_count,
+                    codec,
+                    values,
+                    6_usize.checked_add(nested_len)?,
+                )));
             }
             let bias = read_u32(bytes, 6)?.cast_signed();
             let &span_bits = bytes.get(10)?;
             if chop_bits > span_bits || span_bits > 32 {
                 return None;
             }
-            let (msb, msb_len) =
-                propagate_resource!(decode_int32_cdp2(ctx, work_bound, bytes.get(11..)?))?;
-            let (lsb, lsb_len) = propagate_resource!(decode_int32_cdp2(
+            let (msb_count, _, msb, msb_len) =
+                propagate_resource!(int32_cdp2(ctx, work_bound, bytes.get(11..)?, decode_values,))?;
+            let lsb_start = 11_usize.checked_add(msb_len)?;
+            let (lsb_count, _, lsb, lsb_len) = propagate_resource!(int32_cdp2(
                 ctx,
                 work_bound,
-                bytes.get(11 + msb_len..)?
+                bytes.get(lsb_start..)?,
+                decode_values,
             ))?;
-            if msb.len() != value_count || lsb.len() != value_count {
+            if msb_count != raw_count || lsb_count != raw_count {
                 return None;
             }
-            let shift = span_bits - chop_bits;
+            let packet_len = lsb_start.checked_add(lsb_len)?;
+            if !decode_values {
+                return Some(Ok((raw_count, codec, Vec::new(), packet_len)));
+            }
+            let shift = span_bits.checked_sub(chop_bits)?;
             let low_mask = if shift == 32 {
                 u32::MAX
             } else {
-                (1_u32 << shift) - 1
+                1_u32.checked_shl(u32::from(shift))?.checked_sub(1)?
             };
             if lsb.iter().any(|value| {
                 u32::try_from(*value)
@@ -1075,37 +1099,47 @@ pub fn decode_int32_cdp2(
                 // wrapping-exception: JT chopped Int32 symbols add bias modulo 2^32
                 values.push((low | high).wrapping_add(bias));
             }
-            return Some(Ok((values, 11 + msb_len + lsb_len)));
+            return Some(Ok((raw_count, codec, values, packet_len)));
         }
         if !matches!(codec, 1 | 3) {
             return None;
         }
         let code_bit_len = usize::try_from(read_u32(bytes, 5)?).ok()?;
-        let word_count = code_bit_len.div_ceil(32);
-        let code_byte_len = word_count.checked_mul(4)?;
-        let code_words = bytes.get(9..9 + code_byte_len)?;
-        let mut cursor = 9 + code_byte_len;
+        let code_byte_len = code_bit_len.div_ceil(32).checked_mul(4)?;
+        let mut cursor = 9_usize.checked_add(code_byte_len)?;
+        let code_words = bytes.get(9..cursor)?;
         if codec == 1 {
-            let values = decode_bitlength(code_words, code_bit_len, value_count)?;
-            return Some(Ok((values, cursor)));
+            let values = if decode_values {
+                decode_bitlength(code_words, code_bit_len, value_count)?
+            } else {
+                Vec::new()
+            };
+            return Some(Ok((raw_count, codec, values, cursor)));
         }
         let (entries, context_len) = parse_probability_context(bytes.get(cursor..)?)?;
-        cursor += context_len;
+        cursor = cursor.checked_add(context_len)?;
         let symbols =
             decode_arithmetic(code_words, code_bit_len, value_count, &entries, work_bound)?;
         let escape_count = symbols.iter().filter(|value| value.is_none()).count();
-        let (out_of_band, oob_len) =
-            propagate_resource!(decode_int32_cdp2(ctx, work_bound, bytes.get(cursor..)?))?;
-        if out_of_band.len() != escape_count {
+        let (oob_count, _, out_of_band, oob_len) = propagate_resource!(int32_cdp2(
+            ctx,
+            work_bound,
+            bytes.get(cursor..)?,
+            decode_values,
+        ))?;
+        if usize::try_from(oob_count).ok()? != escape_count {
             return None;
         }
-        cursor += oob_len;
+        cursor = cursor.checked_add(oob_len)?;
+        if !decode_values {
+            return Some(Ok((raw_count, codec, Vec::new(), cursor)));
+        }
         let mut out_of_band = out_of_band.iter().copied();
         let mut values = Vec::new();
         for value in symbols.iter().copied() {
             values.push(value.or_else(|| out_of_band.next())?);
         }
-        Some(Ok((values, cursor)))
+        Some(Ok((raw_count, codec, values, cursor)))
     })();
     decoded.transpose()
 }

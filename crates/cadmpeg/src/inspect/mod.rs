@@ -10,6 +10,8 @@
 //! Every offset and length argument accepts hexadecimal with an `0x` prefix or
 //! decimal, with `_` allowed between digits.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod cmp;
 mod container;
 mod diff;
@@ -543,7 +545,10 @@ pub(crate) fn run(command: ByteCommand) -> Result<ExitCode> {
         let payload = crate::reporting::Payload::Refused(
             cadmpeg_core::json!({ "subcommand": subcommand }), &refusal,
         );
-        match crate::reporting::payload_report_json("inspect", &payload) {
+        match crate::reporting::payload_report_json(
+            crate::reporting::ReportCommand::Inspect,
+            &payload,
+        ) {
             Ok(report) => println!("{report}"),
             Err(error) => eprintln!("warning: could not serialize inspect refusal report: {error:#}; preserving the original refusal"),
         }
@@ -566,7 +571,9 @@ fn read_window(path: &Path, offset: u64, len: u64) -> Result<Vec<u8>> {
             path.display()
         );
     }
-    let available = size - offset;
+    let available = size
+        .checked_sub(offset)
+        .context("offset is past the end of the file")?;
     let want = usize::try_from(len.min(available))
         .context("the requested length does not fit in memory on this target")?;
     let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
@@ -663,7 +670,10 @@ fn find(args: &FindArgs) -> Result<()> {
         });
         println!(
             "{}",
-            crate::reporting::command_report_json("inspect", &payload)?
+            crate::reporting::command_report_json(
+                crate::reporting::ReportCommand::Inspect,
+                &payload
+            )?
         );
         return Ok(());
     }
@@ -687,10 +697,12 @@ fn find(args: &FindArgs) -> Result<()> {
                     len.checked_add(cadmpeg_core::decode::u64_from_index(pattern.len()))
                 })
                 .ok_or_else(|| anyhow!("inspection context length exceeds u64"))?;
-            print!(
-                "{}",
-                window(&bytes, *offset - args.context.min(*offset), len)?
-            );
+            let start = if *offset >= args.context {
+                offset.abs_diff(args.context)
+            } else {
+                0_u64
+            };
+            print!("{}", window(&bytes, start, len)?);
         }
     }
     if truncated {
@@ -736,13 +748,21 @@ fn structure(args: &StructArgs) -> Result<()> {
             file_path.display()
         );
     }
-    let bytes = read_window(file_path, args.offset, span - args.offset)?;
+    let read_len = span
+        .checked_sub(args.offset)
+        .context("record span underflow")?;
+    let bytes = read_window(file_path, args.offset, read_len)?;
     let name_width = layout.names().map(str::len).fold(0, usize::max);
     for (index, record) in layout.split(&bytes).enumerate() {
-        let base = args.offset + cadmpeg_core::decode::u64_from_index(index) * record_size;
+        let base = cadmpeg_core::decode::u64_from_index(index)
+            .checked_mul(record_size)
+            .and_then(|step| args.offset.checked_add(step))
+            .context("the record offset overflows a 64-bit offset")?;
         println!("record {index} @ 0x{base:08x} ({record_size} bytes)");
         for field in record.fields() {
-            let at = base + cadmpeg_core::decode::u64_from_index(field.offset());
+            let at = base
+                .checked_add(cadmpeg_core::decode::u64_from_index(field.offset()))
+                .context("the field offset overflows a 64-bit offset")?;
             let decimal = match field.value() {
                 layout::DecodedValue::Scalar { value, .. } => value.decimal(),
                 layout::DecodedValue::Bytes(_) => String::new(),

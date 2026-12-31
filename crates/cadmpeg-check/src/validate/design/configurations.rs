@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Configurations and arrangements (§5.1, §5.11), and the tolerance and
-//! decimals of design parameters (§5.12).
+//! Configurations and arrangements (§5.1, §5.11).
+
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -18,11 +19,10 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::design::ops::body::TransformStep;
-use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, Tolerance};
+use cadmpeg_ir::design::parameter::ParameterDefinition;
 use cadmpeg_ir::design::refs::ConfigurationRef;
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::Anchor;
-use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::products::Storage;
 use cadmpeg_ir::queries::design::DesignRecords;
@@ -48,9 +48,10 @@ pub(super) fn check_configurations(index: &DesignRecords<'_>, findings: &mut Vec
         let id = configuration.id.as_str();
         let scope = configuration.scope.as_str();
         if !index.scopes.contains_key(scope) {
-            super::error(
+            super::missing_record(
                 findings,
                 id,
+                scope,
                 cadmpeg_ir::rule!(
                     "design.configuration-scope-no-design-scope",
                     "configuration's scope {scope} has no design scope"
@@ -60,9 +61,10 @@ pub(super) fn check_configurations(index: &DesignRecords<'_>, findings: &mut Vec
         if let Some(parent) = &configuration.parent {
             let parent = parent.as_str();
             match index.configurations.get(parent) {
-                None => super::error(
+                None => super::missing_record(
                     findings,
                     id,
+                    parent,
                     cadmpeg_ir::rule!(
                         "design.configuration-parent-no-configuration-design",
                         "configuration's parent {parent} is no configuration of the design"
@@ -100,11 +102,15 @@ pub(super) fn check_configurations(index: &DesignRecords<'_>, findings: &mut Vec
             },
             findings,
         );
-        check_active_arrangements(
+        check_scope_arrangements(
             index,
+            configuration
+                .active_arrangements
+                .iter()
+                .map(cadmpeg_ir::design::ids::ArrangementId::as_str),
+            Some(scope),
             id,
-            scope,
-            &configuration.active_arrangements,
+            false,
             findings,
         );
         let untargeted = configuration
@@ -139,9 +145,12 @@ pub(super) fn check_configurations(index: &DesignRecords<'_>, findings: &mut Vec
     let mut positions = BTreeMap::<(&str, u32), usize>::new();
     for configuration in &design.configurations {
         if let Some(position) = configuration.position {
-            *positions
+            let slot = positions
                 .entry((configuration.scope.as_str(), position))
-                .or_default() += 1;
+                .or_default();
+            if let Some(next) = slot.checked_add(1_usize) {
+                *slot = next;
+            }
         }
     }
     for ((scope, position), count) in positions {
@@ -160,9 +169,6 @@ pub(super) fn check_configurations(index: &DesignRecords<'_>, findings: &mut Vec
         check_arrangement(index, arrangement, findings);
     }
     check_arrangements_in_force(index, findings);
-    for parameter in &design.parameters {
-        check_parameter_tolerance(parameter, findings);
-    }
 }
 
 fn check_scope(index: &DesignRecords<'_>, scope: &DesignScope, findings: &mut Vec<Finding>) {
@@ -176,9 +182,10 @@ fn check_scope(index: &DesignRecords<'_>, scope: &DesignScope, findings: &mut Ve
                 "scope has configurations but states no active configuration"
             ),
         ),
-        (Some(active), false) => super::error(
+        (Some(active), false) => super::missing_record(
             findings,
             id,
+            active.as_str(),
             cadmpeg_ir::rule!(
                 "design.scope-names-active-configuration-no-configurations",
                 "scope names active configuration {}, but it has no configurations",
@@ -191,9 +198,10 @@ fn check_scope(index: &DesignRecords<'_>, scope: &DesignScope, findings: &mut Ve
                 .get(active.as_str())
                 .is_some_and(|configuration| configuration.scope == scope.definition);
             if !of_scope {
-                super::error(
+                super::missing_record(
                     findings,
                     id,
+                    active.as_str(),
                     cadmpeg_ir::rule!(
                         "design.scope-active-configuration-no-configuration-scope",
                         "scope's active configuration {} is no configuration of the scope",
@@ -204,13 +212,24 @@ fn check_scope(index: &DesignRecords<'_>, scope: &DesignScope, findings: &mut Ve
         }
         (None, _) => {}
     }
-    check_active_arrangements(index, id, id, &scope.active_arrangements, findings);
+    check_scope_arrangements(
+        index,
+        scope
+            .active_arrangements
+            .iter()
+            .map(cadmpeg_ir::design::ids::ArrangementId::as_str),
+        Some(id),
+        id,
+        false,
+        findings,
+    );
     for (occurrence, design) in &scope.occurrences {
         let key = occurrence.as_str();
         if !index.occurrences.contains_key(key) {
-            super::error(
+            super::missing_record(
                 findings,
                 id,
+                key,
                 cadmpeg_ir::rule!(
                     "design.scope-states-design-no-occurrence-model",
                     "scope states the design of {key}, which is no occurrence of the model"
@@ -223,8 +242,12 @@ fn check_scope(index: &DesignRecords<'_>, scope: &DesignScope, findings: &mut Ve
         if let Some(configuration) = &design.configuration {
             check_configuration_ref(index, configuration, prototype, id, findings);
         }
-        check_arrangement_refs(index, &design.arrangements, prototype, id, findings);
-        if !design.parameters.is_empty() && !prototype.is_some_and(|p| index.scopes.contains_key(p))
+        let ids = design.arrangements.iter().filter_map(|a| match a {
+            ArrangementRef::Local(local) => Some(local.as_str()),
+            ArrangementRef::Named(_) => None,
+        });
+        check_scope_arrangements(index, ids, prototype, id, true, findings);
+        if !design.parameters.is_empty() && prototype.is_none_or(|p| !index.scopes.contains_key(p))
         {
             super::error(
                 findings,
@@ -238,10 +261,10 @@ fn check_scope(index: &DesignRecords<'_>, scope: &DesignScope, findings: &mut Ve
                 .get(parameter.as_str())
                 .is_some_and(|p| Some(p.scope.as_str()) == prototype);
             if !of_prototype {
-                super::error(
+                super::missing_record(
                     findings,
                     id,
-                    cadmpeg_ir::rule!("design.occurrence-overrides-no-parameter-prototype-scope", 
+                    parameter.as_str(), cadmpeg_ir::rule!("design.occurrence-overrides-no-parameter-prototype-scope", 
                         "occurrence {key} overrides {}, which is no parameter of its prototype's scope",
                         parameter.as_str()
                     ),
@@ -266,10 +289,10 @@ pub(in crate::validate) fn check_configuration_ref(
                 .get(local.as_str())
                 .is_some_and(|c| Some(c.scope.as_str()) == prototype);
             if !of_prototype {
-                super::error(
+                super::missing_record(
                     findings,
                     entity,
-                    cadmpeg_ir::rule!("design.configuration-reference-names-no-configuration-prototype", 
+                    local.as_str(), cadmpeg_ir::rule!("design.configuration-reference-names-no-configuration-prototype", 
                         "configuration reference {} names no configuration of the prototype's scope",
                         local.as_str()
                     ),
@@ -300,81 +323,60 @@ pub(in crate::validate) fn check_configuration_ref(
     }
 }
 
-fn check_arrangement_refs(
+fn check_scope_arrangements<'a>(
     index: &DesignRecords<'_>,
-    arrangements: &[ArrangementRef],
-    prototype: Option<&str>,
+    ids: impl Iterator<Item = &'a str>,
+    scope: Option<&str>,
     entity: &str,
+    occurrence: bool,
     findings: &mut Vec<Finding>,
 ) {
     let mut kinds: Vec<&ArrangementKind> = Vec::new();
-    for arrangement in arrangements {
-        let ArrangementRef::Local(local) = arrangement else {
-            continue;
-        };
-        match index.arrangements.get(local.as_str()) {
-            Some(record) if Some(record.scope.as_str()) == prototype => {
+    for id in ids {
+        match index.arrangements.get(id) {
+            Some(record) if Some(record.scope.as_str()) == scope => {
                 let Some(kind) = record.kind.as_ref() else {
                     continue;
                 };
                 if kinds.contains(&kind) {
-                    super::error(
-                        findings,
-                        entity,
-                        cadmpeg_ir::rule!(
-                            "design.occurrence-names-two-arrangements-one-kind",
-                            "occurrence names two arrangements of one kind"
-                        ),
-                    );
+                    if occurrence {
+                        super::error(
+                            findings,
+                            entity,
+                            cadmpeg_ir::rule!(
+                                "design.occurrence-names-two-arrangements-one-kind",
+                                "occurrence names two arrangements of one kind"
+                            ),
+                        );
+                    } else {
+                        super::error(
+                            findings,
+                            entity,
+                            cadmpeg_ir::rule!(
+                                "design.active-arrangements-name-two-arrangements-one",
+                                "active arrangements name two arrangements of one kind"
+                            ),
+                        );
+                    }
                 }
                 kinds.push(kind);
             }
-            _ => super::error(
+            _ if occurrence => super::missing_record(
                 findings,
                 entity,
+                id,
                 cadmpeg_ir::rule!(
                     "design.arrangement-reference-names-no-arrangement-prototype",
-                    "arrangement reference {} names no arrangement of the prototype's scope",
-                    local.as_str()
+                    "arrangement {id} names no arrangement of the prototype's scope"
                 ),
             ),
-        }
-    }
-}
-
-fn check_active_arrangements(
-    index: &DesignRecords<'_>,
-    entity: &str,
-    scope: &str,
-    active: &BTreeSet<cadmpeg_ir::design::ids::ArrangementId>,
-    findings: &mut Vec<Finding>,
-) {
-    let mut kinds: Vec<&ArrangementKind> = Vec::new();
-    for arrangement in active {
-        match index.arrangements.get(arrangement.as_str()) {
-            Some(record) if record.scope.as_str() == scope => {
-                let Some(kind) = record.kind.as_ref() else {
-                    continue;
-                };
-                if kinds.contains(&kind) {
-                    super::error(
-                        findings,
-                        entity,
-                        cadmpeg_ir::rule!(
-                            "design.active-arrangements-name-two-arrangements-one",
-                            "active arrangements name two arrangements of one kind"
-                        ),
-                    );
-                }
-                kinds.push(kind);
-            }
-            _ => super::error(
+            _ => super::missing_record(
                 findings,
                 entity,
+                id,
                 cadmpeg_ir::rule!(
                     "design.active-arrangement-no-arrangement-scope",
-                    "active arrangement {} is no arrangement of the scope",
-                    arrangement.as_str()
+                    "arrangement {id} is no arrangement of the scope"
                 ),
             ),
         }
@@ -435,9 +437,10 @@ fn check_arrangement(
     let id = arrangement.id.as_str();
     let scope = arrangement.scope.as_str();
     if !index.scopes.contains_key(scope) {
-        super::error(
+        super::missing_record(
             findings,
             id,
+            scope,
             cadmpeg_ir::rule!(
                 "design.arrangement-scope-no-design-scope",
                 "arrangement's scope {scope} has no design scope"
@@ -450,9 +453,10 @@ fn check_arrangement(
             .get(configuration.as_str())
             .is_some_and(|c| c.scope == arrangement.scope);
         if !of_scope {
-            super::error(
+            super::missing_record(
                 findings,
                 id,
+                configuration.as_str(),
                 cadmpeg_ir::rule!(
                     "design.arrangement-names-no-configuration-scope",
                     "arrangement names {}, which is no configuration of its scope",
@@ -537,9 +541,10 @@ fn check_arrangement(
                 .get(local.as_str())
                 .is_some_and(|record| Some(record.scope.as_str()) == prototype);
             if !of_prototype {
-                super::error(
+                super::missing_record(
                     findings,
                     id,
+                    local.as_str(),
                     cadmpeg_ir::rule!(
                         "design.nested-arrangement-no-arrangement-path-prototype",
                         "nested arrangement {} is no arrangement of the path's prototype's scope",
@@ -562,9 +567,10 @@ fn check_overrides(
     for (parameter, value) in &overrides.parameters {
         let key = parameter.as_str();
         match index.parameters.get(key) {
-            None => super::error(
+            None => super::missing_record(
                 findings,
                 holder,
+                key,
                 cadmpeg_ir::rule!(
                     "design.override-names-no-parameter-design",
                     "override names {key}, which is no parameter of the design"
@@ -664,9 +670,10 @@ fn check_feature_override(
         );
     }
     let Some(record) = index.features.get(feature) else {
-        super::error(
+        super::missing_record(
             findings,
             holder,
+            feature,
             cadmpeg_ir::rule!(
                 "design.override-names-no-feature-design",
                 "override names {feature}, which is no feature of the design"
@@ -787,9 +794,10 @@ fn check_occurrence_override(
     findings: &mut Vec<Finding>,
 ) {
     if !index.occurrences.contains_key(occurrence) {
-        super::error(
+        super::missing_record(
             findings,
             holder,
+            occurrence,
             cadmpeg_ir::rule!(
                 "design.override-names-no-occurrence-model",
                 "override names {occurrence}, which is no occurrence of the model"
@@ -810,9 +818,10 @@ fn check_occurrence_override(
     }
     if let Some(prototype) = &value.prototype {
         if !index.definitions.contains_key(prototype.as_str()) {
-            super::error(
+            super::missing_record(
                 findings,
                 holder,
+                prototype.as_str(),
                 cadmpeg_ir::rule!(
                     "design.override-names-prototype-no-product-definition",
                     "override of {occurrence} names prototype {}, which is no product definition",
@@ -825,23 +834,18 @@ fn check_occurrence_override(
     if let (Some(configuration), Some(prototype)) = (&value.configuration, prototype) {
         check_configuration_ref(index, configuration, Some(prototype), holder, findings);
     }
-    if let Some(shown) = &value.representation {
-        check_representation(index, prototype, shown, holder, findings);
-    }
+    value.visit_representations(|path, shown| {
+        let target = match path {
+            None => prototype,
+            Some(path) => settled_prototype(index, path),
+        };
+        check_representation(index, target, shown, holder, findings);
+    });
     let mut paths = BTreeSet::new();
     let moved = index.moved_occurrences();
     for nested in &value.nested {
         check_path(index, prototype, &nested.path, moved, holder, findings);
         check_unconfigured(&nested.path, holder, "a nested override's path", findings);
-        if let Some(shown) = &nested.representation {
-            check_representation(
-                index,
-                settled_prototype(index, &nested.path),
-                shown,
-                holder,
-                findings,
-            );
-        }
         if !paths.insert(&nested.path) {
             super::error(
                 findings,
@@ -866,9 +870,10 @@ fn check_definition_override(
 ) {
     let record = index.definitions.get(definition).copied();
     if record.is_none() || !index.may_span(scope, definition) {
-        super::error(
+        super::missing_record(
             findings,
             holder,
+            definition,
             cadmpeg_ir::rule!(
                 "design.override-names-no-definition-scope-spans",
                 "override names {definition}, which is no definition the scope spans"
@@ -929,57 +934,6 @@ fn check_definition_override(
         | (Some(PartNumber::Text(_) | PartNumber::ConfigurationName) | None, _) => {}
     }
 }
-
-fn check_parameter_tolerance(parameter: &DesignParameter, findings: &mut Vec<Finding>) {
-    let id = parameter.id.as_str();
-    let quantity = match parameter.kind {
-        Some(ValueKind::Quantity(quantity)) => Some(quantity),
-        Some(ValueKind::Integer | ValueKind::Boolean | ValueKind::Text | ValueKind::Native(_))
-        | None => None,
-    };
-    let Some(tolerance) = &parameter.tolerance else {
-        return;
-    };
-    if quantity.is_none() {
-        super::error(
-            findings,
-            id,
-            cadmpeg_ir::rule!(
-                "design.parameter-states-tolerance-kind-no-quantity",
-                "parameter states a tolerance but its kind is no quantity"
-            ),
-        );
-    }
-    if let Tolerance::Fit { fit, mate, .. } = tolerance {
-        fits::check_mate_zone(id, fit, mate.as_ref(), findings);
-        if quantity != Some(Quantity::LENGTH) {
-            super::error(
-                findings,
-                id,
-                cadmpeg_ir::rule!(
-                    "design.parameter-states-fit-kind-no-length",
-                    "parameter states a fit but its kind is no length"
-                ),
-            );
-        }
-    }
-    if let Some(deviations) = tolerance.deviations() {
-        if !deviations.is_ordered() {
-            super::error(
-                findings,
-                id,
-                cadmpeg_ir::rule!(
-                    "design.parameter-lower-deviation-not-below-upper",
-                    "parameter's lower deviation {} is not below its upper deviation {}",
-                    deviations.lower.get(),
-                    deviations.upper.get()
-                ),
-            );
-        }
-    }
-}
-
-mod fits;
 
 #[cfg(test)]
 mod tests;

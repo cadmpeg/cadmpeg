@@ -1,12 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::Codec;
-
 use super::{point_file_with_version_flag, valid_global_fields};
 use crate::test_support::test_curves_and_surfaces::point_file_with_global;
-use crate::IgesCodec;
 
 #[test]
 fn inspect_reports_the_resolution_losses_it_charges_as_typed_losses() {
@@ -17,33 +12,28 @@ fn inspect_reports_the_resolution_losses_it_charges_as_typed_losses() {
     let mut global = fields.join(",");
     global.push(';');
 
-    let summary = IgesCodec
-        .inspect(
-            &mut Cursor::new(point_file_with_global(global.as_bytes())),
-            &cadmpeg_core::decode::InspectOptions::default(),
-        )
-        .unwrap();
+    let summary = crate::test_support::inspect_default(&point_file_with_global(global.as_bytes()));
 
     assert!(summary.notes.contains(&"iges_version=4.0".into()));
-    assert!(summary
-        .losses
-        .iter()
-        .all(|loss| loss.code != crate::loss::IgesLossCode::SourceDialectUnverified.kind()));
-    assert!(summary
-        .losses
-        .iter()
-        .any(|loss| { loss.code == crate::loss::IgesLossCode::LineWeightScaleUnavailable.kind() }));
+    assert_eq!(
+        crate::test_support::loss_count(
+            &summary.losses,
+            crate::loss::IgesLossCode::SourceDialectUnverified
+        ),
+        0
+    );
+    assert!(
+        crate::test_support::loss_count(
+            &summary.losses,
+            crate::loss::IgesLossCode::LineWeightScaleUnavailable
+        ) > 0
+    );
 }
 
 #[test]
 fn inspect_distinguishes_an_unknown_declaration_from_its_effective_version() {
     for (flag, version) in [("12", "5.3"), ("0", "2.0")] {
-        let summary = IgesCodec
-            .inspect(
-                &mut Cursor::new(point_file_with_version_flag(flag)),
-                &cadmpeg_core::decode::InspectOptions::default(),
-            )
-            .unwrap();
+        let summary = crate::test_support::inspect_default(&point_file_with_version_flag(flag));
         assert!(
             summary.notes.contains(&"iges_version=unverified".into()),
             "{flag}: {:#?}",
@@ -74,12 +64,7 @@ fn inspect_distinguishes_an_unknown_declaration_from_its_effective_version() {
         );
     }
 
-    let summary = IgesCodec
-        .inspect(
-            &mut Cursor::new(point_file_with_version_flag("11")),
-            &cadmpeg_core::decode::InspectOptions::default(),
-        )
-        .unwrap();
+    let summary = crate::test_support::inspect_default(&point_file_with_version_flag("11"));
     assert!(summary.notes.contains(&"iges_version=5.3".into()));
     assert!(
         !summary

@@ -595,3 +595,81 @@ fn rewrite_unknown_references_matches_identity_rewrite() {
     super::super::rewrite_unknown_references(&mut actual, &rewrites).unwrap();
     assert_eq!(actual, expected);
 }
+
+#[test]
+fn deferred_carry_does_not_reuse_single_history_cache_across_two_histories() {
+    use super::super::memo::{
+        ChangeRef, DeferredChange, StoredChange, StoredTargetMeta, StoredWalk, StoredWalkSteps,
+        WalkArena,
+    };
+    use super::super::steps::CompactChangeDelta;
+    use std::sync::Arc;
+
+    let unknown_b = UnknownId::mint("f3d:native:unknown#hist_b").unwrap();
+    let record_b = UnknownRecord::retained(unknown_b.clone(), 0, vec![9], Vec::new());
+    let mut delta = CompactChangeDelta::from_state_delta(StateDelta {
+        records: Topology {
+            surfaces: vec![Surface::new(
+                SurfaceId::mint("f3d:brep:entity#s_shared").unwrap(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+                    record: Some(unknown_b.clone()),
+                }),
+            )],
+            ..Topology::default()
+        },
+        ..StateDelta::default()
+    });
+    // Cached scan from history A alone, which does not hold `unknown_b`.
+    delta.referenced = Some(Box::new([]));
+
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let trace = ctx.record_trace(|| ()).1;
+    let ledger = cadmpeg_asm::history::MemoryLedger::unlimited();
+    let outcome = Ok(StoredWalkSteps {
+        read: crate::history::stored_states::Read {
+            head: 1,
+            head_consumed: BTreeMap::new(),
+            head_unnamed: BTreeSet::new(),
+            head_working: BTreeSet::new(),
+            head_key_lost: BTreeSet::new(),
+            head_unread: None,
+        },
+        first: StoredTargetMeta::default(),
+        unnamed: false,
+        changes: vec![StoredChange::Stepped {
+            delta: Some(Arc::new(delta)),
+            target: StoredTargetMeta::default(),
+        }],
+        stops_at: None,
+        stops_chain: false,
+    });
+    let reservation = ledger.reserve_mandatory(0);
+    let mut arena = WalkArena::new();
+    let walk_id = arena
+        .insert(StoredWalk {
+            outcome,
+            state_work_used: 0,
+            rev_work_used: 0,
+            trace,
+            reservation,
+        })
+        .unwrap();
+    let change_refs = [DeferredChange::Arena(ChangeRef {
+        walk: walk_id,
+        change: 0,
+    })];
+    let global = Topology::default();
+    let mut held = cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
+    held.insert(unknown_b.as_str(), &record_b);
+
+    // Single source reuses the cached empty list.
+    let single =
+        super::super::collect_deferred_refs(&ctx, &arena, &change_refs, 1, &global, &held).unwrap();
+    assert!(single.is_empty());
+
+    // Two sources must NOT reuse history A's single-history cache.
+    let multi =
+        super::super::collect_deferred_refs(&ctx, &arena, &change_refs, 2, &global, &held).unwrap();
+    assert_eq!(multi.len(), 1);
+    assert!(multi.contains(unknown_b.as_str()));
+}

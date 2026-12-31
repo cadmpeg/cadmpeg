@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Geometry record patchers and the `patch_*_definition` byte-patcher family.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::bytes::assemble_u32_be;
@@ -17,7 +19,7 @@ use cadmpeg_asm::brep::attributes::{attribute_chain_color_carrier, DirectColorCa
 use cadmpeg_asm::brep::records::EndpointSlot;
 use cadmpeg_asm::edit::{
     AsmEditSet, CacheTarget, InlinePcurveEdit, NurbsCurveEdit as AsmNurbsCurveEdit,
-    NurbsSurfaceEdit as AsmNurbsSurfaceEdit, PcurveEdit as AsmPcurveEdit,
+    NurbsSurfaceEdit as AsmNurbsSurfaceEdit, PcurveEdit as AsmPcurveEdit, ProceduralCacheKind,
 };
 use cadmpeg_asm::nurbs::support_chart::{plane_record_chart, NativeChart};
 use cadmpeg_asm::sab;
@@ -221,7 +223,7 @@ fn patch_asm_geometry(
             let offset = edit.stored_uv_offset();
             geometry.try_map_control_points(|_, point| {
                 let point = point.get();
-                cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
+                cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
                     point.u - offset[0],
                     point.v - offset[1],
                 ))
@@ -296,14 +298,20 @@ fn patch_asm_geometry(
                     record.index
                 )));
             };
-            if !matches!(record.chunk(family + 1), Some(sab::Token::Long(1))) {
+            let next_chunk = family.checked_add(1_usize).ok_or_else(|| {
+                CodecError::Malformed("F3D timestamp chunk index overflows usize".into())
+            })?;
+            if !matches!(record.chunk(next_chunk), Some(sab::Token::Long(1))) {
                 return Err(CodecError::malformed(format_args!(
                     "F3D timestamp record {} lacks marker 1 after its family",
                     record.index
                 )));
             }
-            let offset = asm_edits.required_payload_field(bytes, record, family + 2, 0x06)?;
-            AsmEditSet::patch_f64_payload(bytes, offset + 1, *timestamp)?;
+            let value_chunk = family.checked_add(2_usize).ok_or_else(|| {
+                CodecError::Malformed("F3D timestamp chunk index overflows usize".into())
+            })?;
+            let offset = asm_edits.required_payload_field(bytes, record, value_chunk, 0x06)?;
+            AsmEditSet::patch_f64_payload(bytes, payload_start(offset)?, *timestamp)?;
             continue;
         }
         if let Some((sense, continuity)) = edge_continuities.get(&record.index) {
@@ -352,7 +360,7 @@ fn patch_asm_geometry(
             }
             for (index, value) in [(6usize, leading[0]), (7, leading[1]), (8, *tolerance)] {
                 let offset = asm_edits.required_payload_field(bytes, record, index, 0x06)?;
-                AsmEditSet::patch_f64_payload(bytes, offset + 1, value)?;
+                AsmEditSet::patch_f64_payload(bytes, payload_start(offset)?, value)?;
             }
         }
         if let Some(tolerance) = tolerant_edges.get(&record.index) {
@@ -366,7 +374,7 @@ fn patch_asm_geometry(
                 )));
             }
             let offset = asm_edits.required_payload_field(bytes, record, 11, 0x06)?;
-            AsmEditSet::patch_f64_payload(bytes, offset + 1, *tolerance)?;
+            AsmEditSet::patch_f64_payload(bytes, payload_start(offset)?, *tolerance)?;
         }
         if let Some((color, carrier)) = color_records.get(&record.index) {
             match carrier {
@@ -379,7 +387,7 @@ fn patch_asm_geometry(
                     {
                         let offset =
                             asm_edits.required_payload_field(bytes, record, index, 0x06)?;
-                        AsmEditSet::patch_f64_payload(bytes, offset + 1, value)?;
+                        AsmEditSet::patch_f64_payload(bytes, payload_start(offset)?, value)?;
                     }
                 }
                 DirectColorCarrier::AutodeskTrueColor { field } => {
@@ -457,7 +465,12 @@ fn patch_asm_geometry(
         let procedural_curve_id = format!("f3d:brep:procedural_curve#{}", record.index);
         if let Some(edit) = procedural_curve_edits.get(&procedural_curve_id) {
             if let Some(tolerance) = edit.fit_tolerance() {
-                asm_edits.patch_procedural_curve_fit(bytes, record, tolerance)?;
+                asm_edits.patch_procedural_fit(
+                    bytes,
+                    record,
+                    ProceduralCacheKind::Curve,
+                    tolerance,
+                )?;
             }
             if let Some(definition) = edit.definition() {
                 asm_edits.patch_procedural_curve_definition(bytes, record, definition)?;
@@ -500,7 +513,12 @@ fn patch_asm_geometry(
         }
         let procedural_id = format!("f3d:brep:procedural_surface#{}", record.index);
         if let Some(tolerance) = procedural_surface_fits.get(&procedural_id) {
-            asm_edits.patch_procedural_surface_fit(bytes, record, *tolerance)?;
+            asm_edits.patch_procedural_fit(
+                bytes,
+                record,
+                ProceduralCacheKind::Surface,
+                *tolerance,
+            )?;
         }
         if let Some(edit) = procedural_surface_edits.get(&procedural_id) {
             if record.head() != "spline" {
@@ -537,25 +555,33 @@ fn patch_asm_geometry(
             }
         } else if matches!(record.head(), "edge" | "tedge") {
             if let Some(range) = edge_ranges.get(&id) {
+                let scale = record
+                    .ref_at(8)
+                    .and_then(|curve_idx| usize::try_from(curve_idx).ok())
+                    .and_then(|curve_idx| records_by_index.get(&curve_idx))
+                    .filter(|curve_rec| curve_rec.head() == "straight")
+                    .map(|curve_rec| {
+                        cadmpeg_asm::brep::geometry::straight_parameter_scale(curve_rec)
+                    })
+                    .filter(|&scale| scale.is_finite() && scale > 0.0)
+                    .unwrap_or(1.0);
                 for (index, value) in [(4usize, range[0]), (6, range[1])] {
                     let offset = asm_edits.required_payload_field(bytes, record, index, 0x06)?;
-                    AsmEditSet::patch_f64_payload(bytes, offset + 1, value)?;
+                    AsmEditSet::patch_f64_payload(bytes, payload_start(offset)?, value / scale)?;
                 }
             }
         } else if record.head() == "point" {
             if let Some(position) = positions.get(&id) {
                 let offset = asm_edits.required_payload_field(bytes, record, 3, 0x13)?;
-                for (component, value) in [
-                    position.x / LEN_TO_MM,
-                    position.y / LEN_TO_MM,
-                    position.z / LEN_TO_MM,
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    let at = offset + 1 + component * 8;
-                    AsmEditSet::patch_f64_payload(bytes, at, value)?;
-                }
+                AsmEditSet::patch_vector_payload(
+                    bytes,
+                    payload_start(offset)?,
+                    [
+                        position.x / LEN_TO_MM,
+                        position.y / LEN_TO_MM,
+                        position.z / LEN_TO_MM,
+                    ],
+                )?;
             }
         } else if record.head() == "straight" {
             if let Some((origin, direction)) = lines.get(&id) {
@@ -573,18 +599,22 @@ fn patch_asm_geometry(
                     asm_edits.required_payload_field(bytes, record, field_indices[0], 0x13)?,
                     asm_edits.required_payload_field(bytes, record, field_indices[1], 0x14)?,
                 ];
+                let (_, [ox, oy, oz]) =
+                    asm_edits.required_payload_vector(bytes, record, field_indices[1])?;
+                let scale = ox.hypot(oy).hypot(oz);
                 for (offset, values) in fields.into_iter().zip([
                     [
                         origin.x / LEN_TO_MM,
                         origin.y / LEN_TO_MM,
                         origin.z / LEN_TO_MM,
                     ],
-                    [direction.x, direction.y, direction.z],
+                    [
+                        direction.x * scale,
+                        direction.y * scale,
+                        direction.z * scale,
+                    ],
                 ]) {
-                    for (component, value) in values.into_iter().enumerate() {
-                        let at = offset + 1 + component * 8;
-                        AsmEditSet::patch_f64_payload(bytes, at, value)?;
-                    }
+                    AsmEditSet::patch_vector_payload(bytes, payload_start(offset)?, values)?;
                 }
             }
         } else if record.head() == "degenerate_curve" {
@@ -600,17 +630,15 @@ fn patch_asm_geometry(
                     }
                 };
                 let offset = asm_edits.required_payload_field(bytes, record, field_index, 0x13)?;
-                for (component, value) in [
-                    point.x / LEN_TO_MM,
-                    point.y / LEN_TO_MM,
-                    point.z / LEN_TO_MM,
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    let at = offset + 1 + component * 8;
-                    AsmEditSet::patch_f64_payload(bytes, at, value)?;
-                }
+                AsmEditSet::patch_vector_payload(
+                    bytes,
+                    payload_start(offset)?,
+                    [
+                        point.x / LEN_TO_MM,
+                        point.y / LEN_TO_MM,
+                        point.z / LEN_TO_MM,
+                    ],
+                )?;
             }
         } else if record.head() == "ellipse" {
             if let Some((center, axis, direction, major_radius, minor_radius)) = conics.get(&id) {
@@ -651,13 +679,10 @@ fn patch_asm_geometry(
                         direction.z * major,
                     ],
                 ]) {
-                    for (component, value) in values.into_iter().enumerate() {
-                        let at = offset + 1 + component * 8;
-                        AsmEditSet::patch_f64_payload(bytes, at, value)?;
-                    }
+                    AsmEditSet::patch_vector_payload(bytes, payload_start(*offset)?, values)?;
                 }
                 let ratio = turn * minor_radius / major_radius;
-                AsmEditSet::patch_f64_payload(bytes, ratio_offset + 1, ratio)?;
+                AsmEditSet::patch_f64_payload(bytes, payload_start(ratio_offset)?, ratio)?;
             }
         } else if record.head() == "plane" {
             if let Some((origin, normal, u_axis)) = planes.get(&id) {
@@ -679,19 +704,14 @@ fn patch_asm_geometry(
                 let (_, [x, y, z]) =
                     asm_edits.required_payload_vector(bytes, record, field_indices[2])?;
                 let scale = x.hypot(y).hypot(z);
-                for (offset, values) in fields.into_iter().zip([
-                    [
-                        origin.x / LEN_TO_MM,
-                        origin.y / LEN_TO_MM,
-                        origin.z / LEN_TO_MM,
-                    ],
+                let (origin_v, normal_v, u_axis_v) = crate::writer::primitives::plane_record_fields(
+                    [origin.x, origin.y, origin.z],
                     [normal.x, normal.y, normal.z],
-                    [u_axis.x * scale, u_axis.y * scale, u_axis.z * scale],
-                ]) {
-                    for (component, value) in values.into_iter().enumerate() {
-                        let at = offset + 1 + component * 8;
-                        AsmEditSet::patch_f64_payload(bytes, at, value)?;
-                    }
+                    [u_axis.x, u_axis.y, u_axis.z],
+                    scale,
+                );
+                for (offset, values) in fields.into_iter().zip([origin_v, normal_v, u_axis_v]) {
+                    AsmEditSet::patch_vector_payload(bytes, payload_start(offset)?, values)?;
                 }
             }
         } else if record.head() == "sphere" {
@@ -712,21 +732,20 @@ fn patch_asm_geometry(
                     asm_edits.required_payload_field(bytes, record, field_indices[2], 0x14)?,
                     asm_edits.required_payload_field(bytes, record, field_indices[3], 0x14)?,
                 ];
-                for (offset, values) in [fields[0], fields[2], fields[3]].into_iter().zip([
-                    [
-                        center.x / LEN_TO_MM,
-                        center.y / LEN_TO_MM,
-                        center.z / LEN_TO_MM,
-                    ],
-                    [ref_direction.x, ref_direction.y, ref_direction.z],
-                    [axis.x, axis.y, axis.z],
-                ]) {
-                    for (component, value) in values.into_iter().enumerate() {
-                        let at = offset + 1 + component * 8;
-                        AsmEditSet::patch_f64_payload(bytes, at, value)?;
-                    }
+                let (center_v, scaled_radius, ref_v, axis_v) =
+                    crate::writer::primitives::sphere_record_fields(
+                        [center.x, center.y, center.z],
+                        [axis.x, axis.y, axis.z],
+                        [ref_direction.x, ref_direction.y, ref_direction.z],
+                        *radius,
+                    );
+                for (offset, values) in [fields[0], fields[2], fields[3]]
+                    .into_iter()
+                    .zip([center_v, ref_v, axis_v])
+                {
+                    AsmEditSet::patch_vector_payload(bytes, payload_start(offset)?, values)?;
                 }
-                AsmEditSet::patch_f64_payload(bytes, fields[1] + 1, radius / LEN_TO_MM)?;
+                AsmEditSet::patch_f64_payload(bytes, payload_start(fields[1])?, scaled_radius)?;
             }
         } else if record.head() == "torus" {
             if let Some((center, axis, ref_direction, major_radius, minor_radius)) = tori.get(&id) {
@@ -747,25 +766,22 @@ fn patch_asm_geometry(
                     asm_edits.required_payload_field(bytes, record, field_indices[3], 0x06)?,
                     asm_edits.required_payload_field(bytes, record, field_indices[4], 0x14)?,
                 ];
-                for (offset, values) in [fields[0], fields[1], fields[4]].into_iter().zip([
-                    [
-                        center.x / LEN_TO_MM,
-                        center.y / LEN_TO_MM,
-                        center.z / LEN_TO_MM,
-                    ],
-                    [axis.x, axis.y, axis.z],
-                    [ref_direction.x, ref_direction.y, ref_direction.z],
-                ]) {
-                    for (component, value) in values.into_iter().enumerate() {
-                        let at = offset + 1 + component * 8;
-                        AsmEditSet::patch_f64_payload(bytes, at, value)?;
-                    }
-                }
-                for (offset, value) in [fields[2], fields[3]]
+                let (center_v, axis_v, major, minor, ref_v) =
+                    crate::writer::primitives::torus_record_fields(
+                        [center.x, center.y, center.z],
+                        [axis.x, axis.y, axis.z],
+                        [ref_direction.x, ref_direction.y, ref_direction.z],
+                        *major_radius,
+                        *minor_radius,
+                    );
+                for (offset, values) in [fields[0], fields[1], fields[4]]
                     .into_iter()
-                    .zip([major_radius / LEN_TO_MM, minor_radius / LEN_TO_MM])
+                    .zip([center_v, axis_v, ref_v])
                 {
-                    AsmEditSet::patch_f64_payload(bytes, offset + 1, value)?;
+                    AsmEditSet::patch_vector_payload(bytes, payload_start(offset)?, values)?;
+                }
+                for (offset, value) in [fields[2], fields[3]].into_iter().zip([major, minor]) {
+                    AsmEditSet::patch_f64_payload(bytes, payload_start(offset)?, value)?;
                 }
             }
         } else if record.head() == "cone" {
@@ -795,42 +811,37 @@ fn patch_asm_geometry(
                     asm_edits.required_payload_field(bytes, record, field_indices[6], 0x06)?;
                 let sine_sign = if old_sine < 0.0 { -1.0 } else { 1.0 };
                 let cosine_sign = if old_cosine < 0.0 { -1.0 } else { 1.0 };
-                let native_axis = if *half_angle > 0.0 && sine_sign * cosine_sign < 0.0 {
-                    Vector3::new(-axis.x, -axis.y, -axis.z)
-                } else {
-                    *axis
-                };
-                let scaled_radius = radius / LEN_TO_MM;
-                for (offset, values) in fields.iter().zip([
-                    [
-                        origin.x / LEN_TO_MM,
-                        origin.y / LEN_TO_MM,
-                        origin.z / LEN_TO_MM,
-                    ],
-                    [native_axis.x, native_axis.y, native_axis.z],
-                    [
-                        ref_direction.x * scaled_radius,
-                        ref_direction.y * scaled_radius,
-                        ref_direction.z * scaled_radius,
-                    ],
-                ]) {
-                    for (component, value) in values.into_iter().enumerate() {
-                        let at = offset + 1 + component * 8;
-                        AsmEditSet::patch_f64_payload(bytes, at, value)?;
-                    }
+                let (origin_v, axis_v, ref_v, ratio, sine, cosine, scaled_radius) =
+                    crate::writer::primitives::cone_record_fields(
+                        [origin.x, origin.y, origin.z],
+                        [axis.x, axis.y, axis.z],
+                        [ref_direction.x, ref_direction.y, ref_direction.z],
+                        *radius,
+                        *ratio,
+                        *half_angle,
+                        [sine_sign, cosine_sign],
+                    );
+                for (offset, values) in fields.iter().zip([origin_v, axis_v, ref_v]) {
+                    AsmEditSet::patch_vector_payload(bytes, payload_start(*offset)?, values)?;
                 }
                 for (offset, value) in [
-                    (ratio_offset, *ratio),
-                    (sine_offset, sine_sign * half_angle.sin()),
-                    (cosine_offset, cosine_sign * half_angle.cos()),
+                    (ratio_offset, ratio),
+                    (sine_offset, sine),
+                    (cosine_offset, cosine),
                     (radius_offset, scaled_radius),
                 ] {
-                    AsmEditSet::patch_f64_payload(bytes, offset + 1, value)?;
+                    AsmEditSet::patch_f64_payload(bytes, payload_start(offset)?, value)?;
                 }
             }
         }
     }
     Ok(())
+}
+
+fn payload_start(offset: usize) -> Result<usize, CodecError> {
+    offset
+        .checked_add(1_usize)
+        .ok_or_else(|| CodecError::Malformed("ASM payload offset overflows usize".into()))
 }
 
 fn exact_8_bit_rgb(color: Color, record: &sab::Record) -> Result<[u8; 3], CodecError> {

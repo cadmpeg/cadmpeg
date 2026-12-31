@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The feature timeline of a generated design.
 
-use super::{lp_ascii, push_reference_u64};
+use super::push_reference_u64;
+use cadmpeg_test_support::bytes::push_lp;
 
 pub(crate) const TIMELINE_TYPE: (&str, &str, u32, &str, &[u64]) = (
     "2F4C1849-1A5A-4F6C-A086-8DD445CBF94B",
@@ -28,9 +29,9 @@ pub(crate) fn append_timeline_of(
 ) {
     let offset = u64::try_from(out.len()).expect("synthetic timeline offset");
     records.push((35, offset));
-    lp_ascii(out, &(256 + type_ordinal).to_string());
+    push_lp(out, (256 + type_ordinal).to_string());
     out.extend_from_slice(&35_u64.to_le_bytes());
-    lp_ascii(out, "Timeline");
+    push_lp(out, "Timeline");
     out.extend_from_slice(&[0, 0]);
     push_reference_u64(out, items[0]);
     let count = u32::try_from(items.len()).expect("synthetic timeline length");

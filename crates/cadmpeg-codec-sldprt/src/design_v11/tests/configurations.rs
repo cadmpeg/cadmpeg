@@ -16,16 +16,19 @@ use cadmpeg_ir::design::construction::{AxisValue, Construction};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, Revolve};
 use cadmpeg_ir::design::options::{Boolean, BooleanOp, Targets};
-use cadmpeg_ir::design::parameter::ParameterValue;
+use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
 use cadmpeg_ir::design::units::UnitSymbol;
+use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use crate::test_support::cadir::round_trip;
 use crate::test_support::history::{
@@ -905,6 +908,73 @@ fn a_partial_turn_the_other_way_is_named() {
     for (angle, named) in [(1.0, true), (std::f64::consts::TAU, false)] {
         let (base, own) = (revolve(1.0, angle), revolve(-1.0, angle));
         assert_eq!(alternatives(&ir, &base, &own), (named, Vec::new()));
+    }
+}
+
+#[test]
+fn a_full_turn_that_a_parent_configuration_states_holds_in_the_child() {
+    let (ir, _) = with_configured_end("Default", [0, 1]);
+    let boss = design::feature(&ir, "Boss");
+    let FeatureOperation::Extrude(extrude) = &boss.definition.operation else {
+        panic!("an extrude: {boss:#?}");
+    };
+    let scope = ir.design.scopes[0].definition.clone();
+    let angle: ParameterId = mint("sldprt:model:parameter#angle");
+    let number = |value| Some(ParameterValue::Number(FiniteReal::new(value).unwrap()));
+    let parameters = [DesignParameter {
+        kind: Some(ValueKind::Quantity(Quantity::ANGLE)),
+        value: number(1.0),
+        ..DesignParameter::new(angle.clone(), scope.clone(), ParameterDefinition::Unset)
+    }];
+    let revolve = |z: f64| {
+        let mut feature = boss.clone();
+        let axis = AxisValue {
+            origin: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+            direction: UnitVector3::new(Vector3::new(0.0, 0.0, z)).unwrap(),
+        };
+        feature.definition.operation = FeatureOperation::Revolve(Box::new(Revolve {
+            axis: Some(Construction::new(Vec::new(), Some(axis))),
+            span: Some(Span::Between {
+                start: Box::new(Limit::AtOrigin),
+                end: Box::new(Limit::Amount(Dimension::Parameter(angle.clone()))),
+            }),
+            ..Revolve::new(extrude.profile.clone(), extrude.output.clone())
+        }));
+        feature
+    };
+    let (base, own) = (revolve(1.0), revolve(-1.0));
+    let full = ParameterOverride {
+        value: number(std::f64::consts::TAU),
+        ..ParameterOverride::new()
+    };
+    let parent = DesignConfiguration::new(
+        mint("sldprt:model:configuration#parent"),
+        scope,
+        Overrides {
+            parameters: [(angle.clone(), full)].into(),
+            ..Overrides::default()
+        },
+    );
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let lanes = &native.feature_input_lanes[..1];
+    for (inherits, named_in_loss) in [(true, false), (false, true)] {
+        let mut child = named(&ir, "Long").clone();
+        child.overrides = Overrides::default();
+        child.parent = inherits.then(|| parent.id.clone());
+        let mut configurations = crate::design_v11::configurations::Configurations {
+            records: vec![named(&ir, "Default").clone(), parent.clone(), child],
+            active: Some(named(&ir, "Default").id.clone()),
+        };
+        let note = crate::design_v11::configurations::definitions::project(
+            &mut configurations,
+            &mut [base.clone()],
+            &[stated(&ir, "Long", &own)],
+            &[],
+            &objects(&native.feature_histories, lanes),
+            &crate::design_read::DesignRead::default(),
+            &parameters,
+        );
+        assert_eq!(note.is_some(), named_in_loss, "{inherits}");
     }
 }
 

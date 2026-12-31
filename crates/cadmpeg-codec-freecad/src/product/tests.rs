@@ -97,7 +97,7 @@ pub(crate) fn recovers_product_prototypes_occurrences_and_placements() {
  <Object name="Assembly"><Properties Count="2"><Property name="Group" type="App::PropertyLinkList"><LinkList count="1"><Link value="Occurrence"/></LinkList></Property><Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="10" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property></Properties></Object>
  <Object name="Prototype"><Properties Count="3"><Property name="Label" type="App::PropertyString"><String value="Drive gear"/></Property><Property name="Description" type="App::PropertyString"><String value="Hardened drive gear"/></Property><Property name="PartNumber" type="App::PropertyString"><String value="GEAR-42"/></Property></Properties></Object>
  <Object name="Occurrence"><Properties Count="14">
-  <Property name="LinkedObject" type="App::PropertyXLink"><XLink file="" name="Prototype" count="1"><Sub value="Face1"/></XLink></Property>
+  <Property name="LinkedObject" type="App::PropertyXLink"><XLink file="" name="Prototype"/></Property>
   <Property name="LinkPlacement" type="App::PropertyPlacement"><PropertyPlacement Px="4" Py="5" Pz="6" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
   <Property name="ElementCount" type="App::PropertyIntegerConstraint"><Integer value="2"/></Property>
   <Property name="LinkTransform" type="App::PropertyBool"><Bool value="true"/></Property>
@@ -166,12 +166,11 @@ pub(crate) fn recovers_product_prototypes_occurrences_and_placements() {
             .element_scales()
             .iter()
             .copied()
-            .map(cadmpeg_ir::units::FiniteVector::get)
+            .map(cadmpeg_ir::scalar::FiniteVector::get)
             .collect::<Vec<_>>(),
         &[[1.0; 3], [2.0; 3]]
     );
     assert_eq!(occurrence.element_visibility(), [true, false]);
-    assert_eq!(occurrence.linked_subelements(), ["Face1"]);
     assert_eq!(occurrence.element_objects().len(), 2);
     assert_eq!(occurrence.claim_child(), Some(true));
     assert_eq!(occurrence.copy_on_change(), Some("2"));
@@ -274,7 +273,10 @@ pub(crate) fn recovers_product_prototypes_occurrences_and_placements() {
         .expect("validate the neutral model")
         .findings
         .iter()
-        .any(|finding| finding.message.contains("invalid occurrence prototype")));
+        .any(|finding| {
+            finding.rule.as_str() == "referential_integrity.unresolved-typed-reference"
+                && finding.entity.as_deref() == Some(corrupted.model.occurrences[0].id.as_str())
+        }));
 }
 
 #[test]
@@ -1156,14 +1158,14 @@ fn composes_nested_link_prototype_placements_once_by_policy() {
             })
             .expect("named occurrence")
     };
-    for (name, local) in [("Inner", 8.0), ("Outer", 10.0), ("Override", 4.0)] {
+    for (name, local) in [("Inner", 8.0), ("Outer", 10.0), ("Override", 9.0)] {
         assert_eq!(
             occurrence(name).transform.unwrap().rows()[0][3],
             local,
             "{name}"
         );
     }
-    for (name, world) in [("Inner", 8.0), ("Outer", 20.0), ("Override", 14.0)] {
+    for (name, world) in [("Inner", 8.0), ("Outer", 20.0), ("Override", 19.0)] {
         assert_eq!(
             assembly::resolved_transform(result.ir(), &occurrence(name).id)
                 .unwrap()
@@ -1215,7 +1217,7 @@ fn transfers_external_product_paths_and_targets() {
     assert_eq!(
         prototype.storage,
         cadmpeg_ir::products::Storage::External(
-            cadmpeg_ir::products::ExternalDocument::path("parts/widget.FCStd").with_object("Body")
+            cadmpeg_ir::ExternalDocument::path("parts/widget.FCStd").with_object("Body")
         )
     );
     assert!(prototype.bodies.is_empty() && prototype.occurrences.is_empty());
@@ -1764,4 +1766,27 @@ fn container_ordinals_keep_array_elements_together_in_source_order() {
         ["#Array:0", "#Array:1", "#First:instance"]
     );
     assert_valid_document(decoded.ir());
+}
+
+#[test]
+fn custom_enum_copy_on_change_retains_value() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="2">
+ <Object type="Part::Feature" name="Base"/>
+ <Object type="App::Link" name="Instance"/>
+</Objects>
+<ObjectData Count="2">
+ <Object name="Base"><Properties Count="0"/></Object>
+ <Object name="Instance"><Properties Count="2">
+  <Property name="LinkedObject" type="App::PropertyXLink"><XLink file="" name="Base"/></Property>
+  <Property name="LinkCopyOnChange" type="App::PropertyEnumeration"><Integer value="1" CustomEnum="true"/><CustomEnumList count="2"><Enum value="Disabled"/><Enum value="Enabled"/></CustomEnumList></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let decoded = decode_document(document).expect("custom enum copy-on-change link");
+    let nodes = native_arena::<crate::native::ProductNodeRecord>(decoded.ir(), "product_nodes");
+    let instance = nodes
+        .iter()
+        .find(|node| node.object.ends_with("#Instance"))
+        .expect("instance");
+    assert_eq!(instance.copy_on_change(), Some("1"));
 }

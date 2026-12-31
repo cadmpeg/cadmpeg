@@ -15,7 +15,8 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, PcurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::topology::{Coedge, CoedgeUseCurve, ParameterInterval, PcurveUse, Sense};
+use cadmpeg_ir::scalar::ParameterInterval;
+use cadmpeg_ir::topology::{Coedge, CoedgeUseCurve, PcurveUse, Sense};
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::model::id;
 

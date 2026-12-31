@@ -10,6 +10,7 @@
 //! meaning, so neither they nor the nodes under them are members; the origin
 //! is a datum feature (§6.2). A feature node under such a node is listed, so
 //! that a loss names it.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{HashMap, HashSet};
 
@@ -34,6 +35,9 @@ pub(super) struct Timeline {
     pub(super) equation_records: HashSet<String>,
     pub(super) skipped: Vec<(String, FeatureId)>,
     pub(super) grouped: HashSet<FeatureId>,
+    /// The first Origin feature, and those after it, which an inserted part brings.
+    pub(super) origin: Option<FeatureId>,
+    pub(super) further_origins: Vec<(FeatureId, Option<String>)>,
 }
 
 enum Step<'a> {
@@ -70,6 +74,31 @@ impl<'a> NativeTree<'a> {
     }
 }
 
+enum NodeKind {
+    Skip,
+    Folder,
+    Origin,
+    Equations,
+    Feature,
+}
+
+fn node_kind(
+    feature: &records::Feature,
+    metadata: &HistoryMetadata<'_>,
+    roles: &HistoryRoles<'_>,
+) -> NodeKind {
+    if metadata.contains(feature) {
+        return NodeKind::Skip;
+    }
+    match roles.role(feature) {
+        Some(TreeNodeRole::FeatureFolder) => NodeKind::Folder,
+        Some(TreeNodeRole::ModelOrigin) => NodeKind::Origin,
+        Some(TreeNodeRole::Equations) => NodeKind::Equations,
+        Some(_) => NodeKind::Skip,
+        None => NodeKind::Feature,
+    }
+}
+
 pub(super) fn has_members(histories: &[FeatureHistory]) -> bool {
     histories.iter().any(|history| {
         let metadata = HistoryMetadata::new(&history.features);
@@ -77,21 +106,16 @@ pub(super) fn has_members(histories: &[FeatureHistory]) -> bool {
         let NativeTree { roots, children } = NativeTree::new(&history.features);
         let mut pending = roots;
         while let Some(feature) = pending.pop() {
-            if metadata.contains(feature) {
-                continue;
-            }
-            match roles.role(feature) {
-                Some(TreeNodeRole::FeatureFolder) => {
-                    pending.extend(
-                        children
-                            .get(feature.id.as_str())
-                            .into_iter()
-                            .flatten()
-                            .copied(),
-                    );
-                }
-                Some(TreeNodeRole::ModelOrigin) | None => return true,
-                Some(_) => {}
+            match node_kind(feature, &metadata, &roles) {
+                NodeKind::Folder => pending.extend(
+                    children
+                        .get(feature.id.as_str())
+                        .into_iter()
+                        .flatten()
+                        .copied(),
+                ),
+                NodeKind::Origin | NodeKind::Feature => return true,
+                NodeKind::Skip | NodeKind::Equations => {}
             }
         }
         false
@@ -116,29 +140,25 @@ pub(super) fn timeline(histories: &[FeatureHistory]) -> Result<Timeline, CodecEr
                 Step::Enter(feature) => {
                     let nested = children.get(feature.id.as_str());
                     let nested = nested.map(Vec::as_slice).unwrap_or_default();
-                    if metadata.contains(feature) {
-                        skip(nested, &children, &metadata, &roles, &mut timeline)?;
-                        continue;
-                    }
-                    match roles.role(feature) {
-                        Some(TreeNodeRole::FeatureFolder) => {
+                    match node_kind(feature, &metadata, &roles) {
+                        NodeKind::Folder => {
                             stack.push(Step::CloseFolder {
                                 first: timeline.features.len(),
                                 feature,
                             });
                         }
-                        Some(TreeNodeRole::ModelOrigin) => {
+                        NodeKind::Origin => {
                             stack.push(Step::Emit(feature, true));
                         }
-                        Some(TreeNodeRole::Equations) => {
+                        NodeKind::Equations => {
                             timeline.equation_records.insert(feature.id.clone());
                             continue;
                         }
-                        Some(_) => {
+                        NodeKind::Skip => {
                             skip(nested, &children, &metadata, &roles, &mut timeline)?;
                             continue;
                         }
-                        None => stack.push(Step::Emit(feature, false)),
+                        NodeKind::Feature => stack.push(Step::Emit(feature, false)),
                     }
                     stack.extend(nested.iter().rev().map(|child| Step::Enter(child)));
                 }
@@ -146,17 +166,29 @@ pub(super) fn timeline(histories: &[FeatureHistory]) -> Result<Timeline, CodecEr
                     if !emitted.insert(feature.id.as_str()) {
                         continue;
                     }
-                    let operation = if origin {
-                        super::operation::origin()
-                    } else {
-                        super::operation::operation(feature, &history.features, &principal_planes)
-                    };
                     let id = neutral_feature_id(&feature.id)?;
+                    let name = (!feature.name.is_empty()).then(|| feature.name.clone());
+                    let operation = match (&timeline.origin, origin) {
+                        (_, false) => super::operation::operation(
+                            feature,
+                            &history.features,
+                            &principal_planes,
+                        ),
+                        (None, true) => {
+                            timeline.origin = Some(id.clone());
+                            super::operation::origin()
+                        }
+                        (Some(first), true) => {
+                            let on_first = super::operation::further_origin(first.clone());
+                            timeline.further_origins.push((id.clone(), name.clone()));
+                            on_first
+                        }
+                    };
                     timeline
                         .features_by_record
                         .insert(feature.id.clone(), id.clone());
                     timeline.features.push(Feature {
-                        name: (!feature.name.is_empty()).then(|| feature.name.clone()),
+                        name,
                         suppressed: Some(Dimension::Literal(feature.suppressed)),
                         native_ref: native_record_id(feature.id.clone()),
                         ..Feature::new(id, FeatureDefinition::new(operation))
@@ -171,7 +203,9 @@ pub(super) fn timeline(histories: &[FeatureHistory]) -> Result<Timeline, CodecEr
                         }
                         continue;
                     }
-                    let last = timeline.features.len() - 1;
+                    let Some(last) = timeline.features.len().checked_sub(1_usize) else {
+                        continue;
+                    };
                     let index = |at: usize| {
                         u32::try_from(at).map_err(|_| {
                             CodecError::malformed("SLDPRT timeline member index exceeds u32")
@@ -197,7 +231,7 @@ fn skip<'a>(
 ) -> Result<(), CodecError> {
     let mut stack = nested.iter().rev().copied().collect::<Vec<_>>();
     while let Some(feature) = stack.pop() {
-        if !metadata.contains(feature) && roles.role(feature).is_none() {
+        if matches!(node_kind(feature, metadata, roles), NodeKind::Feature) {
             timeline
                 .skipped
                 .push((feature.id.clone(), neutral_feature_id(&feature.id)?));

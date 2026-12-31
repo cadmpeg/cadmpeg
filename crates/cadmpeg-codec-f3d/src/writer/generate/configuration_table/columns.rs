@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
@@ -17,7 +18,6 @@ use crate::design::configurations::{
     read, CellValue, ColumnRecords, ConfigurationTargets, OwnFeature, OwnParameter, ParameterCell,
     TableRows,
 };
-use crate::design::decode::record::is_fatal;
 use crate::design_v11::configurations::rebase::Rebased;
 use crate::design_v11::parameters::formula::Vocabulary;
 use crate::writer::generate::design::parameters::printed_expression;
@@ -32,6 +32,7 @@ use cadmpeg_f3d_native::records::parameters::{DesignParameter as Record, DesignP
 pub(in crate::writer) struct Columns<'a> {
     pub(super) records: ConfigurationTargets<'a>,
     parameters: BTreeMap<&'a str, ParameterId>,
+    records_by_parameter: BTreeMap<ParameterId, &'a Record>,
     features: BTreeMap<&'a str, FeatureId>,
     pub(super) own: BTreeMap<ParameterId, OwnParameter>,
     pub(super) history: BTreeMap<FeatureId, OwnFeature>,
@@ -82,9 +83,16 @@ impl<'a> Columns<'a> {
             }),
             history.iter().map(|(id, record, _)| (id, *record)),
         );
+        let records_by_parameter = records
+            .parameters
+            .iter()
+            .rev()
+            .filter_map(|record| Some((parameters.get(record.id.as_str())?.clone(), record)))
+            .collect();
         Self {
             records,
             parameters,
+            records_by_parameter,
             features,
             own: own.into_iter().map(|(id, _, own)| (id, own)).collect(),
             history: history.into_iter().map(|(id, _, own)| (id, own)).collect(),
@@ -159,17 +167,13 @@ impl<'a> Columns<'a> {
     }
 
     pub(in crate::writer) fn restate(&mut self, written: &BTreeMap<ParameterId, Written>) {
-        for (id, own) in &mut self.own {
-            let Some(written) = written.get(id) else {
-                continue;
-            };
-            if let Some(expression) = &written.expression {
-                own.cell.expression.clone_from(expression);
-            }
-            if let Some(value) = &written.value {
-                own.cell.value = Some(value.clone());
-            }
-        }
+        crate::design::configurations::apply_cell_updates(
+            &mut self.own,
+            written
+                .iter()
+                .map(|(id, written)| (id, written.expression.as_deref(), written.value.as_ref())),
+            false,
+        );
     }
 
     pub(super) fn bases(&self) -> Bases<'_> {
@@ -195,11 +199,7 @@ impl<'a> Columns<'a> {
     }
 
     pub(super) fn record(&self, id: &ParameterId) -> Option<&'a Record> {
-        self.records.parameters.iter().find(|record| {
-            self.parameters
-                .get(record.id.as_str())
-                .is_some_and(|linked| linked == id)
-        })
+        self.records_by_parameter.get(id).copied()
     }
 
     pub(super) fn feature(&self, record: u32) -> Option<&FeatureId> {
@@ -287,18 +287,15 @@ impl<'a> Columns<'a> {
         bindings: &Bindings,
         written: Option<&Destinations<'_>>,
     ) -> Result<TableRows, CodecError> {
-        match read(
+        let rows = readable(read(
             &documents.iter().collect::<Vec<_>>(),
             &Bound {
                 columns: self,
                 bindings,
                 written,
             },
-        ) {
-            Ok(projection) => Ok(projection),
-            Err(error) if is_fatal(&error) => Err(error),
-            Err(_) => Ok(TableRows::default()),
-        }
+        ))?;
+        Ok(rows.unwrap_or_default())
     }
 }
 

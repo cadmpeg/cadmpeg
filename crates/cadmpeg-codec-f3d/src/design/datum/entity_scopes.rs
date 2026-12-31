@@ -10,21 +10,23 @@ use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParam
 /// stream.
 type Named = HashMap<String, HashMap<u32, u32>>;
 
-/// The `WorkPlane` and `WorkAxis` scopes by the identities that name them.
+/// The `WorkPlane`, `WorkAxis`, and `WorkPoint` scopes by the identities that name them.
 pub(crate) struct EntityScopes {
-    work_planes: Named,
-    work_axes: Named,
+    planes: Named,
+    axes: Named,
+    points: Named,
 }
 
 impl EntityScopes {
     pub(crate) fn new(scopes: &[DesignParameterScope]) -> Self {
         Self {
-            work_planes: named(scopes, &DesignFeatureKind::WorkPlane, |scope| {
+            planes: named(scopes, &DesignFeatureKind::WorkPlane, |scope| {
                 scope.work_plane_frame()?.work_plane_entity
             }),
-            work_axes: named(scopes, &DesignFeatureKind::WorkAxis, |scope| {
+            axes: named(scopes, &DesignFeatureKind::WorkAxis, |scope| {
                 scope.work_axis_construction()?.axis_entity
             }),
+            points: named(scopes, &DesignFeatureKind::WorkPoint, |_| None),
         }
     }
 
@@ -32,13 +34,19 @@ impl EntityScopes {
     /// the scope whose entity it is, or else the scope at the record after it
     /// whose entity is unknown.
     pub(crate) fn work_plane(&self, stream: &str, identity: u64) -> Option<u32> {
-        record(&self.work_planes, stream, identity)
+        record(&self.planes, stream, identity)
     }
 
     /// The record of the `WorkAxis` scope that `identity` names in `stream`, as
     /// [`Self::work_plane`] gives it.
     pub(crate) fn work_axis(&self, stream: &str, identity: u64) -> Option<u32> {
-        record(&self.work_axes, stream, identity)
+        record(&self.axes, stream, identity)
+    }
+
+    /// The record of the `WorkPoint` scope that `identity` names in `stream`, as
+    /// [`Self::work_plane`] gives it.
+    pub(crate) fn work_point(&self, stream: &str, identity: u64) -> Option<u32> {
+        record(&self.points, stream, identity)
     }
 }
 

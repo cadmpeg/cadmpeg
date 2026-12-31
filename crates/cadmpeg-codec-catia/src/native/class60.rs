@@ -3,7 +3,6 @@
 
 #[cfg(test)]
 use crate::native::test_only::require_ordered_records;
-use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
 
@@ -85,45 +84,36 @@ pub(super) fn records(
     bytes: &[u8],
     records: &[ConsolidatedRecord],
 ) -> Result<Vec<CatiaConsolidatedClass60Record>, CodecError> {
-    let mut output = Vec::new();
-    for record in records
-        .iter()
-        .filter(|record| record.family() == ConsolidatedFamily::B && record.class() == 0x60)
-    {
-        let Some(range) = record.payload() else {
-            continue;
-        };
-        let Some(payload) = bytes.get(range) else {
-            continue;
-        };
-        let Some(count) = payload.first().and_then(|lead| lead.checked_sub(0x80)) else {
-            continue;
-        };
-        let mut references = Vec::new();
-        let mut at = 1;
-        for _ in 0..count {
-            let Some(reference) = allocation_reference(payload, &mut at) else {
-                break;
-            };
-            references.push(Class60Reference {
-                value: reference.value,
-                encoding: native_allocation_reference_encoding(reference.encoding),
-            });
-        }
-        if !valid_payload(payload, &references) {
-            continue;
-        }
-        let frame = ConsolidatedRawFrame::from_record(record, (payload).to_vec())?;
-        let value = CatiaConsolidatedClass60Record {
-            id: format!("catia:consolidated:class60-record#{}", output.len()),
-            source_index: u64_from_index(record.source_index()),
-            source_offset: u64_from_index(record.source_range().start),
-            frame: frame.into(),
-            references,
-        };
-        output.push(value);
-    }
-    Ok(output)
+    super::collect_consolidated_raw_records(
+        bytes,
+        records,
+        (ConsolidatedFamily::B, 0x60, None, "class60-record"),
+        |payload| {
+            if payload.len() > usize::from(u8::MAX) {
+                return None;
+            }
+            let count = payload.first().and_then(|lead| lead.checked_sub(0x80))?;
+            let mut references = Vec::with_capacity(usize::from(count));
+            let mut at = 1;
+            for _ in 0..count {
+                let reference = allocation_reference(payload, &mut at)?;
+                references.push(Class60Reference {
+                    value: reference.value,
+                    encoding: native_allocation_reference_encoding(reference.encoding),
+                });
+            }
+            (at == payload.len()).then_some(references)
+        },
+        |id, source_index, source_offset, frame, references| {
+            Ok(CatiaConsolidatedClass60Record {
+                id,
+                source_index,
+                source_offset,
+                frame,
+                references,
+            })
+        },
+    )
 }
 
 #[cfg(test)]

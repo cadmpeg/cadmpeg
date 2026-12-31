@@ -4,15 +4,14 @@
 //! name record as a class declaration or a class token, and its value read in
 //! that class's cell; and the relation class a sketch dimension's relation
 //! object names with a class token.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::iter;
 
 use cadmpeg_core::decode::View;
 
-use super::{
-    is_class_token, scalar_header_end, COMPACT_SCALAR_HEADER, NAME_MARKER, VALUE_ONLY_SCALAR_HEADER,
-};
+use super::{is_class_token, scalar_header_end, COMPACT_SCALAR_HEADER, VALUE_ONLY_SCALAR_HEADER};
 use crate::archive::{compound_opening, resolved_count};
 use crate::layout::feature_input_scalar_class_prefix as prefix;
 use crate::records::{
@@ -21,6 +20,7 @@ use crate::records::{
 };
 use crate::sole::{sole, unanimous};
 use crate::stored::finite_f64;
+use crate::word::CLASS_TAG_BIT;
 
 /// The bytes of a class declaration before its name: the `ff ff 01 00`
 /// marker and the u16 name length.
@@ -133,13 +133,7 @@ pub(crate) fn stated_parameters<'l>(
             let Some(name) = names.get(scalar.name.as_str()) else {
                 continue;
             };
-            let Some(header) = usize::try_from(name.offset)
-                .ok()
-                .and_then(|offset| offset.checked_add(NAME_MARKER.len() + 1))
-                .and_then(|offset| {
-                    offset.checked_add(name.value.encode_utf16().count().checked_mul(2)?)
-                })
-            else {
+            let Some(header) = name.end() else {
                 continue;
             };
             if scalar_header_end(payload, header).is_some() {
@@ -521,7 +515,7 @@ fn relation_token(
         .checked_sub(prefix::PARAMETER_CLASS_TOKEN)?;
     let token = View::u16_le_at(payload, start.checked_add(prefix::RELATION_CLASS_TOKEN)?)?;
     let zero = View::u32_le_at(payload, start.checked_add(prefix::ZERO)?)?;
-    (is_class_token(token) && zero == 0).then_some(token & 0x7fff)
+    (is_class_token(token) && zero == 0).then_some(token & !CLASS_TAG_BIT)
 }
 
 /// The slot of a sketch dimension's relation object that a class takes (§2).
@@ -549,7 +543,10 @@ pub(super) fn has_assignment(
         else {
             return false;
         };
-        next = declaration + 1;
+        let Some(after) = declaration.checked_add(1) else {
+            return false;
+        };
+        next = after;
     }
     true
 }
@@ -627,7 +624,7 @@ fn slot<'a>(payload: &[u8], declarations: &HashMap<u64, &'a str>, name: u64) -> 
         .ok()?
         .checked_sub(prefix::LEN - prefix::PARAMETER_CLASS_TOKEN)?;
     let token = View::u16_le_at(payload, start)?;
-    is_class_token(token).then_some(Slot::Token(token & 0x7fff))
+    is_class_token(token).then_some(Slot::Token(token & !CLASS_TAG_BIT))
 }
 
 fn stated(

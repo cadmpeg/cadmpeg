@@ -71,7 +71,7 @@ fn two_b_reps_pack_after_one_another() {
     assert_eq!(packed.extent.len(), 4);
     let decoded = decode(&packed).expect("decode");
     assert_eq!(decoded.breps.len(), 2);
-    assert_eq!(decoded.faces[1], (6..12).collect::<Vec<_>>());
+    assert_eq!(decoded.places[1].faces, (6..12).collect::<Vec<_>>());
     assert!(packed.push(&brep, false).is_err());
 }
 
@@ -104,6 +104,26 @@ fn a_faceuse_that_names_no_face_is_unreadable() {
     let error = decode(&packed).expect_err("refused");
     assert!(error.reason.contains("names no face"), "{error}");
     assert_eq!(error.cause, Cause::Unreadable, "{error}");
+}
+
+#[test]
+fn a_trim_curve_array_with_wrong_count_is_refused() {
+    let mut packed = Packed::default();
+    packed.push(&cube(), true).expect("encode");
+    let trims = packed.trim_curves.as_mut().expect("trims");
+    let first_vertices = as_usize(trims.vertex_count[0]);
+    let first_knots = first_vertices + as_usize(trims.order[0]);
+    trims.vertex_count.truncate(1);
+    trims.order.truncate(1);
+    trims.control_vertices.truncate(first_vertices);
+    trims.weights.truncate(first_vertices);
+    trims.knots.truncate(first_knots);
+    let error = decode(&packed).expect_err("refused");
+    assert_eq!(error.cause, Cause::Unreadable, "{error}");
+}
+
+fn as_usize(value: u32) -> usize {
+    usize::try_from(value).expect("u32 fits usize")
 }
 
 #[test]

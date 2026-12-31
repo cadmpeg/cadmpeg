@@ -3,8 +3,6 @@
 //! graph builder passes to the shared chain.
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::topology::BodyKind;
-use cadmpeg_ir::SourceObjectAssociation;
 use cadmpeg_ir::StreamName;
 
 use cadmpeg_parasolid::xt::identity::{
@@ -189,54 +187,12 @@ impl EmittedProjectionHost for SldprtProjectionPolicy {
         site_key.map(|key| format!("@{key}"))
     }
 
-    fn emits(&self, site: XtProjectionSite) -> bool {
-        !matches!(
-            site,
-            XtProjectionSite::TolerantEdgeCurve
-                | XtProjectionSite::SweptConstruction
-                | XtProjectionSite::SpunConstruction
-                | XtProjectionSite::DerivedPointTopology
-                | XtProjectionSite::UnresolvedBody
-                | XtProjectionSite::UnresolvedRegion
-                | XtProjectionSite::NurbsSurface
-                | XtProjectionSite::NurbsCurve
-                | XtProjectionSite::Pcurve
-                | XtProjectionSite::MeshSurface
-                | XtProjectionSite::PolylineCurve
-                | XtProjectionSite::IntersectionConstruction
-                | XtProjectionSite::SurfaceFrame
-                | XtProjectionSite::SyntheticGrouping
-        )
-    }
-
     fn annotation_label(&self, site: XtProjectionSite) -> Option<&'static str> {
-        Some(match site {
-            XtProjectionSite::Body => "00_51_body",
-            XtProjectionSite::Region => "00_51_region",
-            XtProjectionSite::Shell => "00_51_shell",
-            XtProjectionSite::ShellComponent => "synthetic_grouping",
-            XtProjectionSite::Face => "00_0e",
-            XtProjectionSite::Loop => "00_0f",
-            XtProjectionSite::Coedge => "00_11",
-            XtProjectionSite::Edge => "00_10",
-            XtProjectionSite::Vertex => "00_12",
-            XtProjectionSite::Point => "00_1d",
-            XtProjectionSite::Surface | XtProjectionSite::NurbsSurface => "compact_surface",
-            XtProjectionSite::Curve | XtProjectionSite::NurbsCurve => "compact_curve",
-            XtProjectionSite::BlendSurface => "00_38",
-            XtProjectionSite::OffsetSurface => "00_3c",
-            XtProjectionSite::SweptSurface => "00_43",
-            XtProjectionSite::SpunSurface => "00_44",
-            XtProjectionSite::IntersectionCurve => "surface_intersection",
-            XtProjectionSite::IntersectionPcurve => "surface_intersection_uv",
-            XtProjectionSite::EdgeParametricCurve
-            | XtProjectionSite::EdgeParametricConstruction => "sp_curve",
-            XtProjectionSite::ClosedEdgePoint | XtProjectionSite::ClosedEdgeVertex => {
-                "derived_closed_circle_seam"
+        match site {
+            XtProjectionSite::ShellComponent | XtProjectionSite::SyntheticGrouping => {
+                Some("synthetic_grouping")
             }
-            XtProjectionSite::SyntheticGrouping => "synthetic_grouping",
-            XtProjectionSite::UnresolvedSurface => "unknown_surface",
-            XtProjectionSite::UnresolvedCurve => "unknown_curve",
+            XtProjectionSite::Point => Some("00_1d"),
             XtProjectionSite::BlendConstruction
             | XtProjectionSite::OffsetConstruction
             | XtProjectionSite::TolerantEdgeCurve
@@ -250,8 +206,11 @@ impl EmittedProjectionHost for SldprtProjectionPolicy {
             | XtProjectionSite::UnresolvedBody
             | XtProjectionSite::UnresolvedRegion
             | XtProjectionSite::DerivedPointTopology
-            | XtProjectionSite::RetainedStream => return None,
-        })
+            | XtProjectionSite::RetainedStream => None,
+            _ => site
+                .annotation_site()
+                .map(|ann| SLDPRT_ANNOTATION.label(ann)),
+        }
     }
 
     fn annotation_exactness(&self, site: XtProjectionSite) -> Option<XtExactness> {
@@ -290,33 +249,5 @@ impl EmittedProjectionHost for SldprtProjectionPolicy {
             XtProjectionSite::BlendSurface => &[("geometry.cache", XtExactness::Derived)],
             _ => &[],
         }
-    }
-
-    fn source_object(
-        &self,
-        _site: XtProjectionSite,
-        _association: Option<SourceObjectAssociation>,
-    ) -> Option<SourceObjectAssociation> {
-        None
-    }
-
-    fn retain_projected_stream(&self, _stream_index: usize) -> bool {
-        false
-    }
-
-    fn derived_point_topology(&self) -> bool {
-        false
-    }
-
-    fn annotate_surface_frame(&self) -> bool {
-        false
-    }
-
-    fn body_kind(&self, kind: BodyKind) -> BodyKind {
-        kind
-    }
-
-    fn admit_entity(&self, _site: XtProjectionSite) -> bool {
-        true
     }
 }

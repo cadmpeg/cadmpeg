@@ -13,7 +13,7 @@ use crate::ids::Identity;
 
 crate::ids::id_type!(
     /// Stable identity of one document asset.
-    AssetId, compose
+    AssetId => Asset, compose
 );
 
 /// Nonempty embedded asset bytes.
@@ -110,12 +110,12 @@ pub struct Asset {
 
 entity_schema!(Asset, Asset);
 
-fn deserialize_uri<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<NonBlankString, D::Error> {
-    NonBlankString::new(String::deserialize(deserializer)?)
-        .ok_or_else(|| serde::de::Error::custom("asset uri must not be empty"))
-}
+cadmpeg_core::validated_field!(
+    deserialize_uri,
+    String => NonBlankString,
+    NonBlankString::new,
+    "asset uri must not be empty"
+);
 
 #[derive(Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -136,6 +136,107 @@ struct AssetWire {
     /// Native record the asset projects.
     #[serde(default, deserialize_with = "deserialize_native_ref")]
     native_ref: Option<Identity>,
+}
+
+/// Wraps a Windows device-independent bitmap (`CF_DIB` payload starting at its
+/// `BITMAPINFOHEADER`) in a 14-byte `BM` file header up to `max_bytes`.
+///
+/// # Errors
+///
+/// Returns a short static reason when the header is truncated or inconsistent,
+/// arithmetic overflows, or the wrapped bitmap exceeds `max_bytes`.
+pub fn wrap_dib_as_bmp(dib: &[u8], max_bytes: usize) -> Result<Vec<u8>, &'static str> {
+    use cadmpeg_core::decode::View;
+    let header_size = View::u32_le_at(dib, 0)
+        .and_then(|value| usize::try_from(value).ok())
+        .ok_or("CF_DIB payload is shorter than BITMAPINFOHEADER")?;
+    if header_size < 40 || header_size > dib.len() {
+        return Err("CF_DIB payload declares an invalid BITMAPINFOHEADER size");
+    }
+    let bit_count = View::u16_le_at(dib, 14).ok_or("CF_DIB payload omits bit depth")?;
+    let colors_used = View::u32_le_at(dib, 32).unwrap_or(0);
+    let palette_entries = if colors_used != 0 {
+        usize::try_from(colors_used).map_err(|_| "CF_DIB palette count overflow")?
+    } else if bit_count > 0 && bit_count <= 8 {
+        1_usize
+            .checked_shl(u32::from(bit_count))
+            .ok_or("CF_DIB palette shift overflow")?
+    } else {
+        0
+    };
+    let palette_bytes = palette_entries
+        .checked_mul(4)
+        .ok_or("CF_DIB palette byte length overflow")?;
+    let pixel_offset = 14_usize
+        .checked_add(header_size)
+        .and_then(|value| value.checked_add(palette_bytes))
+        .ok_or("BMP pixel offset overflow")?;
+    let total_size = 14_usize
+        .checked_add(dib.len())
+        .ok_or("BMP file size overflow")?;
+    if pixel_offset > total_size || total_size > max_bytes {
+        return Err("BMP preview size exceeds bounds or pixel offset");
+    }
+    let total_u32 = u32::try_from(total_size).map_err(|_| "BMP file size exceeds u32")?;
+    let offset_u32 = u32::try_from(pixel_offset).map_err(|_| "BMP pixel offset exceeds u32")?;
+
+    let mut bmp = Vec::new();
+    bmp.try_reserve_exact(total_size)
+        .map_err(|_| "BMP preview allocation failed")?;
+    bmp.extend_from_slice(b"BM");
+    bmp.extend_from_slice(&total_u32.to_le_bytes());
+    bmp.extend_from_slice(&0_u32.to_le_bytes());
+    bmp.extend_from_slice(&offset_u32.to_le_bytes());
+    bmp.extend_from_slice(dib);
+    Ok(bmp)
+}
+
+/// Builds an embedded `image/bmp` [`Asset`] from non-empty BMP bytes.
+///
+/// # Errors
+///
+/// Returns an error when `bytes` is empty or [`Asset::try_new`] refuses the
+/// asset fields.
+pub fn bmp_preview_asset(
+    id: AssetId,
+    name: impl Into<String>,
+    bytes: Vec<u8>,
+) -> Result<Asset, String> {
+    let data = AssetData::new(bytes).ok_or_else(|| "asset data must not be empty".to_owned())?;
+    Asset::try_new(
+        id,
+        Some(name.into()),
+        Some("image/bmp".into()),
+        AssetContent::Embedded { data },
+        None,
+    )
+}
+
+/// Leading signature of a PNG image payload.
+pub const PNG_MAGIC: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, 0x0a];
+
+/// Leading signature of a JPEG image payload.
+pub const JPEG_MAGIC: [u8; 3] = [0xff, 0xd8, 0xff];
+
+/// The IANA media type matching the leading signature bytes of a PNG, JPEG,
+/// BMP, WebP, GIF, or TIFF image payload.
+#[must_use]
+pub fn image_media_type_from_bytes(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&PNG_MAGIC) {
+        Some("image/png")
+    } else if bytes.starts_with(&JPEG_MAGIC) {
+        Some("image/jpeg")
+    } else if bytes.starts_with(b"BM") {
+        Some("image/bmp")
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*") {
+        Some("image/tiff")
+    } else {
+        None
+    }
 }
 
 /// The media type that the extension of the image file `name` states.
@@ -364,6 +465,39 @@ mod tests {
             let asset: Asset = json::from_value(value.clone()).expect("valid asset");
             assert_eq!(json::to_value(asset).expect("serialize asset"), value);
         }
+    }
+
+    #[test]
+    fn sniffs_supported_image_signatures() {
+        use super::{image_media_type_from_bytes, PNG_MAGIC};
+        assert_eq!(image_media_type_from_bytes(&PNG_MAGIC), Some("image/png"));
+        assert_eq!(
+            image_media_type_from_bytes(&[0xFF, 0xD8, 0xFF, 0xE0]),
+            Some("image/jpeg")
+        );
+        assert_eq!(
+            image_media_type_from_bytes(b"BM\x00\x00"),
+            Some("image/bmp")
+        );
+        assert_eq!(
+            image_media_type_from_bytes(b"RIFF\x10\x00\x00\x00WEBP"),
+            Some("image/webp")
+        );
+        assert_eq!(image_media_type_from_bytes(b"GIF89a"), Some("image/gif"));
+        assert_eq!(image_media_type_from_bytes(b"GIF87a"), Some("image/gif"));
+        assert_eq!(
+            image_media_type_from_bytes(b"II*\0\x08\x00\x00\x00"),
+            Some("image/tiff")
+        );
+        assert_eq!(
+            image_media_type_from_bytes(b"MM\0*\x00\x00\x00\x08"),
+            Some("image/tiff")
+        );
+        assert_eq!(
+            image_media_type_from_bytes(b"RIFF\x10\x00\x00\x00WAVE"),
+            None
+        );
+        assert_eq!(image_media_type_from_bytes(b"NOT_AN_IMAGE"), None);
     }
 }
 

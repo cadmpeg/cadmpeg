@@ -1,21 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Solid Edge document decode.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_check::validate::admit::{admit, DRAFT_CORE};
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, DecodeDepth, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::changes::projection::project_layer;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
-use cadmpeg_ir::design::projection::project_layer;
 use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::document::SourceMeta;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::native::NativeToken;
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition};
+use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
+use cadmpeg_ir::ExternalDocument;
+use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{CadIr, SourceFidelity};
 
 use crate::{
@@ -197,11 +200,18 @@ pub(crate) fn decode(
             };
             match partitions.admit(ctx, &source, &mut ir, &mut body.losses)? {
                 Some(admitted) if primary => {
-                    primary_bodies += admitted.bodies.len();
-                    primary_regions += admitted.regions;
+                    primary_bodies = primary_bodies
+                        .checked_add(admitted.bodies.len())
+                        .ok_or_else(|| CodecError::malformed("primary body count overflow"))?;
+                    primary_regions = primary_regions
+                        .checked_add(admitted.regions)
+                        .ok_or_else(|| CodecError::malformed("primary region count overflow"))?;
                     stored_bodies.keys.extend(admitted.keys);
                     face_node_ids.extend(admitted.face_node_ids);
-                    stored_bodies.design += admitted.design;
+                    stored_bodies.design = stored_bodies
+                        .design
+                        .checked_add(admitted.design)
+                        .ok_or_else(|| CodecError::malformed("design body count overflow"))?;
                     all_design_bodies_read &= admitted.terminated && admitted.construction == 0;
                     design_bodies.extend(admitted.design_bodies);
                     stored_resolutions.extend(admitted.resolutions);
@@ -330,6 +340,9 @@ pub(crate) fn decode(
                 }
             }
         }
+        if let Ok((parsed, _, _)) = &psm_parsed {
+            parsed.state_losses(&mut body.losses);
+        }
         complete_scopes(&mut ir);
         let unread_partitions =
             unread_other_partitions(&other_partitions, covered_caches(&ir, &body.losses));
@@ -367,17 +380,27 @@ pub(crate) fn decode(
         )?;
         untyped_material.charge(&design_bodies, &ir, &mut body.losses);
         GivenUpPart::commit_all(given_up, ctx, &mut ir, &mut fidelity, &mut body.losses)?;
+        let root_psm = psm_parsed
+            .as_ref()
+            .ok()
+            .map(|(parsed, types, _)| (parsed, *types));
+        crate::dynamic_attrs::project(ctx, &member, root_psm, &design_bodies, &mut ir)?;
         if places_occurrences {
             body.losses.push(
                 SolidEdgeLossCode::AttributesPending
                     .note("assembly and occurrence appearance overrides remain undecoded"),
             );
         } else if display_summary.bound_bodies < ir.geometry.bodies.len() {
-            body.losses
-                .push(SolidEdgeLossCode::AttributesPending.note(format!(
-                    "{} body(ies) carry no style binding",
-                    ir.geometry.bodies.len() - display_summary.bound_bodies
-                )));
+            let unbound = ir
+                .geometry
+                .bodies
+                .len()
+                .checked_sub(display_summary.bound_bodies)
+                .ok_or_else(|| CodecError::malformed("bound body count exceeds body count"))?;
+            body.losses.push(
+                SolidEdgeLossCode::AttributesPending
+                    .note(format!("{unbound} body(ies) carry no style binding")),
+            );
         } else if ir.geometry.bodies.is_empty() && display_summary.bindings_emitted == 0 {
             body.losses.push(
                 SolidEdgeLossCode::AttributesPending
@@ -775,11 +798,17 @@ impl Partitions {
                     assumed.schema, assumed.lists
                 )));
             }
-            if !records.is_terminated() {
-                partition_losses.push(SolidEdgeLossCode::PartitionIncomplete.note(format!(
-                    "partition node framing stopped at {}",
-                    records.stop_offset().unwrap_or(0)
-                )));
+            let unread = records.unread_losses();
+            if let Some(words) = unread.nonzero_user_fields {
+                partition_losses.push(
+                    SolidEdgeLossCode::PartitionIncomplete.note(
+                        cadmpeg_parasolid::records::PrimaryReadLosses::user_field_clause(words),
+                    ),
+                );
+            }
+            if unread.stop_offset.is_some() {
+                partition_losses
+                    .push(SolidEdgeLossCode::PartitionIncomplete.note(unread.stop_clause()));
             }
             let stream = u32::try_from(ordinal)
                 .map_err(|_| Cause::Undecoded.error("too many partition streams"))?;

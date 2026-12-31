@@ -2,6 +2,8 @@
 //! The `Contents/Config-0` stream of a generated part: its one `moPart_c`
 //! object (`docs/formats/sldprt.md` §2.3 "Configuration objects").
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::CodecError;
 
 use crate::layout::atom_data;
@@ -256,9 +258,11 @@ fn patch_section_lengths(bytes: &mut [u8], first: usize, second: usize) -> Resul
     let first_length = length(first, second)?;
     let second_length = length(second, bytes.len())?;
     for (at, value) in [(first, first_length), (second, second_length)] {
-        if let Some(slot) = bytes.get_mut(at..at + 4) {
-            slot.copy_from_slice(&value.to_le_bytes());
-        }
+        cadmpeg_core::bytes::overwrite(bytes, at, &value.to_le_bytes()).map_err(|_| {
+            CodecError::malformed(
+                "SLDPRT native skeleton: a moPart_c section length lies outside its stream",
+            )
+        })?;
     }
     Ok(())
 }

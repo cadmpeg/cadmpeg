@@ -116,7 +116,7 @@ fn owned_sheet_reports_actual_rolling_ball_rail_movement() {
     use crate::wire::records::consolidated_records;
     use cadmpeg_ir::geometry::ProceduralSurface;
     use cadmpeg_ir::ids::ProceduralSurfaceId;
-    use cadmpeg_ir::units::FinitePoint3;
+    use cadmpeg_ir::scalar::FinitePoint3;
 
     let bytes = a5_freeform_curve_stream();
     let records = consolidated_records(&bytes);

@@ -14,7 +14,7 @@ use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeom
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 use crate::xt::emitted::chart_refine::REFINED_CHORD_TOLERANCE_MM;
-use crate::xt::emitted::evaluate::{curve_point, pcurve_uv, solved_surface_point};
+use crate::xt::emitted::evaluate::{finite, solved_surface_point};
 use crate::xt::emitted::project::site::refined_chart_pcurve;
 
 const RADIUS: f64 = 10.0;
@@ -88,7 +88,10 @@ fn stored_on_sphere(
     let points = (0..=steps)
         .map(|step| {
             let t = low + (high - low) * f64::from(step) / f64::from(steps);
-            let point = curve_point(ctx, chart, t).unwrap().unwrap().get();
+            let point = finite(cadmpeg_ir::eval::decode::curve_point(ctx, chart, t))
+                .unwrap()
+                .unwrap()
+                .get();
             let ring = point.x.hypot(point.y);
             if ring < 1.0e-9 {
                 Point2::new(0.0, FRAC_PI_2.copysign(point.z))
@@ -124,12 +127,18 @@ fn departure(
     });
     even.chain(halving).fold(0.0, |largest: f64, fraction| {
         let t = low + (high - low) * fraction;
-        let uv = pcurve_uv(ctx, pcurve, t).unwrap().unwrap().get();
+        let uv = finite(cadmpeg_ir::eval::decode::pcurve_uv(ctx, pcurve, t))
+            .unwrap()
+            .unwrap()
+            .get();
         let image = solved_surface_point(ctx, surface, uv.u, uv.v)
             .unwrap()
             .unwrap()
             .get();
-        let expected = curve_point(ctx, chart, t).unwrap().unwrap().get();
+        let expected = finite(cadmpeg_ir::eval::decode::curve_point(ctx, chart, t))
+            .unwrap()
+            .unwrap()
+            .get();
         largest.max(image.distance(expected))
     })
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::decode::operands::face_sources::indexed_operand_headers;
 use crate::test_support::indexed_header;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
@@ -11,29 +12,22 @@ use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
 
 fn group(scope_record_index: u32, record_index: u32) -> DesignConstructionOperandGroup {
-    json::from_value(cadmpeg_core::json!({
-        "id": format!("{STREAM}:group#{scope_record_index}-{record_index}"),
-        "scope_record_index": scope_record_index,
-        "scope_reference_ordinal": 0,
-        "record_index": record_index,
-        "byte_offset": 1000,
-        "class_tag": "332",
-        "members": [],
-        "member_offsets": [],
-        "frame": {
-            "member_count_offset": 1021,
-            "opaque_index": 1,
-            "opaque_index_offset": 1072,
-            "opaque_scalar": 0.0,
-            "opaque_scalar_offset": 1076,
-            "variant": false
-        },
-        "role": DesignOperandRole::ROLE_0X10.raw(),
-        "role_offset": 1054,
-        "paired_class_tag": "259",
-        "paired_byte_offset": 1125
-    }))
-    .unwrap()
+    let mut wire = crate::test_support::history::operand_group_wire(
+        &format!("{STREAM}:group#{scope_record_index}-{record_index}"),
+        scope_record_index,
+        &[],
+    );
+    wire["record_index"] = cadmpeg_core::json!(record_index);
+    wire["byte_offset"] = cadmpeg_core::json!(1000);
+    wire["class_tag"] = cadmpeg_core::json!("332");
+    wire["frame"]["member_count_offset"] = cadmpeg_core::json!(1021);
+    wire["frame"]["opaque_index_offset"] = cadmpeg_core::json!(1072);
+    wire["frame"]["opaque_scalar_offset"] = cadmpeg_core::json!(1076);
+    wire["role"] = cadmpeg_core::json!(DesignOperandRole::ROLE_0X10.raw());
+    wire["role_offset"] = cadmpeg_core::json!(1054);
+    wire["paired_class_tag"] = cadmpeg_core::json!("259");
+    wire["paired_byte_offset"] = cadmpeg_core::json!(1125);
+    json::from_value(wire).unwrap()
 }
 
 #[test]
@@ -154,7 +148,7 @@ fn terminal_face_member_cannot_borrow_the_next_group_recipe_in_any_family() {
                         scan,
                         std::slice::from_ref(&scope),
                         &groups,
-                        &headers,
+                        &indexed_operand_headers(&headers),
                         std::slice::from_ref(&recipe),
                         &[],
                     )
@@ -233,7 +227,7 @@ fn a_pattern_face_seed_group_member_is_a_face_operand() {
                     scan,
                     std::slice::from_ref(&scope),
                     std::slice::from_ref(&seed),
-                    std::slice::from_ref(&header),
+                    &indexed_operand_headers(std::slice::from_ref(&header)),
                     std::slice::from_ref(&recipe),
                     &[],
                 )
@@ -309,7 +303,7 @@ fn a_corner_member_has_an_id_in_the_stream_of_its_group() {
                 scan,
                 &[scope],
                 &[selection],
-                &[header],
+                &indexed_operand_headers(std::slice::from_ref(&header)),
                 &[recipe],
             )
             .unwrap();
@@ -337,6 +331,7 @@ fn the_two_clause_tail_is_read_for_surface_patch_and_surface_extend() {
     ] {
         let operand = decoded(kind.clone()).operand;
         let structure = operand
+            .resolution
             .surface_patch_recipe_structure
             .unwrap_or_else(|| panic!("{kind:?} tail"));
         let [first, second] = &structure.clauses;
@@ -442,7 +437,7 @@ fn terminal_member(before_recipe: &[u32], after_recipe: &[u32]) -> (usize, Vec<S
                 scan,
                 &scopes,
                 &[selection],
-                (&headers, &[]),
+                (&headers, &indexed_operand_headers(&headers), &[]),
                 &[recipe],
                 &mut losses,
             )
@@ -550,7 +545,7 @@ fn edge_members(kind: DesignFeatureKind, step: u32, prefix: &[u8]) -> Vec<(u32, 
                     scan,
                     std::slice::from_ref(&scope),
                     std::slice::from_ref(&selection),
-                    (&headers, &[]),
+                    (&headers, &indexed_operand_headers(&headers), &[]),
                     &recipes,
                     &mut losses,
                 )
@@ -589,6 +584,7 @@ fn an_edge_recipe_ends_at_the_header_after_its_record_whatever_index_that_has() 
         DesignFeatureKind::Sweep,
         DesignFeatureKind::Pipe,
         DesignFeatureKind::Loft,
+        DesignFeatureKind::PathPattern,
         DesignFeatureKind::Fillet,
         DesignFeatureKind::Chamfer,
     ] {

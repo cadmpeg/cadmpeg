@@ -152,3 +152,26 @@ fn a_design_that_is_not_built_leaves_the_arenas_empty_and_charges_one_loss() {
         assert!(loss.message.contains("design layer is not stated"));
     });
 }
+
+#[test]
+fn unsupported_mesh_major_gives_up_object_record_without_secondary_losses() {
+    let object = object_record_with_payload(ArchiveVersion::V5, 0x20, MESH_CLASS, &[0x40]);
+    let scan = scan_with_objects(&[object]);
+    let result = with_expand(&scan, |expand| {
+        let mut context = DecodeContext::new(
+            cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
+            &scan,
+            expand,
+        )
+        .expect("transaction");
+        context
+            .decode_geometry()
+            .expect("unsupported mesh major is given up");
+        seal_for_test(context.commit().expect("test decode commit"), false)
+    });
+    assert_object_given_up(&scan, &result, "mesh failed");
+    assert!(!result.report().losses.iter().any(|loss| {
+        loss.code == crate::loss::RhinoLossCode::ObjectFamilyNotTransferred.kind()
+            || loss.code == crate::loss::RhinoLossCode::ObjectDecodeDiagnostic.kind()
+    }));
+}

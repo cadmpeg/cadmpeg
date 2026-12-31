@@ -25,14 +25,14 @@ use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
-use cadmpeg_ir::math::planar::segment::{point_chord_distance, PlanarSegment};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::numeric::planar::segment::{point_chord_distance, PlanarSegment};
 use cadmpeg_ir::scalar::Angle;
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
+use cadmpeg_ir::scalar::{FinitePoint2, UnitVector2};
 
 const EPS_ARRANGEMENT_SESSION: f64 = 1.0e-7;
 
@@ -1263,10 +1263,7 @@ fn forward_boundary_use(
 ) -> crate::design::profiles::SketchProfileBoundaryUse {
     crate::design::profiles::SketchProfileBoundaryUse {
         entity,
-        parameter_range: cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(
-            parameter_range,
-        )
-        .unwrap(),
+        parameter_range: cadmpeg_ir::scalar::DirectedParameterRange::new(parameter_range).unwrap(),
         reversed: false,
     }
 }
@@ -1589,4 +1586,15 @@ fn certified_piece_arc_clears_point_by_matches_exact_distance_at_large_scales() 
         off_origin_arc.segment().distance(off_near) > margin
     );
     assert!(off_origin_arc.clears_point_by(Point2::new(off_first.u + 1.0, 0.0), margin));
+}
+
+#[test]
+fn crossing_loop_mask_limit_rejects_overflowing_shift_counts() {
+    assert_eq!(super::crossing_loop_mask_limit(0), Some(1));
+    assert_eq!(super::crossing_loop_mask_limit(2), Some(4));
+    assert_eq!(super::crossing_loop_mask_limit(16), Some(1_usize << 16));
+    let bits = usize::try_from(usize::BITS).expect("bits fit");
+    assert_eq!(super::crossing_loop_mask_limit(bits), None);
+    assert_eq!(super::crossing_loop_mask_limit(bits + 5), None);
+    assert_eq!(super::crossing_loop_mask_limit(usize::MAX), None);
 }

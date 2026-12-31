@@ -61,6 +61,7 @@ pub(crate) enum UsdLossCode {
     TextureValueApproximated,
     TextureUnlocated,
     BrepElementNotTransferred,
+    BrepCarrierNotTransferred,
     BrepSubsetNotTransferred,
     TopologyFaceBoundaryUnstated,
     JointPropertyNotTransferred,
@@ -85,6 +86,7 @@ pub(crate) enum UsdLossCode {
     ExportBrepNotWritten,
     ExportBrepUntrimmed,
     ExportBrepPoleNotWritten,
+    ExportBrepGuideKept,
     ExportCarrierNotWritten,
     ExportJointNotWritten,
     ExportSolverPropertyNotWritten,
@@ -278,6 +280,11 @@ impl UsdLossCode {
                 Info,
                 T::TopologyNotTransferred,
             ),
+            Self::BrepCarrierNotTransferred => (
+                "brep.exact-carrier-not-transferred",
+                Info,
+                T::AttributesNotTransferred,
+            ),
             Self::BrepSubsetNotTransferred => (
                 "brep.subset-not-transferred",
                 Info,
@@ -377,6 +384,7 @@ impl UsdLossCode {
             Self::ExportBrepPoleNotWritten => {
                 ("export.brep-pole-not-written", Info, T::PcurveOmitted)
             }
+            Self::ExportBrepGuideKept => ("export.brep-guide-kept", Info, T::DecodeDiagnostic),
             Self::ExportCarrierNotWritten => (
                 "export.carrier-not-written",
                 Warning,

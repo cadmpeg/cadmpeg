@@ -82,6 +82,41 @@ fn native_load_refuses_orphan_history_row_with_child_and_parent() {
 }
 
 #[test]
+fn native_load_refuses_a_state_that_two_histories_can_own() {
+    use crate::history_records::{AsmDeltaState, AsmHistory};
+
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let state = AsmDeltaState {
+        id: "f3d:native:state#1".into(),
+        parent: "f3d:native:history#1".into(),
+        byte_offset: 0,
+        state_id: 1,
+        version_flag: 0,
+        state_flag: 0,
+        previous_ref: None,
+        next_ref: None,
+        node_index: 0,
+        partner_ref: None,
+        owner_ref: 0,
+        bulletin_boards: Vec::new(),
+        records: Vec::new(),
+        transition: None,
+    };
+    let history = |states| AsmHistory::new("f3d:native:history#1".into(), 0, None, false, states);
+    let native = crate::native::F3dNative {
+        asm_histories: vec![history(vec![state]), history(Vec::new())],
+        ..Default::default()
+    };
+    let mut namespace = cadmpeg_ir::NativeNamespace::default();
+    native.store(&ctx, &mut namespace).unwrap();
+    let error = crate::native::F3dNative::load_inner(&ctx, &namespace).unwrap_err();
+    assert!(
+        matches!(error, cadmpeg_ir::NativeConvertError::InvalidOwner(_)),
+        "{error}"
+    );
+}
+
+#[test]
 fn canonical_asm_change_and_history_record_fast_paths_match_serde() {
     use crate::history_records::{
         AsmEntityChange, AsmEntityChangeKind, AsmHistoryRecord, AsmHistoryRecordFraming,
@@ -122,7 +157,7 @@ fn canonical_asm_change_and_history_record_fast_paths_match_serde() {
         .zip(&changes)
     {
         let json = json::to_string(rec).unwrap();
-        let parsed = super::try_parse_canonical_asm_entity_change(&json).unwrap();
+        let parsed = super::history::try_parse_canonical_asm_entity_change(&json).unwrap();
         assert_eq!(&parsed, change);
     }
 
@@ -160,31 +195,7 @@ fn canonical_asm_change_and_history_record_fast_paths_match_serde() {
         .zip(&records)
     {
         let json = json::to_string(rec).unwrap();
-        let parsed = super::try_parse_canonical_asm_history_record(&json).unwrap();
+        let parsed = super::history::try_parse_canonical_asm_history_record(&json).unwrap();
         assert_eq!(&parsed, record);
     }
-}
-
-#[test]
-fn batched_native_rows_preserve_ties_and_the_original_error_ordinal() {
-    let rows = (0..600)
-        .map(|index| cadmpeg_core::json!({"id": format!("f3d:native:row#{}", index % 7), "n": index}))
-        .collect::<Vec<_>>();
-    let store = |rows: &[_], batched| {
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        let mut ns = cadmpeg_ir::NativeNamespace::default();
-        if batched {
-            super::store_rows(&mut ns, &ctx, "rows", rows)?;
-        } else {
-            ns.set_arena(&ctx, "rows", rows)?;
-        }
-        Ok::<_, cadmpeg_ir::NativeConvertError>(ns)
-    };
-    assert_eq!(store(&rows, true).unwrap(), store(&rows, false).unwrap());
-    let mut malformed = rows;
-    malformed[540] = cadmpeg_core::json!({"n":540});
-    assert_eq!(
-        store(&malformed, true).unwrap_err().to_string(),
-        store(&malformed, false).unwrap_err().to_string()
-    );
 }

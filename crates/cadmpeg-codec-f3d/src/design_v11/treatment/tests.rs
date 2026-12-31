@@ -17,11 +17,12 @@ use cadmpeg_f3d_native::records::topology::construction::{
     DesignGroupEntity, DesignGroupSelection,
 };
 use cadmpeg_f3d_native::records::topology::fillet::DesignFilletRadiusLaw;
+use cadmpeg_ir::design::ops::dressup::StationAt;
 use cadmpeg_ir::design::selection::{Members, OrderedSelection, Picks, Propagation};
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FinitePoint3;
 use serde_json::Value;
 
 mod chamfer_sides;
@@ -464,6 +465,74 @@ fn fixed_radii_are_not_paired_with_groups_by_their_order() {
 }
 
 #[test]
+fn the_edges_of_faces_that_are_not_held_completely_keep_that_apart() {
+    let mut scope = fixed_fillet(cadmpeg_core::json!({"groups": [{
+        "radii": [0.5], "radius_record_indexes": [10], "radius_offsets": [0]
+    }]}));
+    scope
+        .try_edit(|draft| {
+            draft.previous_history_state_id = Some(4);
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    let interior = FinitePoint3::new(Point3::new(7.0, 0.0, 0.0)).unwrap();
+    scope.input_states = vec![state(4, vec![edge_at(7, interior)])];
+    let mut faces = group(1, 110, &[111], DesignOperandRole::ROLE_0X10);
+    faces.selected = Some(DesignGroupSelection {
+        entity: DesignGroupEntity::Face,
+        state_id: 4,
+        member_slots: vec![Some(3)],
+        slots: vec![3, 4],
+        inferred: false,
+        member_evidence: Vec::new(),
+    });
+    let stated = Document::new([scope])
+        .groups([group(0, 100, &[101], EDGES), faces])
+        .stated();
+    let (edges, _) = section(&fillet(&stated).sets[1]);
+    let Picks::Rule {
+        terms,
+        resolved: None,
+        ..
+    } = &edges.picks
+    else {
+        panic!("expected Rule picks with no resolved set")
+    };
+    assert_eq!(
+        terms[0].rule,
+        cadmpeg_ir::design::selection::SelectionRule::Native(cadmpeg_ir::codec_name!(
+            "f3d:unheld_group_face_edges"
+        ))
+    );
+}
+
+#[test]
+fn a_set_that_is_not_held_completely_states_its_seeds_and_no_result() {
+    let mut scope = scope(DesignFeatureKind::Fillet);
+    scope
+        .try_edit(|draft| {
+            draft.previous_history_state_id = Some(4);
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    let interior = FinitePoint3::new(Point3::new(7.0, 0.0, 0.0)).unwrap();
+    scope.input_states = vec![state(4, vec![edge_at(7, interior)])];
+    let mut edges = group(0, 100, &[101], EDGES);
+    edges.selected = Some(DesignGroupSelection {
+        entity: DesignGroupEntity::Edge,
+        state_id: 4,
+        member_slots: vec![Some(7)],
+        slots: vec![7, 8],
+        inferred: false,
+        member_evidence: Vec::new(),
+    });
+    let stated = Document::new([scope]).groups([edges]).stated();
+    let (edges, _) = section(&fillet(&stated).sets[0]);
+    assert_eq!(seeds(edges), [101]);
+    assert!(matches!(&edges.picks, Picks::Rule { resolved: None, .. }));
+}
+
+#[test]
 fn the_picks_of_a_group_carry_their_edges_and_the_edges_that_it_selects_together() {
     let mut scope = scope(DesignFeatureKind::Fillet);
     scope
@@ -617,6 +686,46 @@ fn a_chamfer_states_the_form_the_sizes_and_the_side_of_each_set() {
 }
 
 #[test]
+fn a_chamfer_set_that_is_not_held_completely_states_its_seeds_and_no_result() {
+    let interior = FinitePoint3::new(Point3::new(7.0, 0.0, 0.0)).unwrap();
+    let mut scope = chamfer_scope(&cadmpeg_core::json!([bevel(
+        200,
+        100,
+        &cadmpeg_core::json!({
+            "kind": "equal_distance", "distance_owner_record_index": 20
+        })
+    )]));
+    scope.input_states = vec![state(4, vec![edge_at(7, interior)])];
+    let mut edges = group(0, 100, &[101], EDGES);
+    edges.selected = Some(DesignGroupSelection {
+        entity: DesignGroupEntity::Edge,
+        state_id: 4,
+        member_slots: vec![Some(7)],
+        slots: vec![7, 8],
+        inferred: false,
+        member_evidence: Vec::new(),
+    });
+    let stated = Document::new([scope])
+        .groups([edges])
+        .owners([(20, 0.1)])
+        .stated();
+    let edges = &chamfer(&stated).sets[0].edges;
+    assert_eq!(seeds(edges), [101]);
+    let Picks::Rule {
+        terms,
+        resolved: None,
+        ..
+    } = &edges.picks
+    else {
+        panic!("expected a rule without a result")
+    };
+    assert_eq!(
+        terms[0].rule,
+        SelectionRule::Native(cadmpeg_ir::codec_name!("f3d:operand_group"))
+    );
+}
+
+#[test]
 fn each_set_gives_its_size_to_the_face_group_that_it_names() {
     let set = |record: u32, group: u32, face: u32, owner: u32| {
         let mut set = bevel(
@@ -733,6 +842,56 @@ fn the_flag_byte_of_every_set_states_the_tangent_chain() {
                 "{case}"
             );
         }
+    }
+}
+
+#[test]
+fn a_set_without_a_reversal_byte_is_read_as_not_reversed() {
+    let equal = cadmpeg_core::json!({
+        "kind": "equal_distance", "distance_owner_record_index": 20
+    });
+    let distances = cadmpeg_core::json!({
+        "kind": "two_distances",
+        "first_owner_record_index": 20, "second_owner_record_index": 24
+    });
+    let angle = cadmpeg_core::json!({
+        "kind": "distance_angle",
+        "distance_owner_record_index": 20, "angle_owner_record_index": 24
+    });
+    for (spec, reversal, flip) in [
+        (&equal, None, None),
+        (&distances, None, Some(false)),
+        (&angle, None, Some(false)),
+        (&distances, Some(true), Some(true)),
+        (&angle, Some(false), Some(false)),
+    ] {
+        let mut set = bevel(200, 100, spec);
+        match reversal {
+            Some(reversal) => set["distance_reversed"] = reversal.into(),
+            None => {
+                set.as_object_mut().unwrap().remove("distance_reversed");
+            }
+        }
+        let stated = Document::new([chamfer_scope(&cadmpeg_core::json!([set]))])
+            .groups([group(0, 100, &[101], EDGES)])
+            .owners([(20, 0.1), (24, 0.5)])
+            .stated();
+        let case = format!("{}, reversal {reversal:?}", spec["kind"]);
+        assert_eq!(
+            chamfer(&stated).sets[0].flip,
+            flip.map(Dimension::Literal),
+            "{case}"
+        );
+        assert!(!stated.lost("the side of a set"), "{case}");
+        assert_eq!(
+            noted_with(
+                &stated,
+                F3dLossCode::ChamferReferenceFaceAssumed,
+                "no reversal byte"
+            ),
+            flip.is_some() && reversal.is_none(),
+            "{case}"
+        );
     }
 }
 
@@ -1392,6 +1551,35 @@ fn a_tangent_chained_fillet_distinguishes_explicit_seeds_from_the_evaluated_chai
     );
     assert_eq!(terms[0].seeds.as_slice().len(), 1);
     assert_eq!(resolved.as_slice().len(), 2);
+
+    // A set that the state does not hold: the rule stays the group's, so the
+    // seed is not read as the whole chain.
+    let mut unheld_group = group(0, 100, &[101], EDGES);
+    unheld_group.selected = Some(DesignGroupSelection {
+        entity: DesignGroupEntity::Edge,
+        state_id: 4,
+        member_slots: vec![Some(7)],
+        slots: vec![7, 9],
+        inferred: false,
+        member_evidence: Vec::new(),
+    });
+    let unheld = Document::new([scope.clone()])
+        .groups([unheld_group])
+        .owners([(20, 0.2), (30, 0.9)])
+        .stated();
+    let (unheld_edges, _) = section(&fillet(&unheld).sets[0]);
+    let Picks::Rule {
+        terms,
+        resolved: None,
+        ..
+    } = &unheld_edges.picks
+    else {
+        panic!("expected Rule picks with no resolved set")
+    };
+    assert_eq!(
+        terms[0].rule,
+        SelectionRule::Native(cadmpeg_ir::codec_name!("f3d:operand_group"))
+    );
 
     let mut partial_group = group(0, 100, &[101, 102], EDGES);
     partial_group.selected = Some(DesignGroupSelection {

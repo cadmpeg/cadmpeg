@@ -414,3 +414,22 @@ fn direct_marker_votes_do_not_build_unused_fallback_matches() {
         Some((700_000_000, 1_100_000_000))
     );
 }
+
+#[test]
+fn compatible_marker_transform_scores_all_axis_mappings() {
+    use crate::resolved_features::grid::GridPoint;
+    use crate::resolved_features::transforms::compatible_marker_transform_candidates;
+    use std::collections::{HashMap, HashSet};
+    let markers = [(0, 0), (5, 0), (2, 7), (11, 3)];
+    let mut compatible = HashMap::<GridPoint, HashSet<GridPoint>>::new();
+    for &(u, v) in &markers {
+        let loci = markers
+            .iter()
+            .map(|&(lu, lv)| GridPoint::from((lu, -lv)))
+            .collect();
+        compatible.insert(GridPoint::from((u, v)), loci);
+    }
+    let candidates = compatible_marker_transform_candidates(&compatible);
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0].apply((2, 7)), Some((2, -7)));
+}

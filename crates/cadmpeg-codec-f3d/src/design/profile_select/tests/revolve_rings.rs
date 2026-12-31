@@ -75,9 +75,11 @@ fn bind(
         group: groups[0].id.clone(),
         profile: None,
         inferred: false,
+        axis_stored: false,
         axis: None,
         axis_sense: None,
         face_against: None,
+        elsewhere: false,
     }];
     let resolution = SketchProfileResolution {
         entities: &entities,
@@ -93,7 +95,7 @@ fn bind(
             &ProfileGeometryWork::new(),
             scan,
             &mut groups,
-            &headers,
+            &crate::design::decode::operands::face_sources::indexed_operand_headers(&headers),
             &resolution,
             (std::slice::from_ref(&scope), &mut revolutions),
         )
@@ -197,4 +199,34 @@ fn a_counted_revolve_profile_with_changed_curves_is_read_with_a_loss() {
             codes(&[F3dLossCode::FeatureProfileChangedCurveAssumed])
         )
     );
+}
+
+/// The Sketch does not hold the curve 99. The other four curves close the ring
+/// with their stored pieces.
+#[test]
+fn a_revolve_ring_that_closes_without_a_lost_curve_is_read_with_a_loss() {
+    let entries = [1, 2, 3, 4, 99].map(|id| (id, [0, 1, 1]));
+    for counted in [false, true] {
+        assert_eq!(
+            bind(rectangle(), &entries, counted),
+            (
+                Some(4),
+                true,
+                codes(&[F3dLossCode::FeatureProfileRegionIdentitiesStale])
+            ),
+            "counted {counted}"
+        );
+    }
+}
+
+/// Three sides of the rectangle do not close, and a ring of lost curves alone
+/// states nothing.
+#[test]
+fn a_revolve_ring_that_needs_a_lost_curve_stays_native() {
+    let open = rectangle()[..3].to_vec();
+    for ids in [&[1, 2, 3, 99][..], &[98, 99][..]] {
+        let entries = ids.iter().map(|id| (*id, [0, 1, 1])).collect::<Vec<_>>();
+        let (pieces, inferred, _) = bind(open.clone(), &entries, false);
+        assert_eq!((pieces, inferred), (None, false), "{ids:?}");
+    }
 }

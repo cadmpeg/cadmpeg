@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Vector arithmetic in the parameter plane and in model space.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 
@@ -13,12 +15,8 @@ pub(crate) fn cross2(origin: Uv, a: Uv, b: Uv) -> f64 {
 /// Twice the signed area of a closed polygon; positive when it runs
 /// counterclockwise.
 pub(crate) fn signed_area(points: &[Uv]) -> f64 {
-    let mut sum = 0.0;
-    for (index, point) in points.iter().enumerate() {
-        let next = points[(index + 1) % points.len()];
-        sum += point[0] * next[1] - next[0] * point[1];
-    }
-    sum
+    cadmpeg_ir::numeric::planar::polygon_area_twice(points)
+        .map_or(f64::NAN, cadmpeg_ir::scalar::FiniteReal::get)
 }
 
 pub(crate) fn midpoint(a: Uv, b: Uv) -> Uv {
@@ -81,4 +79,29 @@ pub(crate) fn angle(a: Vector3, b: Vector3) -> f64 {
         return 0.0;
     }
     sin.portable_atan2(cos)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::signed_area;
+
+    #[test]
+    fn signed_area_keeps_precision_far_from_origin() {
+        let origin = 1.0e7_f64;
+        let side = 1.0e-3_f64;
+        let mut square = [
+            [origin, origin],
+            [origin + side, origin],
+            [origin + side, origin + side],
+            [origin, origin + side],
+        ];
+        let area = signed_area(&square);
+        assert!(area > 0.0 && (area - 2.0e-6).abs() < 1.0e-9, "got {area}");
+        square.reverse();
+        let reversed = signed_area(&square);
+        assert!(
+            reversed < 0.0 && (reversed + 2.0e-6).abs() < 1.0e-9,
+            "got {reversed}"
+        );
+    }
 }

@@ -8,11 +8,11 @@
 
 use super::super::curve_uses::{agreed_range, AgreedRange};
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
-use cadmpeg_ir::eval::decode::{curve_point_solved, outer_refusal};
+use cadmpeg_ir::eval::decode::{curve_point, outer_refusal};
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector};
 use std::collections::BTreeMap;
 
 /// A Type 502 list and the position of the vertex in it.
@@ -29,7 +29,33 @@ pub(super) struct VertexGaps {
     edges: Vec<EdgeReach>,
 }
 
+pub(super) struct GapCheckpoint {
+    edges: usize,
+    gaps: Vec<(VertexKey, Option<f64>)>,
+}
+
 impl VertexGaps {
+    pub(super) fn begin_face(&self) -> GapCheckpoint {
+        GapCheckpoint {
+            edges: self.edges.len(),
+            gaps: Vec::new(),
+        }
+    }
+
+    pub(super) fn rollback(&mut self, checkpoint: GapCheckpoint) {
+        self.edges.truncate(checkpoint.edges);
+        for (key, previous) in checkpoint.gaps.into_iter().rev() {
+            match previous {
+                Some(value) => {
+                    self.gaps.insert(key, value);
+                }
+                None => {
+                    self.gaps.remove(&key);
+                }
+            }
+        }
+    }
+
     /// The range of an edge on its curve, with the distances of its vertices
     /// from the two ends. A range that meets both vertices comes first. The
     /// range that does not meet them must be the only one on the curve.
@@ -40,6 +66,7 @@ impl VertexGaps {
         ranges: impl Fn() -> I,
         vertices: [(VertexKey, Point3); 2],
         resolution: f64,
+        checkpoint: &mut GapCheckpoint,
     ) -> Result<AgreedRange<()>, ResourceLimit> {
         let points = vertices.map(|(_, point)| point);
         let meeting = ranges().map(|range| (range, Some(points), ()));
@@ -55,7 +82,7 @@ impl VertexGaps {
         };
         let point_at = |parameter: f64| -> Result<Option<Point3>, ResourceLimit> {
             Ok(
-                finite_or_refusal(outer_refusal(curve_point_solved(ctx, geometry, parameter))?)?
+                finite_or_refusal(outer_refusal(curve_point(ctx, geometry, parameter))?)?
                     .map(FinitePoint3::get),
             )
         };
@@ -73,8 +100,11 @@ impl VertexGaps {
             (end_key, curve_end.distance(end_point)),
         ] {
             if gap > resolution {
-                let widest = self.gaps.entry(key).or_insert(gap);
-                *widest = widest.max(gap);
+                let previous = self.gaps.get(&key).copied();
+                if previous.is_none_or(|widest| gap > widest) {
+                    checkpoint.gaps.push((key, previous));
+                    self.gaps.insert(key, gap);
+                }
             }
         }
         let far_point = if start_key == end_key {

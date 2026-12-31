@@ -9,20 +9,21 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::Revolve;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions, SymmetricMeasure};
-use cadmpeg_ir::design::selection::Picks;
+use cadmpeg_ir::design::selection::{Members, NativeOwner, PickTarget, Picked, Picks};
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::scalar::{Angle, NonZeroAngle};
 use cadmpeg_ir::Exactness;
 
 use super::body::{output, Source};
-use super::extrude::{body_form, plane, profile, profile_place, targets};
+use super::extrude::{
+    body_form, charge_unconfirmed_work_plane, profile, profile_place, targets, travel_plane,
+};
 use super::read::Read;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::feature::path_features::{
     DesignRevolveConstruction, DesignRevolveTravel,
 };
 use cadmpeg_f3d_native::records::feature::swept_selection::DesignAxisSense;
-use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const TARGET: &str = "the target of the extent";
@@ -38,24 +39,37 @@ pub(super) fn revolve(
     let selected = source.scope.swept_selection.as_ref();
     let axis = selected.and_then(|selected| selected.axis.clone());
     let sense = selected.and_then(|selected| selected.axis_sense);
+    let lost_line = selected.is_some_and(|selected| selected.axis_stored);
     let mut native_options = NativeOptions::new();
     match &axis {
         None => source.unstated("the axis"),
         Some(value) => {
+            if lost_line {
+                assume_line(&mut line, value, source);
+            }
             line.reversed = opposes(&line, value, source.read).then_some(true);
             if !stored.turns_full() {
-                let exactness = match sense {
-                    Some(_) => Exactness::Inferred,
-                    None => Exactness::Derived,
+                let exactness = if sense.is_some() || lost_line {
+                    Exactness::Inferred
+                } else {
+                    Exactness::Derived
                 };
-                source.mark("value.axis.resolved.direction", exactness);
+                if !lost_line {
+                    source.mark("value.axis.resolved.direction", exactness);
+                }
                 if line.reversed.is_some() {
                     source.mark("value.axis.inputs.0.reversed", exactness);
                 }
             }
+            if lost_line && stored.turns_full() && line.reversed.is_some() {
+                source.mark("value.axis.inputs.0.reversed", Exactness::Inferred);
+            }
             if let Some(sense) = sense {
                 assume_sense(sense, stored, source);
-                if let Some(against) = stored.starts_against() {
+                let against = stored
+                    .starts_against()
+                    .filter(|_| sense != DesignAxisSense::NewBody);
+                if let Some(against) = against {
                     native_options.insert(
                         cadmpeg_ir::codec_name!("f3d:turns_against_normal"),
                         NativeOption::Bool(Dimension::Literal(against)),
@@ -79,6 +93,55 @@ pub(super) fn revolve(
     }))
 }
 
+/// Charge the axis that is the line that its selection stores. A native pick in a
+/// Sketch then names the only line of the Sketch on that line.
+fn assume_line(line: &mut ConstructionInput, axis: &AxisValue, source: &mut Source<'_>) {
+    source.mark("value.axis.resolved", Exactness::Inferred);
+    let named = match sole_pick(line).map(|pick| &pick.target) {
+        Some(PickTarget::Native {
+            within: Some(NativeOwner::Sketch(sketch)),
+        }) => source.read.sole_line_on(sketch, axis),
+        _ => None,
+    };
+    let cause = match sole_pick(line).map(|pick| &pick.target) {
+        None | Some(PickTarget::Native { .. }) => "the axis selection identifies no line",
+        Some(_) => {
+            "the entity that the axis selection names does not state the line that the selection stores"
+        }
+    };
+    let mut pick = "";
+    if let (Some(entity), Some(InputReference::Picks(selection))) = (named, &mut line.reference) {
+        if let Picks::Named(picks) = &selection.picks {
+            let picks = picks.as_slice().iter().map(|pick| Picked {
+                target: PickTarget::SketchEntity(entity.clone()),
+                ..pick.clone()
+            });
+            if let Ok(members) = Members::new(picks.collect()) {
+                selection.picks = Picks::Named(members);
+                source.mark("value.axis.inputs.0.reference", Exactness::Inferred);
+                pick = ", and its pick names the only line of the Sketch on that line";
+            }
+        }
+    }
+    source.assume(
+        F3dLossCode::FeatureRevolveAxisStoredLineAssumed,
+        format_args!("{cause}, so the axis is the line that the selection stores{pick} (DR-1041)"),
+    );
+}
+
+fn sole_pick(line: &ConstructionInput) -> Option<&Picked> {
+    let Some(InputReference::Picks(selection)) = &line.reference else {
+        return None;
+    };
+    let Picks::Named(picks) = &selection.picks else {
+        return None;
+    };
+    let [pick] = picks.as_slice() else {
+        return None;
+    };
+    Some(pick)
+}
+
 fn assume_sense(
     sense: DesignAxisSense,
     stored: &DesignRevolveConstruction,
@@ -92,6 +155,14 @@ fn assume_sense(
             "the side of the axis with most of the curves of the profile sketch"
         }
         DesignAxisSense::SelectedLine => "the direction of the selected line",
+        DesignAxisSense::NewBody => {
+            source.mark("value.axis.resolved", Exactness::Inferred);
+            source.assume(
+                F3dLossCode::FeatureRevolveAxisTransitionAssumed,
+                "the axis selection resolves to no line, so the axis is the one about which each face of the new body turns (DR-4294)",
+            );
+            return;
+        }
     };
     let start = stored.starts_against().map(|against| {
         let toward = if against { "against" } else { "toward" };
@@ -120,17 +191,19 @@ fn assume_sense(
 
 fn opposes(line: &ConstructionInput, axis: &AxisValue, read: &Read<'_>) -> bool {
     const EPS_AXIS_OPPOSED: f64 = 1e-9;
-    let Some(InputReference::Picks(selection)) = &line.reference else {
+    let Some(pick) = sole_pick(line) else {
         return false;
     };
-    let Picks::Named(picks) = &selection.picks else {
-        return false;
-    };
-    let [pick] = picks.as_slice() else {
-        return false;
-    };
-    read.line_direction(pick)
-        .is_some_and(|along| along.dot(*axis.direction.as_raw()) <= EPS_AXIS_OPPOSED - 1.0)
+    let along = read
+        .line_direction(pick)
+        .or_else(|| read.datum_direction(pick));
+    along.is_some_and(|along| {
+        crate::design::face_resolve::parallel_vectors(
+            along,
+            *axis.direction.as_raw(),
+            EPS_AXIS_OPPOSED,
+        ) == Some(cadmpeg_ir::topology::Sense::Reversed)
+    })
 }
 
 fn span(
@@ -177,7 +250,9 @@ fn span(
                     ),
                 ] {
                     let group = source.read.group_at(source.scope, record);
-                    assume_work_plane(group, source);
+                    if let Some(group) = group {
+                        charge_unconfirmed_work_plane(group, TARGET, source);
+                    }
                     let selection = source.members(group, TARGET);
                     native_options.insert(key, NativeOption::Selection(selection));
                 }
@@ -188,25 +263,9 @@ fn span(
     Span::between(start, end)
 }
 
-fn assume_work_plane(group: Option<&DesignConstructionOperandGroup>, source: &mut Source<'_>) {
-    let work_plane = group
-        .and_then(|group| group.members().first())
-        .and_then(|member| source.read.named_work_plane(source.scope, member.value));
-    if let Some(work_plane) = work_plane {
-        source.assume(
-            F3dLossCode::FeatureRevolvePlaneWorkPlaneAssumed,
-            format_args!(
-                "the target plane is read from work plane scope {}, which the identity of its selection names (DR-400)",
-                work_plane.record_index
-            ),
-        );
-    }
-}
-
 fn target(record: u32, source: &mut Source<'_>) -> Limit<Angle> {
     let group = source.read.group_at(source.scope, record);
-    if let Some(plane) = group.and_then(|group| plane(group, TARGET, source)) {
-        assume_work_plane(group, source);
+    if let Some(plane) = group.and_then(|group| travel_plane(group, TARGET, source)) {
         return Limit::ToPlane(plane);
     }
     Limit::ToGeometry {

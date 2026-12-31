@@ -5,13 +5,15 @@
 //! loss accounting, neutral-model admissibility, source metadata, generic
 //! vector/range helpers, and the metadata/geometry/container report builders.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::unique_index;
 use cadmpeg_core::text::NamedCount;
 
 use cadmpeg_core::decode::ArenaClass;
 use cadmpeg_core::dialect::DialectMatch;
 use cadmpeg_ir::codec::DecodeBody;
-use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::edge_range::conic_angle_within;
 use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
@@ -23,11 +25,12 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{FaceId, UnknownId};
 use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::units::FinitePoint2;
-use cadmpeg_ir::unknown::UnknownRecord;
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::Exactness;
+use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::SourceObjectAssociation;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -224,28 +227,6 @@ enum Carrier<'a> {
     Surface(&'a str),
 }
 
-#[derive(Default)]
-struct ResolvedCarriers<'a> {
-    curves: HashSet<&'a str>,
-    surfaces: HashSet<&'a str>,
-}
-
-impl<'a> ResolvedCarriers<'a> {
-    fn contains(&self, carrier: Carrier<'_>) -> bool {
-        match carrier {
-            Carrier::Curve(id) => self.curves.contains(id),
-            Carrier::Surface(id) => self.surfaces.contains(id),
-        }
-    }
-
-    fn insert(&mut self, carrier: Carrier<'a>) -> bool {
-        match carrier {
-            Carrier::Curve(id) => self.curves.insert(id),
-            Carrier::Surface(id) => self.surfaces.insert(id),
-        }
-    }
-}
-
 fn surface_construction_reads(
     definition: &ProceduralSurfaceDefinition,
 ) -> Option<Vec<Carrier<'_>>> {
@@ -310,15 +291,15 @@ fn unique_owners<'a, K: Eq + std::hash::Hash>(
     )
 }
 
-fn resolved_carriers(ir: &CadIr) -> ResolvedCarriers<'_> {
-    let mut resolved = ResolvedCarriers::default();
+fn resolved_carriers(ir: &CadIr) -> HashSet<Carrier<'_>> {
+    let mut resolved = HashSet::new();
     for curve in &ir.geometry.curves {
         if !matches!(
             curve.geometry,
             CurveGeometry::Solved(SolvedCurveGeometry::Unknown { .. })
                 | CurveGeometry::Procedural { .. }
         ) {
-            resolved.curves.insert(curve.id.as_str());
+            resolved.insert(Carrier::Curve(curve.id.as_str()));
         }
     }
     for surface in &ir.geometry.surfaces {
@@ -327,7 +308,7 @@ fn resolved_carriers(ir: &CadIr) -> ResolvedCarriers<'_> {
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
                 | SurfaceGeometry::Procedural { .. }
         ) {
-            resolved.surfaces.insert(surface.id.as_str());
+            resolved.insert(Carrier::Surface(surface.id.as_str()));
         }
     }
     let surface_owners = unique_owners(ir.geometry.surfaces.iter().map(|surface| {
@@ -363,9 +344,9 @@ fn resolved_carriers(ir: &CadIr) -> ResolvedCarriers<'_> {
     let mut ready = Vec::new();
     for (index, (owner, reads)) in constructions.iter().enumerate() {
         let mut pending = false;
-        for &read in reads {
+        for read in reads {
             if !resolved.contains(read) {
-                waiting.entry(read).or_default().push(index);
+                waiting.entry(*read).or_default().push(index);
                 pending = true;
             }
         }
@@ -379,7 +360,7 @@ fn resolved_carriers(ir: &CadIr) -> ResolvedCarriers<'_> {
         }
         for index in waiting.remove(&carrier).into_iter().flatten() {
             let (owner, reads) = &constructions[index];
-            if reads.iter().all(|read| resolved.contains(*read)) {
+            if reads.iter().all(|read| resolved.contains(read)) {
                 ready.push(*owner);
             }
         }
@@ -388,22 +369,13 @@ fn resolved_carriers(ir: &CadIr) -> ResolvedCarriers<'_> {
 }
 
 fn unresolved_carrier_ids(ir: &CadIr) -> (Vec<&str>, Vec<&str>) {
-    let ResolvedCarriers {
-        curves: resolved_curves,
-        surfaces: resolved_surfaces,
-    } = resolved_carriers(ir);
+    let resolved = resolved_carriers(ir);
     let curves = ir
         .geometry
         .curves
         .iter()
-        .filter(|curve| {
-            matches!(
-                curve.geometry,
-                CurveGeometry::Solved(SolvedCurveGeometry::Unknown { .. })
-                    | CurveGeometry::Procedural { .. }
-            ) && !resolved_curves.contains(curve.id.as_str())
-        })
         .map(|curve| curve.id.as_str())
+        .filter(|id| !resolved.contains(&Carrier::Curve(id)))
         .chain(
             ir.geometry
                 .edges
@@ -416,14 +388,8 @@ fn unresolved_carrier_ids(ir: &CadIr) -> (Vec<&str>, Vec<&str>) {
         .geometry
         .surfaces
         .iter()
-        .filter(|surface| {
-            matches!(
-                surface.geometry,
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
-                    | SurfaceGeometry::Procedural { .. }
-            ) && !resolved_surfaces.contains(surface.id.as_str())
-        })
         .map(|surface| surface.id.as_str())
+        .filter(|id| !resolved.contains(&Carrier::Surface(id)))
         .collect::<Vec<_>>();
     (curves, surfaces)
 }
@@ -616,18 +582,29 @@ pub(crate) struct TypedCounts {
 
 impl TypedCounts {
     pub(crate) fn record(&mut self, g: &SurfaceGeometry) {
-        match g {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_)) => self.plane += 1,
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(_)) => self.cylinder += 1,
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(_)) => self.cone += 1,
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(_)) => self.sphere += 1,
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(_)) => self.torus += 1,
-            _ => {}
+        let slot = match g {
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_)) => &mut self.plane,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(_)) => &mut self.cylinder,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(_)) => &mut self.cone,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(_)) => &mut self.sphere,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(_)) => &mut self.torus,
+            _ => return,
+        };
+        if let Some(next) = slot.checked_add(1) {
+            *slot = next;
         }
     }
 
     pub(crate) fn total(&self) -> usize {
-        self.plane + self.cylinder + self.cone + self.sphere + self.torus
+        [
+            self.plane,
+            self.cylinder,
+            self.cone,
+            self.sphere,
+            self.torus,
+        ]
+        .into_iter()
+        .sum()
     }
 }
 
@@ -794,12 +771,16 @@ pub(crate) fn build_geometry_report(
             scan.census.fbb_face_rows, scan.census.fbb_runs,
         )));
     }
-    let withheld_face_rows = scan.census.fbb_face_rows
-        - scan
-            .census
-            .fbb_face_rows
-            .min(report_counts.admitted_standard_face_rows);
-    if topology_failure.is_none() && scan.census.fbb_runs > 1 && withheld_face_rows > 0 {
+    let withheld_face_rows = scan
+        .census
+        .fbb_face_rows
+        .checked_sub(report_counts.admitted_standard_face_rows)
+        .filter(|&count| count > 0);
+    if let (None, true, Some(withheld_face_rows)) = (
+        topology_failure,
+        scan.census.fbb_runs > 1,
+        withheld_face_rows,
+    ) {
         losses.push(CatiaLossCode::TopologyFbbRowsWithheld.note(format!(
             "{withheld_face_rows} candidate FBB face row(s) in {} marker group(s) were not \
              admitted to the standard topology population; only {} row(s) have a source-closed \
@@ -820,8 +801,8 @@ pub(crate) fn build_geometry_report(
         .total()
         .checked_add(plane_faces)
         .and_then(|decoded| analytic_record_count.checked_sub(decoded))
-        .unwrap_or(0);
-    if invalid_analytic > 0 {
+        .filter(|&count| count > 0);
+    if let Some(invalid_analytic) = invalid_analytic {
         losses.push(CatiaLossCode::GeometryAnalyticPayloadInvalid.note(format!(
             "{invalid_analytic} analytic surface record(s) had a non-finite or out-of-range \
              inline payload and were not decoded."
@@ -922,7 +903,10 @@ pub(crate) fn preserve_raw_payload(
     id: UnknownId,
 ) -> Result<usize, cadmpeg_core::CodecError> {
     unknowns.push(retained_payload(ctx, annotations, scan, variant, id)?);
-    Ok(unknowns.len() - 1)
+    unknowns
+        .len()
+        .checked_sub(1)
+        .ok_or_else(|| cadmpeg_core::CodecError::malformed("CATIA unknown payload list is empty"))
 }
 
 pub(crate) fn link_payload_carriers(
@@ -1079,9 +1063,9 @@ mod route_tests {
     };
     use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId, UnknownId};
     use cadmpeg_ir::math::{Point2, Point3, Vector3};
-    use cadmpeg_ir::units::FinitePoint2;
+    use cadmpeg_ir::scalar::FinitePoint2;
 
-    use cadmpeg_ir::unknown::UnknownRecord;
+    use cadmpeg_ir::native::unknown::UnknownRecord;
 
     #[test]
     fn rational_pcurve_arc_preserves_tiny_nonzero_sweep() {
