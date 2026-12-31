@@ -1273,7 +1273,7 @@ fn a_nested_override_moves_the_part_in_one_use_of_a_subassembly() {
         .iter()
         .map(|row| {
             let min = row.bbox().measured().expect("measured").value().min.get();
-            [min.x, min.y, min.z].map(|value| value.round())
+            [min.x, min.y, min.z].map(f64::round)
         })
         .collect::<Vec<_>>();
     corners.sort_by(|a, b| a.partial_cmp(b).expect("finite corners"));
