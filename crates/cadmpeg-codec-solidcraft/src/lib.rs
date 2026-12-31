@@ -138,6 +138,7 @@ impl EncoderBackend for SolidcraftCodec {
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = true;
     const EDIT_SUPPORT: EditSupport = EditSupport::VerifiedHistory;
+    const APPLIES_DEACTIVATION: bool = true;
     type Target = Catalog;
     const TARGET: Catalog = cadmpeg_ir::write_catalog!(dialect::TARGETS, Some(0));
 
@@ -158,6 +159,7 @@ impl EncoderBackend for SolidcraftEncoder {
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = true;
     const EDIT_SUPPORT: EditSupport = EditSupport::VerifiedHistory;
+    const APPLIES_DEACTIVATION: bool = true;
     type Target = Catalog;
     const TARGET: Catalog = cadmpeg_ir::write_catalog!(dialect::TARGETS, Some(0));
 

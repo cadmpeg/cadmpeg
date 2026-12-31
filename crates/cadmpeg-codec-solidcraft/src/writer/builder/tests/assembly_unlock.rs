@@ -5,6 +5,7 @@ use super::*;
 use crate::test_support::{solidcraft_cli, without_assumed_joints};
 use crate::writer::import::test_step_exporter;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+use cadmpeg_ir::codec::write::Encoder;
 use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::design::container::{OrderedKind, UnorderedKind};
 use cadmpeg_ir::design::names::NativeName;

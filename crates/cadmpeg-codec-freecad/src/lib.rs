@@ -1677,6 +1677,7 @@ impl EncoderBackend for FcstdCodec {
     const REUSES_SOURCE: bool = true;
     const EDIT_SUPPORT: EditSupport = EditSupport::UnverifiedHistory;
     const COMPARES_UNEDITED: bool = false;
+    const APPLIES_DEACTIVATION: bool = true;
     type Target = Catalog;
     const TARGET: Catalog =
         cadmpeg_ir::write_catalog!(dialect::TARGETS, None).with_replay_rows(dialect::REPLAY_ROWS);
