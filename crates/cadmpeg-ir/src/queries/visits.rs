@@ -466,7 +466,7 @@ impl Visit for Ids<'_> {
     }
 }
 
-fn ids_of<T: Nodes>(value: &mut T) -> Vec<String> {
+pub(crate) fn ids_of<T: Nodes>(value: &mut T) -> Vec<String> {
     let mut found = Vec::new();
     value.nodes(&mut Ids(&mut found));
     // The id grammar `<format>:<scope>:<kind>#<key>` (§2.2): a state-local

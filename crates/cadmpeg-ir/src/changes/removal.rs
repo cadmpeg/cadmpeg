@@ -20,7 +20,6 @@ use crate::design::evaluation::{StateBase, StateContent, StateDelta};
 use crate::design::feature::FeatureOperation;
 use crate::design::ids::FeatureId;
 use crate::design::ids::{ContainerId, EvaluationId};
-use crate::design::names::TopoName;
 use crate::design::ops::assembly::{creating_features, Namer};
 use crate::design::refs::{Evaluated, Member, Position, StateRef};
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
@@ -32,7 +31,9 @@ use crate::queries::entities::{compose, ids};
 use crate::queries::history::{currents, ContainerOrder, DependencyNode, Graph, History, Step};
 use crate::queries::history::{visit_owned_by_features, MemberOwner};
 use crate::queries::listed::ListedBodies;
-use crate::queries::visits::{clear_resolved, names_deleted, re_anchor, retarget, targets, Target};
+use crate::queries::visits::{
+    clear_resolved, ids_of, names_deleted, re_anchor, retarget, targets, Target,
+};
 use crate::queries::{malformed, EditError};
 use crate::schema::ArenaRecord;
 use crate::CadIr;
@@ -632,9 +633,9 @@ impl CadIr {
         each_arena(self, &mut visit);
         let none = BTreeSet::new();
         for (entity, entry) in self.design.names.entries() {
-            let named = (entity.clone(), entry.clone());
+            let mut named = (entity.clone(), entry.clone());
             if names_deleted(&named, gone, &none) {
-                visit.found.insert(entity.as_str().to_owned());
+                visit.found.extend(ids_of(&mut named.0).pop());
             }
         }
         visit.found.into_iter().collect()

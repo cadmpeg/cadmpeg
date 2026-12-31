@@ -133,7 +133,7 @@ impl CadIr {
             .iter()
             .map(|parameter| parameter.as_str().to_owned())
             .collect();
-        let dirty = self.dirty_process_parameters(history, &design)?;
+        let dirty = self.dirty_process_parameters(&design)?;
         self.recompute_process_values(&dirty);
         let named: BTreeSet<String> = dirty
             .iter()
@@ -171,7 +171,6 @@ impl CadIr {
 
     fn dirty_process_parameters(
         &self,
-        history: &History,
         design: &BTreeSet<String>,
     ) -> Result<BTreeSet<ProcessParameterId>, EditError> {
         let mut mentions = Vec::with_capacity(self.process.parameters.len());
@@ -287,7 +286,7 @@ impl CadIr {
         all(&mut process.programs, named)
     }
 
-    fn process_reads(&self, history: &History) -> Result<BTreeMap<String, Vec<Reads>>, EditError> {
+    fn process_reads(&self) -> Result<BTreeMap<String, Vec<Reads>>, EditError> {
         let mut found: BTreeMap<String, Vec<Reads>> = BTreeMap::new();
         macro_rules! read {
             ($($arena:ident),*) => {
@@ -338,7 +337,7 @@ impl CadIr {
         };
         let setups = first_by(&self.process.setups, |record| &record.id, |_, r| r);
         let order = Order::new(self, &machining.operations);
-        let reads = self.process_reads(history)?;
+        let reads = self.process_reads()?;
         let scope_of = |setup: Option<&SetupId>| {
             setup
                 .and_then(|setup| setups.get(setup))
