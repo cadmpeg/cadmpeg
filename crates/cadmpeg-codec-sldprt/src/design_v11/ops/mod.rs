@@ -9,6 +9,7 @@ mod body_move;
 mod chamfer_witness;
 pub(super) mod datum;
 pub(super) mod dimensions;
+mod draft_points;
 mod draft_witness;
 mod dressup;
 mod extrude;

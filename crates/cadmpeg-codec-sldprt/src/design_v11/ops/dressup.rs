@@ -983,7 +983,11 @@ fn measured_side(reader: &Reader<'_>, setback: &str, hops: &[Vec<u32>]) -> Optio
     let measured = context.read.measured(reader.record, setback);
     let sides = measured
         .iter()
-        .map(|&(start, end)| reference_side([holds(first, start, end), holds(second, start, end)]));
+        .filter(|length| length.spans_value())
+        .map(|length| {
+            let holds = |list| holds(list, length.start, length.end);
+            reference_side([holds(first), holds(second)])
+        });
     sole::unanimous(sides).flatten()
 }
 

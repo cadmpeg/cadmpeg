@@ -140,6 +140,7 @@ pub(crate) struct ExactProfiles {
     /// The parameters of `Contents/Config-N` outside the feature objects, each with its length.
     pub(crate) loose_parameters: Vec<(String, f64)>,
     pub(crate) measured_lengths: HashMap<String, Vec<super::setbacks::MeasuredLength>>,
+    pub(crate) draft_points: HashMap<String, Vec<super::setbacks::DraftPoints>>,
 }
 
 /// The items in `span`, where `before` tells whether an item stands before an offset.
@@ -177,6 +178,10 @@ impl ExactProfiles {
         let read = self.walks.iter();
         read.map(|(lane, walk)| (lane.clone(), of(walk).clone()))
             .collect()
+    }
+
+    pub(crate) fn draft_points(&self, lane: &str) -> &[super::setbacks::DraftPoints] {
+        self.draft_points.get(lane).map_or(&[], Vec::as_slice)
     }
 
     pub(crate) fn measured_lengths(&self, lane: &str) -> &[super::setbacks::MeasuredLength] {

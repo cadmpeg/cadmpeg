@@ -3888,6 +3888,66 @@ pub(crate) mod extrusion_depth_dimension_travel {
     pub(crate) const DIRECTION: usize = 105;
 }
 
+/// Byte offsets for the `extrusion_displayed_dimension_points` record.
+///
+/// Spec §2. Record length 188 B.
+///
+/// ```text
+/// Offsets from the f64 value of the dimension. The points are in model coordinates, in metres.
+/// ```
+pub(crate) mod extrusion_displayed_dimension_points {
+    /// Offset of `value` (`f64`, little-endian). Spec §2.
+    #[cfg(test)]
+    pub(crate) const VALUE: usize = 0;
+    /// Offset of `zero_after_value` (`u8`). Spec §2.
+    pub(crate) const ZERO_AFTER_VALUE: usize = 8;
+    /// Offset of `handle` (`u16`, little-endian). Spec §2.
+    #[cfg(test)]
+    pub(crate) const HANDLE: usize = 9;
+    /// Offset of `display_flag` (`u8`). Spec §2.
+    pub(crate) const DISPLAY_FLAG: usize = 35;
+    /// Offset of `display_scale` (`f64[2]`, little-endian). Spec §2.
+    pub(crate) const DISPLAY_SCALE: usize = 36;
+    /// Offset of `names` (`bytes[8]`). Spec §2.
+    pub(crate) const NAMES: usize = 60;
+    /// Offset of `repeated_flag` (`u8`). Spec §2.
+    pub(crate) const REPEATED_FLAG: usize = 73;
+    /// Offset of `repeated_scale` (`f64[2]`, little-endian). Spec §2.
+    pub(crate) const REPEATED_SCALE: usize = 74;
+    /// Offset of `more_names` (`bytes[12]`). Spec §2.
+    pub(crate) const MORE_NAMES: usize = 104;
+    /// Offset of `zero_before_points` (`bytes[18]`). Spec §2.
+    pub(crate) const ZERO_BEFORE_POINTS: usize = 122;
+    /// Offset of `start_point` (`f64[3]`, little-endian). Spec §2.
+    pub(crate) const START_POINT: usize = 140;
+    /// Offset of `end_point` (`f64[3]`, little-endian). Spec §2.
+    pub(crate) const END_POINT: usize = 164;
+}
+
+/// Byte offsets for the `extrusion_draft_dimension_points` record.
+///
+/// Spec §2. Record length 103 B.
+///
+/// ```text
+/// Offsets from the f64 value of the draft dimension. The points are in model coordinates, in metres.
+/// ```
+pub(crate) mod extrusion_draft_dimension_points {
+    /// Offset of `value` (`f64`, little-endian). Spec §2.
+    pub(crate) const VALUE: usize = 0;
+    /// Offset of `trailer_zero_prefix` (`bytes[3]`). Spec §2.
+    pub(crate) const TRAILER_ZERO_PREFIX: usize = 8;
+    /// Offset of `object_id` (`u32`, little-endian). Spec §2.
+    pub(crate) const OBJECT_ID: usize = 11;
+    /// Offset of `zero_before_points` (`bytes[16]`). Spec §2.
+    pub(crate) const ZERO_BEFORE_POINTS: usize = 15;
+    /// Offset of `travel_point` (`f64[3]`, little-endian). Spec §2.
+    pub(crate) const TRAVEL_POINT: usize = 31;
+    /// Offset of `wall_point` (`f64[3]`, little-endian). Spec §2.
+    pub(crate) const WALL_POINT: usize = 55;
+    /// Offset of `profile_point` (`f64[3]`, little-endian). Spec §2.
+    pub(crate) const PROFILE_POINT: usize = 79;
+}
+
 /// Byte offsets for the `extrusion_vertex_point_tail` record.
 ///
 /// Spec §2. Record length 8 B.
