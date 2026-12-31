@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve};
@@ -294,19 +295,15 @@ pub(crate) fn decode_proxy_graphics(
             emit.summary.malformed = true;
             break;
         };
-        if chunk_size < 8 {
-            emit.summary.malformed = true;
-            break;
-        }
-        let Some(chunk_end) = offset.checked_add(chunk_size) else {
+        let Some(payload_len) = chunk_size.checked_sub(8) else {
             emit.summary.malformed = true;
             break;
         };
-        let Some(payload_start) = offset.checked_add(8) else {
+        let Some(mut chunk_end) = offset.checked_add(8) else {
             emit.summary.malformed = true;
             break;
         };
-        let Some(payload) = preview.get(payload_start..chunk_end) else {
+        let Some(payload) = take_at(preview, &mut chunk_end, payload_len) else {
             emit.summary.malformed = true;
             break;
         };

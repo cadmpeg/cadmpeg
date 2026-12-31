@@ -10,6 +10,7 @@ use cadmpeg_container::property_set::{
     DOCUMENT_SUMMARY_INFORMATION, PID_CODE_PAGE, PID_DICTIONARY, SUMMARY_INFORMATION,
     USER_DEFINED_PROPERTIES,
 };
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 use cadmpeg_core::CodecError;
 use serde::Serialize;
@@ -80,12 +81,10 @@ pub fn scrub_with_policy(
             }
             let mut offset = 0_usize;
             for chunk in snapshot.stream_chunks(stream)? {
-                let end = offset
-                    .checked_add(chunk.window().len())
+                let stored = take_at(&patched, &mut offset, chunk.window().len())
                     .ok_or_else(|| CodecError::malformed("scrub stream chunk offset overflow"))?;
-                cadmpeg_core::bytes::overwrite(&mut output, chunk.start(), &patched[offset..end])
+                cadmpeg_core::bytes::overwrite(&mut output, chunk.start(), stored)
                     .map_err(|_| CodecError::malformed("scrub stream chunk offset overflow"))?;
-                offset = end;
             }
             continue;
         }

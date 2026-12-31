@@ -370,11 +370,15 @@ impl Patcher<'_> {
         self.renames.extend(renames);
         name.as_str()
             .clone_into(&mut self.native.feature_histories[history].features[at].name);
-        self.rename_references(&feature.id, &old, name.as_str());
-        Ok(())
+        self.rename_references(&feature.id, &old, name.as_str())
     }
 
-    fn rename_references(&mut self, feature: &FeatureId, old: &str, new: &str) {
+    fn rename_references(
+        &mut self,
+        feature: &FeatureId,
+        old: &str,
+        new: &str,
+    ) -> Result<(), Unwritable> {
         let stored = self.stored;
         let owner = ParameterOwner::Feature(feature.clone());
         let owned = stored
@@ -453,7 +457,9 @@ impl Patcher<'_> {
                     Some((name.text.into_owned(), renamed))
                 })
                 .collect::<HashMap<_, _>>();
-            if let Some(rewritten) = rewrite_parameter_expression(text, &aliases) {
+            if let Some(rewritten) =
+                rewrite_parameter_expression(text, &aliases).map_err(|error| error.to_string())?
+            {
                 *text = rewritten;
             }
             let replayed = self.replayed.design.parameters.get_mut(i);
@@ -462,13 +468,16 @@ impl Patcher<'_> {
             {
                 for token in tokens {
                     if let ExpressionToken::Text(text) = token {
-                        if let Some(rewritten) = rewrite_parameter_expression(text, &aliases) {
+                        if let Some(rewritten) = rewrite_parameter_expression(text, &aliases)
+                            .map_err(|error| error.to_string())?
+                        {
                             *text = rewritten;
                         }
                     }
                 }
             }
         }
+        Ok(())
     }
 
     pub(super) fn write_suppressed(

@@ -6,6 +6,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use std::f64::consts::TAU;
 
 use cadmpeg_core::convert::{f32_from_f64, f64_from_index};
@@ -418,14 +419,10 @@ pub(in crate::hsf) fn decode_poly_polyline_points_3d(
             3 => prim_cap,
             _ => 0,
         };
-        let Some(end) = offset.checked_add(count) else {
-            return Ok(None);
-        };
-        let Some(slice) = leftovers.get(offset..end) else {
+        let Some(slice) = take_at(leftovers, &mut offset, count) else {
             return Ok(None);
         };
         axis_slices[axis_idx] = slice;
-        offset = end;
     }
     let mut val_iter = values.into_iter();
     let parts = lengths.len();

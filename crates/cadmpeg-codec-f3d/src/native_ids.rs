@@ -354,7 +354,10 @@ fn rename_fields(
                         Cow::Borrowed(held)
                     };
                     if let Some(renamed) = scope(&held) {
-                        push_json_str(out.replace(start..at), &renamed);
+                        push_json_str(
+                            out.replace(start..at).map_err(CodecError::malformed)?,
+                            &renamed,
+                        );
                     }
                 }
             }
@@ -433,7 +436,10 @@ fn rename_full(
                     _ => None,
                 };
                 if let Some(renamed) = renamed {
-                    push_json_str(out.replace(start..at), &renamed);
+                    push_json_str(
+                        out.replace(start..at).map_err(CodecError::malformed)?,
+                        &renamed,
+                    );
                 }
             }
             _ => {}

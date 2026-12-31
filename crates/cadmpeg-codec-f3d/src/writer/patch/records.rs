@@ -38,9 +38,7 @@ fn payload_at<'a>(
     len: usize,
     field: &str,
 ) -> Result<&'a mut [u8], CodecError> {
-    usize::try_from(offset)
-        .map_err(|_| cadmpeg_core::bytes::RangeError::AddressSpace)
-        .and_then(|start| cadmpeg_core::bytes::slot_mut(bytes, start, len))
+    cadmpeg_core::bytes::slot_mut_at(bytes, offset, len)
         .map_err(|_| CodecError::malformed(format_args!("{field} is outside its stream")))
 }
 
@@ -376,25 +374,20 @@ fn patch_sketch_nurbs(
         .ok_or_else(|| CodecError::Malformed("sketch NURBS payload has no form".into()))?;
     let oob = || CodecError::Malformed("sketch NURBS arrays extend beyond BulkStream".into());
     let array_at = |prev: usize, len: usize| prev.checked_add(len)?.checked_add(12);
-    let fit_at = shift.checked_add(members.fit_tolerance).ok_or_else(oob)?;
-    let knots_at = array_at(shift, members.knots).ok_or_else(oob)?;
+    let knots_at = array_at(0, members.knots).ok_or_else(oob)?;
     let knots_len = knots.len().checked_mul(8).ok_or_else(oob)?;
     let weights_at = array_at(knots_at, knots_len).ok_or_else(oob)?;
     let weights_len = poles.weights().len().checked_mul(8).ok_or_else(oob)?;
     let points_at = array_at(weights_at, weights_len).ok_or_else(oob)?;
     let points_len = poles.point_count().checked_mul(24).ok_or_else(oob)?;
-    if points_at
-        .checked_add(points_len)
-        .is_none_or(|end| end > bytes.len())
-    {
-        return Err(oob());
-    }
-    cadmpeg_core::bytes::overwrite(bytes, fit_at, &(fit_tolerance / LEN_TO_MM).to_le_bytes())
-        .map_err(|_| oob())?;
-    write_le_f64s(bytes, knots_at, knots_len, knots.iter().copied(), oob)?;
-    write_le_f64s(bytes, weights_at, weights_len, poles.weights(), oob)?;
+    let block_len = points_at.checked_add(points_len).ok_or_else(oob)?;
+    let block = cadmpeg_core::bytes::slot_mut(bytes, shift, block_len).map_err(|_| oob())?;
+    let fit = (fit_tolerance / LEN_TO_MM).to_le_bytes();
+    cadmpeg_core::bytes::overwrite(block, members.fit_tolerance, &fit).map_err(|_| oob())?;
+    write_le_f64s(block, knots_at, knots_len, knots.iter().copied(), oob)?;
+    write_le_f64s(block, weights_at, weights_len, poles.weights(), oob)?;
     write_le_f64s(
-        bytes,
+        block,
         points_at,
         points_len,
         poles

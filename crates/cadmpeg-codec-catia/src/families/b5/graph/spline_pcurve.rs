@@ -4,6 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::bytes::take_at;
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 
@@ -36,11 +37,11 @@ pub(in crate::families) fn parse(record: &B5Record) -> Option<B5Pcurve> {
     ((1..=5).contains(&degree) && take_at(payload, &mut at, 2)? == [0x01, 0x01]).then_some(())?;
     let knot_count = usize::try_from(wire::bytes::compact_int(payload, &mut at)?).ok()?;
     let first_active = usize::try_from(wire::bytes::compact_int(payload, &mut at)?).ok()?;
-    let knot_end = at.checked_add(knot_count.checked_mul(8)?)?;
-    (knot_count >= 2 && knot_end <= payload.len()).then_some(())?;
-    let distinct_knots = (at..knot_end)
-        .step_by(8)
-        .map(|at| f64_le(payload, at))
+    let knot_lane = take_at(payload, &mut at, knot_count.checked_mul(8)?)?;
+    (knot_count >= 2).then_some(())?;
+    let distinct_knots = knot_lane
+        .chunks_exact(8)
+        .map(|knot| f64_le(knot, 0))
         .collect::<Option<Vec<_>>>()?;
     let knots = distinct_knots
         .iter()
@@ -48,7 +49,6 @@ pub(in crate::families) fn parse(record: &B5Record) -> Option<B5Pcurve> {
         .map(FiniteReal::get)
         .collect::<Vec<_>>();
     cadmpeg_ir::geometry::nurbs::knots_strictly_increasing(&knots).then_some(())?;
-    at = knot_end;
     let mut multiplicities = Vec::new();
     let mut expanded = 0_usize;
     let last_knot = knot_count.checked_sub(1)?;
@@ -65,13 +65,10 @@ pub(in crate::families) fn parse(record: &B5Record) -> Option<B5Pcurve> {
         multiplicities.push(multiplicity);
     }
     let pole_count = expanded.checked_sub(usize::try_from(end_multiplicity).ok()?)?;
-    let pole_end = at.checked_add(pole_count.checked_mul(16)?)?;
-    (pole_end <= payload.len()).then_some(())?;
-    let control_points = (at..pole_end)
-        .step_by(16)
-        .map(|at| FiniteVector::new(read_f64_array::<2>(payload, at)?.map(FiniteReal::get)))
+    let control_points = take_at(payload, &mut at, pole_count.checked_mul(16)?)?
+        .chunks_exact(16)
+        .map(|pole| FiniteVector::new(read_f64_array::<2>(pole, 0)?.map(FiniteReal::get)))
         .collect::<Option<Vec<_>>>()?;
-    at = pole_end;
     let ordinals = [
         wire::bytes::compact_int(payload, &mut at)?,
         wire::bytes::compact_int(payload, &mut at)?,

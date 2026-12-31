@@ -7,6 +7,7 @@ const MAX_TOPOLOGY_ITEMS: usize = 1_000_000;
 // resource-cap: MAX_TOPOLOGY_SLOTS = 2
 const MAX_TOPOLOGY_SLOTS: usize = 8_000_000;
 
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use std::num::NonZeroUsize;
@@ -174,17 +175,13 @@ impl Symbols<'_> {
             return Ok(Some(result));
         }
         let word_count = degree.div_ceil(32);
-        let Some(end) = self.large_mask_pos.checked_add(word_count) else {
+        let Some(words) = take_at(
+            &self.attribute_masks.large_words,
+            &mut self.large_mask_pos,
+            word_count,
+        ) else {
             return Ok(None);
         };
-        let Some(words) = self
-            .attribute_masks
-            .large_words
-            .get(self.large_mask_pos..end)
-        else {
-            return Ok(None);
-        };
-        self.large_mask_pos = end;
         if !degree.is_multiple_of(32) {
             let used = degree % 32;
             let Some(last) = words.last() else {

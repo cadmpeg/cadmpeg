@@ -11,7 +11,7 @@
 //! share the single `serde_json` string deserializer with `cadmpeg_core::tagged`
 //! instead of instantiating an extra deserializer wrapper across the whole IR.
 
-use cadmpeg_core::bytes::TextRewrite;
+use cadmpeg_core::bytes::{SpliceError, TextRewrite};
 use std::borrow::Cow;
 
 use serde::de;
@@ -20,7 +20,7 @@ use crate::document::CadIr;
 use crate::one_zero::OneZero;
 
 pub(crate) fn from_str<T: de::DeserializeOwned>(text: &str) -> Result<T, serde_json::Error> {
-    let normalized = normalize_negative_zero(text);
+    let normalized = normalize_negative_zero(text).map_err(de::Error::custom)?;
     let mut deserializer = crate::bounds::deserializer(&normalized)?;
     let value = T::deserialize(&mut deserializer)?;
     deserializer.end()?;
@@ -70,9 +70,9 @@ pub(crate) fn one_zero_ir(ir: &mut CadIr) {
 /// Rewrites every negative-zero JSON number token outside string literals to a
 /// positive-zero float spelling so float fields read `+0.0` while integer
 /// fields still refuse `-0` and `-0.0`.
-fn normalize_negative_zero(text: &str) -> Cow<'_, str> {
+fn normalize_negative_zero(text: &str) -> Result<Cow<'_, str>, SpliceError> {
     if !text.contains("-0") {
-        return Cow::Borrowed(text);
+        return Ok(Cow::Borrowed(text));
     }
     let bytes = text.as_bytes();
     let mut out = TextRewrite::new(text);
@@ -101,7 +101,7 @@ fn normalize_negative_zero(text: &str) -> Cow<'_, str> {
             && (index == 0 || is_json_delimiter(bytes[index - 1]))
         {
             if let Some((end, has_float_marker)) = negative_zero_end(bytes, index) {
-                let out = out.replace(index..end);
+                let out = out.replace(index..end)?;
                 if has_float_marker {
                     out.push(' ');
                     out.push_str(&text[index + 1..end]);
@@ -114,7 +114,7 @@ fn normalize_negative_zero(text: &str) -> Cow<'_, str> {
         }
         index += 1;
     }
-    out.finish().map_or(Cow::Borrowed(text), Cow::Owned)
+    Ok(out.finish().map_or(Cow::Borrowed(text), Cow::Owned))
 }
 
 fn is_json_delimiter(byte: u8) -> bool {

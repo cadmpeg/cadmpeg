@@ -12,7 +12,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use cadmpeg_core::bytes::TextRewrite;
+use cadmpeg_core::bytes::{SpliceError, TextRewrite};
 use std::cell::OnceCell;
 use std::collections::HashMap;
 
@@ -476,7 +476,8 @@ pub(crate) fn expression_text(
     match expression {
         Expression::Neutral(neutral) => {
             let wire = print(&neutral.0)?;
-            Ok(substitute(&wire.text, &wire.refs, index))
+            substitute(&wire.text, &wire.refs, index)
+                .map_err(|error| ExprError::Malformed(error.to_string()))
         }
         Expression::Source { tokens, .. } => Ok(tokens
             .iter()
@@ -488,7 +489,11 @@ pub(crate) fn expression_text(
     }
 }
 
-fn substitute(text: &str, refs: &[ParameterRef], design_index: &DesignIndex<'_>) -> String {
+fn substitute(
+    text: &str,
+    refs: &[ParameterRef],
+    design_index: &DesignIndex<'_>,
+) -> Result<String, SpliceError> {
     let mut out = TextRewrite::new(text);
     let mut index = 0_usize;
     while let Some(found) = text[index..].find(['$', '"']) {
@@ -512,11 +517,11 @@ fn substitute(text: &str, refs: &[ParameterRef], design_index: &DesignIndex<'_>)
         index = end;
         let reference = text[number..index].parse::<usize>().ok();
         if let Some(reference) = reference.and_then(|position| refs.get(position)) {
-            out.replace(at..index)
+            out.replace(at..index)?
                 .push_str(&reference_label(design_index, reference));
         }
     }
-    out.finish().unwrap_or_else(|| text.to_owned())
+    Ok(out.finish().unwrap_or_else(|| text.to_owned()))
 }
 
 fn quoted_end(text: &str, open: usize) -> usize {
@@ -722,7 +727,7 @@ mod tests {
         let text = r#"if($0 > 0[mm], "$0", "ok")"#;
         let ir = CadIr::empty();
         assert_eq!(
-            substitute(text, &[reference], &DesignIndex::new(&ir)),
+            substitute(text, &[reference], &DesignIndex::new(&ir)).unwrap(),
             r#"if(test:query:parameter#w > 0[mm], "$0", "ok")"#
         );
     }

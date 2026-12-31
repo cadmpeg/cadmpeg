@@ -61,7 +61,7 @@ impl Keyed<'_> {
     }
 }
 
-fn rescope_text(keyed: Keyed<'_>, text: &str) -> String {
+fn rescope_text(keyed: Keyed<'_>, text: &str) -> Result<String, CodecError> {
     const PREFIX: &str = "alibre:";
     let mut out = TextRewrite::new(text);
     let mut done = 0;
@@ -83,11 +83,13 @@ fn rescope_text(keyed: Keyed<'_>, text: &str) -> String {
         let token = rest[..end].trim_end_matches(['.', ':']);
         if is_valid_identity(token) {
             if let Some(moved) = keyed.rescope(token) {
-                out.replace(at..at + token.len()).push_str(&moved);
+                out.replace(at..at + token.len())
+                    .map_err(CodecError::malformed)?
+                    .push_str(&moved);
             }
         }
     }
-    out.finish().unwrap_or_else(|| text.to_owned())
+    Ok(out.finish().unwrap_or_else(|| text.to_owned()))
 }
 
 pub(crate) fn scoped(key: &str, text: &str) -> Option<String> {
@@ -184,7 +186,7 @@ pub(crate) fn merge_component(
         if !cadmpeg_ir::unknown::part::gives_up(&loss.code)
             && cadmpeg_ir::unknown::part::needs(loss).is_none()
         {
-            loss.message = rescope_text(keyed, &loss.message);
+            loss.message = rescope_text(keyed, &loss.message)?;
         }
     }
     Ok(Merged {
