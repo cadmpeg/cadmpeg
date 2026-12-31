@@ -58,7 +58,7 @@ fn check_allowance(id: &str, allowance: &BendAllowance, findings: &mut Vec<Findi
                 );
             }
         }
-        BendAllowance::KFactor(Dimension::Parameter(_)) => {}
+        BendAllowance::KFactor(Dimension::Parameter(_) | Dimension::Negated(_)) => {}
     }
 }
 

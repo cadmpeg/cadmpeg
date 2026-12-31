@@ -3,10 +3,10 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::unknown::part::outcome::PartOutcome;
-use cadmpeg_ir::unknown::part::{ArenaClass, Cause, GivenUpPart, Part};
+use cadmpeg_ir::unknown::part::{Cause, GivenUpPart, Part};
 use cadmpeg_ir::StreamName;
 
 use super::{CompoundEntry, CompoundSnapshot, CompoundStreamEntry, CompoundStreamId};
