@@ -4,8 +4,6 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::num::NonZeroU32;
-
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::options::NativeOption;
@@ -920,8 +918,8 @@ pub(crate) fn emit_tolerance(
         }
 
         // Parse up to three datum reference compartments (2, 3, 4).
-        let mut datum_refs = Vec::new();
-        for (slot, datum_raw) in comps.iter().skip(2).take(3).enumerate() {
+        let mut cells: [Vec<_>; 3] = Default::default();
+        for (slot, (cell, datum_raw)) in cells.iter_mut().zip(comps.iter().skip(2)).enumerate() {
             let d_letters = extract_gdt_letters(datum_raw);
             let mut stripped = (*datum_raw).to_owned();
             for marker in ["{\\Fgdt;m}", "{\\Fgdt;l}", "{\\Fgdt;s}"] {
@@ -950,17 +948,11 @@ pub(crate) fn emit_tolerance(
                     _ => None,
                 })
                 .collect();
-            let precedence = slot
-                .checked_add(1)
-                .and_then(|v| u32::try_from(v).ok())
-                .and_then(NonZeroU32::new)
-                .unwrap_or(NonZeroU32::MIN);
-            datum_refs.push(DatumReference {
-                modifiers: d_mods,
-                ..DatumReference::new(d_id, precedence)
-            });
+            cell.push((d_id, d_mods));
         }
 
+        let datum_refs =
+            DatumReference::compartments(cells.into_iter().map(Some)).unwrap_or_default();
         let datum_system = if datum_refs.is_empty() {
             None
         } else {

@@ -57,7 +57,7 @@ use self::kinds::{
     MARKUP_TESS_IS_HIDDEN,
 };
 use self::links::{Index, Key, Links, Owner, Placed};
-use self::semantic::{parse_semantic, precedence_from_index, ParsedGdtSegment, ParsedSemantic};
+use self::semantic::{parse_semantic, ParsedGdtSegment, ParsedSemantic};
 
 /// Problems counted over one stream, so the report carries one note for each.
 #[derive(Default)]
@@ -757,24 +757,16 @@ impl Lowering<'_, '_> {
         let mut emitted: Vec<PmiId> = Vec::new();
         let mut previous: Option<(GeometricToleranceKind, PmiId)> = None;
         for (number, segment) in segments.into_iter().enumerate() {
-            let mut references = Vec::new();
-            let mut complete = true;
-            for (position, compartment) in segment.datum_compartments.iter().enumerate() {
-                for (letter, modifiers) in compartment {
-                    match (
-                        precedence_from_index(position),
-                        self.datums.get(&(owner, letter.clone())),
-                    ) {
-                        (Some(precedence), Some(datum)) => {
-                            let mut reference = DatumReference::new(datum.clone(), precedence);
-                            reference.modifiers.clone_from(modifiers);
-                            references.push(reference);
-                        }
-                        _ => complete = false,
-                    }
-                }
-            }
-            if !complete {
+            let cells = segment.datum_compartments.iter().map(|compartment| {
+                compartment
+                    .iter()
+                    .map(|(letter, modifiers)| {
+                        let datum = self.datums.get(&(owner, letter.clone()))?;
+                        Some((datum.clone(), modifiers.clone()))
+                    })
+                    .collect::<Option<Vec<_>>>()
+            });
+            let Some(references) = DatumReference::compartments(cells) else {
                 // A frame that names a datum without a datum record states
                 // more than the neutral records can hold, so it stays text.
                 losses.push(PrcLossCode::PmiSemanticsUnavailable.note(format!(
@@ -782,7 +774,7 @@ impl Lowering<'_, '_> {
                     owner.file_structure
                 )));
                 continue;
-            }
+            };
             let system = if references.is_empty() {
                 None
             } else {

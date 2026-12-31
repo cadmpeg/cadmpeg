@@ -7,8 +7,6 @@
 //! lowered; an angle carries its degree sign.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::num::NonZeroU32;
-
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::parameter::{Deviations, Tolerance};
@@ -194,12 +192,6 @@ fn parse_gdt_fcf(tokens: &[&str]) -> Option<ParsedSemantic> {
 
 fn labels_len_is_one(token: &str) -> bool {
     !token.contains('-')
-}
-
-/// Converts a 1-based compartment index into a [`NonZeroU32`] precedence.
-pub(super) fn precedence_from_index(idx: usize) -> Option<NonZeroU32> {
-    let one_based = u32::try_from(idx.checked_add(1)?).ok()?;
-    NonZeroU32::new(one_based)
 }
 
 fn parse_dimension(subtype: MarkupSubtype, tokens: &[&str]) -> Option<ParsedSemantic> {
