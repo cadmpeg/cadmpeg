@@ -22,6 +22,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_container::has_extension;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::io::{Cursor, Write};
@@ -418,7 +419,7 @@ fn resolve_root_member_name(ir: &CadIr, opts: &StepWriteOptions) -> Result<Strin
         .as_ref()
         .and_then(|s| s.attributes.get("archive_root"))
         .map(String::as_str)
-        .filter(|name| is_safe_relative_path(name) && has_stpx_extension(name))
+        .filter(|name| is_safe_relative_path(name) && has_extension(name, "stpx"))
     {
         return Ok(source_root.to_owned());
     }
@@ -1950,17 +1951,9 @@ fn is_safe_relative_path(path: &str) -> bool {
 }
 
 fn has_part21_extension(path: &str) -> bool {
-    std::path::Path::new(path).extension().is_some_and(|ext| {
-        ext.eq_ignore_ascii_case("stp")
-            || ext.eq_ignore_ascii_case("step")
-            || ext.eq_ignore_ascii_case("p21")
-    })
-}
-
-fn has_stpx_extension(path: &str) -> bool {
-    std::path::Path::new(path)
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("stpx"))
+    ["stp", "step", "p21"]
+        .iter()
+        .any(|extension| has_extension(path, extension))
 }
 
 fn sanitize_filename(raw: &str, fallback: &str) -> String {

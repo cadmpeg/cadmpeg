@@ -22,8 +22,8 @@ use cadmpeg_ir::{CadIr, ExternalDocument, SourceFidelity, SourceMeta};
 use crate::basic_file_info::BasicFileInfo;
 use crate::building;
 use crate::container::{
-    self, insert_attribute, read_bounded_stream, CONTENTS, FORMATS_PREFIX, GLOBAL_PREFIX,
-    PARTITIONS_PREFIX, PART_ATOM, PROJECT_INFORMATION, REVIT_PREVIEW, TRANSMISSION_DATA,
+    self, insert_attribute, CONTENTS, FORMATS_PREFIX, GLOBAL_PREFIX, PARTITIONS_PREFIX, PART_ATOM,
+    PROJECT_INFORMATION, REVIT_PREVIEW, TRANSMISSION_DATA,
 };
 use crate::dialect::{self, DocumentKind};
 use crate::dispatch::DispatchTable;
@@ -744,7 +744,7 @@ fn read_contents_metadata(
     let Some(entry) = snapshot.stream(CONTENTS) else {
         return Ok(());
     };
-    let view = match read_bounded_stream(ctx, snapshot, entry, MAX_CONTENTS_BYTES)? {
+    let view = match snapshot.open_bounded(ctx, entry, MAX_CONTENTS_BYTES)? {
         Ok(view) => view,
         Err(reason) => {
             losses.push(RvtLossCode::ContentsUnreadable.note(reason));
@@ -832,7 +832,7 @@ fn read_part_atom_or_project_info(
             let Some(entry) = snapshot.stream(PROJECT_INFORMATION) else {
                 return Ok(());
             };
-            match read_bounded_stream(ctx, snapshot, entry, MAX_PART_ATOM_BYTES)? {
+            match snapshot.open_bounded(ctx, entry, MAX_PART_ATOM_BYTES)? {
                 Ok(view) => metadata::parse_project_information(ctx, view)?,
                 Err(reason) => Err(reason),
             }
@@ -841,7 +841,7 @@ fn read_part_atom_or_project_info(
             let Some(entry) = snapshot.stream(PART_ATOM) else {
                 return Ok(());
             };
-            match read_bounded_stream(ctx, snapshot, entry, MAX_PART_ATOM_BYTES)? {
+            match snapshot.open_bounded(ctx, entry, MAX_PART_ATOM_BYTES)? {
                 Ok(view) => metadata::parse_part_atom_xml(ctx, view)?,
                 Err(reason) => Err(reason),
             }
@@ -939,7 +939,7 @@ fn read_transmission_data(
     let Some(entry) = snapshot.stream(TRANSMISSION_DATA) else {
         return Ok(None);
     };
-    let view = match read_bounded_stream(ctx, snapshot, entry, MAX_TRANSMISSION_DATA_BYTES)? {
+    let view = match snapshot.open_bounded(ctx, entry, MAX_TRANSMISSION_DATA_BYTES)? {
         Ok(view) => view,
         Err(reason) => {
             losses.push(RvtLossCode::TransmissionDataUnreadable.note(reason));
@@ -997,7 +997,7 @@ fn read_preview(
     let Some(entry) = snapshot.stream(REVIT_PREVIEW) else {
         return Ok(());
     };
-    let view = match read_bounded_stream(ctx, snapshot, entry, MAX_PREVIEW_BYTES)? {
+    let view = match snapshot.open_bounded(ctx, entry, MAX_PREVIEW_BYTES)? {
         Ok(view) => view,
         Err(reason) => {
             losses.push(RvtLossCode::PreviewUnreadable.note(reason));

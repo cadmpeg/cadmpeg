@@ -242,32 +242,13 @@ fn read_bounded_stream<'a>(
     entry: &CompoundStreamEntry,
     losses: &mut Vec<LossNote>,
 ) -> Result<Option<View<'a>>, CodecError> {
-    let len = entry.logical_size();
-    if len == 0 {
+    if entry.logical_size() == 0 {
         return Ok(None);
     }
-    if len > MAX_OLE_STREAM_BYTES {
-        losses.push(KompasLossCode::StreamUnreadable.note(format!(
-            "OLE2 stream `{}` ({len} bytes) exceeds admission bound ({MAX_OLE_STREAM_BYTES} bytes)",
-            entry.path()
-        )));
-        return Ok(None);
-    }
-    if let Some(chain_err) = entry.chain_error() {
-        losses.push(KompasLossCode::StreamUnreadable.note(format!(
-            "OLE2 stream `{}` has a damaged sector chain ({chain_err})",
-            entry.path()
-        )));
-        return Ok(None);
-    }
-    match snapshot.open(ctx, entry) {
+    match snapshot.open_bounded(ctx, entry, MAX_OLE_STREAM_BYTES)? {
         Ok(view) => Ok(Some(view)),
-        Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => Err(error),
-        Err(error) => {
-            losses.push(KompasLossCode::StreamUnreadable.note(format!(
-                "OLE2 stream `{}` could not be opened: {error}",
-                entry.path()
-            )));
+        Err(reason) => {
+            losses.push(KompasLossCode::StreamUnreadable.note(format!("OLE2 {reason}")));
             Ok(None)
         }
     }

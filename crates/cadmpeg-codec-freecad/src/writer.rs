@@ -29,8 +29,8 @@ use cadmpeg_ir::schema::EntityKind;
 use serde::de::DeserializeOwned;
 
 use crate::native::{
-    ArchiveSpan, ArchiveSpanRole, EntryEncoding, EntryFacts, ExtensionRecord, ObjectRecord,
-    PropertyBody, PropertyRecord, ValueRecord,
+    ArchiveSpan, EntryEncoding, EntryFacts, ExtensionRecord, ObjectRecord, PropertyBody,
+    PropertyRecord, ValueRecord,
 };
 use crate::persistence::{Graph, Vocabulary};
 use parametric::edits::ParameterEdits;
@@ -166,7 +166,7 @@ fn write_seekable(
         .map(super::native::EntryFacts::name)
         .collect::<HashSet<_>>();
     for span in &physical_ledger {
-        if let ArchiveSpanRole::CompressedPayload(name) = &span.role {
+        if let cadmpeg_container::ZipSpanRole::CompressedPayload(name) = &span.role {
             if name != "Document.xml"
                 && !name.ends_with('/')
                 && !entry_names.contains(name.as_str())
@@ -278,7 +278,7 @@ struct WriteOutcome {
 fn entry_order<'e, E: EntryFacts>(entries: &'e [E], physical_ledger: &[ArchiveSpan]) -> Vec<&'e E> {
     let mut offsets = HashMap::new();
     for span in physical_ledger {
-        if let ArchiveSpanRole::LocalSignature(name) = &span.role {
+        if let cadmpeg_container::ZipSpanRole::LocalSignature(name) = &span.role {
             let start = span.span.start();
             offsets
                 .entry(name.as_str())

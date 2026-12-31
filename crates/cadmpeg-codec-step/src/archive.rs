@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Packages of a STEP Part 21 exchange: GZIP streams and ZIP archives.
 
+use cadmpeg_container::has_extension;
 use cadmpeg_core::container::ContainerRole;
 
 use std::collections::HashMap;
-use std::path::Path;
 
 use cadmpeg_container::{compression, ArchiveSnapshot, MemberPath};
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -97,7 +97,7 @@ enum ReferenceTarget<'a> {
 /// Whether `name` is a member that names the root of a STEP package: the root
 /// itself, the index that names it, or an AP242 XML (`.stpx`) file.
 pub(crate) fn names_root(name: &str) -> bool {
-    name == ROOT_NAME || root_index::is_index(name) || extension_is(name, "stpx")
+    name == ROOT_NAME || root_index::is_index(name) || has_extension(name, "stpx")
 }
 
 /// Whether a ZIP member is a STEP Part 21 or AP242 XML exchange: by its first
@@ -115,7 +115,7 @@ pub(crate) fn is_exchange_member(name: &str, start: Option<&[u8]>) -> bool {
             match part21_schema_kind(bytes) {
                 Part21SchemaKind::Ifc => false,
                 Part21SchemaKind::NonIfc => true,
-                Part21SchemaKind::Unknown => !extension_is(name, "ifc"),
+                Part21SchemaKind::Unknown => !has_extension(name, "ifc"),
             }
         }
         None => has_exchange_extension(name),
@@ -704,7 +704,7 @@ pub(crate) fn classify_entry(name: &str, root_name: &str) -> ContainerRole {
         _ if name == root_name => ContainerRole::RootExchange,
         _ if name.ends_with('/') => ContainerRole::Directory,
         _ if has_exchange_extension(name) => ContainerRole::SubsidiaryExchange,
-        _ if extension_is(name, "zip") => ContainerRole::NestedArchive,
+        _ if has_extension(name, "zip") => ContainerRole::NestedArchive,
         _ => ContainerRole::Ancillary,
     }
 }
@@ -712,14 +712,7 @@ pub(crate) fn classify_entry(name: &str, root_name: &str) -> ContainerRole {
 fn has_exchange_extension(name: &str) -> bool {
     ["p21", "step", "stp", "stpx"]
         .into_iter()
-        .any(|extension| extension_is(name, extension))
-}
-
-fn extension_is(name: &str, expected: &str) -> bool {
-    Path::new(name)
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| extension.eq_ignore_ascii_case(expected))
+        .any(|extension| has_extension(name, extension))
 }
 
 #[cfg(test)]

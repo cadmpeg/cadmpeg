@@ -11,6 +11,7 @@ pub(crate) mod streams;
 
 use crate::basic_file_info::BasicFileInfo;
 use crate::schema::Schema;
+use cadmpeg_container::has_extension;
 
 /// Structural framing era derived from the file schema, `ElemTable` stride,
 /// and partition header words rather than file extensions alone.
@@ -101,9 +102,8 @@ pub(crate) fn extension_mismatch(
     has_part_atom: bool,
 ) -> Option<(&'static str, &'static str)> {
     let path = declared_path?;
-    let (_, ext) = path.rsplit_once('.')?;
-    let is_fam_ext = ext.eq_ignore_ascii_case("rfa") || ext.eq_ignore_ascii_case("rft");
-    let is_proj_ext = ext.eq_ignore_ascii_case("rvt") || ext.eq_ignore_ascii_case("rte");
+    let is_fam_ext = has_extension(path, "rfa") || has_extension(path, "rft");
+    let is_proj_ext = has_extension(path, "rvt") || has_extension(path, "rte");
     match (has_project_info, has_part_atom, is_proj_ext, is_fam_ext) {
         (false, true, true, false) => Some(("rvt/rte", "family")),
         (true, false, false, true) => Some(("rfa/rft", "project")),
@@ -117,8 +117,7 @@ pub(crate) fn is_template_path(path: Option<&str>) -> bool {
     let Some(path) = path else {
         return false;
     };
-    path.rsplit_once('.')
-        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("rte") || ext.eq_ignore_ascii_case("rft"))
+    has_extension(path, "rte") || has_extension(path, "rft")
 }
 
 #[cfg(test)]

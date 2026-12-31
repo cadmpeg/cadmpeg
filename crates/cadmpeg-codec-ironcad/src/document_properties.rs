@@ -10,8 +10,8 @@ use cadmpeg_container::property_set::frame::{
     Dictionary, NamePadding, PropertyEntry, PropertySetStream, Section,
 };
 use cadmpeg_container::property_set::value::{
-    StoredText, Value, ValueHeader, CODE_PAGE_UTF16, CODE_PAGE_WIN1252, VT_FILETIME, VT_I2, VT_I4,
-    VT_LPSTR, VT_LPWSTR, VT_UI4,
+    code_page, StoredText, Value, ValueHeader, CODE_PAGE_UTF16, CODE_PAGE_WIN1252, VT_FILETIME,
+    VT_I2, VT_I4, VT_LPSTR, VT_LPWSTR, VT_UI4,
 };
 use cadmpeg_container::property_set::{
     is_user_pid, Fault, DOCUMENT_SUMMARY_INFORMATION as DOCUMENT_SUMMARY, PID_APP_NAME, PID_AUTHOR,
@@ -354,15 +354,12 @@ fn section_properties(
             .find(|entry| entry.id == wanted)
             .map(|entry| entry.offset)
     };
-    let code_page = match offset_of(PID_CODE_PAGE).map(|offset| {
-        kind(section, offset).and_then(|kind| match kind {
-            VT_I2 => value(section, offset, kind, CODE_PAGE_UTF16).map(Some),
-            _ => Ok(None),
-        })
-    }) {
+    let stated =
+        offset_of(PID_CODE_PAGE).map(|offset| section.value_at(offset).and_then(code_page));
+    let code_page = match stated {
         None => None,
-        Some(Ok(Some(Value::Signed(code_page)))) => Some(code_page),
-        Some(Ok(_)) => {
+        Some(Ok(Some(code_page))) => Some(code_page),
+        Some(Ok(None)) => {
             properties.skip(|| {
                 format!("the code page of the {set} section has another type and is not read")
             });
@@ -376,13 +373,11 @@ fn section_properties(
     };
     let effective_code_page = match profile {
         Profile::Scene => CODE_PAGE_UTF16,
-        Profile::Drawing => code_page
-            .and_then(|cp| i16::try_from(cp).ok())
-            .map_or(CODE_PAGE_WIN1252, i16::cast_unsigned),
+        Profile::Drawing => code_page.unwrap_or(CODE_PAGE_WIN1252),
     };
     let names = match offset_of(PID_DICTIONARY) {
         None => BTreeMap::new(),
-        Some(_) if profile == Profile::Scene && code_page != Some(i64::from(CODE_PAGE_UTF16)) => {
+        Some(_) if profile == Profile::Scene && code_page != Some(CODE_PAGE_UTF16) => {
             properties.skip(|| {
                 format!(
                     "the dictionary of the {set} section, which does not state code page 1200, is \

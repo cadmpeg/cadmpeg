@@ -166,6 +166,7 @@ dependencies = [
 name = "cadmpeg-codec-cgr"
 version = "0.7.19"
 dependencies = [
+ "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
 ]
@@ -224,6 +225,7 @@ name = "cadmpeg-codec-dwg"
 version = "0.7.19"
 dependencies = [
  "cadmpeg-asm",
+ "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
  "encoding_rs",

@@ -158,35 +158,6 @@ fn entry_role(entry: &CompoundEntry) -> ContainerRole {
     }
 }
 
-fn read_bounded_stream<'a>(
-    ctx: &DecodeContext<'a>,
-    snapshot: &CompoundSnapshot<'a>,
-    entry: &CompoundStreamEntry,
-    max_bytes: u64,
-) -> Result<Result<View<'a>, String>, CodecError> {
-    let length = entry.logical_size();
-    if length > max_bytes {
-        return Ok(Err(format!(
-            "stream `{}` ({length} bytes) exceeds admission bound ({max_bytes} bytes)",
-            entry.path()
-        )));
-    }
-    if let Some(chain_err) = entry.chain_error() {
-        return Ok(Err(format!(
-            "stream `{}` has a damaged sector chain ({chain_err})",
-            entry.path()
-        )));
-    }
-    match snapshot.open(ctx, entry) {
-        Ok(view) => Ok(Ok(view)),
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-        Err(error) => Ok(Err(format!(
-            "stream `{}` could not be opened: {error}",
-            entry.path()
-        ))),
-    }
-}
-
 fn inflate_dgn_stream(
     ctx: &DecodeContext<'_>,
     view: View<'_>,
@@ -237,7 +208,7 @@ pub(crate) fn read_headers(
         .stream(DGN_H)
         .or_else(|| snapshot.stream(DGN_H_ALT));
     if let Some(entry) = header_entry {
-        match read_bounded_stream(ctx, snapshot, entry, MAX_HEADER_STREAM_BYTES)? {
+        match snapshot.open_bounded(ctx, entry, MAX_HEADER_STREAM_BYTES)? {
             Ok(view) => match inflate_dgn_stream(ctx, view, DGN_H_HEADER_PREFIX_LEN)? {
                 Ok(buf) => {
                     insert_attr(
@@ -268,7 +239,7 @@ pub(crate) fn read_headers(
     }
 
     if let Some(entry) = snapshot.stream(DGN_MF) {
-        match read_bounded_stream(ctx, snapshot, entry, MAX_HEADER_STREAM_BYTES)? {
+        match snapshot.open_bounded(ctx, entry, MAX_HEADER_STREAM_BYTES)? {
             Ok(view) => match inflate_dgn_stream(ctx, view, 0)? {
                 Ok(buf) => {
                     insert_attr(
@@ -408,7 +379,7 @@ pub(crate) fn read_models(
             break;
         };
         model_count = next_model_count;
-        match read_bounded_stream(ctx, snapshot, stream, MAX_MODEL_HEADER_BYTES)? {
+        match snapshot.open_bounded(ctx, stream, MAX_MODEL_HEADER_BYTES)? {
             Ok(view) => match inflate_dgn_stream(ctx, view, 0)? {
                 Ok(buf) => {
                     let fields = parse_model_text_fields(&buf)?;
@@ -523,7 +494,7 @@ fn read_one_property_set(
     mut ir: Option<&mut CadIr>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Option<bool>, CodecError> {
-    let view = match read_bounded_stream(ctx, snapshot, entry, MAX_PROPERTY_SET_BYTES)? {
+    let view = match snapshot.open_bounded(ctx, entry, MAX_PROPERTY_SET_BYTES)? {
         Ok(view) => view,
         Err(reason) => {
             losses.push(DgnLossCode::MetadataUnreadable.note(reason));

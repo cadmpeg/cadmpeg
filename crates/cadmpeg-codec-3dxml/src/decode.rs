@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_container::has_extension;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_container::{ArchiveSnapshot, ZipCompression};
@@ -210,7 +211,7 @@ impl ArchiveMemberCounts {
             }
             increment_u64(&mut counts.total);
             let name = &entry.name;
-            if container::has_extension(name, "3drep") {
+            if has_extension(name, "3drep") {
                 let mut is_xml_techrep = false;
                 if probe_payloads && probed < MAX_PROBED_REP_MEMBERS {
                     probed = probed.checked_add(1).unwrap_or(probed);
@@ -237,24 +238,24 @@ impl ArchiveMemberCounts {
                 if !is_xml_techrep {
                     increment_u64(&mut counts.representations);
                 }
-            } else if container::has_extension(name, "cgr") {
+            } else if has_extension(name, "cgr") {
                 increment_u64(&mut counts.representations);
                 increment_u64(&mut counts.cgr);
-            } else if container::has_extension(name, "catpart") {
+            } else if has_extension(name, "catpart") {
                 increment_u64(&mut counts.catpart);
-            } else if container::has_extension(name, "catshape") {
+            } else if has_extension(name, "catshape") {
                 increment_u64(&mut counts.catshape);
-            } else if container::has_extension(name, "catproduct") {
+            } else if has_extension(name, "catproduct") {
                 increment_u64(&mut counts.catproduct);
-            } else if container::has_extension(name, "catdrawing") {
+            } else if has_extension(name, "catdrawing") {
                 increment_u64(&mut counts.catdrawing);
-            } else if container::has_extension(name, "catmaterial") {
+            } else if has_extension(name, "catmaterial") {
                 increment_u64(&mut counts.catmaterial);
             } else if container::is_authoring_stream_member(name) {
                 increment_u64(&mut counts.authoring_streams);
-            } else if container::has_extension(name, "3dxml") {
+            } else if has_extension(name, "3dxml") {
                 increment_u64(&mut counts.auxiliary_3dxml);
-            } else if container::has_extension(name, "3dxc") {
+            } else if has_extension(name, "3dxc") {
                 increment_u64(&mut counts.auxiliary_3dxc);
             } else if container::is_image_member(name) {
                 increment_u64(&mut counts.images);
@@ -655,8 +656,7 @@ fn read_archive_document(
         if let Some(candidate) = snapshot.entries().iter().find(|entry| {
             !entry.is_folder()
                 && !entry.name.eq_ignore_ascii_case(&manifest.manifest_member)
-                && (container::has_extension(&entry.name, "3dxml")
-                    || container::has_extension(&entry.name, "3dxc"))
+                && (has_extension(&entry.name, "3dxml") || has_extension(&entry.name, "3dxc"))
         }) {
             return read_archive_root_document(ctx, snapshot, &candidate.name, losses);
         }
@@ -1105,7 +1105,7 @@ fn lower_representations(
         let Some(target) = rep.associated_file.as_deref() else {
             continue;
         };
-        if !is_declared_xml_tess && !container::has_extension(target, "3drep") {
+        if !is_declared_xml_tess && !has_extension(target, "3drep") {
             continue;
         }
         if decoded_count >= MAX_DECODED_XML_REPS {
@@ -1253,7 +1253,7 @@ fn load_material_catalog(
     for dom in &inventory.material_domains {
         for link in &dom.texture_links {
             if let Some(doc) = &link.target.document {
-                if container::has_extension(doc, "3dxml")
+                if has_extension(doc, "3dxml")
                     && !aux_targets.iter().any(|t| t.eq_ignore_ascii_case(doc))
                 {
                     aux_targets.push(doc.clone());
@@ -1320,7 +1320,7 @@ fn load_material_catalog(
                 for dom in &aux_inv.material_domains {
                     for link in &dom.texture_links {
                         if let Some(doc) = &link.target.document {
-                            if container::has_extension(doc, "3dxml")
+                            if has_extension(doc, "3dxml")
                                 && !aux_targets.iter().any(|t| t.eq_ignore_ascii_case(doc))
                             {
                                 aux_targets.push(doc.clone());

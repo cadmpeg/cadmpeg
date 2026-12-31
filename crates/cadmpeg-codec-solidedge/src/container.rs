@@ -10,7 +10,6 @@ use cadmpeg_container::compound::{
     CompoundClassId, CompoundEntry, CompoundPrefixProbe, CompoundSnapshot, CompoundStreamEntry,
     CompoundStreamId,
 };
-use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
@@ -18,7 +17,7 @@ use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::outcome::PartOutcome;
 use cadmpeg_ir::unknown::part::Part;
-use cadmpeg_ir::{ContainerKind, ContainerSummary};
+use cadmpeg_ir::ContainerSummary;
 
 use crate::dialect;
 use crate::family;
@@ -85,14 +84,17 @@ pub(crate) fn open<'a>(
     ctx: &DecodeContext<'a>,
     root: View<'a>,
 ) -> Result<CompoundSnapshot<'a>, CodecError> {
-    let snapshot = CompoundSnapshot::new(ctx, root)?;
-    if !evidence(|path| snapshot.entry(path).is_some(), snapshot.root_class())
-        && !crate::container::is_drawing(ctx, &DocStreams::root(&snapshot))?
-    {
-        return Err(CodecError::WrongFormat(
-            "Solid Edge directory signature or root class is absent".into(),
-        ));
-    }
+    let classify = |snapshot: &CompoundSnapshot<'a>| {
+        let found = evidence(|path| snapshot.entry(path).is_some(), snapshot.root_class())
+            || crate::container::is_drawing(ctx, &DocStreams::root(snapshot))?;
+        Ok(found.then_some(()))
+    };
+    let (snapshot, ()) = CompoundSnapshot::open_as(
+        ctx,
+        root,
+        classify,
+        "Solid Edge directory signature or root class is absent",
+    )?;
     Ok(snapshot)
 }
 
@@ -355,16 +357,7 @@ pub(crate) fn summary(
 ) -> Result<ContainerSummary, CodecError> {
     let snapshot = open(ctx, root)?;
     let losses = deviation_losses(&snapshot, &[]).collect();
-    Ok(ContainerSummary::new(
-        dialect::layers(),
-        ContainerKind::Cfb,
-        snapshot.container_entries(|entry| match entry {
-            CompoundEntry::Storage(_) => ContainerRole::Storage,
-            CompoundEntry::Stream(_) => ContainerRole::Stream,
-        }),
-        losses,
-        Vec::new(),
-    ))
+    Ok(snapshot.summary(dialect::layers(), losses, Vec::new()))
 }
 
 pub(crate) fn is_drawing<'a>(

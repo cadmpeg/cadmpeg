@@ -3,7 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::path::Path;
+use cadmpeg_container::has_extension;
 
 use cadmpeg_container::{ArchiveSnapshot, MemberPath};
 use cadmpeg_core::container::ContainerRole;
@@ -208,7 +208,7 @@ pub(crate) fn classify_entry(name: &str, root_name: &str) -> ContainerRole {
         _ if has_ifc_extension(name) || has_ifcxml_extension(name) => {
             ContainerRole::SubsidiaryExchange
         }
-        _ if extension_is(name, "zip") => ContainerRole::NestedArchive,
+        _ if has_extension(name, "zip") => ContainerRole::NestedArchive,
         _ => ContainerRole::Ancillary,
     }
 }
@@ -518,16 +518,9 @@ fn has_namespace_value(attributes: &[u8], expected_prefix: &[u8]) -> bool {
 }
 
 fn has_ifc_extension(name: &str) -> bool {
-    extension_is(name, "ifc")
+    has_extension(name, "ifc")
 }
 
 fn has_ifcxml_extension(name: &str) -> bool {
-    extension_is(name, "ifcxml")
-}
-
-fn extension_is(name: &str, expected: &str) -> bool {
-    Path::new(name)
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| ext.eq_ignore_ascii_case(expected))
+    has_extension(name, "ifcxml")
 }

@@ -177,7 +177,7 @@ pub(super) fn payload_spans(ir: &cadmpeg_ir::CadIr, name: &str) -> Vec<String> {
     native_arena::<crate::native::ArchiveSpan>(ir, "physical_ledger")
         .into_iter()
         .filter(|span| {
-            matches!(&span.role, crate::native::ArchiveSpanRole::CompressedPayload(member)
+            matches!(&span.role, cadmpeg_container::ZipSpanRole::CompressedPayload(member)
                 if member == name)
         })
         .map(|span| span.id)

@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_container::has_extension;
 use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_core::text::write_separated;
 
@@ -144,9 +145,7 @@ enum GripVertexMarker {
 }
 
 pub(crate) fn is_cage_entry(folder: &str, name: &str) -> bool {
-    std::path::Path::new(name)
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("tsm"))
+    has_extension(name, "tsm")
         && name
             .strip_prefix(folder)
             .is_some_and(|relative| relative.starts_with(ENTRY_MARKER))

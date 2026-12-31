@@ -11,6 +11,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_container::has_extension;
 use cadmpeg_core::container::ContainerRole;
 
 mod extref_entries;
@@ -992,8 +993,7 @@ fn locate_extref_string_table(payload: &[u8]) -> Option<(usize, usize, usize)> {
 
 /// Whether `name` is the file name of a part.
 pub(crate) fn is_part_name(name: &str) -> bool {
-    name.rsplit_once('.')
-        .is_some_and(|(stem, extension)| !stem.is_empty() && extension.eq_ignore_ascii_case("prt"))
+    has_extension(name, "prt")
 }
 
 type ExtrefStringTable = (usize, Vec<(usize, String)>);

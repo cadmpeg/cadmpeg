@@ -2,6 +2,7 @@
 //! The Inventor compound container and the streams that it opens.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_container::has_extension;
 use std::collections::BTreeSet;
 
 use cadmpeg_container::compound::ledger::StreamLedger;
@@ -346,13 +347,9 @@ fn is_model_reference_stream(path: &str) -> bool {
 }
 
 fn has_inventor_model_extension(value: &str) -> bool {
-    value.rsplit_once('.').is_some_and(|(stem, ext)| {
-        !stem.is_empty()
-            && (ext.eq_ignore_ascii_case("ipt")
-                || ext.eq_ignore_ascii_case("iam")
-                || ext.eq_ignore_ascii_case("ipn")
-                || ext.eq_ignore_ascii_case("idw"))
-    })
+    ["ipt", "iam", "ipn", "idw"]
+        .iter()
+        .any(|extension| has_extension(value, extension))
 }
 
 fn is_valid_path_char(ch: char) -> bool {

@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_container::has_extension;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_container::ArchiveSnapshot;
@@ -211,9 +212,9 @@ impl ArchiveInventory {
                 inv.w3d_members.push(entry.name.clone());
             } else if container::is_xps_name(name) {
                 inv.xps_members = inv.xps_members.checked_add(1).unwrap_or(inv.xps_members);
-                if container::has_extension(name, "fdseq") {
+                if has_extension(name, "fdseq") {
                     inv.xps_fdseq_members.push(entry.name.clone());
-                } else if container::has_extension(name, "fdoc") {
+                } else if has_extension(name, "fdoc") {
                     inv.xps_fdoc_members.push(entry.name.clone());
                 } else if container::is_xps_page_name(name) {
                     inv.xps_page_members.push(entry.name.clone());

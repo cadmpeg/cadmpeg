@@ -9,7 +9,7 @@
 
 use std::collections::BTreeSet;
 
-use cadmpeg_container::compression::{inflate_zlib_member_probe, ZlibMemberProbe};
+use cadmpeg_container::compression::{inflate_zlib_member_probe, is_zlib_header, ZlibMemberProbe};
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{index_from_u32, DecodeContext, ExpandSpec, View, WorkBudget};
 use cadmpeg_core::CodecError;
@@ -514,7 +514,10 @@ fn scan_binary_body(
         }
 
         // 2. Probe embedded RFC 1950 zlib streams linearly.
-        if remaining.len() >= 6 && is_candidate_zlib_header(remaining[0], remaining[1]) {
+        if remaining.len() >= 6 && is_zlib_header([remaining[0], remaining[1]])
+            // A stream that names a preset dictionary does not open here.
+            && remaining[1] & 0x20 == 0
+        {
             if result.zlib_streams.len() >= MAX_ZLIB_STREAMS {
                 result.scan_capped = true;
                 break;
@@ -628,17 +631,6 @@ fn record_raw_segment(full: &[u8], start: usize, end: usize, result: &mut BodySc
         role,
         label,
     });
-}
-
-fn is_candidate_zlib_header(cmf: u8, flg: u8) -> bool {
-    let method = cmf & 0x0F;
-    let cinfo = cmf >> 4;
-    let fdict = (flg & 0x20) != 0;
-    if method != 8 || cinfo > 7 || fdict {
-        return false;
-    }
-    let check = (u16::from(cmf) << 8) | u16::from(flg);
-    check.is_multiple_of(31)
 }
 
 fn classify_section_role(

@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use cadmpeg_container::compound::{
-    CompoundEntry, CompoundPrefixProbe, CompoundSnapshot, CompoundStreamEntry,
+    ledger, CompoundEntry, CompoundPrefixProbe, CompoundSnapshot, CompoundStreamEntry,
     MAGIC as COMPOUND_FILE_MAGIC,
 };
 use cadmpeg_container::compression::{explode_dcl_owned, inflate_deflate_owned};
@@ -482,6 +482,11 @@ pub(crate) const PARASOLID_STREAMS_PART: &str = "parasolid-streams";
 /// The part one ZLB-wrapped zlib member of an owner is: inflated to its
 /// declared size.
 pub(crate) const WRAPPED_MEMBER_PART: &str = "wrapped-member";
+/// The part one declared weldment XT extent is.
+pub(crate) const WELDMENT_EXTENT_PART: &str = "weldment-extent";
+const WRAPPED_FRAMES_UNREAD: &str = "the ZLB-wrapped frames from this offset do not read: a zlib \
+    member does not inflate to its declared size or passes the frame ceiling, a frame runs past \
+    its section, or bytes after the frames are neither a frame nor zero padding";
 
 const SECTION_HOLDS: [ArenaClass; 2] = [ArenaClass::Model, ArenaClass::Design];
 
@@ -651,7 +656,7 @@ fn try_block_fork(ctx: &DecodeContext<'_>, root: View<'_>, off: usize) -> Option
         })
         .ok()?
         .ok()?;
-    if !extracted.unread.is_empty() {
+    if !extracted.is_whole() {
         return None;
     }
     Some(ForkedBlock::Ready(block.into_raw_block(extracted)))
@@ -961,8 +966,24 @@ fn extract_streams_for_owner(
 ) -> Result<crate::parasolid::ExtractedStreams, CodecError> {
     match ctx.run_part(|| crate::parasolid::extract_streams_in_section(payload, section, ctx))? {
         Ok(streams) => {
-            for span in &streams.unread {
-                given_up.push(give_up_wrapped_member(ctx, payload, span, stream, section)?);
+            for (kind, spans, fault) in [
+                (WRAPPED_MEMBER_PART, &streams.unread, WRAPPED_FRAMES_UNREAD),
+                (
+                    WELDMENT_EXTENT_PART,
+                    &streams.unread_extents,
+                    "the weldment XT extent from this offset does not read",
+                ),
+            ] {
+                for span in spans {
+                    let part = Part::at(
+                        "sldprt",
+                        kind,
+                        u64_from_index(span.start),
+                        &payload[span.clone()],
+                        SECTION_HOLDS,
+                    );
+                    given_up.push(give_up_span(ctx, part, stream, section, fault)?);
+                }
             }
             Ok(streams)
         }
@@ -974,37 +995,20 @@ fn extract_streams_for_owner(
     }
 }
 
-/// The part given up for the wrapped frames at `span` of `payload`, which do
-/// not read.
-fn give_up_wrapped_member(
+/// Gives up `part`, a span of the content of the stream `stream` that its
+/// owner `section` frames and that does not read for `fault`.
+fn give_up_span(
     ctx: &DecodeContext<'_>,
-    payload: &[u8],
-    span: &Range<usize>,
+    part: Part<'_>,
     stream: &cadmpeg_ir::StreamName,
     section: Option<&str>,
+    fault: &'static str,
 ) -> Result<GivenUpPart, CodecError> {
-    let mut member = Part::at(
-        "sldprt",
-        WRAPPED_MEMBER_PART,
-        u64_from_index(span.start),
-        &payload[span.clone()],
-        SECTION_HOLDS,
-    )
-    .in_stream(stream.clone())
-    .digest_only();
+    let mut part = part.in_stream(stream.clone()).digest_only();
     if let Some(section) = section {
-        member = member.named(section);
+        part = part.named(section);
     }
-    ctx.give_up_part(
-        member,
-        Cause::Unreadable,
-        CodecError::malformed(
-            "the ZLB-wrapped frames from this offset do not read: a zlib member \
-             does not inflate to its declared size or passes the frame ceiling, a \
-             frame runs past its section, or bytes after the frames are neither a \
-             frame nor zero padding",
-        ),
-    )
+    ctx.give_up_part(part, Cause::Unreadable, CodecError::malformed(fault))
 }
 
 fn open_compound_stream_payload(
@@ -1174,10 +1178,9 @@ fn compound_streams_with_workers(
     max_workers: usize,
 ) -> Result<CompoundStreams, CodecError> {
     let snapshot = CompoundSnapshot::new(ctx, root)?;
-    let mut compound = CompoundStreams {
-        noncanonical: snapshot.deviation_notes(|_| true).collect(),
-        ..CompoundStreams::default()
-    };
+    let mut compound = CompoundStreams::default();
+    // The streams whose give-up states why they do not open.
+    let mut unopened = Vec::new();
     let stream_entries: Vec<_> = snapshot
         .entries()
         .iter()
@@ -1214,7 +1217,7 @@ fn compound_streams_with_workers(
                 })
                 .ok()?
                 .ok()?;
-            if !extracted.unread.is_empty() {
+            if !extracted.is_whole() {
                 return None;
             }
             Some(compound_stream_record(
@@ -1240,27 +1243,34 @@ fn compound_streams_with_workers(
         let (payload, content) = match opened {
             Ok(opened) => opened,
             Err(error) => {
-                let located = match snapshot.open_located(ctx, entry) {
-                    Ok(Some(located)) => Some(located),
-                    Ok(None) | Err(_) => snapshot.open(ctx, entry).ok(),
-                };
-                let bytes = located.as_ref().map_or(&[][..], |view| view.window());
                 let declared = entry.logical_size();
-                let mut part = Part::at("sldprt", COMPOUND_STREAM_PART, 0, bytes, SECTION_HOLDS)
-                    .named(path)
-                    .in_stream(compound_stream_name(path, directory_id))
-                    .digest_only();
-                if u64_from_index(bytes.len()) != declared {
-                    part = part.costing(format!(
-                        "the stream declares {declared} bytes; its length counts the {} bytes \
-                         its sector chain located",
-                        bytes.len()
-                    ));
-                }
-                let cause = cadmpeg_ir::unknown::part::Cause::Unreadable.of(&error);
-                compound
-                    .given_up
-                    .push(ctx.give_up_part(part, cause, error)?);
+                let located: u64 = snapshot
+                    .stream_chunks(entry)?
+                    .map(|chunk| u64_from_index(chunk.window().len()))
+                    .sum();
+                let costing = (located != declared).then(|| {
+                    format!(
+                        "the stream declares {declared} bytes; its length counts the {located} \
+                         bytes its sector chain located"
+                    )
+                });
+                let outcome = ledger::unopened(
+                    &snapshot,
+                    entry,
+                    |bytes| {
+                        let part =
+                            Part::at("sldprt", COMPOUND_STREAM_PART, 0, bytes, SECTION_HOLDS)
+                                .named(path)
+                                .in_stream(compound_stream_name(path, directory_id));
+                        match costing {
+                            Some(costing) => part.costing(costing),
+                            None => part,
+                        }
+                    },
+                    &error,
+                )?;
+                compound.given_up.extend(outcome.give_up(ctx, false)?);
+                unopened.push(entry.id());
                 continue;
             }
         };
@@ -1275,6 +1285,9 @@ fn compound_streams_with_workers(
         )?;
         compound.streams.push(stream);
     }
+    compound.noncanonical = snapshot
+        .deviation_notes(|id| unopened.contains(&id))
+        .collect();
     Ok(compound)
 }
 
@@ -1939,6 +1952,7 @@ pub(crate) fn unread_active_partition_sections<'s>(scan: &'s ContainerScan<'_>) 
                     | NATIVE_BLOCK_PART
                     | PARASOLID_STREAMS_PART
                     | WRAPPED_MEMBER_PART
+                    | WELDMENT_EXTENT_PART
             )
         })
         .filter_map(GivenUpPart::name)

@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_container::has_extension;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_container::{ArchiveSnapshot, ZipCompression};
@@ -234,8 +235,7 @@ fn analyze_v7_zip(
             continue;
         }
 
-        let is_xml = container::has_extension(&entry.name, "xml")
-            || container::has_extension(&entry.name, "manifest");
+        let is_xml = has_extension(&entry.name, "xml") || has_extension(&entry.name, "manifest");
         let max_bytes = if is_xml {
             MAX_XML_MEMBER_BYTES
         } else {
@@ -390,17 +390,14 @@ fn classify_member_name_flags(name: &str, flags: &mut SubsystemFlags) {
     if lower.contains("brep") || lower.contains("solid") {
         flags.set_brep();
     }
-    if lower.contains("parasolid")
-        || container::has_extension(&lower, "x_t")
-        || container::has_extension(&lower, "x_b")
-    {
+    if lower.contains("parasolid") || has_extension(&lower, "x_t") || has_extension(&lower, "x_b") {
         flags.set_parasolid();
         flags.set_brep();
     }
     if lower.contains("constraint")
         || lower.contains("occurrence")
         || lower.contains("assembly")
-        || container::has_extension(&lower, "topasm")
+        || has_extension(&lower, "topasm")
     {
         flags.set_assembly_constraints();
         flags.set_assembly_document();
@@ -411,7 +408,7 @@ fn classify_member_name_flags(name: &str, flags: &mut SubsystemFlags) {
     if lower.contains("preview") || lower.contains("thumb") {
         flags.set_preview();
     }
-    if container::has_extension(&lower, "topprt") {
+    if has_extension(&lower, "topprt") {
         flags.set_part_document();
     }
 }

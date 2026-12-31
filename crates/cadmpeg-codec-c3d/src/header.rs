@@ -4,13 +4,15 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_container::compound::MAGIC as CFB_MAGIC;
+use cadmpeg_container::has_extension;
 use std::collections::BTreeMap;
 
-use cadmpeg_container::{ArchiveSnapshot, EntryRecord, ZipCompression};
+use cadmpeg_container::{ArchiveSnapshot, EntryRecord, PackageEvidence, ZipCompression};
 use cadmpeg_core::container::{
     ContainerEntry, ContainerRole, EntryStorage, VerbatimLabel, VerbatimSize,
 };
-use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext, View};
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::report::loss::LossNote;
@@ -35,12 +37,6 @@ const PREFIX_C3D_SCHEME: &[u8] = b"c3d:";
 const PREFIX_HASH_C3D: &[u8] = b"#C3D-";
 const PREFIX_C3D_SPACE: &[u8] = b"C3D ";
 const PREFIX_MBMODEL: &[u8] = b"MbModel";
-
-const CFB_MAGIC: &[u8; 8] = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1";
-const ZIP_LOCAL_SIG: &[u8; 4] = b"PK\x03\x04";
-const ZIP_LOCAL_HEADER_LEN: usize = 30;
-const ZIP_FLAG_ENCRYPTED: u16 = 0x0001;
-const ZIP_FLAG_DESCRIPTOR: u16 = 0x0008;
 
 // resource-cap: MAX_HEADER_LINE_BYTES = 1
 pub(crate) const MAX_HEADER_LINE_BYTES: usize = 1024;
@@ -182,16 +178,6 @@ fn normalize_zip_path(raw: &str) -> String {
     trimmed.to_owned()
 }
 
-fn has_extension(name: &str, ext: &str) -> bool {
-    let normalized = normalize_zip_path(name);
-    if normalized.ends_with('/') {
-        return false;
-    }
-    std::path::Path::new(&normalized)
-        .extension()
-        .is_some_and(|candidate| candidate.eq_ignore_ascii_case(ext))
-}
-
 fn is_c3d_member_name(name: &str) -> bool {
     has_extension(name, "c3d")
 }
@@ -219,7 +205,7 @@ fn is_foreign_cad_zip_member(name: &str) -> bool {
 /// Quick rejection for known non-C3D binary/text formats so we never confuse
 /// them with C3D streams.
 fn is_known_foreign_prefix(bytes: &[u8]) -> bool {
-    if bytes.starts_with(CFB_MAGIC) {
+    if bytes.starts_with(&CFB_MAGIC) {
         return true;
     }
     // Biomechanics / motion-capture `.c3d` files (c3d.org): 512-byte header
@@ -968,87 +954,18 @@ fn sanitize_ascii(bytes: &[u8]) -> String {
 /// `MAX_PREFIX_LOCAL_MEMBERS`), rejects foreign CAD ZIPs, and verifies that a
 /// `.c3d` member's leading bytes parse as a canonical C3D stream.
 fn detect_zip_prefix(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Confidence, CodecError> {
-    let mut offset = 0usize;
     let mut saw_verified_c3d = false;
 
-    for _ in 0..MAX_PREFIX_LOCAL_MEMBERS {
-        let Some(header_end) = offset.checked_add(ZIP_LOCAL_HEADER_LEN) else {
-            break;
-        };
-        let Some(header) = bytes.get(offset..header_end) else {
-            break;
-        };
-        if header.len() < ZIP_LOCAL_HEADER_LEN || &header[0..4] != ZIP_LOCAL_SIG {
-            break;
-        }
-        let (
-            Some(flags),
-            Some(method),
-            Some(comp_size_u32),
-            Some(name_len_u16),
-            Some(extra_len_u16),
-        ) = (
-            View::u16_le_at(header, 6),
-            View::u16_le_at(header, 8),
-            View::u32_le_at(header, 18),
-            View::u16_le_at(header, 26),
-            View::u16_le_at(header, 28),
-        )
-        else {
-            break;
-        };
-        let name_len = usize::from(name_len_u16);
-        let extra_len = usize::from(extra_len_u16);
-
-        let Some(name_start) = offset.checked_add(ZIP_LOCAL_HEADER_LEN) else {
-            break;
-        };
-        let Some(name_end) = name_start.checked_add(name_len) else {
-            break;
-        };
-        let Some(data_start) = name_end.checked_add(extra_len) else {
-            break;
-        };
-        let Some(name_bytes) = bytes.get(name_start..name_end) else {
-            break;
-        };
-        let name = String::from_utf8_lossy(name_bytes);
-
-        if is_foreign_cad_zip_member(&name) {
+    for member in PackageEvidence::local_members(bytes).take(MAX_PREFIX_LOCAL_MEMBERS) {
+        if is_foreign_cad_zip_member(member.name()) {
             return Ok(Confidence::No);
         }
-
-        let encrypted = (flags & ZIP_FLAG_ENCRYPTED) != 0;
-        let has_descriptor = (flags & ZIP_FLAG_DESCRIPTOR) != 0;
-
-        if is_c3d_member_name(&name) && !encrypted && !saw_verified_c3d {
-            if let Some(payload_slice) = bytes.get(data_start..) {
-                let probe_slice = if !has_descriptor && comp_size_u32 > 0 {
-                    let comp_len = index_from_u32(comp_size_u32);
-                    payload_slice
-                        .get(..comp_len.min(payload_slice.len()))
-                        .unwrap_or(payload_slice)
-                } else {
-                    payload_slice
-                };
-                if probe_zip_member_is_canonical_c3d(ctx, method, probe_slice)? {
-                    saw_verified_c3d = true;
-                }
+        if !saw_verified_c3d && is_c3d_member_name(member.name()) {
+            if let Some(head) = member.probe(ctx, MAX_ZIP_PROBE_BYTES)? {
+                let head = head.get(..MAX_ZIP_PROBE_BYTES).unwrap_or(&head);
+                saw_verified_c3d = is_canonical_stream_prefix(head);
             }
         }
-
-        if has_descriptor {
-            // Cannot advance safely past data-descriptor members in prefix scan.
-            break;
-        }
-        let comp_size = index_from_u32(comp_size_u32);
-        let Some(next) = data_start.checked_add(comp_size) else {
-            break;
-        };
-        if next <= offset || next > bytes.len() {
-            break;
-        }
-        offset = next;
     }
 
     Ok(if saw_verified_c3d {
@@ -1056,27 +973,6 @@ fn detect_zip_prefix(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Confidence
     } else {
         Confidence::No
     })
-}
-
-fn probe_zip_member_is_canonical_c3d(
-    ctx: &DecodeContext<'_>,
-    method: u16,
-    stored: &[u8],
-) -> Result<bool, CodecError> {
-    match method {
-        0 => Ok(is_canonical_stream_prefix(
-            stored.get(..MAX_ZIP_PROBE_BYTES).unwrap_or(stored),
-        )),
-        8 => {
-            let cap = MAX_ZIP_PROBE_BYTES;
-            let sample = stored.get(..cap).unwrap_or(stored);
-            let Some(head) = ctx.inflate_probe(View::over_retained(sample), cap, false)? else {
-                return Ok(false);
-            };
-            Ok(is_canonical_stream_prefix(&head))
-        }
-        _ => Ok(false),
-    }
 }
 
 /// Whole-input ZIP detection via `ArchiveSnapshot`.

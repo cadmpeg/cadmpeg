@@ -27,5 +27,6 @@ pub use archive::evidence::{local_member_names, LocalMember, PackageEvidence};
 pub use archive::local::cp437_to_latin1;
 pub use archive::write::member_options;
 pub use archive::{
-    ArchiveSnapshot, EntryRecord, MemberPath, PhysicalSpan, ZipCompression, ZipSpanRole,
+    has_extension, ArchiveSnapshot, EntryRecord, MemberPath, PhysicalSpan, ZipCompression,
+    ZipSpanRole,
 };

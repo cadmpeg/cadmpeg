@@ -79,6 +79,25 @@ impl<'a> PropertySetStream<'a> {
         })
     }
 
+    /// [`Self::read`] for a stream as the format defines it, of version 0 or 1
+    /// with one or two sections.
+    ///
+    /// # Errors
+    ///
+    /// Returns the faults of [`Self::read`], and a fault for another version or
+    /// section count.
+    pub fn read_standard(stream: View<'a>) -> Result<Self, Fault> {
+        let read = Self::read(stream)?;
+        if read.version > 1 {
+            return Err(Fault::Version(read.version));
+        }
+        let count = read.section_count();
+        if !(1..=2).contains(&count) {
+            return Err(Fault::SectionCount(count));
+        }
+        Ok(read)
+    }
+
     /// The number of sections.
     #[must_use]
     pub fn section_count(&self) -> usize {

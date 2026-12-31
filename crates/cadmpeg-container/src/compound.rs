@@ -13,7 +13,10 @@ use std::num::{NonZeroU64, NonZeroUsize};
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, ByteRange, DecodeContext, View};
+use cadmpeg_core::dialect::{DialectLayers, FormatIdentity};
 use cadmpeg_core::{CodecError, ContainerEntry};
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::{ContainerKind, ContainerSummary};
 
 /// The first eight bytes of a compound file.
 pub const MAGIC: [u8; 8] = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
@@ -672,6 +675,36 @@ impl<'a> CompoundSnapshot<'a> {
         })
     }
 
+    /// Parses the compound file at `root` and classifies its document. `wrong`
+    /// states what the file lacks where `classify` recognizes none.
+    pub fn open_as<T>(
+        ctx: &DecodeContext<'a>,
+        root: View<'a>,
+        classify: impl FnOnce(&Self) -> Result<Option<T>, CodecError>,
+        wrong: &'static str,
+    ) -> Result<(Self, T), CodecError> {
+        let snapshot = Self::new(ctx, root)?;
+        match classify(&snapshot)? {
+            Some(kind) => Ok((snapshot, kind)),
+            None => Err(CodecError::WrongFormat(wrong.into())),
+        }
+    }
+
+    /// The summary of the document in this compound file: its storages and
+    /// streams, with `losses` and `notes`.
+    pub fn summary(
+        &self,
+        identity: impl Into<FormatIdentity<DialectLayers>>,
+        losses: Vec<LossNote>,
+        notes: Vec<String>,
+    ) -> ContainerSummary {
+        let entries = self.container_entries(|entry| match entry {
+            CompoundEntry::Storage(_) => ContainerRole::Storage,
+            CompoundEntry::Stream(_) => ContainerRole::Stream,
+        });
+        ContainerSummary::new(identity, ContainerKind::Cfb, entries, losses, notes)
+    }
+
     /// Returns the class identifier of the root storage.
     pub fn root_class(&self) -> CompoundClassId {
         self.parsed
@@ -779,6 +812,34 @@ impl<'a> CompoundSnapshot<'a> {
         entry: &CompoundStreamEntry,
     ) -> Result<View<'a>, CodecError> {
         self.open_stream(ctx, entry, true)
+    }
+
+    /// Opens the stream `entry` where it holds at most `max_bytes` bytes, its
+    /// sector chain can be followed and it opens. The inner error states why
+    /// the stream is not read.
+    pub fn open_bounded(
+        &self,
+        ctx: &DecodeContext<'a>,
+        entry: &CompoundStreamEntry,
+        max_bytes: u64,
+    ) -> Result<Result<View<'a>, String>, CodecError> {
+        let path = entry.path();
+        let length = entry.logical_size();
+        if length > max_bytes {
+            return Ok(Err(format!(
+                "stream `{path}` ({length} bytes) exceeds admission bound ({max_bytes} bytes)"
+            )));
+        }
+        if let Some(reason) = entry.chain_error() {
+            return Ok(Err(format!(
+                "stream `{path}` has a damaged sector chain ({reason})"
+            )));
+        }
+        match self.open(ctx, entry) {
+            Ok(view) => Ok(Ok(view)),
+            Err(error) if error.is_fatal() => Err(error),
+            Err(error) => Ok(Err(format!("stream `{path}` could not be opened: {error}"))),
+        }
     }
 
     /// Checks the physical stream extent without joining or registering it.
@@ -892,37 +953,11 @@ impl<'a> CompoundSnapshot<'a> {
         Ok(opened)
     }
 
-    /// Opens the bytes of a stream that does not open that lie in the
-    /// sectors its chain reached before it stopped, in chain order, up to
-    /// its logical size and through the last of those sectors the input
-    /// holds. `None` for a stream that opens or whose chain reached no such
-    /// sector.
-    pub fn open_located(
-        &self,
-        ctx: &DecodeContext<'a>,
-        entry: &CompoundStreamEntry,
-    ) -> Result<Option<View<'a>>, CodecError> {
-        let views: Vec<_> = self.physical_chunks(entry, false)?.collect();
-        match views.as_slice() {
-            [] => Ok(None),
-            [view] => Ok(Some(*view)),
-            views => ctx.concat_views(views).map(Some),
-        }
-    }
-
     /// Borrows the accessible logical stream bytes. Broken and short
     /// streams yield the physically located prefix in allocation order.
     pub fn stream_chunks<'s>(
         &'s self,
         entry: &'s CompoundStreamEntry,
-    ) -> Result<impl Iterator<Item = View<'a>> + 's, CodecError> {
-        self.physical_chunks(entry, true)
-    }
-
-    fn physical_chunks<'s>(
-        &'s self,
-        entry: &'s CompoundStreamEntry,
-        include_allocated: bool,
     ) -> Result<impl Iterator<Item = View<'a>> + 's, CodecError> {
         if entry.snapshot_id != self.snapshot_id {
             return malformed("CFB stream handle does not belong to this snapshot");
@@ -939,7 +974,7 @@ impl<'a> CompoundSnapshot<'a> {
                 allocation,
                 chain,
                 ..
-            } if include_allocated => (
+            } => (
                 *allocation,
                 Some(chain.first),
                 chain.rest.as_slice(),
@@ -3137,7 +3172,7 @@ mod tests {
     }
 
     #[test]
-    fn a_broken_stream_opens_the_sectors_its_chain_located() {
+    fn a_broken_stream_yields_the_sectors_its_chain_located() {
         let mut file = fixture();
         put_u32(sector_mut(&mut file, 11), 3 * 4, 2);
         let arena = DecodeArena::new();
@@ -3152,16 +3187,12 @@ mod tests {
             snapshot.open(&ctx, large),
             Err(CodecError::Malformed(detail)) if detail.contains("Store/Large")
         ));
-        let located = snapshot
-            .open_located(&ctx, large)
-            .expect("the located sectors open")
-            .expect("the chain located two sectors");
-        assert_eq!(located.window(), vec![0x5a; 2 * SECTOR_SIZE]);
-        let small = snapshot.stream("Small").expect("the stream is listed");
-        assert!(snapshot
-            .open_located(&ctx, small)
-            .expect("a stream that opens")
-            .is_none());
+        let located: Vec<u8> = snapshot
+            .stream_chunks(large)
+            .expect("the entry belongs to the snapshot")
+            .flat_map(|view| view.window().to_vec())
+            .collect();
+        assert_eq!(located, vec![0x5a; 2 * SECTOR_SIZE]);
     }
 
     #[test]

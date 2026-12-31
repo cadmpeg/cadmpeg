@@ -15,6 +15,7 @@ mod documents;
 mod states;
 mod text;
 
+use cadmpeg_container::has_extension;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -43,14 +44,6 @@ const PART_EXTENSION: &str = ".sldprt";
 /// the document, in the source name, and in the identity, which writes a byte
 /// as up to three.
 const PATH_COPIES: usize = 5;
-
-/// Whether `path` ends with `extension`, in any case.
-fn has_extension(path: &str, extension: &str) -> bool {
-    path.len()
-        .checked_sub(extension.len())
-        .and_then(|at| path.get(at..))
-        .is_some_and(|end| end.eq_ignore_ascii_case(extension))
-}
 
 /// Whether a configuration stream is the stream of an assembly document.
 pub(super) fn is_assembly_stream(payload: &[u8]) -> bool {
@@ -450,7 +443,7 @@ fn virtual_component(
     sections: &BTreeMap<String, Option<String>>,
 ) -> Option<VirtualDocument> {
     let stem = document_stem(path)?;
-    let part = has_extension(path, PART_EXTENSION);
+    let part = has_extension(path, "sldprt");
     let mut folders = path.rsplit(['\\', '/']).skip(1);
     let holder = folders.next();
     let stands = folders

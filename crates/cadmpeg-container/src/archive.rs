@@ -383,13 +383,13 @@ impl<'a> ArchiveSnapshot<'a> {
         let (archive_central_start, archive_offset, central_entry_count) =
             if let Some(index) = &index {
                 let start = index.archive.central_directory_start();
-                let count = count_central_names(root.window(), start)?;
-                if count != index.archive.len() {
+                // The index keeps one member for each name.
+                if index.archive.len() != admitted.entry_count {
                     return Err(CodecError::Malformed(
                         "ZIP central directory contains duplicate entry names".into(),
                     ));
                 }
-                (start, index.archive.offset(), count)
+                (start, index.archive.offset(), admitted.entry_count)
             } else {
                 (
                     admitted.central_start,
@@ -473,6 +473,12 @@ impl<'a> ArchiveSnapshot<'a> {
         Ok(false)
     }
 
+    /// The first four bytes of the local header of a ZIP member.
+    pub const MEMBER_SIGNATURE: [u8; 4] = LocalHeader::SIGNATURE;
+
+    /// The first four bytes of the end record of a ZIP archive.
+    pub const END_SIGNATURE: [u8; 4] = EndRecord::SIGNATURE;
+
     /// Whether `bytes` start at the local header of a ZIP member.
     pub fn starts_with_member(bytes: &[u8]) -> bool {
         bytes.starts_with(&LocalHeader::SIGNATURE)
@@ -481,7 +487,7 @@ impl<'a> ArchiveSnapshot<'a> {
     /// Whether `bytes` start as a ZIP archive does: at a member or, in an archive
     /// without members, at the end record.
     pub fn starts_archive(bytes: &[u8]) -> bool {
-        Self::starts_with_member(bytes) || bytes.starts_with(b"PK\x05\x06")
+        Self::starts_with_member(bytes) || bytes.starts_with(&EndRecord::SIGNATURE)
     }
 
     /// Whether `bytes`, a file of a format with a packaged and a bare form, are
@@ -498,7 +504,8 @@ impl<'a> ArchiveSnapshot<'a> {
             Some(start) => &bytes[start..],
             None => bytes,
         };
-        tail.windows(4).any(|signature| signature == b"PK\x05\x06")
+        tail.windows(4)
+            .any(|signature| signature == EndRecord::SIGNATURE)
     }
 
     /// Reads only directory and footer evidence for seekable source detection.
@@ -587,21 +594,17 @@ impl<'a> ArchiveSnapshot<'a> {
         }
     }
 
-    /// The stored bytes of member `name`, at their offsets in `root`, the
-    /// bytes this archive was read from.
+    /// The stored bytes of member `name`, at their offsets in the bytes this
+    /// archive was read from.
     ///
     /// # Errors
     ///
     /// Returns an error when no member has the name, or its stored range is
-    /// unbounded or lies outside `root`.
-    pub fn stored_member<'root>(
-        &self,
-        root: View<'root>,
-        name: &str,
-    ) -> Result<View<'root>, CodecError> {
+    /// unbounded or lies outside those bytes.
+    pub fn stored_member(&self, name: &str) -> Result<View<'a>, CodecError> {
         self.entry(name)
             .ok_or_else(|| CodecError::malformed(format_args!("no member named {name:?}")))?
-            .stored(View::over_retained(root.window()))
+            .stored(View::over_retained(self.root.window()))
     }
 
     /// Finds an entry record by its exact archive name.
@@ -903,21 +906,15 @@ fn central_directory_inventory(
     })
 }
 
-fn count_central_names(bytes: &[u8], central_start: u64) -> Result<usize, CodecError> {
-    let mut offset = central_start;
-    let mut names = BTreeSet::new();
-    let mut entry_count = 0_usize;
-    while let Some((header, next)) = central_header_at(bytes, offset) {
-        entry_count = entry_count
-            .checked_add(1)
-            .ok_or_else(|| CodecError::malformed("ZIP entry count overflows"))?;
-        let name = locate::bytes_at(bytes, offset)
-            .get(header.name())
-            .ok_or_else(|| CodecError::malformed("truncated ZIP central name"))?;
-        locate::reject_duplicate_name(&mut names, name).map_err(CodecError::malformed)?;
-        offset = next;
-    }
-    Ok(entry_count)
+/// Whether the file that `name` ends in has the extension `extension`, in any
+/// case. `name` can separate its folders with `/` or `\\`. A file name that
+/// starts with its only dot has no extension, and a folder name that ends in a
+/// separator names no file.
+pub fn has_extension(name: &str, extension: &str) -> bool {
+    name.rsplit(['/', '\\'])
+        .next()
+        .and_then(|file| file.rsplit_once('.'))
+        .is_some_and(|(stem, found)| !stem.is_empty() && found.eq_ignore_ascii_case(extension))
 }
 
 /// The structural role of a ZIP physical range.
@@ -959,7 +956,8 @@ pub enum ZipSpanRole {
 }
 
 impl ZipSpanRole {
-    const fn label(&self) -> &'static str {
+    /// The name of the role, without the entry that owns the range.
+    pub const fn label(&self) -> &'static str {
         match self {
             Self::LocalSignature(_) => "local-signature",
             Self::LocalFields(_) => "local-fields",
@@ -976,6 +974,63 @@ impl ZipSpanRole {
             Self::Zip64EndRecord => "zip64-end-record",
             Self::Zip64EndLocator => "zip64-end-locator",
             Self::EndRecord => "end-record",
+        }
+    }
+
+    /// The entry that owns the range.
+    pub fn entry(&self) -> Option<&str> {
+        match self {
+            Self::LocalSignature(entry)
+            | Self::LocalFields(entry)
+            | Self::LocalName(entry)
+            | Self::LocalExtra(entry)
+            | Self::CompressedPayload(entry)
+            | Self::DataDescriptor(entry)
+            | Self::CentralSignature(entry)
+            | Self::CentralFields(entry)
+            | Self::CentralName(entry)
+            | Self::CentralExtra(entry)
+            | Self::CentralComment(entry) => Some(entry),
+            Self::Padding { entry } => entry.as_deref(),
+            Self::Zip64EndRecord | Self::Zip64EndLocator | Self::EndRecord => None,
+        }
+    }
+
+    /// The role that [`Self::label`] and [`Self::entry`] state.
+    ///
+    /// # Errors
+    ///
+    /// States why where no role has the label, or the role needs an entry or
+    /// takes none.
+    pub fn from_label(label: &str, entry: Option<String>) -> Result<Self, String> {
+        let named = |entry: Option<String>, role: fn(String) -> Self| {
+            entry
+                .map(role)
+                .ok_or_else(|| format!("archive span role {label} requires an owning entry"))
+        };
+        let unit = |entry: Option<String>, role: Self| match entry {
+            Some(_) => Err(format!(
+                "archive span role {label} cannot carry an owning entry"
+            )),
+            None => Ok(role),
+        };
+        match label {
+            "local-signature" => named(entry, Self::LocalSignature),
+            "local-fields" => named(entry, Self::LocalFields),
+            "local-name" => named(entry, Self::LocalName),
+            "local-extra" => named(entry, Self::LocalExtra),
+            "compressed-payload" => named(entry, Self::CompressedPayload),
+            "data-descriptor" => named(entry, Self::DataDescriptor),
+            "archive-padding" => Ok(Self::Padding { entry }),
+            "central-signature" => named(entry, Self::CentralSignature),
+            "central-fields" => named(entry, Self::CentralFields),
+            "central-name" => named(entry, Self::CentralName),
+            "central-extra" => named(entry, Self::CentralExtra),
+            "central-comment" => named(entry, Self::CentralComment),
+            "zip64-end-record" => unit(entry, Self::Zip64EndRecord),
+            "zip64-end-locator" => unit(entry, Self::Zip64EndLocator),
+            "end-record" => unit(entry, Self::EndRecord),
+            _ => Err(format!("unknown archive span role {label}")),
         }
     }
 }

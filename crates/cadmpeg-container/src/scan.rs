@@ -13,7 +13,7 @@ use crate::archive::locate::{
     candidates, frame_directory, reject_duplicate_name, sole, DirectoryClaim, Sole, ZipBytes,
     FOOTER_WINDOW,
 };
-use crate::archive::records::{CentralHeader, LocalHeader, MemberExtent};
+use crate::archive::records::{CentralHeader, EndRecord, LocalHeader, MemberExtent};
 use crate::layout::{central_header, end_record, local_header, zip64_locator};
 use crate::ZipCompression;
 
@@ -159,7 +159,7 @@ impl<'a, 'b> ScanZip<'a, 'b> {
         budget.check()?;
         let mut bytes = ScanBytes::new(source, budget, physical);
         let (eof_start, eof_tail) = bytes.tail(end_record::LEN)?;
-        let (mut ends, mut records) = if eof_tail.starts_with(b"PK\x05\x06") {
+        let (mut ends, mut records) = if eof_tail.starts_with(&EndRecord::SIGNATURE) {
             let (start, tail) = bytes.tail(const { zip64_locator::LEN + end_record::LEN })?;
             candidates(tail, start)
         } else {

@@ -15,8 +15,8 @@
 use std::collections::{BTreeMap, HashSet};
 
 use cadmpeg_container::compression::{
-    inflate_zlib_exact_owned, inflate_zlib_member_owned, inflate_zlib_member_probe, ExactZlibError,
-    ZlibMemberProbe,
+    inflate_zlib_exact_owned, inflate_zlib_member_owned, inflate_zlib_member_probe, is_zlib_header,
+    ExactZlibError, ZlibMemberProbe,
 };
 use cadmpeg_core::bytes::find;
 use cadmpeg_core::decode::{
@@ -231,7 +231,7 @@ fn read_indexed_streams<'a>(
         if offset
             .checked_add(2)
             .and_then(|end| part.get(offset..end))
-            .is_none_or(|header| !is_zlib_header(header[0], header[1]))
+            .is_none_or(|header| !is_zlib_header([header[0], header[1]]))
         {
             if wrapper.strict {
                 unresolved_strict.push(wrapper.zlib_offset);
@@ -452,7 +452,7 @@ fn append_all_zlib_streams<'a>(
     }
     let mut i = 0_usize;
     while let Some(pair) = i.checked_add(2_usize).and_then(|end| part.get(i..end)) {
-        if is_zlib_header(pair[0], pair[1]) {
+        if is_zlib_header([pair[0], pair[1]]) {
             let file_offset = file_start
                 .checked_add(i)
                 .ok_or_else(|| CodecError::malformed("NX zlib member file offset overflow"))?;
@@ -641,7 +641,7 @@ fn append_text_wrapped_streams<'a>(
         if !start
             .checked_add(2_usize)
             .and_then(|end| bytes.get(start..end))
-            .is_some_and(|header| is_zlib_header(header[0], header[1]))
+            .is_some_and(|header| is_zlib_header([header[0], header[1]]))
         {
             let abs_start = part.start().checked_add(start).ok_or_else(|| {
                 CodecError::malformed("text-wrapped Parasolid member offset overflow")
@@ -739,10 +739,6 @@ fn inflate_stream<'a>(
         readable(inflate_zlib_member_owned(ctx, source, ExpandSpec::Unknown))?
             .map(|(inflated, consumed)| (inflated, u64_from_index(consumed))),
     )
-}
-
-fn is_zlib_header(cmf: u8, flg: u8) -> bool {
-    cmf & 0x0f == 8 && cmf >> 4 <= 7 && ((u16::from(cmf) << 8) | u16::from(flg)).is_multiple_of(31)
 }
 
 pub(crate) fn classify(inflated: &[u8]) -> StreamBody {

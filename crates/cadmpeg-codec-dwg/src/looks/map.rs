@@ -5,6 +5,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_container::compound::MAGIC as CFB_MAGIC;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -45,7 +46,6 @@ use crate::model::{DwgDatabase, LayerEntry, ObjectPayload, ObjectRecord};
 use crate::record::CommonData;
 use crate::space;
 
-const CFB_MAGIC: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 /// Tolerance for orthogonality checks when decomposing 2D UV mapper matrices.
 const UV_SHEAR_TOLERANCE: f64 = 1e-6;
 /// Minimum vector magnitude considered non-degenerate when decomposing directions.

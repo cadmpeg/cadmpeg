@@ -4,6 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::design::scope_histories::ScopeHistories;
+use cadmpeg_container::has_extension;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -285,9 +286,7 @@ impl<'a> F3zSession<'a> {
                         Some(ClassifiedMember::Unreadable(reason)) => {
                             F3zMemberKind::Skipped(reason.clone())
                         }
-                        None if entry.name.to_ascii_lowercase().ends_with(".f2d") => {
-                            F3zMemberKind::Drawing
-                        }
+                        None if has_extension(&entry.name, "f2d") => F3zMemberKind::Drawing,
                         None => F3zMemberKind::Skipped("not an F3D model document".into()),
                     };
                     members.push(F3zMember {

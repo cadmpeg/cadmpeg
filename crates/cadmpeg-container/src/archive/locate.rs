@@ -138,7 +138,7 @@ pub(crate) fn candidates(tail: &[u8], start: u64) -> (Vec<Candidate>, Zip64Recor
         .windows(4)
         .enumerate()
         .rev()
-        .filter(|(_, signature)| *signature == b"PK\x05\x06")
+        .filter(|(_, signature)| *signature == EndRecord::SIGNATURE)
         .filter_map(|(offset, _)| {
             let bytes = tail.get(offset..)?;
             let record = EndRecord::read(bytes).filter(|record| record.len() == bytes.len())?;

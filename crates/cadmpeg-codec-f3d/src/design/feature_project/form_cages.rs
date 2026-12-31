@@ -12,6 +12,7 @@ use crate::layout::{
     form_serializer_frame_132,
 };
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
+use cadmpeg_container::has_extension;
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::{zeros_in, Utf16Controls};
@@ -4668,11 +4669,7 @@ fn form_serializer_entry(
         Err(CodecError::Malformed(_)) => return Ok(None),
         Err(error) => return Err(error),
     };
-    if !entry_name.starts_with("TSpline.")
-        || !std::path::Path::new(&entry_name)
-            .extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("tsm"))
-    {
+    if !entry_name.starts_with("TSpline.") || !has_extension(&entry_name, "tsm") {
         return Ok(None);
     }
     let mut cursor = after_name;

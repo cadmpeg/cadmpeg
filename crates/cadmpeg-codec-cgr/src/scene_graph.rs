@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_container::compression::is_zlib_header;
 use cadmpeg_core::decode::{index_from_u32, View, WorkBudget};
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -176,7 +177,7 @@ pub(crate) fn inspect(
 }
 
 fn has_zlib_header(bytes: &[u8]) -> bool {
-    matches!(bytes.get(..2), Some([0x78, 0x01 | 0x5e | 0x9c | 0xda]))
+    matches!(bytes.get(..2), Some(&[0x78, flg]) if flg & 0x20 == 0 && is_zlib_header([0x78, flg]))
 }
 
 fn walk_bagrep(

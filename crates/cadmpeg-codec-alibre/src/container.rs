@@ -219,13 +219,12 @@ pub(crate) struct AlibreContainer<'a> {
 
 impl<'a> AlibreContainer<'a> {
     pub(crate) fn open(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Self, CodecError> {
-        let snapshot = CompoundSnapshot::new(ctx, root)?;
-        let Some(kind) = classify_snapshot(ctx, &snapshot)? else {
-            return Err(CodecError::WrongFormat(
-                "not an Alibre document: the compound file lacks the SAB_DATA and STEP_DATA streams of a part, the CONSTITUENTS and STEP_DATA streams of an assembly, and the drawing workspace markers of an AD_DRW drawing"
-                    .into(),
-            ));
-        };
+        let (snapshot, kind) = CompoundSnapshot::open_as(
+            ctx,
+            root,
+            |snapshot| classify_snapshot(ctx, snapshot),
+            "not an Alibre document: the compound file lacks the SAB_DATA and STEP_DATA streams of a part, the CONSTITUENTS and STEP_DATA streams of an assembly, and the drawing workspace markers of an AD_DRW drawing",
+        )?;
         Ok(Self { snapshot, kind })
     }
 

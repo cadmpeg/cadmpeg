@@ -265,6 +265,7 @@ fn decode_scan_with_workers(
                 | container::COMPOUND_STREAM_PART
                 | container::NATIVE_BLOCK_PART
                 | container::WRAPPED_MEMBER_PART
+                | container::WELDMENT_EXTENT_PART
         )
     });
     let classification = crate::dialect::classify_layers(&scan)?;
@@ -2214,7 +2215,8 @@ fn partitions_given_up(scan: &ContainerScan<'_>, parts: &[GivenUpPart]) -> BTree
             container::PARASOLID_STREAMS_PART
             | container::COMPOUND_STREAM_PART
             | container::NATIVE_BLOCK_PART
-            | container::WRAPPED_MEMBER_PART => part.name(),
+            | container::WRAPPED_MEMBER_PART
+            | container::WELDMENT_EXTENT_PART => part.name(),
             PARASOLID_SITE_PART => part.stream().map(cadmpeg_ir::StreamName::as_str),
             _ => None,
         })

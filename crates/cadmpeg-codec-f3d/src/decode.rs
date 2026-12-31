@@ -20,6 +20,7 @@ mod act_roles;
 mod cam;
 
 use crate::design::scope_histories::ScopeHistories;
+use cadmpeg_container::has_extension;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::error::readable;
 use cadmpeg_core::parallelism::Schedule;
@@ -5766,7 +5767,7 @@ pub(crate) fn source_has_history_records(scan: &ContainerScan<'_>) -> bool {
         return true;
     }
     let mut lazy: Vec<&container::BrepFacts> = container::design_breps(scan)
-        .filter(|brep| brep.lazy && brep.name.to_ascii_lowercase().ends_with(".smbh"))
+        .filter(|brep| brep.lazy && has_extension(&brep.name, "smbh"))
         .collect();
     lazy.sort_unstable_by_key(|brep| brep.uncompressed_len);
     lazy.into_iter().any(|brep| {

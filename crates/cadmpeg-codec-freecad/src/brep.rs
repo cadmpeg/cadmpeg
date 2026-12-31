@@ -8,6 +8,7 @@ pub(crate) mod copies;
 pub(crate) mod pipeline;
 pub(crate) mod topology_transfer;
 
+use cadmpeg_container::has_extension;
 use std::collections::BTreeMap;
 
 use cadmpeg_brep::{parse_binary, parse_text, BrepForm, ShapePayload};
@@ -47,10 +48,7 @@ impl ShapePayloadRecord {
 pub(crate) fn parse_shape_payload(name: &str, data: &[u8]) -> Result<ShapePayload, CodecError> {
     if data.is_empty() {
         Ok(ShapePayload::Empty)
-    } else if name
-        .rsplit_once('.')
-        .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("bin"))
-    {
+    } else if has_extension(name, "bin") {
         let (facts, version) = parse_binary(data)?;
         Ok(ShapePayload::Binary { facts, version })
     } else {

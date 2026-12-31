@@ -5,6 +5,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_container::has_extension;
 use std::collections::BTreeMap;
 
 use cadmpeg_container::{compression, ArchiveSnapshot, EntryRecord, ZipCompression};
@@ -89,13 +90,6 @@ pub(crate) fn normalize_path(raw: &str) -> String {
         }
     }
     trimmed.to_owned()
-}
-
-pub(crate) fn has_extension(name: &str, ext: &str) -> bool {
-    let normalized = normalize_path(name);
-    std::path::Path::new(&normalized)
-        .extension()
-        .is_some_and(|candidate| candidate.eq_ignore_ascii_case(ext))
 }
 
 fn basename_lower(name: &str) -> String {

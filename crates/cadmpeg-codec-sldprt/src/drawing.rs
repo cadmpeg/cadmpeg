@@ -10,6 +10,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_container::has_extension;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeDepth, View};
@@ -171,7 +172,7 @@ fn scan_definition_summary(bytes: &[u8]) -> DefinitionSummary {
         };
         let lower = label.to_ascii_lowercase();
         let is_sheet_marker = lower == "*.drt";
-        let is_template_path = lower.ends_with(".slddrt");
+        let is_template_path = has_extension(&lower, "slddrt");
         if !is_sheet_marker && !is_template_path {
             continue;
         }
@@ -341,7 +342,7 @@ fn collect_model_paths(bytes: &[u8]) -> Vec<String> {
         };
         let trimmed = text.trim();
         let lower = trimmed.to_ascii_lowercase();
-        if !(lower.ends_with(".sldprt") || lower.ends_with(".sldasm")) {
+        if !(has_extension(&lower, "sldprt") || has_extension(&lower, "sldasm")) {
             continue;
         }
         if seen.insert(lower) {

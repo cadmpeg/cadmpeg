@@ -5,7 +5,9 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_container::compound::MAGIC as CFB_MAGIC;
 use cadmpeg_container::compound::{CompoundEntry, CompoundPrefixProbe, CompoundSnapshot};
+use cadmpeg_container::has_extension;
 use cadmpeg_container::{ArchiveSnapshot, EntryRecord, ZipCompression};
 use cadmpeg_core::bytes;
 use cadmpeg_core::container::ContainerRole;
@@ -18,8 +20,6 @@ use crate::dialect::TopSolidDialect;
 use crate::loss::TopSolidLossCode;
 use crate::metadata;
 use crate::parasolid;
-
-const CFB_MAGIC: &[u8; 8] = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1";
 
 pub(crate) const SUMMARY_INFO_STREAM: &str = "\x05SummaryInformation";
 pub(crate) const DOC_SUMMARY_INFO_STREAM: &str = "\x05DocumentSummaryInformation";
@@ -191,13 +191,6 @@ pub(crate) fn normalize_path(raw: &str) -> String {
         }
     }
     trimmed.to_owned()
-}
-
-pub(crate) fn has_extension(name: &str, ext: &str) -> bool {
-    let normalized = normalize_path(name);
-    std::path::Path::new(&normalized)
-        .extension()
-        .is_some_and(|candidate| candidate.eq_ignore_ascii_case(ext))
 }
 
 /// Checks whether a ZIP member path uniquely identifies a foreign CAD or
@@ -385,7 +378,7 @@ pub(crate) fn detect(ctx: &DecodeContext<'_>, prefix: View<'_>) -> Result<Confid
         return Ok(Confidence::Medium);
     }
 
-    if bytes.starts_with(CFB_MAGIC) {
+    if bytes.starts_with(&CFB_MAGIC) {
         return Ok(match CompoundPrefixProbe::inspect(ctx, prefix)? {
             CompoundPrefixProbe::DirectoryEvidence { paths, .. }
                 if paths.any(is_topsolid_cfb_path) && !paths.any(is_foreign_cfb_path) =>
@@ -414,7 +407,7 @@ pub(crate) fn detect_whole(
         return Ok(Confidence::No);
     }
 
-    if bytes.starts_with(CFB_MAGIC) {
+    if bytes.starts_with(&CFB_MAGIC) {
         let snapshot = match CompoundSnapshot::new(ctx, root) {
             Ok(snapshot) => snapshot,
             Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => return Err(error),
@@ -467,7 +460,7 @@ pub(crate) fn open<'a>(
         ));
     }
 
-    if bytes.starts_with(CFB_MAGIC) {
+    if bytes.starts_with(&CFB_MAGIC) {
         return open_v6_cfb(ctx, root);
     }
 

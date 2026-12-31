@@ -180,7 +180,7 @@ fn zstd_member_past_the_window_allowance_is_an_undecoded_entry_without_a_refusal
         .find(|span| span.id == link.as_str())
         .expect("the stub links a ledger span");
     assert!(matches!(&span.role,
-        crate::native::ArchiveSpanRole::CompressedPayload(entry)
+        cadmpeg_container::ZipSpanRole::CompressedPayload(entry)
             if entry == "thumbnails/Thumbnail.png"));
     let retained = fidelity
         .retained_record(given_up.id().as_str())
@@ -303,7 +303,7 @@ fn a_part_refusal_on_document_xml_gives_up_that_entry_and_keeps_the_others() {
         };
         assert!(ledger.iter().any(|span| span.id == link.as_str()
             && matches!(&span.role,
-                crate::native::ArchiveSpanRole::CompressedPayload(entry) if entry == "Document.xml")));
+                cadmpeg_container::ZipSpanRole::CompressedPayload(entry) if entry == "Document.xml")));
         let retained = fidelity
             .retained_record(stub.id.as_str())
             .expect("Document.xml's stored bytes are retained");
@@ -960,7 +960,7 @@ fn byte_coverage_checks_each_entry_that_shares_a_name_against_its_spans() {
     let physical = [crate::native::ArchiveSpan {
         id: "fcstd:native:archive-span#0".into(),
         span: ByteSpan::try_new(0, 10).unwrap(),
-        role: crate::native::ArchiveSpanRole::LocalName("dup".into()),
+        role: cadmpeg_container::ZipSpanRole::LocalName("dup".into()),
     }];
     assert!(super::byte_coverage(&physical, &entries[..1], &logical, 10).exact);
     assert!(super::byte_coverage(&physical, &entries, &logical, 10).exact);
@@ -968,9 +968,7 @@ fn byte_coverage_checks_each_entry_that_shares_a_name_against_its_spans() {
 
 #[test]
 fn byte_coverage_is_inexact_when_a_span_leaves_a_gap_overlaps_or_names_no_entry() {
-    use crate::native::{
-        ArchiveSpan, ArchiveSpanRole, ByteSpan, EntryRecord, LogicalClassification, LogicalSpan,
-    };
+    use crate::native::{ArchiveSpan, ByteSpan, EntryRecord, LogicalClassification, LogicalSpan};
     let entry = |name: &str, len: usize| {
         EntryRecord::new(
             format!("fcstd:native:entry#{name}"),
@@ -1000,7 +998,7 @@ fn byte_coverage_is_inexact_when_a_span_leaves_a_gap_overlaps_or_names_no_entry(
             .map(|(index, (start, end))| ArchiveSpan {
                 id: format!("fcstd:native:archive-span#{index}"),
                 span: ByteSpan::try_new(*start, *end).unwrap(),
-                role: ArchiveSpanRole::LocalName("a".into()),
+                role: cadmpeg_container::ZipSpanRole::LocalName("a".into()),
             })
             .collect::<Vec<_>>()
     };

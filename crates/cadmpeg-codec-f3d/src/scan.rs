@@ -2,6 +2,7 @@
 //! Feature census from Fusion Design timeline tables.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_container::has_extension;
 use std::collections::BTreeMap;
 
 use cadmpeg_container::scan::ScanZip;
@@ -172,9 +173,7 @@ fn document(
     let mut found = false;
     for entry in &entries {
         budget.check()?;
-        if entry.name.rsplit_once('.').is_some_and(|(_, extension)| {
-            extension.eq_ignore_ascii_case("f3d") || extension.eq_ignore_ascii_case("f3z")
-        }) {
+        if has_extension(&entry.name, "f3d") || has_extension(&entry.name, "f3z") {
             let nested_depth = depth.checked_add(1).ok_or(StopReason::NestingDepth)?;
             budget.depth(nested_depth)?;
             scan.declared_size(budget, &entry.name, entry.declared_size)?;

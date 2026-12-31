@@ -9,7 +9,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_container::compression::{
-    inflate_zlib_exact_owned, inflate_zlib_member_probe, ZlibMemberProbe,
+    inflate_zlib_exact_owned, inflate_zlib_member_probe, is_zlib_header, ZlibMemberProbe,
 };
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec, View, WorkBudget};
 use cadmpeg_core::error::readable;
@@ -56,7 +56,10 @@ pub(crate) struct ExtractedStreams {
     /// The legacy zlib probe reached its work limit before trying every
     /// candidate, so a later embedded body may be missing.
     pub(crate) probe_capped: bool,
+    /// Frames of a ZLB wrapper that do not read.
     pub(crate) unread: Vec<Range<usize>>,
+    /// Declared weldment XT extents that do not read.
+    pub(crate) unread_extents: Vec<Range<usize>>,
 }
 
 impl ExtractedStreams {
@@ -69,7 +72,13 @@ impl ExtractedStreams {
             streams,
             probe_capped,
             unread: Vec::new(),
+            unread_extents: Vec::new(),
         }
+    }
+
+    /// Whether every part of the payload that frames a stream read.
+    pub(crate) fn is_whole(&self) -> bool {
+        self.unread.is_empty() && self.unread_extents.is_empty()
     }
 }
 
@@ -81,12 +90,22 @@ pub(crate) fn extract_streams_in_section(
     ctx: &DecodeContext<'_>,
 ) -> Result<ExtractedStreams, CodecError> {
     if section == Some("ThirdPty/WELDMENT_STORAGE") && !has_wrapped_prefix(payload) {
-        let direct = weldment::extract(payload, ctx)?;
-        if !direct.streams.is_empty()
-            || memchr::memmem::find(payload, &WRAPPED_PAYLOAD_MAGIC).is_none()
-        {
+        let (direct, damaged) = weldment::extract(payload, ctx)?;
+        if !direct.streams.is_empty() {
             return Ok(direct);
         }
+        if memchr::memmem::find(payload, &WRAPPED_PAYLOAD_MAGIC).is_none() {
+            return damaged.map_or(Ok(direct), Err);
+        }
+        // A wrapper later in the section can hold what the extents do not.
+        let wrapped = extract_streams_with_offsets(payload, ctx)?;
+        return match damaged {
+            Some(error) if wrapped.streams.is_empty() => Err(error),
+            _ => Ok(ExtractedStreams {
+                unread_extents: direct.unread_extents,
+                ..wrapped
+            }),
+        };
     }
     let dedup = section.is_none_or(|s| !crate::parasolid::is_local_bodies_section(s));
     extract_streams_with_offsets_mode(payload, ctx, dedup)
@@ -162,12 +181,13 @@ fn extract_streams_with_offsets_mode(
             streams: out,
             probe_capped: false,
             unread,
+            unread_extents: Vec::new(),
         });
     }
 
     // Preserve older nested wrappers that do not carry the chained-section
     // prefix. Try each zlib member; one that inflates to a `PS\0\0`-leading
-    // stream is an embedded body. zlib headers are `78 01` / `78 9c` / `78 da`.
+    // stream is an embedded body.
     // Each candidate charges the input bytes the inflater consumed; the probe
     // stops at `PROBE_WORK_PER_PAYLOAD_BYTE` times the payload length and
     // reports the stop. A payload too large to state that limit is reported
@@ -177,6 +197,7 @@ fn extract_streams_with_offsets_mode(
             streams: out,
             probe_capped: true,
             unread,
+            unread_extents: Vec::new(),
         });
     };
     let work = WorkBudget::new(probe_limit);
@@ -186,13 +207,14 @@ fn extract_streams_with_offsets_mode(
             streams: out,
             probe_capped: false,
             unread,
+            unread_extents: Vec::new(),
         });
     };
     for i in memchr::memchr_iter(0x78, &payload[..probe_end]) {
         let Some(&next_byte) = i.checked_add(1).and_then(|at| payload.get(at)) else {
             continue;
         };
-        if !matches!(next_byte, 0x01 | 0x9c | 0xda) {
+        if !is_zlib_header([0x78, next_byte]) {
             continue;
         }
         match inflate_zlib_member_probe(
@@ -243,6 +265,7 @@ fn extract_streams_with_offsets_mode(
         streams: out,
         probe_capped,
         unread,
+        unread_extents: Vec::new(),
     })
 }
 

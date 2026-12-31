@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_container::compound::MAGIC as CFB_MAGIC;
 use cadmpeg_container::compound::{
     CompoundClassId, CompoundEntry, CompoundPrefixProbe, CompoundSnapshot, CompoundStreamEntry,
 };
@@ -15,8 +16,6 @@ use cadmpeg_ir::report::loss::LossNote;
 use crate::acis::{self, AcisSegment};
 use crate::loss::CkdLossCode;
 use crate::metadata::{self, CkdMetadata, DOC_SUMMARY_INFO_STREAM, SUMMARY_INFO_STREAM};
-
-const CFB_MAGIC: &[u8; 8] = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1";
 
 // IronCAD root CLSIDs excluded explicitly during CFB disambiguation.
 const IRONCAD_SCENE_CLASS: CompoundClassId = CompoundClassId::from_guid(
@@ -334,7 +333,7 @@ pub(crate) fn detect(ctx: &DecodeContext<'_>, prefix: View<'_>) -> Result<Confid
         return Ok(Confidence::No);
     }
 
-    if bytes.starts_with(CFB_MAGIC) {
+    if bytes.starts_with(&CFB_MAGIC) {
         return detect_cfb(ctx, prefix);
     }
 
@@ -394,7 +393,7 @@ pub(crate) fn open(
         ));
     }
 
-    if bytes.starts_with(CFB_MAGIC) {
+    if bytes.starts_with(&CFB_MAGIC) {
         return open_cfb(ctx, root, container_only);
     }
 
@@ -500,7 +499,7 @@ fn open_cfb(
                 .checked_add(1)
                 .ok_or_else(|| CodecError::Malformed("CKD stream counter overflow".to_owned()))?;
 
-            match read_bounded_stream(ctx, &snapshot, stream, MAX_CFB_STREAM_BYTES)? {
+            match snapshot.open_bounded(ctx, stream, MAX_CFB_STREAM_BYTES)? {
                 Ok(view) => {
                     let data = view.window();
                     scan_payload_subsystems(data, &mut subsystems);
@@ -606,7 +605,7 @@ fn probe_cfb_summary_metadata(
         let Some(entry) = snapshot.stream(stream_name) else {
             continue;
         };
-        match read_bounded_stream(ctx, snapshot, entry, MAX_PROPERTY_SET_BYTES)? {
+        match snapshot.open_bounded(ctx, entry, MAX_PROPERTY_SET_BYTES)? {
             Ok(view) => {
                 metadata::parse_ole_property_set(
                     stream_name,
@@ -623,35 +622,6 @@ fn probe_cfb_summary_metadata(
         }
     }
     Ok(meta)
-}
-
-fn read_bounded_stream<'a>(
-    ctx: &DecodeContext<'a>,
-    snapshot: &CompoundSnapshot<'a>,
-    entry: &CompoundStreamEntry,
-    max_bytes: u64,
-) -> Result<Result<View<'a>, String>, CodecError> {
-    let length = entry.logical_size();
-    if length > max_bytes {
-        return Ok(Err(format!(
-            "CFB stream `{}` ({length} bytes) exceeds admission bound ({max_bytes} bytes)",
-            entry.path()
-        )));
-    }
-    if let Some(chain_err) = entry.chain_error() {
-        return Ok(Err(format!(
-            "CFB stream `{}` has a damaged sector chain ({chain_err})",
-            entry.path()
-        )));
-    }
-    match snapshot.open(ctx, entry) {
-        Ok(view) => Ok(Ok(view)),
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-        Err(error) => Ok(Err(format!(
-            "CFB stream `{}` could not be opened: {error}",
-            entry.path()
-        ))),
-    }
 }
 
 /// Parses an explicit CADKEY / `KeyCreator` / Kubotek native binary `.ckd`

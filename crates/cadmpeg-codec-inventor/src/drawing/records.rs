@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Drawing sheet and view record prefixes.
 
+use cadmpeg_container::has_extension;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
@@ -364,11 +365,9 @@ fn parse(
             "drawing modeled-document path",
             "retain drawing text",
         )?;
-        let supported_suffix = path.rsplit_once('.').is_some_and(|(_, suffix)| {
-            ["ipt", "iam"]
-                .iter()
-                .any(|known| suffix.eq_ignore_ascii_case(known))
-        });
+        let supported_suffix = ["ipt", "iam"]
+            .iter()
+            .any(|extension| has_extension(&path, extension));
         if !supported_suffix {
             return Err(CodecError::malformed(
                 "drawing modeled-document path has an unsupported suffix",

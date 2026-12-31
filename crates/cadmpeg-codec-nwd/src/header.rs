@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_container::compound::MAGIC as CFB_MAGIC;
 use cadmpeg_container::compound::{
     CompoundEntry, CompoundPrefixProbe, CompoundSnapshot, CompoundStreamEntry,
 };
@@ -18,7 +19,6 @@ const LCUSTREAM_PREFIX: &[u8] = b"#LcUStream-V";
 const LCUSTREAM_BARE_PREFIX: &[u8] = b"#LcUStream";
 const NAVISWORKS_CAMEL: &[u8] = b"NavisWorks";
 const NAVISWORKS_LOWER: &[u8] = b"Navisworks";
-const CFB_MAGIC: &[u8; 8] = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1";
 
 const NAVISWORKS_CFB_STREAMS: [&str; 5] = [
     "LcUStream",
@@ -151,7 +151,7 @@ pub(crate) fn detect(ctx: &DecodeContext<'_>, prefix: View<'_>) -> Result<Confid
         return Ok(Confidence::No);
     }
 
-    if bytes.starts_with(CFB_MAGIC) {
+    if bytes.starts_with(&CFB_MAGIC) {
         return Ok(match CompoundPrefixProbe::inspect(ctx, prefix)? {
             CompoundPrefixProbe::DirectoryEvidence { paths, .. }
                 if has_navisworks_cfb_evidence(|path| paths.has(path)) =>
@@ -183,7 +183,7 @@ pub(crate) fn open<'a>(
         ));
     }
 
-    if bytes.starts_with(CFB_MAGIC) {
+    if bytes.starts_with(&CFB_MAGIC) {
         return open_cfb(ctx, root);
     }
 

@@ -5,6 +5,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_container::has_extension;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_container::{ArchiveSnapshot, EntryRecord};
@@ -102,9 +103,7 @@ fn is_attachment_preview(name: &str) -> bool {
         !file.is_empty()
             && !file.contains('/')
             && !file.contains('\\')
-            && file.rsplit_once('.').is_some_and(|(_, ext)| {
-                ext.eq_ignore_ascii_case("jpg") || ext.eq_ignore_ascii_case("png")
-            })
+            && (has_extension(file, "jpg") || has_extension(file, "png"))
     })
 }
 
@@ -116,7 +115,6 @@ pub(crate) fn is_model_name(name: &str) -> bool {
 /// HSF model stream.
 pub(crate) enum Package<'a> {
     Zip {
-        root: View<'a>,
         archive: ArchiveSnapshot<'a>,
         prefix_bytes: usize,
         differing_duplicates: Vec<String>,
@@ -147,7 +145,6 @@ impl<'a> Package<'a> {
         }
         let differing_duplicates = differing_duplicate_names(root, archive.entries());
         Ok(Self::Zip {
-            root,
             archive,
             prefix_bytes,
             differing_duplicates,
@@ -214,7 +211,7 @@ impl<'a> Package<'a> {
 
     pub(crate) fn stored_model(&self) -> Result<View<'a>, CodecError> {
         match self {
-            Self::Zip { root, archive, .. } => archive.stored_member(*root, MODEL_MEMBER),
+            Self::Zip { archive, .. } => archive.stored_member(MODEL_MEMBER),
             Self::RawModel { model } => Ok(*model),
         }
     }

@@ -3,16 +3,15 @@
 
 use cadmpeg_container::compound::ledger::{unopened, StreamLedger};
 use cadmpeg_container::compound::{
-    CompoundClassId, CompoundEntry, CompoundPrefixProbe, CompoundSnapshot, CompoundStreamEntry,
+    CompoundClassId, CompoundPrefixProbe, CompoundSnapshot, CompoundStreamEntry,
 };
-use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, ResourceLimit, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{GivenUpPart, Part};
-use cadmpeg_ir::{ContainerKind, ContainerSummary};
+use cadmpeg_ir::ContainerSummary;
 
 use crate::dialect;
 use crate::frame::{self, Frame};
@@ -144,21 +143,23 @@ pub(crate) fn open_classified<'a>(
     ctx: &DecodeContext<'a>,
     root: View<'a>,
 ) -> Result<(CompoundSnapshot<'a>, DocumentKind), CodecError> {
-    let snapshot = CompoundSnapshot::new(ctx, root)?;
-    let kind = classify_kind(
-        |path| snapshot.entry(path).is_some(),
-        |target| {
-            snapshot
-                .entries()
-                .iter()
-                .any(|entry| path_matches_entry_or_prefix(entry.path(), target))
+    CompoundSnapshot::open_as(
+        ctx,
+        root,
+        |snapshot| {
+            Ok(classify_kind(
+                |path| snapshot.entry(path).is_some(),
+                |target| {
+                    snapshot
+                        .entries()
+                        .iter()
+                        .any(|entry| path_matches_entry_or_prefix(entry.path(), target))
+                },
+                snapshot.root_class(),
+            ))
         },
-        snapshot.root_class(),
+        "IronCAD scene or drawing streams or root class are absent",
     )
-    .ok_or_else(|| {
-        CodecError::WrongFormat("IronCAD scene or drawing streams or root class are absent".into())
-    })?;
-    Ok((snapshot, kind))
 }
 
 #[cfg(test)]
@@ -446,14 +447,5 @@ pub(crate) fn summary(
         DocumentKind::Scene => (dialect::layers(), Vec::new()),
         DocumentKind::Drawing => (dialect::drawing_layers(), drawing_summary_notes(&snapshot)),
     };
-    Ok(ContainerSummary::new(
-        layers,
-        ContainerKind::Cfb,
-        snapshot.container_entries(|entry| match entry {
-            CompoundEntry::Storage(_) => ContainerRole::Storage,
-            CompoundEntry::Stream(_) => ContainerRole::Stream,
-        }),
-        losses,
-        notes,
-    ))
+    Ok(snapshot.summary(layers, losses, notes))
 }

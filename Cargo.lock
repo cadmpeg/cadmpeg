@@ -372,6 +372,7 @@ dependencies = [
 name = "cadmpeg-codec-cgr"
 version = "0.7.19"
 dependencies = [
+ "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
  "cadmpeg-test-features",
@@ -449,6 +450,7 @@ version = "0.7.19"
 dependencies = [
  "cadmpeg-asm",
  "cadmpeg-check",
+ "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
  "cadmpeg-test-features",

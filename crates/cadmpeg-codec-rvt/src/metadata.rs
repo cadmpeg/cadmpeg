@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_container::has_extension;
 use cadmpeg_container::ArchiveSnapshot;
 use cadmpeg_core::decode::{utf16le_checked, DecodeContext, View};
 use cadmpeg_core::roxmltree::Node;
@@ -64,7 +65,7 @@ pub(crate) fn parse_project_information(
     let member_name = snapshot
         .entries()
         .iter()
-        .find(|entry| entry.name.to_ascii_lowercase().ends_with(".xml"))
+        .find(|entry| has_extension(&entry.name, "xml"))
         .or_else(|| snapshot.entries().first())
         .map(|entry| entry.name.clone());
     let Some(name) = member_name else {

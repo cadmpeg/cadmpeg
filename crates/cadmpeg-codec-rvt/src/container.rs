@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_container::has_extension;
 use std::collections::BTreeMap;
 
 use cadmpeg_container::compound::{
@@ -85,46 +86,13 @@ pub(crate) fn classify_kind(
         _ => {
             let is_family_path = basic_info
                 .and_then(|info| info.last_save_path.as_deref())
-                .is_some_and(|path| {
-                    path.rsplit_once('.').is_some_and(|(_, ext)| {
-                        ext.eq_ignore_ascii_case("rfa") || ext.eq_ignore_ascii_case("rft")
-                    })
-                });
+                .is_some_and(|path| has_extension(path, "rfa") || has_extension(path, "rft"));
             if is_family_path {
                 DocumentKind::Family
             } else {
                 DocumentKind::Project
             }
         }
-    }
-}
-
-pub(crate) fn read_bounded_stream<'a>(
-    ctx: &DecodeContext<'a>,
-    snapshot: &CompoundSnapshot<'a>,
-    entry: &CompoundStreamEntry,
-    max_bytes: u64,
-) -> Result<Result<View<'a>, String>, CodecError> {
-    let length = entry.logical_size();
-    if length > max_bytes {
-        return Ok(Err(format!(
-            "stream `{}` ({length} bytes) exceeds admission bound ({max_bytes} bytes)",
-            entry.path()
-        )));
-    }
-    if let Some(chain_err) = entry.chain_error() {
-        return Ok(Err(format!(
-            "stream `{}` has a damaged sector chain ({chain_err})",
-            entry.path()
-        )));
-    }
-    match snapshot.open(ctx, entry) {
-        Ok(view) => Ok(Ok(view)),
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-        Err(error) => Ok(Err(format!(
-            "stream `{}` could not be opened: {error}",
-            entry.path()
-        ))),
     }
 }
 
@@ -136,7 +104,7 @@ pub(crate) fn read_basic_file_info(
     let Some(entry) = snapshot.stream(BASIC_FILE_INFO) else {
         return Ok(None);
     };
-    let view = match read_bounded_stream(ctx, snapshot, entry, MAX_BASIC_FILE_INFO_BYTES)? {
+    let view = match snapshot.open_bounded(ctx, entry, MAX_BASIC_FILE_INFO_BYTES)? {
         Ok(view) => view,
         Err(reason) => {
             losses.push(RvtLossCode::BasicFileInfoUnreadable.note(reason));

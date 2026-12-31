@@ -5,6 +5,8 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_container::compound::MAGIC as CFB_MAGIC;
+use cadmpeg_container::ArchiveSnapshot;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{u64_from_index, WorkBudget};
@@ -28,7 +30,6 @@ const MAX_RECORDED_NODES: usize = 512;
 // resource-cap: MAX_FIELD_LEN = 1
 const MAX_FIELD_LEN: usize = 256;
 
-const CFB_MAGIC: [u8; 8] = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 const TAR_USTAR_OFFSET: usize = 257;
 const TAR_USTAR_MAGIC: &[u8; 5] = b"ustar";
 
@@ -347,8 +348,7 @@ pub(crate) fn is_foreign_stream(bytes: &[u8]) -> bool {
         return true;
     }
     if bytes.starts_with(&CFB_MAGIC)
-        || bytes.starts_with(b"PK\x03\x04")
-        || bytes.starts_with(b"PK\x05\x06")
+        || ArchiveSnapshot::starts_archive(bytes)
         || bytes.starts_with(b"SQLite format 3\0")
         || bytes.starts_with(b"%PDF-")
         || bytes.starts_with(b"PS\0")

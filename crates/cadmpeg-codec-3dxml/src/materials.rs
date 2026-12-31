@@ -5,6 +5,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_container::has_extension;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_container::{ArchiveSnapshot, ZipCompression};
@@ -653,9 +654,7 @@ fn is_supported_image_mime(mime: &str) -> bool {
 }
 
 fn is_supported_image_extension(name: &str) -> bool {
-    container::has_extension(name, "png")
-        || container::has_extension(name, "jpg")
-        || container::has_extension(name, "jpeg")
+    has_extension(name, "png") || has_extension(name, "jpg") || has_extension(name, "jpeg")
 }
 
 fn validate_png_or_jpeg(bytes: &[u8], declared_format: Option<&str>) -> Option<&'static str> {

@@ -14,7 +14,7 @@ use cadmpeg_ir::CadIr;
 
 use crate::basic_file_info::BasicFileInfo;
 use crate::building::BuildingModel;
-use crate::container::{read_bounded_stream, PARTITIONS_PREFIX};
+use crate::container::PARTITIONS_PREFIX;
 use crate::dispatch::{DispatchTable, ElementSink};
 use crate::elem_table::{
     parse_elem_table, parse_history, parse_increment_table, ElemTable, IncrementRow,
@@ -103,8 +103,7 @@ impl RevitDocument {
             return Ok(None);
         };
         let schema_view =
-            match read_bounded_stream(ctx, snapshot, schema_entry, MAX_SINGLE_STREAM_STORED_BYTES)?
-            {
+            match snapshot.open_bounded(ctx, schema_entry, MAX_SINGLE_STREAM_STORED_BYTES)? {
                 Ok(v) => v,
                 Err(reason) => {
                     losses.push(RvtLossCode::SchemaUnreadable.note(reason));
@@ -380,8 +379,7 @@ impl RevitDocument {
             let Some(entry) = snapshot.stream(&path) else {
                 continue;
             };
-            let view = match read_bounded_stream(ctx, snapshot, entry, MAX_PARTITION_STORED_BYTES)?
-            {
+            let view = match snapshot.open_bounded(ctx, entry, MAX_PARTITION_STORED_BYTES)? {
                 Ok(v) => v,
                 Err(reason) => {
                     losses.push(RvtLossCode::PartitionUnreadable.note(reason));
@@ -938,7 +936,7 @@ fn read_optional_global(
     let Some(entry) = snapshot.stream(path) else {
         return Ok(None);
     };
-    let view = match read_bounded_stream(ctx, snapshot, entry, MAX_SINGLE_STREAM_STORED_BYTES)? {
+    let view = match snapshot.open_bounded(ctx, entry, MAX_SINGLE_STREAM_STORED_BYTES)? {
         Ok(v) => v,
         Err(reason) => {
             losses.push(code.note(reason));

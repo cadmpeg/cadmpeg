@@ -233,8 +233,10 @@ pub(crate) struct EndRecord {
 }
 
 impl EndRecord {
+    pub(crate) const SIGNATURE: [u8; 4] = *b"PK\x05\x06";
+
     pub(crate) fn read(bytes: &[u8]) -> Option<Self> {
-        let record = signed(bytes, *b"PK\x05\x06", end_record::LEN)?;
+        let record = signed(bytes, Self::SIGNATURE, end_record::LEN)?;
         let comment_length = View::u16_le_at(record, end_record::COMMENT_LENGTH)?;
         let record_len = end_record::LEN.checked_add(usize::from(comment_length))?;
         Some(Self {

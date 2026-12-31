@@ -7,10 +7,12 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use std::ops::Range;
 
+/// The streams of the declared extents in `payload`, and the fault of the first
+/// extent that does not read.
 pub(super) fn extract(
     payload: &[u8],
     ctx: &DecodeContext<'_>,
-) -> Result<ExtractedStreams, CodecError> {
+) -> Result<(ExtractedStreams, Option<CodecError>), CodecError> {
     let mut streams = Vec::new();
     let mut unread = Vec::<Range<usize>>::new();
     let mut damaged = None;
@@ -56,13 +58,11 @@ pub(super) fn extract(
         });
         cursor = end;
     }
-    if let Some(error) = damaged.filter(|_| streams.is_empty()) {
-        return Err(error);
-    }
-    Ok(ExtractedStreams {
-        unread,
+    let extracted = ExtractedStreams {
+        unread_extents: unread,
         ..ExtractedStreams::complete(streams)
-    })
+    };
+    Ok((extracted, damaged))
 }
 
 /// The end and header of the stream that the entry at `cursor` declares.

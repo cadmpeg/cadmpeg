@@ -3,11 +3,11 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::native::unique_child_element;
+use cadmpeg_container::has_extension;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::parallelism::Schedule;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::path::Path;
 
 use cadmpeg_container::{ArchiveSnapshot, MemberPath, PackageEvidence};
 use cadmpeg_core::bytes::contains;
@@ -122,7 +122,7 @@ pub(crate) fn scan<'a>(
             id: crate::native::native_id("archive-span", index.to_string()),
             span: crate::native::ByteSpan::try_new(span.start, span.end)
                 .map_err(CodecError::Malformed)?,
-            role: crate::native::ArchiveSpanRole::from(&span.role),
+            role: span.role,
         });
     }
     let mut data = BTreeMap::new();
@@ -195,10 +195,10 @@ pub(crate) fn scan<'a>(
                 .iter()
                 .filter(|_| keeps_ledger)
                 .find(|span| match &span.role {
-                    crate::native::ArchiveSpanRole::CompressedPayload(entry) => {
+                    cadmpeg_container::ZipSpanRole::CompressedPayload(entry) => {
                         payload && *entry == name
                     }
-                    crate::native::ArchiveSpanRole::LocalName(entry) => !payload && *entry == name,
+                    cadmpeg_container::ZipSpanRole::LocalName(entry) => !payload && *entry == name,
                     _ => false,
                 })
                 .map(|span| span.id.clone())
@@ -535,12 +535,7 @@ fn classify(name: &str) -> ContainerRole {
         "GuiDocument.xml" => ContainerRole::GuiDocument,
         "thumbnails/Thumbnail.png" | "Thumbnail.png" => ContainerRole::Thumbnail,
         _ if name.ends_with('/') => ContainerRole::Directory,
-        _ if Path::new(name).extension().is_some_and(|extension| {
-            extension.eq_ignore_ascii_case("brp") || extension.eq_ignore_ascii_case("brep")
-        }) =>
-        {
-            ContainerRole::Brep
-        }
+        _ if has_extension(name, "brp") || has_extension(name, "brep") => ContainerRole::Brep,
         _ => ContainerRole::Auxiliary,
     }
 }

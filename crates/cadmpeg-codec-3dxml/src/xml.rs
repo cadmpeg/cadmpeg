@@ -5,6 +5,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_container::has_extension;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -1514,9 +1515,7 @@ fn contains_3dxc_ascii(text: &str) -> bool {
 }
 
 fn has_3dxc_target_name(path: &str) -> bool {
-    std::path::Path::new(path)
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("3dxc"))
+    has_extension(path, "3dxc")
         || path
             .as_bytes()
             .last_chunk::<9>()

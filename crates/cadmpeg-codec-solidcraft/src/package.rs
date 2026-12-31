@@ -200,7 +200,6 @@ impl Marker {
 }
 
 pub(crate) struct Package<'a> {
-    root: View<'a>,
     archive: ArchiveSnapshot<'a>,
     roles: BTreeMap<String, MemberRole>,
     marker: Marker,
@@ -240,7 +239,6 @@ impl<'a> Package<'a> {
             Marker::Absent
         };
         Ok(Self {
-            root,
             archive,
             roles,
             marker,
@@ -279,7 +277,7 @@ impl<'a> Package<'a> {
     }
 
     pub(crate) fn stored(&self, name: &str) -> Result<View<'a>, CodecError> {
-        self.archive.stored_member(self.root, name)
+        self.archive.stored_member(name)
     }
 
     pub(crate) fn entries(&self) -> Vec<ContainerEntry> {

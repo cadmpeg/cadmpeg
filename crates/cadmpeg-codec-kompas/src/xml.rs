@@ -3,6 +3,7 @@
 //! `MetaProductInfo` manifests.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_container::has_extension;
 use std::borrow::Cow;
 
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -553,15 +554,9 @@ fn assign_field_by_name(key_lower: &str, value: &str, meta: &mut KompasMetadata)
 }
 
 pub(crate) fn is_kompas_document_path(candidate: &str) -> bool {
-    std::path::Path::new(candidate.trim())
-        .extension()
-        .is_some_and(|ext| {
-            ext.eq_ignore_ascii_case("m3d")
-                || ext.eq_ignore_ascii_case("a3d")
-                || ext.eq_ignore_ascii_case("cdw")
-                || ext.eq_ignore_ascii_case("frw")
-                || ext.eq_ignore_ascii_case("spw")
-        })
+    ["m3d", "a3d", "cdw", "frw", "spw"]
+        .iter()
+        .any(|extension| has_extension(candidate.trim(), extension))
 }
 
 fn is_plausible_ref_path(candidate: &str) -> bool {

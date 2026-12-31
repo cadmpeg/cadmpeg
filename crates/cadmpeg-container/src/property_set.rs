@@ -144,6 +144,10 @@ pub enum Fault {
     Header(SourceLocation),
     /// The header has another byte-order mark.
     ByteOrder,
+    /// The header states a version that the format does not define.
+    Version(u16),
+    /// The stream does not have one or two sections.
+    SectionCount(usize),
     /// The stream cannot hold the section entries that its header counts.
     SectionList(SourceLocation),
     /// The stated size of a section passes the end of the stream.
@@ -176,6 +180,8 @@ impl Fault {
             Self::Truncated { .. } => "a field lies outside the stream or its section",
             Self::Header(_) => "the stream is shorter than the 28-byte property-set header",
             Self::ByteOrder => "the byte-order mark is not FFFE",
+            Self::Version(_) => "the version is not 0 or 1",
+            Self::SectionCount(_) => "the stream does not have one or two sections",
             Self::SectionList(_) => "the section list lies outside the stream",
             Self::Section => "the section lies outside the stream",
             Self::PropertyList(_) => "the property list lies outside its section",
@@ -201,6 +207,12 @@ impl From<Fault> for CodecError {
             Fault::ValueOffset { id } => {
                 Self::malformed(format_args!("OLE property {id} has an invalid offset"))
             }
+            Fault::Version(version) => Self::malformed(format_args!(
+                "OLE property-set version {version} is invalid"
+            )),
+            Fault::SectionCount(count) => Self::malformed(format_args!(
+                "OLE property-set stream has {count} sections, not 1 or 2"
+            )),
             Fault::CodePage(page) => {
                 Self::NotImplemented(format!("OLE code page {page} is not implemented"))
             }

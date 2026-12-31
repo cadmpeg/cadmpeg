@@ -9,14 +9,14 @@ use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 
 pub(crate) fn open(root: View<'_>) -> Result<PropertySetStream<'_>, CodecError> {
-    let stream = match PropertySetStream::read(root) {
-        Ok(stream) if stream.version <= 1 => stream,
-        Ok(_) | Err(Fault::ByteOrder) => return Err(unread("saved-property stream header")),
+    let stream = match PropertySetStream::read_standard(root) {
+        Ok(stream) => stream,
+        Err(Fault::ByteOrder | Fault::Version(_)) => {
+            return Err(unread("saved-property stream header"))
+        }
+        Err(Fault::SectionCount(_)) => return Err(unread("saved-property section count")),
         Err(fault) => return Err(fault.into()),
     };
-    if !(1..=2).contains(&stream.section_count()) {
-        return Err(unread("saved-property section count"));
-    }
     let mut previous: Option<View<'_>> = None;
     for entry in stream.sections() {
         if entry.offset < stream.list_end() {

@@ -224,19 +224,7 @@ fn walk_property_set<'a>(
     if bytes.len() > MAX_STREAM_SIZE {
         return Err(property_set_too_large());
     }
-    let stream = OleStream::read(source)?;
-    if !matches!(stream.version, 0 | 1) {
-        return Err(CodecError::malformed(format_args!(
-            "OLE property-set version {} is invalid",
-            stream.version
-        )));
-    }
-    let count = stream.section_count();
-    if !matches!(count, 1 | 2) {
-        return Err(CodecError::malformed(format_args!(
-            "OLE property-set stream has {count} sections, not 1 or 2"
-        )));
-    }
+    let stream = OleStream::read_standard(source)?;
     let mut entries: Vec<SectionEntry> = stream.sections().collect();
     if entries
         .windows(2)

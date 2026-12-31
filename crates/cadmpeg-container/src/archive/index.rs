@@ -4,6 +4,7 @@
 
 use super::central_header_at;
 use super::locate::bytes_at;
+use super::records::EndRecord;
 use crate::layout::end_record;
 use cadmpeg_core::CodecError;
 use std::io::{Cursor, Read, Seek, SeekFrom};
@@ -69,7 +70,7 @@ pub(super) fn declaration_name(
         .get(..length)
         .ok_or_else(|| CodecError::malformed("truncated ZIP central record"))?;
     let mut footer = [0; end_record::LEN];
-    footer[..4].copy_from_slice(b"PK\x05\x06");
+    footer[..4].copy_from_slice(&EndRecord::SIGNATURE);
     for field in [
         end_record::DISK_ENTRIES..const { end_record::DISK_ENTRIES + 2 },
         end_record::ENTRIES..const { end_record::ENTRIES + 2 },

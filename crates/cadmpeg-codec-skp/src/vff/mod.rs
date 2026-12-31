@@ -37,7 +37,6 @@ use self::tlv::parse_meta_tlv;
 use self::xml::{load_material_xmls, load_style_xmls};
 
 pub(crate) const VFF_MAGIC: [u8; 3] = *b"VFF";
-const ZIP_LOCAL_HEADER_MAGIC: [u8; 4] = *b"PK\x03\x04";
 
 pub(crate) const META_DAT_MEMBER: &str = "meta/meta.dat";
 pub(crate) const MODEL_DAT_MEMBER: &str = "model.dat";
@@ -181,14 +180,14 @@ pub(crate) fn detect_prefix(after_preamble: View<'_>) -> Confidence {
         return Confidence::Medium;
     }
     let rest = cursor.unread();
-    if rest.len() < ZIP_LOCAL_HEADER_MAGIC.len() {
-        return if ZIP_LOCAL_HEADER_MAGIC.starts_with(rest) {
+    if rest.len() < ArchiveSnapshot::MEMBER_SIGNATURE.len() {
+        return if ArchiveSnapshot::MEMBER_SIGNATURE.starts_with(rest) {
             Confidence::Medium
         } else {
             Confidence::No
         };
     }
-    if rest.starts_with(&ZIP_LOCAL_HEADER_MAGIC) {
+    if rest.starts_with(&ArchiveSnapshot::MEMBER_SIGNATURE) {
         Confidence::High
     } else {
         Confidence::No

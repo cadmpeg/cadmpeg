@@ -5,6 +5,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_container::has_extension;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -162,7 +163,7 @@ impl DwfResource {
             || self
                 .href
                 .as_deref()
-                .is_some_and(|href| href.to_ascii_lowercase().ends_with(".w2d"))
+                .is_some_and(|href| has_extension(&href, "w2d"))
     }
 
     pub(crate) fn is_w3d(&self) -> bool {
@@ -176,7 +177,7 @@ impl DwfResource {
             || self
                 .href
                 .as_deref()
-                .is_some_and(|href| href.to_ascii_lowercase().ends_with(".w3d"))
+                .is_some_and(|href| has_extension(&href, "w3d"))
     }
 
     pub(crate) fn is_thumbnail(&self) -> bool {

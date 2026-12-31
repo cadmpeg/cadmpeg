@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_container::has_extension;
 use std::collections::BTreeMap;
 
 use cadmpeg_container::{ArchiveSnapshot, EntryRecord, PackageEvidence, ZipCompression};
@@ -472,12 +473,6 @@ pub(crate) fn entry_role(
         return ContainerRole::Metadata;
     }
     ContainerRole::Other
-}
-
-pub(crate) fn has_extension(name: &str, ext: &str) -> bool {
-    std::path::Path::new(name)
-        .extension()
-        .is_some_and(|candidate| candidate.eq_ignore_ascii_case(ext))
 }
 
 pub(crate) fn is_rep_member(name: &str) -> bool {

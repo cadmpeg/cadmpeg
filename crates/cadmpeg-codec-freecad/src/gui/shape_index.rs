@@ -2,6 +2,7 @@
 //! The bodies and indexed subelements of the displayed shapes.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_container::has_extension;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -27,7 +28,7 @@ pub(super) fn unbound_topology(
     let Some(&view) = sources.entries.get(&name) else {
         return Ok(counts);
     };
-    if !indexed && !name.to_ascii_lowercase().ends_with(".bin") {
+    if !indexed && !has_extension(&name, "bin") {
         let bytes = view.window();
         if let Some(start) = cadmpeg_core::bytes::find(bytes, b"TShapes") {
             for token in bytes[start..].split(u8::is_ascii_whitespace) {

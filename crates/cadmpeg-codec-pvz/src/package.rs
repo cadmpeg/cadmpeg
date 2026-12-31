@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_container::has_extension;
 use std::collections::BTreeSet;
 
 use cadmpeg_container::ArchiveSnapshot;
@@ -13,8 +14,8 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::PvzLossCode;
 
-pub(crate) const STRUCTURE_EXTENSION: &str = ".pvs";
-const GEOMETRY_EXTENSION: &str = ".ol";
+pub(crate) const STRUCTURE_EXTENSION: &str = "pvs";
+const GEOMETRY_EXTENSION: &str = "ol";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MemberRole {
@@ -47,16 +48,7 @@ pub(crate) fn is_structure_name(name: &str) -> bool {
     MemberRole::of(name) == MemberRole::Structure
 }
 
-fn has_extension(name: &str, extension: &str) -> bool {
-    name.len()
-        .checked_sub(extension.len())
-        .filter(|stem| *stem > 0)
-        .and_then(|stem| name.get(stem..))
-        .is_some_and(|tail| tail.eq_ignore_ascii_case(extension))
-}
-
 pub(crate) struct Package<'a> {
-    root: View<'a>,
     archive: ArchiveSnapshot<'a>,
     names: BTreeSet<String>,
     structure: String,
@@ -89,7 +81,6 @@ impl<'a> Package<'a> {
             )));
         }
         Ok(Self {
-            root,
             archive,
             names,
             structure,
@@ -122,7 +113,7 @@ impl<'a> Package<'a> {
     }
 
     pub(crate) fn stored(&self, name: &str) -> Result<View<'a>, CodecError> {
-        self.archive.stored_member(self.root, name)
+        self.archive.stored_member(name)
     }
 
     pub(crate) fn entries(&self) -> Vec<ContainerEntry> {

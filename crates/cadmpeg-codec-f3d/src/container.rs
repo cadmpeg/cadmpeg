@@ -11,6 +11,7 @@
 //! uses the typed Design body-map catalog.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_container::has_extension;
 use cadmpeg_core::decode::u64_from_index;
 
 use cadmpeg_core::container::{ContainerRole, EntryStorage, VerbatimLabel};
@@ -108,20 +109,11 @@ pub(crate) fn classify(name: &str) -> ContainerRole {
         return ContainerRole::Directory;
     }
     let base = name.rsplit('/').next().unwrap_or(name);
-    if std::path::Path::new(name)
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("smbh"))
-    {
+    if has_extension(name, "smbh") {
         ContainerRole::BrepSmbh
-    } else if std::path::Path::new(name)
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("smb"))
-    {
+    } else if has_extension(name, "smb") {
         ContainerRole::BrepSmb
-    } else if std::path::Path::new(name)
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("sat") || ext.eq_ignore_ascii_case("smt"))
-    {
+    } else if has_extension(name, "sat") || has_extension(name, "smt") {
         ContainerRole::BrepText
     } else if name.ends_with(".protein") {
         ContainerRole::ProteinAssets
@@ -166,9 +158,8 @@ fn scan_only(role: ContainerRole, name: &str) -> bool {
         && !name.ends_with("MetaStream.dat")
         && !name.ends_with("BulkStream.dat")
         && !is_f3d_name(name)
-        && !std::path::Path::new(name)
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("tsm") || ext.eq_ignore_ascii_case("f2d"))
+        && !has_extension(name, "tsm")
+        && !has_extension(name, "f2d")
 }
 
 fn held_classes(role: ContainerRole) -> &'static [ArenaClass] {
@@ -411,13 +402,7 @@ impl<'a> ContainerScan<'a> {
             let lease = self.history_pool.lease_raw_bytes(
                 key,
                 cadmpeg_asm::history::ExecutionAuthority::GlobalCoordinator,
-                || {
-                    let arena = DecodeArena::new();
-                    let local = checkpoint.resume(&arena);
-                    local.take_trace();
-                    let view = archive.open(&local, name)?;
-                    Ok(Arc::from(view.window()))
-                },
+                || resumed_bytes(archive, checkpoint, name),
             )?;
             return Ok(Arc::clone(lease.as_arc()));
         }
@@ -650,13 +635,7 @@ impl<'a> ContainerScan<'a> {
             let lease = self.history_pool.lease_raw_bytes(
                 key,
                 cadmpeg_asm::history::ExecutionAuthority::GlobalCoordinator,
-                || {
-                    let arena = DecodeArena::new();
-                    let local = checkpoint.resume(&arena);
-                    local.take_trace();
-                    let view = archive.open(&local, name)?;
-                    Ok(Arc::from(view.window()))
-                },
+                || resumed_bytes(archive, checkpoint, name),
             )?;
             return f(&lease).map(Some);
         }
@@ -694,9 +673,7 @@ impl<'a> ContainerScan<'a> {
         name: &str,
     ) -> Result<View<'b>, CodecError> {
         self.open_member_with(name, |archive, checkpoint| {
-            let local = checkpoint.resume(arena);
-            local.take_trace();
-            archive.open(&local, name)
+            resume_open(archive, checkpoint, arena, name)
         })
     }
 
@@ -1090,20 +1067,17 @@ impl BrepSource<'_> {
                     let lease = pool.lease_raw_bytes(
                         key.clone(),
                         cadmpeg_asm::history::ExecutionAuthority::GlobalCoordinator,
-                        || {
-                            let arena = DecodeArena::new();
-                            let local = deferred.checkpoint.resume(&arena);
-                            local.take_trace();
-                            let view = deferred.archive.open(&local, &deferred.name)?;
-                            Ok(Arc::from(view.window()))
-                        },
+                        || resumed_bytes(&deferred.archive, &deferred.checkpoint, &deferred.name),
                     )?;
                     return f(&lease);
                 }
                 let arena = DecodeArena::new();
-                let local = deferred.checkpoint.resume(&arena);
-                local.take_trace();
-                let view = deferred.archive.open(&local, &deferred.name)?;
+                let view = resume_open(
+                    &deferred.archive,
+                    &deferred.checkpoint,
+                    &arena,
+                    &deferred.name,
+                )?;
                 f(view.window())
             }
         }
@@ -1753,11 +1727,7 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
             }
 
             let is_brep = role == ContainerRole::BrepSmbh || role == ContainerRole::BrepSmb;
-            let deferred = defer_members
-                && (is_f3d_name(&name)
-                    || std::path::Path::new(&name)
-                        .extension()
-                        .is_some_and(|extension| extension.eq_ignore_ascii_case("f2d")));
+            let deferred = defer_members && (is_f3d_name(&name) || has_extension(&name, "f2d"));
             let discard = (scope == ScanScope::Full && !defer_members && scan_only(role, &name))
                 || (is_metadata && !metadata_needed(role, &name))
                 || (is_history_breps && !history_needed(role));
@@ -2589,10 +2559,33 @@ fn root_f3d_members<'a>(entries: &'a BTreeMap<String, View<'_>>) -> Vec<&'a str>
     members
 }
 
+/// Opens member `name` of `archive` again on `arena`, under `checkpoint` and
+/// without its trace.
+fn resume_open<'b>(
+    archive: &ArchiveSnapshot<'b>,
+    checkpoint: &DecodeCheckpoint,
+    arena: &'b DecodeArena,
+    name: &str,
+) -> Result<View<'b>, CodecError> {
+    let local = checkpoint.resume(arena);
+    local.take_trace();
+    archive.open(&local, name)
+}
+
+/// The bytes that [`resume_open`] opens, apart from any arena.
+fn resumed_bytes(
+    archive: &ArchiveSnapshot<'_>,
+    checkpoint: &DecodeCheckpoint,
+    name: &str,
+) -> Result<Arc<[u8]>, CodecError> {
+    let arena = DecodeArena::new();
+    Ok(Arc::from(
+        resume_open(archive, checkpoint, &arena, name)?.window(),
+    ))
+}
+
 pub(crate) fn is_f3d_name(name: &str) -> bool {
-    std::path::Path::new(name)
-        .extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("f3d"))
+    has_extension(name, "f3d")
 }
 
 pub(crate) fn history_breps<'s>(

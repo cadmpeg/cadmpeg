@@ -3,6 +3,7 @@
 //! cross-format disambiguation, stream classification, and `ContainerSummary`.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_container::has_extension;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_container::compound::{
@@ -154,13 +155,6 @@ pub(crate) fn normalize_path(raw: &str) -> String {
         }
     }
     trimmed.to_owned()
-}
-
-pub(crate) fn has_extension(name: &str, ext: &str) -> bool {
-    let normalized = normalize_path(name);
-    std::path::Path::new(&normalized)
-        .extension()
-        .is_some_and(|candidate| candidate.eq_ignore_ascii_case(ext))
 }
 
 pub(crate) fn is_meta_product_info_name(name: &str) -> bool {

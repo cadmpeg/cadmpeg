@@ -8,7 +8,7 @@ pub(crate) mod joint;
 pub(crate) mod object_identity;
 
 use cadmpeg_container::compression::inflate_exact_into;
-use cadmpeg_container::MemberPath;
+use cadmpeg_container::{MemberPath, ZipSpanRole};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::scalar::FiniteVector;
@@ -1432,131 +1432,6 @@ pub(crate) struct GuiPropertyRecord {
     pub(crate) xml: RetainedXml,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ArchiveSpanRole {
-    LocalSignature(String),
-    LocalFields(String),
-    LocalName(String),
-    LocalExtra(String),
-    CompressedPayload(String),
-    DataDescriptor(String),
-    EntryArchivePadding(String),
-    CentralSignature(String),
-    CentralFields(String),
-    CentralName(String),
-    CentralExtra(String),
-    CentralComment(String),
-    Zip64EndRecord,
-    Zip64EndLocator,
-    EndRecord,
-    ArchivePadding,
-}
-
-impl From<&cadmpeg_container::ZipSpanRole> for ArchiveSpanRole {
-    fn from(role: &cadmpeg_container::ZipSpanRole) -> Self {
-        use cadmpeg_container::ZipSpanRole;
-        match role {
-            ZipSpanRole::LocalSignature(entry) => Self::LocalSignature(entry.clone()),
-            ZipSpanRole::LocalFields(entry) => Self::LocalFields(entry.clone()),
-            ZipSpanRole::LocalName(entry) => Self::LocalName(entry.clone()),
-            ZipSpanRole::LocalExtra(entry) => Self::LocalExtra(entry.clone()),
-            ZipSpanRole::CompressedPayload(entry) => Self::CompressedPayload(entry.clone()),
-            ZipSpanRole::DataDescriptor(entry) => Self::DataDescriptor(entry.clone()),
-            ZipSpanRole::CentralSignature(entry) => Self::CentralSignature(entry.clone()),
-            ZipSpanRole::CentralFields(entry) => Self::CentralFields(entry.clone()),
-            ZipSpanRole::CentralName(entry) => Self::CentralName(entry.clone()),
-            ZipSpanRole::CentralExtra(entry) => Self::CentralExtra(entry.clone()),
-            ZipSpanRole::CentralComment(entry) => Self::CentralComment(entry.clone()),
-            ZipSpanRole::Padding { entry: Some(entry) } => Self::EntryArchivePadding(entry.clone()),
-            ZipSpanRole::Padding { entry: None } => Self::ArchivePadding,
-            ZipSpanRole::Zip64EndRecord => Self::Zip64EndRecord,
-            ZipSpanRole::Zip64EndLocator => Self::Zip64EndLocator,
-            ZipSpanRole::EndRecord => Self::EndRecord,
-        }
-    }
-}
-
-impl ArchiveSpanRole {
-    pub(crate) fn as_str(&self) -> &'static str {
-        match self {
-            Self::LocalSignature(_) => "local-signature",
-            Self::LocalFields(_) => "local-fields",
-            Self::LocalName(_) => "local-name",
-            Self::LocalExtra(_) => "local-extra",
-            Self::CompressedPayload(_) => "compressed-payload",
-            Self::DataDescriptor(_) => "data-descriptor",
-            Self::EntryArchivePadding(_) | Self::ArchivePadding => "archive-padding",
-            Self::CentralSignature(_) => "central-signature",
-            Self::CentralFields(_) => "central-fields",
-            Self::CentralName(_) => "central-name",
-            Self::CentralExtra(_) => "central-extra",
-            Self::CentralComment(_) => "central-comment",
-            Self::Zip64EndRecord => "zip64-end-record",
-            Self::Zip64EndLocator => "zip64-end-locator",
-            Self::EndRecord => "end-record",
-        }
-    }
-
-    fn entry(&self) -> Option<&str> {
-        match self {
-            Self::LocalSignature(entry)
-            | Self::LocalFields(entry)
-            | Self::LocalName(entry)
-            | Self::LocalExtra(entry)
-            | Self::CompressedPayload(entry)
-            | Self::DataDescriptor(entry)
-            | Self::EntryArchivePadding(entry)
-            | Self::CentralSignature(entry)
-            | Self::CentralFields(entry)
-            | Self::CentralName(entry)
-            | Self::CentralExtra(entry)
-            | Self::CentralComment(entry) => Some(entry),
-            Self::Zip64EndRecord
-            | Self::Zip64EndLocator
-            | Self::EndRecord
-            | Self::ArchivePadding => None,
-        }
-    }
-
-    fn from_label(label: &str, entry: Option<String>) -> Result<Self, String> {
-        let named = |entry: Option<String>, ctor: fn(String) -> Self| {
-            entry
-                .map(ctor)
-                .ok_or_else(|| format!("archive span role {label} requires an owning entry"))
-        };
-        let unit = |entry: Option<String>, role: Self| {
-            if entry.is_some() {
-                Err(format!(
-                    "archive span role {label} cannot carry an owning entry"
-                ))
-            } else {
-                Ok(role)
-            }
-        };
-        match label {
-            "local-signature" => named(entry, Self::LocalSignature),
-            "local-fields" => named(entry, Self::LocalFields),
-            "local-name" => named(entry, Self::LocalName),
-            "local-extra" => named(entry, Self::LocalExtra),
-            "compressed-payload" => named(entry, Self::CompressedPayload),
-            "data-descriptor" => named(entry, Self::DataDescriptor),
-            "archive-padding" => match entry {
-                Some(entry) => Ok(Self::EntryArchivePadding(entry)),
-                None => Ok(Self::ArchivePadding),
-            },
-            "central-signature" => named(entry, Self::CentralSignature),
-            "central-fields" => named(entry, Self::CentralFields),
-            "central-name" => named(entry, Self::CentralName),
-            "central-extra" => named(entry, Self::CentralExtra),
-            "central-comment" => named(entry, Self::CentralComment),
-            "zip64-end-record" => unit(entry, Self::Zip64EndRecord),
-            "zip64-end-locator" => unit(entry, Self::Zip64EndLocator),
-            "end-record" => unit(entry, Self::EndRecord),
-            _ => Err(format!("unknown archive span role {label}")),
-        }
-    }
-}
-
 /// One physical archive span.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "ArchiveSpanWire")]
@@ -1566,7 +1441,7 @@ pub(crate) struct ArchiveSpan {
     /// Nonempty byte interval.
     pub(crate) span: ByteSpan,
     /// Structural role.
-    pub(crate) role: ArchiveSpanRole,
+    pub(crate) role: ZipSpanRole,
 }
 
 #[derive(Deserialize)]
@@ -1593,7 +1468,7 @@ impl Serialize for ArchiveSpan {
             id: &self.id,
             start: self.span.start(),
             end: self.span.end(),
-            role: self.role.as_str(),
+            role: self.role.label(),
             entry: self.role.entry(),
         }
         .serialize(serializer)
@@ -1607,7 +1482,7 @@ impl TryFrom<ArchiveSpanWire> for ArchiveSpan {
         Ok(Self {
             id: wire.id,
             span: ByteSpan::try_new(wire.start, wire.end)?,
-            role: ArchiveSpanRole::from_label(&wire.role, wire.entry)?,
+            role: ZipSpanRole::from_label(&wire.role, wire.entry)?,
         })
     }
 }

@@ -3,6 +3,7 @@
 //! and bounded entry reading.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_container::has_extension;
 use std::collections::BTreeMap;
 
 use cadmpeg_container::{ArchiveSnapshot, EntryRecord, PackageEvidence, ZipCompression};
@@ -50,12 +51,6 @@ pub(crate) fn is_discovery_member(name: &str) -> bool {
     lower.starts_with("spaceclaim/discovery/") && !name.ends_with('/')
 }
 
-pub(crate) fn has_extension(name: &str, ext: &str) -> bool {
-    std::path::Path::new(name)
-        .extension()
-        .is_some_and(|candidate| candidate.eq_ignore_ascii_case(ext))
-}
-
 pub(crate) fn is_geometry_sab(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     lower.starts_with("spaceclaim/geometry/") && has_extension(name, "sab")
@@ -78,12 +73,7 @@ pub(crate) fn detect(ctx: &DecodeContext<'_>, prefix: View<'_>) -> Result<Confid
         is_document_name,
         xml::looks_like_document_prefix,
     )?;
-    Ok(match evidence {
-        PackageEvidence::Signed => Confidence::High,
-        PackageEvidence::Named | PackageEvidence::Listed => Confidence::Medium,
-        PackageEvidence::Zip => Confidence::Low,
-        PackageEvidence::None => Confidence::No,
-    })
+    Ok(evidence.confidence())
 }
 
 pub(crate) fn detect_whole(
