@@ -830,7 +830,7 @@ fn dimension(
         return Err("nominal quantity disagrees with dimension kind");
     }
     let unit = if nominal.quantity == PmiQuantity::Angle {
-        std::f64::consts::PI / 180.0
+        cadmpeg_ir::design::units::UnitSymbol::Deg.canonical().0
     } else {
         1.0
     };

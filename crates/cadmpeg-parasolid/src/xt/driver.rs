@@ -4861,7 +4861,7 @@ fn parsed_nurbs_cache_key(
     host: &XtHost<'_>,
 ) -> Option<crate::xt::emitted::replay_solves::CompactInputKey> {
     use crate::xt::emitted::replay_solves::{CompactInputKey, KeySink};
-    let primary = view.primary.as_ref().filter(|p| p.is_terminated())?;
+    let primary = view.primary.as_ref()?;
     let nurbs = primary.nurbs_records();
     let mut key = CompactInputKey::default();
     key.text(host.part_codec)?;

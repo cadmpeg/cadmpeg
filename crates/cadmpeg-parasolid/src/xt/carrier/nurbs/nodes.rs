@@ -12,15 +12,15 @@ use crate::records::primary::Node;
 use crate::records::{DataType, PrimaryRecords};
 use crate::xmt::NonNullXmt;
 use crate::xt::lane::{finite_f64_bytes, ArrayValues, Payload};
-use std::collections::BTreeMap;
 
-pub(super) fn lanes<'a>(bytes: &'a [u8], primary: &PrimaryRecords<'_>) -> Lanes<'a> {
-    let by_index = cadmpeg_core::decode::unique_btree_index(
-        primary
-            .nodes()
-            .map(|node| ((node.kind(), node.index()), node)),
-    );
-    let node = |kind: u16, index: u32| by_index.get(&(kind, index)).copied().flatten();
+pub(super) struct RawLanes<'a> {
+    pub(super) arrays: Arrays<'a>,
+    pub(super) vertices: RecordIndex<Payload<'a>>,
+    pub(super) surface_descriptors: RecordIndex<SurfaceDescriptor>,
+    pub(super) curve_descriptors: RecordIndex<CurveDescriptor>,
+}
+
+pub(super) fn raw_lanes<'a>(bytes: &'a [u8], primary: &PrimaryRecords<'_>) -> RawLanes<'a> {
     let reals = |node: &Node<'_>, name: &str| {
         let raw = bytes.get(node.numeric_lane_range(name, DataType::Real)?)?;
         finite_f64_bytes(raw)?;
@@ -28,19 +28,59 @@ pub(super) fn lanes<'a>(bytes: &'a [u8], primary: &PrimaryRecords<'_>) -> Lanes<
     };
     let shorts =
         |node: &Node<'_>, name: &str| bytes.get(node.numeric_lane_range(name, DataType::Short)?);
-    let mut vertex_lanes = BTreeMap::new();
-    let mut vertices = |nurbs_kind: u16, nurbs: u32| {
-        let definition = node(nurbs_kind, nurbs)?;
+    let mut u16s = RecordIndex::new();
+    let mut f64s = RecordIndex::new();
+    let mut vertices = RecordIndex::new();
+    for node in primary.nodes() {
+        match node.kind() {
+            KNOT_MULT => cadmpeg_core::decode::insert_unique_with(&mut u16s, node.index(), || {
+                shorts(&node, "mult").map(ArrayValues::U16)
+            }),
+            KNOT_SET => cadmpeg_core::decode::insert_unique_with(&mut f64s, node.index(), || {
+                reals(&node, "knots").map(ArrayValues::F64)
+            }),
+            BSPLINE_VERTICES => {
+                cadmpeg_core::decode::insert_unique_with(&mut vertices, node.index(), || {
+                    reals(&node, "vertices").map(|raw| Payload {
+                        raw,
+                        vertices: node.index(),
+                    })
+                });
+            }
+            _ => {}
+        }
+    }
+    RawLanes {
+        arrays: Arrays { u16s, f64s },
+        vertices,
+        surface_descriptors: unique_records(
+            primary
+                .nodes()
+                .filter(|node| node.kind() == NURBS_SURF)
+                .map(|node| Some((node.index(), surface_descriptor(&node)?))),
+        ),
+        curve_descriptors: unique_records(
+            primary
+                .nodes()
+                .filter(|node| node.kind() == NURBS_CURVE)
+                .map(|node| Some((node.index(), curve_descriptor(&node)?))),
+        ),
+    }
+}
+
+pub(super) fn lanes<'a>(bytes: &'a [u8], primary: &PrimaryRecords<'_>) -> Lanes<'a> {
+    let raw = raw_lanes(bytes, primary);
+    let by_index = cadmpeg_core::decode::unique_btree_index(
+        primary
+            .nodes()
+            .map(|node| ((node.kind(), node.index()), node)),
+    );
+    let vertices = |nurbs_kind: u16, nurbs: u32| {
+        let definition = by_index.get(&(nurbs_kind, nurbs)).copied().flatten()?;
         let reference = definition.pointer("bspline_vertices")?;
-        let raw = (*vertex_lanes
-            .entry(reference)
-            .or_insert_with(|| reals(&node(BSPLINE_VERTICES, reference)?, "vertices")))?;
-        Some(Payload {
-            raw,
-            vertices: reference,
-        })
+        *raw.vertices.get(&reference)?
     };
-    let mut payloads = |carrier: u16, nurbs_kind: u16| -> RecordIndex<Payload<'a>> {
+    let payloads = |carrier: u16, nurbs_kind: u16| -> RecordIndex<Payload<'a>> {
         carrier_payloads(
             primary
                 .nodes()
@@ -55,32 +95,12 @@ pub(super) fn lanes<'a>(bytes: &'a [u8], primary: &PrimaryRecords<'_>) -> Lanes<
                 }),
         )
     };
-    let mut u16s = RecordIndex::new();
-    let mut f64s = RecordIndex::new();
-    for node in primary.nodes() {
-        let (index, values) = match node.kind() {
-            KNOT_MULT => (&mut u16s, shorts(&node, "mult").map(ArrayValues::U16)),
-            KNOT_SET => (&mut f64s, reals(&node, "knots").map(ArrayValues::F64)),
-            _ => continue,
-        };
-        cadmpeg_core::decode::insert_unique_with(index, node.index(), || values);
-    }
     Lanes {
-        arrays: Arrays { u16s, f64s },
+        arrays: raw.arrays,
         surface_payloads: payloads(B_SURFACE, NURBS_SURF),
         curve_payloads: payloads(B_CURVE, NURBS_CURVE),
-        surface_descriptors: unique_records(
-            primary
-                .nodes()
-                .filter(|node| node.kind() == NURBS_SURF)
-                .map(|node| Some((node.index(), surface_descriptor(&node)?))),
-        ),
-        curve_descriptors: unique_records(
-            primary
-                .nodes()
-                .filter(|node| node.kind() == NURBS_CURVE)
-                .map(|node| Some((node.index(), curve_descriptor(&node)?))),
-        ),
+        surface_descriptors: raw.surface_descriptors,
+        curve_descriptors: raw.curve_descriptors,
     }
 }
 

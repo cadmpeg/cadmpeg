@@ -75,12 +75,21 @@ pub(crate) fn entity_value_records_at(
     offsets: impl IntoIterator<Item = usize>,
 ) -> Result<EntityValueRecords<'_>, CodecError> {
     let mut records = EntityValueRecords::default();
+    append_value_records_at(bytes, offsets, &mut records)?;
+    Ok(records)
+}
+
+pub(crate) fn append_value_records_at<'a>(
+    bytes: &'a [u8],
+    offsets: impl IntoIterator<Item = usize>,
+    records: &mut EntityValueRecords<'a>,
+) -> Result<(), CodecError> {
     for offset in offsets {
         if let Some(frame) = value_record_frame_at(bytes, offset) {
-            append_value_record(frame, &mut records)?;
+            append_value_record(frame, records)?;
         }
     }
-    Ok(records)
+    Ok(())
 }
 
 /// Locate every framed record candidate that an owner reference names.
@@ -88,8 +97,18 @@ pub fn value_record_candidates(
     bytes: &[u8],
     references: &BTreeSet<u32>,
 ) -> BTreeMap<u32, Vec<usize>> {
+    value_record_candidates_from(bytes, 0, references)
+}
+
+/// Locate every framed record candidate at or after `start` that an owner
+/// reference names.
+pub(crate) fn value_record_candidates_from(
+    bytes: &[u8],
+    start: usize,
+    references: &BTreeSet<u32>,
+) -> BTreeMap<u32, Vec<usize>> {
     let mut candidates = BTreeMap::<u32, Vec<usize>>::new();
-    let mut offset = 0_usize;
+    let mut offset = start;
     while offset < bytes.len() {
         let Some(next) = offset.checked_add(1) else {
             break;
