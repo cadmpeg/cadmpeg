@@ -16,7 +16,7 @@ use cadmpeg_ir::codec_id;
 use cadmpeg_ir::codec_name;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
-use cadmpeg_ir::design::parameter::{DeviationPair, Deviations, Tolerance};
+use cadmpeg_ir::design::parameter::{Deviations, Tolerance};
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::ids::{FaceId, PmiId};
 use cadmpeg_ir::pmi::modifiers::{DatumModifier, DefinedAreaUnit, ToleranceModifier};
@@ -1768,16 +1768,6 @@ fn project_dimension(
     let nominal = explicit_nominal.or(implicit_nominal);
     let stored_deviations = deviation(entity, nominal, "LowerLimit", "MinusTolerance")
         .zip(deviation(entity, nominal, "UpperLimit", "PlusTolerance"));
-    let (tolerance, kept_deviations) = match stored_deviations
-        .map(|(lower, upper)| DeviationPair::new(lower, upper))
-    {
-        Some(DeviationPair::Ordered(deviations)) => (Some(Tolerance::Deviations(deviations)), None),
-        Some(DeviationPair::Reversed(deviations)) => {
-            (Some(Tolerance::Deviations(deviations)), stored_deviations)
-        }
-        Some(DeviationPair::Equal(_)) => (None, stored_deviations),
-        None => (None, None),
-    };
     let Some(id) = pmi_id(&reference.id) else {
         return Ok(None);
     };
@@ -1799,10 +1789,18 @@ fn project_dimension(
         .then_some(inferred_spherical_target_pair)
         .flatten()
         .is_some_and(|pair| append_inferred_spherical_targets(&mut targets, pair));
-    let mut dimension = PmiDimension::new(dimension);
-    dimension.nominal =
-        nominal.map(|value| Dimension::Literal(PmiValue::from_parts(value, quantity)));
-    dimension.tolerance = tolerance;
+    let nominal = nominal.map(|value| PmiValue::from_parts(value, quantity));
+    let stated = stored_deviations.map(|(lower, upper)| StatedTolerance::Deviations {
+        lower: PmiValue::from_parts(lower, quantity),
+        upper: PmiValue::from_parts(upper, quantity),
+    });
+    let mut dimension =
+        PmiDimension::admit(dimension, nominal, stated).map_err(CodecError::malformed)?;
+    // The source can hold an exchanged pair; the dimension holds it in order.
+    let kept = stated.filter(|stated| {
+        let [lower, upper] = stated.values();
+        dimension.tolerance.is_none() || lower.value.get() > upper.value.get()
+    });
     dimension.first_side = first_side
         .filter(|_| {
             matches!(
@@ -1820,14 +1818,10 @@ fn project_dimension(
         PmiDefinition::Dimension(dimension),
     );
     annotation.name = object_name(entity);
-    if let Some((lower, upper)) = kept_deviations {
-        annotation.native_options.extend(
-            StatedTolerance::Deviations {
-                lower: PmiValue::from_parts(lower, quantity),
-                upper: PmiValue::from_parts(upper, quantity),
-            }
-            .options(&cadmpeg_ir::codec_id!("sldprt")),
-        );
+    if let Some(stated) = kept {
+        annotation
+            .native_options
+            .extend(stated.options(&cadmpeg_ir::codec_id!("sldprt")));
     }
     Ok(Some((annotation, inferred_spherical_target)))
 }

@@ -182,17 +182,23 @@ pub(crate) fn project<'n>(
     );
     parameters::own(&mut ir.design, records.parameters);
     bind_constraint_parameters(&mut ir.design, records.constraints, &definition);
-    let tolerance_option = cadmpeg_ir::design::names::CodecName::new(
-        &cadmpeg_ir::codec_id!("catia"),
-        crate::formula::domain::TOLERANCE_OPTION,
-    );
-    let native_tolerances = tolerance_option.as_ref().map_or(0, |name| {
-        ir.design
-            .parameters
-            .iter()
-            .filter(|parameter| parameter.native_options.contains_key(name))
-            .count()
-    });
+    // A tolerance that no parameter holds is its list, or the pair of an
+    // equal one.
+    let tolerance_options =
+        [crate::formula::domain::TOLERANCE_OPTION, "lower_deviation"].map(|name| {
+            cadmpeg_ir::design::names::CodecName::new(&cadmpeg_ir::codec_id!("catia"), name)
+        });
+    let native_tolerances = ir
+        .design
+        .parameters
+        .iter()
+        .filter(|parameter| {
+            tolerance_options
+                .iter()
+                .flatten()
+                .any(|name| parameter.native_options.contains_key(name))
+        })
+        .count();
     if native_tolerances != 0 {
         losses.push(
             CatiaLossCode::HistoryParameterToleranceNative

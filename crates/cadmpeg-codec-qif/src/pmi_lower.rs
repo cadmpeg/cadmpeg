@@ -10,9 +10,9 @@ use std::num::NonZeroU32;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::NativeName;
-use cadmpeg_ir::design::parameter::{Deviations, Tolerance};
 use cadmpeg_ir::ids::PmiId;
 use cadmpeg_ir::pmi::modifiers::{DatumModifier, ToleranceModifier};
+use cadmpeg_ir::pmi::stated::StatedTolerance;
 use cadmpeg_ir::pmi::zones::{ToleranceZone, ToleranceZoneForm};
 use cadmpeg_ir::pmi::{
     DatumReference, GeometricToleranceKind, PmiAnnotation, PmiDefinition, PmiDimension,
@@ -823,18 +823,17 @@ fn lower_characteristic_entry(ctx: &mut CharLowerCtx<'_>, entry: CharEntry<'_>) 
             )
         };
 
-        let mut dim = PmiDimension::new(dim_kind);
-        let nominal_mm = nom.and_then(|n| n.nominal_value).map(|v| v * nom_scale);
-        if let Some(nv) = nominal_mm {
-            if let Some(pmi_val) = PmiValue::new(nv, quantity) {
-                dim.nominal = Some(Dimension::Literal(pmi_val));
-            }
-        }
+        let nominal = nom
+            .and_then(|n| n.nominal_value)
+            .and_then(|v| PmiValue::new(v * nom_scale, quantity));
+        let stated = stated_dimension_tolerance(def, def_extra, scale, quantity);
+        let dim = PmiDimension::admit(dim_kind.clone(), nominal, stated).unwrap_or_else(|_| {
+            let mut unstated = PmiDimension::new(dim_kind);
+            unstated.nominal = nominal.map(Dimension::Literal);
+            unstated
+        });
 
-        let tolerance = build_dimension_tolerance(nominal_mm, def, def_extra, scale);
-        dim.tolerance = tolerance;
-
-        if dim.nominal.is_none() && dim.tolerance.is_none() {
+        if dim.nominal.is_none() && stated.is_none() {
             result.unlowered_reasons.push(format!(
                 "Dimensional characteristic `{effective_kind}` id={key_id} has neither nominal nor tolerance"
             ));
@@ -842,7 +841,12 @@ fn lower_characteristic_entry(ctx: &mut CharLowerCtx<'_>, entry: CharEntry<'_>) 
         }
 
         let pmi_id = ids::pmi_characteristic(key_id);
+        let kept = stated.filter(|_| dim.tolerance.is_none());
         let mut ann = PmiAnnotation::new(pmi_id, targets, PmiDefinition::Dimension(dim));
+        if let Some(kept) = kept {
+            ann.native_options
+                .extend(kept.options(&cadmpeg_ir::codec_id!("qif")));
+        }
         ann.name = name
             .or_else(|| nom.and_then(|n| n.name.as_deref()))
             .or_else(|| def.and_then(|d| d.name.as_deref()))
@@ -857,54 +861,39 @@ fn lower_characteristic_entry(ctx: &mut CharLowerCtx<'_>, entry: CharEntry<'_>) 
     ));
 }
 
-fn build_dimension_tolerance(
-    nominal_scaled: Option<f64>,
+fn stated_dimension_tolerance(
     def: Option<&QifCharacteristicDefinition>,
     def_extra: Option<&QifCharDefExtra>,
     scale: f64,
-) -> Option<Tolerance> {
+    quantity: PmiQuantity,
+) -> Option<StatedTolerance> {
+    let value = |stated: f64| PmiValue::new(stated * scale, quantity);
+    let extra = |read: fn(&QifCharDefExtra) -> Option<f64>| def_extra.and_then(read);
     if let (Some(plus), Some(minus)) = (
-        def_extra.and_then(|e| e.plus_tolerance),
-        def_extra.and_then(|e| e.minus_tolerance),
+        extra(|extra| extra.plus_tolerance),
+        extra(|extra| extra.minus_tolerance),
     ) {
-        let upper = plus * scale;
-        let lower = if minus > 0.0 {
-            -minus * scale
-        } else {
-            minus * scale
-        };
-        let (lo, hi) = (FiniteReal::new(lower)?, FiniteReal::new(upper)?);
-        let dev = Deviations {
-            lower: lo,
-            upper: hi,
-        };
-        return dev.is_ordered().then_some(Tolerance::Deviations(dev));
+        return Some(StatedTolerance::Deviations {
+            lower: value(if minus > 0.0 { -minus } else { minus })?,
+            upper: value(plus)?,
+        });
     }
-    if let (Some(nom), Some(min_v), Some(max_v)) = (
-        nominal_scaled,
-        def_extra.and_then(|e| e.min_value),
-        def_extra.and_then(|e| e.max_value),
+    if let (Some(min), Some(max)) = (
+        extra(|extra| extra.min_value),
+        extra(|extra| extra.max_value),
     ) {
-        let lo = FiniteReal::new(min_v * scale - nom)?;
-        let hi = FiniteReal::new(max_v * scale - nom)?;
-        let dev = Deviations {
-            lower: lo,
-            upper: hi,
-        };
-        return dev.is_ordered().then_some(Tolerance::Deviations(dev));
+        return Some(StatedTolerance::Limits {
+            lower: value(min)?,
+            upper: value(max)?,
+        });
     }
-    if let Some(tol_val) = def.and_then(|d| d.tolerance_value) {
-        if tol_val > 0.0 {
-            let half = (tol_val * scale) * 0.5;
-            let lo = FiniteReal::new(-half)?;
-            let hi = FiniteReal::new(half)?;
-            return Some(Tolerance::Deviations(Deviations {
-                lower: lo,
-                upper: hi,
-            }));
-        }
-    }
-    None
+    let zone = def
+        .and_then(|def| def.tolerance_value)
+        .filter(|zone| *zone > 0.0)?;
+    Some(StatedTolerance::Deviations {
+        lower: value(-0.5 * zone)?,
+        upper: value(0.5 * zone)?,
+    })
 }
 
 fn resolve_linear_mm(

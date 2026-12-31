@@ -4,7 +4,8 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use cadmpeg_ir::design::parameter::{Deviations, Tolerance};
+use cadmpeg_ir::pmi::stated::StatedTolerance;
+use cadmpeg_ir::pmi::{PmiQuantity, PmiValue};
 use cadmpeg_ir::scalar::FiniteReal;
 
 use crate::stream::GroupValue;
@@ -416,20 +417,18 @@ impl ResolvedDimStyle {
         u8::try_from(raw.clamp(0, 8)).ok()
     }
 
-    /// Bilateral/limit tolerance in canonical unit when `DIMTOL` or `DIMLIM` is active.
-    pub(crate) fn tolerance(&self, unit_scale: f64) -> Option<Tolerance> {
+    /// The deviations in canonical unit when `DIMTOL` or `DIMLIM` is active.
+    pub(crate) fn tolerance(
+        &self,
+        unit_scale: f64,
+        quantity: PmiQuantity,
+    ) -> Option<StatedTolerance> {
         if !self.dimtol && !self.dimlim {
             return None;
         }
-        let tp = self.dimtp.unwrap_or(0.0);
-        let tm = self.dimtm.unwrap_or(0.0);
-        if !tp.is_finite() || !tm.is_finite() || !unit_scale.is_finite() || unit_scale <= 0.0 {
-            return None;
-        }
-        let lower = FiniteReal::new(-tm * unit_scale)?;
-        let upper = FiniteReal::new(tp * unit_scale)?;
-        let devs = Deviations { lower, upper };
-        devs.is_ordered().then_some(Tolerance::Deviations(devs))
+        let lower = PmiValue::new(-self.dimtm.unwrap_or(0.0) * unit_scale, quantity)?;
+        let upper = PmiValue::new(self.dimtp.unwrap_or(0.0) * unit_scale, quantity)?;
+        Some(StatedTolerance::Deviations { lower, upper })
     }
 
     /// Splits effective `DIMPOST` into `(prefix, suffix)` around `"<>"`, or

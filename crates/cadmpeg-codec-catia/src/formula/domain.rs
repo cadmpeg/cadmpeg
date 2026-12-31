@@ -5,6 +5,8 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::{DeviationPair, ParameterValue, Tolerance};
+use cadmpeg_ir::pmi::stated::StatedTolerance;
+use cadmpeg_ir::pmi::{PmiQuantity, PmiValue};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
 use super::value::ValueType;
@@ -23,7 +25,7 @@ const RANGE_OPTION: &str = "range";
 #[derive(Debug, Default, Clone, PartialEq)]
 pub(crate) struct ToleranceReading {
     pub(crate) tolerance: Option<Tolerance>,
-    pub(crate) option: Option<(CodecName, NativeOption)>,
+    pub(crate) option: Vec<(CodecName, NativeOption)>,
 }
 
 pub(crate) fn scalar_tolerance(properties: &Properties<'_>, kind: ScalarKind) -> ToleranceReading {
@@ -43,7 +45,9 @@ pub(super) fn tolerance(properties: &Properties<'_>, value_type: ValueType) -> T
     let Some(reals) = properties.reals("Tolerance") else {
         return ToleranceReading {
             tolerance: None,
-            option: native_text(TOLERANCE_OPTION, "unread"),
+            option: native_text(TOLERANCE_OPTION, "unread")
+                .into_iter()
+                .collect(),
         };
     };
     if let [first, second] = reals.as_slice() {
@@ -52,19 +56,43 @@ pub(super) fn tolerance(properties: &Properties<'_>, value_type: ValueType) -> T
         }
         if value_type.is_quantity() {
             let pair = canonical_real(value_type, *first).zip(canonical_real(value_type, *second));
+            let quantity = match value_type {
+                ValueType::Length => Some(PmiQuantity::Length),
+                ValueType::Angle => Some(PmiQuantity::Angle),
+                _ => None,
+            };
+            if let Some((stated, quantity)) = pair.zip(quantity) {
+                let (lower, upper) = stated;
+                let stated = StatedTolerance::Deviations {
+                    lower: PmiValue::from_parts(lower, quantity),
+                    upper: PmiValue::from_parts(upper, quantity),
+                };
+                return match stated.deviations(None) {
+                    Some(deviations) => ToleranceReading {
+                        tolerance: Some(Tolerance::Deviations(deviations)),
+                        option: Vec::new(),
+                    },
+                    None => ToleranceReading {
+                        tolerance: None,
+                        option: stated.options(&cadmpeg_ir::codec_id!("catia")).collect(),
+                    },
+                };
+            }
             if let Some(DeviationPair::Ordered(deviations)) =
                 pair.map(|(lower, upper)| DeviationPair::new(lower, upper))
             {
                 return ToleranceReading {
                     tolerance: Some(Tolerance::Deviations(deviations)),
-                    option: None,
+                    option: Vec::new(),
                 };
             }
         }
     }
     ToleranceReading {
         tolerance: None,
-        option: raw_list(TOLERANCE_OPTION, value_type, &reals),
+        option: raw_list(TOLERANCE_OPTION, value_type, &reals)
+            .into_iter()
+            .collect(),
     }
 }
 

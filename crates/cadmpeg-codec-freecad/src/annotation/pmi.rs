@@ -15,10 +15,11 @@ use cadmpeg_ir::assets::{Asset, AssetId};
 use cadmpeg_ir::design::dimension::Dimension;
 
 use cadmpeg_ir::design::options::NativeOption;
-use cadmpeg_ir::design::parameter::{DeviationPair, Tolerance};
+use cadmpeg_ir::design::parameter::Tolerance;
 use cadmpeg_ir::ids::DrawingId;
 use cadmpeg_ir::ids::PmiId;
 use cadmpeg_ir::pmi::display::LineDirections;
+use cadmpeg_ir::pmi::stated::StatedTolerance;
 use cadmpeg_ir::pmi::{
     AngleSelection, DimensionDisplay, MeasuredAlong, MeasuredIn, Placement, PmiAnnotation,
     PmiDefinition, PmiDimension, PmiDimensionKind, PmiQuantity, PmiTarget, PmiValue, Presentation,
@@ -155,6 +156,7 @@ pub(crate) fn transfer(
             host: sources.hosts.of(&record.object),
             members_left_out: false,
             options: BTreeMap::new(),
+            unheld: None,
         };
         reader.annotation(&mut stated, losses)?;
     }
@@ -208,6 +210,8 @@ struct Reader<'a, 'ctx> {
     host: Option<&'a Host>,
     members_left_out: bool,
     options: BTreeMap<&'static str, NativeOption>,
+    /// The deviations that no tolerance holds.
+    unheld: Option<StatedTolerance>,
 }
 
 impl Reader<'_, '_> {
@@ -444,6 +448,11 @@ impl Reader<'_, '_> {
             if let Some(key) = codec_name(name) {
                 self.facts.consumed.mark(name);
                 place(name, key, value);
+            }
+        }
+        if let Some(unheld) = self.unheld.take() {
+            for (key, value) in unheld.options(&cadmpeg_ir::codec_id!("fcstd")) {
+                place("OverTolerance", key, value);
             }
         }
         for name in ["BoxCorners", "WayPoints"] {
@@ -837,33 +846,36 @@ impl Reader<'_, '_> {
         let upper = over;
         let lower = if equal { over.map(|over| -over) } else { under };
         let limits = (upper.unwrap_or(0.0), lower.unwrap_or(0.0));
-        let shown = over.is_some() || under.is_some();
+        let stated = quantity
+            .filter(|_| over.is_some() || under.is_some())
+            .and_then(|quantity| {
+                Some(StatedTolerance::Deviations {
+                    lower: PmiValue::new(limits.1, quantity)?,
+                    upper: PmiValue::new(limits.0, quantity)?,
+                })
+            });
         if basic {
             dimension.tolerance = Some(Tolerance::Basic);
-        } else if !texts && quantity.is_some() {
-            let pair = FiniteReal::new(limits.1).zip(FiniteReal::new(limits.0));
-            if let Some(DeviationPair::Ordered(deviations)) =
-                pair.map(|(lower, upper)| DeviationPair::new(lower, upper))
-            {
-                dimension.tolerance = Some(Tolerance::Deviations(deviations));
-            }
+        } else if !texts {
+            dimension.tolerance = stated
+                .and_then(|stated| stated.deviations(None))
+                .map(Tolerance::Deviations);
         }
-        let stated = matches!(dimension.tolerance, Some(Tolerance::Deviations(_)));
-        for (name, stored, limit) in [
-            ("OverTolerance", over, upper),
-            ("UnderTolerance", under, lower),
-        ] {
-            let Some(value) = stored else { continue };
-            if value == 0.0 || stated && limit == Some(value) {
+        let Some(stated) = stated else {
+            return texts;
+        };
+        let held = matches!(dimension.tolerance, Some(Tolerance::Deviations(_)));
+        if !held && limits != (0.0, 0.0) {
+            self.unheld = Some(stated);
+        }
+        // An equal tolerance takes the place of the stored lower value.
+        for name in ["OverTolerance", "UnderTolerance"] {
+            if !equal || name == "OverTolerance" || under.is_none() || under == lower {
                 self.facts.consumed.mark(name);
-            } else if let Some(option) = quantity_option(value, quantity) {
-                self.options.insert(name, option);
             }
         }
-        if stated || !shown || limits == (0.0, 0.0) {
-            self.facts
-                .consume_typed(&["EqualTolerance"], "App::PropertyBool");
-        }
+        self.facts
+            .consume_typed(&["EqualTolerance"], "App::PropertyBool");
         texts
     }
 
@@ -983,14 +995,6 @@ fn centered(placement: Option<&Placement>) -> Option<TextAnchor> {
 
 fn annotation_id(object: &str, part: &str) -> Result<PmiId, CodecError> {
     PmiId::mint(model_id("pmi", object, part)).map_err(CodecError::malformed)
-}
-
-fn quantity_option(value: f64, quantity: Option<PmiQuantity>) -> Option<NativeOption> {
-    let value = FiniteReal::new(value)?;
-    Some(match quantity {
-        Some(quantity) => NativeOption::measured(PmiValue::from_parts(value, quantity)),
-        None => NativeOption::Real(Dimension::Literal(value)),
-    })
 }
 
 pub(crate) struct Measurement {

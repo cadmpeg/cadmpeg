@@ -11,10 +11,11 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::parameter::Tolerance;
 use cadmpeg_ir::ids::{OccurrenceId, PmiId, ProductDefinitionId, SavedViewId};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::pmi::display::NumberFormat;
+use cadmpeg_ir::pmi::stated::StatedTolerance;
+use cadmpeg_ir::pmi::PmiQuantity;
 use cadmpeg_ir::pmi::{
     Placement, PmiAnnotation, PmiDefinition, PmiTarget, Presentation, PresentationForm, TextStyle,
 };
@@ -35,7 +36,7 @@ const UNIT_SCALE_TOL: f64 = 1.0e-12;
 /// Summary of `DIMSTYLE` + `DSTYLE` resolution applied to one `DIMENSION`.
 pub(crate) struct AppliedDimStyle {
     pub(crate) linear_scale_factor: f64,
-    pub(crate) tolerance: Option<Tolerance>,
+    pub(crate) tolerance: Option<StatedTolerance>,
     pub(crate) decimals: Option<u8>,
     pub(crate) text_height_mm: Option<f64>,
     pub(crate) dimscale: Option<f64>,
@@ -64,7 +65,11 @@ pub(crate) fn resolve_dim_style(
     } else {
         resolved.linear_scale_factor()
     };
-    let tolerance = resolved.tolerance(if is_angle { 1.0 } else { unit_scale });
+    let tolerance = if is_angle {
+        resolved.tolerance(1.0, PmiQuantity::Angle)
+    } else {
+        resolved.tolerance(unit_scale, PmiQuantity::Length)
+    };
     let decimals = resolved.decimals_u8();
     let text_height_mm = resolved.text_height_mm(mm_per_unit);
     let (pre, suf) = resolved.dimpost_affixes();

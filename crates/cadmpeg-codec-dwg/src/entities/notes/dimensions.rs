@@ -1112,24 +1112,12 @@ pub(crate) fn emit_dimension(
     let nominal = val_raw.and_then(|v| PmiValue::new(v * unit_scale, quantity));
 
     // Build tolerance from DIMTOL / DIMLIM (note AutoCAD stores DIMTM negated).
-    let stated_tol = match (eff.dimtol, eff.dimlim, eff.dimtp, eff.dimtm) {
-        (Some(true), _, Some(tp), Some(tm)) if tp.is_finite() && tm.is_finite() => {
-            let lower = PmiValue::new(-tm * unit_scale, quantity);
-            let upper = PmiValue::new(tp * unit_scale, quantity);
-            match (lower, upper) {
-                (Some(l), Some(u)) => Some(StatedTolerance::Deviations { lower: l, upper: u }),
-                _ => None,
-            }
+    let stated_tol = match (eff.dimtp, eff.dimtm) {
+        (Some(tp), Some(tm)) if eff.dimtol == Some(true) || eff.dimlim == Some(true) => {
+            PmiValue::new(-tm * unit_scale, quantity)
+                .zip(PmiValue::new(tp * unit_scale, quantity))
+                .map(|(lower, upper)| StatedTolerance::Deviations { lower, upper })
         }
-        (_, Some(true), Some(tp), Some(tm)) if tp.is_finite() && tm.is_finite() => nominal
-            .and_then(|nom| {
-                let lo = PmiValue::new(nom.value.get() - tm * unit_scale, quantity)?;
-                let hi = PmiValue::new(nom.value.get() + tp * unit_scale, quantity)?;
-                (lo.value.get() <= hi.value.get()).then_some(StatedTolerance::Limits {
-                    lower: lo,
-                    upper: hi,
-                })
-            }),
         _ => None,
     };
 
@@ -1141,6 +1129,7 @@ pub(crate) fn emit_dimension(
             fallback
         }
     };
+    let dimension_has_no_tolerance = dim.tolerance.is_none();
     dim.measured = Some(MeasuredIn::Model);
     if let DimVariant::Linear { dim_rotation, .. } = data.variant {
         dim.along = NonzeroVector::new([libm::cos(dim_rotation), libm::sin(dim_rotation), 0.0])
@@ -1232,29 +1221,10 @@ pub(crate) fn emit_dimension(
             NativeOption::text(data.common.user_text.clone()),
         );
     }
-    if let Some(dimtp) = eff
-        .dimtp
-        .filter(|_| eff.dimtol == Some(true) || eff.dimlim == Some(true))
-    {
-        if let Some(v) = FiniteReal::new(dimtp * unit_scale) {
-            insert_opt(
-                &mut dim_ann.source_settings,
-                "dwg:dimtp",
-                NativeOption::Real(Dimension::Literal(v)),
-            );
-        }
-    }
-    if let Some(dimtm) = eff
-        .dimtm
-        .filter(|_| eff.dimtol == Some(true) || eff.dimlim == Some(true))
-    {
-        if let Some(v) = FiniteReal::new(dimtm * unit_scale) {
-            insert_opt(
-                &mut dim_ann.source_settings,
-                "dwg:dimtm",
-                NativeOption::Real(Dimension::Literal(v)),
-            );
-        }
+    if let Some(stated) = stated_tol.filter(|_| dimension_has_no_tolerance) {
+        dim_ann
+            .native_options
+            .extend(stated.options(&cadmpeg_core::codec_id!("dwg")));
     }
 
     // Build presentation text & number format (match sibling codec convention:

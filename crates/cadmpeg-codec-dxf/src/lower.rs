@@ -1632,7 +1632,7 @@ impl Lowerer<'_> {
         );
         let nominal = val_raw
             .and_then(|v| PmiValue::new(v * applied.linear_scale_factor * unit_scale, quantity));
-        let mut dim = match PmiDimension::admit(kind.clone(), nominal, None) {
+        let mut dim = match PmiDimension::admit(kind.clone(), nominal, applied.tolerance) {
             Ok(d) => d,
             Err(_) => {
                 let mut fallback = PmiDimension::new(kind);
@@ -1640,12 +1640,10 @@ impl Lowerer<'_> {
                 fallback
             }
         };
-        if let Some(tol) = applied.tolerance.clone() {
-            dim.tolerance = Some(tol);
-        }
         if let Some(dec) = applied.decimals {
             dim.decimals = Some(dec);
         }
+        let kept_tolerance = applied.tolerance.filter(|_| dim.tolerance.is_none());
         dim.measured = Some(MeasuredIn::Model);
         match spec.dim_type & 0x07 {
             0 => {
@@ -1700,6 +1698,11 @@ impl Lowerer<'_> {
                 "dxf:override_text",
                 NativeOption::text(spec.override_text.to_owned()),
             );
+        }
+        if let Some(stated) = kept_tolerance {
+            dim_ann
+                .native_options
+                .extend(stated.options(&cadmpeg_ir::codec_id!(dialect::registry_ids::FORMAT)));
         }
         wave3_lower::record_dimstyle_settings(&mut dim_ann.source_settings, &applied);
         self.ctx.charge_entities(1, "DXF dimension annotation")?;

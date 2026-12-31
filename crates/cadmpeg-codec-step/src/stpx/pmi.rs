@@ -14,10 +14,10 @@ use std::num::NonZeroU32;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::parameter::{DeviationPair, Tolerance};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{FaceId, IdentityKey, PmiId, ProductDefinitionId, SurfaceId};
 use cadmpeg_ir::pmi::modifiers::{DatumModifier, ToleranceModifier};
+use cadmpeg_ir::pmi::stated::StatedTolerance;
 use cadmpeg_ir::pmi::zones::{ToleranceZone, ToleranceZoneForm};
 use cadmpeg_ir::pmi::{
     DatumReference, DimensionModifier, GeometricToleranceKind, PmiAnnotation, PmiDefinition,
@@ -997,7 +997,7 @@ fn decode_diameter_size<'a, 'input>(
         label,
     );
 
-    let (tolerance, midpoint_nominal) = read_size_tolerance_mm(
+    let (stated, midpoint_nominal) = read_size_tolerance_mm(
         pctx,
         size_el,
         nominal_read.resolved(),
@@ -1011,11 +1011,19 @@ fn decode_diameter_size<'a, 'input>(
         LengthRead::Unresolved => None,
         LengthRead::Absent => midpoint_nominal,
     };
-    let mut dim = PmiDimension::new(PmiDimensionKind::Diameter);
-    if let Some(val) = final_nominal {
-        dim.nominal = PmiValue::new(val, PmiQuantity::Length).map(Dimension::Literal);
+    let nominal = final_nominal.and_then(|val| PmiValue::new(val, PmiQuantity::Length));
+    let mut dim =
+        PmiDimension::admit(PmiDimensionKind::Diameter, nominal, stated).unwrap_or_else(|_| {
+            let mut unstated = PmiDimension::new(PmiDimensionKind::Diameter);
+            unstated.nominal = nominal.map(Dimension::Literal);
+            unstated
+        });
+    let kept = stated.filter(|_| dim.tolerance.is_none());
+    if kept.is_some() {
+        losses.push(StepLossCode::PmiToleranceMagnitudeUnread.note(format!(
+            "AP242 XML DiameterSize '{label}' tolerance collapses to zero band"
+        )));
     }
-    dim.tolerance = tolerance;
     dim.modifiers = read_dimension_modifiers(size_el, losses);
 
     let resolved_targets = resolve_element_targets(pctx, size_el, label, losses);
@@ -1025,6 +1033,11 @@ fn decode_diameter_size<'a, 'input>(
         dedup_targets(resolved_targets),
         PmiDefinition::Dimension(dim),
     );
+    if let Some(kept) = kept {
+        annotation
+            .native_options
+            .extend(kept.options(&cadmpeg_ir::codec_id!("step")));
+    }
     annotation.name = xml::child(size_el, "Name")
         .and_then(xml::read_text_select)
         .or_else(|| xml::read_id(size_el).map(str::to_owned));
@@ -1293,7 +1306,7 @@ fn read_size_tolerance_mm(
     assumed_unit_charged: &mut bool,
     losses: &mut Vec<LossNote>,
     label: &str,
-) -> (Option<Tolerance>, Option<f64>) {
+) -> (Option<StatedTolerance>, Option<f64>) {
     // 1. Plus/minus bounds (either direct children or wrapped in PlusMinusTolerance).
     let pm_container = xml::child(size_el, "PlusMinusTolerance")
         .or_else(|| xml::child(size_el, "Tolerance"))
@@ -1330,7 +1343,7 @@ fn read_size_tolerance_mm(
 
     match (lower_dev, upper_dev) {
         (LengthRead::Resolved(lo), LengthRead::Resolved(hi)) => {
-            return (make_deviation_tolerance(lo, hi, label, losses), None);
+            return (stated_deviations(lo, hi, label, losses), None);
         }
         (LengthRead::Resolved(lo), LengthRead::Absent) => {
             losses.push(StepLossCode::PmiToleranceMagnitudeUnread.note(format!(
@@ -1361,7 +1374,7 @@ fn read_size_tolerance_mm(
         label,
     ) {
         LengthRead::Resolved(sym) if sym > 0.0 && sym.is_finite() => {
-            return (make_deviation_tolerance(-sym, sym, label, losses), None);
+            return (stated_deviations(-sym, sym, label, losses), None);
         }
         LengthRead::Resolved(sym) => {
             losses.push(StepLossCode::PmiToleranceMagnitudeUnread.note(format!(
@@ -1398,33 +1411,22 @@ fn read_size_tolerance_mm(
     match (lower_lim, upper_lim) {
         (LengthRead::Resolved(lo_lim), LengthRead::Resolved(hi_lim)) => {
             let mid = 0.5 * (lo_lim + hi_lim);
-            let base_nom = nominal_mm.unwrap_or(mid);
-            let (Some(nom_f), Some(lo_f), Some(hi_f)) = (
-                FiniteReal::new(base_nom),
-                FiniteReal::new(lo_lim),
-                FiniteReal::new(hi_lim),
+            let (Some(lower), Some(upper)) = (
+                PmiValue::new(lo_lim.min(hi_lim), PmiQuantity::Length),
+                PmiValue::new(lo_lim.max(hi_lim), PmiQuantity::Length),
             ) else {
                 losses.push(StepLossCode::PmiToleranceMagnitudeUnread.note(format!(
                     "AP242 XML DiameterSize '{label}' has non-finite range limits"
                 )));
                 return (None, None);
             };
-            let tol = match DeviationPair::of_limits(nom_f, lo_f, hi_f) {
-                Some(DeviationPair::Ordered(devs)) => Some(Tolerance::Deviations(devs)),
-                Some(DeviationPair::Reversed(devs)) => {
-                    losses.push(StepLossCode::DecodeWarning.note(format!(
-                        "AP242 XML DiameterSize '{label}' had reversed range limits; ordered low-to-high"
-                    )));
-                    Some(Tolerance::Deviations(devs))
-                }
-                Some(DeviationPair::Equal(_)) | None => {
-                    losses.push(StepLossCode::PmiToleranceMagnitudeUnread.note(format!(
-                        "AP242 XML DiameterSize '{label}' range limits collapse to zero band"
-                    )));
-                    None
-                }
-            };
-            return (tol, nominal_mm.is_none().then_some(mid));
+            if lo_lim > hi_lim {
+                losses.push(StepLossCode::DecodeWarning.note(format!(
+                    "AP242 XML DiameterSize '{label}' had reversed range limits; ordered low-to-high"
+                )));
+            }
+            let stated = StatedTolerance::Limits { lower, upper };
+            return (Some(stated), nominal_mm.is_none().then_some(mid));
         }
         (LengthRead::Resolved(lo_lim), LengthRead::Absent) => {
             losses.push(StepLossCode::PmiToleranceMagnitudeUnread.note(format!(
@@ -1445,33 +1447,27 @@ fn read_size_tolerance_mm(
     (None, None)
 }
 
-fn make_deviation_tolerance(
+fn stated_deviations(
     lo: f64,
     hi: f64,
     label: &str,
     losses: &mut Vec<LossNote>,
-) -> Option<Tolerance> {
-    let (Some(lo_f), Some(hi_f)) = (FiniteReal::new(lo), FiniteReal::new(hi)) else {
+) -> Option<StatedTolerance> {
+    let (Some(lower), Some(upper)) = (
+        PmiValue::new(lo, PmiQuantity::Length),
+        PmiValue::new(hi, PmiQuantity::Length),
+    ) else {
         losses.push(StepLossCode::PmiToleranceMagnitudeUnread.note(format!(
             "AP242 XML DiameterSize '{label}' has non-finite deviation bounds"
         )));
         return None;
     };
-    match DeviationPair::new(lo_f, hi_f) {
-        DeviationPair::Ordered(devs) => Some(Tolerance::Deviations(devs)),
-        DeviationPair::Reversed(devs) => {
-            losses.push(StepLossCode::DecodeWarning.note(format!(
-                "AP242 XML DiameterSize '{label}' had reversed deviations; ordered low-to-high"
-            )));
-            Some(Tolerance::Deviations(devs))
-        }
-        DeviationPair::Equal(_) => {
-            losses.push(StepLossCode::PmiToleranceMagnitudeUnread.note(format!(
-                "AP242 XML DiameterSize '{label}' deviations collapse to zero band"
-            )));
-            None
-        }
+    if lo > hi {
+        losses.push(StepLossCode::DecodeWarning.note(format!(
+            "AP242 XML DiameterSize '{label}' had reversed deviations; ordered low-to-high"
+        )));
     }
+    Some(StatedTolerance::Deviations { lower, upper })
 }
 
 /// Tri-state result of reading a length measure so an explicitly stated but
