@@ -47,11 +47,9 @@ const BOUNDARY_FILL_TYPE_GUID: &str = "49004167-470D-4892-B50E-5C589B1486D2";
 const BODY_PLACEMENT_TYPE_GUIDS: [&str; 2] = [PASTE_BODIES_TYPE_GUID, BODY_TO_COMPONENT_TYPE_GUID];
 const BASE_FEATURE_TYPE_GUID: &str = "D7015B81-AB4D-4C89-BED7-AA4411E1964A";
 const LOCAL_REFERENCE_LEN: usize = 11;
-/// The zero bytes between the counted GUID of a scope and its counted
-/// ordered-reference table, and those before a table of inline-typed
-/// references.
-const TABLE_ZERO_RUN: usize = 3;
-const TYPED_TABLE_ZERO_RUN: usize = 1;
+/// The numbers of zero bytes that can stand between the counted GUID of a scope
+/// and its counted ordered-reference table.
+const TABLE_ZERO_RUNS: [usize; 2] = [3, 1];
 
 pub(super) fn consumed_body_entities(
     root: View<'_>,
@@ -633,26 +631,24 @@ fn body_runs(record: &[u8], nodes: &HashSet<u64>, groups: &HashSet<u64>) -> Opti
 }
 
 fn reference_table_follows(record: &[u8], guid_end: usize) -> bool {
-    [TABLE_ZERO_RUN, TYPED_TABLE_ZERO_RUN]
-        .into_iter()
-        .any(|zeros| {
-            let Some(count_at) = guid_end.checked_add(zeros) else {
-                return false;
-            };
-            let Some(count) = View::u32_le_at(record, count_at) else {
-                return false;
-            };
-            let Some(mut cursor) = count_at.checked_add(size_of::<u32>()) else {
-                return false;
-            };
-            count != 0
-                && zeros_in(record, guid_end..count_at)
-                && (0..count).all(|_| {
-                    take_reference(record, &mut cursor)
-                        .and_then(cadmpeg_f3d_native::bytes::Reference::into_local)
-                        .is_some_and(|(_, inline)| zeros == TABLE_ZERO_RUN || inline.is_some())
-                })
-        })
+    TABLE_ZERO_RUNS.into_iter().any(|zeros| {
+        let Some(count_at) = guid_end.checked_add(zeros) else {
+            return false;
+        };
+        let Some(count) = View::u32_le_at(record, count_at) else {
+            return false;
+        };
+        let Some(mut cursor) = count_at.checked_add(size_of::<u32>()) else {
+            return false;
+        };
+        count != 0
+            && zeros_in(record, guid_end..count_at)
+            && (0..count).all(|_| {
+                take_reference(record, &mut cursor)
+                    .and_then(cadmpeg_f3d_native::bytes::Reference::into_local)
+                    .is_some()
+            })
+    })
 }
 
 fn reference_run_before(
