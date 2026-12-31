@@ -3729,7 +3729,7 @@ fn transfer_intersection_pcurve_with_budget(
         tolerance,
         blend_contact,
     };
-    let mut sample_at =
+    let sample_at =
         |parameter, seed, contact_seeds: &mut BlendContactSeedCache, grids: &mut LaneGrids<'_>| {
             transferred_pcurve_sample_with_budget(
                 index,
@@ -3784,11 +3784,11 @@ fn transfer_intersection_pcurve_with_budget(
         )?);
     }
     let mut samples = vec![first];
-    let mut append = |first,
-                      last,
-                      samples: &mut Vec<TransferredPcurveSample>,
-                      contact_seeds: &mut BlendContactSeedCache,
-                      grids: &mut LaneGrids<'_>| {
+    let append = |first,
+                  last,
+                  samples: &mut Vec<TransferredPcurveSample>,
+                  contact_seeds: &mut BlendContactSeedCache,
+                  grids: &mut LaneGrids<'_>| {
         append_transferred_pcurve_segment_with_budget(
             index,
             &fit,
