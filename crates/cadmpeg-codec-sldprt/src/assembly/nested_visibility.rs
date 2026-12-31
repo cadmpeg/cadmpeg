@@ -22,8 +22,6 @@ use super::AssemblyProjection;
 
 /// Marker that opens a framed string.
 const STRING_MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
-/// Marker that opens a class declaration, and one that ends a reference.
-const NEW_CLASS: [u8; 2] = [0xff, 0xff];
 const FOUR_SET: [u8; 4] = [0xff; 4];
 /// The bit of an object tag that marks a reference to a declared class.
 const CLASS_REFERENCE_BIT: u16 = 0x8000;

@@ -41,6 +41,12 @@ const DATA_CLASS: &str = "moMirrorCompFeatData_c";
 const WORD_ARRAY_CLASS: &str = "su_CDWordArray";
 const PATTERN_COMPONENT_CLASS: &str = "moReferencePattern_c";
 const PATTERN_ITEM_CLASS: &str = "moLPatternItemId_c";
+// The flag, the rotation and the translation of the record are a stored frame.
+const _: () = assert!(
+    stored_plane::ROTATION == stored_plane::FLAG + 1
+        && stored_plane::TRANSLATION == stored_plane::ROTATION + 9 * size_of::<f64>()
+);
+
 const EPS_PLANE_FRAME: f64 = 1e-9;
 const EPS_PLANE_OFFSET_METRES: f64 = 1e-9;
 
