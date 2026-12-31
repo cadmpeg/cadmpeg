@@ -97,7 +97,12 @@ pub(crate) fn explicit_tetrahedron_solid_file_with_options(
     transformed: bool,
     inconsistent_radial_sense: bool,
 ) -> Vec<u8> {
-    explicit_tetrahedron_solid_file_extended(transformed, inconsistent_radial_sense, Vec::new())
+    explicit_tetrahedron_solid_file_extended(
+        transformed,
+        inconsistent_radial_sense,
+        Vec::new(),
+        &[],
+    )
 }
 
 pub(crate) fn explicit_tetrahedron_solid_with_boolean_file() -> Vec<u8> {
@@ -110,6 +115,7 @@ pub(crate) fn explicit_tetrahedron_solid_with_boolean_file() -> Vec<u8> {
             OwnedTestEntity::new(184, 1, "ASSEMBLY", "00000200", "184,2,55,57,0,0;"),
             OwnedTestEntity::new(430, 1, "BREPINST", "00000000", "430,55;"),
         ],
+        &[],
     )
 }
 
@@ -125,6 +131,7 @@ pub(crate) fn two_solids_of_one_shell_file() -> Vec<u8> {
             "00000000",
             "186,53,1,0;",
         )],
+        &[],
     )
 }
 
@@ -132,6 +139,7 @@ pub(crate) fn explicit_tetrahedron_solid_file_extended(
     transformed: bool,
     inconsistent_radial_sense: bool,
     more: Vec<OwnedTestEntity>,
+    more_transforms: &[(u32, i64)],
 ) -> Vec<u8> {
     let mut entities =
         vec![
@@ -202,12 +210,12 @@ pub(crate) fn explicit_tetrahedron_solid_file_extended(
         ));
     }
     entities.extend(more);
-    let transforms: &[(u32, i64)] = if transformed { &[(55, 57)] } else { &[] };
+    let placed: &[(u32, i64)] = if transformed { &[(55, 57)] } else { &[] };
     owned_test_file_with_fields(
         &entities,
         FIXTURE_GLOBAL,
         DirectoryFields {
-            transforms,
+            transforms: &[placed, more_transforms].concat(),
             ..DirectoryFields::default()
         },
     )

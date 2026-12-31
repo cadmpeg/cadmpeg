@@ -155,6 +155,7 @@ fn the_vertices_of_a_face_show_the_side_of_its_offset_surface() {
                 ),
                 OwnedTestEntity::new(140, 0, "OFFSET", "00010000", "140,0,0,0,1,57;"),
             ],
+            &[],
         );
         let result = decode(with_parameters(file, "510,13,1,1,37;", "510,59,1,1,37;"));
         assert_eq!(
@@ -168,6 +169,37 @@ fn the_vertices_of_a_face_show_the_side_of_its_offset_surface() {
             assert_lossless(&result);
             assert_valid_model(result.ir());
         }
+    }
+}
+
+/// A matrix that mirrors in z keeps the support under its placement. The
+/// mirrored support is the plane z = 1 again, so its vertices show the side.
+#[test]
+fn the_vertices_of_a_face_show_the_side_of_its_offset_from_a_mirrored_support() {
+    for (height, assumed) in [("-1", 0), ("-0.5", 1)] {
+        let file = explicit_tetrahedron_solid_file_extended(
+            false,
+            false,
+            vec![
+                OwnedTestEntity::new(
+                    128,
+                    0,
+                    "SUPPORT",
+                    "00010000",
+                    format!("128,1,1,1,1,0,0,1,0,0,0,0,1,1,0,0,1,1,1,1,1,1,0,0,{height},0,1,{height},1,0,{height},1,1,{height},0,1,0,1;"),
+                ),
+                OwnedTestEntity::new(140, 0, "OFFSET", "00010000", "140,0,0,0,1,57;"),
+                OwnedTestEntity::new(124, 1, "MIRROR", "00010000", "124,1,0,0,0,0,1,0,0,0,0,-1,0;"),
+            ],
+            &[(59, 61)],
+        );
+        let result = decode(with_parameters(file, "510,13,1,1,37;", "510,59,1,1,37;"));
+        assert_eq!(
+            code_count(result.report(), IgesLossCode::OffsetSideAssumed),
+            assumed,
+            "{height}: {:#?}",
+            result.report().losses
+        );
     }
 }
 

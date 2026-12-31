@@ -866,6 +866,7 @@ fn type_308_408_with_brep_solid_projects_neutral_products_and_occurrences() {
             OwnedTestEntity::new(308, 0, "PARENT", "00000200", "308,1,6HPARENT,1,59;"),
             OwnedTestEntity::new(408, 0, "ROOTINST", "00000000", "408,63,1,2,3,1;"),
         ],
+        &[],
     );
     let result = decode(source);
     let ir = result.ir();
@@ -1027,6 +1028,7 @@ fn type_308_408_composes_definition_transform_and_rejects_ambiguous_parent() {
             OwnedTestEntity::new(308, 0, "P1", "00000200", "308,1,2HP1,1,61;"),
             OwnedTestEntity::new(308, 0, "P2", "00000200", "308,1,2HP2,1,61;"),
         ],
+        &[],
     );
     // Point D59's DE transform field (columns 49..=56, 1-indexed) to D57.
     let mut patched = false;
@@ -1067,6 +1069,7 @@ fn type_308_408_composes_definition_transform_and_rejects_ambiguous_parent() {
             OwnedTestEntity::new(308, 0, "SHIFT", "00000200", "308,0,5HSHIFT,1,55;"),
             OwnedTestEntity::new(408, 0, "UNIQUE", "00000000", "408,59,1,2,3,2;"),
         ],
+        &[],
     );
     for chunk in shifted.split_inclusive_mut(|&b| b == b'\n') {
         if chunk.len() >= 80 && chunk[72] == b'D' && chunk[73..80].trim_ascii() == b"59" {

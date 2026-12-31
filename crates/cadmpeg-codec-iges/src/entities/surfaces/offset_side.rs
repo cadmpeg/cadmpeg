@@ -104,8 +104,9 @@ fn face_vertices<'a>(
 }
 
 /// Whether each vertex is within `resolution` of the offset of its nearest
-/// point on the NURBS support. The other side is twice the distance away from
-/// such a vertex, so a distance within the resolution shows no side.
+/// point on the NURBS support, placed or not. The other side is twice the
+/// distance away from such a vertex, so a distance within the resolution shows
+/// no side.
 fn vertices_lie_on_offset(
     index: &ModelIndex<'_>,
     vertices: &BTreeSet<&VertexId>,
@@ -117,7 +118,16 @@ fn vertices_lie_on_offset(
     let support = index
         .surfaces(offset.support().as_str(), StandardIndex)
         .and_then(|surface| surface.geometry.solved());
-    let Some(SolvedSurfaceGeometry::Nurbs(support)) = support else {
+    let Some((SolvedSurfaceGeometry::Nurbs(support), placements)) =
+        support.map(SolvedSurfaceGeometry::unplaced_with_placements)
+    else {
+        return Ok(false);
+    };
+    let Ok(back) = placements
+        .iter()
+        .map(|placement| placement.try_inverse_affine())
+        .collect::<Result<Vec<_>, _>>()
+    else {
         return Ok(false);
     };
     if vertices.is_empty() || distance.abs() <= resolution {
@@ -127,8 +137,14 @@ fn vertices_lie_on_offset(
         let Some((position, _)) = index.vertex_position(vertex.as_str()) else {
             return Ok(false);
         };
+        let Some(carried) = back
+            .iter()
+            .try_fold(*position, |point, inverse| inverse.apply_point(point.get()))
+        else {
+            return Ok(false);
+        };
         let Some((at, foot)) = cadmpeg_ir::eval::nurbs_surface_parameter_and_point_near_point(
-            ctx, support, *position, None,
+            ctx, support, carried, None,
         )?
         else {
             return Ok(false);
@@ -136,12 +152,24 @@ fn vertices_lie_on_offset(
         let partials = finite_or_refusal(cadmpeg_ir::eval::nurbs_surface_partials(
             ctx, support, at.u, at.v, None,
         ))?;
-        let Some(normal) =
-            partials.and_then(|partials| super::unit_vector(partials.du.cross(partials.dv.get())))
+        // du x dv of the placed tangents is the normal of the placed support.
+        let placed = partials.and_then(|partials| {
+            placements.iter().rev().try_fold(
+                (foot.get(), partials.du.get(), partials.dv.get()),
+                |(foot, du, dv), placement| {
+                    Some((
+                        placement.apply_point(foot)?.get(),
+                        placement.apply_vector(du)?.get(),
+                        placement.apply_vector(dv)?.get(),
+                    ))
+                },
+            )
+        });
+        let Some((foot, Some(normal))) =
+            placed.map(|(foot, du, dv)| (foot, super::unit_vector(du.cross(dv))))
         else {
             return Ok(false);
         };
-        let foot = foot.get();
         let image = Point3::new(
             foot.x + distance * normal.x,
             foot.y + distance * normal.y,
