@@ -195,7 +195,8 @@ pub(crate) enum SldprtLossCode {
     /// that the scan of the named scalars does not take.
     FeatureInputParameterWithoutScalar,
     /// The archive walk reads a parameter that belongs to no feature: the
-    /// size that an equal-circle relation of a sketch holds for itself.
+    /// unnamed second size of a circle that another dimension of its sketch
+    /// sizes.
     FeatureInputParameterUnowned,
     FeatureInputClassMapUnreconciled,
     FeatureInputMapCountUnstated,
