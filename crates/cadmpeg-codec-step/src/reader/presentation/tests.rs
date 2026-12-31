@@ -1797,9 +1797,10 @@ fn a_surface_side_branch_of_a_curve_style_is_not_claimed() {
 fn a_colour_that_states_no_colour_is_not_claimed() {
     let result = decode_inline(
         "#1=COLOUR_RGB('wrong',2.,0.,0.);
-#2=PRESENTATION_STYLE_ASSIGNMENT((#1));
-#3=STYLED_ITEM('',(#2),#4);
-#4=SOURCE_ITEM();",
+#2=COLOUR_RGB('green',0.,1.,0.);
+#3=PRESENTATION_STYLE_ASSIGNMENT((#1,#2));
+#4=STYLED_ITEM('',(#3),#5);
+#5=SOURCE_ITEM();",
     );
     assert!(retains_record_number(result.ir(), 1));
 }
