@@ -25,7 +25,8 @@ fn wide_roster_does_not_override_a_companion_station_or_expand_the_trim() {
     };
     let mut incidence = vec![
         0x82,
-        3,
+        // The other operand: the roster, one address back.
+        5,
         u8::try_from(4 * distance + 1).expect("compact fixture reference"),
         0x80,
     ];
