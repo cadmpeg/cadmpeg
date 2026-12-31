@@ -703,19 +703,18 @@ fn append_curve_to_wire(
             }
             let (o, x, y) = curve_placement_3d(graph, curve.ref_arg(0), length_to_mm);
             let z = normalize(cross(x, y)).unwrap_or([0.0, 0.0, 1.0]);
-            let (major, minor, maj_dir) = if rx >= ry { (rx, ry, x) } else { (ry, rx, y) };
-            let ell = EllipseCurve::try_new(
+            let (ell, _) = EllipseCurve::try_from_semiaxes(
                 Point3::new(o[0], o[1], o[2]),
                 Vector3::new(z[0], z[1], z[2]),
-                Vector3::new(maj_dir[0], maj_dir[1], maj_dir[2]),
-                major,
-                minor,
+                Vector3::new(x[0], x[1], x[2]),
+                [rx, ry],
             )
             .map_err(|_| "invalid ellipse")?;
+            let (major, along) = (ell.major_radius().get(), ell.frame().reference().as_raw());
             let seam = [
-                o[0] + major * maj_dir[0],
-                o[1] + major * maj_dir[1],
-                o[2] + major * maj_dir[2],
+                o[0] + major * along.x,
+                o[1] + major * along.y,
+                o[2] + major * along.z,
             ];
             wb.add_bounded_edge(SolvedCurveGeometry::Ellipse(ell), [0.0, TAU], seam, seam)
         }

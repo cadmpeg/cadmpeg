@@ -1056,46 +1056,29 @@ impl Lowerer<'_, '_> {
                 y_axis,
                 0.0,
             )
-        } else if r_prim >= r_sec {
-            let Ok(ellipse) = EllipseCurve::try_new(
+        } else {
+            let Ok((ellipse, shift)) = EllipseCurve::try_from_semiaxes(
                 Point3::new(origin[0], origin[1], origin[2]),
                 Vector3::new(z_axis[0], z_axis[1], z_axis[2]),
                 Vector3::new(x_axis[0], x_axis[1], x_axis[2]),
-                r_prim,
-                r_sec,
+                [r_prim, r_sec],
             ) else {
                 self.bump_failure();
                 return Ok(None);
             };
-            (
-                SolvedCurveGeometry::Ellipse(ellipse),
-                "ELLIPSE",
-                r_prim,
-                r_sec,
-                x_axis,
-                y_axis,
-                0.0,
-            )
-        } else {
-            let neg_x = scale_vec(x_axis, -1.0);
-            let Ok(ellipse) = EllipseCurve::try_new(
-                Point3::new(origin[0], origin[1], origin[2]),
-                Vector3::new(z_axis[0], z_axis[1], z_axis[2]),
-                Vector3::new(y_axis[0], y_axis[1], y_axis[2]),
-                r_sec,
-                r_prim,
-            ) else {
-                self.bump_failure();
-                return Ok(None);
+            let (major_dir, minor_dir) = if shift == 0.0 {
+                (x_axis, y_axis)
+            } else {
+                (y_axis, scale_vec(x_axis, -1.0))
             };
             (
                 SolvedCurveGeometry::Ellipse(ellipse),
                 "ELLIPSE",
-                r_sec,
-                r_prim,
-                y_axis,
-                neg_x,
-                -FRAC_PI_2,
+                ellipse.major_radius().get(),
+                ellipse.minor_radius().get(),
+                major_dir,
+                minor_dir,
+                shift,
             )
         };
 

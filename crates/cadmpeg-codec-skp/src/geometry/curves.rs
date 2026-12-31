@@ -404,26 +404,25 @@ fn build_arc_curve(
     }
 
     let principal = PrincipalAxes::of_conjugate(x_in, y_in);
-    let mut major = principal.major;
-    let mut minor = principal.minor;
-    let mut phase = principal.phase;
-    let mut major_len_in = major.norm();
-    let mut minor_len_in = minor.norm();
-    if minor_len_in > major_len_in {
-        let old_major = major;
-        major = minor;
-        minor = old_major.scale(-1.0);
-        std::mem::swap(&mut major_len_in, &mut minor_len_in);
-        phase += std::f64::consts::FRAC_PI_2;
-    }
-    if major_len_in <= MIN_NORM || minor_len_in / major_len_in < MIN_ELLIPSE_RATIO {
+    let lengths_in = [principal.major.norm(), principal.minor.norm()];
+    let major_len_in = lengths_in[0].max(lengths_in[1]);
+    if major_len_in <= MIN_NORM
+        || lengths_in[0].min(lengths_in[1]) / major_len_in < MIN_ELLIPSE_RATIO
+    {
         return None;
     }
-    let major_dir = major.unit()?;
-    let mut axis = major.cross(minor).unit()?;
-    let major_mm = PositiveLength::new(major_len_in * MM_PER_INCH)?;
-    let minor_mm = PositiveLength::new(minor_len_in * MM_PER_INCH)?;
-    let radii = OrderedMajorRadius::new(major_mm, minor_mm)?;
+    let stated = OrthonormalFrame3::new(
+        principal.major.cross(principal.minor).unit()?,
+        principal.major.unit()?,
+    )?;
+    let [Some(first_mm), Some(second_mm)] =
+        lengths_in.map(|length| PositiveLength::new(length * MM_PER_INCH))
+    else {
+        return None;
+    };
+    let (ellipse, shift) = EllipseCurve::from_semiaxes(center_mm, stated, [first_mm, second_mm]);
+    let phase = principal.phase - shift;
+    let mut axis = *ellipse.frame().axis().as_raw();
     let (a0, a1) = if is_full_turn {
         (0.0, TAU)
     } else if sweep >= 0.0 {
@@ -432,10 +431,10 @@ fn build_arc_curve(
         axis = axis.scale(-1.0);
         normalize_increasing_arc(-(arc.start_angle - phase), -(arc.end_angle - phase))?
     };
-    let frame = OrthonormalFrame3::new(axis, major_dir)?;
+    let frame = OrthonormalFrame3::new(axis, *ellipse.frame().reference().as_raw())?;
     let range = IncreasingParameterInterval::new([a0, a1])?;
     Some((
-        SolvedCurveGeometry::Ellipse(EllipseCurve::new(center_mm, frame, radii)),
+        SolvedCurveGeometry::Ellipse(EllipseCurve::new(center_mm, frame, ellipse.radii())),
         range,
     ))
 }

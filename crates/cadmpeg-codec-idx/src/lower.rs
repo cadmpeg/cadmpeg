@@ -66,9 +66,8 @@ pub(crate) struct LowerSummary {
 enum ExtraWireCurve {
     Ellipse {
         center: Point2Mm,
-        major_dir: Point2Mm,
-        major_radius: f64,
-        minor_radius: f64,
+        first_dir: Point2Mm,
+        radii: [f64; 2],
     },
     Nurbs(NurbsCurve),
 }
@@ -912,17 +911,11 @@ impl<'a> LowerState<'a> {
             let body_id = match extra {
                 ExtraWireCurve::Ellipse {
                     center,
-                    major_dir,
-                    major_radius,
-                    minor_radius,
-                } => self.build_ellipse_wire(
-                    center,
-                    major_dir,
-                    major_radius,
-                    minor_radius,
-                    ext.z_min,
-                    body_label.clone(),
-                ),
+                    first_dir,
+                    radii,
+                } => {
+                    self.build_ellipse_wire(center, first_dir, radii, ext.z_min, body_label.clone())
+                }
                 ExtraWireCurve::Nurbs(nurbs) => self.build_nurbs_wire(nurbs, body_label.clone()),
             };
             if let Some(id) = body_id {
@@ -1205,23 +1198,10 @@ impl<'a> LowerState<'a> {
                 } else {
                     Point2Mm { x: 1.0, y: 0.0 }
                 };
-                let (major_radius, minor_radius, major_dir) = if r2 > r1 {
-                    (
-                        r2,
-                        r1,
-                        Point2Mm {
-                            x: -base_dir.y,
-                            y: base_dir.x,
-                        },
-                    )
-                } else {
-                    (r1, r2, base_dir)
-                };
                 extra_wires.push(ExtraWireCurve::Ellipse {
                     center: center_pt,
-                    major_dir,
-                    major_radius,
-                    minor_radius,
+                    first_dir: base_dir,
+                    radii: [r1, r2],
                 });
             }
             EdmdCurve::BSplineCurve {
@@ -1383,18 +1363,16 @@ impl<'a> LowerState<'a> {
     fn build_ellipse_wire(
         &mut self,
         center: Point2Mm,
-        major_dir: Point2Mm,
-        major_radius: f64,
-        minor_radius: f64,
+        first_dir: Point2Mm,
+        radii: [f64; 2],
         z: f64,
         name: Option<String>,
     ) -> Option<BodyId> {
-        let ellipse = EllipseCurve::try_new(
+        let (ellipse, _) = EllipseCurve::try_from_semiaxes(
             Point3::new(center.x, center.y, z),
             Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(major_dir.x, major_dir.y, 0.0),
-            major_radius,
-            minor_radius,
+            Vector3::new(first_dir.x, first_dir.y, 0.0),
+            radii,
         )
         .ok()?;
         self.build_closed_curve_wire(SolvedCurveGeometry::Ellipse(ellipse), name)

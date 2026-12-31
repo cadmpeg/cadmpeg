@@ -18,8 +18,9 @@ use cadmpeg_ir::design::names::{CodecName, NativeName};
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{
-    EntityDefinition, Planar, PlanarCurve, Sketch, SketchConstraint, SketchEntity, SketchLoop,
-    SketchPlane, SketchRelation, SketchSolve, Spatial, SpatialCurve, SpatialSketch,
+    BoundedCurve, EllipseAxes, EntityDefinition, Planar, PlanarCurve, Sketch, SketchConstraint,
+    SketchEntity, SketchLoop, SketchPlane, SketchRelation, SketchSolve, Spatial, SpatialCurve,
+    SpatialSketch,
 };
 use cadmpeg_ir::design::ops::swept::{
     CornerTransition, Extrude, ExtrudeDirection, Loft, LoftShape, Revolve, Section, Spine, Sweep,
@@ -1887,31 +1888,18 @@ fn curve2_to_cadir(c: &Curve2) -> Option<PlanarCurve> {
             ..
         } => {
             let ctr = point2_ft_to_finite(*center)?;
-            let (major_vec, r_maj, r_min, range) = if *x_len >= *y_len {
-                (
-                    *x_axis,
-                    *x_len,
-                    *y_len,
-                    (!is_full_ellipse).then_some([*start, *end]),
-                )
-            } else {
-                let perp = [-x_axis[1], x_axis[0]];
-                (
-                    perp,
-                    *y_len,
-                    *x_len,
-                    (!is_full_ellipse).then_some([
-                        *start - std::f64::consts::FRAC_PI_2,
-                        *end - std::f64::consts::FRAC_PI_2,
-                    ]),
-                )
+            let axes = EllipseAxes {
+                angle: 0.0,
+                radii: [*x_len, *y_len],
+                range: (!is_full_ellipse).then_some([*start, *end]),
             };
-            let major = UnitVector2::new([major_vec[0], major_vec[1]])?;
+            let major = axes.major_direction(UnitVector2::new([x_axis[0], x_axis[1]])?);
+            let axes = axes.major_first();
             let radii = [
-                PositiveLength::new(space::feet_to_mm(r_maj))?,
-                PositiveLength::new(space::feet_to_mm(r_min))?,
+                PositiveLength::new(space::feet_to_mm(axes.radii[0]))?,
+                PositiveLength::new(space::feet_to_mm(axes.radii[1]))?,
             ];
-            let range = match range {
+            let range = match axes.range {
                 Some([a, b]) => Some([Angle::new(a)?, Angle::new(b)?]),
                 None => None,
             };
@@ -1928,19 +1916,8 @@ fn curve2_to_cadir(c: &Curve2) -> Option<PlanarCurve> {
 fn curve3_to_cadir_spatial(c: &Curve3) -> Option<SpatialCurve> {
     match c {
         Curve3::Line { from, to } => {
-            let p0 = point3_ft_to_finite(*from)?;
-            let p1 = point3_ft_to_finite(*to)?;
-            let delta = p1.get().vector_from(p0.get());
-            let dir = UnitVector3::normalized_nonzero(FiniteVector3::new(delta)?)?;
-            let range = IncreasingParameterInterval::new([0.0, delta.norm()])?;
-            Some(SpatialCurve::Bounded(
-                cadmpeg_ir::design::ops::sketch::BoundedCurve {
-                    range: Some(range),
-                    ..cadmpeg_ir::design::ops::sketch::BoundedCurve::new(InlineCurve::Line(
-                        LineCurve::new(p0, dir),
-                    ))
-                },
-            ))
+            BoundedCurve::segment(point3_ft_to_finite(*from)?, point3_ft_to_finite(*to)?)
+                .map(SpatialCurve::Bounded)
         }
         Curve3::NurbsSpline {
             degree,
@@ -1962,9 +1939,9 @@ fn curve3_to_cadir_spatial(c: &Curve3) -> Option<SpatialCurve> {
             let weights = rational.then(|| control_points.iter().map(|(_, w)| *w).collect());
             let nurbs =
                 NurbsCurve::from_lanes(*degree, knots.clone(), poles, weights, *closed).ok()?;
-            Some(SpatialCurve::Bounded(
-                cadmpeg_ir::design::ops::sketch::BoundedCurve::new(InlineCurve::Nurbs(nurbs)),
-            ))
+            Some(SpatialCurve::Bounded(BoundedCurve::new(
+                InlineCurve::Nurbs(nurbs),
+            )))
         }
         Curve3::Arc {
             center,
@@ -1987,14 +1964,10 @@ fn curve3_to_cadir_spatial(c: &Curve3) -> Option<SpatialCurve> {
             } else {
                 IncreasingParameterInterval::new([*start, *end])
             };
-            Some(SpatialCurve::Bounded(
-                cadmpeg_ir::design::ops::sketch::BoundedCurve {
-                    range,
-                    ..cadmpeg_ir::design::ops::sketch::BoundedCurve::new(InlineCurve::Circle(
-                        circle,
-                    ))
-                },
-            ))
+            Some(SpatialCurve::Bounded(BoundedCurve {
+                range,
+                ..BoundedCurve::new(InlineCurve::Circle(circle))
+            }))
         }
         Curve3::Ellipse {
             center,
@@ -2008,42 +1981,23 @@ fn curve3_to_cadir_spatial(c: &Curve3) -> Option<SpatialCurve> {
         } => {
             let axis = cross3(*x_axis, *y_axis);
             let axis_dir = space::unit_dir(axis)?;
-            let (maj_raw, r_maj, r_min, range_raw) = if *x_len >= *y_len {
-                (
-                    *x_axis,
-                    *x_len,
-                    *y_len,
-                    (!is_full_ellipse).then_some([*start, *end]),
-                )
-            } else {
-                (
-                    *y_axis,
-                    *y_len,
-                    *x_len,
-                    (!is_full_ellipse).then_some([
-                        *start - std::f64::consts::FRAC_PI_2,
-                        *end - std::f64::consts::FRAC_PI_2,
-                    ]),
-                )
-            };
-            let maj_dir = space::unit_dir(maj_raw)?;
-            let ellipse = EllipseCurve::try_new(
+            let x_dir = space::unit_dir(*x_axis)?;
+            let (ellipse, shift) = EllipseCurve::try_from_semiaxes(
                 space::point_ft_to_mm(*center),
                 axis_dir,
-                maj_dir,
-                space::feet_to_mm(r_maj),
-                space::feet_to_mm(r_min),
+                x_dir,
+                [space::feet_to_mm(*x_len), space::feet_to_mm(*y_len)],
             )
             .ok()?;
-            let range = range_raw.and_then(|[a, b]| IncreasingParameterInterval::new([a, b]));
-            Some(SpatialCurve::Bounded(
-                cadmpeg_ir::design::ops::sketch::BoundedCurve {
-                    range,
-                    ..cadmpeg_ir::design::ops::sketch::BoundedCurve::new(InlineCurve::Ellipse(
-                        ellipse,
-                    ))
-                },
-            ))
+            let range = if *is_full_ellipse {
+                None
+            } else {
+                IncreasingParameterInterval::new([*start + shift, *end + shift])
+            };
+            Some(SpatialCurve::Bounded(BoundedCurve {
+                range,
+                ..BoundedCurve::new(InlineCurve::Ellipse(ellipse))
+            }))
         }
         Curve3::HermiteSpline {
             points,
@@ -2054,9 +2008,9 @@ fn curve3_to_cadir_spatial(c: &Curve3) -> Option<SpatialCurve> {
             let nurbs =
                 crate::geometry::curves::hermite_1d_to_nurbs_mm(params, points, tangents, [t0, t1])
                     .ok()?;
-            Some(SpatialCurve::Bounded(
-                cadmpeg_ir::design::ops::sketch::BoundedCurve::new(InlineCurve::Nurbs(nurbs)),
-            ))
+            Some(SpatialCurve::Bounded(BoundedCurve::new(
+                InlineCurve::Nurbs(nurbs),
+            )))
         }
     }
 }

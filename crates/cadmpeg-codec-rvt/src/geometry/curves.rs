@@ -417,43 +417,21 @@ impl RevitCurve {
                 y_len_ft,
                 end_params,
             } => {
-                let (major_vec, minor_vec, major_len, minor_len, range) = if *x_len_ft >= *y_len_ft
-                {
-                    (
-                        *x_vec,
-                        *y_vec,
-                        *x_len_ft,
-                        *y_len_ft,
-                        canonical_periodic_range(end_params[0], end_params[1]),
-                    )
-                } else {
-                    (
-                        *y_vec,
-                        [-x_vec[0], -x_vec[1], -x_vec[2]],
-                        *y_len_ft,
-                        *x_len_ft,
-                        canonical_periodic_range(
-                            end_params[0] - std::f64::consts::FRAC_PI_2,
-                            end_params[1] - std::f64::consts::FRAC_PI_2,
-                        ),
-                    )
-                };
-                let maj = space::unit_dir(major_vec)
-                    .ok_or_else(|| drop("GEllipse", "zero major axis"))?;
-                let min = space::unit_dir(minor_vec)
-                    .ok_or_else(|| drop("GEllipse", "zero minor axis"))?;
-                let axis = maj.cross(min);
+                let x =
+                    space::unit_dir(*x_vec).ok_or_else(|| drop("GEllipse", "zero major axis"))?;
+                let y =
+                    space::unit_dir(*y_vec).ok_or_else(|| drop("GEllipse", "zero minor axis"))?;
+                let axis = x.cross(y);
                 let axis_unit = space::unit_dir([axis.x, axis.y, axis.z])
                     .ok_or_else(|| drop("GEllipse", "collinear frame"))?;
-                let center = space::point_ft_to_mm(*center_ft);
-                let ellipse = EllipseCurve::try_new(
-                    center,
+                let (ellipse, shift) = EllipseCurve::try_from_semiaxes(
+                    space::point_ft_to_mm(*center_ft),
                     axis_unit,
-                    maj,
-                    major_len * FEET_TO_MM,
-                    minor_len * FEET_TO_MM,
+                    x,
+                    [*x_len_ft * FEET_TO_MM, *y_len_ft * FEET_TO_MM],
                 )
                 .map_err(|e| drop("GEllipse", e))?;
+                let range = canonical_periodic_range(end_params[0] + shift, end_params[1] + shift);
                 Ok(ConvertedCurve::Solved {
                     geometry: SolvedCurveGeometry::Ellipse(ellipse),
                     range,

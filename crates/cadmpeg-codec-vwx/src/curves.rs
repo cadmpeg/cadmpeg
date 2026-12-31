@@ -10,7 +10,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{View, WorkBudget};
-use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::ops::sketch::{EllipseAxes, PlanarCurve};
 use cadmpeg_ir::drawings::DrawingCurveGeometry;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve};
 use cadmpeg_ir::geometry::nurbs::{KnotVector, NurbsCurve, NurbsPoles3};
@@ -698,6 +698,32 @@ fn read_rectangle(payload: &[u8], ab: usize) -> Result<Shape2d, ShapeError> {
     })
 }
 
+/// The ellipse with the radii along the two axes of `frame`.
+fn ellipse_on(
+    frame: &RectFrame,
+    center: [f64; 2],
+    radii: [f64; 2],
+    range: Option<[f64; 2]>,
+) -> Curve2d {
+    let axes = EllipseAxes {
+        angle: 0.0,
+        radii,
+        range,
+    };
+    let major = if axes.is_minor_first() {
+        frame.y_axis
+    } else {
+        frame.x_axis
+    };
+    let axes = axes.major_first();
+    Curve2d::Ellipse {
+        center,
+        major,
+        radii: axes.radii,
+        range: axes.range,
+    }
+}
+
 fn read_oval(payload: &[u8], ab: usize) -> Result<Shape2d, ShapeError> {
     check_len(payload.len(), add_off(payload.len(), ab, 0x30)?)?;
     let frame = read_rect_frame(payload, ab)?;
@@ -712,20 +738,8 @@ fn read_oval(payload: &[u8], ab: usize) -> Result<Shape2d, ShapeError> {
             center,
             radius: 0.5 * (rx + ry),
         }
-    } else if rx >= ry {
-        Curve2d::Ellipse {
-            center,
-            major: frame.x_axis,
-            radii: [rx, ry],
-            range: None,
-        }
     } else {
-        Curve2d::Ellipse {
-            center,
-            major: frame.y_axis,
-            radii: [ry, rx],
-            range: None,
-        }
+        ellipse_on(&frame, center, [rx, ry], None)
     };
     Ok(Shape2d {
         segments: vec![ShapeSegment {
@@ -782,23 +796,8 @@ fn read_rounded_rectangle(payload: &[u8], ab: usize) -> Result<Shape2d, ShapeErr
                 start_rad: base + t0,
                 end_rad: base + t1,
             }
-        } else if rx >= ry {
-            Curve2d::Ellipse {
-                center,
-                major: norm.x_axis,
-                radii: [rx, ry],
-                range: Some([t0, t1]),
-            }
         } else {
-            Curve2d::Ellipse {
-                center,
-                major: norm.y_axis,
-                radii: [ry, rx],
-                range: Some([
-                    t0 - std::f64::consts::FRAC_PI_2,
-                    t1 - std::f64::consts::FRAC_PI_2,
-                ]),
-            }
+            ellipse_on(&norm, center, [rx, ry], Some([t0, t1]))
         };
         segs.push(ShapeSegment {
             curve,

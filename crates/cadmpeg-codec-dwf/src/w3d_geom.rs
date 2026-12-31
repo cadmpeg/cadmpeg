@@ -907,21 +907,13 @@ pub(crate) fn emit_wire_body(
             let min_end = transform_point(vec_add(*center, *minor), wire.matrix, scale_to_mm);
             let u_vec = vec_sub(maj_end, c);
             let v_vec = vec_sub(min_end, c);
-            let r_u = vec_norm(u_vec);
-            let r_v = vec_norm(v_vec);
+            let radii = [vec_norm(u_vec), vec_norm(v_vec)];
             let (Some(u_unit), Some(n_raw)) = (vec_unit(u_vec), vec_unit(vec_cross(u_vec, v_vec)))
             else {
                 return Ok(None);
             };
-            let (r_maj, r_min, u_axis) = if r_u >= r_v {
-                (r_u, r_v, u_unit)
-            } else if let Some(v_unit) = vec_unit(v_vec) {
-                (r_v, r_u, v_unit)
-            } else {
-                return Ok(None);
-            };
-            let Ok(ellipse) =
-                EllipseCurve::try_new(to_pt3(c), to_v3(n_raw), to_v3(u_axis), r_maj, r_min)
+            let Ok((ellipse, _)) =
+                EllipseCurve::try_from_semiaxes(to_pt3(c), to_v3(n_raw), to_v3(u_unit), radii)
             else {
                 return Ok(None);
             };
