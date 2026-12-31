@@ -33,6 +33,20 @@ impl Declaration<'_> {
     }
 }
 
+/// Appends the declaration of the class `name`.
+pub(crate) fn push_declaration(
+    bytes: &mut Vec<u8>,
+    schema: u16,
+    name: &str,
+) -> Result<(), std::num::TryFromIntError> {
+    let length = u16::try_from(name.len())?;
+    bytes.extend(u16::MAX.to_le_bytes());
+    bytes.extend(schema.to_le_bytes());
+    bytes.extend(length.to_le_bytes());
+    bytes.extend_from_slice(name.as_bytes());
+    Ok(())
+}
+
 pub(crate) fn declaration_at(bytes: &[u8], at: usize) -> Option<Declaration<'_>> {
     let start = at.checked_add(header::LEN)?;
     let head = bytes.get(at..start)?;

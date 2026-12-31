@@ -6,15 +6,6 @@ use cadmpeg_core::CodecError;
 
 pub(crate) trait FullFidelityReference: Sized {
     fn rewrite(self, map: &mut IdentityMap<'_>) -> Result<Self, CodecError>;
-
-    /// Visits no typed reference: the link names a native record, which the
-    /// checks of the records that hold one resolve.
-    fn visit(
-        &self,
-        _visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
-    ) -> Result<(), CodecError> {
-        Ok(())
-    }
 }
 
 impl FullFidelityReference for String {
