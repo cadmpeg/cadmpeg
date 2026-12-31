@@ -502,12 +502,8 @@ fn places(entity: &SketchEntity<Planar>) -> Vec<(String, u64, u64)> {
         let at = at.get();
         (sketch.clone(), at.u.to_bits(), at.v.to_bits())
     };
-    let curve = match &entity.definition {
-        EntityDefinition::Free(curve) => curve,
-        EntityDefinition::Defined { solved, .. } => match solved {
-            Some(curve) => curve,
-            None => return Vec::new(),
-        },
+    let Some(curve) = entity.definition.solved_curve() else {
+        return Vec::new();
     };
     match curve {
         PlanarCurve::Point(at) => vec![key(*at)],
