@@ -25,10 +25,7 @@ fn head(payload: &[u8], start: usize) -> Option<(u32, usize, usize)> {
     view.seek(start)?;
     let owner = identity(&mut view)?;
     psb::expect(&mut view, &[0xf6])?;
-    if view.unread().first() == Some(&0xf7) {
-        view.skip(1)?;
-        psb::complete_compact(&mut view)?;
-    }
+    psb::skip_class_ref(&mut view, psb::complete_compact)?;
     let array = psb::array_header(&mut view, psb::complete_compact).ok()?;
     psb::expect(&mut view, &[0xe3, 0xf7])?;
     (psb::complete_compact(&mut view)? == array.class.checked_add(1)?).then_some(())?;
