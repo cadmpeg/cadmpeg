@@ -2,6 +2,7 @@
 
 use super::*;
 use cadmpeg_ir::design::ids::SketchId;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 
 fn curve(name: &str) -> SketchEntityId {
     SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap()

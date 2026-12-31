@@ -12,7 +12,7 @@ use crate::design::geometry::{
     collinear_line_segments, curve_part, line_or_arc_point, point_distance, sketch_geometry_point,
     ProfileBoundary, ProfileGeometryWork, FULL_CIRCLE_SPAN_TOLERANCE,
 };
-use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeometry};
+use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::SketchEntityId;
@@ -1013,6 +1013,7 @@ fn separate_loops(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::design::sketches::SketchGeometry;
     use crate::design::test_support::sketch_with_loops;
     use cadmpeg_ir::design::ids::SketchId;
     use cadmpeg_ir::scalar::{Angle, Length};

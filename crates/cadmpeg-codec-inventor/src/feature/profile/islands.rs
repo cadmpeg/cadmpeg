@@ -20,14 +20,14 @@ use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::design::regions::{ArrangedEntity, EntityRole};
 use cadmpeg_ir::geometry::nurbs::crossings::{PlanarSpans, MAX_PAIR_EVALS};
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::numeric::planar::segment::loop_winding;
+use cadmpeg_ir::numeric::planar::segment::{loop_winding, on_circle};
 use cadmpeg_ir::numeric::planar::{
     circle_intersections, circle_touch, line_circle_contacts, line_circle_touch, line_crossing,
     same_circle, LineCircleContacts,
 };
 use cadmpeg_ir::scalar::FinitePoint2;
 
-use super::{distance, polar, LoopCurve, LoopRegion, ProfileIndex, EPS_PROFILE_WIRE_POINT_MM};
+use super::{distance, LoopCurve, LoopRegion, ProfileIndex, EPS_PROFILE_WIRE_POINT_MM};
 use crate::sketch::read::{CurveUse, ReadEntity, ReadSketch};
 
 const SPLIT_LOOP_LIMIT: usize = 128;
@@ -648,7 +648,7 @@ pub(super) fn curves_meet(left: LoopCurve, right: LoopCurve) -> bool {
             },
         ) => {
             if same_circle((a, ra.get()), (b, rb.get()), EPS_PROFILE_WIRE_POINT_MM) {
-                candidates.extend([polar(a, ra, 0.0), left.middle(), right.middle()]);
+                candidates.extend([on_circle(a, ra.get(), 0.0), left.middle(), right.middle()]);
             } else if distance(a, b) > EPS_PROFILE_WIRE_POINT_MM {
                 candidates.extend(
                     circle_touch(a, ra.get(), b, rb.get(), EPS_PROFILE_WIRE_POINT_MM)
