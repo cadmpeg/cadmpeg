@@ -143,10 +143,16 @@ pub(super) fn extrude_reversal_key(feature: &Value) -> &'static str {
     }
 }
 
-pub(super) fn extrude_reversal(feature: &Value, thin: bool) -> Reading<bool> {
+/// Whether the extrude runs against its profile normal. A thin extrude needs
+/// the flag and uses it.
+pub(super) fn extrude_reversal(
+    feature: &Value,
+    thin: bool,
+    usage: &ParameterUsage<'_>,
+) -> Reading<bool> {
     let key = extrude_reversal_key(feature);
     if thin {
-        required_boolean(feature, key)
+        required_flag(feature, key, usage)
     } else {
         enabled(feature, key)
     }
@@ -1485,7 +1491,7 @@ pub(super) fn map(
                     staged,
                 )?;
             }
-            extrude_reversal(feature, thin)?;
+            extrude_reversal(feature, thin, &ParameterUsage::new(feature))?;
             enabled(feature, "symmetric")?;
             operation(feature)?;
             Ok(Operation::Extrude { end })

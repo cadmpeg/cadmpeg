@@ -2247,26 +2247,7 @@ where
     }
 }
 
-impl<P: CurvePole> crate::schema::rewrite::typed::RewriteIdentities for SplineCurve<P> {
-    fn visit_typed_references(
-        &self,
-        _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        _visitor: &mut dyn FnMut(
-            &str,
-            crate::schema::rewrite::typed::ReferenceKind,
-        ) -> Result<(), cadmpeg_core::CodecError>,
-    ) -> Result<(), cadmpeg_core::CodecError> {
-        Ok(())
-    }
-
-    fn rewrite_identities(
-        self,
-        _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        _map: &mut crate::schema::rewrite::typed::IdentityMap<'_>,
-    ) -> Result<Self, cadmpeg_core::CodecError> {
-        Ok(self)
-    }
-}
+crate::rewrite_scalar!([P: CurvePole] SplineCurve<P>);
 
 #[cfg(feature = "schema")]
 impl<P: CurvePole> JsonSchema for SplineCurve<P>

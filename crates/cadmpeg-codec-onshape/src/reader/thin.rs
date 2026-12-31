@@ -81,12 +81,10 @@ pub(super) fn feature(
     features::check_symmetric_bound(source)?;
     let midplane = features::required_flag(source, "midplane", usage)?;
     let flip = features::required_flag(source, "flipWall", usage)?;
-    let reversed = features::extrude_reversal(source, true)?;
+    let reversed = features::extrude_reversal(source, true, usage)?;
     usage.account(&[
         "bodyType",
         "domain",
-        "oppositeDirection",
-        "oppositeExtrudeDirection",
         "entities",
         "surfaceEntities",
         "surfaceOperationType",
