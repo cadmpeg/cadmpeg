@@ -178,23 +178,7 @@ pub(super) fn check_evaluations(
     if let Some(refusal) = chains.refusal(max_chain_depth) {
         return Err(CodecError::ResourceLimit(refusal));
     }
-    let mut keys: super::configurations::ConfigurationKeys<'_, (&str, OfKey<'_>), ()> =
-        super::configurations::ConfigurationKeys::new([
-            (
-                cadmpeg_ir::report::check::Check::Design,
-                cadmpeg_ir::rule_name!("design.evaluation-repeats-scope-configuration-evaluation"),
-            ),
-            (
-                cadmpeg_ir::report::check::Check::Design,
-                cadmpeg_ir::rule_name!("design.evaluation-names-no-configuration-scope"),
-            ),
-            (
-                cadmpeg_ir::report::check::Check::Design,
-                cadmpeg_ir::rule_name!(
-                    "design.evaluation-states-no-configuration-scope-configurations"
-                ),
-            ),
-        ]);
+    let mut keys = BTreeMap::new();
     for evaluation in &index.ir.design.evaluations {
         let id = evaluation.id.as_str();
         let scope = evaluation.scope.as_str();
@@ -336,13 +320,17 @@ pub(super) fn check_evaluations(
                 );
             }
         }
-        keys.record_key(
-            id,
-            configuration,
-            (scope, of),
-            ("evaluation", "scope, configuration, and `of`"),
-            findings,
-        );
+        let key = (scope, configuration, of);
+        if let Some(first) = keys.insert(key, id) {
+            super::error(
+                findings,
+                id,
+                cadmpeg_ir::rule!(
+                    "design.evaluation-repeats-scope-configuration-evaluation",
+                    "evaluation repeats the scope, configuration, and `of` of evaluation {first}"
+                ),
+            );
+        }
         let Some(content) = &evaluation.content else {
             if evaluation.status == EvaluationStatus::Current {
                 super::error(

@@ -286,6 +286,23 @@ fn a_representation_lists_a_body_that_a_stored_state_gives_the_definition() {
         found(&ir, "products.representation-names-no-body-definition"),
         error_on("sub", "definition")
     );
+    let other_id: BodyId = id("body", "other");
+    let matching: Vec<_> = crate::validate::validate_neutral(&ir)
+        .unwrap()
+        .findings
+        .into_iter()
+        .filter(|finding| {
+            finding.check == cadmpeg_ir::report::check::Check::ReferentialIntegrity
+                && finding.entity.as_deref() == Some(definition("sub").as_str())
+                && finding.missing.as_deref() == Some(other_id.as_str())
+        })
+        .map(|finding| finding.rule.as_str().to_owned())
+        .collect();
+    assert_eq!(
+        matching,
+        ["products.representation-names-no-body-definition"],
+        "{matching:?}"
+    );
 }
 
 #[test]

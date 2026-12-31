@@ -503,13 +503,8 @@ impl<'a> WritableModel<'a> {
         let region = &geometry.regions[0];
         let shell = &geometry.shells[0];
         if region.body != body.id
-            || !cadmpeg_ir::topology::child_agrees(
-                region.id.as_str(),
-                shell.id.as_str(),
-                shell.region.as_str(),
-                region.stated_shells().map(cadmpeg_ir::ids::ShellId::as_str),
-            )
             || !region.stated_shells().eq(std::iter::once(&shell.id))
+            || shell.region != region.id
             || geometry.faces.iter().any(|face| face.shell != shell.id)
             || !shell.members.is_empty()
         {

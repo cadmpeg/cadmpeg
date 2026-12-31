@@ -1347,12 +1347,7 @@ fn reject_owned_wire_topology(index: &TopologyIndex<'_>) -> Result<(), Unwritten
                         shell_id,
                         format_args!("wire region {}", region.id),
                     )?;
-                    if !cadmpeg_ir::topology::child_agrees(
-                        region.id.as_str(),
-                        shell.id.as_str(),
-                        shell.region.as_str(),
-                        std::iter::once(shell_id.as_str()),
-                    ) {
+                    if shell.region != region.id {
                         return Err(CodecError::malformed(format_args!(
                             "IGES wire shell {} is not owned by region {}",
                             shell.id, region.id
@@ -2225,13 +2220,7 @@ fn validate_brep_topology<'a>(
                     format_args!("region {}", region.id),
                 )?;
                 let shell_faces = index.model.child_lists().stated_shell_faces(&shell.id);
-                if !cadmpeg_ir::topology::child_agrees(
-                    region.id.as_str(),
-                    shell.id.as_str(),
-                    shell.region.as_str(),
-                    std::iter::once(shell_id.as_str()),
-                ) || shell_faces.is_empty()
-                {
+                if shell.region != region.id || shell_faces.is_empty() {
                     return Err(CodecError::malformed(format_args!(
                         "IGES shell {} is not a nonempty shell of region {}",
                         shell.id, region.id

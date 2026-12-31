@@ -625,12 +625,7 @@ where
             if let Some(&idx) = child_idx.get(c_id) {
                 let slot = index_from_u32(idx);
                 listed[slot] = Some(p_id);
-                if !cadmpeg_ir::topology::child_agrees(
-                    p_id,
-                    c_id,
-                    child_parent(&children[slot]),
-                    std::iter::once(c_id),
-                ) {
+                if child_parent(&children[slot]) != p_id {
                     reciprocity_error(&mut parent_out, p_id, child_kind, c_id);
                 }
             }
