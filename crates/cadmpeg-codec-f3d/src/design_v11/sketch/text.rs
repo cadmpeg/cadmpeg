@@ -104,7 +104,7 @@ impl<'a> Layouts<'a> {
             None => return native("has no anchor, frame or path", losses),
         };
         if let Some(placement) = stored.placement() {
-            let Some(anchor) = SketchEntity::text_anchor_id(&id) else {
+            let Some(anchor) = SketchEntity::text_anchor_id(id) else {
                 return native("has no valid anchor identity", losses);
             };
             if points.contains(&anchor) {
