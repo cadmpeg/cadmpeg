@@ -30,7 +30,7 @@ pub(super) fn direction(
             losses.push(F3dLossCode::FeatureExtrudeDirectionByCapsAssumed.note(format!(
                 "Extrude {} runs to the side of its sketch on which its stored caps lie. The profile normal of its scope is opposite to the sketch normal, and its distance along the sketch normal gives the other side (DR-4697).",
                 source.feature
-            )));
+            )).with_entity(source.feature.as_str()));
             Some(!stated)
         }
         None => {
@@ -46,7 +46,7 @@ pub(super) fn direction(
                 losses.push(F3dLossCode::FeatureExtrudeOpposedNormalAssumed.note(format!(
                     "Extrude {} is read along the present normal of its sketch. The profile normal of its scope is opposite to it, and {reason} (DR-4697).",
                     source.feature
-                )));
+                )).with_entity(source.feature.as_str()));
             }
             Some(stated)
         }
