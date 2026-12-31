@@ -166,15 +166,19 @@ pub(super) fn bind_tool_faces(
     match tool_faces(operand, transition.topology, after, &work) {
         Ok(faces) if faces.is_empty() => {}
         Ok(faces) => {
-            withdrawals.losses.push(tool_faces_loss(&operand.id, &faces));
+            withdrawals
+                .losses
+                .push(tool_faces_loss(&operand.id, &faces));
             operand.resolved_face_slots = faces;
         }
-        Err(BudgetExhausted) => withdrawals.losses.push(
-            F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
-                "Operand {} exhausted MAX_FACE_RECIPE_MATCH_WORK while comparing the names of the faces that a Split cuts with; its source recipe is retained.",
-                operand.id
-            )),
-        ),
+        Err(BudgetExhausted) => {
+            withdrawals
+                .losses
+                .push(super::deleted_named_face::search_exhausted(
+                    &operand.id,
+                    "comparing the names of the faces that a Split cuts with",
+                ));
+        }
     }
 }
 
