@@ -539,7 +539,7 @@ fn concave_l_shape_polyhedron_face_is_ear_cut_with_correct_area() {
         .model
         .tessellations
         .first()
-        .map(|t| t.mesh())
+        .map(cadmpeg_ir::tessellation::Tessellation::mesh)
         .expect("mesh");
     assert_eq!(mesh.triangles().len(), 4);
     let verts = mesh.vertices();
