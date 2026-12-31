@@ -85,8 +85,7 @@ fn quilt_records(payloads: &[&[u8]], head: u32) -> Option<Vec<Quilt>> {
         0xf2 | 0xf3 => 1,
         _ => return None,
     };
-    (region.get(open) == Some(&token::ARRAY_OPEN)).then_some(())?;
-    let (count, _) = psb::compact_int(region, open.checked_add(1)?)?;
+    let (count, _) = psb::array_count_at(region, open)?;
     let first = Quilt {
         id: value(region, b"\xe0\x01quilt_id\0")?,
         feature: value(region, b"\xe0\x01feat_id\0")?,
