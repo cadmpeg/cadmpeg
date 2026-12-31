@@ -2444,3 +2444,30 @@ mod reading_tests {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod stored_tests {
+    use super::{Decoded, NamedScalar, StatedParameter, Statement};
+
+    #[test]
+    fn a_stored_dimension_is_the_one_of_the_active_configuration() {
+        let lanes = [("a", "0"), ("b", "1")].map(|(id, slot)| crate::records::FeatureInputLane {
+            configuration: Some(slot.to_owned()),
+            ..crate::test_support::history::bare_lane(id)
+        });
+        let mut decoded = Decoded::new(&[], &lanes, &Default::default());
+        let scalars = [2.0, 3.0].into_iter().enumerate().map(|(stream, length)| {
+            let _ = stream;
+            NamedScalar {
+                stated: Some(Statement::Parameter(StatedParameter::Length(length))),
+                driving: false,
+                value: Some(length),
+                class: None,
+            }
+        });
+        decoded.named.insert(("feature", "D1"), scalars.collect());
+        let stored = decoded.stored_dimension("feature", "D1");
+        let value = format!("{:?}", stored.and_then(|typed| typed.value));
+        assert!(value.contains('3'), "{value}");
+    }
+}
