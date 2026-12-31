@@ -224,6 +224,24 @@ fn a_table_without_loop_geometry_or_past_the_budget_leaves_the_selected_rings_to
 }
 
 #[test]
+fn a_table_of_many_loops_splits_into_its_faces() {
+    let circles = (0..129)
+        .map(|at| {
+            (
+                (
+                    f64::from(at % 13) * 3.0 + 2.0,
+                    f64::from(at / 13) * 3.0 + 2.0,
+                ),
+                1.0,
+            )
+        })
+        .collect::<Vec<_>>();
+    let split = faces(&circles, Vec::new(), &[0], &[(0, Vec::new())]).expect("faces of the table");
+    assert_eq!(split.len(), 130);
+    assert_eq!(split[0].holes.len(), 129);
+}
+
+#[test]
 fn ellipse_and_spline_curves_are_handled_by_material_faces() {
     use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
     use cadmpeg_ir::scalar::UnitVector2;
