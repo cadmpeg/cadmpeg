@@ -227,7 +227,7 @@ fn compact_inline_field_resolves_owner_class_storage_anchor() {
 
 #[test]
 fn an_inline_field_binds_no_anchor_through_a_duplicate_entity_id() {
-    let native = crate::native::CatiaNative::decode(&fixture(2, &[0xfe], 0x0c84));
+    let native = crate::native::CatiaNative::decode(&fixture(0x83, &[0x85, 0xfe], 7));
     let mut graphs = native.object_graphs.clone();
     let bound = crate::test_support::with_service_context(|ctx| {
         derive(ctx, &graphs, &native.entity_records, &native.catalogs)
