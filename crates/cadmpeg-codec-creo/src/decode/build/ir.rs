@@ -19,7 +19,7 @@ use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::tessellation::{
-    ShadedVertex, Strip, Strips, Tessellation, TessellationLaneError, TessellationMesh,
+    ShadedVertex, Strips, Tessellation, TessellationLaneError, TessellationMesh,
 };
 use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::AnnotationBuilder;

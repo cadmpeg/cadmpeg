@@ -4,7 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::insert_unique;
-use std::collections::{hash_map::Entry, HashMap};
+use std::collections::HashMap;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::{parallelism, Schedule};

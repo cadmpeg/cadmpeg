@@ -18,7 +18,6 @@ use crate::declaration::schema_one_declarations;
 use crate::framed_string::text_range;
 use crate::sole::unanimous;
 use crate::stored::millimetres;
-use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;

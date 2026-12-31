@@ -341,7 +341,7 @@ pub(super) fn decode(
                 vertices.len(),
                 triangles.iter().flatten().map(|&index| zero_based(index)),
             );
-            let Some((mut used, local_triangles)) = used.and_then(|mut used| {
+            let Some((used, local_triangles)) = used.and_then(|mut used| {
                 let local = triangles
                     .iter()
                     .map(|triangle| used.triangle(triangle.map(zero_based)))
