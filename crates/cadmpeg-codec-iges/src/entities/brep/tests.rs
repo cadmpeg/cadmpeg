@@ -172,28 +172,41 @@ fn the_vertices_of_a_face_show_the_side_of_its_offset_surface() {
     }
 }
 
-/// A matrix that mirrors in z keeps the support under its placement. The
-/// mirrored support is the plane z = 1 again, so its vertices show the side.
+/// A tabulated cylinder keeps its placement under a matrix. The offset by 1 of
+/// the plane z = h, mirrored in z and moved by 2, is the face for h = 1.
 #[test]
-fn the_vertices_of_a_face_show_the_side_of_its_offset_from_a_mirrored_support() {
-    for (height, assumed) in [("-1", 0), ("-0.5", 1)] {
+fn the_vertices_of_a_face_show_the_side_of_its_offset_from_a_placed_support() {
+    for (height, assumed) in [("1", 0), ("0.5", 1)] {
         let file = explicit_tetrahedron_solid_file_extended(
             false,
             false,
             vec![
                 OwnedTestEntity::new(
-                    128,
+                    126,
+                    0,
+                    "DIRECTRIX",
+                    "00010000",
+                    format!("126,1,1,0,0,1,0,0,0,1,1,1,1,0,0,{height},1,0,{height},0,1,0,0,0;"),
+                ),
+                OwnedTestEntity::new(
+                    122,
                     0,
                     "SUPPORT",
                     "00010000",
-                    format!("128,1,1,1,1,0,0,1,0,0,0,0,1,1,0,0,1,1,1,1,1,1,0,0,{height},0,1,{height},1,0,{height},1,1,{height},0,1,0,1;"),
+                    format!("122,57,0,1,{height};"),
                 ),
-                OwnedTestEntity::new(140, 0, "OFFSET", "00010000", "140,0,0,0,1,57;"),
-                OwnedTestEntity::new(124, 1, "MIRROR", "00010000", "124,1,0,0,0,0,1,0,0,0,0,-1,0;"),
+                OwnedTestEntity::new(140, 0, "OFFSET", "00010000", "140,0,0,0,1,59;"),
+                OwnedTestEntity::new(
+                    124,
+                    1,
+                    "MIRROR",
+                    "00010000",
+                    "124,1,0,0,0,0,1,0,0,0,0,-1,2;",
+                ),
             ],
-            &[(59, 61)],
+            &[(61, 63)],
         );
-        let result = decode(with_parameters(file, "510,13,1,1,37;", "510,59,1,1,37;"));
+        let result = decode(with_parameters(file, "510,13,1,1,37;", "510,61,1,1,37;"));
         assert_eq!(
             code_count(result.report(), IgesLossCode::OffsetSideAssumed),
             assumed,
