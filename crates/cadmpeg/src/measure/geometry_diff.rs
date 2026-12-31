@@ -93,9 +93,9 @@ impl GeometryDiff {
         let a = measured(left, paths[0])?;
         let b = measured(right, paths[1])?;
         let mut comparison = compare(
-            &left.ir,
+            left.ir(),
             &a,
-            &right.ir,
+            right.ir(),
             &b,
             &args.compare.with_work(args.profile),
         )
