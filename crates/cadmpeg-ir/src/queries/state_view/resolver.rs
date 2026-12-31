@@ -285,7 +285,9 @@ fn composed_arena<T: ArenaRecord + PartialEq + Clone>(
         .map(|record| (record.record_identity(), None))
         .collect();
     bump_count(hashed, incoming.len());
-    let mut out = Vec::with_capacity(base.len().saturating_add(incoming.len()));
+    let mut cap = base.len();
+    bump_count(&mut cap, incoming.len());
+    let mut out = Vec::with_capacity(cap);
     for record in base {
         let id = record.record_identity();
         if !removed.is_empty() {
