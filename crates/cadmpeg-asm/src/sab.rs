@@ -1874,15 +1874,23 @@ impl SolvedPartition {
             .flatten()
     }
 
+    /// Loss description when framing stopped early before a malformed or
+    /// truncated record, ignoring whether the slice carries an end record.
+    #[must_use]
+    pub fn truncated_tail_loss(&self) -> Option<String> {
+        let (offset, reason) = self.unread_tail()?;
+        Some(format!(
+            "the binary record stream stopped at byte {offset} ({reason}); earlier complete records were kept"
+        ))
+    }
+
     /// Loss description for a malformed or truncated tail that framing stopped
     /// before, or for a stream that ends without an end record, or `None` when
     /// the partition finished cleanly.
     #[must_use]
     pub fn unread_tail_loss(&self) -> Option<String> {
-        if let Some((offset, reason)) = self.unread_tail() {
-            return Some(format!(
-                "the binary record stream stopped at byte {offset} ({reason}); earlier complete records were kept"
-            ));
+        if let Some(text) = self.truncated_tail_loss() {
+            return Some(text);
         }
         (self.end == PartitionEnd::Unmarked && self.requires_end_record).then(|| {
             format!(
