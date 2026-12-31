@@ -18,10 +18,18 @@
 mod ascii;
 mod ast;
 mod binary;
+mod camera;
 mod decode;
 mod detect;
 mod dialect;
+mod layers;
 mod loss;
+mod materials;
+mod metadata;
+mod nurbs;
+mod subdiv;
+mod trim_nurbs;
+mod xform;
 
 use cadmpeg_core::decode::{DecodeContext, View, WholeInput};
 use cadmpeg_core::dialect::DialectLayers;
@@ -82,3 +90,7 @@ impl CodecBackend for FbxCodec {
 
 #[cfg(test)]
 mod integration_tests;
+#[cfg(test)]
+mod wave1_tests;
+#[cfg(test)]
+mod wave2_tests;

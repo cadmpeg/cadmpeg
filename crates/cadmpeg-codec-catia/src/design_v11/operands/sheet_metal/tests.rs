@@ -200,3 +200,23 @@ fn unconsumed_wall_limit_and_flange_angle_kind_stay_as_options() {
         2
     );
 }
+
+#[test]
+fn a_bend_extremity_after_a_missing_one_keeps_its_place() {
+    let result = user(
+        feature("CATSmd_NewWallOnEdge")
+            .list("NewWallOnEdge_EdgeList", &[EDGE])
+            .list("NewWallOnEdge_BendExtremities", &[40, 41]),
+        vec![
+            edge(EDGE),
+            NamedEntity::new(41, "BendExtremity")
+                .property("BendExtremity_Type", Property::Integer(3)),
+        ],
+    );
+    let options = operation(result.ir(), USER)["native_options"].clone();
+    assert!(options["catia:BendExtremity_Type_1"].is_null(), "{options}");
+    assert_eq!(
+        options["catia:BendExtremity_Type_2"]["value"]["value"], 3,
+        "{options}"
+    );
+}

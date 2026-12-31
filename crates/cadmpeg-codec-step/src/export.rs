@@ -108,6 +108,7 @@ mod implicit_outer;
 mod instances;
 mod item_names;
 pub(crate) mod kinematics;
+pub(crate) mod laminate;
 pub(crate) mod locally_refined;
 mod loss_names;
 pub(crate) mod manufacturing;
@@ -190,6 +191,7 @@ pub(crate) fn write_step_outcome_with_workers(
             kinematics: &[],
             harness: &[],
             additive_manufacturing: &[],
+            laminate: &[],
         },
         context,
         WriteRun::new(workers),
@@ -223,6 +225,7 @@ pub(crate) fn write_step_outcome_with_workers_and_pole_budget(
             kinematics: &[],
             harness: &[],
             additive_manufacturing: &[],
+            laminate: &[],
         },
         context,
         WriteRun {
@@ -271,6 +274,7 @@ struct OverlayInput<'a> {
     kinematics: &'a [crate::kinematics::StepKinematicsRecord],
     harness: &'a [crate::harness::StepHarnessRecord],
     additive_manufacturing: &'a [crate::additive_manufacturing::StepAdditiveManufacturingRecord],
+    laminate: &'a [crate::laminate::StepLaminateRecord],
 }
 
 #[cfg(test)]
@@ -299,6 +303,7 @@ pub(crate) fn write_step_outcome(
             kinematics: &[],
             harness: &[],
             additive_manufacturing: &[],
+            laminate: &[],
         },
         context,
         WriteRun::new(cadmpeg_core::parallelism()),
@@ -329,6 +334,7 @@ pub(crate) struct StepNativeExportData<'a> {
     pub(crate) harness: &'a [crate::harness::StepHarnessRecord],
     pub(crate) additive_manufacturing:
         &'a [crate::additive_manufacturing::StepAdditiveManufacturingRecord],
+    pub(crate) laminate: &'a [crate::laminate::StepLaminateRecord],
 }
 
 pub(crate) fn write_step_outcome_overlay_with_native(
@@ -366,6 +372,7 @@ pub(crate) fn write_step_outcome_overlay_sink(
             kinematics: &[],
             harness: &[],
             additive_manufacturing: &[],
+            laminate: &[],
         },
         context,
     )
@@ -403,6 +410,7 @@ pub(crate) fn write_step_outcome_overlay_sink_with_native(
             kinematics: native.kinematics,
             harness: native.harness,
             additive_manufacturing: native.additive_manufacturing,
+            laminate: native.laminate,
         },
         context,
         WriteRun::new(cadmpeg_core::parallelism()),
@@ -450,6 +458,7 @@ pub(crate) fn write_step_member_with_refs(
             kinematics: &[],
             harness: &[],
             additive_manufacturing: &[],
+            laminate: &[],
         },
         context,
         WriteRun {
@@ -559,6 +568,7 @@ fn write_step_outcome_core(
     b.kinematics = overlay.kinematics;
     b.harness = overlay.harness;
     b.additive_manufacturing = overlay.additive_manufacturing;
+    b.laminate = overlay.laminate;
     b.tables
         .pcurves
         .replace(&redrawn.curves, |pcurve| pcurve.id.as_str());
@@ -1044,6 +1054,7 @@ pub(crate) struct Builder<'a> {
     kinematics: &'a [crate::kinematics::StepKinematicsRecord],
     harness: &'a [crate::harness::StepHarnessRecord],
     additive_manufacturing: &'a [crate::additive_manufacturing::StepAdditiveManufacturingRecord],
+    laminate: &'a [crate::laminate::StepLaminateRecord],
     emitter: Emitter,
     losses: Vec<LossNote>,
 
@@ -1696,6 +1707,7 @@ impl<'a> Builder<'a> {
             kinematics: &[],
             harness: &[],
             additive_manufacturing: &[],
+            laminate: &[],
             emitter: Emitter::for_schema(schema),
             losses: Vec::new(),
             surface_refs: FastMap::with_capacity_and_hasher(
@@ -2024,6 +2036,12 @@ impl<'a> Builder<'a> {
             let schema = self.schema;
             self.emitter.write_for(None);
             additive_manufacturing::emit_records(&mut self.emitter, records, schema);
+        }
+        if !self.laminate.is_empty() {
+            let records = self.laminate;
+            let schema = self.schema;
+            self.emitter.write_for(None);
+            laminate::emit_records(&mut self.emitter, records, schema);
         }
     }
 
@@ -2602,7 +2620,7 @@ impl<'a> Builder<'a> {
         let mut base_styled_items: FastMap<u64, Ref> = FastMap::default();
         let mut styled = Vec::new();
         for mesh in &ir.model.tessellations {
-            let Meshed::Definition { color: own, .. } = &mesh.of else {
+            let Some((_, (own, _))) = cadmpeg_ir::display::mesh_display(mesh) else {
                 continue;
             };
             if own.is_none() && !display.bindings(&mesh.id).is_empty() {
@@ -3287,6 +3305,13 @@ impl<'a> Builder<'a> {
                 format!("instance path '{path}' names no occurrence of the document; its bodies and placement were not applied"),
             );
         }
+        if let Some(loss) = cadmpeg_ir::codec::write::ListedExportLoss::DependencyCycleBroken.note(
+            "STEP",
+            "breaks cyclic product-definition occurrence references",
+            graph.cyclic_occurrences.iter().map(OccurrenceId::as_str),
+        ) {
+            self.losses.push(loss);
+        }
         for (definition, bodies) in &graph.omitted {
             if !bodies.is_empty() && !graph.suppressed_definitions.contains(definition) {
                 self.loss(
@@ -3384,6 +3409,7 @@ impl<'a> Builder<'a> {
         }
         let mut representation_placements = HashMap::<ProductDefinitionId, Vec<Ref>>::new();
         let mut occurrence_placements = HashMap::<OccurrenceId, OccurrencePlacement>::new();
+        let mut unplaced_occurrences = Vec::<OccurrenceId>::new();
         for occurrence in &occurrences {
             let Some(parent_product) = owners
                 .get(&occurrence.id)
@@ -3398,6 +3424,9 @@ impl<'a> Builder<'a> {
             let Some(&from) = product_origins.get(child_product) else {
                 continue;
             };
+            if occurrence.transform.is_none() {
+                unplaced_occurrences.push(occurrence.id.clone());
+            }
             let transform = occurrence.transform.unwrap_or_default();
             if let Some(frame) = transform.proper_rigid_frame() {
                 let rows = transform.rows();
@@ -3559,6 +3588,13 @@ impl<'a> Builder<'a> {
                 .get(&occurrence.id)
                 .map_or(0, |(_, position)| *position)
         });
+        if let Some(loss) = cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+            "STEP",
+            "places occurrences without a stated placement at the origin",
+            unplaced_occurrences.iter().map(OccurrenceId::as_str),
+        ) {
+            self.losses.push(loss);
+        }
         let mut child_counts = HashMap::<ProductDefinitionId, usize>::new();
         for product in &products {
             if product.kind == Some(cadmpeg_ir::products::ProductDefinitionKind::Assembly)
@@ -6620,6 +6656,8 @@ impl Builder<'_> {
                         .as_deref()
                         .is_some_and(|schema| schema != "step_surface_style")
                     || appearance.category.is_some()
+                    || !appearance.textures.is_empty()
+                    || appearance.library_id.is_some()
                     || !appearance.properties.is_empty()
                     || alpha_unwritable
                     || bindings.is_empty()
@@ -6638,18 +6676,22 @@ impl Builder<'_> {
                 ),
             );
         }
-        let lossy_binding_metadata = self
+        let mut lossy_binding_ids: Vec<&str> = self
             .ir
             .model
             .appearance_bindings
             .iter()
-            .filter(|binding| !binding.channels.is_empty())
-            .count();
-        if lossy_binding_metadata > 0 {
+            .filter(|binding| !binding.channels.is_empty() || binding.precedence.is_some())
+            .map(|binding| binding.id.as_str())
+            .collect();
+        if !lossy_binding_ids.is_empty() {
+            lossy_binding_ids.sort_unstable();
             self.loss(
                 StepLossCode::AppearanceBindingMetadataReduced,
                 format!(
-                    "{lossy_binding_metadata} appearance binding(s) carry source object or channel metadata not represented in STEP"
+                    "{} appearance binding(s) carry source object, channel, or precedence metadata not represented in STEP: {}",
+                    lossy_binding_ids.len(),
+                    listed(&lossy_binding_ids)
                 ),
             );
         }

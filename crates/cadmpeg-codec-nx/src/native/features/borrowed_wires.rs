@@ -63,7 +63,7 @@ pub(super) fn serialize_feature_header<M: SerializeMap>(
     wire.serialize_entry("operation_label", operation_label)
 }
 
-pub(super) fn serialize_column<'a, M, T, V>(
+pub(in crate::native) fn serialize_column<'a, M, T, V>(
     wire: &mut M,
     key: &str,
     items: &'a [T],
@@ -76,7 +76,7 @@ where
     wire.serialize_entry(key, &IterWire(items.iter().map(map)))
 }
 
-pub(super) fn serialize_token_pair<M: SerializeMap>(
+pub(in crate::native) fn serialize_token_pair<M: SerializeMap>(
     wire: &mut M,
     value_key: &str,
     raw_key: &str,
@@ -87,20 +87,18 @@ pub(super) fn serialize_token_pair<M: SerializeMap>(
     wire.serialize_entry(raw_key, &NativeBytes::from(raw))
 }
 
-pub(super) fn serialize_located_tokens<'a, M, I>(
+pub(in crate::native) fn serialize_located_tokens<'a, M, I, R>(
     wire: &mut M,
     (values_key, raw_key, blocks_key, offsets_key): (&str, &str, Option<&str>, Option<&str>),
     entries: I,
 ) -> Result<(), M::Error>
 where
     M: SerializeMap,
-    I: Iterator<Item = (u32, &'a [u8], Option<&'a str>, u64)> + Clone,
+    I: Iterator<Item = (u32, R, Option<&'a str>, u64)> + Clone,
+    R: Serialize,
 {
     wire.serialize_entry(values_key, &IterWire(entries.clone().map(|(v, _, _, _)| v)))?;
-    wire.serialize_entry(
-        raw_key,
-        &IterWire(entries.clone().map(|(_, r, _, _)| NativeBytes::from(r))),
-    )?;
+    wire.serialize_entry(raw_key, &IterWire(entries.clone().map(|(_, r, _, _)| r)))?;
     if let Some(key) = blocks_key {
         wire.serialize_entry(key, &IterWire(entries.clone().map(|(_, _, b, _)| b)))?;
     }
@@ -197,6 +195,28 @@ pub(super) fn serialize_references<'a, S: serde::Serializer>(
     sequence.end()
 }
 
+pub(super) fn serialize_scalar_columns<M, V, R, PV, SV>(
+    wire: &mut M,
+    values: V,
+    raw_values: R,
+    (payload_offset, value_payload_offsets): (u64, PV),
+    (source_offset, value_source_offsets): (u64, SV),
+) -> Result<(), M::Error>
+where
+    M: SerializeMap,
+    V: Serialize,
+    R: Serialize,
+    PV: Serialize,
+    SV: Serialize,
+{
+    wire.serialize_entry("values", &values)?;
+    wire.serialize_entry("raw_values", &raw_values)?;
+    wire.serialize_entry("payload_offset", &payload_offset)?;
+    wire.serialize_entry("value_payload_offsets", &value_payload_offsets)?;
+    wire.serialize_entry("source_offset", &source_offset)?;
+    wire.serialize_entry("value_source_offsets", &value_source_offsets)
+}
+
 pub(super) fn serialize_scalar_lane<M, F, V, R>(
     wire: &mut M,
     lane: &FramedScalarRun<F, u64>,
@@ -210,23 +230,18 @@ where
     V: Serialize,
     R: Serialize,
 {
-    wire.serialize_entry(
-        "values",
-        &IterWire(lane.iter().map(move |(_, atom, _)| value(atom))),
-    )?;
-    wire.serialize_entry(
-        "raw_values",
-        &IterWire(lane.iter().map(move |(_, atom, _)| raw(atom))),
-    )?;
-    wire.serialize_entry("payload_offset", &lane.offset())?;
-    wire.serialize_entry(
-        "value_payload_offsets",
-        &IterWire(lane.iter().map(|(offset, _, _)| offset)),
-    )?;
-    wire.serialize_entry("source_offset", &source_offset)?;
-    wire.serialize_entry(
-        "value_source_offsets",
-        &IterWire(lane.iter().map(|(_, _, source)| *source)),
+    serialize_scalar_columns(
+        wire,
+        IterWire(lane.iter().map(move |(_, atom, _)| value(atom))),
+        IterWire(lane.iter().map(move |(_, atom, _)| raw(atom))),
+        (
+            lane.offset(),
+            IterWire(lane.iter().map(|(offset, _, _)| offset)),
+        ),
+        (
+            source_offset,
+            IterWire(lane.iter().map(|(_, _, source)| *source)),
+        ),
     )
 }
 
@@ -358,7 +373,12 @@ impl Serialize for FeatureDatumCsysConstruction {
                 .iter()
                 .zip(offsets)
                 .map(|((token, binding), offset)| {
-                    (token.value(), token.raw(), Some(binding.as_str()), offset)
+                    (
+                        token.value(),
+                        NativeBytes::from(token.raw()),
+                        Some(binding.as_str()),
+                        offset,
+                    )
                 }),
         )?;
         wire.end()
@@ -446,27 +466,24 @@ impl Serialize for FeatureSketchPayloadScalarLane {
             "discriminator",
             &NativeBytes::from(self.lane.form().discriminator()),
         )?;
+        let entries = || self.lane.iter();
         wire.serialize_entry(
             "values",
-            &IterWire(self.lane.iter().map(|(_, scalar, _)| scalar.value().get())),
+            &IterWire(entries().map(|(_, scalar, _)| scalar.value().get())),
         )?;
         wire.serialize_entry(
             "raw_values",
-            &IterWire(
-                self.lane
-                    .iter()
-                    .map(|(_, scalar, _)| NativeBytes::from(scalar.raw())),
-            ),
+            &IterWire(entries().map(|(_, scalar, _)| NativeBytes::from(scalar.raw()))),
         )?;
         wire.serialize_entry(
             "value_payload_offsets",
-            &IterWire(self.lane.iter().map(|(offset, _, _)| offset)),
+            &IterWire(entries().map(|(offset, _, _)| offset)),
         )?;
         wire.serialize_entry("terminator_payload_offset", &self.lane.end())?;
         wire.serialize_entry("source_offset", &self.source_offset)?;
         wire.serialize_entry(
             "value_source_offsets",
-            &IterWire(self.lane.iter().map(|(_, _, source)| *source)),
+            &IterWire(entries().map(|(_, _, source)| *source)),
         )?;
         wire.serialize_entry("terminator_source_offset", &self.terminator_source_offset)?;
         wire.end()
@@ -648,9 +665,14 @@ impl Serialize for FeatureBooleanOperation {
                 None,
                 Some("tool_source_offsets"),
             ),
-            self.tools
-                .iter()
-                .map(|tool| (tool.token.value(), tool.token.raw(), None, tool.offset)),
+            self.tools.iter().map(|tool| {
+                (
+                    tool.token.value(),
+                    NativeBytes::from(tool.token.raw()),
+                    None,
+                    tool.offset,
+                )
+            }),
         )?;
         wire.serialize_entry("source_offset", &self.source_offset)?;
         wire.end()

@@ -75,7 +75,7 @@ impl JournalRow<usize> {
 
     pub(super) fn into_absolute(self, base: u64) -> Option<JournalRow> {
         JournalRow::new(
-            base.checked_add(u64::try_from(self.offset).ok()?)?,
+            super::checked_relocate(base, self.offset)?,
             self.timestamp,
             self.value,
             self.schema,
@@ -101,8 +101,7 @@ impl JournalRow {
             schema,
             ordinal,
         };
-        row.end_offset = offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(row.byte_len()))
+        row.end_offset = crate::om::checked_relocate(offset, row.byte_len())
             .ok_or("source_offset: journal row extent overflows")?;
         Ok(row)
     }

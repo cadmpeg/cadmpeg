@@ -273,7 +273,10 @@ pub(crate) fn recovers_product_prototypes_occurrences_and_placements() {
         .expect("validate the neutral model")
         .findings
         .iter()
-        .any(|finding| finding.message.contains("invalid occurrence prototype")));
+        .any(|finding| {
+            finding.rule.as_str() == "referential_integrity.unresolved-typed-reference"
+                && finding.entity.as_deref() == Some(corrupted.model.occurrences[0].id.as_str())
+        }));
 }
 
 #[test]
@@ -1763,4 +1766,27 @@ fn container_ordinals_keep_array_elements_together_in_source_order() {
         ["#Array:0", "#Array:1", "#First:instance"]
     );
     assert_valid_document(decoded.ir());
+}
+
+#[test]
+fn custom_enum_copy_on_change_retains_value() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="2">
+ <Object type="Part::Feature" name="Base"/>
+ <Object type="App::Link" name="Instance"/>
+</Objects>
+<ObjectData Count="2">
+ <Object name="Base"><Properties Count="0"/></Object>
+ <Object name="Instance"><Properties Count="2">
+  <Property name="LinkedObject" type="App::PropertyXLink"><XLink file="" name="Base"/></Property>
+  <Property name="LinkCopyOnChange" type="App::PropertyEnumeration"><Integer value="1" CustomEnum="true"/><CustomEnumList count="2"><Enum value="Disabled"/><Enum value="Enabled"/></CustomEnumList></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let decoded = decode_document(document).expect("custom enum copy-on-change link");
+    let nodes = native_arena::<crate::native::ProductNodeRecord>(decoded.ir(), "product_nodes");
+    let instance = nodes
+        .iter()
+        .find(|node| node.object.ends_with("#Instance"))
+        .expect("instance");
+    assert_eq!(instance.copy_on_change(), Some("1"));
 }

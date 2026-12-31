@@ -202,6 +202,26 @@ impl Segment<'_> {
     }
 }
 
+pub(super) struct OwnedSegment {
+    pub(super) kind: SegmentKind,
+    pub(super) table: TypeTable,
+    pub(super) records: DesignRecords,
+    pub(super) named: Vec<u32>,
+    pub(super) next_entity: u64,
+}
+
+impl OwnedSegment {
+    pub(super) fn segment(&self) -> Segment<'_> {
+        Segment {
+            kind: self.kind,
+            table: &self.table,
+            records: &self.records,
+            named: self.named.clone(),
+            next_entity: self.next_entity,
+        }
+    }
+}
+
 fn index(records: &[(impl Into<u64> + Copy, usize)]) -> Vec<RecordIndexEntry> {
     let mut entries = records
         .iter()

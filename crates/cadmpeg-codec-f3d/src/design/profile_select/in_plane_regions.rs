@@ -291,6 +291,7 @@ impl<'a> InPlaneSketch<'a> {
             None,
             &mut notes,
         )?;
+        resolution.profile_work.note_skips_of(&work);
         let ProfileRef::Planar(PlanarProfileRef::SketchRegions { sketch, regions }) =
             &planar.profile
         else {
@@ -310,12 +311,11 @@ impl<'a> InPlaneSketch<'a> {
             return Ok(());
         };
         let feature = &extrusion.feature;
-        let kept = format!("Feature {feature} keeps its profile as ");
-        losses.retain(|loss| loss.code != unresolved || !loss.message.starts_with(&kept));
+        losses.retain(|loss| loss.code != unresolved || !loss.is_about(feature));
         losses.extend(notes);
         losses.push(F3dLossCode::FeatureSpatialProfileTransitionAssumed.note(format!(
             "Feature {feature} selects regions between the curves of a spatial Sketch that lie on the Sketch plane; its stored selection names pieces of these curves, and no curve off the plane is read as a boundary (DR-780)."
-        )));
+        )).with_entity(feature.as_str()));
         resolution.profile_work.count_notes_of(&work);
         extrusion.profile = profile;
         extrusion.inferred = true;

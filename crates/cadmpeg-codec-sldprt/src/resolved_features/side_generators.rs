@@ -106,7 +106,7 @@ impl SurfaceClasses {
             }
         }
         for class in &lane.classes {
-            if !class.name.ends_with("SurfIdRep_c") {
+            if !crate::word::is_surf_id_rep_class(&class.name) {
                 continue;
             }
             let first = inline_identity_offset(class)?;
@@ -168,7 +168,7 @@ impl SurfaceClasses {
         let mut inline = Vec::new();
         let mut declared = Vec::new();
         for class in &lane.classes {
-            if !class.name.ends_with("SurfIdRep_c") {
+            if !crate::word::is_surf_id_rep_class(&class.name) {
                 continue;
             }
             let first = inline_identity_offset(class)?;

@@ -46,6 +46,7 @@ pub(crate) mod operation_chain;
 pub(crate) mod operation_core;
 pub(crate) mod operation_state;
 pub(crate) mod pattern_members;
+pub(crate) mod sketch_constraints;
 pub(crate) mod sketch_frames;
 use body_write::{BodyWriteFrame, BodyWriteIndex};
 use common_frame::{CommonFrame, CommonFramePrefix, CommonFrameSuffix, TerminalFrame};
@@ -352,6 +353,7 @@ fn color_table_at<'a>(
     bytes: &'a [u8],
     rosters: &ColorNameRosters<'a>,
     first: usize,
+    reversed: bool,
 ) -> Option<ColorTable<'a>> {
     let mut at = first;
     let class_width = registry_token_at(bytes, at)?.width();
@@ -365,7 +367,7 @@ fn color_table_at<'a>(
         let components = color_components(bytes, &mut at)?;
         let name = match bytes.get(at)? {
             // The name is in the entry.
-            0x03 => {
+            0x03 if !reversed => {
                 let name_at = at.checked_add(1)?;
                 let (name, width) = color_name_frame(bytes, name_at)?;
                 at = name_at.checked_add(width)?;
@@ -375,11 +377,17 @@ fn color_table_at<'a>(
             0x05 => {
                 let token_at = at.checked_add(1)?;
                 let token = registry_token_at(bytes, token_at)?;
-                if usize::try_from(token.value()).ok()?.checked_sub(1)? != ordinal {
+                let index = usize::try_from(token.value()).ok()?.checked_sub(1)?;
+                let expected = if reversed {
+                    PALETTE_SIZE.checked_sub(ordinal)?
+                } else {
+                    ordinal
+                };
+                if index != expected {
                     return None;
                 }
                 at = token_at.checked_add(token.width())?;
-                rosters.name(first, ordinal)?
+                rosters.name(first, index)?
             }
             _ => return None,
         };
@@ -404,17 +412,38 @@ fn color_table_at<'a>(
     })
 }
 
-pub(crate) fn color_tables(bytes: &[u8]) -> Vec<ColorTable<'_>> {
+pub(crate) fn color_tables_with_reverse(
+    bytes: &[u8],
+    include_reversed: bool,
+) -> Vec<ColorTable<'_>> {
+    let mut anchors = memchr::memmem::find_iter(bytes, COLOR_TABLE_ENTRIES).peekable();
+    if anchors.peek().is_none() {
+        return Vec::new();
+    }
     let rosters = ColorNameRosters::read(bytes);
-    memchr::memmem::find_iter(bytes, COLOR_TABLE_ENTRIES)
-        .filter_map(|start| {
-            color_table_at(
-                bytes,
-                &rosters,
-                start.checked_add(COLOR_TABLE_ENTRIES.len())?,
-            )
-        })
-        .collect()
+    let mut tables = Vec::new();
+    for start in anchors {
+        let Some(first) = start.checked_add(COLOR_TABLE_ENTRIES.len()) else {
+            continue;
+        };
+        if let Some(table) = color_table_at(bytes, &rosters, first, false) {
+            tables.push(table);
+        }
+        if include_reversed {
+            if let Some(table) = color_table_at(bytes, &rosters, first, true) {
+                tables.push(table);
+            }
+        }
+    }
+    if include_reversed {
+        tables.sort_by_key(|table| table.offset);
+    }
+    tables
+}
+
+#[cfg(test)]
+pub(crate) fn color_tables(bytes: &[u8]) -> Vec<ColorTable<'_>> {
+    color_tables_with_reverse(bytes, false)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -773,6 +802,24 @@ pub(crate) struct Swp104PayloadLeadingBranch {
 }
 
 impl Swp104PayloadLeadingBranch {
+    pub(crate) fn frame_layout(
+        leading_zero: bool,
+        state_len: usize,
+        member_widths: impl IntoIterator<Item = usize>,
+        successor_width: usize,
+    ) -> Option<(u64, u64, u64)> {
+        let members_pos = 40_u64.checked_add(u64::from(leading_zero))?;
+        let members_len = member_widths
+            .into_iter()
+            .try_fold(0_u64, crate::om::checked_relocate)?;
+        let successor_pos =
+            crate::om::checked_relocate(members_pos.checked_add(members_len)?, state_len)?
+                .checked_add(3)?;
+        let byte_len =
+            crate::om::checked_relocate(successor_pos, successor_width)?.checked_add(1)?;
+        Some((members_pos, successor_pos, byte_len))
+    }
+
     pub(crate) fn consecutive_column_indices(
         indices: impl IntoIterator<Item = reference_index::PayloadIndexToken>,
     ) -> bool {
@@ -1571,27 +1618,26 @@ pub(crate) fn hole_package_construction_group_lane(
                         return None;
                     }
                     let mut at = start.checked_add(12)?;
-                    let references = std::array::from_fn::<_, 4, _>(|ordinal| {
-                        if ordinal == 2 {
-                            if record.payload().get(at) != Some(&branch.get())
-                                || record.payload().get(at.checked_add(1)?..at.checked_add(5)?)
-                                    != Some(&ZEROES)
-                            {
-                                return None;
-                            }
-                            at = at.checked_add(5)?;
-                        }
-                        let reference_offset = at;
-                        let (object_index, width) =
-                            payload_object_index(record.payload().get(at..)?)?;
-                        at = at.checked_add(width)?;
-                        Some(PayloadObjectReference {
-                            offset: record.payload_offset().checked_add(reference_offset)?,
-                            token: object_index,
-                        })
-                    });
-                    let [a, b, c, d] = references;
-                    let references = [a?, b?, c?, d?];
+                    let read_ref = |bytes: &[u8], offset: usize| {
+                        let (object_index, width) = payload_object_index(bytes.get(offset..)?)?;
+                        Some((
+                            PayloadObjectReference {
+                                offset: record.payload_offset().checked_add(offset)?,
+                                token: object_index,
+                            },
+                            width,
+                        ))
+                    };
+                    let [a, b] = read_fixed_array(record.payload(), &mut at, read_ref)?;
+                    if record.payload().get(at) != Some(&branch.get())
+                        || record.payload().get(at.checked_add(1)?..at.checked_add(5)?)
+                            != Some(&ZEROES)
+                    {
+                        return None;
+                    }
+                    at = at.checked_add(5)?;
+                    let [c, d] = read_fixed_array(record.payload(), &mut at, read_ref)?;
+                    let references = [a, b, c, d];
                     if record.payload().get(at..at.checked_add(SUFFIX.len())?) != Some(&SUFFIX) {
                         return None;
                     }
@@ -1700,18 +1746,14 @@ pub(crate) fn pattern_payload_transform_lane(
                 decode_value(2)?,
                 decode_value(3)?,
             ];
-            let pad_end = at.checked_add(4)?;
-            (payload.get(*at..pad_end) == Some(&[0x00; 4])).then_some(())?;
-            *at = pad_end;
+            (cadmpeg_core::bytes::take_at(payload, at, 4)? == [0x00; 4]).then_some(())?;
             let scalar = PatternTerminal::read(payload.get(*at..)?)?;
             let terminal = PatternValue {
                 scalar,
                 offset: record.payload_offset().checked_add(*at)?,
             };
             *at = at.checked_add(scalar.raw().len())?;
-            let end = at.checked_add(4)?;
-            (payload.get(*at..end) == Some(&[0x00; 4])).then_some(())?;
-            *at = end;
+            (cadmpeg_core::bytes::take_at(payload, at, 4)? == [0x00; 4]).then_some(())?;
             Some(PatternWideValues { first, terminal })
         })?;
         Some(PatternPayloadTransformLane {
@@ -1847,6 +1889,7 @@ pub(crate) fn identical_instance_output_payload_lane(
     if record.name() != "IDENTICAL INSTANCE OUTPUT" {
         return None;
     }
+    let mut scratch = Vec::new();
     let decode = |start: usize| {
         let leading_schema_index = *record.payload().get(start)?;
         let count_schema_index =
@@ -1857,6 +1900,7 @@ pub(crate) fn identical_instance_output_payload_lane(
         let [first_schema_index, second_schema_index, third_schema_index] =
             count_schema_index.row_indices();
         let mut at = start.checked_add(4)?;
+        scratch.clear();
         for ordinal in 2..=declared_count {
             (record.payload().get(at) == Some(&first_schema_index)).then_some(())?;
             (record.payload().get(at.checked_add(1)?) == Some(&second_schema_index))
@@ -1867,6 +1911,10 @@ pub(crate) fn identical_instance_output_payload_lane(
             at = at.checked_add(5)?;
             let atom = CompactIndexAtom::read(record.payload().get(at..)?)?;
             let width = atom.raw().len();
+            scratch.push(LocatedCompactIndex {
+                atom,
+                offset: record.payload_offset().checked_add(at)?,
+            });
             at = at.checked_add(width)?;
             (record.payload().get(at) == Some(&0x00)).then_some(())?;
             (record.payload().get(at.checked_add(1)?) == Some(&ordinal)).then_some(())?;
@@ -1881,14 +1929,16 @@ pub(crate) fn identical_instance_output_payload_lane(
             .get(sentinel_start..sentinel_start.checked_add(SENTINEL.len())?)
             == Some(&SENTINEL))
         .then_some(())?;
-        Some((
-            start,
+        let selectors = compact::CountedIndexMembers::new(scratch.clone()).ok()?;
+        let offset = record.payload_offset().checked_add(start)?;
+        Some(IdenticalInstanceOutputPayloadLane {
+            offset,
             leading_schema_index,
             count_schema_index,
-            declared_count,
-        ))
+            selectors,
+        })
     };
-    let (start, leading_schema_index, count_schema_index, declared_count) = unique_candidate(
+    unique_candidate(
         record
             .payload()
             .len()
@@ -1896,30 +1946,7 @@ pub(crate) fn identical_instance_output_payload_lane(
             .into_iter()
             .flat_map(|last| 0..last)
             .filter_map(decode),
-    )?;
-    let mut selectors = Vec::new();
-    let mut at = start.checked_add(4)?;
-    for _ in 2..=declared_count {
-        at = at.checked_add(5)?;
-        let atom = record
-            .payload()
-            .get(at..)
-            .and_then(CompactIndexAtom::read)?;
-        selectors.push(LocatedCompactIndex {
-            atom,
-            offset: record.payload_offset().checked_add(at)?,
-        });
-        at = at.checked_add(atom.raw().len())?.checked_add(2)?;
-    }
-    let offset = record.payload_offset().checked_add(start)?;
-    compact::CountedIndexMembers::new(selectors)
-        .ok()
-        .map(|selectors| IdenticalInstanceOutputPayloadLane {
-            offset,
-            leading_schema_index,
-            count_schema_index,
-            selectors,
-        })
+    )
 }
 
 pub(crate) fn point_feature_payload_header(
@@ -2033,15 +2060,13 @@ pub(crate) fn swp104_payload_leading_branch(
     ) {
         return None;
     }
-    let member_bytes = members
-        .as_slice()
-        .iter()
-        .try_fold(0_usize, |total, token| total.checked_add(token.raw().len()))?;
-    let byte_len = 44_usize
-        .checked_add(usize::from(leading_zero))?
-        .checked_add(member_bytes)?
-        .checked_add(state_lane.byte_len())?
-        .checked_add(successor.raw().len())?;
+    let (_, _, byte_len) = Swp104PayloadLeadingBranch::frame_layout(
+        leading_zero,
+        state_lane.byte_len(),
+        members.as_slice().iter().map(|token| token.raw().len()),
+        successor.raw().len(),
+    )?;
+    let byte_len = usize::try_from(byte_len).ok()?;
     Some(Swp104PayloadLeadingBranch {
         parameter_class_index,
         scalars,
@@ -3296,41 +3321,40 @@ pub(crate) fn counted_record_references(
             at = next_at;
             continue;
         };
-        let tokens_valid = end <= bytes.len()
-            && (0..count).all(|index| {
-                let Some(token) = index
-                    .checked_mul(3)
-                    .and_then(|off| entries_start.checked_add(off))
-                else {
-                    return false;
-                };
-                bytes.get(token) == Some(&0x90)
-                    && token
-                        .checked_add(1)
-                        .and_then(|val_at| View::u16_be_at(bytes, val_at))
-                        .is_some_and(|value| usize::from(value) < record_count)
-            });
-        if !tokens_valid {
+        if end > bytes.len() {
             at = next_at;
             continue;
         }
+        let start_len = references.len();
+        let mut complete = true;
         for index in 0..count {
             let Some(token) = index
                 .checked_mul(3)
                 .and_then(|off| entries_start.checked_add(off))
             else {
+                complete = false;
                 break;
             };
             let Some(value) = token
                 .checked_add(1)
                 .and_then(|val_at| View::u16_be_at(bytes, val_at))
+                .filter(|&value| {
+                    bytes.get(token) == Some(&0x90) && usize::from(value) < record_count
+                })
             else {
+                complete = false;
                 break;
             };
             let Some(offset) = base_offset.checked_add(token) else {
+                complete = false;
                 break;
             };
             references.push(LocatedReference { offset, value });
+        }
+        if !complete {
+            references.truncate(start_len);
+            at = next_at;
+            continue;
         }
         at = end;
     }

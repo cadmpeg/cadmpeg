@@ -1,0 +1,123 @@
+{
+  "container_kind": "zip",
+  "entries": [
+    {
+      "attributes": {
+        "central_header_offset": "8944",
+        "crc32": "fb1bf648",
+        "data_offset": "42",
+        "header_offset": "0"
+      },
+      "expanded": 123659,
+      "kind": "deflate",
+      "name": "Document.xml",
+      "role": "document",
+      "stored": 5147
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9002",
+        "crc32": "0f26b255",
+        "data_offset": "5234",
+        "header_offset": "5189"
+      },
+      "expanded": 9092,
+      "kind": "deflate",
+      "name": "Plate.Shape.brp",
+      "role": "brep",
+      "stored": 743
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9063",
+        "crc32": "25b62115",
+        "data_offset": "6023",
+        "header_offset": "5977"
+      },
+      "expanded": 3375,
+      "kind": "deflate",
+      "name": "Leader.Shape.brp",
+      "role": "brep",
+      "stored": 430
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9125",
+        "crc32": "c62e855c",
+        "data_offset": "6497",
+        "header_offset": "6453"
+      },
+      "expanded": 3376,
+      "kind": "deflate",
+      "name": "Gear.Shape.brp",
+      "role": "brep",
+      "stored": 433
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9185",
+        "crc32": "f18bb78f",
+        "data_offset": "6976",
+        "header_offset": "6930"
+      },
+      "expanded": 3377,
+      "kind": "deflate",
+      "name": "Pulley.Shape.brp",
+      "role": "brep",
+      "stored": 432
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9247",
+        "crc32": "f04466b4",
+        "data_offset": "7452",
+        "header_offset": "7408"
+      },
+      "expanded": 9007,
+      "kind": "deflate",
+      "name": "Rack.Shape.brp",
+      "role": "brep",
+      "stored": 724
+    },
+    {
+      "attributes": {
+        "central_header_offset": "9307",
+        "crc32": "3916710e",
+        "data_offset": "8219",
+        "header_offset": "8176"
+      },
+      "expanded": 9008,
+      "kind": "deflate",
+      "name": "Nut.Shape.brp",
+      "role": "brep",
+      "stored": 725
+    }
+  ],
+  "identity": {
+    "dialects": {
+      "extra": [],
+      "primary": {
+        "admission": {
+          "kind": "admitted"
+        },
+        "declared": {
+          "file_version": "1",
+          "program_version": "26.3R20261203 (Git shallow)",
+          "schema_version": "4"
+        },
+        "dialect": "fcstd:schema-4"
+      }
+    },
+    "kind": "classified"
+  },
+  "losses": [],
+  "notes": [
+    "SchemaVersion=4",
+    "FileVersion=1",
+    "document root=Document",
+    "document kind=assembly",
+    "object count=27",
+    "physical ledger spans=50 coverage=exact",
+    "ProgramVersion=26.3R20261203 (Git shallow)"
+  ]
+}

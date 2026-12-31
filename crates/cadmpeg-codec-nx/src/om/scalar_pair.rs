@@ -109,23 +109,17 @@ pub(crate) struct PairPosition<F> {
     value_offsets: [u64; 2],
 }
 
-#[derive(serde::Deserialize)]
-struct PairPositionWire {
-    discriminator: cadmpeg_ir::native::bytes::NativeBytes<Vec<u8>>,
+#[derive(serde::Serialize, serde::Deserialize)]
+struct PairPositionWire<D> {
+    discriminator: D,
     payload_offset: u64,
     value_payload_offsets: [u64; 2],
 }
 
 impl<F: PairForm> serde::Serialize for PairPosition<F> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(serde::Serialize)]
-        struct Ref<'a> {
-            discriminator: cadmpeg_ir::native::bytes::NativeBytes<&'a [u8]>,
-            payload_offset: u64,
-            value_payload_offsets: [u64; 2],
-        }
-        Ref {
-            discriminator: self.discriminator().into(),
+        PairPositionWire {
+            discriminator: cadmpeg_ir::native::bytes::NativeBytes::from(self.discriminator()),
             payload_offset: self.offset(),
             value_payload_offsets: self.value_offsets(),
         }
@@ -135,7 +129,10 @@ impl<F: PairForm> serde::Serialize for PairPosition<F> {
 
 impl<'de, F: PairForm> serde::Deserialize<'de> for PairPosition<F> {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let wire = PairPositionWire::deserialize(deserializer)?;
+        let wire =
+            PairPositionWire::<cadmpeg_ir::native::bytes::NativeBytes<Vec<u8>>>::deserialize(
+                deserializer,
+            )?;
         Self::from_wire(
             &wire.discriminator,
             wire.payload_offset,
@@ -146,8 +143,7 @@ impl<'de, F: PairForm> serde::Deserialize<'de> for PairPosition<F> {
 }
 impl<F: PairForm> PairPosition<F> {
     pub(crate) fn new(form: F, offset: u64) -> Option<Self> {
-        let first =
-            offset.checked_add(cadmpeg_core::decode::u64_from_index(form.prefix().len()))?;
+        let first = crate::om::checked_relocate(offset, form.prefix().len())?;
         let second = first.checked_add(form.second_delta())?;
         Some(Self {
             form,
@@ -165,11 +161,12 @@ impl<F: PairForm> PairPosition<F> {
             .copied()
             .find(|form| form.prefix() == discriminator)
             .ok_or("discriminator: unsupported scalar-pair framing")?;
-        let position =
-            Self::new(form, offset).ok_or("payload_offset: scalar-pair offsets overflow")?;
-        if position.value_offsets() != values {
-            return Err("value_payload_offsets: differ from scalar-pair framing".into());
-        }
+        let position = super::check_wire(
+            Self::new(form, offset),
+            |p| p.value_offsets() == values,
+            "payload_offset: scalar-pair offsets overflow",
+            "value_payload_offsets: differ from scalar-pair framing",
+        )?;
         Ok(position)
     }
     pub(crate) fn form(self) -> F {

@@ -394,15 +394,16 @@ impl Identity {
         &self.0
     }
 
+    /// Borrow the key portion of this identity (after `#`), or `""` if absent.
+    #[must_use]
+    pub fn key_str(&self) -> &str {
+        self.0.split_once('#').map_or("", |(_, key)| key)
+    }
+
     /// Copy the key whose grammar was admitted with this identity.
     #[must_use]
     pub fn key(&self) -> IdentityKey {
-        match self.0.split_once('#') {
-            Some((_, rest)) => IdentityKey(IdentityKeyRepr::from_str_copied(rest)),
-            None => IdentityKey(IdentityKeyRepr::from_string(
-                self.0.split('#').skip(1).collect(),
-            )),
-        }
+        IdentityKey(IdentityKeyRepr::from_str_copied(self.key_str()))
     }
 
     /// Replace the kind while retaining the admitted format, scope, and key.
@@ -411,8 +412,15 @@ impl Identity {
         let mut components = self.0.splitn(3, ':');
         let format = components.next().unwrap_or("");
         let scope = components.next().unwrap_or("");
-        let key = self.0.split_once('#').map_or("", |(_, key)| key);
-        Self(joined(&[format, ":", scope, ":", kind.as_str(), "#", key]))
+        Self(joined(&[
+            format,
+            ":",
+            scope,
+            ":",
+            kind.as_str(),
+            "#",
+            self.key_str(),
+        ]))
     }
 
     /// Append an admitted tail to this identity's key.
@@ -1755,7 +1763,7 @@ macro_rules! id_wrapper_common {
 }
 
 macro_rules! id_type {
-    ($(#[$meta:meta])* $name:ident $(, $helper:ident)*) => {
+    ($(#[$meta:meta])* $name:ident => $kind:ident $(, $helper:ident)*) => {
         $(#[$meta])*
         #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Deserialize, cadmpeg_derive::StructuralOrd)]
         #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1764,7 +1772,7 @@ macro_rules! id_type {
 
         $crate::ids::id_wrapper_common!($name);
 
-        rewrite_identity_wrapper!($name);
+        rewrite_identity_wrapper!($name, $kind);
 
         impl serde::Serialize for $name {
             fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
@@ -1779,6 +1787,12 @@ macro_rules! id_type {
             /// Mint an identity that matches `<format>:<scope>:<kind>#<key>`.
             pub fn mint(value: impl Into<String>) -> Result<Self, $crate::ids::IdentityError> {
                 $crate::ids::Identity::new(value).map(Self::from)
+            }
+
+            /// Borrow the key portion of this identity (after `#`), or `""` if absent.
+            #[must_use]
+            pub fn key_str(&self) -> &str {
+                self.0.key_str()
             }
 
             $($crate::ids::id_type!(@helper $helper);)*
@@ -1891,15 +1905,15 @@ macro_rules! local_id_type {
 
 id_type!(
     /// Identifies a [`crate::topology::Body`].
-    BodyId, compose
+    BodyId => Body, compose
 );
 id_type!(
     /// Identifies one feature-input topology state.
-    FeatureInputTopologyId, compose
+    FeatureInputTopologyId => Any, compose
 );
 id_type!(
     /// Identifies one feature-result topology state.
-    FeatureResultTopologyId, compose
+    FeatureResultTopologyId => Any, compose
 );
 local_id_type!(
     /// Identifies a body within one feature-input topology state.
@@ -1919,63 +1933,63 @@ local_id_type!(
 );
 id_type!(
     /// Identifies a [`crate::topology::Region`].
-    RegionId, compose
+    RegionId => Region, compose
 );
 id_type!(
     /// Identifies a [`crate::topology::Shell`].
-    ShellId, compose
+    ShellId => Shell, compose
 );
 id_type!(
     /// Identifies a [`crate::topology::Face`].
-    FaceId, compose, key
+    FaceId => Face, compose, key
 );
 id_type!(
     /// Identifies a [`crate::topology::Loop`].
-    LoopId, compose, key
+    LoopId => Loop, compose, key
 );
 id_type!(
     /// Identifies a [`crate::topology::Coedge`].
-    CoedgeId, compose, key
+    CoedgeId => Coedge, compose, key
 );
 id_type!(
     /// Identifies a [`crate::topology::Edge`].
-    EdgeId, compose, key
+    EdgeId => Edge, compose, key
 );
 id_type!(
     /// Identifies a [`crate::topology::Vertex`].
-    VertexId, compose, key
+    VertexId => Vertex, compose, key
 );
 id_type!(
     /// Identifies a [`crate::geometry::Surface`] carrier.
-    SurfaceId, compose, key
+    SurfaceId => Surface, compose, key
 );
 id_type!(
     /// Identifies a [`crate::geometry::Curve`] carrier.
-    CurveId, compose, key
+    CurveId => Curve, compose, key
 );
 id_type!(
     /// Identifies a [`crate::geometry::pcurve::Pcurve`] carrier.
-    PcurveId, compose
+    PcurveId => Pcurve, compose
 );
 id_type!(
     /// Identifies a [`crate::geometry::ProceduralSurface`] construction.
-    ProceduralSurfaceId, compose
+    ProceduralSurfaceId => ProceduralSurface, compose
 );
 id_type!(
     /// Identifies a [`crate::geometry::ProceduralCurve`] construction.
-    ProceduralCurveId, compose
+    ProceduralCurveId => ProceduralCurve, compose
 );
 id_type!(
     /// Identifies a [`crate::subd::SubdSurface`] carrier.
-    SubdId, compose, key
+    SubdId => SubdSurface, compose, key
 );
 id_type!(
     /// Identifies a [`crate::topology::Point`] carrier (a vertex position).
-    PointId, compose, key
+    PointId => Point, compose, key
 );
 id_type!(
     /// Identifies a passthrough [`crate::native::unknown::UnknownRecord`].
-    UnknownId, compose
+    UnknownId => Native, compose
 );
 
 #[derive(
@@ -2007,82 +2021,82 @@ impl std::borrow::Borrow<str> for UnknownId {
 
 id_type!(
     /// Identifies a decoded [`crate::appearance::Appearance`] asset.
-    AppearanceId, compose, key
+    AppearanceId => Appearance, compose, key
 );
 id_type!(
     /// Identifies an [`crate::appearance::AppearanceBinding`] assignment.
-    AppearanceBindingId, compose
+    AppearanceBindingId => AppearanceBinding, compose
 );
 id_type!(
     /// Identifies a [`crate::physics::PhysicalMaterial`].
-    PhysicalMaterialId, compose
+    PhysicalMaterialId => PhysicalMaterial, compose
 );
 id_type!(
     /// Identifies a [`crate::point_cloud::PointCloud`].
-    PointCloudId, compose
+    PointCloudId => PointCloud, compose
 );
 id_type!(
     /// Identifies a [`crate::physics::MassProperties`] record.
-    MassPropertiesId, compose
+    MassPropertiesId => MassProperties, compose
 );
 id_type!(
     /// Identifies a [`crate::declared_measures::DeclaredMeasure`] record.
-    DeclaredMeasureId, compose
+    DeclaredMeasureId => DeclaredMeasure, compose
 );
 
 id_type!(
     /// Identifies a [`crate::views::SavedView`].
-    SavedViewId, compose
+    SavedViewId => SavedView, compose
 );
 id_type!(
     /// Identifies a [`crate::physics::RigidBody`] record.
-    RigidBodyId, compose
+    RigidBodyId => RigidBody, compose
 );
 id_type!(
     /// Identifies a [`crate::physics::Collider`] record.
-    ColliderId, compose
+    ColliderId => Collider, compose
 );
 id_type!(
     /// Identifies a [`crate::physics::Articulation`] record.
-    ArticulationId, compose
+    ArticulationId => Articulation, compose
 );
 id_type!(
     /// Identifies a [`crate::physics::PhysicsScene`].
-    PhysicsSceneId, compose
+    PhysicsSceneId => PhysicsScene, compose
 );
 id_type!(
     /// Identifies a [`crate::physics::solver::SolverSettings`] record.
-    SolverSettingsId, compose
+    SolverSettingsId => SolverSettings, compose
 );
 id_type!(
     /// Identifies a linked [`crate::attributes::SourceAttribute`] record.
-    AttributeId, compose
+    AttributeId => SourceAttribute, compose
 );
 id_type!(
     /// Identifies a canonical [`crate::products::ProductDefinition`].
-    ProductDefinitionId, compose
+    ProductDefinitionId => ProductDefinition, compose
 );
 id_type!(
     /// Identifies a placed [`crate::products::Occurrence`].
-    OccurrenceId, compose
+    OccurrenceId => Occurrence, compose
 );
 id_type!(
     /// Identifies a document-level [`crate::pmi::PmiAnnotation`].
-    PmiId, compose
+    PmiId => PmiAnnotation, compose
 );
 id_type!(
     /// Identifies a [`crate::presentation::PresentationLayer`].
-    LayerId
+    LayerId => PresentationLayer
 );
 
 id_type!(
     /// Stable tessellation identity.
-    TessellationId, compose
+    TessellationId => Tessellation, compose
 );
 
 id_type!(
     /// Stable identity of one neutral drawing record.
-    DrawingId, compose
+    DrawingId => Drawing, compose
 );
 
 #[cfg(test)]

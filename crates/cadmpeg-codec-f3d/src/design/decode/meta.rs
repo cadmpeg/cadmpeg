@@ -555,13 +555,10 @@ pub(crate) fn decode_component_naming_spaces(
         }
         let link_entities = LinkEntities {
             linked: meta
-                .types
-                .iter()
-                .filter(|design_type| {
+                .entities_matching(|design_type| {
                     design_type.module == DESIGN_MODULE_FUSION
                         && design_type.is_type(COMPONENT_BINDING_LINK_TYPE_GUID)
                 })
-                .flat_map(|design_type| design_type.entities.values().copied())
                 .collect(),
             registered: meta
                 .types
@@ -714,10 +711,10 @@ pub(crate) fn registered_asset_settings(
 #[derive(Clone)]
 pub(crate) struct DesignPrimaryFrame<'a> {
     pub(crate) entity_id: u64,
-    pub(super) class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
-    pub(super) start: usize,
-    pub(super) member_end: usize,
-    pub(super) end: usize,
+    pub(crate) class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
+    pub(crate) start: usize,
+    pub(crate) member_end: usize,
+    pub(crate) end: usize,
     pub(crate) design_type: &'a SegmentTypeData,
 }
 
@@ -835,7 +832,7 @@ pub(super) fn scan_cached_primary_frames(
     })
 }
 
-pub(super) fn scan_design_primary_frames<'a>(
+pub(crate) fn scan_design_primary_frames<'a>(
     scan: &ContainerScan,
     bulk_entry_name: &str,
     meta: &'a crate::metastream::MetaStream,
@@ -1057,12 +1054,7 @@ impl<'a, 'm> PrimaryRecords<'a, 'm> {
             meta,
             ..
         } = *self;
-        let mut unresolved = meta
-            .types
-            .iter()
-            .filter(|row| row.is_type(type_guid))
-            .flat_map(|row| row.entities.values().copied())
-            .collect::<BTreeSet<_>>();
+        let mut unresolved = meta.entities_for_guid(type_guid).collect::<BTreeSet<_>>();
         if unresolved.is_empty() || meta.records.is_empty() {
             return TypedFrames::default();
         }
@@ -1221,24 +1213,32 @@ fn full_stream_types_fingerprint(types: &[SegmentType]) -> u64 {
     hasher.finish()
 }
 
-fn meta_stream_prefix(design_type: &SegmentType) -> Option<String> {
+fn meta_stream_prefix(design_type: &SegmentType) -> Option<std::borrow::Cow<'_, str>> {
     let scope = native_stream(design_type.id())?;
     let scope_tail = scope.strip_prefix("f3d:")?;
     if !scope_tail.ends_with("MetaStream.dat") {
         return None;
     }
+    if !scope_tail.as_bytes().contains(&b'%') {
+        return scope_tail
+            .strip_suffix("MetaStream.dat")
+            .map(std::borrow::Cow::Borrowed);
+    }
     let decoded = cadmpeg_f3d_native::ids::stream_entry_name(scope)?;
-    decoded.strip_suffix("MetaStream.dat").map(str::to_owned)
+    decoded
+        .strip_suffix("MetaStream.dat")
+        .map(|prefix| std::borrow::Cow::Owned(prefix.to_owned()))
 }
 
 pub(crate) struct StreamTypesIndex<'a> {
     types: &'a [SegmentType],
-    by_prefix: FastMap<String, Arc<CachedStreamTypesMap>>,
+    by_prefix: FastMap<std::borrow::Cow<'a, str>, Arc<CachedStreamTypesMap>>,
 }
 
 impl<'a> StreamTypesIndex<'a> {
     pub(crate) fn new(types: &'a [SegmentType]) -> Self {
-        let mut grouped: FastMap<String, Vec<(usize, &'a SegmentTypeData)>> = FastMap::default();
+        let mut grouped: FastMap<std::borrow::Cow<'a, str>, Vec<(usize, &'a SegmentTypeData)>> =
+            FastMap::default();
         for (ordinal, design_type) in types.iter().enumerate() {
             let Some(prefix) = meta_stream_prefix(design_type) else {
                 continue;
@@ -1341,17 +1341,23 @@ pub(crate) struct OriginSummaryIndex {
 
 impl OriginSummaryIndex {
     pub(crate) fn new(types: &[SegmentType]) -> Self {
-        let mut roles_by_prefix: FastMap<String, FastMap<u64, OriginRole>> = FastMap::default();
-        let mut components_by_prefix: FastMap<String, HashSet<u64>> = FastMap::default();
+        let mut roles_by_prefix: FastMap<std::borrow::Cow<'_, str>, FastMap<u64, OriginRole>> =
+            FastMap::default();
+        let mut components_by_prefix: FastMap<std::borrow::Cow<'_, str>, HashSet<u64>> =
+            FastMap::default();
         for design_type in types {
             let Some(prefix) = meta_stream_prefix(design_type) else {
                 continue;
             };
             if is_component_naming_space_type(design_type) {
-                components_by_prefix
-                    .entry(prefix.clone())
-                    .or_default()
-                    .extend(design_type.entities.values().copied());
+                if let Some(components) = components_by_prefix.get_mut(prefix.as_ref()) {
+                    components.extend(design_type.entities.values().copied());
+                } else {
+                    components_by_prefix
+                        .entry(prefix.clone())
+                        .or_default()
+                        .extend(design_type.entities.values().copied());
+                }
             }
             let guid = design_type.type_guid.as_str();
             let role = if guid.eq_ignore_ascii_case(ORIGIN_AXIS_TYPE_GUID) {
@@ -1361,7 +1367,11 @@ impl OriginSummaryIndex {
             } else {
                 OriginRole::Other
             };
-            let roles = roles_by_prefix.entry(prefix).or_default();
+            let roles = if let Some(roles) = roles_by_prefix.get_mut(prefix.as_ref()) {
+                roles
+            } else {
+                roles_by_prefix.entry(prefix).or_default()
+            };
             for &entity in design_type.entities.values() {
                 roles
                     .entry(entity)
@@ -1380,9 +1390,11 @@ impl OriginSummaryIndex {
                     .keys()
                     .filter(|&&first| is_complete_origin(&roles, first))
                     .count();
-                let components = components_by_prefix.get(&prefix).map_or(0, HashSet::len);
+                let components = components_by_prefix
+                    .get(prefix.as_ref())
+                    .map_or(0, HashSet::len);
                 (
-                    prefix,
+                    prefix.into_owned(),
                     OriginSummary {
                         roles,
                         components,
@@ -1395,6 +1407,10 @@ impl OriginSummaryIndex {
     }
 
     fn summary_for_stream(&self, stream: &str) -> Option<&OriginSummary> {
+        let tail = stream.strip_prefix("f3d:")?;
+        if !tail.as_bytes().contains(&b'%') {
+            return self.by_prefix.get(tail.strip_suffix("BulkStream.dat")?);
+        }
         let entry = cadmpeg_f3d_native::ids::stream_entry_name(stream)?;
         let prefix = entry.strip_suffix("BulkStream.dat")?;
         self.by_prefix.get(prefix)
@@ -1609,10 +1625,13 @@ fn with_origin_summary<T>(
             full_stream_types_fingerprint,
             FastMap::default,
             |by_bulk| {
-                let summary = by_bulk
-                    .entry(bulk_entry_name.to_owned())
-                    .or_insert_with(|| build_origin_summary(types, bulk_entry_name));
-                read(summary)
+                if let Some(summary) = by_bulk.get(bulk_entry_name) {
+                    return read(summary);
+                }
+                let built = build_origin_summary(types, bulk_entry_name);
+                let result = read(&built);
+                by_bulk.insert(bulk_entry_name.to_owned(), built);
+                result
             },
         )
     })

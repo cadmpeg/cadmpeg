@@ -799,11 +799,10 @@ fn map_poles(curve: &mut PcurveNurbs, map: impl Fn(Point2) -> Point2) -> bool {
 }
 
 fn is_ellipse(curve: &SolvedCurveGeometry) -> bool {
-    match curve {
-        SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => true,
-        SolvedCurveGeometry::Transformed(placed) => is_ellipse(placed.basis()),
-        _ => false,
-    }
+    matches!(
+        curve.unplaced(),
+        SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_)
+    )
 }
 
 fn coordinates(point: Point2) -> [f64; 2] {

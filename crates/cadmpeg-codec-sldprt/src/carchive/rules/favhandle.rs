@@ -11,9 +11,9 @@ use super::feature::{
     ver_or, SUOBLIST,
 };
 use super::frame::{frame, frame_end};
-use crate::framed_string::MARKER as STRING_MARKER;
 use crate::layout::extrusion_start_block as extrusion_block;
 use crate::layout::favourite_drafted_block_lead as drafted_lead;
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 pub(crate) fn favblock(reader: &Reader<'_>, pos: usize) -> Option<usize> {
     let second = reader.b;
     if pos.checked_add(122).is_none_or(|end| end > second.len())

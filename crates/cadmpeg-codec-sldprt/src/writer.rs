@@ -3,6 +3,9 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::metadata::{
+    BOUNDING_ENVELOPE_CLASS, DEFAULT_REFERENCE_PLANE_CLASS, DOCUMENT_METADATA_SECTION,
+};
 use crate::parasolid::XT_PRODUCT_LABEL;
 use cadmpeg_core::error::readable;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -510,7 +513,7 @@ pub(crate) fn write_semantic_with_records(
         losses.extend(materials.omitted);
         losses.extend(materials.opaque);
         if !objects.is_empty() {
-            sections.push(("SWObjects/DocumentMetadata".into(), objects));
+            sections.push((DOCUMENT_METADATA_SECTION.into(), objects));
         }
     }
     if let Some(units) = units {
@@ -2042,10 +2045,14 @@ fn patch_retained_record(
             }
             let start = offset
                 .checked_add(TRANSFORMED_REFERENCE_PLANE_TOKEN.len())
-                .and_then(|n| {
-                    n.checked_add(crate::layout::transformed_reference_plane_metadata::LEN)
+                .and_then(|at| {
+                    at.checked_add(crate::layout::transformed_reference_plane_metadata::LEN)
                 })
-                .ok_or(Unwritten::NoSerializer)?;
+                .ok_or_else(|| {
+                    mismatch(CodecError::Malformed(
+                        "retained metadata offset overflow".into(),
+                    ))
+                })?;
             overwrite_bytes(payload, start, &bytes).map_err(mismatch)
         }
         MetadataRecord::PartRecord {
@@ -2063,11 +2070,15 @@ fn patch_retained_record(
                 return Err(Unwritten::NoSerializer);
             }
             if let Some(word) = trailing_word {
-                let trailing_offset = resident
+                let at = resident
                     .body_offset
                     .checked_add(crate::layout::part_root_long::TRAILING_WORD)
-                    .ok_or(Unwritten::NoSerializer)?;
-                overwrite_bytes(payload, trailing_offset, &word.to_le_bytes()).map_err(mismatch)?;
+                    .ok_or_else(|| {
+                        mismatch(CodecError::Malformed(
+                            "retained metadata offset overflow".into(),
+                        ))
+                    })?;
+                overwrite_bytes(payload, at, &word.to_le_bytes()).map_err(mismatch)?;
             }
             overwrite_bytes(payload, resident.body_offset, &first_word.to_le_bytes())
                 .map_err(mismatch)
@@ -2112,9 +2123,9 @@ fn patch_retained_metadata_reals(
 }
 
 fn require_token(payload: &[u8], offset: usize, token: &[u8]) -> Result<(), CodecError> {
-    if offset
-        .checked_add(token.len())
-        .and_then(|end| payload.get(offset..end))
+    if payload
+        .get(offset..)
+        .and_then(|tail| tail.get(..token.len()))
         == Some(token)
     {
         Ok(())
@@ -2126,14 +2137,8 @@ fn require_token(payload: &[u8], offset: usize, token: &[u8]) -> Result<(), Code
 }
 
 fn overwrite_bytes(payload: &mut [u8], offset: usize, bytes: &[u8]) -> Result<(), CodecError> {
-    let target = offset
-        .checked_add(bytes.len())
-        .and_then(|end| payload.get_mut(offset..end))
-        .ok_or_else(|| {
-            CodecError::Malformed("retained SLDPRT metadata field is truncated".into())
-        })?;
-    target.copy_from_slice(bytes);
-    Ok(())
+    cadmpeg_core::bytes::overwrite(payload, offset, bytes)
+        .map_err(|_| CodecError::Malformed("retained SLDPRT metadata field is truncated".into()))
 }
 
 type PatchedXml = Result<Option<(Vec<u8>, bool)>, &'static str>;
@@ -2343,14 +2348,18 @@ fn resolved_feature_payload(
             || entity.offset() != expected_entity.offset()
             || entity.object_index() != expected_entity.object_index()
             || entity.local_id() != expected_entity.local_id()
-            || entity.feature_ref != expected_entity.feature_ref
-            || entity.links != expected_entity.links
         {
             return Err(CodecError::malformed(format_args!(
                 "feature-input lane {} has inconsistent marker identity or ownership",
                 lane.id
             )));
         }
+    }
+    if lanes::marker_faults(lane, &expected_lane).next().is_some() {
+        return Err(CodecError::malformed(format_args!(
+            "feature-input lane {} has inconsistent marker identity or ownership",
+            lane.id
+        )));
     }
     let mut payload = lane.native_payload.clone();
     let mut scanned = None;
@@ -2454,11 +2463,9 @@ fn resolved_feature_payload(
 }
 
 fn marker_field(payload: &mut [u8], at: usize, length: usize) -> Result<&mut [u8], CodecError> {
-    at.checked_add(length)
-        .and_then(|end| payload.get_mut(at..end))
-        .ok_or_else(|| {
-            CodecError::Malformed("feature-input marker field exceeds retained payload".into())
-        })
+    cadmpeg_core::bytes::slot_mut(payload, at, length).map_err(|_| {
+        CodecError::Malformed("feature-input marker field exceeds retained payload".into())
+    })
 }
 
 fn splice_renamed_names(
@@ -2466,22 +2473,15 @@ fn splice_renamed_names(
     payload: &mut Vec<u8>,
     renames: &[patch::FeatureInputRename],
 ) -> Result<(), CodecError> {
-    let mut lane_renames = renames
-        .iter()
-        .filter(|rename| rename.lane == lane.id)
-        .map(|rename| {
-            let name = lane.names.get(rename.name_index).ok_or_else(|| {
-                CodecError::malformed(format_args!(
-                    "feature-input lane {} has no object name {}",
-                    lane.id, rename.name_index
-                ))
-            })?;
-            Ok((name, rename))
-        })
-        .collect::<Result<Vec<_>, CodecError>>()?;
-    lane_renames.sort_by_key(|(name, _)| std::cmp::Reverse(name.offset));
     let name_marker = crate::resolved_features::names::name_marker(&lane.native_payload);
-    for (name, rename) in lane_renames {
+    let mut splices = Vec::new();
+    for rename in renames.iter().filter(|rename| rename.lane == lane.id) {
+        let name = lane.names.get(rename.name_index).ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "feature-input lane {} has no object name {}",
+                lane.id, rename.name_index
+            ))
+        })?;
         let utf16 = rename.value.as_str().encode_utf16().collect::<Vec<_>>();
         let length = u8::try_from(utf16.len()).map_err(|_| {
             CodecError::NotImplemented("feature-input object name exceeds 255 UTF-16 units".into())
@@ -2505,7 +2505,15 @@ fn splice_renamed_names(
         for unit in utf16 {
             replacement.extend_from_slice(&unit.to_le_bytes());
         }
-        payload.splice(start..end, replacement);
+        splices.push(cadmpeg_core::bytes::Splice {
+            range: start..end,
+            with: std::borrow::Cow::Owned(replacement),
+        });
+    }
+    if !splices.is_empty() {
+        *payload = cadmpeg_core::bytes::splice(payload, &mut splices).map_err(|_| {
+            CodecError::Malformed("feature-input name ranges overlap or leave their payload".into())
+        })?;
     }
     Ok(())
 }
@@ -2525,8 +2533,8 @@ fn metadata_source_position(id: &str) -> Option<(u64, u64)> {
     Some((section.parse().ok()?, offset.parse().ok()?))
 }
 
-const BOUNDING_ENVELOPE_TOKEN: &[u8] = b"moBBoxCenterData_c";
-const DEFAULT_REFERENCE_PLANE_TOKEN: &[u8] = b"moDefaultRefPlnData_c";
+const BOUNDING_ENVELOPE_TOKEN: &[u8] = BOUNDING_ENVELOPE_CLASS.as_bytes();
+const DEFAULT_REFERENCE_PLANE_TOKEN: &[u8] = DEFAULT_REFERENCE_PLANE_CLASS.as_bytes();
 const TRANSFORMED_REFERENCE_PLANE_TOKEN: &[u8] = b"moTransRefPlaneData_c";
 const PART_RECORD_TOKEN: &[u8] = b"moPart_c";
 
@@ -2692,14 +2700,28 @@ fn metadata_payloads(
         }
         match MetadataRecord::project(attribute, |_| Ok(())) {
             Ok(MetadataRecord::BoundingEnvelope(values)) => {
-                objects.extend_from_slice(BOUNDING_ENVELOPE_TOKEN);
+                if crate::declaration::push_declaration(&mut objects, 1, BOUNDING_ENVELOPE_CLASS)
+                    .is_err()
+                {
+                    unwritten.record(id, Unwritten::NoSerializer, Held::Nothing);
+                    continue;
+                }
                 objects.extend_from_slice(&1u32.to_le_bytes());
                 for value in values {
                     objects.extend_from_slice(&value.to_le_bytes());
                 }
             }
             Ok(MetadataRecord::DefaultReferencePlane { origin, frame }) => {
-                objects.extend_from_slice(DEFAULT_REFERENCE_PLANE_TOKEN);
+                if crate::declaration::push_declaration(
+                    &mut objects,
+                    1,
+                    DEFAULT_REFERENCE_PLANE_CLASS,
+                )
+                .is_err()
+                {
+                    unwritten.record(id, Unwritten::NoSerializer, Held::Nothing);
+                    continue;
+                }
                 for value in origin.into_iter().chain(frame) {
                     objects.extend_from_slice(&value.to_le_bytes());
                 }
@@ -3266,6 +3288,14 @@ mod conversion_correction_tests {
         );
         assert!(tessellation_f32(f64::NAN, "position").is_err());
         assert!(tessellation_f32(f64::INFINITY, "position").is_err());
+    }
+
+    #[test]
+    fn overwrite_bytes_refuses_overflowing_offset_without_panicking() {
+        let mut payload = [0_u8; 8];
+        let error = super::overwrite_bytes(&mut payload, usize::MAX, &[1, 2])
+            .expect_err("overflowing offset must fail");
+        assert!(matches!(error, cadmpeg_core::CodecError::Malformed(_)));
     }
 }
 

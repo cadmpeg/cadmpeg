@@ -27,7 +27,7 @@ pub(super) fn report(
     stored: &[Feature<'_>],
     design: &Design,
     unread: &BTreeSet<FeatureId>,
-    histories: super::thread::ScopeHistories<'_>,
+    histories: super::thread::HistoriesOfScopes<'_>,
     losses: &mut Vec<LossNote>,
 ) {
     losses.extend(definition_incomplete(records, design, unread));
@@ -86,12 +86,10 @@ pub(super) fn report(
         .map(|parameter| parameter.id.as_str())
         .filter(|parameter| !stated_parameters.contains(parameter))
         .collect::<NamedRecords>();
-    if !missing_parameters.is_empty() {
-        losses.push(F3dLossCode::ParameterUnprojected.note_records(
-            &missing_parameters,
-            "decoded Design parameter(s) have no neutral parameter.",
-        ));
-    }
+    losses.extend(F3dLossCode::ParameterUnprojected.note_records_if_any(
+        &missing_parameters,
+        "decoded Design parameter(s) have no neutral parameter.",
+    ));
     let mut names = HashMap::<&str, HashSet<&str>>::new();
     for parameter in &records.design_parameters {
         if let Some(stream) = native_stream(&parameter.id) {

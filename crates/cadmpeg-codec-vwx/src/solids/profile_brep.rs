@@ -2597,20 +2597,14 @@ impl<'a, 'c, 't> BodyBuilder<'a, 'c, 't> {
     }
 
     fn close_radial_pairs(&mut self) -> Result<(), String> {
-        for indices in self.coedge_by_edge.values() {
-            let n = indices.len();
-            if n == 0 {
-                continue;
-            }
-            if n > 2 {
-                return Err("non-manifold edge with more than two coedges".to_owned());
-            }
-            for k in 0..n {
-                let next_k = wrap_next(k, n)?;
-                let next_id = self.topology.coedges[indices[next_k]].id.clone();
-                self.topology.coedges[indices[k]].radial_next = next_id;
-            }
+        if self
+            .coedge_by_edge
+            .values()
+            .any(|indices| indices.len() > 2)
+        {
+            return Err("non-manifold edge with more than two coedges".to_owned());
         }
+        cadmpeg_ir::topology::radial_rings::link(&mut self.topology.coedges);
         Ok(())
     }
 }
@@ -2865,17 +2859,11 @@ fn unit_or_fallback(v: Vector3, normal: Vector3) -> Result<Vector3, String> {
             return Ok(Vector3::new(ortho.x / olen, ortho.y / olen, ortho.z / olen));
         }
     }
-    let seed = if normal.x.abs() < 0.9 {
-        Vector3::new(1.0, 0.0, 0.0)
-    } else {
-        Vector3::new(0.0, 1.0, 0.0)
-    };
-    let c = normal.cross(seed);
-    let cl = vec_len(c);
-    if !(cl > DEGENERATE_LEN_TOL && cl.is_finite()) {
-        return Err("cannot construct orthonormal plane axis".to_owned());
-    }
-    Ok(Vector3::new(c.x / cl, c.y / cl, c.z / cl))
+    let unit_normal = UnitVector3::normalized(normal)
+        .ok_or_else(|| "cannot construct orthonormal plane axis".to_owned())?;
+    Ok(*cadmpeg_ir::scalar::reference::ReferenceRule::VWX_PLANE
+        .direction(unit_normal)
+        .as_raw())
 }
 
 fn points_coplanar(pts: &[Point3]) -> bool {

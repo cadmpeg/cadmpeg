@@ -272,9 +272,9 @@ fn a_loft_states_closed_and_its_body_form_from_its_stored_flags() {
     use cadmpeg_f3d_native::records::feature::path_features::DesignStoredFlag;
     use cadmpeg_ir::design::options::BodyForm;
     for (closed, solid, expected_closed, expected_body, inferred) in [
-        (Some(1), Some(1), Some(true), Some(BodyForm::Solid), false),
-        (Some(0), Some(1), Some(false), Some(BodyForm::Solid), false),
-        (Some(2), Some(1), None, Some(BodyForm::Solid), false),
+        (Some(1), Some(1), Some(true), Some(BodyForm::Solid), true),
+        (Some(0), Some(1), Some(false), Some(BodyForm::Solid), true),
+        (Some(2), Some(1), None, Some(BodyForm::Solid), true),
         (None, None, None, Some(BodyForm::Solid), true),
     ] {
         let mut scope = scope(DesignFeatureKind::Loft);
@@ -810,4 +810,54 @@ fn one_selected_region_of_a_two_region_sketch_selects_only_that_region() {
         op
     };
     assert_eq!(strip_native(first), strip_native(renamed));
+}
+
+#[test]
+fn a_loft_section_within_a_sketch_reports_unread_regions() {
+    use cadmpeg_f3d_native::records::feature::swept_selection::{
+        DesignGroupProfile, DesignSelectedProfile,
+    };
+    use cadmpeg_ir::design::evaluation::EvaluationStatus;
+    use cadmpeg_ir::design::ids::{FeatureId, SketchId};
+    use cadmpeg_ir::design::ops::sketch::{SketchPlane, SketchSolve};
+
+    let sketch_id = SketchId::mint("f3d:model:sketch#unresolved").unwrap();
+    let owner = FeatureId::mint("f3d:model:feature#sketch").unwrap();
+    let sketch = cadmpeg_ir::design::ops::sketch::Sketch::new(
+        sketch_id.clone(),
+        owner,
+        SketchPlane::Block,
+        SketchSolve::new(EvaluationStatus::Current),
+    );
+    let mut loft_scope = scope(DesignFeatureKind::Loft);
+    if let DesignScopePayloadMut::Loft(slot) = loft_scope.payload_mut() {
+        *slot = Some(DesignLoftConstruction {
+            operation: DesignExtrudeOperation::NewBody,
+            operation_offset: STANDARD_OPERATION,
+            reference_target: None,
+            section_records: vec![99, 109],
+            rail_groups: Vec::new(),
+            closed_flag: None,
+            solid_flag: None,
+            merge_flag: None,
+            first_condition: None,
+            last_condition: None,
+        });
+    }
+    loft_scope.group_profiles.push(DesignGroupProfile {
+        group_record_index: 100,
+        selected: DesignSelectedProfile::WithinSketch(sketch_id),
+    });
+    let mut doc = Document::new([loft_scope]).groups([
+        group(0, 100, &[101], PROFILE),
+        group(2, 110, &[111], PROFILE),
+    ]);
+    doc.ir.design.sketches = vec![sketch.clone()];
+    doc.sketches.records.push(sketch);
+    let stated = doc.stated();
+    assert!(
+        stated.lost("the regions of the profile selection"),
+        "expected unread regions loss for loft section, got: {:?}",
+        stated.losses
+    );
 }

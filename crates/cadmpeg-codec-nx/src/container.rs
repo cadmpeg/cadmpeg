@@ -567,8 +567,8 @@ impl<'a> Container<'a> {
                         .get(*entry_index)
                         .and_then(crate::container::DirEntry::file_span)
                         .map_or(0, |(offset, _)| offset);
-                    if let Some(abs_control) = entry_offset
-                        .checked_add(cadmpeg_core::decode::u64_from_index(control.offset))
+                    if let Some(abs_control) =
+                        crate::om::checked_relocate(entry_offset, control.offset)
                     {
                         blocks.insert(
                             OffsetBlockId::mint(section_ordinal, 0),
@@ -576,8 +576,8 @@ impl<'a> Container<'a> {
                         );
                     }
                     for (ordinal, block) in (1_usize..).zip(records) {
-                        if let Some(abs_block) = entry_offset
-                            .checked_add(cadmpeg_core::decode::u64_from_index(block.offset))
+                        if let Some(abs_block) =
+                            crate::om::checked_relocate(entry_offset, block.offset)
                         {
                             blocks.insert(
                                 OffsetBlockId::mint(section_ordinal, ordinal),
@@ -1005,11 +1005,11 @@ fn parse_extref_string_table(payload: &[u8]) -> Option<ExtrefStringTable> {
     for _ in 0..count {
         let length = View::u16_le_at(payload, pos).map(usize::from)?;
         let string_offset = pos.checked_add(2)?;
-        let end = string_offset.checked_add(length)?;
-        let raw = payload.get(string_offset..end)?;
+        let mut cursor = string_offset;
+        let raw = cadmpeg_core::bytes::take_at(payload, &mut cursor, length)?;
         let value = std::str::from_utf8(raw).ok()?;
         out.push((string_offset, value.to_owned()));
-        pos = end;
+        pos = cursor;
     }
     Some((marker, out))
 }

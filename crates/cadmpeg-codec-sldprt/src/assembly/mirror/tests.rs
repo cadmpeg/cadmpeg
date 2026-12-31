@@ -211,5 +211,5 @@ fn named_object_rejects_unpaired_surrogates_and_encoded_string_handles_wide() {
     unpaired.extend_from_slice(&42_u32.to_le_bytes());
     assert_eq!(super::named_object(&unpaired, 0), None);
     let wide: Vec<u16> = vec![u16::from(b'A'); 255];
-    assert!(crate::framed_string::encode_units(&wide).is_some());
+    assert!(cadmpeg_core::mfc_string::encode_units(&wide).is_some());
 }

@@ -279,22 +279,33 @@ fn a_variable_field_declaration_reads_its_transmit_flag_as_a_logical() {
 }
 
 #[test]
-fn text_user_fields_strip_zero_words_and_refuse_nonzero_words() {
+fn text_user_fields_strip_zero_words_and_flag_nonzero_words() {
     let header = "T27 : TRANSMIT FILE (partition)17 SCH_999_999_13006250 1 ";
     let text = format!("{header}13 255 2 3 0 1 0 0 5 0 0 0 0 1 0");
-    let (binary, stop, assumed) = read_stream(text.as_bytes());
-    assert_eq!(stop, None);
-    assert_eq!(assumed, TextAssumptions::default());
-    let records = PrimaryRecords::read(&binary).unwrap().unwrap();
+    let arena = DecodeArena::new();
+    let (ctx, view) =
+        DecodeContext::from_root_bytes(text.as_bytes(), &arena, &DecodePolicy::service()).unwrap();
+    let zero = read(&ctx, view).unwrap();
+    assert_eq!(zero.stop, None);
+    assert_eq!(zero.assumed, TextAssumptions::default());
+    assert_eq!(zero.user_field_words, 1);
+    assert!(!zero.nonzero_user_fields);
+    let records = PrimaryRecords::read(zero.binary.window()).unwrap().unwrap();
     assert!(records.is_complete());
     assert_eq!(records.nodes().count(), 1);
 
     let nonzero = format!("{header}13 255 2 3 0 1 0 0 5 0 0 0 42 1 0");
-    let (_, stop, _) = read_stream(nonzero.as_bytes());
-    assert_eq!(
-        stop.unwrap().reason,
-        TransmitStopReason::UserFields { size: 1 }
-    );
+    let arena = DecodeArena::new();
+    let (ctx, view) =
+        DecodeContext::from_root_bytes(nonzero.as_bytes(), &arena, &DecodePolicy::service())
+            .unwrap();
+    let nz = read(&ctx, view).unwrap();
+    assert_eq!(nz.stop, None);
+    assert_eq!(nz.user_field_words, 1);
+    assert!(nz.nonzero_user_fields);
+    let records = PrimaryRecords::read(nz.binary.window()).unwrap().unwrap();
+    assert!(records.is_complete());
+    assert_eq!(records.nodes().count(), 1);
 }
 
 #[test]

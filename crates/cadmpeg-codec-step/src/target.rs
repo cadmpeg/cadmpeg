@@ -56,53 +56,59 @@ pub(crate) fn plan(
         }
     };
     let mut bytes = Vec::new();
-    let local_splines = crate::export::locally_refined::load_records(input.ir.native.own(token));
+    let local_splines = crate::export::locally_refined::load_records(input.ir().native.own(token));
     let local_spline_losses = crate::export::locally_refined::plan_losses(
         &local_splines,
         schema,
         codec.options.refuse_lossy_local_splines,
     )?;
-    let mfg_histories = crate::export::manufacturing::load_histories(input.ir.native.own(token));
-    let task_graphs = crate::export::manufacturing::load_task_graphs(input.ir.native.own(token));
+    let mfg_histories = crate::export::manufacturing::load_histories(input.ir().native.own(token));
+    let task_graphs = crate::export::manufacturing::load_task_graphs(input.ir().native.own(token));
     let mfg_losses = crate::export::manufacturing::plan_losses(
         &mfg_histories,
         &task_graphs,
         schema,
         codec.options.manufacturing_links_policy.refuse_lossy(),
     )?;
-    let design_recipes = crate::export::design_recipe::load_recipes(input.ir.native.own(token));
+    let design_recipes = crate::export::design_recipe::load_recipes(input.ir().native.own(token));
     let design_recipe_losses = crate::export::design_recipe::plan_losses(
         &design_recipes,
         schema,
         codec.options.design_recipe_policy.refuse_lossy(),
     )?;
     let configuration_control =
-        crate::export::configuration_control::load_records(input.ir.native.own(token));
+        crate::export::configuration_control::load_records(input.ir().native.own(token));
     let configuration_control_losses = crate::export::configuration_control::plan_losses(
         &configuration_control,
         schema,
         codec.options.configuration_control_policy.refuse_lossy(),
     )?;
-    let kinematics = crate::export::kinematics::load_records(input.ir.native.own(token));
+    let kinematics = crate::export::kinematics::load_records(input.ir().native.own(token));
     let kinematics_losses = crate::export::kinematics::plan_losses(
         &kinematics,
         schema,
         codec.options.kinematics_policy.refuse_lossy(),
     )?;
-    let harness = crate::export::harness::load_records(input.ir.native.own(token));
+    let harness = crate::export::harness::load_records(input.ir().native.own(token));
     let harness_losses = crate::export::harness::plan_losses(
         &harness,
         schema,
         codec.options.harness_policy.refuse_lossy(),
     )?;
     let additive_manufacturing =
-        crate::export::additive_manufacturing::load_records(input.ir.native.own(token));
+        crate::export::additive_manufacturing::load_records(input.ir().native.own(token));
     let additive_losses = crate::export::additive_manufacturing::plan_losses(
         &additive_manufacturing,
         schema,
         codec.options.additive_manufacturing_policy.refuse_lossy(),
     )?;
-    let (placed, placement_losses) = placed_bodies(context, input.ir, schema)?;
+    let laminate = crate::export::laminate::load_records(input.ir().native.own(token));
+    let laminate_losses = crate::export::laminate::plan_losses(
+        &laminate,
+        schema,
+        codec.options.laminate_policy.refuse_lossy(),
+    )?;
+    let (placed, placement_losses) = placed_bodies(context, input.ir(), schema)?;
     let placed = uses_on_pieces(context, placed, schema.supports_operator_3d())?;
     let recovered = recover_tolerant_edges_overlay(&placed, context)?;
     let sampled = recovered.sampled;
@@ -114,6 +120,7 @@ pub(crate) fn plan(
         kinematics: &kinematics,
         harness: &harness,
         additive_manufacturing: &additive_manufacturing,
+        laminate: &laminate,
     };
     let (outcome, spooled_digest) = if let Some(spool) = input.spool {
         let mut sink = cadmpeg_ir::codec::write::SpoolSink::new(spool);
@@ -148,6 +155,7 @@ pub(crate) fn plan(
     losses.extend(kinematics_losses);
     losses.extend(harness_losses);
     losses.extend(additive_losses);
+    losses.extend(laminate_losses);
     losses.extend(sampled.losses(
         |text| StepLossCode::EdgePcurveAgreementSampled.note(text),
         |text| StepLossCode::EdgePcurveSampledToBspline.note(text),
@@ -209,8 +217,15 @@ pub(crate) fn plan(
                 NativeDisposition::Regenerated,
             );
         }
+        if !laminate.is_empty() && schema.supports_laminate_tables() {
+            native_dispositions.arena(
+                "step",
+                crate::native::LAMINATE_ARENA,
+                NativeDisposition::Regenerated,
+            );
+        }
         if let Some(arena) = input
-            .ir
+            .ir()
             .native
             .own(token)
             .and_then(|namespace| namespace.arenas().get(crate::native::LENGTH_UNITS_ARENA))
@@ -1269,7 +1284,7 @@ fn plan_stpx(
     profile: StpxWriteProfile,
 ) -> Result<ExportBody, CodecError> {
     let outcome = write_stpx_package(
-        input.ir,
+        input.ir(),
         profile,
         &codec.options,
         context,

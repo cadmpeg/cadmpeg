@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Transfer source-owned boundary-plane charts.
 
-use super::generator::{chart_paths, shared_generator, CylinderPatch};
+use super::generator::{resolve_curve_generator, shared_generator, CylinderPatch};
 use crate::container::ContainerScan;
 use crate::decode::source_carriers::{CarrierRecord, SourceUnitCarriers};
 use crate::uniqueness::UniqueById;
@@ -189,19 +189,11 @@ pub(in crate::decode) fn generator_carrier(
 ) -> Option<Result<cadmpeg_ir::geometry::CurveGeometry, &'static str>> {
     let record = boundaries.curves.get(row.id)?;
     matches!(record.type_byte, 0x00 | 0x01 | 0x06 | 0x08).then_some(())?;
-    (record.type_byte == row.type_byte).then_some(())?;
-    let [Some(first_face), Some(second_face)] = row.faces else {
-        return None;
-    };
-    let patches = [first_face, second_face].map(|face| {
-        let frame = boundaries.frame(face.get())?;
+    let (_, [first, second], paths) = resolve_curve_generator(record, row, |face| {
+        let frame = boundaries.frame(face)?;
         let bounds = frame.parameter_bounds()?;
         Some(CylinderPatch { frame, bounds }).filter(CylinderPatch::is_partial)
-    });
-    let [Some(first), Some(second)] = patches else {
-        return None;
-    };
-    let paths = chart_paths(&record.body)?;
+    })?;
     paths
         .iter()
         .any(|path| path[0][0] == path[1][0] && path[0][1] != path[1][1])
@@ -211,28 +203,45 @@ pub(in crate::decode) fn generator_carrier(
     ))
 }
 
+pub(super) fn native_solid_feature_ids(
+    scan: &ContainerScan<'_>,
+    ir: &CadIr,
+) -> std::collections::BTreeSet<u32> {
+    let solid_bodies: std::collections::BTreeSet<&str> = ir
+        .geometry
+        .bodies
+        .iter()
+        .filter(|body| {
+            body.kind == cadmpeg_ir::topology::BodyKind::Solid
+                && body.id.as_str().starts_with("creo:visibgeom:body#")
+        })
+        .map(|body| body.id.as_str())
+        .collect();
+    if solid_bodies.is_empty() {
+        return std::collections::BTreeSet::new();
+    }
+    let owners = cadmpeg_ir::topology::owners::BodyOwners::strict(&ir.geometry);
+    let visible_faces = crate::decode::source_carriers::visible_face_index(ir);
+    crate::identity::uniquely_identified_rows(&scan.surfaces.rows, |row| row.id)
+        .into_iter()
+        .filter(|row| row.feature_id != 0)
+        .filter(|row| {
+            visible_faces
+                .get(&row.id)
+                .copied()
+                .flatten()
+                .and_then(|face| owners.of_face(face))
+                .is_some_and(|id| solid_bodies.contains(id.as_str()))
+        })
+        .map(|row| row.feature_id)
+        .collect()
+}
+
+#[cfg(test)]
 pub(in crate::decode) fn native_solid_contains_feature(
     scan: &ContainerScan<'_>,
     ir: &CadIr,
     feature_id: u32,
 ) -> bool {
-    if feature_id == 0 {
-        return false;
-    }
-    let owners = cadmpeg_ir::topology::owners::BodyOwners::strict(&ir.geometry);
-    crate::identity::uniquely_identified_rows(&scan.surfaces.rows, |row| row.id)
-        .into_iter()
-        .filter(|row| row.feature_id == feature_id)
-        .any(|row| {
-            let Some(face) = crate::decode::source_carriers::visible_face(ir, row.id) else {
-                return false;
-            };
-            owners.of_face(face).is_some_and(|id| {
-                let mut bodies = ir.geometry.bodies.iter();
-                id.as_str().starts_with("creo:visibgeom:body#")
-                    && bodies.any(|body| {
-                        &body.id == id && body.kind == cadmpeg_ir::topology::BodyKind::Solid
-                    })
-            })
-        })
+    feature_id != 0 && native_solid_feature_ids(scan, ir).contains(&feature_id)
 }

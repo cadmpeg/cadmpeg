@@ -16,6 +16,7 @@ use super::face_operand_history::{
 use super::feature_states::{last_states, FeatureStates};
 use super::recipe_index::{RecipeTopologyCache, ReferenceJoin};
 use crate::design::decode::own_reference::precedes_closing_table;
+use crate::design::scope_histories::HistoryDraft;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::AsmHistory;
 use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
@@ -49,7 +50,7 @@ pub(crate) fn bind_datum_face_history(
     timelines: &[DesignFeatureTimeline],
     recipes: &[ConstructionRecipe],
     histories: &[AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
     named_blobs: bool,
 ) -> Result<(), CodecError> {
     let kinds = [DesignFeatureKind::WorkPlane, DesignFeatureKind::WorkAxis];

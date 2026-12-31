@@ -308,6 +308,21 @@ impl<'a> StateTopology<'a> {
         self.recorded(self.owners().of_vertex(vertex))
     }
 
+    pub(super) fn entity_bodies(&self, id: &str) -> Option<BTreeSet<&'a str>> {
+        let bodies = if let Some((&id, _)) = self.bodies.get_key_value(id) {
+            BTreeSet::from([id])
+        } else if self.faces.contains_key(id) {
+            BTreeSet::from([self.face_body(id)?.id.as_str()])
+        } else if self.edges.contains_key(id) {
+            self.edge_bodies(id)
+        } else if self.vertices.contains_key(id) {
+            self.vertex_bodies(id)
+        } else {
+            return None;
+        };
+        (!bodies.is_empty()).then_some(bodies)
+    }
+
     fn recorded(&self, mut bodies: Vec<&'a str>) -> BTreeSet<&'a str> {
         bodies.retain(|body| self.bodies.contains_key(body));
         bodies.into_iter().collect()

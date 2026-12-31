@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 /// One counted `m_rollForwardStates` group from a feature-history section.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "OmRollForwardStateGroupWire")]
+#[serde(try_from = "OwnedRollForwardGroupWire")]
 pub(in crate::native) struct OmRollForwardStateGroup {
     /// Globally unique group identity.
     pub(in crate::native) id: String,
@@ -98,8 +98,8 @@ impl Serialize for RollForwardRows<'_> {
 
 impl Serialize for OmRollForwardStateGroup {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        RollForwardGroupWireRef {
-            id: &self.id,
+        OmRollForwardStateGroupWire {
+            id: self.id.as_str(),
             opener: (self.frame.opener().bytes()).into(),
             count_prefix: self.frame.members().count().prefix(),
             declared_count: self.frame.members().count().declared_count(),
@@ -110,20 +110,10 @@ impl Serialize for OmRollForwardStateGroup {
     }
 }
 
-#[derive(Serialize)]
-struct RollForwardGroupWireRef<'a> {
-    id: &'a str,
-    opener: NativeBytes<[u8; 2]>,
-    count_prefix: Option<u8>,
-    declared_count: u8,
-    rows: RollForwardRows<'a>,
-    source_offset: u64,
-}
-
 #[derive(Serialize, Deserialize)]
-struct OmRollForwardStateGroupWire {
+struct OmRollForwardStateGroupWire<S, R> {
     /// Globally unique group identity.
-    id: String,
+    id: S,
     /// Exact two-byte group opener.
     opener: NativeBytes<[u8; 2]>,
     /// Whether the count used the nonempty `01 count` form.
@@ -131,13 +121,16 @@ struct OmRollForwardStateGroupWire {
     /// Serialized member count including the implicit owner slot.
     declared_count: u8,
     /// Ordered typed rows in the group.
-    rows: Vec<state_index_wire::OmRollForwardStateRowWire>,
+    rows: R,
     /// Absolute file offset of the group opener.
     source_offset: u64,
 }
 
+type OwnedRollForwardGroupWire =
+    OmRollForwardStateGroupWire<String, Vec<state_index_wire::OmRollForwardStateRowWire>>;
+
 #[cfg(test)]
-impl From<OmRollForwardStateGroup> for OmRollForwardStateGroupWire {
+impl From<OmRollForwardStateGroup> for OwnedRollForwardGroupWire {
     fn from(value: OmRollForwardStateGroup) -> Self {
         Self {
             opener: (value.frame.opener().bytes()).into(),
@@ -153,9 +146,9 @@ impl From<OmRollForwardStateGroup> for OmRollForwardStateGroupWire {
     }
 }
 
-impl TryFrom<OmRollForwardStateGroupWire> for OmRollForwardStateGroup {
+impl TryFrom<OwnedRollForwardGroupWire> for OmRollForwardStateGroup {
     type Error = String;
-    fn try_from(wire: OmRollForwardStateGroupWire) -> Result<Self, Self::Error> {
+    fn try_from(wire: OwnedRollForwardGroupWire) -> Result<Self, Self::Error> {
         let count = match (wire.count_prefix, wire.declared_count) {
             (None, 0) => OperationStateGroupCount::Empty,
             (Some(1), count) => OperationStateGroupCount::Counted(count),
@@ -310,10 +303,7 @@ impl TryFrom<OmRollForwardStateTableWire> for OmRollForwardStateTable {
             }
             end = group.frame.end_offset();
         }
-        let expected_end = end
-            .checked_add(cadmpeg_core::decode::u64_from_index(
-                table_footer.bytes().len(),
-            ))
+        let expected_end = crate::om::checked_relocate(end, table_footer.bytes().len())
             .ok_or("table_end_offset: roll-forward table extent overflows")?;
         if wire.table_end_offset != expected_end {
             return Err(
@@ -405,7 +395,7 @@ mod tests {
         let group: OmRollForwardStateGroup = serde_json::from_str(json).unwrap();
         assert_eq!(group.frame.end_offset(), 13);
         assert_eq!(json::to_string(&group).unwrap(), json);
-        assert_borrowed_matches_owned::<_, super::OmRollForwardStateGroupWire>(&group);
+        assert_borrowed_matches_owned::<_, super::OwnedRollForwardGroupWire>(&group);
         let wire: serde_json::Value = serde_json::from_str(json).unwrap();
         for (index, kind) in [(0, "List"), (1, "Pair")] {
             let mut invalid = wire.clone();

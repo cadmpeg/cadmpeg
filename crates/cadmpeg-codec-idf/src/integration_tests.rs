@@ -220,9 +220,11 @@ fn decodes_idf3_board_with_cutouts_arcs_keepouts_holes_and_placements() {
         .unwrap();
     assert_eq!(j1.suppressed, Some(true));
 
-    // Explicit losses for pending extrusion, ECAD constraints, holes, external library, notes.
+    // Board and .OTHER_OUTLINE synthesize exact B-rep solids with 0 extrusion-pending losses.
+    assert_eq!(ir.geometry.bodies.len(), 2);
+    // Explicit losses for ECAD constraints, holes metadata, external library, notes.
     let losses = &decoded.report().losses;
-    assert!(losses
+    assert!(!losses
         .iter()
         .any(|l| IdfLossCode::ExtrusionPending.matches(l)));
     assert!(losses
@@ -321,7 +323,9 @@ fn decodes_idf3_and_idf2_library_footprints_with_mm_thou_and_tnm_units() {
     assert_eq!(ir3.model.product_definitions.len(), 3);
     assert_eq!(ir3.design.sketches.len(), 2);
     assert_eq!(ir3.design.scopes.len(), 2);
-    assert!(decoded3
+    // Both footprints have positive height and synthesize exact B-rep solids.
+    assert_eq!(ir3.geometry.bodies.len(), 2);
+    assert!(!decoded3
         .report()
         .losses
         .iter()
@@ -477,6 +481,9 @@ fn decodes_idf4_and_handles_container_only_unknown_version_and_malformed_inputs(
     assert!(losses
         .iter()
         .any(|l| IdfLossCode::SectionUnknown.matches(l)));
+    assert!(losses
+        .iter()
+        .any(|l| IdfLossCode::ExtrusionPending.matches(l)));
 
     // Wrong format refused cleanly.
     let err = IdfCodec

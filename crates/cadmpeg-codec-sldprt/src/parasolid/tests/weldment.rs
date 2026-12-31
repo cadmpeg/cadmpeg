@@ -123,3 +123,22 @@ fn weldment_wrapped_sections_keep_the_existing_wrapper_extractor() {
         assert_eq!(streams[0].payload, xt);
     }
 }
+
+#[test]
+fn a_damaged_weldment_entry_keeps_the_streams_beside_it() {
+    let first = stream();
+    let mut payload = entry(&first);
+    let mut damaged = entry(&stream());
+    damaged[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
+    payload.extend(damaged);
+    let third = stream();
+    payload.extend(entry(&third));
+    let streams = scan("ThirdPty/WELDMENT_STORAGE", &payload).unwrap();
+    assert_eq!(
+        streams
+            .iter()
+            .map(|s| s.payload.clone())
+            .collect::<Vec<_>>(),
+        [first, third]
+    );
+}

@@ -38,8 +38,9 @@ pub(crate) fn bind_all_appearances(
     db: &DwgDatabase,
     display_only: &std::collections::BTreeSet<u64>,
     ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
 ) {
-    map::bind_all_appearances(db, display_only, ir);
+    map::bind_all_appearances(db, display_only, ir, losses);
 }
 
 /// Inserts a native record list into the `dwg` namespace arena when nonempty.

@@ -127,8 +127,7 @@ impl OmAuditTrailRow {
         source_entry: String,
         source_offset: u64,
     ) -> Option<Self> {
-        let end_offset =
-            source_offset.checked_add(cadmpeg_core::decode::u64_from_index(record.byte_len()))?;
+        let end_offset = crate::om::checked_relocate(source_offset, record.byte_len())?;
         Some(Self {
             id,
             section_link,
@@ -237,8 +236,7 @@ pub(super) fn om_record_areas(
         else {
             continue;
         };
-        let source_offset = entry_offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(header.offset))
+        let source_offset = crate::om::checked_relocate(entry_offset, header.offset)
             .ok_or_else(|| CodecError::malformed("NX OM record area source offset overflows"))?;
         let section_key = link.id.rsplit_once('#').map_or("unknown", |(_, key)| key);
         areas.push(OmRecordArea {
@@ -450,15 +448,11 @@ pub(super) fn audit_trail_rows(index: &OmLinkIndex<'_>) -> Vec<OmAuditTrailRow> 
         for row in rows {
             let record = row.record();
             let ordinal = record.ordinal.value();
-            let Some(source_offset) =
-                entry_offset.checked_add(cadmpeg_core::decode::u64_from_index(row.offset()))
+            let Some(source_offset) = crate::om::checked_relocate(entry_offset, row.offset())
             else {
                 continue;
             };
-            if source_offset
-                .checked_add(cadmpeg_core::decode::u64_from_index(record.byte_len()))
-                .is_none()
-            {
+            if crate::om::checked_relocate(source_offset, record.byte_len()).is_none() {
                 continue;
             }
             let id = om_padded_state_id("nx:audit-trail:row#", section_ordinal, ordinal);
@@ -534,8 +528,7 @@ pub(super) fn operation_state_groups(
         let Some(table) = section.operation_state_group_table(ctx)? else {
             continue;
         };
-        let table_end_offset = entry_offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(table.end_offset()))
+        let table_end_offset = crate::om::checked_relocate(entry_offset, table.end_offset())
             .ok_or_else(|| {
                 CodecError::malformed("NX operation state group table end offset overflows")
             })?;
@@ -567,9 +560,7 @@ pub(super) fn operation_state_messages(
         "nx:feature-history:operation-state-message#",
         |section| section.operation_state_messages(ctx),
         |header, message| {
-            let source_offset = header
-                .entry_offset
-                .checked_add(cadmpeg_core::decode::u64_from_index(message.offset()))
+            let source_offset = crate::om::checked_relocate(header.entry_offset, message.offset())
                 .ok_or_else(|| CodecError::malformed("NX state message source offset overflows"))?;
             let body = message.body().into_owned()?;
             Ok(Some(OmOperationStateMessage {
@@ -606,15 +597,11 @@ pub(super) fn operation_state_status_rows(
                     else {
                         continue;
                     };
-                    let Some(source_offset) =
-                        entry_offset.checked_add(cadmpeg_core::decode::u64_from_index(offset))
+                    let Some(source_offset) = crate::om::checked_relocate(entry_offset, offset)
                     else {
                         continue;
                     };
-                    if source_offset
-                        .checked_add(cadmpeg_core::decode::u64_from_index(row.byte_len()))
-                        .is_none()
-                    {
+                    if crate::om::checked_relocate(source_offset, row.byte_len()).is_none() {
                         continue;
                     }
                     let body = row.into_owned()?;
@@ -640,8 +627,7 @@ pub(super) fn operation_state_status_rows(
                     else {
                         continue;
                     };
-                    let Some(source_offset) =
-                        entry_offset.checked_add(cadmpeg_core::decode::u64_from_index(offset))
+                    let Some(source_offset) = crate::om::checked_relocate(entry_offset, offset)
                     else {
                         continue;
                     };
@@ -683,7 +669,7 @@ pub(super) enum ExpressionUnit {
     Native(String),
 }
 
-const INCH_TO_MILLIMETERS: f64 = 25.4;
+const INCH_TO_MILLIMETERS: f64 = cadmpeg_ir::design::units::UnitSymbol::In.canonical().0;
 
 impl ExpressionUnit {
     pub(super) fn property_name(&self) -> String {
@@ -885,11 +871,15 @@ impl From<ExpressionDeclaration> for ExpressionDeclarationWire {
 impl TryFrom<ExpressionDeclarationWire> for ExpressionDeclaration {
     type Error = String;
     fn try_from(wire: ExpressionDeclarationWire) -> Result<Self, Self::Error> {
-        let name = ParameterName::<_, u32>::parse(wire.name)
-            .ok_or("name must use canonical parameter syntax")?;
-        if name.index() != wire.parameter_index || name.qualifier() != wire.qualifier.as_deref() {
-            return Err("parameter_index and qualifier must match name".into());
-        }
+        let name = crate::om::check_wire(
+            ParameterName::<_, u32>::parse(wire.name),
+            |name| {
+                name.index() == wire.parameter_index
+                    && name.qualifier() == wire.qualifier.as_deref()
+            },
+            "name must use canonical parameter syntax",
+            "parameter_index and qualifier must match name",
+        )?;
         Ok(Self {
             name,
             id: wire.id,
@@ -1551,10 +1541,7 @@ fn stable_object_record_identities(
                 .collect::<Vec<_>>(),
         );
     }
-    let mut graph_work = StableGraphWork {
-        remaining: work_bound,
-        refused: false,
-    };
+    let mut graph_work = StableGraphWork::new(work_bound);
 
     let mut identities = Vec::new();
     let mut bounded = 0_usize;
@@ -1586,17 +1573,23 @@ fn stable_object_record_identities(
 pub(super) const MAX_STABLE_GRAPH_WORK: usize = 8 * 1024 * 1024;
 
 struct StableGraphWork {
-    remaining: usize,
+    budget: cadmpeg_core::decode::WorkBudget,
     refused: bool,
 }
 
 impl StableGraphWork {
+    fn new(limit: usize) -> Self {
+        Self {
+            budget: cadmpeg_core::decode::WorkBudget::new(limit),
+            refused: false,
+        }
+    }
+
     fn charge(&mut self, amount: usize) -> Option<()> {
-        let Some(remaining) = self.remaining.checked_sub(amount) else {
+        if !self.budget.charge_if_affordable(amount) {
             self.refused = true;
             return None;
-        };
-        self.remaining = remaining;
+        }
         Some(())
     }
 }
@@ -2751,10 +2744,7 @@ fn parse_material_texture_catalog(
     if root.tag_name().name() != "folderContents" {
         return Ok(Err("the root element is not folderContents"));
     }
-    let assets_by_path = assets
-        .iter()
-        .map(|asset| (asset.storage_path(), asset))
-        .collect::<BTreeMap<_, _>>();
+    let assets_by_path = super::attach::index_last_by_id(assets, |asset| asset.storage_path());
     let mut catalog = Vec::new();
     let mut seen_assets = BTreeSet::new();
     for node in root.children().filter(roxmltree::Node::is_element) {
@@ -2803,12 +2793,11 @@ fn parse_material_texture_catalog(
             return Ok(Err("two catalog entries map the same texture asset"));
         }
         let ordinal = catalog.len();
-        let source_offset = stream
-            .offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(
-                stream.document.source_range(node.range()).start,
-            ))
-            .ok_or_else(|| CodecError::malformed("NX material catalog source offset overflows"))?;
+        let source_offset = crate::om::checked_relocate(
+            stream.offset,
+            stream.document.source_range(node.range()).start,
+        )
+        .ok_or_else(|| CodecError::malformed("NX material catalog source offset overflows"))?;
 
         catalog.push(MaterialTextureCatalogEntry {
             id: format!(
@@ -2846,9 +2835,8 @@ pub(super) fn external_references(
             0
         };
         let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
-        let source_offset = entry_offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(relative))
-            .ok_or_else(|| {
+        let source_offset =
+            crate::om::checked_relocate(entry_offset, relative).ok_or_else(|| {
                 CodecError::malformed("NX external reference source offset overflows")
             })?;
         references.push(ExternalReference {
@@ -2884,9 +2872,8 @@ pub(super) fn external_reference_records(
                 record.record_id, record.entry_ordinal
             )
         };
-        let source_offset = entry_offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(record.offset))
-            .ok_or_else(|| {
+        let source_offset =
+            crate::om::checked_relocate(entry_offset, record.offset).ok_or_else(|| {
                 CodecError::malformed("NX native external reference record offset overflows")
             })?;
         output.push(ExternalReferenceRecord {
@@ -2907,6 +2894,7 @@ pub(super) fn external_reference_records(
 pub(super) fn external_reference_indexed_records(
     container: &Container,
     decoded: &[ExternalReferenceRecord],
+    losses: &mut Vec<LossNote>,
 ) -> Vec<ExternalReferenceIndexedRecord> {
     let decoded_by_id = cadmpeg_core::decode::unique_index(
         decoded
@@ -2919,15 +2907,25 @@ pub(super) fn external_reference_indexed_records(
     let mut output = Vec::new();
     for (entry, record) in parsed {
         let Some((entry_offset, _)) = entry.file_span() else {
+            losses.push(NxLossCode::ContainerNoncanonical.note(format!(
+                "External reference entry '{}' has no readable file span for indexed record #{}.",
+                entry.name, record.record_id
+            )));
             continue;
         };
-        let Some(source_offset) =
-            entry_offset.checked_add(cadmpeg_core::decode::u64_from_index(record.offset))
-        else {
+        let Some(source_offset) = crate::om::checked_relocate(entry_offset, record.offset) else {
+            losses.push(NxLossCode::ContainerNoncanonical.note(format!(
+                "External reference indexed record #{} in '{}' overflows source offset.",
+                record.record_id, entry.name
+            )));
             continue;
         };
         let byte_len = cadmpeg_core::decode::u64_from_index(record.byte_len);
         let Some(bytes) = container.bounded_entry_bytes(source_offset, byte_len) else {
+            losses.push(NxLossCode::ContainerNoncanonical.note(format!(
+                "External reference indexed record #{} in '{}' exceeds bounded entry bytes.",
+                record.record_id, entry.name
+            )));
             continue;
         };
         let entry_key = entry_keys
@@ -2961,11 +2959,16 @@ pub(super) fn external_reference_indexed_records(
 pub(super) fn external_reference_empty_records(
     container: &Container,
     indexed: &[ExternalReferenceIndexedRecord],
+    losses: &mut Vec<LossNote>,
 ) -> Vec<ExternalReferenceEmptyRecord> {
     let mut output = Vec::new();
     for record in indexed {
         let Some(bytes) = container.bounded_entry_bytes(record.source_offset, record.byte_len)
         else {
+            losses.push(NxLossCode::ContainerNoncanonical.note(format!(
+                "External reference record '{}' exceeds bounded entry bytes.",
+                record.id
+            )));
             continue;
         };
         let Some(closing_marker) = crate::container::parse_extref_empty_record(bytes) else {
@@ -2993,19 +2996,24 @@ fn external_reference_record_key(id: &str) -> &str {
 pub(super) fn external_reference_tail_reference_pairs(
     container: &Container,
     records: &[ExternalReferenceRecord],
+    losses: &mut Vec<LossNote>,
 ) -> Result<Vec<ExternalReferenceTailReferencePair>, cadmpeg_core::CodecError> {
     let mut out = Vec::new();
     for record in records {
         let Some(source_offset) =
-            record
-                .source_offset
-                .checked_add(cadmpeg_core::decode::u64_from_index(
-                    record.handles.prefix_byte_len(),
-                ))
+            crate::om::checked_relocate(record.source_offset, record.handles.prefix_byte_len())
         else {
+            losses.push(NxLossCode::ContainerNoncanonical.note(format!(
+                "External reference tail '{}' overflows source offset.",
+                record.id
+            )));
             continue;
         };
         let Some(bytes) = container.bounded_entry_bytes(source_offset, record.tail_byte_len) else {
+            losses.push(NxLossCode::ContainerNoncanonical.note(format!(
+                "External reference tail '{}' exceeds bounded entry bytes.",
+                record.id
+            )));
             continue;
         };
         for (ordinal, (offset, persistent_handle, tagged_reference)) in
@@ -3020,9 +3028,8 @@ pub(super) fn external_reference_tail_reference_pairs(
                     "NX native external reference tail pair ordinal overflows u32",
                 )
             })?;
-            let source_offset = source_offset
-                .checked_add(cadmpeg_core::decode::u64_from_index(offset))
-                .ok_or_else(|| {
+            let source_offset =
+                crate::om::checked_relocate(source_offset, offset).ok_or_else(|| {
                     CodecError::malformed("NX native external reference tail pair offset overflows")
                 })?;
             out.push(ExternalReferenceTailReferencePair {
@@ -3280,12 +3287,11 @@ pub(super) fn configurations(
         if is_default && std::mem::replace(&mut has_default, true) {
             return Ok(Err("two arrangements are the default"));
         }
-        let source_offset = stream
-            .offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(
-                stream.document.source_range(node.range()).start,
-            ))
-            .ok_or_else(|| CodecError::malformed("NX arrangement source offset overflows"))?;
+        let source_offset = crate::om::checked_relocate(
+            stream.offset,
+            stream.document.source_range(node.range()).start,
+        )
+        .ok_or_else(|| CodecError::malformed("NX arrangement source offset overflows"))?;
         output.push(Configuration {
             id: format!(
                 "nx:arrangements-{}:configuration#{ordinal}",
@@ -3527,9 +3533,7 @@ fn parse_part_attributes_document(
             }
             _ => raw_start,
         };
-        let source_offset = stream
-            .offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(orig_start))
+        let source_offset = crate::om::checked_relocate(stream.offset, orig_start)
             .ok_or_else(|| CodecError::malformed("NX part attribute source offset overflows"))?;
         output.push(PartAttribute {
             id: format!(
@@ -3640,11 +3644,9 @@ fn registry_definitions<T>(
             let ordinal = u32::try_from(ordinal).map_err(|_| {
                 CodecError::malformed("NX registry definition ordinal overflows u32")
             })?;
-            let section_offset = entry_offset
-                .checked_add(cadmpeg_core::decode::u64_from_index(section_offset))
+            let section_offset = crate::om::checked_relocate(entry_offset, section_offset)
                 .ok_or_else(|| CodecError::malformed("NX registry section offset overflows"))?;
-            let source_offset = entry_offset
-                .checked_add(cadmpeg_core::decode::u64_from_index(offset))
+            let source_offset = crate::om::checked_relocate(entry_offset, offset)
                 .ok_or_else(|| CodecError::malformed("NX registry definition offset overflows"))?;
             definitions.insert(
                 key,
@@ -3716,8 +3718,7 @@ pub(super) fn object_records(
             continue;
         };
         let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
-        let section_offset = entry_offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(section.base_offset()))
+        let section_offset = crate::om::checked_relocate(entry_offset, section.base_offset())
             .ok_or_else(|| CodecError::malformed("NX object record section offset overflows"))?;
         let record_bytes = records
             .iter()
@@ -3747,8 +3748,7 @@ pub(super) fn object_records(
         for (record_ordinal, (record, stable_identity)) in
             records.iter().zip(stable_identities).enumerate()
         {
-            let source_offset = entry_offset
-                .checked_add(cadmpeg_core::decode::u64_from_index(record.offset))
+            let source_offset = crate::om::checked_relocate(entry_offset, record.offset)
                 .ok_or_else(|| CodecError::malformed("NX object record source offset overflows"))?;
             let object_id_offset =
                 entry_offset
@@ -3862,20 +3862,13 @@ pub(super) fn rmfastload_object_id_table(
         members: ObjectIdMembers::new(member_ids)
             .map_err(|message| CodecError::Malformed(message.into()))?,
         source_entry: entry.name.clone(),
-        registry_source_offset: entry_offset
-            .checked_add(u64::try_from(table.registry_offset).map_err(|_| {
-                CodecError::NotImplemented("FastLoad registry offset exceeds u64".into())
-            })?)
+        registry_source_offset: crate::om::checked_relocate(entry_offset, table.registry_offset)
             .ok_or_else(|| {
                 CodecError::Malformed("FastLoad registry source offset overflows".into())
             })?,
-        source_offset: entry_offset
-            .checked_add(u64::try_from(table.count_offset).map_err(|_| {
-                CodecError::NotImplemented("FastLoad count offset exceeds u64".into())
-            })?)
-            .ok_or_else(|| {
-                CodecError::Malformed("FastLoad count source offset overflows".into())
-            })?,
+        source_offset: crate::om::checked_relocate(entry_offset, table.count_offset).ok_or_else(
+            || CodecError::Malformed("FastLoad count source offset overflows".into()),
+        )?,
     };
     Ok(Some((native_table, object_ids)))
 }
@@ -3915,8 +3908,7 @@ pub(super) fn data_blocks(
             continue;
         };
         let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
-        let section_offset = entry_offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(section.base_offset()))
+        let section_offset = crate::om::checked_relocate(entry_offset, section.base_offset())
             .ok_or_else(|| CodecError::malformed("NX data block section offset overflows"))?;
         for (block_ordinal, (role, block)) in std::iter::once((DataBlockRole::Control, control))
             .chain(records.iter().map(|record| (DataBlockRole::Column, record)))
@@ -3942,11 +3934,9 @@ pub(super) fn data_blocks(
                 sha256,
                 stable_identity,
                 source_entry: entry.name.clone(),
-                source_offset: entry_offset
-                    .checked_add(cadmpeg_core::decode::u64_from_index(block.offset))
-                    .ok_or_else(|| {
-                        CodecError::malformed("NX data block source offset overflows")
-                    })?,
+                source_offset: crate::om::checked_relocate(entry_offset, block.offset).ok_or_else(
+                    || CodecError::malformed("NX data block source offset overflows"),
+                )?,
             });
         }
     }
@@ -3972,8 +3962,7 @@ fn collect_data_block_control_rows<Item, Out>(
     for (ordinal, item) in items.into_iter().enumerate() {
         let ordinal =
             u32::try_from(ordinal).map_err(|_| CodecError::malformed(spec.ordinal_overflow))?;
-        let source_offset = entry_offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(base_offset))
+        let source_offset = crate::om::checked_relocate(entry_offset, base_offset)
             .and_then(|offset| offset.checked_add(u64::from(ordinal).checked_mul(4)?))
             .ok_or_else(|| CodecError::malformed(spec.offset_overflow))?;
         if let Some(label) = spec.charge_label {
@@ -4005,17 +3994,18 @@ pub(super) fn data_block_controls(
     let mut registries_by_entry =
         BTreeMap::<usize, BTreeMap<usize, &crate::om::TypeDefinition<'_>>>::new();
     let mut complete_by_entry = BTreeMap::<usize, bool>::new();
-    for (entry, section) in &framed_sections {
-        *complete_by_entry.entry(entry.index()).or_insert(true) &= section.type_registry_complete;
+    for (entry, type_registry_complete, types) in framed_sections
+        .iter()
+        .map(|(entry, section)| (entry, section.type_registry_complete, &section.types))
+        .chain(
+            indexed_sections
+                .iter()
+                .map(|(entry, section)| (entry, section.type_registry_complete, &section.types)),
+        )
+    {
+        *complete_by_entry.entry(entry.index()).or_insert(true) &= type_registry_complete;
         let map = registries_by_entry.entry(entry.index()).or_default();
-        for definition in section.types.iter() {
-            map.entry(definition.offset).or_insert(definition);
-        }
-    }
-    for (entry, section) in &indexed_sections {
-        *complete_by_entry.entry(entry.index()).or_insert(true) &= section.type_registry_complete;
-        let map = registries_by_entry.entry(entry.index()).or_default();
-        for definition in section.types.iter() {
+        for definition in types.iter() {
             map.entry(definition.offset).or_insert(definition);
         }
     }
@@ -4045,8 +4035,7 @@ pub(super) fn data_block_controls(
         {
             let ordinal = u32::try_from(ordinal)
                 .map_err(|_| CodecError::malformed("NX control reference ordinal overflows u32"))?;
-            let source_offset = entry_offset
-                .checked_add(cadmpeg_core::decode::u64_from_index(reference.offset))
+            let source_offset = crate::om::checked_relocate(entry_offset, reference.offset)
                 .ok_or_else(|| {
                     CodecError::malformed("NX control reference source offset overflows")
                 })?;
@@ -4066,8 +4055,7 @@ pub(super) fn data_block_controls(
         let Some(form) = control_forms.get(section_ordinal).and_then(Option::as_ref) else {
             continue;
         };
-        let source_offset = entry_offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(control.offset))
+        let source_offset = crate::om::checked_relocate(entry_offset, control.offset)
             .ok_or_else(|| CodecError::malformed("NX control form source offset overflows"))?;
         match form {
             crate::om::OffsetStoreControlForm::ZeroPrefixed { values } => {
@@ -4383,11 +4371,8 @@ pub(super) fn data_block_references(
                 let unique = |map: &HashMap<(&str, u32), Option<&str>>| {
                     map.get(&key).copied().flatten().map(str::to_owned)
                 };
-                let source_offset = entry_offset
-                    .checked_add(cadmpeg_core::decode::u64_from_index(block.offset))
-                    .and_then(|offset| {
-                        offset.checked_add(cadmpeg_core::decode::u64_from_index(reference.offset))
-                    })
+                let source_offset = crate::om::checked_relocate(entry_offset, block.offset)
+                    .and_then(|offset| crate::om::checked_relocate(offset, reference.offset))
                     .ok_or_else(|| {
                         CodecError::malformed("NX data block reference source offset overflows")
                     })?;
@@ -4423,8 +4408,7 @@ fn push_color_table(
 ) -> Result<(), CodecError> {
     let entry_index = entry.index();
     let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
-    let source_base = entry_offset
-        .checked_add(cadmpeg_core::decode::u64_from_index(storage_offset))
+    let source_base = crate::om::checked_relocate(entry_offset, storage_offset)
         .ok_or_else(|| CodecError::malformed("NX part color source base overflows"))?;
     let table_id = format!("nx:part-color-tables:table#{section_ordinal}");
     let mut parsed_definitions = Vec::new();
@@ -4443,14 +4427,12 @@ fn push_color_table(
         );
         definition_ids.push(id.clone());
         let [a, b, c] = definition.components.map(|(component, offset)| {
-            source_base
-                .checked_add(cadmpeg_core::decode::u64_from_index(offset))
+            crate::om::checked_relocate(source_base, offset)
                 .map(|offset| (component, offset))
                 .ok_or_else(|| CodecError::malformed("NX part color component offset overflows"))
         });
         let components = [a?, b?, c?];
-        let source_offset = source_base
-            .checked_add(cadmpeg_core::decode::u64_from_index(definition.offset))
+        let source_offset = crate::om::checked_relocate(source_base, definition.offset)
             .ok_or_else(|| CodecError::malformed("NX part color definition offset overflows"))?;
         parsed_definitions.push(PartColorDefinition {
             id,
@@ -4465,14 +4447,12 @@ fn push_color_table(
         CodecError::malformed("NX part color table definition count differs from the palette size")
     })?;
     let [a, b, c] = table.background.map(|(component, offset)| {
-        source_base
-            .checked_add(cadmpeg_core::decode::u64_from_index(offset))
+        crate::om::checked_relocate(source_base, offset)
             .map(|offset| (component, offset))
             .ok_or_else(|| CodecError::malformed("NX part color background offset overflows"))
     });
     let background = [a?, b?, c?];
-    let source_offset = source_base
-        .checked_add(cadmpeg_core::decode::u64_from_index(table.offset))
+    let source_offset = crate::om::checked_relocate(source_base, table.offset)
         .ok_or_else(|| CodecError::malformed("NX part color table offset overflows"))?;
 
     definitions.append(&mut parsed_definitions);
@@ -4703,8 +4683,7 @@ pub(super) fn store_headers(
         let section_ordinal_u32 = u32::try_from(section_ordinal)
             .map_err(|_| CodecError::malformed("NX store header section ordinal overflows u32"))?;
         let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
-        let source_offset = entry_offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(version.offset))
+        let source_offset = crate::om::checked_relocate(entry_offset, version.offset)
             .ok_or_else(|| CodecError::malformed("NX store header source offset overflows"))?;
 
         let header = OffsetStoreHeader {
@@ -4730,8 +4709,7 @@ fn fixed_record_item_pos(
     offset_overflow: &'static str,
 ) -> Result<(u32, u64), CodecError> {
     let ordinal = u32::try_from(ordinal).map_err(|_| CodecError::malformed(ordinal_overflow))?;
-    let source_offset = entry_offset
-        .checked_add(cadmpeg_core::decode::u64_from_index(item_offset))
+    let source_offset = crate::om::checked_relocate(entry_offset, item_offset)
         .ok_or_else(|| CodecError::malformed(offset_overflow))?;
     Ok((ordinal, source_offset))
 }
@@ -5009,11 +4987,8 @@ pub(super) fn expression_declarations(
             let Some(declaration) = crate::om::expression_declaration_name(record.bytes) else {
                 continue;
             };
-            let source_offset = entry_offset
-                .checked_add(cadmpeg_core::decode::u64_from_index(record.offset))
-                .and_then(|offset| {
-                    offset.checked_add(cadmpeg_core::decode::u64_from_index(declaration.offset))
-                })
+            let source_offset = crate::om::checked_relocate(entry_offset, record.offset)
+                .and_then(|offset| crate::om::checked_relocate(offset, declaration.offset))
                 .ok_or_else(|| CodecError::malformed("NX declaration source offset overflows"))?;
             let name = declaration.name.as_str().to_owned();
             let name = ParameterName::<String, u32>::parse(name).ok_or_else(|| {
@@ -5041,6 +5016,7 @@ pub(super) fn expression_declarations(
 pub(super) fn expressions(
     container: &Container,
     declarations: &[ExpressionDeclaration],
+    losses: &mut Vec<LossNote>,
 ) -> Result<Vec<ParameterFormula>, CodecError> {
     let mut unindexed = BTreeMap::<(String, String), Vec<(Option<String>, FiniteReal)>>::new();
     for (entry, section) in container.om_sections()? {
@@ -5109,7 +5085,14 @@ pub(super) fn expressions(
     }
     let mut expressions = Vec::new();
     for (entry_index, entry) in container.entries.iter().enumerate() {
+        if entry.file_span().is_none() {
+            continue;
+        }
         let Some((entry_offset, payload)) = entry.payload_in(&container.data) else {
+            losses.push(NxLossCode::ContainerNoncanonical.note(format!(
+                "Container entry '{}' has no readable payload when scanning expressions.",
+                entry.name
+            )));
             continue;
         };
         let markers = std::cell::OnceCell::new();
@@ -5150,8 +5133,7 @@ pub(super) fn expressions(
             else {
                 continue;
             };
-            let source_offset = entry_offset
-                .checked_add(cadmpeg_core::decode::u64_from_index(expression.offset))
+            let source_offset = crate::om::checked_relocate(entry_offset, expression.offset)
                 .ok_or_else(|| CodecError::malformed("NX expression source offset overflows"))?;
 
             expressions.push(ParameterFormula {
@@ -5283,10 +5265,7 @@ mod object_record_identity_tests {
         ];
         let references = [vec![(2, 1)], vec![(2, 0)]];
         crate::test_support::with_decode_context(|_ctx| {
-            let mut work = super::StableGraphWork {
-                remaining: PREIMAGE_BYTES,
-                refused: false,
-            };
+            let mut work = super::StableGraphWork::new(PREIMAGE_BYTES);
             let identity = super::stable_object_record_graph_identity(
                 "/entry",
                 &records,
@@ -5300,13 +5279,10 @@ mod object_record_identity_tests {
                     "nx:om:object-record:38dd4fb2bf0010eae741dfec63f1d7055e7f0fd4950414bca0d29c58eecee177"
                 )
             );
-            assert_eq!(work.remaining, 0);
+            assert_eq!(work.budget.remaining(), 0);
         });
         crate::test_support::with_decode_context(|_ctx| {
-            let mut work = super::StableGraphWork {
-                remaining: PREIMAGE_BYTES - 1,
-                refused: false,
-            };
+            let mut work = super::StableGraphWork::new(PREIMAGE_BYTES - 1);
             assert_eq!(
                 super::stable_object_record_graph_identity(
                     "/entry",
@@ -5419,6 +5395,7 @@ cadmpeg_core::named_optional_field!(
     u32,
     "registry_owner_class"
 );
+
 cadmpeg_core::named_optional_field!(deserialize_stable_identity, String, "stable_identity");
 cadmpeg_core::named_optional_field!(deserialize_leading_value_width, u8, "leading_value_width");
 cadmpeg_core::named_optional_field!(deserialize_leading_value, u32, "leading_value");

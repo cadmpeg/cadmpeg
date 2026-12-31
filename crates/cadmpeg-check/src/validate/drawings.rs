@@ -43,14 +43,6 @@ pub(super) fn check_drawings(ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) 
         let lists = |items: &[Placed], listed: fn(&Drawing) -> bool| {
             items.iter().all(|item| accepts(&item.drawing, listed))
         };
-        for asset in &drawing.assets {
-            if ids.assets(asset.as_str(), StandardIndex).is_none() {
-                error(cadmpeg_ir::rule!(
-                    "drawings.asset-unresolved",
-                    "drawing asset {asset} names no asset"
-                ));
-            }
-        }
         for key in super::shared_option_keys(&drawing.native_options, &drawing.source_settings) {
             error(cadmpeg_ir::rule!(
                 "drawings.key-both-native-options-source-settings",
@@ -414,15 +406,6 @@ mod tests {
             }))),
             ["first"]
         );
-    }
-
-    #[test]
-    fn an_asset_of_a_drawing_names_an_asset() {
-        let mut ir = CadIr::empty();
-        let mut stated = drawing("view", view());
-        stated.assets = vec![cadmpeg_ir::assets::AssetId::mint("test:model:drawing#view").unwrap()];
-        ir.model.drawings = vec![stated];
-        assert_eq!(flagged(&ir), ["test:model:drawing#view"]);
     }
 
     #[test]

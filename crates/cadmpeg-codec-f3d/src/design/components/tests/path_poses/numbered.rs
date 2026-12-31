@@ -26,6 +26,8 @@ fn numbered_frame(path: DesignComponentPath, numbers: &[u32]) -> DesignComponent
     frame.splice(run_at..run_at, run);
     let magic = Some(crate::metastream::MODERN_SERIALIZER_MAGIC);
     assert!(crate::xref::component_path_carrier(&frame, magic).is_some());
+    path.closing_chain = crate::xref::component_path_closing_chain(&frame)
+        .and_then(|chain| chain.to_design_closing_chain());
     path.frame_bytes = frame.into();
     path
 }

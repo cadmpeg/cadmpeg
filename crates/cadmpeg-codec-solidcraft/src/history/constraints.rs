@@ -36,6 +36,7 @@ pub(super) struct Loci {
     pub(super) curves: BTreeMap<u64, SketchEntityId>,
     pub(super) positions: BTreeMap<SketchEntityId, [f64; 2]>,
     pub(super) classes: BTreeMap<SketchEntityId, EntityClass>,
+    pub(super) bounded: BTreeMap<SketchEntityId, bool>,
     pub(super) roles: BTreeMap<(SketchEntityId, CurvePoint), SketchEntityId>,
     pub(super) endless: BTreeSet<u64>,
     /// The points that are `fixed` in their own record.
@@ -50,6 +51,7 @@ impl Loci {
             curves: BTreeMap::new(),
             positions: BTreeMap::new(),
             classes: BTreeMap::new(),
+            bounded: BTreeMap::new(),
             roles: BTreeMap::new(),
             endless: BTreeSet::new(),
             fixed: BTreeMap::new(),
@@ -91,6 +93,10 @@ impl SketchPlaces<Planar> for &Loci {
                 .copied()
                 .unwrap_or(EntityClass::Point),
         )
+    }
+
+    fn bounded(&self, entity: &SketchEntityId) -> Option<bool> {
+        self.bounded.get(entity).copied()
     }
 }
 
@@ -414,12 +420,26 @@ impl SketchScope<'_> {
             return None;
         };
         let angular = wanted == Kind::Angle;
+        let quantity = if angular {
+            Quantity::ANGLE
+        } else {
+            Quantity::LENGTH
+        };
         let parameter = match record.get("param").and_then(Value::as_str) {
             Some(param)
-                if self
-                    .scope
-                    .parameter_value(param)
-                    .is_some_and(|(_, found)| found == wanted) =>
+                if self.scope.parameter_value(param).is_some_and(|(_, found)| {
+                    let held = match found {
+                        Kind::Angle => Some(cadmpeg_ir::design::units::ValueKind::Quantity(
+                            Quantity::ANGLE,
+                        )),
+                        Kind::Length => Some(cadmpeg_ir::design::units::ValueKind::Quantity(
+                            Quantity::LENGTH,
+                        )),
+                        Kind::Unitless => None,
+                    };
+                    cadmpeg_ir::design::parameter::dimension_binding(held.as_ref(), quantity, false)
+                        == cadmpeg_ir::design::parameter::DimensionBinding::Parameter
+                }) =>
             {
                 relations.driven.push(param.to_owned());
                 make::parameter_id(param)
@@ -441,11 +461,6 @@ impl SketchScope<'_> {
                 });
                 id
             }
-        };
-        let quantity = if angular {
-            Quantity::ANGLE
-        } else {
-            Quantity::LENGTH
         };
         ScalarDimension::bound(parameter, quantity)
     }

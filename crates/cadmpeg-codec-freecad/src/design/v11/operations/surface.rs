@@ -2,7 +2,7 @@
 //! Faces and ruled surfaces stated from the records their properties stored.
 
 use cadmpeg_ir::design::ops::surface::{Patch, PatchBounds};
-use cadmpeg_ir::design::ops::swept::{Loft, LoftShape, Section, SectionForm};
+use cadmpeg_ir::design::ops::swept::{Loft, LoftShape, Section};
 use cadmpeg_ir::design::options::SheetOutput;
 
 use crate::design::surface::{ReadFace, ReadRuled, ReadRuledOrientation};
@@ -67,7 +67,7 @@ pub(super) fn ruled(
             }
             Section {
                 flip,
-                ..Section::new(SectionForm::Profile(stating.selection(picks, curve)))
+                ..Section::of(stating.selection(picks, curve))
             }
         })
         .collect();

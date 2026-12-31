@@ -2,7 +2,11 @@
 //! The plane of a Mirror from the plane faces that it adds.
 
 use super::plane;
-use crate::history::selection::bind_mirror_selection_planes;
+use crate::design::scope_histories::HistoryDraft;
+use crate::history::selection::{
+    finish_mirror_selection_planes, prepare_mirror_selection_planes, visit_mirror_face_plane_job,
+    MirrorFacePlaneOutcome,
+};
 use crate::loss::F3dLossCode;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::history_records::{
@@ -10,7 +14,6 @@ use cadmpeg_f3d_native::history_records::{
 };
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
 use cadmpeg_ir::math::{Point3, Vector3};
-use std::collections::HashMap;
 
 const X: [f64; 3] = [1.0, 0.0, 0.0];
 const Y: [f64; 3] = [0.0, 1.0, 0.0];
@@ -183,17 +186,33 @@ fn bound(faces: &[i64]) -> (Option<Vector3>, Vec<cadmpeg_ir::report::loss::LossK
             state(1, &BEFORE),
         ],
     );
-    let losses = bind_mirror_selection_planes(
-        std::slice::from_mut(&mut scope),
-        &crate::history::selection::MirrorSelectionInputs {
-            groups: &[group],
-            operands: &[],
-            face_operands: &[operand],
-            identities: &[],
-            histories: std::slice::from_ref(&history),
-            scope_histories: &HashMap::new(),
-            design_types: &[],
+    let inputs = crate::history::selection::MirrorSelectionInputs {
+        groups: &[group],
+        operands: &[],
+        face_operands: &[operand],
+        identities: &[],
+        histories: std::slice::from_ref(&history),
+        scope_histories: &HistoryDraft::default(),
+        design_types: &[],
+    };
+    let (plan, jobs) = prepare_mirror_selection_planes(std::slice::from_mut(&mut scope), &inputs);
+    let batches = crate::history::binding_histories::visit_histories_with_topology(
+        inputs.histories,
+        jobs,
+        true,
+        |all, h, _s, topology, group, out: &mut Vec<MirrorFacePlaneOutcome>| {
+            for job in group {
+                out.push(visit_mirror_face_plane_job(&all[h], topology, &job));
+            }
         },
+    );
+    let losses = finish_mirror_selection_planes(
+        plan,
+        batches.into_iter().flatten(),
+        std::slice::from_mut(&mut scope),
+        inputs.operands,
+        inputs.identities,
+        (inputs.histories, inputs.scope_histories),
     );
     let plane = scope.mirror_construction().unwrap().plane;
     (

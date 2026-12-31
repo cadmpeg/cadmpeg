@@ -47,7 +47,7 @@ pub(super) fn read(
     links: &Links<'_>,
     references: DesignReferenceGraph<'_>,
 ) -> Result<Option<ReadHelicalSweep>, CodecError> {
-    let scalar = |name: &str| super::scalar_named(ctx, properties, name);
+    let scalar = |name: &str| Ok::<_, CodecError>(super::scalar_named(properties, name));
     let flag = |name: &str| super::bool_selector(ctx, properties, name, false);
     let mode = match required!(super::enumeration_selector(properties, "Mode", 0)) {
         0 => ReadHelixMode::PitchHeightAngle,

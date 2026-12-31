@@ -650,8 +650,9 @@ pub(in crate::design::profile_select) fn candidate(
         return Ok(None);
     }
     let work = resolution.profile_work.with_isolated_flags();
-    let Some(initial) = atomic_sketch_regions(sketch, &members, tolerance, &work, resolution.ctx)?
-    else {
+    let initial = atomic_sketch_regions(sketch, &members, tolerance, &work, resolution.ctx)?;
+    resolution.profile_work.note_skips_of(&work);
+    let Some(initial) = initial else {
         return Ok(None);
     };
 
@@ -659,14 +660,15 @@ pub(in crate::design::profile_select) fn candidate(
         return Ok(None);
     }
     let initial_sampled = sample_regions(&initial, tolerance, &work);
-    let Some(regions) = atomic_sketch_regions(
+    let regions = atomic_sketch_regions(
         sketch,
         resolution.entities,
         tolerance,
         &work,
         resolution.ctx,
-    )?
-    else {
+    )?;
+    resolution.profile_work.note_skips_of(&work);
+    let Some(regions) = regions else {
         return Ok(None);
     };
     let sampled = sample_regions(&regions, tolerance, &work);

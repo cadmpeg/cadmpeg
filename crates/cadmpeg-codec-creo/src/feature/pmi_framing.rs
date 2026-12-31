@@ -11,8 +11,6 @@ use cadmpeg_core::CodecError;
 const GEOM_TOL_ARRAY: &[u8] = b"\xe0\x00geom_tol_array\0";
 const DIM_ARRAY: &[u8] = b"\xe0\x00dim_array\0";
 const ARRAY_OPEN: u8 = 0xf8;
-const ARRAY_CLOSE: u8 = 0xfb;
-const CLASS_REFERENCE: u8 = 0xf7;
 const COMPOUND_OPEN: u8 = 0xe3;
 const COMPOUND_VALUE: u8 = 0xe2;
 const NULL_ELEMENT: u8 = 0xe1;
@@ -200,7 +198,7 @@ pub(crate) fn dimension_attachments(
 }
 
 fn owner_reference_end(element: View<'_>, (owner, owner_type): (u32, u32)) -> Option<usize> {
-    let mut ends = find_iter(element.window(), &[COMPOUND_OPEN]).filter_map(|offset| {
+    let ends = find_iter(element.window(), &[COMPOUND_OPEN]).filter_map(|offset| {
         let mut view = element.child(element.start().checked_add(offset)?, element.end())?;
         expect(&mut view, &[COMPOUND_OPEN])?;
         skip_class_ref(&mut view, compact)?;
@@ -216,10 +214,7 @@ fn owner_reference_end(element: View<'_>, (owner, owner_type): (u32, u32)) -> Op
         }
         (compact(&mut view)? == owner).then_some(view.position())
     });
-    let (Some(end), None) = (ends.next(), ends.next()) else {
-        return None;
-    };
-    Some(end)
+    cadmpeg_core::decode::exactly_one(ends)
 }
 
 pub(crate) fn positional_prefix(mut row: View<'_>) -> Option<GeometricTolerancePrefix<'_>> {
@@ -292,8 +287,7 @@ fn item_name(row: &mut View<'_>) -> Option<()> {
 
 fn positional_value_strings<'a>(row: &mut View<'a>) -> Option<&'a [u8]> {
     if row.unread().first() == Some(&ARRAY_OPEN) {
-        row.skip(1)?;
-        let count = compact(row)?;
+        let count = crate::psb::array_count(row, compact)?;
         let count = row.counted(u64::from(count), 1)?.get();
         let first = value_text(row)?;
         for _ in 1..count {
@@ -342,14 +336,8 @@ fn positional_texts(row: &mut View<'_>) -> Option<u32> {
 
 fn named_text(row: &mut View<'_>) -> Option<()> {
     expect(row, b"\xe0\x00tol_text\0")?;
-    expect(row, &[ARRAY_OPEN])?;
-    let count = compact(row)?;
-    let text_array_count = row.counted(u64::from(count), 1)?.get();
-    if text_array_count != 1 {
-        return None;
-    }
-    class_reference(row)?;
-    expect(row, &[ARRAY_CLOSE, COMPOUND_OPEN])?;
+    (array_header(row, compact).ok()?.count.get() == 1).then_some(())?;
+    expect(row, &[COMPOUND_OPEN])?;
     expect(row, b"\xe0\x01db_type\0")?;
     compact(row)?;
     expect(row, b"\xe0\x01text_type\0")?;
@@ -401,9 +389,7 @@ fn named_text_suffix(view: &mut View<'_>) -> Option<u32> {
 }
 
 fn text_attributes(view: &mut View<'_>) -> Option<()> {
-    if view.unread().first() == Some(&ATTRIBUTE_PREFIX) {
-        view.skip(1)?;
-    }
+    crate::psb::consume_if(view, ATTRIBUTE_PREFIX)?;
     if view.unread().first() == Some(&EXTENDED_ATTRIBUTE) {
         view.skip(5)?;
     } else {
@@ -438,8 +424,7 @@ fn placement_prefix(mut view: View<'_>) -> Option<PlacementPrefix> {
     };
     if named {
         expect(&mut view, b"\xe0\x02coord\0")?;
-        expect(&mut view, &[ARRAY_OPEN])?;
-        (compact(&mut view)? == 3).then_some(())?;
+        (crate::psb::array_count(&mut view, compact)? == 3).then_some(())?;
     }
     let after_coordinates = point(view);
     let attachment = after_coordinates.and_then(|mut tail| {
@@ -466,9 +451,7 @@ fn dimension_leader(mut view: View<'_>, id: u32) -> Option<AttachmentPrefix> {
         expect(&mut view, TYPE_FIELD)?;
     }
     consume_if(&mut view, VALUE_PREFIX)?;
-    if view.unread().first() == Some(&CLASS_REFERENCE) {
-        class_reference(&mut view)?;
-    }
+    skip_class_ref(&mut view, compact)?;
     (compact(&mut view)? == 5).then_some(())?;
     if named {
         expect(&mut view, ATTACH_ID_FIELD)?;
@@ -534,13 +517,12 @@ fn parse_attachment_prefix(
         (compact(&mut view)?, compact(&mut view)?)
     };
     skip_class_ref(&mut view, compact)?;
-    expect(&mut view, &[ARRAY_OPEN])?;
     if require_offsets_header {
-        let count = compact(&mut view)?;
-        if count > 0 {
-            class_reference(&mut view)?;
-            expect(&mut view, &[ARRAY_CLOSE])?;
+        if crate::psb::array_count(&mut view, compact)? > 0 {
+            crate::psb::array_class(&mut view, compact)?;
         }
+    } else {
+        expect(&mut view, &[ARRAY_OPEN])?;
     }
     Some(AttachmentPrefix::Inline { reference_type, id })
 }
@@ -552,16 +534,9 @@ pub(super) fn nul_terminated<'a>(view: &mut View<'a>) -> Option<&'a [u8]> {
     Some(value)
 }
 
-pub(super) fn class_reference(view: &mut View<'_>) -> Option<u32> {
-    expect(view, &[CLASS_REFERENCE])?;
-    compact(view)
-}
-
 pub(super) fn unique_field(view: View<'_>, needle: &[u8]) -> Option<usize> {
-    let mut offsets = find_iter(view.window(), needle);
-    let (Some(offset), None) = (offsets.next(), offsets.next()) else {
-        return None;
-    };
+    let offsets = find_iter(view.window(), needle);
+    let offset = cadmpeg_core::decode::exactly_one(offsets)?;
     view.start().checked_add(offset)
 }
 

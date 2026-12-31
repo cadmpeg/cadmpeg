@@ -10,9 +10,7 @@
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 
-use super::{
-    transcode, write_index, Encoding, StringKind, TransmitStop, TransmitStopReason as Stop,
-};
+use super::{transcode, write_index, Encoding, StringKind, Transcoded, TransmitStopReason as Stop};
 use crate::records::DataType;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,18 +51,17 @@ impl<'a> LittleEndian<'a> {
 pub(crate) fn transcode_to_vec(
     stream: &[u8],
     form: LittleEndianForm,
-) -> Result<(Vec<u8>, Option<TransmitStop>), CodecError> {
+) -> Result<(Vec<u8>, Transcoded), CodecError> {
     let mut source = LittleEndian::new(stream, form);
     let mut out = Vec::with_capacity(stream.len());
-    let stop = transcode(&mut source, |bytes| {
+    let transcoded = transcode(&mut source, |bytes| {
         out.extend_from_slice(bytes);
         Ok(())
-    })?
-    .stop;
-    if stop.is_none() {
+    })?;
+    if transcoded.stop.is_none() {
         out.extend_from_slice(source.view.unread());
     }
-    Ok((out, stop))
+    Ok((out, transcoded))
 }
 
 impl Encoding for LittleEndian<'_> {
@@ -170,5 +167,9 @@ impl Encoding for LittleEndian<'_> {
             out.extend(value.iter().rev());
         }
         Ok(())
+    }
+
+    fn allows_user_fields(&self) -> bool {
+        true
     }
 }

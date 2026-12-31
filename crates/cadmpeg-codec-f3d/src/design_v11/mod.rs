@@ -86,6 +86,7 @@ mod thread;
 mod timeline;
 mod treatment;
 
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -144,7 +145,7 @@ pub(crate) struct Sources<'a> {
 
 pub(crate) struct Walk<'a> {
     pub(crate) histories: states::HistorySource<'a>,
-    pub(crate) scope_histories: &'a HashMap<String, String>,
+    pub(crate) scope_histories: &'a ScopeHistories,
     pub(crate) history_owners: &'a HashMap<String, crate::design::components::HistoryPairOwner>,
     pub(crate) fidelity: &'a SourceFidelity,
 }
@@ -156,7 +157,7 @@ pub(crate) struct Reads<'a> {
     pub(crate) walk: Option<&'a Walk<'a>>,
     /// The history that each scope of an archive binds, in its root document
     /// and in its members.
-    pub(crate) member_scope_histories: Option<&'a HashMap<String, String>>,
+    pub(crate) member_scope_histories: Option<&'a ScopeHistories>,
     pub(crate) removed_occurrences:
         Option<&'a crate::design::decode::removed_occurrences::RemovalTargets>,
     pub(crate) history_facts: records::HistoryFacts,
@@ -195,7 +196,7 @@ pub(crate) struct Projected {
 
 pub(crate) use extrude::absent_limit::{take as take_absent_limits, AbsentLimit};
 pub(crate) use output_states::StatedOutputs;
-pub(crate) use stored::consumed::{rewrite_omitted_operands, Restated};
+pub(crate) use stored::consumed::{omitted_operands_loss, rewrite_omitted_operands, Restated};
 
 pub(crate) struct RestateState<'a> {
     pub(crate) absent_limits: &'a mut BTreeMap<FeatureId, AbsentLimit>,
@@ -320,7 +321,7 @@ pub(crate) fn project(
         .into_iter()
         .chain(member_scope_histories)
     {
-        linked_items::release_parts(&mut ordinals, scope_records, histories);
+        linked_items::release_parts(&mut ordinals, scope_records, |scope| histories.of(scope));
     }
     let linked_features = features::linked_features(scope_records, &ordinals);
     let mut stored = features::read(
@@ -449,9 +450,8 @@ pub(crate) fn project(
     }
     let history_of = |id: &str| {
         member_scope_histories
-            .and_then(|histories| histories.get(id))
-            .or_else(|| walk.and_then(|walk| walk.scope_histories.get(id)))
-            .map(String::as_str)
+            .and_then(|histories| histories.of(id))
+            .or_else(|| walk.and_then(|walk| walk.scope_histories.of(id)))
     };
     let tails_index = StateTailsIndex::new(records);
     losses.extend(tails_index.assumed_results(ctx, history_of));
@@ -851,12 +851,7 @@ pub(crate) fn project(
                 .filter(|entity| read.unordered_sketches.contains(&entity.sketch))
                 .map(|entity| entity.id.clone()),
         );
-        read.member_owners = projected
-            .features
-            .iter()
-            .filter(|feature| is_of_member(feature))
-            .filter_map(|feature| Some((feature.id.clone(), owners.get(&feature.id)?.clone())))
-            .collect();
+        read.member_owners = unstated_member_owners(&projected.features, &owners);
         let components = projected
             .features
             .iter()
@@ -1058,7 +1053,7 @@ pub(crate) fn project(
     match (root, walk) {
         (Some(root), walk) if !ctx.wants(Product::StoredStates) => {
             states_omitted = records.stored_histories;
-            let empty_histories = HashMap::new();
+            let empty_histories = ScopeHistories::default();
             let empty_consumed = BTreeMap::new();
             let empty_working = BTreeSet::new();
             let mut cleared = state_picks::resolve(
@@ -1454,12 +1449,10 @@ impl<'a> StateTailsIndex<'a> {
             is_assumed.then_some(scope.id.as_str())
         });
         let holes = assumed.collect::<crate::loss::named_records::NamedRecords>();
-        (!holes.is_empty()).then(|| {
-            F3dLossCode::HistoryHoleThreadStateAssumed.note_records(
+        F3dLossCode::HistoryHoleThreadStateAssumed.note_records_if_any(
                 &holes,
                 "Hole scope(s) have no current result body, and no linked-scope entry that the decoder reads names their Thread. The state after such a Hole is assumed to be the state after its Thread.",
             )
-        })
     }
 
     pub(crate) fn tails<'h: 'a>(
@@ -1682,18 +1675,28 @@ fn is_of_member(feature: &cadmpeg_ir::design::feature::Feature) -> bool {
         .is_some_and(|stream| !cadmpeg_f3d_native::ids::document_prefix(stream).is_empty())
 }
 
+/// The model owner of each feature of an archive member that states no component.
+fn unstated_member_owners(
+    features: &[cadmpeg_ir::design::feature::Feature],
+    owners: &HashMap<FeatureId, ProductDefinitionId>,
+) -> HashMap<FeatureId, ProductDefinitionId> {
+    features
+        .iter()
+        .filter(|feature| feature.component.is_none() && is_of_member(feature))
+        .filter_map(|feature| Some((feature.id.clone(), owners.get(&feature.id)?.clone())))
+        .collect()
+}
+
 fn member_component(
     feature: &cadmpeg_ir::design::feature::Feature,
     owner: &ProductDefinitionId,
 ) -> Option<ProductDefinitionId> {
-    let stream = feature
+    feature
         .native_ref
         .as_ref()
         .map(cadmpeg_ir::ids::Identity::as_str)
-        .and_then(cadmpeg_f3d_native::ids::native_stream)?;
-    cadmpeg_f3d_native::ids::document_prefix(stream)
-        .is_empty()
-        .then(|| owner.clone())
+        .and_then(cadmpeg_f3d_native::ids::native_stream)
+        .map(|_| owner.clone())
 }
 
 /// The scopes whose features leave the component unstated: Component Insert
@@ -1810,6 +1813,7 @@ fn settle_components(
             feature.component = None;
         }
     }
+    withhold_components_of_shared_spans(ir, scoped);
     for (definition, members) in scoped {
         let mut withheld = BTreeMap::<&ProductDefinitionId, Vec<&str>>::new();
         for feature in &ir.design.features {
@@ -1824,6 +1828,45 @@ fn settle_components(
                 "scope {definition}: features {} retain component None; their model owner is {owner}",
                 features.join(", ")
             )));
+        }
+    }
+}
+
+/// Leave the components of a member document unstated where stating them makes
+/// its scope span a record of another file, or a definition that another scope
+/// spans. A scope with several definitions spans the files without a scope that
+/// it places (CADIR §5.1). The `File` definition of such a file is a record of
+/// the file that places it, but its other records are its own (CADIR §2.2), and
+/// a body belongs to one scope.
+fn withhold_components_of_shared_spans(
+    ir: &mut CadIr,
+    scoped: &[(ProductDefinitionId, BTreeSet<FeatureId>)],
+) {
+    let spans = ir.spanned_definitions_of_scopes();
+    let mut spanning = BTreeMap::<&str, usize>::new();
+    for definition in spans.values().flatten() {
+        *spanning.entry(definition).or_default() += 1;
+    }
+    for (definition, members) in scoped {
+        let Some(key) = cadmpeg_f3d_native::ids::member_definition_key(definition.as_str()) else {
+            continue;
+        };
+        let shared = spans.get(definition.as_str()).is_some_and(|span| {
+            span.iter().any(|spanned| {
+                spanned != definition.as_str()
+                    && (cadmpeg_f3d_native::ids::member_key(spanned) != Some(key)
+                        || spanning
+                            .get(spanned.as_str())
+                            .is_some_and(|scopes| *scopes > 1))
+            })
+        });
+        if !shared {
+            continue;
+        }
+        for feature in &mut ir.design.features {
+            if members.contains(&feature.id) {
+                feature.component = None;
+            }
         }
     }
 }

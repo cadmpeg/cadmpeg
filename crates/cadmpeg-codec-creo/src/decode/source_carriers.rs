@@ -28,7 +28,7 @@ use super::parameter::Parameter;
 use super::section::Section;
 use super::sketch_ids::sketch_feature_id;
 use super::sketch_transfer::constraints::reconcile_constraint_parameter_reference;
-use crate::uniqueness::exactly_one;
+use cadmpeg_core::decode::exactly_one;
 
 /// The stored record that a carrier comes from.
 const EPS_CARRIER_AGREEMENT: f64 = 1.0e-9;
@@ -203,6 +203,7 @@ pub(super) struct SourceUnitCarriers {
     resolved_sections: std::cell::OnceCell<std::rc::Rc<ResolvedSectionMap>>,
     definition_counts: std::cell::OnceCell<BTreeMap<u32, usize>>,
     resolved_section_radii: BTreeMap<(usize, u32), BTreeMap<u32, f64>>,
+    resolved_trim_vertex_coordinates: BTreeMap<(usize, u32), BTreeMap<u32, [f64; 2]>>,
     nonvisible_plane_frames:
         RefCell<Option<BTreeMap<u32, super::surfaces::prototypes::PrototypeLocalFrame>>>,
     warned_round_features: RefCell<BTreeSet<u32>>,
@@ -283,6 +284,7 @@ impl SourceUnitCarriers {
             resolved_sections: std::cell::OnceCell::new(),
             definition_counts: std::cell::OnceCell::new(),
             resolved_section_radii: BTreeMap::new(),
+            resolved_trim_vertex_coordinates: BTreeMap::new(),
             nonvisible_plane_frames: RefCell::new(None),
             warned_round_features: RefCell::new(BTreeSet::new()),
             pending_losses: RefCell::new(Vec::new()),
@@ -525,6 +527,26 @@ impl SourceUnitCarriers {
         self.resolved_section_radii
             .entry((offset, definition_id))
             .or_insert(radii);
+    }
+
+    pub(super) fn resolved_trim_vertex_coordinates(
+        &self,
+        offset: usize,
+        definition_id: u32,
+    ) -> Option<&BTreeMap<u32, [f64; 2]>> {
+        self.resolved_trim_vertex_coordinates
+            .get(&(offset, definition_id))
+    }
+
+    pub(super) fn record_resolved_trim_vertex_coordinates(
+        &mut self,
+        offset: usize,
+        definition_id: u32,
+        coordinates: BTreeMap<u32, [f64; 2]>,
+    ) {
+        self.resolved_trim_vertex_coordinates
+            .entry((offset, definition_id))
+            .or_insert(coordinates);
     }
 
     pub(super) fn admit_section(&mut self, section: Section) {
@@ -1115,6 +1137,14 @@ impl SourceUnitCarriers {
     }
 }
 
+/// Index all visible faces by their numeric identity; repeated IDs map to `None`.
+pub(super) fn visible_face_index(ir: &CadIr) -> BTreeMap<u32, Option<&Face>> {
+    cadmpeg_core::decode::unique_btree_index(ir.geometry.faces.iter().filter_map(|face| {
+        let number = crate::identity::numbered_identity(face.id.as_str(), "creo:visibgeom:face#")?;
+        Some((number, face))
+    }))
+}
+
 /// The only visible face `number`.
 pub(super) fn visible_face(ir: &CadIr, number: u32) -> Option<&Face> {
     exactly_one(ir.geometry.faces.iter().filter(|face| {
@@ -1194,7 +1224,7 @@ mod tests {
                 travel: Travel::Vector(along_z()),
                 extent: Some(extent),
                 effect: Effect::NewBody,
-                solid: Some(true),
+                solid: Some(cadmpeg_ir::design::options::BodyForm::Solid),
             })
         };
         let hole = |placement, form| {

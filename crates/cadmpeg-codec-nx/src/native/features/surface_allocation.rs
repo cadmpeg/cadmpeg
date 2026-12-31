@@ -99,7 +99,7 @@ fn push_branch_source_rows<'a>(
     Some(())
 }
 
-fn group_by_operation<'a, T>(
+pub(super) fn group_by_operation<'a, T>(
     items: &'a [T],
     op: impl Fn(&'a T) -> &'a str,
 ) -> BTreeMap<&'a str, Vec<&'a T>> {
@@ -112,14 +112,29 @@ fn group_by_operation<'a, T>(
 
 use super::has_dense_ordinals;
 
+pub(in crate::native) fn check_byte_adjacent<E>(
+    spans: impl IntoIterator<Item = Result<(u64, u64), E>>,
+) -> bool {
+    let mut prev: Option<(u64, u64)> = None;
+    for span in spans {
+        let Ok(span) = span else {
+            return false;
+        };
+        if let Some((offset, len)) = prev {
+            if offset.checked_add(len) != Some(span.0) {
+                return false;
+            }
+        }
+        prev = Some(span);
+    }
+    true
+}
+
 fn collect_ordered_references<'a, const N: usize>(
-    mut group: Vec<&'a FeatureSurfaceConstructionReference>,
+    group: Vec<&'a FeatureSurfaceConstructionReference>,
     rows: &mut Vec<(&'a str, u32, u64)>,
 ) -> Option<[&'a FeatureSurfaceConstructionReference; N]> {
-    group.sort_by_key(|r| r.ordinal);
-    if !has_dense_ordinals(&group, |r| r.ordinal) {
-        return None;
-    }
+    let group = super::dense_resolved_group(group, |r| r.ordinal, |r| r.data_block.as_deref())?;
     let array: [&FeatureSurfaceConstructionReference; N] = group.try_into().ok()?;
     for reference in array {
         rows.push((
@@ -195,12 +210,14 @@ impl<'de> Deserialize<'de> for FeatureSurfaceConstructionPayload {
             })
             .collect::<Result<Vec<(&str, u32)>, D::Error>>()?;
         check_consecutive_block_ids(expected_blocks).map_err(serde::de::Error::custom)?;
-        for pair in blocks.windows(2) {
-            if pair[0].source_offset.checked_add(pair[0].byte_len) != Some(pair[1].source_offset) {
-                return Err(serde::de::Error::custom(
-                    "block_source_offsets must form a byte-adjacent allocation",
-                ));
-            }
+        if !check_byte_adjacent(
+            blocks
+                .iter()
+                .map(|b| Ok::<_, ()>((b.source_offset, b.byte_len))),
+        ) {
+            return Err(serde::de::Error::custom(
+                "block_source_offsets must form a byte-adjacent allocation",
+            ));
         }
         Ok(Self {
             id: wire.id,
@@ -287,18 +304,13 @@ pub(in crate::native) fn feature_surface_construction_payloads(
         {
             continue;
         }
-        let mut prev_span: Option<(u64, u64)> = None;
-        for &(block, _, _) in &source_rows {
-            let Some((bytes, offset)) = blocks.get(block) else {
-                continue 'operation;
-            };
-            let span = (*offset, cadmpeg_core::decode::u64_from_index(bytes.len()));
-            if let Some((prev_offset, prev_len)) = prev_span {
-                if prev_offset.checked_add(prev_len) != Some(span.0) {
-                    continue 'operation;
-                }
-            }
-            prev_span = Some(span);
+        if !check_byte_adjacent(source_rows.iter().map(|&(block, _, _)| {
+            blocks
+                .get(block)
+                .map(|(bytes, offset)| (*offset, cadmpeg_core::decode::u64_from_index(bytes.len())))
+                .ok_or(())
+        })) {
+            continue 'operation;
         }
         let data_blocks: Vec<String> = source_rows
             .into_iter()

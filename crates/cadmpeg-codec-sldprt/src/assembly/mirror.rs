@@ -27,10 +27,10 @@ use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::transform::Transform;
 
-use crate::framed_string::text_range;
 use crate::layout::component_mirror_plane as stored_plane;
 use crate::sole::sole;
 use crate::stored::millimetres;
+use cadmpeg_core::mfc_string::text_range;
 
 pub(super) const KEYWORD_TYPE: &str = "MirrorComponent";
 
@@ -137,9 +137,7 @@ fn near(a: f64, b: f64, tolerance: f64) -> bool {
 fn plane_at(bytes: &[u8], at: usize) -> Option<PlaneValue> {
     let point = View::f64s_le_at::<3>(bytes, at.checked_add(stored_plane::POINT)?)?;
     let normal = View::f64s_le_at::<3>(bytes, at.checked_add(stored_plane::NORMAL)?)?;
-    if !near(dot(normal, normal), 1.0, EPS_PLANE_FRAME) {
-        return None;
-    }
+    crate::axis_tail::unit_direction_within(normal, EPS_PLANE_FRAME)?;
     let flag = *bytes.get(at.checked_add(stored_plane::FLAG)?)?;
     let frame = at.checked_add(stored_plane::ROTATION)?;
     let (columns, translation, scale) = match flag {
@@ -221,7 +219,7 @@ fn pattern_component(bytes: &[u8]) -> Option<(u32, u32)> {
         return None;
     }
     let feature = View::u32_le_at(bytes, link_end)?;
-    let mut instance = crate::framed_string::encode_units(&name)?;
+    let mut instance = cadmpeg_core::mfc_string::encode_units(&name)?;
     let at = instance.len();
     instance.extend_from_slice(&feature.to_le_bytes());
     let window_len = instance.len().checked_add(2)?;

@@ -1434,6 +1434,48 @@ fn a_crossing_beside_the_end_of_a_curve_is_that_end() {
     assert_eq!(fragments(&whole), vec![None]);
 }
 
+/// A line that starts at the top of the circle and rises less than the cut
+/// tolerance over its length has the foot of the circle center beside its end.
+#[test]
+fn a_line_that_leaves_a_circle_at_its_end_cuts_the_circle_at_that_end() {
+    for side in [-6.0, 6.0] {
+        let arrangement = arrange(&[
+            line("top", (0.0, 2.0), (side, 2.000_008)),
+            line("bottom", (side, -2.0), (0.0, -2.0)),
+            circle("round", (0.0, 0.0), 2.0),
+        ]);
+        assert_cuts(
+            arrangement.cuts(2).expect("cuts"),
+            &[FRAC_PI_2, 3.0 * FRAC_PI_2],
+        );
+    }
+}
+
+#[test]
+fn a_line_that_leaves_a_circle_at_angle_zero_cuts_it_at_the_line_end() {
+    for rise in [-6.0, 6.0] {
+        let arrangement = arrange(&[
+            line("right", (2.0, 0.0), (2.000_008, rise)),
+            line("across", (-3.0, 0.0), (-2.0, 0.0)),
+            circle("round", (0.0, 0.0), 2.0),
+        ]);
+        assert_cuts(arrangement.cuts(2).expect("cuts"), &[0.0, PI]);
+    }
+}
+
+#[test]
+fn a_line_that_passes_a_circle_cuts_it_where_they_touch() {
+    let arrangement = arrange(&[
+        line("top", (1.0, 2.0), (-6.0, 2.0)),
+        line("bottom", (-6.0, -2.0), (0.0, -2.0)),
+        circle("round", (0.0, 0.0), 2.0),
+    ]);
+    assert_cuts(
+        arrangement.cuts(2).expect("cuts"),
+        &[FRAC_PI_2, 3.0 * FRAC_PI_2],
+    );
+}
+
 #[test]
 fn a_line_no_longer_than_the_tolerance_cuts_only_a_curve_it_lies_on() {
     let half_disc = [
@@ -1489,4 +1531,43 @@ fn stored_ends_that_do_not_meet_are_refused_where_curves_run_together() {
         ring(half - 0.17),
         Err("a trimmed boundary ring does not close")
     );
+}
+
+#[test]
+fn an_unsolved_frame_entity_does_not_block_sketch_regions() {
+    let mut entities = vec![
+        line("bottom", (0.0, 0.0), (10.0, 0.0)),
+        line("right", (10.0, 0.0), (10.0, 10.0)),
+        line("top", (10.0, 10.0), (0.0, 10.0)),
+        line("left", (0.0, 10.0), (0.0, 0.0)),
+    ];
+    entities.push(SketchEntity::new(
+        entity_id("origin_frame"),
+        sketch(),
+        EntityDefinition::Defined {
+            form: Box::new(crate::design::ops::sketch::EntityForm::Frame),
+            solved: None,
+        },
+    ));
+    let outer = [
+        stored("bottom", [0.0, 1.0], false),
+        stored("right", [0.0, 1.0], false),
+        stored("top", [0.0, 1.0], false),
+        stored("left", [0.0, 1.0], false),
+    ];
+    assert!(region_of(&entities, &outer, NO_HOLES).is_ok());
+}
+
+#[test]
+fn projected_spatial_point_is_point_role_and_not_region_curve() {
+    use crate::design::ops::sketch::SpatialCurve;
+    use crate::math::Point3;
+    use crate::scalar::FinitePoint3;
+    let point_3d = entity(
+        "projected_point",
+        PlanarCurve::Spatial(SpatialCurve::Point(
+            FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).expect("point3"),
+        )),
+    );
+    assert_eq!(ArrangedEntity::from(&point_3d).role(), EntityRole::Point);
 }

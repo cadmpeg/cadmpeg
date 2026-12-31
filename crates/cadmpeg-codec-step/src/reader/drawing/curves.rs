@@ -25,7 +25,7 @@ use super::area;
 const ON_CONIC_RELATIVE_TOLERANCE: f64 = 1.0e-6;
 
 pub(super) fn atan2(y: f64, x: f64) -> f64 {
-    y.portable_atan2(x)
+    cadmpeg_ir::numeric::planar::planar_angle(x, y)
 }
 
 pub(super) fn stroke(

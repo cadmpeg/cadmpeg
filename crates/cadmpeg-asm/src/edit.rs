@@ -184,9 +184,9 @@ impl AsmEditSet {
                 CodecError::malformed(format_args!("cannot frame active BREP: {error}"))
             })
         })?;
-        if let Some(reason) = solved.unread_tail_loss() {
+        if let Some((offset, reason)) = solved.unread_tail() {
             return Err(CodecError::Malformed(format!(
-                "cannot edit active BREP: {reason}"
+                "cannot edit active BREP: the binary record stream stopped at byte {offset} ({reason})"
             )));
         }
         Ok(Self::from_framed(solved.records, header.width))
@@ -409,14 +409,31 @@ impl AsmEditSet {
                     ))
                 })?,
         );
-        if value.len() != encoded_length || !value.is_ascii() {
-            return Err(CodecError::NotImplemented(format!(
+        let resize = || {
+            CodecError::NotImplemented(format!(
                 "{} record {} string edit must retain its encoded ASCII length",
                 record.head(),
                 record.index
-            )));
+            ))
+        };
+        if !value.is_ascii() {
+            return Err(resize());
         }
-        Self::patch_bytes_at(bytes, offset, 2, value.as_bytes())
+        let target = offset
+            .checked_add(2)
+            .ok_or_else(|| CodecError::Malformed("native byte payload offset overflows".into()))?;
+        cadmpeg_core::bytes::replace_same_length(
+            bytes,
+            cadmpeg_core::decode::u64_from_index(target),
+            encoded_length,
+            value.as_bytes(),
+        )
+        .map_err(|error| match error {
+            cadmpeg_core::bytes::FixedWriteError::Resize => resize(),
+            cadmpeg_core::bytes::FixedWriteError::Range(error) => {
+                CodecError::malformed(format_args!("native byte payload {error}"))
+            }
+        })
     }
 
     /// Replace one packed true-color integer without changing its carrier.
@@ -516,14 +533,8 @@ impl AsmEditSet {
         let offset = offset
             .checked_add(skip)
             .ok_or_else(|| CodecError::Malformed("native byte payload offset overflows".into()))?;
-        let end = offset
-            .checked_add(payload.len())
-            .ok_or_else(|| CodecError::Malformed("native byte payload offset overflows".into()))?;
-        let target = bytes
-            .get_mut(offset..end)
-            .ok_or_else(|| CodecError::Malformed("native byte payload is truncated".into()))?;
-        target.copy_from_slice(payload);
-        Ok(())
+        cadmpeg_core::bytes::overwrite(bytes, offset, payload)
+            .map_err(|error| CodecError::malformed(format_args!("native byte payload {error}")))
     }
 
     /// Replace one fixed-width little-endian integer payload.
@@ -582,17 +593,11 @@ impl AsmEditSet {
                 "ASM field {ordinal} at byte {tag} has the wrong token tag"
             )));
         }
-        let end = tag
-            .checked_add(9)
-            .ok_or_else(|| CodecError::Malformed("ASM tagged integer offset overflows".into()))?;
         let start = tag
             .checked_add(1)
             .ok_or_else(|| CodecError::Malformed("ASM tagged integer offset overflows".into()))?;
-        bytes
-            .get_mut(start..end)
-            .ok_or_else(|| CodecError::Malformed("ASM tagged integer is truncated".into()))?
-            .copy_from_slice(&value.to_le_bytes());
-        Ok(())
+        cadmpeg_core::bytes::overwrite(bytes, start, &value.to_le_bytes())
+            .map_err(|error| CodecError::malformed(format_args!("ASM tagged integer {error}")))
     }
 
     /// Replace one little-endian `f64` payload. A number has one zero
@@ -603,12 +608,9 @@ impl AsmEditSet {
         offset: usize,
         value: f64,
     ) -> Result<(), CodecError> {
-        let end = offset.checked_add(8).ok_or_else(|| {
-            CodecError::Malformed("native double payload offset overflows".into())
+        let payload = cadmpeg_core::bytes::slot_mut(bytes, offset, 8).map_err(|error| {
+            CodecError::malformed(format_args!("native double payload {error}"))
         })?;
-        let payload = bytes
-            .get_mut(offset..end)
-            .ok_or_else(|| CodecError::Malformed("native double payload is truncated".into()))?;
         if cadmpeg_core::decode::View::f64_le_at(payload, 0) != Some(value) {
             payload.copy_from_slice(&(value + 0.0).to_le_bytes());
         }
@@ -621,11 +623,8 @@ impl AsmEditSet {
         offset: usize,
         value: bool,
     ) -> Result<(), CodecError> {
-        let target = bytes
-            .get_mut(offset)
-            .ok_or_else(|| CodecError::Malformed("native boolean payload is truncated".into()))?;
-        *target = native_bool(value);
-        Ok(())
+        cadmpeg_core::bytes::overwrite(bytes, offset, &[native_bool(value)])
+            .map_err(|error| CodecError::malformed(format_args!("native boolean payload {error}")))
     }
 
     /// Replace three consecutive little-endian `f64` payloads.

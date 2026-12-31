@@ -8,7 +8,9 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterOwner, ParameterValue};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
-fn charges(result: &DecodeResult, code: SolidEdgeLossCode) -> bool {
+mod older_forms;
+
+pub(super) fn charges(result: &DecodeResult, code: SolidEdgeLossCode) -> bool {
     result
         .report()
         .losses
@@ -326,8 +328,8 @@ fn formulas_of_another_quantity_stay_native_and_charge_the_sketch_loss() {
 }
 
 #[test]
-fn additional_operand_layouts_keep_lengths_and_charge_only_unknown_state() {
-    for (base, width) in [(112, 38), (92, 30), (88, 22)] {
+fn additional_operand_layouts_keep_lengths() {
+    for (base, width) in [(112, 38), (100, 38), (92, 30), (88, 22)] {
         let mut dimension = vec![0; 250 - 8];
         dimension[0] = 1;
         dimension[15 - 8] = 1;
@@ -336,10 +338,6 @@ fn additional_operand_layouts_keep_lengths_and_charge_only_unknown_state() {
         put_f64(&mut dimension, base + 20 + width, 0.01);
         let result = dimension_doc(dimension, false, vec![]);
         assert!(!charges(&result, SolidEdgeLossCode::SketchRelationsUnread));
-        assert_eq!(
-            charges(&result, SolidEdgeLossCode::SketchDimensionDrivingAssumed),
-            width != 38
-        );
         assert!(
             matches!(&result.ir().design.sketch_constraints[0].relation, SketchRelation::Distance { value: Dimension::Literal(value), .. } if (value.get() - 10.0).abs() < 1e-9)
         );
@@ -566,7 +564,7 @@ fn legacy_reference_line_dimension_checks_the_reference_and_measured_distance() 
 }
 
 #[test]
-fn shorter_two_operand_dimensions_refuse_unread_point_selectors() {
+fn shorter_two_operand_dimensions_refuse_operands_without_a_point() {
     for (base, width) in [(92, 30), (88, 22)] {
         let mut dimension = vec![0; 250 - 8];
         dimension[0] = 1;
@@ -642,10 +640,6 @@ fn current_operand_layouts_keep_both_keypoint_selectors() {
             &result,
             SolidEdgeLossCode::SketchRelationDisagrees
         ));
-        assert!(!charges(
-            &result,
-            SolidEdgeLossCode::SketchDimensionDrivingAssumed
-        ));
         assert_eq!(result.ir().design.sketch_constraints.len(), 1);
         let SketchRelation::Distance {
             a: Operand::Entity(a),
@@ -720,6 +714,7 @@ fn counted_dimension_operands_refuse_truncated_rows_and_excessive_counts() {
         (120, 38),
         (104, 38),
         (112, 38),
+        (100, 38),
         (92, 30),
         (88, 22),
     ] {

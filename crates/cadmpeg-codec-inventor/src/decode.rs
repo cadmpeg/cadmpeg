@@ -7,6 +7,7 @@ pub(crate) mod design_records;
 mod presentation_native_projection;
 mod rse_native_projection;
 
+use crate::native::arena;
 use cadmpeg_ir::eval::torus_sheet::state_spindle_sheets;
 use cadmpeg_ir::ids::ProceduralSurfaceId;
 use cadmpeg_ir::native::{native_record_id, NativeToken};
@@ -17,7 +18,10 @@ use cadmpeg_asm::brep::loss::{retain_records, settle_losses, AsmLoss, RetainedKi
 use cadmpeg_asm::brep::transfer::{transfer_into_ir, AsmTransferRemainder};
 use cadmpeg_asm::brep::AsmBrep;
 use cadmpeg_container::property_set::value::Value;
-use cadmpeg_container::property_set::{DOCUMENT_SUMMARY_INFORMATION, SUMMARY_INFORMATION};
+use cadmpeg_container::property_set::{
+    DOCUMENT_SUMMARY_INFORMATION, PID_APP_NAME, PID_AUTHOR, PID_CATEGORY, PID_REVISION_NUMBER,
+    PID_THUMBNAIL, PID_TITLE, SUMMARY_INFORMATION,
+};
 use cadmpeg_core::decode::{index_from_u32, ArenaClass, DecodeContext, DecodeDepth, View};
 use cadmpeg_core::text::lower_hex;
 use cadmpeg_core::CodecError;
@@ -335,13 +339,17 @@ fn decode_container<'a>(
     let protein_members_unread = !protein_parts.is_empty();
     let protein_instances = protein.members;
     let protein_definitions = protein.definitions;
-    let (mut material_catalog, physical_materials, conflicting_physical_materials) =
-        crate::materials::project_catalog(
-            ctx,
-            &protein_instances,
-            &protein_definitions,
-            &mut admitted_entities,
-        )?;
+    let crate::materials::ProjectedCatalog {
+        catalog: mut material_catalog,
+        physical: physical_materials,
+        conflicts: conflicting_physical_materials,
+        density_issues: material_density_issues,
+    } = crate::materials::project_catalog(
+        ctx,
+        &protein_instances,
+        &protein_definitions,
+        &mut admitted_entities,
+    )?;
     let ProteinNativeRecords {
         assets: protein_assets,
         rejections: protein_rejections,
@@ -583,33 +591,24 @@ fn decode_container<'a>(
             .map(|record| (record.token.as_str(), record.ordinal)),
         &container.rse.segment_majors(),
     );
-    let assembly_projection = if ufrx_occurrences.is_empty() && !component_instances.is_empty() {
-        crate::assembly::project_component_instances(
-            ctx,
-            &component_instances,
-            &database_references,
-            &assembly_placements,
-            &assembly_groundings,
-        )?
-    } else {
-        crate::assembly::project_occurrences(
-            ctx,
-            ufrx_occurrences,
-            external_references,
-            &assembly_occurrences,
-            &assembly_placements,
-            crate::assembly::OccurrenceStates {
-                active_design_view,
-                representations: &design_view_representations,
-                visibility_off: &design_view_visibility,
-                groundings: &assembly_groundings,
-                record_ordinals: Some(&record_ordinals),
-                every_record_read: assembly_inventory.every_occurrence_record_read
-                    && assembly_placements.len() == assembly_inventory.placements.len(),
-                unread_entries: ufrx.unread_occurrence_count(),
-            },
-        )?
-    };
+    let assembly_projection = crate::assembly::project_assembly(
+        ctx,
+        &ufrx,
+        &component_instances,
+        &database_references,
+        &assembly_occurrences,
+        &assembly_placements,
+        crate::assembly::OccurrenceStates {
+            active_design_view,
+            representations: &design_view_representations,
+            visibility_off: &design_view_visibility,
+            groundings: &assembly_groundings,
+            record_ordinals: Some(&record_ordinals),
+            every_record_read: assembly_inventory.every_occurrence_record_read
+                && assembly_placements.len() == assembly_inventory.placements.len(),
+            unread_entries: ufrx.unread_occurrence_count(),
+        },
+    )?;
     if let Some(root) = ir
         .model
         .product_definitions
@@ -627,231 +626,263 @@ fn decode_container<'a>(
         .extend(assembly_projection.definitions);
     ir.model.occurrences = assembly_projection.occurrences;
     let namespace = ir.native.own_mut(token);
-    namespace.set_arena(ctx, "storage_bands", &storage_bands)?;
-    namespace.set_arena(ctx, "databases", &databases)?;
-    namespace.set_arena(ctx, "database_issues", &database_issues)?;
-    namespace.set_arena(ctx, "segment_registry", &segment_registry)?;
-    namespace.set_arena(ctx, "revisions", &revisions)?;
-    namespace.set_arena(ctx, "structural_issues", &structural_issues)?;
-    namespace.set_arena(ctx, "property_sets", &property_sets)?;
-    namespace.set_arena(ctx, "property_sections", &property_sections)?;
-    namespace.set_arena(ctx, "properties", &properties)?;
-    namespace.set_arena(ctx, "property_set_issues", &property_set_issues)?;
+    namespace.set_arena(ctx, arena::STORAGE_BANDS, &storage_bands)?;
+    namespace.set_arena(ctx, arena::DATABASES, &databases)?;
+    namespace.set_arena(ctx, arena::DATABASE_ISSUES, &database_issues)?;
+    namespace.set_arena(ctx, arena::SEGMENT_REGISTRY, &segment_registry)?;
+    namespace.set_arena(ctx, arena::REVISIONS, &revisions)?;
+    namespace.set_arena(ctx, arena::STRUCTURAL_ISSUES, &structural_issues)?;
+    namespace.set_arena(ctx, arena::PROPERTY_SETS, &property_sets)?;
+    namespace.set_arena(ctx, arena::PROPERTY_SECTIONS, &property_sections)?;
+    namespace.set_arena(ctx, arena::PROPERTIES, &properties)?;
+    namespace.set_arena(ctx, arena::PROPERTY_SET_ISSUES, &property_set_issues)?;
     protein_state.install(ctx, namespace)?;
-    namespace.set_arena(ctx, "protein_assets", &protein_assets)?;
-    namespace.set_arena(ctx, "protein_rejections", &protein_rejections)?;
+    namespace.set_arena(ctx, arena::PROTEIN_ASSETS, &protein_assets)?;
+    namespace.set_arena(ctx, arena::PROTEIN_REJECTIONS, &protein_rejections)?;
     ufrx.install(ctx, namespace)?;
-    namespace.set_arena(ctx, "assembly_occurrences", &assembly_occurrences)?;
-    namespace.set_arena(ctx, "assembly_placements", &assembly_placements)?;
+    namespace.set_arena(ctx, arena::ASSEMBLY_OCCURRENCES, &assembly_occurrences)?;
+    namespace.set_arena(ctx, arena::ASSEMBLY_PLACEMENTS, &assembly_placements)?;
     namespace.set_arena(
         ctx,
-        "design_view_representations",
+        arena::DESIGN_VIEW_REPRESENTATIONS,
         &design_view_representations,
     )?;
-    namespace.set_arena(ctx, "design_view_visibility", &design_view_visibility)?;
-    namespace.set_arena(ctx, "assembly_groundings", &assembly_groundings)?;
+    namespace.set_arena(ctx, arena::DESIGN_VIEW_VISIBILITY, &design_view_visibility)?;
+    namespace.set_arena(ctx, arena::ASSEMBLY_GROUNDINGS, &assembly_groundings)?;
     if !database_references.is_empty() {
-        namespace.set_arena(ctx, "database_references", &database_references)?;
+        namespace.set_arena(ctx, arena::DATABASE_REFERENCES, &database_references)?;
     }
     if !component_instances.is_empty() {
-        namespace.set_arena(ctx, "component_instances", &component_instances)?;
+        namespace.set_arena(ctx, arena::COMPONENT_INSTANCES, &component_instances)?;
     }
     if !constraint_nodes.is_empty() {
         let records = constraint_nodes
             .iter()
             .map(|node| AssemblyConstraintRecord::from_node(ctx, node))
             .collect::<Result<Vec<_>, CodecError>>()?;
-        namespace.set_arena(ctx, "am_dc_constraints", &records)?;
+        namespace.set_arena(ctx, arena::AM_DC_CONSTRAINTS, &records)?;
     }
     if !assembly_design.feature_items.is_empty() {
-        namespace.set_arena(ctx, "am_dc_feature_items", &assembly_design.feature_items)?;
+        namespace.set_arena(
+            ctx,
+            arena::AM_DC_FEATURE_ITEMS,
+            &assembly_design.feature_items,
+        )?;
     }
     if !assembly_design.work_planes.is_empty() {
-        namespace.set_arena(ctx, "am_dc_work_planes", &assembly_design.work_planes)?;
+        namespace.set_arena(ctx, arena::AM_DC_WORK_PLANES, &assembly_design.work_planes)?;
     }
     if !assembly_design.work_axes.is_empty() {
-        namespace.set_arena(ctx, "am_dc_work_axes", &assembly_design.work_axes)?;
+        namespace.set_arena(ctx, arena::AM_DC_WORK_AXES, &assembly_design.work_axes)?;
     }
     if !assembly_design.work_points.is_empty() {
-        namespace.set_arena(ctx, "am_dc_work_points", &assembly_design.work_points)?;
+        namespace.set_arena(ctx, arena::AM_DC_WORK_POINTS, &assembly_design.work_points)?;
     }
-    namespace.set_arena(ctx, "assembly_record_issues", &assembly_inventory.issues)?;
-    namespace.set_arena(ctx, "pm_app_default_styles", &pm_app_default_styles)?;
-    namespace.set_arena(ctx, "pm_app_rendering_styles", &pm_app_rendering_styles)?;
-    namespace.set_arena(ctx, "pm_graphics_faces", &pm_graphics_faces)?;
     namespace.set_arena(
         ctx,
-        "pm_graphics_style_collections",
+        arena::ASSEMBLY_RECORD_ISSUES,
+        &assembly_inventory.issues,
+    )?;
+    namespace.set_arena(ctx, arena::PM_APP_DEFAULT_STYLES, &pm_app_default_styles)?;
+    namespace.set_arena(
+        ctx,
+        arena::PM_APP_RENDERING_STYLES,
+        &pm_app_rendering_styles,
+    )?;
+    namespace.set_arena(ctx, arena::PM_GRAPHICS_FACES, &pm_graphics_faces)?;
+    namespace.set_arena(
+        ctx,
+        arena::PM_GRAPHICS_STYLE_COLLECTIONS,
         &pm_graphics_style_collections,
     )?;
     namespace.set_arena(
         ctx,
-        "pm_graphics_primary_color_styles",
+        arena::PM_GRAPHICS_PRIMARY_COLOR_STYLES,
         &pm_graphics_primary_color_styles,
     )?;
     namespace.set_arena(
         ctx,
-        "presentation_record_issues",
+        arena::PRESENTATION_RECORD_ISSUES,
         &presentation_inventory.issues,
     )?;
-    namespace.set_arena(ctx, "pm_dc_parameters", &design_inventory.parameters)?;
-    namespace.set_arena(ctx, "pm_dc_expressions", &design_inventory.expressions)?;
-    namespace.set_arena(ctx, "pm_dc_units", &design_inventory.units)?;
+    namespace.set_arena(ctx, arena::PM_DC_PARAMETERS, &design_inventory.parameters)?;
+    namespace.set_arena(ctx, arena::PM_DC_EXPRESSIONS, &design_inventory.expressions)?;
+    namespace.set_arena(ctx, arena::PM_DC_UNITS, &design_inventory.units)?;
     namespace.set_arena(
         ctx,
-        "pm_dc_parameter_tables",
+        arena::PM_DC_PARAMETER_TABLES,
         &design_inventory.parameter_tables,
     )?;
-    namespace.set_arena(ctx, "pm_dc_model_roots", &design_inventory.model_roots)?;
-    namespace.set_arena(ctx, "design_record_issues", &design_inventory.issues)?;
-    namespace.set_arena(ctx, "pm_dc_sketches", &sketch_inventory.sketches)?;
+    namespace.set_arena(ctx, arena::PM_DC_MODEL_ROOTS, &design_inventory.model_roots)?;
+    namespace.set_arena(ctx, arena::DESIGN_RECORD_ISSUES, &design_inventory.issues)?;
+    namespace.set_arena(ctx, arena::PM_DC_SKETCHES, &sketch_inventory.sketches)?;
     if !sketch_inventory.block_definitions.is_empty() {
         namespace.set_arena(
             ctx,
-            "pm_dc_sketch_block_definitions",
+            arena::PM_DC_SKETCH_BLOCK_DEFINITIONS,
             &sketch_inventory.block_definitions,
         )?;
     }
     if !spatial_inventory.records.is_empty() {
-        namespace.set_arena(ctx, "pm_dc_spatial_sketches", &spatial_inventory.records)?;
+        namespace.set_arena(
+            ctx,
+            arena::PM_DC_SPATIAL_SKETCHES,
+            &spatial_inventory.records,
+        )?;
     }
     if !spatial_inventory.arcs.is_empty() {
-        namespace.set_arena(ctx, "pm_dc_spatial_sketch_arcs", &spatial_inventory.arcs)?;
+        namespace.set_arena(
+            ctx,
+            arena::PM_DC_SPATIAL_SKETCH_ARCS,
+            &spatial_inventory.arcs,
+        )?;
     }
     if !spatial_inventory.constraints.is_empty() {
         namespace.set_arena(
             ctx,
-            "pm_dc_spatial_sketch_constraints",
+            arena::PM_DC_SPATIAL_SKETCH_CONSTRAINTS,
             &spatial_inventory.constraints,
         )?;
     }
     if !spatial_inventory.splines.is_empty() {
         namespace.set_arena(
             ctx,
-            "pm_dc_spatial_sketch_splines",
+            arena::PM_DC_SPATIAL_SKETCH_SPLINES,
             &spatial_inventory.splines,
         )?;
     }
     if !spatial_inventory.routes.is_empty() {
         namespace.set_arena(
             ctx,
-            "pm_dc_spatial_sketch_routes",
+            arena::PM_DC_SPATIAL_SKETCH_ROUTES,
             &spatial_inventory.routes,
         )?;
     }
     if !spatial_inventory.ellipse_arcs.is_empty() {
         namespace.set_arena(
             ctx,
-            "pm_dc_spatial_sketch_ellipse_arcs",
+            arena::PM_DC_SPATIAL_SKETCH_ELLIPSE_ARCS,
             &spatial_inventory.ellipse_arcs,
         )?;
     }
     if !spatial_inventory.copied_curves.is_empty() {
         namespace.set_arena(
             ctx,
-            "pm_dc_spatial_sketch_copied_curves",
+            arena::PM_DC_SPATIAL_SKETCH_COPIED_CURVES,
             &spatial_inventory.copied_curves,
         )?;
     }
-    namespace.set_arena(ctx, "pm_dc_sketch_entities", &sketch_inventory.entities)?;
-    namespace.set_arena(ctx, "pm_dc_transforms", &sketch_inventory.transforms)?;
-    namespace.set_arena(ctx, "pm_dc_directions", &sketch_inventory.directions)?;
     namespace.set_arena(
         ctx,
-        "pm_dc_sketch_constraints",
+        arena::PM_DC_SKETCH_ENTITIES,
+        &sketch_inventory.entities,
+    )?;
+    namespace.set_arena(ctx, arena::PM_DC_TRANSFORMS, &sketch_inventory.transforms)?;
+    namespace.set_arena(ctx, arena::PM_DC_DIRECTIONS, &sketch_inventory.directions)?;
+    namespace.set_arena(
+        ctx,
+        arena::PM_DC_SKETCH_CONSTRAINTS,
         &sketch_inventory.constraints,
     )?;
-    namespace.set_arena(ctx, "sketch_record_issues", &sketch_inventory.issues)?;
+    namespace.set_arena(ctx, arena::SKETCH_RECORD_ISSUES, &sketch_inventory.issues)?;
     let pattern_operands = feature_inventory.pattern_operands.native_records()?;
     if !pattern_operands.is_empty() {
-        namespace.set_arena(ctx, "pm_dc_pattern_operands", &pattern_operands)?;
+        namespace.set_arena(ctx, arena::PM_DC_PATTERN_OPERANDS, &pattern_operands)?;
     }
-    namespace.set_arena(ctx, "pm_dc_features", &feature_inventory.features)?;
+    namespace.set_arena(ctx, arena::PM_DC_FEATURES, &feature_inventory.features)?;
     namespace.set_arena(
         ctx,
-        "pm_dc_pattern_features",
+        arena::PM_DC_PATTERN_FEATURES,
         &feature_inventory.pattern_features,
     )?;
     namespace.set_arena(
         ctx,
-        "pm_dc_feature_terminators",
+        arena::PM_DC_FEATURE_TERMINATORS,
         &feature_inventory.terminators,
     )?;
     namespace.set_arena(
         ctx,
-        "pm_dc_feature_properties",
+        arena::PM_DC_FEATURE_PROPERTIES,
         &feature_inventory.properties,
     )?;
     namespace.set_arena(
         ctx,
-        "pm_dc_feature_dimensions",
+        arena::PM_DC_FEATURE_DIMENSIONS,
         &feature_inventory.dimensions,
     )?;
-    namespace.set_arena(ctx, "pm_dc_feature_labels", &feature_inventory.labels)?;
+    namespace.set_arena(ctx, arena::PM_DC_FEATURE_LABELS, &feature_inventory.labels)?;
     if !feature_inventory.thread_definitions.is_empty() {
         namespace.set_arena(
             ctx,
-            "pm_dc_thread_definitions",
+            arena::PM_DC_THREAD_DEFINITIONS,
             &feature_inventory.thread_definitions,
         )?;
     }
     if !feature_inventory.sheet_metal_unfold_rules.is_empty() {
         namespace.set_arena(
             ctx,
-            "pm_app_sheet_metal_unfold_rules",
+            arena::PM_APP_SHEET_METAL_UNFOLD_RULES,
             &feature_inventory.sheet_metal_unfold_rules,
         )?;
     }
     if !feature_inventory.sheet_metal_unfold_selections.is_empty() {
         namespace.set_arena(
             ctx,
-            "pm_app_sheet_metal_unfold_selections",
+            arena::PM_APP_SHEET_METAL_UNFOLD_SELECTIONS,
             &feature_inventory.sheet_metal_unfold_selections,
         )?;
     }
     if !feature_inventory.sheet_metal_styles.is_empty() {
         namespace.set_arena(
             ctx,
-            "pm_dc_sheet_metal_styles",
+            arena::PM_DC_SHEET_METAL_STYLES,
             &feature_inventory.sheet_metal_styles,
         )?;
     }
     if !feature_inventory.sheet_metal_flanges.is_empty() {
         namespace.set_arena(
             ctx,
-            "pm_dc_sheet_metal_flanges",
+            arena::PM_DC_SHEET_METAL_FLANGES,
             &feature_inventory.sheet_metal_flanges,
         )?;
     }
     if !feature_inventory.sheet_metal_faces.is_empty() {
         namespace.set_arena(
             ctx,
-            "pm_dc_sheet_metal_faces",
+            arena::PM_DC_SHEET_METAL_FACES,
             &feature_inventory.sheet_metal_faces,
         )?;
     }
     namespace.set_arena(
         ctx,
-        "pm_dc_entity_style_links",
+        arena::PM_DC_ENTITY_STYLE_LINKS,
         &feature_inventory.entity_style_links,
     )?;
     namespace.set_arena(
         ctx,
-        "pm_dc_kernel_entity_links",
+        arena::PM_DC_KERNEL_ENTITY_LINKS,
         &feature_inventory.kernel_entity_links,
     )?;
-    namespace.set_arena(ctx, "pm_dc_work_planes", &feature_inventory.work_planes)?;
-    namespace.set_arena(ctx, "feature_record_issues", &feature_inventory.issues)?;
-    namespace.set_arena(ctx, "segment_pairs", &segment_pairs)?;
-    namespace.set_arena(ctx, "segment_meta", &segment_meta)?;
-    namespace.set_arena(ctx, "meta_sections", &meta_sections)?;
-    namespace.set_arena(ctx, "meta_types", &meta_types)?;
-    namespace.set_arena(ctx, "segment_meta_issues", &segment_meta_issues)?;
-    namespace.set_arena(ctx, "segment_bulk", &segment_bulk)?;
-    namespace.set_arena(ctx, "rse_records", &rse_records)?;
-    namespace.set_arena(ctx, "segment_bulk_issues", &segment_bulk_issues)?;
-    namespace.set_arena(ctx, "unpaired_segments", &unpaired_segments)?;
-    namespace.set_arena(ctx, "active_carrier", std::slice::from_ref(&active_carrier))?;
+    namespace.set_arena(
+        ctx,
+        arena::PM_DC_WORK_PLANES,
+        &feature_inventory.work_planes,
+    )?;
+    namespace.set_arena(ctx, arena::FEATURE_RECORD_ISSUES, &feature_inventory.issues)?;
+    namespace.set_arena(ctx, arena::SEGMENT_PAIRS, &segment_pairs)?;
+    namespace.set_arena(ctx, arena::SEGMENT_META, &segment_meta)?;
+    namespace.set_arena(ctx, arena::META_SECTIONS, &meta_sections)?;
+    namespace.set_arena(ctx, arena::META_TYPES, &meta_types)?;
+    namespace.set_arena(ctx, arena::SEGMENT_META_ISSUES, &segment_meta_issues)?;
+    namespace.set_arena(ctx, arena::SEGMENT_BULK, &segment_bulk)?;
+    namespace.set_arena(ctx, arena::RSE_RECORDS, &rse_records)?;
+    namespace.set_arena(ctx, arena::SEGMENT_BULK_ISSUES, &segment_bulk_issues)?;
+    namespace.set_arena(ctx, arena::UNPAIRED_SEGMENTS, &unpaired_segments)?;
+    namespace.set_arena(
+        ctx,
+        arena::ACTIVE_CARRIER,
+        std::slice::from_ref(&active_carrier),
+    )?;
 
     drawing_inventory.write(ctx, namespace)?;
     let unread_streams: Vec<_> = container.streams.damaged().collect();
@@ -1114,7 +1145,7 @@ fn decode_container<'a>(
     if !composite_links.is_empty() {
         ir.native
             .own_mut(token)
-            .set_arena(ctx, "composite_member_links", &composite_links)?;
+            .set_arena(ctx, arena::COMPOSITE_MEMBER_LINKS, &composite_links)?;
     }
     let mut joined = HashMap::new();
     if delivered >= DecodeDepth::Geometry {
@@ -1148,7 +1179,7 @@ fn decode_container<'a>(
         if !links.is_empty() {
             ir.native
                 .own_mut(token)
-                .set_arena(ctx, "body_wrapper_links", &links)?;
+                .set_arena(ctx, arena::BODY_WRAPPER_LINKS, &links)?;
         }
         if let Some(outside) = crate::feature::body_selection::bodies_outside_final_solid(
             &ir.geometry,
@@ -1179,7 +1210,7 @@ fn decode_container<'a>(
                 if !history.records.is_empty() {
                     ir.native.own_mut(token).set_arena(
                         ctx,
-                        "feature_history_states",
+                        arena::FEATURE_HISTORY_STATES,
                         &history.records,
                     )?;
                 }
@@ -1913,19 +1944,22 @@ fn decode_container<'a>(
             unresolved.sketch_rounded_lines,
         ));
         losses.extend(InventorLossCode::AssemblySketchFaceNative.counted(unresolved.assembly_face_sketches, |count| format!(
-                "Retained {} Inventor assembly sketch record(s) with {} sketch entity record(s) and {} sketch constraint record(s) as native records: a face-placement record names each sketch's transform, so the sketch sits on a face of a body, and the join from that face to a transferred occurrence is not established.",
-                count,
-                unresolved.assembly_face_entities,
-                unresolved.assembly_face_constraints
+                "{count} Inventor assembly sketch(es) sit on a face of a component. Each is stated at its own stored frame, which was not checked against the face. The face and its component are not stated: the face-placement record stays native."
+            )));
+        losses.extend(InventorLossCode::AssemblySketchFaceUnresolved.counted(unresolved.assembly_face_unresolved, |count| format!(
+                "{count} Inventor face-placement record(s) name no transform of a sketch record of their segment. Each stays native, and the sketch that it places is not known."
             )));
         losses.extend(crate::sketch::point_tail::paired_association_loss(
             unresolved.paired_associations,
         ));
-        losses.extend(crate::sketch::curve::native_losses_of(
-            &sketch_inventory,
+        losses.extend(crate::sketch::curve::losses_from_summary(
+            &unresolved.native_curve_summary,
+            &sketch_inventory.entities,
             (delivered >= DecodeDepth::Design).then_some(&unresolved.stated_sketch_records),
         ));
-        losses.extend(crate::sketch::curve::relation_losses(&sketch_inventory));
+        losses.extend(crate::sketch::curve::midpoint_loss(
+            unresolved.native_midpoints,
+        ));
         losses.extend(crate::sketch::curve::member_losses(
             &sketch_inventory,
             &container.rse,
@@ -2010,6 +2044,12 @@ fn decode_container<'a>(
                         conflicting_physical_materials.len(),
                         conflicting_physical_materials.join(", ")
                     )));
+                }
+                for issue in material_density_issues {
+                    losses.push(InventorLossCode::MaterialDensityUnitUnrecognized.note(issue));
+                }
+                for conflict in &protein_definitions.conflicts {
+                    losses.push(InventorLossCode::MaterialCatalogConflict.note(conflict.clone()));
                 }
                 losses.extend(
                     material_catalog
@@ -2766,14 +2806,16 @@ struct UnresolvedDesign {
     sketch_carrier_conflicts: usize,
     sketch_degenerate_lines: usize,
     sketch_rounded_lines: usize,
-    /// Assembly sketches a face-placement record names, with their entities
-    /// and constraints; they stay native (AS-05).
+    /// Assembly sketches a face-placement record names. The face stays native
+    /// (AS-05).
     assembly_face_sketches: usize,
-    assembly_face_entities: usize,
-    assembly_face_constraints: usize,
+    /// Face-placement records that name no transform of a sketch record.
+    assembly_face_unresolved: usize,
     paired_associations: usize,
     native_spline_points: usize,
+    native_midpoints: usize,
     stated_sketch_records: std::collections::HashSet<String>,
+    native_curve_summary: crate::sketch::curve::NativeCurveSummary,
     projected_text_members: Vec<(String, u32)>,
     projected_text_count: usize,
     extrusion_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -2839,8 +2881,9 @@ fn project_design(
         &mut admitted_entities,
     )?;
     let mut sketches = crate::sketch::project(ctx, sketch, &parameters.reads)?;
-    crate::sketch::exclude_face_placed(&mut sketches, sketch, &designs.assembly.face_placements)?;
     crate::sketch::block::attach_folders(&mut sketches, sketch, &feature.labels);
+    let face_placed =
+        crate::sketch::face_placed(&sketches.reads, sketch, &designs.assembly.face_placements);
     let profile_bodies = crate::feature::profile::decode_profile_bodies(ctx, rse)?;
     let features = crate::feature::project(
         ctx,
@@ -2898,12 +2941,13 @@ fn project_design(
             sketch_carrier_conflicts: sketches.native_carrier_conflicts,
             sketch_degenerate_lines: sketches.native_degenerate_lines,
             sketch_rounded_lines: sketches.native_rounded_lines,
-            assembly_face_sketches: sketches.assembly_face_sketches,
-            assembly_face_entities: sketches.assembly_face_entities,
-            assembly_face_constraints: sketches.assembly_face_constraints,
+            assembly_face_sketches: face_placed.sketches,
+            assembly_face_unresolved: face_placed.unresolved,
             paired_associations: sketches.unprojected_paired,
             native_spline_points: sketches.native_spline_points,
+            native_midpoints: sketches.native_midpoints,
             stated_sketch_records: std::mem::take(&mut sketches.stated_records),
+            native_curve_summary: std::mem::take(&mut sketches.native_curve_summary),
             projected_text_members: sketches.reads.projected_text_members.clone(),
             projected_text_count: sketches.reads.texts.len(),
             extrusion_losses: features.extrusion_losses,
@@ -4071,21 +4115,23 @@ impl MetadataProjection {
             return Ok(());
         }
         let (slot, conflict) = match (fmtid, property.id) {
-            (&FMTID_INVENTOR_SUMMARY | &SUMMARY_INFORMATION, 2) => {
+            (&FMTID_INVENTOR_SUMMARY | &SUMMARY_INFORMATION, PID_TITLE) => {
                 (&mut self.title, CONFLICT_TITLE)
             }
-            (&FMTID_INVENTOR_SUMMARY | &SUMMARY_INFORMATION, 4) => {
+            (&FMTID_INVENTOR_SUMMARY | &SUMMARY_INFORMATION, PID_AUTHOR) => {
                 (&mut self.author, CONFLICT_AUTHOR)
             }
-            (&FMTID_DOCUMENT_SUMMARY | &DOCUMENT_SUMMARY_INFORMATION, 2) => {
+            (&FMTID_DOCUMENT_SUMMARY | &DOCUMENT_SUMMARY_INFORMATION, PID_CATEGORY) => {
                 (&mut self.category, CONFLICT_CATEGORY)
             }
             (&FMTID_DESIGN_TRACKING, 5) => (&mut self.part_number, CONFLICT_PART_NUMBER),
             (&FMTID_DESIGN_TRACKING, 29) => (&mut self.description, CONFLICT_DESCRIPTION),
             _ => {
                 let extra_slot = match (fmtid, property.id) {
-                    (&FMTID_INVENTOR_SUMMARY | &SUMMARY_INFORMATION, 9) => Some(&mut self.revision),
-                    (&FMTID_INVENTOR_SUMMARY | &SUMMARY_INFORMATION, 18) => {
+                    (&FMTID_INVENTOR_SUMMARY | &SUMMARY_INFORMATION, PID_REVISION_NUMBER) => {
+                        Some(&mut self.revision)
+                    }
+                    (&FMTID_INVENTOR_SUMMARY | &SUMMARY_INFORMATION, PID_APP_NAME) => {
                         Some(&mut self.creating_application)
                     }
                     (&FMTID_DESIGN_TRACKING, 7) => Some(&mut self.project),
@@ -4391,7 +4437,7 @@ fn property_value_kind(value: &PropertyValue<'_>) -> PropertyValueKind {
 }
 
 fn is_preview(fmtid: &[u8; 16], property_id: u32, name: Option<&str>) -> bool {
-    if fmtid == &SUMMARY_INFORMATION && property_id == 17 {
+    if fmtid == &SUMMARY_INFORMATION && property_id == PID_THUMBNAIL {
         return true;
     }
     name.is_some_and(|name| {

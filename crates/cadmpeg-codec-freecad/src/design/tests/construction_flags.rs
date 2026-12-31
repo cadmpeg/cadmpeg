@@ -22,10 +22,11 @@ fn construction_geometry_is_read_from_the_element_or_the_mode_flags() {
         line(blocked, ""),
         line(construction, r#"<Construction value="0"/>"#),
         line(ordinary, r#"<Construction value="1"/>"#),
+        line(ordinary, r#"<Construction value="false"/>"#),
     ]
     .concat();
     let document = format!(
-        r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="1"><Object type="Sketcher::SketchObject" name="Sketch" id="1"/></Objects><ObjectData Count="1"><Object name="Sketch"><Properties Count="1"><Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="5">{geometry}</GeometryList></Property></Properties></Object></ObjectData></Document>"#
+        r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="1"><Object type="Sketcher::SketchObject" name="Sketch" id="1"/></Objects><ObjectData Count="1"><Object name="Sketch"><Properties Count="1"><Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="6">{geometry}</GeometryList></Property></Properties></Object></ObjectData></Document>"#
     );
     let result = FcstdCodec
         .decode(
@@ -40,5 +41,5 @@ fn construction_geometry_is_read_from_the_element_or_the_mode_flags() {
         .iter()
         .map(|entity| entity.construction)
         .collect();
-    assert_eq!(stated, [false, true, false, false, true].map(Some));
+    assert_eq!(stated, [false, true, false, false, true, false].map(Some));
 }

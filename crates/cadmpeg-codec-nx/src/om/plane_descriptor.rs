@@ -60,11 +60,12 @@ impl PlaneDescriptor {
     ) -> Result<Self, &'static str> {
         let mut bytes = identity.as_bytes().to_vec();
         bytes.extend_from_slice(suffix);
-        let descriptor = Self::read(&bytes)
-            .ok_or("identity/suffix must form a forty-byte datum-plane descriptor")?;
-        if descriptor.identity() != identity {
-            return Err("identity disagrees with descriptor delimiter");
-        }
+        let descriptor = super::check_wire(
+            Self::read(&bytes),
+            |descriptor| descriptor.identity() == identity,
+            "identity/suffix must form a forty-byte datum-plane descriptor",
+            "identity disagrees with descriptor delimiter",
+        )?;
         if descriptor.schema_index() != schema_index {
             return Err("schema_index disagrees with suffix");
         }

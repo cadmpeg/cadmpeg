@@ -407,6 +407,38 @@ fn a_pin_between_two_walls_is_a_pin_in_a_slot_of_the_part_with_the_walls() {
 }
 
 #[test]
+fn a_slot_that_is_not_square_to_its_pin_has_a_square_frame() {
+    // Each mate holds within 0.0001 radians.
+    let tilted = [8e-5, 0.0, 1.0];
+    for (seat, axis) in [(tilted, Z), (Z, tilted)] {
+        let mut ir = pair();
+        let floor = Plane(PIN, seat);
+        mate(&mut ir, "seat", coincident(), [("a", floor), ("b", floor)]);
+        let walls = [2.0, 8.0].map(|y| connector(&ir, "a", Plane([PIN[0], y, PIN[2]], Y)));
+        let width = JointKind::Width {
+            pair: Box::new(walls),
+            mode: None,
+        };
+        let walls = connector(&ir, "a", Round([PIN[0], 2.0, PIN[2]], Y));
+        let joint = Joint::new([walls, connector(&ir, "b", Round(PIN, axis))], width);
+        relate(
+            &mut ir,
+            "",
+            "width",
+            FeatureOperation::Joint(Box::new(joint)),
+        );
+        complete(&mut ir, Some(1000.0));
+        let found = found(&ir);
+        let [joint] = found.as_slice() else {
+            panic!("one joint");
+        };
+        assert!(matches!(joint.motion, JointMotion::PinSlot { .. }));
+        let [x, _, z] = joint.frame.linear_columns();
+        assert!(x.get().dot(z.get()).abs() < 1e-12);
+    }
+}
+
+#[test]
 fn a_round_face_on_a_plane_with_two_ends_held_slides_along_the_plane() {
     let floor = Plane([0.0, 0.0, 1.0], Z);
     let end = Plane(PIN, X);

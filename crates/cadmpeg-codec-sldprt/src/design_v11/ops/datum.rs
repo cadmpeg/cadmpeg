@@ -208,7 +208,10 @@ pub(super) fn read(mut reader: Reader<'_>) -> Option<FeatureOperation> {
 /// relations, where the archive walk read them and each names an entity.
 fn placing(reader: &mut Reader<'_>, references: &[WalkedPlaneReference]) -> Vec<ConstructionInput> {
     let named = references.iter().map(|reference| {
-        let entity = reader.vertex_entity(reference.entity.as_ref()?, None)?;
+        let entity = match (&reference.entity, &reference.line) {
+            (None, Some(line)) => reader.sketch_line(line)?,
+            (entity, _) => reader.vertex_entity(entity.as_ref()?, None)?,
+        };
         Some((reference.relation?, entity))
     });
     let Some(named) = named.collect::<Option<Vec<_>>>() else {
@@ -226,6 +229,12 @@ fn placing(reader: &mut Reader<'_>, references: &[WalkedPlaneReference]) -> Vec<
             PlaneRelation::Parallel => (Relation::Parallel, None),
             PlaneRelation::Perpendicular => (Relation::Perpendicular, None),
             PlaneRelation::Tangent => (Relation::Tangent, None),
+            PlaneRelation::DimensionAngle => {
+                let Some(angle) = reader.named_size("D1", &ANGLE, Angle::new) else {
+                    return Vec::new();
+                };
+                (Relation::Angle, Some(ScalarDimension::Angle(angle)))
+            }
             PlaneRelation::Angle(angle) => {
                 let Some(angle) = plane_angle(reader, angle) else {
                     return Vec::new();

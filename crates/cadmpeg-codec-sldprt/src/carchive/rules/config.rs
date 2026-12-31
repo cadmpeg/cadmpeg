@@ -7,7 +7,7 @@
 use super::super::reader::{bad, Reader, Res, Stop, V};
 use super::feature::{f64s, feature, isblob, isclass, named, objat, skip_counted_ptrs};
 use crate::declaration::{declaration_at, Declaration};
-use crate::framed_string::{text_range, MARKER as STRING_MARKER};
+use cadmpeg_core::mfc_string::{text_range, MARKER as STRING_MARKER};
 
 /// The first `swVersion` whose marker block writes a leading u32.
 const MARKER_COUNTED_SINCE: u32 = 12_000;
@@ -120,10 +120,7 @@ pub(crate) fn part(r: &mut Reader<'_>) -> Res<V> {
     let part_version = r.u32()?;
     let head = named(r)?;
     if r.u32()? != 0 {
-        let folders = r.u16()?;
-        for _ in 0..folders {
-            r.ptr(None)?;
-        }
+        super::feature::skip_counted_ptrs(r, u16::MAX, "part folder count")?;
         if !isclass(r, r.p, &["moVisualProperties_c"])? {
             if let Some(at) = (0..FOLDER_TAIL_REACH)
                 .filter_map(|k| r.p.checked_add(k))
@@ -471,7 +468,7 @@ pub(crate) fn visual_body(r: &mut Reader<'_>) -> Res<V> {
             let lead_at = r.p.checked_add(12).filter(|&at| at < r.len());
             if lead_at.is_none_or(|lead_at| {
                 r.eq(lead_at, &STRING_MARKER)
-                    || crate::framed_string::text_range(r.b, lead_at)
+                    || cadmpeg_core::mfc_string::text_range(r.b, lead_at)
                         .is_some_and(|lead| lead.end >= r.len() || r.eq(lead.end, &STRING_MARKER))
             }) {
                 Stop::End(r.p)
@@ -631,10 +628,13 @@ fn appearance(r: &mut Reader<'_>, unpadded: bool) -> Res<()> {
     if r.u32()? != 0 {
         visual_body(r)?;
     }
-    r.st.reference.unpadded_face = unpadded;
-    let face = r.ptr(None);
-    r.st.reference.unpadded_face = false;
-    face?;
+    super::with_flag(
+        r,
+        |st| st.reference.unpadded_face,
+        |st, v| st.reference.unpadded_face = v,
+        unpadded,
+        |r| r.ptr(None),
+    )?;
     r.u32()?;
     r.ptr(None)?;
     r.skip(12);
@@ -1272,11 +1272,13 @@ fn token(r: &mut Reader<'_>) -> Res<()> {
             return Ok(());
         }
     }
-    r.cstring()?;
-    if r.eq(r.p, &STRING_MARKER) {
+    // A variable's value string stands before its name.
+    if cadmpeg_core::mfc_string::text_range(r.b, r.p)
+        .is_some_and(|value| r.eq(value.end, &STRING_MARKER))
+    {
         r.cstring()?;
     }
-    r.skip(crate::layout::equation_token_words::LEN);
+    wordtoken(r)?;
     Ok(())
 }
 
@@ -1286,7 +1288,7 @@ pub(crate) fn wordtoken(r: &mut Reader<'_>) -> Res<V> {
     let (range, _, end) = crate::equation::token_body_at(r.b, r.p).ok_or_else(|| {
         if r.p >= r.len()
             || r.eq(r.p, &STRING_MARKER)
-            || crate::framed_string::text_range(r.b, r.p).is_some()
+            || cadmpeg_core::mfc_string::text_range(r.b, r.p).is_some()
         {
             Stop::End(r.p)
         } else {
@@ -1438,15 +1440,24 @@ pub(crate) fn form_tool(r: &mut Reader<'_>) -> Res<V> {
     }
     let root = r.counter;
     r.bump_counter()?;
+    let prev_root = r.st.part.root;
+    let prev_header = r.st.part.header;
     r.st.part.root = Some(root);
     r.st.part.header = true;
-    let word = r.u32()?;
-    let header = r.ptr(Some(&["moHeader_c"]))?;
-    Ok(V::map([
-        ("root", V::from(root)),
-        ("word", V::from(word)),
-        ("header", V::from(header)),
-    ]))
+    let result = (|| {
+        let word = r.u32()?;
+        let header = r.ptr(Some(&["moHeader_c"]))?;
+        Ok(V::map([
+            ("root", V::from(root)),
+            ("word", V::from(word)),
+            ("header", V::from(header)),
+        ]))
+    })();
+    if result.is_err() {
+        r.st.part.root = prev_root;
+        r.st.part.header = prev_header;
+    }
+    result
 }
 
 const FAVORITE_ITEMS: u16 = 4096;
@@ -1492,13 +1503,7 @@ pub(crate) fn selset(r: &mut Reader<'_>) -> Res<V> {
     r.cstring()?;
     r.expect_bytes(&[0xff; 4], "selection set -1")?;
     let name = r.cstring()?;
-    let k = r.u16()?;
-    if k > FAVORITE_ITEMS {
-        return Err(bad("selection set item count"));
-    }
-    for _ in 0..k {
-        r.ptr(None)?;
-    }
+    skip_counted_ptrs(r, FAVORITE_ITEMS, "selection set item count")?;
     Ok(V::from(name))
 }
 

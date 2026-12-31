@@ -669,10 +669,6 @@ fn classless_dimension_schema_class(feature: &crate::records::Feature) -> Option
         && feature
             .parameters
             .get("D2")
-            .filter(|value| {
-                let value = value.trim();
-                value.ends_with("deg") || value.ends_with('°') || value.ends_with("rad")
-            })
             .and_then(|value| crate::history::literals::parse_angle_rad(value))
             .is_some_and(|angle| angle.get() > 0.0 && angle.get() < std::f64::consts::PI)
     {
@@ -688,7 +684,8 @@ fn cosmetic_thread_parameter_shape(feature: &crate::records::Feature) -> bool {
             .keys()
             .all(|name| matches!(name.as_str(), "D1" | "D2"))
         && feature.parameters.get("D2").is_some_and(|expression| {
-            crate::history::literals::strip_diameter_modifier(expression).is_some()
+            crate::history::literals::dimension_display(expression)
+                == Some(crate::design_read::parameters::DimensionDisplay::Diameter)
         })
 }
 

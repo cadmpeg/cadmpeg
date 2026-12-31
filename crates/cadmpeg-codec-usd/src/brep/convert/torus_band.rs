@@ -12,9 +12,9 @@
 
 use std::f64::consts::TAU;
 
-use cadmpeg_ir::geometry::periods::{band_above, ring_band, RingBand};
+use cadmpeg_ir::geometry::periods::{band_above, ring_band, RingBand, RING_BAND_SLACK};
 
-use super::{periodic_span, whole_turns, Brep, LoopTrace, Turns, FULL_TURN};
+use super::{periodic_span, whole_turns, Brep, LoopTrace, Turns};
 use crate::brep::{AnalyticSurface, SurfaceKind};
 
 pub(super) fn tube_band(
@@ -56,7 +56,7 @@ pub(super) fn tube_band(
         [middle(first), middle(second)],
         [above(first), above(second)],
         TAU,
-        FULL_TURN * TAU,
+        RING_BAND_SLACK,
     ) else {
         return undecided("both loops have the face on the same side");
     };

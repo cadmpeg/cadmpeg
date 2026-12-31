@@ -10,7 +10,7 @@ use super::{
     SurfacePrototypeRecord, SurfaceRow, EPS_INLINE_WITNESS,
 };
 use crate::scalar::revolution_frames;
-use crate::vecmath::dot;
+use crate::vecmath::{dot, local_system_columns};
 use crate::{psb, scalar};
 
 const EPS_ROTATION_DOT_ROUNDOFF: f64 = 8.0 * f64::EPSILON;
@@ -116,13 +116,10 @@ fn bounded_frame(
     radius: f64,
 ) -> Option<PositionalCylinderFrame> {
     super::angular_interval_valid(envelope.bounds[0]).then_some(())?;
-    let m = slots.get();
-    let columns = [[m[0], m[3], m[6]], [m[1], m[4], m[7]], [m[2], m[5], m[8]]];
+    let [reference, second, axis, origin] = local_system_columns(slots.get());
+    let columns = [reference, second, axis];
     (dot(columns[0], columns[1]) == 0.0 && dot(columns[0], columns[2]) == 0.0).then_some(())?;
     (dot(columns[1], columns[2]).abs() <= EPS_ROTATION_DOT_ROUNDOFF).then_some(())?;
-    let origin = [m[9], m[10], m[11]];
-    let axis = [m[2], m[5], m[8]];
-    let reference = [m[0], m[3], m[6]];
     let mut frame = PositionalCylinderFrame::new(
         origin,
         axis,
@@ -307,7 +304,8 @@ pub(super) fn named_frame(
     let envelope = envelope(&parameter.body, cache)?;
     (envelope.end == parameter.body.len()).then_some(())?;
     let (_, own) = super::row_spans(row, rows, frames)?;
-    let prototype = crate::uniqueness::exactly_one(super::cylinder_prototypes_in(prototypes, own))?;
+    let prototype =
+        cadmpeg_core::decode::exactly_one(super::cylinder_prototypes_in(prototypes, own))?;
     let field = prototype.field("local_sys")?;
     let body = field.body.strip_prefix(&psb::token::LOCAL_SYSTEM_PREFIX)?;
     let decoded = revolution_frames::cylinder_prefix(body, cache)?;

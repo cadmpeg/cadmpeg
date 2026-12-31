@@ -116,7 +116,8 @@ impl std::fmt::Display for Unread {
             Self::NoMarkRecord => write!(f, "the feature stream holds no {MARK_CLASS} record"),
             Self::AfterLastFeature { current, last } => write!(
                 f,
-                "current mark {current} follows the last feature mark {last} on the main line"
+                "current mark {current} follows the last feature mark {last} on the main line, and an \
+                 earlier feature names a mark off that line"
             ),
             Self::NoFeatureMark { current } => {
                 write!(f, "current mark {current} is the mark of no feature")
@@ -459,17 +460,8 @@ fn mark_records(stream: &[u8], index: u32) -> Vec<MarkRecord> {
     let Some(body) = stream.get(RESOLVED_FEATURES_HEAD..) else {
         return Vec::new();
     };
-    let finder = memchr::memmem::Finder::new(tag.as_slice());
     let mut out = Vec::new();
-    let mut cursor = 0_usize;
-    while let Some(rel) = body.get(cursor..).and_then(|rest| finder.find(rest)) {
-        let Some(offset) = cursor.checked_add(rel) else {
-            break;
-        };
-        let Some(next_cursor) = offset.checked_add(1) else {
-            break;
-        };
-        cursor = next_cursor;
+    for offset in crate::word::matching_offsets(body, tag.as_slice(), 0..body.len(), |_| true) {
         let Some(at) = RESOLVED_FEATURES_HEAD
             .checked_add(offset)
             .and_then(|start| start.checked_add(tag.len()))
@@ -513,6 +505,13 @@ fn join(chain: &MarkChain, records: &[MarkRecord], owners: &[MarkOwner]) -> Read
         };
     }
     let Some(index) = records.iter().rposition(|record| record.mark == current) else {
+        // The current state derives from each recorded state, so each recorded feature is built.
+        if records.iter().all(|record| main.contains(&record.mark)) {
+            return match holder(&last) {
+                Some(last) => Reading::End { last, recorded },
+                None => Reading::Unread(Unread::HolderUnresolved { current }),
+            };
+        }
         return Reading::Unread(if main.contains(&last.mark) {
             Unread::AfterLastFeature {
                 current,

@@ -3,11 +3,10 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::design::geometry::arrangement_regions_matching_member_rings;
 use crate::design::geometry::profile_notes::ProfileNotes;
-use crate::design::geometry::{arrangement_regions_matching_member_rings, ProfileGeometryWork};
 use crate::design::profiles::{SketchProfileBoundaryUse, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeometry};
-use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveLoop;
@@ -176,25 +175,25 @@ pub(super) fn initial_boundary_regions(
     named: &[SketchEntityId],
     stored: &[DesignProfileCurveLoop],
     rings: &[Vec<SketchEntityUse>],
-    tolerance: f64,
-    ctx: &DecodeContext<'_>,
+    scoped: super::ScopedExtrudeProfileResolution<'_>,
 ) -> Result<Option<(Vec<SketchProfileRegion>, bool)>, CodecError> {
     let entities = sketch_entities
         .iter()
         .filter(|entity| entity.sketch == sketch.id && named.contains(entity.id()))
         .cloned()
         .collect::<Vec<_>>();
-    let work = ProfileGeometryWork::new();
-    let Some(initial) = arrangement_regions_matching_member_rings(
+    let work = scoped.profile_work.with_isolated_flags();
+    let initial = arrangement_regions_matching_member_rings(
         sketch,
         &entities,
         rings,
         &HashSet::new(),
-        tolerance,
+        scoped.linear_tolerance,
         &work,
-        ctx,
-    )?
-    else {
+        scoped.ctx,
+    )?;
+    scoped.profile_work.note_skips_of(&work);
+    let Some(initial) = initial else {
         return Ok(None);
     };
     if initial.assumptions != ProfileNotes::NONE

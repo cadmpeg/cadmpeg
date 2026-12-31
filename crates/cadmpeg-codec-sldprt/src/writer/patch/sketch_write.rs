@@ -179,48 +179,34 @@ pub(super) fn patch_line_profile(
         }
         Ok::<_, cadmpeg_core::CodecError>(())
     })?;
-    edits.ranges.sort_unstable_by_key(|(span, _)| span.start);
-    let mut end = 0;
-    for (span, _) in &edits.ranges {
-        if span.start < end || lane.native_payload.get(span.clone()).is_none() {
-            return Err(cadmpeg_core::CodecError::malformed(
-                "SLDPRT sketch stream ranges overlap or leave their lane",
-            ));
-        }
-        end = span.end;
-    }
     let payload = &mut lane.native_payload;
+    let cap = edits
+        .sizes
+        .len()
+        .checked_add(edits.ranges.len())
+        .ok_or_else(|| cadmpeg_core::CodecError::malformed("SLDPRT sketch edit count overflows"))?;
+    let mut splices = Vec::with_capacity(cap);
     for (at, size) in edits.sizes {
         let end = at.checked_add(4).ok_or_else(|| {
-            cadmpeg_core::CodecError::malformed("SLDPRT sketch frame size offset overflow")
+            cadmpeg_core::CodecError::malformed("SLDPRT sketch stream size field leaves its lane")
         })?;
-        let slot = payload.get_mut(at..end).ok_or_else(|| {
-            cadmpeg_core::CodecError::malformed("SLDPRT sketch frame size is missing")
-        })?;
-        slot.copy_from_slice(&size.to_le_bytes());
+        splices.push(cadmpeg_core::bytes::Splice {
+            range: at..end,
+            with: std::borrow::Cow::Owned(size.to_le_bytes().to_vec()),
+        });
     }
-    if edits
-        .ranges
-        .iter()
-        .all(|(span, bytes)| span.len() == bytes.len())
-    {
-        for (span, bytes) in edits.ranges {
-            payload[span].copy_from_slice(&bytes);
-        }
-    } else if edits.ranges.len() == 1 {
-        for (span, bytes) in edits.ranges {
-            payload.splice(span, bytes);
-        }
-    } else {
-        let mut rebuilt = Vec::with_capacity(payload.len());
-        let mut start = 0;
-        for (span, bytes) in edits.ranges {
-            rebuilt.extend_from_slice(&payload[start..span.start]);
-            rebuilt.extend_from_slice(&bytes);
-            start = span.end;
-        }
-        rebuilt.extend_from_slice(&payload[start..]);
-        **payload = rebuilt;
+    for (range, bytes) in edits.ranges {
+        splices.push(cadmpeg_core::bytes::Splice {
+            range,
+            with: std::borrow::Cow::Owned(bytes),
+        });
+    }
+    if !splices.is_empty() {
+        **payload = cadmpeg_core::bytes::splice(payload, &mut splices).map_err(|_| {
+            cadmpeg_core::CodecError::malformed(
+                "SLDPRT sketch stream ranges overlap or leave their lane",
+            )
+        })?;
     }
     Ok(())
 }
