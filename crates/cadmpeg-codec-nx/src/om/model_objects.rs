@@ -28,8 +28,9 @@ use super::sketch_constraints::{
 };
 
 const OM_SECTION_TAIL_MAGIC: [u8; 4] = [0xc0, 0xd1, 0xf1, 0xed];
-const OM_OBJECT_BASE_OFFSET: usize = 15;
-const EXPRESSION_OBJECT_BASE_OFFSET: usize = 14;
+/// The byte of a section from which it counts the places of its objects: the
+/// `OM` marker.
+pub(super) const OBJECT_BASE: usize = 12;
 
 const SKETCH_NEW_SKETCH_MARKER: [u8; 4] = [0xcc, 0x01, 0x0a, 0x01];
 const SKETCH_MATRIX_MARKER: [u8; 5] = [0xe0, 0x40, 0x01, 0x00, 0x61];
@@ -170,9 +171,6 @@ pub(super) fn read_compact_u15(bytes: &[u8], at: &mut usize) -> Option<u16> {
 }
 
 /// Indexed object table of an NX `model` OM section.
-///
-/// Object offsets are relative to `section_start + 15` (immediately following
-/// the 15-byte `OM` prefix).
 #[derive(Debug)]
 pub(crate) struct ModelObjectTable<'a>(super::index_table::FixedObjectTable<'a>);
 
@@ -183,7 +181,7 @@ impl<'a> ModelObjectTable<'a> {
         super::index_table::FixedObjectTable::parse(
             span.bytes,
             span.file_offset,
-            OM_OBJECT_BASE_OFFSET,
+            OBJECT_BASE,
             16,
             false,
         )
@@ -211,9 +209,8 @@ impl<'a> ModelObjectTable<'a> {
 
 /// Indexed object table of an NX `expressions` OM section (`UGS::EXP_expression`).
 ///
-/// Expression sections store `count` offsets (without a trailing sentinel
-/// offset) and shift object starts by one byte relative to `model` sections
-/// (`section_start + 14`).
+/// Every object of the section has an object ID, so the table holds `count`
+/// offsets.
 #[derive(Debug)]
 pub(crate) struct ExpressionObjectTable<'a>(super::index_table::FixedObjectTable<'a>);
 
@@ -224,7 +221,7 @@ impl<'a> ExpressionObjectTable<'a> {
         super::index_table::FixedObjectTable::parse(
             span.bytes,
             span.file_offset,
-            EXPRESSION_OBJECT_BASE_OFFSET,
+            OBJECT_BASE,
             12,
             true,
         )
@@ -235,27 +232,25 @@ impl<'a> ExpressionObjectTable<'a> {
         self.0.index_by_oid(oid)
     }
 
+    /// The bytes of an object behind its two save numbers.
     fn object_bytes(&self, index: usize) -> Option<&'a [u8]> {
-        self.0.object(index).map(|(bytes, _)| bytes)
+        let (bytes, _) = self.0.object(index)?;
+        let mut at = 0;
+        read_saves(bytes, &mut at)?;
+        bytes.get(at..)
     }
 
-    /// Reads the ASCII expression name (`04 <len> <name> 00`) from an expression
-    /// object, allowing a 2-byte leading compact prefix (`0x80..=0xfe`).
+    /// Reads the ASCII name (`04 <len> <name> 00`) of an expression object.
     pub(crate) fn expression_name(&self, index: usize) -> Option<&'a str> {
         let bytes = self.object_bytes(index)?;
-        let start = if bytes.first() == Some(&0x04) {
-            0_usize
-        } else if bytes.get(2) == Some(&0x04) {
-            2_usize
-        } else {
+        if bytes.first() != Some(&0x04) {
             return None;
-        };
-        let start_1 = start.checked_add(1)?;
-        let frame_len = usize::from(*bytes.get(start_1)?);
+        }
+        let frame_len = usize::from(*bytes.get(1)?);
         if frame_len < 3 {
             return None;
         }
-        let raw = bytes.get(start.checked_add(2)?..start_1.checked_add(frame_len)?)?;
+        let raw = bytes.get(2..frame_len.checked_add(1)?)?;
         let text = raw.strip_suffix(&[0])?;
         if text.is_empty() || !text.iter().all(u8::is_ascii_graphic) {
             return None;
@@ -268,19 +263,14 @@ impl<'a> ExpressionObjectTable<'a> {
     /// evaluated OM scalar is stored directly in `UGS::EXP_expression`).
     pub(crate) fn named_expression_scalar(&self, index: usize) -> Option<f64> {
         let bytes = self.object_bytes(index)?;
-        let start = if bytes.first() == Some(&0x04) {
-            0_usize
-        } else if bytes.get(2) == Some(&0x04) {
-            2_usize
-        } else {
+        if bytes.first() != Some(&0x04) {
             return None;
-        };
-        let start_1 = start.checked_add(1)?;
-        let name_len = usize::from(*bytes.get(start_1)?);
+        }
+        let name_len = usize::from(*bytes.get(1)?);
         if name_len < 3 {
             return None;
         }
-        let after_name = start_1.checked_add(name_len)?;
+        let after_name = name_len.checked_add(1)?;
         // Direct numeric literal formula immediately following the name: `04 <len> <digits> 00`.
         if bytes.get(after_name) == Some(&0x04) {
             if let Some(formula_len) = after_name
@@ -1555,6 +1545,8 @@ pub(crate) fn common_frame_datum_reference_index(payload: &[u8]) -> Option<u32> 
 const SECTION_HEADER_PREFIX: [u8; 8] = [0x00, 0x72, 0x01, 0xc0, 0x20, 0x02, 0x01, 0xc0];
 const SECTION_HEADER_SUFFIX: [u8; 5] = [0x04, 0x00, 0x80, 0x86, 0x02];
 const SECTION_HEADER_LEN: usize = 14;
+/// The width of two save numbers and a link in their longest forms.
+const SECTION_HEADER_MAX_OFFSET: usize = 9;
 #[cfg(test)]
 const SECTION_HEADER_MARKER: [u8; 14] = [
     0x00, 0x72, 0x01, 0xc0, 0x20, 0x02, 0x01, 0xc0, 0x45, 0x04, 0x00, 0x80, 0x86, 0x02,
@@ -1562,7 +1554,10 @@ const SECTION_HEADER_MARKER: [u8; 14] = [
 const COLLECTOR_SKETCH_OWNER_MARKER: [u8; 8] = [0x01, 0x00, 0x01, 0xaf, 0xff, 0xdf, 0x01, 0x01];
 
 fn find_section_header(bytes: &[u8]) -> Option<usize> {
-    let limit = bytes.len().checked_sub(SECTION_HEADER_LEN)?.min(6);
+    let limit = bytes
+        .len()
+        .checked_sub(SECTION_HEADER_LEN)?
+        .min(SECTION_HEADER_MAX_OFFSET);
     for pos in 0..=limit {
         if bytes.get(pos..pos.checked_add(8)?) == Some(&SECTION_HEADER_PREFIX)
             && bytes.get(pos.checked_add(9)?..pos.checked_add(SECTION_HEADER_LEN)?)

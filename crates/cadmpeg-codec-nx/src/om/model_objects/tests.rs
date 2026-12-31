@@ -34,7 +34,6 @@ fn encode_matrix(refcount: &[u8], u: [f64; 3], v: [f64; 3]) -> Vec<u8> {
 }
 
 fn build_model_section(objects: &[(u32, Vec<u8>)], extra_offset: bool) -> Vec<u8> {
-    // 16-byte OM header; object offsets are relative to offset 15.
     let mut section = Vec::new();
     section.extend_from_slice(&OM_SECTION_PREFIX);
     section.extend_from_slice(&[0, 0, 0, 0]); // payload_len patched at end
@@ -44,11 +43,11 @@ fn build_model_section(objects: &[(u32, Vec<u8>)], extra_offset: bool) -> Vec<u8
 
     let mut offsets = Vec::new();
     for (_, obj) in objects {
-        let rel = u32::try_from(section.len() - OM_OBJECT_BASE_OFFSET).unwrap();
+        let rel = u32::try_from(section.len() - OBJECT_BASE).unwrap();
         offsets.push(rel);
         section.extend_from_slice(obj);
     }
-    let end_rel = u32::try_from(section.len() - OM_OBJECT_BASE_OFFSET).unwrap();
+    let end_rel = u32::try_from(section.len() - OBJECT_BASE).unwrap();
     offsets.push(end_rel);
     if extra_offset {
         offsets.push(end_rel);
@@ -1016,7 +1015,8 @@ fn expression_table_reads_direct_literal_and_evaluated_tail_scalars() {
     let objs = [(100u32, e100), (101u32, e101)];
     let mut offs = Vec::new();
     for (_, o) in &objs {
-        offs.push(u32::try_from(sec.len() - 14).unwrap());
+        offs.push(u32::try_from(sec.len() - OBJECT_BASE).unwrap());
+        sec.extend_from_slice(&[0x01, 0x01]);
         sec.extend_from_slice(o);
     }
     sec.extend_from_slice(&0u32.to_le_bytes());
@@ -1067,7 +1067,8 @@ fn expression_object_bytes_do_not_overlap_next_object() {
     let objs = [(100u32, e0.clone()), (101u32, e1.clone())];
     let mut offs = Vec::new();
     for (_, o) in &objs {
-        offs.push(u32::try_from(sec.len() - 14).unwrap());
+        offs.push(u32::try_from(sec.len() - OBJECT_BASE).unwrap());
+        sec.extend_from_slice(&[0x01, 0x01]);
         sec.extend_from_slice(o);
     }
     sec.extend_from_slice(&0u32.to_le_bytes());
@@ -1254,4 +1255,49 @@ fn off_plane_external_reference_entities_are_excluded_without_charging_unproject
             SketchProjection::Unprojected
         ));
     }
+}
+
+#[test]
+fn an_object_starts_with_its_save_numbers() {
+    let name = [0x04, 0x04, b'p', b'1', 0x00, 0xff];
+    let mut constant = CONST_SCALAR_EXPR_PREFIX.to_vec();
+    constant.extend([0x41, 0x01, 0x02, 0xff]);
+    // One byte holds the number plus one, and two bytes hold 127 and more.
+    for saves in [
+        &[0x01, 0x7f][..],
+        &[0x01, 0x80, 0x7f],
+        &[0x80, 0x82, 0x80, 0xc8],
+    ] {
+        let mut section = [&OM_SECTION_PREFIX[..], &[0; 4], b"OM\x01\x01"].concat();
+        section.extend(b"UGS::EXP_expression\x00");
+        let mut places = Vec::new();
+        for fields in [&name[..], &constant] {
+            places.push(u32::try_from(section.len() - OBJECT_BASE).unwrap());
+            section.extend([saves, fields].concat());
+        }
+        section.extend([0; 4]);
+        for word in places.into_iter().chain([2, 100, 101]) {
+            section.extend(word.to_le_bytes());
+        }
+        let table = ExpressionObjectTable::parse(OmSectionSpan {
+            file_offset: 0,
+            bytes: &section,
+        })
+        .unwrap();
+        assert_eq!(table.expression_name(0), Some("p1"), "{saves:02x?}");
+        assert_eq!(table.constant_scalar(1), Some(2.0), "{saves:02x?}");
+    }
+}
+
+#[test]
+fn a_section_header_follows_the_longest_save_numbers_and_link() {
+    let head = [0xc0, 0x10, 0x00, 0xc0, 0x10, 0x01, 0xa1, 0x00, 0x00];
+    let object = [&head[..], &SECTION_HEADER_MARKER].concat();
+    let mut at = 0;
+    assert_eq!(read_saves(&object, &mut at), Some([0x1000, 0x1001]));
+    assert_eq!(
+        read_model_ref(&object, &mut at, 0),
+        Some(ModelRef::Index(0x1_0000))
+    );
+    assert_eq!(find_section_header(&object), Some(at));
 }

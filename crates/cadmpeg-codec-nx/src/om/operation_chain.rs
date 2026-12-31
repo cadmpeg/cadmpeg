@@ -10,10 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::bytes::find;
 use cadmpeg_core::decode::{index_from_u32, View};
 
-use super::model_objects::{read_model_ref, read_saves, ModelRef};
+use super::model_objects::{read_model_ref, read_saves, ModelRef, OBJECT_BASE};
 
-/// The start of the first object, from the start of its section.
-const OBJECT_BASE: usize = 12;
 /// The first bytes of an operation header.
 const HEADER_MARKER: [u8; 5] = [0x80, 0xcd, 0x01, 0x04, 0x01];
 
