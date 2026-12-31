@@ -563,7 +563,8 @@ pub(crate) fn project(
         witnessed,
         &mut votes,
     )?;
-    losses.extend(votes.loss());
+    // The vote of the streams also covers what the reads below settle.
+    let votes_at = losses.len();
     let current = configurations.active.as_ref();
     if let Some((_, read)) = configured.iter_mut().find(|(id, _)| current == Some(id)) {
         read.objects.inherit(&objects);
@@ -815,6 +816,10 @@ pub(crate) fn project(
         read,
         &parameters,
     ));
+    for read in configured.iter().map(|(_, read)| read).chain([&operands]) {
+        votes.absorb(&read.votes);
+    }
+    losses.splice(votes_at..votes_at, votes.loss());
     suppression.project(&mut configurations, &timeline.features);
     if let Some((_, members)) = &group {
         suppression.project(&mut configurations, members);

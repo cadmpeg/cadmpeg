@@ -133,6 +133,10 @@ impl Hops {
         }
     }
 
+    pub(in crate::design_v11) fn active_slot(&self) -> Option<usize> {
+        self.active
+    }
+
     pub(in crate::design_v11) fn tag_classes(&self) -> &LaneTagClasses {
         &self.tag_classes
     }
@@ -192,8 +196,7 @@ impl Read<'_> {
         let of_lane = |lane| modes(lane).into_iter().map(move |mode| (lane, Some(mode)));
         let all: Vec<_> = self.lanes.iter().flat_map(of_lane).collect();
         all.first()?;
-        let votes = StreamVotes::new(self.hops.active);
-        let mode = votes.decided(&all).copied();
+        let mode = self.votes.decided(&all).copied();
         Some(mode.unwrap_or(records::BodyRetention::Unresolved))
     }
 
@@ -588,10 +591,11 @@ impl Read<'_> {
         let Some(number) = record.source_value() else {
             return Vec::new();
         };
-        let lanes = self.lanes.iter();
-        let mut children = lanes.map(|lane| exact.children(&lane.id, number));
-        let children = children.find(|children| !children.is_empty());
-        children.unwrap_or_default().to_vec()
+        self.settled(record, |lane| {
+            let children = exact.children(&lane.id, number);
+            (!children.is_empty()).then(|| children.to_vec())
+        })
+        .unwrap_or_default()
     }
 
     /// What the components of the object of `record` name, in stream order. `None` where the walk
@@ -696,17 +700,16 @@ impl Read<'_> {
     ) -> Vec<&MeasuredLength> {
         let exact = self.objects.witnessed.exact_profiles;
         let before = self.source_before(record);
-        self.lanes
-            .iter()
-            .filter_map(|lane| {
-                let lengths = exact.measured_lengths(&lane.id);
-                let objects = self.parameter_objects(record, name, lane);
-                setbacks::of_objects(lengths, name, &objects).or_else(|| {
-                    let (before, feature) = before?;
-                    setbacks::of_feature(lengths, name, before, feature)
-                })
-            })
-            .collect()
+        let readings = self.lanes.iter().filter_map(|lane| {
+            let lengths = exact.measured_lengths(&lane.id);
+            let objects = self.parameter_objects(record, name, lane);
+            let length = setbacks::of_objects(lengths, name, &objects).or_else(|| {
+                let (before, feature) = before?;
+                setbacks::of_feature(lengths, name, before, feature)
+            })?;
+            Some((lane, length))
+        });
+        self.of_active(readings.collect())
     }
 
     pub(in crate::design_v11) fn draft_points(
@@ -715,13 +718,12 @@ impl Read<'_> {
         name: &str,
     ) -> Vec<&DraftPoints> {
         let exact = self.objects.witnessed.exact_profiles;
-        self.lanes
-            .iter()
-            .filter_map(|lane| {
-                let objects = self.parameter_objects(record, name, lane);
-                setbacks::of_objects(exact.draft_points(&lane.id), name, &objects)
-            })
-            .collect()
+        let readings = self.lanes.iter().filter_map(|lane| {
+            let objects = self.parameter_objects(record, name, lane);
+            let points = setbacks::of_objects(exact.draft_points(&lane.id), name, &objects)?;
+            Some((lane, points))
+        });
+        self.of_active(readings.collect())
     }
 
     /// The numbers of the parameter objects that the input stream `lane` holds for `record` under
@@ -763,9 +765,9 @@ impl Read<'_> {
             .iter()
             .filter_map(|scalar| Some((scalar.lane, Some(scalar.length?))))
             .collect();
-        StreamVotes::new(self.hops.active)
-            .decided(&readings)
-            .map(|bits| f64::from_bits(*bits))
+        self.votes
+            .settle(record.id.clone(), &readings)
+            .map(f64::from_bits)
     }
 
     fn owned_edges(
@@ -1041,15 +1043,38 @@ impl Read<'_> {
         read(exact, &lane.id, &record.name)
     }
 
-    pub(in crate::design_v11) fn by_source<'s, T>(
+    pub(in crate::design_v11) fn by_source<'s, T: Clone + PartialEq>(
         &'s self,
         record: &records::Feature,
         read: impl Fn(&'s ExactProfiles, &str, u32) -> Option<T>,
     ) -> Option<T> {
         let exact = self.objects.witnessed.exact_profiles;
         let feature = record.source_value()?;
-        let lane = self.lane(|lane| read(exact, &lane.id, feature).is_some())?;
-        read(exact, &lane.id, feature)
+        self.settled(record, |lane| read(exact, &lane.id, feature))
+    }
+
+    /// What `record` holds in the streams that `read` finds it in, as their vote settles it.
+    fn settled<T: Clone + PartialEq>(
+        &self,
+        record: &records::Feature,
+        read: impl Fn(&FeatureInputLane) -> Option<T>,
+    ) -> Option<T> {
+        let readings: Vec<_> = self
+            .lanes
+            .iter()
+            .filter_map(|lane| Some((lane, Some(read(lane)?))))
+            .collect();
+        self.votes.settle(record.id.clone(), &readings)
+    }
+
+    /// The readings of the stream of the active configuration, where it has one, else all.
+    fn of_active<'s, T>(&self, readings: Vec<(&'s FeatureInputLane, &'s T)>) -> Vec<&'s T> {
+        let active = readings.iter().any(|(lane, _)| self.votes.is_active(lane));
+        readings
+            .into_iter()
+            .filter(|(lane, _)| !active || self.votes.is_active(lane))
+            .map(|(_, reading)| reading)
+            .collect()
     }
 
     pub(in crate::design_v11) fn exact_in_span<'s, T>(

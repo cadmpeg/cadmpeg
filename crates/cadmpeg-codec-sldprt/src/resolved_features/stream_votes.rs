@@ -6,6 +6,7 @@ use crate::records::{FeatureHistory, FeatureInputLane};
 use crate::sole::{sole, unanimous};
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::report::loss::LossNote;
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 
 /// The slot of the active configuration. A part without a manifest whose
@@ -34,7 +35,7 @@ pub(crate) type Reading<'a, T> = (&'a FeatureInputLane, Option<T>);
 #[derive(Debug, Default)]
 pub(crate) struct StreamVotes {
     active: Option<usize>,
-    assumed: BTreeSet<String>,
+    assumed: RefCell<BTreeSet<String>>,
 }
 
 impl StreamVotes {
@@ -72,7 +73,7 @@ impl StreamVotes {
 
     /// The value of `name`.
     pub(crate) fn settle<T: Clone + PartialEq>(
-        &mut self,
+        &self,
         name: impl Into<String>,
         readings: &[Reading<'_, T>],
     ) -> Option<T> {
@@ -82,12 +83,20 @@ impl StreamVotes {
         let (first, _) = readings.first()?;
         let open = |(lane, value): &Reading<'_, T>| value.is_some() && !self.is_active(lane);
         let value = of_stream(readings, first).filter(|_| readings.iter().all(open))?;
-        self.assumed.insert(name.into());
+        self.assumed.borrow_mut().insert(name.into());
         Some(value.clone())
     }
 
+    /// Takes over the names that `other` assumed a value for.
+    pub(crate) fn absorb(&self, other: &Self) {
+        self.assumed
+            .borrow_mut()
+            .extend(other.assumed.borrow().iter().cloned());
+    }
+
     pub(crate) fn loss(&self) -> Option<LossNote> {
-        let assumed = NamedCount::of(&self.assumed);
+        let assumed = self.assumed.borrow();
+        let assumed = NamedCount::of(&assumed);
         (!assumed.is_empty()).then(|| {
             crate::loss::SldprtLossCode::FeatureStreamReadingAssumed.note(format!(
                 "{} feature value(s) ({assumed}) differ between the feature-input streams, and \

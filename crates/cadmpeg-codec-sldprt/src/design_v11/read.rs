@@ -21,6 +21,7 @@ use crate::resolved_features::holes::catalog::HoleData;
 use crate::resolved_features::holes::hole_data;
 use crate::resolved_features::projections::VariableFilletObjects;
 use crate::resolved_features::scalars::{name_values, FeatureObjects, LaneObjects};
+use crate::resolved_features::stream_votes::StreamVotes;
 use crate::sole::sole;
 
 use self::objects::Objects;
@@ -40,6 +41,8 @@ pub(super) struct Read<'a> {
     pub(super) datums: &'a Datums,
     pub(super) document: &'a Datums,
     hops: Hops,
+    /// Settles what the streams of the configurations state differently.
+    pub(super) votes: StreamVotes,
     pub(super) objects: Objects<'a>,
     pub(super) tolerances: Tolerances,
     pub(super) features: FeatureIndex<'a>,
@@ -94,6 +97,7 @@ impl<'a> Read<'a> {
             lanes,
             datums,
             document,
+            votes: StreamVotes::new(hops.active_slot()),
             hops,
             objects,
             tolerances,
