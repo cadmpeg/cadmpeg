@@ -65,6 +65,8 @@ use cadmpeg_ir::report::check::Ruled;
 
 use cadmpeg_ir::design::configuration::Overrides;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::names::TopoName;
 use cadmpeg_ir::design::refs::Position;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
@@ -209,11 +211,39 @@ impl<'a> StateDependencies<'a> {
         Ok(Self(index))
     }
 
-    /// The features that the state at `at` depends on. `None` where the design
-    /// does not state them, and the rule then checks no name of the state.
+    /// The features that the state at `at` depends on.
     #[must_use]
-    pub fn features(&self, at: &'a Position) -> Option<std::rc::Rc<HashSet<&'a str>>> {
-        self.0.state_features(index::StateAt::Position(at))
+    pub fn features(&self, at: &'a Position) -> StateFeatures<'a> {
+        StateFeatures(self.0.state_features(index::StateAt::Position(at)))
+    }
+}
+
+/// The features that one state depends on, and so the names it may hold.
+/// Where the design does not state them, the rule checks no name of the state
+/// and every name may stay; [`Default`] is that answer.
+#[derive(Debug, Clone, Default)]
+pub struct StateFeatures<'a>(Option<std::rc::Rc<HashSet<&'a str>>>);
+
+impl<'a> StateFeatures<'a> {
+    /// Whether the state depends on `feature`, or does not state what it
+    /// depends on.
+    #[must_use]
+    pub fn holds(&self, feature: &FeatureId) -> bool {
+        self.0
+            .as_ref()
+            .is_none_or(|features| features.contains(feature.as_str()))
+    }
+
+    /// Whether the state may hold `name`: it holds every feature that the name
+    /// mentions, at any depth.
+    #[must_use]
+    pub fn may_name(&self, name: &TopoName) -> bool {
+        name.features().all(|feature| self.holds(feature))
+    }
+
+    /// The features that the design states for the state.
+    pub fn stated(&self) -> impl Iterator<Item = &'a str> + '_ {
+        self.0.iter().flat_map(|features| features.iter().copied())
     }
 }
 

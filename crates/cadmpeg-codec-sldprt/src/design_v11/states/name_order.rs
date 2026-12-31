@@ -9,10 +9,9 @@
 //! producer, and each list of a merged face is the identity of one of the
 //! faces it merged.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::rc::Rc;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use cadmpeg_check::validate::StateDependencies;
+use cadmpeg_check::validate::{StateDependencies, StateFeatures};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
@@ -24,10 +23,6 @@ use cadmpeg_ir::document::{CadIr, Design};
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::SldprtLossCode;
-
-/// The features that a state depends on. `None` where the design does not
-/// state them, and every name then stays.
-type Depended<'a> = Option<Rc<HashSet<&'a str>>>;
 
 pub(in crate::design_v11) fn entry_count(design: &Design) -> Option<usize> {
     let deltas = design
@@ -65,7 +60,7 @@ pub(in crate::design_v11) fn settle(
             .iter()
             .map(|of| match of {
                 Evaluated::State(at) => order.features(at),
-                Evaluated::Tool(_) => None,
+                Evaluated::Tool(_) => StateFeatures::default(),
             })
             .collect::<Vec<_>>();
         let current = ir
@@ -74,7 +69,8 @@ pub(in crate::design_v11) fn settle(
             .iter()
             .flat_map(|scope| &scope.current)
             .next()
-            .and_then(|current| order.features(&current.at));
+            .map(|current| order.features(&current.at))
+            .unwrap_or_default();
 
         let mut on_current = Vec::new();
         let mut on_empty = Vec::new();
@@ -138,7 +134,7 @@ fn note(states: &str, withheld: &BTreeSet<FeatureId>) -> Option<LossNote> {
 
 struct Chains<'e, 'a> {
     evaluations: &'e mut [Evaluation],
-    depended: Vec<Depended<'a>>,
+    depended: Vec<StateFeatures<'a>>,
     on_state: HashMap<EvaluationId, Vec<usize>>,
 }
 
@@ -171,11 +167,11 @@ impl<'a> Chains<'_, 'a> {
 struct Names<'a> {
     listed: BTreeMap<EntityRef, NameEntry>,
     by_feature: HashMap<FeatureId, BTreeSet<EntityRef>>,
-    depended: Depended<'a>,
+    depended: StateFeatures<'a>,
 }
 
 impl<'a> Names<'a> {
-    fn held(table: &BTreeMap<EntityRef, NameEntry>, depended: Depended<'a>) -> Self {
+    fn held(table: &BTreeMap<EntityRef, NameEntry>, depended: StateFeatures<'a>) -> Self {
         let mut names = Self {
             depended,
             ..Self::default()
@@ -211,7 +207,7 @@ impl<'a> Names<'a> {
     /// the two states can hold.
     fn advance(
         &mut self,
-        depended: Depended<'a>,
+        depended: StateFeatures<'a>,
         delta: &mut BTreeMap<EntityRef, Option<NameEntry>>,
         withheld: &mut BTreeSet<FeatureId>,
     ) {
@@ -221,7 +217,7 @@ impl<'a> Names<'a> {
         let crossed = self
             .by_feature
             .iter()
-            .filter(|(feature, _)| depends(&base, feature) != depends(&self.depended, feature))
+            .filter(|(feature, _)| base.holds(feature) != self.depended.holds(feature))
             .flat_map(|(_, entities)| entities)
             .filter(|entity| !changes.contains_key(*entity))
             .collect::<BTreeSet<_>>();
@@ -251,15 +247,9 @@ fn mentioned(entry: Option<&NameEntry>) -> impl Iterator<Item = &FeatureId> {
         .flat_map(TopoName::features)
 }
 
-fn depends(depended: &Depended<'_>, feature: &FeatureId) -> bool {
-    depended
-        .as_ref()
-        .is_none_or(|features| features.contains(feature.as_str()))
-}
-
 fn settled(
     entry: Option<&NameEntry>,
-    depended: &Depended<'_>,
+    depended: &StateFeatures<'_>,
     withheld: &mut BTreeSet<FeatureId>,
 ) -> Option<NameEntry> {
     let mut entry = entry?.clone();
@@ -271,11 +261,11 @@ fn settled(
 /// holds a name or a native name.
 fn withhold(
     entry: &mut NameEntry,
-    depended: &Depended<'_>,
+    depended: &StateFeatures<'_>,
     withheld: &mut BTreeSet<FeatureId>,
 ) -> bool {
     let outside = mentioned(Some(&*entry))
-        .filter(|feature| !depends(depended, feature))
+        .filter(|feature| !depended.holds(feature))
         .cloned()
         .collect::<Vec<_>>();
     if !outside.is_empty() {

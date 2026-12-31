@@ -55,8 +55,7 @@ pub(super) fn settle(
     let order = StateDependencies::new(ctx, ir)?;
     let states = ir.design.scopes.iter().take(1).flat_map(|it| &it.current);
     let current_held = states
-        .filter_map(|state| order.features(&state.at))
-        .flat_map(|held| held.iter().copied().collect::<Vec<_>>())
+        .flat_map(|state| order.features(&state.at).stated().collect::<Vec<_>>())
         .collect::<HashSet<_>>();
     let Outside { all, with_result } = outside(ir, &current_held)?;
     records.outside = all;

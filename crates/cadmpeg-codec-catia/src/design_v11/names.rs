@@ -2632,11 +2632,7 @@ pub(super) fn settle(
         let held = faces
             .get(face)
             .and_then(|body| states.get(*body))
-            .is_some_and(|features| {
-                features
-                    .as_ref()
-                    .is_none_or(|features| name.features().all(|it| features.contains(it.as_str())))
-            });
+            .is_some_and(|features| features.may_name(name));
         if !held {
             entry.name = None;
             dropped.push(face.as_str().to_owned());

@@ -1101,8 +1101,7 @@ fn a_boolean_absorbs_the_body_its_fields_select() {
     crate::test_support::with_service_context(|ctx| {
         let order = StateDependencies::new(ctx, ir).expect("dependencies");
         let after = Position::After(Member::Feature(feature.id.clone()));
-        let held = order.features(&after).expect("an ordered state");
-        assert!(held.iter().any(|id| entity(id) == 10));
+        assert!(order.features(&after).stated().any(|id| entity(id) == 10));
     });
     assert!(!has_loss(&result, CatiaLossCode::DesignSetsUnlisted, ""));
     assert_eq!(design_findings(&result), Vec::<String>::new());

@@ -25,6 +25,7 @@ mod value;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_check::validate::StateDependencies;
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, DecodeDepth, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::{AnnotationBuilder, Annotations};
@@ -529,15 +530,14 @@ pub(crate) fn decode_evaluations(
     let mut prev_names: BTreeMap<EntityRef, NameEntry> = ir.design.names.entries().clone();
     let mut prev_bodies: BTreeMap<BodyId, EmittedBody> = history.final_bodies;
 
-    let feature_index: BTreeMap<String, (cadmpeg_ir::design::ids::FeatureId, bool, usize)> = ir
+    let feature_index: BTreeMap<String, (cadmpeg_ir::design::ids::FeatureId, bool)> = ir
         .design
         .features
         .iter()
-        .enumerate()
-        .map(|(ordinal, feature)| {
+        .map(|feature| {
             (
                 feature.id.as_str().to_owned(),
-                (feature.id.clone(), feature.is_stateless(), ordinal),
+                (feature.id.clone(), feature.is_stateless()),
             )
         })
         .collect();
@@ -556,17 +556,22 @@ pub(crate) fn decode_evaluations(
     let mut undecoded_bodies = Vec::new();
     let mut mismatched_names = Vec::new();
 
-    for step in history.steps.iter().rev() {
-        let Some((feature_id, stateless, step_ordinal)) = feature_lookup(step.feature_id) else {
-            continue;
-        };
-        if step.skipped || stateless {
-            continue;
-        }
-        let position = Position::After(Member::Feature(feature_id));
+    let states: Vec<_> = history
+        .steps
+        .iter()
+        .rev()
+        .filter(|step| !step.skipped)
+        .filter_map(|step| {
+            let (feature_id, stateless) = feature_lookup(step.feature_id)?;
+            (!stateless).then(|| (step, Position::After(Member::Feature(feature_id))))
+        })
+        .collect();
+    let order = StateDependencies::new(ctx, ir)?;
+    for (step, position) in &states {
         if !seen_positions.insert(position.clone()) {
             continue;
         }
+        let held = order.features(position);
         if bases.room() == 0 {
             undecoded_states = undecoded_states
                 .checked_add(1)
@@ -728,11 +733,7 @@ pub(crate) fn decode_evaluations(
                             let Some(topo) = face_catalog.parse_face(raw_name) else {
                                 continue;
                             };
-                            if !topo.features().all(|feature| {
-                                feature_index
-                                    .get(feature.as_str())
-                                    .is_some_and(|(_, _, ordinal)| *ordinal <= step_ordinal)
-                            }) {
+                            if !held.may_name(&topo) {
                                 continue;
                             }
                             next_names.insert(
@@ -746,9 +747,8 @@ pub(crate) fn decode_evaluations(
                     }
                 }
                 if let Some(maker) = body.feature {
-                    if let Some((maker_id, maker_stateless, maker_ordinal)) = feature_lookup(maker)
-                    {
-                        if !maker_stateless && maker_ordinal <= step_ordinal {
+                    if let Some((maker_id, maker_stateless)) = feature_lookup(maker) {
+                        if !maker_stateless && held.holds(&maker_id) {
                             let index = per_feature.entry(maker).or_insert(0);
                             next_names.insert(
                                 EntityRef::Body(id),
@@ -786,7 +786,7 @@ pub(crate) fn decode_evaluations(
             ..Evaluation::new(
                 eval_id,
                 root.clone(),
-                Evaluated::State(position),
+                Evaluated::State(position.clone()),
                 EvaluationStatus::Current,
             )
         });
