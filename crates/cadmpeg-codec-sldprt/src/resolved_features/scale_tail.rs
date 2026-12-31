@@ -13,6 +13,7 @@
 
 use super::names::object_name;
 use crate::carchive::rules::feature::{BODY_SELECTOR_IDS, SCALE_BODY_GAP};
+use crate::declaration::declaration_at;
 use crate::loss::SldprtLossCode;
 use crate::word::{back_ref_at, class_tag_at};
 use cadmpeg_core::decode::View;

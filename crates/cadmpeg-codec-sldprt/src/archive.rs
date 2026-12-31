@@ -54,8 +54,7 @@ use crate::container::ContainerScan;
 use crate::declaration::{declaration_at, declarations, Declaration};
 use crate::framed_string::{text_range, MARKER as STRING_MARKER};
 use crate::word::{
-    class_tag_at, class_tag_before, is_class_token, word_at, Word, CLASS_TAG_BIT, LONG_TAG_WORD,
-    TAG_LEN,
+    class_tag_at, class_tag_before, word_at, Word, CLASS_TAG_BIT, LONG_TAG_WORD, TAG_LEN,
 };
 
 const WALKED_CONFIGURATION_COUNT: CoverageKey =
