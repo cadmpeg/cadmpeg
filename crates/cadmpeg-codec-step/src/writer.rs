@@ -11,7 +11,7 @@ use std::hash::BuildHasher;
 use std::ops::Range;
 use std::rc::Rc;
 
-use cadmpeg_core::text::maybe_halfway_tie_f64;
+use cadmpeg_core::text::push_display;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use hashbrown::HashTable;
 
@@ -1563,23 +1563,10 @@ pub(super) fn push_part21_real(out: &mut String, v: f64) -> bool {
             return true;
         }
     }
-    if (1.0e-5..1.0e15).contains(&v.abs()) {
-        // `zmij` uses plain fixed decimal across `dec_exp` -5..=15 for f64,
-        // matching Rust `Display` except for a trailing `0` after `.` on integers
-        // and halfway tie-breaking (round-half-to-even vs `std::fmt`).
-        let mut buf = zmij::Buffer::new();
-        let text = buf.format_finite(v);
-        let plain = text.strip_suffix(".0").unwrap_or(text);
-        if !maybe_halfway_tie_f64(v, plain) {
-            out.push_str(plain);
-            if !plain.contains('.') {
-                out.push('.');
-            }
-            return true;
-        }
-    }
     let start = out.len();
-    if write!(out, "{v}").is_err() {
+    if (1.0e-5..1.0e15).contains(&v.abs()) {
+        push_display(out, v);
+    } else if write!(out, "{v}").is_err() {
         out.truncate(start);
         return false;
     }

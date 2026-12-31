@@ -185,3 +185,31 @@ fn a_stitch_and_a_surface_copy_make_the_bodies_that_later_features_name() {
         assert_eq!(resolved, creates, "{case}");
     }
 }
+
+#[test]
+fn the_seed_bodies_of_a_body_pattern_name_the_feature_that_made_them() {
+    use cadmpeg_ir::design::construction::Construction;
+    use cadmpeg_ir::design::ops::body::{Pattern, PatternInstances, PatternSeeds};
+    use cadmpeg_ir::design::ops::shared::{MirrorLayout, PatternLayout};
+    let (mut ir, _) = part(Boolean::NewBody, join());
+    let first = ir.design.features[0].id.clone();
+    ir.design.features[1].definition.operation = FeatureOperation::Pattern(Box::new(Pattern::new(
+        PatternSeeds::Bodies {
+            bodies: super::super::operations::selections::native("sheet").expect("seeds"),
+            join: None,
+        },
+        PatternLayout::Mirror(MirrorLayout::new(Construction::new(Vec::new(), None))),
+        PatternInstances::Implicit(Vec::new()),
+    )));
+
+    project(&mut ir, &[result("first", "sheet")]).expect("project");
+
+    let FeatureOperation::Pattern(pattern) = &ir.design.features[1].definition.operation else {
+        panic!("pattern")
+    };
+    let PatternSeeds::Bodies { bodies, .. } = &pattern.seeds else {
+        panic!("body seeds")
+    };
+    assert!(matches!(&bodies.picks, Picks::Named(picks)
+        if picks.as_slice()[0].target == PickTarget::FeatureResult(first)));
+}

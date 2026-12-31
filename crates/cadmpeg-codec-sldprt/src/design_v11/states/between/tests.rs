@@ -10,7 +10,7 @@ use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::evaluation::{EvaluationStatus, HeldState, StateBase};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::names::NameEntry;
+use cadmpeg_ir::design::names::{NameEntry, TopoName};
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
 use cadmpeg_ir::ids::{BodyId, Identity, ProductDefinitionId};
 use cadmpeg_parasolid::deltas::replay::MainLine;
@@ -1269,4 +1269,27 @@ fn join_pool_replay_matches_serial_under_serially_and_parallel_pool() {
         let parallel_pool = run(workers, false);
         assert_eq!(parallel_pool, serial);
     }
+}
+
+#[test]
+fn a_name_is_ranked_by_the_latest_feature_it_mentions() {
+    let features = timeline_features();
+    let prefix = joined(&features, &[history(None)], &records()).prefix;
+    let body = |index: usize| TopoName::made_body(features[index].id.clone(), None);
+    let mut names = named("fillet");
+    for entry in names.values_mut() {
+        entry.name = Some(TopoName::Merged {
+            feature: None,
+            from: [body(0), body(2)].into(),
+        });
+    }
+
+    let ranked = super::generated_names(&names, &prefix);
+
+    let latest = prefix.rank(&features[2].id);
+    assert!(latest.is_some());
+    assert_eq!(
+        ranked.into_keys().collect::<Vec<_>>(),
+        [latest.map(std::cmp::Reverse)]
+    );
 }

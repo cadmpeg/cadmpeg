@@ -1465,6 +1465,42 @@ fn versioned_hole_reads_a_resolved_iso_tapped_entry() {
 }
 
 #[test]
+fn a_versioned_hole_is_not_judged_by_a_row_it_replaced() {
+    let bytes = part_studio("hole-forms", |document| {
+        let hole = &mut document["features"][5];
+        parameter(hole, "isTappedThrough")["value"] = json!("stale");
+        rows(hole).extend([
+            json!({"parameterId":"isV2","value":true}),
+            json!({"parameterId":"isTappedThroughV2","value":false}),
+        ]);
+    });
+    let result = decode(&bytes);
+    assert_eq!(design_operation(result.ir(), "Tapped")["kind"], "hole");
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .all(|loss| !crate::loss::OnshapeLossCode::HistoryNotSupported.matches(loss)));
+    validate(result);
+}
+
+#[test]
+fn an_unread_pitch_of_an_iso_tapped_entry_is_reported() {
+    let bytes = part_studio("hole-forms", |document| {
+        let row = parameter(&mut document["features"][5], "standardTappedOrClearance");
+        row["parameterId"] = json!("isoHoleTableEx");
+        row["value"]["pitch"] = json!("unread");
+    });
+    let result = decode(&bytes);
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| crate::loss::OnshapeLossCode::RecordMalformed.matches(loss)));
+    validate(result);
+}
+
+#[test]
 fn versioned_hole_refuses_an_additional_dimension() {
     let bytes = part_studio("hole-forms", |document| {
         rows(&mut document["features"][3]).extend([

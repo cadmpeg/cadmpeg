@@ -23,7 +23,6 @@ cadmpeg-ir = { workspace = true }
 cadmpeg-lower.workspace = true
 thiserror = { workspace = true }
 itoa = "1"
-zmij = "1"
 hashbrown = { version = "0.17.1", default-features = false }
 roxmltree.workspace = true
 serde.workspace = true

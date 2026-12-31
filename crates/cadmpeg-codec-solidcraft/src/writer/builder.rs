@@ -590,20 +590,19 @@ impl<'a> OmittedBodies<'a> {
             |after: Option<&ToolDisposition>| matches!(after, Some(ToolDisposition::Kept));
         match operation {
             FeatureOperation::Stored { .. } => Ok(true),
-            FeatureOperation::Extrude(_)
-            | FeatureOperation::Revolve(_)
-            | FeatureOperation::Sweep(_)
-            | FeatureOperation::HelicalSweep(_)
-            | FeatureOperation::Primitive(_)
-            | FeatureOperation::Loft(_)
-            | FeatureOperation::ImplicitSweep(_)
-            | FeatureOperation::Rib(_)
-            | FeatureOperation::Thicken(_) => match operation.boolean() {
-                cadmpeg_ir::design::feature::BooleanField::Stated(boolean) => {
-                    self.hold_boolean(Some(boolean))
+            _ if operation.solid_output().is_some()
+                || matches!(
+                    operation,
+                    FeatureOperation::Rib(_) | FeatureOperation::Thicken(_)
+                ) =>
+            {
+                match operation.boolean() {
+                    cadmpeg_ir::design::feature::BooleanField::Stated(boolean) => {
+                        self.hold_boolean(Some(boolean))
+                    }
+                    _ => Ok(false),
                 }
-                _ => Ok(false),
-            },
+            }
             FeatureOperation::BoundaryFill(op) => Ok(self.hold_boolean(op.boolean.as_ref())?
                 && (kept_tools(op.tools_after.as_ref()) || self.hold(&op.tools)?)),
             FeatureOperation::Hole(op) if op.series.is_empty() => {

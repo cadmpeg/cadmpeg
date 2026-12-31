@@ -779,6 +779,18 @@ mod tests {
         let overflow = Transform2::affine([[1e200, 0.0, 0.0], [0.0, 1e200, 0.0]]).unwrap();
         assert_eq!(overflow.compose(overflow), Err(TransformError::NonFinite));
     }
+
+    #[test]
+    fn a_reflection_fixes_its_plane_and_reverses_the_normal() {
+        let origin = Point3::new(2.0, 0.0, 0.0);
+        let normal = Vector3::new(1.0, 0.0, 0.0);
+        let mirror = Transform::reflection(origin, normal).unwrap();
+        let point = Point3::new(5.0, 3.0, 1.0);
+        let image = point.reflected(origin, normal);
+        assert_eq!(image, Point3::new(-1.0, 3.0, 1.0));
+        assert_eq!(mirror.apply_point(point).unwrap().get(), image);
+        assert_eq!(normal.reflected(normal), Vector3::new(-1.0, 0.0, 0.0));
+    }
 }
 
 mod identity_rewrite;

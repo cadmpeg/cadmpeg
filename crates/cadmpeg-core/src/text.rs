@@ -832,7 +832,7 @@ macro_rules! codec_id {
 /// away from zero disagree. Widening a finite `f32` via `f64::from` preserves
 /// its exact lowest bit (and fixes subnormal `f32` exponents).
 #[inline]
-pub fn maybe_halfway_tie_f64(value: f64, text: &str) -> bool {
+fn maybe_halfway_tie_f64(value: f64, text: &str) -> bool {
     let bits = value.to_bits();
     let Some(exp) = i32::from(u16::try_from((bits >> 52) & 0x7ff).unwrap_or(0)).checked_sub(1023)
     else {
@@ -843,6 +843,26 @@ pub fn maybe_halfway_tie_f64(value: f64, text: &str) -> bool {
         return false;
     };
     ends_halfway(lowest_bit, text)
+}
+
+/// Appends to `out` the text that `Display` writes for `value`, from `zmij`.
+///
+/// The caller keeps `value` finite and inside the magnitudes that `zmij` writes
+/// in plain notation for its width: 1e-5 up to 1e16 for `f64`, 1e-6 up to 1e13
+/// for `f32`. There the two differ in the trailing `.0` of an integer, which is
+/// removed, and in the rounding of a halfway tie, which `Display` decides.
+pub fn push_display<F>(out: &mut String, value: F)
+where
+    F: zmij::Float + std::fmt::Display + Into<f64> + Copy,
+{
+    let mut buffer = zmij::Buffer::new();
+    let text = buffer.format_finite(value);
+    let plain = text.strip_suffix(".0").unwrap_or(text);
+    if maybe_halfway_tie_f64(value.into(), plain) {
+        std::fmt::Write::write_fmt(out, format_args!("{value}")).unwrap_or(());
+    } else {
+        out.push_str(plain);
+    }
 }
 
 #[inline]
@@ -1099,6 +1119,23 @@ mod tests {
         assert_eq!(windows_1252_defined(0xa0), Some('\u{00a0}'));
         for byte in [0x81, 0x8d, 0x8f, 0x90, 0x9d] {
             assert_eq!(windows_1252_defined(byte), None, "{byte:#x}");
+        }
+    }
+
+    #[test]
+    fn push_display_writes_what_display_writes() {
+        for value in [
+            1.0,
+            -100.0,
+            0.1,
+            1.0e-5,
+            1234.5678,
+            1.0e15,
+            0.000_030_517_578_125,
+        ] {
+            let mut out = String::new();
+            super::push_display(&mut out, value);
+            assert_eq!(out, format!("{value}"));
         }
     }
 }

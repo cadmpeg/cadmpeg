@@ -14,6 +14,7 @@ use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use super::sizes::{ANGLE, LENGTH};
 use super::Reader;
 use crate::carchive::flex::WalkedFlex;
+use crate::history::literals::{half_unit, DisplayNumber};
 
 /// The kind of a bend.
 const BEND: u32 = 20200;
@@ -22,8 +23,8 @@ const NATIVE_TO_IR: f64 = 1000.0;
 const EPS_FLEX_AXES: f64 = 1.0e-6;
 /// How far a dimension can lie from the trim that the object stores, in millimetres.
 const EPS_FLEX_TRIM_MM: f64 = 1.0e-6;
-/// Half of the last decimal of an angle that the history shows, in degrees.
-const EPS_FLEX_ANGLE_DEG: f64 = 0.005_000_1;
+/// The decimal places of an angle that the history shows, in degrees.
+const FLEX_ANGLE_PLACES: u32 = 2;
 
 pub(super) fn flex(mut reader: Reader<'_>) -> FeatureOperation {
     let walked = reader.context.read.flex(reader.record).cloned();
@@ -71,7 +72,11 @@ fn bend(reader: &mut Reader<'_>, flex: &WalkedFlex) -> Option<FlexKind> {
     let shown = reader.value("D0", &ANGLE, Angle::new);
     let shown = shown.and_then(|shown| shown.0);
     let held = shown
-        .is_some_and(|shown| (shown.get() - flex.angle).abs().to_degrees() <= EPS_FLEX_ANGLE_DEG);
+        .zip(half_unit(FLEX_ANGLE_PLACES))
+        .is_some_and(|(shown, rounding)| {
+            let number = shown.get().to_degrees();
+            DisplayNumber { number, rounding }.shows(flex.angle.to_degrees())
+        });
     let angle = if held {
         reader.bind("D0", &ANGLE, Some(angle))
     } else {

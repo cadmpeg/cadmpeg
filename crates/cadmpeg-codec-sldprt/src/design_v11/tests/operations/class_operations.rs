@@ -405,13 +405,16 @@ fn a_body_split_names_its_tools_and_its_bodies() {
         let SplitMode::ByTools {
             targets: Some(targets),
             tools,
+            method,
             kept,
-            ..
         } = &split.mode
         else {
             panic!("expected a split by tools")
         };
         assert_eq!(matches!(tools, SplitTool::Plane(_)), single);
+        // A plane or a body crosses its targets: there is one way to cut.
+        let crossing = read.then_some(cadmpeg_ir::design::ops::body::SplitMethod::Intersect);
+        assert_eq!(*method, crossing);
         let named = |picks: &Picks<_>| matches!(picks, Picks::Named(_));
         assert_eq!(named(&targets.picks), whole);
         if let SplitTool::Geometry { tools, .. } = tools {

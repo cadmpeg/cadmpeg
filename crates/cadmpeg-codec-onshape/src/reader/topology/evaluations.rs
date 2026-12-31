@@ -1005,4 +1005,45 @@ mod tests {
             Some(&[face_ref][..])
         );
     }
+
+    #[test]
+    fn resolve_feature_picks_resolves_the_edges_a_fillet_keeps() {
+        use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+        use cadmpeg_ir::design::ids::FeatureId;
+        use cadmpeg_ir::design::ops::dressup::{Fillet, FilletSet, RoundSide};
+        use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, Picks, Selection};
+        use cadmpeg_ir::ids::EdgeId;
+
+        let codec = cadmpeg_ir::codec_id!(crate::dialect::registry_ids::FORMAT);
+        let edge = EntityRef::Edge(EdgeId::mint("onshape:model:edge#kept").unwrap());
+        let native = NonBlankString::new("kept").unwrap();
+        let names = NameIndex::from_names(&BTreeMap::from([(
+            edge.clone(),
+            NameEntry {
+                native: Some(NativeName::text(codec.clone(), native.clone())),
+                ..NameEntry::new()
+            },
+        )]));
+        let mut pick = Picked::new(PickTarget::Native { within: None });
+        pick.native = Some(NativeName::text(codec, native));
+        let mut fillet = Fillet::single_set(FilletSet::FullRound {
+            first: RoundSide::Automatic {},
+            center: Selection::new(Anchor::Input, Picks::Unread),
+            second: RoundSide::Automatic {},
+        });
+        fillet.controls.keep = Some(Selection::named(Anchor::Input, vec![pick]).unwrap());
+        let mut feature = Feature::new(
+            FeatureId::mint("onshape:model:feature#fillet").unwrap(),
+            FeatureDefinition::new(FeatureOperation::Fillet(Box::new(fillet))),
+        );
+        resolve_feature_picks(&mut feature, &names).unwrap();
+        let FeatureOperation::Fillet(fillet) = &feature.definition.operation else {
+            panic!("expected fillet");
+        };
+        let Some(Picks::Named(members)) = fillet.controls.keep.as_ref().map(|keep| &keep.picks)
+        else {
+            panic!("expected named picks");
+        };
+        assert_eq!(members.as_slice()[0].resolved.as_deref(), Some(&[edge][..]));
+    }
 }

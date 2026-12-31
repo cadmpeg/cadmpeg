@@ -3,6 +3,7 @@
 
 use std::io::Cursor;
 
+use cadmpeg_check::validate::StateDependencies;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::codec::write::{CadirEncoder, EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
@@ -1098,11 +1099,10 @@ fn a_boolean_absorbs_the_body_its_fields_select() {
     );
     assert_eq!(body_results(&combine.tools.picks), [9]);
     crate::test_support::with_service_context(|ctx| {
-        let dependencies = ir.design_dependencies().expect("dependencies");
-        let pinned = super::names::pinned_positions(ctx, ir).expect("pinned states");
+        let order = StateDependencies::new(ctx, ir).expect("dependencies");
         let after = Position::After(Member::Feature(feature.id.clone()));
-        let held = super::names::held(&dependencies, &pinned, [&after]);
-        assert!(held.iter().any(|id| entity(id.as_str()) == 10));
+        let held = order.features(&after).expect("an ordered state");
+        assert!(held.iter().any(|id| entity(id) == 10));
     });
     assert!(!has_loss(&result, CatiaLossCode::DesignSetsUnlisted, ""));
     assert_eq!(design_findings(&result), Vec::<String>::new());

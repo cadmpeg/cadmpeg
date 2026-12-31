@@ -79,13 +79,12 @@ pub(super) fn feature(
         return Err("thin construction has no stored MODEL domain".into());
     }
     features::check_symmetric_bound(source)?;
-    let midplane = features::required_boolean(source, "midplane")?;
-    let flip = features::required_boolean(source, "flipWall")?;
+    let midplane = features::required_flag(source, "midplane", usage)?;
+    let flip = features::required_flag(source, "flipWall", usage)?;
     let reversed = features::extrude_reversal(source, true)?;
     usage.account(&[
         "bodyType",
         "domain",
-        "midplane",
         "oppositeDirection",
         "oppositeExtrudeDirection",
         "entities",
@@ -196,7 +195,6 @@ pub(super) fn feature(
         Ok(value)
     };
     let mut assumed = None;
-    usage.account(&["flipWall"]);
     let thickness = if midplane {
         usage.account(&["thickness1", "thickness2"]);
         let value = length("thickness")?;

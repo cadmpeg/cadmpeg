@@ -997,7 +997,6 @@ dependencies = [
  "serde_json",
  "thiserror",
  "zip",
- "zmij",
 ]
 
 [[package]]
@@ -1166,6 +1165,7 @@ dependencies = [
  "thiserror",
  "toml",
  "xmlparser",
+ "zmij",
 ]
 
 [[package]]

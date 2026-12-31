@@ -8,6 +8,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
+use cadmpeg_check::validate::StateDependencies;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
@@ -20,10 +21,7 @@ use cadmpeg_ir::design::names::{
 };
 use cadmpeg_ir::design::refs::{EntityRef, Position};
 use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, PrincipalEntity, Selection};
-use cadmpeg_ir::design::walk::{Visit, Walk};
 use cadmpeg_ir::ids::FaceId;
-use cadmpeg_ir::queries::history::query::DesignDependencies;
-use cadmpeg_ir::queries::history::{DependencyEdgeKind, DependencyNode};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
@@ -2625,13 +2623,12 @@ pub(super) fn settle(
     if ir.design.names.entries().is_empty() {
         return Ok(None);
     }
-    let dependencies = ir.design_dependencies().map_err(CodecError::malformed)?;
-    let pinned = pinned_positions(ctx, ir)?;
+    let order = StateDependencies::new(ctx, ir)?;
     let mut states = HashMap::new();
     for state in scope.current.iter().filter(|it| !it.bodies.is_empty()) {
-        let features = Rc::new(held(&dependencies, &pinned, [&state.at]));
+        let features = order.features(&state.at);
         for body in &state.bodies {
-            states.insert(body.clone(), Rc::clone(&features));
+            states.insert(body.clone(), features.clone());
         }
     }
     let geometry = &ir.geometry;
@@ -2648,7 +2645,11 @@ pub(super) fn settle(
         let held = faces
             .get(face)
             .and_then(|body| states.get(*body))
-            .is_some_and(|features| name.features().all(|it| features.contains(it)));
+            .is_some_and(|features| {
+                features
+                    .as_ref()
+                    .is_none_or(|features| name.features().all(|it| features.contains(it.as_str())))
+            });
         if !held {
             entry.name = None;
             dropped.push(face.as_str().to_owned());
@@ -2663,67 +2664,6 @@ pub(super) fn settle(
         dropped.len(),
         NamedCount::of(&dropped),
     ))))
-}
-
-pub(super) fn pinned_positions<'i>(
-    ctx: &DecodeContext<'_>,
-    ir: &'i CadIr,
-) -> Result<HashMap<&'i FeatureId, Vec<&'i Position>>, CodecError> {
-    struct Collector<'a>(Vec<&'a Position>);
-    impl<'a> Visit<'a> for Collector<'a> {
-        fn selection<O: MemberOrder>(
-            &mut self,
-            selection: &'a Selection<O>,
-        ) -> Result<(), CodecError> {
-            if let Anchor::Pinned(position) = &selection.at {
-                self.0.push(position);
-            }
-            Ok(())
-        }
-    }
-    let mut pinned = HashMap::new();
-    for feature in &ir.design.features {
-        let mut collector = Collector(Vec::new());
-        feature.definition.operation.walk(ctx, &mut collector)?;
-        if !collector.0.is_empty() {
-            pinned.insert(&feature.id, collector.0);
-        }
-    }
-    Ok(pinned)
-}
-
-pub(super) fn held<'p>(
-    dependencies: &DesignDependencies,
-    pinned: &HashMap<&FeatureId, Vec<&Position>>,
-    positions: impl IntoIterator<Item = &'p Position>,
-) -> BTreeSet<FeatureId> {
-    let mut features = positions
-        .into_iter()
-        .filter_map(|at| dependencies.features_at(at))
-        .flatten()
-        .collect::<BTreeSet<_>>();
-    let mut open = features.iter().cloned().collect::<Vec<_>>();
-    while let Some(feature) = open.pop() {
-        if let Some(states) = pinned.get(&feature) {
-            for state in states {
-                for on in dependencies.features_at(state).into_iter().flatten() {
-                    if features.insert(on.clone()) {
-                        open.push(on);
-                    }
-                }
-            }
-        }
-        for edge in dependencies.direct_edges(&DependencyNode::Feature(feature)) {
-            if let (DependencyNode::Feature(on), DependencyEdgeKind::FeatureRef) =
-                (edge.to, edge.kind)
-            {
-                if features.insert(on.clone()) {
-                    open.push(on);
-                }
-            }
-        }
-    }
-    features
 }
 
 #[cfg(test)]

@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound;
 
-use cadmpeg_core::text::maybe_halfway_tie_f64;
+use cadmpeg_core::text::push_display;
 use cadmpeg_ir::codec::taken_names::TakenNames;
 
 use crate::text::grammar::{scan_path_targets, scan_prim_head, STORED};
@@ -1182,25 +1182,16 @@ pub(super) fn push_formatted(out: &mut String, arguments: std::fmt::Arguments<'_
     std::fmt::Write::write_fmt(out, arguments).unwrap_or(());
 }
 
-trait FloatFormat: Copy + std::fmt::Display + std::fmt::LowerExp + zmij::Float {
+trait FloatFormat: Copy + std::fmt::Display + std::fmt::LowerExp + zmij::Float + Into<f64> {
     const ZMIJ_MAX: f64;
-    fn to_f64(self) -> f64;
 }
 
 impl FloatFormat for f64 {
     const ZMIJ_MAX: f64 = LARGEST_PLAIN;
-
-    fn to_f64(self) -> f64 {
-        self
-    }
 }
 
 impl FloatFormat for f32 {
     const ZMIJ_MAX: f64 = LARGEST_ZMIJ_F32;
-
-    fn to_f64(self) -> f64 {
-        f64::from(self)
-    }
 }
 
 /// `zmij` uses plain fixed decimal across `dec_exp` -6..=12 for f32; cap below
@@ -1208,7 +1199,7 @@ impl FloatFormat for f32 {
 const LARGEST_ZMIJ_F32: f64 = 8_388_608.0;
 
 fn push_float<F: FloatFormat>(out: &mut String, value: F) {
-    let wide = value.to_f64();
+    let wide: f64 = value.into();
     if !wide.is_finite() {
         out.push_str(non_finite(wide));
         return;
@@ -1217,26 +1208,9 @@ fn push_float<F: FloatFormat>(out: &mut String, value: F) {
         out.push_str(if wide.is_sign_negative() { "-0" } else { "0" });
         return;
     }
-    if wide == 1.0 {
-        out.push('1');
-        return;
-    }
-    if wide == -1.0 {
-        out.push_str("-1");
-        return;
-    }
     let magnitude = wide.abs();
     if (SMALLEST_PLAIN..F::ZMIJ_MAX).contains(&magnitude) {
-        // `zmij` uses plain fixed decimal matching Rust's `Display` except for
-        // a trailing ".0" on integers and halfway tie-breaking.
-        let mut buf = zmij::Buffer::new();
-        let text = buf.format_finite(value);
-        let plain = text.strip_suffix(".0").unwrap_or(text);
-        if !maybe_halfway_tie_f64(wide, plain) {
-            out.push_str(plain);
-            return;
-        }
-        push_formatted(out, format_args!("{value}"));
+        push_display(out, value);
     } else if (SMALLEST_PLAIN..LARGEST_PLAIN).contains(&magnitude) {
         push_formatted(out, format_args!("{value}"));
     } else {

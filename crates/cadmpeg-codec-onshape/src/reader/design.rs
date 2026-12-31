@@ -275,19 +275,7 @@ impl<'a> Source<'a> {
     }
 
     fn required_flag(&self, key: &'static str) -> Reading<bool> {
-        let key = self.hole_key(key);
-        let stored = super::rows(self.record, "parameters")?
-            .iter()
-            .any(|row| row["parameterId"] == key);
-        if !stored {
-            return Err(Refusal::new(
-                Cause::Absent,
-                format!("parameter {key} is missing"),
-            ));
-        }
-        let value = features::required_boolean(self.record, key)?;
-        self.usage.account(&[key]);
-        Ok(value)
+        features::required_flag(self.record, self.hole_key(key), self.usage)
     }
 
     /// Accounts for each quantity row that the stated form does not use.

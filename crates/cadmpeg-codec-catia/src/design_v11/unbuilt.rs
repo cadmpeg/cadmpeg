@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The picks that no current state of the part holds (§5.3, §5.8).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
+use cadmpeg_check::validate::StateDependencies;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::container::Container;
@@ -17,7 +18,6 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
 use super::current;
-use super::names::{held, pinned_positions};
 use super::selections::{picked_record, unread};
 use super::StaleRecords;
 use crate::loss::CatiaLossCode;
@@ -52,10 +52,12 @@ pub(super) fn settle(
         }));
     }
     let mut records = Records::new(ir);
-    let dependencies = ir.design_dependencies().map_err(CodecError::malformed)?;
-    let pinned = pinned_positions(ctx, ir)?;
+    let order = StateDependencies::new(ctx, ir)?;
     let states = ir.design.scopes.iter().take(1).flat_map(|it| &it.current);
-    let current_held = held(&dependencies, &pinned, states.map(|state| &state.at));
+    let current_held = states
+        .filter_map(|state| order.features(&state.at))
+        .flat_map(|held| held.iter().copied().collect::<Vec<_>>())
+        .collect::<HashSet<_>>();
     let Outside { all, with_result } = outside(ir, &current_held)?;
     records.outside = all;
     records.at = Anchor::Input;
@@ -90,7 +92,7 @@ struct Outside {
     with_result: BTreeSet<FeatureId>,
 }
 
-fn outside(ir: &CadIr, held: &BTreeSet<FeatureId>) -> Result<Outside, CodecError> {
+fn outside(ir: &CadIr, held: &HashSet<&str>) -> Result<Outside, CodecError> {
     let mut outside = Outside {
         all: BTreeSet::new(),
         with_result: BTreeSet::new(),
@@ -101,7 +103,7 @@ fn outside(ir: &CadIr, held: &BTreeSet<FeatureId>) -> Result<Outside, CodecError
         .first()
         .and_then(|scope| scope.active_configuration.as_ref());
     for feature in &ir.design.features {
-        if held.contains(&feature.id) {
+        if held.contains(feature.id.as_str()) {
             continue;
         }
         outside.all.insert(feature.id.clone());

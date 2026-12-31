@@ -10,6 +10,7 @@ use super::expression::Dimension;
 use super::history::{History, Staged};
 use super::operation::{End, Operation};
 use super::parameter::{self, Kind, Parameter, Row};
+use super::parameter_usage::ParameterUsage;
 use super::refusal::{Cause, Control, Reading, Refusal};
 use super::selection::{Axis, Entities, Profile};
 use super::Report;
@@ -225,6 +226,26 @@ pub(super) fn required_boolean(feature: &Value, key: &str) -> Reading<bool> {
             )
         })
 }
+/// A flag that an operation needs: stored, a Boolean, and used once read.
+pub(super) fn required_flag(
+    feature: &Value,
+    key: &str,
+    usage: &ParameterUsage<'_>,
+) -> Reading<bool> {
+    let stored = rows(feature, "parameters")?
+        .iter()
+        .any(|row| row["parameterId"] == key);
+    if !stored {
+        return Err(Refusal::new(
+            Cause::Absent,
+            format!("parameter {key} is missing"),
+        ));
+    }
+    let value = required_boolean(feature, key)?;
+    usage.account(&[key]);
+    Ok(value)
+}
+
 pub(super) fn quantity(parameter: &Value, angle: bool, history: &History) -> Reading<f64> {
     let dimension = if angle {
         Dimension::Angle
@@ -1158,7 +1179,7 @@ pub(super) fn map(
     history: &History,
     staged: &mut Staged,
     report: &mut Report,
-    usage: &super::parameter_usage::ParameterUsage<'_>,
+    usage: &ParameterUsage<'_>,
 ) -> Reading<Operation> {
     if is_custom(feature) {
         let name = text(feature, "name").or_else(|_| text(feature, "featureId"))?;
