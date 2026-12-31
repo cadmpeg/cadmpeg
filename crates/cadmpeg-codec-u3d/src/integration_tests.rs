@@ -14,9 +14,10 @@ use cadmpeg_ir::ContainerKind;
 
 use crate::loss::U3dLossCode;
 use crate::test_support::{
-    build_2d_pdf, build_3d_pdf_annotation, build_3d_pdf_embedded_file, build_3d_pdf_prc_only,
-    build_minimal_u3d, build_u3d_file, build_u3d_with_compressed_and_pending_blocks,
-    build_u3d_with_uncompressed_triangle,
+    assemble_pdf, build_2d_pdf, build_3d_pdf_annotation, build_3d_pdf_embedded_file,
+    build_3d_pdf_prc_only, build_minimal_u3d, build_u3d_file,
+    build_u3d_with_compressed_and_pending_blocks, build_u3d_with_uncompressed_triangle,
+    pdf_dict_obj, pdf_stream_obj,
 };
 use crate::U3dCodec;
 
@@ -48,6 +49,36 @@ fn detects_standalone_u3d_and_3d_pdf_while_rejecting_2d_and_prc_pdfs() {
     assert_eq!(detect_bytes(&build_2d_pdf()), Confidence::No);
     assert_eq!(detect_bytes(&build_3d_pdf_prc_only()), Confidence::No);
     assert_eq!(detect_bytes(b"not a u3d or pdf"), Confidence::No);
+}
+
+#[test]
+fn each_attached_file_of_a_u3d_pdf_is_named_and_not_decoded() {
+    let u3d = build_u3d_with_uncompressed_triangle(Some(0.001));
+    let pdf = assemble_pdf(&[
+        pdf_dict_obj(
+            1,
+            0,
+            "<< /Type /Catalog /Names << /EmbeddedFiles << /Names [(part.stp) 5 0 R] >> >> >>",
+        ),
+        pdf_stream_obj(3, 0, "/Type /3D /Subtype /U3D", &u3d, false),
+        pdf_dict_obj(
+            5,
+            0,
+            "<< /Type /Filespec /F (part.stp) /EF << /F 6 0 R >> >>",
+        ),
+        pdf_stream_obj(6, 0, "/Type /EmbeddedFile", b"ISO-10303-21;", false),
+    ]);
+    let decoded = U3dCodec
+        .decode(&mut Cursor::new(pdf), &DecodeOptions::default())
+        .expect("decode");
+    let named: Vec<_> = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|note| U3dLossCode::PdfAttachmentNotDecoded.matches(note))
+        .collect();
+    assert_eq!(named.len(), 1);
+    assert!(named[0].message.contains("`part.stp` (CAD file)"));
 }
 
 #[test]
@@ -214,13 +245,18 @@ fn forced_open_of_2d_and_prc_only_pdf_returns_wrong_format() {
 
 #[test]
 fn emits_unsupported_filter_and_unreadable_stream_losses_for_broken_3d_pdfs() {
-    let unsupported_filter_pdf = b"%PDF-1.7\n1 0 obj\n<< /Type /3D /Subtype /U3D /Filter /ASCII85Decode /Length 4 >>\nstream\nU3D\0\nendstream\nendobj\n%%EOF\n";
+    let unsupported_filter_pdf = b"%PDF-1.7\n1 0 obj\n<< /Type /3D /Subtype /U3D /Filter /JBIG2Decode /Length 4 >>\nstream\nU3D\0\nendstream\nendobj\n%%EOF\n";
     let outcome = U3dCodec
         .decode(
             &mut Cursor::new(unsupported_filter_pdf),
             &DecodeOptions::default(),
         )
         .expect("broken filter emits loss instead of panicking");
+    assert!(outcome
+        .report()
+        .losses
+        .iter()
+        .any(|n| U3dLossCode::PdfXrefRebuilt.matches(n)));
     assert!(outcome
         .report()
         .losses
@@ -344,9 +380,9 @@ fn identifies_mixed_u3d_and_prc_annotations_separately_and_refuses_prc_only() {
     let opened = container::open(&ctx, root).expect("mixed PDF opens");
     assert_eq!(opened.streams.len(), 1);
     assert_eq!(opened.streams[0].object_id, Some((10, 0)));
-    assert_eq!(opened.unsupported_streams.len(), 1);
-    assert_eq!(opened.unsupported_streams[0].object_id, Some((11, 0)));
-    assert_eq!(opened.unsupported_streams[0].subtype, "PRC");
+    assert_eq!(opened.unsupported_streams().len(), 1);
+    assert_eq!(opened.unsupported_streams()[0].object_id, Some((11, 0)));
+    assert_eq!(opened.unsupported_streams()[0].subtype, "PRC");
     assert!(opened
         .losses
         .iter()
@@ -386,11 +422,11 @@ fn reversed_object_order_produces_identical_canonical_views_and_streams() {
 
     assert_eq!(open_f.streams.len(), open_r.streams.len());
     assert_eq!(open_f.streams[0].object_id, open_r.streams[0].object_id);
-    assert_eq!(open_f.annotations, open_r.annotations);
-    assert_eq!(open_f.views, open_r.views);
-    assert_eq!(open_f.callouts, open_r.callouts);
-    assert_eq!(open_f.unresolved_link_count, 0);
-    assert_eq!(open_r.unresolved_link_count, 0);
+    assert_eq!(open_f.annotations(), open_r.annotations());
+    assert_eq!(open_f.views(), open_r.views());
+    assert_eq!(open_f.callouts(), open_r.callouts());
+    assert_eq!(open_f.unresolved_link_count(), 0);
+    assert_eq!(open_r.unresolved_link_count(), 0);
     ctx_f.finish_session().unwrap();
     ctx_r.finish_session().unwrap();
 }
@@ -398,8 +434,8 @@ fn reversed_object_order_produces_identical_canonical_views_and_streams() {
 #[test]
 fn truncated_stream_and_unresolved_view_ref_report_failure_without_substitution() {
     use crate::container;
-    use crate::pdf::StreamLinkStatus;
     use crate::test_support::{assemble_pdf, pdf_dict_obj, pdf_stream_obj};
+    use cadmpeg_pdf::StreamLinkStatus;
 
     let u3d = build_minimal_u3d(false, Some(0.001));
     // Stream 12 declares 500 bytes but is truncated before EOF.
@@ -428,13 +464,13 @@ fn truncated_stream_and_unresolved_view_ref_report_failure_without_substitution(
     assert_eq!(opened.streams.len(), 1);
     assert_eq!(opened.streams[0].object_id, Some((10, 0)));
     assert_eq!(opened.failed_stream_count, 1);
-    assert_eq!(opened.annotations.len(), 1);
+    assert_eq!(opened.annotations().len(), 1);
     // Annotation 50 references failed stream 12; must NEVER substitute stream 10.
     assert_eq!(
-        opened.annotations[0].stream_status,
+        opened.annotations()[0].stream_status,
         StreamLinkStatus::Failed((12, 0))
     );
-    assert!(!opened.annotations[0].default_view_resolved);
+    assert!(!opened.annotations()[0].default_view_resolved);
     assert!(opened
         .losses
         .iter()
@@ -641,9 +677,9 @@ fn compares_two_occurrence_review_pdf_by_explicit_ids_revision_and_refuses_reatt
     let (r1_ir, def_id, occ1_id, occ2_id) = build_delivery_ir(20.0, true, 80.0);
     let r1 = DeliverySnapshot::from_cadir(&r1_ir, "R1", true);
     let unmapped = compare_review_with_delivery(
-        &opened.annotations,
-        &opened.views,
-        &opened.callouts,
+        opened.annotations(),
+        opened.views(),
+        opened.callouts(),
         &r1,
         &[],
         1.0e-3,
@@ -690,9 +726,9 @@ fn compares_two_occurrence_review_pdf_by_explicit_ids_revision_and_refuses_reatt
     ];
 
     let cmp_r1 = compare_review_with_delivery(
-        &opened.annotations,
-        &opened.views,
-        &opened.callouts,
+        opened.annotations(),
+        opened.views(),
+        opened.callouts(),
         &r1,
         &mappings,
         1.0e-3,
@@ -733,9 +769,9 @@ fn compares_two_occurrence_review_pdf_by_explicit_ids_revision_and_refuses_reatt
     let (r2_ir, _, _, _) = build_delivery_ir(20.0, true, 85.0);
     let r2 = DeliverySnapshot::from_cadir(&r2_ir, "R2", true);
     let cmp_r2_stale = compare_review_with_delivery(
-        &opened.annotations,
-        &opened.views,
-        &opened.callouts,
+        opened.annotations(),
+        opened.views(),
+        opened.callouts(),
         &r2,
         &mappings,
         1.0e-3,
@@ -750,9 +786,9 @@ fn compares_two_occurrence_review_pdf_by_explicit_ids_revision_and_refuses_reatt
     let (r3_ir, _, _, _) = build_delivery_ir(20.0, false, 0.0);
     let r3 = DeliverySnapshot::from_cadir(&r3_ir, "R3", true);
     let cmp_r3 = compare_review_with_delivery(
-        &opened.annotations,
-        &opened.views,
-        &opened.callouts,
+        opened.annotations(),
+        opened.views(),
+        opened.callouts(),
         &r3,
         &mappings,
         1.0e-3,

@@ -552,7 +552,7 @@ fn turn_about_normal(rotation: [f64; 9]) -> bool {
 /// §2): a nonzero u32 at +0, the selector `3` (Front), `2` (Top) or `1`
 /// (Right), the matrix-present byte `1`, a row-major orthonormal
 /// right-handed matrix whose normal column is the normal of the plane the
-/// selector names, a zero translation and the scale `1`, then the trailer or
+/// selector names, a translation in the plane and the scale `1`, then the trailer or
 /// a second frame. The matrix's u-axis and v-axis columns are the sketch's
 /// axes: the principal frame's axes, or these axes turned about the normal.
 fn principal_record(payload: &[u8], start: usize) -> Option<PrincipalRecord> {
@@ -569,16 +569,17 @@ fn principal_record(payload: &[u8], start: usize) -> Option<PrincipalRecord> {
         return None;
     }
     let first = stored_frame(bytes, principal_component::MATRIX_PRESENT)?;
-    if first.translation != [0.0; 3] {
+    let [_, _, off_plane] = first.translation;
+    if off_plane != 0.0 {
         return None;
     }
-    let (origin, normal, _) = principal_sketch_frame(plane);
-    let (_, stored_normal, u_axis) = axes_frame(first.rotation?, [0.0; 3])?;
+    let (_, normal, _) = principal_sketch_frame(plane);
+    let (origin, stored_normal, u_axis) = axes_frame(first.rotation?, first.translation)?;
     if stored_normal != normal {
         return None;
     }
     let tail = plane_record_tail(bytes, first.end, PRINCIPAL_TRAILER_KINDS, |second| {
-        second.translation == [0.0; 3]
+        second.translation == first.translation
             && second.rotation.is_none_or(|rotation| {
                 identity_or_half_turn(rotation) || turn_about_normal(rotation)
             })

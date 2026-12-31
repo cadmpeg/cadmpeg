@@ -415,7 +415,6 @@
       ],
       "occurrences": [],
       "drawings": [],
-      "saved_views": [],
       "tessellations": [],
       "appearances": [],
       "appearance_bindings": [],
@@ -433,11 +432,6 @@
       "point_clouds": []
     },
     "design": {
-      "cable_routes": [],
-      "configuration_rules": [],
-      "contact_sets": [],
-      "motion_studies": [],
-      "motion_traces": [],
       "scopes": [],
       "containers": [],
       "features": [],
@@ -455,8 +449,7 @@
       "arrangements": [],
       "publications": [],
       "evaluations": [],
-      "names": [],
-      "welds": []
+      "names": []
     },
     "process": {
       "setups": [],
