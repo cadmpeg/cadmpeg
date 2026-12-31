@@ -1007,6 +1007,21 @@ fn an_edited_document_that_construction_does_not_hold_keeps_its_bodies_and_featu
     }
 }
 
+struct NeutralCheck<'a> {
+    ir: &'a cadmpeg_ir::CadIr,
+    report: cadmpeg_ir::report::check::ValidationReport,
+}
+
+impl cadmpeg_ir::codec::write::CheckedDocument for NeutralCheck<'_> {
+    fn input(&self) -> EncodeInput<'_> {
+        EncodeInput::new(self.ir, None)
+    }
+
+    fn report(&self) -> &cadmpeg_ir::report::check::ValidationReport {
+        &self.report
+    }
+}
+
 /// A container that a scope lists and the design does not hold loses itself
 /// (cadir-v11.md §3.4): the rest of the document is written.
 #[test]
@@ -1016,8 +1031,12 @@ fn a_scope_that_lists_a_missing_container_is_written_with_the_loss() {
         cadmpeg_ir::design::ids::ContainerId::mint("fcstd:design:container#missing")
             .expect("container id"),
     );
+    let checked = NeutralCheck {
+        ir: &ir,
+        report: cadmpeg_check::validate::validate_neutral(&ir).expect("check"),
+    };
     let mut bytes = Vec::new();
-    let report = Encoder::plan(&FcstdCodec, EncodeInput::new(&ir, None))
+    let report = Encoder::plan(&FcstdCodec, EncodeInput::checked(&checked))
         .expect("plan")
         .write_to(&mut bytes)
         .expect("write");
