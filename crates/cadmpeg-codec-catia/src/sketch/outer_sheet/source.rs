@@ -164,7 +164,7 @@ impl<'a, 's> Graph<'a, 's, '_> {
         }
         let mut members = allocate(ctx, count.get(), (0, 0))?;
         let mut seen = HashSet::new();
-        for slot in 0..members.len() {
+        for member in &mut members {
             let Some(id) = identity(payload) else {
                 return Ok(None);
             };
@@ -180,7 +180,7 @@ impl<'a, 's> Graph<'a, 's, '_> {
             if record.key != key || !seen.insert(id) {
                 return Ok(None);
             }
-            members[slot] = (id, key);
+            *member = (id, key);
         }
         Ok(Some(members))
     }

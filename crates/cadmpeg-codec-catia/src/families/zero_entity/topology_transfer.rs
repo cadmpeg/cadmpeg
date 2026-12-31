@@ -1697,8 +1697,14 @@ mod tests {
         ));
         assert!(transfer(&mut ir, &runs, &allocation(&runs)).is_some());
         assert_eq!(ir.geometry.faces.len(), 2);
+        let stated = ir
+            .geometry
+            .curves
+            .iter()
+            .find(|curve| curve.id == test_curve_id(5))
+            .expect("the curve of the support");
         assert_eq!(
-            ir.geometry.curves[1].geometry,
+            stated.geometry,
             CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None })
         );
     }

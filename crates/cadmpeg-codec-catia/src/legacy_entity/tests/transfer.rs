@@ -302,7 +302,7 @@ fn a_boolean_record_with_another_number_is_a_boolean_without_a_value() {
     run.value_head("Boolean", 15);
     run.identity(1)
         .text("name", "Closed")
-        .integer_value("Boolean", 0);
+        .integer_value("Boolean", 3);
     let decoded = decode(&run);
     let closed = parameter(&decoded, "Closed");
     assert_eq!(
