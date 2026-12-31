@@ -150,7 +150,14 @@ fn read_scope(
     kind: ConstructionRecipeKind,
 ) -> Vec<DatumInputPick> {
     with_records(held, selected, kind, |ctx, scan, records| {
-        read(ctx, scan, std::slice::from_ref(scope), records).unwrap()
+        read(
+            ctx,
+            scan,
+            std::slice::from_ref(scope),
+            records,
+            &mut Vec::new(),
+        )
+        .unwrap()
     })
 }
 
@@ -686,6 +693,7 @@ fn a_null_and_local_point_direction_carrier_is_unread() {
                 decals: &[],
                 bodies: &[],
             },
+            &mut Vec::new(),
         )
         .unwrap()
     });

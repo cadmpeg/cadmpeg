@@ -1943,7 +1943,9 @@ fn resolve_recipe_member<'a>(
             ) else {
                 return Ok(None);
             };
-            let mut operand = result?;
+            let Some(mut operand) = unless_refused(result)? else {
+                return Ok(None);
+            };
             let Ok(recipe_record_index) = i32::try_from(operand.recipe_record_index()) else {
                 return Ok(None);
             };
@@ -1967,7 +1969,7 @@ fn resolve_recipe_member<'a>(
             }))
         }
         ConstructionRecipeKind::Edge => {
-            let Some(mut parsed) = parse_recipe_operand(
+            let Some(parsed) = parse_recipe_operand(
                 bytes,
                 offsets,
                 stream,
@@ -1978,6 +1980,9 @@ fn resolve_recipe_member<'a>(
                     RecipeOperandTerminator::NextIndexedAfterRecipe { limit: member_end },
                 ),
             ) else {
+                return Ok(None);
+            };
+            let Some(mut parsed) = unless_refused(parsed)? else {
                 return Ok(None);
             };
             let slot = resolve_edge_source(
@@ -2022,6 +2027,10 @@ fn resolve_recipe_member<'a>(
                             RecipeOperandTerminator::NextIndexedAfterRecipe { limit: member_end },
                         ),
                     )?;
+                    let parsed = match parsed {
+                        Ok(parsed) => parsed,
+                        Err(error) => return Some(Err(error)),
+                    };
                     DesignVertexRecipe::try_new(DesignVertexRecipeDraft {
                         record_index: member_header.record_index,
                         byte_offset: member_header.byte_offset,
@@ -2041,8 +2050,12 @@ fn resolve_recipe_member<'a>(
                         next_byte_offset: parsed.next_byte_offset,
                     })
                     .ok()
+                    .map(Ok)
                 });
-            let Some(mut recipe) = recipe else {
+            let Some(recipe) = recipe else {
+                return Ok(None);
+            };
+            let Some(mut recipe) = unless_refused(recipe)? else {
                 return Ok(None);
             };
             let slot = resolve_vertex_source(&mut recipe, topology, caches)?;
@@ -2051,6 +2064,15 @@ fn resolve_recipe_member<'a>(
             }))
         }
         ConstructionRecipeKind::Body => Ok(None),
+    }
+}
+
+/// A recipe that its reader refuses states no source.
+fn unless_refused<T>(read: Result<T, CodecError>) -> Result<Option<T>, CodecError> {
+    match read {
+        Ok(value) => Ok(Some(value)),
+        Err(CodecError::Malformed(_)) => Ok(None),
+        Err(error) => Err(error),
     }
 }
 
