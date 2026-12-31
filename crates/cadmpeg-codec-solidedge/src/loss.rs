@@ -95,6 +95,8 @@ pub(crate) enum SolidEdgeLossCode {
     SketchProjectionEndsDiffer,
     SketchDimensionDrivingAssumed,
     SketchDimensionPointsAssumed,
+    SketchDimensionKindAssumed,
+    SketchDimensionReferenceAssumed,
     SketchDimensionFormulaUnread,
     SketchProxyTagAssumed,
     SketchProjectedOperandAssumed,
@@ -554,6 +556,14 @@ impl SolidEdgeLossCode {
             ),
             Self::SketchDimensionPointsAssumed => (
                 "sketch.dimension-points-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::SketchDimensionKindAssumed => (
+                "sketch.dimension-kind-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::SketchDimensionReferenceAssumed => (
+                "sketch.dimension-reference-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
             Self::SketchDimensionFormulaUnread => (

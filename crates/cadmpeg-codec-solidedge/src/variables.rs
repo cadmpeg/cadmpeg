@@ -535,6 +535,10 @@ fn read_dimension_value(
             let circle = circle.map(|circle| circle / MM_PER_M);
             diameter(bytes, primary, trailing, circle)?
         }
+        9 => {
+            let stored = trailing.filter(|value| *value != 0.0);
+            (stored.or(primary.map(|value| 2.0 * value))?, false)
+        }
         _ => (primary.or(trailing)?, false),
     };
     if !raw.is_finite() {
@@ -542,7 +546,7 @@ fn read_dimension_value(
     }
     let comment = tail.and_then(|(_, comment)| comment);
     let (kind, value) = match kind_byte {
-        1 | 2 | 4 | 5 => (Some(ValueKind::Quantity(Quantity::LENGTH)), raw * MM_PER_M),
+        1 | 2 | 4 | 5 | 9 => (Some(ValueKind::Quantity(Quantity::LENGTH)), raw * MM_PER_M),
         3 | 7 => (Some(ValueKind::Quantity(Quantity::ANGLE)), raw),
         _ => (None, raw),
     };

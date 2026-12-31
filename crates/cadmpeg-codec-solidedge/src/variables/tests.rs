@@ -391,6 +391,21 @@ fn printed_neutral(
 }
 
 #[test]
+fn a_variable_of_a_doubled_distance_is_a_length_with_the_trailing_value() {
+    let classes = ["Name Manager object", "CLSID_JDim"];
+    let nm = nm_payload(&[(20, "across", NmOwner::None)]);
+    let objects = vec![(0, 1, nm), (1, 20, jdim_payload(9, 0.008, None, 52))];
+    let (ir, losses) = run_cluster_project(&classes, &objects);
+    assert!(losses.is_empty(), "unexpected losses: {losses:?}");
+    let across = param_named(&ir, "across");
+    assert_eq!(across.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
+    let Some(ParameterValue::Number(value)) = across.value else {
+        panic!("the variable has no value")
+    };
+    assert!((value.get() - 8.0).abs() <= EPS_VAL);
+}
+
+#[test]
 fn non_neutral_formula_stays_source_and_charges_loss() {
     let classes = [
         "Name Manager object",
