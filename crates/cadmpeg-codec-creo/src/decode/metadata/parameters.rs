@@ -11,7 +11,7 @@ use cadmpeg_ir::design::dimension::ParameterRef;
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral, Node};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::parameter::{
-    DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
+    listed_positions, DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
@@ -339,6 +339,15 @@ fn owner(
     }
 }
 
+/// The stored list that holds a parameter.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum List {
+    /// A parameter that the model already holds.
+    Held,
+    Symbols(usize),
+    Attributes,
+}
+
 fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -367,7 +376,7 @@ fn project(
             ))
         })
         .collect::<BTreeSet<_>>();
-    let mut part_sets = BTreeSet::new();
+    let mut lists = BTreeMap::new();
     let mut projected = Vec::new();
     for row in rows {
         let owner = match owner(row, &features) {
@@ -396,9 +405,15 @@ fn project(
         }
         let content = content(row, notes);
         let place = row.place.filter(|_| owner.is_none());
-        if let Some((set, _)) = place {
-            part_sets.insert(set);
-        }
+        let id = crate::identity::compose_checked::<ParameterId>(
+            &cadmpeg_ir::identity_namespace!("creo", "metadata", "parameter"),
+            &row.key,
+        )?;
+        lists.insert(
+            id.clone(),
+            row.place
+                .map_or(List::Attributes, |(set, _)| List::Symbols(set)),
+        );
         projected.push(DesignParameter {
             owner,
             position: place.and_then(|(_, slot)| u32::try_from(slot).ok()),
@@ -407,30 +422,30 @@ fn project(
             unit: content.unit,
             value: content.value,
             comment: comment(row.description, notes),
-            ..DesignParameter::new(
-                crate::identity::compose_checked::<ParameterId>(
-                    &cadmpeg_ir::identity_namespace!("creo", "metadata", "parameter"),
-                    &row.key,
-                )?,
-                scope.clone(),
-                definition(row, content.literal, notes),
-            )
+            ..DesignParameter::new(id, scope.clone(), definition(row, content.literal, notes))
         });
-    }
-    if part_sets.len() > 1 {
-        for parameter in &mut projected {
-            if parameter.position.take().is_some() {
-                notes.add(
-                    CreoLossCode::MetadataUnread,
-                    "Parameters of a part with several symbol sets have no common stored order and are left without a position",
-                );
-            }
-        }
     }
     if !projected.is_empty() {
         ir.scope_entry(&scope);
     }
     ir.design.parameters.append(&mut projected);
+    let places = listed_positions(ir.design.parameters.iter().map(|parameter| {
+        (
+            owner_key(parameter.owner.as_ref()),
+            lists.get(&parameter.id).copied().unwrap_or(List::Held),
+            parameter.id.clone(),
+            parameter.position,
+        )
+    }));
+    for parameter in &mut ir.design.parameters {
+        if parameter.position.is_some() && !places.contains_key(&parameter.id) {
+            parameter.position = None;
+            notes.add(
+                CreoLossCode::MetadataUnread,
+                "Parameters of an owner that several stored lists hold have no common order and are left without a position",
+            );
+        }
+    }
     ir.design.parameters.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(())
 }
@@ -533,5 +548,35 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_part_that_two_stored_lists_hold_states_no_places() {
+        let named = |name, place| super::Row {
+            key: format!("row:{name}"),
+            owner_kind: Some(super::PART),
+            owner: None,
+            place,
+            name: str::as_bytes(name),
+            value: super::Stored::Integer(1),
+            unit: super::StoredUnit::Unitless,
+            description: &[],
+            in_relation: false,
+        };
+        let mut ir = cadmpeg_ir::document::CadIr::empty();
+        super::project(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            &mut ir,
+            &[named("LISTED", Some((0, 0))), named("ATTRIBUTE", None)],
+            &mut super::Notes::default(),
+        )
+        .expect("two rows project");
+        let places = ir
+            .design
+            .parameters
+            .iter()
+            .map(|parameter| parameter.position)
+            .collect::<Vec<_>>();
+        assert_eq!(places, [None, None]);
     }
 }

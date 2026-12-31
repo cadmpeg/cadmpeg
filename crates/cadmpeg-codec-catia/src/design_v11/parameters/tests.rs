@@ -252,3 +252,55 @@ fn owned_scalar_tolerance_transfers_deviations_and_keeps_reversed_native() {
     assert!(report.findings.iter().all(|f| f.check != Check::Design));
     assert!(report.is_ok());
 }
+
+#[test]
+fn a_feature_that_two_lists_fill_states_no_places() {
+    use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
+    use cadmpeg_ir::design::ids::FeatureId;
+    use cadmpeg_ir::design::options::NativeOptions;
+    use cadmpeg_ir::design::parameter::ParameterOwner;
+
+    let feature = FeatureId::mint("catia:test:feature#1").unwrap();
+    let scope = cadmpeg_ir::ids::ProductDefinitionId::mint("catia:test:definition#root").unwrap();
+    let at = |key: &str, owner: Option<ParameterOwner>| DesignParameter {
+        owner,
+        position: Some(0),
+        ..DesignParameter::new(
+            ParameterId::mint(format!("catia:test:parameter#{key}")).unwrap(),
+            scope.clone(),
+            ParameterDefinition::Driven,
+        )
+    };
+    let own = at("own", Some(ParameterOwner::Feature(feature.clone())));
+    let listed = at("listed", None);
+    let admitted = crate::formula::record::Parameter {
+        id: listed.id.clone(),
+        ordinal: 0,
+        name: "Depth".to_owned(),
+        kind: ValueKind::Quantity(Quantity::LENGTH),
+        value: None,
+        definition: ParameterDefinition::Driven,
+        tolerance: None,
+        user: false,
+        options: NativeOptions::new(),
+        native_ref: None,
+        feature: Some(feature.clone()),
+    };
+    let mut design = cadmpeg_ir::document::Design {
+        features: vec![cadmpeg_test_support::design::bare_feature(
+            feature,
+            FeatureOperation::unresolved(OperationFamily::Sketch),
+        )],
+        parameters: vec![own, listed],
+        ..Default::default()
+    };
+
+    super::own(&mut design, &[admitted]);
+
+    let places = design
+        .parameters
+        .iter()
+        .map(|parameter| parameter.position)
+        .collect::<Vec<_>>();
+    assert_eq!(places, [None, None]);
+}
