@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! History-module unit tests.
 
+use crate::design::scope_histories::HistoryDraft;
 use crate::history::face_operand_history::bind_face_operand_history_candidates;
 use crate::test_support::operand_group_frame;
 use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
-use std::collections::HashMap;
 
 #[test]
 fn thread_face_group_uses_first_reference_transition_candidates() {
@@ -45,30 +45,26 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
 
     let group = DesignConstructionOperandGroup::try_from(
         cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroupDraft {
-            id: "f3d:Design/BulkStream.dat:operand-group#100".into(),
-            scope_record_index: 42,
-            scope_reference_ordinal: 0,
-            record_index: 100,
             byte_offset: 1_000,
             class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("297".to_owned())
                 .unwrap(),
-            members: vec![cadmpeg_f3d_native::records::identity::Located {
-                value: 200,
-                offset: 1_010,
-            }],
-            lost_edge_references: Vec::new(),
             frame: DesignConstructionOperandGroupFrame::try_from(operand_group_frame(1_008, 1_048))
                 .unwrap(),
-            operand_role:
-                cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole::Other(
-                    DesignOperandRole::ROLE_0X10,
-                ),
             role_offset: 1_030,
             paired_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 "259".to_owned(),
             )
             .unwrap(),
             paired_byte_offset: 1_100,
+            ..crate::design::test_support::operand_group_draft(
+                "f3d:Design/BulkStream.dat:operand-group#100".into(),
+                42,
+                100,
+                crate::design::test_support::located_members(&[200], 1_010),
+                cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole::Other(
+                    DesignOperandRole::ROLE_0X10,
+                ),
+            )
         },
     )
     .unwrap();
@@ -231,7 +227,7 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
             std::slice::from_ref(&group),
             &[],
             std::slice::from_ref(&history),
-            &HashMap::new(),
+            &HistoryDraft::default(),
         )
     })
     .unwrap();
@@ -320,7 +316,7 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
             std::slice::from_ref(&group),
             &[],
             std::slice::from_ref(&cylinder_history),
-            &HashMap::new(),
+            &HistoryDraft::default(),
         )
     })
     .unwrap();
@@ -339,7 +335,7 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
             std::slice::from_ref(&group),
             &[],
             std::slice::from_ref(&cylinder_history),
-            &HashMap::new(),
+            &HistoryDraft::default(),
         )
     })
     .unwrap();
@@ -365,7 +361,7 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
             std::slice::from_ref(&group),
             &[],
             &[ambiguous_geometry_history],
-            &HashMap::new(),
+            &HistoryDraft::default(),
         )
     })
     .unwrap();
@@ -387,7 +383,7 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
             &[unrelated_group],
             &[],
             &[history],
-            &HashMap::new(),
+            &HistoryDraft::default(),
         )
     })
     .unwrap();
@@ -673,7 +669,10 @@ fn delete_face_resolves_deleted_bounded_face_candidates_and_rejects_kept_ones() 
             make_state(7, vec![10, 20], None),
         ],
     );
-    let scope_histories = HashMap::from([(scope.id.clone(), changed_history.id.clone())]);
+    let scope_histories = crate::test_support::history::drafted_histories([(
+        scope.id.clone(),
+        changed_history.id.clone(),
+    )]);
     let mut resolved = vec![operand.clone()];
     crate::test_support::with_decode_context(|decode_ctx| {
         bind_face_operand_history_candidates(

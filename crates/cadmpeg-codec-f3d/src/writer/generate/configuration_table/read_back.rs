@@ -223,7 +223,14 @@ impl<'a> Destination<'a> {
         }
         if self.rows.is_empty() {
             read_written(archive, policy, |ctx, root| {
-                let scan = crate::container::scan_configurations(ctx, root)?;
+                let scan = crate::container::scan_with(
+                    ctx,
+                    root,
+                    crate::container::ScanOptions::new(
+                        crate::container::ScanScope::Configurations,
+                        1,
+                    ),
+                )?;
                 let decoded = crate::design::configurations::decode_configurations(
                     ctx,
                     &scan,
@@ -267,7 +274,19 @@ impl<'a> Destination<'a> {
     }
 
     fn compare_parameters(&self, target: &CadIr, read: &CadIr, losses: &mut Vec<LossNote>) {
+        let named = self
+            .rows
+            .values()
+            .flat_map(|row| row.parameters.keys())
+            .chain(&self.configured_parameters)
+            .collect::<BTreeSet<_>>();
         if read.design.scopes.is_empty() {
+            if !named.is_empty() {
+                losses.push(F3dLossCode::WriterConfigurationReadBackUnread.note(format!(
+                    "the F3D write read back no design scope, so {} configuration parameter(s) could not be compared",
+                    named.len()
+                )));
+            }
             return;
         }
         let actual = read
@@ -276,12 +295,6 @@ impl<'a> Destination<'a> {
             .iter()
             .map(|parameter| (&parameter.id, parameter))
             .collect::<BTreeMap<_, _>>();
-        let named = self
-            .rows
-            .values()
-            .flat_map(|row| row.parameters.keys())
-            .chain(&self.configured_parameters)
-            .collect::<BTreeSet<_>>();
         losses.extend(ListedExportLoss::ValueUnwritable.note(
             "F3D",
             "reads these configuration parameters from Design with a different name, own expression or value",
@@ -642,7 +655,7 @@ impl<'a> Destination<'a> {
         }
         losses.extend(ListedExportLoss::ValueUnwritable.note(
             "F3D",
-            "reads these configuration values differently in CADIR v11",
+            "reads these configuration values differently in CADIR",
             missing,
         ));
     }
@@ -739,5 +752,42 @@ mod tests {
         let mut losses = Vec::new();
         destination.compare_parameters(&ir, &ir, &mut losses);
         assert!(losses.is_empty(), "unexpected false losses: {losses:#?}");
+    }
+
+    #[test]
+    fn compare_parameters_reports_loss_when_read_back_has_no_design_scope() {
+        let scope = ProductDefinitionId::mint("test:design:def#0").unwrap();
+        let param_id = ParameterId::mint("test:design:param#x").unwrap();
+        let mut target = CadIr::empty();
+        target.design.scopes.push(DesignScope::new(scope));
+        let read = CadIr::empty();
+        let mut parameters = BTreeMap::new();
+        parameters.insert(
+            param_id.clone(),
+            ParameterPlacement {
+                id: param_id.clone(),
+                name: "x".to_owned(),
+                expression: "3 mm".to_owned(),
+                value: Some(CellValue::Length(Length::new(3.0).unwrap())),
+            },
+        );
+        let mut configured_parameters = BTreeSet::new();
+        configured_parameters.insert(param_id);
+        let destination = Destination {
+            documents: Cow::Owned(Vec::new()),
+            rows: BTreeMap::new(),
+            test_rows: None,
+            parameters,
+            features: BTreeMap::new(),
+            configured_parameters,
+            part_numbers: BTreeMap::new(),
+            generated: true,
+        };
+        let mut losses = Vec::new();
+        destination.compare_parameters(&target, &read, &mut losses);
+        assert!(
+            !losses.is_empty(),
+            "empty read-back design.scopes must report a loss instead of skipping comparison"
+        );
     }
 }

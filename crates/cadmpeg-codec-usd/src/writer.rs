@@ -32,6 +32,7 @@ pub(crate) mod text;
 mod texture;
 mod trims;
 
+use cadmpeg_ir::math::normalize_zero;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -75,8 +76,8 @@ use crate::brep::nurbs::Nurbs;
 use crate::loss::UsdLossCode;
 use crate::text::syntax::Value;
 use text::{
-    float, floats, past_binary32, point32, quoted, real, tuple, tuple32, unsigned_zero, Constant,
-    Emitter, Integers, Names, API_SCHEMAS_PREFIX,
+    float, floats, past_binary32, point32, quoted, real, tuple, tuple32, Constant, Emitter,
+    Integers, Names, API_SCHEMAS_PREFIX,
 };
 
 const AHEAD_FACES: usize = 16384;
@@ -162,11 +163,11 @@ pub(crate) fn plan(
         .map_or(1.0, cadmpeg_ir::scalar::PositiveReal::get);
     // USD holds no cage, so a cage body is not written either (§5.6); the
     // `subds` coverage charges the cage.
-    let cageless = cadmpeg_ir::codec::write::without_cage_bodies(input.ir);
+    let cageless = cadmpeg_ir::codec::write::without_cage_bodies(input.ir());
     let mut range_losses = Vec::new();
     let ranged = state_edge_ranges(
         ctx,
-        cageless.as_ref().unwrap_or(input.ir),
+        cageless.as_ref().unwrap_or(input.ir()),
         |_| false,
         " mm",
         &EdgeRangeNotes {
@@ -1989,9 +1990,9 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                 let [r0, r1, r2] = rows;
                 let matrix = format!(
                     "({}, {}, {}, {})",
-                    tuple(&[r0[0], r1[0], r2[0], 0.0].map(unsigned_zero)),
-                    tuple(&[r0[1], r1[1], r2[1], 0.0].map(unsigned_zero)),
-                    tuple(&[r0[2], r1[2], r2[2], 0.0].map(unsigned_zero)),
+                    tuple(&[r0[0], r1[0], r2[0], 0.0].map(normalize_zero)),
+                    tuple(&[r0[1], r1[1], r2[1], 0.0].map(normalize_zero)),
+                    tuple(&[r0[2], r1[2], r2[2], 0.0].map(normalize_zero)),
                     tuple(
                         &[
                             r0[3] / self.millimetres_per_unit,
@@ -1999,7 +2000,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                             r2[3] / self.millimetres_per_unit,
                             1.0
                         ]
-                        .map(unsigned_zero)
+                        .map(normalize_zero)
                     ),
                 );
                 self.out
@@ -2010,7 +2011,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         if placement.scale != [1.0; 3] {
             self.out.line(&format!(
                 "double3 xformOp:scale = {}",
-                tuple(&placement.scale)
+                tuple(&placement.scale.map(normalize_zero))
             ));
             order.push("\"xformOp:scale\"".to_owned());
         }
@@ -3192,6 +3193,18 @@ impl<'ir> Writer<'ir, '_> {
             "USD",
             &self.index.ir().geometry,
             "it is written as its complete faces, with no B-rep solid",
+        );
+        losses.extend(
+            cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+                "USD",
+                "places occurrences without a stated placement at the origin",
+                self.ir
+                    .model
+                    .occurrences
+                    .iter()
+                    .filter(|occurrence| occurrence.transform.is_none())
+                    .map(|occurrence| occurrence.id.as_str()),
+            ),
         );
         for occurrence in &self.ir.model.occurrences {
             for nested in &occurrence.overrides {

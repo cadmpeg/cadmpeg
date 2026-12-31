@@ -50,6 +50,7 @@ pub(crate) struct Sources<'a> {
     pub(crate) surface: &'a str,
     pub(crate) depth: usize,
     pub(crate) body: Option<&'a str>,
+    pub(crate) tau: f64,
 }
 
 impl Sources<'_> {
@@ -625,10 +626,10 @@ impl Parameters<'_> {
             (SolvedSurfaceGeometry::Torus(torus), Some(Chart::Torus(chart))) => {
                 let major = torus.major_radius().get();
                 let minor = torus.minor_radius().get();
-                let form = if minor.abs() < major {
-                    TorusForm::Ring
-                } else if minor.abs() == major {
+                let form = if chart.is_horn_within(self.sources.tau) {
                     TorusForm::Horn
+                } else if minor.abs() < major {
+                    TorusForm::Ring
                 } else {
                     TorusForm::Spindle
                 };

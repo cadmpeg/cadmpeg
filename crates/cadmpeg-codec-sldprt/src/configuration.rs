@@ -79,7 +79,10 @@ pub(crate) fn enrich_history_semantic(
     let mut votes = StreamVotes::new(part.active);
     let (HistoryEnrichment::Read(walked) | HistoryEnrichment::Write(walked)) = mode;
     crate::resolved_features::terminations::enrich_history_extrusion_terminations(
-        histories, lanes, walked,
+        histories,
+        lanes,
+        walked,
+        part.length_unit,
     )?;
     let ambiguous_body_features =
         crate::resolved_features::terminations::enrich_history_combine_selections(
@@ -105,10 +108,6 @@ pub(crate) fn enrich_history_semantic(
     );
     if matches!(mode, HistoryEnrichment::Read(_)) {
         crate::resolved_features::holes::enrich_history_hole_constructions(histories, lanes);
-        crate::resolved_features::holes::enrich_history_cosmetic_thread_diameters(histories, lanes);
-    } else {
-        crate::resolved_features::holes::
-            enrich_history_cosmetic_thread_diameters_without_hole_constructions(histories, lanes, |_, _| {});
     }
     let mut datums = Datums::read(histories, lanes, part.length_unit, &mut votes)?;
     datums.state_distances(histories);

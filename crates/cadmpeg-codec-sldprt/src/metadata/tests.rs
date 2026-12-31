@@ -50,6 +50,29 @@ fn transformed_reference_enclosure_requires_complete_direct_declaration() {
 }
 
 #[test]
+fn summary_information_stream_is_decoded_or_reported() {
+    let source = crate::test_support::container::scrub_property_fixture(1252, b"PartTitle\0");
+    let decoded = SldprtCodec
+        .decode(&mut Cursor::new(source), &DecodeOptions::default())
+        .unwrap();
+    let has_title = decoded
+        .ir()
+        .model
+        .attributes
+        .iter()
+        .any(|attr| attr.name.eq_ignore_ascii_case("title"));
+    let has_loss = decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.message.contains("SummaryInformation"));
+    assert!(
+        has_title || has_loss,
+        "SummaryInformation title must be decoded as an attribute or reported as a loss"
+    );
+}
+
+#[test]
 fn semantic_writer_preserves_transformed_reference_enclosure_prefix() {
     use cadmpeg_ir::attributes::AttributeValue;
 

@@ -7,8 +7,6 @@ use super::body_scalar_triple::FeatureOperationBodyScalarTriple;
 use super::extrude_32::{FeatureExtrude32Construction, FeatureExtrudePayload32Branch};
 use super::named_interval::name_intervals;
 use super::object_frame::DataBlockObjectFrame;
-use super::payload_content::blocks_share_one_store;
-use super::payload_content::FeaturePayloadContent;
 use super::payload_name::FeaturePayloadName;
 use super::point_scalar_lane::{FeaturePointConstructionScalarLane, PointScalarPositions};
 use super::reference::ConstructionReference;
@@ -158,13 +156,11 @@ pub(in crate::native) fn feature_projected_curve_construction_payloads(
     for label in labels {
         kinds.insert(label.id.as_str(), label.value.as_str());
     }
-    let mut operations = BTreeSet::new();
-
-    for reference in references {
-        operations.insert(reference.operation_label.as_str());
-    }
+    let grouped = super::surface_allocation::group_by_operation(references, |reference| {
+        reference.operation_label.as_str()
+    });
     let mut payloads = Vec::new();
-    for operation_label in operations {
+    for (operation_label, mut field) in grouped {
         let Some(kind) = kinds.get(operation_label) else {
             continue;
         };
@@ -173,14 +169,10 @@ pub(in crate::native) fn feature_projected_curve_construction_payloads(
             "CPROJ_CMB" => FeatureProjectedCurveKind::Combined,
             _ => continue,
         };
-        let Some(field) = super::ordered_by_ordinal(
-            references,
-            operation_label,
-            |reference| &reference.operation_label,
-            |reference| reference.ordinal,
-        ) else {
+        field.sort_by_key(|reference| reference.ordinal);
+        if !super::has_dense_ordinals(&field, |reference| reference.ordinal) {
             continue;
-        };
+        }
         let complete_count = match operation_kind {
             FeatureProjectedCurveKind::Projected => {
                 field.len() >= 3 && !field.len().is_multiple_of(2)
@@ -191,7 +183,6 @@ pub(in crate::native) fn feature_projected_curve_construction_payloads(
             continue;
         }
         let mut data_blocks = Vec::new();
-
         let mut complete = true;
         for reference in &field {
             let Some(block) = reference.data_block.as_deref() else {
@@ -200,24 +191,22 @@ pub(in crate::native) fn feature_projected_curve_construction_payloads(
             };
 
             if operation_kind == FeatureProjectedCurveKind::Combined
-                && data_blocks.iter().any(|existing| existing == block)
+                && data_blocks.iter().any(|existing| existing == &block)
             {
                 continue;
             }
 
-            data_blocks.push(block.to_owned());
+            data_blocks.push(block);
         }
         if !complete {
             continue;
         }
-        if !blocks_share_one_store(&data_blocks) {
-            continue;
-        }
-        let Some(content) = FeaturePayloadContent::from_source(data_blocks, &blocks)? else {
-            continue;
-        };
-
-        let Some((_, operation_key)) = operation_label.rsplit_once('#') else {
+        let Some((operation_key, content)) = super::single_store_payload_content(
+            operation_label,
+            data_blocks.into_iter().map(Some),
+            &blocks,
+        )?
+        else {
             continue;
         };
         let id = format!("nx:feature-history:projected-curve-construction-payload#{operation_key}");
@@ -1082,20 +1071,15 @@ pub(in crate::native) fn feature_operation_body_reference_lanes(
 pub(in crate::native) fn feature_extrude_construction_profiles(
     references: &[FeatureExtrudeProfileReference],
 ) -> Vec<FeatureExtrudeConstructionProfile> {
-    let operations = references
-        .iter()
-        .map(|reference| reference.operation_label.as_str())
-        .collect::<BTreeSet<_>>();
+    let grouped = super::surface_allocation::group_by_operation(references, |reference| {
+        reference.operation_label.as_str()
+    });
     let mut profiles = Vec::new();
-    for operation_label in operations {
-        let Some(operation_references) = super::ordered_by_ordinal(
-            references,
-            operation_label,
-            |reference| &reference.operation_label,
-            |reference| reference.ordinal,
-        ) else {
+    for (operation_label, mut operation_references) in grouped {
+        operation_references.sort_by_key(|reference| reference.ordinal);
+        if !super::has_dense_ordinals(&operation_references, |reference| reference.ordinal) {
             continue;
-        };
+        }
         if operation_references.iter().any(|reference| {
             reference.data_block.is_none() || reference.witness_source_offset.is_none()
         }) {
@@ -1184,6 +1168,10 @@ pub(in crate::native) fn feature_extrude_32_constructions(
             .map_err(|error| CodecError::Malformed(error.into()))
     }
 
+    let mut references_by_op =
+        super::surface_allocation::group_by_operation(references, |reference| {
+            reference.operation_label.as_str()
+        });
     let operations = branches
         .iter()
         .map(|branch| branch.operation_label.as_str())
@@ -1198,14 +1186,13 @@ pub(in crate::native) fn feature_extrude_32_constructions(
             continue;
         };
 
-        let Some(profile) = super::ordered_by_ordinal(
-            references,
-            operation_label,
-            |reference| &reference.operation_label,
-            |reference| reference.ordinal,
-        ) else {
+        let Some(mut profile) = references_by_op.remove(operation_label) else {
             continue;
         };
+        profile.sort_by_key(|reference| reference.ordinal);
+        if !super::has_dense_ordinals(&profile, |reference| reference.ordinal) {
+            continue;
+        }
         let Some(members) = profile
             .iter()
             .map(|reference| {
@@ -1291,20 +1278,15 @@ pub(in crate::native) fn feature_block_construction_references(
 pub(in crate::native) fn feature_block_constructions(
     references: &[FeatureBlockConstructionReference],
 ) -> Vec<FeatureBlockConstruction> {
-    let operations = references
-        .iter()
-        .map(|reference| reference.operation_label.as_str())
-        .collect::<BTreeSet<_>>();
+    let grouped = super::surface_allocation::group_by_operation(references, |reference| {
+        reference.operation_label.as_str()
+    });
     let mut constructions = Vec::new();
-    for operation_label in operations {
-        let Some(field) = super::ordered_by_ordinal(
-            references,
-            operation_label,
-            |reference| &reference.operation_label,
-            |reference| reference.position.ordinal(),
-        ) else {
+    for (operation_label, mut field) in grouped {
+        field.sort_by_key(|reference| reference.position.ordinal());
+        if !super::has_dense_ordinals(&field, |reference| reference.position.ordinal()) {
             continue;
-        };
+        }
         let Ok(field): Result<[_; 19], _> = field.try_into() else {
             continue;
         };

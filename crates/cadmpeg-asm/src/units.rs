@@ -5,7 +5,7 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::PositiveLength;
 
 /// Millimetres per ASM model-space length unit (centimetres).
-pub const LEN_TO_MM: f64 = 10.0;
+pub const LEN_TO_MM: f64 = cadmpeg_ir::design::units::UnitSymbol::Cm.canonical().0;
 
 pub(crate) fn millimetres(value: [f64; 3]) -> Point3 {
     Point3::new(

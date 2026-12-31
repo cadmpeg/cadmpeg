@@ -10,11 +10,15 @@ use cadmpeg_container::property_set::frame::{
     Dictionary, NamePadding, PropertyEntry, PropertySetStream, Section,
 };
 use cadmpeg_container::property_set::value::{
-    StoredText, Value, ValueHeader, CODE_PAGE_UTF16, VT_FILETIME, VT_I2, VT_LPWSTR, VT_UI4,
+    StoredText, Value, ValueHeader, CODE_PAGE_UTF16, CODE_PAGE_WIN1252, VT_FILETIME, VT_I2, VT_I4,
+    VT_LPSTR, VT_LPWSTR, VT_UI4,
 };
 use cadmpeg_container::property_set::{
-    Fault, DOCUMENT_SUMMARY_INFORMATION as DOCUMENT_SUMMARY, PID_CODE_PAGE, PID_DICTIONARY,
-    PID_LOCALE, SUMMARY_INFORMATION as SUMMARY, USER_DEFINED_PROPERTIES as USER_DEFINED,
+    is_user_pid, Fault, DOCUMENT_SUMMARY_INFORMATION as DOCUMENT_SUMMARY, PID_APP_NAME, PID_AUTHOR,
+    PID_CATEGORY, PID_CODE_PAGE, PID_COMMENTS, PID_COMPANY, PID_CREATE_TIME, PID_DICTIONARY,
+    PID_KEYWORDS, PID_LAST_AUTHOR, PID_LAST_SAVE_TIME, PID_LOCALE, PID_MANAGER,
+    PID_REVISION_NUMBER, PID_SUBJECT, PID_TEMPLATE, PID_TITLE, SUMMARY_INFORMATION as SUMMARY,
+    USER_DEFINED_PROPERTIES as USER_DEFINED,
 };
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::text::{attribute_text_checked, stored_guid_text, NonBlankString};
@@ -28,26 +32,6 @@ use crate::loss::IronCadLossCode;
 pub(crate) const SUMMARY_INFORMATION: &str = "\u{5}SummaryInformation";
 
 pub(crate) const DOCUMENT_SUMMARY_INFORMATION: &str = "\u{5}DocumentSummaryInformation";
-
-const PID_TITLE: u32 = 2;
-const PID_SUBJECT: u32 = 3;
-const PID_AUTHOR: u32 = 4;
-const PID_KEYWORDS: u32 = 5;
-const PID_COMMENTS: u32 = 6;
-const PID_TEMPLATE: u32 = 7;
-const PID_LAST_AUTHOR: u32 = 8;
-const PID_REVISION_NUMBER: u32 = 9;
-const PID_CREATE_TIME: u32 = 12;
-const PID_LAST_SAVE_TIME: u32 = 13;
-const PID_APP_NAME: u32 = 18;
-
-const PID_CATEGORY: u32 = 2;
-const PID_MANAGER: u32 = 14;
-const PID_COMPANY: u32 = 15;
-
-const VT_I4: u16 = 0x0003;
-const VT_LPSTR: u16 = 0x001e;
-const CODE_PAGE_WIN1252: u16 = 1252;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Profile {
@@ -457,6 +441,9 @@ fn section_properties(
                     "a locale that differs from the first stated locale is not read".into()
                 }),
             }
+            continue;
+        }
+        if !is_user_pid(id) {
             continue;
         }
         let name = names.get(&id);

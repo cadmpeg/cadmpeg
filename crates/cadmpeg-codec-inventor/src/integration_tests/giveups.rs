@@ -1148,7 +1148,7 @@ fn a_loose_face_in_an_assembly_carrier_is_given_up_without_its_bodies() {
             (WELDMENT_RECORD_TYPE, 0x8000_0002_u32.to_le_bytes().to_vec()),
             (BODY_NODE_TYPE, content(1)),
         ],
-        vec![(crate::feature::KERNEL_ENTITY_LINK_TYPE, link)],
+        vec![(crate::pmdc::class_offsets::KERNEL_ENTITY_LINK_TYPE, link)],
         18,
         true,
     );

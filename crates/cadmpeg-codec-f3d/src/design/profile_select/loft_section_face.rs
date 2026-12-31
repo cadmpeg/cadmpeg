@@ -34,7 +34,10 @@ pub(super) fn resolve(
     let Some((scope, joined)) = scope.and_then(|scope| Some((scope, joins(scope)?))) else {
         return Ok(None);
     };
-    let histories = histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
+    let histories = histories_of_scope(
+        resolution.scope_histories.of(&scope.id),
+        resolution.histories,
+    );
     let Some((states, named)) =
         states_of_scope(scope, histories).zip(profile_curves(group, operand, sketch, resolution))
     else {
@@ -55,7 +58,7 @@ pub(super) fn resolve(
         let loss = crate::loss::F3dLossCode::FeatureProfileAfterStateCapAssumed.note(format!(
             "Feature {feature} takes the profile of its section group {} from the end face that it adds in the plane of the Sketch: the regions of the Sketch whose boundary equals this face, which each curve that the stored rings name and the Sketch holds as profile geometry bounds.",
             group.record_index
-        ));
+        )).with_entity(feature.as_str());
         (shown, loss)
     }))
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::design::scope_histories::ScopeHistories;
 use crate::test_support::history::history_scope;
 use crate::test_support::operand_group_frame;
 use cadmpeg_f3d_native::history_records::{
@@ -98,23 +99,24 @@ fn group(
     slots: Vec<i64>,
 ) -> DesignConstructionOperandGroup {
     let mut group = DesignConstructionOperandGroup::try_from(DesignConstructionOperandGroupDraft {
-        id: GROUP.into(),
-        scope_record_index: 80,
         scope_reference_ordinal: 4,
-        record_index: 90,
         byte_offset: 900,
         class_tag: "317".to_owned().try_into().unwrap(),
-        members: vec![cadmpeg_f3d_native::records::identity::Located {
-            value: 201,
-            offset: 926,
-        }],
-        lost_edge_references: Vec::new(),
         frame: DesignConstructionOperandGroupFrame::try_from(operand_group_frame(921, 971))
             .unwrap(),
-        operand_role: DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X5),
         role_offset: 953,
         paired_class_tag: "318".to_owned().try_into().unwrap(),
         paired_byte_offset: 1000,
+        ..crate::design::test_support::operand_group_draft(
+            GROUP.into(),
+            80,
+            90,
+            vec![cadmpeg_f3d_native::records::identity::Located {
+                value: 201,
+                offset: 926,
+            }],
+            DesignConstructionOperandRole::Other(DesignOperandRole::ROLE_0X5),
+        )
     })
     .unwrap();
     group.selected = Some(DesignGroupSelection {
@@ -131,7 +133,7 @@ fn bound(
     scope: DesignParameterScope,
     groups: &[DesignConstructionOperandGroup],
     mut histories: Vec<AsmHistory>,
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &ScopeHistories,
 ) -> Vec<DesignInputState> {
     let mut scopes = [scope];
     let sources = Sources {
@@ -156,7 +158,7 @@ fn a_state_holds_the_geometry_of_the_entities_that_the_operands_select() {
         scope(DesignFeatureKind::Fillet, Some(4)),
         &[edges, faces],
         vec![history("f3d:one:history#0", topology())],
-        &HashMap::new(),
+        &ScopeHistories::default(),
     );
     let along = UnitVector3::new(Vector3::new(1.0, 0.0, 0.0));
     let edge = |slot, x, endpoints| DesignInputEntity {
@@ -203,14 +205,19 @@ fn the_bound_history_of_the_scope_holds_its_states() {
         ]
     };
     let scope = || scope(DesignFeatureKind::Extrude, Some(4));
-    let of = |history: &str| HashMap::from([(scope().id, history.to_owned())]);
+    let of = |history: &str| {
+        crate::test_support::history::settled_histories([(scope().id, history.to_owned())])
+    };
     let one = of("f3d:one:history#0");
     assert!(bound(scope(), &[], histories(), &one)[0].empty);
     assert_eq!(
         bound(scope(), &[], histories(), &of("f3d:two:history#0")),
         []
     );
-    assert_eq!(bound(scope(), &[], histories(), &HashMap::new()), []);
+    assert_eq!(
+        bound(scope(), &[], histories(), &ScopeHistories::default()),
+        []
+    );
 }
 
 fn hole_scope(point: [f64; 3], control: u8, proven_slots: &[i64]) -> DesignParameterScope {
@@ -349,7 +356,14 @@ fn hole_bound_to(
         entities: &[],
     };
     crate::test_support::with_decode_context(|ctx| {
-        bind(&mut scopes, &sources, &mut histories, &HashMap::new(), ctx).unwrap();
+        bind(
+            &mut scopes,
+            &sources,
+            &mut histories,
+            &ScopeHistories::default(),
+            ctx,
+        )
+        .unwrap();
     });
     let [scope] = scopes;
     scope
@@ -367,7 +381,7 @@ fn a_hole_without_a_face_proof_starts_on_the_plane_face_that_holds_its_points() 
     let scope = hole_bound(hole_scope([0.1, 0.1, 0.8], 1, &[]));
     assert_eq!(placement(&scope), Some(3));
     assert_eq!(
-        hole_start_face(&scope, &HashMap::new()),
+        hole_start_face(&scope, &ScopeHistories::default()),
         Some((3, StartFaceEvidence::Placement))
     );
     let slots = |scope: &DesignParameterScope| {
@@ -439,7 +453,7 @@ fn a_transition_proves_the_start_face_of_a_hole_at_a_point_of_another_component(
     construction.frame = crate::test_support::direction_frame::root_direction();
     construction.locations[0].frame = construction.frame.clone();
     assert_eq!(
-        hole_start_face(&hole_bound_to(scope, result), &HashMap::new()),
+        hole_start_face(&hole_bound_to(scope, result), &ScopeHistories::default()),
         Some((3, StartFaceEvidence::Stated))
     );
 }
@@ -519,7 +533,7 @@ fn start_of_a_replaced_face(
         std::slice::from_ref(&scope),
         &mut operands,
         &histories,
-        &HashMap::new(),
+        &ScopeHistories::default(),
     );
     direct_hole_start_face(&scope, &operands)
 }

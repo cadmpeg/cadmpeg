@@ -3671,7 +3671,8 @@ fn off_spl_sur(
             | SupportSlot::DeclaredOnly
             | SupportSlot::Helix(_)
             | SupportSlot::Sum(_)
-            | SupportSlot::Blend(_) => {
+            | SupportSlot::Blend(_)
+            | SupportSlot::Extrusion(_) => {
                 return None;
             }
         };

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Read facts that the design does not state.
 
+use crate::native::arena;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_asm::brep::records::BodyNativeKey;
@@ -115,7 +116,7 @@ pub(crate) fn charge(
     let properties = ir
         .native
         .own(token)
-        .and_then(|namespace| namespace.arenas().get("pm_dc_feature_properties"))
+        .and_then(|namespace| namespace.arenas().get(arena::PM_DC_FEATURE_PROPERTIES))
         .into_iter()
         .flatten()
         .map(cadmpeg_ir::native::NativeRecord::id)
@@ -123,7 +124,7 @@ pub(crate) fn charge(
     let body_records = ir
         .native
         .own(token)
-        .and_then(|namespace| namespace.arenas().get("pm_dc_kernel_entity_links"))
+        .and_then(|namespace| namespace.arenas().get(arena::PM_DC_KERNEL_ENTITY_LINKS))
         .into_iter()
         .flatten()
         .map(cadmpeg_ir::native::NativeRecord::id)

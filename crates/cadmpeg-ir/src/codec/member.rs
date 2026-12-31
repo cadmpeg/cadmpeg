@@ -212,11 +212,9 @@ impl Decoded {
         }
         self.source_fidelity.rescope(identity, stream)?;
         for loss in &mut self.body.losses {
-            if let Some(entity) = &mut loss.entity {
-                if let Some(moved) = identity(entity) {
-                    *entity = moved;
-                }
-            }
+            loss.map_subjects(|subject| {
+                moved(subject, identity).unwrap_or_else(|| subject.to_owned())
+            });
             crate::unknown::part::rescope_give_up(loss, |id| {
                 Ok(identity(id).unwrap_or_else(|| id.to_owned()))
             })?;

@@ -2,6 +2,7 @@
 //! A work point at a vertex that a recipe names, after the features before it.
 
 use super::history::{authored_timeline, set_history_state};
+use crate::design::scope_histories::HistoryDraft;
 use cadmpeg_f3d_native::history_records::AsmHistory;
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
@@ -11,7 +12,6 @@ use cadmpeg_f3d_native::records::feature::work_geometry::{
     DesignWorkPointInputCarrier, DesignWorkPointRule, DesignWorkPointRuleForm,
 };
 use cadmpeg_ir::report::loss::LossNote;
-use std::collections::HashMap;
 
 pub(crate) fn three_name_prefix(tokens: [&str; 3], design_reference: u32) -> Vec<u8> {
     let mut bytes = vec![0; 10];
@@ -40,13 +40,13 @@ pub(crate) fn bound_work_point(
         let id = format!("{stream}:design-parameter-scope#{record}");
         DesignParameterScope::try_empty(&id, kind, record).unwrap()
     };
-    let mut scope_histories = HashMap::new();
+    let mut scope_histories = HistoryDraft::default();
     let mut scopes = Vec::new();
     for (record, &(state_id, history)) in (1..).zip(before) {
         let mut feature = scope(record, DesignFeatureKind::Extrude);
         set_history_state(&mut feature, state_id);
         if let Some(history) = history {
-            scope_histories.insert(feature.id.clone(), history.to_owned());
+            scope_histories.infer(feature.id.clone(), history.to_owned());
         }
         scopes.push(feature);
     }

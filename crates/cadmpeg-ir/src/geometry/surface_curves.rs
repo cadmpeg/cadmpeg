@@ -423,8 +423,11 @@ pub enum ProjectionTail<R = f64> {
 }
 
 /// Support selected by a ranged projection tail.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, cadmpeg_derive::StructuralOrd)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd,
+)]
+#[cfg_attr(feature = "schema", derive(JsonSchema), schemars(!try_from))]
+#[serde(try_from = "String")]
 #[derive(cadmpeg_derive::Identities)]
 pub enum ProjectionRole {
     /// First support surface.
@@ -454,16 +457,12 @@ impl ProjectionRole {
     }
 }
 
-impl<'de> Deserialize<'de> for ProjectionRole {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        let value = String::deserialize(deserializer)?;
+impl TryFrom<String> for ProjectionRole {
+    type Error = String;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
         Self::parse(&value).ok_or_else(|| {
-            serde::de::Error::custom(format!(
-                "invalid projection role field value `{value}`; expected `surf1` or `surf2`"
-            ))
+            format!("invalid projection role field value `{value}`; expected `surf1` or `surf2`")
         })
     }
 }

@@ -65,7 +65,7 @@ pub(crate) struct Selected {
     groups: HashMap<String, DesignGroupSelection>,
 }
 
-const PARALLEL_TRIMMED_REGIONS: usize = 16;
+const PARALLEL_TRIMMED_REGIONS: usize = 4;
 
 type PendingRegion<'a> = (&'a Sketch, &'a SketchProfileRegion);
 
@@ -202,10 +202,15 @@ impl Selected {
         inferred: bool,
     ) {
         if let Some(group) = groups.iter().find(|group| group.id == native) {
+            let own = member_slots(group, faces);
             let selection = DesignGroupSelection {
                 entity: DesignGroupEntity::Face,
                 state_id,
-                member_slots: member_slots(group, faces),
+                member_slots: if inferred {
+                    assigned_slots(own, slots)
+                } else {
+                    own
+                },
                 slots: slots.to_vec(),
                 inferred,
                 member_evidence: Vec::new(),
@@ -292,9 +297,23 @@ pub(crate) struct OperandSources<'a> {
     pub(crate) work: &'a ProfileGeometryWork,
 }
 
-impl OperandSources<'_> {
-    fn loft_section_profile(&self, profile: &ProfileRef) -> Option<DesignSelectedProfile> {
-        let held = |id: &SketchId| self.sketches.iter().find(|sketch| sketch.id == *id);
+struct PureOperandSources<'a> {
+    profiles: &'a HashMap<(String, u32), PlanarProfileRef>,
+    placements: &'a [DesignSketchPlacement],
+    curves: &'a [SketchCurveIdentity],
+    spatial_sketches: &'a [SpatialSketch],
+    entities: &'a [SketchEntity],
+    trimmed: &'a TrimmedRegions,
+    linear_tolerance: f64,
+}
+
+impl PureOperandSources<'_> {
+    fn pure_loft_section_profile(
+        &self,
+        profile: &ProfileRef,
+        sketches: &FastMap<&SketchId, &Sketch>,
+    ) -> Option<DesignSelectedProfile> {
+        let held = |id: &SketchId| sketches.get(id).copied();
         match profile {
             ProfileRef::Planar(PlanarProfileRef::Sketch(sketch)) => {
                 Some(DesignSelectedProfile::Sketch(sketch.clone()))
@@ -306,22 +325,7 @@ impl OperandSources<'_> {
                 sketch: sketch.clone(),
                 regions: regions(held(sketch)?, self.entities, self.trimmed, selected)?,
             })),
-            ProfileRef::Planar(PlanarProfileRef::SketchProfiles { sketch, profiles }) => {
-                let held = held(sketch)?;
-                let regions = nested_regions(
-                    held,
-                    self.entities,
-                    profiles,
-                    self.linear_tolerance,
-                    self.work,
-                )?;
-                let leaves = regions.iter().all(|region| region.holes.is_empty());
-                (leaves || loops_hold_every_curve(held, self.entities)).then_some(())?;
-                Some(DesignSelectedProfile::Regions(DesignSelectedRegions {
-                    sketch: sketch.clone(),
-                    regions,
-                }))
-            }
+            ProfileRef::Planar(PlanarProfileRef::SketchProfiles { .. }) => None,
             ProfileRef::Planar(PlanarProfileRef::SketchEntities { entities, .. }) => Some(
                 DesignSelectedProfile::Entities(entities.iter().cloned().collect()),
             ),
@@ -346,16 +350,18 @@ impl OperandSources<'_> {
             ProfileRef::Planar(_) => None,
         }
     }
+
     fn bound_regions(
         &self,
         stream: &str,
         operand: &DesignSketchProfileOperand,
+        sketches: &FastMap<&SketchId, &Sketch>,
     ) -> Option<DesignProfileRegions> {
         let key = (stream.to_owned(), operand.record_index);
         let PlanarProfileRef::SketchRegions { sketch, regions } = self.profiles.get(&key)? else {
             return None;
         };
-        let held = self.sketches.iter().find(|held| held.id == *sketch)?;
+        let held = sketches.get(sketch).copied()?;
         Some(DesignProfileRegions {
             record_index: operand.record_index,
             selected: DesignSelectedRegions {
@@ -369,13 +375,14 @@ impl OperandSources<'_> {
         &self,
         stream: &str,
         operand: &DesignSketchProfileOperand,
+        sketches: &FastMap<&SketchId, &Sketch>,
     ) -> Option<DesignProfileRegions> {
         let id = crate::record_ids::neutral_sketch_id(DesignSketchPlacement::sole_of_suffix(
             self.placements,
             stream,
             operand.entity_id.suffix(),
         )?);
-        let sketch = self.sketches.iter().find(|sketch| sketch.id == id)?;
+        let sketch = sketches.get(&id).copied()?;
         let loops = stated_regions(
             stream,
             operand,
@@ -391,6 +398,42 @@ impl OperandSources<'_> {
                 sketch: id,
             },
         })
+    }
+}
+
+impl OperandSources<'_> {
+    fn pure(&self) -> PureOperandSources<'_> {
+        PureOperandSources {
+            profiles: self.profiles,
+            placements: self.placements,
+            curves: self.curves,
+            spatial_sketches: self.spatial_sketches,
+            entities: self.entities,
+            trimmed: self.trimmed,
+            linear_tolerance: self.linear_tolerance,
+        }
+    }
+
+    fn sketch_profiles_loft_section(
+        &self,
+        sketch: &SketchId,
+        profiles: &[u32],
+        sketches: &FastMap<&SketchId, &Sketch>,
+    ) -> Option<DesignSelectedProfile> {
+        let held = sketches.get(sketch).copied()?;
+        let regions = nested_regions(
+            held,
+            self.entities,
+            profiles,
+            self.linear_tolerance,
+            self.work,
+        )?;
+        let leaves = regions.iter().all(|region| region.holes.is_empty());
+        (leaves || loops_hold_every_curve(held, self.entities)).then_some(())?;
+        Some(DesignSelectedProfile::Regions(DesignSelectedRegions {
+            sketch: sketch.clone(),
+            regions,
+        }))
     }
 }
 
@@ -425,14 +468,27 @@ pub(crate) fn bind_operand_regions(
     scopes: &mut [DesignParameterScope],
     sources: &OperandSources<'_>,
 ) -> Vec<LossNote> {
-    let mut losses = Vec::new();
+    enum LoftJob<'a> {
+        Pure(usize),
+        WithWork(&'a SketchId, &'a [u32]),
+    }
+    struct ScopeStage<'a> {
+        operands: Vec<(u32, usize)>,
+        has_separate: bool,
+        lofts: Vec<(u32, LoftJob<'a>)>,
+    }
+    let mut sketches = FastMap::default();
+    for sketch in sources.sketches {
+        sketches.entry(&sketch.id).or_insert(sketch);
+    }
     let mut grouped = HashMap::<_, Vec<_>>::new();
+    let mut groups_by_scope =
+        FastMap::<(Option<&str>, u32), Vec<&DesignConstructionOperandGroup>>::default();
     for group in sources.groups {
+        let key = (native_stream(&group.id), group.scope_record_index);
+        groups_by_scope.entry(key).or_default().push(group);
         if let Some(operand) = &group.sketch_profile {
-            grouped
-                .entry((native_stream(&group.id), group.scope_record_index))
-                .or_default()
-                .push(operand);
+            grouped.entry(key).or_default().push(operand);
         }
     }
     for face in sources.faces {
@@ -443,64 +499,117 @@ pub(crate) fn bind_operand_regions(
                 .push(operand);
         }
     }
-    for scope in scopes {
+    let mut operand_jobs = Vec::<(&str, &DesignSketchProfileOperand)>::new();
+    let mut pure_loft_jobs = Vec::<&ProfileRef>::new();
+    let mut stages = Vec::with_capacity(scopes.len());
+    for scope in scopes.iter() {
         let stream = native_stream(&scope.id);
         let grouped = grouped.get(&(stream, scope.record_index));
         let separate = scope
             .extrude_native_profiles()
             .filter(|profiles| separate_sketch_profiles(profiles))
             .unwrap_or_default();
-        let operands = scope
-            .sketch_profiles()
-            .chain(separate)
-            .chain(grouped.into_iter().flatten().copied());
-        let mut bound = Vec::<DesignProfileRegions>::new();
-        for operand in operands {
-            if bound
-                .iter()
-                .any(|held| held.record_index == operand.record_index)
+        let mut operands = Vec::new();
+        if let Some(stream) = stream {
+            for operand in scope
+                .sketch_profiles()
+                .chain(separate)
+                .chain(grouped.into_iter().flatten().copied())
             {
+                let job_idx = operand_jobs.len();
+                operand_jobs.push((stream, operand));
+                operands.push((operand.record_index, job_idx));
+            }
+        }
+        let mut lofts = Vec::new();
+        if let Some(stream) = stream {
+            if let Some(scope_groups) = groups_by_scope.get(&(Some(stream), scope.record_index)) {
+                for group in scope_groups {
+                    let key = (
+                        stream.to_owned(),
+                        group.scope_record_index,
+                        group.record_index,
+                    );
+                    let Some(profile_ref) = sources.loft_sections.get(&key) else {
+                        continue;
+                    };
+                    let job = match profile_ref {
+                        ProfileRef::Planar(PlanarProfileRef::SketchProfiles {
+                            sketch,
+                            profiles,
+                        }) => LoftJob::WithWork(sketch, profiles),
+                        _ => {
+                            let job_idx = pure_loft_jobs.len();
+                            pure_loft_jobs.push(profile_ref);
+                            LoftJob::Pure(job_idx)
+                        }
+                    };
+                    lofts.push((group.record_index, job));
+                }
+            }
+        }
+        stages.push(ScopeStage {
+            operands,
+            has_separate: !separate.is_empty(),
+            lofts,
+        });
+    }
+
+    let pure = sources.pure();
+    let workers = cadmpeg_core::parallelism();
+    let mut operand_results: Vec<Option<DesignProfileRegions>> = Schedule::at_once(workers)
+        .when(operand_jobs.len() >= 4)
+        .map(operand_jobs.len(), |idx| {
+            let (stream, operand) = operand_jobs[idx];
+            pure.bound_regions(stream, operand, &sketches)
+                .or_else(|| pure.regions(stream, operand, &sketches))
+        });
+    drop(operand_jobs);
+    let mut pure_loft_results: Vec<Option<DesignSelectedProfile>> = Schedule::at_once(workers)
+        .when(pure_loft_jobs.len() >= 4)
+        .map(pure_loft_jobs.len(), |idx| {
+            pure.pure_loft_section_profile(pure_loft_jobs[idx], &sketches)
+        });
+
+    let mut losses = Vec::new();
+    for (scope, stage) in scopes.iter_mut().zip(stages) {
+        let mut bound = Vec::<DesignProfileRegions>::new();
+        for (record_index, job_idx) in stage.operands {
+            if bound.iter().any(|held| held.record_index == record_index) {
                 continue;
             }
-            bound.extend(stream.and_then(|stream| {
-                sources
-                    .bound_regions(stream, operand)
-                    .or_else(|| sources.regions(stream, operand))
-            }));
+            if let Some(region) = operand_results[job_idx].take() {
+                bound.push(region);
+            }
         }
-        if !separate.is_empty() {
-            let others = other_profile_members(scope, separate, sources.groups);
-            losses.extend(separate_profile_losses(
-                &crate::record_ids::neutral_feature_id(scope),
-                separate,
-                &bound,
-                others,
-            ));
+        if stage.has_separate {
+            if let Some(separate) = scope
+                .extrude_native_profiles()
+                .filter(|profiles| separate_sketch_profiles(profiles))
+            {
+                let key = (native_stream(&scope.id), scope.record_index);
+                let held = groups_by_scope.get(&key).map_or(&[][..], Vec::as_slice);
+                let others = other_profile_members(separate, held);
+                losses.extend(separate_profile_losses(
+                    &crate::record_ids::neutral_feature_id(scope),
+                    separate,
+                    &bound,
+                    others,
+                ));
+            }
         }
         scope.profile_regions = bound;
         let mut group_profiles = Vec::<DesignGroupProfile>::new();
-        if let Some(stream) = stream {
-            for group in sources
-                .groups
-                .iter()
-                .filter(|group| group.scope_record_index == scope.record_index)
-            {
-                if native_stream(&group.id) != Some(stream) {
-                    continue;
+        for (group_record_index, job) in stage.lofts {
+            let selected = match job {
+                LoftJob::Pure(job_idx) => pure_loft_results[job_idx].take(),
+                LoftJob::WithWork(sketch, profiles) => {
+                    sources.sketch_profiles_loft_section(sketch, profiles, &sketches)
                 }
-                let key = (
-                    stream.to_owned(),
-                    group.scope_record_index,
-                    group.record_index,
-                );
-                let Some(profile_ref) = sources.loft_sections.get(&key) else {
-                    continue;
-                };
-                let Some(selected) = sources.loft_section_profile(profile_ref) else {
-                    continue;
-                };
+            };
+            if let Some(selected) = selected {
                 group_profiles.push(DesignGroupProfile {
-                    group_record_index: group.record_index,
+                    group_record_index,
                     selected,
                 });
             }
@@ -513,17 +622,9 @@ pub(crate) fn bind_operand_regions(
 /// The number of members of the profile groups of `scope` that are neither one
 /// of `operands` nor a group.
 fn other_profile_members(
-    scope: &DesignParameterScope,
     operands: &[DesignSketchProfileOperand],
-    groups: &[DesignConstructionOperandGroup],
+    held: &[&DesignConstructionOperandGroup],
 ) -> usize {
-    let stream = native_stream(&scope.id);
-    let held = groups
-        .iter()
-        .filter(|group| {
-            group.scope_record_index == scope.record_index && native_stream(&group.id) == stream
-        })
-        .collect::<Vec<_>>();
     held.iter()
         .filter(|group| group.role() == DesignOperandRole::PROFILE)
         .flat_map(|group| group.members())
@@ -560,19 +661,35 @@ fn separate_profile_losses(
     if read > 1 {
         losses.push(F3dLossCode::FeatureExtrudeProfileGroupUnionAssumed.note(format!(
             "Feature {feature} is read to extrude the regions of {read} of its {listed} Sketch-profile operands together; the operands name several Sketches (DR-165)."
-        )));
+        )).with_entity(feature.as_str()));
     }
     if let Some(unread) = listed.checked_sub(read).filter(|&unread| unread > 0) {
         losses.push(F3dLossCode::FeatureExtrudeProfileGroupNative.note(format!(
             "Feature {feature} keeps {unread} of its {listed} Sketch-profile operands as native picks, because their regions are not read (DR-165)."
-        )));
+        )).with_entity(feature.as_str()));
     }
     if others > 0 {
         losses.push(F3dLossCode::FeatureExtrudeProfileGroupNative.note(format!(
             "The profile of Feature {feature} states {others} further member(s) beside its {listed} Sketch-profile operands, each as a pick of its own; how the Extrude combines them with the Sketch regions is not resolved (DR-165)."
-        )));
+        )).with_entity(feature.as_str()));
     }
     losses
+}
+
+/// The faces of an inferred face profile, whose rule gives one face to each
+/// member in member order. The slots stay as `own` states them where `slots`
+/// are no such assignment.
+fn assigned_slots(own: Vec<Option<i64>>, slots: &[i64]) -> Vec<Option<i64>> {
+    let agrees = own.len() == slots.len()
+        && own
+            .iter()
+            .zip(slots)
+            .all(|(own, slot)| own.is_none_or(|own| own == *slot));
+    if agrees {
+        slots.iter().copied().map(Some).collect()
+    } else {
+        own
+    }
 }
 
 fn member_slots(

@@ -378,14 +378,16 @@ fn a_body_split_names_its_tools_and_its_bodies() {
     let at = usize::try_from(name.unwrap().offset).unwrap();
     let body = || Some(WalkedEntity::Body(Some(vec![0, 7, 1, 1])));
     let plane = || Some(WalkedEntity::Datum(5));
-    for (tools, single, read) in [
-        (Some(vec![plane()]), true, true),
-        (Some(vec![plane(), body()]), false, true),
-        (Some(vec![None]), false, false),
-        (None, false, false),
+    let absent = || Some(WalkedEntity::BodyIds(Vec::new()));
+    for (tools, piece, single, read) in [
+        (Some(vec![plane()]), body(), true, true),
+        (Some(vec![plane()]), absent(), true, true),
+        (Some(vec![plane(), body()]), body(), false, true),
+        (Some(vec![None]), body(), false, false),
+        (None, body(), false, false),
     ] {
         let whole = tools.is_some();
-        let lists = [tools, Some(vec![body()]), Some(vec![body()])];
+        let lists = [tools, Some(vec![body()]), Some(vec![piece])];
         let lists = lists.into_iter().enumerate();
         let lists = lists.map(|(index, items)| ReferenceList {
             at: at + index,
@@ -1337,4 +1339,44 @@ fn a_shell_removes_the_faces_of_its_first_list() {
     };
     assert_eq!(removed(vec![face(1), face(2)]), Some(2));
     assert_eq!(removed(vec![face(1), None]), None);
+}
+
+/// The first object list of a dome holds its faces. A dome with no option byte set is a convex cap
+/// of the default form, under a loss.
+#[test]
+fn a_dome_rises_from_the_faces_of_its_first_list() {
+    use crate::carchive::reader::{WalkedEntity, WalkedList};
+    use crate::loss::SldprtLossCode;
+    use crate::resolved_features::profiles::ExactProfiles;
+    use cadmpeg_ir::design::ops::dressup::DomeShape;
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Feature Name="Boss" id="42"/><Feature Name="Dome1" id="44"><Dimension Name="D1">5mm</Dimension></Feature></Keywords>"#,
+        &[("moICE_c", "Boss", 42), ("moDome_c", "Dome1", 44)],
+    );
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let lane = &native.feature_input_lanes[0];
+    let name = lane.names.iter().find(|name| name.value == "Dome1");
+    let at = usize::try_from(name.unwrap().offset).unwrap() + 1;
+    // The bytes of a dome in another lane say nothing of this one.
+    for (plain, holder) in [(true, lane.id.as_str()), (false, "another-lane")] {
+        let mut exact = ExactProfiles::default();
+        let face = Some(WalkedEntity::Face(vec![74, 42, 7, 0, 1]));
+        let members = vec![face];
+        walk_of(&mut exact, &lane.id).fillet_lists = vec![WalkedList { at, members }];
+        walk_of(&mut exact, holder).plain_domes = vec![44];
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.witnessed.exact_profiles = &exact;
+        let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
+        let feature = timeline_feature(&timeline, "Dome1");
+        let Operation::Dome(dome) = &feature.definition.operation else {
+            panic!("expected a dome")
+        };
+        assert!(matches!(dome.faces.picks, Picks::Named(_)));
+        assert_eq!(dome.shape, plain.then_some(DomeShape::Default));
+        assert_eq!(dome.concave, plain.then_some(Dimension::Literal(false)));
+        let code = SldprtLossCode::DesignDomeFormAssumed.kind();
+        let assumed = typed.operations.iter().any(|note| note.code == code);
+        assert_eq!(assumed, plain);
+    }
 }

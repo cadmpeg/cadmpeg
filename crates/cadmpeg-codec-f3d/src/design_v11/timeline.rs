@@ -576,7 +576,9 @@ fn unprojected_item(
                 "the design operation is the Remove of a component occurrence and does not state which occurrence it removes"
             };
             losses.push(
-                F3dLossCode::FeatureNativeValueOmitted.note(format!("feature {id}: {reason}.")),
+                F3dLossCode::FeatureNativeValueOmitted
+                    .note(format!("feature {id}: {reason}."))
+                    .with_entity(id.as_str()),
             );
         }
     }

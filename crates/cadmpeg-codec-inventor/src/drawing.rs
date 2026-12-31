@@ -8,6 +8,7 @@ pub(crate) mod references;
 mod token_wire;
 mod validate;
 
+use crate::native::arena;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{ArenaClass, DecodeContext};
@@ -23,7 +24,7 @@ use crate::container::InventorContainer;
 use crate::loss::InventorLossCode;
 use crate::native::StructuralIssueRecord;
 use crate::records::meta_section_part;
-use crate::rse::{Family, SegmentKind, SegmentMetaState};
+use crate::rse::{SegmentKind, SegmentMetaState};
 
 pub(crate) use records::{Fields, Record};
 pub(crate) use validate::validate_native;
@@ -81,16 +82,16 @@ impl Inventory<'_> {
         namespace: &mut NativeNamespace,
     ) -> Result<(), CodecError> {
         if !self.records.is_empty() {
-            namespace.set_arena(ctx, "drawing_records", &self.records)?;
+            namespace.set_arena(ctx, arena::DRAWING_RECORDS, &self.records)?;
         }
         if !self.references.is_empty() {
-            namespace.set_arena(ctx, "drawing_metadata_references", &self.references)?;
+            namespace.set_arena(ctx, arena::DRAWING_METADATA_REFERENCES, &self.references)?;
         }
         if !self.reference_tables.is_empty() {
-            namespace.set_arena(ctx, "drawing_reference_tables", &self.reference_tables)?;
+            namespace.set_arena(ctx, arena::DRAWING_REFERENCE_TABLES, &self.reference_tables)?;
         }
         if !self.issues.is_empty() {
-            namespace.set_arena(ctx, "drawing_record_issues", &self.issues)?;
+            namespace.set_arena(ctx, arena::DRAWING_RECORD_ISSUES, &self.issues)?;
         }
         Ok(())
     }
@@ -172,7 +173,7 @@ pub(crate) fn inventory<'a>(
     let drawing_document = container.rse.segments.iter().any(|segment| {
         matches!(
             segment.kind,
-            SegmentKind::Drawing(family) if family != Family::Application
+            SegmentKind::Drawing(family) if family.is_drawing_content()
         )
     });
     for segment in &container.rse.segments {

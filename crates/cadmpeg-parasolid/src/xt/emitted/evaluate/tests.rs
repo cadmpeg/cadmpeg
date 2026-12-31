@@ -421,3 +421,66 @@ fn elliptic_cone_foot_at_apex_height_matches_ir_nearest_point() {
         "{normal:?} vs {expected_normal:?}"
     );
 }
+
+#[test]
+fn hoisted_elliptic_cone_keeps_latched_nappe_past_apex() {
+    use cadmpeg_ir::geometry::analytic::{ConeSurface, Nappe};
+    use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+    use cadmpeg_ir::math::{Point3, Vector3};
+    // Apex at z = -10.0 (radius 10.0, half_angle = pi/4, ratio = 1.5 -> hits fallback Cone arm).
+    let cone = SolvedSurfaceGeometry::Cone(
+        ConeSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            10.0,
+            1.5,
+            std::f64::consts::FRAC_PI_4,
+        )
+        .unwrap(),
+    );
+    let hoisted = super::HoistedFoot::new_solved(&cone).expect("hoisted elliptic cone");
+    let first = Point3::new(10.0, 0.0, 0.0);
+    assert_eq!(cone.nappe_at(first), Some(Nappe::Positive));
+    let (foot0, _) = hoisted.foot_solved(&cone, first).expect("first foot");
+    assert_eq!(cone.nappe_at(foot0), Some(Nappe::Positive));
+    // Point slightly past the apex on the negative side: unpinned nearest_point flips to Negative.
+    // On an elliptic cone, `foot(_, Some(Nappe::Positive))` refuses to flip and returns None.
+    let past_apex = Point3::new(3.0, 0.0, -10.5);
+    let unpinned = cone.nearest_point(past_apex).unwrap().get();
+    assert_eq!(cone.nappe_at(unpinned), Some(Nappe::Negative));
+    assert!(
+        hoisted.foot_solved(&cone, past_apex).is_none(),
+        "elliptic cone fallback arm must not flip onto the Negative nappe"
+    );
+    // Circular cone with half_angle > pi/2 (cos_alpha < 0) also hits the fallback Cone arm
+    // and keeps returning a foot on the latched Positive nappe past the apex.
+    let obtuse_cone = SolvedSurfaceGeometry::Cone(
+        ConeSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            10.0,
+            1.0,
+            3.0 * std::f64::consts::FRAC_PI_4,
+        )
+        .unwrap(),
+    );
+    let obtuse_hoisted = super::HoistedFoot::new_solved(&obtuse_cone).expect("obtuse cone");
+    let first_obtuse = Point3::new(10.0, 0.0, 0.0);
+    assert_eq!(obtuse_cone.nappe_at(first_obtuse), Some(Nappe::Positive));
+    assert!(obtuse_hoisted
+        .foot_solved(&obtuse_cone, first_obtuse)
+        .is_some());
+    let past_obtuse = Point3::new(3.0, 0.0, 10.5);
+    let unpinned_obtuse = obtuse_cone.nearest_point(past_obtuse).unwrap().get();
+    assert_eq!(obtuse_cone.nappe_at(unpinned_obtuse), Some(Nappe::Negative));
+    let (foot_obtuse, _) = obtuse_hoisted
+        .foot_solved(&obtuse_cone, past_obtuse)
+        .expect("obtuse cone keeps Positive foot");
+    assert_eq!(
+        obtuse_cone.nappe_at(foot_obtuse),
+        Some(Nappe::Positive),
+        "obtuse fallback Cone arm must keep the latched Positive nappe: got {foot_obtuse:?}"
+    );
+}

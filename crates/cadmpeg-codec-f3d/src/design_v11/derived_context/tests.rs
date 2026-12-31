@@ -299,11 +299,18 @@ fn the_item_of_a_derive_of_components_names_what_its_link_leaves_out() {
     assert_eq!(
         losses,
         [
-            F3dLossCode::FeatureDesignOperandOmitted.note(format!(
-                "feature {}: the design operation does not state the source components and joints that the derive record lists, the source occurrences and the scopes that insert them, the frame of the derived bodies, the associativity of the link.",
-                item.id
-            )),
-            F3dLossCode::FeatureDerivedSourceAssumed.note(format!("feature {}: {assumed}.", item.id)),
+            super::super::omitted_operands_loss(
+                &item.id,
+                [
+                    "the source components and joints that the derive record lists",
+                    "the source occurrences and the scopes that insert them",
+                    "the frame of the derived bodies",
+                    "the associativity of the link",
+                ],
+            ),
+            F3dLossCode::FeatureDerivedSourceAssumed
+                .note(format!("feature {}: {assumed}.", item.id))
+                .with_entity(item.id.as_str()),
         ]
     );
 }
@@ -504,11 +511,17 @@ fn only_the_native_item_of_a_record_without_a_scope_becomes_a_link() {
         .flat_map(|feature| {
             let assumed = linked(&contexts[0], &[]).assumed;
             [
-                F3dLossCode::FeatureDesignOperandOmitted.note(format!(
-                    "feature {feature}: the design operation does not state the source bodies (the derive record names none for the feature), the frame of the derived bodies, the associativity of the link."
-                )),
+                super::super::omitted_operands_loss(
+                    feature,
+                    [
+                        "the source bodies (the derive record names none for the feature)",
+                        "the frame of the derived bodies",
+                        "the associativity of the link",
+                    ],
+                ),
                 F3dLossCode::FeatureDerivedSourceAssumed
-                    .note(format!("feature {feature}: {assumed}.")),
+                    .note(format!("feature {feature}: {assumed}."))
+                    .with_entity(feature.as_str()),
             ]
         })
         .collect::<Vec<_>>();

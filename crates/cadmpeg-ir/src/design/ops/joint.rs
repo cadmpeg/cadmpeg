@@ -3,16 +3,13 @@
 //! the connector on a whole component, the sense of the two frames, the
 //! freedoms a motion leaves, and the range between two literal bounds.
 
-use std::f64::consts::TAU;
-
 use crate::design::construction::{
     Construction, ConstructionInput, FrameAxis, FrameValue, InputReference, InputRole, PostStep,
     Relation, Subject,
 };
 use crate::design::dimension::Dimension;
 use crate::design::ops::shared::{
-    Alignment, AxisLimits, Bounds, Coupling, DriveAxis, Joint, JointConnector, JointKind,
-    JointMotion,
+    Alignment, AxisLimits, Bounds, DriveAxis, Joint, JointConnector, JointKind, JointMotion,
 };
 use crate::design::options::NativeOption;
 use crate::design::selection::{
@@ -21,7 +18,7 @@ use crate::design::selection::{
 use crate::ids::OccurrenceId;
 use crate::math::portable::Portable;
 use crate::math::Vector3;
-use crate::scalar::{Angle, FiniteReal, Length};
+use crate::scalar::{Angle, Length};
 use crate::transform::Transform;
 
 #[cfg(test)]
@@ -447,43 +444,6 @@ pub fn turn_within(angle: f64, [low, high]: [Option<f64>; 2], turn: f64) -> f64 
     }
 }
 
-impl Coupling {
-    /// The change of the second member's coordinate per unit of the first's,
-    /// each a rotation in radians or a translation in millimetres. The first
-    /// member is the gear or the pinion, or the one that turns a screw. The
-    /// radii that a source states in place of a ratio have no sign: gears turn
-    /// opposite ways, and the pulleys of a belt the same way. `None` where a
-    /// parameter holds the value, or where the coupling states no fixed ratio.
-    #[must_use]
-    pub fn rate(&self) -> Option<f64> {
-        let length =
-            |stated: &Option<Dimension<Length>>| literal(stated.as_ref(), Length::get, || None);
-        let of_radii = |[first, second]: &[Option<Dimension<Length>>; 2]| {
-            Some((length(first)? / length(second)?).abs())
-        };
-        let rate = match self {
-            Self::Gear { ratio, radii } => literal(ratio.as_ref(), FiniteReal::get, || {
-                of_radii(radii).map(|rate| -rate)
-            }),
-            Self::Belt { ratio, radii } => {
-                literal(ratio.as_ref(), FiniteReal::get, || of_radii(radii))
-            }
-            Self::RackPinion {
-                ratio,
-                pitch_radius,
-            } => literal(
-                ratio.as_ref(),
-                |ratio| 1.0 / ratio.get(),
-                || length(pitch_radius),
-            ),
-            Self::Screw { pitch } => length(pitch).map(|pitch| pitch / TAU),
-            Self::Linear { ratio, .. } => Some(ratio.get()),
-            Self::Cam(_) | Self::Native(_) => None,
-        };
-        rate.filter(|rate| rate.is_finite())
-    }
-}
-
 impl DriveAxis {
     /// Whether the freedom is a rotation.
     #[must_use]
@@ -569,20 +529,46 @@ impl JointMotion {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Reversed;
 
+/// Whether a lower value lies above an upper value, which is a range that
+/// holds no value.
+#[must_use]
+pub fn bounds_reversed<V: PartialOrd>(min: &V, max: &V) -> bool {
+    min > max
+}
+
 impl<Q: PartialOrd> Bounds<Q> {
+    /// The range between two bounds, each with its value where it is known,
+    /// or `None` where neither is stated.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a known lower value above the known upper value, which holds
+    /// no value.
+    pub fn dimensioned<V: PartialOrd>(
+        min: Option<(Dimension<Q>, Option<V>)>,
+        max: Option<(Dimension<Q>, Option<V>)>,
+    ) -> Result<Option<Self>, Reversed> {
+        if matches!((&min, &max), (Some((_, Some(min))), Some((_, Some(max)))) if bounds_reversed(min, max))
+        {
+            return Err(Reversed);
+        }
+        Ok((min.is_some() || max.is_some()).then(|| Self {
+            min: min.map(|(bound, _)| bound),
+            max: max.map(|(bound, _)| bound),
+        }))
+    }
+
     /// The range between two literal bounds, or `None` where neither is
     /// stated.
     ///
     /// # Errors
     ///
     /// Refuses a lower bound above the upper bound, which holds no value.
-    pub fn literal(min: Option<Q>, max: Option<Q>) -> Result<Option<Self>, Reversed> {
-        if matches!((&min, &max), (Some(min), Some(max)) if min > max) {
-            return Err(Reversed);
-        }
-        Ok((min.is_some() || max.is_some()).then(|| Self {
-            min: min.map(Dimension::Literal),
-            max: max.map(Dimension::Literal),
-        }))
+    pub fn literal(min: Option<Q>, max: Option<Q>) -> Result<Option<Self>, Reversed>
+    where
+        Q: Copy,
+    {
+        let bound = |value| (Dimension::Literal(value), Some(value));
+        Self::dimensioned(min.map(bound), max.map(bound))
     }
 }

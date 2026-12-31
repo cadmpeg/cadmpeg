@@ -123,7 +123,7 @@ fn read_fuzzy(
         ctx,
         property,
         "Float",
-        |text| { text.parse::<f64>().ok().and_then(FiniteReal::new) }
+        |text| crate::native::parse_finite(text).and_then(FiniteReal::new)
     )?);
     Ok(Some(match PositiveLength::from_assigned_real(value) {
         Some(explicit) => ReadFuzzy::Explicit(explicit),

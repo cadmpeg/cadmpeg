@@ -390,6 +390,26 @@ impl Read<'_> {
         })
     }
 
+    /// The sides and the path that the object of the weld bead `record` holds.
+    pub(in crate::design_v11) fn weld_beads(
+        &self,
+        record: &records::Feature,
+    ) -> &[(usize, Option<crate::carchive::references::WalkedBead>)] {
+        self.listed(record, ExactProfiles::weld_beads)
+    }
+
+    /// What the object of the mold feature `record` names, where it is one.
+    pub(in crate::design_v11) fn mold(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&crate::carchive::molds::WalkedMold> {
+        let molds = self.listed(record, ExactProfiles::molds);
+        match molds {
+            [(_, mold)] => mold.as_ref(),
+            _ => None,
+        }
+    }
+
     /// The parts that the object of the structural member `record` holds.
     pub(in crate::design_v11) fn member_parts(
         &self,
@@ -408,6 +428,18 @@ impl Read<'_> {
         record: &records::Feature,
     ) -> Option<&crate::carchive::reader::WalkedDraft> {
         self.by_source(record, ExactProfiles::draft)
+    }
+
+    /// Whether the closing option bytes of the dome `record` are zero in the lane that holds its
+    /// object.
+    pub(in crate::design_v11) fn plain_dome(&self, record: &records::Feature) -> bool {
+        let Some(feature) = record.source_value() else {
+            return false;
+        };
+        self.object_span(record).is_some_and(|(lane, _)| {
+            let exact = self.objects.witnessed.exact_profiles;
+            exact.plain_dome(&lane.id, feature)
+        })
     }
 
     /// The closing words of the object of the surface feature `record`.
@@ -455,6 +487,20 @@ impl Read<'_> {
         };
         let exact = self.objects.witnessed.exact_profiles;
         exact.groups_in(&lane.id, &span)
+    }
+
+    /// The one feature whose object lists the body `id` among those that it leaves, in the lane
+    /// that holds the object of `record`.
+    pub(in crate::design_v11) fn body_maker(
+        &self,
+        record: &records::Feature,
+        id: u32,
+    ) -> Option<&records::Feature> {
+        let (lane, _) = self.object_span(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        let name = exact.maker_of(&lane.id, id)?;
+        let records = self.histories.iter().flat_map(|history| &history.features);
+        crate::sole::sole(records.filter(|record| record.name == name))
     }
 
     pub(in crate::design_v11) fn walked_children(&self, record: &records::Feature) -> Vec<u32> {

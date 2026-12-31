@@ -1,11 +1,78 @@
 // SPDX-License-Identifier: Apache-2.0
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::scalar::{Angle, PositiveLength};
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::{Angle, FinitePoint2, PositiveLength};
+use cadmpeg_ir::units::Tolerances;
 
 use super::*;
 use crate::om::model_objects::OmSectionSpan;
+mod extended;
+mod point_vertices;
+mod ref_vertices;
+mod symmetric;
+mod wave14;
+mod world_vertices;
+
+fn test_line(x1: f64, y1: f64, x2: f64, y2: f64) -> PlanarCurve {
+    PlanarCurve::Line {
+        start: FinitePoint2::new(Point2 { u: x1, v: y1 }).unwrap(),
+        end: FinitePoint2::new(Point2 { u: x2, v: y2 }).unwrap(),
+    }
+}
+
+fn test_circle(cx: f64, cy: f64, r: f64) -> PlanarCurve {
+    PlanarCurve::Circle {
+        center: FinitePoint2::new(Point2 { u: cx, v: cy }).unwrap(),
+        radius: PositiveLength::new(r).unwrap(),
+    }
+}
+
+fn test_point(x: f64, y: f64) -> PlanarCurve {
+    PlanarCurve::Point(FinitePoint2::new(Point2 { u: x, v: y }).unwrap())
+}
+
+fn vertex_obj(x: u8, y: u8) -> Vec<u8> {
+    vec![
+        0x04, 0x01, 0xc0, 0x40, 0x04, 0x00, 0x80, 0x86, 0x01, x, y, 0x00,
+    ]
+}
+
+fn vertex_obj_3d_tag(
+    prefix: u8,
+    ver: u8,
+    lead: u8,
+    schema: &[u8],
+    x: &[u8],
+    y: &[u8],
+    z: &[u8],
+) -> Vec<u8> {
+    let mut b = vec![prefix, 0x01, 0xc0, ver, lead, 0x00];
+    b.extend_from_slice(schema);
+    b.push(0x01);
+    b.extend_from_slice(x);
+    b.extend_from_slice(y);
+    b.extend_from_slice(z);
+    b
+}
+
+fn vertex_obj_3d(ver: u8, lead: u8, schema: &[u8], x: &[u8], y: &[u8], z: &[u8]) -> Vec<u8> {
+    vertex_obj_3d_tag(0x04, ver, lead, schema, x, y, z)
+}
+
+fn dim_constraint_with_tag(
+    refs: &[u16],
+    version: u8,
+    scalar: &[u8],
+    flags: [u8; 2],
+    code: [u8; 2],
+    tag0: u8,
+) -> Vec<u8> {
+    let mut b = dim_constraint(refs, version, scalar, flags, code);
+    b.push(tag0);
+    b
+}
 
 fn build_model_table(objects: &[Vec<u8>]) -> Vec<u8> {
     let mut section = vec![0u8; 15];
@@ -233,26 +300,63 @@ fn decodes_proven_geometric_and_dimensional_constraints() {
     .unwrap();
     let (sketch_bytes, _) = table.object(sketch_idx).unwrap();
     let ref_entities = BTreeSet::from([0usize, 1usize]);
+    let c_l2 = test_line(0.0, 0.0, 2.0, 0.0);
+    let c_l3 = test_line(0.0, 0.0, 0.0, 2.0);
+    let c_c4 = test_circle(0.0, 2.0, 2.0);
+    let c_c5 = test_circle(5.0, 5.0, 2.0);
     let geom_entities = BTreeMap::from([
-        (2usize, (102u32, GeomEntityKind::Line)),
-        (3usize, (103u32, GeomEntityKind::Line)),
-        (4usize, (104u32, GeomEntityKind::Circular)),
-        (5usize, (105u32, GeomEntityKind::Circular)),
+        (
+            2usize,
+            GeomEntityEntry {
+                object_id: 102u32,
+                kind: GeomEntityKind::Line,
+                curve: &c_l2,
+            },
+        ),
+        (
+            3usize,
+            GeomEntityEntry {
+                object_id: 103u32,
+                kind: GeomEntityKind::Line,
+                curve: &c_l3,
+            },
+        ),
+        (
+            4usize,
+            GeomEntityEntry {
+                object_id: 104u32,
+                kind: GeomEntityKind::Circular,
+                curve: &c_c4,
+            },
+        ),
+        (
+            5usize,
+            GeomEntityEntry {
+                object_id: 105u32,
+                kind: GeomEntityKind::Circular,
+                curve: &c_c5,
+            },
+        ),
     ]);
     let basis = [
         Vector3::new(1.0, 0.0, 0.0),
         Vector3::new(0.0, 1.0, 0.0),
         Vector3::new(0.0, 0.0, 1.0),
     ];
+    let tolerances = Tolerances::default();
 
     let parsed = parse_sketch_constraints(
         &table,
-        sketch_idx,
-        sketch_bytes,
-        basis,
-        &ref_entities,
-        &geom_entities,
-        25.4,
+        &SketchConstraintInput {
+            sketch_index: sketch_idx,
+            sketch_bytes,
+            origin: Point3::new(0.0, 0.0, 0.0),
+            basis,
+            ref_entities: &ref_entities,
+            geom_entities: &geom_entities,
+            length_scale: 25.4,
+            tolerances: &tolerances,
+        },
     );
     assert!(parsed.list_decoded);
     assert_eq!(parsed.unread_count, 1);
@@ -265,7 +369,10 @@ fn decodes_proven_geometric_and_dimensional_constraints() {
     assert_eq!(kinds[4], &ResolvedConstraintKind::Collinear(102, 103));
     assert_eq!(kinds[5], &ResolvedConstraintKind::Tangent(102, 104));
     assert_eq!(kinds[6], &ResolvedConstraintKind::Equal(104, 105));
-    assert_eq!(kinds[7], &ResolvedConstraintKind::Fixed(102));
+    assert_eq!(
+        kinds[7],
+        &ResolvedConstraintKind::Fixed(ResolvedConstraintOperand::Entity(102))
+    );
     assert_eq!(
         kinds[8],
         &ResolvedConstraintKind::Radial {
@@ -375,25 +482,54 @@ fn rejects_mismatched_operand_kinds_and_non_positive_radii() {
     .unwrap();
     let (sketch_bytes, _) = table.object(11).unwrap();
     let ref_entities = BTreeSet::from([0usize, 1usize]);
+    let c_l2 = test_line(0.0, 0.0, 2.0, 0.0);
+    let c_c3 = test_circle(0.0, 0.0, 1.0);
+    let c_p9 = test_point(1.0, 1.0);
     let geom_entities = BTreeMap::from([
-        (2usize, (102u32, GeomEntityKind::Line)),
-        (3usize, (103u32, GeomEntityKind::Circular)),
-        (9usize, (109u32, GeomEntityKind::Point)),
+        (
+            2usize,
+            GeomEntityEntry {
+                object_id: 102u32,
+                kind: GeomEntityKind::Line,
+                curve: &c_l2,
+            },
+        ),
+        (
+            3usize,
+            GeomEntityEntry {
+                object_id: 103u32,
+                kind: GeomEntityKind::Circular,
+                curve: &c_c3,
+            },
+        ),
+        (
+            9usize,
+            GeomEntityEntry {
+                object_id: 109u32,
+                kind: GeomEntityKind::Point,
+                curve: &c_p9,
+            },
+        ),
     ]);
     let basis = [
         Vector3::new(1.0, 0.0, 0.0),
         Vector3::new(0.0, 1.0, 0.0),
         Vector3::new(0.0, 0.0, 1.0),
     ];
+    let tolerances = Tolerances::default();
 
     let parsed = parse_sketch_constraints(
         &table,
-        11,
-        sketch_bytes,
-        basis,
-        &ref_entities,
-        &geom_entities,
-        1.0,
+        &SketchConstraintInput {
+            sketch_index: 11,
+            sketch_bytes,
+            origin: Point3::new(0.0, 0.0, 0.0),
+            basis,
+            ref_entities: &ref_entities,
+            geom_entities: &geom_entities,
+            length_scale: 1.0,
+            tolerances: &tolerances,
+        },
     );
     assert!(parsed.list_decoded);
     assert!(parsed.constraints.is_empty());

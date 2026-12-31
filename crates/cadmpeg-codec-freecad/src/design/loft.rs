@@ -38,13 +38,9 @@ pub(super) fn read(
         return Ok(None);
     }
     let max_degree = if crate::native::property(properties, "MaxDegree").is_some() {
-        Some(required!(super::integer_property(
-            ctx,
-            properties,
-            "MaxDegree"
-        )?
-        .and_then(|value| u32::try_from(value).ok())
-        .and_then(NonZeroU32::new)))
+        Some(required!(super::integer_property(properties, "MaxDegree")
+            .and_then(|value| u32::try_from(value).ok())
+            .and_then(NonZeroU32::new)))
     } else {
         None
     };

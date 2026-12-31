@@ -127,19 +127,25 @@ fn versioned_list<T>(
 }
 
 fn captive_ids(
-    data: &[u8],
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
 ) -> Result<Vec<Uuid>, GeometryError> {
-    versioned_list(
-        data,
-        reader,
-        archive,
-        ("captive UUID list", "captive UUID-list"),
-        16,
-        MAX_CAPTIVES,
-        |ids| Ok(uuid(ids)?),
-    )
+    let (chunk, mut payload, count) =
+        crate::wire::open_uuid_list(reader, archive, "captive UUID list", MAX_CAPTIVES).map_err(
+            |error| match error {
+                crate::chunks::FramingError::Unsupported { offset, message } => {
+                    GeometryError::UnsupportedVersion { offset, message }
+                }
+                other => GeometryError::from(other),
+            },
+        )?;
+    let mut values = Vec::new();
+    for _ in 0..count {
+        values.push(uuid(&mut payload)?);
+    }
+    payload.skip_remaining()?;
+    reader.advance_past(&chunk)?;
+    Ok(values)
 }
 
 fn scale_point(
@@ -312,7 +318,7 @@ pub(crate) fn decode(
     }
     if major == 1 {
         let end = cage_at(expand, &mut outer, scale, archive)?;
-        let captive_ids = captive_ids(data, &mut outer, archive)?;
+        let captive_ids = captive_ids(&mut outer, archive)?;
         let start_transform = scaled_transform(&mut outer, scale)?;
         outer.skip_remaining()?;
         return Ok(Morph {
@@ -367,7 +373,7 @@ pub(crate) fn decode(
             ))
         }
     };
-    let captive_ids = captive_ids(data, &mut outer, archive)?;
+    let captive_ids = captive_ids(&mut outer, archive)?;
 
     let localizers = localizers(data, &mut outer, scale, archive)?;
     let settings = if minor >= 1 {
@@ -532,25 +538,19 @@ mod tests {
     }
 
     fn surface_payload(x: f64) -> Vec<u8> {
-        let mut bytes = vec![0x10];
-        for value in [3_i32, 1, 2, 2, 2, 2, 0, 0] {
-            bytes.extend(value.to_le_bytes());
-        }
-        bytes.extend([0; 48]);
-        for knots in [[5.0_f64, 6.0], [7.0, 9.0]] {
-            bytes.extend(2_i32.to_le_bytes());
-            bytes.extend(knots.into_iter().flat_map(f64::to_le_bytes));
-        }
-        bytes.extend(4_i32.to_le_bytes());
-        for pole in [
-            [0.0, 0.0, 0.0, 1.0],
-            [0.0, 1.0, 0.0, 1.0],
-            [x, 0.0, 0.0, 1.0],
-            [2.0 * x, 2.0, 0.0, 2.0],
-        ] {
-            bytes.extend(pole.into_iter().flat_map(f64::to_le_bytes));
-        }
-        bytes
+        crate::surfaces::tests::surface_payload_with_poles(
+            [2, 2],
+            [2, 2],
+            true,
+            &[5.0, 6.0],
+            &[7.0, 9.0],
+            &[
+                [0.0, 0.0, 0.0, 1.0],
+                [0.0, 1.0, 0.0, 1.0],
+                [x, 0.0, 0.0, 1.0],
+                [2.0 * x, 2.0, 0.0, 2.0],
+            ],
+        )
     }
 
     fn variant_morph(code: i32, start: &[u8], end: &[u8]) -> Vec<u8> {

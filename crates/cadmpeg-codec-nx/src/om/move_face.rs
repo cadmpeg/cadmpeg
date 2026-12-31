@@ -25,13 +25,13 @@ pub(crate) struct MoveFaceCore(
 fn deserialize_core<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<NativeBytes<Vec<u8>>, D::Error> {
-    super::operation_core::deserialize_validated_bytes(d, |bytes| {
-        let view = CoreView::parse(bytes).ok_or("core: invalid complete core")?;
-        if view.byte_len != bytes.len() {
-            return Err("core: bytes after terminal frame");
-        }
-        Ok(())
-    })
+    let bytes = NativeBytes::<Vec<u8>>::deserialize(d)?;
+    let view = CoreView::parse(&bytes)
+        .ok_or_else(|| serde::de::Error::custom("core: invalid complete core"))?;
+    if view.byte_len != bytes.len() {
+        return Err(serde::de::Error::custom("core: bytes after terminal frame"));
+    }
+    Ok(bytes)
 }
 
 impl MoveFaceCore {
@@ -44,9 +44,18 @@ pub(crate) struct CoreView<'a> {
     bytes: &'a [u8],
     selectors: [u8; 3],
     relation_start: usize,
+    #[cfg(test)]
     groups_start: usize,
+    #[cfg(test)]
     images_start: usize,
-    entries: u8,
+    entries: Vec<(
+        u8,
+        super::body_write::BodyWriteIndex,
+        usize,
+        std::num::NonZeroU8,
+        super::body_write::BodyWriteIndex,
+        usize,
+    )>,
     pub(crate) byte_len: usize,
     zero_terminated: bool,
 }
@@ -89,17 +98,24 @@ impl<'a> CoreView<'a> {
         let relation_start = r.at;
         r.fixed(b"\x01")?;
         let count = r.byte()?;
-        let entries = count.checked_sub(1).filter(|n| *n > 0)?;
+        let entry_count = count.checked_sub(1).filter(|n| *n > 0)?;
+        #[cfg(test)]
         let groups_start = r.at;
-        for _ in 0..entries {
-            r.byte()?;
-            r.body()?;
+        let mut groups = Vec::with_capacity(usize::from(entry_count));
+        for _ in 0..entry_count {
+            let body_at = r.at;
+            let identity = r.byte()?;
+            let group = r.body()?;
             r.fixed(b"\x97\x75")?;
+            groups.push((identity, group, body_at));
         }
         r.fixed(&[1, count])?;
+        #[cfg(test)]
         let images_start = r.at;
-        for _ in 0..entries {
-            r.image()?;
+        let mut entries = Vec::with_capacity(usize::from(entry_count));
+        for (identity, group, body_at) in groups {
+            let (class, image, image_at) = r.image()?;
+            entries.push((identity, group, body_at, class, image, image_at));
         }
         r.fixed(b"\0\0\0\0\0\0")?;
         r.inherited_tail([0, 0])?;
@@ -115,7 +131,9 @@ impl<'a> CoreView<'a> {
             bytes,
             selectors: [owner, face, orient],
             relation_start,
+            #[cfg(test)]
             groups_start,
+            #[cfg(test)]
             images_start,
             entries,
             byte_len: r.at,
@@ -133,12 +151,7 @@ impl<'a> CoreView<'a> {
         for (selector, expected) in core.selectors.into_iter().zip(CLASSES) {
             (classes.get(usize::from(selector).checked_sub(1)?)?.name == expected).then_some(())?;
         }
-        let mut images = Reader {
-            bytes: core.bytes,
-            at: core.images_start,
-        };
-        for _ in 0..core.entries {
-            let (class, _, _) = images.image()?;
+        for &(_, _, _, class, _, _) in &core.entries {
             (classes.get(usize::from(class.get()).checked_sub(1)?)?.name == BODY_IMAGE_CLASS)
                 .then_some(())?;
         }
@@ -152,41 +165,20 @@ impl<'a> CoreView<'a> {
         Some(core)
     }
     pub(crate) fn writes(&self, base: usize) -> Result<Vec<BodyWriteFrame<usize>>, CodecError> {
-        let mut groups = Reader {
-            bytes: self.bytes,
-            at: self.groups_start,
-        };
-        let mut images = Reader {
-            bytes: self.bytes,
-            at: self.images_start,
-        };
-        let mut writes = Vec::new();
-        for _ in 0..self.entries {
-            let body_at = groups.at;
-            let parsed = (|| {
-                let identity = groups.byte()?;
-                let group = groups.body()?;
-                groups.fixed(b"\x97\x75")?;
-                let (class, image, image_at) = images.image()?;
-                if self.entries == 1 {
-                    BodyWriteFrame::<usize>::new(
-                        identity,
-                        group,
-                        class,
-                        image,
-                        base.checked_add(self.relation_start)?,
-                    )
-                } else {
-                    BodyWriteFrame::<usize>::listed(
-                        identity,
-                        group,
-                        class,
-                        image,
-                        base.checked_add(body_at)?,
-                        base.checked_add(image_at)?,
-                    )
+        let single = self.entries.len() == 1;
+        let mut writes = Vec::with_capacity(self.entries.len());
+        for &(identity, group, body_at, class, image, image_at) in &self.entries {
+            let parsed = if single {
+                base.checked_add(self.relation_start)
+                    .and_then(|at| BodyWriteFrame::<usize>::new(identity, group, class, image, at))
+            } else {
+                match (base.checked_add(body_at), base.checked_add(image_at)) {
+                    (Some(b), Some(i)) => {
+                        BodyWriteFrame::<usize>::listed(identity, group, class, image, b, i)
+                    }
+                    _ => None,
                 }
-            })();
+            };
             let write = parsed.ok_or_else(|| {
                 CodecError::malformed(format_args!(
                     "{} exceeds its local bound",

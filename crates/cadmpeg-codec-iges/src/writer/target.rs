@@ -57,7 +57,7 @@ fn replayed_body(token: NativeToken, input: EncodeInput<'_>, bytes: Vec<u8>) -> 
         native,
         Vec::new(),
         "preserved source container replayed verbatim",
-        super::counts_for_ir(token, input.ir),
+        super::counts_for_ir(token, input.ir()),
     )
 }
 
@@ -69,7 +69,7 @@ fn synthesized_body(
     consumption: Consumption,
 ) -> Result<ExportBody, CodecError> {
     let mut losses = Vec::new();
-    let recovered = cadmpeg_lower::edge_recovery::recover_edge_curves(input.ir, ctx)?;
+    let recovered = cadmpeg_lower::edge_recovery::recover_edge_curves(input.ir(), ctx)?;
     let (synthesis, native) = synthesis_and_dispositions(ctx, token, &recovered.document, version)?;
     losses.extend(synthesis.losses.clone());
     losses.extend(recovered.sampled.losses(

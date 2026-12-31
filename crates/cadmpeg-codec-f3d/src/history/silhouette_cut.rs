@@ -2,6 +2,7 @@
 //! The plane that a solid-body `SilhouetteSplit` cuts by.
 
 use super::topology_rows::plane_of_face;
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_f3d_native::history_records::keyed_rows::sole_owners;
 use cadmpeg_f3d_native::history_records::states::{histories_of_scope, scope_state_pair};
 use cadmpeg_f3d_native::history_records::{
@@ -15,7 +16,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::topology::parallel;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 const EPS_SILHOUETTE_CUT_MM: f64 = 1.0e-6;
 
@@ -34,7 +35,7 @@ pub(super) struct SilhouetteCutJob {
 pub(super) fn prepare_silhouette_cuts(
     scopes: &mut [DesignParameterScope],
     histories: &[AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &ScopeHistories,
 ) -> Vec<(usize, usize, SilhouetteCutJob)> {
     let mut jobs = Vec::new();
     for (scope_index, scope) in scopes.iter_mut().enumerate() {
@@ -45,7 +46,7 @@ pub(super) fn prepare_silhouette_cuts(
             .carrier
             .as_ref()
             .and_then(|carrier| Vector3::from(carrier.direction.map(FiniteReal::get)).unit());
-        let held = histories_of_scope(&scope.id, scope_histories, histories);
+        let held = histories_of_scope(scope_histories.of(&scope.id), histories);
         let job_meta = scope_state_pair(scope, held).zip(direction).and_then(
             |((history, state, previous), direction)| {
                 let (history_index, previous_index) =

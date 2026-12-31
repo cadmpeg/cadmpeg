@@ -6,6 +6,7 @@
 
 mod projection;
 
+use crate::design::scope_histories::HistoryDraft;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
@@ -42,7 +43,9 @@ use crate::design::decode::meta::{
 use crate::design::decode::operands::construction_groups::{
     parse_construction_operand_group, ConstructionOperandGroupParse, RecordFrame,
 };
-use crate::design::decode::operands::face_operand_frames::{parse_face_operand, FaceOperandFrame};
+use crate::design::decode::operands::face_operand_frames::{
+    parse_face_operand_with_index, FaceOperandFrame, RecipeIndex,
+};
 use crate::design::decode::operands::face_sources::OperandHeaderIndex;
 use crate::design::decode::operands::limit_places::{self, LimitPlaces};
 use crate::design::decode::operands::recipe_operands::{
@@ -115,7 +118,7 @@ pub(crate) struct SourceResolutionInputs<'a> {
     pub(crate) headers: &'a OperandHeaderIndex<'a>,
     pub(crate) recipes: &'a [ConstructionRecipe],
     pub(crate) histories: &'a [AsmHistory],
-    pub(crate) scope_histories: &'a HashMap<String, String>,
+    pub(crate) scope_histories: &'a HistoryDraft,
     pub(crate) sketch_points: &'a [SketchPoint],
     pub(crate) sketch_curves: &'a [SketchCurveIdentity],
     pub(crate) sketch_placements: &'a [DesignSketchPlacement],
@@ -268,7 +271,7 @@ fn eval_derivation_job<'a>(
     state_id: i64,
     topology: &'a AsmHistoricalTopology,
     job: &PreparedDerivationJob<'_>,
-    recipes: &[ConstructionRecipe],
+    (recipes, recipe_index): (&[ConstructionRecipe], &RecipeIndex<'_>),
     caches: &mut SketchDerivationCaches<'a>,
 ) -> EvalOutcome {
     let hit = |entity: SourceEntity| SourceHit {
@@ -311,6 +314,7 @@ fn eval_derivation_job<'a>(
                 member_end: *member_end,
                 first_kind: *first_kind,
                 recipes,
+                recipe_index,
             };
             resolve_recipe_member(
                 local_ctx,
@@ -337,6 +341,7 @@ pub(super) struct SketchDerivationPrimaryOutcome {
 pub(super) struct SketchDerivationPlan<'r> {
     jobs: Vec<PreparedDerivationJob<'r>>,
     recipes: &'r [ConstructionRecipe],
+    recipe_index: RecipeIndex<'r>,
     histories: &'r [AsmHistory],
 }
 
@@ -631,7 +636,7 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
             let Some(creator_state) = creator.history_state_id() else {
                 continue;
             };
-            let creator_bound = inputs.scope_histories.get(&creator.id).map(String::as_str);
+            let creator_bound = inputs.scope_histories.of(&creator.id);
             let compact_occurrence_records = if siblings.len() >= 2 {
                 aux_occurrence_records(
                     scan,
@@ -761,6 +766,7 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
         plan: SketchDerivationPlan {
             jobs,
             recipes: inputs.recipes,
+            recipe_index: RecipeIndex::new(inputs.recipes),
             histories: inputs.histories,
         },
         requests: primary_requests,
@@ -786,7 +792,7 @@ pub(super) fn visit_sketch_derivation_primary_group(
             state_id,
             topology,
             &plan.jobs[job_idx],
-            plan.recipes,
+            (plan.recipes, &plan.recipe_index),
             &mut caches,
         );
         let projected = match (&outcome, &plan.jobs[job_idx].stored) {
@@ -813,6 +819,7 @@ pub(super) fn finish_sketch_derivation_sources(
     let SketchDerivationPlan {
         jobs,
         recipes,
+        recipe_index,
         histories,
     } = plan;
     let mut primary_outcomes: Vec<Option<EvalOutcome>> = (0..jobs.len()).map(|_| None).collect();
@@ -865,7 +872,7 @@ pub(super) fn finish_sketch_derivation_sources(
                             state_id,
                             topology,
                             &jobs[job_idx],
-                            recipes,
+                            (recipes, &recipe_index),
                             &mut caches,
                         );
                         out.push((job_idx, sib_rank, outcome));
@@ -1909,6 +1916,7 @@ struct RecipeMember<'r> {
     member_end: u64,
     first_kind: ConstructionRecipeKind,
     recipes: &'r [ConstructionRecipe],
+    recipe_index: &'r RecipeIndex<'r>,
 }
 
 fn resolve_recipe_member<'a>(
@@ -1928,11 +1936,12 @@ fn resolve_recipe_member<'a>(
         member_end,
         first_kind,
         recipes,
+        recipe_index,
     } = member;
     caches.search_exhausted = false;
     match first_kind {
         ConstructionRecipeKind::Face | ConstructionRecipeKind::BoundedFace => {
-            let Some(result) = parse_face_operand(
+            let Some(result) = parse_face_operand_with_index(
                 ctx,
                 bytes,
                 offsets,
@@ -1944,7 +1953,7 @@ fn resolve_recipe_member<'a>(
                     registered_frame: None,
                     header: member_header,
                 },
-                recipes,
+                recipe_index,
             ) else {
                 return Ok(None);
             };
@@ -2813,14 +2822,12 @@ mod tests {
                 crate::design::decode::operands::face_sources::indexed_operand_headers(&headers);
             let mut recipes = crate::design::decode::parameters::decode_recipes(scan).unwrap();
             recipes.retain(|recipe| recipe.kind == ConstructionRecipeKind::Edge);
-            let scope_histories: HashMap<String, String> = histories
-                .iter()
-                .map(|history| {
+            let scope_histories =
+                crate::test_support::history::drafted_histories(histories.iter().map(|history| {
                     let body = history.states().iter().any(|state| state.state_id == 5);
                     let record = if body { BODY_SCOPE } else { COPY_SCOPE };
                     (scope_id(record), history.id.clone())
-                })
-                .collect();
+                }));
             let mut derivations = vec![SketchDerivation {
                 id: format!("{stream}:sketch-derivation#100"),
                 record_index: 100,

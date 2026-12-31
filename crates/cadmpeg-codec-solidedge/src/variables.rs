@@ -26,6 +26,7 @@ use cadmpeg_ir::design::parameter::{
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, UnitSystem, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
+use cadmpeg_ir::physics::{CUBIC_MM_PER_CUBIC_M, SQUARE_MM_PER_SQUARE_M};
 use cadmpeg_ir::queries::timeline::Timelines;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -67,9 +68,6 @@ const ASSOC_PORT_OUTPUT: u16 = 0x4000;
 const ASSOC_PORT_INPUT: u16 = 0x8000;
 const ASSOC_AFTER_SIG_LEN: usize = 10;
 const ASSOC_PORT_COUNT_OFFSET: usize = 6;
-
-const M2_TO_MM2: f64 = 1_000_000.0;
-const M3_TO_MM3: f64 = 1_000_000_000.0;
 
 // resource-cap: MAX_NM_ENTRIES = 1
 const MAX_NM_ENTRIES: usize = 4096;
@@ -502,10 +500,13 @@ fn read_double_value(bytes: &[u8]) -> Option<ReadValue> {
         1 => (Some(ValueKind::Quantity(Quantity::LENGTH)), raw * MM_PER_M),
         2 => (Some(ValueKind::Quantity(Quantity::ANGLE)), raw),
         3 => (Some(ValueKind::Quantity(Quantity::of(0, 1, 0, 0))), raw),
-        13 => (Some(ValueKind::Quantity(Quantity::AREA)), raw * M2_TO_MM2),
+        13 => (
+            Some(ValueKind::Quantity(Quantity::AREA)),
+            raw * SQUARE_MM_PER_SQUARE_M,
+        ),
         56 => (
             Some(ValueKind::Quantity(Quantity::of(3, 0, 0, 0))),
-            raw * M3_TO_MM3,
+            raw * CUBIC_MM_PER_CUBIC_M,
         ),
         58 => (Some(ValueKind::Quantity(Quantity::REAL)), raw),
         _ => (None, raw),

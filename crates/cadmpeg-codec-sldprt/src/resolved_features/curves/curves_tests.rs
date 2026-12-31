@@ -560,3 +560,247 @@ fn the_second_end_of_a_slot_bows_away_from_the_first() {
         assert!((middle.cos() + 1.0).abs() < EPS_ANGLE_E9, "{first} {last}");
     }
 }
+
+#[test]
+fn sketch_plane_frames_rejects_duplicate_source_ids() {
+    use crate::design_read::nodes::{Node, Plane, Role};
+    use crate::records::{Feature, FeatureHistory, FeatureSource};
+    use cadmpeg_ir::design::ids::FeatureId;
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::scalar::OrthogonalPlaneFrame;
+
+    let history = FeatureHistory {
+        features: ["first", "second"]
+            .into_iter()
+            .enumerate()
+            .map(|(ordinal, id)| Feature {
+                id: id.into(),
+                parent: "history".into(),
+                ordinal: u32::try_from(ordinal).unwrap(),
+                name: id.into(),
+                kind: "RefPlane".into(),
+                xml_tag: "RefPlane".into(),
+                source_id: Some(FeatureSource::try_from("9").unwrap()),
+                ..crate::test_support::history::bare_feature(id)
+            })
+            .collect(),
+        ..crate::test_support::history::history(Vec::new())
+    };
+    let nodes = [("first", 0.0), ("second", 10.0)]
+        .into_iter()
+        .map(|(id, z)| Node {
+            id: mint::<FeatureId>(&format!("synthetic:test:id#{id}")),
+            name: Some(id.into()),
+            suppressed: false,
+            native_ref: id.into(),
+            role: Role::Plane(Plane::Placed {
+                frame: OrthogonalPlaneFrame::new(
+                    Point3::new(0.0, 0.0, z),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                )
+                .unwrap(),
+                constructed: false,
+            }),
+            references: Vec::new(),
+            repeats: None,
+        })
+        .collect::<Vec<_>>();
+    let frames = super::sketch_plane_frames(&nodes, &[history]);
+    assert!(
+        !frames.contains_key(&9),
+        "duplicate source id 9 must not select the first plane"
+    );
+}
+
+#[test]
+fn three_endpoint_connected_marker_arcs_count_as_assumed() {
+    let sketch = mint::<SketchId>("synthetic:test:id#three-pt-sketch");
+    let point = |id: &str, position| {
+        sketch_entity(
+            &sketch,
+            &format!("synthetic:test:id#{id}"),
+            SketchGeometryDefinition::Point { position },
+            id,
+            &[],
+        )
+    };
+    let arc = |id: &str, start: &str, end: &str| {
+        sketch_entity(
+            &sketch,
+            &format!("synthetic:test:id#{id}"),
+            unsolved_marker_geometry(),
+            id,
+            &[start, end],
+        )
+    };
+    let mut entities = vec![
+        point("p0", Point2::new(0.0, 0.0)),
+        point("p1", Point2::new(2.0, 2.0)),
+        point("p2", Point2::new(6.0, 0.0)),
+        arc("a0", "p0", "p1"),
+        arc("a1", "p1", "p2"),
+    ];
+    let assumed = super::resolve_connected_marker_arcs(&mut entities, EPS_ARC_CONNECT);
+    assert_eq!(assumed, 1);
+}
+
+#[test]
+fn four_endpoint_refs_at_three_positions_count_as_assumed() {
+    let sketch = mint::<SketchId>("synthetic:test:id#four-ref-three-pt-sketch");
+    let point = |id: &str, position| {
+        sketch_entity(
+            &sketch,
+            &format!("synthetic:test:id#{id}"),
+            SketchGeometryDefinition::Point { position },
+            id,
+            &[],
+        )
+    };
+    let arc = |id: &str, start: &str, end: &str| {
+        sketch_entity(
+            &sketch,
+            &format!("synthetic:test:id#{id}"),
+            unsolved_marker_geometry(),
+            id,
+            &[start, end],
+        )
+    };
+    let mut entities = vec![
+        point("p0", Point2::new(0.0, 0.0)),
+        point("p1a", Point2::new(2.0, 2.0)),
+        point("p1b", Point2::new(2.0, 2.0)),
+        point("p2", Point2::new(6.0, 0.0)),
+        arc("a0", "p0", "p1a"),
+        arc("a1", "p0", "p1b"),
+        arc("a2", "p1b", "p2"),
+    ];
+    let assumed = super::resolve_connected_marker_arcs(&mut entities, EPS_ARC_CONNECT);
+    assert_eq!(assumed, 1);
+}
+
+#[test]
+fn sketch_plane_frames_rejects_source_shared_with_unframed_feature() {
+    use crate::design_read::nodes::{Node, Plane, Role};
+    use crate::records::{Feature, FeatureHistory, FeatureSource};
+    use cadmpeg_ir::design::ids::FeatureId;
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::scalar::OrthogonalPlaneFrame;
+
+    let history = FeatureHistory {
+        features: ["framed", "unframed"]
+            .into_iter()
+            .enumerate()
+            .map(|(ordinal, id)| Feature {
+                id: id.into(),
+                parent: "history".into(),
+                ordinal: u32::try_from(ordinal).unwrap(),
+                name: id.into(),
+                kind: "RefPlane".into(),
+                xml_tag: "RefPlane".into(),
+                source_id: Some(FeatureSource::try_from("9").unwrap()),
+                ..crate::test_support::history::bare_feature(id)
+            })
+            .collect(),
+        ..crate::test_support::history::history(Vec::new())
+    };
+    let nodes = vec![Node {
+        id: mint::<FeatureId>("synthetic:test:id#framed"),
+        name: Some("framed".into()),
+        suppressed: false,
+        native_ref: "framed".into(),
+        role: Role::Plane(Plane::Placed {
+            frame: OrthogonalPlaneFrame::new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap(),
+            constructed: false,
+        }),
+        references: Vec::new(),
+        repeats: None,
+    }];
+    let frames = super::sketch_plane_frames(&nodes, &[history]);
+    assert!(
+        !frames.contains_key(&9),
+        "source id 9 shared with an unframed feature must not select the framed plane"
+    );
+}
+
+#[test]
+fn lane_sketch_plane_frames_does_not_restore_ambiguous_source_id() {
+    use crate::design_read::nodes::{Node, Plane, Role};
+    use crate::records::{
+        Feature, FeatureHistory, FeatureInputLane, FeatureInputName, FeatureSource, ObjectId,
+    };
+    use cadmpeg_ir::design::ids::FeatureId;
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::scalar::OrthogonalPlaneFrame;
+
+    let history = FeatureHistory {
+        features: ["first", "second"]
+            .into_iter()
+            .enumerate()
+            .map(|(ordinal, id)| Feature {
+                id: id.into(),
+                parent: "history".into(),
+                ordinal: u32::try_from(ordinal).unwrap(),
+                name: id.into(),
+                kind: "RefPlane".into(),
+                xml_tag: "RefPlane".into(),
+                source_id: Some(FeatureSource::try_from("9").unwrap()),
+                ..crate::test_support::history::bare_feature(id)
+            })
+            .collect(),
+        ..crate::test_support::history::history(Vec::new())
+    };
+    let nodes = [("first", 0.0), ("second", 10.0)]
+        .into_iter()
+        .map(|(id, z)| Node {
+            id: mint::<FeatureId>(&format!("synthetic:test:id#{id}")),
+            name: Some(id.into()),
+            suppressed: false,
+            native_ref: id.into(),
+            role: Role::Plane(Plane::Placed {
+                frame: OrthogonalPlaneFrame::new(
+                    Point3::new(0.0, 0.0, z),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                )
+                .unwrap(),
+                constructed: false,
+            }),
+            references: Vec::new(),
+            repeats: None,
+        })
+        .collect::<Vec<_>>();
+    let lane = FeatureInputLane {
+        id: "lane".into(),
+        configuration: None,
+        native_payload: Vec::new().into(),
+        classes: Vec::new(),
+        names: vec![FeatureInputName {
+            id: "name-0".into(),
+            parent: "lane".into(),
+            ordinal: 0,
+            offset: 0,
+            object_id: ObjectId::from_value(9),
+            value: "first".into(),
+        }],
+        scalars: Vec::new(),
+        relation_bindings: Vec::new(),
+        relation_instances: Vec::new(),
+        body_selections: Vec::new(),
+        edge_selections: Vec::new(),
+        surface_selections: Vec::new(),
+        generated_surface_identities: Vec::new(),
+        references: Vec::new(),
+        sketch_entities: Vec::new(),
+    };
+    let frames = super::lane_sketch_plane_frames(&nodes, &[history], &lane);
+    assert!(
+        !frames.contains_key(&9),
+        "lane_sketch_plane_frames must not restore source id 9 dropped as ambiguous"
+    );
+}

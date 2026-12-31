@@ -188,82 +188,9 @@ pub(crate) fn interpolate_fit_points(fit_points: &[[f64; 3]]) -> Option<NurbsCur
     NurbsCurve::from_lanes(3, knots, poles, None, false).ok()
 }
 
-/// Cleans basic `AutoCAD` `TEXT` (`%%d`, `%%p`, `%%c`) and `MTEXT` (`\P`, `\\`,
-/// `\{`, `\}`) formatting codes into plain Unicode display text.
+/// Cleans `AutoCAD` `TEXT`/`MTEXT` formatting codes into plain Unicode text.
 pub(crate) fn clean_dxf_text(raw: &str, is_mtext: bool) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let mut chars = raw.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if ch == '%' && chars.peek() == Some(&'%') {
-            chars.next();
-            match chars.peek().copied() {
-                Some('d' | 'D') => {
-                    chars.next();
-                    out.push('\u{00B0}');
-                }
-                Some('p' | 'P') => {
-                    chars.next();
-                    out.push('\u{00B1}');
-                }
-                Some('c' | 'C') => {
-                    chars.next();
-                    out.push('\u{2205}');
-                }
-                Some('%') => {
-                    chars.next();
-                    out.push('%');
-                }
-                Some('u' | 'U' | 'o' | 'O') => {
-                    chars.next();
-                }
-                _ => out.push_str("%%"),
-            }
-            continue;
-        }
-        if is_mtext && ch == '\\' {
-            match chars.peek().copied() {
-                Some('P' | 'p') => {
-                    chars.next();
-                    out.push('\n');
-                }
-                Some('\\') => {
-                    chars.next();
-                    out.push('\\');
-                }
-                Some('{') => {
-                    chars.next();
-                    out.push('{');
-                }
-                Some('}') => {
-                    chars.next();
-                    out.push('}');
-                }
-                Some('~') => {
-                    chars.next();
-                    out.push(' ');
-                }
-                Some('L' | 'l' | 'O' | 'o' | 'K' | 'k') => {
-                    chars.next();
-                }
-                Some('A' | 'C' | 'F' | 'f' | 'H' | 'Q' | 'T' | 'W' | 'S') => {
-                    // Skip inline formatting code up to ';'.
-                    chars.next();
-                    for next in chars.by_ref() {
-                        if next == ';' {
-                            break;
-                        }
-                    }
-                }
-                _ => out.push(ch),
-            }
-            continue;
-        }
-        if is_mtext && (ch == '{' || ch == '}') {
-            continue;
-        }
-        out.push(ch);
-    }
-    out
+    crate::mtext::clean_dxf_text(raw, is_mtext)
 }
 
 fn dist3(a: [f64; 3], b: [f64; 3]) -> f64 {

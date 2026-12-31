@@ -6,6 +6,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::design::scope_histories::{HistoryDraft, ScopeHistories};
 use crate::history::BindingBudget;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{AtomicWorkPool, DecodeContext, ForkOptions, WorkBudget};
@@ -70,7 +71,7 @@ use cadmpeg_f3d_native::records::{
         historical_context::AsmFaceBoundary,
     },
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 pub(super) struct DesignInputs<'a> {
     pub(super) ctx: &'a DecodeContext<'a>,
@@ -109,7 +110,7 @@ pub(super) enum DesignPath {
 pub(super) struct DesignNative {
     pub(super) parameters: Vec<crate::design::parameters::Parameter>,
     pub(super) body_history_tails: crate::history::body_history_tail::BodyHistoryTails,
-    pub(super) scope_histories: std::collections::HashMap<String, String>,
+    pub(super) scope_histories: ScopeHistories,
     pub(super) inactive_outputs: std::collections::BTreeSet<String>,
     asm_histories: Vec<AsmHistory>,
     asm_face_boundaries: Vec<AsmFaceBoundary>,
@@ -343,6 +344,7 @@ fn project_scope_images(
         images.scan,
         &scopes,
         images.canvas,
+        losses,
     )?;
     extend_unique_assets(images.geometry_assets, assets, canvas_assets)?;
     let decal_assets = crate::design::decode::decal::project_decal_images(
@@ -1142,8 +1144,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         foot_origin_placements,
         timeline_scopes,
         mut own_names,
-        mut scope_histories,
-        mut inferred_histories,
+        mut history_draft,
         scope_history_losses,
         shell_wall_selections,
         surface_trim_operations,
@@ -1208,8 +1209,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                     losses: profile_losses,
                     own_names,
                     given_up: related_given_up,
-                    scope_histories,
-                    inferred_histories,
+                    history_draft,
                     scope_history_losses,
                     shell_wall_selections,
                 } = extend_related_design_records(
@@ -1298,6 +1298,12 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                         &prereqs.design_types,
                     ),
                 );
+                crate::design::decode::operands::work_constructions::bind_primitive_support_selections(
+                    scan,
+                    &mut design.design_parameter_scopes,
+                    &work_headers,
+                    &prereqs.design_types,
+                )?;
                 losses.extend(
                     crate::design::decode::placement_construction::cylinders::bind(
                         &mut design.design_parameter_scopes,
@@ -1345,67 +1351,8 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                         let scopes = &design.design_parameter_scopes;
                         let dim_inputs = &dimension_inputs;
                         let h_dim = (workers > 1).then(|| {
-                            inner.spawn(move || -> Result<_, CodecError> {
-                                let ((pairs, annotations), (presentations, groups)) =
-                                    cadmpeg_f3d_native::scoped::join(
-                                        workers >= 2,
-                                        || {
-                                            cadmpeg_f3d_native::scoped::join(
-                                                workers >= 4,
-                                                || frames::decode_dimension_locus_pairs(dim_inputs),
-                                                || {
-                                                    frames::decode_dimension_annotation_frames(
-                                                        dim_inputs, headers,
-                                                    )
-                                                },
-                                            )
-                                        },
-                                        || {
-                                            cadmpeg_f3d_native::scoped::join(
-                                                workers >= 3,
-                                                || {
-                                                    frames::decode_dimension_presentation_frames(
-                                                        dim_inputs, headers,
-                                                    )
-                                                },
-                                                || {
-                                                    frames::decode_dimension_locus_groups(
-                                                        dim_inputs, headers,
-                                                    )
-                                                },
-                                            )
-                                        },
-                                    );
-                                let pairs: cadmpeg_f3d_native::records::dimension_locus_arenas::DesignDimensionLocusPairs =
-                                    pairs?.try_into().map_err(|error: String| {
-                                        CodecError::malformed(format_args!("{error}"))
-                                    })?;
-                                let (mut annotations, past_a_position) = annotations?;
-                                let mut dim_losses = Vec::new();
-                                for (stream, count) in past_a_position {
-                                    dim_losses.push(F3dLossCode::DimensionFrameIntervalAssumed.note(format!(
-                                        "{count} annotated dimension frame(s) in {stream} are read across a Position scope without ordered references that stands between the frame and its parameter or parameter owner (f3d-open-items.md DR-4471)."
-                                    )));
-                                }
-                                let presentations = presentations?;
-                                let groups = groups?;
-                                let null_pairs: cadmpeg_f3d_native::records::dimension_locus_arenas::DesignDimensionNullLocusPairs =
-                                    crate::design::decode::dimension_frames::decode_dimension_null_locus_pairs(
-                                        dim_inputs,
-                                        &pairs,
-                                        &groups,
-                                    )?
-                                    .try_into()
-                                    .map_err(|error: String| CodecError::malformed(format_args!("{error}")))?;
-                                add_typed_dimension_frames(
-                                    dim_inputs,
-                                    headers,
-                                    &mut annotations,
-                                    &presentations,
-                                    [&pairs, &null_pairs],
-                                    &mut dim_losses,
-                                )?;
-                                Ok((pairs, annotations, presentations, groups, null_pairs, dim_losses))
+                            inner.spawn(move || {
+                                decode_dimension_bundle(dim_inputs, headers, workers)
                             })
                         });
                         let h_trim = (workers > 1).then(|| {
@@ -1495,52 +1442,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                             Some(h) => h.join().unwrap_or_else(|_| {
                                 Err(CodecError::malformed("dimension frames decode failed"))
                             }),
-                            None => (|| -> Result<_, CodecError> {
-                                let pairs = frames::decode_dimension_locus_pairs(dim_inputs)?;
-                                let (mut annotations, past_a_position) =
-                                    frames::decode_dimension_annotation_frames(
-                                        dim_inputs, headers,
-                                    )?;
-                                let presentations = frames::decode_dimension_presentation_frames(
-                                    dim_inputs, headers,
-                                )?;
-                                let groups =
-                                    frames::decode_dimension_locus_groups(dim_inputs, headers)?;
-                                let pairs: cadmpeg_f3d_native::records::dimension_locus_arenas::DesignDimensionLocusPairs =
-                                    pairs.try_into().map_err(|error: String| {
-                                        CodecError::malformed(format_args!("{error}"))
-                                    })?;
-                                let mut dim_losses = Vec::new();
-                                for (stream, count) in past_a_position {
-                                    dim_losses.push(F3dLossCode::DimensionFrameIntervalAssumed.note(format!(
-                                        "{count} annotated dimension frame(s) in {stream} are read across a Position scope without ordered references that stands between the frame and its parameter or parameter owner (f3d-open-items.md DR-4471)."
-                                    )));
-                                }
-                                let null_pairs: cadmpeg_f3d_native::records::dimension_locus_arenas::DesignDimensionNullLocusPairs =
-                                    crate::design::decode::dimension_frames::decode_dimension_null_locus_pairs(
-                                        dim_inputs,
-                                        &pairs,
-                                        &groups,
-                                    )?
-                                    .try_into()
-                                    .map_err(|error: String| CodecError::malformed(format_args!("{error}")))?;
-                                add_typed_dimension_frames(
-                                    dim_inputs,
-                                    headers,
-                                    &mut annotations,
-                                    &presentations,
-                                    [&pairs, &null_pairs],
-                                    &mut dim_losses,
-                                )?;
-                                Ok((
-                                    pairs,
-                                    annotations,
-                                    presentations,
-                                    groups,
-                                    null_pairs,
-                                    dim_losses,
-                                ))
-                            })(),
+                            None => decode_dimension_bundle(dim_inputs, headers, workers),
                         };
                         let trims_res = match h_trim {
                             Some(h) => h.join().unwrap_or_else(|_| {
@@ -1611,8 +1513,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                     foot_origin_placements,
                     timeline_scopes,
                     own_names,
-                    scope_histories,
-                    inferred_histories,
+                    history_draft,
                     scope_history_losses,
                     shell_wall_selections,
                     surface_trim_operations,
@@ -1634,7 +1535,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         &design.design_edge_operands,
         &design.design_sheet_metal_settings,
         &design.asm_histories,
-        &scope_histories,
+        &history_draft,
     );
     crate::history::history_bodies::derived_base_snapshots(
         ctx,
@@ -1753,7 +1654,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
             parameters: &prereqs.design_parameters,
             boundaries: &design.asm_face_boundaries,
         },
-        (&design.asm_histories, &scope_histories),
+        (&design.asm_histories, &history_draft),
         &mut losses,
     );
 
@@ -1792,16 +1693,12 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
             let fillet_bindings = crate::history::fillet_blends::bind_treatment_edges(
                 &mut edge_groups.treatments,
                 asm_histories_mut,
-                &scope_histories,
+                &history_draft,
             );
             pre_group_losses.extend(fillet_bindings.notes);
-            inferred_histories.extend(
-                fillet_bindings
-                    .inferred_scope_histories
-                    .iter()
-                    .map(|(scope, _)| scope.clone()),
-            );
-            scope_histories.extend(fillet_bindings.inferred_scope_histories);
+            for (scope, history) in fillet_bindings.inferred_scope_histories {
+                history_draft.infer(scope, history);
+            }
             crate::history::fragment_fallback::apply(
                 &mut edge_groups.treatments,
                 edge_operands_ref,
@@ -1821,7 +1718,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
             crate::design::feature_project::linked_items::release_parts(
                 &mut ordinals,
                 scopes_ref,
-                &scope_histories,
+                |scope| history_draft.of(scope),
             );
             let producers = crate::design::stored_results::read(
                 scopes_ref,
@@ -1829,13 +1726,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                 &ordinals,
                 &cadmpeg_f3d_native::records::bodies::by_entity::BodyRows::new(body_bindings_ref),
             );
-            // A derived base group is one feature.
-            for producer in &producers {
-                let mut group = producer.group.iter().flatten();
-                if group.any(|scope| inferred_histories.contains(&scope.id)) {
-                    inferred_histories.insert(producer.scope.id.clone());
-                }
-            }
+            let scope_histories = history_draft.settle(&producers);
             let bound_outputs = crate::history::feature_outputs::bind_source_outputs(
                 &producers,
                 asm_histories_mut,
@@ -2205,7 +2096,6 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
             },
         )?,
     );
-    losses.extend(profile_work.losses());
     let profile_normals = crate::history::extrude_target::across_travel::ProfileSources {
         sketches: &sketches.planar,
         placements: &design.design_sketch_placements,
@@ -2226,7 +2116,9 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         &sketches.planar,
         &sketches.entities,
         geometry.tolerances.linear.get(),
+        &profile_work,
     )?;
+    losses.extend(profile_work.losses());
     losses.splice(
         unprofiled_at..unprofiled_at,
         crate::design::profile_select::unprofiled_curve_losses(
@@ -2480,7 +2372,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
     for scope in &mut design.design_parameter_scopes {
         scope.output_bodies = bound_outputs.bodies.remove(&scope.id).unwrap_or_default();
         scope.unbound_outputs = bound_outputs.unbound.remove(&scope.id).unwrap_or_default();
-        scope.history_inferred = inferred_histories.contains(&scope.id);
+        scope.history_inferred = scope_histories.is_inferred(&scope.id);
         if timeline_scopes.contains(&scope.id) {
             continue;
         }
@@ -2727,9 +2619,7 @@ struct RelatedDesignOutcome {
     losses: Vec<LossNote>,
     own_names: Vec<crate::history::face_operand_history::OwnNameFace>,
     given_up: Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
-    scope_histories: HashMap<String, String>,
-    /// The scopes whose history in `scope_histories` is an inference.
-    inferred_histories: std::collections::HashSet<String>,
+    history_draft: HistoryDraft,
     scope_history_losses: Vec<LossNote>,
     shell_wall_selections: Vec<crate::history::shell_walls::ShellWallSelection>,
 }
@@ -2775,6 +2665,73 @@ fn charge_unread_dimension_frames(
         )));
     }
     Ok(())
+}
+
+type DimensionFramesBundle = (
+    cadmpeg_f3d_native::records::dimension_locus_arenas::DesignDimensionLocusPairs,
+    Vec<cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrame>,
+    Vec<cadmpeg_f3d_native::records::dimensions::DesignDimensionPresentationFrame>,
+    Vec<cadmpeg_f3d_native::records::dimensions::DesignDimensionLocusGroup>,
+    cadmpeg_f3d_native::records::dimension_locus_arenas::DesignDimensionNullLocusPairs,
+    Vec<LossNote>,
+);
+
+fn decode_dimension_bundle(
+    dim_inputs: &crate::design::decode::dimension_frames::DimensionDecodeInputs<'_>,
+    headers: &[DesignEntityHeader],
+    workers: usize,
+) -> Result<DimensionFramesBundle, CodecError> {
+    use crate::design::decode::dimension_frames as frames;
+    let ((pairs, annotations), (presentations, groups)) = cadmpeg_f3d_native::scoped::join(
+        workers >= 2,
+        || {
+            cadmpeg_f3d_native::scoped::join(
+                workers >= 4,
+                || frames::decode_dimension_locus_pairs(dim_inputs),
+                || frames::decode_dimension_annotation_frames(dim_inputs, headers),
+            )
+        },
+        || {
+            cadmpeg_f3d_native::scoped::join(
+                workers >= 3,
+                || frames::decode_dimension_presentation_frames(dim_inputs, headers),
+                || frames::decode_dimension_locus_groups(dim_inputs, headers),
+            )
+        },
+    );
+    let pairs: cadmpeg_f3d_native::records::dimension_locus_arenas::DesignDimensionLocusPairs =
+        pairs?
+            .try_into()
+            .map_err(|error: String| CodecError::malformed(format_args!("{error}")))?;
+    let (mut annotations, past_a_position) = annotations?;
+    let mut dim_losses = Vec::new();
+    for (stream, count) in past_a_position {
+        dim_losses.push(F3dLossCode::DimensionFrameIntervalAssumed.note(format!(
+            "{count} annotated dimension frame(s) in {stream} are read across a Position scope without ordered references that stands between the frame and its parameter or parameter owner (f3d-open-items.md DR-4471)."
+        )));
+    }
+    let presentations = presentations?;
+    let groups = groups?;
+    let null_pairs: cadmpeg_f3d_native::records::dimension_locus_arenas::DesignDimensionNullLocusPairs =
+        frames::decode_dimension_null_locus_pairs(dim_inputs, &pairs, &groups)?
+            .try_into()
+            .map_err(|error: String| CodecError::malformed(format_args!("{error}")))?;
+    add_typed_dimension_frames(
+        dim_inputs,
+        headers,
+        &mut annotations,
+        &presentations,
+        [&pairs, &null_pairs],
+        &mut dim_losses,
+    )?;
+    Ok((
+        pairs,
+        annotations,
+        presentations,
+        groups,
+        null_pairs,
+        dim_losses,
+    ))
 }
 
 fn add_typed_dimension_frames(
@@ -3616,10 +3573,7 @@ fn extend_related_design_records(
     profile_losses.extend(body_recipe_res?.into_iter().map(|(_, loss)| loss));
     design.design_edge_operands = edge_res?;
     let mut scope_history_losses = Vec::new();
-    let crate::history::scope_histories::ScopeHistories {
-        bound: mut scope_histories,
-        inferred: mut inferred_histories,
-    } = crate::history::scope_histories::read_scope_histories(
+    let mut history_draft = crate::history::scope_histories::read(
         &design.design_parameter_scopes,
         &prereqs.design_body_bindings,
         &design.design_body_recipe_operands,
@@ -3645,13 +3599,12 @@ fn extend_related_design_records(
             histories: asm_histories,
             primary_brep: geometry.primary_brep,
         },
-        &mut scope_histories,
+        &mut history_draft,
     );
-    inferred_histories.extend(lineage_scopes.iter().cloned());
     crate::history::selection::bind_circular_pattern_axes(
         &mut design.design_parameter_scopes,
         asm_histories,
-        &scope_histories,
+        &history_draft,
     );
     let (vertex_setup_res, face_setup_res, placement_setup_res) = cadmpeg_f3d_native::scoped::scope(
         |scope| {
@@ -3704,7 +3657,7 @@ fn extend_related_design_records(
                 crate::design::decode::operands::operand_candidates::bind_past_datum_faces(
                     &mut face_operands,
                     scopes,
-                    &scope_histories,
+                    &history_draft,
                     recipes,
                     (subentity_tags, geometry.replaced_subentity_tags),
                 );
@@ -3747,7 +3700,7 @@ fn extend_related_design_records(
             operand_groups: &design.design_construction_operand_groups,
             recipes: &prereqs.construction_recipes,
             histories: asm_histories,
-            scope_histories: &scope_histories,
+            scope_histories: &history_draft,
             lineage_scopes: &lineage_scopes,
         },
     );
@@ -3762,7 +3715,7 @@ fn extend_related_design_records(
         timelines,
         &prereqs.construction_recipes,
         asm_histories,
-        &scope_histories,
+        &history_draft,
         geometry.faces.iter().any(|face| {
             crate::history::brep_source::entity_brep_source(face.id.as_str()).is_some()
         }),
@@ -3840,7 +3793,7 @@ fn extend_related_design_records(
             recipes: &prereqs.construction_recipes,
             design_types: &prereqs.design_types,
             histories: asm_histories,
-            scope_histories: &scope_histories,
+            scope_histories: &history_draft,
             model_blobs: &model.blob_names,
         },
     )?;
@@ -3903,8 +3856,7 @@ fn extend_related_design_records(
         losses: profile_losses,
         own_names: face_history_losses.own_names,
         given_up,
-        scope_histories,
-        inferred_histories,
+        history_draft,
         scope_history_losses,
         shell_wall_selections,
     })

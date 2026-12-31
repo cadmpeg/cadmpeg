@@ -106,13 +106,12 @@ fn targets_fixture(
         other.id = "f3d:asset/Breps.BlobParts/BREP.b.smbh:asm-history#2".into();
         records.histories.push(other);
     }
-    let mut scope_histories = HashMap::new();
-    if bound {
-        scope_histories.insert(
+    let scope_histories = crate::test_support::history::settled_histories(bound.then(|| {
+        (
             records.design_parameter_scopes[0].id.clone(),
             records.histories[0].id.clone(),
-        );
-    }
+        )
+    }));
     let mut head_consumed = BTreeMap::new();
     if pair == TargetPair::Consumed {
         head_consumed.insert(("BREP.a.smbh".to_owned(), 9), BodyId::mint(target).unwrap());

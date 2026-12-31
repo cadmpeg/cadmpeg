@@ -3,7 +3,6 @@
 use crate::feature::definitions::decode_variable_scalar;
 
 use crate::feature::definitions::positional_variable_table;
-use crate::feature::definitions::trim_vertex_corner;
 
 use crate::feature::definitions::FeatureVariableRow;
 use crate::feature::definitions::FeatureVariableTable;
@@ -334,4 +333,227 @@ fn placement_instruction_unit_table_handles_quarter_half_and_repeat_tokens() {
     for row in &rows[2..5] {
         assert_eq!(row.offset_value, super::PlacementInstructionOffset::Unread);
     }
+}
+
+#[test]
+fn positional_variable_table_handles_extra_bytes_before_row_separator() {
+    let payload = b"\xf8\x03\xf7\x77\xfb\xe2\xf7\x78\
+        \x01\x07\x18\x18\x01\x00\x09\xf1\xf7\x77\xe2\
+        \x02\x07\x18\x18\x01\x00\x0a\x00\xe2\
+        \x01\x08\x18\x18\x01\x00\x0b";
+    let cache = scalar::ScalarCache::from_section(payload);
+    let table = positional_variable_table(payload, 0, payload.len(), 119, &cache)
+        .expect("positional variable table");
+    assert_eq!(table.rows.len(), 3);
+}
+
+#[test]
+fn positional_table_region_rejects_duplicate_next_table_header() {
+    let payload = b"\xf8\x01\xf7\x42\xfb\xe2\xf7\x43\
+        \xf8\x01\xf7\x44\xfb\xe2\xf7\x45\
+        \xf8\x01\xf7\x44\xfb\xe2\xf7\x45";
+    assert!(super::positional_table_region(payload, 0, payload.len(), 0x42, Some(0x44)).is_none());
+}
+
+#[test]
+fn feature_relation_triples_accepts_skamp_wrapper_tokens() {
+    for wrapper in [
+        b"\xf1".as_slice(),
+        b"\xf3".as_slice(),
+        b"\xf4\x05".as_slice(),
+    ] {
+        let mut payload = b"triples_ptr\0".to_vec();
+        payload.extend_from_slice(wrapper);
+        payload.extend_from_slice(
+            b"\xf8\x01\xf7\x42\xfb\xe2\
+              rel_id\0\x01eqn_id\0\x02skamp_id\0\x03\xf1\xf7\x42\xe2",
+        );
+        let (rows, _) = super::feature_relation_triples(&payload, 0, payload.len());
+        assert_eq!(rows.len(), 1, "wrapper {wrapper:02x?}");
+        assert_eq!(rows[0].relation_id, Some(1));
+    }
+}
+
+#[test]
+fn feature_relation_triples_stops_when_last_declared_row_meets_control_byte() {
+    let payload = b"triples_ptr\0\xf8\x02\xf7\x42\xfb\xe2\
+        rel_id\0\x01eqn_id\0\x02skamp_id\0\x03\xf1\xf7\x42\xe2\
+        \xe0\xe0\xe0\xe0";
+    let (rows, _) = super::feature_relation_triples(payload, 0, payload.len());
+    assert_eq!(rows.len(), 1);
+}
+
+#[test]
+fn positional_relation_rows_keep_two_byte_e2_id_and_operand() {
+    // 3 rows: row 2 has relation_id = 226 (80 e2) and operand = 400 (81 90).
+    let payload = [
+        0x01, 0x01, 0x00, 0xf6, 0xf6, 0x02, 0xe2, // row 1
+        0x80, 0xe2, 0x01, 0x81, 0x90, 0xf6, 0xf6, 0x02, 0xe2, // row 2
+        0x03, 0x01, 0x00, 0xf6, 0xf6, 0x02, 0xe2, // row 3
+    ];
+    let (rows, _) = super::positional_relation_rows(
+        &payload,
+        0,
+        payload.len(),
+        super::RelationBodyRows::Count(3),
+    );
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[1].relation_id, 226);
+    assert_eq!(rows[1].operands, [0x81, 0x90]);
+}
+
+#[test]
+fn feature_skamps_and_triples_decode_packed_named_ids() {
+    let skamp = b"skamp_ptr\0\xf8\x01\xf7\x42\xfb\xe2\
+        id\0\xc0\x40\x00type\0\x01flags\0\x00status\0\x01\
+        items\0\xf8\x01\xf7\x43\xfb\xe2ent_id\0\x05sense\0\x01\
+        \xf1\xf7\x43\xe2\xf3\xf7\x42\xe2";
+    let (skamps, _) = super::feature_skamps(skamp, 0, skamp.len());
+    assert_eq!(skamps.len(), 1);
+    assert_eq!(skamps[0].id, 16_384);
+
+    let triple = b"triples_ptr\0\xf8\x01\xf7\x42\xfb\xe2\
+        rel_id\0\xc0\x40\x00eqn_id\0\x02skamp_id\0\x03\xf1\xf7\x42\xe2";
+    let (triples, _) = super::feature_relation_triples(triple, 0, triple.len());
+    assert_eq!(triples.len(), 1);
+    assert_eq!(triples[0].relation_id, Some(16_384));
+}
+
+#[test]
+fn trim_vertex_corner_checks_common_point_for_three_segments() {
+    use super::FeatureSegmentKind;
+    let segments = [
+        crate::test_support::feature_segment(FeatureSegmentKind::Line([1, 2]), 10, 0),
+        crate::test_support::feature_segment(FeatureSegmentKind::Line([1, 3]), 11, 0),
+        crate::test_support::feature_segment(FeatureSegmentKind::Line([1, 99]), 12, 0),
+    ];
+    assert_eq!(super::unique_common_point(segments.iter()), Some(1));
+}
+
+#[test]
+fn feature_skamps_reads_three_byte_and_ea_ints_in_prototype_items() {
+    // Named prototype with 2 items:
+    // - item 0 (named): ent_id = 16384 (c0 40 00), sense = 16385 (c0 40 01)
+    // - item 1 (extra): entity_id = 16386 (ea 02 40 00), sense = 1
+    let payload = b"skamp_ptr\0\xf8\x01\xf7\x42\xfb\xe2\
+        \xe0\x01id\0\x01\xe0\x01type\0\x02\xe0\x01flags\0\x00\xe0\x01status\0\x00\
+        \xe0\x01items\0\xf8\x02\xf7\x43\
+        \xe0\x01ent_id\0\xc0\x40\x00\xe0\x01sense\0\xc0\x40\x01\xf1\xf7\x43\xe2\
+        \xea\x02\x40\x00\x01\
+        \xf3\xf7\x42\xe2";
+    let (rows, _) = super::feature_skamps(payload, 0, payload.len());
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].items.len(), 2);
+    assert_eq!(rows[0].items[0].entity_id, 16_384);
+    assert_eq!(rows[0].items[0].sense, 16_385);
+    assert_eq!(rows[0].items[1].entity_id, 16_386);
+    assert_eq!(rows[0].items[1].sense, 1);
+}
+
+#[test]
+fn positional_variable_table_handles_extra_bytes_on_row_zero_and_missing_uvar_id_and_stops_at_damage(
+) {
+    let payload = b"\xf8\x03\xf7\x77\xfb\xe2\xf7\x78\
+        \x01\x07\x18\x18\x01\x00\x09\x00\xf1\xf7\x77\xe2\
+        \x02\x07\x18\x18\x01\x00\xf6\x00\xe2\
+        \x01\x08\x18\x18\x01\x00\x0b";
+    let cache = scalar::ScalarCache::from_section(payload);
+    let table = positional_variable_table(payload, 0, payload.len(), 119, &cache)
+        .expect("positional variable table");
+    assert_eq!(table.rows.len(), 3);
+    assert_eq!(table.rows[1].uvar_id, None);
+
+    // A damaged row missing 0xe2 before 0xe0 must stop before swallowing the next record.
+    let damaged = b"\xf8\x03\xf7\x77\xfb\xe2\xf7\x78\
+        \x01\x07\x18\x18\x01\x00\x09\xf1\xf7\x77\xe2\
+        \x02\x07\x18\x18\x01\x00\x0a\xe0\x00next\0\xe2\
+        \x01\x08\x18\x18\x01\x00\x0b";
+    let cache = scalar::ScalarCache::from_section(damaged);
+    let table = positional_variable_table(damaged, 0, damaged.len(), 119, &cache)
+        .expect("damaged variable table keeps earlier row");
+    assert_eq!(table.rows.len(), 1);
+}
+
+#[test]
+fn unresolved_variable_guess_end_keeps_two_byte_e2_trailing_int() {
+    // 0xee (unresolved guess), then three compact ints: 0x01, 0x00, 0x80 0xe2 (226), then 0xe2.
+    let payload = [0xee, 0x01, 0x00, 0x80, 0xe2, 0xe2];
+    assert_eq!(
+        super::unresolved_variable_guess_end(&payload, 0, payload.len()),
+        Some(1)
+    );
+}
+
+#[test]
+fn feature_skamps_keeps_positional_rows_when_prototype_field_is_null() {
+    let payload = b"skamp_ptr\0\xf8\x02\xf7\x42\xfb\xe2\
+        \xe0\x01id\0\xf6\xe0\x01type\0\x02\xe0\x01flags\0\x00\xe0\x01status\0\x00\
+        \xe0\x01items\0\xf8\x01\xf7\x43\
+        \xe0\x01ent_id\0\x05\xe0\x01sense\0\x01\xf1\xf7\x43\xe2\
+        \xf3\xf7\x42\xe2\
+        \x0a\x02\x00\x00\xf8\x01\xf7\x43\xfb\xe2\x0b\x01\xf3\xf7\x42\xe2";
+    let (rows, _) = super::feature_skamps(payload, 0, payload.len());
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, 10);
+    assert_eq!(rows[0].items.len(), 1);
+    assert_eq!(rows[0].items[0].entity_id, 11);
+}
+
+#[test]
+fn feature_relation_triples_skips_empty_prototype_and_zero_declared_count() {
+    let empty_proto = b"triples_ptr\0\xf8\x01\xf7\x42\xfb\xe2\
+        rel_id\0\xf6eqn_id\0\xf6skamp_id\0\xf6\xf1\xf7\x42\xe2";
+    assert!(
+        super::feature_relation_triples(empty_proto, 0, empty_proto.len())
+            .0
+            .is_empty()
+    );
+
+    let zero_count = b"triples_ptr\0\xf8\x00\xf7\x42\xfb\xe2\
+        rel_id\0\x01eqn_id\0\x02skamp_id\0\x03\xf1\xf7\x42\xe2";
+    assert!(
+        super::feature_relation_triples(zero_count, 0, zero_count.len())
+            .0
+            .is_empty()
+    );
+}
+
+#[test]
+fn unresolved_variable_guess_end_keeps_c5_byte_in_guess_body() {
+    // 0xee (unresolved guess), opaque 0xc5 byte in body, three compact ints 0x01 0x02 0x03, then 0xe2.
+    let payload = [0xee, 0xc5, 0x01, 0x02, 0x03, 0xe2];
+    assert_eq!(
+        super::unresolved_variable_guess_end(&payload, 0, payload.len()),
+        Some(2)
+    );
+}
+
+#[test]
+fn dimension_tables_skip_repeated_wrapper_tokens() {
+    let dim_ref = b"dim_ref\0\xf1\xf2\xf8\x00\xf7\x42\xfb\xe2";
+    let parsed_ref = super::dimension_reference_table(dim_ref, 0, dim_ref.len())
+        .expect("dim_ref skips two wrapper tokens");
+    assert_eq!(parsed_ref.declared_count, 0);
+    assert_eq!(parsed_ref.entity_ref, Some(0x42));
+
+    let dimtab = b"dimtab_ptr\0\xf1\xf2\xf8\x00\xf7\x42\xfb\xe2";
+    let cache = scalar::ScalarCache::from_section(dimtab);
+    let parsed_dim = super::dimension_table(dimtab, 0, dimtab.len(), &cache)
+        .expect("dimtab_ptr skips two wrapper tokens");
+    assert_eq!(parsed_dim.declared_count, 0);
+    assert_eq!(parsed_dim.entity_ref, Some(0x42));
+}
+
+#[test]
+fn named_variable_row_separator_skips_f1_to_f3_and_e0_before_e2() {
+    let payload = b"\x00\xf1\x01\xe2";
+    assert_eq!(
+        super::variable_row_separator_end(payload, 0, payload.len(), None, false),
+        Some(4)
+    );
+    let with_e0 = b"\x00\xe0\x01\xe2";
+    assert_eq!(
+        super::variable_row_separator_end(with_e0, 0, with_e0.len(), None, false),
+        Some(4)
+    );
 }

@@ -10,7 +10,7 @@ use super::blend::{
     decoded_surface_point_with_geometry_and_budget, lane_leaves_blend_section,
     pcurve_surface_point_with_budget, spine_contact_pcurve_with_index, BlendContactSeedCache,
     BlendParameterGrid, BlendSectionDomain, BoundaryInverseTarget, CircularBlendDefinition,
-    ContactCurveSample, SourcePcurveSample,
+    ContactCurveSample, SourcePcurveSample, MAX_BLEND_SPINE_DEPTH,
 };
 use super::geometry_work::GeometryWorkBudget;
 use super::intersection::chart_samples::ChartSamples;
@@ -384,12 +384,7 @@ pub(crate) fn validate_serialized_support_uv_with_index(
             Some(values),
             geometry_budget,
         )? {
-            admitted[side] = Some(
-                SupportUvLane::from_checked(values.as_slice().to_vec(), values.as_slice().len())
-                    .ok_or_else(|| {
-                        cadmpeg_core::CodecError::malformed("copied support-UV lane count")
-                    })?,
-            );
+            admitted[side] = Some(values.clone());
         }
     }
     Ok(admitted)
@@ -670,15 +665,7 @@ fn assign_ext11_support_uv_to_surfaces_with_index(
         if assigned[support].is_some() {
             return Ok(None);
         }
-        assigned[support] = lanes[lane]
-            .as_ref()
-            .map(|lane| {
-                SupportUvLane::from_checked(lane.as_slice().to_vec(), lane.as_slice().len())
-                    .ok_or_else(|| {
-                        cadmpeg_core::CodecError::malformed("copied support-UV lane count")
-                    })
-            })
-            .transpose()?;
+        assigned[support].clone_from(&lanes[lane]);
         assigned_lanes[support] = Some(lane);
     }
     if surfaces[0] != surfaces[1] && assigned.iter().filter(|lane| lane.is_some()).count() == 1 {
@@ -691,15 +678,7 @@ fn assign_ext11_support_uv_to_surfaces_with_index(
         let other_support = 1 - assigned_support;
         let other_lane = 1 - assigned_lane;
         if lane_matches_surface(surfaces[other_support], other_lane)? {
-            assigned[other_support] = lanes[other_lane]
-                .as_ref()
-                .map(|lane| {
-                    SupportUvLane::from_checked(lane.as_slice().to_vec(), lane.as_slice().len())
-                        .ok_or_else(|| {
-                            cadmpeg_core::CodecError::malformed("copied support-UV lane count")
-                        })
-                })
-                .transpose()?;
+            assigned[other_support].clone_from(&lanes[other_lane]);
         }
     }
     Ok(assigned.iter().any(Option::is_some).then_some(assigned))
@@ -1604,15 +1583,7 @@ pub(crate) fn invalidate_inconsistent_support_uv_with_validated_lanes_and_status
         for (procedural_id, samples, fit_tolerance, _) in pending {
             let points = samples.points();
             let parameters = samples.parameters();
-            let Some(procedural) =
-                index.procedural_curves(procedural_id.as_str(), cadmpeg_ir::index::StandardIndex)
-            else {
-                continue;
-            };
-            let Some(owner) = owners.get(procedural.id.as_str()) else {
-                continue;
-            };
-            let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition()
+            let Some((owner, context)) = pending_intersection(&index, &owners, procedural_id)
             else {
                 continue;
             };
@@ -1633,8 +1604,11 @@ pub(crate) fn invalidate_inconsistent_support_uv_with_validated_lanes_and_status
                 else {
                     continue;
                 };
-                let tolerance =
-                    blend_spine_cache_fit_tolerance_with_index(&index, surface, *fit_tolerance);
+                let tolerance = blend_spine_cache_fit_tolerance_with_index(
+                    &index,
+                    surface,
+                    fit_tolerance.max(LINEAR_RESOLUTION_MM),
+                );
                 tasks.push(InvalidateTask {
                     procedural_id,
                     side,
@@ -2049,6 +2023,80 @@ struct SupportUvAttempts<'inputs, 'd> {
     workers: usize,
 }
 
+fn pending_intersection<'m, 'o>(
+    model_index: &'m cadmpeg_ir::index::ModelIndex<'_>,
+    owners: &'o cadmpeg_ir::brep::ProceduralOwners<'_, CurveId>,
+    procedural_id: &ProceduralCurveId,
+) -> Option<(
+    &'o CurveId,
+    &'m cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext,
+)> {
+    let procedural =
+        model_index.procedural_curves(procedural_id.as_str(), cadmpeg_ir::index::StandardIndex)?;
+    let owner = owners.get(procedural.id.as_str())?;
+    let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition() else {
+        return None;
+    };
+    Some((owner, context))
+}
+
+fn commit_completed_lanes(
+    ir: &mut CadIr,
+    replacements: impl IntoIterator<
+        Item = (
+            ProceduralCurveId,
+            usize,
+            PcurveGeometry,
+            Option<cadmpeg_ir::geometry::legacy_cache::FitTolerance>,
+            bool,
+        ),
+    >,
+    raises: &CompletionLedger,
+    mut on_completed: impl FnMut(&ProceduralCurveId),
+) {
+    let mut replacements = replacements.into_iter().peekable();
+    if replacements.peek().is_none() {
+        return;
+    }
+    let cache_backed_constructions = cache_backed_constructions(ir);
+    let mut procedural_indices = HashMap::with_capacity_and_hasher(
+        ir.geometry.procedural_curves.len(),
+        FastBuildHasher::default(),
+    );
+    for (index, procedural) in ir.geometry.procedural_curves.iter().enumerate() {
+        procedural_indices.insert(procedural.id.as_str().to_owned(), index);
+    }
+    for (procedural_id, side, pcurve, effective_fit_tolerance, off_edge_boundary) in replacements {
+        let Some(&index) = procedural_indices.get(procedural_id.as_str()) else {
+            continue;
+        };
+        let procedural = &mut ir.geometry.procedural_curves[index];
+        let completed = procedural.edit_definition(|definition| {
+            let ProceduralCurveDefinition::Intersection { context, .. } = definition else {
+                return false;
+            };
+            if context.sides()[side].pcurve.is_none() {
+                context.set_unmapped_pcurve(side, Some(pcurve));
+                true
+            } else {
+                false
+            }
+        });
+        if completed {
+            on_completed(&procedural.id);
+            raises.note_chart_completed(&procedural.id, side);
+            if off_edge_boundary {
+                raises.note_off_edge_boundary(&procedural.id, side);
+            }
+            if let Some(tolerance) = effective_fit_tolerance
+                .filter(|_| cache_backed_constructions.contains(&procedural.id))
+            {
+                raises.require(&procedural.id, tolerance);
+            }
+        }
+    }
+}
+
 fn complete_support_uv_wave(
     ir: &mut CadIr,
     support_uv_attempts: SupportUvAttempts<'_, '_>,
@@ -2080,15 +2128,7 @@ fn complete_support_uv_wave(
         let owners = ir.geometry.procedural_curve_owners();
         let mut tasks = Vec::new();
         for (procedural_id, samples, fit_tolerance, serialized) in pending {
-            let Some(procedural) = model_index
-                .procedural_curves(procedural_id.as_str(), cadmpeg_ir::index::StandardIndex)
-            else {
-                continue;
-            };
-            let Some(owner) = owners.get(procedural.id.as_str()) else {
-                continue;
-            };
-            let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition()
+            let Some((owner, context)) = pending_intersection(&model_index, &owners, procedural_id)
             else {
                 continue;
             };
@@ -2156,47 +2196,18 @@ fn complete_support_uv_wave(
         drop(tasks);
         drop(wave);
         drop(model_index);
-        let cache_backed_constructions = cache_backed_constructions(ir);
-        if !replacements.is_empty() {
-            let mut procedural_indices = HashMap::with_capacity_and_hasher(
-                ir.geometry.procedural_curves.len(),
-                FastBuildHasher::default(),
-            );
-            for (index, procedural) in ir.geometry.procedural_curves.iter().enumerate() {
-                procedural_indices.insert(procedural.id.as_str().to_owned(), index);
-            }
-            for (procedural_id, side, pcurve, effective_fit_tolerance, off_edge_boundary) in
-                replacements
-            {
-                let Some(&index) = procedural_indices.get(procedural_id.as_str()) else {
-                    continue;
-                };
-                let procedural = &mut ir.geometry.procedural_curves[index];
-                let completed = procedural.edit_definition(|definition| {
-                    let ProceduralCurveDefinition::Intersection { context, .. } = definition else {
-                        return false;
-                    };
-                    if context.sides()[side].pcurve.is_none() {
-                        context.set_unmapped_pcurve(side, Some(pcurve));
-                        true
-                    } else {
-                        false
-                    }
-                });
-                if completed {
-                    raises.note_chart_completed(&procedural.id, side);
-                    support_uv_attempts
-                        .blend_tracker
-                        .note_completed(&procedural.id);
-                }
-                if completed && off_edge_boundary {
-                    raises.note_off_edge_boundary(&procedural.id, side);
-                }
-                if completed && cache_backed_constructions.contains(&procedural.id) {
-                    raises.require(&procedural.id, effective_fit_tolerance);
-                }
-            }
-        }
+        commit_completed_lanes(
+            ir,
+            replacements
+                .into_iter()
+                .map(|(id, side, pcurve, tol, off_edge)| (id, side, pcurve, Some(tol), off_edge)),
+            raises,
+            |procedural_id| {
+                support_uv_attempts
+                    .blend_tracker
+                    .note_completed(procedural_id);
+            },
+        );
     }
     let coupled_geometry_exhausted = coupled_geometry_budget.exhausted();
     if !coupled_geometry_exhausted {
@@ -3724,9 +3735,6 @@ fn blend_side_waits_for_opposite_lane(
     blend(side) && !blend(1 - side)
 }
 
-// resource-cap: MAX_BLEND_SPINE_DEPENDENCY_DEPTH = 2
-const MAX_BLEND_SPINE_DEPENDENCY_DEPTH: usize = 8;
-
 fn blend_spine_lane_dependencies<'a>(
     index: &'a cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
@@ -3734,7 +3742,7 @@ fn blend_spine_lane_dependencies<'a>(
     let mut lanes = Vec::new();
     let mut visited = BTreeSet::new();
     let mut frontier = vec![surface.clone()];
-    for _ in 0..MAX_BLEND_SPINE_DEPENDENCY_DEPTH {
+    for _ in 0..MAX_BLEND_SPINE_DEPTH {
         let mut next = Vec::new();
         for surface in frontier {
             if !visited.insert(surface.clone()) {
@@ -3866,16 +3874,13 @@ fn with_blend_spine_tolerance(
     blend_spine_tolerance(
         index,
         surface,
-        MAX_SPINE_TOLERANCE_DEPTH,
+        MAX_BLEND_SPINE_DEPTH,
         kind,
         &mut HashMap::default(),
     )
     .filter(|tolerance| *tolerance > 0.0)
     .map_or(fit_tolerance, |tolerance| fit_tolerance + tolerance)
 }
-
-// resource-cap: MAX_SPINE_TOLERANCE_DEPTH = 2
-const MAX_SPINE_TOLERANCE_DEPTH: usize = 8;
 
 fn blend_spine_tolerance<'a>(
     index: &'a cadmpeg_ir::index::ModelIndex<'_>,
@@ -3924,9 +3929,6 @@ fn read_blend_spine_tolerance<'a>(
     Some(tolerance + nested)
 }
 
-// resource-cap: MAX_PENDING_LANE_SUPPORT_DEPTH = 2
-const MAX_PENDING_LANE_SUPPORT_DEPTH: usize = 8;
-
 pub(crate) fn blend_check_reads_incomplete_lane(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
@@ -3943,10 +3945,10 @@ pub(crate) fn blend_check_reads_incomplete_lane(
         else {
             continue;
         };
-        if spine_reads_incomplete_lane(index, surface, MAX_SPINE_TOLERANCE_DEPTH, &mut complete) {
+        if spine_reads_incomplete_lane(index, surface, MAX_BLEND_SPINE_DEPTH, &mut complete) {
             return true;
         }
-        if depth < MAX_PENDING_LANE_SUPPORT_DEPTH {
+        if depth < MAX_BLEND_SPINE_DEPTH {
             pending.extend(supports.into_iter().map(|support| (support, depth + 1)));
         }
     }
@@ -4076,7 +4078,7 @@ fn complete_coupled_support_uv_tracking(
         [Option<cadmpeg_ir::geometry::procedural_curves::SupportPcurve>; 2],
     >,
     sinks: (&mut EndpointWitnesses, &CompletionLedger),
-    mut on_completed: impl FnMut(&ProceduralCurveId),
+    on_completed: impl FnMut(&ProceduralCurveId),
 ) -> Result<bool, cadmpeg_core::CodecError> {
     let (coupled_support_budget, geometry_budget, lane_work) = budgets;
     let (endpoint_witnesses, ledger) = sinks;
@@ -4087,15 +4089,7 @@ fn complete_coupled_support_uv_tracking(
     let owners = ir.geometry.procedural_curve_owners();
     let mut tasks = Vec::new();
     for (procedural_id, samples, fit_tolerance, serialized) in pending {
-        let Some(procedural) =
-            model_index.procedural_curves(procedural_id.as_str(), cadmpeg_ir::index::StandardIndex)
-        else {
-            continue;
-        };
-        let Some(owner) = owners.get(procedural.id.as_str()) else {
-            continue;
-        };
-        let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition()
+        let Some((owner, context)) = pending_intersection(&model_index, &owners, procedural_id)
         else {
             continue;
         };
@@ -4313,43 +4307,15 @@ fn complete_coupled_support_uv_tracking(
     let replacements = sinks.replacements;
     drop(tasks);
     drop(model_index);
-    let cache_backed_constructions = cache_backed_constructions(ir);
-    if !replacements.is_empty() {
-        let mut procedural_indices = HashMap::with_capacity_and_hasher(
-            ir.geometry.procedural_curves.len(),
-            FastBuildHasher::default(),
-        );
-        for (index, procedural) in ir.geometry.procedural_curves.iter().enumerate() {
-            procedural_indices.insert(procedural.id.as_str().to_owned(), index);
-        }
-        for (procedural_id, side, pcurve, effective_fit_tolerance) in replacements {
-            let Some(&index) = procedural_indices.get(procedural_id.as_str()) else {
-                continue;
-            };
-            let procedural = &mut ir.geometry.procedural_curves[index];
-            let Some(context) = procedural.intersection_context_mut() else {
-                continue;
-            };
-
-            if context.sides()[side].pcurve.is_none() {
-                context.set_unmapped_pcurve(side, Some(pcurve));
-                on_completed(&procedural_id);
-                ledger.note_chart_completed(&procedural_id, side);
-                if let Some(effective_fit_tolerance) = cache_backed_constructions
-                    .contains(&procedural_id)
-                    .then(|| {
-                        cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(
-                            effective_fit_tolerance,
-                        )
-                        .ok()
-                    })
-                    .flatten()
-                {
-                    ledger.require(&procedural_id, effective_fit_tolerance);
-                }
-            }
-        }
-    }
+    commit_completed_lanes(
+        ir,
+        replacements.into_iter().map(|(id, side, pcurve, tol)| {
+            let tol = cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(tol).ok();
+            (id, side, pcurve, tol, false)
+        }),
+        ledger,
+        on_completed,
+    );
     Ok(lane_geometry_exhausted)
 }
 
@@ -5770,10 +5736,7 @@ fn completed_pcurve_departure(
         reach: 0.0,
     };
     let mut departure = 0.0_f64;
-    for sample in 0..=COMPLETED_PCURVE_SAMPLES {
-        let fraction = cadmpeg_core::convert::f64_from_index(sample).unwrap_or(0.0)
-            / cadmpeg_core::convert::f64_from_index(COMPLETED_PCURVE_SAMPLES).unwrap_or(1.0);
-        let t = low + (high - low) * fraction;
+    let mut measure = |t: f64| -> Result<Option<()>, ResourceLimit> {
         let Some(point) =
             pcurve_surface_point_with_budget(index, surface, None, pcurve, t, geometry_budget)?
         else {
@@ -5786,6 +5749,24 @@ fn completed_pcurve_departure(
             return Ok(None);
         };
         departure = departure.max(foot.distance);
+        Ok(Some(()))
+    };
+    for sample in 0..=COMPLETED_PCURVE_SAMPLES {
+        let fraction = cadmpeg_core::convert::f64_from_index(sample).unwrap_or(0.0)
+            / cadmpeg_core::convert::f64_from_index(COMPLETED_PCURVE_SAMPLES).unwrap_or(1.0);
+        if measure(low + (high - low) * fraction)?.is_none() {
+            return Ok(None);
+        }
+    }
+    // A spline turns at its knots, so a span between two uniform samples can hold the largest departure.
+    let mut measured = low;
+    for &knot in pcurve.breaks() {
+        if measured < knot && knot < high {
+            measured = knot;
+            if measure(knot)?.is_none() {
+                return Ok(None);
+            }
+        }
     }
     Ok(departure.is_finite().then_some(departure))
 }

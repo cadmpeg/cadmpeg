@@ -14,7 +14,7 @@ use crate::decode::sketch_transfer::loci::{
 };
 use crate::feature::definitions::{FeatureDefinition, FeatureRelationTable, FeatureSegmentKind};
 use crate::feature::segment_rows::SegmentRow;
-use crate::uniqueness::exactly_one;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::regions::chains::{begun_by_least, chains, Chain, Link};
 use std::collections::{BTreeMap, BTreeSet};
@@ -488,9 +488,8 @@ impl DefinitionIncidence {
                 evidence.insert(SectionEntityIncidenceFamily::Point);
             }
         }
-        let mut evidence = evidence.iter();
-        let family = evidence.next()?;
-        evidence.next().is_none().then_some(family)
+        let evidence = evidence.iter();
+        cadmpeg_core::decode::exactly_one(evidence)
     }
 }
 

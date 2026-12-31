@@ -202,7 +202,9 @@ fn generated_revolve_projection(
             parameter: reference(71),
             ..Default::default()
         },
-        crate::record_identity::RecordTypeId::from_bytes(crate::feature::revolve::DIMENSION_TYPE),
+        crate::record_identity::RecordTypeId::from_bytes(
+            crate::pmdc::class_offsets::DIMENSION_TYPE,
+        ),
         segment().clone(),
         80,
     )];
@@ -234,12 +236,13 @@ fn generated_revolve_projection(
     properties = properties
         .into_iter()
         .map(|record| {
-            use crate::feature::{
-                AUXILIARY_ENUM_TYPE, BOOLEAN_TYPE, BOUNDARY_PATCH_TYPE, EXTENT_TYPE,
-                FEATURE_DIMENSIONS_TYPE, OBJECT_COLLECTION_TYPE, PART_OPERATION_TYPE,
-                PROFILE_SELECTION_TYPE, SURFACE_BODY_TYPE,
+            use crate::feature::{BOOLEAN_TYPE, OBJECT_COLLECTION_TYPE, SURFACE_BODY_TYPE};
+            use crate::pmdc::class_offsets::WORK_AXIS_TYPE;
+            use crate::pmdc::class_offsets::{AUXILIARY_ENUM_TYPE, EXTENT_TYPE};
+            use crate::pmdc::class_offsets::{
+                BOUNDARY_PATCH_TYPE, FEATURE_DIMENSIONS_TYPE, PART_OPERATION_TYPE,
+                PROFILE_SELECTION_TYPE,
             };
-            use crate::sketch::spatial::WORK_AXIS_TYPE;
             let type_id = match &record.kind {
                 PmDcFeaturePropertyKind::Enumeration {
                     family: PmDcFeatureEnumFamily::PartOperation,
