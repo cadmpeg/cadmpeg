@@ -2,7 +2,7 @@
 
 use super::{
     chart_ending_on_edge_vertices, missed_trims, sample, Approximator, Axis, CurveEdges, Evaluate,
-    FitBudget, FitEvaluation, SEED_PATCHES,
+    FitBudget, FitEvaluation, TrimMiss, SEED_PATCHES,
 };
 use crate::document::CadIr;
 use crate::eval::admission::EvaluationAdmission;
@@ -475,27 +475,20 @@ fn a_trim_must_reach_both_vertices_of_its_edge() {
 fn a_trim_must_follow_its_edge_in_the_middle_and_in_order() {
     let arena = DecodeArena::new();
     let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
-    for (degree, knots, uv, label, meets) in [
+    for (degree, knots, uv, label, least) in [
         (
             2,
             vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
             &[(0.0, 0.0), (5.0, 2.0), (10.0, 0.0)][..],
             "bulge",
-            false,
-        ),
-        (
-            2,
-            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-            &[(0.0, 0.0), (5.0, 0.004), (10.0, 0.0)][..],
-            "fitted",
-            true,
+            0.9,
         ),
         (
             3,
             vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
             &[(0.0, 0.0), (12.0, 0.0), (-2.0, 0.0), (10.0, 0.0)][..],
             "fold",
-            false,
+            0.5,
         ),
     ] {
         let mut ir = crate::examples::unit_cube().unwrap();
@@ -520,18 +513,25 @@ fn a_trim_must_follow_its_edge_in_the_middle_and_in_order() {
         let index = ModelIndex::new_model_only(&ir);
         let owner = index.loops(owner.as_str(), StandardIndex).unwrap();
         let face = index.faces(owner.face.as_str(), StandardIndex).unwrap();
-        assert_eq!(
-            trims_meet_vertices(
-                &ir,
-                &index,
-                &[face],
-                [[0.0, 10.0], [-5.0, 10.0]],
-                RESIDUAL,
-                &Approximator::new(&ir, &context).evaluation,
-                &mut |u, v| Some(Point3::new(u, v, 0.0)),
+        let missed = missed_trims(
+            &index,
+            &CurveEdges {
+                edges: &ir.geometry.edges,
+                by_curve: std::sync::OnceLock::new(),
+            },
+            &[face],
+            [[0.0, 10.0], [-5.0, 10.0]],
+            RESIDUAL,
+            &Approximator::new(&ir, &context).evaluation,
+            &mut |u, v| Some(Point3::new(u, v, 0.0)),
+        )
+        .expect("a miss between the ends does not refuse the surface");
+        assert!(
+            matches!(
+                missed.as_slice(),
+                [(_, _, TrimMiss::Between(deviation))] if *deviation > least
             ),
-            meets,
-            "{label}"
+            "{label}: {missed:?}"
         );
     }
 }
@@ -1741,10 +1741,13 @@ fn two_faces_on_one_procedural_surface_with_one_bad_trim_keeps_the_surface() {
         "the face whose trims meet keeps the shared procedural surface fitted"
     );
     let missed =
-        |face: &str, side: &str| approximator.trim_missed(shared_surface.as_str(), face, side);
-    assert!(missed(face0.as_str(), "test:model:pcurve#side0"));
-    assert!(!missed(face0.as_str(), "test:model:pcurve#side1"));
-    assert!(!missed(extra, "test:model:pcurve#side0"));
+        |face: &str, side: &str| approximator.trim_miss(shared_surface.as_str(), face, side);
+    assert_eq!(
+        missed(face0.as_str(), "test:model:pcurve#side0"),
+        Some(TrimMiss::Ends)
+    );
+    assert_eq!(missed(face0.as_str(), "test:model:pcurve#side1"), None);
+    assert_eq!(missed(extra, "test:model:pcurve#side0"), None);
 
     // With a bad trim on each face, no face shows that the fit is right.
     ir.geometry.coedges.last_mut().unwrap().pcurves[0].parameter_range =

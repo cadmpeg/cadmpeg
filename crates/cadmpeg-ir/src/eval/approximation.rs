@@ -5,6 +5,7 @@ use crate::eval::end_order::EndMisses;
 use crate::eval::nurbs_projection::SupportFeet;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
+use std::convert::Infallible;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
@@ -28,6 +29,7 @@ use crate::identity_hash::FastBuildHasher;
 use crate::ids::{CurveId, SurfaceId};
 use crate::index::{ModelIndex, StandardIndex};
 use crate::math::{Point2, Point3};
+use crate::numeric::minimum;
 use crate::topology::{Edge, Face};
 use crate::CadIr;
 use cadmpeg_core::convert::f64_from_index;
@@ -52,13 +54,19 @@ const SEED_PATCHES: usize = 4;
 const FREE_FORM_BLEND_RESIDUAL: f64 = 1.0e-3;
 const ANALYTIC_BLEND_RESIDUAL: f64 = 1.0e-4;
 const EDGE_DOMAIN_SAMPLES: usize = 16;
-/// How far, in millimetres, a trim may leave its edge or run back along it
-/// between its ends. Stored trims are themselves fits of the edge, so this is
-/// wider than the allowance at the ends.
-const INTERIOR_TRIM_ALLOWANCE: f64 = 1.0e-2;
-const CURVE_PROJECT_STEP_FRACTION: f64 = 1.0e-12;
 
 type Evaluate<'f> = dyn FnMut(f64, f64) -> Option<Point3> + 'f;
+
+/// How a stated trim misses its edge on a fitted surface.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TrimMiss {
+    /// An end is not at its vertex.
+    Ends,
+    /// Both ends are, and between them the trim leaves the edge or runs back
+    /// along it by this many millimetres. Infinite where the surface has no
+    /// point for the trim.
+    Between(f64),
+}
 
 struct FitEvaluation<'c> {
     context: &'c DecodeContext<'c>,
@@ -178,7 +186,7 @@ struct SurfaceFit {
     surface: NurbsSurface,
     free_form_blend: bool,
     analytic_blend: bool,
-    missed_trims: Vec<(String, String)>,
+    missed_trims: Vec<(String, String, TrimMiss)>,
 }
 
 #[derive(Debug)]
@@ -515,7 +523,7 @@ pub struct Approximator<'a> {
     budget: FitBudget,
     curves: HashMap<String, Option<SolvedCurveGeometry>>,
     failed_surfaces: HashSet<String>,
-    missed_trims: HashMap<String, Vec<(String, String)>>,
+    missed_trims: HashMap<String, Vec<(String, String, TrimMiss)>>,
     ahead: HashMap<String, Forked<Option<AheadFit<Option<SurfaceFit>>>>>,
     exact_ahead: HashMap<String, Forked<Option<AheadFit<Option<CurveFit>>>>>,
     sampled_ahead: HashMap<String, Forked<Option<AheadFit<Option<CurveFit>>>>>,
@@ -1137,7 +1145,7 @@ pub struct ApproximatorView<'view, 'ir> {
     edges: &'view CurveEdges<'ir>,
     surface_work_spent: bool,
     failed_surfaces: &'view HashSet<String>,
-    missed_trims: &'view HashMap<String, Vec<(String, String)>>,
+    missed_trims: &'view HashMap<String, Vec<(String, String, TrimMiss)>>,
     ahead: &'view HashMap<String, Forked<Option<AheadFit<Option<SurfaceFit>>>>>,
     exact_ahead: &'view HashMap<String, Forked<Option<AheadFit<Option<CurveFit>>>>>,
     sampled_ahead: &'view HashMap<String, Forked<Option<AheadFit<Option<CurveFit>>>>>,
@@ -1146,16 +1154,17 @@ pub struct ApproximatorView<'view, 'ir> {
 }
 
 impl<'view> ApproximatorView<'view, '_> {
-    /// Whether the trim that `face` states with `pcurve` misses its edge on
-    /// the fit of `surface`.
-    pub fn trim_missed(&self, surface: &str, face: &str, pcurve: &str) -> bool {
+    /// How the trim that `face` states with `pcurve` misses its edge on the
+    /// fit of `surface`.
+    pub fn trim_miss(&self, surface: &str, face: &str, pcurve: &str) -> Option<TrimMiss> {
         self.missed_trims
             .get(surface)
             .or_else(|| {
                 let ahead = self.ahead.get(surface)?.value.as_ref()?;
                 Some(&ahead.fit.as_ref()?.missed_trims)
-            })
-            .is_some_and(|missed| missed.iter().any(|(f, p)| f == face && p == pcurve))
+            })?
+            .iter()
+            .find_map(|(f, p, miss)| (f == face && p == pcurve).then_some(*miss))
     }
 
     /// Read-only check for a precomputed surface approximation.
@@ -1231,9 +1240,9 @@ impl<'ir> Approximator<'ir> {
         }
     }
 
-    /// See [`ApproximatorView::trim_missed`].
-    pub fn trim_missed(&self, surface: &str, face: &str, pcurve: &str) -> bool {
-        self.ahead_view().trim_missed(surface, face, pcurve)
+    /// See [`ApproximatorView::trim_miss`].
+    pub fn trim_miss(&self, surface: &str, face: &str, pcurve: &str) -> Option<TrimMiss> {
+        self.ahead_view().trim_miss(surface, face, pcurve)
     }
 
     /// Read-only check for a precomputed surface approximation.
@@ -1918,9 +1927,9 @@ fn keep_refusal<T, R>(
     }
 }
 
-/// The (face, pcurve) of each stated trim on `faces` that misses its edge.
-/// `None` where a face cannot be read, or where a trim misses and no face has
-/// all its trims meet.
+/// The (face, pcurve) of each stated trim on `faces` that misses its edge, and
+/// how. `None` where a face cannot be read, or where the end of a trim misses
+/// and no face has all its trims end at their vertices.
 fn missed_trims(
     index: &ModelIndex<'_>,
     edges: &CurveEdges<'_>,
@@ -1929,7 +1938,7 @@ fn missed_trims(
     residual: f64,
     evaluation: &FitEvaluation<'_>,
     evaluate: &mut Evaluate<'_>,
-) -> Option<Vec<(String, String)>> {
+) -> Option<Vec<(String, String, TrimMiss)>> {
     let slack = ranges.map(|range| DOMAIN_SLACK_RELATIVE * (range[1] - range[0]).abs().max(1.0));
     let inside = |uv: Point2| {
         uv.u >= ranges[0][0] - slack[0]
@@ -1951,7 +1960,7 @@ fn missed_trims(
     let mut clean_face = false;
     let mut missed = Vec::new();
     for face in faces {
-        let (mut met, before) = (false, missed.len());
+        let (mut met, mut ends_missed) = (false, false);
         let boundary = face.loops.boundary()?;
         for loop_id in boundary {
             let loop_ = index.loops(loop_id.as_str(), StandardIndex)?;
@@ -1974,10 +1983,10 @@ fn missed_trims(
                     let Some(range) = use_.parameter_range else {
                         continue;
                     };
-                    let meets = 'trim: {
+                    let miss = 'trim: {
                         let Some(pcurve) = index.pcurves(use_.pcurve.as_str(), StandardIndex)
                         else {
-                            break 'trim false;
+                            break 'trim Some(TrimMiss::Ends);
                         };
                         let mut place = |t: f64| {
                             let uv = keep_refusal(
@@ -1994,21 +2003,21 @@ fn missed_trims(
                         let [first, second] = range.endpoints();
                         let (Some(first_pt), Some(second_pt)) = (place(first), place(second))
                         else {
-                            break 'trim false;
+                            break 'trim Some(TrimMiss::Ends);
                         };
                         let misses = EndMisses::new([first_pt, second_pt], [start, end]);
                         if misses.within(allowance).is_none() {
-                            break 'trim false;
+                            break 'trim Some(TrimMiss::Ends);
                         }
                         let Some(curve) = edge.curve() else {
-                            break 'trim true;
+                            break 'trim None;
                         };
                         let Some(edge_range) = edge
                             .param_range()
                             .map(crate::scalar::FiniteVector::get)
                             .or_else(|| curve_domain(index, edges, curve))
                         else {
-                            break 'trim true;
+                            break 'trim None;
                         };
                         let eval_edge = |t: f64| {
                             keep_refusal(
@@ -2034,7 +2043,7 @@ fn missed_trims(
                             curve_samples.push(sample);
                         }
                         if curve_samples.len() < 2 {
-                            break 'trim true;
+                            break 'trim None;
                         }
                         let reverse_edge = if start == end {
                             // On a closed edge both ends match equally; orient from interior samples.
@@ -2076,8 +2085,6 @@ fn missed_trims(
                                 arc.last().copied().unwrap_or(0.0) + pair[0].distance(pair[1]),
                             );
                         }
-                        let span = (edge_range[1] - edge_range[0]).abs();
-                        let min_step = CURVE_PROJECT_STEP_FRACTION * span.max(1.0);
                         let arc_at = |t: f64| -> f64 {
                             for (seg, pair) in curve_params.windows(2).enumerate() {
                                 let (t0, t1) = (pair[0], pair[1]);
@@ -2100,107 +2107,53 @@ fn missed_trims(
                                 arc[arc.len() - 1]
                             }
                         };
-                        let mut furthest = 0.0_f64;
-                        let interior = allowance.max(INTERIOR_TRIM_ALLOWANCE);
-                        let mut check_interior = |point: Point3| -> bool {
-                            // Bracket around the closest coarse curve sample and refine on the curve.
-                            let (best_idx, init_dist) = curve_samples
-                                .iter()
-                                .enumerate()
-                                .map(|(i, s)| (i, point.distance(*s)))
-                                .min_by(|a, b| a.1.total_cmp(&b.1))
-                                .unwrap_or((0, f64::INFINITY));
-                            let last = curve_params.len() - 1;
-                            let phi = 0.618_033_988_749_894_9_f64;
-                            let refine = |lo: f64, hi: f64| -> (f64, f64) {
-                                let (mut a, mut b) = (lo, hi);
-                                let mut best = (init_dist, curve_params[best_idx]);
-                                let probe = |t: f64, best: &mut (f64, f64)| -> Option<f64> {
-                                    let dist = point.distance(eval_edge(t)?);
-                                    if dist < best.0 {
-                                        *best = (dist, t);
-                                    }
-                                    Some(dist)
-                                };
-                                let (mut c, mut d) = (b - phi * (b - a), a + phi * (b - a));
-                                if let (Some(mut fc), Some(mut fd)) =
-                                    (probe(c, &mut best), probe(d, &mut best))
-                                {
-                                    for _ in 0..40 {
-                                        if (b - a).abs() <= min_step || best.0 <= allowance * 0.25 {
-                                            break;
-                                        }
-                                        if fc < fd {
-                                            (b, d, fd) = (d, c, fc);
-                                            c = b - phi * (b - a);
-                                            let Some(dist) = probe(c, &mut best) else {
-                                                break;
-                                            };
-                                            fc = dist;
-                                        } else {
-                                            (a, c, fc) = (c, d, fd);
-                                            d = a + phi * (b - a);
-                                            let Some(dist) = probe(d, &mut best) else {
-                                                break;
-                                            };
-                                            fd = dist;
-                                        }
-                                    }
-                                }
-                                best
-                            };
-                            // On a closed edge both seam endpoints coincide, so check both
-                            // seam-adjacent segments when the closest sample lands at the seam.
-                            let (best_dist, best_t) =
-                                if start == end && (best_idx == 0 || best_idx == last) {
-                                    let r0 = refine(curve_params[0], curve_params[1]);
-                                    let r1 = refine(curve_params[last - 1], curve_params[last]);
-                                    if r0.0 <= r1.0 {
-                                        r0
-                                    } else {
-                                        r1
-                                    }
-                                } else {
-                                    let lo = if let Some(prev) = best_idx.checked_sub(1) {
-                                        curve_params[prev]
-                                    } else {
-                                        curve_params[0]
-                                    };
-                                    refine(lo, curve_params[(best_idx + 1).min(last)])
-                                };
-                            let best_arc = arc_at(best_t);
-                            if !best_dist.is_finite()
-                                || best_dist > interior
-                                || best_arc + interior < furthest
-                            {
-                                return false;
-                            }
-                            furthest = furthest.max(best_arc);
-                            true
-                        };
+                        let samples = u32::try_from(EDGE_DOMAIN_SAMPLES).unwrap_or(u32::MAX);
+                        let (mut furthest, mut worst) = (0.0_f64, 0.0_f64);
                         for step in 1..EDGE_DOMAIN_SAMPLES {
                             let fraction = real(step) / real(EDGE_DOMAIN_SAMPLES);
-                            let Some(point) = place(parameter([first, second], fraction)) else {
-                                break 'trim false;
+                            let nearest =
+                                place(parameter([first, second], fraction)).and_then(|point| {
+                                    let distance = |t: f64| {
+                                        Ok::<_, Infallible>(
+                                            eval_edge(t)
+                                                .map_or(f64::INFINITY, |on| point.distance(on)),
+                                        )
+                                    };
+                                    match minimum::sampled(
+                                        edge_range,
+                                        samples,
+                                        40,
+                                        allowance * 0.25,
+                                        distance,
+                                    ) {
+                                        Ok(found) => found,
+                                        Err(never) => match never {},
+                                    }
+                                });
+                            let Some(nearest) = nearest else {
+                                break 'trim Some(TrimMiss::Between(f64::INFINITY));
                             };
-                            if !check_interior(point) {
-                                break 'trim false;
-                            }
+                            let along = arc_at(nearest.parameter);
+                            worst = worst.max(nearest.value).max(furthest - along);
+                            furthest = furthest.max(along);
                         }
-                        true
+                        (worst > allowance).then_some(TrimMiss::Between(worst))
                     };
-                    if meets {
-                        met = true;
+                    if miss == Some(TrimMiss::Ends) {
+                        ends_missed = true;
                     } else {
+                        met = true;
+                    }
+                    if let Some(miss) = miss {
                         let pcurve = use_.pcurve.as_str().to_owned();
-                        missed.push((face.id.as_str().to_owned(), pcurve));
+                        missed.push((face.id.as_str().to_owned(), pcurve, miss));
                     }
                 }
             }
         }
-        clean_face |= met && missed.len() == before;
+        clean_face |= met && !ends_missed;
     }
-    (clean_face || missed.is_empty()).then_some(missed)
+    (clean_face || missed.iter().all(|(_, _, miss)| *miss != TrimMiss::Ends)).then_some(missed)
 }
 
 fn face_domain(index: &ModelIndex<'_>, faces: &[&Face]) -> Option<[[f64; 2]; 2]> {

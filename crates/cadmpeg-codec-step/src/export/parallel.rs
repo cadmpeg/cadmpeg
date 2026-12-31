@@ -10,6 +10,7 @@ use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::approximation::{
     AheadKind, ApproximatorView, BatchCommitOutcome, ExactCurvePeek, SampledCurvePeek, SurfacePeek,
+    TrimMiss,
 };
 use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixSurfaceConstruction};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
@@ -1509,9 +1510,9 @@ impl<'a> EmitStore<'a> for RegionChunkRunner<'_, 'a, '_> {
         }
     }
 
-    fn trim_missed(&self, surface_id: &str, face_id: &str, pcurve_id: &str) -> bool {
+    fn trim_miss(&self, surface_id: &str, face_id: &str, pcurve_id: &str) -> Option<TrimMiss> {
         self.approximations
-            .trim_missed(surface_id, face_id, pcurve_id)
+            .trim_miss(surface_id, face_id, pcurve_id)
     }
 
     fn resolve_unsolved_helix_curve(

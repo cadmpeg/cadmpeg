@@ -14,7 +14,7 @@ use cadmpeg_ir::codec::taken_names::TakenNames;
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
 use cadmpeg_ir::display::{DisplayIndex, Look};
-use cadmpeg_ir::eval::approximation;
+use cadmpeg_ir::eval::approximation::{self, TrimMiss};
 use cadmpeg_ir::eval::helix_nurbs::{helix_nurbs, helix_surface_nurbs, HelixNurbsError};
 use cadmpeg_ir::eval::swept::{walk_offset_lineage, OffsetStep, MAX_OFFSET_DEPTH};
 use cadmpeg_ir::geometry::analytic::{unsigned::UnsignedChart, TorusSurface};
@@ -934,8 +934,6 @@ mod tests {
         }
         let arena = DecodeArena::new();
         let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
-        let mut out = Vec::new();
-        let opts = crate::StepWriteOptions::default();
         let (owned, undrawn) = {
             let mut redrawn = super::redrawn_pcurves(
                 cadmpeg_ir::eval::admission::EvaluationAdmission::Write(&context),
@@ -964,24 +962,24 @@ mod tests {
             .pcurves
             .iter()
             .any(|p| p.id.as_str() == "test:model:pcurve#shared.chart1"));
-        super::write_step_outcome(
-            &ir,
-            &mut out,
-            crate::StepSchema::Ap214,
-            &opts,
-            HashSet::new(),
-            &context,
-        )
-        .expect("step export succeeds");
-        let text = String::from_utf8(out).expect("utf8 step");
-        let chart1_line = text
-            .lines()
-            .find(|l| l.contains("test:model:pcurve#shared.chart1"));
-        let pcurve_lines: Vec<&str> = text.lines().filter(|l| l.contains("PCURVE(")).collect();
-        assert!(
-            chart1_line.is_some() || pcurve_lines.len() >= 2,
-            "expected rebound chart1 pcurve in STEP export, got pcurves={pcurve_lines:?}"
-        );
+        // The export must do the rebinding itself: it writes the model as it
+        // writes the model that already holds the second chart.
+        let written = |ir: &cadmpeg_ir::CadIr| {
+            let mut out = Vec::new();
+            super::write_step_outcome(
+                ir,
+                &mut out,
+                crate::StepSchema::Ap214,
+                &crate::StepWriteOptions::default(),
+                HashSet::new(),
+                &context,
+            )
+            .expect("step export succeeds");
+            String::from_utf8(out).expect("utf8 step")
+        };
+        let text = written(&ir);
+        assert_eq!(text.matches("PCURVE(").count(), 2);
+        assert_eq!(text, written(&owned));
     }
 
     #[test]
@@ -5987,9 +5985,9 @@ impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
         Some((procedural, surface))
     }
 
-    fn trim_missed(&self, surface_id: &str, face_id: &str, pcurve_id: &str) -> bool {
+    fn trim_miss(&self, surface_id: &str, face_id: &str, pcurve_id: &str) -> Option<TrimMiss> {
         self.approximations
-            .trim_missed(surface_id, face_id, pcurve_id)
+            .trim_miss(surface_id, face_id, pcurve_id)
     }
 
     fn resolve_unsolved_helix_curve(
