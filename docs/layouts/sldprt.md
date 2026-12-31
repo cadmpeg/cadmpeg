@@ -7600,9 +7600,17 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 28 | `zero_lead` | `bytes[28]` | little | spec | 28 zero bytes, the thread method |
+| 0 | 8 | `zero_lead` | `bytes[8]` | little | spec | and are zero elsewhere |
+| 8 | 4 | `lead_first` | `u32` | little | spec | their roles are open (EV-21) |
+| 12 | 4 | `zero_12` | `bytes[4]` | little | spec | and are zero elsewhere |
+| 16 | 4 | `lead_second` | `u32` | little | spec | their roles are open (EV-21) |
+| 20 | 8 | `zero_20` | `bytes[8]` | little | spec | and are zero elsewhere |
 | 28 | 4 | `method` | `u32` | little | spec | Method `0` cuts the profile out of the body, and method `1` adds the profile to the body |
-| 32 | 42 | `zero_tail` | `bytes[42]` | little | spec | and 42 zero bytes |
+| 32 | 4 | `end_reference` | `u32` | little | spec | The flag at +32 is `1` where the thread ends at a face or an edge |
+| 36 | 4 | `zero_36` | `bytes[4]` | little | spec | and are zero elsewhere |
+| 40 | 4 | `tail_first` | `u32` | little | spec | their roles are open (EV-21) |
+| 44 | 4 | `tail_second` | `u32` | little | spec | their roles are open (EV-21) |
+| 48 | 26 | `zero_tail` | `bytes[26]` | little | spec | and are zero elsewhere |
 
 ## `loft_group_member_tail`
 

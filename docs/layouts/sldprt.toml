@@ -24288,7 +24288,7 @@ anchor = "A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the vers
 name = "modeled_thread_method_block"
 kind = "byte"
 section = "Extrusion feature objects"
-anchor = "28 zero bytes, the thread method as a little-endian u32, and 42 zero bytes"
+anchor = "The 74 bytes hold the thread method as a little-endian u32 at +28"
 size = 74
 endianness = "little"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/thread.rs"
@@ -24296,9 +24296,37 @@ parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/thread.rs"
 [[record.field]]
 name = "zero_lead"
 offset = 0
-type = "bytes[28]"
+type = "bytes[8]"
 source = "spec"
-anchor = "28 zero bytes, the thread method"
+anchor = "and are zero elsewhere"
+
+[[record.field]]
+name = "lead_first"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "their roles are open (EV-21)"
+
+[[record.field]]
+name = "zero_12"
+offset = 12
+type = "bytes[4]"
+source = "spec"
+anchor = "and are zero elsewhere"
+
+[[record.field]]
+name = "lead_second"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "their roles are open (EV-21)"
+
+[[record.field]]
+name = "zero_20"
+offset = 20
+type = "bytes[8]"
+source = "spec"
+anchor = "and are zero elsewhere"
 
 [[record.field]]
 name = "method"
@@ -24308,11 +24336,39 @@ source = "spec"
 anchor = "Method `0` cuts the profile out of the body, and method `1` adds the profile to the body"
 
 [[record.field]]
-name = "zero_tail"
+name = "end_reference"
 offset = 32
-type = "bytes[42]"
+type = "u32"
 source = "spec"
-anchor = "and 42 zero bytes"
+anchor = "The flag at +32 is `1` where the thread ends at a face or an edge"
+
+[[record.field]]
+name = "zero_36"
+offset = 36
+type = "bytes[4]"
+source = "spec"
+anchor = "and are zero elsewhere"
+
+[[record.field]]
+name = "tail_first"
+offset = 40
+type = "u32"
+source = "spec"
+anchor = "their roles are open (EV-21)"
+
+[[record.field]]
+name = "tail_second"
+offset = 44
+type = "u32"
+source = "spec"
+anchor = "their roles are open (EV-21)"
+
+[[record.field]]
+name = "zero_tail"
+offset = 48
+type = "bytes[26]"
+source = "spec"
+anchor = "and are zero elsewhere"
 
 [[record]]
 name = "loft_group_member_tail"
