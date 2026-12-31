@@ -280,7 +280,7 @@ fn admit_unedited(
     let expected = input
         .fidelity()
         .and_then(|fidelity| fidelity.codec_digests.get(UNCARRIED_DIGEST));
-    if input.unedited
+    if input.is_unedited()
         && (expected.is_some()
             || input
                 .ir()
