@@ -3136,29 +3136,6 @@ fn declares_no_tracking_member(
 /// The objects that the cage lists of one Form scope name.
 struct ScopeCageObjects(Vec<Option<u64>>);
 
-fn scope_cage_objects(
-    ctx: &DecodeContext<'_>,
-    scan: &ContainerScan,
-    source: FormSource<'_>,
-    types: &FormRecordTypes,
-    scope: &DesignParameterScope,
-) -> Result<std::sync::Arc<ScopeCageObjects>, CodecError> {
-    let key = format!("{}\0{}", source.stream, scope.record_index);
-    let held = scan.cached_optional(&key, || {
-        let references = scope.reference_members().values().copied();
-        let lists = form_cage_lists(
-            ctx,
-            source.bytes,
-            source.records,
-            references.filter(|record| !types.selection_groups.contains_key(record)),
-            scope.record_index,
-        )?;
-        let objects = lists.into_iter().flat_map(|list| list.objects).collect();
-        Ok(Some(ScopeCageObjects(objects)))
-    })?;
-    held.ok_or_else(|| CodecError::malformed("F3D Form cage lists are not held"))
-}
-
 fn no_cage_object_names_scope(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -3172,7 +3149,21 @@ fn no_cage_object_names_scope(
         if let Some(limit) = ctx.resource_refusal() {
             return Err(CodecError::ResourceLimit(limit));
         }
-        for &object in &scope_cage_objects(ctx, scan, source, types, other)?.0 {
+        let key = format!("{}\0{}", source.stream, other.record_index);
+        let held = scan.cached_optional(&key, || {
+            let references = other.reference_members().values().copied();
+            let lists = form_cage_lists(
+                ctx,
+                source.bytes,
+                source.records,
+                references.filter(|record| !types.selection_groups.contains_key(record)),
+                other.record_index,
+            )?;
+            let objects = lists.into_iter().flat_map(|list| list.objects).collect();
+            Ok(Some(ScopeCageObjects(objects)))
+        })?;
+        let held = held.ok_or_else(|| CodecError::malformed("F3D Form cage lists are not held"))?;
+        for &object in &held.0 {
             let Some(object) = object else {
                 return Ok(false);
             };

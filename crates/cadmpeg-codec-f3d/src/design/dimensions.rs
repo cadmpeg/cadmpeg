@@ -4,8 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::design::curve_offset::{
-    curve_offset, line_or_arc_offset, offset_of_pairs, one_offset_distance, parallel_line_offset,
-    CurveOffset, Round,
+    curve_offset, line_or_arc_offset, offset_of_pairs, parallel_line_offset, CurveOffset, Round,
 };
 use crate::design::decode::dimension_frames::typed::is_outside_each_payload;
 use crate::design::geometry::{point_on_sketch_curve, sketch_entity_endpoints};
@@ -4848,11 +4847,14 @@ fn spatial_counted_offset_dimension_definition(
     }
     let mut sources = Vec::new();
     let mut results = Vec::new();
+    let mut used = HashSet::new();
     for operands in returns.chunks_exact(2) {
         let source_record = operands[0].object_index?;
         let result_record = operands[1].object_index?;
         if !matches!(roles.get(&source_record), Some(role) if *role != 0)
             || roles.get(&result_record) != Some(&0)
+            || !used.insert(source_record)
+            || !used.insert(result_record)
         {
             return None;
         }
@@ -4865,19 +4867,21 @@ fn spatial_counted_offset_dimension_definition(
         {
             return None;
         }
-        sources.push(source);
-        results.push(result);
-    }
-    let measured = one_offset_distance(sources.iter().zip(&results).map(|(source, result)| {
         let measured = crate::design::curve_offset::spatial_curve_offset(
             &source.geometry,
             &result.geometry,
             profile,
             linear_tolerance,
-        );
-        ([source.id(), result.id()], measured)
-    }))?;
-    let parameter = offset_parameter(parameter, measured, value, linear_tolerance)?;
+        )?;
+        if measured <= EPS_DIMENSIONS_SPATIAL_COUNTED_OFFSET_DIMENSION_DEFINITION_E9
+            || !linear_measurement_matches(measured, distance, linear_tolerance)
+        {
+            return None;
+        }
+        sources.push(source);
+        results.push(result);
+    }
+    let parameter = offset_parameter(parameter, distance, value, linear_tolerance)?;
     Some(Definition::Offset {
         sources: sources.iter().map(|source| source.id().clone()).collect(),
         results: results.iter().map(|result| result.id().clone()).collect(),

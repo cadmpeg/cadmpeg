@@ -64,7 +64,7 @@ pub(super) fn offset_of_pairs<'a>(
 /// The one size of the offsets of `pairs`, each the curves of a source and a
 /// result with the measured offset between them. `None` when a curve stands in
 /// two pairs, or when the pairs do not all have one distance.
-pub(super) fn one_offset_distance<'a, I: Eq + Hash + 'a>(
+fn one_offset_distance<'a, I: Eq + Hash + 'a>(
     pairs: impl IntoIterator<Item = ([&'a I; 2], Option<f64>)>,
 ) -> Option<f64> {
     let mut used = HashSet::new();

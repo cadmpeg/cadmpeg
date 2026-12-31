@@ -6,12 +6,14 @@ use super::face_boundaries::{face_turnover_across_state_chain, FaceTurnover};
 use super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK;
 use super::fallback_face::Withdrawals;
 use crate::design::scope_histories::HistoryDraft;
+use crate::design::scope_members::ScopeGroups;
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
 use cadmpeg_core::matching;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::states::{histories_of_scope, scope_state_pair};
 use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory, FamilySlots};
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
@@ -32,11 +34,12 @@ pub(super) fn bind_delete_face_groups(
     scope_histories: &HistoryDraft,
     withdrawals: &mut Withdrawals,
 ) {
+    let scope_groups = ScopeGroups::of(operand_groups);
     for scope in scopes
         .iter()
         .filter(|scope| scope.kind() == DesignFeatureKind::DeleteFace)
     {
-        let Some(group) = face_group(scope, operand_groups) else {
+        let Some(group) = face_group(scope, &scope_groups) else {
             continue;
         };
         let Some(members) = members(group, operands, withdrawals) else {
@@ -118,17 +121,11 @@ fn assign(
 
 fn face_group<'a>(
     scope: &DesignParameterScope,
-    operand_groups: &'a [DesignConstructionOperandGroup],
+    scope_groups: &ScopeGroups<'a>,
 ) -> Option<&'a DesignConstructionOperandGroup> {
-    let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)?;
-    let mut groups = operand_groups.iter().filter(|group| {
-        group.scope_record_index == scope.record_index
-            && cadmpeg_f3d_native::ids::native_stream(&group.id) == Some(stream)
-    });
-    let group = groups.next()?;
-    (groups.next().is_none()
-        && group.scope_reference_ordinal == 0
-        && group.role() == DesignOperandRole::ROLE_0X10)
+    cadmpeg_f3d_native::ids::native_stream(&scope.id)?;
+    let group = *sole(scope_groups.of_scope(scope))?;
+    (group.scope_reference_ordinal == 0 && group.role() == DesignOperandRole::ROLE_0X10)
         .then_some(group)
 }
 

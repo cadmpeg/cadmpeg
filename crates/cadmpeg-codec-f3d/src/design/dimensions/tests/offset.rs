@@ -949,10 +949,13 @@ fn spatial_counted_offset_accepts_single_curve_pair() {
     .is_some());
 }
 
-#[test]
-fn spatial_counted_offset_rejects_mismatched_curve_pair() {
+/// The projection of a dimension of 3 over two pairs of parallel lines, whose
+/// second result is `second` from its source and whose first is 3 from it.
+fn spatial_counted_offset_of_two_pairs(
+    second: [f64; 2],
+) -> Option<crate::design::sketches::SpatialSketchConstraintDefinition> {
     let stream = "f3d:synthetic";
-    let sketch_id = SpatialSketchId::mint("synthetic:test:spatial-sketch#bad-offset").unwrap();
+    let sketch_id = SpatialSketchId::mint("synthetic:test:spatial-sketch#two-pairs").unwrap();
     let entity = |record_index, geometry| {
         SpatialSketchEntity::new(
             SpatialSketchEntityId::mint(format!("synthetic:test:spatial-curve#{record_index}"))
@@ -977,13 +980,16 @@ fn spatial_counted_offset_rejects_mismatched_curve_pair() {
     let results = [
         entity(
             11,
-            SpatialSketchGeometry::line(Point3::new(0.0, 7.0, 0.0), Point3::new(10.0, 9.0, 0.0))
+            SpatialSketchGeometry::line(Point3::new(0.0, 3.0, 0.0), Point3::new(10.0, 3.0, 0.0))
                 .unwrap(),
         ),
         entity(
             12,
-            SpatialSketchGeometry::line(Point3::new(5.0, 0.0, 0.0), Point3::new(5.0, 10.0, 0.0))
-                .unwrap(),
+            SpatialSketchGeometry::line(
+                Point3::new(second[0], 0.0, 0.0),
+                Point3::new(second[1], 10.0, 0.0),
+            )
+            .unwrap(),
         ),
     ];
     let profile = SpatialSketchProfile::new(
@@ -1044,8 +1050,8 @@ fn spatial_counted_offset_rejects_mismatched_curve_pair() {
         })
         .collect::<HashMap<_, _>>();
     let parameter =
-        ParameterId::mint("synthetic:test:parameter#bad-offset").expect("identity grammar");
-    assert!(spatial_counted_offset_dimension_definition(
+        ParameterId::mint("synthetic:test:parameter#two-pairs").expect("identity grammar");
+    spatial_counted_offset_dimension_definition(
         ("Linear Dimension-1", Some(0x20), &operands),
         (&parameter, 3.0),
         &sketch_id,
@@ -1053,7 +1059,20 @@ fn spatial_counted_offset_rejects_mismatched_curve_pair() {
         &by_record,
         TEST_LINEAR_TOLERANCE,
     )
-    .is_none());
+}
+
+#[test]
+fn spatial_counted_offset_rejects_mismatched_curve_pair() {
+    assert_eq!(spatial_counted_offset_of_two_pairs([5.0, 5.0]), None);
+}
+
+#[test]
+fn spatial_counted_offset_takes_pairs_within_the_linear_tolerance_of_the_value() {
+    let distance = 3.0 + 0.5 * TEST_LINEAR_TOLERANCE;
+    assert!(matches!(
+        spatial_counted_offset_of_two_pairs([distance, distance]),
+        Some(crate::design::sketches::SpatialSketchConstraintDefinition::Offset { .. })
+    ));
 }
 
 #[test]
