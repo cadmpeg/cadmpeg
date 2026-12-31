@@ -21,13 +21,15 @@ use std::path::{Path, PathBuf};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::member::Moved;
 use cadmpeg_ir::codec::{DecodeBody, DecodeOptions, Decoded};
+use cadmpeg_ir::design::nested_override::RepresentationRef;
 use cadmpeg_ir::ids::{component, is_valid_identity, ProductDefinitionId};
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, RepresentationRef, Storage};
+use cadmpeg_ir::products::{ProductDefinition, Storage};
+use cadmpeg_ir::provenance::{ExternalDocument, SourceMeta};
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::{LossKind, LossNote, LossTaxonomy, NamespacedLossKind};
 use cadmpeg_ir::report::Severity;
+use cadmpeg_ir::source_fidelity::Moved;
 use cadmpeg_ir::CadIr;
 use cadmpeg_registry::InputCatalog;
 
@@ -610,7 +612,7 @@ fn insert_all(
         document.ir.design = cadmpeg_ir::document::Design::default();
     }
     document.ir.finalize();
-    document.rendering = None;
+    drop(document.take_rendering());
     document.bounds_clean = false;
     Ok(())
 }
@@ -721,7 +723,7 @@ fn adopt(
     root: &mut ProductDefinition,
     external: &ProductDefinition,
     file: &Path,
-    source: Option<cadmpeg_ir::document::SourceMeta>,
+    source: Option<SourceMeta>,
 ) {
     root.storage = Storage::File {
         document: ExternalDocument::path(file.file_name().unwrap_or_default().to_string_lossy()),
