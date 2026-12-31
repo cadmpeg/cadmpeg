@@ -71,9 +71,7 @@ pub(super) fn project(
                     .ok_or_else(|| {
                         CodecError::malformed("Inventor section parameter key is blank")
                     })?;
-                    let Some(option) = parameter_option(read) else {
-                        continue;
-                    };
+                    let option = parameter_option(read);
                     ctx.charge_entities(1, "retain Inventor loft section parameter")?;
                     options.insert(key, option);
                 }

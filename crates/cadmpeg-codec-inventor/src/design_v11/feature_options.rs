@@ -48,15 +48,45 @@ pub(crate) fn project(
     Ok(())
 }
 
-pub(super) fn parameter_option(read: &ReadParameter) -> Option<NativeOption> {
-    Some(match read.dimension {
+pub(super) fn parameter_option(read: &ReadParameter) -> NativeOption {
+    match read.dimension {
         PmDcUnitDimension::Length => NativeOption::Length(Dimension::Parameter(read.id.clone())),
         PmDcUnitDimension::Angle => NativeOption::Angle(Dimension::Parameter(read.id.clone())),
         PmDcUnitDimension::Dimensionless => {
             NativeOption::Real(Dimension::Parameter(read.id.clone()))
         }
         PmDcUnitDimension::Mass | PmDcUnitDimension::Time | PmDcUnitDimension::Force => {
-            return None;
+            NativeOption::text(format!("var:{}", read.name))
         }
-    })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cadmpeg_ir::design::ids::ParameterId;
+
+    #[test]
+    fn a_parameter_of_mass_time_or_force_stays_named_in_the_options() {
+        for dimension in [
+            PmDcUnitDimension::Mass,
+            PmDcUnitDimension::Time,
+            PmDcUnitDimension::Force,
+        ] {
+            let read = ReadParameter {
+                id: ParameterId::mint("inventor:design:parameter#load".to_owned()).expect("id"),
+                owner: None,
+                name: "load".into(),
+                formula: crate::test_support::formula("1", &[]),
+                dimension,
+                number: None,
+                symbol: None,
+                native_ref: "inventor:record:parameter#load".to_owned(),
+            };
+            assert_eq!(
+                parameter_option(&read),
+                NativeOption::text("var:load".to_owned())
+            );
+        }
+    }
 }
