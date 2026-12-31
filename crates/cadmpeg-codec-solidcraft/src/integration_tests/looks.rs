@@ -276,3 +276,31 @@ fn a_body_without_a_name_is_visible_where_the_design_states_visibility() {
     assert_eq!(visible(Some("Body1")), Some(false));
     assert_eq!(visible(Some("Body2")), Some(true));
 }
+
+#[test]
+fn a_material_or_hidden_name_that_finds_no_body_is_reported() {
+    let code = SolidcraftLossCode::LookUnplaced.kind().to_string();
+    for (section, value) in [
+        ("materials", json!({"Gone": "Steel"})),
+        ("visibility", json!({"hidden_bodies": ["Gone"]})),
+    ] {
+        let bytes = crate::test_support::cached_design_editing(|document| {
+            document[section] = value.clone();
+        });
+        let result = SolidcraftCodec
+            .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
+            .unwrap();
+        assert!(
+            result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.code.to_string() == code),
+            "{section}"
+        );
+        assert!(
+            !super::unread_content::marks(&result, section).is_empty(),
+            "{section}"
+        );
+    }
+}

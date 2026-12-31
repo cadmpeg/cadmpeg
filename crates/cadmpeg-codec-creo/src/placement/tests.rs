@@ -1139,3 +1139,33 @@ fn zero_offset_standard_section_plane_equation_rejects_mixed_nonzero_offset_row(
         .is_none());
     }
 }
+
+#[test]
+fn an_envelope_that_holds_two_coordinates_states_no_plane() {
+    let envelope = |equal| crate::surface::PlaneEnvelopeRecord {
+        surface_id: 50,
+        body: Vec::new(),
+        envelope: crate::surface::PlaneEnvelope::Compact {
+            prefix: [None; 3],
+            corners_3d: [[Some(1.0); 3], [Some(1.0); 3]],
+        },
+        corner_coordinate_equal: equal,
+        scalar_tokens: Vec::new(),
+        row_offset: 0,
+        offset: 0,
+    };
+    for equal in [
+        [Some(true), Some(true), Some(false)],
+        [Some(true), None, Some(false)],
+    ] {
+        let envelopes = [envelope(equal)];
+        let sources = PlacementSources {
+            plane_envelopes: &envelopes,
+            ..NO_SOURCES
+        };
+        assert!(
+            super::surface_plane_equations(50, &sources).is_empty(),
+            "{equal:?}"
+        );
+    }
+}
