@@ -39,6 +39,7 @@
           },
           "source_object": {
             "format": "fcstd",
+            "geometry_role": "independent",
             "instance_path": [],
             "object_id": "fcstd:native:object#PointCloud"
           }
@@ -52,6 +53,7 @@
           },
           "source_object": {
             "format": "fcstd",
+            "geometry_role": "independent",
             "instance_path": [],
             "object_id": "fcstd:native:object#PointCloud"
           }
@@ -65,6 +67,7 @@
           },
           "source_object": {
             "format": "fcstd",
+            "geometry_role": "independent",
             "instance_path": [],
             "object_id": "fcstd:native:object#PointCloud"
           }

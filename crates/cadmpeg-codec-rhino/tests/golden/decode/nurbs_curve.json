@@ -58,6 +58,7 @@
           "id": "rhino:object:curve#record-000000-offset-177",
           "source_object": {
             "format": "rhino",
+            "geometry_role": "independent",
             "instance_path": [],
             "object_id": "00000000-0000-0000-0000-000000000000"
           }

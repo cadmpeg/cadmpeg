@@ -69,6 +69,7 @@
           "id": "rhino:object:curve#record-000002-offset-659",
           "source_object": {
             "format": "rhino",
+            "geometry_role": "independent",
             "instance_path": [],
             "object_id": "00000000-0000-0000-0000-000000000000"
           }
@@ -122,6 +123,7 @@
           "id": "rhino:object:curve#record-000003-offset-840",
           "source_object": {
             "format": "rhino",
+            "geometry_role": "independent",
             "instance_path": [],
             "object_id": "00000000-0000-0000-0000-000000000000"
           }
@@ -165,6 +167,7 @@
           "id": "rhino:object:curve#record-000004-offset-1197",
           "source_object": {
             "format": "rhino",
+            "geometry_role": "independent",
             "instance_path": [],
             "object_id": "00000000-0000-0000-0000-000000000000"
           }
@@ -195,6 +198,7 @@
           ],
           "source_object": {
             "format": "rhino",
+            "geometry_role": "independent",
             "instance_path": [],
             "object_id": "00000000-0000-0000-0000-000000000000"
           }
@@ -313,6 +317,7 @@
           },
           "source_object": {
             "format": "rhino",
+            "geometry_role": "independent",
             "instance_path": [],
             "object_id": "00000000-0000-0000-0000-000000000000"
           }
@@ -326,6 +331,7 @@
           },
           "source_object": {
             "format": "rhino",
+            "geometry_role": "independent",
             "instance_path": [],
             "object_id": "00000000-0000-0000-0000-000000000000"
           }
@@ -339,6 +345,7 @@
           },
           "source_object": {
             "format": "rhino",
+            "geometry_role": "independent",
             "instance_path": [],
             "object_id": "00000000-0000-0000-0000-000000000000"
           }
