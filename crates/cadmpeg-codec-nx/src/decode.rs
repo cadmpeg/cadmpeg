@@ -240,8 +240,7 @@ fn give_up_bounded_om_entries(
                 .push(NxLossCode::SourceScanBounded.note(why));
             continue;
         };
-        let end = offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(bytes.len()))
+        let end = crate::om::checked_relocate(offset, bytes.len())
             .ok_or_else(|| CodecError::malformed("NX bounded OM entry span overflows"))?;
         let part = Part::at(
             "nx",
