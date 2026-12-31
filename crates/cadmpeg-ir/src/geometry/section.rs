@@ -93,6 +93,42 @@ pub enum CylinderSection {
     },
 }
 
+impl CylinderSection {
+    /// The circle or ellipse of this section of a cylinder of `radius`, turned
+    /// by `normal`. A circle starts at `circle_reference`, an ellipse at its
+    /// major direction. `None` for rulings, and where the frame or a radius is
+    /// not admitted.
+    #[must_use]
+    pub fn conic(
+        self,
+        normal: Vector3,
+        circle_reference: Vector3,
+        radius: f64,
+    ) -> Option<SolvedCurveGeometry> {
+        match self {
+            Self::Rulings { .. } => None,
+            Self::Circle { center } => {
+                CircleCurve::try_new(center, normal, circle_reference, radius)
+                    .ok()
+                    .map(SolvedCurveGeometry::Circle)
+            }
+            Self::Ellipse {
+                center,
+                major_direction,
+                major_radius,
+            } => EllipseCurve::try_new(
+                center,
+                normal,
+                *major_direction.as_raw(),
+                major_radius,
+                radius,
+            )
+            .ok()
+            .map(SolvedCurveGeometry::Ellipse),
+        }
+    }
+}
+
 /// The limits of [`plane_cylinder`].
 #[derive(Debug, Clone, Copy)]
 pub struct CylinderSectionLimits {
@@ -475,6 +511,33 @@ mod tests {
         let plane = |x: f64| (Point3::new(0.0, 0.0, 10.0), unit(x, 0.0, 1.0));
         assert_eq!(plane_plane(plane(0.0), plane(1.0e-16), 1.0e-9), None);
         assert!(plane_plane(plane(0.0), plane(1.0e-8), 1.0e-9).is_some());
+    }
+
+    #[test]
+    fn a_cylinder_section_gives_the_conic_with_the_stated_normal() {
+        let (center, major) = (Point3::new(1.0, 2.0, 3.0), unit(1.0, 0.0, 0.0));
+        let normal = Vector3::new(0.0, 0.0, -1.0);
+        let across = Vector3::new(0.0, 1.0, 0.0);
+        let ellipse = CylinderSection::Ellipse {
+            center,
+            major_direction: major,
+            major_radius: 5.0,
+        };
+        let Some(SolvedCurveGeometry::Ellipse(ellipse)) = ellipse.conic(normal, across, 3.0) else {
+            panic!("an ellipse");
+        };
+        assert_eq!(*ellipse.frame().axis().as_raw(), normal);
+        assert_eq!(ellipse.frame().reference(), &major);
+        let circle = CylinderSection::Circle { center }.conic(normal, across, 3.0);
+        let Some(SolvedCurveGeometry::Circle(circle)) = circle else {
+            panic!("a circle");
+        };
+        assert_eq!(*circle.frame().reference().as_raw(), across);
+        let rulings = CylinderSection::Rulings {
+            middle: center,
+            across,
+        };
+        assert_eq!(rulings.conic(normal, across, 3.0), None);
     }
 
     #[test]

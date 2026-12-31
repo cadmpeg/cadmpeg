@@ -19,7 +19,9 @@ use crate::units::LEN_TO_MM;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::EvaluationFailure;
-use cadmpeg_ir::geometry::analytic::{ConeSurface, CylinderSurface, PlaneSurface, SphereSurface};
+use cadmpeg_ir::geometry::analytic::{
+    CircleCurve, ConeSurface, CylinderSurface, PlaneSurface, SphereSurface,
+};
 use cadmpeg_ir::geometry::blends::BlendCrossSection;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
@@ -838,36 +840,23 @@ fn plane_cylinder_intersection(
         perpendicular: EPS_ANALYTIC_PARALLEL,
         contact: EPS_TANGENT_CONTACT,
     };
-    let (center, major, major_radius) = match plane_cylinder(
+    let section = plane_cylinder(
         (plane.origin().get(), normal),
         (cyl.origin().get(), axis),
         radius,
         limits,
-    )? {
-        CylinderSection::Rulings { middle, across } => {
-            return [1.0, -1.0].into_iter().find_map(|side| {
-                let base = middle.translated(across, side);
-                Some((
-                    line_over_span(base, *axis.as_raw(), span)?,
-                    WayRound::Stated,
-                ))
-            });
-        }
-        CylinderSection::Circle { center } => (center, *cyl.frame().reference(), radius),
-        CylinderSection::Ellipse {
-            center,
-            major_direction,
-            major_radius,
-        } => (center, major_direction, major_radius),
-    };
-    let basis = ConicBasis::about(
-        *axis.as_raw(),
-        center,
-        *normal.as_raw(),
-        *major.as_raw(),
-        [major_radius, radius],
-    );
-    conic_arc_from_endpoints(basis, span, mid_hint)
+    )?;
+    if let CylinderSection::Rulings { middle, across } = section {
+        return [1.0, -1.0].into_iter().find_map(|side| {
+            let base = middle.translated(across, side);
+            Some((
+                line_over_span(base, *axis.as_raw(), span)?,
+                WayRound::Stated,
+            ))
+        });
+    }
+    let curve = section.conic(*normal.as_raw(), *cyl.frame().reference().as_raw(), radius)?;
+    conic_arc_about(*axis.as_raw(), &curve, span, mid_hint)
 }
 
 fn plane_sphere_intersection(
@@ -882,14 +871,19 @@ fn plane_sphere_intersection(
         sphere.center().get(),
         sphere.radius().get(),
     )?;
-    let basis = ConicBasis::about(
-        *normal.as_raw(),
+    let curve = CircleCurve::try_new(
         center,
         *normal.as_raw(),
         *normal.derived_reference().as_raw(),
-        [radius; 2],
-    );
-    conic_arc_from_endpoints(basis, span, mid_hint)
+        radius,
+    )
+    .ok()?;
+    conic_arc_about(
+        *normal.as_raw(),
+        &SolvedCurveGeometry::Circle(curve),
+        span,
+        mid_hint,
+    )
 }
 
 fn plane_cone_intersection(
@@ -903,7 +897,18 @@ fn plane_cone_intersection(
         cone,
         EPS_ANALYTIC_PARALLEL,
     )?;
-    let (center, frame, radii) = match &section {
+    conic_arc_about(*cone.frame().axis().as_raw(), &section, span, mid_hint)
+}
+
+/// The arc of a circle or ellipse that joins the span ends, running
+/// counterclockwise about `axis`.
+fn conic_arc_about(
+    axis: Vector3,
+    curve: &SolvedCurveGeometry,
+    span: CurveSpan,
+    mid_hint: Option<Point3>,
+) -> Option<(NurbsCurve, WayRound)> {
+    let (center, frame, radii) = match curve {
         SolvedCurveGeometry::Circle(circle) => {
             (circle.center(), circle.frame(), [circle.radius().get(); 2])
         }
@@ -915,7 +920,7 @@ fn plane_cone_intersection(
         _ => return None,
     };
     let basis = ConicBasis::about(
-        *cone.frame().axis().as_raw(),
+        axis,
         center.get(),
         *frame.axis().as_raw(),
         *frame.reference().as_raw(),

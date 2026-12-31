@@ -609,14 +609,16 @@ fn support_section(
                     }
                     // The ellipse starts on the side to which the normal of the plane leans.
                     let lean = axis.perpendicular_part(normal);
-                    let reference = if major.dot(lean) < 0.0 {
-                        major.scale(-1.0)
-                    } else {
-                        major
-                    };
-                    EllipseCurve::try_new(center, normal, reference, major_radius, radius)
-                        .ok()
-                        .map(SolvedCurveGeometry::Ellipse)
+                    CylinderSection::Ellipse {
+                        center,
+                        major_direction: if major.dot(lean) < 0.0 {
+                            major_direction.negated()
+                        } else {
+                            major_direction
+                        },
+                        major_radius,
+                    }
+                    .conic(normal, major, radius)
                 }
             }
         }

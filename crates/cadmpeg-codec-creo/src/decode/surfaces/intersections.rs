@@ -2,7 +2,6 @@
 //! The intersection of two carriers, each component once.
 
 use crate::vecmath::{normalize, unit_direction};
-use cadmpeg_ir::geometry::analytic::EllipseCurve;
 use cadmpeg_ir::geometry::section::{plane_sphere, CylinderSection};
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::Vector3;
@@ -109,31 +108,17 @@ fn plane_cylinder_components(
             });
             return Some(rulings.collect());
         }
-        CylinderSection::Circle { center } => circle_candidate(
-            center.into(),
-            (*normal.as_raw()).into(),
-            reference_in_plane(normal, cylinder.ref_direction),
-            cylinder.radius,
-            "plane_cylinder_circle",
-        ),
-        CylinderSection::Ellipse {
-            center,
-            major_direction,
-            major_radius,
-        } => EllipseCurve::try_new(
-            center,
-            *normal.as_raw(),
-            *major_direction.as_raw(),
-            major_radius,
-            cylinder.radius,
-        )
-        .ok()
-        .map(|ellipse| {
-            (
-                CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse)),
-                "plane_cylinder_ellipse",
-            )
-        }),
+        CylinderSection::Circle { .. } | CylinderSection::Ellipse { .. } => {
+            let tag = if matches!(section, CylinderSection::Circle { .. }) {
+                "plane_cylinder_circle"
+            } else {
+                "plane_cylinder_ellipse"
+            };
+            let reference = reference_in_plane(normal, cylinder.ref_direction);
+            section
+                .conic(*normal.as_raw(), reference.into(), cylinder.radius)
+                .map(|curve| (CurveGeometry::Solved(curve), tag))
+        }
     };
     Some(component.into_iter().collect())
 }

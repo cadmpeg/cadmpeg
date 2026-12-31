@@ -3,7 +3,7 @@
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve, PlaneSurface};
+use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve, PlaneSurface};
 use cadmpeg_ir::geometry::section::{
     plane_cone, plane_cylinder, plane_plane, plane_sphere, CylinderSection, CylinderSectionLimits,
 };
@@ -274,12 +274,13 @@ fn section(
         SolvedSurfaceGeometry::Cylinder(cylinder) => {
             let axis = *cylinder.frame().axis();
             let radius = cylinder.radius().get();
-            match plane_cylinder(
+            let section = plane_cylinder(
                 cutting,
                 (cylinder.origin().get(), axis),
                 radius,
                 CYLINDER_SECTION,
-            )? {
+            )?;
+            let center = match section {
                 CylinderSection::Rulings { middle, across } => {
                     let points = points?;
                     let [first, second] = [1.0, -1.0].map(|side| middle.translated(across, side));
@@ -293,32 +294,18 @@ fn section(
                         second
                     };
                     let direction = along(axis, points[1].vector_from(points[0]));
-                    LineCurve::try_new(origin, *direction.as_raw())
+                    return LineCurve::try_new(origin, *direction.as_raw())
                         .ok()
-                        .map(SolvedCurveGeometry::Line)
+                        .map(SolvedCurveGeometry::Line);
                 }
-                CylinderSection::Circle { center } => {
-                    let reference = UnitVector3::normalized(
-                        normal.perpendicular_part(*cylinder.frame().reference().as_raw()),
-                    )?;
-                    CircleCurve::try_new(center, turned(center), *reference.as_raw(), radius)
-                        .ok()
-                        .map(SolvedCurveGeometry::Circle)
+                CylinderSection::Circle { center } | CylinderSection::Ellipse { center, .. } => {
+                    center
                 }
-                CylinderSection::Ellipse {
-                    center,
-                    major_direction,
-                    major_radius,
-                } => EllipseCurve::try_new(
-                    center,
-                    turned(center),
-                    *major_direction.as_raw(),
-                    major_radius,
-                    radius,
-                )
-                .ok()
-                .map(SolvedCurveGeometry::Ellipse),
-            }
+            };
+            let reference = UnitVector3::normalized(
+                normal.perpendicular_part(*cylinder.frame().reference().as_raw()),
+            )?;
+            section.conic(turned(center), *reference.as_raw(), radius)
         }
         SolvedSurfaceGeometry::Cone(cone) => {
             let points = points?;

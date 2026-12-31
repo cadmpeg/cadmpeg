@@ -11,7 +11,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::{
     finite_or_refusal, nurbs_curve_parameter_near_point, nurbs_surface_isocurve,
 };
-use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve};
+use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
 use cadmpeg_ir::geometry::nurbs::{nurbs_curve_parameter_domain, nurbs_pcurve_parameter_domain};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::section::{plane_cylinder, CylinderSection, CylinderSectionLimits};
@@ -554,11 +554,7 @@ fn cylinder_ellipse(
     })?;
     let (origin, normal) = section_plane(solved, track, points)?;
     let radius = cylinder.radius().get();
-    let CylinderSection::Ellipse {
-        center,
-        major_direction,
-        major_radius: long,
-    } = plane_cylinder(
+    let section = plane_cylinder(
         (origin, UnitVector3::normalized(normal)?),
         (cylinder.origin().get(), *cylinder.frame().axis()),
         radius,
@@ -567,7 +563,12 @@ fn cylinder_ellipse(
             perpendicular: 0.0,
             contact: 0.0,
         },
-    )?
+    )?;
+    let CylinderSection::Ellipse {
+        center,
+        major_direction,
+        major_radius: long,
+    } = section
     else {
         return None;
     };
@@ -584,9 +585,8 @@ fn cylinder_ellipse(
     } else {
         (normal, start)
     };
-    let ellipse = EllipseCurve::try_new(center, normal, major, long, radius).ok()?;
     let range = crate::nurbs::canonical_periodic_range([start, start + sweep.abs()])?;
-    Some((SolvedCurveGeometry::Ellipse(ellipse), range))
+    Some((section.conic(normal, major, radius)?, range))
 }
 
 fn cone_conic(
