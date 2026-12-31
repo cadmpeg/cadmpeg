@@ -86,6 +86,7 @@ impl<'a> Reading<'a> {
         )
         .ok()
         .flatten()
+        .or_else(|| feature.suppressed.is_none().then_some(false))
     }
 }
 

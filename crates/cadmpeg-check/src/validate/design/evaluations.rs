@@ -534,12 +534,6 @@ pub(super) fn check_current_geometry(
 ) {
     let ir = index.ir;
     let moved = index.moved_occurrences();
-    let bodies: BTreeSet<&str> = ir
-        .geometry
-        .bodies
-        .iter()
-        .map(|body| body.id.as_str())
-        .collect();
     let mut listed: BTreeMap<&str, usize> = BTreeMap::new();
     for scope in &ir.design.scopes {
         let entity = scope.definition.as_str();
@@ -566,7 +560,10 @@ pub(super) fn check_current_geometry(
                 if let Some(next) = slot.checked_add(1_usize) {
                     *slot = next;
                 }
-                if !bodies.contains(body.as_str()) {
+                if ids
+                    .bodies(body.as_str(), cadmpeg_ir::index::StandardIndex)
+                    .is_none()
+                {
                     super::error(
                         findings,
                         entity,
@@ -602,7 +599,10 @@ pub(super) fn check_current_geometry(
             if let Some(next) = slot.checked_add(1_usize) {
                 *slot = next;
             }
-            if !bodies.contains(body.as_str()) {
+            if ids
+                .bodies(body.as_str(), cadmpeg_ir::index::StandardIndex)
+                .is_none()
+            {
                 super::error(
                     findings,
                     entity,

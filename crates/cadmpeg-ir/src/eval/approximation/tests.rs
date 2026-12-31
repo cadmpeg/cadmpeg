@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    chart_ending_on_edge_vertices, sample, trims_meet_vertices, Approximator, Axis, FitBudget,
+    chart_ending_on_edge_vertices, missed_trims, sample, Approximator, Axis, CurveEdges, FitBudget,
     SEED_PATCHES,
 };
 use crate::eval::admission::EvaluationAdmission;
@@ -24,6 +24,32 @@ use crate::topology::PcurveUse;
 use crate::transform::Transform2;
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+
+/// Whether every stated trim on `faces` meets its edge.
+fn trims_meet_vertices(
+    ir: &CadIr,
+    index: &ModelIndex<'_>,
+    faces: &[&Face],
+    ranges: [[f64; 2]; 2],
+    residual: f64,
+    evaluation: &FitEvaluation<'_>,
+    evaluate: &mut Evaluate<'_>,
+) -> bool {
+    missed_trims(
+        ir,
+        index,
+        &CurveEdges {
+            edges: &ir.geometry.edges,
+            by_curve: std::sync::OnceLock::new(),
+        },
+        faces,
+        ranges,
+        residual,
+        evaluation,
+        evaluate,
+    )
+    .is_some_and(|missed| missed.is_empty())
+}
 
 #[test]
 fn chart_snapping_moves_only_an_end_pole_within_the_fit_tolerance() {
@@ -1695,24 +1721,28 @@ fn two_faces_on_one_procedural_surface_with_one_bad_trim_keeps_the_surface() {
     ir.geometry.loops.push(loop1);
     ir.geometry.coedges.push(coedge1);
 
-    let arena = DecodeArena::new();
-    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
-    let mut approximator = Approximator::new(&ir, &context);
-    assert!(
-        approximator.surface(shared_surface.as_str()).is_some(),
-        "valid second face must keep the shared procedural surface fitted"
-    );
-    assert!(
-        approximator.face_trim_failed(
-            shared_surface.as_str(),
-            ir.geometry.faces[face_index].id.as_str()
-        ),
-        "bad trim face must be marked as failed"
-    );
-    assert!(
-        !approximator.face_trim_failed(shared_surface.as_str(), "test:model:face#extra"),
-        "valid second face must not be marked as failed"
-    );
+    let face0 = ir.geometry.faces[face_index].id.clone();
+    let extra = "test:model:face#extra";
+    // The second round gives the second face a bad trim as well.
+    for extra_range in [[0.0, len0], [0.0, 1.0e-9]] {
+        ir.geometry.coedges.last_mut().unwrap().pcurves[0].parameter_range =
+            Some(DirectedParameterRange::new(extra_range).unwrap());
+        let arena = DecodeArena::new();
+        let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+        let mut approximator = Approximator::new(&ir, &context);
+        assert!(
+            approximator.surface(shared_surface.as_str()).is_some(),
+            "the trims that meet keep the shared procedural surface fitted"
+        );
+        let missed =
+            |face: &str, side: &str| approximator.trim_missed(shared_surface.as_str(), face, side);
+        assert!(missed(face0.as_str(), "test:model:pcurve#side0"));
+        assert!(!missed(face0.as_str(), "test:model:pcurve#side1"));
+        assert_eq!(
+            missed(extra, "test:model:pcurve#side0"),
+            extra_range[1] < len0
+        );
+    }
 }
 
 mod trims;

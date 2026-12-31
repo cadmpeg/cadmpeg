@@ -1509,8 +1509,9 @@ impl<'a> EmitStore<'a> for RegionChunkRunner<'_, 'a, '_> {
         }
     }
 
-    fn face_trim_failed(&self, surface_id: &str, face_id: &str) -> bool {
-        self.approximations.face_trim_failed(surface_id, face_id)
+    fn trim_missed(&self, surface_id: &str, face_id: &str, pcurve_id: &str) -> bool {
+        self.approximations
+            .trim_missed(surface_id, face_id, pcurve_id)
     }
 
     fn resolve_unsolved_helix_curve(

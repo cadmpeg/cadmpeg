@@ -907,7 +907,7 @@ fn shared_procedural_surface_omits_only_the_failing_faces_pcurve_with_a_loss() {
             LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)).unwrap(),
         )),
     );
-    curve_u.parameter_range = Some(IncreasingParameterInterval::new([0.0, 1.0]).unwrap());
+    curve_u.parameter_range = Some(IncreasingParameterInterval::new([0.0, 10.0]).unwrap());
     let second_curve = CurveId::mint("test:model:curve#sum-v").unwrap();
     let mut curve_v = Curve::new(
         second_curve.clone(),
@@ -915,7 +915,7 @@ fn shared_procedural_surface_omits_only_the_failing_faces_pcurve_with_a_loss() {
             LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 1.0, 0.0)).unwrap(),
         )),
     );
-    curve_v.parameter_range = Some(IncreasingParameterInterval::new([0.0, 1.0]).unwrap());
+    curve_v.parameter_range = Some(IncreasingParameterInterval::new([0.0, 10.0]).unwrap());
     ir.geometry.curves.push(curve_u);
     ir.geometry.curves.push(curve_v);
     let construction = ProceduralSurfaceId::mint("test:model:construction#sum").unwrap();

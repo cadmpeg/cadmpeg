@@ -85,7 +85,10 @@ impl DecodeContext<'_> {
     }
 
     fn deserialize_json<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, CodecError> {
-        crate::serde_erase::from_json_str(text).map_err(Self::tree_malformed)
+        let mut deserializer = crate::serde_erase::str_deserializer(text);
+        T::deserialize(&mut deserializer)
+            .and_then(|value| deserializer.end().map(|()| value))
+            .map_err(Self::tree_malformed)
     }
 
     fn admit_json(&self, text: &str, operation: &'static str) -> Result<u64, CodecError> {

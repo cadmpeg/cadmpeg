@@ -24,11 +24,13 @@ pub const MAX_EXPRESSION_DEPTH: usize = 64;
 
 pub(crate) const DIGEST_WALK_DEPTH: u64 = 256;
 
-pub(crate) fn read_json<T: serde::de::DeserializeOwned>(
-    text: &str,
+pub(crate) fn read_json<'a, T: serde::Deserialize<'a>>(
+    text: &'a str,
 ) -> Result<T, serde_json::Error> {
-    admit_text(text).map_err(serde::de::Error::custom)?;
-    cadmpeg_core::serde_erase::from_json_str(text)
+    let mut deserializer = deserializer(text)?;
+    let value = T::deserialize(&mut deserializer)?;
+    deserializer.end()?;
+    Ok(value)
 }
 
 /// A parser of `text`. Text that nests deeper than [`MAX_DOCUMENT_DEPTH`] is

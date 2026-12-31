@@ -27,6 +27,7 @@ use cadmpeg_ir::design::ops::assembly::{
 use cadmpeg_ir::design::ops::body::{ScaleFactors, TransformStep, Transformation};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::{PickContext, PickTarget, StepRef};
+use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::queries::design::DesignRecords;
 use cadmpeg_ir::report::check::Finding;
@@ -44,26 +45,16 @@ impl Within {
     }
 }
 
-pub(super) fn check_placements(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
+pub(super) fn check_placements(
+    index: &DesignRecords<'_>,
+    ids: &ModelIndex<'_>,
+    findings: &mut Vec<Finding>,
+) {
     let tolerances = index.ir.tolerances;
     let within = Within {
         linear: tolerances.linear.get(),
         angular: tolerances.angular.get(),
     };
-    let occurrences: BTreeMap<&str, Option<Transform>> = index
-        .ir
-        .model
-        .occurrences
-        .iter()
-        .map(|occurrence| (occurrence.id.as_str(), occurrence.transform))
-        .collect();
-    let prototypes: BTreeMap<&str, &str> = index
-        .ir
-        .model
-        .occurrences
-        .iter()
-        .map(|occurrence| (occurrence.id.as_str(), occurrence.prototype.as_str()))
-        .collect();
     for (holder, _, definition) in index.ir.design.feature_definitions() {
         match &definition.operation {
             FeatureOperation::TransformBodies(transform) => {
@@ -73,10 +64,10 @@ pub(super) fn check_placements(index: &DesignRecords<'_>, findings: &mut Vec<Fin
                 check_transformation(holder, &moved.transformation, within, findings);
             }
             FeatureOperation::Place(place) => {
-                check_place(holder, place, &occurrences, within, findings);
+                check_place(holder, place, ids, within, findings);
             }
             FeatureOperation::MirrorComponents(mirror) => {
-                check_mirror(holder, mirror, &occurrences, &prototypes, within, findings);
+                check_mirror(holder, mirror, ids, within, findings);
             }
             _ => {}
         }
@@ -171,7 +162,7 @@ fn step_transform(step: &TransformStep) -> Option<Transform> {
 fn check_place(
     holder: &str,
     place: &Place,
-    occurrences: &BTreeMap<&str, Option<Transform>>,
+    ids: &ModelIndex<'_>,
     within: Within,
     findings: &mut Vec<Finding>,
 ) {
@@ -186,7 +177,9 @@ fn check_place(
     else {
         return;
     };
-    let Some(Some(transform)) = occurrences.get(place.occurrence.as_str()) else {
+    let occurrence = |id: &str| ids.occurrences(id, StandardIndex);
+    let Some(transform) = occurrence(place.occurrence.as_str()).and_then(|held| held.transform)
+    else {
         return;
     };
     let composed = match &place.scale {
@@ -201,7 +194,7 @@ fn check_place(
             composed
         }
     };
-    if !within.agree(*transform, composed) {
+    if !within.agree(transform, composed) {
         warning(
             findings,
             holder,
@@ -217,8 +210,7 @@ fn check_place(
 fn check_mirror(
     holder: &str,
     mirror: &MirrorComponents,
-    occurrences: &BTreeMap<&str, Option<Transform>>,
-    prototypes: &BTreeMap<&str, &str>,
+    ids: &ModelIndex<'_>,
     within: Within,
     findings: &mut Vec<Finding>,
 ) {
@@ -240,23 +232,24 @@ fn check_mirror(
         let StepRef::Occurrence(seed_occurrence) = &step.occurrence else {
             continue;
         };
+        let seed_held = ids.occurrences(seed_occurrence.as_str(), StandardIndex);
+        let held = ids.occurrences(result.occurrence.as_str(), StandardIndex);
         if result.orientation.is_none()
-            && prototypes.get(seed_occurrence.as_str())
-                != prototypes.get(result.occurrence.as_str())
+            && seed_held.map(|seed| &seed.prototype) != held.map(|result| &result.prototype)
         {
             continue;
         }
-        let (Some(Some(seed_transform)), Some(Some(transform))) = (
-            occurrences.get(seed_occurrence.as_str()),
-            occurrences.get(result.occurrence.as_str()),
+        let (Some(seed_transform), Some(transform)) = (
+            seed_held.and_then(|seed| seed.transform),
+            held.and_then(|result| result.transform),
         ) else {
             continue;
         };
         let Some(placement) = mirrored_placement(
             plane,
             result.orientation.as_ref(),
-            *seed_transform,
-            *transform,
+            seed_transform,
+            transform,
         ) else {
             continue;
         };

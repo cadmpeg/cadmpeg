@@ -105,7 +105,8 @@ pub fn replaced(held: &[&Arrangement], arrangement: &Arrangement) -> bool {
 
 /// Resolves whether `feature` is suppressed: `own` override if stated, else
 /// the feature's literal suppression or the Boolean cache of its bound
-/// parameter (complemented for `Negated`).
+/// parameter (complemented for `Negated`). `None` where neither states it or
+/// the cache is not known.
 ///
 /// # Errors
 ///
@@ -119,7 +120,7 @@ pub fn suppressed_in<E>(
         return Ok(Some(own));
     }
     let Some(dimension) = &feature.suppressed else {
-        return Ok(Some(false));
+        return Ok(None);
     };
     let Some((parameter, negated)) = dimension.binding() else {
         return Ok(dimension.literal());

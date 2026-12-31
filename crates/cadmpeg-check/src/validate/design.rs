@@ -165,7 +165,7 @@ pub(super) fn check_design<'a>(
 
     let _depth = ctx.enter_nested("IR design validation")?;
     let (held, dangling) = collect(ctx, ir, &index, ids)?;
-    caches::check_caches(ctx, &index.records, &held, findings)?;
+    caches::check_caches(ctx, &index.records, ids, &held, findings)?;
     dimensions::check_dimensions(&index.records, &held, findings)?;
     index.add_dependencies(&held);
     sheet_metal::check(&index, findings);
@@ -183,7 +183,7 @@ pub(super) fn check_design<'a>(
     folds::check(&index, matchers, &held, findings);
     picked::check(&index, matchers, findings)?;
     sheets::check(&index, findings);
-    materials::check(&index, matchers, findings);
+    materials::check(&index, ids, matchers, findings);
     references::report(dangling, findings);
     Ok(index)
 }

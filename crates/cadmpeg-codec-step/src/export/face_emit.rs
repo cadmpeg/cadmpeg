@@ -1290,7 +1290,7 @@ pub(super) trait EmitStore<'a> {
         &mut self,
         surface_id: &'a str,
     ) -> Option<(&'a str, SolvedSurfaceGeometry)>;
-    fn face_trim_failed(&self, surface_id: &str, face_id: &str) -> bool;
+    fn trim_missed(&self, surface_id: &str, face_id: &str, pcurve_id: &str) -> bool;
     fn resolve_unsolved_helix_curve(
         &mut self,
         id: &'a str,
@@ -2068,7 +2068,7 @@ fn emit_edge_curve_with<'a, S: EmitStore<'a>>(
         }
         let surface_id = use_.surface;
         let face_id = use_.face;
-        if s.face_trim_failed(surface_id, face_id) {
+        if s.trim_missed(surface_id, face_id, pcurve_id) {
             s.loss(
                 StepLossCode::PcurveCarrierUnwritable,
                 format!(

@@ -134,8 +134,11 @@ fn spatial_curve_range(geometry: &SpatialSketchGeometry) -> Option<[f64; 2]> {
             range: Some(range), ..
         } => Some(range.map(cadmpeg_ir::scalar::Angle::get)),
         SpatialSketchGeometry::Nurbs { curve } if !curve.periodic() => {
-            let degree = usize::try_from(curve.degree()).ok()?;
-            Some([curve.knots()[degree], curve.knots()[curve.pole_count()]])
+            cadmpeg_ir::geometry::nurbs::nurbs_domain_knots(
+                curve.degree(),
+                curve.knots(),
+                curve.pole_count(),
+            )
         }
         _ => None,
     }

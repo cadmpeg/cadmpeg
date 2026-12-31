@@ -702,7 +702,7 @@ pub(super) fn lower(ir: &CadIr) -> Result<LoweredDesign, CodecError> {
                     _ => Err(refuse("a feature has unresolved suppression")),
                 }
             })?
-            .ok_or_else(|| refuse("a feature has unresolved suppression"))?
+            .unwrap_or(false)
         };
         if let Some((parameter, _)) = feature.suppressed.as_ref().and_then(Dimension::binding) {
             lineage

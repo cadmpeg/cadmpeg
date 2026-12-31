@@ -453,6 +453,7 @@ impl<'a> Step<'a> {
         )
         .ok()
         .flatten()
+        .or_else(|| self.feature.suppressed.is_none().then_some(false))
     }
 
     fn row(&self, ir: &CadIr, name: Option<String>) -> Row<'a> {

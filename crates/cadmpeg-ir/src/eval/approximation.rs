@@ -174,7 +174,7 @@ struct SurfaceFit {
     surface: NurbsSurface,
     free_form_blend: bool,
     analytic_blend: bool,
-    failed_trim_faces: Vec<String>,
+    missed_trims: Vec<(String, String)>,
 }
 
 #[derive(Debug)]
@@ -511,7 +511,7 @@ pub struct Approximator<'a> {
     budget: FitBudget,
     curves: HashMap<String, Option<SolvedCurveGeometry>>,
     failed_surfaces: HashSet<String>,
-    failed_trim_faces: HashMap<String, Vec<String>>,
+    missed_trims: HashMap<String, Vec<(String, String)>>,
     ahead: HashMap<String, Forked<Option<AheadFit<Option<SurfaceFit>>>>>,
     exact_ahead: HashMap<String, Forked<Option<AheadFit<Option<CurveFit>>>>>,
     sampled_ahead: HashMap<String, Forked<Option<AheadFit<Option<CurveFit>>>>>,
@@ -547,7 +547,7 @@ impl<'a> Approximator<'a> {
             budget: FitBudget::new(MAX_SAMPLES, MAX_POLES),
             curves: HashMap::new(),
             failed_surfaces: HashSet::new(),
-            failed_trim_faces: HashMap::new(),
+            missed_trims: HashMap::new(),
             ahead: HashMap::new(),
             exact_ahead: HashMap::new(),
             sampled_ahead: HashMap::new(),
@@ -633,9 +633,9 @@ impl<'a> Approximator<'a> {
             self.failed_surfaces.insert(surface.to_owned());
             return None;
         };
-        if !fit.failed_trim_faces.is_empty() {
-            self.failed_trim_faces
-                .insert(surface.to_owned(), fit.failed_trim_faces);
+        if !fit.missed_trims.is_empty() {
+            self.missed_trims
+                .insert(surface.to_owned(), fit.missed_trims);
         }
         self.free_form_blends += usize::from(fit.free_form_blend);
         self.analytic_blends += usize::from(fit.analytic_blend);
@@ -1009,29 +1009,16 @@ fn fit_surface(
         evaluation.settle(1);
         point.map(crate::scalar::FinitePoint3::get)
     };
-    let owner_faces = faces.get(owner);
-    let trimmed_faces: Vec<&Face> = owner_faces
-        .iter()
-        .copied()
-        .filter(|face| face_has_trim(index, face))
-        .collect();
-    let mut failed_trim_faces = Vec::new();
-    for face in &trimmed_faces {
-        if !trims_meet_vertices(
-            ir,
-            index,
-            &[*face],
-            ranges,
-            tolerance,
-            evaluation,
-            &mut evaluate,
-        ) {
-            failed_trim_faces.push(face.id.as_str().to_owned());
-        }
-    }
-    if !trimmed_faces.is_empty() && failed_trim_faces.len() == trimmed_faces.len() {
-        return None;
-    }
+    let missed_trims = missed_trims(
+        ir,
+        index,
+        edges,
+        faces.get(owner),
+        ranges,
+        tolerance,
+        evaluation,
+        &mut evaluate,
+    )?;
     let breaks = keep_refusal(
         &evaluation.refusal,
         procedural_surface_breaks(evaluation.admission(), index, owner, ranges)
@@ -1050,7 +1037,7 @@ fn fit_surface(
             surface,
             free_form_blend,
             analytic_blend,
-            failed_trim_faces,
+            missed_trims,
         });
     }
     if let Some(surface) = exact_ruled(index, procedural.definition(), ranges) {
@@ -1059,7 +1046,7 @@ fn fit_surface(
             surface,
             free_form_blend,
             analytic_blend,
-            failed_trim_faces,
+            missed_trims,
         });
     }
     let Grid {
@@ -1089,7 +1076,7 @@ fn fit_surface(
         surface,
         free_form_blend,
         analytic_blend,
-        failed_trim_faces,
+        missed_trims,
     })
 }
 
@@ -1147,7 +1134,7 @@ pub struct ApproximatorView<'view, 'ir> {
     edges: &'view CurveEdges<'ir>,
     surface_work_spent: bool,
     failed_surfaces: &'view HashSet<String>,
-    failed_trim_faces: &'view HashMap<String, Vec<String>>,
+    missed_trims: &'view HashMap<String, Vec<(String, String)>>,
     ahead: &'view HashMap<String, Forked<Option<AheadFit<Option<SurfaceFit>>>>>,
     exact_ahead: &'view HashMap<String, Forked<Option<AheadFit<Option<CurveFit>>>>>,
     sampled_ahead: &'view HashMap<String, Forked<Option<AheadFit<Option<CurveFit>>>>>,
@@ -1156,16 +1143,16 @@ pub struct ApproximatorView<'view, 'ir> {
 }
 
 impl<'view> ApproximatorView<'view, '_> {
-    /// Read-only check for whether `face` failed trim validation on `surface`.
-    pub fn face_trim_failed(&self, surface: &str, face: &str) -> bool {
-        if let Some(faces) = self.failed_trim_faces.get(surface) {
-            return faces.iter().any(|id| id == face);
-        }
-        self.ahead
+    /// Whether the trim that `face` states with `pcurve` misses its edge on
+    /// the fit of `surface`.
+    pub fn trim_missed(&self, surface: &str, face: &str, pcurve: &str) -> bool {
+        self.missed_trims
             .get(surface)
-            .and_then(|fork| fork.value.as_ref())
-            .and_then(|ahead| ahead.fit.as_ref())
-            .is_some_and(|fit| fit.failed_trim_faces.iter().any(|id| id == face))
+            .or_else(|| {
+                let ahead = self.ahead.get(surface)?.value.as_ref()?;
+                Some(&ahead.fit.as_ref()?.missed_trims)
+            })
+            .is_some_and(|missed| missed.iter().any(|(f, p)| f == face && p == pcurve))
     }
 
     /// Read-only check for a precomputed surface approximation.
@@ -1232,7 +1219,7 @@ impl<'ir> Approximator<'ir> {
             surface_work_spent: self.evaluation.work.exhausted()
                 && self.evaluation.context.resource_refusal().is_none(),
             failed_surfaces: &self.failed_surfaces,
-            failed_trim_faces: &self.failed_trim_faces,
+            missed_trims: &self.missed_trims,
             ahead: &self.ahead,
             exact_ahead: &self.exact_ahead,
             sampled_ahead: &self.sampled_ahead,
@@ -1241,9 +1228,9 @@ impl<'ir> Approximator<'ir> {
         }
     }
 
-    /// Read-only check for whether `face` failed trim validation on `surface`.
-    pub fn face_trim_failed(&self, surface: &str, face: &str) -> bool {
-        self.ahead_view().face_trim_failed(surface, face)
+    /// See [`ApproximatorView::trim_missed`].
+    pub fn trim_missed(&self, surface: &str, face: &str, pcurve: &str) -> bool {
+        self.ahead_view().trim_missed(surface, face, pcurve)
     }
 
     /// Read-only check for a precomputed surface approximation.
@@ -1928,26 +1915,18 @@ fn keep_refusal<T, R>(
     }
 }
 
-fn face_has_trim(index: &ModelIndex<'_>, face: &Face) -> bool {
-    face.loops
-        .boundary()
-        .into_iter()
-        .flatten()
-        .filter_map(|loop_id| index.loops(loop_id.as_str(), StandardIndex))
-        .flat_map(crate::topology::Loop::coedges)
-        .filter_map(|coedge_id| index.coedges(coedge_id.as_str(), StandardIndex))
-        .any(|coedge| !coedge.pcurves.is_empty())
-}
-
-fn trims_meet_vertices(
+/// The (face, pcurve) of each stated trim on `faces` that misses its edge.
+/// `None` where a face cannot be read, or where a trim misses and none meets.
+fn missed_trims(
     ir: &CadIr,
     index: &ModelIndex<'_>,
+    edges: &CurveEdges<'_>,
     faces: &[&Face],
     ranges: [[f64; 2]; 2],
     residual: f64,
     evaluation: &FitEvaluation<'_>,
     evaluate: &mut Evaluate<'_>,
-) -> bool {
+) -> Option<Vec<(String, String)>> {
     let slack = ranges.map(|range| DOMAIN_SLACK_RELATIVE * (range[1] - range[0]).abs().max(1.0));
     let inside = |uv: Point2| {
         uv.u >= ranges[0][0] - slack[0]
@@ -1965,29 +1944,18 @@ fn trims_meet_vertices(
                 .map_or(0.0, crate::scalar::PositiveLength::get),
         ))
     };
+    let mut held = false;
+    let mut missed = Vec::new();
     for face in faces {
-        let Some(boundary) = face.loops.boundary() else {
-            return false;
-        };
+        let boundary = face.loops.boundary()?;
         for loop_id in boundary {
-            let Some(loop_) = index.loops(loop_id.as_str(), StandardIndex) else {
-                return false;
-            };
+            let loop_ = index.loops(loop_id.as_str(), StandardIndex)?;
             for coedge_id in loop_.coedges() {
-                let Some(coedge) = index.coedges(coedge_id.as_str(), StandardIndex) else {
-                    return false;
-                };
-                let Some(edge) = index.edges(coedge.edge.as_str(), StandardIndex) else {
-                    return false;
-                };
-                let Some(ends) = &edge.ends else {
-                    return false;
-                };
-                let (Some((start, start_tolerance)), Some((end, end_tolerance))) =
-                    (vertex(ends.start.as_str()), vertex(ends.end.as_str()))
-                else {
-                    return false;
-                };
+                let coedge = index.coedges(coedge_id.as_str(), StandardIndex)?;
+                let edge = index.edges(coedge.edge.as_str(), StandardIndex)?;
+                let ends = edge.ends.as_ref()?;
+                let (start, start_tolerance) = vertex(ends.start.as_str())?;
+                let (end, end_tolerance) = vertex(ends.end.as_str())?;
                 let allowance = [
                     start_tolerance,
                     end_tolerance,
@@ -2001,225 +1969,231 @@ fn trims_meet_vertices(
                     let Some(range) = use_.parameter_range else {
                         continue;
                     };
-                    let Some(pcurve) = index.pcurves(use_.pcurve.as_str(), StandardIndex) else {
-                        return false;
-                    };
-                    let mut place = |t: f64| {
-                        let uv = keep_refusal(
-                            &evaluation.refusal,
-                            evaluation
-                                .admission()
-                                .within_work_slice(&evaluation.work, |admission| {
-                                    pcurve_uv(admission, &pcurve.geometry, t)
-                                }),
-                        )?
-                        .get();
-                        inside(uv).then(|| evaluate(uv.u, uv.v)).flatten()
-                    };
-                    let [first, second] = range.endpoints();
-                    let (Some(first_pt), Some(second_pt)) = (place(first), place(second)) else {
-                        return false;
-                    };
-                    let misses = EndMisses::new([first_pt, second_pt], [start, end]);
-                    if misses.within(allowance).is_none() {
-                        return false;
-                    }
-                    let Some(curve) = edge.curve() else {
-                        continue;
-                    };
-                    let Some(edge_range) = edge
-                        .param_range()
-                        .map(crate::scalar::FiniteVector::get)
-                        .or_else(|| {
-                            let solved = index
-                                .curves(curve.as_str(), StandardIndex)?
-                                .geometry
-                                .solved()?;
-                            solved
-                                .closed_traversal_range()
-                                .map(crate::scalar::IncreasingParameterInterval::endpoints)
-                        })
-                    else {
-                        continue;
-                    };
-                    let eval_edge = |t: f64| {
-                        keep_refusal(
-                            &evaluation.refusal,
-                            evaluation
-                                .admission()
-                                .within_work_slice(&evaluation.work, |admission| {
-                                    model_curve_point_by_id(admission, index, curve, t)
-                                }),
-                        )
-                        .map(crate::scalar::FinitePoint3::get)
-                    };
-                    let mut curve_params = Vec::with_capacity(EDGE_DOMAIN_SAMPLES + 1);
-                    let mut curve_samples = Vec::with_capacity(EDGE_DOMAIN_SAMPLES + 1);
-                    for step in 0..=EDGE_DOMAIN_SAMPLES {
-                        let fraction = real(step) / real(EDGE_DOMAIN_SAMPLES);
-                        let t = parameter(edge_range, fraction);
-                        let Some(sample) = eval_edge(t) else {
-                            curve_samples.clear();
-                            break;
+                    let meets = 'trim: {
+                        let Some(pcurve) = index.pcurves(use_.pcurve.as_str(), StandardIndex)
+                        else {
+                            break 'trim false;
                         };
-                        curve_params.push(t);
-                        curve_samples.push(sample);
-                    }
-                    if curve_samples.len() < 2 {
-                        continue;
-                    }
-                    let reverse_edge = if start == end {
-                        // On a closed edge both ends match equally; orient from interior samples.
-                        let mut arc_fwd = Vec::with_capacity(curve_samples.len());
-                        arc_fwd.push(0.0_f64);
+                        let mut place = |t: f64| {
+                            let uv = keep_refusal(
+                                &evaluation.refusal,
+                                evaluation
+                                    .admission()
+                                    .within_work_slice(&evaluation.work, |admission| {
+                                        pcurve_uv(admission, &pcurve.geometry, t)
+                                    }),
+                            )?
+                            .get();
+                            inside(uv).then(|| evaluate(uv.u, uv.v)).flatten()
+                        };
+                        let [first, second] = range.endpoints();
+                        let (Some(first_pt), Some(second_pt)) = (place(first), place(second))
+                        else {
+                            break 'trim false;
+                        };
+                        let misses = EndMisses::new([first_pt, second_pt], [start, end]);
+                        if misses.within(allowance).is_none() {
+                            break 'trim false;
+                        }
+                        let Some(curve) = edge.curve() else {
+                            break 'trim true;
+                        };
+                        let Some(edge_range) = edge
+                            .param_range()
+                            .map(crate::scalar::FiniteVector::get)
+                            .or_else(|| curve_domain(index, edges, curve))
+                        else {
+                            break 'trim true;
+                        };
+                        let eval_edge = |t: f64| {
+                            keep_refusal(
+                                &evaluation.refusal,
+                                evaluation
+                                    .admission()
+                                    .within_work_slice(&evaluation.work, |admission| {
+                                        model_curve_point_by_id(admission, index, curve, t)
+                                    }),
+                            )
+                            .map(crate::scalar::FinitePoint3::get)
+                        };
+                        let mut curve_params = Vec::with_capacity(EDGE_DOMAIN_SAMPLES + 1);
+                        let mut curve_samples = Vec::with_capacity(EDGE_DOMAIN_SAMPLES + 1);
+                        for step in 0..=EDGE_DOMAIN_SAMPLES {
+                            let fraction = real(step) / real(EDGE_DOMAIN_SAMPLES);
+                            let t = parameter(edge_range, fraction);
+                            let Some(sample) = eval_edge(t) else {
+                                curve_samples.clear();
+                                break;
+                            };
+                            curve_params.push(t);
+                            curve_samples.push(sample);
+                        }
+                        if curve_samples.len() < 2 {
+                            break 'trim true;
+                        }
+                        let reverse_edge = if start == end {
+                            // On a closed edge both ends match equally; orient from interior samples.
+                            let mut arc_fwd = Vec::with_capacity(curve_samples.len());
+                            arc_fwd.push(0.0_f64);
+                            for pair in curve_samples.windows(2) {
+                                arc_fwd.push(
+                                    arc_fwd.last().copied().unwrap_or(0.0)
+                                        + pair[0].distance(pair[1]),
+                                );
+                            }
+                            let coarse_arc = |pt: Point3| {
+                                let (idx, _) = curve_samples
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(i, s)| (i, pt.distance(*s)))
+                                    .min_by(|a, b| a.1.total_cmp(&b.1))
+                                    .unwrap_or((0, f64::INFINITY));
+                                arc_fwd[idx]
+                            };
+                            match (
+                                place(parameter([first, second], 0.25)),
+                                place(parameter([first, second], 0.75)),
+                            ) {
+                                (Some(p1), Some(p2)) => coarse_arc(p2) < coarse_arc(p1),
+                                _ => false,
+                            }
+                        } else {
+                            misses.along > misses.against
+                        };
+                        if reverse_edge {
+                            curve_params.reverse();
+                            curve_samples.reverse();
+                        }
+                        let mut arc = Vec::with_capacity(curve_samples.len());
+                        arc.push(0.0_f64);
                         for pair in curve_samples.windows(2) {
-                            arc_fwd.push(
-                                arc_fwd.last().copied().unwrap_or(0.0) + pair[0].distance(pair[1]),
+                            arc.push(
+                                arc.last().copied().unwrap_or(0.0) + pair[0].distance(pair[1]),
                             );
                         }
-                        let coarse_arc = |pt: Point3| {
-                            let (idx, _) = curve_samples
+                        let span = (edge_range[1] - edge_range[0]).abs();
+                        let min_step = CURVE_PROJECT_STEP_FRACTION * span.max(1.0);
+                        let arc_at = |t: f64| -> f64 {
+                            for (seg, pair) in curve_params.windows(2).enumerate() {
+                                let (t0, t1) = (pair[0], pair[1]);
+                                let (lo, hi) = (t0.min(t1), t0.max(t1));
+                                if t >= lo && t <= hi {
+                                    let d = t1 - t0;
+                                    let u = if d == 0.0 {
+                                        0.0
+                                    } else {
+                                        ((t - t0) / d).clamp(0.0, 1.0)
+                                    };
+                                    return arc[seg] + u * (arc[seg + 1] - arc[seg]);
+                                }
+                            }
+                            if (t - curve_params[0]).abs()
+                                <= (t - curve_params[curve_params.len() - 1]).abs()
+                            {
+                                0.0
+                            } else {
+                                arc[arc.len() - 1]
+                            }
+                        };
+                        let mut furthest = 0.0_f64;
+                        let mut check_interior = |point: Point3| -> bool {
+                            // Bracket around the closest coarse curve sample and refine on the curve.
+                            let (best_idx, init_dist) = curve_samples
                                 .iter()
                                 .enumerate()
-                                .map(|(i, s)| (i, pt.distance(*s)))
+                                .map(|(i, s)| (i, point.distance(*s)))
                                 .min_by(|a, b| a.1.total_cmp(&b.1))
                                 .unwrap_or((0, f64::INFINITY));
-                            arc_fwd[idx]
-                        };
-                        match (
-                            place(parameter([first, second], 0.25)),
-                            place(parameter([first, second], 0.75)),
-                        ) {
-                            (Some(p1), Some(p2)) => coarse_arc(p2) < coarse_arc(p1),
-                            _ => false,
-                        }
-                    } else {
-                        misses.along > misses.against
-                    };
-                    if reverse_edge {
-                        curve_params.reverse();
-                        curve_samples.reverse();
-                    }
-                    let mut arc = Vec::with_capacity(curve_samples.len());
-                    arc.push(0.0_f64);
-                    for pair in curve_samples.windows(2) {
-                        arc.push(arc.last().copied().unwrap_or(0.0) + pair[0].distance(pair[1]));
-                    }
-                    let span = (edge_range[1] - edge_range[0]).abs();
-                    let min_step = CURVE_PROJECT_STEP_FRACTION * span.max(1.0);
-                    let arc_at = |t: f64| -> f64 {
-                        for (seg, pair) in curve_params.windows(2).enumerate() {
-                            let (t0, t1) = (pair[0], pair[1]);
-                            let (lo, hi) = (t0.min(t1), t0.max(t1));
-                            if t >= lo && t <= hi {
-                                let d = t1 - t0;
-                                let u = if d == 0.0 {
-                                    0.0
-                                } else {
-                                    ((t - t0) / d).clamp(0.0, 1.0)
-                                };
-                                return arc[seg] + u * (arc[seg + 1] - arc[seg]);
-                            }
-                        }
-                        if (t - curve_params[0]).abs()
-                            <= (t - curve_params[curve_params.len() - 1]).abs()
-                        {
-                            0.0
-                        } else {
-                            arc[arc.len() - 1]
-                        }
-                    };
-                    let mut furthest = 0.0_f64;
-                    let mut check_interior = |point: Point3| -> bool {
-                        // Bracket around the closest coarse curve sample and refine on the curve.
-                        let (best_idx, init_dist) = curve_samples
-                            .iter()
-                            .enumerate()
-                            .map(|(i, s)| (i, point.distance(*s)))
-                            .min_by(|a, b| a.1.total_cmp(&b.1))
-                            .unwrap_or((0, f64::INFINITY));
-                        let last = curve_params.len() - 1;
-                        let phi = 0.618_033_988_749_894_9_f64;
-                        let refine = |lo: f64, hi: f64| -> (f64, f64) {
-                            let (mut a, mut b) = (lo, hi);
-                            let mut best = (init_dist, curve_params[best_idx]);
-                            let probe = |t: f64, best: &mut (f64, f64)| -> Option<f64> {
-                                let dist = point.distance(eval_edge(t)?);
-                                if dist < best.0 {
-                                    *best = (dist, t);
-                                }
-                                Some(dist)
-                            };
-                            let (mut c, mut d) = (b - phi * (b - a), a + phi * (b - a));
-                            if let (Some(mut fc), Some(mut fd)) =
-                                (probe(c, &mut best), probe(d, &mut best))
-                            {
-                                for _ in 0..40 {
-                                    if (b - a).abs() <= min_step || best.0 <= allowance * 0.25 {
-                                        break;
+                            let last = curve_params.len() - 1;
+                            let phi = 0.618_033_988_749_894_9_f64;
+                            let refine = |lo: f64, hi: f64| -> (f64, f64) {
+                                let (mut a, mut b) = (lo, hi);
+                                let mut best = (init_dist, curve_params[best_idx]);
+                                let probe = |t: f64, best: &mut (f64, f64)| -> Option<f64> {
+                                    let dist = point.distance(eval_edge(t)?);
+                                    if dist < best.0 {
+                                        *best = (dist, t);
                                     }
-                                    if fc < fd {
-                                        (b, d, fd) = (d, c, fc);
-                                        c = b - phi * (b - a);
-                                        let Some(dist) = probe(c, &mut best) else {
+                                    Some(dist)
+                                };
+                                let (mut c, mut d) = (b - phi * (b - a), a + phi * (b - a));
+                                if let (Some(mut fc), Some(mut fd)) =
+                                    (probe(c, &mut best), probe(d, &mut best))
+                                {
+                                    for _ in 0..40 {
+                                        if (b - a).abs() <= min_step || best.0 <= allowance * 0.25 {
                                             break;
-                                        };
-                                        fc = dist;
+                                        }
+                                        if fc < fd {
+                                            (b, d, fd) = (d, c, fc);
+                                            c = b - phi * (b - a);
+                                            let Some(dist) = probe(c, &mut best) else {
+                                                break;
+                                            };
+                                            fc = dist;
+                                        } else {
+                                            (a, c, fc) = (c, d, fd);
+                                            d = a + phi * (b - a);
+                                            let Some(dist) = probe(d, &mut best) else {
+                                                break;
+                                            };
+                                            fd = dist;
+                                        }
+                                    }
+                                }
+                                best
+                            };
+                            // On a closed edge both seam endpoints coincide, so check both
+                            // seam-adjacent segments when the closest sample lands at the seam.
+                            let (best_dist, best_t) =
+                                if start == end && (best_idx == 0 || best_idx == last) {
+                                    let r0 = refine(curve_params[0], curve_params[1]);
+                                    let r1 = refine(curve_params[last - 1], curve_params[last]);
+                                    if r0.0 <= r1.0 {
+                                        r0
                                     } else {
-                                        (a, c, fc) = (c, d, fd);
-                                        d = a + phi * (b - a);
-                                        let Some(dist) = probe(d, &mut best) else {
-                                            break;
-                                        };
-                                        fd = dist;
+                                        r1
                                     }
-                                }
-                            }
-                            best
-                        };
-                        // On a closed edge both seam endpoints coincide, so check both
-                        // seam-adjacent segments when the closest sample lands at the seam.
-                        let (best_dist, best_t) =
-                            if start == end && (best_idx == 0 || best_idx == last) {
-                                let r0 = refine(curve_params[0], curve_params[1]);
-                                let r1 = refine(curve_params[last - 1], curve_params[last]);
-                                if r0.0 <= r1.0 {
-                                    r0
                                 } else {
-                                    r1
-                                }
-                            } else {
-                                let lo = if let Some(prev) = best_idx.checked_sub(1) {
-                                    curve_params[prev]
-                                } else {
-                                    curve_params[0]
+                                    let lo = if let Some(prev) = best_idx.checked_sub(1) {
+                                        curve_params[prev]
+                                    } else {
+                                        curve_params[0]
+                                    };
+                                    refine(lo, curve_params[(best_idx + 1).min(last)])
                                 };
-                                refine(lo, curve_params[(best_idx + 1).min(last)])
+                            let best_arc = arc_at(best_t);
+                            if !best_dist.is_finite()
+                                || best_dist > allowance
+                                || best_arc + allowance < furthest
+                            {
+                                return false;
+                            }
+                            furthest = furthest.max(best_arc);
+                            true
+                        };
+                        for step in 1..EDGE_DOMAIN_SAMPLES {
+                            let fraction = real(step) / real(EDGE_DOMAIN_SAMPLES);
+                            let Some(point) = place(parameter([first, second], fraction)) else {
+                                break 'trim false;
                             };
-                        let best_arc = arc_at(best_t);
-                        if !best_dist.is_finite()
-                            || best_dist > allowance
-                            || best_arc + allowance < furthest
-                        {
-                            return false;
+                            if !check_interior(point) {
+                                break 'trim false;
+                            }
                         }
-                        furthest = furthest.max(best_arc);
                         true
                     };
-                    for step in 1..EDGE_DOMAIN_SAMPLES {
-                        let fraction = real(step) / real(EDGE_DOMAIN_SAMPLES);
-                        let Some(point) = place(parameter([first, second], fraction)) else {
-                            return false;
-                        };
-                        if !check_interior(point) {
-                            return false;
-                        }
+                    if meets {
+                        held = true;
+                    } else {
+                        let pcurve = use_.pcurve.as_str().to_owned();
+                        missed.push((face.id.as_str().to_owned(), pcurve));
                     }
                 }
             }
         }
     }
-    true
+    (held || missed.is_empty()).then_some(missed)
 }
 
 fn face_domain(index: &ModelIndex<'_>, faces: &[&Face]) -> Option<[[f64; 2]; 2]> {
