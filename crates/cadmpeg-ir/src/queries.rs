@@ -42,6 +42,8 @@ pub mod process;
 pub(crate) mod resolve;
 pub mod state_view;
 pub mod states;
+#[cfg(test)]
+mod sweep;
 pub mod symmetric;
 pub mod timeline;
 pub(crate) mod visits;

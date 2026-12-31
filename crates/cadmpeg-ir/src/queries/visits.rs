@@ -85,7 +85,7 @@ impl Visit for Reader {
     }
 }
 
-pub(crate) fn record_reads<T: Nodes + Clone>(record: &T) -> Reads {
+pub(crate) fn record_reads<T: Nodes + Clone + Serialize>(record: &T) -> Reads {
     let mut reader = Reader::default();
     record.clone().nodes(&mut reader);
     compare_reads(record, &reader.found);
@@ -127,8 +127,8 @@ fn js<T: Any>(record: &T) -> Option<serde_json::Value> {
     None
 }
 
-fn compare_reads<T: Any>(record: &T, new: &Reads) {
-    let Some(json) = js(record) else {
+fn compare_reads<T: Serialize>(record: &T, new: &Reads) {
+    let Some(json) = crate::hash::finite_json::to_json_value(record).ok() else {
         eprintln!("UNCOMPARED reads {}", std::any::type_name::<T>());
         return;
     };
@@ -664,12 +664,12 @@ fn any_json<T: Any>(record: &T) -> Option<serde_json::Value> {
 }
 
 /// The targets that `record` holds.
-pub(crate) fn targets<T: Nodes + Clone>(record: &T) -> Vec<Target> {
+pub(crate) fn targets<T: Nodes + Clone + Serialize>(record: &T) -> Vec<Target> {
     let mut found = Targets::default();
     record.clone().nodes(&mut found);
     let any: &dyn Any = record;
     if any.downcast_ref::<Tessellation>().is_none() {
-        let json = any_json(record);
+        let json = crate::hash::finite_json::to_json_value(record).ok();
         if let Some(json) = json {
             let text = |ids: &[String], state: Option<serde_json::Value>| {
                 let mut ids = ids.to_vec();
@@ -762,7 +762,7 @@ impl Visit for Names<'_> {
 
 /// Whether `record` names a record of `gone`, or, outside a value that a state
 /// holds, an entity of `lost`.
-pub(crate) fn names_deleted<T: Nodes + Clone>(
+pub(crate) fn names_deleted<T: Nodes + Clone + Serialize>(
     record: &T,
     gone: &BTreeSet<String>,
     lost: &BTreeSet<String>,
@@ -774,7 +774,7 @@ pub(crate) fn names_deleted<T: Nodes + Clone>(
         found: false,
     };
     record.clone().nodes(&mut visit);
-    if let Ok(json) = serde_json::to_value(erase(record)) {
+    if let Ok(json) = crate::hash::finite_json::to_json_value(record) {
         if !json.is_null() {
             assert_eq!(
                 visit.found,
