@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Code-built exact-geometry stream payloads (specification §8).
 
+use super::ol::tlv;
 use crate::layout::token;
 use cadmpeg_ir::math::array::{add, sub};
 use cadmpeg_test_support::polyhedron::cross;
@@ -87,10 +88,7 @@ impl Stream {
     }
 
     pub(crate) fn record(&mut self, tag: impl Into<u32>, payload: &[u8]) -> &mut Self {
-        self.bytes.extend_from_slice(&tag.into().to_le_bytes());
-        let length = u32::try_from(payload.len()).expect("record length");
-        self.bytes.extend_from_slice(&length.to_le_bytes());
-        self.bytes.extend_from_slice(payload);
+        self.bytes.extend_from_slice(&tlv(tag.into(), payload));
         self
     }
 
