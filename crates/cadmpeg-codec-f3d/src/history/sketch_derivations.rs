@@ -1932,7 +1932,7 @@ fn resolve_recipe_member<'a>(
         recipe_index,
     } = member;
     caches.search_exhausted = false;
-    match first_kind {
+    let found: Result<_, CodecError> = match first_kind {
         ConstructionRecipeKind::Face | ConstructionRecipeKind::BoundedFace => {
             let Some(result) = parse_face_operand_with_index(
                 ctx,
@@ -2058,7 +2058,9 @@ fn resolve_recipe_member<'a>(
             }))
         }
         ConstructionRecipeKind::Body => Ok(None),
-    }
+    };
+    // A search that stopped at its work limit found no answer, not an absent one.
+    Ok(found?.or_else(|| caches.search_exhausted.then_some(Finding::Exhausted)))
 }
 
 fn picked(
@@ -2119,7 +2121,7 @@ fn pick_from_results<'a>(
         .vertices
         .get(topology, VertexBoundaryIndex::new);
     let budget = WorkBudget::new(MAX_RESULT_COMPARISONS);
-    match kind {
+    let pick = match kind {
         ResultPickKind::Face => {
             let own = first_operand(references).len();
             results.face((&faces, own), &boundaries.boundaries, traces, &budget)
@@ -2134,7 +2136,9 @@ fn pick_from_results<'a>(
             );
             results.edge(&faces, &edges, &boundaries.boundaries, traces, &budget)
         }
-    }
+    };
+    caches.search_exhausted |= budget.exhausted();
+    pick
 }
 
 fn named_slots<'a, I: Iterator<Item = &'a str>>(
@@ -2185,7 +2189,6 @@ pub(crate) fn resolve_face_source<'a>(
             read => read,
         };
         let Ok(read) = read else {
-            operand.recipe_search_exhaustions = 1;
             caches.search_exhausted = true;
             return Ok(None);
         };
@@ -2643,7 +2646,14 @@ mod tests {
     const COPY_SCOPE: u32 = 1450;
 
     fn projected_edge_archive(flag: u8) -> Vec<u8> {
-        projected_archive(flag, &[("7", 700)], &[NO_COMPONENT], [None; 2], |_| {})
+        projected_archive(
+            flag,
+            &[("7", 700)],
+            &[NO_COMPONENT],
+            [None; 2],
+            |_| {},
+            &[-1, -1],
+        )
     }
 
     /// A context GUID that names no component of a fixture.
@@ -2657,6 +2667,7 @@ mod tests {
         contexts: &[&str],
         locators: [Option<u32>; 2],
         append: impl FnOnce(&mut crate::test_support::record_archive::RecordArchive),
+        program: &[i32],
     ) -> Vec<u8> {
         use crate::test_support::{lp_utf16, push_reference_u64};
         use cadmpeg_test_support::bytes::push_lp;
@@ -2707,7 +2718,9 @@ mod tests {
         }
         words(&mut recipe, &[0]);
         push_lp(&mut recipe, "edge_recipe_data");
-        words(&mut recipe, &[u32::MAX; 2]);
+        for word in program {
+            recipe.extend_from_slice(&word.to_le_bytes());
+        }
         records.append_unpaired(COMPANION, SELECTION + 3, &recipe);
         records.append_unpaired(COMPANION, SELECTION + 4, &[0; 10]);
 
@@ -2978,6 +2991,30 @@ mod tests {
         let archive = direct_pick_archive((TRACKED, 0), &named(NAMED.into(), &[]), located);
         let derivation = resolved_derivation(&archive, &[SKETCH], &[], None, None);
         assert_eq!(derivation.datum_source, None);
+    }
+
+    #[test]
+    fn a_sketch_source_search_that_stops_without_solved_results_is_marked() {
+        // No reference names an edge, so the two-clause search runs, and the
+        // trailing words of the program take it past its work limit.
+        let mut program = vec![-1, -1, 2, 0, -1, 1, -1];
+        program.extend_from_slice(&[1, -1, 2, 5, -1, 7, -1]);
+        program.extend_from_slice(&[0; 3000]);
+        let archive = projected_archive(
+            0,
+            &[("8", 800)],
+            &[NO_COMPONENT],
+            [None; 2],
+            |_| {},
+            &program,
+        );
+        let history =
+            body_state_with_inserted("f3d:Breps/BREP.body.smbh:asm-history#0", 5, vec![1]);
+
+        let derivation = resolved_derivation(&archive, &[BODY_SCOPE], &[history], None, None);
+
+        assert!(derivation.resolved_source.is_none());
+        assert!(derivation.recipe_search_exhausted);
     }
 
     #[test]

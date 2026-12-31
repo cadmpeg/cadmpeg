@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use crate::design::scope_histories::HistoryDraft;
+use cadmpeg_f3d_native::history_records::{AsmHistoricalCoedge, AsmHistoricalRelation};
 use cadmpeg_f3d_native::records::mesh::DesignOccurrenceKey;
 
 const STREAM: &str = "f3d:Design1/BulkStream.dat";
@@ -314,6 +315,56 @@ fn a_placement_at_the_foot_of_the_origin_gives_results_from_that_foot() {
 }
 
 #[test]
+fn a_comparison_of_solved_results_that_stops_at_its_work_limit_is_marked() {
+    // Every face shares one edge and every reference names all of them, so the
+    // admission test of that edge passes the comparison limit.
+    const FACES: i64 = 4100;
+    let mut topology = placed_box_corner();
+    let mut faces = Vec::new();
+    for ordinal in 0..FACES {
+        let face = 10_000 + ordinal;
+        faces.push(face);
+        topology.faces.push(face);
+        topology.face_loops.push(AsmHistoricalRelation {
+            owner_ref: face,
+            member_refs: vec![face + 10_000],
+        });
+        topology.loop_coedges.push(AsmHistoricalRelation {
+            owner_ref: face + 10_000,
+            member_refs: vec![face * 10],
+        });
+        topology.coedge_topology.push(AsmHistoricalCoedge {
+            coedge: face * 10,
+            owner_loop: face + 10_000,
+            edge: 100,
+            next: face * 10,
+            previous: face * 10,
+            radial_next: 0,
+        });
+    }
+    let reference = DesignRecipeReference {
+        candidate_faces: faces
+            .iter()
+            .map(|&face| cadmpeg_f3d_native::ids::brep_face_id(face))
+            .collect(),
+        ..recipe_ref("5", 600, 10)
+    };
+    let references = vec![reference; faces.len()];
+    let mut caches = SketchDerivationCaches::default();
+
+    let pick = pick_from_results(
+        ResultPickKind::Edge,
+        &ground_results(&[ALONG_X]),
+        &references,
+        &topology,
+        &mut caches,
+    );
+
+    assert_eq!(pick, ResultPick::Open);
+    assert!(caches.search_exhausted);
+}
+
+#[test]
 fn several_stated_sources_stay_candidates_beside_an_assumed_source() {
     let entering = SourceHit {
         history_index: 4,
@@ -611,7 +662,7 @@ fn derived_at(
 ) -> SketchDerivation {
     use cadmpeg_ir::math::Vector3;
     let locators = [Some(OWN_LOCATOR), Some(SOURCE_LOCATOR)];
-    let archive = projected_archive(0, names, contexts, locators, append);
+    let archive = projected_archive(0, names, contexts, locators, append, &[-1, -1]);
     let mut histories = [("body", 5), ("copy", 9)].map(|(blob, state)| {
         let id = format!("f3d:Breps/BREP.{blob}.smbh:asm-history#0");
         super::body_state_with_inserted(&id, state, vec![1])
