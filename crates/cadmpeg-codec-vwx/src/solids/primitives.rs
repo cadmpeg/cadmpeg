@@ -1410,6 +1410,6 @@ mod tests {
         let mut tris = Vec::new();
         let err = fan_triangulate(&ctx, &work, &ring, &positions, false, &mut tris);
         ctx.finish_session().expect("finish");
-        assert!(err.is_err());
+        assert!(matches!(err, Err(super::MeshError::Malformed(_))));
     }
 }
