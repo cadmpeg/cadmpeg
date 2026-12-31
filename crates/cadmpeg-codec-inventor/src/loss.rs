@@ -1469,6 +1469,7 @@ mod tests {
                 "property-set.stream-malformed",
                 "property-set.code-page-assumed",
                 "metadata.property-unmapped",
+                "metadata.property-conflict",
                 "metadata.header-controls-omitted",
                 "protein.appearance-absent",
                 "appearance.default-unresolved",

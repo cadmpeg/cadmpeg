@@ -333,6 +333,10 @@ mod tests {
                 "document.units-assumed",
             ),
             (
+                Shapr3dLossCode::DocumentUnitsUnreadable,
+                "document.units-unreadable",
+            ),
+            (
                 Shapr3dLossCode::FolderStructureNoncanonical,
                 "folder.noncanonical",
             ),

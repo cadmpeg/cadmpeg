@@ -4759,6 +4759,7 @@ mod tests {
                 "material.texture-ambiguous",
                 "material.guid-ambiguous",
                 "material.transparency-invalid",
+                "material.alpha-refused",
                 "material.face-appearance-ambiguous",
                 "material.face-appearance-unresolved",
                 "material.face-appearance-unread",

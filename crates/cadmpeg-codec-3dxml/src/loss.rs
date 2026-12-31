@@ -146,6 +146,10 @@ mod tests {
                 ThreeDxmlLossCode::TessellationLodOmitted,
                 "tessellation.lod-omitted",
             ),
+            (
+                ThreeDxmlLossCode::AppearanceAlphaRefused,
+                "appearance.alpha-refused",
+            ),
         ];
         assert_eq!(ThreeDxmlLossCode::ALL.len(), expected.len());
         let mut seen = BTreeSet::new();

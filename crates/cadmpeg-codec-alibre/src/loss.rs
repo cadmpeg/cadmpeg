@@ -419,6 +419,7 @@ mod tests {
                 "geometry.intersection-way-assumed",
                 "geometry.support-chart-unresolved",
                 "header.metadata-unresolved",
+                "metadata.records-disagree",
                 "header.scale-unverified",
                 "header.tolerance-unresolved",
                 "vertex.tolerance-unresolved",
