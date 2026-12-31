@@ -307,6 +307,15 @@ fn a_loss_names_an_annotation_only_where_the_document_holds_it() {
         tolerance_type_row("FLATNESS"),
     ];
     assert_eq!(annotations_named(&tolerance_part(&valueless), code), [None]);
+
+    let second_segment_alone = tolerance_part(&[
+        tolerance_type_row("POSITION"),
+        text_row("PTC_GTOL_2_TOL_STRING", b"\xe8\xe2\x8c\x800.3"),
+        text_row("PTC_GTOL_ALLAROUND_SYMBOL", b"a"),
+    ]);
+    assert_eq!(tolerances(&second_segment_alone).len(), 1);
+    let named = annotations_named(&second_segment_alone, CreoLossCode::PmiRecordUnresolved);
+    assert_eq!(named, [None, None]);
 }
 
 #[test]

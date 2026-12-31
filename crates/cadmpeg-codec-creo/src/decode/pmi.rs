@@ -425,7 +425,7 @@ fn transfer_tolerances(
             );
         }
         if tolerance.invalid_decoration && !semantics.is_empty() {
-            unresolved.push(pmi_record(&first_key));
+            unresolved.push((pmi_record(&first_key), String::new()));
         }
         for (field, suffix, role) in [
             (
@@ -485,7 +485,9 @@ fn transfer_tolerances(
         }
     }
     ir.model.pmi.sort_unstable_by(|a, b| a.id.cmp(&b.id));
-    losses.extend(CreoLossCode::PmiRecordUnresolved.notes_about(
+    losses.extend(annotation_notes(
+        ir,
+        CreoLossCode::PmiRecordUnresolved,
         "Transferred geometric tolerances have an unread value or decoration attribute",
         &unresolved,
     ));
