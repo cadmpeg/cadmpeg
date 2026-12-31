@@ -334,7 +334,6 @@ fn record_ids(ir: &CadIr) -> BTreeSet<String> {
 fn identities(ir: &CadIr) -> BTreeSet<&str> {
     ir.geometry
         .identities()
-        .into_iter()
         .chain(
             ir.model
                 .product_definitions

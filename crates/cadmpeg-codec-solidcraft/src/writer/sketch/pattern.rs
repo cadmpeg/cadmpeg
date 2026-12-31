@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Map a complete indexed grid or turn to the copy relations used on rebuild.
 
-use super::super::expr::{parts_copies, pitch_total, turn_degrees};
+use super::super::expr::{parts_copies, pitch_total, positive_extent, turn_degrees};
 use super::{
     indexed_point, point_id, push_named, refuse, scalar, unit_direction, weld, Construct,
     EntityIndices, SketchEntityMap, POINT_AGREEMENT_MM,
@@ -233,11 +233,14 @@ fn layout(
                     expressions[format!("count{suffix}")] = json!(name);
                 }
                 let (mut step, parameter) = dimension(ctx, length, Length::get, " mm")?;
-                if !parts_copies(Some(n), step) || (span && step <= 0.0) {
+                if !parts_copies(Some(n), step) {
                     return Err(refuse("invalid pattern distance"));
                 }
+                let mut reversed = reversed;
                 if span {
-                    let extent = parameter.unwrap_or_else(|| format!("{step} mm"));
+                    let extent = positive_extent(step, parameter);
+                    reversed ^= step < 0.0;
+                    step = step.abs();
                     kind[format!("row{suffix}")] = json!({"distance":COUNT_EXTENT,"extent":extent});
                     step = if n == 1 { 0.0 } else { step / f64::from(n - 1) };
                 } else if let Some(name) = parameter {
