@@ -431,8 +431,9 @@ fn map_polyline_pface(
             Some(cadmpeg_ir::math::Point3::new(p[0], p[1], p[2]))
         }));
         local.clear();
-        let _ =
-            cadmpeg_tessellate::polygon(&pts, cadmpeg_tessellate::POLYGON_EAR_LIMIT, &mut local);
+        if !cadmpeg_tessellate::polygon(&pts, cadmpeg_tessellate::POLYGON_EAR_LIMIT, &mut local) {
+            bump_count(&mut ctx.counts.mesh_invalid_indices);
+        }
         for [a, b, c] in local.iter().copied() {
             let (t0, t1, t2) = (ring[a].0, ring[b].0, ring[c].0);
             if t0 != t1 && t1 != t2 && t2 != t0 {

@@ -515,9 +515,7 @@ pub(crate) fn emit_mesh_85(
         pos = pos.checked_add(4).ok_or("offset overflow")?;
     }
     let mut triangles = Vec::new();
-    let mut pts = Vec::new();
-    let mut local = Vec::new();
-    let mut approximated = 0_usize;
+    let mut scratch = TriangulateScratch::default();
     for _ in 0..nf {
         let count = usize::try_from(View::u32_le_at(raw, pos).ok_or("bad face count")?)
             .map_err(|_| "face count overflow")?;
@@ -537,15 +535,13 @@ pub(crate) fn emit_mesh_85(
             slice,
             &positions,
             mirrored,
-            &mut pts,
-            &mut local,
-            &mut approximated,
+            &mut scratch,
             &mut triangles,
         )?;
     }
     Ok((
         push_tessellation(scope, positions, triangles, tessellations)?,
-        approximated,
+        scratch.approximated,
     ))
 }
 
@@ -597,9 +593,7 @@ pub(crate) fn emit_mesh_40_41(
     }
 
     let mut triangles = Vec::new();
-    let mut pts = Vec::new();
-    let mut local = Vec::new();
-    let mut approximated = 0_usize;
+    let mut scratch = TriangulateScratch::default();
     for raw41 in faces41 {
         let (cnt_off, idx_off) = if is_v195_or_199 {
             (
@@ -637,29 +631,31 @@ pub(crate) fn emit_mesh_40_41(
             &ring,
             &positions,
             mirrored,
-            &mut pts,
-            &mut local,
-            &mut approximated,
+            &mut scratch,
             &mut triangles,
         )?;
     }
 
     Ok((
         push_tessellation(scope, positions, triangles, tessellations)?,
-        approximated,
+        scratch.approximated,
     ))
 }
 
-#[expect(clippy::too_many_arguments)]
+#[derive(Default)]
+struct TriangulateScratch {
+    pts: Vec<Point3>,
+    local: Vec<[usize; 3]>,
+    approximated: usize,
+}
+
 fn triangulate_face(
     ctx: &DecodeContext<'_>,
     work: &WorkBudget,
     raw_one_based: &[u32],
     positions: &[Point3],
     mirrored: bool,
-    pts: &mut Vec<Point3>,
-    local: &mut Vec<[usize; 3]>,
-    approximated: &mut usize,
+    scratch: &mut TriangulateScratch,
     out: &mut Vec<[u32; 3]>,
 ) -> Result<(), MeshError> {
     let vertex_count = positions.len();
@@ -685,21 +681,25 @@ fn triangulate_face(
     }
     let tri_count = ring.len().checked_sub(2).ok_or("ring underflow")?;
     ctx.charge_entities(u64_from_index(tri_count), "admit vwx mesh triangles")?;
-    pts.clear();
-    pts.extend(
+    scratch.pts.clear();
+    scratch.pts.extend(
         ring.iter()
             .filter_map(|&idx| positions.get(usize::try_from(idx).ok()?).copied()),
     );
-    local.clear();
-    if pts.len() != ring.len() {
+    scratch.local.clear();
+    if scratch.pts.len() != ring.len() {
         return Err("face polygon vertex lookup failed".into());
     }
-    if !cadmpeg_tessellate::polygon(pts, cadmpeg_tessellate::POLYGON_EAR_LIMIT, local) {
-        if let Some(next) = approximated.checked_add(1) {
-            *approximated = next;
+    if !cadmpeg_tessellate::polygon(
+        &scratch.pts,
+        cadmpeg_tessellate::POLYGON_EAR_LIMIT,
+        &mut scratch.local,
+    ) {
+        if let Some(next) = scratch.approximated.checked_add(1) {
+            scratch.approximated = next;
         }
     }
-    for [a, b, c] in local.iter().copied() {
+    for [a, b, c] in scratch.local.iter().copied() {
         let (v0, v1, v2) = (ring[a], ring[b], ring[c]);
         if v0 != v1 && v1 != v2 && v2 != v0 {
             if mirrored {
@@ -1391,7 +1391,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::triangulate_face;
+    use super::{triangulate_face, TriangulateScratch};
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, WorkBudget};
     use cadmpeg_ir::math::Point3;
 
@@ -1411,23 +1411,19 @@ mod tests {
             DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).expect("context");
         let work = WorkBudget::new(1024);
         let mut tris = Vec::new();
-        let mut pts = Vec::new();
-        let mut local = Vec::new();
-        let mut approximated = 0;
+        let mut scratch = TriangulateScratch::default();
         triangulate_face(
             &ctx,
             &work,
             &ring,
             &positions,
             false,
-            &mut pts,
-            &mut local,
-            &mut approximated,
+            &mut scratch,
             &mut tris,
         )
         .expect("triangulate");
         ctx.finish_session().expect("finish");
-        assert_eq!(approximated, 0);
+        assert_eq!(scratch.approximated, 0);
         assert_eq!(tris.len(), 4);
         let mut area = 0.0_f64;
         for [a, b, c] in tris {
@@ -1457,18 +1453,14 @@ mod tests {
             DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).expect("context");
         let work = WorkBudget::new(1024);
         let mut tris = Vec::new();
-        let mut pts = Vec::new();
-        let mut local = Vec::new();
-        let mut approximated = 0;
+        let mut scratch = TriangulateScratch::default();
         triangulate_face(
             &ctx,
             &work,
             &[1, 2, 3, 4],
             &positions,
             false,
-            &mut pts,
-            &mut local,
-            &mut approximated,
+            &mut scratch,
             &mut tris,
         )
         .expect("bowtie keeps fan triangles");
@@ -1478,14 +1470,12 @@ mod tests {
             &[5, 6, 7],
             &positions,
             false,
-            &mut pts,
-            &mut local,
-            &mut approximated,
+            &mut scratch,
             &mut tris,
         )
         .expect("good triangle kept");
         ctx.finish_session().expect("finish");
-        assert_eq!(approximated, 1);
+        assert_eq!(scratch.approximated, 1);
         assert_eq!(tris.len(), 3);
     }
 }

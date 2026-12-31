@@ -28,7 +28,7 @@ use super::parameter::Parameter;
 use super::section::Section;
 use super::sketch_ids::sketch_feature_id;
 use super::sketch_transfer::constraints::reconcile_constraint_parameter_reference;
-use crate::uniqueness::exactly_one;
+use cadmpeg_core::decode::exactly_one;
 
 /// The stored record that a carrier comes from.
 const EPS_CARRIER_AGREEMENT: f64 = 1.0e-9;
@@ -1189,6 +1189,14 @@ impl SourceUnitCarriers {
         }))?;
         Some(self.curve_geometry(curve))
     }
+}
+
+/// Index all visible faces by their numeric identity; repeated IDs map to `None`.
+pub(super) fn visible_face_index(ir: &CadIr) -> BTreeMap<u32, Option<&Face>> {
+    cadmpeg_core::decode::unique_btree_index(ir.geometry.faces.iter().filter_map(|face| {
+        let number = crate::identity::numbered_identity(face.id.as_str(), "creo:visibgeom:face#")?;
+        Some((number, face))
+    }))
 }
 
 /// The only visible face `number`.

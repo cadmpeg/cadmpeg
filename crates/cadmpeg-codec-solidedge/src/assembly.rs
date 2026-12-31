@@ -40,10 +40,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::container::{Container, OrderedKind};
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::ids::ContainerId;
-use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::scope::OccurrenceDesign;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{Identity, IdentityKey, OccurrenceId, ProductDefinitionId};
@@ -448,16 +446,12 @@ fn unicode_path(bytes: &[u8], at: usize) -> Option<(NonBlankString, usize)> {
         base.checked_add(file_moniker_extension::SIZE)?,
     )?)
     .ok()?;
-    let (raw, end) = crate::counted_rows(
-        bytes,
-        base.checked_add(file_moniker_extension::PATH_BYTES)?,
-        base.checked_add(file_moniker_extension::LEN)?,
-        1,
-    )?;
-    if size != raw.len().checked_add(EXTENSION_FIXED)? {
+    let count_at = base.checked_add(file_moniker_extension::PATH_BYTES)?;
+    let start = base.checked_add(file_moniker_extension::LEN)?;
+    let (text, end) = crate::counted_utf16_bytes(bytes, count_at, start)?;
+    if size != end.checked_sub(start)?.checked_add(EXTENSION_FIXED)? {
         return None;
     }
-    let text = cadmpeg_core::decode::utf16le(raw)?;
     let text = text.trim_end_matches('\0');
     if text.contains('\0') {
         return None;
@@ -499,20 +493,7 @@ pub(super) fn push_timeline_container(
         &cadmpeg_ir::identity_namespace!("solidedge", "model", "container"),
         key,
     ));
-    ir.design.containers.push(Container::Ordered {
-        id: id.clone(),
-        name: None,
-        kind: OrderedKind::Timeline,
-        members: features
-            .iter()
-            .map(|feature| Member::Feature(feature.id.clone()))
-            .collect(),
-        folders: Vec::new(),
-        rollback: None,
-        placement: None,
-    });
-    ir.scope_entry(root).roots.push(id);
-    ir.design.features.extend(features);
+    ir.add_scope_timeline(root, id, features, Vec::new(), None);
 }
 
 /// The offset after the words and the placement block that follow the head of
@@ -892,6 +873,19 @@ pub(crate) fn project(
         .into_iter()
         .map(|(_, occurrence)| occurrence)
         .collect();
+    let external_docs: BTreeSet<&ProductDefinitionId> = occurrences
+        .iter()
+        .map(|occurrence| &occurrence.prototype)
+        .collect();
+    let occurrence_count = occurrences.len();
+    losses.push(
+        SolidEdgeLossCode::AssemblyComponentsExternal
+            .note(format!(
+                "{occurrence_count} occurrence(s) reference {} external document(s) that are not opened",
+                external_docs.len()
+            ))
+            .with_count(cadmpeg_core::decode::u64_from_index(occurrence_count)),
+    );
     if let Some(owner) = ir
         .model
         .product_definitions

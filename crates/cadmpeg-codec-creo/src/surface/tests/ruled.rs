@@ -157,3 +157,16 @@ fn half_turn_end_bound_assumption_has_its_own_loss_only_on_the_inferred_path() {
         }
     }
 }
+
+#[test]
+fn decode_ruled_arc_z_body_ignores_e0_in_scalar_tail_before_first_close() {
+    let row = surface_row(7, false, &[Rail::lower_line(1), Rail::upper_arc()]);
+    // Insert a prefix containing a scalar tail byte 0xe0 before the first 0xe3 close.
+    let mut body = vec![0x46, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xe0, 0xe3];
+    body.extend_from_slice(&row[6..]);
+    let cache = crate::scalar::ScalarCache::default();
+    assert!(
+        crate::surface::ruled_arc_z::decode_ruled_arc_z_body(&body, &cache).is_some(),
+        "0xe0 scalar tail byte before first 0xe3 must not trigger named-record bailout"
+    );
+}

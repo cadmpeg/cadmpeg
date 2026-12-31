@@ -735,7 +735,10 @@ fn ear_clip_polygon(verts: &[ShadedVertex], polygon: &[usize]) -> Vec<[usize; 3]
         })
         .collect();
     let mut local: Vec<[usize; 3]> = Vec::new();
-    let _ = cadmpeg_tessellate::polygon(&ring, cadmpeg_tessellate::POLYGON_EAR_LIMIT, &mut local);
+    // Keeps the fallback fan triangles appended by `polygon` when a ring self-intersects.
+    if !cadmpeg_tessellate::polygon(&ring, cadmpeg_tessellate::POLYGON_EAR_LIMIT, &mut local) {
+        // Fan triangles already appended to `local`.
+    }
     local
         .into_iter()
         .map(|[a, b, c]| [polygon[a], polygon[b], polygon[c]])

@@ -55,11 +55,12 @@ pub use scratch::ScratchContext;
 pub use spool::Spool;
 pub use transaction::{DecodeCheckpoint, DecodeSpaceRebinding, DecodeTrace, Rollback};
 pub use unique::{
-    extend_unique, insert_unique, insert_unique_with, repeated_keys, unique_btree_index,
-    unique_entries, unique_index, unique_keys, UniqueTable,
+    exactly_one, extend_unique, insert_unique, insert_unique_with, repeated_keys,
+    unique_btree_index, unique_entries, unique_index, unique_keys, UniqueTable,
 };
 pub use utf16::{
-    utf16le, utf16le_checked, utf16le_lossy, utf16le_lossy_text, utf16le_text, utf16le_units,
+    utf16le, utf16le_checked, utf16le_counted, utf16le_lossy, utf16le_lossy_text, utf16le_text,
+    utf16le_units,
 };
 pub use view::{
     bounded_count, bounded_len, id_from_index, index_from_u32, index_from_u64, u64_from_index,

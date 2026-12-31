@@ -1904,8 +1904,10 @@ fn triangulate_indexed_face(
             .map(|&p| cadmpeg_ir::math::Point3::new(p[0], p[1], p[2]))
             .collect();
         let mut local: Vec<[usize; 3]> = Vec::new();
-        let _ =
-            cadmpeg_tessellate::polygon(&ring, cadmpeg_tessellate::POLYGON_EAR_LIMIT, &mut local);
+        // Keeps the fallback fan triangles appended by `polygon` when a ring self-intersects.
+        if !cadmpeg_tessellate::polygon(&ring, cadmpeg_tessellate::POLYGON_EAR_LIMIT, &mut local) {
+            // Fan triangles already appended to `local`.
+        }
         for [a, b, c] in local {
             let i0 = u32::try_from(outer_clean[a]).map_err(|_| "vertex index overflow")?;
             let i1 = u32::try_from(outer_clean[b]).map_err(|_| "vertex index overflow")?;

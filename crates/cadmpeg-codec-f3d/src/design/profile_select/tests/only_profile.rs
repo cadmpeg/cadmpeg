@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The only profile of a spatial sketch and the curves that a selection names.
 
-use std::collections::HashMap;
+use crate::design::scope_histories::ScopeHistories;
 
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::{
@@ -98,7 +98,7 @@ fn spatial_extrude_member_outside_the_only_profile_selects_nothing() {
         )
         .unwrap();
         let profile_work = ProfileGeometryWork::new();
-        let scope_histories = HashMap::new();
+        let scope_histories = ScopeHistories::default();
         let resolution = ExtrudeProfileResolution {
             entities: &[],
             spatial_sketches: &[],

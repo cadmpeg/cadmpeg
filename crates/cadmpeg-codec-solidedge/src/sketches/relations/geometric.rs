@@ -920,23 +920,21 @@ fn project_proxy_offset(rctx: &mut RelationCtx<'_, '_>, raw_pairs: &[(u32, u32)]
     };
     if distances
         .iter()
-        .any(|&d| !d.is_finite() || (d - first).abs() > EPS_OFFSET_MM)
+        .any(|&d| !d.is_finite() || (d.abs() - first.abs()).abs() > EPS_OFFSET_MM)
     {
-        if distances
-            .iter()
-            .all(|&d| d.is_finite() && (d.abs() - first.abs()).abs() <= EPS_OFFSET_MM)
-        {
-            return MemberOutcome::Unread("offset pairs have conflicting signed directions");
-        }
         return MemberOutcome::Disagrees("offset pairs have unequal distances");
     }
     if first.abs() <= EPS_OFFSET_MM {
         return MemberOutcome::Unread("offset pair endpoints do not match");
     }
-    let Some(length) = Length::new(first) else {
-        return MemberOutcome::Unread("invalid offset distance");
-    };
-    for (id_d, _, projected, _) in entries {
+    let mut lengths = Vec::with_capacity(distances.len());
+    for dist in distances {
+        let Some(length) = Length::new(dist) else {
+            return MemberOutcome::Unread("invalid offset distance");
+        };
+        lengths.push(length);
+    }
+    for ((id_d, _, projected, _), length) in entries.into_iter().zip(lengths) {
         rctx.out.derived.insert(
             id_d,
             Derivation::new(
@@ -1038,21 +1036,44 @@ fn project_offset(
     let Some(&first) = distances.first() else {
         return Ok(MemberOutcome::Unread("unexpected record length"));
     };
-    if distances
+    let same_sign = distances
         .iter()
-        .any(|&d| !d.is_finite() || (d - first).abs() > EPS_OFFSET_MM)
-    {
-        if distances
+        .all(|&d| d.is_finite() && (d - first).abs() <= EPS_OFFSET_MM);
+    if !same_sign {
+        if !distances
             .iter()
             .all(|&d| d.is_finite() && (d.abs() - first.abs()).abs() <= EPS_OFFSET_MM)
         {
-            return Ok(MemberOutcome::Unread(
-                "offset pairs have conflicting signed directions",
+            return Ok(MemberOutcome::Disagrees(
+                "offset pairs have unequal distances",
             ));
         }
-        return Ok(MemberOutcome::Disagrees(
-            "offset pairs have unequal distances",
-        ));
+        let Some(primary) = Length::new(first) else {
+            return Ok(MemberOutcome::Unread("invalid offset distance"));
+        };
+        let Some(opposite) = Length::new(-first) else {
+            return Ok(MemberOutcome::Unread("invalid offset distance"));
+        };
+        let mut aligned = Vec::new();
+        let mut reversed = Vec::new();
+        for (pair, &dist) in pairs.into_iter().zip(&distances) {
+            if (dist - first).abs() <= EPS_OFFSET_MM {
+                aligned.push(pair);
+            } else {
+                reversed.push(pair);
+            }
+        }
+        for (idx, group, length) in [(0_u32, aligned, primary), (1_u32, reversed, opposite)] {
+            rctx.emit(
+                constraint_id_indexed(rctx.source_profile, object.id, idx),
+                "project Solid Edge sketch offset constraint",
+                SketchRelation::Offset(SketchOffset {
+                    pairs: group,
+                    ..SketchOffset::new(Dimension::Literal(length))
+                }),
+            )?;
+        }
+        return Ok(MemberOutcome::Emitted);
     }
     let Some(length) = Length::new(first) else {
         return Ok(MemberOutcome::Unread("invalid offset distance"));
