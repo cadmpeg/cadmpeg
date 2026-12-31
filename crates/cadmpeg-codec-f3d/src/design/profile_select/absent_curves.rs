@@ -1043,6 +1043,7 @@ fn area_beside(
     }
 }
 
+// resource-cap: MAX_CUT_CHOICES = 4
 /// The largest number of places for the lost curves of one region. A region with
 /// more keeps its native profile.
 const MAX_CUT_CHOICES: usize = 256;
@@ -1050,9 +1051,9 @@ const MAX_CUT_CHOICES: usize = 256;
 /// The one area that the rings of `region` enclose when each lost curve ran
 /// along one held curve of its ring and cut it at one or both of its ends.
 ///
-/// The curve has one piece less today for each of these cuts. Its entries name
-/// the pieces on both sides of a cut, or none of them, so they name whole pieces
-/// of today. `None` when no place of the lost curves closes the rings, or when
+/// The curve has one piece less today for each of these cuts. The lost curve lay
+/// on the ring with its whole length, so the entries of the other curve name the
+/// pieces on both sides of each cut. `None` when no place of the lost curves closes the rings, or when
 /// two areas are found.
 fn area_without_cuts(
     region: &StoredRegion,
@@ -1116,6 +1117,13 @@ fn area_of_one_place(
                     resolution.profile_work,
                 )
             });
+        let names = names
+            .into_iter()
+            .filter(|name| {
+                let entries = kept.iter().filter(|entry| entry.identity() == *name);
+                !has_counts(entries.copied(), today.as_deref(), held) || today.is_none()
+            })
+            .collect::<Vec<_>>();
         counts.push(today);
         for entry in lost {
             if entry.piece != [1, 1] {
@@ -1133,6 +1141,7 @@ fn area_of_one_place(
         .filter(|count| *count <= MAX_CUT_CHOICES);
     let work = resolution.profile_work;
     let Some(count) = count else {
+        work.note(ProfileNotes::ARRANGEMENT_SKIPPED);
         return Ok(None);
     };
     if !work.charge_walks(count.checked_mul(resolution.entities.len())) {
@@ -1165,7 +1174,7 @@ fn area_of_one_place(
                 loops
                     .iter()
                     .zip(&counts)
-                    .all(|(stored, counts)| have_counts(stored, counts.as_deref(), held))
+                    .all(|(stored, counts)| has_counts(&stored.entries, counts.as_deref(), held))
             });
         let Some(rings) = loops.and_then(|loops| rings(&loops, |entry| held.entity(entry))) else {
             continue;
@@ -1182,19 +1191,19 @@ fn area_of_one_place(
     Ok(found)
 }
 
-/// Whether each entry of `stored` counts the pieces of its curve in `counts`,
-/// which has none for a ring with a curve that is not read.
-fn have_counts(
-    stored: &Loop,
-    counts: Option<&[(SketchEntityId, u32)]>,
+/// Whether each entry counts the pieces of its curve in `counts`, which is
+/// `None` for a ring with a curve that is not read.
+fn has_counts<'a>(
+    entries: impl IntoIterator<Item = &'a Entry>,
+    counts: Option<&[(SketchEntityId, [u32; 3])]>,
     held: &HeldCurves<'_>,
 ) -> bool {
     counts.is_none_or(|counts| {
-        stored.entries.iter().all(|entry| {
+        entries.into_iter().all(|entry| {
             held.entity(entry).is_some_and(|curve| {
                 counts
                     .iter()
-                    .any(|(id, count)| *id == curve && *count == entry.piece[1])
+                    .any(|(id, counts)| *id == curve && counts.contains(&entry.piece[1]))
             })
         })
     })
@@ -1228,9 +1237,8 @@ fn without_cuts(
 }
 
 /// The entries of one curve that has `cuts` pieces less than they count. The
-/// entries name one run of pieces in one direction. `None` when a cut that is
-/// gone lies between a named and another piece, or when the run can end at two
-/// pieces of today.
+/// entries name one run of pieces in one direction, and the cuts lie inside
+/// this run.
 fn joined_pieces(entries: &[Entry], cuts: u32) -> Option<Vec<Entry>> {
     let first = entries.first()?;
     let [_, count] = first.piece;
@@ -1244,33 +1252,14 @@ fn joined_pieces(entries: &[Entry], cuts: u32) -> Option<Vec<Entry>> {
         && entries
             .iter()
             .all(|entry| entry.piece[1] == count && entry.reversed == first.reversed);
-    let today = count.checked_sub(cuts).filter(|today| *today >= 1)?;
-    if !is_run || start < 1 || end > count {
-        return None;
-    }
-    let (before, after) = (start.checked_sub(1)?, count.checked_sub(end)?);
-    let named = u32::try_from(ordinals.len()).ok()?;
-    let mut found = None;
-    // A side with pieces keeps at least one, and so does the run.
-    for before in before.min(1)..=before {
-        for after in after.min(1)..=after {
-            let run = today
-                .checked_sub(before)
-                .and_then(|rest| rest.checked_sub(after))
-                .filter(|run| *run >= 1 && *run <= named);
-            if let Some(run) = run {
-                if found.replace((before, run)).is_some() {
-                    return None;
-                }
-            }
-        }
-    }
-    let (before, run) = found?;
-    let from = before.checked_add(1)?;
+    let end = end
+        .checked_sub(cuts)
+        .filter(|end| is_run && *end >= start)?;
+    let count = count.checked_sub(cuts)?;
     Some(
-        (from..=before.checked_add(run)?)
+        (start..=end)
             .map(|ordinal| Entry {
-                piece: [ordinal, today],
+                piece: [ordinal, count],
                 ..first.clone()
             })
             .collect(),

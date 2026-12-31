@@ -109,6 +109,69 @@ fn a_lost_side_that_cut_two_curves_keeps_the_native_profile() {
     }
 }
 
+/// The chord cut the arc between a piece of the ring and one off it, and it was
+/// a side of the picked area.
+#[test]
+fn a_lost_chord_of_an_arc_keeps_the_native_profile() {
+    let ring = [
+        (BOTTOM, false, [1, 1]),
+        (TOP, false, [1, 3]),
+        (SECOND, false, [1, 1]),
+        (RIGHT, false, [1, 1]),
+    ];
+    let bind_arc = |form, later: &[Segment]| {
+        let sides: [Segment; 2] = [
+            (BOTTOM, (0.0, 0.0), (10.0, 0.0)),
+            (RIGHT, (0.0, 10.0), (0.0, 0.0)),
+        ];
+        bind(Case {
+            form,
+            segments: &[&sides[..], later].concat(),
+            arcs: &[(TOP, (0.0, 0.0), 10.0, [0.0, PI])],
+            loops: &[(true, &ring)],
+            tracked: Vec::new(),
+            profile: &[],
+            ..Case::default()
+        })
+    };
+    for form in [Form::Nested, Form::CurveSelection] {
+        bind_arc(form, &[]).assert_native();
+        bind_arc(form, &[(CUT, (6.0, 8.0), (0.0, 10.0))])
+            .assert_assumed("later curves {121}", "{118}");
+    }
+}
+
+/// Two lost sides cut the lower right corner off, and the sides beside them run
+/// past it.
+#[test]
+fn two_lost_sides_at_a_corner_keep_the_native_profile() {
+    let segments: [Segment; 4] = [
+        (BOTTOM, (0.0, 0.0), (30.0, 0.0)),
+        (RIGHT, (20.0, -5.0), (20.0, 10.0)),
+        (TOP, (20.0, 10.0), (0.0, 10.0)),
+        (LEFT, (0.0, 10.0), (0.0, 0.0)),
+    ];
+    let ring = [
+        (BOTTOM, false, [1, 3]),
+        (SECOND, false, [1, 1]),
+        (CUT, false, [1, 1]),
+        (RIGHT, false, [3, 3]),
+        (TOP, false, [1, 1]),
+        (LEFT, false, [1, 1]),
+    ];
+    for form in [Form::Nested, Form::CurveSelection] {
+        bind(Case {
+            form,
+            segments: &segments,
+            loops: &[(true, &ring)],
+            tracked: Vec::new(),
+            profile: &[],
+            ..Case::default()
+        })
+        .assert_native();
+    }
+}
+
 /// Two lost curves cut the lower side one after the other, or one of them cut
 /// the upper side.
 #[test]

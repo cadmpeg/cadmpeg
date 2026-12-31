@@ -556,14 +556,14 @@ pub(in crate::design) fn members_of_whole_curves(
     Some(members)
 }
 
-/// The number of pieces into which the curves of `ring` cut each other. `None`
-/// when a curve is not read.
+/// The number of pieces into which the curves of `ring` cut each other, by their
+/// crossings, by near ends, and by contacts. `None` when a curve is not read.
 pub(in crate::design) fn piece_counts(
     ring: &[(SketchEntityUse, [u32; 2])],
     entities: &[SketchEntity],
     tolerance: f64,
     work: &ProfileGeometryWork,
-) -> Option<Vec<(SketchEntityId, u32)>> {
+) -> Option<Vec<(SketchEntityId, [u32; 3])>> {
     if !ring
         .len()
         .checked_mul(ring.len())
@@ -577,11 +577,14 @@ pub(in crate::design) fn piece_counts(
         .iter()
         .enumerate()
         .map(|(index, (curve, _))| {
-            let partition = pieces_among(&curves, index, Cuts::Crossings, tolerance)?;
-            Some((
-                curve.id().clone(),
-                u32::try_from(partition.ranges.len()).ok()?,
-            ))
+            let count = |kind| {
+                let partition = pieces_among(&curves, index, kind, tolerance)?;
+                u32::try_from(partition.ranges.len()).ok()
+            };
+            let crossings = count(Cuts::Crossings)?;
+            let [near, contacts] =
+                [Cuts::Near, Cuts::Contacts].map(|kind| count(kind).unwrap_or(crossings));
+            Some((curve.id().clone(), [crossings, near, contacts]))
         })
         .collect()
 }
