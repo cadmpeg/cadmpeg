@@ -298,8 +298,14 @@ fn a_material_or_hidden_name_that_finds_no_body_is_reported() {
                 .any(|loss| loss.code.to_string() == code),
             "{section}"
         );
+        // The material names stay in the document record.
+        let record = match section {
+            "materials" => "document.json",
+            section => section,
+        };
         assert!(
-            !super::unread_content::marks(&result, section).is_empty(),
+            super::unread_content::marks(&result, record)
+                .contains(&cadmpeg_ir::unknown::ArenaClass::Model),
             "{section}"
         );
     }

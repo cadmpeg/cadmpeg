@@ -201,8 +201,9 @@ impl NurbsSurfaceRecord {
                 (points, weights)
             }
             NurbsPoleGrid::Rational { rows } => {
-                let mut points = Vec::with_capacity(u_count * v_count);
-                let mut weights = Vec::with_capacity(u_count * v_count);
+                let count = u_count.checked_mul(v_count)?;
+                let mut points = Vec::with_capacity(count);
+                let mut weights = Vec::with_capacity(count);
                 for pole in rows.iter().flatten() {
                     let weight = pole.weight.get();
                     if weight <= 0.0 {
@@ -216,8 +217,8 @@ impl NurbsSurfaceRecord {
         };
         let form = |periodic: bool| if periodic { Form::Periodic } else { Form::Open };
         Some(Self {
-            u_order: usize::try_from(nurbs.u_degree()).ok()? + 1,
-            v_order: usize::try_from(nurbs.v_degree()).ok()? + 1,
+            u_order: usize::try_from(nurbs.u_degree()).ok()?.checked_add(1)?,
+            v_order: usize::try_from(nurbs.v_degree()).ok()?.checked_add(1)?,
             u_count,
             v_count,
             u_form: form(nurbs.u_periodic()),

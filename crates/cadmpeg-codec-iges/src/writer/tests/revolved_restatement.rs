@@ -1942,12 +1942,14 @@ fn a_restated_support_gives_its_new_curves_ids_that_no_curve_has() {
             .expect("the curves are stated");
         let mut stated = stated.into_owned();
         let first = restate(&stated);
-        let Some(made) = first
-            .geometry
-            .pcurves
-            .iter()
-            .find(|pcurve| pcurve.id.as_str().starts_with("iges:writer:pcurve#"))
-        else {
+        let Some(made) = first.geometry.pcurves.iter().find(|pcurve| {
+            pcurve.id.as_str().starts_with("iges:writer:pcurve#")
+                && stated
+                    .geometry
+                    .pcurves
+                    .iter()
+                    .all(|old| old.id != pcurve.id)
+        }) else {
             continue;
         };
         checked += 1;

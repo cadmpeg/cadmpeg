@@ -170,7 +170,12 @@ fn a_curve_on_a_sum_surface_keeps_the_parameter_of_its_edge() {
                 .expect("a curve point")
                 .get();
             let gap = on_surface.distance(on_edge);
-            assert!(gap < 1.0e-6, "{gap} mm at {parameter} on {}", coedge.id);
+            assert!(
+                gap < 1.0e-6,
+                "{gap} mm at {parameter} on {}: {uv:?} gives {on_surface:?}, the edge {on_edge:?}, {:?}",
+                coedge.id,
+                pcurve.geometry
+            );
         }
         checked += 1;
     }

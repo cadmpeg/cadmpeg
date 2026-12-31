@@ -931,14 +931,14 @@ fn restated_support(
             for mut image in loop_images.images {
                 let source = image.id.clone();
                 if let Some(piece) = image.piece {
-                    image.id = super::covered_uses::copy_id(
+                    super::covered_uses::copy_id(
                         &source,
                         &format!("{face_key}/{piece}/"),
                         &index.records,
                         &mut made,
                     )?
                     .as_str()
-                    .to_owned();
+                    .clone_into(&mut image.id);
                 }
                 if chain.len() < loop_images.chain {
                     chain.push((image.id.clone(), image.traversed_ends(), image.turned));

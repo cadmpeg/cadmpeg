@@ -172,11 +172,16 @@ pub(crate) fn decode_source<'a>(
                     losses
                 }
             };
+            unread.document = history.unread;
             for (section, loss) in looks {
-                unread.sections.insert(section, ArenaClass::Model);
+                // A section with no record of its own stays in the document.
+                if SECTION_RECORDS.contains(&section) {
+                    unread.sections.insert(section, ArenaClass::Model);
+                } else {
+                    unread.document.insert(ArenaClass::Model);
+                }
                 losses.push(loss);
             }
-            unread.document = history.unread;
             if decodes_history {
                 crate::cache::name_final_faces(&mut ir, &final_face_names, &history.face_names);
             }
