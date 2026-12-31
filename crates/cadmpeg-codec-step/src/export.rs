@@ -2009,14 +2009,14 @@ impl<'a> Builder<'a> {
             &self.tables,
             cadmpeg_ir::eval::admission::EvaluationAdmission::Write(self.context),
         )?;
+        self.tables.collapsed_curveless_coedges = self
+            .tables
+            .collapsed_curveless_coedges_parallel(self.context, workers, &support_feet)?;
         self.tables.implicit_outer_bounds =
             self.implicit_outer_bounds_parallel(workers, &support_feet)?;
         self.tables.seam_rings =
             self.tables
                 .seam_rings_parallel(self.context, workers, &support_feet)?;
-        self.tables.collapsed_curveless_coedges = self
-            .tables
-            .collapsed_curveless_coedges_parallel(self.context, workers, &support_feet)?;
         self.tables.zero_area_faces = self.tables.find_zero_area_faces();
         self.tables.turned_spheres = sphere_frame::turned_spheres(&self.tables);
         Ok(())

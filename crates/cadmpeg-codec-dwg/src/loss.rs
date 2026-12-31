@@ -43,6 +43,7 @@ pub(crate) enum DwgLossCode {
     MlineFillNotTransferred,
     WipeoutMaskNotTransferred,
     MeshSubdFallbackToTessellation,
+    MeshFaceCutApproximated,
     MeshSubentOverridesNotTransferred,
     ColorBookUnresolved,
     HatchFillNotTransferred,
@@ -155,6 +156,9 @@ impl DwgLossCode {
             ),
             Self::MeshSubdFallbackToTessellation => {
                 ("mesh.subd-fallback", LossTaxonomy::SubdOmitted)
+            }
+            Self::MeshFaceCutApproximated => {
+                ("mesh.face-cut-approximated", LossTaxonomy::DecodeDiagnostic)
             }
             Self::MeshSubentOverridesNotTransferred => (
                 "mesh.subent-overrides-not-transferred",
@@ -284,6 +288,10 @@ mod tests {
             (
                 DwgLossCode::MeshSubdFallbackToTessellation,
                 "mesh.subd-fallback",
+            ),
+            (
+                DwgLossCode::MeshFaceCutApproximated,
+                "mesh.face-cut-approximated",
             ),
             (
                 DwgLossCode::MeshSubentOverridesNotTransferred,

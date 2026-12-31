@@ -539,7 +539,13 @@ fn counts_works_on_all_three_kinds_with_teaching_on_the_sidecar() {
             "namespace\tarena\tentries\n\
              geometry\tedges\t0\n\
              geometry\tfaces\t2\n\
+             design\tcable_routes\t0\n\
+             design\tconfiguration_rules\t0\n\
+             design\tcontact_sets\t0\n\
              design\tfeatures\t0\n\
+             design\tmotion_studies\t0\n\
+             design\tmotion_traces\t0\n\
+             design\twelds\t0\n\
              native.fcstd\tobjects\t3\n",
         );
 

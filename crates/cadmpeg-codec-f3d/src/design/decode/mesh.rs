@@ -13,6 +13,7 @@ use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 use cadmpeg_f3d_native::bytes::zeros_in;
+use cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID;
 
 use crate::container::ContainerScan;
 #[cfg(test)]
@@ -81,7 +82,6 @@ const MESH_ENTRY_NAME_TYPE_GUID: &str = "A1BAA3F6-4B67-4A0D-BACC-75F38A2230F3";
 const MESH_ENTRY_NAME_BASE_TYPE_GUID: &str = "130A0711-4E92-4FCD-AADE-B9C82238BB27";
 const MESH_ENTRY_NAME_TYPE_VERSION: u32 = 0;
 pub(super) const MESH_BODY_TYPE_GUID: &str = "EA90DA22-556C-4C61-89BB-20C2681B7A9D";
-pub(super) const MESH_BODY_BASE_TYPE_GUID: &str = "CB844AB6-240D-4FC9-9C9F-3679DC896D6F";
 const MESH_BODY_TYPE_VERSION: u32 = 7;
 const MESH_BODY_PRESENTATION_PREFIX_BYTES: usize = 15;
 const MESH_COLLECTION_TYPE_GUID: &str = "443807AD-8025-41A3-8A50-5157579C3D78";
@@ -98,7 +98,6 @@ const MESH_WRAPPER_TYPE_VERSION: u32 = 0;
 const MESH_FEATURE_SCOPE_TYPE_GUID: &str = "99F6967E-ED35-4222-B906-5CCF0AC70B53";
 const MESH_FEATURE_SCOPE_BASE_TYPE_GUID: &str = "2FCB0587-233E-449B-9724-9AAE5AA23647";
 const MESH_FEATURE_SCOPE_TYPE_VERSION: u32 = 0;
-const MESH_SCOPE_BASE_RECORD_TYPE_GUID: &str = "CB844AB6-240D-4FC9-9C9F-3679DC896D6F";
 const MESH_SCOPE_BASE_RECORD_BASE_TYPE_GUID: &str = "98542EB9-A4F2-4137-A808-DBB5B3CD6159";
 const MESH_SCOPE_BASE_RECORD_TYPE_VERSION: u32 = 1;
 const MESH_SCENE_STATE_TYPE_GUID: &str = "F85F2E62-7627-4922-A16D-53E1275D2AAC";
@@ -695,7 +694,7 @@ fn parse_mesh_body_record(
         } else {
             MESH_BODY_TYPE_VERSION
         },
-        MESH_BODY_BASE_TYPE_GUID,
+        DATA_MODEL_BASE_TYPE_GUID,
         PARAMESH_MODULE,
         "mesh-body",
     )?;
@@ -1470,7 +1469,7 @@ fn parse_mesh_scope_record(
             },
             meta,
             crate::design::decode::mesh::MeshRecordType {
-                type_guid: MESH_SCOPE_BASE_RECORD_TYPE_GUID,
+                type_guid: DATA_MODEL_BASE_TYPE_GUID,
                 base_type_guid: MESH_SCOPE_BASE_RECORD_BASE_TYPE_GUID,
                 version: MESH_SCOPE_BASE_RECORD_TYPE_VERSION,
                 modules: &[DATA_MODEL_MODULE, COMMON_DATA_MODULE],
@@ -1746,12 +1745,10 @@ fn mesh_operation_relation(
                 "mesh-operation-member",
             )?;
             let raw = &context.bytes[member_frame.start..member_frame.end];
-            if raw.len() < operation_member::LEN
-                || raw
-                    .get(operation_member::INDEXED_HEADER..operation_member::ZERO_RUN_10)
-                    .is_none()
-                || raw.get(operation_member::ZERO_RUN_10..operation_member::BODY_REFERENCE)
-                    != Some(&[0; 10])
+            if raw
+                .get(operation_member::INDEXED_HEADER..operation_member::LEN)
+                .is_none()
+                || !crate::design::decode::mesh_operations::member_zero_run(raw)
                 || exact_local_record_index(raw, operation_member::BODY_REFERENCE)
                     != Some(body.placement.record().record_index())
             {
@@ -2734,12 +2731,12 @@ where
     }
     if !unresolved_textures.is_empty() {
         let known = || unresolved_textures.iter().map(String::as_str);
-        let names = known()
-            .map(|path| crate::xref::message_name(path, known()))
-            .collect::<Vec<_>>();
+        let mut names = crate::loss::named_records::NamedRecords::default();
+        for path in known() {
+            names.push(&crate::xref::message_name(path, known()));
+        }
         losses.push(crate::loss::F3dLossCode::MeshTextureUnresolved.note(format!(
-            "the archive has no single readable image for the mesh texture file(s) {}; the meshes keep the names as external images",
-            names.join(", ")
+            "the archive has no single readable image for the mesh texture file(s) {names}; the meshes keep the names as external images"
         )));
     }
     let collections_joined = !unread_collection && failures.is_empty();
@@ -3166,8 +3163,8 @@ mod tests {
     mod validation;
     use super::{
         parse_mesh_texture_table_record, parse_scene_node_record, MeshBody, MeshBodyIndex,
-        COMMON_DATA_MODULE, COMPONENT_GUID, DATA_MODEL_MODULE, FUSION_MODULE, MATRIX_BYTES,
-        MESH_BODY_BASE_TYPE_GUID, MESH_BODY_OWNER_BASE_TYPE_GUID, MESH_BODY_OWNER_TYPE_GUID,
+        COMMON_DATA_MODULE, COMPONENT_GUID, DATA_MODEL_BASE_TYPE_GUID, DATA_MODEL_MODULE,
+        FUSION_MODULE, MATRIX_BYTES, MESH_BODY_OWNER_BASE_TYPE_GUID, MESH_BODY_OWNER_TYPE_GUID,
         MESH_BODY_OWNER_TYPE_VERSION, MESH_BODY_TYPE_GUID, MESH_BODY_TYPE_VERSION,
         MESH_COLLECTION_BASE_BASE_TYPE_GUID, MESH_COLLECTION_BASE_TYPE_GUID,
         MESH_COLLECTION_BASE_TYPE_VERSION, MESH_COLLECTION_OWNER_BASE_TYPE_GUID,
@@ -3177,14 +3174,14 @@ mod tests {
         MESH_FEATURE_SCOPE_TYPE_GUID, MESH_FEATURE_SCOPE_TYPE_VERSION, MESH_GUID_BASE_TYPE_GUID,
         MESH_GUID_TYPE_GUID, MESH_GUID_TYPE_VERSION, MESH_SCENE_STATE_BASE_TYPE_GUID,
         MESH_SCENE_STATE_TYPE_GUID, MESH_SCENE_STATE_TYPE_VERSION,
-        MESH_SCOPE_BASE_RECORD_BASE_TYPE_GUID, MESH_SCOPE_BASE_RECORD_TYPE_GUID,
-        MESH_SCOPE_BASE_RECORD_TYPE_VERSION, MESH_TEXTURE_FILENAME_BASE_TYPE_GUID,
-        MESH_TEXTURE_FILENAME_TYPE_GUID, MESH_TEXTURE_FILENAME_TYPE_VERSION,
-        MESH_TEXTURE_TABLE_BASE_TYPE_GUID, MESH_TEXTURE_TABLE_TYPE_GUID,
-        MESH_TEXTURE_TABLE_TYPE_VERSION, MESH_WRAPPER_BASE_TYPE_GUID, MESH_WRAPPER_TYPE_GUID,
-        MESH_WRAPPER_TYPE_VERSION, PARAMESH_MODULE, SAME_SEGMENT_REFERENCE_BYTES,
-        SCENE_AUXILIARY_BASE_TYPE_GUID, SCENE_AUXILIARY_TYPE_GUID, SCENE_AUXILIARY_TYPE_VERSION,
-        SCENE_MODULE, SCENE_NODE_BASE_TYPE_GUID, SCENE_NODE_TYPE_GUID, SCENE_NODE_TYPE_VERSION,
+        MESH_SCOPE_BASE_RECORD_BASE_TYPE_GUID, MESH_SCOPE_BASE_RECORD_TYPE_VERSION,
+        MESH_TEXTURE_FILENAME_BASE_TYPE_GUID, MESH_TEXTURE_FILENAME_TYPE_GUID,
+        MESH_TEXTURE_FILENAME_TYPE_VERSION, MESH_TEXTURE_TABLE_BASE_TYPE_GUID,
+        MESH_TEXTURE_TABLE_TYPE_GUID, MESH_TEXTURE_TABLE_TYPE_VERSION, MESH_WRAPPER_BASE_TYPE_GUID,
+        MESH_WRAPPER_TYPE_GUID, MESH_WRAPPER_TYPE_VERSION, PARAMESH_MODULE,
+        SAME_SEGMENT_REFERENCE_BYTES, SCENE_AUXILIARY_BASE_TYPE_GUID, SCENE_AUXILIARY_TYPE_GUID,
+        SCENE_AUXILIARY_TYPE_VERSION, SCENE_MODULE, SCENE_NODE_BASE_TYPE_GUID,
+        SCENE_NODE_TYPE_GUID, SCENE_NODE_TYPE_VERSION,
     };
     use crate::design::decode::meta::{design_primary_frames, PrimaryRecords, TypedPrimaryFrame};
     use crate::design::test_support::{design_type, primary_record};
@@ -3714,7 +3711,7 @@ mod tests {
             ),
             design_type(
                 MESH_BODY_TYPE_GUID,
-                Some(MESH_BODY_BASE_TYPE_GUID),
+                Some(DATA_MODEL_BASE_TYPE_GUID),
                 MESH_BODY_TYPE_VERSION,
                 PARAMESH_MODULE,
                 entity_ids(&BODIES),
@@ -3755,7 +3752,7 @@ mod tests {
                 vec![u64::from(SCOPE)],
             ),
             design_type(
-                MESH_SCOPE_BASE_RECORD_TYPE_GUID,
+                DATA_MODEL_BASE_TYPE_GUID,
                 Some(MESH_SCOPE_BASE_RECORD_BASE_TYPE_GUID),
                 MESH_SCOPE_BASE_RECORD_TYPE_VERSION,
                 DATA_MODEL_MODULE,

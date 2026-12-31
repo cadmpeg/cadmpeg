@@ -472,9 +472,9 @@ impl SourceField {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SourceExactness {
-    /// Read verbatim from the source.
+    /// Stated by the source, in the unit and the convention of the model.
     ByteExact,
-    /// Computed deterministically from byte-exact inputs.
+    /// Computed deterministically from other values.
     Derived,
     /// Filled in from context or convention.
     Inferred,

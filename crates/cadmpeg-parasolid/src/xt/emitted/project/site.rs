@@ -1238,6 +1238,7 @@ fn restate_refined_chart_pcurves(
                 Some(fit),
             );
             brep.pcurves[index].geometry = geometry;
+            brep.restated_pcurves.insert(brep.pcurves[index].id.clone());
             continue;
         }
         let bound = departure + REFINED_CHORD_TOLERANCE_MM;
@@ -3387,6 +3388,7 @@ impl CoedgePcurveMoves {
         for pcurve in &mut brep.pcurves {
             if let Some(geometry) = self.restated.get(&pcurve.id) {
                 pcurve.geometry = geometry.clone();
+                brep.restated_pcurves.insert(pcurve.id.clone());
                 pcurve.metadata = cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
                     pcurve.wrapper_reversed(),
                     pcurve.parameter_range(),
@@ -5372,6 +5374,7 @@ pub fn complete_boundaries(
             XtScopeRole::Stream(0),
         )?;
         align_periodic_loop_pcurves(ctx, &mut brep, solves)?;
+        note_computed_geometry(&brep, &mut annotations)?;
         sort_brep(&mut brep);
         Ok((refined, blends, fitted, seams, derived))
     })();
@@ -5403,6 +5406,30 @@ pub fn complete_boundaries(
         derived,
         approximations: brep.approximations,
     })
+}
+
+/// Mark the surface caches and the pcurves that the completion computed. An XT
+/// blend record states no cache.
+fn note_computed_geometry(
+    brep: &ProjectedBrep,
+    annotations: &mut AnnotationBuilder,
+) -> Result<(), CodecError> {
+    for surface in &brep.surfaces {
+        if matches!(
+            surface.geometry,
+            cadmpeg_ir::geometry::SurfaceGeometry::Procedural { cache: Some(_), .. }
+        ) {
+            annotations
+                .derived(&surface.id, "geometry.value.cache")
+                .map_err(CodecError::malformed)?;
+        }
+    }
+    for pcurve in &brep.restated_pcurves {
+        annotations
+            .derived(pcurve, "geometry")
+            .map_err(CodecError::malformed)?;
+    }
+    Ok(())
 }
 
 struct LoopUse {

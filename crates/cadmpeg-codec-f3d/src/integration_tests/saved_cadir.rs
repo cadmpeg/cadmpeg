@@ -214,6 +214,23 @@ fn a_retained_archive_that_does_not_decode_declines_the_patch() {
 }
 
 #[test]
+fn a_displaced_write_names_the_records_that_an_undecodable_archive_withholds() {
+    let decoded = decode(&off_catalog_source());
+    let read = saved(decoded.ir());
+    let unread = |fidelity: &SourceFidelity| {
+        let (_, report) = write_to(&read, fidelity, TargetRequest::Explicit(CATALOG_ROW));
+        let code = crate::loss::F3dLossCode::WriterSourceRecordsUnread.kind();
+        report
+            .losses
+            .iter()
+            .filter(|loss| loss.code == code)
+            .count()
+    };
+    assert_eq!(unread(&undecodable(&decoded)), 1);
+    assert_eq!(unread(decoded.source_fidelity()), 0);
+}
+
+#[test]
 fn an_edited_dimension_synthesizes_the_same_file_from_the_decode_and_from_cadir() {
     let decoded = decode(&off_catalog_source());
     let read = with_d1_edited(&decoded);
@@ -508,6 +525,7 @@ fn compacted_saved_cadir_round_trips_neutral_edit_and_restores_native_arenas() {
             cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
             &restored_ir,
             Some(&crate::writer::KeptArchive::new(image, &arena)),
+            &mut Vec::new(),
         )
     })
     .expect("restore source-image native")
