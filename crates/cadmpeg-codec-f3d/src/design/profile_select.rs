@@ -1404,18 +1404,18 @@ struct Binding<'a, 'r, 'e> {
     cut_away: Option<(ChangedMaterial, crate::design::geometry::ReadingAssumptions)>,
 }
 
-impl Binding<'_, '_, '_> {
-    fn picks_text(&self) -> bool {
-        self.scope
-            .extrude_profile()
-            .is_some_and(|operand| operand.text_record_index.is_some())
-    }
+/// Whether the profile operand of `scope` picks a text.
+fn picks_text_of(scope: &DesignParameterScope) -> bool {
+    scope
+        .extrude_profile()
+        .is_some_and(|operand| operand.text_record_index.is_some())
+}
 
-    fn unresolved_profile_group(&self) -> bool {
-        self.scope
-            .extrude_native_profiles()
-            .is_some_and(composable_sketch_profiles)
-    }
+/// Whether the native profile group of `scope` has not been composed.
+fn unresolved_profile_group_of(scope: &DesignParameterScope) -> bool {
+    scope
+        .extrude_native_profiles()
+        .is_some_and(composable_sketch_profiles)
 }
 
 /// The planar Sketch of a pick, and what its readings tell each other.
@@ -1830,7 +1830,7 @@ fn read_spatial_sketch(st: &mut Binding<'_, '_, '_>) -> Result<Reading, CodecErr
     let members = st.members;
     let curve_resolution = st.curve_resolution;
     let resolution = st.resolution;
-    let unresolved_profile_group = st.unresolved_profile_group();
+    let unresolved_profile_group = unresolved_profile_group_of(st.scope);
     let scoped_histories = st.scoped_histories;
     let scoped_resolution = st.scoped_resolution;
     let effective_previous_history_state_id = st.effective_previous_history_state_id;
@@ -1970,7 +1970,7 @@ fn planar_pick<'a>(st: &mut Binding<'a, '_, '_>) -> Option<PlanarPick<'a>> {
     let sketches = st.sketches;
     let curve_resolution = st.curve_resolution;
     let fast = st.fast;
-    let unresolved_profile_group = st.unresolved_profile_group();
+    let unresolved_profile_group = unresolved_profile_group_of(st.scope);
     let matching_groups = st.matching_groups.clone();
     let (sketch_id_owned, native_group_id) = match profile {
         ProfileRef::Planar(PlanarProfileRef::Sketch(sketch_id)) => (sketch_id.clone(), None),
@@ -2028,7 +2028,7 @@ fn read_text_glyphs<'a>(
     let inferred = &mut *st.inferred;
     let losses = &mut *st.losses;
     let members = st.members;
-    let picks_text = st.picks_text();
+    let picks_text = picks_text_of(st.scope);
     let scoped_resolution = st.scoped_resolution;
     let matching_groups = st.matching_groups.clone();
     let sketch = p.sketch;
@@ -2054,7 +2054,7 @@ fn read_text_glyphs<'a>(
 fn read_text_pick<'a>(st: &mut Binding<'a, '_, '_>, p: &mut PlanarPick<'a>) -> Reading {
     let scope = st.scope;
     let resolution = st.resolution;
-    let picks_text = st.picks_text();
+    let picks_text = picks_text_of(st.scope);
     let is_to_termination = st.travel.sides.limited();
     let scoped_histories = st.scoped_histories;
     let effective_previous_history_state_id = st.effective_previous_history_state_id;
@@ -2088,7 +2088,7 @@ fn read_composed_group<'a>(
     let scope = st.scope;
     let profile = &mut *st.profile;
     let curve_resolution = st.curve_resolution;
-    let unresolved_profile_group = st.unresolved_profile_group();
+    let unresolved_profile_group = unresolved_profile_group_of(st.scope);
     let scoped_resolution = st.scoped_resolution;
     let sketch = p.sketch;
     let sketch_id = &p.sketch_id;
@@ -2721,7 +2721,7 @@ fn measure_unresolved(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError> {
     let travel = st.travel;
     let curve_resolution = st.curve_resolution;
     let resolution = st.resolution;
-    let picks_text = st.picks_text();
+    let picks_text = picks_text_of(st.scope);
     let cut = travel.operation == DesignExtrudeOperation::Cut;
     let planar_source = st.planar_source;
     let held = st.curves;
@@ -2761,7 +2761,7 @@ fn read_after_state_cap(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError> 
     let curve_resolution = st.curve_resolution;
     let resolution = st.resolution;
     let fast = st.fast;
-    let picks_text = st.picks_text();
+    let picks_text = picks_text_of(st.scope);
     let planar_source = st.planar_source;
     let unstated = |profile: &ProfileRef| unstated_regions(profile, planar_source, resolution);
     let needs_cap = st.has_unstated
@@ -2924,7 +2924,7 @@ fn read_changed_material(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError>
     let profile_places = st.profile_places;
     let curve_resolution = st.curve_resolution;
     let resolution = st.resolution;
-    let picks_text = st.picks_text();
+    let picks_text = picks_text_of(st.scope);
     let cut = travel.operation == DesignExtrudeOperation::Cut;
     let planar_source = st.planar_source;
     let held = st.curves;
@@ -2999,7 +2999,7 @@ fn read_placed_section(st: &mut Binding<'_, '_, '_>) {
     let profile_places = st.profile_places;
     let curve_resolution = st.curve_resolution;
     let resolution = st.resolution;
-    let picks_text = st.picks_text();
+    let picks_text = picks_text_of(st.scope);
     let planar_source = st.planar_source;
     let contradiction = contradiction_note(st.transition_refused);
     if !picks_text
@@ -3038,7 +3038,7 @@ fn read_end_sections(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError> {
     let profile_places = st.profile_places;
     let curve_resolution = st.curve_resolution;
     let resolution = st.resolution;
-    let picks_text = st.picks_text();
+    let picks_text = picks_text_of(st.scope);
     let planar_source = st.planar_source;
     if !picks_text
         && !st.transition_refused
@@ -3075,7 +3075,7 @@ fn read_stale_rings(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError> {
     let losses = &mut *st.losses;
     let curve_resolution = st.curve_resolution;
     let resolution = st.resolution;
-    let picks_text = st.picks_text();
+    let picks_text = picks_text_of(st.scope);
     let planar_source = st.planar_source;
     let held = st.curves;
     let curves = || held.get();
@@ -3135,7 +3135,7 @@ fn read_construction_rings(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecErro
     let profile_places = st.profile_places;
     let curve_resolution = st.curve_resolution;
     let resolution = st.resolution;
-    let picks_text = st.picks_text();
+    let picks_text = picks_text_of(st.scope);
     let planar_source = st.planar_source;
     let held = st.curves;
     let curves = || held.get();
@@ -3181,7 +3181,7 @@ fn read_stored_loops(st: &mut Binding<'_, '_, '_>) -> Result<(), CodecError> {
     let profile_places = st.profile_places;
     let curve_resolution = st.curve_resolution;
     let resolution = st.resolution;
-    let picks_text = st.picks_text();
+    let picks_text = picks_text_of(st.scope);
     let planar_source = st.planar_source;
     let stays_native = |profile: &ProfileRef| keeps_native_pick(profile, picks_text);
     let unstated = |profile: &ProfileRef| unstated_regions(profile, planar_source, resolution);
