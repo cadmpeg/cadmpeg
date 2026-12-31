@@ -71,19 +71,11 @@ pub(in crate::design) fn atomic_loop_regions(
         let related = (0..boundaries.len())
             .filter(|candidate| *candidate == outer || nesting.contains(outer, *candidate))
             .collect::<Vec<_>>();
-        let covered = related
-            .iter()
-            .copied()
-            .filter(|candidate| {
-                !holes
-                    .iter()
-                    .any(|hole| candidate == hole || nesting.contains(*hole, *candidate))
-            })
-            .collect::<Vec<_>>();
-        let atomic_region = covered == [outer] && {
+        let faces = nesting.faces(outer, &holes).collect::<Vec<_>>();
+        let atomic_region = matches!(faces[..], [(face, inside)] if face == outer && {
             holes.sort_unstable();
-            holes == nesting.inside(outer)
-        };
+            holes == inside
+        });
         if atomic_region {
             push_distinct(&mut atomic, region.clone());
             continue;
@@ -100,17 +92,17 @@ pub(in crate::design) fn atomic_loop_regions(
             return LoopDivision::Unchanged;
         }
         outers.push(outer);
-        for face in covered {
+        for (face, inside) in faces {
             let Some(face_index) = u32::try_from(face).ok() else {
                 return LoopDivision::Unchanged;
             };
-            let mut children = Vec::new();
-            for child in nesting.inside(face) {
-                let Some(child) = u32::try_from(*child).ok() else {
-                    return LoopDivision::Unchanged;
-                };
-                children.push(child);
-            }
+            let Ok(children) = inside
+                .iter()
+                .map(|&child| u32::try_from(child))
+                .collect::<Result<Vec<_>, _>>()
+            else {
+                return LoopDivision::Unchanged;
+            };
             let Some(face_region) = SketchProfileRegion::loops(face_index, children).ok() else {
                 return LoopDivision::Unchanged;
             };

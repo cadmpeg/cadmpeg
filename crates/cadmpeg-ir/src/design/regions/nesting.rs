@@ -133,6 +133,24 @@ impl Nesting {
         self.around.iter().map(Vec::len).max().unwrap_or(0)
     }
 
+    /// The faces of the material inside loop `outer` without its `holes`:
+    /// `outer` and each loop in it that is in no hole, in ascending order, each
+    /// with the loops next inside it as its holes.
+    pub fn faces<'a>(
+        &'a self,
+        outer: usize,
+        holes: &'a [usize],
+    ) -> impl Iterator<Item = (usize, &'a [usize])> {
+        (0..self.around.len())
+            .filter(move |&face| face == outer || self.contains(outer, face))
+            .filter(move |&face| {
+                !holes
+                    .iter()
+                    .any(|&hole| face == hole || self.contains(hole, face))
+            })
+            .map(|face| (face, self.inside(face)))
+    }
+
     /// The regions of alternating nesting: each loop with an even number of
     /// loops around it, in ascending order, and the loops next inside it as
     /// its holes.

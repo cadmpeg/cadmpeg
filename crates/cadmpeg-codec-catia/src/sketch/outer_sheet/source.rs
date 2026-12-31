@@ -6,7 +6,9 @@
 use cadmpeg_core::decode::{index_from_u32, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::numeric::planar::{segments_intersect, strictly_inside_polygon};
+use cadmpeg_ir::numeric::planar::{
+    polygon_boundaries_intersect, polygon_is_simple, segments_intersect, strictly_inside_polygon,
+};
 
 use crate::boundary_roles::MAX_PLANAR_BOUNDARY_POINTS;
 use crate::native::entity_record::{CatiaEntityRecord, CatiaEntityRecordBody};
@@ -42,13 +44,6 @@ fn add_to(dst: &mut usize, delta: usize, label: &'static str) -> Result<(), Code
         .checked_add(delta)
         .ok_or_else(|| CodecError::malformed(label))?;
     Ok(())
-}
-
-fn next_ring_index(index: usize, len: usize) -> Result<usize, CodecError> {
-    let next = index
-        .checked_add(1)
-        .ok_or_else(|| CodecError::malformed("outer sheet component index overflow"))?;
-    Ok(if next == len { 0 } else { next })
 }
 
 fn allocate<T: Clone>(
@@ -640,48 +635,16 @@ fn valid_components(
         .fold(1.0, f64::max);
     let coordinate_tolerance = CONTOUR_TOLERANCE * scale;
     let area_tolerance = coordinate_tolerance * scale;
-    for (outer, component) in components.iter().enumerate() {
-        if cadmpeg_ir::numeric::planar::polygon_area_twice(&polygons[outer])
-            .is_none_or(|area| area.get().abs() <= area_tolerance)
-        {
-            return Ok(false);
-        }
-        for (left, a) in component.iter().enumerate() {
-            let a0 = vertex(a);
-            let next_left = next_ring_index(left, component.len())?;
-            let a1 = vertex(&component[next_left]);
-            if (a1.u - a0.u).hypot(a1.v - a0.v) <= coordinate_tolerance {
-                return Ok(false);
-            }
-            for (other, candidate) in components.iter().enumerate().skip(outer) {
-                for (right, b) in candidate.iter().enumerate() {
-                    let next_right = next_ring_index(right, candidate.len())?;
-                    if outer == other && (left == right || next_left == right || next_right == left)
-                    {
-                        continue;
-                    }
-                    let b0 = vertex(b);
-                    let b1 = vertex(&candidate[next_right]);
-                    if segments_intersect(a0, a1, b0, b1, coordinate_tolerance) {
-                        return Ok(false);
-                    }
-                }
-            }
-        }
-        let next_outer = outer
-            .checked_add(1)
-            .ok_or_else(|| CodecError::malformed("outer sheet component index overflow"))?;
-        for (index, other) in components.iter().enumerate().skip(next_outer) {
-            let polygon = &polygons[index];
-            let reverse = &polygons[outer];
-            if strictly_inside_polygon(vertex(&component[0]), polygon, coordinate_tolerance)
-                || strictly_inside_polygon(vertex(&other[0]), reverse, coordinate_tolerance)
-            {
-                return Ok(false);
-            }
-        }
-    }
-    Ok(true)
+    Ok(polygons.iter().enumerate().all(|(index, polygon)| {
+        cadmpeg_ir::numeric::planar::polygon_area_twice(polygon)
+            .is_some_and(|area| area.get().abs() > area_tolerance)
+            && polygon_is_simple(polygon, coordinate_tolerance)
+            && polygons[..index].iter().all(|other| {
+                !polygon_boundaries_intersect(polygon, other, coordinate_tolerance, false)
+                    && !strictly_inside_polygon(polygon[0], other, coordinate_tolerance)
+                    && !strictly_inside_polygon(other[0], polygon, coordinate_tolerance)
+            })
+    }))
 }
 
 pub(super) fn plans(

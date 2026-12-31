@@ -367,20 +367,16 @@ impl ProfileIndex<'_> {
             return Some(RegionSplit::Refused);
         };
         let local_holes = (1..=hole_idxs.len()).collect::<Vec<_>>();
-        let local_free =
-            (1_usize.checked_add(hole_idxs.len())?..local_indices.len()).collect::<Vec<_>>();
-        let local_faces = faces_of(&local_nesting, 0, &local_holes, &local_free)?;
-        let mut mapped = Vec::new();
-        for face in local_faces {
-            let outer =
-                u32::try_from(*local_indices.get(usize::try_from(face.outer).ok()?)?).ok()?;
-            let holes = face
-                .holes
-                .into_iter()
-                .map(|hole| u32::try_from(*local_indices.get(usize::try_from(hole).ok()?)?).ok())
-                .collect::<Option<Vec<_>>>()?;
-            mapped.push(LoopRegion { outer, holes });
-        }
+        let selected_of = |local: &usize| u32::try_from(*local_indices.get(*local)?).ok();
+        let mapped = local_nesting
+            .faces(0, &local_holes)
+            .map(|(face, inside)| {
+                Some(LoopRegion {
+                    outer: selected_of(&face)?,
+                    holes: inside.iter().map(selected_of).collect::<Option<Vec<_>>>()?,
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
         Some(RegionSplit::Split(mapped))
     }
 
@@ -447,29 +443,6 @@ impl ProfileIndex<'_> {
         }
         split.then_some(regions)
     }
-}
-
-fn faces_of(
-    nesting: &Nesting,
-    outer: usize,
-    holes: &[usize],
-    free: &[usize],
-) -> Option<Vec<LoopRegion>> {
-    std::iter::once(&outer)
-        .chain(free)
-        .map(|face| {
-            let holes = holes
-                .iter()
-                .chain(free)
-                .filter(|member| nesting.parent(**member) == Some(*face))
-                .map(|member| u32::try_from(*member).ok())
-                .collect::<Option<Vec<_>>>()?;
-            Some(LoopRegion {
-                outer: u32::try_from(*face).ok()?,
-                holes,
-            })
-        })
-        .collect()
 }
 
 fn loops_meet(left: &[SplitCurve], right: &[SplitCurve]) -> bool {

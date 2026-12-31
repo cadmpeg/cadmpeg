@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
@@ -804,29 +805,18 @@ fn partition_circle_regions<'a>(
             }
         }
     }
-    let depths: Vec<usize> = (0..count)
-        .map(|i| (0..count).filter(|&k| contains[k][i]).count())
+    let nesting = Nesting::new(count, |outer, inner| contains[outer][inner]);
+    let mut groups: Vec<Vec<&'a crate::topology::Loop>> = nesting
+        .alternating()
+        .map(|(outer, holes)| {
+            std::iter::once(&outer)
+                .chain(holes)
+                .map(|&index| circles[index].0)
+                .collect()
+        })
         .collect();
-    let outer_indices: Vec<usize> = (0..count)
-        .filter(|&i| depths[i].is_multiple_of(2))
-        .collect();
-    if outer_indices.len() < 2 {
+    if groups.len() < 2 {
         return None;
-    }
-    let mut groups: Vec<Vec<&'a crate::topology::Loop>> =
-        outer_indices.iter().map(|&i| vec![circles[i].0]).collect();
-    for i in (0..count).filter(|&i| !depths[i].is_multiple_of(2)) {
-        let mut owner: Option<(f64, usize)> = None;
-        for (group_idx, &outer) in outer_indices.iter().enumerate() {
-            if contains[outer][i]
-                && depths[outer].checked_add(1) == Some(depths[i])
-                && owner.is_none_or(|(r, _)| circles[outer].1 .1 < r)
-            {
-                owner = Some((circles[outer].1 .1, group_idx));
-            }
-        }
-        let (_, group_idx) = owner?;
-        groups[group_idx].push(circles[i].0);
     }
     groups.sort_by_key(|group| group[0].half_edges()[0]);
     Some(groups)

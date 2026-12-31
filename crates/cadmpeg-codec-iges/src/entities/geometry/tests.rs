@@ -1187,9 +1187,8 @@ fn planar_segment_contact_handles_collinear_rounding() {
         [0.0, 0.0],
         [3.0, 1.0]
     ));
-    assert!(super::planar_segments_intersect_beyond_endpoint(
-        [[0.0, 0.0], [3.0, 1.0]],
-        [[0.3, 0.1], [0.3, 1.0]],
-        None
+    assert!(super::planar_polylines_intersect(
+        &[[0.0, 0.0], [3.0, 1.0]],
+        &[[0.3, 0.1], [0.3, 1.0]],
     ));
 }
