@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::node::DeltasNode;
 use super::{DeltasEnd, DeltasRecords, EventContent, StopReason};
-use crate::test_support::{owned_deltas, test_pmarks, with_decode_context};
+use crate::records::instance::FieldValue;
+use crate::test_support::{encoded_xmt, owned_deltas, test_pmarks, with_decode_context};
 use cadmpeg_core::serde_erase::json;
 
 #[test]
@@ -182,6 +184,42 @@ fn counted_opaque_fields_own_embedded_schema_and_record_markers() {
         assert_eq!(owner.census().instance_count(), 1);
         assert_eq!(owner.definitions().last().unwrap().plan().kind, 84);
         assert_eq!(owner.end(), &DeltasEnd::Complete);
+    });
+}
+
+#[test]
+fn deltas_tag_values_are_references_with_a_status_byte() {
+    let mut bytes = test_pmarks::prefix(1);
+    bytes.extend([0, 88, 255]);
+    let mut primary = 2_u32.to_be_bytes().to_vec();
+    primary.extend([0, 9]);
+    bytes.extend(&primary);
+    for (target, status) in [(7, 1), (40_000, 0)] {
+        bytes.extend(encoded_xmt(target));
+        bytes.push(status);
+        primary.extend(encoded_xmt(target));
+    }
+    let bytes = test_pmarks::complete(bytes);
+    with_decode_context(|_ctx| {
+        let owner = DeltasRecords::read(&bytes).unwrap();
+        assert_eq!(owner.end(), &DeltasEnd::Complete);
+        let node = owner
+            .events()
+            .iter()
+            .find_map(|event| DeltasNode::of_event(&bytes, event))
+            .unwrap();
+        assert_eq!(node.kind(), 88);
+        let values: Vec<_> = node
+            .values("values")
+            .unwrap()
+            .into_iter()
+            .map(|value| match value {
+                FieldValue::Tag { target, status } => (target.get(), status),
+                other => panic!("a tag field holds {other:?}"),
+            })
+            .collect();
+        assert_eq!(values, [(7, true), (40_000, false)]);
+        assert_eq!(node.primary_encoding().unwrap(), primary);
     });
 }
 
