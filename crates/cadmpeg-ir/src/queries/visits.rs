@@ -127,7 +127,10 @@ fn compare_reads<T: Serialize>(record: &T, new: &Reads) {
     let old = crate::queries::oldwire::reads(&json, &|_| true);
     let ids = |set: &BTreeSet<String>| {
         set.iter()
-            .filter(|s| s.contains('#'))
+            .filter(|s| {
+                s.split_once('#')
+                    .is_some_and(|(head, _)| head.matches(':').count() >= 2)
+            })
             .cloned()
             .collect::<BTreeSet<_>>()
     };
