@@ -18,7 +18,7 @@ pub(super) fn chart(
     catalog: &CatiaCatalog,
     data_bloc_index: u32,
 ) -> Option<(Point3, OrthonormalFrame3, Vector3)> {
-    let values = selected_values::<9>(entity, catalog, data_bloc_index, 0x07e0)?;
+    let values = selected_values::<9>(entity, catalog, data_bloc_index, [0xe0, 0x07])?;
     crate::sketch::frame::chart_frame(&values)
 }
 
@@ -27,7 +27,7 @@ pub(super) fn point(
     catalog: &CatiaCatalog,
     data_bloc_index: u32,
 ) -> Option<Point2> {
-    let values = selected_values::<2>(entity, catalog, data_bloc_index, 0x07e4)?;
+    let values = selected_values::<2>(entity, catalog, data_bloc_index, [0xe4, 0x07])?;
     Some(Point2::new(values[0], values[1]))
 }
 
@@ -38,7 +38,7 @@ pub(super) fn line(
     catalog: &CatiaCatalog,
     data_bloc_index: u32,
 ) -> Option<(Point2, Point2, [f64; 2])> {
-    let values = selected_values::<7>(entity, catalog, data_bloc_index, 0x07e4)?;
+    let values = selected_values::<7>(entity, catalog, data_bloc_index, [0xe4, 0x07])?;
     is_unit_pair::<ExactDeviation>([values[2], values[3]]).then_some(())?;
     let bounds = [values[4], values[5]];
     let ascending = match values[6] {
@@ -59,10 +59,16 @@ pub(super) fn integer(
     catalog: &CatiaCatalog,
     schema_index: u32,
 ) -> Option<i32> {
-    selected(entity, catalog, schema_index, 0x1cc0, |value| match value {
-        PropertyValue::One(Item::Integer(value)) => Some(value),
-        _ => None,
-    })
+    selected(
+        entity,
+        catalog,
+        schema_index,
+        [0xc0, 0x1c],
+        |value| match value {
+            PropertyValue::One(Item::Integer(value)) => Some(value),
+            _ => None,
+        },
+    )
     .ok()?
 }
 
@@ -74,17 +80,23 @@ pub(super) fn flags(
     catalog: &CatiaCatalog,
     schema_index: u32,
 ) -> Result<Option<u8>, MalformedField> {
-    selected(entity, catalog, schema_index, 0x0ae0, |value| match value {
-        PropertyValue::Octets(&[value]) => Some(value),
-        _ => None,
-    })
+    selected(
+        entity,
+        catalog,
+        schema_index,
+        [0xe0, 0x0a],
+        |value| match value {
+            PropertyValue::Octets(&[value]) => Some(value),
+            _ => None,
+        },
+    )
 }
 
 fn selected_values<const N: usize>(
     entity: &CatiaEntityRecord,
     catalog: &CatiaCatalog,
     data_bloc_index: u32,
-    value_type: u16,
+    value_type: [u8; 2],
 ) -> Option<[f64; N]> {
     selected(entity, catalog, data_bloc_index, value_type, |value| {
         let PropertyValue::List(items) = value else {
@@ -107,7 +119,7 @@ fn selected<T>(
     entity: &CatiaEntityRecord,
     catalog: &CatiaCatalog,
     schema_index: u32,
-    value_type: u16,
+    value_type: [u8; 2],
     parse: impl Fn(PropertyValue<'_>) -> Option<T>,
 ) -> Result<Option<T>, MalformedField> {
     let CatiaEntityRecordBody::Nested { value_payload, .. } = &entity.body else {
