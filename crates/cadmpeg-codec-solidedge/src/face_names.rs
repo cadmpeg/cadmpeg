@@ -9,7 +9,7 @@ use cadmpeg_ir::index::records::TopologyRecords;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use cadmpeg_check::validate::{StateDependencies, StateFeatures};
+use cadmpeg_check::validate::StateDependencies;
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::{stored_guid_text, NonBlankString};
@@ -21,7 +21,7 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::{
     InstanceIndex, NameEntry, NameKind, NativeName, NativeNameValue, TopoName,
 };
-use cadmpeg_ir::design::refs::{EntityRef, Member};
+use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection,
 };
@@ -912,15 +912,7 @@ pub(crate) fn project(
     // The names of the table are those of the current model, which a part
     // whose timeline states no marker does not have.
     let order = StateDependencies::new(ctx, ir)?;
-    let current = is_built.then(|| {
-        let state = ir
-            .design
-            .scopes
-            .iter()
-            .flat_map(|scope| &scope.current)
-            .next();
-        state.map_or_else(StateFeatures::default, |state| order.features(&state.at))
-    });
+    let current = marker.as_ref().map(|marker| order.features(marker));
     let mut face_topo = BTreeMap::new();
     let mut unlinked_faces = 0_usize;
     for face_id in &surviving_faces {
@@ -1092,14 +1084,14 @@ pub(crate) fn project(
     Ok(())
 }
 
-fn timeline_positions(ir: &CadIr) -> (BTreeMap<FeatureId, usize>, bool) {
+fn timeline_positions(ir: &CadIr) -> (BTreeMap<FeatureId, usize>, Option<Position>) {
     let timeline_id = crate::feature_list::container_id();
     let Some(timeline) =
         ir.design.containers.iter().find(
             |container| matches!(container, Container::Ordered { id, .. } if *id == timeline_id),
         )
     else {
-        return (BTreeMap::new(), false);
+        return (BTreeMap::new(), None);
     };
     let positions = timeline
         .members()
@@ -1110,7 +1102,7 @@ fn timeline_positions(ir: &CadIr) -> (BTreeMap<FeatureId, usize>, bool) {
             Member::Container(_) => None,
         })
         .collect();
-    (positions, timeline.built().is_some())
+    (positions, timeline.rollback_position())
 }
 
 #[cfg(test)]
