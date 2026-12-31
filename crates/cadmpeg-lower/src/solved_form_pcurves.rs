@@ -498,7 +498,7 @@ pub fn redrawn_pcurves(
             let target_id = if group_index == 0 {
                 Some(pcurve.id.clone())
             } else {
-                (group_index..)
+                (group_index..=usize::MAX)
                     .map(|n| format!("{}.chart{n}", pcurve.id))
                     .find(|candidate| !taken_ids.contains(candidate))
                     .and_then(|candidate| {
