@@ -370,7 +370,10 @@ fn a_mate_with_an_unread_suppression_keeps_its_joint() {
     let (model, report) = read(definition);
     let joints = joint_features(&model.ir);
     assert_eq!(joints.len(), 1);
-    assert!(!joint_of(joints[0]).suppressed);
+    assert_eq!(
+        joints[0].suppressed,
+        Some(cadmpeg_ir::design::dimension::Dimension::Literal(false))
+    );
     assert!(loss(
         &report,
         "onshape/assembly.record-unsupported",

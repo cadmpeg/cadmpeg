@@ -2052,13 +2052,14 @@ mod tests {
 
         // Single-byte: empty string, then unterminated "AB", third stays None.
         let mut out_sb = vec![None; 3];
-        decode_ltype_strings(b"\0AB", false, 30, &dashes, &mut out_sb);
+        let mut reader = BitReader::new(&[], DwgVersion::Ac1021, 30).unwrap();
+        decode_ltype_strings(&mut reader, b"\0AB", false, 30, &dashes, &mut out_sb);
         assert_eq!(out_sb, vec![None, Some("AB".to_owned()), None]);
 
         // UTF-16LE: empty NUL, then unterminated "X" with trailing odd byte.
         let mut out_u16 = vec![None; 3];
         let area = [0x00, 0x00, b'X', 0x00, 0xFF];
-        decode_ltype_strings(&area, true, 30, &dashes, &mut out_u16);
+        decode_ltype_strings(&mut reader, &area, true, 30, &dashes, &mut out_u16);
         assert_eq!(out_u16, vec![None, Some("X".to_owned()), None]);
     }
 }

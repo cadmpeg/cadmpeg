@@ -1162,7 +1162,7 @@ fn a_preview_image_without_its_signature_is_reported() {
 #[test]
 fn text_with_an_unpaired_surrogate_is_reported() {
     let replaced = |bytes: &[u8]| {
-        let code = crate::loss::DwgLossCode::TextReplaced.kind();
+        let code = crate::loss::DwgLossCode::TextReplaced.note("").code;
         let decoded = DwgCodec
             .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
             .unwrap();

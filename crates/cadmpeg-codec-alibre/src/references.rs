@@ -386,8 +386,7 @@ mod tests {
             "{text}"
         );
 
-        let records = constituents(View::over_retained(&twice("box", BOX)))
-            .records;
+        let records = constituents(View::over_retained(&twice("box", BOX))).records;
         assert!(repeats(&records, Some(&own)));
         assert!(!repeats(&records, None));
         let mut other = own;
