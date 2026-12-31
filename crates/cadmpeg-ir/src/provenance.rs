@@ -78,7 +78,7 @@ impl SourceMeta {
 }
 
 impl crate::nodes::Nodes for SourceMeta {
-    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
+    fn fields<Visitor: crate::nodes::Visit>(&mut self, _: &mut Visitor) {
         let Self {
             identity: _,
             attributes: _,

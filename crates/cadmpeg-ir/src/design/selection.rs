@@ -96,7 +96,7 @@ pub struct Members<T, O> {
     order: PhantomData<O>,
 }
 
-impl<T: crate::nodes::Nodes, O> crate::nodes::Nodes for Members<T, O> {
+impl<T: crate::nodes::Nodes, O: 'static> crate::nodes::Nodes for Members<T, O> {
     fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
         crate::nodes::Nodes::nodes(&mut self.items, visit);
     }

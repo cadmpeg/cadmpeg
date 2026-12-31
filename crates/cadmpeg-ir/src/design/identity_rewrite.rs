@@ -332,10 +332,10 @@ impl<R: crate::nodes::Nodes> crate::nodes::Nodes for Expression<R> {
 }
 
 impl crate::nodes::Nodes for Ordered {
-    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {}
+    fn fields<Visitor: crate::nodes::Visit>(&mut self, _: &mut Visitor) {}
 }
 impl crate::nodes::Nodes for Unordered {
-    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {}
+    fn fields<Visitor: crate::nodes::Visit>(&mut self, _: &mut Visitor) {}
 }
 
 impl crate::nodes::Nodes for PickResolution {
@@ -457,7 +457,7 @@ fn construction_nodes<'a, K, Visitor: crate::nodes::Visit>(
 
 impl<K> crate::nodes::Nodes for Construction<K>
 where
-    K: super::construction::ConstructionKind,
+    K: super::construction::ConstructionKind + 'static,
     K::Value: crate::nodes::Nodes,
 {
     fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {

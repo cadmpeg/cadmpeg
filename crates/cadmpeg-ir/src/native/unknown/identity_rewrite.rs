@@ -4,7 +4,7 @@
 use crate::native::unknown::RawRetainedBytes;
 
 impl crate::nodes::Nodes for RawRetainedBytes {
-    fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {}
+    fn fields<Visitor: crate::nodes::Visit>(&mut self, _: &mut Visitor) {}
 }
 
 rewrite_scalar!(RawRetainedBytes);

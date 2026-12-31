@@ -260,6 +260,7 @@ macro_rules! rewrite_record {
         impl<$($generic: crate::nodes::Nodes $(+ $bound)?),*> crate::nodes::Nodes for $type {
             shown_node!();
             fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
+                let _ = &visit;
                 let Self {$($field,)* $($literal,)*} = self;
                 $(crate::nodes::Nodes::nodes($field, visit);)*
                 $(crate::nodes::Nodes::nodes($literal, visit);)*
@@ -271,6 +272,7 @@ macro_rules! rewrite_record {
         impl<$($generic: crate::nodes::Nodes $(+ $bound)?),*> crate::nodes::Nodes for $type {
             shown_node!();
             fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
+                let _ = &visit;
                 let Self {$($field),*} = self;
                 $(crate::nodes::Nodes::nodes($field, visit);)*
             }
@@ -281,6 +283,7 @@ macro_rules! rewrite_record {
         impl<$($generic: crate::nodes::Nodes $(+ $bound)?),*> crate::nodes::Nodes for $type {
             shown_node!();
             fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
+                let _ = &visit;
                 let Self($($field),*) = self;
                 $(crate::nodes::Nodes::nodes($field, visit);)*
             }
@@ -337,7 +340,7 @@ macro_rules! rewrite_enum {
     ($type:ty, []; {$($variant:ident),* $(,)?}) => {
         impl crate::nodes::Nodes for $type {
             shown_node!();
-            fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) { match self { $(Self::$variant => {},)* } }
+            fn fields<Visitor: crate::nodes::Visit>(&mut self, _: &mut Visitor) { match self { $(Self::$variant => {},)* } }
         }
         rewrite_enum_identity!($type, []; {$($variant),*});
     };
@@ -347,6 +350,7 @@ macro_rules! rewrite_enum {
         impl<$($generic: crate::nodes::Nodes $(+ $bound)?),*> crate::nodes::Nodes for $type {
             shown_node!();
             fn fields<Visitor: crate::nodes::Visit>(&mut self, visit: &mut Visitor) {
+                let _ = &visit;
                 match self {
                     $(Self::$variant $(($($tuple),*))? $({$($field),*})? => {
                         $($(crate::nodes::Nodes::nodes($tuple, visit);)*)?

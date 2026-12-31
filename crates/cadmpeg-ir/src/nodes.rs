@@ -98,6 +98,7 @@ leaves!(
     std::num::NonZeroUsize,
     std::num::NonZeroI8,
     std::num::NonZeroI64,
+    cadmpeg_core::decode::ArenaClass,
     cadmpeg_core::text::CodecId,
     cadmpeg_core::text::NonBlankString,
 );
