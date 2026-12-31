@@ -18,7 +18,7 @@ pub(crate) struct CatiaConsolidatedAClass25Map {
     pub(super) id: String,
     pub(super) source_index: u64,
     pub(super) source_offset: u64,
-    frame: ConsolidatedRawFrame<u64>,
+    pub(super) frame: ConsolidatedRawFrame<u64>,
     data: Class25ParameterMap,
 }
 

@@ -33,7 +33,7 @@ pub(super) fn validate_consolidated_class5b5c_records(
 ) -> Result<(), cadmpeg_ir::NativeConvertError> {
     require_ordered_records_named(
         records,
-        |_, record| crate::native::consolidated_id("class5b5c-record", record.frame.byte_offset),
+        |_, record| crate::native::consolidated_id("class5b5c-record", record.frame.pos),
         |record| (&record.id, (record.source_index, record.source_offset)),
         |_| false,
         |id| format!("consolidated class-0x5b/0x5c record `{id}` is structurally invalid"),

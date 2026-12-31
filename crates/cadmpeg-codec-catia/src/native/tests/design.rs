@@ -502,3 +502,46 @@ fn duplicate_entity_ids_leave_storage_and_payload_references_unresolved() {
         "ambiguous payload reference must stay unresolved"
     );
 }
+
+#[test]
+fn duplicate_entity_ids_name_no_design_owner() {
+    let bytes = sequential_entity_backed_object_graph(&[
+        object_graph_record(&[0x54, 0x01, 0x85, 0x82, 0x84], &[0x81, 0x84, 0xfe]),
+        object_graph_record(&[0x14, 0x01, 0x86, 0x82], &[0xfe]),
+        object_graph_record(&[0x14, 0x01, 0x87, 0x84], &[0xfe]),
+    ]);
+    let objects = |duplicate: Option<u32>| {
+        crate::test_support::with_service_context(|ctx| {
+            let mut runs = crate::entity_table::parse_runs(ctx, &bytes)
+                .expect("parse runs")
+                .runs;
+            let mut entities = runs.pop().expect("one entity run");
+            let end = entities.last().expect("non-empty").pos
+                + entities.last().expect("non-empty").total_len();
+            let mut roots = std::collections::HashMap::new();
+            roots.insert(end + 1, entities.len());
+            let graph = crate::object_graph::scan(&bytes, &roots)
+                .graphs
+                .pop()
+                .expect("one object graph");
+            if let Some(id) = duplicate {
+                entities[1].entity_id = id;
+                entities[2].entity_id = id;
+            }
+            let (graph, _) =
+                crate::native::projection::native_object_graph(ctx, graph, entities, None, None)
+                    .expect("native graph");
+            super::super::design_objects(ctx, &[graph]).expect("design objects")
+        })
+    };
+    let owner = objects(None)
+        .first()
+        .expect("an owned field")
+        .owner_entity_id;
+    let ambiguous = objects(Some(owner));
+    let object = ambiguous
+        .iter()
+        .find(|object| object.owner_entity_id == owner)
+        .expect("the same owner");
+    assert_eq!(object.owner_record, None);
+}

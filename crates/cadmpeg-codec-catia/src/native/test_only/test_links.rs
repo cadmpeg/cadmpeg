@@ -171,7 +171,7 @@ pub(super) fn validate_consolidated_edge_runs(
             )));
         }
     }
-    for run in runs {
+    for (index, run) in runs.iter().enumerate() {
         let expected_id = crate::native::consolidated_id("edge-run", run.byte_offset);
         let pcurve_offsets = run
             .pcurves

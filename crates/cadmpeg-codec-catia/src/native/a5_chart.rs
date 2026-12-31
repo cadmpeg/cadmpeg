@@ -24,7 +24,7 @@ pub(crate) struct CatiaConsolidatedA5Chart {
     pub(super) id: String,
     pub(super) source_index: u64,
     pub(super) source_offset: u64,
-    carrier_byte_offset: u64,
+    pub(super) carrier_byte_offset: u64,
     carrier_source_len: u64,
     sides: [ChartSideFrame; 4],
 }
@@ -35,7 +35,7 @@ struct ChartBoundaryWire {
     id: String,
     source_index: u64,
     source_offset: u64,
-    carrier_byte_offset: u64,
+    pub(super) carrier_byte_offset: u64,
     carrier_source_len: u64,
     sides: [ChartSideFrame; 4],
 }

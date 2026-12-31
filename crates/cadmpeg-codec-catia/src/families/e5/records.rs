@@ -820,12 +820,12 @@ pub(super) fn nurbs_surface_arc_starts(payload: &[u8], arcs: [u32; 2]) -> Option
     Some(starts)
 }
 
-pub(super) struct NurbsAxis {
-    pub(super) degree: u32,
+pub(crate) struct NurbsAxis {
+    pub(crate) degree: u32,
     pub(super) word: u32,
     first_arc: i32,
-    pub(super) knots: Vec<f64>,
-    pub(super) multiplicities: Vec<u32>,
+    pub(crate) knots: Vec<f64>,
+    pub(crate) multiplicities: Vec<u32>,
 }
 
 pub(crate) fn nurbs_axis_header(view: &mut View<'_>) -> Option<(u32, u32, usize, i32)> {
@@ -843,7 +843,7 @@ pub(crate) fn nurbs_axis_header(view: &mut View<'_>) -> Option<(u32, u32, usize,
     Some((degree, word, knot_count, first_arc))
 }
 
-pub(super) fn read_nurbs_axis(view: &mut View<'_>) -> Option<NurbsAxis> {
+pub(crate) fn read_nurbs_axis(view: &mut View<'_>) -> Option<NurbsAxis> {
     let (degree, word, knot_count, first_arc) = nurbs_axis_header(view)?;
 
     let knots = read_lane(view, knot_count, 8, |view| Some(finite_f64_le(view)?.get()))?;

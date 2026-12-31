@@ -180,7 +180,7 @@ fn failing_nested_candidates_stop_at_the_walk_allowance() {
 
 #[test]
 fn a_few_failing_nested_candidates_fit_the_walk_allowance() {
-    let scan = parse(&failing_candidate_tower(4));
+    let scan = parse(&failing_candidate_tower(4), &[]);
     assert!(scan.catalogs.is_empty());
     assert_eq!(scan.bounded_candidates, 0);
 

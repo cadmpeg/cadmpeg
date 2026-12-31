@@ -28,7 +28,7 @@ pub(crate) struct CatiaConsolidatedDomainRelation {
     #[serde(skip_serializing_if = "Option::is_none")]
     adjacent_uses: Option<[Class25UseFrame; 2]>,
     #[serde(flatten)]
-    definition: CatiaConsolidatedEdgeDefinition,
+    pub(super) definition: CatiaConsolidatedEdgeDefinition,
 }
 
 #[derive(Deserialize)]

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{require_ordered_records, require_ordered_records_named};
+use super::require_ordered_records_named;
 use crate::native::chamfer::{CatiaConsolidatedChamfer, CatiaObjectChamfer};
 use crate::native::class61::CatiaConsolidatedClass61Record;
 use cadmpeg_core::decode::u64_from_index;
@@ -54,7 +54,7 @@ pub(in crate::native) fn validate_rolling_ball_continuations(
 ) -> Result<(), cadmpeg_ir::NativeConvertError> {
     require_ordered_records_named(
         records,
-        |_, r| crate::native::consolidated_id("rolling-ball-continuation", r.frame.byte_offset),
+        |_, r| crate::native::consolidated_id("rolling-ball-continuation", r.frame.pos),
         |r| (&r.id, (r.source_index, r.source_offset)),
         |r| !crate::native::rolling_ball_continuation::valid_record(r),
         |_| "invalid rolling-ball continuation source identity or fields".to_owned(),
@@ -66,7 +66,7 @@ pub(in crate::native) fn validate_four_reference_edges(
 ) -> Result<(), cadmpeg_ir::NativeConvertError> {
     require_ordered_records_named(
         records,
-        |_, record| crate::native::consolidated_id("four-reference-edge", record.frame.byte_offset),
+        |_, record| crate::native::consolidated_id("four-reference-edge", record.frame.pos),
         |record| (&record.id, (record.source_index, record.source_offset)),
         |record| !crate::native::four_reference_edge::valid_payload(record),
         |_| "invalid four-reference edge source identity or payload".to_owned(),
@@ -672,7 +672,7 @@ impl CatiaNative {
             if relation.id
                 != crate::native::consolidated_id(
                     "domain-relation",
-                    relation.definition().frame().pos,
+                    relation.definition.frame().pos,
                 )
             {
                 return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(
@@ -685,7 +685,7 @@ impl CatiaNative {
         > = namespace.arena_as("consolidated_a_class25_maps")?;
         consolidated_a_class25_maps.sort_by_key(|map| (map.source_index, map.source_offset));
         for map in &consolidated_a_class25_maps {
-            if map.id != crate::native::consolidated_id("a-class25-map", map.frame.byte_offset) {
+            if map.id != crate::native::consolidated_id("a-class25-map", map.frame.pos) {
                 return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(
                     "invalid A-family class-25 map identity".to_owned(),
                 ));

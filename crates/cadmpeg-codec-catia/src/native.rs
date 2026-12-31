@@ -3212,18 +3212,24 @@ pub(crate) struct CatiaDesignObject {
     pub(crate) parallel_reference_table: Option<CatiaDesignParallelReferenceTable>,
 }
 
+/// The position of each entity id among `records`. An id that two records state
+/// names neither of them.
+pub(super) fn records_by_entity_id(records: &[CatiaObjectRecord]) -> HashMap<u32, Option<usize>> {
+    cadmpeg_core::decode::unique_index(
+        records
+            .iter()
+            .enumerate()
+            .filter_map(|(index, record)| Some((record.entity_id()?, index))),
+    )
+}
+
 fn design_objects(
     ctx: &DecodeContext<'_>,
     graphs: &[CatiaObjectGraph],
 ) -> Result<Vec<CatiaDesignObject>, CodecError> {
     let mut objects = Vec::new();
     for graph in graphs {
-        let record_indices = graph
-            .records
-            .iter()
-            .enumerate()
-            .filter_map(|(index, record)| Some((record.entity_id()?, index)))
-            .collect::<std::collections::HashMap<_, _>>();
+        let record_indices = records_by_entity_id(&graph.records);
         let mut fields = Vec::<(u32, Vec<&CatiaObjectRecord>)>::new();
         let mut owner_indices = HashMap::<u32, usize>::new();
         for record in &graph.records {
@@ -3245,7 +3251,9 @@ fn design_objects(
             };
             let owner_record = record_indices
                 .get(&owner_entity_id)
-                .and_then(|index| graph.records.get(*index));
+                .copied()
+                .flatten()
+                .and_then(|index| graph.records.get(index));
             let id = design_object_id(graph.byte_offset, owner_entity_id);
             let owner_design_object = owner_record
                 .and_then(CatiaObjectRecord::owner_entity_id)
@@ -3272,7 +3280,9 @@ fn design_objects(
                 {
                     if let Some(target_record) = record_indices
                         .get(&storage_ref)
-                        .and_then(|index| graph.records.get(*index))
+                        .copied()
+                        .flatten()
+                        .and_then(|index| graph.records.get(index))
                     {
                         let relation = CatiaDesignObjectRelation {
                             source_field: record.id.clone(),
@@ -3294,7 +3304,9 @@ fn design_objects(
                     };
                     let Some(target_record) = record_indices
                         .get(&reference.entity_id())
-                        .and_then(|index| graph.records.get(*index))
+                        .copied()
+                        .flatten()
+                        .and_then(|index| graph.records.get(index))
                     else {
                         continue;
                     };
@@ -3345,7 +3357,7 @@ fn design_parallel_reference_table(
     ctx: &DecodeContext<'_>,
     records: &[&CatiaObjectRecord],
     graph: &CatiaObjectGraph,
-    record_indices: &HashMap<u32, usize>,
+    record_indices: &HashMap<u32, Option<usize>>,
 ) -> Result<Option<CatiaDesignParallelReferenceTable>, CodecError> {
     if records.len() < 2 {
         return Ok(None);
@@ -3405,7 +3417,9 @@ fn design_parallel_reference_table(
             };
             let target = record_indices
                 .get(target_entity_id)
-                .and_then(|index| graph.records.get(*index));
+                .copied()
+                .flatten()
+                .and_then(|index| graph.records.get(index));
             let target_class = match target {
                 Some(record) => design_class(ctx, record)?,
                 None => None,
@@ -5198,7 +5212,7 @@ fn consolidated_class5b5c_records(
     let mut output = Vec::new();
     for record in control_records.into_iter() {
         let value = CatiaConsolidatedClass5b5cRecord {
-            id: consolidated_id("class5b5c-record", record.frame.byte_offset),
+            id: consolidated_id("class5b5c-record", u64_from_index(record.frame.pos)),
             frame: record.frame.into(),
             source_index: u64_from_index(record.source_index),
             source_offset: u64_from_index(record.source_offset),
