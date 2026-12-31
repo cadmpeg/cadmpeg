@@ -1575,7 +1575,14 @@ mod tests {
         bytes.extend([0xff, 0xfe, 0xff, 2, b'"', 0, b'D', 0, 1, 0, 0, 0]);
         let later = bytes.len();
         bytes.extend(0x8003_u16.to_le_bytes());
-        let mut r = Reader::new(&ctx, &bytes, 0, Default::default(), 1, None);
+        let mut r = Reader::new(
+            &ctx,
+            &bytes,
+            0,
+            std::collections::HashMap::default(),
+            1,
+            None,
+        );
         super::reldimension(&mut r).unwrap();
         r.p = later;
         assert!(matches!(r.ptr(None), Err(Stop::Unknown(class)) if &*class == "moNoSuchClass_c"));

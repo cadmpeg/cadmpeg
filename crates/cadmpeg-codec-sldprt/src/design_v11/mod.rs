@@ -50,6 +50,7 @@ mod units;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use crate::brep::attrib::NativeIdentity;
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth, Product};
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
@@ -67,7 +68,7 @@ use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol, UnitSystem, ValueKind};
 use cadmpeg_ir::document::{CadIr, Design};
-use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
+use cadmpeg_ir::ids::{BodyId, FaceId, ProductDefinitionId};
 use cadmpeg_ir::products::{ProductDefinition, ProductDefinitionKind};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::ExternalDocument;
@@ -92,7 +93,7 @@ pub(crate) use configurations::values::state_samples;
 pub(crate) use equations::{
     active_slot, managers as equation_managers, Managers as EquationManagers,
 };
-pub(crate) use names::Persistent;
+pub(crate) use names::{faces_of, Persistent};
 pub(crate) use parameters::{displayed_length, DisplayedLength};
 pub(crate) use units::{length_places, length_settings, length_unit};
 
@@ -119,6 +120,9 @@ pub(crate) struct Part<'a> {
     /// that the file saves for the active configuration.
     pub(crate) saved_solids: Option<usize>,
     pub(crate) persistent: Persistent<'a>,
+    /// The wrapped face lists of faces that no current body holds; only
+    /// other configurations name those faces.
+    pub(crate) held_wrapped: &'a [NativeIdentity<FaceId>],
     pub(crate) body_modifiers: &'a [(String, u32)],
     /// The Imported feature that owns the bodies of each imported-body site, by
     /// site key (spec §3.3).
@@ -314,6 +318,7 @@ pub(crate) fn project(
         mut bodies,
         saved_solids,
         persistent,
+        held_wrapped,
         body_modifiers,
         local_body_owners,
         length,
@@ -882,6 +887,7 @@ pub(crate) fn project(
                 stored: &read.configurations,
                 current: &bodies,
                 given_up: given_up_configurations,
+                held_wrapped,
             };
             let mut states = states::configuration_states(ctx, ir, &scope, &names, losses)?;
             let caps = states::between::Caps {

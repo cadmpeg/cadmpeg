@@ -1796,6 +1796,7 @@ fn a_configuration_whose_bodies_are_current_bodies_charges_a_loss() {
             stored: &stored,
             current: &every_body,
             given_up: &std::collections::BTreeSet::new(),
+            held_wrapped: &[],
         },
         &names,
         &mut losses,

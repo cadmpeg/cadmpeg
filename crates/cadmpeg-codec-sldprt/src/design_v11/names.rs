@@ -326,6 +326,25 @@ impl<'a> Names<'a> {
         self.table(&self.faces, &self.bodies, topology, bodies, depends)
     }
 
+    /// The entries of bodies that the current model does not hold, whose wrapped face lists
+    /// are `held`.
+    pub(super) fn held_entries(
+        &self,
+        held: &[NativeIdentity<FaceId>],
+        topology: &Topology,
+        bodies: &[BodyId],
+        depends: impl Fn(&FeatureId) -> bool,
+    ) -> BTreeMap<EntityRef, NameEntry> {
+        let mut faces = self.faces.clone();
+        for identity in held {
+            faces
+                .entry(identity.target.as_str())
+                .or_default()
+                .push(identity.values.as_slice());
+        }
+        self.table(&faces, &self.bodies, topology, bodies, depends)
+    }
+
     pub(super) fn state_entries(
         &self,
         persistent: Persistent<'_>,
@@ -600,7 +619,7 @@ pub(super) fn native(values: &[u32]) -> NativeName {
     }
 }
 
-fn faces_of<'t, 'b>(
+pub(crate) fn faces_of<'t, 'b>(
     topology: &'t Topology,
     bodies: &'b [BodyId],
 ) -> impl Iterator<Item = &'t FaceId> + use<'t, 'b> {

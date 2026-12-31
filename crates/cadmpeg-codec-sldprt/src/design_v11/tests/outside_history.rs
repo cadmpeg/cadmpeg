@@ -135,6 +135,7 @@ pub(super) fn project_ending(
                 wrapped: &[],
                 bodies: &[],
             },
+            held_wrapped: &[],
             body_modifiers: &[],
             local_body_owners: &[],
             length: None,

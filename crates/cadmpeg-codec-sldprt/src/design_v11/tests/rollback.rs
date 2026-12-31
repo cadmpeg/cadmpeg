@@ -382,22 +382,20 @@ fn earlier_sphere_fixture(tip_kind: SphereTip) -> Vec<u8> {
         tip_kind,
         SphereTip::UnchangedCopyFace | SphereTip::AlternateCopyFace
     ) {
-        // The list of the sphere face, stated twice, before the terminator of the partition.
-        for base in [1100, 1200] {
-            let mut list = XtNodes::new();
-            int_list_attribute(
-                &mut list,
-                "FACE_ID_2001",
-                &[9, 9, 1, 1],
-                base,
-                5,
-                &COPY_FACE,
-            );
-            let body = list.stream_body();
-            let terminator = partition.split_off(partition.len() - 4);
-            partition.extend(&body[6..body.len() - 4]);
-            partition.extend(terminator);
-        }
+        // The list of the sphere face, before the terminator of the partition.
+        let mut list = XtNodes::new();
+        int_list_attribute(
+            &mut list,
+            "FACE_ID_2001",
+            &[9, 9, 1, 1],
+            1100,
+            5,
+            &COPY_FACE,
+        );
+        let body = list.stream_body();
+        let terminator = partition.split_off(partition.len() - 4);
+        partition.extend(&body[6..body.len() - 4]);
+        partition.extend(terminator);
     }
     let mut tail = if delete_body {
         deltas.terminator().map(&[]).terminator()
