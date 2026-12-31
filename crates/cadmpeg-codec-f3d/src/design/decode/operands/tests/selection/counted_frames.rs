@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::design::decode::operands::extrude_selections::bind_extrude_selection_geometry;
 use crate::design::decode::operands::extrude_selections::bind_extrude_selection_identities;
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::serde_erase::json;
 
@@ -603,7 +604,7 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
                     spatial_sketches: &[],
                     spatial_entities: &[],
                     histories: &[],
-                    scope_histories: &std::collections::HashMap::new(),
+                    scope_histories: &ScopeHistories::default(),
                     linear_tolerance: 1.0e-6,
                     angular_tolerance: 1.0e-9,
                     profile_work: &profile_work,
@@ -660,7 +661,7 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
                     spatial_sketches: &[],
                     spatial_entities: &[],
                     histories: &[],
-                    scope_histories: &std::collections::HashMap::new(),
+                    scope_histories: &ScopeHistories::default(),
                     linear_tolerance: 1.0e-6,
                     angular_tolerance: 1.0e-9,
                     profile_work: &profile_work,
@@ -679,7 +680,7 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
                     spatial_sketches: &[],
                     spatial_entities: &[],
                     histories: &[],
-                    scope_histories: &std::collections::HashMap::new(),
+                    scope_histories: &ScopeHistories::default(),
                     linear_tolerance: 1.0e-6,
                     angular_tolerance: 1.0e-9,
                     profile_work: &profile_work,
@@ -699,7 +700,7 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
                     spatial_sketches: &[],
                     spatial_entities: &[],
                     histories: &[],
-                    scope_histories: &std::collections::HashMap::new(),
+                    scope_histories: &ScopeHistories::default(),
                     linear_tolerance: 1.0e-6,
                     angular_tolerance: 1.0e-9,
                     profile_work: &profile_work,

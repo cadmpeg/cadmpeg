@@ -82,7 +82,9 @@ pub(super) fn transfer_shape_appearances(
         let has_target = !body_ids.is_empty() || !occurrences.is_empty();
         let faces = Subelements::of(object_id, Subelement::Face, lookups)?;
         let spread = match faces.spread(materials.len()) {
-            Spread::Mismatch { mapped } if mapped > 0 && is_uniform(materials) && has_target => {
+            Spread::Mismatch { mapped, .. }
+                if mapped > 0 && is_uniform(materials) && has_target =>
+            {
                 Spread::Whole
             }
             Spread::NoShape | Spread::Each if !occurrences.is_empty() && is_uniform(materials) => {
@@ -94,15 +96,15 @@ pub(super) fn transfer_shape_appearances(
             Spread::Whole => retired.retire(object_appearance_id(&provider_key)?),
             Spread::Each => {}
             Spread::NoShape => continue,
-            Spread::Mismatch { mapped } => {
+            Spread::Mismatch { mapped, slots } => {
+                let detail = super::subelements::mismatch_detail(mapped, slots, "Face subelements");
                 push_gui_appearance_loss(
                     losses,
                     FreecadLossCode::AppearanceTopologyColorCountMismatch,
                     format_args!(
-                        "FCStd provider {} ShapeAppearance material count {} does not match {} mapped Face subelements; native material list retained and neutral face override withheld",
+                        "FCStd provider {} ShapeAppearance material count {} does not match {detail}; native material list retained and neutral face override withheld",
                         provider.name,
-                        materials.len(),
-                        mapped
+                        materials.len()
                     ),
                     property_record_provenance(property),
                 );

@@ -236,6 +236,26 @@ pub(crate) fn project_display(
 }
 
 pub(crate) fn unit_system(sets: &[PropertySet], losses: &mut Vec<LossNote>) -> Option<UnitSystem> {
+    let mut conflicts = Vec::new();
+    for name in [LENGTH_PROPERTY, ANGLE_PROPERTY] {
+        let mut values = sets
+            .iter()
+            .filter(|set| set.index == UNITS_SET_INDEX)
+            .flat_map(|set| &set.properties)
+            .filter(|property| property.name == name)
+            .map(|property| &property.value);
+        if let Some(first) = values.next() {
+            if !values.all(|value| value == first) {
+                conflicts.push(name);
+            }
+        }
+    }
+    if !conflicts.is_empty() {
+        losses.push(SolidEdgeLossCode::SettingsNotTransferred.note(format!(
+            "unit settings are not transferred: {}",
+            conflicts.join(", ")
+        )));
+    }
     let Some(set) = sets
         .iter()
         .find(|set| set.index == UNITS_SET_INDEX && set.word(LENGTH_PROPERTY).is_some())

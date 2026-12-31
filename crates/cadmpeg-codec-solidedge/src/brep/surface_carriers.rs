@@ -283,7 +283,7 @@ fn construction_surface_inner(
                 return Ok(false);
             };
             let offsets = [first, second];
-            let Some(radius) = cadmpeg_ir::scalar::Length::new(radii[0] * MM_PER_M) else {
+            let Some(radius) = cadmpeg_ir::scalar::Length::new(offsets[0] * MM_PER_M) else {
                 return Ok(false);
             };
             let Ok(payload) = BlendSurfacePayload::try_new(

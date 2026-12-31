@@ -3,6 +3,7 @@
 //! where an earlier step deletes that face and the stored caps show its plane
 //! ([spec §3.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#31-design-metadata)).
 
+use crate::design::scope_histories::ScopeHistories;
 use std::collections::{BTreeSet, HashMap};
 
 use cadmpeg_f3d_native::history_records::fast_map::FastSet;
@@ -37,7 +38,7 @@ pub(crate) struct Inputs<'a> {
     pub(crate) places: &'a HashMap<String, LimitPlaces>,
     pub(crate) operands: &'a mut [DesignFaceOperand],
     pub(crate) histories: &'a [AsmHistory],
-    pub(crate) scope_histories: &'a HashMap<String, String>,
+    pub(crate) scope_histories: &'a ScopeHistories,
     pub(crate) linear_tolerance: f64,
     pub(crate) angular_tolerance: f64,
 }
@@ -177,7 +178,7 @@ fn bind_start(
     };
     let Some(state) = scope_selection_state(
         extrusion.scope,
-        input.scope_histories,
+        input.scope_histories.of(&extrusion.scope.id),
         input.histories,
         |_, _| true,
     ) else {
