@@ -16,10 +16,19 @@ fn read(archive: &[u8]) -> (F3dNative, Vec<LossNote>) {
 }
 
 fn damaged(archive: &[u8], at: u64, value: &[u8]) -> (F3dNative, Vec<LossNote>) {
+    damaged_member(archive, DESIGN, at, value)
+}
+
+fn damaged_member(
+    archive: &[u8],
+    member: &str,
+    at: u64,
+    value: &[u8],
+) -> (F3dNative, Vec<LossNote>) {
     let at = usize::try_from(at).unwrap();
     read(&crate::test_support::zip_fixture::with_member(
         archive,
-        DESIGN,
+        member,
         |payload| {
             let mut edited = payload.to_vec();
             assert_ne!(edited[at..at + value.len()], *value);
@@ -409,7 +418,8 @@ fn a_fillet_with_an_unread_set_list_reports_it_beside_its_radius_groups() {
     let code = F3dLossCode::FeatureFilletSetListNative;
     assert!(!reports(&losses, code), "{losses:#?}");
     let prefix_zeros = scope(&native, "Fillet").expect("a fillet").byte_offset() + 11;
-    let (native, losses) = damaged(&archive, prefix_zeros, &[1]);
+    let member = "FusionAssetName[Active]/Design1/BulkStream.dat";
+    let (native, losses) = damaged_member(&archive, member, prefix_zeros, &[1]);
     let kept = scope(&native, "Fillet").expect("the fillet");
     assert!(kept.fillet_sets().is_none());
     assert!(!native.design_fillet_radius_groups.is_empty());
@@ -429,7 +439,9 @@ fn a_shell_with_an_unread_wall_thickness_stays_a_shell() {
         })
     };
     let at = thickness_offset(&read(archive).0).expect("a wall thickness");
-    let (native, _) = damaged(archive, at, &(-1.0_f64).to_le_bytes());
+    let (native, losses) = damaged(archive, at, &(-1.0_f64).to_le_bytes());
     let kept = scope(&native, "Shell").expect("the shell scope");
     assert!(matches!(kept.payload(), DesignScopePayload::Shell(Some(_))));
+    let unresolved = F3dLossCode::FeatureShellThicknessUnresolved;
+    assert!(reports(&losses, unresolved), "{losses:#?}");
 }

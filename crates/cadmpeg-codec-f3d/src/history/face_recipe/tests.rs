@@ -448,7 +448,7 @@ fn a_sketch_source_whose_search_reaches_the_work_limit_is_counted() {
     use crate::history::sketch_derivations::{resolve_face_source, SketchDerivationCaches};
     let mut topology = twin_tetrahedra();
     // Faces around vertex 1 until one edge match there passes the work limit.
-    for ordinal in 0..600 {
+    for ordinal in 0..3000 {
         let far = 100 + ordinal;
         let edges = [1000 + 2 * ordinal, 1001 + 2 * ordinal];
         topology.vertices.push(far);

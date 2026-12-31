@@ -151,6 +151,10 @@ pub(crate) fn with_member(
     let mut source = zip::ZipArchive::new(Cursor::new(archive)).unwrap();
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
+    assert!(
+        source.index_for_name(member).is_some(),
+        "the archive has no member {member}"
+    );
     for index in 0..source.len() {
         let name = source
             .by_index_raw(index)

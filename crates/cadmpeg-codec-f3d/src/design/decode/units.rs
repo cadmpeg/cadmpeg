@@ -731,7 +731,11 @@ pub(crate) mod tests {
         ]);
         let (unit, losses) = stated(&bytes);
         assert_eq!(unit, None);
-        assert_eq!(losses.len(), 1, "{losses:?}");
+        let codes: Vec<_> = losses.iter().map(|loss| loss.code.clone()).collect();
+        assert_eq!(
+            codes,
+            [crate::loss::F3dLossCode::SettingsLengthUnitUnread.kind()]
+        );
     }
 
     #[test]
