@@ -372,9 +372,7 @@ fn positional_row(view: &mut View<'_>, element: u32) -> Result<(Member, u8), Row
     let kind = MemberKind::from_byte(view.u8().ok_or(Broken)?);
     let child = name(view)?;
     let family_name = name(view)?;
-    if view.unread().first() == Some(&NULL_REFERENCE) {
-        view.skip(1).ok_or(Broken)?;
-    }
+    crate::psb::consume_if(view, NULL_REFERENCE).ok_or(Broken)?;
     let mut frame = [0.0; 12];
     frame_slots(view, &mut frame)?;
     element_repeat(view, element)?;

@@ -578,6 +578,7 @@ pub(in crate::decode) fn saved_section_entity_geometry(
             else {
                 return None;
             };
+            let [.., [origin_x, origin_y, _]] = crate::vecmath::local_system_lanes(frame.get());
             let first_axis = [frame[0], frame[1]];
             let second_axis = [frame[3], frame[4]];
             let first_length = first_axis[0].hypot(first_axis[1]);
@@ -641,7 +642,7 @@ pub(in crate::decode) fn saved_section_entity_geometry(
             Some((
                 conic.entity_id,
                 SectionGeometry::ellipse(
-                    Point2::new(frame[9], frame[10]),
+                    Point2::new(origin_x, origin_y),
                     Angle::new(axes.angle)?,
                     [Length::new(axes.radii[0])?, Length::new(axes.radii[1])?],
                     match axes.range {
