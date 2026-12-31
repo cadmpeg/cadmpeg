@@ -3,6 +3,8 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use std::convert::Infallible;
+
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -14,6 +16,7 @@ use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::approximation::Approximator;
 use cadmpeg_ir::eval::composition_bounds::CompositionBound;
 use cadmpeg_ir::eval::end_order::EndMisses;
+use cadmpeg_ir::eval::fraction_agreement::agree_at_fractions;
 use cadmpeg_ir::eval::{
     decode, finite_or_refusal, model_curve_point_by_id, model_surface_point_by_id,
     surface_isocurve, EvaluationFailure,
@@ -36,9 +39,13 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, PcurveUse, Sense};
 
+use crate::use_intervals::interval_reaching;
+use replaced::TolerantEdges;
+
+pub mod replaced;
+
 // resource-cap: MAX_RECOVERY_WORK = N
 const MAX_RECOVERY_WORK: usize = 1 << 26;
-const AGREEMENT_PARAMETERS: [f64; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
 
 struct RecoveryEvaluation<'c> {
     context: &'c DecodeContext<'c>,
@@ -159,7 +166,37 @@ pub fn recover_edge_curves<'a>(
     ir: &'a CadIr,
     context: &DecodeContext<'_>,
 ) -> Result<EdgeRecovery<'a>, ResourceLimit> {
-    recover_with_workers(ir, context, cadmpeg_core::parallelism())
+    let tolerant = TolerantEdges::of(ir);
+    let workers = cadmpeg_core::parallelism();
+    if tolerant.replaced().is_empty() {
+        return recover_with_workers(ir, context, workers);
+    }
+    let mut working = ir.clone();
+    for &ordinal in tolerant.replaced() {
+        working.geometry.edges[ordinal].carrier = EdgeCarrier::Free;
+    }
+    let recovered = recover_with_workers(&working, context, workers)?;
+    let mut recovered_edges = recovered.recovered_edges;
+    let mut sampled = recovered.sampled;
+    let mut document = recovered.document.into_owned();
+    let pairs: Vec<_> = tolerant
+        .replaced()
+        .iter()
+        .map(|&ordinal| (ordinal, ordinal))
+        .collect();
+    tolerant.verify(
+        ir,
+        &pairs,
+        &mut document,
+        &mut recovered_edges,
+        &mut sampled,
+        context,
+    )?;
+    Ok(EdgeRecovery {
+        document: Cow::Owned(document),
+        recovered_edges,
+        sampled,
+    })
 }
 
 fn recover_with_workers<'a>(
@@ -435,7 +472,7 @@ fn recover_with_workers<'a>(
         let Some(edge) = index.edges(coedge.edge.as_str(), StandardIndex) else {
             continue;
         };
-        let Some((start, end, _)) = endpoints(edge, &index, ir) else {
+        let Some((start, end, tolerance)) = endpoints(edge, &index, ir) else {
             continue;
         };
         let Some(face) = index
@@ -451,9 +488,20 @@ fn recover_with_workers<'a>(
             let Some(pcurve) = index.pcurves(use_.pcurve.as_str(), StandardIndex) else {
                 continue;
             };
-            use_.parameter_range = pcurve_range(use_, pcurve, &face.surface, start, end, &index)
-                .and_then(|range| DirectedParameterRange::new(range).ok());
+            use_.parameter_range = pcurve_range(
+                use_,
+                pcurve,
+                &face.surface,
+                [start, end],
+                tolerance,
+                &index,
+                &work,
+            )
+            .and_then(|range| DirectedParameterRange::new(range).ok());
         }
+    }
+    if let Some(limit) = work.refusal.get() {
+        return Err(limit);
     }
     Ok(EdgeRecovery {
         document: Cow::Owned(document),
@@ -602,17 +650,13 @@ fn coedge_curves_agree(
             Some(Sense::Reversed) => range.swap(0, 1),
             None => return false,
         }
-        for fraction in AGREEMENT_PARAMETERS {
-            let parameter = range[0] * (1.0 - fraction) + range[1] * fraction;
-            let (Some(source), Some(lifted)) = (
-                at(parameter),
-                candidate_point(candidate, fraction, index, work),
-            ) else {
-                return false;
-            };
-            if source.distance(lifted) > tolerance {
-                return false;
-            }
+        let agree = agree_at_fractions(
+            |fraction| Ok::<_, Infallible>(at(range[0] * (1.0 - fraction) + range[1] * fraction)),
+            |fraction| Ok(candidate_point(candidate, fraction, index, work)),
+            tolerance,
+        );
+        if agree != Ok(Some(true)) {
+            return false;
         }
     }
     true
@@ -638,7 +682,15 @@ fn pcurve_candidate<'a>(
         let pcurve = index.pcurves(use_.pcurve.as_str(), StandardIndex)?;
         let lp = index.loops(coedge.owner_loop.as_str(), StandardIndex)?;
         let face = index.faces(lp.face.as_str(), StandardIndex)?;
-        let range = pcurve_range(use_, pcurve, &face.surface, start, end, index)?;
+        let range = pcurve_range(
+            use_,
+            pcurve,
+            &face.surface,
+            [start, end],
+            tolerance,
+            index,
+            work,
+        )?;
         if range[0] == range[1] {
             return None;
         }
@@ -659,13 +711,13 @@ fn pcurve_candidate<'a>(
             {
                 continue;
             }
-            for fraction in AGREEMENT_PARAMETERS {
-                if candidate_point(previous, fraction, index, work)?
-                    .distance(candidate_point(&candidate, fraction, index, work)?)
-                    > tolerance
-                {
-                    return None;
-                }
+            let agree = agree_at_fractions(
+                |fraction| Ok::<_, Infallible>(candidate_point(previous, fraction, index, work)),
+                |fraction| Ok(candidate_point(&candidate, fraction, index, work)),
+                tolerance,
+            );
+            if agree != Ok(Some(true)) {
+                return None;
             }
             sampled = true;
         } else {
@@ -679,44 +731,23 @@ fn pcurve_range(
     use_: &PcurveUse,
     pcurve: &Pcurve,
     surface: &SurfaceId,
-    start: Point3,
-    end: Point3,
+    ends: [Point3; 2],
+    tolerance: f64,
     index: &ModelIndex<'_>,
+    work: &RecoveryEvaluation<'_>,
 ) -> Option<[f64; 2]> {
-    pcurve
-        .range_of(use_)
-        .or_else(|| planar_line_range(&pcurve.geometry, surface, start, end, index))
-}
-
-fn planar_line_range(
-    geometry: &PcurveGeometry,
-    surface: &SurfaceId,
-    start: Point3,
-    end: Point3,
-    index: &ModelIndex<'_>,
-) -> Option<[f64; 2]> {
-    let PcurveGeometry::Line(line) = geometry else {
-        return None;
-    };
+    if let Some(range) = pcurve.range_of(use_) {
+        return Some(range);
+    }
     let surface = index.surfaces(surface.as_str(), StandardIndex)?;
-    let Some(SolvedSurfaceGeometry::Plane(plane)) = surface.geometry.solved() else {
-        return None;
-    };
-    let origin = plane.origin().get();
-    let u = *plane.frame().reference().as_raw();
-    let v = plane.frame().axis().as_raw().cross(u);
-    let line_origin = line.origin().as_raw();
-    let direction = line.direction().as_raw();
-    let parameter = |point: Point3| {
-        let offset = Vector3::new(point.x - origin.x, point.y - origin.y, point.z - origin.z);
-        if direction.u.abs() >= direction.v.abs() {
-            (offset.dot(u) - line_origin.u) / direction.u
-        } else {
-            (offset.dot(v) - line_origin.v) / direction.v
+    let admission = EvaluationAdmission::Write(work.context);
+    match interval_reaching(admission, surface, pcurve, ends, tolerance, None, None) {
+        Ok(interval) => interval,
+        Err(limit) => {
+            work.refusal.set(Some(limit));
+            None
         }
-    };
-    let range = [parameter(start), parameter(end)];
-    (range[0].is_finite() && range[1].is_finite() && range[0] != range[1]).then_some(range)
+    }
 }
 
 // resource-cap: MAX_CERTIFIED_SPANS = N

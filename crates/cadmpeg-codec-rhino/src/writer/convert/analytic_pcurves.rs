@@ -5,13 +5,12 @@
 //! coedge where neither exists.
 
 use std::collections::{HashMap, HashSet};
-use std::f64::consts::{FRAC_PI_2, TAU};
+use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::nurbs::homogeneous::HomogeneousSpline;
-use cadmpeg_ir::geometry::pcurve::image::CurveImage;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::periods::LoopWalk;
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
@@ -31,8 +30,6 @@ use super::super::stated_write_tolerance;
 
 pub(super) mod apex;
 pub(super) mod band;
-
-const AXIS_ALIGNMENT: f64 = 1.0e-9;
 
 const HULL_WIDENING: f64 = 2.0;
 // resource-cap: MAX_HULL_WIDENINGS = N
@@ -80,35 +77,6 @@ fn projected_support(form: &RevolvedForm) -> Result<Support, String> {
             Err("it follows no parallel and no meridian of its sphere or torus".into())
         }
     }
-}
-
-fn parameter_line(
-    form: &RevolvedForm,
-    curve: &SolvedCurveGeometry,
-    range: [f64; 2],
-) -> Option<ParameterLine> {
-    let CurveImage {
-        pcurve: PcurveGeometry::Line(line),
-        departure,
-    } = form.image(curve, range[0])?
-    else {
-        return None;
-    };
-    if matches!(curve, SolvedCurveGeometry::Circle(_))
-        && departure.tilt * departure.tilt > 2.0 * AXIS_ALIGNMENT
-    {
-        return None;
-    }
-    let line = ParameterLine::of(&line, range, range[0]);
-    let ends = line.ends(Sense::Forward);
-    match form.profile {
-        RevolvedProfile::Ruled { .. } => ends.iter().any(|end| form.radius_at(end.v) > 0.0),
-        RevolvedProfile::Circular { offset: 0.0, .. } => ends
-            .iter()
-            .all(|end| end.v.abs() <= FRAC_PI_2 || form.is_pole(end.v)),
-        RevolvedProfile::Circular { .. } => true,
-    }
-    .then_some(line)
 }
 
 struct Trace {
@@ -607,7 +575,7 @@ impl FaceChart<'_, '_> {
         let Some(range) = edge.param_range().map(FiniteVector::get) else {
             return Ok(Err("it states no parameter range".into()));
         };
-        if let Some(line) = parameter_line(&self.form, solved, range) {
+        if let Some((line, _)) = ParameterLine::on_revolved(&self.form, solved, range) {
             if line.follows(
                 EvaluationAdmission::Write(ctx),
                 self.index,

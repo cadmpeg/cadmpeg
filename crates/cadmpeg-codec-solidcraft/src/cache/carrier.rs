@@ -17,9 +17,11 @@
 //! omitted, and its sense compares the form's normal with the carrier's.
 
 use cadmpeg_ir::math::array::cross;
+use std::convert::Infallible;
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::eval::edge_range::{arc_runs_forward, canonical_conic_range, seam_allowance};
+use cadmpeg_ir::eval::fraction_agreement::agree_at_fractions;
 use cadmpeg_ir::eval::SpanBasis;
 use cadmpeg_ir::geometry::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, EllipseCurve, LineCurve, PlaneSurface,
@@ -36,6 +38,7 @@ use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{FinitePoint2, IncreasingParameterInterval};
+use cadmpeg_lower::parameter_line::ParameterLine;
 
 use super::brep::{Curve, Curve2, Edge, Face, Frame, Surface};
 use crate::loss::SolidcraftLossCode;
@@ -717,6 +720,31 @@ fn find_seam_splits(
     splits
 }
 
+/// The parameter line of a parallel or a meridian of a sphere or a torus.
+fn circle_on_revolved(
+    surface: &SolvedSurfaceGeometry,
+    curve: &SolvedCurveGeometry,
+    interval: [f64; 2],
+) -> Option<Vec<(PcurveGeometry, [f64; 2])>> {
+    let [t0, t1] = interval;
+    if !matches!(curve, SolvedCurveGeometry::Circle(_))
+        || !t0.is_finite()
+        || !t1.is_finite()
+        || t0 >= t1
+    {
+        return None;
+    }
+    let form = RevolvedForm::of(surface)?;
+    let (line, departure) = ParameterLine::on_revolved(&form, curve, interval)?;
+    if departure.offset >= ANALYTIC_PCURVE_FIT_TOLERANCE
+        || departure.radius >= ANALYTIC_PCURVE_FIT_TOLERANCE
+    {
+        return None;
+    }
+    let nurbs = line.spline()?;
+    Some(vec![(PcurveGeometry::Nurbs { nurbs }, interval)])
+}
+
 pub(super) fn analytic_pcurves(
     surface: &SolvedSurfaceGeometry,
     curve: &SolvedCurveGeometry,
@@ -752,6 +780,9 @@ pub(super) fn analytic_pcurves(
                     slope: cone.half_angle().get().portable_tan(),
                 },
             )
+        }
+        SolvedSurfaceGeometry::Sphere(_) | SolvedSurfaceGeometry::Torus(_) => {
+            return circle_on_revolved(surface, curve, interval);
         }
         _ => return None,
     };
@@ -867,13 +898,15 @@ pub(super) fn analytic_pcurves(
                 };
                 let (u0, _) = angle_of(eval_edge(t0))?;
                 let u1 = u0 + sign * (t1 - t0);
-                let fits = [0.0, 0.25, 0.5, 0.75, 1.0].into_iter().all(|frac| {
-                    let param = t0 + frac * (t1 - t0);
-                    let angle = u0 + sign * (param - t0);
-                    norm(sub(eval_surface(angle, v0), eval_edge(param)))
-                        < ANALYTIC_PCURVE_FIT_TOLERANCE
-                });
-                if fits {
+                let fits = agree_at_fractions(
+                    |frac| {
+                        let angle = u0 + sign * frac * (t1 - t0);
+                        Ok::<_, Infallible>(Some(point(eval_surface(angle, v0))))
+                    },
+                    |frac| Ok(Some(point(eval_edge(t0 + frac * (t1 - t0))))),
+                    ANALYTIC_PCURVE_FIT_TOLERANCE,
+                );
+                if fits == Ok(Some(true)) {
                     return linear_pcurve(Point2::new(u0, v0), Point2::new(u1, v0))
                         .map(|geometry| vec![(geometry, interval)]);
                 }
@@ -905,24 +938,33 @@ pub(super) fn analytic_pcurves(
             let e_y = cross((*ellipse.frame().axis().as_raw()).into(), e_x);
             let e_a = ellipse.major_radius().get();
             let e_b = ellipse.minor_radius().get();
-            for frac in [0.0, 0.25, 0.5, 0.75, 1.0] {
-                let param = t0 + frac * (t1 - t0);
-                let (ct, st) = (param.portable_cos(), param.portable_sin());
+            let lifted = |frac: f64| {
+                let (ct, st) = {
+                    let param = t0 + frac * (t1 - t0);
+                    (param.portable_cos(), param.portable_sin())
+                };
                 let rx = rc.u + rcos.u * ct + rsin.u * st;
                 let ry = rc.v + rcos.v * ct + rsin.v * st;
                 if rx.portable_hypot(ry) <= ANALYTIC_PCURVE_RADIAL_FLOOR {
-                    return None;
+                    return Ok::<_, Infallible>(None);
                 }
                 let u = ry.portable_atan2(rx);
                 let v = ao + acos * ct + asin * st;
-                let pt = [
+                Ok(Some(point(eval_surface(u, v))))
+            };
+            let on_ellipse = |frac: f64| {
+                let param = t0 + frac * (t1 - t0);
+                let (ct, st) = (param.portable_cos(), param.portable_sin());
+                Ok(Some(point([
                     e_origin[0] + e_a * ct * e_x[0] + e_b * st * e_y[0],
                     e_origin[1] + e_a * ct * e_x[1] + e_b * st * e_y[1],
                     e_origin[2] + e_a * ct * e_x[2] + e_b * st * e_y[2],
-                ];
-                if norm(sub(eval_surface(u, v), pt)) >= ANALYTIC_PCURVE_FIT_TOLERANCE {
-                    return None;
-                }
+                ])))
+            };
+            if agree_at_fractions(lifted, on_ellipse, ANALYTIC_PCURVE_FIT_TOLERANCE)
+                != Ok(Some(true))
+            {
+                return None;
             }
             Some(vec![(image.pcurve, interval)])
         }
@@ -934,17 +976,19 @@ pub(super) fn analytic_pcurves(
                 return None;
             }
             let fits_piece = |[lo, hi]: [f64; 2]| -> bool {
-                [0.0, 0.25, 0.5, 0.75, 1.0].into_iter().all(|frac| {
+                let on_edge = |frac: f64| {
                     let param = lo + frac * (hi - lo);
-                    let Some(pt) = curve_point(native_edge_curve, param) else {
-                        return false;
-                    };
-                    let Some((u, _)) = angle_of(pt) else {
-                        return false;
-                    };
-                    let v = dot(sub(pt, origin), axis);
-                    norm(sub(eval_surface(u, v), pt)) < ANALYTIC_PCURVE_FIT_TOLERANCE
-                })
+                    Ok::<_, Infallible>(curve_point(native_edge_curve, param).map(point))
+                };
+                let on_surface = |frac: f64| {
+                    let param = lo + frac * (hi - lo);
+                    Ok(curve_point(native_edge_curve, param).and_then(|pt| {
+                        let (u, _) = angle_of(pt)?;
+                        Some(point(eval_surface(u, dot(sub(pt, origin), axis))))
+                    }))
+                };
+                agree_at_fractions(on_edge, on_surface, ANALYTIC_PCURVE_FIT_TOLERANCE)
+                    == Ok(Some(true))
             };
             let polar = form.spline_image(nurbs).ok()??;
             if !polar.meets_half_turn() {
@@ -1093,6 +1137,46 @@ mod tests {
             let carrier = face_carrier(&face).unwrap();
             assert!(matches!(carrier.geometry, SolvedSurfaceGeometry::Nurbs(_)));
             assert_eq!(carrier.reduced, Some(expected));
+        }
+    }
+
+    #[test]
+    fn a_parallel_of_a_sphere_has_its_parameter_line() {
+        let surface = SolvedSurfaceGeometry::Sphere(
+            SphereSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                2.0,
+            )
+            .unwrap(),
+        );
+        let radius = 3.0_f64.sqrt();
+        let circle = SolvedCurveGeometry::Circle(
+            CircleCurve::try_new(
+                Point3::new(0.0, 0.0, 1.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                radius,
+            )
+            .unwrap(),
+        );
+        let native = Curve::Circle {
+            frame: Frame {
+                origin: [0.0, 0.0, 1.0],
+                x_axis: [1.0, 0.0, 0.0],
+                y_axis: [0.0, 1.0, 0.0],
+            },
+            radius,
+        };
+        let pieces = analytic_pcurves(&surface, &circle, [0.0, 1.0], &native).unwrap();
+        let PcurveGeometry::Nurbs { nurbs } = &pieces[0].0 else {
+            panic!("expected NURBS pcurve");
+        };
+        let [start, end] = nurbs.end_poles().unwrap();
+        for (pole, u) in [(start, 0.0), (end, 1.0)] {
+            assert!((pole.get().u - u).abs() < 1e-12);
+            assert!((pole.get().v - std::f64::consts::FRAC_PI_6).abs() < 1e-12);
         }
     }
 

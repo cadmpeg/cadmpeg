@@ -3,18 +3,25 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use std::f64::consts::FRAC_PI_2;
+
 use cadmpeg_core::decode::ResourceLimit;
 
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::curve_point;
 use cadmpeg_ir::eval::{finite_or_refusal, model_surface_point};
-use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveNurbs};
-use cadmpeg_ir::geometry::{CurveGeometry, SurfaceGeometry};
+use cadmpeg_ir::geometry::pcurve::image::{CurveImage, Departure};
+use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry, PcurveNurbs};
+use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
+use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::topology::Sense;
 
 const CHECKED_INTERVALS: u32 = 8;
+/// The square of the tilt, halved, up to which a circle is a line of the
+/// surface parameters.
+const CIRCLE_ALIGNMENT: f64 = 1.0e-9;
 
 /// The parameter line `uv(t) = place + (t - near)·rate` of an edge over its
 /// range.
@@ -47,6 +54,39 @@ impl ParameterLine {
             rate.v.mul_add(near, origin.v),
         );
         Self::new(range, near, place, rate)
+    }
+
+    /// The line that `curve` follows on the surface of revolution `form` over
+    /// `range`, and the departure of the curve from it. `None` when the image
+    /// is not a line, a circle is tilted, or the line leaves the surface.
+    #[must_use]
+    pub fn on_revolved(
+        form: &RevolvedForm,
+        curve: &SolvedCurveGeometry,
+        range: [f64; 2],
+    ) -> Option<(Self, Departure)> {
+        let CurveImage {
+            pcurve: PcurveGeometry::Line(line),
+            departure,
+        } = form.image(curve, range[0])?
+        else {
+            return None;
+        };
+        if matches!(curve, SolvedCurveGeometry::Circle(_))
+            && departure.tilt * departure.tilt > 2.0 * CIRCLE_ALIGNMENT
+        {
+            return None;
+        }
+        let line = Self::of(&line, range, range[0]);
+        let ends = line.ends(Sense::Forward);
+        match form.profile {
+            RevolvedProfile::Ruled { .. } => ends.iter().any(|end| form.radius_at(end.v) > 0.0),
+            RevolvedProfile::Circular { offset: 0.0, .. } => ends
+                .iter()
+                .all(|end| end.v.abs() <= FRAC_PI_2 || form.is_pole(end.v)),
+            RevolvedProfile::Circular { .. } => true,
+        }
+        .then_some((line, departure))
     }
 
     /// The range of the edge.

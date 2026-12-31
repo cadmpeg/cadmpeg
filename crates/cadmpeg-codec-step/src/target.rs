@@ -4,7 +4,6 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth};
-use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
     target::{Catalog, ResolvedWrite},
@@ -14,6 +13,7 @@ use cadmpeg_ir::codec::write::{
 use cadmpeg_ir::codec::CodecBackend;
 use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_lower::edge_recovery::replaced::TolerantEdges;
 
 use crate::dialect::{StepSchema, StepWriteTarget};
 use crate::export::spline_pieces::uses_on_pieces;
@@ -269,324 +269,6 @@ pub(crate) fn plan(
             None => body,
         }
     })
-}
-
-struct TolerantEdgePrep<'a> {
-    records: cadmpeg_ir::index::records::TopologyRecords<'a>,
-    unknown_curves: std::collections::HashSet<
-        &'a cadmpeg_ir::ids::CurveId,
-        cadmpeg_ir::identity_hash::FastBuildHasher,
-    >,
-    replaced: Vec<usize>,
-}
-
-fn prepare_tolerant_edges(ir: &cadmpeg_ir::CadIr) -> TolerantEdgePrep<'_> {
-    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
-    use cadmpeg_ir::identity_hash::FastBuildHasher;
-    use std::collections::HashSet;
-
-    let pcurve_edges: HashSet<_, FastBuildHasher> = ir
-        .geometry
-        .coedges
-        .iter()
-        .filter(|coedge| !coedge.pcurves.is_empty())
-        .map(|coedge| &coedge.edge)
-        .collect();
-    let records = cadmpeg_ir::index::records::TopologyRecords::new(&ir.geometry);
-    let mut unknown_curves = HashSet::with_hasher(FastBuildHasher::default());
-    for curve in &ir.geometry.curves {
-        if matches!(
-            curve.geometry,
-            CurveGeometry::Solved(SolvedCurveGeometry::Unknown { .. })
-        ) {
-            unknown_curves.insert(&curve.id);
-        }
-    }
-    let replaced: Vec<_> = ir
-        .geometry
-        .edges
-        .iter()
-        .enumerate()
-        .filter(|(_, edge)| {
-            edge.tolerance.is_some()
-                && pcurve_edges.contains(&edge.id)
-                && edge.curve().is_some_and(|curve| {
-                    unknown_curves.contains(curve)
-                        || records.curves(curve.as_str()).is_some_and(|c| {
-                            if let CurveGeometry::Procedural { construction, .. } = &c.geometry {
-                                records
-                                    .procedural_curves(construction.as_str())
-                                    .and_then(
-                                        cadmpeg_ir::geometry::ProceduralCurve::cache_fit_tolerance,
-                                    )
-                                    .is_some_and(|fit| {
-                                        edge.tolerance.is_some_and(|t| fit.get() > t.get())
-                                    })
-                            } else {
-                                false
-                            }
-                        })
-                })
-        })
-        .map(|(ordinal, _)| ordinal)
-        .collect();
-    TolerantEdgePrep {
-        records,
-        unknown_curves,
-        replaced,
-    }
-}
-
-struct ReplacedAgreementCheck<'a, 'ir> {
-    ir: &'a cadmpeg_ir::CadIr,
-    prep: &'a TolerantEdgePrep<'ir>,
-    replaced_pairs: &'a [(usize, usize)],
-    sampled_fits: &'a [cadmpeg_ir::ids::EdgeId],
-    context: &'a DecodeContext<'a>,
-}
-
-fn check_replaced_agreements(
-    ir: &cadmpeg_ir::CadIr,
-    prep: &TolerantEdgePrep<'_>,
-    replaced_pairs: &[(usize, usize)],
-    document: &mut cadmpeg_ir::CadIr,
-    recovered_edges: &mut std::collections::HashSet<cadmpeg_ir::ids::EdgeId>,
-    sampled_fits: &[cadmpeg_ir::ids::EdgeId],
-    context: &DecodeContext<'_>,
-) -> Result<(), cadmpeg_core::decode::ResourceLimit> {
-    let check = ReplacedAgreementCheck {
-        ir,
-        prep,
-        replaced_pairs,
-        sampled_fits,
-        context,
-    };
-    check_replaced_agreements_on(
-        &check,
-        document,
-        recovered_edges,
-        cadmpeg_core::parallelism(),
-    )
-}
-
-fn check_replaced_agreements_on(
-    check: &ReplacedAgreementCheck<'_, '_>,
-    document: &mut cadmpeg_ir::CadIr,
-    recovered_edges: &mut std::collections::HashSet<cadmpeg_ir::ids::EdgeId>,
-    workers: usize,
-) -> Result<(), cadmpeg_core::decode::ResourceLimit> {
-    use cadmpeg_ir::identity_hash::FastBuildHasher;
-    use std::collections::HashSet;
-
-    enum EvalErr {
-        Limit(cadmpeg_core::decode::ResourceLimit),
-        NonFinite,
-    }
-
-    const FRACTIONS: [f64; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
-    const SEARCH_SAMPLES: u32 = 32;
-
-    let ir = check.ir;
-    let prep = check.prep;
-    let replaced_pairs = check.replaced_pairs;
-    let sampled_fits = check.sampled_fits;
-    let context = check.context;
-
-    let sampled_fit_set: HashSet<&cadmpeg_ir::ids::EdgeId, FastBuildHasher> =
-        sampled_fits.iter().collect();
-    let needs_check = replaced_pairs.iter().any(|&(orig_ordinal, _)| {
-        let original = &ir.geometry.edges[orig_ordinal];
-        let unknown = original
-            .curve()
-            .is_some_and(|id| prep.unknown_curves.contains(id));
-        !unknown && recovered_edges.contains(&original.id)
-    });
-    let new_index = needs_check.then(|| {
-        let index = cadmpeg_ir::index::ModelIndex::new_model_only(document);
-        index.warm_geometry();
-        index
-    });
-    let check_one = |ctx: &DecodeContext<'_>,
-                     orig_ordinal: usize,
-                     doc_ordinal: usize|
-     -> Result<bool, cadmpeg_core::decode::ResourceLimit> {
-        let original = &ir.geometry.edges[orig_ordinal];
-        let replacement = &document.geometry.edges[doc_ordinal];
-        let Some(old_range) = original
-            .param_range()
-            .map(cadmpeg_ir::scalar::FiniteVector::get)
-        else {
-            return Ok(false);
-        };
-        let Some(new_range) = replacement
-            .param_range()
-            .map(cadmpeg_ir::scalar::FiniteVector::get)
-        else {
-            return Ok(false);
-        };
-        let Some(tolerance) = original
-            .tolerance
-            .map(cadmpeg_ir::scalar::PositiveLength::get)
-        else {
-            return Ok(false);
-        };
-        let Some(old_solved) = original
-            .curve()
-            .and_then(|id| prep.records.curves(id.as_str()))
-            .and_then(|c| c.geometry.solved_cache())
-        else {
-            return Ok(false);
-        };
-        let Some(replacement_curve) = replacement.curve() else {
-            return Ok(false);
-        };
-        let Some(index) = new_index.as_ref() else {
-            return Ok(false);
-        };
-        let eval_old = |fraction: f64| {
-            cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Write(ctx),
-                old_solved,
-                old_range[0] * (1.0 - fraction) + old_range[1] * fraction,
-            ))
-        };
-        let eval_new = |fraction: f64| {
-            cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::model_curve_point_by_id(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Write(ctx),
-                index,
-                replacement_curve,
-                new_range[0] * (1.0 - fraction) + new_range[1] * fraction,
-            ))
-        };
-        let limit = 2.0 * tolerance;
-        let Some(old0) = eval_old(0.0)? else {
-            return Ok(false);
-        };
-        let Some(new0) = eval_new(0.0)? else {
-            return Ok(false);
-        };
-        let Some(new1) = eval_new(1.0)? else {
-            return Ok(false);
-        };
-        if old0.get().distance(new0.get()) > limit && old0.get().distance(new1.get()) > limit {
-            return Ok(true);
-        }
-        let mut old_pts = [old0.get(); 5];
-        let mut new_pts = [new0.get(); 5];
-        new_pts[4] = new1.get();
-        for (i, &fraction) in FRACTIONS.iter().enumerate().skip(1) {
-            let Some(old) = eval_old(fraction)? else {
-                return Ok(false);
-            };
-            old_pts[i] = old.get();
-            if i < 4 {
-                let Some(new_pt) = eval_new(fraction)? else {
-                    return Ok(false);
-                };
-                new_pts[i] = new_pt.get();
-            }
-        }
-        let close_forward = old_pts
-            .iter()
-            .zip(&new_pts)
-            .all(|(a, b)| a.distance(*b) <= limit);
-        if close_forward {
-            return Ok(false);
-        }
-        let close_reverse = old_pts
-            .iter()
-            .zip(new_pts.iter().rev())
-            .all(|(a, b)| a.distance(*b) <= limit);
-        if close_reverse {
-            return Ok(false);
-        }
-        let min_distance = |target: cadmpeg_ir::math::Point3,
-                            eval: &dyn Fn(
-            f64,
-        ) -> Result<
-            Option<cadmpeg_ir::scalar::FinitePoint3>,
-            cadmpeg_core::decode::ResourceLimit,
-        >|
-         -> Result<Option<f64>, cadmpeg_core::decode::ResourceLimit> {
-            match cadmpeg_ir::numeric::minimum::sampled(
-                [0.0, 1.0],
-                SEARCH_SAMPLES,
-                40,
-                limit,
-                |f| {
-                    eval(f)
-                        .map_err(EvalErr::Limit)?
-                        .map(|pt| pt.get().distance(target))
-                        .ok_or(EvalErr::NonFinite)
-                },
-            ) {
-                Ok(found) => Ok(found.map(|m| m.value)),
-                Err(EvalErr::NonFinite) => Ok(None),
-                Err(EvalErr::Limit(limit)) => Err(limit),
-            }
-        };
-        for &target in &old_pts {
-            let Some(d) = min_distance(target, &eval_new)? else {
-                return Ok(false);
-            };
-            if d > limit {
-                return Ok(true);
-            }
-        }
-        for &target in &new_pts {
-            let Some(d) = min_distance(target, &eval_old)? else {
-                return Ok(false);
-            };
-            if d > limit {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    };
-
-    let eligible_indices: Vec<usize> = replaced_pairs
-        .iter()
-        .enumerate()
-        .filter(|&(_, &(orig_ordinal, _))| {
-            let original = &ir.geometry.edges[orig_ordinal];
-            let unknown = original
-                .curve()
-                .is_some_and(|id| prep.unknown_curves.contains(id));
-            !unknown && recovered_edges.contains(&original.id)
-        })
-        .map(|(idx, _)| idx)
-        .collect();
-    let checked = context.try_map_ordered_with(
-        Schedule::at_once(workers),
-        &eligible_indices,
-        |ctx, &pair_idx| {
-            let (orig_ordinal, doc_ordinal) = replaced_pairs[pair_idx];
-            check_one(ctx, orig_ordinal, doc_ordinal)
-        },
-    )?;
-    let mut agreements = vec![None; replaced_pairs.len()];
-    for (&pair_idx, disagrees) in eligible_indices.iter().zip(checked) {
-        agreements[pair_idx] = Some(disagrees);
-    }
-
-    let mut restore = Vec::new();
-    for (pair_idx, &(orig_ordinal, doc_ordinal)) in replaced_pairs.iter().enumerate() {
-        let original = &ir.geometry.edges[orig_ordinal];
-        if let Some(disagrees) = agreements[pair_idx] {
-            if !disagrees || sampled_fit_set.contains(&original.id) {
-                recovered_edges.remove(&original.id);
-            }
-        }
-        if !recovered_edges.contains(&document.geometry.edges[doc_ordinal].id) {
-            restore.push((orig_ordinal, doc_ordinal));
-        }
-    }
-    drop(new_index);
-    for (orig_ordinal, doc_ordinal) in restore {
-        document.geometry.edges[doc_ordinal].carrier =
-            ir.geometry.edges[orig_ordinal].carrier.clone();
-    }
-    Ok(())
 }
 
 struct CarrierClosureSeeds<'a, 's> {
@@ -941,9 +623,9 @@ pub(crate) fn recover_tolerant_edges_overlay(
     use cadmpeg_ir::topology::EdgeCarrier;
     use std::collections::HashSet;
 
-    let prep = prepare_tolerant_edges(ir);
+    let prep = TolerantEdges::of(ir);
     let mut replaced_flags = vec![false; ir.geometry.edges.len()];
-    for &ordinal in &prep.replaced {
+    for &ordinal in prep.replaced() {
         replaced_flags[ordinal] = true;
     }
     let candidate_ordinals: Vec<usize> = ir
@@ -986,7 +668,7 @@ pub(crate) fn recover_tolerant_edges_overlay(
         }
         None => HashSet::with_hasher(FastBuildHasher::default()),
     };
-    let mut replaced_pairs = Vec::with_capacity(prep.replaced.len());
+    let mut replaced_pairs = Vec::with_capacity(prep.replaced().len());
     subset.geometry.edges.reserve(candidate_ordinals.len());
     for (doc_ordinal, &orig_ordinal) in candidate_ordinals.iter().enumerate() {
         let mut edge = ir.geometry.edges[orig_ordinal].clone();
@@ -1151,9 +833,8 @@ pub(crate) fn recover_tolerant_edges_overlay(
         });
     }
     let mut document = recovered.document.into_owned();
-    verify_replaced_agreements(
+    prep.verify(
         ir,
-        &prep,
         &replaced_pairs,
         &mut document,
         &mut recovered_edges,
@@ -1215,66 +896,6 @@ impl EncoderBackend for StepCodec {
     ) -> Result<ExportBody, CodecError> {
         plan(self, ctx, token, input, &target)
     }
-}
-
-fn verify_replaced_agreements(
-    ir: &cadmpeg_ir::CadIr,
-    prep: &TolerantEdgePrep<'_>,
-    replaced_pairs: &[(usize, usize)],
-    document: &mut cadmpeg_ir::CadIr,
-    recovered_edges: &mut std::collections::HashSet<cadmpeg_ir::ids::EdgeId>,
-    sampled: &mut cadmpeg_lower::edge_recovery::SampledRecovery,
-    context: &DecodeContext<'_>,
-) -> Result<(), cadmpeg_core::decode::ResourceLimit> {
-    if !replaced_pairs.is_empty() {
-        check_replaced_agreements(
-            ir,
-            prep,
-            replaced_pairs,
-            document,
-            recovered_edges,
-            &sampled.fits,
-            context,
-        )?;
-        sampled.retain(|edge| recovered_edges.contains(edge));
-    }
-    Ok(())
-}
-
-#[cfg(test)]
-pub(crate) fn recover_tolerant_edges<'a>(
-    ir: &'a cadmpeg_ir::CadIr,
-    context: &DecodeContext<'_>,
-) -> Result<cadmpeg_lower::edge_recovery::EdgeRecovery<'a>, cadmpeg_core::decode::ResourceLimit> {
-    use cadmpeg_ir::topology::EdgeCarrier;
-
-    let prep = prepare_tolerant_edges(ir);
-    if prep.replaced.is_empty() {
-        return cadmpeg_lower::edge_recovery::recover_edge_curves(ir, context);
-    }
-    let mut working = ir.clone();
-    for ordinal in &prep.replaced {
-        working.geometry.edges[*ordinal].carrier = EdgeCarrier::Free;
-    }
-    let recovered = cadmpeg_lower::edge_recovery::recover_edge_curves(&working, context)?;
-    let mut recovered_edges = recovered.recovered_edges;
-    let mut sampled = recovered.sampled;
-    let mut document = recovered.document.into_owned();
-    let replaced_pairs: Vec<_> = prep.replaced.iter().map(|&o| (o, o)).collect();
-    verify_replaced_agreements(
-        ir,
-        &prep,
-        &replaced_pairs,
-        &mut document,
-        &mut recovered_edges,
-        &mut sampled,
-        context,
-    )?;
-    Ok(cadmpeg_lower::edge_recovery::EdgeRecovery {
-        document: std::borrow::Cow::Owned(document),
-        recovered_edges,
-        sampled,
-    })
 }
 
 fn plan_stpx(
@@ -1395,7 +1016,7 @@ fn coverage(schema: StepSchema) -> ArenaDispositions {
 
 #[cfg(test)]
 mod tests {
-    use super::{recover_tolerant_edges, recover_tolerant_edges_overlay};
+    use super::recover_tolerant_edges_overlay;
     use crate::dialect::StepSchema;
     use crate::export::{write_step_outcome, write_step_outcome_overlay};
     use crate::options::StepWriteOptions;
@@ -1525,7 +1146,7 @@ mod tests {
             let policy = DecodePolicy::default();
             let context = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
 
-            let cloned = recover_tolerant_edges(&ir, &context).unwrap();
+            let cloned = cadmpeg_lower::edge_recovery::recover_edge_curves(&ir, &context).unwrap();
             let overlay = recover_tolerant_edges_overlay(&ir, &context).unwrap();
             assert_eq!(cloned.recovered_edges, overlay.overlay.recovered_edges);
             assert_eq!(cloned.sampled, overlay.sampled);
@@ -1552,200 +1173,6 @@ mod tests {
             )
             .unwrap();
             assert_eq!(cloned_bytes, overlay_bytes, "mismatch on mode {mode}");
-        }
-    }
-
-    #[test]
-    fn check_replaced_agreements_parallel_matches_serial() {
-        use super::{check_replaced_agreements_on, prepare_tolerant_edges, ReplacedAgreementCheck};
-        use std::collections::HashSet;
-
-        let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let edge_ids: Vec<_> = ir
-            .geometry
-            .edges
-            .iter()
-            .take(4)
-            .map(|e| e.id.clone())
-            .collect();
-        let pcurve_geom = PcurveGeometry::Line(
-            LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)).unwrap(),
-        );
-        let pcurve_id: cadmpeg_ir::ids::PcurveId = "test:par:pcurve#0".try_into().unwrap();
-        ir.geometry.pcurves.push(Pcurve {
-            id: pcurve_id.clone(),
-            geometry: pcurve_geom,
-            metadata: PcurveMetadata::default(),
-        });
-        for (edge_idx, edge_id) in edge_ids.iter().enumerate() {
-            ir.geometry.edges[edge_idx].tolerance = cadmpeg_ir::scalar::PositiveLength::new(1e-5);
-            if let Some(coedge) = ir.geometry.coedges.iter_mut().find(|c| c.edge == *edge_id) {
-                coedge.pcurves.push(PcurveUse {
-                    parameter_range: Some(DirectedParameterRange::new([0.0, 1.0]).unwrap()),
-                    ..PcurveUse::new(pcurve_id.clone())
-                });
-            }
-        }
-        let prep = prepare_tolerant_edges(&ir);
-        let pairs: Vec<(usize, usize)> = (0..4).map(|i| (i, i)).collect();
-        let run = |workers: usize| {
-            let mut doc = ir.clone();
-            let mut rec: HashSet<_> = edge_ids.iter().cloned().collect();
-            let arena = DecodeArena::new();
-            let policy = DecodePolicy::default();
-            let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
-            let check = ReplacedAgreementCheck {
-                ir: &ir,
-                prep: &prep,
-                replaced_pairs: &pairs,
-                sampled_fits: &[],
-                context: &ctx,
-            };
-            check_replaced_agreements_on(&check, &mut doc, &mut rec, workers).unwrap();
-            let mut out: Vec<_> = rec.into_iter().collect();
-            out.sort();
-            (out, doc.geometry.edges)
-        };
-        assert_eq!(run(1), run(4));
-    }
-
-    #[test]
-    fn check_replaced_agreements_accepts_reversed_and_nonuniform_equal_curves() {
-        use super::{check_replaced_agreements_on, prepare_tolerant_edges, ReplacedAgreementCheck};
-        use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
-        use std::collections::HashSet;
-
-        for (case, reversed, offset, expect_replaced) in [
-            ("nonuniform_equal", false, 0.0, false),
-            ("reversed_equal", true, 0.0, false),
-            ("bowed_same_endpoints", false, 0.01, true),
-        ] {
-            let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
-            let arena = DecodeArena::new();
-            let policy = DecodePolicy::default();
-            let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
-            let edge_id = ir.geometry.edges[0].id.clone();
-            let curve_id = ir.geometry.edges[0].curve().unwrap().clone();
-            let (p0, p1) = {
-                let edge = &ir.geometry.edges[0];
-                let range = edge.param_range().unwrap().get();
-                let solved = ir
-                    .geometry
-                    .curves
-                    .iter()
-                    .find(|c| c.id == curve_id)
-                    .unwrap()
-                    .geometry
-                    .solved()
-                    .unwrap();
-                let a = cadmpeg_ir::eval::decode::curve_point(
-                    cadmpeg_ir::eval::admission::EvaluationAdmission::Write(&ctx),
-                    solved,
-                    range[0],
-                )
-                .unwrap()
-                .get();
-                let b = cadmpeg_ir::eval::decode::curve_point(
-                    cadmpeg_ir::eval::admission::EvaluationAdmission::Write(&ctx),
-                    solved,
-                    range[1],
-                )
-                .unwrap()
-                .get();
-                (a, b)
-            };
-            let mut doc = ir.clone();
-            let new_poles = if reversed {
-                vec![p1, p0]
-            } else {
-                let mid = Point3::new(
-                    p0.x + 0.1 * (p1.x - p0.x),
-                    p0.y + 0.1 * (p1.y - p0.y) + offset,
-                    p0.z + 0.1 * (p1.z - p0.z) + offset,
-                );
-                vec![p0, mid, p1]
-            };
-            let new_nurbs = if reversed {
-                NurbsCurve::new(
-                    1,
-                    vec![0.0, 0.0, 1.0, 1.0],
-                    NurbsPoles3::Polynomial { points: new_poles },
-                    false,
-                )
-                .unwrap()
-            } else {
-                NurbsCurve::new(
-                    2,
-                    vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-                    NurbsPoles3::Polynomial { points: new_poles },
-                    false,
-                )
-                .unwrap()
-            };
-            let new_curve_id: cadmpeg_ir::ids::CurveId = "test:reparam:curve#0".try_into().unwrap();
-            doc.geometry.curves.push(cadmpeg_ir::geometry::Curve::new(
-                new_curve_id.clone(),
-                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(new_nurbs)),
-            ));
-            doc.geometry.edges[0].carrier =
-                EdgeCarrier::new(Some(new_curve_id), Some([0.0, 1.0])).unwrap();
-
-            ir.geometry.edges[0].tolerance = cadmpeg_ir::scalar::PositiveLength::new(1e-5);
-            let construction: cadmpeg_ir::ids::ProceduralCurveId =
-                "test:reparam:construction#0".try_into().unwrap();
-            ir.geometry
-                .procedural_curves
-                .push(cadmpeg_ir::geometry::ProceduralCurve::new(
-                    construction.clone(),
-                    ProceduralCurveDefinition::SurfaceCurve {
-                        family: SurfaceCurveFamily::Parametric {
-                            context: IntcurveSupportContext::without_discontinuities(
-                                [IntcurveSupportSide::new(), IntcurveSupportSide::new()],
-                                [0.0, 1.0],
-                            )
-                            .unwrap(),
-                            tail: None,
-                        },
-                        fit_tolerance: Some(
-                            cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(0.1).unwrap(),
-                        ),
-                    },
-                ));
-            let old_solved = ir
-                .geometry
-                .curves
-                .iter()
-                .find(|c| c.id == curve_id)
-                .unwrap()
-                .geometry
-                .solved()
-                .unwrap()
-                .clone();
-            ir.geometry
-                .curves
-                .iter_mut()
-                .find(|c| c.id == curve_id)
-                .unwrap()
-                .geometry = CurveGeometry::Procedural {
-                construction,
-                cache: Some(old_solved),
-            };
-            let prep = prepare_tolerant_edges(&ir);
-            let pairs = [(0, 0)];
-            let mut rec = HashSet::from([edge_id.clone()]);
-            let check = ReplacedAgreementCheck {
-                ir: &ir,
-                prep: &prep,
-                replaced_pairs: &pairs,
-                sampled_fits: &[],
-                context: &ctx,
-            };
-            check_replaced_agreements_on(&check, &mut doc, &mut rec, 1).unwrap();
-            assert_eq!(
-                rec.contains(&edge_id),
-                expect_replaced,
-                "case {case}: expected replaced={expect_replaced}"
-            );
         }
     }
 }

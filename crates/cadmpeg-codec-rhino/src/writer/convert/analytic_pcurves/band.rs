@@ -15,9 +15,7 @@ use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, LoopBoundary, Sense,
 };
 
-use super::{
-    is_bare_ring, parameter_line, position, stated_write_tolerance, FaceChart, Path, Trace,
-};
+use super::{is_bare_ring, position, stated_write_tolerance, FaceChart, Path, Trace};
 
 pub(in crate::writer) struct Seam {
     pub(in crate::writer) face: String,
@@ -141,7 +139,8 @@ pub(super) fn seam(
         return Ok(None);
     };
     let carried = SolvedCurveGeometry::Line(line);
-    let Some(outward) = parameter_line(&chart.form, &carried, [0.0, length]) else {
+    let Some((outward, _)) = ParameterLine::on_revolved(&chart.form, &carried, [0.0, length])
+    else {
         return Ok(None);
     };
     let carried = CurveGeometry::Solved(carried);

@@ -219,12 +219,14 @@ fn tolerant_pcurves_recover_and_parse_on_plane_cylinder_and_nurbs() {
                     cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(100.0, 100.0, 100.0))
                         .unwrap(),
                 );
-            let refusal = crate::target::recover_tolerant_edges(&refused, &context).unwrap();
+            let refusal =
+                cadmpeg_lower::edge_recovery::recover_edge_curves(&refused, &context).unwrap();
             assert_eq!(
                 refusal.document.geometry.edges[0].carrier,
                 refused.geometry.edges[0].carrier
             );
-            let recovered = crate::target::recover_tolerant_edges(&ir, &context).unwrap();
+            let recovered =
+                cadmpeg_lower::edge_recovery::recover_edge_curves(&ir, &context).unwrap();
             if mode == 2 {
                 assert_ne!(
                     recovered.document.geometry.edges[0].carrier,
@@ -462,7 +464,7 @@ fn recover_tolerant_edges_hoisted_index_handles_mixed_restored_kept_and_sampled_
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
     let context = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
-    let recovered = crate::target::recover_tolerant_edges(&ir, &context).unwrap();
+    let recovered = cadmpeg_lower::edge_recovery::recover_edge_curves(&ir, &context).unwrap();
 
     assert!(recovered.recovered_edges.contains(&ir.geometry.edges[0].id));
     assert!(!recovered.recovered_edges.contains(&ir.geometry.edges[1].id));
