@@ -550,8 +550,20 @@ pub(super) fn check_current_geometry(index: &DesignRecords<'_>, findings: &mut V
             .active_configuration
             .as_ref()
             .map(ConfigurationId::as_str);
+        let mut stood = BTreeSet::new();
         for current in &scope.current {
             check_current_position(index, &current.at, entity, active, findings);
+            if !stood.insert(PositionKey::of(&current.at)) {
+                super::error(
+                    findings,
+                    entity,
+                    cadmpeg_ir::rule!(
+                        "design.two-current-states-stand-one-position",
+                        "two current states of a scope stand at {}",
+                        PositionKey::of(&current.at)
+                    ),
+                );
+            }
             for body in &current.bodies {
                 let slot = listed.entry(body.as_str()).or_default();
                 if let Some(next) = slot.checked_add(1_usize) {

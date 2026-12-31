@@ -219,15 +219,14 @@ impl<'a> DesignRecords<'a> {
                 .or_default()
                 .push(configuration);
         }
-        let mut occurrence_owners: FastMap<&'a str, &'a str> = FastMap::default();
-        for definition in &ir.model.product_definitions {
-            let def_id = definition.id.as_str();
-            for occurrence in &definition.occurrences {
-                occurrence_owners
-                    .entry(occurrence.as_str())
-                    .or_insert(def_id);
-            }
-        }
+        let listed: FastMap<_, _> =
+            crate::products::first_listing(&ir.model.product_definitions, |definition| {
+                &definition.occurrences
+            });
+        let occurrence_owners = listed
+            .into_iter()
+            .map(|(occurrence, definition)| (occurrence.as_str(), definition.id.as_str()))
+            .collect();
         Self {
             ir,
             scopes: by_id(&design.scopes, |scope| scope.definition.as_str()),

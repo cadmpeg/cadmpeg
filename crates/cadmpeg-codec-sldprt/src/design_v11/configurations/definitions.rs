@@ -15,15 +15,19 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::text::NamedCount;
-use cadmpeg_ir::design::configuration::{DesignConfiguration, FeatureStateOverride};
+use cadmpeg_ir::design::configuration::{
+    DesignConfiguration, FeatureStateOverride, ParameterLookup, Stated as ConfiguredStatements,
+};
 use cadmpeg_ir::design::construction::{Construction, ConstructionKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
+use cadmpeg_ir::design::ids::{ParameterId, ParameterProgramId};
 use cadmpeg_ir::design::ids::{SketchId, SpatialSketchId};
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
+use cadmpeg_ir::design::program::ParameterProgram;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveAngle;
 
@@ -76,6 +80,9 @@ pub(in crate::design_v11) fn project(
         .iter()
         .map(|record| (record.id.clone(), record.parent.clone()))
         .collect();
+    // The parameter values that a record inherits, as its parents state them
+    // before the features below are written to the records.
+    let levels = configurations.records.clone();
     let mut table_targets = HashMap::<(ConfigurationId, FeatureId), FeatureDefinition>::new();
     if let Some(active_id) = active {
         for (own, feature) in current.iter().zip(&*features) {
@@ -200,7 +207,9 @@ pub(in crate::design_v11) fn project(
             if let Some(own_nodes) = read.configuration_nodes.get(&record.id) {
                 restate_profile(&mut restated, own, record_ref, active_nodes, own_nodes);
             }
-            let partial = || partial(own, record, parameters);
+            let level_of = |id: &ConfigurationId| levels.iter().find(|level| &level.id == id);
+            let chain = level_of(&record.id).map(|first| first.chain(level_of).levels);
+            let partial = || partial(own, chain.as_deref().unwrap_or_default(), parameters);
             if !alternatives::same(&restated, own, partial) {
                 differs(&feature.id);
             }
@@ -334,7 +343,7 @@ fn restate_profile(
 
 fn partial(
     own: &FeatureDefinition,
-    configuration: &DesignConfiguration,
+    chain: &[&DesignConfiguration],
     parameters: &[DesignParameter],
 ) -> bool {
     let FeatureOperation::Revolve(revolve) = &own.operation else {
@@ -345,22 +354,39 @@ fn partial(
     };
     let angle = match &**end {
         Limit::Amount(Dimension::Literal(angle)) => Some(angle.get()),
-        Limit::Amount(Dimension::Parameter(id)) => {
-            let value = match configuration.overrides.parameters.get(id) {
-                Some(own) => own.value.as_ref(),
-                None => parameters
-                    .iter()
-                    .find(|parameter| parameter.id == *id)
-                    .and_then(|parameter| parameter.value.as_ref()),
-            };
-            match value {
-                Some(ParameterValue::Number(angle)) => Some(angle.get()),
-                _ => None,
-            }
-        }
+        Limit::Amount(Dimension::Parameter(id)) => match value_in(chain, parameters, id) {
+            Some(ParameterValue::Number(angle)) => Some(angle.get()),
+            _ => None,
+        },
         _ => None,
     };
     !full_turn(angle.and_then(PositiveAngle::new))
+}
+
+/// The parameters as a list: a decoded document has no parameter programs.
+struct Listed<'a>(&'a [DesignParameter]);
+
+impl<'a> ParameterLookup<'a> for Listed<'a> {
+    fn parameter(&self, id: &ParameterId) -> Option<&'a DesignParameter> {
+        self.0.iter().find(|parameter| &parameter.id == id)
+    }
+
+    fn program(&self, _: &ParameterProgramId) -> Option<&'a ParameterProgram> {
+        None
+    }
+}
+
+/// The value of the parameter in the configuration whose chain, nearest
+/// first, is `chain`.
+fn value_in<'a>(
+    chain: &[&'a DesignConfiguration],
+    parameters: &'a [DesignParameter],
+    id: &ParameterId,
+) -> Option<&'a ParameterValue> {
+    let listed = Listed(parameters);
+    let record = listed.parameter(id)?;
+    let levels = chain.iter().map(|level| &level.overrides.parameters);
+    listed.cache_over(record, levels, ConfiguredStatements::of(chain))
 }
 
 fn sketches(node: &Node) -> (Option<(&SketchId, bool)>, Option<&SpatialSketchId>) {
@@ -433,4 +459,53 @@ where
     base.resolved_in
         .insert(configuration.clone(), resolved.clone());
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use cadmpeg_ir::design::configuration::{Overrides, ParameterOverride};
+    use cadmpeg_ir::design::parameter::ParameterDefinition;
+    use cadmpeg_ir::design::units::{Quantity, ValueKind};
+    use cadmpeg_ir::ids::ProductDefinitionId;
+    use cadmpeg_ir::scalar::FiniteReal;
+
+    use super::*;
+
+    #[test]
+    fn a_value_that_only_the_parent_overrides_holds_in_the_child() {
+        let number = |value| Some(ParameterValue::Number(FiniteReal::new(value).unwrap()));
+        let scope = ProductDefinitionId::mint("sldprt:model:product-definition#root").unwrap();
+        let id = ParameterId::mint("sldprt:model:parameter#angle").unwrap();
+        let parameters = [DesignParameter {
+            kind: Some(ValueKind::Quantity(Quantity::ANGLE)),
+            value: number(1.0),
+            ..DesignParameter::new(id.clone(), scope.clone(), ParameterDefinition::Unset)
+        }];
+        let configuration = |name: &str, overrides| {
+            DesignConfiguration::new(
+                ConfigurationId::mint(format!("sldprt:model:configuration#{name}")).unwrap(),
+                scope.clone(),
+                overrides,
+            )
+        };
+        let value = ParameterOverride {
+            value: number(2.0),
+            ..ParameterOverride::new()
+        };
+        let parent = configuration(
+            "parent",
+            Overrides {
+                parameters: [(id.clone(), value)].into(),
+                ..Overrides::default()
+            },
+        );
+        let child = DesignConfiguration {
+            parent: Some(parent.id.clone()),
+            ..configuration("child", Overrides::default())
+        };
+        assert_eq!(
+            value_in(&[&child, &parent], &parameters, &id),
+            number(2.0).as_ref()
+        );
+    }
 }

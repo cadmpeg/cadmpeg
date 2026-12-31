@@ -5,7 +5,9 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::configuration::{DesignConfiguration, ParameterOverride};
+use cadmpeg_ir::design::configuration::{
+    nearest_parameter, DesignConfiguration, ParameterOverride,
+};
 use cadmpeg_ir::design::dimension::ParameterRef;
 use cadmpeg_ir::design::expr::{Expression, Neutral};
 use cadmpeg_ir::design::expr_eval::{evaluate, kind_value};
@@ -31,16 +33,18 @@ fn override_value(parameter: &DesignParameter, own: &ParameterOverride) -> Optio
     })
 }
 
-/// The value of the parameter in the configuration: its own one, or the one of
-/// the base where the configuration changes nothing that its formula uses.
+/// The value of the parameter in the configuration: its own one or the one of
+/// the nearest parent that has one, or the one of the base where neither
+/// changes anything that its formula uses.
 fn value_in(
     design: &Design,
     places: &HashMap<&ParameterId, usize>,
     parameter: &DesignParameter,
     configuration: &DesignConfiguration,
 ) -> Option<ParameterValue> {
-    let own = &configuration.overrides.parameters;
-    if let Some(own) = own.get(&parameter.id) {
+    let chain = configuration.chain(|id| design.configurations.iter().find(|held| &held.id == id));
+    let levels = || (chain.levels.iter()).map(|level| &level.overrides.parameters);
+    if let Some(own) = nearest_parameter(levels(), &parameter.id) {
         return override_value(parameter, own);
     }
     let mut seen = HashSet::new();
@@ -50,7 +54,7 @@ fn value_in(
             continue;
         };
         for id in (formula.references().into_iter()).filter_map(ParameterRef::local) {
-            if own.contains_key(id) {
+            if nearest_parameter(levels(), id).is_some() {
                 return None;
             }
             if seen.insert(id) {

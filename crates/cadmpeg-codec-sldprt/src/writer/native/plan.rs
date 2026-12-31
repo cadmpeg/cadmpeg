@@ -443,10 +443,15 @@ impl<'a> Step<'a> {
 
     fn suppressed(&self, ir: &CadIr) -> Option<bool> {
         self.state.suppressed.or_else(|| {
+            if self.feature.suppressed.is_none() {
+                return Some(false);
+            }
             self.feature
-                .suppressed
-                .as_ref()
-                .map_or(Some(false), |own| ir.dimension_value(own).ok().flatten())
+                .suppressed_under([], |parameter| {
+                    ir.dimension_value(&Value::Parameter(parameter.clone()))
+                })
+                .ok()
+                .flatten()
         })
     }
 

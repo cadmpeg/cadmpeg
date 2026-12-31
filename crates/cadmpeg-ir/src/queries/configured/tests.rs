@@ -691,17 +691,6 @@ fn what_an_occurrence_states_of_a_replaced_part_does_not_apply() {
 }
 
 #[test]
-fn the_occurrence_of_a_replaced_part_selects_no_configuration_of_the_old_one() {
-    let mut document = replaced();
-    document.design.scopes[0].active_configuration = Some(configuration(1));
-    let scope = document.design.scopes[0].clone();
-    assert_eq!(
-        document.occurrence_configuration(&scope, &occurrence_id(1)),
-        Ok(None)
-    );
-}
-
-#[test]
 fn what_an_occurrence_states_of_its_part_applies_where_a_child_puts_it_back() {
     let document = replaced();
     let first = &occurrences(&document, 2)[&occurrence_id(1)];

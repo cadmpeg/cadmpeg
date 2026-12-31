@@ -4,10 +4,12 @@
 use cadmpeg_core::text::NonBlankString;
 
 use super::{
-    assembly, configuration, configuration_of, configured, definition, occurrence, path,
-    replace_in, scope, with_replacement,
+    arrangement, assembly, configuration, configuration_of, configured, definition, occurrence,
+    path, replace_in, scope, with_replacement,
 };
-use crate::design::configuration::{OccurrenceOverride, ParameterOverride};
+use crate::design::configuration::{
+    ArrangementRef, OccurrenceOverride, Overrides, ParameterOverride,
+};
 use crate::design::parameter::{DesignParameter, ParameterValue};
 use crate::design::refs::ConfigurationRef;
 use crate::design::scope::OccurrenceDesign;
@@ -105,4 +107,30 @@ fn a_parameter_reads_the_active_configuration_of_the_prototype_in_force() {
         },
     );
     assert_eq!(width_through(&document, 5, &widths, &[1]), Some(1.0));
+}
+
+#[test]
+fn a_parameter_reads_the_arrangement_that_the_occurrence_names() {
+    let mut document = with_third_scope();
+    let width =
+        crate::test_support::design::parameter("width", ValueKind::Quantity(Quantity::LENGTH)).id;
+    let value = ParameterOverride {
+        value: Some(ParameterValue::Number(FiniteReal::new(3.0).unwrap())),
+        ..ParameterOverride::new()
+    };
+    let overrides = Overrides {
+        parameters: [(width, value)].into(),
+        ..Overrides::default()
+    };
+    let arrangement = arrangement(1, 2, overrides);
+    document.design.arrangements.push(arrangement);
+    document.design.scopes[0]
+        .occurrences
+        .entry(occurrence(1))
+        .or_default()
+        .arrangements
+        .push(ArrangementRef::Local(
+            document.design.arrangements[0].id.clone(),
+        ));
+    assert_eq!(width_through(&document, 2, &[(21, 1.0)], &[1]), Some(3.0));
 }

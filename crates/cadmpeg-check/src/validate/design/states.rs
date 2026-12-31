@@ -344,7 +344,8 @@ pub(in crate::validate) struct States<'a> {
 }
 
 pub(super) struct Chain<'s, 'a> {
-    pub(super) layers: Vec<(&'a Topology, &'s FastMap<&'a str, u16>)>,
+    /// Each delta, newest first, with the arenas it removes each id from.
+    pub(super) layers: Vec<(&'a StateDelta, &'s FastMap<&'a str, u16>)>,
     pub(super) bottom: Option<&'s Extent<'a>>,
 }
 
@@ -1129,7 +1130,7 @@ impl<'a> States<'a> {
             last = index;
             let at = self.layers[index].as_ref()?;
             let content = at.evaluation.content.as_ref()?;
-            layers.push((&content.delta.records, &at.removed));
+            layers.push((&content.delta, &at.removed));
         }
         Some(Chain {
             layers,

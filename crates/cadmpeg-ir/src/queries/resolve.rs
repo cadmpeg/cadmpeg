@@ -8,19 +8,20 @@ use std::collections::{BTreeMap, HashMap};
 use serde::de::DeserializeOwned;
 use serde_json::Value as Json;
 
-use super::configured::{configured_statements, prototype_in_force, Levels};
+use super::configured::Levels;
 use crate::design::configuration::{
     Arrangement, ChainEnd, DesignConfiguration, Overrides, ParameterLookup, ParameterOverride,
 };
 use crate::design::dimension::Dimension;
+use crate::design::evaluation::Evaluation;
 use crate::design::feature::{Feature, FeatureDefinition};
 use crate::design::ids::{ConfigurationId, FeatureId, ParameterId, ParameterProgramId};
 use crate::design::parameter::{DesignParameter, ParameterValue};
 use crate::design::program::ParameterProgram;
-use crate::design::refs::ConfigurationRef;
-use crate::design::scope::DesignScope;
+use crate::design::refs::Evaluated;
+use crate::design::scope::{at_most_one, DesignScope};
 use crate::document::Design;
-use crate::ids::{OccurrenceId, ProductDefinitionId};
+use crate::ids::ProductDefinitionId;
 use crate::queries::timeline::Timelines;
 use crate::queries::EditError;
 use crate::CadIr;
@@ -28,6 +29,26 @@ use crate::CadIr;
 pub(crate) type ParameterOverrides = BTreeMap<ParameterId, ParameterOverride>;
 
 impl Design {
+    /// The one evaluation of `of` in `configuration`, of `scope` where it is
+    /// given; a position names its scope without it. `None` where there is
+    /// none, and where there are two.
+    #[doc(hidden)]
+    pub fn evaluation_of(
+        &self,
+        scope: Option<&ProductDefinitionId>,
+        configuration: Option<&ConfigurationId>,
+        of: &Evaluated,
+    ) -> Option<&Evaluation> {
+        let evaluations = self.evaluations.iter();
+        at_most_one(evaluations.filter(|evaluation| {
+            scope.is_none_or(|scope| evaluation.scope == *scope)
+                && evaluation.configuration.as_ref() == configuration
+                && evaluation.of == *of
+        }))
+        .ok()
+        .flatten()
+    }
+
     pub(crate) fn design_scope(&self, definition: &ProductDefinitionId) -> Option<&DesignScope> {
         self.scopes
             .iter()
@@ -216,44 +237,6 @@ impl CadIr {
             (None, Some(_)) => Err(EditError::Unstated(definition.as_str().to_owned())),
             (active, _) => Ok(active.as_ref()),
         }
-    }
-
-    /// The configuration of its prototype that an occurrence of `scope` uses:
-    /// its `OccurrenceDesign.configuration` resolved through the scope's
-    /// active configuration and then through the arrangements in force in
-    /// it (§5.11).
-    ///
-    /// # Errors
-    ///
-    /// As [`Design::arrangements_in_force`].
-    pub(crate) fn occurrence_configuration(
-        &self,
-        scope: &DesignScope,
-        occurrence: &OccurrenceId,
-    ) -> Result<Option<ConfigurationRef>, EditError> {
-        let active = scope.active_configuration.as_ref();
-        let chain = match active {
-            Some(configuration) => self.design.configuration_chain(configuration)?,
-            None => Vec::new(),
-        };
-        let arranged = self
-            .design
-            .arrangements_in_force(&scope.definition, active)?;
-        let Some(record) = (self.model.occurrences.iter()).find(|held| &held.id == occurrence)
-        else {
-            return Ok(None);
-        };
-        let statements = configured_statements(&chain, record);
-        Ok(self
-            .design
-            .selected_of(
-                prototype_in_force(&statements, record),
-                &arranged,
-                &statements,
-                record,
-                scope.occurrences.get(occurrence),
-            )
-            .cloned())
     }
 
     /// Resolves a dimension: a literal is its own value, and a bound

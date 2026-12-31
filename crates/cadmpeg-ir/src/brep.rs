@@ -533,9 +533,7 @@ macro_rules! declare_topology {
             }
 
             pub(crate) fn identities(&self) -> Vec<&str> {
-                let mut ids = Vec::new();
-                $(ids.extend(self.$field.iter().map(crate::schema::ArenaRecord::record_identity));)*
-                ids
+                crate::queries::entities::identities(self).collect()
             }
 
             #[doc(hidden)]

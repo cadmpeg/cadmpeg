@@ -2721,11 +2721,18 @@ impl<'a> ScopeStates<'a> {
         let mut extents = FastMap::default();
         let mut current_union = LiveState::default();
         let mut has_current = false;
+        // Of two current states at one position, a pick reads neither.
+        let mut twice = Vec::new();
         for state in &scope.current {
             let live = reach.extent(&state.bodies, &mut pool);
             merge_live(&mut current_union, &live);
             has_current = true;
-            extents.insert(PosKey::of(&state.at), live);
+            if extents.insert(PosKey::of(&state.at), live).is_some() {
+                twice.push(PosKey::of(&state.at));
+            }
+        }
+        for at in &twice {
+            extents.remove(at);
         }
         if !scope.unproduced.is_empty() {
             let live = reach.extent(&scope.unproduced, &mut pool);

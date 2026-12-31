@@ -8259,13 +8259,8 @@ pub(super) trait TopologyIdView<'a> {
 }
 
 impl<'a> TopologyIdView<'a> for &'a Topology {
-    fn for_each_id(self, mut f: impl FnMut(&'a str)) {
-        macro_rules! run {
-            ($($field:ident $arm:ident),*) => {
-                $(for record in &self.$field { f(record.record_identity()); })*
-            };
-        }
-        topology_arenas!(run);
+    fn for_each_id(self, f: impl FnMut(&'a str)) {
+        cadmpeg_ir::queries::entities::identities(self).for_each(f);
     }
 }
 

@@ -131,15 +131,27 @@ impl Design {
         let scope = ir.design.scopes.first()?;
         let mut current_by_feature = HashMap::default();
         let mut current_by_container = HashMap::default();
+        // Of two current states of one feature or container, neither is read.
+        let (mut features_twice, mut containers_twice) = (Vec::new(), Vec::new());
         for (index, state) in scope.current.iter().enumerate() {
             match &state.at {
                 Position::After(Member::Feature(feature)) => {
-                    current_by_feature.entry(feature).or_insert(index);
+                    if current_by_feature.insert(feature, index).is_some() {
+                        features_twice.push(feature);
+                    }
                 }
                 Position::Start(container) | Position::After(Member::Container(container)) => {
-                    current_by_container.entry(container).or_insert(index);
+                    if current_by_container.insert(container, index).is_some() {
+                        containers_twice.push(container);
+                    }
                 }
             }
+        }
+        for feature in features_twice {
+            current_by_feature.remove(feature);
+        }
+        for container in containers_twice {
+            current_by_container.remove(container);
         }
         let mut bodies = Vec::new();
         let mut member_of = HashMap::default();

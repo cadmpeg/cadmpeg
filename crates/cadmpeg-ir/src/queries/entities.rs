@@ -276,13 +276,23 @@ pub fn overlay_records<T: PartialEq + Clone, C: ?Sized>(
     id: impl for<'a> Fn(&'a T, &'a C) -> &'a str + Copy,
 ) {
     arena.retain(|record| !removed(id(record, context)));
+    if arena.is_empty() {
+        *arena = incoming;
+        return;
+    }
     if incoming.is_empty() {
         return;
     }
-    let mut at: HashMap<String, usize, FastBuildHasher> = arena
-        .iter()
-        .enumerate()
-        .map(|(slot, record)| (id(record, context).to_owned(), slot))
+    let written: Vec<usize> = {
+        let wanted: HashSet<&str, FastBuildHasher> =
+            incoming.iter().map(|record| id(record, context)).collect();
+        let held = arena.iter().enumerate();
+        held.filter_map(|(slot, record)| wanted.contains(id(record, context)).then_some(slot))
+            .collect()
+    };
+    let mut at: HashMap<String, usize, FastBuildHasher> = written
+        .into_iter()
+        .map(|slot| (id(&arena[slot], context).to_owned(), slot))
         .collect();
     let incoming = incoming.into_iter().map(Cow::Owned);
     upsert_records(arena, &mut at, incoming, context, id);
