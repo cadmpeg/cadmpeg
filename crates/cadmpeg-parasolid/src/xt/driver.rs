@@ -3182,16 +3182,19 @@ fn settle_stream_carriers(
         pcurve_supports_by_xmt,
         trim_ranges,
     )?;
-    let (_closed_extended, closed_original_domains) =
+    let (closed_extended, closed_original_domains) =
         extend_closed_pcurve_domains(ir, pcurves_by_xmt, pcurve_supports_by_xmt, trim_ranges);
     let (extended_pcurves, original_domains) =
         extend_linear_pcurve_domains(ir, pcurves_by_xmt, trim_ranges)?;
+    for pcurve in closed_extended.iter().chain(&extended_pcurves) {
+        annotations.derived(pcurve, "geometry")?;
+    }
     *extended_pcurve_domains = closed_original_domains;
     extended_pcurve_domains.extend(original_domains);
-    if extended_pcurves > 0 {
+    if !extended_pcurves.is_empty() {
         native_facts.push(XtLoss::PcurveDomainExtended {
             stream: si,
-            count: extended_pcurves,
+            count: extended_pcurves.len(),
         });
     }
     let mint =
