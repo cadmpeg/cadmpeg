@@ -30,22 +30,9 @@ pub(in crate::native) struct MaterialTextureAsset {
     pub(in crate::native) source_offset: u64,
 }
 
-#[derive(Serialize)]
-struct TextureRef<'a> {
-    id: &'a str,
-    name: &'a str,
-    byte_order: TiffByteOrder,
-    version: u16,
-    first_ifd_offset: u32,
-    byte_len: u64,
-    sha256: &'a cadmpeg_ir::hash::digest::Sha256Digest,
-    source_entry: &'a str,
-    source_offset: u64,
-}
-
 impl Serialize for MaterialTextureAsset {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        TextureRef {
+        TextureWire {
             id: &self.id,
             name: self.name(),
             byte_order: self.byte_order,
@@ -135,15 +122,15 @@ impl MaterialTextureAsset {
 }
 
 #[derive(Serialize, Deserialize)]
-struct TextureWire {
-    id: String,
-    name: String,
+struct TextureWire<S = String, B = cadmpeg_ir::hash::digest::Sha256Digest> {
+    id: S,
+    name: S,
     byte_order: TiffByteOrder,
     version: u16,
     first_ifd_offset: u32,
     byte_len: u64,
-    sha256: cadmpeg_ir::hash::digest::Sha256Digest,
-    source_entry: String,
+    sha256: B,
+    source_entry: S,
     source_offset: u64,
 }
 

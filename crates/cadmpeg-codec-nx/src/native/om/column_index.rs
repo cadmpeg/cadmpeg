@@ -15,17 +15,9 @@ pub(in crate::native) struct ColumnIndexRows {
     last_target_index: u32,
 }
 
-#[derive(Serialize)]
-struct ColumnIndexRowsRef<'a> {
-    target_rows: &'a [String],
-    linked_rows: &'a [String],
-    first_target_index: u32,
-    last_target_index: u32,
-}
-
 impl Serialize for ColumnIndexRows {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        ColumnIndexRowsRef {
+        ColumnIndexRowsWire {
             target_rows: &self.target_rows,
             linked_rows: &self.linked_rows,
             first_target_index: self.first_target_index,
@@ -74,9 +66,9 @@ impl ColumnIndexRows {
 }
 
 #[derive(Serialize, Deserialize)]
-struct ColumnIndexRowsWire {
-    target_rows: Vec<String>,
-    linked_rows: Vec<String>,
+struct ColumnIndexRowsWire<S = Vec<String>> {
+    target_rows: S,
+    linked_rows: S,
     first_target_index: u32,
     last_target_index: u32,
 }

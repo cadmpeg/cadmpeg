@@ -19,26 +19,12 @@ pub(in crate::native) struct FeatureUnlabeledOperationRecord {
     payload_sha256: cadmpeg_ir::hash::digest::Sha256Digest,
 }
 
-#[derive(serde::Serialize)]
-struct UnlabeledRecordRef<'a> {
-    id: &'a str,
-    ordinal: u32,
-    object_indices: [Option<u32>; 4],
-    object_index_source_offsets: [u64; 4],
-    byte_len: u64,
-    sha256: &'a cadmpeg_ir::hash::digest::Sha256Digest,
-    payload_byte_len: u64,
-    payload_sha256: &'a cadmpeg_ir::hash::digest::Sha256Digest,
-    payload_source_offset: u64,
-    source_offset: u64,
-}
-
 impl serde::Serialize for FeatureUnlabeledOperationRecord {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let byte_len = u64::from(self.header.byte_len())
             .checked_add(self.payload_byte_len)
             .ok_or_else(|| serde::ser::Error::custom("unlabeled record byte_len overflow"))?;
-        UnlabeledRecordRef {
+        UnlabeledRecordWire {
             id: &self.id,
             ordinal: self.ordinal,
             object_indices: self.header.objects().values(),
@@ -81,15 +67,15 @@ impl FeatureUnlabeledOperationRecord {
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
-struct UnlabeledRecordWire {
-    id: String,
+struct UnlabeledRecordWire<S = String, B = cadmpeg_ir::hash::digest::Sha256Digest> {
+    id: S,
     ordinal: u32,
     object_indices: [Option<u32>; 4],
     object_index_source_offsets: [u64; 4],
     byte_len: u64,
-    sha256: cadmpeg_ir::hash::digest::Sha256Digest,
+    sha256: B,
     payload_byte_len: u64,
-    payload_sha256: cadmpeg_ir::hash::digest::Sha256Digest,
+    payload_sha256: B,
     payload_source_offset: u64,
     source_offset: u64,
 }

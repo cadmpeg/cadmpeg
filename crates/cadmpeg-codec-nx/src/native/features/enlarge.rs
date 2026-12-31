@@ -21,15 +21,20 @@ pub(in crate::native) struct FeatureEnlargeConstructionEnvelope {
     source_offset: u64,
 }
 
-#[derive(Deserialize)]
-struct EnvelopeWire {
-    id: String,
-    operation_label: String,
+#[derive(Serialize, Deserialize)]
+struct EnvelopeWire<
+    S = String,
+    B = [PayloadIndexToken; 6],
+    P = FeatureReferenceToken,
+    Q = [NativeBytes<Vec<u8>>; 4],
+> {
+    id: S,
+    operation_label: S,
     parameter_class_index: NonZeroU8,
-    references: [PayloadIndexToken; 6],
-    middle_index: FeatureReferenceToken,
+    references: B,
+    middle_index: P,
     scalars: [f64; 4],
-    raw_scalars: [NativeBytes<Vec<u8>>; 4],
+    raw_scalars: Q,
     byte_len: u64,
     source_offset: u64,
 }
@@ -72,19 +77,7 @@ impl TryFrom<EnvelopeWire> for FeatureEnlargeConstructionEnvelope {
 
 impl Serialize for FeatureEnlargeConstructionEnvelope {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct EnvelopeRef<'a> {
-            id: &'a str,
-            operation_label: &'a str,
-            parameter_class_index: NonZeroU8,
-            references: &'a [PayloadIndexToken; 6],
-            middle_index: &'a FeatureReferenceToken,
-            scalars: [f64; 4],
-            raw_scalars: [NativeBytes<&'a [u8]>; 4],
-            byte_len: u64,
-            source_offset: u64,
-        }
-        EnvelopeRef {
+        EnvelopeWire {
             id: &self.id,
             operation_label: &self.operation_label,
             parameter_class_index: self.field.parameter_class_index,

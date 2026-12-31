@@ -57,9 +57,9 @@ impl GroupOrigin {
     }
 }
 
-#[derive(Deserialize)]
-pub(super) struct GroupWire {
-    id: String,
+#[derive(Serialize, Deserialize)]
+pub(super) struct GroupWire<S = String, B = Vec<u32>> {
+    id: S,
     stream_ordinal: u32,
     stream_kind: StreamKind,
     #[serde(
@@ -70,7 +70,7 @@ pub(super) struct GroupWire {
     partition_stream_ordinal: Option<u32>,
     xmt: u32,
     node_id: u32,
-    references: Vec<u32>,
+    references: B,
     selector: GroupSelector,
     #[serde(
         default,
@@ -81,26 +81,10 @@ pub(super) struct GroupWire {
     byte_len: u64,
     inflated_offset: u64,
 }
-#[derive(Serialize)]
-struct GroupRef<'a> {
-    id: &'a str,
-    stream_ordinal: u32,
-    stream_kind: StreamKind,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    partition_stream_ordinal: Option<u32>,
-    xmt: u32,
-    node_id: u32,
-    references: &'a [u32],
-    selector: GroupSelector,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    linked_reference_status: Option<GroupReferenceStatus>,
-    byte_len: u64,
-    inflated_offset: u64,
-}
 
 impl Serialize for ParasolidGroupRecord {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        GroupRef {
+        GroupWire {
             id: &self.id,
             stream_ordinal: self.origin.stream_ordinal(),
             stream_kind: self.origin.stream_kind(),

@@ -9,14 +9,9 @@ use serde::{Deserialize, Serialize};
 
 pub(in crate::native) type OmOperationStateSlotLane = OmOperationStateRecord<StateSlotLane<u64>>;
 
-#[derive(Serialize)]
-pub(crate) struct SlotLaneFieldsRef<'a> {
-    slots: &'a StateSlots<Option<StateIndexToken>>,
-}
-
 #[derive(Serialize, Deserialize)]
-pub(crate) struct SlotLaneFieldsWire {
-    slots: StateSlots<Option<StateIndexToken>>,
+pub(crate) struct SlotLaneFieldsWire<S = StateSlots<Option<StateIndexToken>>> {
+    slots: S,
 }
 
 impl StateFrameWire for StateSlotLane<u64> {
@@ -33,7 +28,7 @@ impl StateFrameWire for StateSlotLane<u64> {
     }
 
     fn as_ref_wire(&self) -> Self::Ref<'_> {
-        SlotLaneFieldsRef {
+        SlotLaneFieldsWire {
             slots: self.slots(),
         }
     }

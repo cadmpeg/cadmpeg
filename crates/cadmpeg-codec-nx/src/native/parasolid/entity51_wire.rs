@@ -6,37 +6,23 @@ use cadmpeg_parasolid::xt::attribute::EntityReferences;
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroU32;
 
-#[derive(Clone, Deserialize)]
-pub(super) struct Entity51Wire {
-    id: String,
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct Entity51Wire<S = String, B = Vec<u32>> {
+    id: S,
     stream_ordinal: u32,
     xmt: u32,
     flags: u32,
     sequence: u32,
     definition_xmt: u32,
     leading_references: [u32; 5],
-    trailing_references: Vec<u32>,
-    byte_len: u64,
-    inflated_offset: u64,
-}
-
-#[derive(Serialize)]
-struct Entity51Ref<'a> {
-    id: &'a str,
-    stream_ordinal: u32,
-    xmt: u32,
-    flags: u32,
-    sequence: u32,
-    definition_xmt: u32,
-    leading_references: [u32; 5],
-    trailing_references: &'a [u32],
+    trailing_references: B,
     byte_len: u64,
     inflated_offset: u64,
 }
 
 impl Serialize for ParasolidEntity51Record {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        Entity51Ref {
+        Entity51Wire {
             id: &self.id,
             stream_ordinal: self.stream_ordinal,
             xmt: self.xmt.into(),

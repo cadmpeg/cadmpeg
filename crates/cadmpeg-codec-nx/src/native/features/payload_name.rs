@@ -25,30 +25,10 @@ pub(in crate::native) struct FeaturePayloadName {
     pub(super) source_offset: u64,
 }
 
-#[derive(Serialize)]
-struct FeaturePayloadNameRef<'a> {
-    id: &'a str,
-    operation_label: &'a str,
-    construction_payload: &'a str,
-    ordinal: u32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    type_code: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    raw_type_code: Option<NativeBytes<&'a [u8]>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    type_code_payload_offset: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    type_code_source_offset: Option<u64>,
-    payload_leading: bool,
-    value: &'a str,
-    payload_offset: u64,
-    source_offset: u64,
-}
-
 impl Serialize for FeaturePayloadName {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let code = self.frame.code();
-        FeaturePayloadNameRef {
+        FeaturePayloadNameWire {
             id: &self.id,
             operation_label: &self.operation_label,
             construction_payload: &self.construction_payload,
@@ -67,10 +47,10 @@ impl Serialize for FeaturePayloadName {
 }
 
 #[derive(Serialize, Deserialize)]
-struct FeaturePayloadNameWire {
-    id: String,
-    operation_label: String,
-    construction_payload: String,
+struct FeaturePayloadNameWire<S = String, B = NativeBytes<Vec<u8>>> {
+    id: S,
+    operation_label: S,
+    construction_payload: S,
     ordinal: u32,
     #[serde(
         default,
@@ -83,7 +63,7 @@ struct FeaturePayloadNameWire {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_raw_type_code"
     )]
-    raw_type_code: Option<NativeBytes<Vec<u8>>>,
+    raw_type_code: Option<B>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -97,7 +77,7 @@ struct FeaturePayloadNameWire {
     )]
     type_code_source_offset: Option<u64>,
     payload_leading: bool,
-    value: String,
+    value: S,
     payload_offset: u64,
     source_offset: u64,
 }
@@ -227,11 +207,7 @@ mod tests {
 }
 
 cadmpeg_core::named_optional_field!(deserialize_type_code, u32, "type_code");
-cadmpeg_core::named_optional_field!(
-    deserialize_raw_type_code,
-    cadmpeg_ir::native::bytes::NativeBytes<Vec<u8>>,
-    "raw_type_code"
-);
+cadmpeg_core::named_optional_field!(deserialize_raw_type_code<T>, T, "raw_type_code");
 cadmpeg_core::named_optional_field!(
     deserialize_type_code_payload_offset,
     u64,

@@ -9,18 +9,18 @@ use serde::{Deserialize, Serialize};
 
 /// A nested body-write frame or one ordered-list body/image pair.
 #[derive(Serialize, Deserialize)]
-pub(super) struct BodyWriteWire {
+pub(super) struct BodyWriteWire<S = String, B = NativeBytes<Vec<u8>>> {
     /// Globally unique relation identity.
-    id: String,
+    id: S,
     /// Owning operation-label identity, absent for an unlabeled record.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_operation_label"
     )]
-    operation_label: Option<String>,
+    operation_label: Option<S>,
     /// Owning bounded operation-record identity.
-    operation_record: String,
+    operation_record: S,
     /// Zero-based body-write order within the operation payload.
     ordinal: u32,
     /// Persistent identity of the body written by this operation.
@@ -28,7 +28,7 @@ pub(super) struct BodyWriteWire {
     /// Partition-local Parasolid GROUP node owned by this feature.
     group_node: u32,
     /// Exact serialized GROUP-node token.
-    raw_group_node: NativeBytes<Vec<u8>>,
+    raw_group_node: B,
     /// Absolute offset of the GROUP-node token.
     group_node_source_offset: u64,
     /// One-based class ordinal in the owning section, naming `UGS::CM_BREF_DATA`.
@@ -41,9 +41,9 @@ pub(super) struct BodyWriteWire {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_body_image_data_block"
     )]
-    body_image_data_block: Option<String>,
+    body_image_data_block: Option<S>,
     /// Exact serialized body-image object token.
-    raw_body_image_object_index: NativeBytes<Vec<u8>>,
+    raw_body_image_object_index: B,
     /// Absolute offset of the body-image object token.
     body_image_object_index_source_offset: u64,
     /// Span from the opening nested marker or listed body identity through the image ff.
@@ -52,32 +52,11 @@ pub(super) struct BodyWriteWire {
     source_offset: u64,
 }
 
-#[derive(Serialize)]
-struct BodyWriteRef<'a> {
-    id: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    operation_label: Option<&'a str>,
-    operation_record: &'a str,
-    ordinal: u32,
-    body_identity: u8,
-    group_node: u32,
-    raw_group_node: NativeBytes<&'a [u8]>,
-    group_node_source_offset: u64,
-    endpoint_class_index: u8,
-    body_image_object_index: u32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    body_image_data_block: Option<&'a str>,
-    raw_body_image_object_index: NativeBytes<&'a [u8]>,
-    body_image_object_index_source_offset: u64,
-    byte_len: u64,
-    source_offset: u64,
-}
-
 impl Serialize for FeatureOperationBodyWrite {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let group = self.frame.group_node();
         let image = self.frame.body_image();
-        BodyWriteRef {
+        BodyWriteWire {
             id: &self.id,
             operation_label: self.operation_label.as_deref(),
             operation_record: &self.operation_record,
@@ -245,9 +224,9 @@ mod tests {
     }
 }
 
-cadmpeg_core::named_optional_field!(deserialize_operation_label, String, "operation_label");
+cadmpeg_core::named_optional_field!(deserialize_operation_label<T>, T, "operation_label");
 cadmpeg_core::named_optional_field!(
-    deserialize_body_image_data_block,
-    String,
+    deserialize_body_image_data_block<T>,
+    T,
     "body_image_data_block"
 );

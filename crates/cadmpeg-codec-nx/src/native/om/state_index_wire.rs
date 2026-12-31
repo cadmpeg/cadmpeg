@@ -101,39 +101,24 @@ impl TryFrom<OmAuditTrailRowWire> for OmAuditTrailRow {
 }
 
 #[derive(Serialize, Deserialize)]
-pub(super) struct OmOperationStateCounterWire {
-    id: String,
-    section_link: String,
+pub(super) struct OmOperationStateCounterWire<S = String, B = NativeBytes<Vec<u8>>> {
+    id: S,
+    section_link: S,
     ordinal: u32,
     row_kind: crate::om::discriminators::OperationStateCounterKind,
     object_index: u32,
-    raw_object_index: NativeBytes<Vec<u8>>,
+    raw_object_index: B,
     introduced_state: u16,
     modified_state: u16,
     object_index_source_offset: u64,
-    source_entry: String,
-    source_offset: u64,
-}
-
-#[derive(Serialize)]
-struct OmOperationStateCounterRef<'a> {
-    id: &'a str,
-    section_link: &'a str,
-    ordinal: u32,
-    row_kind: crate::om::discriminators::OperationStateCounterKind,
-    object_index: u32,
-    raw_object_index: NativeBytes<&'a [u8]>,
-    introduced_state: u16,
-    modified_state: u16,
-    object_index_source_offset: u64,
-    source_entry: &'a str,
+    source_entry: S,
     source_offset: u64,
 }
 
 impl Serialize for OmOperationStateCounter {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let object = self.frame.object();
-        OmOperationStateCounterRef {
+        OmOperationStateCounterWire {
             id: &self.id,
             section_link: &self.section_link,
             ordinal: self.ordinal,
@@ -194,11 +179,11 @@ impl TryFrom<OmOperationStateCounterWire> for OmOperationStateCounter {
     }
 }
 
-#[derive(Deserialize)]
-struct OmOperationStateSlotWire {
+#[derive(Serialize, Deserialize)]
+struct OmOperationStateSlotWire<S = NativeBytes<Vec<u8>>> {
     ordinal: u32,
     object_index: Option<u32>,
-    raw_object_index: NativeBytes<Vec<u8>>,
+    raw_object_index: S,
 }
 
 impl OmOperationStateSlotWire {
@@ -214,13 +199,6 @@ impl OmOperationStateSlotWire {
             _ => Err("object_index/raw_object_index: null requires the ff token".to_string()),
         }
     }
-}
-
-#[derive(Serialize)]
-struct OmOperationStateSlotRef<'a> {
-    ordinal: u32,
-    object_index: Option<u32>,
-    raw_object_index: NativeBytes<&'a [u8]>,
 }
 
 impl<'a> OmOperationStateSlotRef<'a> {

@@ -26,21 +26,9 @@ pub(in crate::native) struct ParasolidDeltasSchema {
     sha256: Sha256Digest,
 }
 
-#[derive(Serialize)]
-struct SchemaRef<'a> {
-    id: &'a str,
-    stream_ordinal: u32,
-    inflated_offset: u64,
-    byte_len: u64,
-    definition: &'a SchemaPlan,
-    custom_name: Option<&'a str>,
-    custom_description: Option<&'a str>,
-    sha256: &'a Sha256Digest,
-}
-
 impl Serialize for ParasolidDeltasSchema {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        SchemaRef {
+        SchemaWire {
             id: &self.id,
             stream_ordinal: self.stream_ordinal,
             inflated_offset: self.inflated_offset,
@@ -54,16 +42,16 @@ impl Serialize for ParasolidDeltasSchema {
     }
 }
 
-#[derive(Deserialize)]
-struct SchemaWire {
-    id: String,
+#[derive(Serialize, Deserialize)]
+struct SchemaWire<S = String, B = SchemaPlan, P = Sha256Digest> {
+    id: S,
     stream_ordinal: u32,
     inflated_offset: u64,
     byte_len: u64,
-    definition: SchemaPlan,
-    custom_name: Option<String>,
-    custom_description: Option<String>,
-    sha256: Sha256Digest,
+    definition: B,
+    custom_name: Option<S>,
+    custom_description: Option<S>,
+    sha256: P,
 }
 
 impl TryFrom<SchemaWire> for ParasolidDeltasSchema {

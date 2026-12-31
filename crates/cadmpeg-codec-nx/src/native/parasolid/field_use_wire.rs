@@ -8,18 +8,18 @@ use cadmpeg_parasolid::xt::attribute::FieldPosition;
 
 use super::{ParasolidAttributeFieldUse, ParasolidAttributeFieldValueKind};
 
-#[derive(Deserialize)]
-pub(super) struct FieldUseWire {
+#[derive(Serialize, Deserialize)]
+pub(super) struct FieldUseWire<S = String> {
     /// Globally unique relation identity.
-    id: String,
+    id: S,
     /// Zero-based inflated Parasolid stream ordinal.
     stream_ordinal: u32,
     /// Resolved class relation for the attribute instance.
-    attribute_class_use: String,
+    attribute_class_use: S,
     /// Type-81 attribute-instance record.
-    entity_51_record: String,
+    entity_51_record: S,
     /// Uniquely matched attribute definition.
-    attribute_definition: String,
+    attribute_definition: S,
     /// Zero-based position in the type-80 field declaration.
     field_ordinal: u32,
     /// Declared type-80 field code.
@@ -29,32 +29,16 @@ pub(super) struct FieldUseWire {
     /// Resolved value-record family.
     value_kind: ParasolidAttributeFieldValueKind,
     /// Type-81-to-value relation carrying this field.
-    value_use: String,
+    value_use: S,
     /// Uniquely resolved value record.
-    value_record: String,
+    value_record: S,
     /// Offset of the owning type-81 record in the inflated stream.
-    inflated_offset: u64,
-}
-
-#[derive(Serialize)]
-struct FieldUseRef<'a> {
-    id: &'a str,
-    stream_ordinal: u32,
-    attribute_class_use: &'a str,
-    entity_51_record: &'a str,
-    attribute_definition: &'a str,
-    field_ordinal: u32,
-    field_code: AttributeField,
-    reference_ordinal: u32,
-    value_kind: ParasolidAttributeFieldValueKind,
-    value_use: &'a str,
-    value_record: &'a str,
     inflated_offset: u64,
 }
 
 impl Serialize for ParasolidAttributeFieldUse {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        FieldUseRef {
+        FieldUseWire {
             id: &self.id,
             stream_ordinal: self.stream_ordinal,
             attribute_class_use: &self.attribute_class_use,

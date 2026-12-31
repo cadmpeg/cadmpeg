@@ -13,10 +13,10 @@ pub(in crate::native) struct SymbolicThreadConstruction {
     source_offset: u64,
 }
 
-#[derive(Deserialize)]
-struct ConstructionWire {
+#[derive(Serialize, Deserialize)]
+struct ConstructionWire<S = SymbolicThreadWitness> {
     #[serde(flatten)]
-    field: SymbolicThreadWitness,
+    field: S,
     source_offset: u64,
     byte_len: u64,
 }
@@ -35,14 +35,7 @@ impl TryFrom<ConstructionWire> for SymbolicThreadConstruction {
 
 impl Serialize for SymbolicThreadConstruction {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct ConstructionRef<'a> {
-            #[serde(flatten)]
-            field: &'a SymbolicThreadWitness,
-            source_offset: u64,
-            byte_len: u64,
-        }
-        ConstructionRef {
+        ConstructionWire {
             field: &self.field,
             source_offset: self.source_offset,
             byte_len: u64_from_index(self.field.byte_len()),

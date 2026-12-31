@@ -8,43 +8,35 @@ use super::{
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub(super) struct PartColorTableWire {
+pub(super) struct PartColorTableWire<
+    S = String,
+    B = String,
+    P = [NativeBytes<Vec<u8>>; 3],
+    Q = Vec<String>,
+> {
     /// Globally unique table identity.
-    id: String,
+    id: S,
     /// Registered `UGS::COLOR_table` declaration in `class_definitions`.
-    class_definition: String,
+    class_definition: S,
     /// Name of the separately encoded background color.
-    background_name: String,
+    background_name: B,
     /// Normalized background RGB components.
     background_rgb: [f32; 3],
     /// Exact serialized background component atoms.
-    raw_background_components: [NativeBytes<Vec<u8>>; 3],
+    raw_background_components: P,
     /// Absolute file offsets of the background component atoms.
     background_component_source_offsets: [u64; 3],
     /// Ordered entries in the native `part_color_definitions` arena.
-    definitions: Vec<String>,
+    definitions: Q,
     /// Directory entry containing the table.
-    source_entry: String,
+    source_entry: S,
     /// Absolute file offset of the counted name roster.
-    source_offset: u64,
-}
-
-#[derive(Serialize)]
-struct PartColorTableRef<'a> {
-    id: &'a str,
-    class_definition: &'a str,
-    background_name: &'static str,
-    background_rgb: [f32; 3],
-    raw_background_components: [NativeBytes<&'a [u8]>; 3],
-    background_component_source_offsets: [u64; 3],
-    definitions: &'a [String],
-    source_entry: &'a str,
     source_offset: u64,
 }
 
 impl Serialize for PartColorTable {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        PartColorTableRef {
+        PartColorTableWire {
             id: &self.id,
             class_definition: &self.class_definition,
             background_name: BACKGROUND_NAME,
@@ -64,40 +56,28 @@ impl Serialize for PartColorTable {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub(super) struct PartColorDefinitionWire {
+pub(super) struct PartColorDefinitionWire<S = String, B = [NativeBytes<Vec<u8>>; 3]> {
     /// Globally unique color-definition identity.
-    id: String,
+    id: S,
     /// Owning table in the native `part_color_tables` arena.
-    color_table: String,
+    color_table: S,
     /// One-based NX color index.
     color_index: u16,
     /// Serialized color name.
-    name: String,
+    name: S,
     /// Normalized RGB components.
     rgb: [f32; 3],
     /// Exact serialized component atoms.
-    raw_components: [NativeBytes<Vec<u8>>; 3],
+    raw_components: B,
     /// Absolute file offset of the entry.
     source_offset: u64,
     /// Absolute file offsets of the three component atoms.
     component_source_offsets: [u64; 3],
 }
 
-#[derive(Serialize)]
-struct PartColorDefinitionRef<'a> {
-    id: &'a str,
-    color_table: &'a str,
-    color_index: u16,
-    name: &'a str,
-    rgb: [f32; 3],
-    raw_components: [NativeBytes<&'a [u8]>; 3],
-    source_offset: u64,
-    component_source_offsets: [u64; 3],
-}
-
 impl Serialize for PartColorDefinition {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        PartColorDefinitionRef {
+        PartColorDefinitionWire {
             id: &self.id,
             color_table: &self.color_table,
             color_index: self.color_index.value(),

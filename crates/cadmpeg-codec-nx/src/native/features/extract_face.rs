@@ -19,15 +19,15 @@ pub(in crate::native) struct FeatureExtractFaceConstructionEnvelope {
     source_offset: u64,
 }
 
-#[derive(Deserialize)]
-struct EnvelopeWire {
-    id: String,
-    operation_label: String,
+#[derive(Serialize, Deserialize)]
+struct EnvelopeWire<S = String, B = [ExtractFaceLane; 2], P = FeatureReferenceToken> {
+    id: S,
+    operation_label: S,
     parameter_class_index: NonZeroU8,
     control_words: [u32; 4],
-    lanes: [ExtractFaceLane; 2],
-    terminal: FeatureReferenceToken,
-    navigator_text: String,
+    lanes: B,
+    terminal: P,
+    navigator_text: S,
     byte_len: u64,
     source_offset: u64,
 }
@@ -61,19 +61,7 @@ impl TryFrom<EnvelopeWire> for FeatureExtractFaceConstructionEnvelope {
 
 impl Serialize for FeatureExtractFaceConstructionEnvelope {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct EnvelopeRef<'a> {
-            id: &'a str,
-            operation_label: &'a str,
-            parameter_class_index: NonZeroU8,
-            control_words: [u32; 4],
-            lanes: &'a [ExtractFaceLane; 2],
-            terminal: &'a FeatureReferenceToken,
-            navigator_text: &'a str,
-            byte_len: u64,
-            source_offset: u64,
-        }
-        EnvelopeRef {
+        EnvelopeWire {
             id: &self.id,
             operation_label: &self.operation_label,
             parameter_class_index: self.field.parameter_class_index,

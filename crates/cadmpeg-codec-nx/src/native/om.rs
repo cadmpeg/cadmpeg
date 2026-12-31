@@ -293,33 +293,21 @@ pub(in crate::native) struct OmOperationStateRecord<F> {
     pub(in crate::native) source_entry: String,
 }
 
-#[derive(Serialize)]
-struct OmStateRecordRef<'a, R: Serialize> {
-    id: &'a str,
-    section_link: &'a str,
-    ordinal: u32,
-    #[serde(flatten)]
-    fields: R,
-    source_entry: &'a str,
-    source_offset: u64,
-    end_offset: u64,
-}
-
 #[derive(Serialize, Deserialize)]
 pub(super) struct OmStateRecordWire<W> {
-    id: String,
-    section_link: String,
+    id: S,
+    section_link: S,
     ordinal: u32,
     #[serde(flatten)]
-    fields: W,
-    source_entry: String,
+    fields: B,
+    source_entry: S,
     source_offset: u64,
     end_offset: u64,
 }
 
 impl<F: StateFrameWire> Serialize for OmOperationStateRecord<F> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        OmStateRecordRef {
+        OmStateRecordWire {
             id: &self.id,
             section_link: &self.section_link,
             ordinal: self.ordinal,
@@ -776,26 +764,9 @@ pub(super) struct ExpressionDeclaration {
     pub(super) source_offset: u64,
 }
 
-#[derive(Serialize)]
-struct ExpressionDeclarationRef<'a> {
-    id: &'a str,
-    object_id: u32,
-    record: &'a str,
-    name: &'a str,
-    parameter_index: u32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    qualifier: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    literal: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    cached_value: Option<f64>,
-    source_entry: &'a str,
-    source_offset: u64,
-}
-
 impl Serialize for ExpressionDeclaration {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        ExpressionDeclarationRef {
+        ExpressionDeclarationWire {
             id: &self.id,
             object_id: self.object_id,
             record: &self.record,
@@ -812,15 +783,15 @@ impl Serialize for ExpressionDeclaration {
 }
 
 #[derive(Serialize, Deserialize)]
-struct ExpressionDeclarationWire {
+struct ExpressionDeclarationWire<S = String, B = FiniteReal> {
     /// Globally unique declaration identity.
-    id: String,
+    id: S,
     /// Persistent OM object identifier.
     object_id: u32,
     /// Owning entry in the native OM record directory.
-    record: String,
+    record: S,
     /// Exact NX parameter name.
-    name: String,
+    name: S,
     /// Decimal source parameter identifier following `p`.
     parameter_index: u32,
     /// Qualified role following the parameter identifier.
@@ -829,22 +800,22 @@ struct ExpressionDeclarationWire {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_qualifier"
     )]
-    qualifier: Option<String>,
+    qualifier: Option<S>,
     /// Independently framed constant numeric expression in the declaration record.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_literal"
     )]
-    literal: Option<String>,
+    literal: Option<S>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_cached_value"
     )]
-    cached_value: Option<FiniteReal>,
+    cached_value: Option<B>,
     /// Directory entry containing the declaration record.
-    source_entry: String,
+    source_entry: S,
     /// Absolute file offset of the declaration-name marker.
     source_offset: u64,
 }
@@ -922,30 +893,9 @@ pub(super) struct ParameterFormula {
     pub(super) source_offset: u64,
 }
 
-#[derive(Serialize)]
-struct ExpressionRef<'a> {
-    id: &'a str,
-    object_id: Option<u32>,
-    record: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    declaration: Option<&'a str>,
-    name: &'a str,
-    parameter_index: Option<u32>,
-    qualifier: Option<&'a str>,
-    unit: &'a ExpressionUnit,
-    expression: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    value: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    cached_value: Option<f64>,
-    source_entry: &'a str,
-    source_table: &'a str,
-    source_offset: u64,
-}
-
 impl Serialize for ParameterFormula {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        ExpressionRef {
+        ExpressionWire {
             id: &self.id,
             object_id: self.owner.as_ref().map(|owner| owner.object_id),
             record: self.owner.as_ref().map(|owner| owner.record.as_str()),
@@ -972,30 +922,30 @@ pub(super) struct ExpressionOwner {
 }
 
 #[derive(Serialize, Deserialize)]
-struct ExpressionWire {
+struct ExpressionWire<S = String, B = ExpressionUnit, P = FiniteReal> {
     /// Globally unique native-record identity.
-    id: String,
+    id: S,
     /// Persistent OM object identifier.
     object_id: Option<u32>,
     /// Owning entry in the native OM record directory, when externally bounded.
-    record: Option<String>,
+    record: Option<S>,
     /// Exact-name declaration record for this parameter, when unique.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_declaration"
     )]
-    declaration: Option<String>,
+    declaration: Option<S>,
     /// NX parameter name.
-    name: String,
+    name: S,
     /// Decimal source parameter identifier following the leading `p`.
     parameter_index: Option<u32>,
     /// Qualified role following the parameter identifier.
-    qualifier: Option<String>,
+    qualifier: Option<S>,
     /// Declared native unit.
-    unit: ExpressionUnit,
+    unit: B,
     /// Exact serialized expression text.
-    expression: String,
+    expression: S,
     /// Finite numeric value after context-free and dependency-graph evaluation.
     #[serde(
         default,
@@ -1008,12 +958,12 @@ struct ExpressionWire {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_cached_value"
     )]
-    cached_value: Option<FiniteReal>,
+    cached_value: Option<P>,
     /// Directory entry containing the OM section.
-    source_entry: String,
+    source_entry: S,
     /// Self-contained expression table selected by the nearest preceding table marker.
     #[serde(default)]
-    source_table: String,
+    source_table: S,
     /// Absolute file offset of the expression text.
     source_offset: u64,
 }
@@ -1374,30 +1324,9 @@ pub(super) struct ObjectRecord {
     pub(super) source_offset: u64,
 }
 
-#[derive(Serialize)]
-struct ObjectRecordRef<'a> {
-    id: &'a str,
-    object_id: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    object_id_source_offset: Option<u64>,
-    section_ordinal: u32,
-    record_ordinal: u32,
-    section_offset: u64,
-    byte_len: u64,
-    sha256: &'a cadmpeg_ir::hash::digest::Sha256Digest,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    stable_identity: Option<&'a str>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    dependencies: &'a Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    dependents: &'a Vec<String>,
-    source_entry: &'a str,
-    source_offset: u64,
-}
-
 impl Serialize for ObjectRecord {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        ObjectRecordRef {
+        ObjectRecordWire {
             id: &self.id,
             object_id: Some(self.object_id.0),
             object_id_source_offset: Some(self.object_id.1),
@@ -1423,8 +1352,8 @@ cadmpeg_core::named_optional_field!(
 );
 
 #[derive(Serialize, Deserialize)]
-struct ObjectRecordWire {
-    id: String,
+struct ObjectRecordWire<S = String, B = cadmpeg_ir::hash::digest::Sha256Digest, P = Vec<String>> {
+    id: S,
     object_id: Option<u32>,
     #[serde(
         default,
@@ -1436,18 +1365,18 @@ struct ObjectRecordWire {
     record_ordinal: u32,
     section_offset: u64,
     byte_len: u64,
-    sha256: cadmpeg_ir::hash::digest::Sha256Digest,
+    sha256: B,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_stable_identity"
     )]
-    stable_identity: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    dependencies: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    dependents: Vec<String>,
-    source_entry: String,
+    stable_identity: Option<S>,
+    #[serde(default, skip_serializing_if = "states_none")]
+    dependencies: P,
+    #[serde(default, skip_serializing_if = "states_none")]
+    dependents: P,
+    source_entry: S,
     source_offset: u64,
 }
 
@@ -1828,20 +1757,6 @@ pub(super) struct DataBlockControlForm {
     pub(super) source_offset: u64,
 }
 
-#[derive(Serialize)]
-struct DataBlockControlFormRef<'a> {
-    id: &'a str,
-    data_block: &'a str,
-    kind: DataBlockControlFormKindWire,
-    value_count: u32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    leading_value_width: Option<u8>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    leading_value: Option<u32>,
-    byte_len: u64,
-    source_offset: u64,
-}
-
 impl Serialize for DataBlockControlForm {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let (kind, leading_value_width, leading_value) = match self.kind {
@@ -1858,7 +1773,7 @@ impl Serialize for DataBlockControlForm {
             .kind
             .byte_len()
             .ok_or_else(|| serde::ser::Error::custom("control-form byte_len overflows u64"))?;
-        DataBlockControlFormRef {
+        DataBlockControlFormWire {
             id: &self.id,
             data_block: &self.data_block,
             kind,
@@ -1890,9 +1805,9 @@ impl DataBlockControlFormKind {
 }
 
 #[derive(Serialize, Deserialize)]
-struct DataBlockControlFormWire {
-    id: String,
-    data_block: String,
+struct DataBlockControlFormWire<S = String> {
+    id: S,
+    data_block: S,
     kind: DataBlockControlFormKindWire,
     value_count: u32,
     #[serde(
@@ -2050,22 +1965,9 @@ pub(super) struct DataBlockControlClassReference {
     pub(super) source_offset: u64,
 }
 
-#[derive(Serialize)]
-struct DataBlockControlClassReferenceRef<'a> {
-    id: &'a str,
-    data_block: &'a str,
-    ordinal: u32,
-    class_ordinal: u32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    class_definition: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    class_name: Option<&'a str>,
-    source_offset: u64,
-}
-
 impl Serialize for DataBlockControlClassReference {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        DataBlockControlClassReferenceRef {
+        DataBlockControlClassReferenceWire {
             id: &self.id,
             data_block: &self.data_block,
             ordinal: self.ordinal,
@@ -2085,9 +1987,9 @@ struct DataBlockControlClassRef {
 }
 
 #[derive(Serialize, Deserialize)]
-struct DataBlockControlClassReferenceWire {
-    id: String,
-    data_block: String,
+struct DataBlockControlClassReferenceWire<S = String> {
+    id: S,
+    data_block: S,
     ordinal: u32,
     class_ordinal: u32,
     #[serde(
@@ -2095,13 +1997,13 @@ struct DataBlockControlClassReferenceWire {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_class_definition"
     )]
-    class_definition: Option<String>,
+    class_definition: Option<S>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_class_name"
     )]
-    class_name: Option<String>,
+    class_name: Option<S>,
     source_offset: u64,
 }
 
@@ -2243,16 +2145,9 @@ pub(super) enum StoreHeader {
     OffsetOnly(OffsetStoreHeader),
 }
 
-#[derive(Serialize)]
-struct StoreHeaderRef<'a> {
-    object_id: Option<u32>,
-    #[serde(flatten)]
-    header: &'a OffsetStoreHeader,
-}
-
 impl Serialize for StoreHeader {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        StoreHeaderRef {
+        StoreHeaderWire {
             object_id: match self {
                 Self::Fixed(value) => Some(value.object_id),
                 Self::OffsetOnly(_) => None,
@@ -2294,10 +2189,10 @@ impl StoreHeader {
 }
 
 #[derive(Serialize, Deserialize)]
-struct StoreHeaderWire {
+struct StoreHeaderWire<S = OffsetStoreHeader> {
     object_id: Option<u32>,
     #[serde(flatten)]
-    header: OffsetStoreHeader,
+    header: S,
 }
 
 impl From<StoreHeaderWire> for StoreHeader {
@@ -5367,11 +5262,15 @@ mod object_record_identity_tests {
     }
 }
 
-cadmpeg_core::named_optional_field!(deserialize_qualifier, String, "qualifier");
-cadmpeg_core::named_optional_field!(deserialize_literal, String, "literal");
-cadmpeg_core::named_optional_field!(deserialize_declaration, String, "declaration");
+fn states_none(list: &impl AsRef<[String]>) -> bool {
+    list.as_ref().is_empty()
+}
+
+cadmpeg_core::named_optional_field!(deserialize_qualifier<T>, T, "qualifier");
+cadmpeg_core::named_optional_field!(deserialize_literal<T>, T, "literal");
+cadmpeg_core::named_optional_field!(deserialize_declaration<T>, T, "declaration");
 cadmpeg_core::named_optional_field!(deserialize_value, f64, "value");
-cadmpeg_core::named_optional_field!(deserialize_cached_value, FiniteReal, "cached_value");
+cadmpeg_core::named_optional_field!(deserialize_cached_value<T>, T, "cached_value");
 cadmpeg_core::named_optional_field!(
     deserialize_registry_storage_code,
     u32,
@@ -5395,12 +5294,12 @@ cadmpeg_core::named_optional_field!(
     "registry_owner_class"
 );
 
-cadmpeg_core::named_optional_field!(deserialize_stable_identity, String, "stable_identity");
+cadmpeg_core::named_optional_field!(deserialize_stable_identity<T>, T, "stable_identity");
 cadmpeg_core::named_optional_field!(deserialize_leading_value_width, u8, "leading_value_width");
 cadmpeg_core::named_optional_field!(deserialize_leading_value, u32, "leading_value");
 cadmpeg_core::named_optional_field!(deserialize_target_data_block, String, "target_data_block");
-cadmpeg_core::named_optional_field!(deserialize_class_definition, String, "class_definition");
-cadmpeg_core::named_optional_field!(deserialize_class_name, String, "class_name");
+cadmpeg_core::named_optional_field!(deserialize_class_definition<T>, T, "class_definition");
+cadmpeg_core::named_optional_field!(deserialize_class_name<T>, T, "class_name");
 cadmpeg_core::named_optional_field!(deserialize_target_record, String, "target_record");
 cadmpeg_core::named_optional_field!(
     deserialize_target_expression_declaration,

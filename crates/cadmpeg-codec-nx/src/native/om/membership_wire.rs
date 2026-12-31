@@ -8,28 +8,18 @@ use crate::container::membership::ObjectIdMembers;
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize)]
-pub(super) struct TableWire {
-    id: String,
-    members: Vec<String>,
+pub(super) struct TableWire<S = String, B = Vec<String>> {
+    id: S,
+    members: B,
     raw_count: NativeBytes<[u8; 4]>,
-    source_entry: String,
-    registry_source_offset: u64,
-    source_offset: u64,
-}
-
-#[derive(Serialize)]
-struct TableRef<'a> {
-    id: &'a str,
-    members: &'a [String],
-    raw_count: NativeBytes<[u8; 4]>,
-    source_entry: &'a str,
+    source_entry: S,
     registry_source_offset: u64,
     source_offset: u64,
 }
 
 impl Serialize for RmFastLoadObjectIdTable {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        TableRef {
+        TableWire {
             id: &self.id,
             members: self.members.as_slice(),
             raw_count: (self.raw_count()).into(),
@@ -73,9 +63,9 @@ impl TryFrom<TableWire> for RmFastLoadObjectIdTable {
 }
 
 #[derive(Serialize, Deserialize)]
-pub(super) struct MemberWire {
-    id: String,
-    table: String,
+pub(super) struct MemberWire<S = String> {
+    id: S,
+    table: S,
     ordinal: u32,
     value: u32,
     #[serde(
@@ -83,25 +73,14 @@ pub(super) struct MemberWire {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_stable_identity"
     )]
-    stable_identity: Option<String>,
-    raw: NativeBytes<[u8; 4]>,
-    source_offset: u64,
-}
-#[derive(Serialize)]
-struct MemberRef<'a> {
-    id: &'a str,
-    table: &'a str,
-    ordinal: u32,
-    value: u32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    stable_identity: Option<&'a str>,
+    stable_identity: Option<S>,
     raw: NativeBytes<[u8; 4]>,
     source_offset: u64,
 }
 
 impl Serialize for RmFastLoadObjectId {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        MemberRef {
+        MemberWire {
             id: &self.id,
             table: &self.table,
             ordinal: self.ordinal,
@@ -175,4 +154,4 @@ mod tests {
     }
 }
 
-cadmpeg_core::named_optional_field!(deserialize_stable_identity, String, "stable_identity");
+cadmpeg_core::named_optional_field!(deserialize_stable_identity<T>, T, "stable_identity");

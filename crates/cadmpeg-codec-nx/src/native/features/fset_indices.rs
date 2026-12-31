@@ -17,13 +17,13 @@ pub(in crate::native) struct FeatureFsetIndexLane {
     lane: FsetIndexLane,
 }
 
-#[derive(Deserialize)]
-struct LaneWire {
-    id: String,
-    operation_label: String,
+#[derive(Serialize, Deserialize)]
+struct LaneWire<S = String, B = LayoutWire> {
+    id: S,
+    operation_label: S,
     parameter_class_index: u8,
     source_offset: u64,
-    layout: LayoutWire,
+    layout: B,
 }
 
 #[derive(cadmpeg_derive::DeserializeTagged)]
@@ -36,10 +36,10 @@ enum LayoutWire {
     },
 }
 
-#[derive(Deserialize)]
-struct MemberWire {
+#[derive(Serialize, Deserialize)]
+struct MemberWire<S = NativeBytes<Vec<u8>>> {
     value: u32,
-    raw_index: NativeBytes<Vec<u8>>,
+    raw_index: S,
     source_offset: u64,
 }
 
@@ -82,15 +82,6 @@ impl TryFrom<LaneWire> for FeatureFsetIndexLane {
 }
 
 #[derive(Serialize)]
-struct LaneRef<'a> {
-    id: &'a str,
-    operation_label: &'a str,
-    parameter_class_index: u8,
-    source_offset: u64,
-    layout: LayoutRef<'a>,
-}
-
-#[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum LayoutRef<'a> {
     Empty,
@@ -100,18 +91,11 @@ enum LayoutRef<'a> {
     },
 }
 
-#[derive(Serialize)]
-struct MemberRef {
-    value: u32,
-    raw_index: RawCompactIndex,
-    source_offset: u64,
-}
-
 struct MembersRef<'a>(&'a [LocatedCompactIndex<u64>]);
 
 impl Serialize for MembersRef<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.iter().map(|member| MemberRef {
+        serializer.collect_seq(self.0.iter().map(|member| MemberWire {
             value: member.atom.value(),
             raw_index: RawCompactIndex(member.atom),
             source_offset: member.offset,
@@ -128,7 +112,7 @@ impl Serialize for FeatureFsetIndexLane {
                 members: MembersRef(members.as_slice()),
             },
         };
-        LaneRef {
+        LaneWire {
             id: &self.id,
             operation_label: &self.operation_label,
             parameter_class_index: self.lane.parameter_class_index(),

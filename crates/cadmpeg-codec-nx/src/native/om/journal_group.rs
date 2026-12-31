@@ -18,16 +18,10 @@ impl Serialize for JournalRows<'_> {
     }
 }
 
-#[derive(Serialize)]
-pub(crate) struct JournalGroupFieldsRef<'a> {
-    selector: NativeBytes<[u8; 2]>,
-    rows: JournalRows<'a>,
-}
-
 #[derive(Serialize, Deserialize)]
-pub(crate) struct JournalGroupFieldsWire {
+pub(crate) struct JournalGroupFieldsWire<S = Vec<JournalRow>> {
     selector: NativeBytes<[u8; 2]>,
-    rows: Vec<JournalRow>,
+    rows: S,
 }
 
 impl StateFrameWire for JournalGroup {
@@ -44,7 +38,7 @@ impl StateFrameWire for JournalGroup {
     }
 
     fn as_ref_wire(&self) -> Self::Ref<'_> {
-        JournalGroupFieldsRef {
+        JournalGroupFieldsWire {
             selector: self.selector().into(),
             rows: JournalRows(self),
         }

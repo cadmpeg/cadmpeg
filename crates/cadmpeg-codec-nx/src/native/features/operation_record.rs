@@ -50,28 +50,9 @@ pub(in crate::native) struct FeatureOperationRecord {
     pub(in crate::native) linked_face_payload: Option<crate::om::linked_face::LinkedFacePayload>,
 }
 
-#[derive(serde::Serialize)]
-struct OperationRecordRef<'a> {
-    id: &'a str,
-    operation_label: &'a str,
-    ordinal: u32,
-    byte_len: u64,
-    sha256: &'a cadmpeg_ir::hash::digest::Sha256Digest,
-    payload_byte_len: u64,
-    payload_sha256: &'a cadmpeg_ir::hash::digest::Sha256Digest,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    stable_identity: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    core: Option<&'a crate::om::operation_core::OperationCore>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    linked_face_payload: Option<&'a crate::om::linked_face::LinkedFacePayload>,
-    payload_source_offset: u64,
-    source_offset: u64,
-}
-
 impl serde::Serialize for FeatureOperationRecord {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        OperationRecordRef {
+        OperationRecordWire {
             id: &self.id,
             operation_label: &self.operation_label,
             ordinal: self.ordinal,
@@ -89,34 +70,38 @@ impl serde::Serialize for FeatureOperationRecord {
     }
 }
 
-#[derive(serde::Deserialize)]
-#[cfg_attr(test, derive(serde::Serialize))]
-struct OperationRecordWire {
-    id: String,
-    operation_label: String,
+#[derive(serde::Serialize, serde::Deserialize)]
+struct OperationRecordWire<
+    S = String,
+    B = cadmpeg_ir::hash::digest::Sha256Digest,
+    P = crate::om::operation_core::OperationCore,
+    Q = crate::om::linked_face::LinkedFacePayload,
+> {
+    id: S,
+    operation_label: S,
     ordinal: u32,
     byte_len: u64,
-    sha256: cadmpeg_ir::hash::digest::Sha256Digest,
+    sha256: B,
     payload_byte_len: u64,
-    payload_sha256: cadmpeg_ir::hash::digest::Sha256Digest,
+    payload_sha256: B,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_stable_identity"
     )]
-    stable_identity: Option<String>,
+    stable_identity: Option<S>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_core"
     )]
-    core: Option<crate::om::operation_core::OperationCore>,
+    core: Option<P>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_linked_face_payload"
     )]
-    linked_face_payload: Option<crate::om::linked_face::LinkedFacePayload>,
+    linked_face_payload: Option<Q>,
     payload_source_offset: u64,
     source_offset: u64,
 }
@@ -311,16 +296,8 @@ mod tests {
     }
 }
 
-cadmpeg_core::named_optional_field!(deserialize_stable_identity, String, "stable_identity");
+cadmpeg_core::named_optional_field!(deserialize_stable_identity<T>, T, "stable_identity");
 
-cadmpeg_core::named_optional_field!(
-    deserialize_core,
-    crate::om::operation_core::OperationCore,
-    "core"
-);
+cadmpeg_core::named_optional_field!(deserialize_core<T>, T, "core");
 
-cadmpeg_core::named_optional_field!(
-    deserialize_linked_face_payload,
-    crate::om::linked_face::LinkedFacePayload,
-    "linked_face_payload"
-);
+cadmpeg_core::named_optional_field!(deserialize_linked_face_payload<T>, T, "linked_face_payload");
