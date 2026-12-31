@@ -11,6 +11,7 @@ use crate::design::scope_histories::ScopeHistories;
 use crate::design::scope_members::Operands;
 use crate::design::sketch_curves::{CurveName, SketchCurveIndex};
 use crate::design::sketches::{SketchEntity, SketchGeometry, SpatialSketchGeometry};
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
@@ -5917,9 +5918,7 @@ fn resolve_profile_curve_regions_indexed(
             let mut group_regions = Vec::new();
             for loops in std::iter::once(&stored_group.region).chain(&stored_group.further) {
                 let loops = SketchProfileLoops::of_rings(loops.iter().map(|loop_| {
-                    let end = curve_cursor.checked_add(loop_.entries.len())?;
-                    let selected = curves.get(curve_cursor..end)?;
-                    curve_cursor = end;
+                    let selected = take_at(&curves, &mut curve_cursor, loop_.entries.len())?;
                     let mut distinct = HashSet::new();
                     if selected
                         .iter()
@@ -6154,16 +6153,13 @@ fn resolve_profile_curve_arrangement_regions_indexed(
                 if position == 1 {
                     first_end = Some(regions.len());
                 }
-                let Some(end) = loops
+                let Some(program) = loops
                     .iter()
-                    .try_fold(cursor, |end, loop_| end.checked_add(loop_.entries.len()))
+                    .try_fold(0_usize, |len, loop_| len.checked_add(loop_.entries.len()))
+                    .and_then(|len| take_at(&curves, &mut cursor, len))
                 else {
                     return Ok(None);
                 };
-                let Some(program) = curves.get(cursor..end) else {
-                    return Ok(None);
-                };
-                cursor = end;
                 let single_exterior = matches!(loops.as_slice(), [loop_] if loop_.outer);
                 let found = if single_exterior && !compact {
                     crate::design::geometry::arrangement_region_matching_curve_program(

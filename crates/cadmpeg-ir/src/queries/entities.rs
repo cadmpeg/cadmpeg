@@ -4,6 +4,7 @@
 //! (§5.4, §5.5).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use std::borrow::{Borrow, Cow};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{BuildHasher, Hash};
@@ -1490,13 +1491,9 @@ fn select_records(
         ($($field:ident $arm:ident),*) => {
             $(
                 let len = topology.$field.len();
-                let Some(end) = offset.checked_add(len) else {
+                let Some(arena_slots) = take_at(record_slots, &mut offset, len) else {
                     return chosen;
                 };
-                let Some(arena_slots) = record_slots.get(offset..end) else {
-                    return chosen;
-                };
-                offset = end;
                 let arena_map = map.as_mut().map(|map| &mut map[arena_idx]);
                 let Some(next_arena_idx) = arena_idx.checked_add(1_usize) else {
                     return chosen;

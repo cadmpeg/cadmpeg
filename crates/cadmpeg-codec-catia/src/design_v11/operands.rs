@@ -25,10 +25,11 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, InteriorAngle, Length, PositiveReal, SlopeAngle};
 use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
-use super::dimensions::{parameter_id, scalar_kind, Found};
+use super::dimensions::{scalar_kind, Found};
 use super::names::Names;
 use super::placements::{principal_plane, Placements};
 use crate::classes;
+use crate::ids::neutral_parameter_id;
 use crate::loss::CatiaLossCode;
 use crate::math::degrees_to_radians;
 use crate::native::display::stated_text;
@@ -2129,7 +2130,7 @@ pub(super) fn value(record: &NamedRecord<'_>) -> Result<Option<Value>, CodecErro
         return Ok(None);
     };
     Ok(Some(Value {
-        id: parameter_id(&record.entity.id)?,
+        id: neutral_parameter_id(&record.entity.id)?,
         kind,
         stored,
     }))

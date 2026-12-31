@@ -6,6 +6,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use super::pattern_members::literal;
 use std::collections::BTreeMap;
 
 use super::feature_constructions::read_nullable_payload_ref;
@@ -82,12 +83,6 @@ pub(crate) fn picked_edges(
                 .collect()
         })
         .collect()
-}
-
-fn literal(bytes: &[u8], at: &mut usize, expected: &[u8]) -> Option<()> {
-    bytes.get(*at..)?.starts_with(expected).then_some(())?;
-    *at = at.checked_add(expected.len())?;
-    Some(())
 }
 
 fn flag(bytes: &[u8], at: &mut usize) -> Option<()> {

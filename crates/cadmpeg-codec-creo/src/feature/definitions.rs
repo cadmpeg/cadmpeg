@@ -2,6 +2,7 @@
 //! `FeatDefs` / DEPDB feature definitions and owner binding.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
@@ -5136,13 +5137,10 @@ fn saved_line_block(
                 references.push(reference);
                 cursor = next;
             } else if payload.get(cursor) == Some(&0xeb) {
-                let Some(attr_start) = cursor.checked_add(1) else {
+                let Some(mut attr_end) = cursor.checked_add(1) else {
                     break;
                 };
-                let Some(attr_end) = cursor.checked_add(6) else {
-                    break;
-                };
-                let Some(bytes) = payload.get(attr_start..attr_end) else {
+                let Some(bytes) = take_at(payload, &mut attr_end, 5) else {
                     break;
                 };
                 let mut attribute = [0; 5];
@@ -5220,13 +5218,10 @@ fn saved_line_block(
                 continue;
             }
             if payload.get(cursor) == Some(&0xeb) {
-                let Some(attr_start) = cursor.checked_add(1) else {
+                let Some(mut attr_end) = cursor.checked_add(1) else {
                     break;
                 };
-                let Some(attr_end) = cursor.checked_add(6) else {
-                    break;
-                };
-                let Some(bytes) = payload.get(attr_start..attr_end) else {
+                let Some(bytes) = take_at(payload, &mut attr_end, 5) else {
                     break;
                 };
                 let mut attribute = [0; 5];
