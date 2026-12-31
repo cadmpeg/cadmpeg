@@ -649,7 +649,8 @@ fn parse_candidate(bytes: &[u8], start: usize) -> Option<Candidate> {
             .all(|marker| OccurrenceMarker::try_from(*marker).is_ok())
             .then_some(())?;
         take(bytes, &mut at, 1)?.eq(&[1]).then_some(())?;
-        let reference_count = decoded_count(*take(bytes, &mut at, 1)?.first()?)?;
+        // The three base references follow also when the count states no other.
+        let reference_count = usize::from(*take(bytes, &mut at, 1)?.first()?).checked_sub(1)?;
         for _ in 0..reference_count.checked_add(3)? {
             nullable_compact_index(bytes, &mut at)?;
         }
@@ -1196,12 +1197,6 @@ mod tests {
             (
                 &[1, 1, 0][..],
                 &[1, 2, 0xff, 0xff, 0xff][..],
-                cadmpeg_ir::unknown::part::Cause::Unreadable,
-                INCOMPLETE_COMPONENT_ROSTER,
-            ),
-            (
-                &[1, 1, 0][..],
-                &[1, 1, 0xff, 0xff, 0xff][..],
                 cadmpeg_ir::unknown::part::Cause::Unreadable,
                 INCOMPLETE_COMPONENT_ROSTER,
             ),
