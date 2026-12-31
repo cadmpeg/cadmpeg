@@ -13,7 +13,7 @@
 
 use super::names::object_name;
 use crate::carchive::rules::feature::{body_id_list_len, BODY_SELECTOR_IDS, SCALE_BODY_GAP};
-use crate::declaration::declaration_at;
+use crate::declaration::declaration_head;
 use crate::loss::SldprtLossCode;
 use crate::word::{back_ref_at, class_tag_at};
 use cadmpeg_core::decode::View;
@@ -468,8 +468,9 @@ fn skip_pointer(payload: &[u8], at: usize, end: usize) -> Option<usize> {
         return Some(next);
     }
     if tag == u16::MAX {
-        let declared = declaration_at(payload, at).filter(|declared| declared.schema <= 1)?;
-        return declared.body().filter(|&body| body <= end);
+        let (_, name) = declaration_head(payload, at).filter(|&(schema, _)| schema <= 1)?;
+        let body = next.checked_add(4)?.checked_add(name.len())?;
+        return (body <= end).then_some(body);
     }
     let (_, next) = class_tag_at(payload, at).or_else(|| back_ref_at(payload, at))?;
     (next <= end).then_some(next)
