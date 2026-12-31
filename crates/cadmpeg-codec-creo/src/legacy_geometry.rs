@@ -706,11 +706,8 @@ fn local_system_frame(
     let slots = local_system_slots(local_system)?;
     let frame = crate::vecmath::local_system_transform(slots)?;
     (frame.rigid_mirrored(EPS_LOCAL_SYSTEM_RIGID) == Some(false)).then_some(())?;
-    surface::PositionalFrame::new(
-        [slots[9], slots[10], slots[11]],
-        [slots[2], slots[5], slots[8]],
-        [slots[0], slots[3], slots[6]],
-    )
+    let [reference, _, axis, origin] = crate::vecmath::local_system_columns(slots);
+    surface::PositionalFrame::new(origin, axis, reference)
 }
 
 fn extrusion_surface_carrier(
@@ -1497,9 +1494,7 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
         let [[u, v], _] = LegacyChartSigns::new(&result.carriers)
             .canonicalize(carrier.surface_id, [[u, v], [0.0, 0.0]]);
         let (axis, reference) = (frame.axis(), frame.ref_direction());
-        let transverse = <[f64; 3]>::from(
-            cadmpeg_ir::math::Vector3::from(axis).cross(cadmpeg_ir::math::Vector3::from(reference)),
-        );
+        let transverse = crate::vecmath::cross(axis, reference);
         let radius = v * half_angle.get().get().tan();
         let emitted: [f64; 3] = std::array::from_fn(|index| {
             frame.origin()[index]

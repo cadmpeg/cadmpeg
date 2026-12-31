@@ -519,14 +519,8 @@ fn round_edge_cylinder_frame(
                 normal: second_normal,
             };
             let cross_norm_squared = dot(
-                <[f64; 3]>::from(
-                    cadmpeg_ir::math::Vector3::from(first_normal)
-                        .cross(cadmpeg_ir::math::Vector3::from(second_normal)),
-                ),
-                <[f64; 3]>::from(
-                    cadmpeg_ir::math::Vector3::from(first_normal)
-                        .cross(cadmpeg_ir::math::Vector3::from(second_normal)),
-                ),
+                crate::vecmath::cross(first_normal, second_normal),
+                crate::vecmath::cross(first_normal, second_normal),
             );
             if cross_norm_squared <= EPS_CYLINDER_GEOMETRY {
                 continue;
