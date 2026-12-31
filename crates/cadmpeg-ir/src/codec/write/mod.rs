@@ -580,12 +580,34 @@ fn lower_listed_representations(ir: &CadIr) -> Option<(CadIr, Vec<crate::ids::Oc
             .filter(|def| pruned.contains(&def.id))
             .flat_map(|def| def.occurrences.iter().cloned())
             .collect();
+        let pruned_bodies: HashSet<crate::ids::BodyId> = out
+            .model
+            .product_definitions
+            .iter()
+            .filter(|def| pruned.contains(&def.id))
+            .flat_map(ProductDefinition::listed_bodies)
+            .cloned()
+            .collect();
         out.model
             .product_definitions
             .retain(|def| !pruned.contains(&def.id));
         out.model
             .occurrences
             .retain(|occ| !removed_occs.contains(&occ.id));
+        let kept_bodies: HashSet<crate::ids::BodyId> = out
+            .model
+            .product_definitions
+            .iter()
+            .flat_map(ProductDefinition::listed_bodies)
+            .cloned()
+            .collect();
+        let dropped_bodies: HashSet<crate::ids::BodyId> =
+            pruned_bodies.difference(&kept_bodies).cloned().collect();
+        if !dropped_bodies.is_empty() {
+            out.geometry
+                .bodies
+                .retain(|body| !dropped_bodies.contains(&body.id));
+        }
     }
 
     Some((out, split))

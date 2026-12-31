@@ -939,6 +939,64 @@ fn listed_representations_lower_to_separate_definitions_and_charge_loss() {
 }
 
 #[test]
+fn lowering_listed_representation_prunes_unreferenced_prototype_bodies() {
+    use cadmpeg_core::text::NonBlankString;
+
+    use crate::design::nested_override::RepresentationRef;
+    use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
+    use crate::products::{
+        ListedContent, Occurrence, ProductDefinition, Representation, RepresentationContent,
+        Storage,
+    };
+
+    let mut ir = crate::examples::unit_cube().unwrap();
+    let body_a = ir.geometry.bodies[0].id.clone();
+    let mut body_b_val = ir.geometry.bodies[0].clone();
+    let body_b = BodyId::mint("test:geometry:body#unlisted").unwrap();
+    body_b_val.id = body_b.clone();
+    ir.geometry.bodies.push(body_b_val);
+
+    let root_id = ProductDefinitionId::mint("test:model:product#root").unwrap();
+    let studio_id = ProductDefinitionId::mint("test:model:product#studio").unwrap();
+    let occ_a = OccurrenceId::mint("test:model:occurrence#a").unwrap();
+
+    let mut root = ProductDefinition::new(
+        root_id,
+        Storage::File {
+            document: crate::provenance::ExternalDocument::default(),
+            source: None,
+        },
+    );
+    root.occurrences = vec![occ_a.clone()];
+
+    let mut studio = ProductDefinition::new(studio_id.clone(), Storage::Embedded);
+    studio.bodies = vec![body_a.clone(), body_b];
+    studio.representations = Some(vec![Representation {
+        content: Some(RepresentationContent::Listed(ListedContent {
+            bodies: vec![body_a.clone()],
+            ..ListedContent::new()
+        })),
+        ..Representation::new(NonBlankString::new("only_a").unwrap())
+    }]);
+
+    let mut occ = Occurrence::new(occ_a, studio_id, None);
+    occ.representation = Some(RepresentationRef::Named(
+        NonBlankString::new("only_a").unwrap(),
+    ));
+
+    ir.model.product_definitions = vec![root, studio];
+    ir.model.occurrences = vec![occ];
+
+    let (lowered, _) =
+        super::lower_listed_representations(&ir).expect("expected listed rep lowering");
+    let remaining: Vec<_> = lowered.geometry.bodies.iter().map(|b| &b.id).collect();
+    assert_eq!(remaining, vec![&body_a]);
+    let placed = crate::queries::placed::placed_instances(&lowered, &mut |_| {}).unwrap();
+    let placed_ids: Vec<_> = placed.iter().map(|inst| inst.body.clone()).collect();
+    assert_eq!(placed_ids, vec![body_a]);
+}
+
+#[test]
 fn an_ignored_arena_charges_no_loss_when_it_holds_a_record() {
     let ir = unit_cube().expect("valid unit cube fixture");
     assert_eq!(ir.geometry.bodies.len(), 1);
