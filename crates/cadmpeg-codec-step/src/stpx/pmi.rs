@@ -1146,19 +1146,14 @@ fn decode_position_tolerance<'a, 'input>(
     let mut annotation = PmiAnnotation::new(
         id,
         dedup_targets(resolved_targets),
-        PmiDefinition::GeometricTolerance {
-            tolerance: GeometricToleranceKind::Position,
+        PmiDefinition::geometric_tolerance(
+            GeometricToleranceKind::Position,
             magnitude,
-            defined_unit: None,
-            defined_area_unit: None,
-            defined_area_second_unit: None,
             datum_system,
+            None,
             modifiers,
-            displacement: None,
-            maximum_upper: None,
-            composite_of: None,
             zones,
-        },
+        ),
     );
     annotation.name = xml::child(tol_el, "Name")
         .and_then(xml::read_text_select)

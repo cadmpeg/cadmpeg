@@ -766,19 +766,14 @@ fn lower_characteristic_entry(ctx: &mut CharLowerCtx<'_>, entry: CharEntry<'_>) 
                 let mut seg_ann = PmiAnnotation::new(
                     ids::pmi_composite_segment(key_id, seg_idx_u64),
                     targets.clone(),
-                    PmiDefinition::GeometricTolerance {
-                        tolerance: geom_kind.clone(),
-                        magnitude: Some(seg_mag),
-                        defined_unit: None,
-                        defined_area_unit: None,
-                        defined_area_second_unit: None,
-                        datum_system: seg_drf,
-                        modifiers: seg_modifiers,
-                        displacement: None,
-                        maximum_upper: None,
-                        composite_of: Some(pmi_id.clone()),
-                        zones: seg_zones,
-                    },
+                    PmiDefinition::geometric_tolerance(
+                        geom_kind.clone(),
+                        Some(seg_mag),
+                        seg_drf,
+                        Some(pmi_id.clone()),
+                        seg_modifiers,
+                        seg_zones,
+                    ),
                 );
                 seg_ann.native_ref = Some(ids::native_record("characteristics", 0));
                 ir.model.pmi.push(seg_ann);

@@ -31,6 +31,7 @@ use crate::scalar::{Angle, Length, NonNegativeLength, PositiveLength};
 use crate::scalar::{FiniteVector, NonzeroVector};
 use crate::transform::Transform;
 
+pub mod control_frame;
 pub mod display;
 pub mod modifiers;
 pub mod stated;

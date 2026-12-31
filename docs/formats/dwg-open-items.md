@@ -161,3 +161,12 @@
 **Known.** Unknown class objects (`>= 500`) and proxy objects are preserved in `dwg:proxies` with class/application names from `AcDb:Classes`, decoded `from_dxf` groups when flagged, and vector proxy graphics from entity preview streams. Direct binary field decoding is deferred until layouts are verified across multiple releases.
 
 **Need.** Inspect minimal single-object drawings spanning multiple versions of each target vertical application to confirm field boundaries before registering typed parsers.
+
+### DW-5276T. Empty box between two datums of a `TOLERANCE` frame
+
+**Question.** Does a stored frame with an empty `%%v` box between two datums give the second datum the third precedence, or the second?
+
+**Known.** A row holds the symbol box, then the tolerance boxes, then the datum boxes. The reader takes each box after the symbol that holds a value or no letters, before the first datum, as a tolerance box, at most two. From there each box is a datum box, and an empty box keeps its place. DXF frames are read with the same rule (DX-5389).
+
+**Need.** A stored frame string that shows what an empty box between two datums means, with the frame it draws.
+

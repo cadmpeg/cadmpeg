@@ -25,3 +25,11 @@
 **Known.** Table-driven single-byte decoding is implemented for `ANSI_1250`–`ANSI_1258`, `ANSI_874`, `DOS437`, `DOS850`, `DOS852`, `DOS866`, and `ISO8859-1`–`ISO8859-15` (with UTF-8 preserved for `AC1021+`). Unsupported codepages containing non-ASCII bytes emit `dxf/codepage.unsupported`.
 
 **Need.** Save minimal `AC1012` and `AC1015` DXF drawings with CJK non-ASCII layer and text strings under multi-byte `$DWGCODEPAGE` values and verify decoded Unicode strings against expected codepage tables.
+
+### DX-5389. Empty box between two datums of a `TOLERANCE` frame
+
+**Question.** Does a stored frame with an empty `%%v` box between two datums give the second datum the third precedence, or the second?
+
+**Known.** A row holds the symbol box, then the tolerance boxes, then the datum boxes. The reader takes each box after the symbol that holds a value or no letters, before the first datum, as a tolerance box, at most two. From there each box is a datum box, and an empty box keeps its place. DWG frames are read with the same rule (DW-5276T).
+
+**Need.** A stored frame string that shows what an empty box between two datums means, with the frame it draws.

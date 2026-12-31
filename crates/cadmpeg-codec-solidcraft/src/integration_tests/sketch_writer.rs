@@ -1428,6 +1428,35 @@ fn assembly_survives_generated_json_round_trip() {
     assert_eq!(ir.design.features.iter().filter(|feature| matches!(&feature.definition.operation, FeatureOperation::Joint(joint) if matches!(joint.kind, JointKind::Motion { motion: JointMotion::Rigid, .. }))).count(), 1);
 }
 
+/// The root of an assembly is a definition that nothing places, also where the
+/// document states no root and lists it last.
+#[test]
+fn an_assembly_that_states_no_root_is_written_under_its_top_definition() {
+    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+    let mut ir = assembly_ir();
+    let definitions = &mut ir.model.product_definitions;
+    let root = definitions
+        .iter()
+        .position(cadmpeg_ir::products::ProductDefinition::is_root)
+        .unwrap();
+    let mut top = definitions.remove(root);
+    top.storage = cadmpeg_ir::products::Storage::Embedded;
+    definitions.push(top);
+    let plan = crate::test_support::encoder()
+        .plan(
+            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
+        )
+        .unwrap();
+    let mut bytes = Vec::new();
+    plan.write_to(&mut bytes).unwrap();
+    let written: serde_json::Value =
+        serde_json::from_str(std::str::from_utf8(&bytes).unwrap()).unwrap();
+
+    assert_eq!(written["components"].as_array().map(Vec::len), Some(1));
+    assert_eq!(written["occurrences"][0]["parent"], 0);
+    assert_eq!(written["occurrences"][1]["parent"], 0);
+}
+
 pub(super) fn reversed_plane_ir() -> CadIr {
     use cadmpeg_ir::design::construction::{Construction, PlaneValue};
     use cadmpeg_ir::design::dimension::Dimension;

@@ -15,6 +15,7 @@ pub(crate) mod text;
 #[cfg(test)]
 mod tests;
 
+use crate::loss::DwgLossCode;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_ir::design::names::CodecName;
@@ -324,6 +325,7 @@ pub(crate) fn emit_notes(
         def_index,
     };
 
+    let mut unread_tolerance = Vec::new();
     for rec in &db.objects {
         // Do not emit annotations inside anonymous `*D...` (dimension) or `*T...` (table) blocks twice.
         if let Some(owner) = rec.common.owner() {
@@ -354,10 +356,16 @@ pub(crate) fn emit_notes(
         } else if let Some(ml) = any.downcast_ref::<MultileaderData>() {
             leaders::emit_multileader(rec, ml, &nctx, ir);
         } else if let Some(tol) = any.downcast_ref::<ToleranceData>() {
-            leaders::emit_tolerance(rec, tol, &nctx, ir);
+            unread_tolerance.extend(leaders::emit_tolerance(rec, tol, &nctx, ir));
         } else if let Some(tbl) = any.downcast_ref::<TableData>() {
             tables::emit_table(rec, tbl, &nctx, ir);
         }
+    }
+    if !unread_tolerance.is_empty() {
+        losses.push(DwgLossCode::MetadataUnreadable.note(format!(
+            "tolerance frame symbols and values not read: {}",
+            unread_tolerance.join(", ")
+        )));
     }
 }
 

@@ -8,8 +8,8 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::pmi::modifiers::{DatumModifier, ToleranceModifier};
-use cadmpeg_ir::pmi::zones::{ToleranceZone, ToleranceZoneForm};
+use cadmpeg_ir::pmi::control_frame::{frame_lines, read_frame};
+use cadmpeg_ir::pmi::zones::ToleranceZone;
 use cadmpeg_ir::pmi::{
     DatumReference, GeometricToleranceKind, Placement, PmiAnnotation, PmiDefinition, PmiMagnitude,
     PmiQuantity, Presentation, PresentationForm,
@@ -703,27 +703,6 @@ pub(crate) fn emit_multileader(
     ir.model.pmi.push(ann);
 }
 
-/// Decodes a single-letter `AutoCAD` GDT font code into a semantic tolerance kind.
-fn gdt_symbol_kind(sym: char) -> Option<GeometricToleranceKind> {
-    match sym.to_ascii_lowercase() {
-        'u' => Some(GeometricToleranceKind::Straightness),
-        'c' => Some(GeometricToleranceKind::Flatness),
-        'e' => Some(GeometricToleranceKind::Roundness),
-        'g' => Some(GeometricToleranceKind::Cylindricity),
-        'k' => Some(GeometricToleranceKind::LineProfile),
-        'd' => Some(GeometricToleranceKind::SurfaceProfile),
-        'a' => Some(GeometricToleranceKind::Angularity),
-        'b' => Some(GeometricToleranceKind::Perpendicularity),
-        'f' => Some(GeometricToleranceKind::Parallelism),
-        'j' => Some(GeometricToleranceKind::Position),
-        'r' => Some(GeometricToleranceKind::Concentricity),
-        'i' => Some(GeometricToleranceKind::Symmetry),
-        'h' => Some(GeometricToleranceKind::CircularRunout),
-        't' => Some(GeometricToleranceKind::TotalRunout),
-        _ => None,
-    }
-}
-
 fn gdt_symbol_label(sym: char) -> &'static str {
     match sym.to_ascii_lowercase() {
         'u' => "STRAIGHTNESS",
@@ -747,33 +726,6 @@ fn gdt_symbol_label(sym: char) -> &'static str {
         'p' => "Ⓟ",
         _ => "",
     }
-}
-
-fn extract_gdt_letters(raw: &str) -> Vec<char> {
-    let mut letters = Vec::new();
-    let mut rest = raw;
-    while let Some(pos) = rest.find("{\\Fgdt;") {
-        let Some(after_start) = pos.checked_add("{\\Fgdt;".len()) else {
-            break;
-        };
-        let Some(after) = rest.get(after_start..) else {
-            break;
-        };
-        let Some(end) = after.find('}') else {
-            break;
-        };
-        if let Some(inner) = after.get(..end) {
-            letters.extend(inner.chars());
-        }
-        let Some(next_start) = end.checked_add(1) else {
-            break;
-        };
-        let Some(next_rest) = after.get(next_start..) else {
-            break;
-        };
-        rest = next_rest;
-    }
-    letters
 }
 
 fn clean_fcf_compartment(raw: &str, codepage: u16) -> String {
@@ -824,7 +776,7 @@ pub(crate) fn emit_tolerance(
     data: &ToleranceData,
     nctx: &NotesContext<'_>,
     ir: &mut cadmpeg_ir::CadIr,
-) {
+) -> Vec<String> {
     let origin_wcs = Point3::new(
         data.ins_pt[0] * nctx.scale,
         data.ins_pt[1] * nctx.scale,
@@ -850,105 +802,66 @@ pub(crate) fn emit_tolerance(
         rotation: Angle::new(rot_rad),
     });
 
-    let rows: Vec<&str> = data.text.split('\n').collect();
-    let mut display_rows = Vec::with_capacity(rows.len());
+    let codepage = nctx.db.codepage;
+    let frame = read_frame(&data.text, cadmpeg_core::codec_id!("dwg"), &|text| {
+        clean_text(text, codepage).plain
+    });
+    let mut display_rows = Vec::with_capacity(frame.rows.len());
+    for line in frame_lines(&data.text) {
+        let boxes: Vec<String> = line
+            .split("%%v")
+            .map(|part| clean_fcf_compartment(part, codepage))
+            .filter(|text| !text.is_empty())
+            .collect();
+        if !boxes.is_empty() {
+            display_rows.push(boxes.join(" | "));
+        }
+    }
+    let mut unread = Vec::new();
     let mut semantics = Vec::new();
     let mut prev_gtol: Option<(cadmpeg_ir::ids::PmiId, GeometricToleranceKind)> = None;
 
-    for (row_idx, row) in rows.iter().enumerate() {
-        let comps: Vec<&str> = row.split("%%v").collect();
-        let cleaned_comps: Vec<String> = comps
-            .iter()
-            .map(|c| clean_fcf_compartment(c, nctx.db.codepage))
-            .filter(|s| !s.is_empty())
+    for (row_idx, row) in frame.rows.into_iter().enumerate() {
+        let Some(row) = row else {
+            continue;
+        };
+        unread.extend(row.unread);
+        let tol_kind = row.characteristic.unwrap_or_else(|| {
+            let fallback_name = cadmpeg_core::text::NonBlankString::new(row.symbol.as_str())
+                .unwrap_or_else(|| cadmpeg_core::nonblank_const!("fcf"));
+            GeometricToleranceKind::Native(NativeName {
+                codec: cadmpeg_core::codec_id!("dwg"),
+                value: NativeNameValue::Text(fallback_name),
+            })
+        });
+        let magnitude = row
+            .magnitude
+            .and_then(|value| NonNegativeReal::new(value * nctx.scale))
+            .map(|value| PmiMagnitude::from_parts(value, PmiQuantity::Length));
+        let zones = (row.zone_form.into_iter())
+            .map(ToleranceZone::new)
             .collect();
-        if !cleaned_comps.is_empty() {
-            display_rows.push(cleaned_comps.join(" | "));
-        }
-        let first_raw = comps.first().copied().unwrap_or("");
-        let sym_letters = extract_gdt_letters(first_raw);
-        let tol_kind = sym_letters
-            .first()
-            .copied()
-            .and_then(gdt_symbol_kind)
-            .unwrap_or_else(|| {
-                let fallback_name = cadmpeg_core::text::NonBlankString::new(first_raw.trim())
-                    .unwrap_or_else(|| cadmpeg_core::nonblank_const!("fcf"));
-                GeometricToleranceKind::Native(NativeName {
-                    codec: cadmpeg_core::codec_id!("dwg"),
-                    value: NativeNameValue::Text(fallback_name),
-                })
-            });
+        let modifiers = row.modifiers;
 
-        // Parse tolerance zone value + zone form + material modifier from compartment 1.
-        let mut magnitude = None;
-        let mut modifiers = Vec::new();
-        let mut zones = Vec::new();
-        if let Some(zone_raw) = comps.get(1) {
-            let z_letters = extract_gdt_letters(zone_raw);
-            for zl in z_letters {
-                match zl.to_ascii_lowercase() {
-                    'n' => zones.push(ToleranceZone {
-                        form: ToleranceZoneForm::CylindricalOrCircular,
-                        projections: Vec::new(),
-                    }),
-                    'm' => modifiers.push(ToleranceModifier::MaximumMaterialRequirement),
-                    'l' => modifiers.push(ToleranceModifier::LeastMaterialRequirement),
-                    'p' => modifiers.push(ToleranceModifier::ProjectedZone { length: None }),
-                    _ => {}
-                }
+        let mut cells = Vec::with_capacity(row.datums.len());
+        for (slot, cell) in row.datums.into_iter().enumerate() {
+            let mut datums = Vec::with_capacity(cell.len());
+            for (member, datum) in cell.into_iter().enumerate() {
+                let suffix = match member {
+                    0 => format!("tol-r{row_idx}-d{slot}"),
+                    _ => format!("tol-r{row_idx}-d{slot}-{member}"),
+                };
+                let d_id = ids::pmi_id(&suffix, rec.key);
+                ir.model.pmi.push(PmiAnnotation::new(
+                    d_id.clone(),
+                    super::owner_targets(rec, nctx),
+                    PmiDefinition::Datum {
+                        identification: cadmpeg_core::text::NonBlankString::new(datum.identifier),
+                    },
+                ));
+                datums.push((d_id, datum.modifiers));
             }
-            let num_text = clean_text(
-                &zone_raw
-                    .replace("{\\Fgdt;n}", "")
-                    .replace("{\\Fgdt;m}", "")
-                    .replace("{\\Fgdt;l}", "")
-                    .replace("{\\Fgdt;s}", "")
-                    .replace("{\\Fgdt;p}", ""),
-                nctx.db.codepage,
-            )
-            .plain;
-            if let Ok(raw_val) = num_text.trim().parse::<f64>() {
-                if raw_val.is_finite() && raw_val >= 0.0 {
-                    if let Some(nn) = NonNegativeReal::new(raw_val * nctx.scale) {
-                        magnitude = Some(PmiMagnitude::from_parts(nn, PmiQuantity::Length));
-                    }
-                }
-            }
-        }
-
-        // Parse up to three datum reference compartments (2, 3, 4).
-        let mut cells: [Vec<_>; 3] = Default::default();
-        for (slot, (cell, datum_raw)) in cells.iter_mut().zip(comps.iter().skip(2)).enumerate() {
-            let d_letters = extract_gdt_letters(datum_raw);
-            let mut stripped = (*datum_raw).to_owned();
-            for marker in ["{\\Fgdt;m}", "{\\Fgdt;l}", "{\\Fgdt;s}"] {
-                stripped = stripped.replace(marker, "");
-            }
-            let d_name = clean_text(&stripped, nctx.db.codepage).plain;
-            let d_name = d_name.trim();
-            if d_name.is_empty() {
-                continue;
-            }
-            let d_id = ids::pmi_id(&format!("tol-r{row_idx}-d{slot}"), rec.key);
-            let ident = cadmpeg_core::text::NonBlankString::new(d_name);
-            let d_ann = PmiAnnotation::new(
-                d_id.clone(),
-                super::owner_targets(rec, nctx),
-                PmiDefinition::Datum {
-                    identification: ident,
-                },
-            );
-            ir.model.pmi.push(d_ann);
-            let d_mods = d_letters
-                .into_iter()
-                .filter_map(|c| match c.to_ascii_lowercase() {
-                    'm' => Some(DatumModifier::MaximumMaterialRequirement),
-                    'l' => Some(DatumModifier::LeastMaterialRequirement),
-                    _ => None,
-                })
-                .collect();
-            cell.push((d_id, d_mods));
+            cells.push(datums);
         }
 
         let datum_refs =
@@ -1023,4 +936,5 @@ pub(crate) fn emit_tolerance(
     );
     attach_to_layer(rec, &pres_id, nctx, ir);
     ir.model.pmi.push(pres_ann);
+    unread
 }
