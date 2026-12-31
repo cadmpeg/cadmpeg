@@ -124,6 +124,7 @@ pub(crate) enum F3dLossCode {
     WorkPlaneOffsetParentInferred,
     WorkPlaneInputRolesUnchecked,
     WorkPlaneEdgeListAssumed,
+    CoilPlacementUnbound,
     CylinderPlacementUnbound,
     CylinderLocalFrameAssumed,
     CylinderBodiesUnparsed,
@@ -672,6 +673,7 @@ pub(crate) enum F3dLossCode {
     SketchCurveUnprofiledSelected,
     SketchCurveRegionBoundary,
     DimensionUnprojected,
+    FeatureProfileGroupNative,
     FeatureExtrudeProfileGroupNative,
     FeatureExtrudeSketchTextSkipped,
     /// Several region operands of one Extrude are composed as the union of their regions.
@@ -681,6 +683,7 @@ pub(crate) enum F3dLossCode {
     /// selection stores the same rings.
     FeatureExtrudeProfileCapAssumed,
     FeatureExtrudeProfileSketchAbsent,
+    FeatureProfileSketchAbsent,
     FeatureExtrudeSurfaceProfileAssumed,
     FeatureExtrudeSymmetricMeasureUnstated,
     FeatureExtrudeAuxiliarySelectionNative,
@@ -1211,6 +1214,7 @@ impl F3dLossCode {
             Self::WorkPlaneOffsetParentInferred => "work-plane.offset-parent-inferred",
             Self::WorkPlaneInputRolesUnchecked => "work-plane.input-roles-unchecked",
             Self::WorkPlaneEdgeListAssumed => "work-plane.edge-list-assumed",
+            Self::CoilPlacementUnbound => "feature.coil-placement-unbound",
             Self::CylinderPlacementUnbound => "feature.cylinder-placement-unbound",
             Self::CylinderLocalFrameAssumed => "feature.cylinder-local-frame-assumed",
             Self::CylinderBodiesUnparsed => "feature.cylinder-bodies-unparsed",
@@ -1833,6 +1837,7 @@ impl F3dLossCode {
             Self::FeatureThreadSuppressionUnbound => "feature.thread-suppression-unbound",
             Self::FeatureThreadFlagFormAssumed => "feature.thread-flag-form-assumed",
             Self::FeatureThreadFlagMarkedFormAssumed => "feature.thread-flag-marked-form-assumed",
+            Self::FeatureProfileGroupNative => "feature.profile-group-native",
             Self::FeatureExtrudeProfileGroupNative => "feature.extrude-profile-group-native",
             Self::FeatureExtrudeSketchTextSkipped => "feature.extrude-sketch-text-skipped",
             Self::FeatureExtrudeProfileGroupUnionAssumed => {
@@ -1840,6 +1845,7 @@ impl F3dLossCode {
             }
             Self::FeatureExtrudeProfileCapAssumed => "feature.extrude-profile-cap-assumed",
             Self::FeatureExtrudeProfileSketchAbsent => "feature.extrude-profile-sketch-absent",
+            Self::FeatureProfileSketchAbsent => "feature.profile-sketch-absent",
             Self::FeatureExtrudeSurfaceProfileAssumed => "feature.extrude-surface-profile-assumed",
             Self::FeatureExtrudeSymmetricMeasureUnstated => {
                 "feature.extrude-symmetric-measure-unstated"
@@ -2555,6 +2561,7 @@ impl F3dLossCode {
             | Self::WorkPlaneOffsetParentInferred
             | Self::WorkPlaneInputRolesUnchecked
             | Self::WorkPlaneEdgeListAssumed
+            | Self::CoilPlacementUnbound
             | Self::CylinderPlacementUnbound
             | Self::CylinderLocalFrameAssumed
             | Self::CylinderBodiesUnparsed
@@ -2966,11 +2973,13 @@ impl F3dLossCode {
             | Self::SketchProfileSearchCapped
             | Self::SketchCurveUnprofiled
             | Self::DimensionUnprojected
+            | Self::FeatureProfileGroupNative
             | Self::FeatureExtrudeProfileGroupNative
             | Self::FeatureExtrudeSketchTextSkipped
             | Self::FeatureExtrudeProfileGroupUnionAssumed
             | Self::FeatureExtrudeProfileCapAssumed
             | Self::FeatureExtrudeProfileSketchAbsent
+            | Self::FeatureProfileSketchAbsent
             | Self::FeatureExtrudeSurfaceProfileAssumed
             | Self::FeatureExtrudeSymmetricMeasureUnstated
             | Self::FeatureExtrudeAuxiliarySelectionNative
@@ -3617,6 +3626,7 @@ impl F3dLossCode {
             | Self::WorkPlaneOffsetParentInferred
             | Self::WorkPlaneInputRolesUnchecked
             | Self::WorkPlaneEdgeListAssumed
+            | Self::CoilPlacementUnbound
             | Self::CylinderPlacementUnbound
             | Self::CylinderLocalFrameAssumed
             | Self::CylinderBodiesUnparsed
@@ -3783,11 +3793,13 @@ impl F3dLossCode {
             | Self::SketchProfileSearchCapped
             | Self::SketchCurveUnprofiled
             | Self::DimensionUnprojected
+            | Self::FeatureProfileGroupNative
             | Self::FeatureExtrudeProfileGroupNative
             | Self::FeatureExtrudeSketchTextSkipped
             | Self::FeatureExtrudeProfileGroupUnionAssumed
             | Self::FeatureExtrudeProfileCapAssumed
             | Self::FeatureExtrudeProfileSketchAbsent
+            | Self::FeatureProfileSketchAbsent
             | Self::FeatureExtrudeSurfaceProfileAssumed
             | Self::FeatureExtrudeSymmetricMeasureUnstated
             | Self::FeatureExtrudeAuxiliarySelectionNative
@@ -4404,6 +4416,7 @@ mod tests {
                 "work-plane.offset-parent-inferred",
                 "work-plane.input-roles-unchecked",
                 "work-plane.edge-list-assumed",
+                "feature.coil-placement-unbound",
                 "feature.cylinder-placement-unbound",
                 "feature.cylinder-local-frame-assumed",
                 "feature.cylinder-bodies-unparsed",
@@ -4866,11 +4879,13 @@ mod tests {
                 "sketch.curve-unprofiled-selected",
                 "sketch.curve-region-boundary",
                 "dimension.unprojected",
+                "feature.profile-group-native",
                 "feature.extrude-profile-group-native",
                 "feature.extrude-sketch-text-skipped",
                 "feature.extrude-profile-group-union-assumed",
                 "feature.extrude-profile-cap-assumed",
                 "feature.extrude-profile-sketch-absent",
+                "feature.profile-sketch-absent",
                 "feature.extrude-surface-profile-assumed",
                 "feature.extrude-symmetric-measure-unstated",
                 "feature.extrude-auxiliary-selection-native",

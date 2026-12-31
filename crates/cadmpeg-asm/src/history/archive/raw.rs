@@ -707,7 +707,7 @@ impl RawSabArchive {
     }
 }
 
-/// Cheap identity of the stream bytes a lease must present.
+/// Identity of the stream bytes a lease must present.
 pub(super) fn fingerprint(bytes: &[u8]) -> u64 {
     const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
     const PRIME: u64 = 0x0100_0000_01b3;
@@ -720,19 +720,7 @@ pub(super) fn fingerprint(bytes: &[u8]) -> u64 {
     for byte in u64_from_index(bytes.len()).to_le_bytes() {
         mix(byte);
     }
-    let edge = bytes.len().min(256);
-    if let Some(head) = bytes.get(..edge) {
-        head.iter().copied().for_each(&mut mix);
-    }
-    if let Some(tail) = bytes
-        .len()
-        .checked_sub(edge)
-        .and_then(|start| bytes.get(start..))
-    {
-        tail.iter().copied().for_each(&mut mix);
-    }
-    let step = (bytes.len() / 64).max(1);
-    bytes.iter().step_by(step).copied().for_each(&mut mix);
+    bytes.iter().copied().for_each(&mut mix);
     hash
 }
 

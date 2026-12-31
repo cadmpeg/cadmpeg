@@ -186,6 +186,10 @@ pub(crate) fn bind_sketch_profiles(
                     continue;
                 }
             } else {
+                let feature = crate::record_ids::neutral_feature_id(scope);
+                losses.push(crate::loss::F3dLossCode::FeatureProfileSketchAbsent.note(
+                    format!("Feature {feature}: a Sketch-profile operand names a Sketch that the Design stream does not register and is not bound."),
+                ).with_entity(feature.as_str()));
                 profiles.retain(|profile| !profile.sketch_absent);
             }
         }
@@ -219,6 +223,11 @@ pub(crate) fn bind_sketch_profiles(
                 }
                 slot.get_or_insert_with(Default::default)
                     .extrude_native_profiles = Some(profiles);
+            } else {
+                losses.push(crate::loss::F3dLossCode::FeatureProfileGroupNative.note(format!(
+                    "Feature {feature}: {} Sketch-profile operands are not bound because the feature holds one profile.",
+                    profiles.len()
+                )).with_entity(feature.as_str()));
             }
             continue;
         }

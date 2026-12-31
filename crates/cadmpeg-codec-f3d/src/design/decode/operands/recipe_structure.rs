@@ -399,7 +399,7 @@ fn face_recipe_payload_prefix_ends(budget: &WorkBudget, remaining: &[i32]) -> Ve
         let Some(&field_first) = remaining.get(pos) else {
             break;
         };
-        if field_first <= 0 {
+        if field_first < 0 {
             break;
         }
         if !budget.charge() {

@@ -153,6 +153,7 @@ fn resolved_placement<'a>(
 enum LongSupport<'a> {
     Placed(&'a DesignPlacementConstruction),
     Refused,
+    Removed,
     Absent,
 }
 
@@ -160,60 +161,49 @@ fn place_stored_matrix<'a>(
     scope: &mut DesignParameterScope,
     placements: &'a [DesignPlacementConstruction],
 ) -> LongSupport<'a> {
-    let resolved = (|| {
-        let local = scope.coil_transform().ok_or(false)?;
-        if scope.kind() != DesignFeatureKind::CoilPrimitive
-            || !matches!(scope.reference_members().len(), 8 | 10)
-            || scope.coil_placement().is_some()
-        {
-            return Err(false);
-        }
+    let Some(local) = scope.coil_transform() else {
+        return LongSupport::Absent;
+    };
+    let long = scope.kind() == DesignFeatureKind::CoilPrimitive
+        && matches!(scope.reference_members().len(), 8 | 10)
+        && scope.coil_placement().is_none();
+    // `None` when the form has no support; `Some(None)` when its support is
+    // missing or cannot place the matrix.
+    let resolved = long.then(|| {
         let mut candidates = [3usize, 1].into_iter().filter_map(|ordinal| {
             let index = *scope.reference_members().values().nth(ordinal)?;
             super::sole_record(scope, index, placements)
         });
-        let Some(placement) = candidates.next() else {
-            return Err(false);
-        };
+        let placement = candidates.next()?;
         if candidates.next().is_some() || !admits_inferred_axes(placement) {
-            return Err(true);
+            return None;
         }
-        let Some(support) = super::checked_solved_frame(placement) else {
-            return Err(true);
-        };
-        let (Some(support), Some(local)) = (
-            Transform::from_matrix(support.value.rows()),
-            Transform::from_matrix(local.transform.rows()),
-        ) else {
-            return Err(false);
-        };
-        let Some(placed) = support
+        let support = super::checked_solved_frame(placement)?;
+        let support = Transform::from_matrix(support.value.rows())?;
+        let local = Transform::from_matrix(local.transform.rows())?;
+        support
             .compose(local)
             .ok()
             .and_then(|composed| SketchPlacementMatrix::try_from(composed.rows()).ok())
             .filter(SketchPlacementMatrix::is_right_handed)
-        else {
-            return Err(false);
-        };
-        Ok((placed, placement))
-    })();
+            .map(|placed| (placed, placement))
+    });
     let DesignScopePayloadMut::CoilPrimitive(Some(coil)) = scope.payload_mut() else {
         return LongSupport::Absent;
     };
     match resolved {
-        Ok((placed, support)) => {
+        Some(Some((placed, support))) => {
             if let Some(frame) = coil.transform.as_mut() {
                 frame.transform = placed;
                 return LongSupport::Placed(support);
             }
             LongSupport::Absent
         }
-        Err(refused) => {
+        unplaced => {
             if matches!(coil.extent, Some(MaybeRecordedValue::Located(_))) {
                 coil.transform = None;
-                return LongSupport::Absent;
-            }
-            if refused {
+                LongSupport::Removed
+            } else if unplaced.is_some() {
                 LongSupport::Refused
             } else {
                 LongSupport::Absent
@@ -236,7 +226,13 @@ pub(crate) fn bind(
             }
             LongSupport::Refused => {
                 losses.push(F3dLossCode::CoilSupportRefusedAssumed.note(format!(
-                    "CoilPrimitive {} keeps its local matrix because its support placement was refused.",
+                    "CoilPrimitive {} keeps its local matrix because no support placement places it.",
+                    scope.id
+                )));
+            }
+            LongSupport::Removed => {
+                losses.push(F3dLossCode::CoilPlacementUnbound.note(format!(
+                    "CoilPrimitive {} has no placement because no support placement places its local matrix.",
                     scope.id
                 )));
             }

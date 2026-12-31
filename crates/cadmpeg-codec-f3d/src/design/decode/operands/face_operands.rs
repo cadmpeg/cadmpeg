@@ -25,7 +25,7 @@ use cadmpeg_f3d_native::records::topology::extrude_selection::{
 };
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_ir::report::loss::LossNote;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub(crate) struct RegisteredFaceOperandFrame {
     pub(super) header: DesignRecordHeader,
@@ -228,7 +228,7 @@ pub(crate) fn decode_face_operands(
     recipes: &[ConstructionRecipe],
     types: &[cadmpeg_f3d_native::records::entity_header::SegmentType],
 ) -> Result<(Vec<DesignFaceOperand>, Vec<LossNote>), CodecError> {
-    let mut scope_index = HashMap::new();
+    let mut scope_index = BTreeMap::new();
     for scope in scopes {
         let Some(stream) = native_stream(&scope.id) else {
             continue;
