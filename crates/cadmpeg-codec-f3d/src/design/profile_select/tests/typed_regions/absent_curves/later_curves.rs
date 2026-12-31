@@ -246,7 +246,18 @@ fn a_later_loop_encloses_a_hole_with_coincident_curves() {
         profile: &[],
         ..Case::default()
     });
-    bound.assert_assumed("later curves {304, 305, 306}", "{301, 302, 303}");
+    assert!(matches!(
+        &bound.profile,
+        ProfileRef::Planar(PlanarProfileRef::SketchRegions { .. })
+    ));
+    let codes = bound.losses.iter().map(|loss| loss.code.clone());
+    assert_eq!(
+        codes.collect::<BTreeSet<_>>(),
+        BTreeSet::from([
+            F3dLossCode::FeatureProfileRegionIdentitiesStale.kind(),
+            F3dLossCode::FeatureProfileCoincidentDirectionAssumed.kind(),
+        ])
+    );
 }
 
 #[test]
