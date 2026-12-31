@@ -216,11 +216,11 @@ pub(super) fn check_evaluations(
                 ),
             ),
             (Some(configuration), true) => {
-                if !super::configurations::configuration_in_scope(
-                    &index.configurations,
-                    configuration,
-                    Some(scope),
-                ) {
+                let of_scope = index
+                    .configurations
+                    .get(configuration)
+                    .is_some_and(|c| c.scope.as_str() == scope);
+                if !of_scope {
                     super::missing_record(
                         findings,
                         id,

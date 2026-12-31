@@ -181,16 +181,19 @@ fn check_construction(
             .and_then(|record| record.active_configuration.as_ref());
         for configuration in resolved_in {
             let records = &index.records;
-            let other = super::configurations::configuration_in_scope(
-                &records.configurations,
-                configuration.as_str(),
-                Some(scope),
-            ) || (records.configurations.len()
-                < records.ir.design.configurations.len()
-                && records
-                    .scope_configurations
-                    .get(scope)
-                    .is_some_and(|group| group.iter().any(|record| record.id == *configuration)));
+            let other = records
+                .configurations
+                .get(configuration.as_str())
+                .is_some_and(|record| {
+                    record.scope.as_str() == scope
+                        || (records.configurations.len() < records.ir.design.configurations.len()
+                            && records
+                                .scope_configurations
+                                .get(scope)
+                                .is_some_and(|group| {
+                                    group.iter().any(|record| record.id == *configuration)
+                                }))
+                });
             if !other || active == Some(configuration) {
                 error(cadmpeg_ir::rule!("design.resolved-names-not-configuration-construction-scope", 
                         "resolved_in names {}, which is not a configuration of the construction's scope other than its active one",

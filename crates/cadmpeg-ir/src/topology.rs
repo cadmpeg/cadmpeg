@@ -1279,15 +1279,10 @@ impl Loop {
     /// Ring neighbors of `coedge` when this loop owns it.
     #[must_use]
     pub fn ring_neighbors_of(&self, coedge: &Coedge) -> Option<(CoedgeId, CoedgeId)> {
-        let ring = self.coedges();
-        if !child_agrees(
-            self.id.as_str(),
-            coedge.id.as_str(),
-            coedge.owner_loop.as_str(),
-            ring.iter().map(CoedgeId::as_str),
-        ) {
+        if self.id != coedge.owner_loop {
             return None;
         }
+        let ring = self.coedges();
         let index = ring.iter().position(|item| item == &coedge.id)?;
         let next = ring.get((index + 1) % ring.len())?.clone();
         let previous = ring.get((index + ring.len() - 1) % ring.len())?.clone();
@@ -1766,17 +1761,6 @@ impl TryFrom<PointWire> for Point {
         let position = FinitePoint3::new(wire.position).ok_or(Self::NON_FINITE_POSITION)?;
         Ok(Self::new(wire.id, position, wire.source_object))
     }
-}
-
-/// Whether `child_parent` names `parent` and `listed` contains `child`.
-#[must_use]
-pub fn child_agrees<'a>(
-    parent: &str,
-    child: &str,
-    child_parent: &str,
-    listed: impl IntoIterator<Item = &'a str>,
-) -> bool {
-    child_parent == parent && listed.into_iter().any(|entry| entry == child)
 }
 
 cadmpeg_core::named_optional_field!(

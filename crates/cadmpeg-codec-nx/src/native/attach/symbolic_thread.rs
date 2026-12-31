@@ -150,12 +150,7 @@ fn face_interval(
                     else {
                         return Ok(None);
                     };
-                    if !cadmpeg_ir::topology::child_agrees(
-                        boundary.id.as_str(),
-                        coedge.id.as_str(),
-                        coedge.owner_loop.as_str(),
-                        ring.coedges().iter().map(cadmpeg_ir::ids::CoedgeId::as_str),
-                    ) {
+                    if coedge.owner_loop != boundary.id {
                         return Ok(None);
                     }
                     let Some(edge) =

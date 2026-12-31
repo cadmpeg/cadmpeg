@@ -139,9 +139,12 @@ impl CadIr {
             .design
             .design_scope(scope)
             .ok_or_else(|| EditError::UnknownScope(scope.clone()))?;
-        if !self.design.configurations.iter().any(|candidate| {
-            &candidate.id == configuration && candidate.in_scope(Some(scope.as_str()))
-        }) {
+        if !self
+            .design
+            .configurations
+            .iter()
+            .any(|candidate| &candidate.id == configuration && &candidate.scope == scope)
+        {
             return Err(EditError::UnknownConfiguration(configuration.clone()));
         }
         if record.unstated.is_some() {

@@ -286,23 +286,33 @@ fn a_representation_lists_a_body_that_a_stored_state_gives_the_definition() {
         found(&ir, "products.representation-names-no-body-definition"),
         error_on("sub", "definition")
     );
-    let other_id: BodyId = id("body", "other");
-    let matching: Vec<_> = crate::validate::validate_neutral(&ir)
-        .unwrap()
-        .findings
-        .into_iter()
-        .filter(|finding| {
-            finding.check == cadmpeg_ir::report::check::Check::ReferentialIntegrity
-                && finding.entity.as_deref() == Some(definition("sub").as_str())
-                && finding.missing.as_deref() == Some(other_id.as_str())
-        })
-        .map(|finding| finding.rule.as_str().to_owned())
-        .collect();
-    assert_eq!(
-        matching,
-        ["products.representation-names-no-body-definition"],
-        "{matching:?}"
-    );
+}
+
+#[test]
+fn an_absent_listed_record_is_reported_once_under_its_products_rule() {
+    let gone: BodyId = id("body", "gone");
+    let mut ir = with_simplified();
+    let listed = listed_mut(&mut ir, "part");
+    listed.bodies.push(gone.clone());
+    listed.occurrences.push(occurrence("gone"));
+    let findings = crate::validate::validate_neutral(&ir).unwrap().findings;
+    for (missing, rule) in [
+        (
+            gone.as_str(),
+            "products.representation-names-no-body-definition",
+        ),
+        (
+            occurrence("gone").as_str(),
+            "products.representation-names-no-occurrence-definition",
+        ),
+    ] {
+        let rules: Vec<_> = findings
+            .iter()
+            .filter(|finding| finding.missing.as_deref() == Some(missing))
+            .map(|finding| finding.rule.as_str())
+            .collect();
+        assert_eq!(rules, [rule]);
+    }
 }
 
 #[test]

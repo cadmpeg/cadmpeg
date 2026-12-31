@@ -3,7 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::{record_finding, record_missing};
+use super::{record_finding, record_missing, OwnerFindings};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::index::ModelIndex;
@@ -202,25 +202,12 @@ fn check_typed_references_impl<'s, 'a: 's>(
                 .insert((body.as_str().to_owned(), ref_kind));
         }
     }
-    let mut prior_missing: std::collections::HashMap<
-        String,
-        std::collections::HashSet<String, FastBuildHasher>,
-        FastBuildHasher,
-    > = std::collections::HashMap::default();
-    for finding in findings.iter() {
-        if finding.check == Check::ReferentialIntegrity {
-            if let (Some(entity), Some(missing)) = (&finding.entity, &finding.missing) {
-                prior_missing
-                    .entry(entity.clone())
-                    .or_default()
-                    .insert(missing.clone());
-            }
-        }
-    }
+    let mut owned = OwnerFindings::of(Check::ReferentialIntegrity);
+    owned.add_new(findings);
     let targets = ReferenceTargets {
         design: &design,
         resolved: &resolved,
-        prior_missing: &prior_missing,
+        owned: &owned,
         index,
         allow_parallel,
     };
@@ -239,25 +226,17 @@ fn check_typed_references_impl<'s, 'a: 's>(
     Ok(())
 }
 
-type PriorMissing = std::collections::HashMap<
-    String,
-    std::collections::HashSet<String, FastBuildHasher>,
-    FastBuildHasher,
->;
-
 struct ReferenceTargets<'t, 'a> {
     design: &'t DesignSet<'a>,
     resolved: &'t ResolvedMap,
-    prior_missing: &'t PriorMissing,
+    owned: &'t OwnerFindings,
     index: &'t ModelIndex<'a>,
     allow_parallel: bool,
 }
 
 impl ReferenceTargets<'_, '_> {
     fn resolves(&self, owner: &str, target: &str, kind: ReferenceKind) -> bool {
-        self.prior_missing
-            .get(owner)
-            .is_some_and(|ids| ids.contains(target))
+        self.owned.holds(owner, target)
             || self.design.contains(target, kind)
             || self
                 .resolved
@@ -815,18 +794,18 @@ mod tests {
         let index = ModelIndex::build(&ir);
         let design = DesignSet::default();
         let resolved = HashMap::default();
-        let prior_missing = HashMap::default();
+        let owned = super::OwnerFindings::of(Check::ReferentialIntegrity);
         let targets_s = ReferenceTargets {
             design: &design,
             resolved: &resolved,
-            prior_missing: &prior_missing,
+            owned: &owned,
             index: &index,
             allow_parallel: false,
         };
         let targets_p = ReferenceTargets {
             design: &design,
             resolved: &resolved,
-            prior_missing: &prior_missing,
+            owned: &owned,
             index: &index,
             allow_parallel: true,
         };
@@ -904,14 +883,14 @@ mod tests {
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
         let mut findings_s = Vec::new();
         let mut findings_p = Vec::new();
-        let prior_missing = super::PriorMissing::default();
+        let owned = super::OwnerFindings::of(Check::ReferentialIntegrity);
         check_arena_threshold(
             &ctx,
             &ir.geometry.shells,
             &ReferenceTargets {
                 design: &design,
                 resolved: &resolved,
-                prior_missing: &prior_missing,
+                owned: &owned,
                 index: &index,
                 allow_parallel: false,
             },
@@ -926,7 +905,7 @@ mod tests {
             &ReferenceTargets {
                 design: &design,
                 resolved: &resolved,
-                prior_missing: &prior_missing,
+                owned: &owned,
                 index: &index,
                 allow_parallel: true,
             },

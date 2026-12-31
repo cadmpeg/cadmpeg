@@ -85,9 +85,10 @@ fn an_occurrence_has_exactly_one_owner() {
     );
 
     let mut ir = assembly();
+    // A bad reference does not leave the occurrences listed after it unowned.
     ir.model.product_definitions[0]
         .occurrences
-        .push("test:model:occurrence#absent".try_into().unwrap());
+        .insert(0, "test:model:occurrence#absent".try_into().unwrap());
     assert!(messages(&ir).is_empty());
     let report = crate::validate::validate_neutral(&ir).unwrap();
     let missing: Vec<_> = report

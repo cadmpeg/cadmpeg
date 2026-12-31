@@ -78,6 +78,12 @@ impl OwnerFindings {
     }
 
     fn names(&mut self, findings: &[Finding], owner: &str, target: &str) -> bool {
+        self.add_new(findings);
+        self.holds(owner, target)
+    }
+
+    /// Takes in the findings added to `findings` since the last call.
+    fn add_new(&mut self, findings: &[Finding]) {
         for finding in findings.iter().skip(self.seen) {
             if finding.check != self.check {
                 continue;
@@ -90,6 +96,9 @@ impl OwnerFindings {
             }
         }
         self.seen = findings.len();
+    }
+
+    fn holds(&self, owner: &str, target: &str) -> bool {
         self.missing
             .get(owner)
             .is_some_and(|missing| missing.contains(target))

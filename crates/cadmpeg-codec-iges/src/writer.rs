@@ -1952,12 +1952,7 @@ struct UsedTopology {
 
 impl UsedTopology {
     fn loop_(&mut self, face: &cadmpeg_ir::topology::Face, loop_: &Loop) -> Result<(), CodecError> {
-        if !cadmpeg_ir::topology::child_agrees(
-            face.id.as_str(),
-            loop_.id.as_str(),
-            loop_.face.as_str(),
-            face.loops.stated().map(cadmpeg_ir::ids::LoopId::as_str),
-        ) {
+        if loop_.face != face.id {
             return Err(CodecError::malformed(format_args!(
                 "IGES loop {} is not a valid loop of face {}",
                 loop_.id, face.id
@@ -1985,12 +1980,7 @@ impl UsedTopology {
             id,
             format_args!("loop {}", loop_.id),
         )?;
-        if !cadmpeg_ir::topology::child_agrees(
-            loop_.id.as_str(),
-            id.as_str(),
-            coedge.owner_loop.as_str(),
-            loop_.coedges().iter().map(CoedgeId::as_str),
-        ) {
+        if coedge.owner_loop != loop_.id {
             return Err(CodecError::malformed(format_args!(
                 "IGES coedge {id} is not a valid loop use"
             )));

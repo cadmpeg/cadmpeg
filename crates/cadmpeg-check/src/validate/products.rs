@@ -77,7 +77,7 @@ pub(super) fn check_products_with(
     check_root_definition(ir, findings);
     check_body_owners(ir, findings);
     check_placement(ids, findings);
-    definitions::check(ids, records, findings);
+    definitions::check(records, findings);
 }
 
 /// Part 10: where `model` is in scope and the document is not a fragment, a

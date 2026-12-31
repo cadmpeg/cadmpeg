@@ -98,12 +98,6 @@ pub struct DesignConfiguration {
 arena_record!(DesignConfiguration, DesignConfiguration, id);
 
 impl DesignConfiguration {
-    /// Whether this configuration belongs to `scope` (`None` accepts any scope).
-    #[must_use]
-    pub fn in_scope(&self, scope: Option<&str>) -> bool {
-        scope.is_none_or(|scope| self.scope.as_str() == scope)
-    }
-
     pub(crate) fn states_nothing(&self) -> bool {
         self.overrides == Overrides::default()
             && self.active_arrangements.is_empty()

@@ -8,7 +8,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
-use crate::validate::design::configurations::configuration_in_scope;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
@@ -33,6 +32,18 @@ pub(super) fn check_evaluations(
     check_chains(records, max_chain_depth, findings)?;
     check_material_removal(records, findings);
     Ok(())
+}
+
+fn configuration_of(
+    records: &ProcessRecords<'_>,
+    configuration: &str,
+    scope: Option<&str>,
+) -> bool {
+    records
+        .design
+        .configurations
+        .get(configuration)
+        .is_some_and(|listed| scope.is_none_or(|scope| listed.scope.as_str() == scope))
 }
 
 /// `Operation.configuration_states` keys name configurations of the setup's
@@ -60,11 +71,7 @@ fn check_configuration_states(records: &ProcessRecords<'_>, findings: &mut Vec<F
             .setup_of(id)
             .and_then(|setup| records.scope_of_setup(setup));
         for configuration in operation.configuration_states.keys() {
-            if !configuration_in_scope(
-                &records.design.configurations,
-                configuration.as_str(),
-                scope,
-            ) {
+            if !configuration_of(records, configuration.as_str(), scope) {
                 super::error(
                     findings,
                     id,
@@ -107,7 +114,7 @@ fn check_toolpaths(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
                 let scope = records
                     .setup_of(operation)
                     .and_then(|setup| records.scope_of_setup(setup));
-                if !configuration_in_scope(&records.design.configurations, configuration, scope) {
+                if !configuration_of(records, configuration, scope) {
                     super::error(
                         findings,
                         id,
@@ -200,7 +207,7 @@ fn check_states(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
             None => seen.0 = true,
             Some(configuration) => {
                 seen.1 = true;
-                if !configuration_in_scope(&records.design.configurations, configuration, scope) {
+                if !configuration_of(records, configuration, scope) {
                     super::error(
                         findings,
                         id,

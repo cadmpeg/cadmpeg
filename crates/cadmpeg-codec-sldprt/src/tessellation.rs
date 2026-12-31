@@ -2297,16 +2297,7 @@ fn closed_planar_circle(
     let records = &topology.records;
     let coedge = records.coedges(loop_.coedges()[0].as_str())?;
     let edge = records.edges(coedge.edge.as_str())?;
-    if !cadmpeg_ir::topology::child_agrees(
-        loop_.id.as_str(),
-        coedge.id.as_str(),
-        coedge.owner_loop.as_str(),
-        loop_
-            .coedges()
-            .iter()
-            .map(cadmpeg_ir::ids::CoedgeId::as_str),
-    ) || loop_.coedges().len() != 1
-    {
+    if coedge.owner_loop != loop_.id || loop_.coedges().len() != 1 {
         return None;
     }
     let CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)) =
@@ -2592,13 +2583,7 @@ fn planar_trim(
     let mut boundary_tolerance = 0.0_f64;
     for loop_id in face.loops.boundary()? {
         let loop_ = records.loops(loop_id.as_str())?;
-        if !cadmpeg_ir::topology::child_agrees(
-            face.id.as_str(),
-            loop_.id.as_str(),
-            loop_.face.as_str(),
-            face.loops.stated().map(cadmpeg_ir::ids::LoopId::as_str),
-        ) || loop_.coedges().is_empty()
-            || loop_.vertices().next().is_some()
+        if loop_.face != face.id || loop_.coedges().is_empty() || loop_.vertices().next().is_some()
         {
             return None;
         }
@@ -2614,15 +2599,7 @@ fn planar_trim(
         for coedge_id in loop_.coedges() {
             let coedge = records.coedges(coedge_id.as_str())?;
             let edge = records.edges(coedge.edge.as_str())?;
-            if !cadmpeg_ir::topology::child_agrees(
-                loop_.id.as_str(),
-                coedge.id.as_str(),
-                coedge.owner_loop.as_str(),
-                loop_
-                    .coedges()
-                    .iter()
-                    .map(cadmpeg_ir::ids::CoedgeId::as_str),
-            ) {
+            if coedge.owner_loop != loop_.id {
                 return None;
             }
             let (start, end) = edge.ends.as_ref()?.along(coedge.sense);
@@ -2841,14 +2818,7 @@ fn ruled_revolved_trim(
         return None;
     };
     let loop_ = records.loops(loop_id.as_str())?;
-    if !cadmpeg_ir::topology::child_agrees(
-        face.id.as_str(),
-        loop_.id.as_str(),
-        loop_.face.as_str(),
-        face.loops.stated().map(cadmpeg_ir::ids::LoopId::as_str),
-    ) || loop_.coedges().is_empty()
-        || loop_.vertices().next().is_some()
-    {
+    if loop_.face != face.id || loop_.coedges().is_empty() || loop_.vertices().next().is_some() {
         return None;
     }
     let solved = surface.solved()?;
@@ -2859,15 +2829,7 @@ fn ruled_revolved_trim(
     let mut arc_sweeps = Vec::new();
     for coedge_id in loop_.coedges() {
         let coedge = records.coedges(coedge_id.as_str())?;
-        if !cadmpeg_ir::topology::child_agrees(
-            loop_.id.as_str(),
-            coedge.id.as_str(),
-            coedge.owner_loop.as_str(),
-            loop_
-                .coedges()
-                .iter()
-                .map(cadmpeg_ir::ids::CoedgeId::as_str),
-        ) {
+        if coedge.owner_loop != loop_.id {
             return None;
         }
         let edge = records.edges(coedge.edge.as_str())?;

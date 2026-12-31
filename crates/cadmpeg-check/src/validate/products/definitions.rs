@@ -16,7 +16,6 @@ use cadmpeg_ir::design::nested_override::RepresentationRef;
 use cadmpeg_ir::design::selection::OccurrencePath;
 use cadmpeg_ir::design::units::{Quantity, UnitSystem};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::products::{
     GeneratedFrom, ListedContent, MemberAction, MemberRule, ProductDefinition,
     RepresentationContent, Storage,
@@ -27,29 +26,10 @@ use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::transform::Transform;
 
-pub(super) fn check(
-    ids: &ModelIndex<'_>,
-    records: &DesignRecords<'_>,
-    findings: &mut Vec<Finding>,
-) {
+pub(super) fn check(records: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
     let ir = records.ir;
     let moved = records.moved_occurrences();
     let stored = ir.stored_listed_bodies();
-    let eval_bodies: BTreeSet<&str> = ir
-        .design
-        .evaluations
-        .iter()
-        .filter_map(|evaluation| evaluation.content.as_ref())
-        .flat_map(|content| content.delta.records.bodies.iter())
-        .map(|body| body.id.as_str())
-        .collect();
-    let listed = ListedContext {
-        ids,
-        records,
-        moved,
-        stored: &stored,
-        eval_bodies: &eval_bodies,
-    };
     for definition in &ir.model.product_definitions {
         let id = definition.id.as_str();
         if matches!(definition.storage, Storage::External(_))
@@ -74,7 +54,7 @@ pub(super) fn check(
         if let Some(units) = &definition.units {
             check_units(id, units, findings);
         }
-        check_representations(&listed, definition, findings);
+        check_representations(records, moved, &stored, definition, findings);
         if let Some(shown) = &definition.default_representation {
             check_representation(records, Some(id), shown, id, findings);
         }
@@ -211,16 +191,10 @@ fn check_representation_name(
     }
 }
 
-struct ListedContext<'a, 'i, 'r> {
-    ids: &'a ModelIndex<'i>,
-    records: &'a DesignRecords<'r>,
-    moved: &'a BTreeSet<&'r str>,
-    stored: &'a ListedBodies,
-    eval_bodies: &'a BTreeSet<&'r str>,
-}
-
 fn check_representations(
-    context: &ListedContext<'_, '_, '_>,
+    records: &DesignRecords<'_>,
+    moved: &BTreeSet<&str>,
+    stored: &ListedBodies,
     definition: &ProductDefinition,
     findings: &mut Vec<Finding>,
 ) {
@@ -241,10 +215,10 @@ fn check_representations(
         }
         match &representation.content {
             Some(RepresentationContent::Listed(listed)) => {
-                check_listed(context, definition, name, listed, findings);
+                check_listed(records, moved, stored, definition, name, listed, findings);
             }
             Some(RepresentationContent::Members(rule)) => {
-                check_member_rule(context.records, context.moved, id, name, rule, findings);
+                check_member_rule(records, moved, id, name, rule, findings);
             }
             Some(RepresentationContent::Document(_)) | None => {}
         }
@@ -255,19 +229,14 @@ fn check_representations(
 /// definition's. With `design` out of scope the scope rule reports the
 /// features (§2.1).
 fn check_listed(
-    context: &ListedContext<'_, '_, '_>,
+    records: &DesignRecords<'_>,
+    moved: &BTreeSet<&str>,
+    stored: &ListedBodies,
     definition: &ProductDefinition,
     name: &str,
     listed: &ListedContent,
     findings: &mut Vec<Finding>,
 ) {
-    let ListedContext {
-        ids,
-        records,
-        moved,
-        stored,
-        eval_bodies,
-    } = *context;
     let id = definition.id.as_str();
     let bodies = definition
         .bodies
@@ -275,12 +244,7 @@ fn check_listed(
         .filter(|_| !listed.bodies.is_empty())
         .collect::<BTreeSet<_>>();
     for body in &listed.bodies {
-        let exists = ids.bodies(body.as_str(), StandardIndex).is_some()
-            || eval_bodies.contains(body.as_str());
-        if exists
-            && !bodies.contains(body)
-            && !stored.contains(&(definition.id.clone(), body.clone()))
-        {
+        if !bodies.contains(body) && !stored.contains(&(definition.id.clone(), body.clone())) {
             crate::validate::record_missing(
                 findings,
                 Check::ReferentialIntegrity,
@@ -300,10 +264,7 @@ fn check_listed(
         .filter(|_| !listed.occurrences.is_empty())
         .collect::<BTreeSet<_>>();
     for occurrence in &listed.occurrences {
-        if records.occurrences.contains_key(occurrence.as_str())
-            && !occurrences.contains(occurrence)
-            && !moved.contains(occurrence.as_str())
-        {
+        if !occurrences.contains(occurrence) && !moved.contains(occurrence.as_str()) {
             crate::validate::record_missing(
                 findings,
                 Check::ReferentialIntegrity,

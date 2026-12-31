@@ -28,17 +28,6 @@ use cadmpeg_ir::products::Storage;
 use cadmpeg_ir::queries::design::DesignRecords;
 use cadmpeg_ir::report::check::Finding;
 
-/// Whether `configuration` belongs to `scope` (`None` accepts any scope).
-pub(in crate::validate) fn configuration_in_scope(
-    configurations: &BTreeMap<&str, &cadmpeg_ir::design::configuration::DesignConfiguration>,
-    configuration: &str,
-    scope: Option<&str>,
-) -> bool {
-    configurations
-        .get(configuration)
-        .is_some_and(|listed| listed.in_scope(scope))
-}
-
 #[derive(Clone, Copy)]
 enum Holder {
     Configuration { has_parent: bool },
@@ -204,11 +193,11 @@ fn check_scope(index: &DesignRecords<'_>, scope: &DesignScope, findings: &mut Ve
             ),
         ),
         (Some(active), true) => {
-            if !configuration_in_scope(
-                &index.configurations,
-                active.as_str(),
-                Some(scope.definition.as_str()),
-            ) {
+            let of_scope = index
+                .configurations
+                .get(active.as_str())
+                .is_some_and(|configuration| configuration.scope == scope.definition);
+            if !of_scope {
                 super::missing_record(
                     findings,
                     id,
@@ -295,9 +284,10 @@ pub(in crate::validate) fn check_configuration_ref(
 ) {
     match configuration {
         ConfigurationRef::Local(local) => {
-            let of_prototype = prototype.is_some_and(|prototype| {
-                configuration_in_scope(&index.configurations, local.as_str(), Some(prototype))
-            });
+            let of_prototype = index
+                .configurations
+                .get(local.as_str())
+                .is_some_and(|c| Some(c.scope.as_str()) == prototype);
             if !of_prototype {
                 super::missing_record(
                     findings,
@@ -458,11 +448,11 @@ fn check_arrangement(
         );
     }
     if let Some(configuration) = &arrangement.configuration {
-        if !configuration_in_scope(
-            &index.configurations,
-            configuration.as_str(),
-            Some(arrangement.scope.as_str()),
-        ) {
+        let of_scope = index
+            .configurations
+            .get(configuration.as_str())
+            .is_some_and(|c| c.scope == arrangement.scope);
+        if !of_scope {
             super::missing_record(
                 findings,
                 id,
