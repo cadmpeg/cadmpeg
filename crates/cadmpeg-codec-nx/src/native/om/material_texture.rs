@@ -33,7 +33,7 @@ pub(in crate::native) struct MaterialTextureAsset {
 impl Serialize for MaterialTextureAsset {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         TextureWire {
-            id: &self.id,
+            id: self.id.as_str(),
             name: self.name(),
             byte_order: self.byte_order,
             version: TIFF_VERSION,

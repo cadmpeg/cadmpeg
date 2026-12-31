@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 /// A nested body-write frame or one ordered-list body/image pair.
 #[derive(Serialize, Deserialize)]
+#[serde(bound(deserialize = "S: serde::Deserialize<'de>, B: serde::Deserialize<'de>"))]
 pub(super) struct BodyWriteWire<S = String, B = NativeBytes<Vec<u8>>> {
     /// Globally unique relation identity.
     id: S,
@@ -57,18 +58,18 @@ impl Serialize for FeatureOperationBodyWrite {
         let group = self.frame.group_node();
         let image = self.frame.body_image();
         BodyWriteWire {
-            id: &self.id,
+            id: self.id.as_str(),
             operation_label: self.operation_label.as_deref(),
             operation_record: &self.operation_record,
             ordinal: self.ordinal,
             body_identity: self.frame.body_identity(),
             group_node: group.value(),
-            raw_group_node: (group.raw()).into(),
+            raw_group_node: NativeBytes::<&[u8]>::from(group.raw()),
             group_node_source_offset: self.frame.group_node_offset(),
             endpoint_class_index: self.frame.endpoint_class_index().get(),
             body_image_object_index: image.value(),
             body_image_data_block: self.body_image_data_block.as_deref(),
-            raw_body_image_object_index: (image.raw()).into(),
+            raw_body_image_object_index: NativeBytes::<&[u8]>::from(image.raw()),
             body_image_object_index_source_offset: self.frame.body_image_offset(),
             byte_len: u64::from(self.frame.byte_len()),
             source_offset: self.frame.offset(),

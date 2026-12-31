@@ -62,7 +62,7 @@ impl TryFrom<EnvelopeWire> for FeatureExtractFaceConstructionEnvelope {
 impl Serialize for FeatureExtractFaceConstructionEnvelope {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         EnvelopeWire {
-            id: &self.id,
+            id: self.id.as_str(),
             operation_label: &self.operation_label,
             parameter_class_index: self.field.parameter_class_index,
             control_words: self.field.control_words,

@@ -37,7 +37,7 @@ pub(super) struct PartColorTableWire<
 impl Serialize for PartColorTable {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         PartColorTableWire {
-            id: &self.id,
+            id: self.id.as_str(),
             class_definition: &self.class_definition,
             background_name: BACKGROUND_NAME,
             background_rgb: self.background.map(|(component, _)| component.value()),
@@ -45,9 +45,9 @@ impl Serialize for PartColorTable {
                 .background
                 .each_ref()
                 .map(|(component, _)| component.raw()))
-            .map(Into::into),
+            .map(NativeBytes::<&[u8]>::from),
             background_component_source_offsets: self.background.map(|(_, offset)| offset),
-            definitions: &self.definitions,
+            definitions: self.definitions.as_slice(),
             source_entry: &self.source_entry,
             source_offset: self.source_offset,
         }
@@ -78,7 +78,7 @@ pub(super) struct PartColorDefinitionWire<S = String, B = [NativeBytes<Vec<u8>>;
 impl Serialize for PartColorDefinition {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         PartColorDefinitionWire {
-            id: &self.id,
+            id: self.id.as_str(),
             color_table: &self.color_table,
             color_index: self.color_index.value(),
             name: &self.name,
@@ -87,7 +87,7 @@ impl Serialize for PartColorDefinition {
                 .components
                 .each_ref()
                 .map(|(component, _)| component.raw()))
-            .map(Into::into),
+            .map(NativeBytes::<&[u8]>::from),
             source_offset: self.source_offset,
             component_source_offsets: self.components.map(|(_, offset)| offset),
         }

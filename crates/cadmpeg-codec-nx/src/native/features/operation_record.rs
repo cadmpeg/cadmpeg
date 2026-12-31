@@ -53,7 +53,7 @@ pub(in crate::native) struct FeatureOperationRecord {
 impl serde::Serialize for FeatureOperationRecord {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         OperationRecordWire {
-            id: &self.id,
+            id: self.id.as_str(),
             operation_label: &self.operation_label,
             ordinal: self.ordinal,
             byte_len: self.span.byte_len(),
@@ -71,6 +71,9 @@ impl serde::Serialize for FeatureOperationRecord {
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
+#[serde(bound(
+    deserialize = "S: serde::Deserialize<'de>, B: serde::Deserialize<'de>, P: serde::Deserialize<'de>, Q: serde::Deserialize<'de>"
+))]
 struct OperationRecordWire<
     S = String,
     B = cadmpeg_ir::hash::digest::Sha256Digest,

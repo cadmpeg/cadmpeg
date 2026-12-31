@@ -78,13 +78,15 @@ impl TryFrom<EnvelopeWire> for FeatureEnlargeConstructionEnvelope {
 impl Serialize for FeatureEnlargeConstructionEnvelope {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         EnvelopeWire {
-            id: &self.id,
+            id: self.id.as_str(),
             operation_label: &self.operation_label,
             parameter_class_index: self.field.parameter_class_index,
             references: &self.field.references,
             middle_index: &self.field.middle,
             scalars: self.field.scalars.map(|s| s.value().get()),
-            raw_scalars: std::array::from_fn(|i| self.field.scalars[i].raw().into()),
+            raw_scalars: std::array::from_fn(|i| {
+                NativeBytes::<&[u8]>::from(self.field.scalars[i].raw())
+            }),
             byte_len: u64_from_index(self.field.byte_len()),
             source_offset: self.source_offset,
         }

@@ -29,12 +29,13 @@ impl Serialize for FeaturePayloadName {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let code = self.frame.code();
         FeaturePayloadNameWire {
-            id: &self.id,
+            id: self.id.as_str(),
             operation_label: &self.operation_label,
             construction_payload: &self.construction_payload,
             ordinal: self.ordinal,
             type_code: code.as_ref().map(|code| code.atom.value()),
-            raw_type_code: (code.as_ref().map(|code| code.atom.raw())).map(Into::into),
+            raw_type_code: (code.as_ref().map(|code| code.atom.raw()))
+                .map(NativeBytes::<&[u8]>::from),
             type_code_payload_offset: code.as_ref().map(|code| code.offset),
             type_code_source_offset: code.and_then(|code| *code.target),
             payload_leading: code.is_none(),
@@ -47,6 +48,7 @@ impl Serialize for FeaturePayloadName {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(bound(deserialize = "S: serde::Deserialize<'de>, B: serde::Deserialize<'de>"))]
 struct FeaturePayloadNameWire<S = String, B = NativeBytes<Vec<u8>>> {
     id: S,
     operation_label: S,

@@ -25,7 +25,7 @@ pub(crate) struct JournalGroupFieldsWire<S = Vec<JournalRow>> {
 }
 
 impl StateFrameWire for JournalGroup {
-    type Ref<'a> = JournalGroupFieldsRef<'a>;
+    type Ref<'a> = JournalGroupFieldsWire<JournalRows<'a>>;
     type Wire = JournalGroupFieldsWire;
     const END_OFFSET_ERR: &'static str = "end_offset: disagrees with final journal row";
 

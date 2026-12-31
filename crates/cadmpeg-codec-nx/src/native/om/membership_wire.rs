@@ -63,6 +63,7 @@ impl TryFrom<TableWire> for RmFastLoadObjectIdTable {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(bound(deserialize = "S: serde::Deserialize<'de>"))]
 pub(super) struct MemberWire<S = String> {
     id: S,
     table: S,
@@ -81,12 +82,12 @@ pub(super) struct MemberWire<S = String> {
 impl Serialize for RmFastLoadObjectId {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         MemberWire {
-            id: &self.id,
+            id: self.id.as_str(),
             table: &self.table,
             ordinal: self.ordinal,
             value: self.value,
             stable_identity: self.stable_identity.as_deref(),
-            raw: (self.raw()).into(),
+            raw: NativeBytes::<&[u8]>::from(self.raw()),
             source_offset: self.source_offset,
         }
         .serialize(serializer)

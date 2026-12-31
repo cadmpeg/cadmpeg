@@ -294,12 +294,12 @@ pub(in crate::native) struct OmOperationStateRecord<F> {
 }
 
 #[derive(Serialize, Deserialize)]
-pub(super) struct OmStateRecordWire<W> {
+pub(super) struct OmStateRecordWire<W, S = String> {
     id: S,
     section_link: S,
     ordinal: u32,
     #[serde(flatten)]
-    fields: B,
+    fields: W,
     source_entry: S,
     source_offset: u64,
     end_offset: u64,
@@ -308,7 +308,7 @@ pub(super) struct OmStateRecordWire<W> {
 impl<F: StateFrameWire> Serialize for OmOperationStateRecord<F> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         OmStateRecordWire {
-            id: &self.id,
+            id: self.id.as_str(),
             section_link: &self.section_link,
             ordinal: self.ordinal,
             fields: self.frame.as_ref_wire(),
@@ -767,7 +767,7 @@ pub(super) struct ExpressionDeclaration {
 impl Serialize for ExpressionDeclaration {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         ExpressionDeclarationWire {
-            id: &self.id,
+            id: self.id.as_str(),
             object_id: self.object_id,
             record: &self.record,
             name: self.name.as_str(),
@@ -783,6 +783,7 @@ impl Serialize for ExpressionDeclaration {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(bound(deserialize = "S: serde::Deserialize<'de>, B: serde::Deserialize<'de>"))]
 struct ExpressionDeclarationWire<S = String, B = FiniteReal> {
     /// Globally unique declaration identity.
     id: S,
@@ -896,7 +897,7 @@ pub(super) struct ParameterFormula {
 impl Serialize for ParameterFormula {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         ExpressionWire {
-            id: &self.id,
+            id: self.id.as_str(),
             object_id: self.owner.as_ref().map(|owner| owner.object_id),
             record: self.owner.as_ref().map(|owner| owner.record.as_str()),
             declaration: self.declaration.as_deref(),
@@ -922,6 +923,9 @@ pub(super) struct ExpressionOwner {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(bound(
+    deserialize = "S: serde::Deserialize<'de> + Default, B: serde::Deserialize<'de>, P: serde::Deserialize<'de>"
+))]
 struct ExpressionWire<S = String, B = ExpressionUnit, P = FiniteReal> {
     /// Globally unique native-record identity.
     id: S,
@@ -1327,7 +1331,7 @@ pub(super) struct ObjectRecord {
 impl Serialize for ObjectRecord {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         ObjectRecordWire {
-            id: &self.id,
+            id: self.id.as_str(),
             object_id: Some(self.object_id.0),
             object_id_source_offset: Some(self.object_id.1),
             section_ordinal: self.section_ordinal,
@@ -1352,6 +1356,9 @@ cadmpeg_core::named_optional_field!(
 );
 
 #[derive(Serialize, Deserialize)]
+#[serde(bound(
+    deserialize = "S: serde::Deserialize<'de>, B: serde::Deserialize<'de>, P: serde::Deserialize<'de> + Default"
+))]
 struct ObjectRecordWire<S = String, B = cadmpeg_ir::hash::digest::Sha256Digest, P = Vec<String>> {
     id: S,
     object_id: Option<u32>,
@@ -1774,7 +1781,7 @@ impl Serialize for DataBlockControlForm {
             .byte_len()
             .ok_or_else(|| serde::ser::Error::custom("control-form byte_len overflows u64"))?;
         DataBlockControlFormWire {
-            id: &self.id,
+            id: self.id.as_str(),
             data_block: &self.data_block,
             kind,
             value_count: self.kind.value_count(),
@@ -1968,7 +1975,7 @@ pub(super) struct DataBlockControlClassReference {
 impl Serialize for DataBlockControlClassReference {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         DataBlockControlClassReferenceWire {
-            id: &self.id,
+            id: self.id.as_str(),
             data_block: &self.data_block,
             ordinal: self.ordinal,
             class_ordinal: self.class_ordinal,
@@ -1987,6 +1994,7 @@ struct DataBlockControlClassRef {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(bound(deserialize = "S: serde::Deserialize<'de>"))]
 struct DataBlockControlClassReferenceWire<S = String> {
     id: S,
     data_block: S,

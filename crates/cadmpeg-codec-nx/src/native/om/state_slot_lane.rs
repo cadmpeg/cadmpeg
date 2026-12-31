@@ -15,7 +15,7 @@ pub(crate) struct SlotLaneFieldsWire<S = StateSlots<Option<StateIndexToken>>> {
 }
 
 impl StateFrameWire for StateSlotLane<u64> {
-    type Ref<'a> = SlotLaneFieldsRef<'a>;
+    type Ref<'a> = SlotLaneFieldsWire<&'a StateSlots<Option<StateIndexToken>>>;
     type Wire = SlotLaneFieldsWire;
     const END_OFFSET_ERR: &'static str = "end_offset: disagrees with the slot-lane tokens";
 

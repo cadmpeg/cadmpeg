@@ -119,12 +119,12 @@ impl Serialize for OmOperationStateCounter {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let object = self.frame.object();
         OmOperationStateCounterWire {
-            id: &self.id,
+            id: self.id.as_str(),
             section_link: &self.section_link,
             ordinal: self.ordinal,
             row_kind: self.frame.kind(),
             object_index: object.value(),
-            raw_object_index: (object.raw()).into(),
+            raw_object_index: NativeBytes::<&[u8]>::from(object.raw()),
             introduced_state: self.frame.introduced(),
             modified_state: self.frame.modified(),
             object_index_source_offset: self.frame.object_offset(),
@@ -201,7 +201,7 @@ impl OmOperationStateSlotWire {
     }
 }
 
-impl<'a> OmOperationStateSlotRef<'a> {
+impl<'a> OmOperationStateSlotWire<NativeBytes<&'a [u8]>> {
     fn from_slot(ordinal: u32, value: Option<&'a StateIndexToken>) -> Self {
         Self {
             ordinal,
@@ -215,7 +215,7 @@ impl Serialize for StateSlots<Option<StateIndexToken>> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_seq(
             self.iter()
-                .map(|(ordinal, slot)| OmOperationStateSlotRef::from_slot(ordinal, slot.as_ref())),
+                .map(|(ordinal, slot)| OmOperationStateSlotWire::from_slot(ordinal, slot.as_ref())),
         )
     }
 }
