@@ -1606,7 +1606,10 @@ fn meshed_faces<'ir>(
         .collect()
 }
 
+/// The B-rep records of `body`, from the document of `records`. The meshes that
+/// the records take their trims from are made from the document of `index`.
 pub(super) fn export<'ir>(
+    records: &ModelIndex<'_>,
     index: &ModelIndex<'ir>,
     body: &Body,
     tessellator: &mut FaceBatch<'_, 'ir>,
@@ -1626,7 +1629,10 @@ pub(super) fn export<'ir>(
         .map(|face| (*face).clone())
         .zip(tessellator.faces_deriving(&faces, |face| trims.contains(face)))
         .collect();
-    export_from(index, body, complete, pending, false)
+    let Some(complete) = complete_faces(records, body) else {
+        return Ok(None);
+    };
+    export_from(records, body, complete, pending, false)
 }
 
 pub(super) fn export_placed(

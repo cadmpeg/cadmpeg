@@ -130,6 +130,7 @@ impl<'ir> Prepared<'ir> {
     fn build(
         job: &Job<'ir>,
         index: &cadmpeg_ir::index::ModelIndex<'ir>,
+        records: &cadmpeg_ir::index::ModelIndex<'_>,
         batch: &mut cadmpeg_tessellate::FaceBatch<'_, 'ir>,
         units: f64,
         exact_brep: bool,
@@ -152,7 +153,7 @@ impl<'ir> Prepared<'ir> {
         let mut meshes = FaceMeshes::new();
         if exact_brep && !job.faces.is_empty() {
             batch.set_options(super::brep::pcurve_options(index, job.display));
-            let exported = match records::export(index, body, batch) {
+            let exported = match records::export(records, index, body, batch) {
                 Ok(exported) => exported,
                 Err(limit) => {
                     result.refusal = Some(limit);
@@ -162,7 +163,7 @@ impl<'ir> Prepared<'ir> {
             if let Some(mut exported) = exported {
                 let mut converted = Self::convert_exported(units, &exported);
                 if exported.placed_skipped && !Self::joined(&converted) {
-                    match records::export_placed(index, body, exported.meshes.clone()) {
+                    match records::export_placed(records, body, exported.meshes.clone()) {
                         Ok(Some(placed)) => {
                             let placed_converted = Self::convert_exported(units, &placed);
                             if Self::joined(&placed_converted) {
@@ -213,7 +214,7 @@ impl<'ir> Prepared<'ir> {
                 });
                 let patch = match nurbs.filter(|_| positive) {
                     Some(surface) if whole => Some((surface, None)),
-                    Some(surface) if !exact => super::trims::trim_loops(index, face, surface)
+                    Some(surface) if !exact => super::trims::trim_loops(records, face, surface)
                         .map(|loops| (surface, Some(loops))),
                     _ => None,
                 };
@@ -340,6 +341,7 @@ impl<'ir> Prepared<'ir> {
 
 struct BodyJobPrep<'w, 'ir> {
     index: &'w cadmpeg_ir::index::ModelIndex<'ir>,
+    records: &'w cadmpeg_ir::index::ModelIndex<'ir>,
     positions: &'w super::FastMap<&'ir str, u32>,
     body_tessellations: &'w std::collections::BTreeMap<
         &'ir cadmpeg_ir::ids::BodyId,
@@ -375,7 +377,7 @@ impl<'ir> BodyJobPrep<'_, 'ir> {
                     face.loops
                         .boundary()
                         .is_some_and(cadmpeg_ir::topology::FaceBoundary::is_empty)
-                        || super::whole_domain_of(self.index, face, nurbs)
+                        || super::whole_domain_of(self.records, face, nurbs)
                 });
                 (face, nurbs, whole)
             })
@@ -420,6 +422,7 @@ impl<'ir> Writer<'ir> {
         'waves: for wave in bodies.chunks(wave_len) {
             let prep = BodyJobPrep {
                 index: &self.index,
+                records: self.drawn.as_ref().unwrap_or(&self.index),
                 positions: &self.positions,
                 body_tessellations: &self.body_tessellations,
                 mesh_options: &self.mesh_options,
@@ -437,6 +440,7 @@ impl<'ir> Writer<'ir> {
             }
         }
         let index = &self.index;
+        let records = self.drawn.as_ref().unwrap_or(index);
         let units = self.millimetres_per_unit;
         let exact = self.exact_brep;
         let holding = self.out.holds_arrays();
@@ -449,7 +453,7 @@ impl<'ir> Writer<'ir> {
                     cadmpeg_core::decode::u64_from_index(job.faces.len().clamp(1, AHEAD_FACES))
                         * FACE_WEIGHT
                 },
-                |job, batch| Prepared::build(job, index, batch, units, exact, holding),
+                |job, batch| Prepared::build(job, index, records, batch, units, exact, holding),
             )
             .into();
         jobs.len()

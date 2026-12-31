@@ -157,9 +157,14 @@ fn unwritten_faces(ir: &CadIr) -> (usize, bool) {
     let index = ModelIndex::new_model_only(ir);
     let mut tessellator =
         cadmpeg_tessellate::Tessellator::new(ir, cadmpeg_tessellate::Options::default());
-    let exported = export(&index, &ir.geometry.bodies[0], &mut tessellator.batch())
-        .expect("no resource limit")
-        .expect("the body has faces");
+    let exported = export(
+        &index,
+        &index,
+        &ir.geometry.bodies[0],
+        &mut tessellator.batch(),
+    )
+    .expect("no resource limit")
+    .expect("the body has faces");
     (exported.unwritten.faces, exported.brep.valid)
 }
 

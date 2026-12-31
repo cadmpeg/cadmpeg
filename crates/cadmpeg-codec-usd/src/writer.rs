@@ -47,8 +47,10 @@ use cadmpeg_ir::codec::write::{
 };
 use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
 use cadmpeg_ir::display::{DisplayIndex, Look};
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
+use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
@@ -70,6 +72,7 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::up_axis::UpAxis;
 use cadmpeg_ir::CadIr;
 use cadmpeg_lower::edge_ranges::{state_edge_ranges, EdgeRangeNotes};
+use cadmpeg_lower::solved_form_pcurves::{redrawn_pcurves, undrawn_message};
 
 use crate::asset_path::asset;
 use crate::brep::nurbs::Nurbs;
@@ -177,8 +180,28 @@ pub(crate) fn plan(
         &mut range_losses,
     )?;
     let written = ranged.as_ref();
+    // A B-rep surface that this writer states as its solved form has that
+    // form's parameters; the curves on it are redrawn to them. The meshes are
+    // made from the curves of the document.
+    let redrawn = redrawn_pcurves(EvaluationAdmission::Write(ctx), written, |_, definition| {
+        !matches!(
+            definition,
+            ProceduralSurfaceDefinition::LinearSweep(_)
+                | ProceduralSurfaceDefinition::AxisRevolution(_)
+        )
+    })?;
+    let drawn = (!redrawn.is_empty()).then(|| {
+        let mut drawn = written.clone();
+        let undrawn = redrawn.apply(&mut drawn);
+        range_losses.extend(
+            undrawn_message("USD", &undrawn)
+                .map(|message| UsdLossCode::ExportCurveNotWritten.note(message)),
+        );
+        drawn
+    });
     let run_once = |allow_live_stream: bool| -> Result<Option<PlanOutput>, CodecError> {
         let mut writer = Writer::new(ctx, written, version, input.scene, metres)?;
+        writer.drawn = drawn.as_ref().map(ModelIndex::new_model_only);
         if packaged {
             writer.package = Some(Vec::new());
             writer.assets = input.assets;
@@ -634,6 +657,9 @@ struct Writer<'ir> {
     tessellator: cadmpeg_tessellate::Tessellator<'ir>,
     mesh_options: BTreeMap<BodyId, cadmpeg_tessellate::Options>,
     index: ModelIndex<'ir>,
+    /// The document with the curves redrawn for the B-rep surfaces that are
+    /// written as their solved forms. `None` where no curve is redrawn.
+    drawn: Option<ModelIndex<'ir>>,
     positions: FastMap<&'ir str, u32>,
     definition_meshes: BTreeMap<&'ir ProductDefinitionId, Vec<&'ir Tessellation>>,
     preformatted_meshes: std::collections::HashMap<
@@ -891,6 +917,7 @@ impl<'ir> Writer<'ir> {
             physics: physics::Plan::new(ir, millimetres_per_unit, root_prim.as_ref()),
             root_prim,
             index,
+            drawn: None,
             positions,
             definition_meshes,
             preformatted_meshes: std::collections::HashMap::with_hasher(
