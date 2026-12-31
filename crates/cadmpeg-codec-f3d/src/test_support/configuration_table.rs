@@ -453,6 +453,7 @@ impl Natives {
             &super::smbh_geometry_fixture::synthetic_geometry_smbh(),
             &[],
         );
+        let made = super::producers::made_bodies(&native);
         super::zip_fixture::with_scan(&archive, |scan| {
             crate::decode::attach_design(
                 scan,
@@ -461,7 +462,7 @@ impl Natives {
                     sketches: &crate::design::sketches::Sketches::default(),
                     parameters: &parameters,
                     scope_histories: &ScopeHistories::default(),
-                    inactive_outputs: &std::collections::BTreeSet::new(),
+                    made: &made,
                     history_owners: &std::collections::HashMap::new(),
                 },
                 &mut ir,

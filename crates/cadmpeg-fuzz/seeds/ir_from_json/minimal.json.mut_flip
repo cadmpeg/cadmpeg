@@ -45,14 +45,14 @@
     "pmi": [],
     "presentation_layers": [],
     "physical_materials": [],
-    "mass_properties": [],
+    "mass_pçoperties": [],
     "rigid_bodies": [],
     "colliders": [],
-    "articulations": [],ı    "physics_scenes": [],
+    "articulations": [],
+    "physics_scenes": [],
     "solver_settings": [],
     "declared_measures": [],
-    "point_clouds": [],
-    "saved_views": []
+    "point_clouds": []
   },
   "design": {
     "scopes": [],
@@ -72,12 +72,6 @@
     "arrangements": [],
     "publications": [],
     "evaluations": [],
-    "welds": [],
-    "cable_routes": [],
-    "motion_studies": [],
-    "motion_traces": [],
-    "contact_sets": [],
-    "configuration_rules": [],
     "names": []
   },
   "process": {

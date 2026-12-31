@@ -12,7 +12,7 @@ use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::CadIr;
 use cadmpeg_registry::Format;
 
-use crate::application::document::LoadedDocument;
+use crate::application::document::{Content, LoadedDocument};
 #[cfg(any(feature = "step", feature = "rhino"))]
 use crate::application::refusal::ConversionRefusal;
 
@@ -119,7 +119,7 @@ fn plan_refusal_of(
             encoder,
             selection: TargetSelection::new(format, None),
         };
-        let document = LoadedDocument::neutral(ir, 0);
+        let document = LoadedDocument::new(Content::Neutral(ir), 0);
         match prepared(inputs, source, document, target, flags).plan() {
             Ok(planned) => panic!("the plan must refuse: {:?}", planned.report()),
             Err(error) => error,
@@ -336,21 +336,21 @@ fn a_design_arena_error_does_not_refuse_a_step_export_under_reject_errors() {
     use cadmpeg_ir::schema::ArenaRecord;
 
     let (mut document, _) = checked_design_history();
-    let parameter_id = document.ir.design.parameters[0].id.to_string();
-    document.ir.design.parameters[0].scope =
+    let parameter_id = document.ir().design.parameters[0].id.to_string();
+    document.ir_mut().design.parameters[0].scope =
         ProductDefinitionId::mint("fcstd:test:definition#missing")
             .expect("valid absent definition identity");
     let directory = tempfile::tempdir().expect("temporary CADIR directory");
     let path = directory.path().join("design.json");
     let (carried, report) = with_request(&path, |inputs, source| {
-        let planned = prepare_cadir_for_step(inputs, source, &document.ir)
+        let planned = prepare_cadir_for_step(inputs, source, document.ir())
             .plan()
             .expect("STEP drops the design arenas");
         let report = planned.validation().report().cloned();
         (planned.carried_errors(), report)
     });
     let report = report.expect("the check runs to its end");
-    let design = &document.ir.design;
+    let design = &document.ir().design;
     let mut design_records = std::collections::BTreeSet::new();
     macro_rules! add_design_records {
         ($($arena:ident),+ $(,)?) => {
@@ -404,13 +404,13 @@ fn a_brep_error_refuses_a_step_export_under_reject_errors() {
     use cadmpeg_ir::report::Severity;
 
     let (mut document, _) = checked_design_history();
-    let face_id = document.ir.geometry.faces[0].id.to_string();
-    document.ir.geometry.faces[0].surface =
+    let face_id = document.ir().geometry.faces[0].id.to_string();
+    document.ir_mut().geometry.faces[0].surface =
         SurfaceId::mint("fcstd:test:surface#missing").expect("valid absent surface identity");
     let directory = tempfile::tempdir().expect("temporary CADIR directory");
     let path = directory.path().join("brep.json");
     let error = with_request(&path, |inputs, source| {
-        prepare_cadir_for_step(inputs, source, &document.ir)
+        prepare_cadir_for_step(inputs, source, document.ir())
             .plan()
             .map(|planned| planned.carried_errors())
     })
@@ -440,13 +440,13 @@ fn a_brep_error_refuses_a_step_export_under_reject_errors() {
             .filter(|finding| finding.severity >= Severity::Error)
             .all(|finding| finding.entity.as_deref().is_none_or(|id| {
                 document
-                    .ir
+                    .ir()
                     .geometry
                     .faces
                     .iter()
                     .any(|face| face.id.as_str() == id)
                     || document
-                        .ir
+                        .ir()
                         .geometry
                         .surfaces
                         .iter()
@@ -466,7 +466,7 @@ fn a_design_arena_error_refuses_a_freecad_round_trip_under_reject_errors() {
     for broken in [false, true] {
         let (mut document, _) = checked_design_history();
         if broken {
-            let mut ir = document.ir.clone();
+            let mut ir = document.ir().clone();
             ir.design.parameters[0].scope =
                 ProductDefinitionId::mint("fcstd:test:definition#missing")
                     .expect("valid absent definition identity");
@@ -516,7 +516,10 @@ fn an_f3d_native_design_record_error_does_not_refuse_a_step_export_under_reject_
         let planned = prepared(
             inputs,
             source,
-            LoadedDocument::neutral(step_ir_with_unrepresentable_native_content(), 0),
+            LoadedDocument::new(
+                Content::Neutral(step_ir_with_unrepresentable_native_content()),
+                0,
+            ),
             export_target(TargetSelection::new(Format::Step, None)),
             reject_errors(true),
         )
@@ -548,22 +551,17 @@ fn an_output_extension_that_names_a_dialect_selects_it() {
     assert_eq!(binary.request(), TargetRequest::Explicit("usd:usdc-0.8.0"));
 }
 
-fn sidecar_keys_of_cadir_write(
-    path: &Path,
-    ir: &CadIr,
-    origin: &crate::application::document::LoadOrigin,
-    fidelity: Option<&cadmpeg_ir::SourceFidelity>,
-) -> Vec<String> {
+fn sidecar_keys_of_cadir_write(path: &Path, loaded: &LoadedDocument) -> Vec<String> {
     use cadmpeg_ir::codec::write::CadirEncoder;
     let spool = super::PayloadSpool::beside(path).unwrap();
     let plan = CadirEncoder
-        .plan(EncodeInput::new(ir, fidelity).with_spool(&spool))
+        .plan(loaded.encode_input().with_spool(&spool))
         .unwrap();
     super::emit_export_plan(
         plan,
         Format::Cadir,
         &ResolvedDestination::File(path.to_owned()),
-        origin,
+        &loaded.content,
     )
     .unwrap();
     let sidecar = cadmpeg_ir::DecodeSidecar::read(
@@ -601,12 +599,7 @@ fn the_sidecar_of_a_document_written_after_a_give_up_names_no_removed_record() {
     )
     .unwrap();
 
-    let keys = sidecar_keys_of_cadir_write(
-        &directory.path().join("written.cadir.json"),
-        &loaded.ir,
-        &loaded.origin,
-        loaded.fidelity(),
-    );
+    let keys = sidecar_keys_of_cadir_write(&directory.path().join("written.cadir.json"), &loaded);
 
     assert_eq!(keys, [kept]);
 }
@@ -658,8 +651,8 @@ fn dry_run_prepare_of_cadir_creates_no_spool_file() {
     assert!(!spools);
 }
 
-/// Each CADIR write of a decoded file saves the document it holds, edited or
-/// not, and states the digest of the file it saved.
+/// Each CADIR write of a decoded file saves the document it holds, as decoded,
+/// edited, or with the records of a simulation, and states the digest of the file it saved.
 #[cfg(feature = "fcstd")]
 #[test]
 fn a_cadir_write_of_a_decode_states_the_digest_of_the_file_it_saves() {
@@ -719,7 +712,7 @@ fn a_cadir_write_of_a_decode_states_the_digest_of_the_file_it_saves() {
     };
 
     let (opened, _, _) = open("decoded.cadir.json");
-    let decoded = opened.document.ir.clone();
+    let decoded = opened.document.ir().clone();
     let (_, emission) = opened
         .emit_cadir(cadmpeg_core::decode::ResourceLimits::desktop())
         .expect("write the decoded document");
@@ -735,6 +728,15 @@ fn a_cadir_write_of_a_decode_states_the_digest_of_the_file_it_saves() {
         .document
         .replace_edited(edited.clone(), DocumentEdit::Recorded);
     check(convert((opened, target, policy)), &edited);
+
+    let (opened, target, mut policy) = open("simulated.cadir.json");
+    policy.simulation = Some(super::Simulation { density: None });
+    let prepared = super::prepare_opened(opened, &inputs, &source, target, &policy)
+        .expect("add the records of a simulation");
+    let simulated = prepared.document.ir().clone();
+    assert_ne!(simulated, decoded);
+    let written = prepared.plan().expect("plan").write().expect("write");
+    check(written, &simulated);
 }
 
 struct PerFile;
