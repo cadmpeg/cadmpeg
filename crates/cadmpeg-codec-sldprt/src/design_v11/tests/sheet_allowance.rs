@@ -5,6 +5,46 @@ use std::collections::BTreeSet;
 
 use super::outside_history::{project_allowing, End};
 use crate::loss::SldprtLossCode;
+use crate::native::SldprtNative;
+use crate::records::{ArchiveParameterClass, FeatureInputScalar, FeatureInputScalarRole};
+use cadmpeg_ir::scalar::FiniteReal;
+
+/// Adds to the lane the scalar that the feature `feature` holds under `name`.
+fn state_scalar(native: &mut SldprtNative, feature: &str, name: &str, value: f64) {
+    let mut records = native
+        .feature_histories
+        .iter()
+        .flat_map(|history| &history.features);
+    let record = records
+        .find(|record| record.name == feature)
+        .unwrap()
+        .id
+        .clone();
+    let lane = &mut native.feature_input_lanes[0];
+    let held = lane
+        .names
+        .iter()
+        .find(|held| held.value == feature)
+        .unwrap();
+    let offset = held.offset.checked_add(1).unwrap();
+    let (parent, id) = (lane.id.clone(), format!("name#{name}"));
+    let named = crate::test_support::records::input_name(&id, &parent, offset, name);
+    lane.names.push(named);
+    lane.scalars.push(FeatureInputScalar {
+        id: format!("scalar#{name}"),
+        parent,
+        feature_ref: Some(record),
+        ordinal: 0,
+        offset,
+        object_id: None,
+        name: id,
+        value: FiniteReal::new(value),
+        role: FeatureInputScalarRole::Native,
+        operands: Vec::new(),
+        archive_class: Some(ArchiveParameterClass::Scaler),
+        archive_object_id: None,
+    });
+}
 
 #[test]
 fn a_held_k_factor_outside_the_sheet_states_no_allowance() {
@@ -19,8 +59,9 @@ fn a_held_k_factor_outside_the_sheet_states_no_allowance() {
                 ("moExtrusion_c", "Boss", 7),
             ],
         );
-        let native = crate::test_support::native::sldprt_native(&ir);
-        let read = crate::design_read::DesignRead {
+        let mut native = crate::test_support::native::sldprt_native(&ir);
+        state_scalar(&mut native, "Rule", "D2", factor.parse().unwrap());
+        let mut read = crate::design_read::DesignRead {
             nodes: crate::node_read::read(
                 &native.feature_histories,
                 &crate::resolved_features::datums::Datums::default(),
@@ -34,6 +75,10 @@ fn a_held_k_factor_outside_the_sheet_states_no_allowance() {
             .expect("the parameters read"),
             ..crate::design_read::DesignRead::default()
         };
+        // The scalar of D2 states that the dimension is a real number.
+        let mut parameters = read.parameters.iter_mut();
+        let d2 = parameters.find(|held| held.name == "D2").unwrap();
+        d2.native_ref = Some("scalar#D2".to_owned());
         let end = End {
             rollback: crate::rollback::Reading::End {
                 last: "Boss".to_owned(),
