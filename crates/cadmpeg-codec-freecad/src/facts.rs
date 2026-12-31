@@ -434,18 +434,6 @@ pub(crate) fn link_targets(link: &LinkTarget) -> Option<Vec<PmiTarget>> {
     }
 }
 
-fn scalar_option(value: StoredValue) -> Option<NativeOption> {
-    Some(match value {
-        StoredValue::Length(value) => NativeOption::Length(Dimension::Literal(value)),
-        StoredValue::Angle(value) => NativeOption::Angle(Dimension::Literal(value)),
-        StoredValue::Real(value) => NativeOption::Real(Dimension::Literal(value)),
-        StoredValue::Integer(value) => NativeOption::Integer(Dimension::Literal(value)),
-        StoredValue::Boolean(value) => NativeOption::Bool(Dimension::Literal(value)),
-        StoredValue::String(value) => NativeOption::text(value),
-        StoredValue::Quantity { .. } => return None,
-    })
-}
-
 pub(crate) fn option(property: &PropertyRecord) -> Option<NativeOption> {
     let kind = property.type_name.as_str();
     if link_form(kind).is_some() {
@@ -489,7 +477,15 @@ pub(crate) fn option(property: &PropertyRecord) -> Option<NativeOption> {
         | "App::PropertyAngle"
         | "App::PropertyFloat"
         | "App::PropertyFloatConstraint"
-        | "App::PropertyPrecision" => scalar_option(dynamic_scalar(property)?.0),
+        | "App::PropertyPrecision" => Some(match dynamic_scalar(property)?.0 {
+            StoredValue::Length(value) => NativeOption::Length(Dimension::Literal(value)),
+            StoredValue::Angle(value) => NativeOption::Angle(Dimension::Literal(value)),
+            StoredValue::Real(value) => NativeOption::Real(Dimension::Literal(value)),
+            StoredValue::Integer(value) => NativeOption::Integer(Dimension::Literal(value)),
+            StoredValue::Boolean(value) => NativeOption::Bool(Dimension::Literal(value)),
+            StoredValue::String(value) => NativeOption::text(value),
+            StoredValue::Quantity { .. } => return None,
+        }),
         "App::PropertyEnumeration" => {
             let selected = crate::enumeration::Enumeration::of(property)?;
             Some(NativeOption::Integer(Dimension::Literal(
