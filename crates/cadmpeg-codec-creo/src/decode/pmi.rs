@@ -574,7 +574,7 @@ fn transfer_tolerances(
         );
     }
     losses.extend(CreoLossCode::PmiDatumLabelUnresolved.notes_about(
-        "Datum-reference labels of these geometric tolerances could not be decoded",
+        "The datum-reference labels of the geometric tolerance could not be decoded",
         &datum_state.unresolved,
     ));
     Ok(targets::dimension_targets_by_slot(&dimension_targets))

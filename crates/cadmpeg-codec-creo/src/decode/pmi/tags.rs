@@ -225,13 +225,13 @@ pub(in crate::decode) fn transfer(
     }
     losses.extend(tag_notes(
         CreoLossCode::PmiDatumDefinitionSlotAssumed,
-        "The definition slots of these datum tags use a candidate class-bounded row sequence",
+        "The definition slots of the datum tag use a candidate class-bounded row sequence",
         &definition_slot_joins,
     ));
     losses.extend(target_uses.notes());
     losses.extend(tag_notes(
         CreoLossCode::PmiDatumTargetUnresolved,
-        "The labels of these datum tags are ambiguous",
+        "The label of the datum tag is ambiguous",
         &unresolved_label_joins,
     ));
     ir.model.pmi.sort_unstable_by(|a, b| a.id.cmp(&b.id));
@@ -315,12 +315,12 @@ impl TargetUses {
         [
             (
                 CreoLossCode::PmiDatumTargetInferred,
-                "The leaders of these datum tags are attached to a dimension and use its targets",
+                "The leader of the datum tag is attached to a dimension and uses its targets",
                 &self.dimension,
             ),
             (
                 CreoLossCode::PmiDatumTargetInferred,
-                "The leaders of these datum tags use uniquely bounded surfaces as datum-feature \
+                "The leader of the datum tag uses uniquely bounded surfaces as datum-feature \
                  targets",
                 &self.surface,
             ),
