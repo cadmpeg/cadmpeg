@@ -4581,6 +4581,9 @@ pub(crate) fn cseh_tail(r: &mut Reader<'_>, nok: bool) -> Res<V> {
             })
         {
             Some(3)
+        } else if super::endspec::tail_before_from_end(r, point_end) {
+            // The point of an extrusion's last end: the end specification reads its tail.
+            Some(0)
         } else if (objat(r, point_end) && !r.eq(point_end, &[0, 0]) && !r.st.sk.pattern_direction())
             || (r.st.sk.mirror()
                 && r.pf64(point_end)

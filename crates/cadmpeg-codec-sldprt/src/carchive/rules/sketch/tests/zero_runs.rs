@@ -190,3 +190,25 @@ fn a_face_box_has_no_third_word_where_the_next_object_stands() {
     assert!(!boxed("00*4 01 80 02 80"));
     assert!(!boxed("00*8 01 80"));
 }
+
+/// The tail of an extrusion's ends starts with the bytes that can end a sketch point.
+#[test]
+fn a_sketch_point_leaves_the_offset_of_an_end_to_the_end() {
+    let left = |offset: &str, next: &str| {
+        let bytes = field_bytes(&format!(
+            "00*2 00*2 00*20 {HANDLE_RUN} 00*12 ff*4 f64:0.5 f64:0.25 f64:0.125 \
+             01 00 00 {offset} 00*48 u32:1 00*8 {next} 11*8"
+        ));
+        let classes = HashMap::from([(1, "moFromEndSpec_c".into()), (2, "moSketch_c".into())]);
+        read_with_classes(&bytes, classes, 3, Some(14_000), |reader| {
+            let read = cseh_tail(reader, true).ok()?;
+            let V::List(items) = read else {
+                return None;
+            };
+            matches!(items[1], V::List(_)).then_some(bytes.len() - reader.p)
+        })
+    };
+    assert_eq!(left("f64:0.75", "01 80"), Some(71 + 10));
+    assert_eq!(left("f64:0", "01 80"), Some(68 + 10));
+    assert_eq!(left("f64:0.75", "02 80"), None);
+}
