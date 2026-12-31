@@ -991,6 +991,7 @@ fn decode_stream(
     let accumulated_model = std::mem::take(&mut state.ir.model);
     let mut procedural_admission =
         cadmpeg_ir::brep::procedural::ProceduralIndex::new(&state.ir.geometry);
+    let mut surface_slots = crate::xt::carrier::offset::SurfaceSlots::default();
     let mut intersection_index = IntersectionIncidenceIndex::default();
     let parsed_nurbs = match pass.host.hooks.replay_solves() {
         Some(solves) => {
@@ -1037,6 +1038,7 @@ fn decode_stream(
         pass,
         carriers: &mut carriers,
         procedural_admission: &mut procedural_admission,
+        surface_slots: &mut surface_slots,
     };
     emitter.resolve_stream_offsets(&saved_offset_carriers, &mut pending_offsets)?;
     emitter.emit_blend_surfaces()?;
@@ -1553,6 +1555,7 @@ struct StreamEmitter<'a, 'h, 'p> {
     pass: &'a StreamPass<'h, 'p>,
     carriers: &'a mut StreamCarriers,
     procedural_admission: &'a mut cadmpeg_ir::brep::procedural::ProceduralIndex,
+    surface_slots: &'a mut crate::xt::carrier::offset::SurfaceSlots,
 }
 
 impl StreamEmitter<'_, '_, '_> {
@@ -1566,6 +1569,7 @@ impl StreamEmitter<'_, '_, '_> {
             annotations: &mut self.state.annotations,
             surfaces_by_xmt: &mut self.carriers.surfaces_by_xmt,
             procedural_admission: self.procedural_admission,
+            surface_slots: self.surface_slots,
             saved,
             counts: &mut self.state.counts,
             scope: &self.pass.scope,

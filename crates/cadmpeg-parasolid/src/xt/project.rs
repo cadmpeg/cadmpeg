@@ -4622,6 +4622,7 @@ pub(crate) struct OffsetEmitter<'a> {
     pub(crate) annotations: &'a mut AnnotationBuilder,
     pub(crate) surfaces_by_xmt: &'a mut BTreeMap<u32, SurfaceId>,
     pub(crate) procedural_admission: &'a mut cadmpeg_ir::brep::procedural::ProceduralIndex,
+    pub(crate) surface_slots: &'a mut crate::xt::carrier::offset::SurfaceSlots,
     pub(crate) saved: &'a BTreeMap<u32, (SurfaceId, f64)>,
     pub(crate) counts: &'a mut XtCarrierCensus,
     pub(crate) scope: &'a XtIdScope,
@@ -4674,7 +4675,7 @@ impl OffsetEmitter<'_> {
             };
         let distance = cadmpeg_ir::scalar::FiniteReal::new(
             offset.state.distance().get()
-                * crate::xt::carrier::offset::offset_distance_factor(
+                * self.surface_slots.offset_distance_factor(
                     self.ir,
                     &support,
                     offset.sense == cadmpeg_ir::topology::Sense::Reversed,

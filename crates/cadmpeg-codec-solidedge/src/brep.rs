@@ -15,7 +15,8 @@ use cadmpeg_ir::eval::edge_range::{
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
+    SurfaceGeometry,
 };
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::ids::{
@@ -99,6 +100,8 @@ struct Emitted {
     curves: BTreeMap<CurveId, usize>,
     surfaces: BTreeMap<SurfaceId, usize>,
     surface_count: usize,
+    surface_constructions: BTreeMap<ProceduralSurfaceId, usize>,
+    surface_construction_count: usize,
     points: BTreeSet<PointId>,
     /// The vertices and the tolerance of the first edge on each intersection
     /// curve.
@@ -121,6 +124,13 @@ struct ChartConstruction {
 
 impl Emitted {
     fn surface<'ir>(&mut self, ir: &'ir CadIr, id: &SurfaceId) -> Option<&'ir Surface> {
+        self.place_surfaces(ir);
+        self.stated_surface(ir, id)
+    }
+
+    /// The places of the records that `ir` appended since the last call, for
+    /// [`Self::stated_surface`] and [`Self::surface_construction`].
+    fn place_surfaces(&mut self, ir: &CadIr) {
         for (slot, surface) in ir
             .geometry
             .surfaces
@@ -131,7 +141,30 @@ impl Emitted {
             self.surfaces.insert(surface.id.clone(), slot);
         }
         self.surface_count = ir.geometry.surfaces.len();
+        for (slot, procedural) in ir
+            .geometry
+            .procedural_surfaces
+            .iter()
+            .enumerate()
+            .skip(self.surface_construction_count)
+        {
+            self.surface_constructions
+                .insert(procedural.id.clone(), slot);
+        }
+        self.surface_construction_count = ir.geometry.procedural_surfaces.len();
+    }
+
+    fn stated_surface<'ir>(&self, ir: &'ir CadIr, id: &SurfaceId) -> Option<&'ir Surface> {
         ir.geometry.surfaces.get(*self.surfaces.get(id)?)
+    }
+
+    fn surface_construction<'ir>(
+        &self,
+        ir: &'ir CadIr,
+        id: &ProceduralSurfaceId,
+    ) -> Option<&'ir ProceduralSurface> {
+        let slot = *self.surface_constructions.get(id)?;
+        ir.geometry.procedural_surfaces.get(slot)
     }
 
     fn push_curve(&mut self, ir: &mut CadIr, id: CurveId, geometry: CurveGeometry) {

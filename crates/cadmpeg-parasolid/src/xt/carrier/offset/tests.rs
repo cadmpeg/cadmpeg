@@ -514,11 +514,11 @@ fn an_offset_distance_follows_the_sense_oriented_serialized_normal() {
         .expect("a unit line"),
     ));
     let (mut ir, _, spun_id) = axis_revolution_on(line);
-    assert_eq!(super::offset_distance_factor(&ir, &spun_id, false), -1.0);
-    assert_eq!(super::offset_distance_factor(&ir, &spun_id, true), 1.0);
-    let distance = super::offset_distance_factor(&ir, &spun_id, false);
+    assert_eq!(distance_factor(&ir, &spun_id, false), -1.0);
+    assert_eq!(distance_factor(&ir, &spun_id, true), 1.0);
+    let distance = distance_factor(&ir, &spun_id, false);
     let (_, inner_id) = push_offset(&mut ir, spun_id, distance);
-    assert_eq!(super::offset_distance_factor(&ir, &inner_id, false), -1.0);
+    assert_eq!(distance_factor(&ir, &inner_id, false), -1.0);
     let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
     let point = cadmpeg_ir::eval::model_surface_point_by_id(
         cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
@@ -547,12 +547,9 @@ fn an_offset_distance_follows_the_sense_oriented_serialized_normal() {
         .surfaces
         .push(cadmpeg_ir::geometry::Surface::new(plane_id.clone(), plane));
     let (_, plane_offset) = push_offset(&mut ir, plane_id.clone(), 1.0);
-    assert_eq!(super::offset_distance_factor(&ir, &plane_id, false), 1.0);
-    assert_eq!(super::offset_distance_factor(&ir, &plane_id, true), -1.0);
-    assert_eq!(
-        super::offset_distance_factor(&ir, &plane_offset, true),
-        -1.0
-    );
+    assert_eq!(distance_factor(&ir, &plane_id, false), 1.0);
+    assert_eq!(distance_factor(&ir, &plane_id, true), -1.0);
+    assert_eq!(distance_factor(&ir, &plane_offset, true), -1.0);
     assert_eq!(
         super::serialized_offset_distance_factor(
             &cadmpeg_ir::index::records::TopologyRecords::new(&ir.geometry),
@@ -576,7 +573,7 @@ fn each_offset_of_a_long_chain_lies_on_the_side_that_its_base_states() {
     ));
     let (mut ir, _, mut outer) = axis_revolution_on(line);
     for _ in 0..OFFSETS {
-        let distance = super::offset_distance_factor(&ir, &outer, false);
+        let distance = distance_factor(&ir, &outer, false);
         (_, outer) = push_offset(&mut ir, outer, distance);
     }
     let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
@@ -909,4 +906,12 @@ fn offset_parameter_maps_match_parameterization_support_at_depth_limit() {
         None,
         "SupportParameterMaps::get must stop at the same offset depth as parameterization_support"
     );
+}
+
+fn distance_factor(
+    ir: &cadmpeg_ir::CadIr,
+    support: &cadmpeg_ir::ids::SurfaceId,
+    reversed: bool,
+) -> f64 {
+    super::SurfaceSlots::default().offset_distance_factor(ir, support, reversed)
 }

@@ -2366,25 +2366,16 @@ const fn line_geometry(geometry: &cadmpeg_ir::geometry::CurveGeometry) -> bool {
 /// `reversed` carries. A spun support's model parameters transpose its
 /// serialized parameters, which reverses `∂u × ∂v`.
 /// Convert a serialized offset sign to the neutral support normal.
-pub fn offset_distance_factor(ir: &CadIr, support: &SurfaceId, reversed: bool) -> f64 {
-    distance_factor(&TopologyRecords::new(&ir.geometry), support, reversed)
-}
-
-/// [`offset_distance_factor`] for a caller that holds the records of the
-/// model and asks for more than one support.
-fn distance_factor(records: &TopologyRecords<'_>, support: &SurfaceId, reversed: bool) -> f64 {
-    let definition = |construction: &cadmpeg_ir::ids::ProceduralSurfaceId| {
-        records
-            .procedural_surfaces(construction.as_str())
-            .map(cadmpeg_ir::geometry::ProceduralSurface::definition)
-    };
-    let surface_of = |id: &SurfaceId| {
-        records
-            .surfaces(id.as_str())
-            .map(|surface| &surface.geometry)
-    };
+pub fn offset_distance_factor<'a>(
+    support: &SurfaceId,
+    reversed: bool,
+    definition: &dyn Fn(
+        &cadmpeg_ir::ids::ProceduralSurfaceId,
+    ) -> Option<&'a ProceduralSurfaceDefinition>,
+    surface_of: &dyn Fn(&SurfaceId) -> Option<&'a SurfaceGeometry>,
+) -> f64 {
     let Some(terminal) = surface_of(support)
-        .and_then(|surface| parameterization_support(surface, &definition, &surface_of))
+        .and_then(|surface| parameterization_support(surface, definition, surface_of))
     else {
         return 1.0;
     };
@@ -2497,7 +2488,64 @@ pub(crate) fn serialized_offset_distance_factor(
     records: &TopologyRecords<'_>,
     support: &SurfaceId,
 ) -> f64 {
-    distance_factor(records, support, false)
+    offset_distance_factor(
+        support,
+        false,
+        &|construction| {
+            records
+                .procedural_surfaces(construction.as_str())
+                .map(cadmpeg_ir::geometry::ProceduralSurface::definition)
+        },
+        &|id| {
+            records
+                .surfaces(id.as_str())
+                .map(|surface| &surface.geometry)
+        },
+    )
+}
+
+/// The places of the surfaces and surface constructions of a model that only
+/// appends to them, by identity.
+#[derive(Default)]
+pub(crate) struct SurfaceSlots {
+    surfaces: BTreeMap<SurfaceId, usize>,
+    constructions: BTreeMap<cadmpeg_ir::ids::ProceduralSurfaceId, usize>,
+    counts: [usize; 2],
+}
+
+impl SurfaceSlots {
+    /// [`offset_distance_factor`] over `ir`, after the records appended to it
+    /// since the last call are placed.
+    pub(crate) fn offset_distance_factor(
+        &mut self,
+        ir: &CadIr,
+        support: &SurfaceId,
+        reversed: bool,
+    ) -> f64 {
+        let surfaces = &ir.geometry.surfaces;
+        let constructions = &ir.geometry.procedural_surfaces;
+        for (slot, surface) in surfaces.iter().enumerate().skip(self.counts[0]) {
+            self.surfaces.entry(surface.id.clone()).or_insert(slot);
+        }
+        for (slot, procedural) in constructions.iter().enumerate().skip(self.counts[1]) {
+            self.constructions
+                .entry(procedural.id.clone())
+                .or_insert(slot);
+        }
+        self.counts = [surfaces.len(), constructions.len()];
+        offset_distance_factor(
+            support,
+            reversed,
+            &|id| {
+                Some(
+                    constructions
+                        .get(*self.constructions.get(id)?)?
+                        .definition(),
+                )
+            },
+            &|id| Some(&surfaces.get(*self.surfaces.get(id)?)?.geometry),
+        )
+    }
 }
 
 pub(super) fn support_parameter_map_with_index(

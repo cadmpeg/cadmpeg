@@ -331,11 +331,23 @@ fn construction_surface_inner(
             let factor = match b_surface {
                 Some(terminal) if terminal.char("sense") == Some(b'-') => -1.0,
                 Some(_) => 1.0,
-                None => cadmpeg_parasolid::xt::carrier::offset::offset_distance_factor(
-                    ir,
-                    &support,
-                    node.char("sense") == Some(b'-'),
-                ),
+                None => {
+                    emitted.place_surfaces(ir);
+                    cadmpeg_parasolid::xt::carrier::offset::offset_distance_factor(
+                        &support,
+                        node.char("sense") == Some(b'-'),
+                        &|id| {
+                            emitted
+                                .surface_construction(ir, id)
+                                .map(ProceduralSurface::definition)
+                        },
+                        &|id| {
+                            emitted
+                                .stated_surface(ir, id)
+                                .map(|surface| &surface.geometry)
+                        },
+                    )
+                }
             };
             let Some(distance) = cadmpeg_ir::scalar::FiniteReal::new(distance * MM_PER_M * factor)
             else {
