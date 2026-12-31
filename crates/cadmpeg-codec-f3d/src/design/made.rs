@@ -65,12 +65,23 @@ pub(crate) struct MadeBodies(HashMap<String, Made>);
 impl MadeBodies {
     /// What the records name, for a decode that reads no body history.
     pub(crate) fn named(stored: StoredResults<'_>) -> Self {
-        stored
-            .producers
-            .into_iter()
-            .filter_map(|producer| Some((producer.scope.id.as_str(), producer.results?)))
-            .chain(stored.released)
-            .map(|(scope, bodies)| (scope.to_owned(), Made::Named(bodies)))
+        let StoredResults { producers, named } = stored;
+        let made = producers.into_iter().map(|producer| {
+            let made = producer.results.map_or(Made::Unread, Made::Named);
+            (producer.scope.id.clone(), made)
+        });
+        Self::settled(&named, made)
+    }
+
+    /// What each feature makes, and what the record of each other scope names.
+    pub(crate) fn settled(
+        named: &HashMap<&str, Vec<BodyId>>,
+        features: impl IntoIterator<Item = (String, Made)>,
+    ) -> Self {
+        named
+            .iter()
+            .map(|(scope, bodies)| ((*scope).to_owned(), Made::Named(bodies.clone())))
+            .chain(features)
             .collect()
     }
 
