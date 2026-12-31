@@ -202,12 +202,20 @@ fn a_two_sided_extrude_can_lack_the_target_group_of_its_first_side() {
         DesignExtrudeFaceEncoding, DesignExtrudeFaceRole,
     };
 
-    for (first_absent, ends, conflicting) in [
+    let extents = [
+        DesignExtrudeExtent::TwoSidedToFaces,
+        DesignExtrudeExtent::TwoSidedToTargetsOptionZero,
+        DesignExtrudeExtent::TwoSidedToTargetsOptionTwo,
+    ];
+    for (first_absent, ends, conflicting, form) in [
         (true, 1, false),
         (false, 1, true),
         (false, 2, false),
         (true, 2, true),
-    ] {
+    ]
+    .into_iter()
+    .flat_map(|(absent, ends, conflicting)| extents.map(|form| (absent, ends, conflicting, form)))
+    {
         let mut scope = plain_one_sided_scope(28);
         let record = scope.record_index;
         let extrude = scope.extrude_mut().expect("an Extrude scope");
@@ -221,7 +229,7 @@ fn a_two_sided_extrude_can_lack_the_target_group_of_its_first_side() {
         common.start = DesignExtrudeStart::FromFace;
         common.direction_face_extend_values = [2, 0];
         common.side_extent_discriminators = [2, 0];
-        *extent = DesignExtrudeExtent::TwoSidedToFaces;
+        *extent = form;
         let faces = |record_index, usage| {
             let role = DesignConstructionOperandRole::ExtrudeFaces {
                 encoding: DesignExtrudeFaceEncoding::Faces,
@@ -240,7 +248,7 @@ fn a_two_sided_extrude_can_lack_the_target_group_of_its_first_side() {
         assert_eq!(
             conflicts(scope, &parameters, groups),
             conflicting,
-            "{first_absent} {ends}"
+            "{first_absent} {ends} {form:?}"
         );
     }
 }

@@ -586,13 +586,20 @@ fn two_targets_end_the_two_sides_in_the_order_of_their_references() {
 
 #[test]
 fn a_two_sided_extrusion_without_a_first_target_runs_from_its_start_to_the_second() {
-    let form = Form {
-        operation: DesignExtrudeOperation::Cut,
-        start: DesignExtrudeStart::FromFace,
-        ..to(DesignExtrudeExtent::TwoSidedToFaces)
-    };
     let code = F3dLossCode::FeatureExtrudeFirstTargetAbsentAssumed;
-    for (absent, first_offset) in [(true, 0.0), (true, 3.0), (false, 0.0)] {
+    for (extent, absent, first_offset) in [
+        (DesignExtrudeExtent::TwoSidedToFaces, true, 0.0),
+        (DesignExtrudeExtent::TwoSidedToFaces, true, 3.0),
+        (DesignExtrudeExtent::TwoSidedToFaces, false, 0.0),
+        (DesignExtrudeExtent::TwoSidedToTargetsOptionZero, true, 3.0),
+        (DesignExtrudeExtent::TwoSidedToTargetsOptionTwo, true, 3.0),
+        (DesignExtrudeExtent::TwoSidedToTargetsOptionTwo, false, 0.0),
+    ] {
+        let form = Form {
+            operation: DesignExtrudeOperation::Cut,
+            start: DesignExtrudeStart::FromFace,
+            ..to(extent)
+        };
         let mut stored = stored(form);
         stored.extrude_first_target_absent = absent;
         let groups = [

@@ -322,11 +322,16 @@ fn a_second_target_alone_ends_a_travel_against_the_first_side() {
         parameter(32, "Side2Offset", "mm", 0.3),
     ];
     let parameters = parameters.iter().collect::<Vec<_>>();
-    for stored in [false, true] {
-        let mut form = prologue(
-            DesignExtrudeExtent::TwoSidedToFaces,
-            DesignExtrudeStart::FromFace,
-        );
+    let extents = [
+        DesignExtrudeExtent::TwoSidedToFaces,
+        DesignExtrudeExtent::TwoSidedToTargetsOptionZero,
+        DesignExtrudeExtent::TwoSidedToTargetsOptionTwo,
+    ];
+    for (stored, extent) in [false, true]
+        .into_iter()
+        .flat_map(|stored| extents.map(|extent| (stored, extent)))
+    {
+        let mut form = prologue(extent, DesignExtrudeStart::FromFace);
         let Some(common) = shifted_mut(&mut form) else {
             panic!("reference-aware prologue");
         };

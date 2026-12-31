@@ -22,6 +22,13 @@ use cadmpeg_f3d_native::records::topology::extrude_selection::{
 
 const SLOTS: [Option<u32>; 7] = [Some(701), None, None, Some(702), None, Some(703), Some(704)];
 
+/// The extents that end each of two sides at a target.
+const TWO_TARGETS: [DesignExtrudeExtent; 3] = [
+    DesignExtrudeExtent::TwoSidedToFaces,
+    DesignExtrudeExtent::TwoSidedToTargetsOptionZero,
+    DesignExtrudeExtent::TwoSidedToTargetsOptionTwo,
+];
+
 /// The slots behind the fixed fields of an operation at offset zero, and the
 /// offset of the first side extent behind them.
 fn slot_bytes(slots: [Option<u32>; 7], typed: bool) -> (Vec<u8>, usize) {
@@ -91,11 +98,13 @@ fn a_two_sided_extrude_without_a_seventh_slot_names_the_target_of_its_second_sid
 
     let start = || group(226, 700, &[720], Other(DesignOperandRole::FACES));
     let end = |record| group(226, record, &[730], Other(DesignOperandRole::ROLE_0X12));
-    let extent = DesignExtrudeExtent::TwoSidedToFaces;
     let slots = |[fifth, sixth, seventh]: [Option<u32>; 3]| {
         [Some(701), None, None, Some(702), fifth, sixth, seventh]
     };
-    for typed in [false, true] {
+    for (typed, extent) in [false, true]
+        .into_iter()
+        .flat_map(|typed| TWO_TARGETS.map(|extent| (typed, extent)))
+    {
         for (tail, ends, absent) in [
             ([Some(705), None, None], vec![end(705)], true),
             ([Some(705), Some(703), None], vec![end(705)], true),
@@ -124,8 +133,27 @@ fn a_two_sided_extrude_without_a_seventh_slot_names_the_target_of_its_second_sid
             assert_eq!(
                 first_target_is_absent(&scope, &groups, read),
                 absent,
-                "{tail:?}, typed: {typed}"
+                "{tail:?}, typed: {typed}, {extent:?}"
             );
         }
+    }
+}
+
+#[test]
+fn a_shape_target_beside_one_termination_group_leaves_no_absent_first_target() {
+    use DesignConstructionOperandRole::Other;
+
+    let slots = Some([Some(701), None, None, Some(702), Some(705), None, None]);
+    let mut form = scope(DesignExtrudeExtent::TwoSidedToTargetsOptionTwo, false, 0);
+    let prologue = prologue(
+        DesignExtrudeExtent::TwoSidedToTargetsOptionTwo,
+        DesignExtrudeStart::ProfilePlane,
+    );
+    form.extrude_mut().unwrap().extrude_prologue = Some(prologue);
+    let end = group(226, 705, &[730], Other(DesignOperandRole::ROLE_0X12));
+    let shape = group(226, 706, &[740], Other(DesignOperandRole::ROLE_0X5));
+    for (mut groups, absent) in [(vec![end.clone()], true), (vec![end, shape], false)] {
+        assign_extrude_face_roles(&form, &mut groups, None);
+        assert_eq!(first_target_is_absent(&form, &groups, slots), absent);
     }
 }

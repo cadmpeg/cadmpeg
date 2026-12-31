@@ -552,7 +552,11 @@ impl<'a, P> StoredSides<'a, P> {
                 };
                 between(Some(stored), start, target(limits.end(), 0), Sides::Two)
             }
-            Some(Form::TwoSidedToFaces) if limits.second_alone.is_some() => between(
+            Some(
+                Form::TwoSidedToTargetsOptionZero
+                | Form::TwoSidedToTargetsOptionTwo
+                | Form::TwoSidedToFaces,
+            ) if limits.second_alone.is_some() => between(
                 Some(!stored),
                 StoredEnd::Origin,
                 target(limits.second_alone, 1),

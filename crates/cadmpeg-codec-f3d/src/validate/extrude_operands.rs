@@ -372,20 +372,20 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
                     profile_offset_count == Some(1)
                 }
             };
+            let target_faces = if scope.extrude_first_target_absent() {
+                1_usize
+            } else {
+                2_usize
+            };
             let target_face_group_count = match extrude_extent {
                 records::feature::extrude::DesignExtrudeExtent::TwoSidedTargetToDistanceOptionZero => {
                     1usize.checked_sub(target_shape_group_count)
                 }
                 records::feature::extrude::DesignExtrudeExtent::TwoSidedToTargetsOptionZero
                 | records::feature::extrude::DesignExtrudeExtent::TwoSidedToTargetsOptionTwo => {
-                    2usize.checked_sub(target_shape_group_count)
+                    target_faces.checked_sub(target_shape_group_count)
                 }
                 _ => Some(0),
-            };
-            let target_faces = if scope.extrude_first_target_absent() {
-                1_usize
-            } else {
-                2_usize
             };
             let expected_face_group_count =
                 target_face_group_count.and_then(|target_face_group_count| {
