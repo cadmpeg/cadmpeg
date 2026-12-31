@@ -488,7 +488,7 @@ fn angle_chart_arc(u_bounds: [f64; 2]) -> Option<RationalArc> {
         return None;
     }
     RationalArc::circular_within(u_bounds, u_bounds, RATIONAL_ARC_ANGLE_STEP)
-        .filter(|arc| arc.spans() <= u32::from(u16::MAX))
+        .filter(|arc| u16::try_from(arc.spans()).is_ok())
 }
 
 /// Build an exact rational-quadratic-in-`u` by cubic-interpolated-in-`v`

@@ -163,7 +163,7 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
             // clockwise, so the material is on the left of every one.
             ordered
                 .iter()
-                .map(|profile| (profile.entities().to_vec(), profile.area().abs()))
+                .map(|profile| (profile.entities().clone(), profile.area().abs()))
                 .collect::<Vec<_>>()
         };
         let mut rings = Vec::new();
@@ -257,7 +257,7 @@ fn prepare_ring(
     let mut vertex_curves = Vec::with_capacity(profile.len());
     let mut circles_along_normal = Vec::with_capacity(profile.len());
     let mut invalid_vertex_curve = false;
-    for entity in profile.iter() {
+    for entity in &profile {
         match revolved_section_circle(transform, entity.start(), axis) {
             Some(circle) => {
                 let along_normal = circle.leaves_along(transform.normal_vector());

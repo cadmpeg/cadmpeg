@@ -509,8 +509,8 @@ pub(super) fn inserted_faces_and_deleted_edges(
         .filter(|transition| transition.previous_state_id == Some(previous_state_id))
     {
         return (
-            transition.topology.faces.inserted.iter().copied().collect(),
-            transition.topology.edges.deleted.iter().copied().collect(),
+            transition.topology.faces.inserted.to_vec(),
+            transition.topology.edges.deleted.to_vec(),
         );
     }
     let preceding_faces = cadmpeg_f3d_native::history_records::FamilySlots::new(&before.faces);
