@@ -512,6 +512,28 @@ fn decodes_parasolid_bodies_with_10x_scale_placement_and_damage_isolation() {
     assert_eq!(circle_centers[0], [100.0, 200.0, 300.0]);
     assert_eq!(circle_centers[1], [100.0, 200.0, 300.0]);
     assert_eq!(circle_centers[2], [0.0, 0.0, 0.0]);
+
+    // A placed circle is computed. The unit change of the other is not.
+    let notes = decoded.source_fidelity().annotations.exactness();
+    let marks: Vec<_> = decoded
+        .ir()
+        .geometry
+        .curves
+        .iter()
+        .map(|curve| {
+            notes
+                .get(curve.id.as_str())
+                .map(cadmpeg_ir::annotations::ExactnessNote::entity)
+        })
+        .collect();
+    assert_eq!(
+        marks,
+        [
+            Some(cadmpeg_ir::Exactness::Derived),
+            Some(cadmpeg_ir::Exactness::Derived),
+            None
+        ]
+    );
 }
 
 #[test]

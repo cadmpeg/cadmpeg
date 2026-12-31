@@ -281,7 +281,18 @@ pub(super) fn pattern(
                         output[fields.count] = json!(count(c.as_ref())?);
                         output[fields.spacing] = json!("0 mm");
                         output[fields.distance] = json!(COUNT_EXTENT);
-                        output[fields.extent] = json!(step(copies(c.as_ref()), span.as_ref())?);
+                        let text = step(copies(c.as_ref()), span.as_ref())?;
+                        let value = span
+                            .as_ref()
+                            .and_then(|span| ir.dimension_value(span).ok().flatten());
+                        output[fields.extent] = json!(match value.map(Length::get) {
+                            Some(value) if value < 0.0 => {
+                                output[fields.direction] = json!([-dir.x, -dir.y, -dir.z]);
+                                let parameter = span.as_ref().filter(|span| bound(span));
+                                super::expr::positive_extent(value, parameter.map(|_| text))
+                            }
+                            _ => text,
+                        });
                     }
                     _ => {
                         return Err(refuse(
@@ -478,7 +489,7 @@ pub(super) fn combine(
     };
     if !suppressed {
         if !keep_tools {
-            lineage.active_bodies.retain(|body| !tools.contains(body));
+            lineage.drop_bodies(&tools);
         }
         lineage
             .feature_bodies
@@ -571,15 +582,7 @@ pub(super) fn remove(
     }
     let bodies = bodies(lineage, &delete.bodies)?;
     if !suppressed {
-        for body in &bodies {
-            lineage.seal_body(body);
-            lineage.unavailable_bodies.remove(body);
-        }
-        lineage.active_bodies.retain(|body| !bodies.contains(body));
-        lineage
-            .feature_bodies
-            .retain(|_, body| !bodies.contains(body));
-        lineage.body_ids.retain(|_, body| !bodies.contains(body));
+        lineage.drop_bodies(&bodies);
     }
     Ok(
         json!({"id": id, "name": name, "suppressed": suppressed, "type": "remove", "bodies": bodies}),
@@ -929,5 +932,85 @@ mod tests {
             lineage.sole_active_body().is_err(),
             "unsuppressed copy move must mark bodies untracked"
         );
+    }
+
+    #[test]
+    fn a_consumed_combine_tool_no_longer_exists() {
+        use cadmpeg_ir::design::ops::body::Combine;
+        use cadmpeg_ir::design::ops::shared::ToolDisposition;
+        use cadmpeg_ir::design::options::BooleanOp;
+        let first = design::feature_id("Box1");
+        let tool = design::feature_id("Box2");
+        let mut lineage = Lineage {
+            active_bodies: vec!["Body1".into(), "Body2".into()],
+            feature_bodies: [
+                (first.clone(), "Body1".into()),
+                (tool.clone(), "Body2".into()),
+            ]
+            .into(),
+            ..Default::default()
+        };
+        let value = Combine {
+            target: Some(design::picked(PickTarget::FeatureResult(first.clone()))),
+            op: Some(BooleanOp::Join),
+            tools_after: Some(ToolDisposition::Consumed),
+            ..Combine::new(design::picked(PickTarget::FeatureResult(tool.clone())))
+        };
+        combine(
+            &mut lineage,
+            &value,
+            3,
+            &design::feature_id("Combine"),
+            "Combine",
+            false,
+        )
+        .unwrap();
+        assert_eq!(lineage.active_bodies, ["Body1"]);
+        assert!(matches!(
+            lineage.require_feature(&tool),
+            Err(CodecError::NotImplemented(_))
+        ));
+        assert!(lineage.require_feature(&first).is_ok());
+    }
+
+    #[test]
+    fn a_negative_pattern_extent_is_written_as_the_other_direction() {
+        let ir = design::cube();
+        let seed = design::feature_id("Box");
+        let mut lineage = Lineage {
+            active_bodies: vec!["Body1".into()],
+            feature_bodies: [(seed.clone(), "Body1".into())].into(),
+            ..Default::default()
+        };
+        let value = Pattern::new(
+            PatternSeeds::Bodies {
+                bodies: design::picked(PickTarget::FeatureResult(seed)),
+                join: Some(false),
+            },
+            PatternLayout::Linear(LinearLayout::new(LinearRun {
+                direction: Construction {
+                    inputs: vec![],
+                    after: vec![],
+                    solution: None,
+                    mode: None,
+                    resolved: Some(UnitVector3::X_AXIS),
+                    resolved_in: std::collections::BTreeMap::new(),
+                },
+                run: PatternRun {
+                    spacing: Spacing::Span {
+                        count: Some(Dimension::Literal(3)),
+                        span: Some(Dimension::Literal(Length::new(-20.0).unwrap())),
+                    },
+                    sides: None,
+                    seed: None,
+                    increments: vec![],
+                },
+            })),
+            PatternInstances::Implicit(vec![]),
+        );
+        let feature = design::feature_id("Pattern");
+        let written = pattern(&ir, &mut lineage, &value, 2, &feature, "Pattern", true).unwrap();
+        assert_eq!(written["pattern"]["extent1"], "20 mm");
+        assert_eq!(written["pattern"]["dir1"], json!([-1.0, -0.0, -0.0]));
     }
 }

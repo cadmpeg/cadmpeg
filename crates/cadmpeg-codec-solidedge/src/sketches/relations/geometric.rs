@@ -33,20 +33,20 @@ use crate::psm::Object;
 
 mod projection;
 
-const HORIZ_CLASS: &str = "CLSID_JHoriz2d";
-const VERT_CLASS: &str = "CLSID_JVert2d";
-const PERPENDICULAR_CLASS: &str = "CLSID_JPerpendicular2d";
-const TANGENT_CLASS: &str = "CLSID_JTangent2d";
-const EQUAL_CLASS: &str = "CLSID_JEqual2d";
-const CONCENTRIC_CLASS: &str = "CLSID_JConcentric2d";
-const PARALLEL_CLASS: &str = "CLSID_JParallel2d";
-const COLINEAR_CLASS: &str = "CLSID_JColinear2d";
-const FIX_CLASS: &str = "CLSID_JFix2d";
-const SYMMETRIC_CLASS: &str = "CLSID_JSymmetric2d";
-const FILLET_CLASS: &str = "CLSID_JFilletCns2d";
-const OFFSET_CLASS: &str = "CLSID_JOffsetCns2d";
-const LINK_CLASS: &str = "LinkCns";
-const LINK_2D_CLASS: &str = "CLSID_JLinkCns2d";
+pub(super) const HORIZ_CLASS: &str = "CLSID_JHoriz2d";
+pub(super) const VERT_CLASS: &str = "CLSID_JVert2d";
+pub(super) const PERPENDICULAR_CLASS: &str = "CLSID_JPerpendicular2d";
+pub(super) const TANGENT_CLASS: &str = "CLSID_JTangent2d";
+pub(super) const EQUAL_CLASS: &str = "CLSID_JEqual2d";
+pub(super) const CONCENTRIC_CLASS: &str = "CLSID_JConcentric2d";
+pub(super) const PARALLEL_CLASS: &str = "CLSID_JParallel2d";
+pub(super) const COLINEAR_CLASS: &str = "CLSID_JColinear2d";
+pub(super) const FIX_CLASS: &str = "CLSID_JFix2d";
+pub(super) const SYMMETRIC_CLASS: &str = "CLSID_JSymmetric2d";
+pub(super) const FILLET_CLASS: &str = "CLSID_JFilletCns2d";
+pub(super) const OFFSET_CLASS: &str = "CLSID_JOffsetCns2d";
+pub(super) const LINK_CLASS: &str = "LinkCns";
+pub(super) const LINK_2D_CLASS: &str = "CLSID_JLinkCns2d";
 
 const SYM_SEL_LINE: u32 = 0x0;
 const SYM_SEL_CENTER: u32 = 0x4;
@@ -62,7 +62,7 @@ const OFFSET_FORMS: [(usize, usize); 3] = [(42, 40), (40, 40), (36, 36)];
 const OFFSET_ENTRY_LEN: usize = offset_cns_2d_entry::LEN;
 
 const EPS_DIST_MM: f64 = 1e-4;
-const EPS_TAN_MM: f64 = 1e-2;
+pub(super) const EPS_TAN_MM: f64 = 1e-2;
 const EPS_OFFSET_MM: f64 = 1e-3;
 const EPS_PARALLEL: f64 = 1e-5;
 const EPS_ANGLE: f64 = 1e-9;
@@ -502,7 +502,7 @@ fn reflect_across_line(point: (f64, f64), origin: (f64, f64), unit: (f64, f64)) 
     (2.0 * fx - point.0, 2.0 * fy - point.1)
 }
 
-fn symmetric_curves(
+pub(super) fn symmetric_curves(
     axis: &PlanarCurve,
     a: &PlanarCurve,
     b: &PlanarCurve,
@@ -622,6 +622,30 @@ fn symmetric_curves(
     }
 }
 
+/// Whether `selector` names the class of the two mirrored curves.
+pub(super) fn symmetric_operands(
+    selector: u32,
+    a: &PlanarCurve,
+    b: &PlanarCurve,
+) -> Result<(), &'static str> {
+    let fits = match selector {
+        SYM_SEL_LINE => is_line(a) && is_line(b),
+        SYM_SEL_CENTER => matches!(
+            (a, b),
+            (PlanarCurve::Circle { .. }, PlanarCurve::Circle { .. })
+                | (PlanarCurve::Arc { .. }, PlanarCurve::Arc { .. })
+                | (PlanarCurve::Ellipse { .. }, PlanarCurve::Ellipse { .. })
+                | (PlanarCurve::Point(_), PlanarCurve::Point(_))
+        ),
+        _ => return Err("unsupported symmetry selector"),
+    };
+    if fits {
+        Ok(())
+    } else {
+        Err("unsupported operand type")
+    }
+}
+
 fn project_symmetric(
     rctx: &mut RelationCtx<'_, '_>,
     object: &Object<'_>,
@@ -660,23 +684,8 @@ fn project_symmetric(
     if !is_line(c_ax) {
         return Ok(MemberOutcome::Unread("unsupported operand type"));
     }
-    let selector_ok = match selector {
-        SYM_SEL_LINE => is_line(c_a) && is_line(c_b),
-        SYM_SEL_CENTER => {
-            !is_line(c_a)
-                && !is_line(c_b)
-                && matches!(
-                    (c_a, c_b),
-                    (PlanarCurve::Circle { .. }, PlanarCurve::Circle { .. })
-                        | (PlanarCurve::Arc { .. }, PlanarCurve::Arc { .. })
-                        | (PlanarCurve::Ellipse { .. }, PlanarCurve::Ellipse { .. })
-                        | (PlanarCurve::Point(_), PlanarCurve::Point(_))
-                )
-        }
-        _ => return Ok(MemberOutcome::Unread("unsupported symmetry selector")),
-    };
-    if !selector_ok {
-        return Ok(MemberOutcome::Unread("unsupported operand type"));
+    if let Err(reason) = symmetric_operands(selector, c_a, c_b) {
+        return Ok(MemberOutcome::Unread(reason));
     }
     match symmetric_curves(c_ax, c_a, c_b) {
         Ok(true) => {}
@@ -699,7 +708,7 @@ fn project_symmetric(
     Ok(MemberOutcome::Emitted)
 }
 
-fn tangent_error(curve: &PlanarCurve, arc: &PlanarCurve) -> Result<f64, &'static str> {
+pub(super) fn tangent_error(curve: &PlanarCurve, arc: &PlanarCurve) -> Result<f64, &'static str> {
     let PlanarCurve::Arc { center, .. } = arc else {
         return Err("unsupported operand type");
     };
@@ -811,6 +820,27 @@ fn shared_ends(ca: &PlanarCurve, cb: &PlanarCurve) -> Vec<(PointKind, PointKind)
     .collect()
 }
 
+/// The contact of two sketch curves at an end that they share. `None` where they
+/// share no end or where one of them is not in the sketch.
+pub(super) fn end_contact(
+    rctx: &mut RelationCtx<'_, '_>,
+    (first, first_curve): (u32, &PlanarCurve),
+    (second, second_curve): (u32, &PlanarCurve),
+) -> Result<Option<Contact<Planar>>, CodecError> {
+    let Some((k1, k2)) = shared_end_pair(first_curve, second_curve) else {
+        return Ok(None);
+    };
+    let (Some(first), Some(second)) = (
+        rctx.keypoints.plan_canonical(rctx.sketch, first, k1),
+        rctx.keypoints.plan_canonical(rctx.sketch, second, k2),
+    ) else {
+        return Ok(None);
+    };
+    let first = rctx.keypoints.realize(rctx.ctx, first, rctx.out)?;
+    let second = rctx.keypoints.realize(rctx.ctx, second, rctx.out)?;
+    Ok(Some(Contact::Ends([first, second])))
+}
+
 fn project_fillet(
     rctx: &mut RelationCtx<'_, '_>,
     object: &Object<'_>,
@@ -853,26 +883,8 @@ fn project_fillet(
         }
     }
     let (id_a, id_arc, id_b) = (id_a.clone(), id_arc.clone(), id_b.clone());
-    let mut end_contact = |first_id: u32,
-                           first_curve: &PlanarCurve,
-                           second_id: u32,
-                           second_curve: &PlanarCurve|
-     -> Result<Option<Contact<Planar>>, CodecError> {
-        let Some((k1, k2)) = shared_end_pair(first_curve, second_curve) else {
-            return Ok(None);
-        };
-        let (Some(p1), Some(p2)) = (
-            rctx.keypoints.plan_canonical(rctx.sketch, first_id, k1),
-            rctx.keypoints.plan_canonical(rctx.sketch, second_id, k2),
-        ) else {
-            return Ok(None);
-        };
-        let e1 = rctx.keypoints.realize(rctx.ctx, p1, rctx.out)?;
-        let e2 = rctx.keypoints.realize(rctx.ctx, p2, rctx.out)?;
-        Ok(Some(Contact::Ends([e1, e2])))
-    };
-    let contact_a = end_contact(first, ca, arc, carc)?;
-    let contact_b = end_contact(arc, carc, second, cb)?;
+    let contact_a = end_contact(rctx, (first, ca), (arc, carc))?;
+    let contact_b = end_contact(rctx, (arc, carc), (second, cb))?;
     for (id1, id2, contact, idx) in [
         (id_a, id_arc.clone(), contact_a, 0_u32),
         (id_arc, id_b, contact_b, 1_u32),
@@ -960,16 +972,23 @@ fn signed_offset(src: &PlanarCurve, dst: &PlanarCurve) -> Option<f64> {
     }
 }
 
+/// The entries of a `CLSID_JOffsetCns2d` record of any form.
+pub(super) fn offset_rows(bytes: &[u8]) -> Option<&[u8]> {
+    OFFSET_FORMS.iter().find_map(|&(bare_len, first_entry)| {
+        crate::counted_rows(bytes, offset_cns_2d::COUNT, first_entry, OFFSET_ENTRY_LEN)
+            .map(|(rows, _)| rows)
+            .filter(|rows| {
+                !rows.is_empty() && rows.len().checked_add(bare_len) == Some(bytes.len())
+            })
+    })
+}
+
 fn project_offset(
     rctx: &mut RelationCtx<'_, '_>,
     object: &Object<'_>,
 ) -> Result<MemberOutcome, CodecError> {
     let b = object.bytes;
-    let Some((rows, _)) = OFFSET_FORMS.iter().find_map(|&(bare_len, first_entry)| {
-        crate::counted_rows(b, offset_cns_2d::COUNT, first_entry, OFFSET_ENTRY_LEN).filter(
-            |(rows, _)| !rows.is_empty() && rows.len().checked_add(bare_len) == Some(b.len()),
-        )
-    }) else {
+    let Some(rows) = offset_rows(b) else {
         return Ok(MemberOutcome::Unread("unexpected record length"));
     };
     let Some(count) = rows.len().checked_div(OFFSET_ENTRY_LEN) else {

@@ -2,10 +2,7 @@
   "ir": {
     "design": {
       "arrangements": [],
-      "cable_routes": [],
-      "configuration_rules": [],
       "configurations": [],
-      "contact_sets": [],
       "containers": [
         {
           "kind": "ordered",
@@ -102,8 +99,6 @@
           "unstated": "members"
         }
       ],
-      "motion_studies": [],
-      "motion_traces": [],
       "names": [],
       "parameters": [
         {
@@ -291,8 +286,7 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": [],
-      "welds": []
+      "spreadsheets": []
     },
     "fragment": false,
     "geometry": {
@@ -344,7 +338,6 @@
         }
       ],
       "rigid_bodies": [],
-      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -999,6 +992,7 @@
             "namespace": "creo"
           }
         },
+        "entity": "creo:model:feature#40",
         "message": "Extrusion travel directions are unread; source feature records remain native: creo:model:feature#40",
         "severity": "warning"
       },
@@ -1011,6 +1005,7 @@
             "namespace": "creo"
           }
         },
+        "entity": "creo:model:feature#40",
         "message": "Extrusion start relative to the profile is unread; source feature records remain native: creo:model:feature#40",
         "severity": "warning"
       },
@@ -1023,6 +1018,7 @@
             "namespace": "creo"
           }
         },
+        "entity": "creo:model:feature#40",
         "message": "Extrusion termination is unread; source choices and dimensions remain native: creo:model:feature#40",
         "severity": "warning"
       }

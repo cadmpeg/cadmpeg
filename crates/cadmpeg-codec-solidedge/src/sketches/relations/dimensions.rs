@@ -157,9 +157,39 @@ struct ParsedDim {
     reference_line: Option<u32>,
 }
 
+/// A dimension that does not read, with the operands of the last operand list
+/// that parses.
+struct UnreadDim {
+    reason: &'static str,
+    operands: Vec<u32>,
+}
+
+impl From<&'static str> for UnreadDim {
+    fn from(reason: &'static str) -> Self {
+        Self {
+            reason,
+            operands: Vec::new(),
+        }
+    }
+}
+
+/// The operands that the dimension `bytes` names.
+pub(super) fn operand_ids(rctx: &RelationCtx<'_, '_>, class: &str, bytes: &[u8]) -> Vec<u32> {
+    if class != DIM_CLASS {
+        return Vec::new();
+    }
+    match parse_dim(rctx, bytes) {
+        Ok(readings) => readings
+            .iter()
+            .flat_map(|dim| dim.operands.iter().map(|operand| operand.entity))
+            .collect(),
+        Err(unread) => unread.operands,
+    }
+}
+
 enum Fit {
     Reads(ParsedDim),
-    MissingOperand(&'static str),
+    MissingOperand(UnreadDim),
     No,
 }
 
@@ -232,7 +262,10 @@ fn read_form(
         && curves == 1
         && ids.iter().filter(is_proxy).count() == 1;
     if curves != count && !to_proxy {
-        return Fit::MissingOperand(rctx.missing_operand_reason(&ids));
+        return Fit::MissingOperand(UnreadDim {
+            reason: rctx.missing_operand_reason(&ids),
+            operands: ids,
+        });
     }
     let flag = |at: usize| bytes.get(at).is_some_and(|flags| flags & 1 != 0);
     let orientation = if kind == KIND_LINEAR && matches!(form.points, Points::Index(_)) {
@@ -263,26 +296,26 @@ fn read_form(
 
 /// The readings of the record in the order of [`FORMS`]. The first current
 /// form that fits is the only reading.
-fn parse_dim(rctx: &RelationCtx<'_, '_>, bytes: &[u8]) -> Result<Vec<ParsedDim>, &'static str> {
+fn parse_dim(rctx: &RelationCtx<'_, '_>, bytes: &[u8]) -> Result<Vec<ParsedDim>, UnreadDim> {
     let (Some(&kind), Some(&orientation), Some(&radial_flag)) = (
         bytes.get(sketch_dim_header::KIND),
         bytes.get(sketch_dim_header::ORIENTATION),
         bytes.get(sketch_dim_header::RADIAL_FLAG),
     ) else {
-        return Err("unexpected record length");
+        return Err("unexpected record length".into());
     };
-    let mut reason = NO_LAYOUT;
+    let mut unread = UnreadDim::from(NO_LAYOUT);
     let mut readings = Vec::new();
     for form in &FORMS {
         match read_form(rctx, bytes, (kind, orientation, radial_flag), form) {
             Fit::Reads(dim) if !form.older => return Ok(vec![dim]),
             Fit::Reads(dim) => readings.push(dim),
-            Fit::MissingOperand(missing) => reason = missing,
+            Fit::MissingOperand(missing) => unread = missing,
             Fit::No => {}
         }
     }
     if readings.is_empty() {
-        return Err(reason);
+        return Err(unread);
     }
     Ok(readings)
 }
@@ -384,7 +417,7 @@ pub(super) fn project_member(
     }
     let readings = match parse_dim(rctx, object.bytes) {
         Ok(readings) => readings,
-        Err(reason) => return Ok(Some(MemberOutcome::Unread(reason))),
+        Err(unread) => return Ok(Some(MemberOutcome::Unread(unread.reason))),
     };
     let mut refusal = None;
     for dim in &readings {

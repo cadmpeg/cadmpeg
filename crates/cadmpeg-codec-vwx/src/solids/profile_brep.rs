@@ -482,12 +482,10 @@ pub(crate) fn build_multiple_extrude(
         return Ok(None);
     }
 
-    let top_collapsed = top_pts
-        .iter()
-        .all(|p| dist3(*p, top_pts[0]) <= VERTEX_MATCH_TOL);
-    let bot_collapsed = bot_pts
-        .iter()
-        .all(|p| dist3(*p, bot_pts[0]) <= VERTEX_MATCH_TOL);
+    let top_collapsed = cadmpeg_ir::geometry::nurbs::sides::side_extent(top_pts.iter().copied())
+        .is_some_and(|extent| extent <= VERTEX_MATCH_TOL);
+    let bot_collapsed = cadmpeg_ir::geometry::nurbs::sides::side_extent(bot_pts.iter().copied())
+        .is_some_and(|extent| extent <= VERTEX_MATCH_TOL);
     if bot_collapsed {
         return Ok(None);
     }
@@ -2597,20 +2595,14 @@ impl<'a, 'c, 't> BodyBuilder<'a, 'c, 't> {
     }
 
     fn close_radial_pairs(&mut self) -> Result<(), String> {
-        for indices in self.coedge_by_edge.values() {
-            let n = indices.len();
-            if n == 0 {
-                continue;
-            }
-            if n > 2 {
-                return Err("non-manifold edge with more than two coedges".to_owned());
-            }
-            for k in 0..n {
-                let next_k = wrap_next(k, n)?;
-                let next_id = self.topology.coedges[indices[next_k]].id.clone();
-                self.topology.coedges[indices[k]].radial_next = next_id;
-            }
+        if self
+            .coedge_by_edge
+            .values()
+            .any(|indices| indices.len() > 2)
+        {
+            return Err("non-manifold edge with more than two coedges".to_owned());
         }
+        cadmpeg_ir::topology::radial_rings::link(&mut self.topology.coedges);
         Ok(())
     }
 }

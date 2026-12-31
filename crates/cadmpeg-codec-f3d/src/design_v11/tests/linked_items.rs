@@ -176,7 +176,7 @@ fn a_linked_scope_without_a_state_follows_an_item_without_one() {
         (DesignFeatureKind::SplitFace, None, None, &[10, 11]),
         (DesignFeatureKind::Extrude, None, Some((3, 4)), &[10]),
         (DesignFeatureKind::Extrude, Some((3, 4)), None, &[10]),
-        (DesignFeatureKind::JointOrigin, None, None, &[10]),
+        (DesignFeatureKind::JointOrigin, None, None, &[10, 11]),
     ] {
         let mut item = stated(kind.clone(), 10, item_states);
         item.linked_scopes = vec![10, 11];

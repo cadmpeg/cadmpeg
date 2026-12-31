@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound;
 
-use cadmpeg_core::text::maybe_halfway_tie_f64;
+use cadmpeg_core::text::plain_if_exact;
 use cadmpeg_ir::codec::taken_names::TakenNames;
 
 use crate::text::grammar::{scan_path_targets, scan_prim_head, STORED};
@@ -172,17 +172,17 @@ impl ChunkedLayer {
     }
 }
 
-pub(super) struct StreamState<'a> {
-    sink: cadmpeg_ir::codec::write::SpoolSink<'a>,
+pub(super) struct StreamState {
+    sink: cadmpeg_ir::hash::spooled::SpoolSink,
     skip_header: usize,
     holds_prims: bool,
     aborted: bool,
 }
 
-impl<'a> StreamState<'a> {
-    pub(super) fn new(spool: &'a dyn cadmpeg_core::decode::Spool, header_len: usize) -> Self {
+impl StreamState {
+    pub(super) fn new(spool: &dyn cadmpeg_core::decode::Spool, header_len: usize) -> Self {
         Self {
-            sink: cadmpeg_ir::codec::write::SpoolSink::new(spool),
+            sink: cadmpeg_ir::hash::spooled::SpoolSink::new(spool),
             skip_header: header_len,
             holds_prims: false,
             aborted: false,
@@ -220,17 +220,13 @@ impl<'a> StreamState<'a> {
         self.aborted = true;
     }
 
-    pub(super) fn finish(self) -> (cadmpeg_ir::hash::digest::Sha256Digest, bool) {
+    pub(super) fn finish(self) -> (cadmpeg_ir::hash::spooled::SpooledPayload, bool) {
         (self.sink.finish(), self.holds_prims)
     }
 }
 
 impl Emitter {
-    pub(super) fn drain_to_stream(
-        &mut self,
-        stream: &mut StreamState<'_>,
-        flush_text_if_large: bool,
-    ) {
+    pub(super) fn drain_to_stream(&mut self, stream: &mut StreamState, flush_text_if_large: bool) {
         if stream.aborted {
             return;
         }
@@ -1234,9 +1230,7 @@ fn push_float<F: FloatFormat>(out: &mut String, value: F) {
         // `zmij` uses plain fixed decimal matching Rust's `Display` except for
         // a trailing ".0" on integers and halfway tie-breaking.
         let mut buf = zmij::Buffer::new();
-        let text = buf.format_finite(value);
-        let plain = text.strip_suffix(".0").unwrap_or(text);
-        if !maybe_halfway_tie_f64(wide, plain) {
+        if let Some(plain) = plain_if_exact(wide, buf.format_finite(value)) {
             out.push_str(plain);
             return;
         }

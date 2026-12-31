@@ -21,10 +21,10 @@ use cadmpeg_ir::design::stated_relation::{
     whole_pair, whole_places, SketchLocus, SketchPlaces, StatedRelation, Statement, StoredOperand,
 };
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
+use cadmpeg_ir::scalar::scalar_close;
 use cadmpeg_ir::scalar::{Angle, Length};
 
 use super::points::Points;
-use crate::design::constraints::scalar_close;
 use crate::design::sketches::{
     CircularStep, SketchAxis, SketchCircularPattern, SketchConstraintDefinition as Kind,
     SketchDistanceMeasurement, SketchNativeOperand, SketchOffsetPair,

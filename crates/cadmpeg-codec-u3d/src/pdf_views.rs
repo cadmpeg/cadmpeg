@@ -16,11 +16,11 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::views::SavedView;
 use cadmpeg_ir::CadIr;
 
+use cadmpeg_pdf::{Pdf3dNodeOverride, Pdf3dView};
+
 use crate::loss::U3dLossCode;
-use crate::pdf::{Pdf3dNodeOverride, Pdf3dView};
 
 /// Minimum absolute determinant required when accepting a PDF `/M` 3x3 linear
 /// block as a valid affine override transform.
@@ -42,25 +42,21 @@ pub(crate) fn apply_pdf_views_and_nodes(
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     for view in views {
-        let camera = view.to_view_camera();
-        let section = view.to_view_section();
-        if camera.is_none() && section.is_none() {
+        let view_id = SavedViewId::mint(format!(
+            "u3d:model:saved-view#pdf-obj-{}-{}",
+            view.object_id.0, view.object_id.1
+        ))
+        .map_err(|error| CodecError::malformed(format_args!("u3d saved view id: {error}")))?;
+        if let Some(mut saved) = view.to_saved_view(view_id) {
+            ctx.charge_entities(1, "U3D PDF saved view")?;
+            // Each model of a PDF has a default view; CADIR admits one home view.
+            saved.home &= !ir.model.saved_views.iter().any(|prior| prior.home);
+            ir.model.saved_views.push(saved);
+        } else {
             losses.push(U3dLossCode::PdfViewIncomplete.note(format!(
                 "PDF /Type /3DView obj {} {} lacks complete camera or cross-section data for neutral SavedView",
                 view.object_id.0, view.object_id.1
             )));
-        } else {
-            let view_id = SavedViewId::mint(format!(
-                "u3d:model:saved-view#pdf-obj-{}-{}",
-                view.object_id.0, view.object_id.1
-            ))
-            .map_err(|error| CodecError::malformed(format_args!("u3d saved view id: {error}")))?;
-            ctx.charge_entities(1, "U3D PDF saved view")?;
-            let mut saved = SavedView::new(view_id, view.is_default);
-            saved.name = view.display_name().map(str::to_owned);
-            saved.camera = camera;
-            saved.section = section;
-            ir.model.saved_views.push(saved);
         }
 
         for (node_idx, node_ov) in view.nodes.iter().enumerate() {

@@ -374,6 +374,9 @@ pub(super) struct Read<'a> {
     spatial_sketches: BTreeSet<&'a SpatialSketchId>,
     spatial_entity_ids: BTreeSet<&'a SpatialSketchEntityId>,
     pub(super) tolerances: cadmpeg_ir::units::Tolerances,
+    /// The Design assets of the documents in the container, in lowercase,
+    /// where each one is known.
+    pub(super) held_assets: Option<&'a BTreeSet<String>>,
 }
 
 pub(super) struct LimitReach {
@@ -900,6 +903,7 @@ impl<'a> Read<'a> {
                 .map(|entity| &entity.id)
                 .collect(),
             tolerances: cadmpeg_ir::units::Tolerances::default(),
+            held_assets: None,
             order: None,
         }
     }
@@ -2052,8 +2056,10 @@ impl<'a> Read<'a> {
             .collect::<Vec<_>>();
         let context = |occurrence: &OccurrenceId| self.context(occurrence, component);
         losses.extend(combine_tools::refusal(feature, operation).or_else(|| {
-            let inserted = self.scope.inserted?;
-            inserted.state((feature, scope), operation, context, &mut picks)
+            match self.scope.inserted {
+                Some(inserted) => inserted.state((feature, scope), operation, context, &mut picks),
+                None => combine_tools::absent(feature, operation, &picks, self.held_assets),
+            }
         }));
         for (pick, tool) in picks.iter_mut().zip(operation.tools.iter()) {
             let entity = scope
@@ -2470,10 +2476,7 @@ impl<'a> Read<'a> {
         axis: &AxisValue,
     ) -> Option<SketchEntityId> {
         let mut lines = self.planar_entities.iter().filter(|entity| {
-            let curve = match &entity.definition {
-                EntityDefinition::Free(curve) => Some(curve),
-                EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-            };
+            let curve = entity.definition.solved_curve();
             entity.sketch == *sketch
                 && curve
                     .filter(|curve| matches!(curve, PlanarCurve::Line { .. }))
@@ -2742,10 +2745,7 @@ impl<'a> Read<'a> {
                     .planar_entities
                     .iter()
                     .find(|entity| &entity.id == entity_id)?;
-                let curve = match &entity.definition {
-                    EntityDefinition::Free(curve) => Some(curve),
-                    EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-                }?;
+                let curve = entity.definition.solved_curve()?;
                 let PlanarCurve::Point(pt2) = curve else {
                     return None;
                 };
@@ -2754,10 +2754,7 @@ impl<'a> Read<'a> {
             }
             PickTarget::SpatialSketchEntity(entity_id) => {
                 let entity = self.spatial_entities_by_id.get(entity_id)?;
-                let curve = match &entity.definition {
-                    EntityDefinition::Free(curve) => Some(curve),
-                    EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-                }?;
+                let curve = entity.definition.solved_curve()?;
                 let SpatialCurve::Point(pt3) = curve else {
                     return None;
                 };
@@ -2787,10 +2784,7 @@ impl<'a> Read<'a> {
                     .planar_entities
                     .iter()
                     .find(|entity| &entity.id == id)?;
-                let curve = match &entity.definition {
-                    EntityDefinition::Free(curve) => Some(curve),
-                    EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-                }?;
+                let curve = entity.definition.solved_curve()?;
                 let PlanarCurve::Line { start, end } = curve else {
                     return None;
                 };

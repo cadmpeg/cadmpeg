@@ -14,6 +14,7 @@
 
 use crate::ids::FormatId;
 use std::fmt;
+use std::sync::{Mutex, PoisonError};
 
 use crate::document::CadIr;
 use crate::native::NativeToken;
@@ -96,16 +97,64 @@ pub enum ContentDigest {
 /// The [`Codec`] wrapper and archive sessions construct this value after stamping the source
 /// classification onto the report and finalizing the IR and source fidelity.
 /// `#[non_exhaustive]` blocks external struct literals so callers cannot skip
-/// finalization. Read through [`Self::ir`] and [`Self::report`]. Consume with
-/// [`Self::into_parts`] to obtain the source fidelity or edit either document.
-#[derive(Debug, Clone, PartialEq)]
+/// finalization. Read through [`Self::ir`] and [`Self::report`]. Change the
+/// document through [`Self::ir_mut`], or consume the value with
+/// [`Self::into_parts`].
+#[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct DecodeResult {
     ir: CadIr,
     report: DecodeReport,
     source_fidelity: SourceFidelity,
-    rendering: Option<crate::document_digest::Rendering>,
-    bounds_clean: bool,
+    /// What the decode found of `ir`, until `ir` changes.
+    unchanged: Option<Unchanged>,
+}
+
+/// What a decode found of the document it returned. It holds until the
+/// document changes, so only the [`DecodeResult`] of that document has it.
+#[derive(Debug, Default)]
+pub(crate) struct Unchanged {
+    /// Whether the document holds no record or value past a bound of §2.5.
+    within_bounds: bool,
+    /// The CADIR file of the document in the spool of the decode's context
+    /// ([`DecodeContext::with_spool`]). It serves one export.
+    rendering: Mutex<Option<crate::document_digest::Rendering>>,
+}
+
+impl Unchanged {
+    pub(crate) const fn within_bounds(&self) -> bool {
+        self.within_bounds
+    }
+
+    /// Takes the CADIR file that the decode wrote of the document: `None`
+    /// without a spool, where an export took it, and where the document holds
+    /// a record or value past a bound of §2.5, which a CADIR write does not
+    /// write as the decode rendered it.
+    pub(crate) fn take_rendering(&self) -> Option<crate::document_digest::Rendering> {
+        self.rendering
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    }
+}
+
+/// The copy has no rendering, which serves one export.
+impl Clone for Unchanged {
+    fn clone(&self) -> Self {
+        Self {
+            within_bounds: self.within_bounds,
+            rendering: Mutex::default(),
+        }
+    }
+}
+
+/// Compares the document, its report and its fidelity.
+impl PartialEq for DecodeResult {
+    fn eq(&self, other: &Self) -> bool {
+        self.ir == other.ir
+            && self.report == other.report
+            && self.source_fidelity == other.source_fidelity
+    }
 }
 
 /// A decode refused by the caller's [`Strictness`], bound to the loss in its
@@ -453,8 +502,7 @@ impl DecodeResult {
             ir,
             report: DecodeReport::from_body(classification, body),
             source_fidelity,
-            rendering: None,
-            bounds_clean: false,
+            unchanged: Some(Unchanged::default()),
         })
     }
 
@@ -564,9 +612,9 @@ impl DecodeResult {
             let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy)?;
             let (digest, mut measured) = match content {
                 ContentDigest::Record => {
-                    let (rendering, measured) =
+                    let (digest, measured) =
                         crate::document_digest::measured_content_digest(&ctx, ir, spool);
-                    (rendering.map(Some), measured)
+                    (digest.map(Some), measured)
                 }
                 ContentDigest::Omit => {
                     let (walked, measured) = crate::document_digest::measured_bounds(&ctx, ir);
@@ -631,15 +679,16 @@ impl DecodeResult {
                     fields.into_iter().collect::<Vec<_>>().join(", ")
                 )));
         }
-        let Some(rendering) = digest.map_err(CodecError::from)? else {
-            self.bounds_clean = measured.records.is_empty() && measured.outside.is_empty();
-            return Ok(());
-        };
-        self.source_fidelity.content_digest = Some(rendering.content_digest());
-        self.bounds_clean = measured.records.is_empty() && measured.outside.is_empty();
-        if spool.is_some() && self.bounds_clean {
-            self.rendering = Some(rendering);
-        }
+        let digest = digest.map_err(CodecError::from)?;
+        let within_bounds = measured.records.is_empty() && measured.outside.is_empty();
+        let rendering = digest.and_then(|(content_digest, rendering)| {
+            self.source_fidelity.content_digest = Some(content_digest);
+            rendering.filter(|_| within_bounds)
+        });
+        self.unchanged = Some(Unchanged {
+            within_bounds,
+            rendering: Mutex::new(rendering),
+        });
         Ok(())
     }
 
@@ -713,6 +762,19 @@ impl DecodeResult {
         &self.ir
     }
 
+    /// Borrow the finalized IR for a change. The document is then no longer
+    /// the one the decode returned: an export of it
+    /// ([`write::EncodeInput::of_decode`]) replays no source file and no
+    /// rendering of the decode without a comparison.
+    pub fn ir_mut(&mut self) -> &mut CadIr {
+        self.unchanged = None;
+        &mut self.ir
+    }
+
+    pub(crate) const fn unchanged(&self) -> Option<&Unchanged> {
+        self.unchanged.as_ref()
+    }
+
     /// Borrow the transfer report.
     pub fn report(&self) -> &DecodeReport {
         &self.report
@@ -721,22 +783,6 @@ impl DecodeResult {
     /// Borrow the decode-time source fidelity.
     pub fn source_fidelity(&self) -> &SourceFidelity {
         &self.source_fidelity
-    }
-
-    /// The rendering of [`Self::ir`] that the decode left in the spool of
-    /// its context ([`DecodeContext::with_spool`]): `None` without a spool,
-    /// and where the document holds a record or value past a bound of §2.5,
-    /// which a CADIR write does not write as the decode rendered it.
-    pub fn rendering(&self) -> Option<&crate::document_digest::Rendering> {
-        self.rendering.as_ref()
-    }
-
-    /// Whether the decode's canonical-bounds walk succeeded with no records or
-    /// outside values past a bound, letting a streaming CADIR write skip a
-    /// duplicate bounds walk on the unchanged document.
-    #[must_use]
-    pub fn bounds_clean(&self) -> bool {
-        self.bounds_clean
     }
 
     /// Consume into IR, report, and source fidelity.

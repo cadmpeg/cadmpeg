@@ -518,12 +518,14 @@ pub(crate) fn decode_evaluations(
         .iter()
         .map(|definition| definition.id.clone())
         .collect();
-    let mut prev_owners: BTreeMap<BodyId, ProductDefinitionId> = BTreeMap::new();
-    for definition in &ir.model.product_definitions {
-        for body in &definition.bodies {
-            prev_owners.insert(body.clone(), definition.id.clone());
-        }
-    }
+    let listed: std::collections::HashMap<_, _> =
+        cadmpeg_ir::products::first_listing(&ir.model.product_definitions, |definition| {
+            &definition.bodies
+        });
+    let mut prev_owners: BTreeMap<BodyId, ProductDefinitionId> = listed
+        .into_iter()
+        .map(|(body, definition)| (body.clone(), definition.id.clone()))
+        .collect();
     let mut prev_names: BTreeMap<EntityRef, NameEntry> = ir.design.names.entries().clone();
     let mut prev_bodies: BTreeMap<BodyId, EmittedBody> = history.final_bodies;
 

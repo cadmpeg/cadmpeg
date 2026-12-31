@@ -8,7 +8,7 @@ use cadmpeg_ir::products::Storage;
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 
-use super::{record_finding, record_missing};
+use super::record_finding;
 
 pub(super) fn check_point_clouds(ir: &CadIr, findings: &mut Vec<Finding>) {
     let model = &ir.model;
@@ -23,18 +23,8 @@ pub(super) fn check_point_clouds(ir: &CadIr, findings: &mut Vec<Finding>) {
     for cloud in &model.point_clouds {
         let id = Some(cloud.id.as_str());
         let definition = &cloud.definition;
-        match definitions.get(definition.as_str()) {
-            None => record_missing(
-                findings,
-                Check::ReferentialIntegrity,
-                cloud.id.as_str(),
-                definition.as_str(),
-                cadmpeg_ir::rule!(
-                    "point_clouds.references-missing-product-definition",
-                    "references missing product definition `{definition}`"
-                ),
-            ),
-            Some(Storage::External(_)) => record_finding(
+        if let Some(Storage::External(_)) = definitions.get(definition.as_str()) {
+            record_finding(
                 findings,
                 Check::ReferentialIntegrity,
                 Severity::Error,
@@ -43,8 +33,7 @@ pub(super) fn check_point_clouds(ir: &CadIr, findings: &mut Vec<Finding>) {
                     "point_clouds.held-external-product-definition",
                     "is held by external product definition `{definition}`"
                 ),
-            ),
-            Some(_) => {}
+            );
         }
         let points = cloud.positions.len();
         if points == 0 {

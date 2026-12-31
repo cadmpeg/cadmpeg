@@ -505,12 +505,14 @@ pub(in super::super) fn transfer_sketches(
                 )
             {
                 losses.push(
-                    crate::loss::CreoLossCode::FeatureSweepProfileInferred.note(format!(
-                        "Circle {external_id} of feature definition {} is taken as the sweep \
+                    crate::loss::CreoLossCode::FeatureSweepProfileInferred
+                        .note(format!(
+                            "Circle {external_id} of feature definition {} is taken as the sweep \
                          profile because it is the only source of the sweep table that the \
                          section holds",
-                        definition.identity.id()
-                    )),
+                            definition.identity.id()
+                        ))
+                        .with_entity(sketch_id.as_str()),
                 );
             }
         }

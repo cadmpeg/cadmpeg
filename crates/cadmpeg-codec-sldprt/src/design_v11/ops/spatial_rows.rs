@@ -137,10 +137,7 @@ fn agrees(sketch: &Restated, code: u32, statement: &Statement<Spatial>, own: boo
             return None;
         };
         let entity = sketch.entities.iter().find(|entity| &entity.id == id)?;
-        match &entity.definition {
-            EntityDefinition::Free(curve) => Some(curve),
-            EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-        }
+        entity.definition.solved_curve()
     };
     let shape = |operand: &Operand<Spatial>| Shape::of_spatial(stored(operand)?);
     let track = |operand: &Operand<Spatial>| Track::of_spatial(stored(operand)?);

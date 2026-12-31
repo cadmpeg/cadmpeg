@@ -32,7 +32,7 @@ use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::regions::Arrangement;
 use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks};
+use cadmpeg_ir::design::selection::{Anchor, Picks};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::queries::configured::ConfiguredFeature;
 use cadmpeg_ir::queries::state_view::CurrentResult;
@@ -47,7 +47,6 @@ use cadmpeg_lower::lowering::lowering_report;
 
 use super::extrude::{Extrusion, DEPTH_NAME};
 use super::Feature;
-use crate::design_v11::profile_check;
 use crate::loss::SldprtLossCode;
 use crate::stored::IR_TO_NATIVE;
 use crate::writer::write_prepare::GENERATED_NAME;
@@ -443,10 +442,15 @@ impl<'a> Step<'a> {
 
     fn suppressed(&self, ir: &CadIr) -> Option<bool> {
         self.state.suppressed.or_else(|| {
+            if self.feature.suppressed.is_none() {
+                return Some(false);
+            }
             self.feature
-                .suppressed
-                .as_ref()
-                .map_or(Some(false), |own| ir.dimension_value(own).ok().flatten())
+                .suppressed_under([], |parameter| {
+                    ir.dimension_value(&Value::Parameter(parameter.clone()))
+                })
+                .ok()
+                .flatten()
         })
     }
 
@@ -468,7 +472,7 @@ impl<'a> Step<'a> {
     }
 
     fn is_stateless(&self, ir: &CadIr) -> bool {
-        self.suppressed(ir) == Some(true) || self.definition().operation.cannot_change_state()
+        self.definition().stateless_where(self.suppressed(ir))
     }
 }
 
@@ -653,14 +657,8 @@ fn whole_sketch<'s, 'a>(
     let closed = written.closed.as_ref().ok_or_else(|| {
         format!("the curves of sketch {sketch} are not closed chains that touch nothing")
     })?;
-    let mut picked =
-        closed.taken_as_alternate(&extrude.profile, written.definition, extrude.loops)?;
-    let mut whole =
-        profile_check::taken(closed, std::iter::once(PickTarget::Sketch(sketch.clone())))
-            .ok_or("its sketch has no regions")?;
-    picked.sort_unstable();
-    whole.sort_unstable();
-    if picked != whole {
+    let picked = closed.taken_as_alternate(&extrude.profile, written.definition, extrude.loops)?;
+    if !closed.takes_whole(&picked, LoopNesting::Alternate)? {
         return Err("it extrudes a part of its sketch's regions".into());
     }
     Ok(written)
