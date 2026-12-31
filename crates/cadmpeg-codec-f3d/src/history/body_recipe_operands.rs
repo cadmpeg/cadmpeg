@@ -11,6 +11,7 @@ use super::brep_source::{active_brep_face_matches_source, historical_brep_source
 use super::face_boundaries::face_changes_across_state_chain;
 use super::{finalized_documents, projection_was_finalized, selection};
 use crate::loss::F3dLossCode;
+use cadmpeg_core::collections::insert_agreeing;
 use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::decode::extend_unique;
 use cadmpeg_core::parallelism::Schedule;
@@ -479,21 +480,17 @@ impl<'h> LastBodyLinks<'h> {
                         body: link.body,
                         length_assumed: link.length_assumed,
                     };
-                    out.bodies
-                        .entry((
-                            history_index,
-                            link.design_id.as_str(),
-                            link.design_reference,
-                        ))
-                        .and_modify(|held| {
-                            *held = held.filter(|held| held.body == found.body).map(|held| {
-                                LinkedBody {
-                                    length_assumed: held.length_assumed || found.length_assumed,
-                                    ..held
-                                }
-                            });
-                        })
-                        .or_insert(Some(found));
+                    let key = (
+                        history_index,
+                        link.design_id.as_str(),
+                        link.design_reference,
+                    );
+                    insert_agreeing(&mut out.bodies, key, found, |held, next| {
+                        held.body == next.body
+                    });
+                    if let Some(Some(held)) = out.bodies.get_mut(&key) {
+                        held.length_assumed |= link.length_assumed;
+                    }
                 }
             }
         }

@@ -1,6 +1,7 @@
 mod binding;
 mod circle;
 mod evidence;
+mod offset_support;
 mod point_table;
 mod population_merge;
 mod topology_bounds;

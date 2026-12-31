@@ -174,6 +174,7 @@ impl Owner {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Host {
     Hole(FeatureId),
+    Item(FeatureId),
     Joint {
         feature: FeatureId,
         created_together: bool,
@@ -183,7 +184,7 @@ pub(crate) enum Host {
 impl Host {
     pub(crate) fn feature(&self) -> &FeatureId {
         match self {
-            Self::Hole(feature) | Self::Joint { feature, .. } => feature,
+            Self::Hole(feature) | Self::Item(feature) | Self::Joint { feature, .. } => feature,
         }
     }
 }
@@ -261,6 +262,13 @@ pub(crate) fn read(inputs: &Inputs<'_>, losses: &mut Vec<LossNote>) -> Vec<Param
     for (&(stream, envelope), &origin) in &inputs.ordinals.datum_envelopes {
         if let Some(feature) = features.get(&(stream, origin)).cloned() {
             features.entry((stream, envelope)).or_insert(feature);
+        }
+    }
+    let mut item_hosts = HashMap::new();
+    for (&(stream, operation), &item) in &inputs.ordinals.operations {
+        if let Some(feature) = features.get(&(stream, operation)).cloned() {
+            item_hosts.insert((stream, item), Host::Item(feature.clone()));
+            features.insert((stream, item), feature);
         }
     }
     let hole_threads = hole_threads(inputs.scopes);
@@ -352,6 +360,12 @@ pub(crate) fn read(inputs: &Inputs<'_>, losses: &mut Vec<LossNote>) -> Vec<Param
                         feature: joint.clone(),
                         created_together: created_together.contains(joint_key),
                     })
+                })
+                .or_else(|| {
+                    let owner = owner_record?;
+                    item_hosts
+                        .get(&(stream, owner.scope_record_index()))
+                        .cloned()
                 });
             let scopeless = owner_record.is_some_and(DesignParameterOwner::is_unscoped);
             let owner = match (record.owner_record_index(), bound) {

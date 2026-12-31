@@ -176,6 +176,7 @@ fn a_conflicting_stored_size_clears_the_measured_size_before_coverage() {
         codes(&losses),
         [CreoLossCode::FeatureBlendSizeUnresolved.kind()]
     );
+    assert_eq!(losses[0].entity.as_deref(), Some("creo:model:feature#7"));
     assert_eq!(
         counts(
             &scan,
@@ -197,6 +198,7 @@ fn a_conflicting_stored_size_clears_the_measured_size_before_coverage() {
         codes(&losses),
         [CreoLossCode::FeatureBlendSizeUnresolved.kind()]
     );
+    assert_eq!(losses[0].entity.as_deref(), Some("creo:model:feature#7"));
 }
 
 #[test]
@@ -237,6 +239,7 @@ fn stored_reference_walk_uses_normalized_nd_section_names() {
         codes(&losses),
         [CreoLossCode::FeatureBlendEdgesUnresolved.kind()]
     );
+    assert_eq!(losses[0].entity.as_deref(), Some("creo:model:feature#7"));
 }
 
 const BOUNDARIES: &[u8] = b"\xe0\x00contours\0\xf8\x02\xf7\x44\xfb\xe2\
@@ -300,6 +303,7 @@ fn contradictory_boundaries_keep_the_stored_input_edge_and_charge_a_conflict() {
         codes(&losses),
         [CreoLossCode::FeatureBlendEdgesConflict.kind()]
     );
+    assert_eq!(losses[0].entity.as_deref(), Some("creo:model:feature#7"));
     let (records, losses) = settled(&blend_scan(Some(13), b""), false);
     assert_eq!(parts(&records).0, &named(13));
     assert!(losses.is_empty());
@@ -319,5 +323,6 @@ fn no_readable_source_clears_the_old_selection_and_charges_unresolved() {
             codes(&losses),
             [CreoLossCode::FeatureBlendEdgesUnresolved.kind()]
         );
+        assert_eq!(losses[0].entity.as_deref(), Some("creo:model:feature#7"));
     }
 }

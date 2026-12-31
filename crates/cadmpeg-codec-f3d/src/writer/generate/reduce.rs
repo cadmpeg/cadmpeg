@@ -22,6 +22,7 @@
 
 use cadmpeg_ir::brep::procedural_carriers;
 use cadmpeg_ir::index::records::TopologyRecords;
+use cadmpeg_ir::topology::owners::curves_of_edges;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
@@ -2340,14 +2341,7 @@ fn unwritable_faces(ir: &CadIr) -> BTreeMap<String, Vec<(String, String)>> {
     if surfaces.is_empty() && curves.is_empty() {
         return BTreeMap::new();
     }
-    let edge_curves = geometry
-        .edges
-        .iter()
-        .filter_map(|edge| {
-            let curve = edge.curve()?.as_str();
-            curves.contains(curve).then_some((edge.id.as_str(), curve))
-        })
-        .collect::<HashMap<_, _>>();
+    let edge_curves = curves_of_edges(&geometry.edges);
     let records = TopologyRecords::new(geometry);
     let owners = geometry.body_owners();
     let mut written = HashSet::new();
@@ -2363,14 +2357,11 @@ fn unwritable_faces(ir: &CadIr) -> BTreeMap<String, Vec<(String, String)>> {
                 .stated()
                 .filter_map(|id| records.loops(id.as_str()))
                 .flat_map(cadmpeg_ir::topology::Loop::coedges)
-                .filter_map(|coedge| {
-                    records
-                        .coedges(coedge.as_str())
-                        .map(|coedge| coedge.edge.as_str())
-                })
+                .filter_map(|coedge| records.coedges(coedge.as_str()).map(|coedge| &coedge.edge))
                 .find_map(|edge| {
                     edge_curves
                         .get(edge)
+                        .filter(|curve| curves.contains(curve.as_str()))
                         .map(|curve| format!("edge {edge} on curve {curve}"))
                 })
         };

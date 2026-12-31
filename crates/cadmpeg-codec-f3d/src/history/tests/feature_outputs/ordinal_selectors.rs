@@ -58,7 +58,7 @@ fn a_history_only_binding_of_an_ordinal_body_map_selects_by_ordinal() {
                     results: None,
                     history_bindings: Some(vec![&binding]),
                 }],
-                released: Vec::new(),
+                named: std::collections::HashMap::new(),
             },
             &mut [],
             &bodies,

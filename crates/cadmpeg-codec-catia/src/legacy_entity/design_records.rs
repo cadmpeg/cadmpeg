@@ -236,6 +236,8 @@ impl<'a> DesignRecord<'a> {
 pub(crate) struct DesignRecords<'a> {
     pub(crate) records: Vec<DesignRecord<'a>>,
     pub(crate) resolved: bool,
+    /// Records whose object record has no reading.
+    pub(crate) unread_objects: usize,
 }
 
 impl DesignRecords<'_> {
@@ -359,8 +361,8 @@ pub(crate) fn read<'a>(data: &'a [u8], run: &LegacyEntityRun) -> DesignRecords<'
     let resolved = table.resolved;
     if resolved {
         let stored =
-            object_records::read(data, run.catalog_offset, &form, &mut table, types, &records)
-                .unwrap_or_default();
+            object_records::read(data, run.catalog_offset, &form, &mut table, types, &records);
+        let stored = stored.unwrap_or_default();
         for (record, object) in records.iter_mut().skip(1).zip(stored.objects) {
             record.object = Some(object);
         }
@@ -368,7 +370,19 @@ pub(crate) fn read<'a>(data: &'a [u8], run: &LegacyEntityRun) -> DesignRecords<'
             record.display = display;
         }
     }
-    let mut design = DesignRecords { records, resolved };
+    // Every identity after the first has an object record. One is unread when the
+    // table is unresolved, when the schema program is not read, or when the reading
+    // stops before it.
+    let unread_objects = records
+        .iter()
+        .skip(1)
+        .filter(|record| record.object.is_none())
+        .count();
+    let mut design = DesignRecords {
+        records,
+        resolved,
+        unread_objects,
+    };
     if !design.resolved {
         design.forget_entries();
     }

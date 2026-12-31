@@ -4,6 +4,7 @@
 use std::fmt::Display;
 
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::{ContainerId, ParameterId};
 use cadmpeg_ir::ids::{Identity, IdentityComponent, IdentityError};
 
 pub(crate) fn scoped_id<T>(
@@ -32,4 +33,14 @@ pub(crate) fn neutral_history_id(
         .ok_or_else(|| CodecError::malformed("CATIA history identity has no scope"))?;
     let derived = format!("{format}:{scope}:{}#{key}", kind.as_str());
     Identity::new(derived).map_err(CodecError::malformed)
+}
+
+pub(crate) fn neutral_parameter_id(native_id: &str) -> Result<ParameterId, CodecError> {
+    neutral_history_id(native_id, &cadmpeg_ir::identity_component!("parameter"))
+        .map(ParameterId::from)
+}
+
+pub(crate) fn neutral_container_id(native_id: &str) -> Result<ContainerId, CodecError> {
+    neutral_history_id(native_id, &cadmpeg_ir::identity_component!("container"))
+        .map(ContainerId::from)
 }

@@ -4080,6 +4080,7 @@
             "namespace": "creo"
           }
         },
+        "entity": "creo:model:feature#4",
         "message": "Recognized non-sweep features retain incomplete required construction operands: creo:model:feature#4",
         "severity": "warning"
       },
@@ -4092,6 +4093,7 @@
             "namespace": "creo"
           }
         },
+        "entity": "creo:model:feature#4",
         "message": "Blend creo:model:feature#4 has neither readable input references nor a complete boundary comparison that names replaced edges; its input edges are unread",
         "severity": "warning"
       }

@@ -7,6 +7,7 @@ use super::{
     base, node_type, positive, read_definition, AssumedFieldLists, AssumedSchema, BaseVersion,
     BorrowedField, DataType, SchemaBase, SchemaField, SchemaPlan,
 };
+use crate::xmt::past_escape;
 use crate::xmt::NonNullXmt;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
@@ -402,45 +403,6 @@ fn has_base_layout(version: BaseVersion, record: &PrimaryRecord) -> bool {
             })
 }
 
-const MESH_BODY_FIELDS: [&str; 36] = [
-    "highest_node_id",
-    "attributes_features",
-    "attribute_chains",
-    "lattice",
-    "surface",
-    "curve",
-    "point",
-    "mesh",
-    "polyline",
-    "key",
-    "res_size",
-    "res_linear",
-    "ref_instance",
-    "next",
-    "previous",
-    "state",
-    "owner",
-    "body_type",
-    "nom_geom_state",
-    "shell",
-    "boundary_lattice",
-    "boundary_surface",
-    "boundary_curve",
-    "boundary_point",
-    "boundary_mesh",
-    "boundary_polyline",
-    "region",
-    "edge",
-    "vertex",
-    "index_map_offset",
-    "index_map",
-    "node_id_index_map",
-    "schema_embedding_map",
-    "child",
-    "lowest_node_id",
-    "mesh_offset_data",
-];
-
 fn has_mesh_body_layout(version: BaseVersion, record: &PrimaryRecord) -> bool {
     let kind = record.definition.kind;
     if kind != node_type::BODY {
@@ -456,16 +418,17 @@ fn has_mesh_body_layout(version: BaseVersion, record: &PrimaryRecord) -> bool {
     if (boundary_lattice && !lattice) || (lattice && !mesh_offset_data) {
         return false;
     }
-    let expected = MESH_BODY_FIELDS.iter().filter(|name| match **name {
+    // A mesh body has the schema-35001 BODY, less what it does not declare.
+    let expected = base::v35001::BODY.iter().filter(|field| match field.name {
         "lattice" => lattice,
         "boundary_lattice" => boundary_lattice,
         "mesh_offset_data" => mesh_offset_data,
         _ => true,
     });
     fields.len() == expected.clone().count()
-        && fields.iter().zip(expected).all(|(actual, name)| {
-            actual.name.as_str() == *name
-                && match base.iter().find(|field| field.name == *name) {
+        && fields.iter().zip(expected).all(|(actual, mesh)| {
+            actual.name.as_str() == mesh.name
+                && match base.iter().find(|field| field.name == mesh.name) {
                     Some(base) => {
                         actual.data_type == base.data_type
                             && keeps_pointer_role(kind, actual, base)
@@ -473,11 +436,9 @@ fn has_mesh_body_layout(version: BaseVersion, record: &PrimaryRecord) -> bool {
                             && actual.transmit == base.transmit
                     }
                     None => {
-                        let data_type = match *name {
-                            "index_map_offset" | "lowest_node_id" => DataType::Integer,
-                            _ => DataType::Pointer,
-                        };
-                        actual.data_type == data_type && actual.n_elements == 0 && actual.transmit
+                        actual.data_type == mesh.data_type
+                            && actual.n_elements == 0
+                            && actual.transmit
                     }
                 }
         })
@@ -870,11 +831,9 @@ fn skip_repeated_marker(
     {
         return true;
     }
-    let at = view.position();
-    match view.u8() {
-        Some(0xff) => true,
-        _ => view.seek(at).is_some(),
-    }
+    let mut next = *view;
+    let escape = next.take(1).and_then(|byte| past_escape(byte, 0));
+    view.skip(escape.unwrap_or(0)).is_some()
 }
 
 /// Consume one transmitted field's bytes.

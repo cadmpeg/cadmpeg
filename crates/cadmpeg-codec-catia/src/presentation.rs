@@ -24,6 +24,7 @@ use crate::native::feature_tree::{part_root, CatiaFeatureContainer};
 use crate::native::material::{
     stored_name, Described, StoredDensity, StoredName, StoredRendering, MATERIAL_FIELD,
 };
+use crate::native::named_records::graph_catalogs;
 use crate::native::{CatiaCatalog, CatiaNative};
 use crate::object_graph::ModelingGraphScope;
 
@@ -53,11 +54,9 @@ impl<'n> Part<'n> {
             (_, Some(root)) => root.object_graph.as_str(),
             (_, None) => return None,
         };
-        let catalog = native
-            .object_graphs
-            .iter()
-            .find(|candidate| candidate.id == graph)
-            .and_then(|graph| graph.catalog.as_ref());
+        let catalog = graph_catalogs(&native.catalogs, &native.object_graphs)
+            .get(graph)
+            .copied();
         let containers = native
             .feature_containers
             .iter()
@@ -71,10 +70,7 @@ impl<'n> Part<'n> {
             }
         }
         Some(Self {
-            catalog: native
-                .catalogs
-                .iter()
-                .find(|candidate| Some(&candidate.id) == catalog),
+            catalog,
             entities: native
                 .entity_records
                 .iter()

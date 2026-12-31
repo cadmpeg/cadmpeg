@@ -1620,7 +1620,11 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
     crate::history::history_bodies::derived_base_snapshots(
         ctx,
         scan,
-        &mut design.design_parameter_scopes,
+        &mut design
+            .design_parameter_scopes
+            .iter_mut()
+            .filter(|scope| timeline_scopes.contains(&scope.id))
+            .collect::<Vec<_>>(),
         &design.asm_histories,
         &history_archive_keys,
         &prereqs.design_body_bindings,
@@ -2443,12 +2447,6 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
     for scope in &mut design.design_parameter_scopes {
         (scope.output_bodies, scope.unbound_outputs) = bound_outputs.made.of(&scope.id).published();
         scope.history_inferred = scope_histories.is_inferred(&scope.id);
-        if timeline_scopes.contains(&scope.id) {
-            continue;
-        }
-        if let Some(source) = &mut scope.derived_base_source {
-            source.snapshot = None;
-        }
     }
     selected.state(
         &mut design.design_parameter_scopes,

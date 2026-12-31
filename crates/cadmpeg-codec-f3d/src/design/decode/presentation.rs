@@ -2,6 +2,7 @@
 //! Parse typed Design body-presentation and browser-node records.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::text::is_decimal_digits;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
@@ -1136,16 +1137,11 @@ pub(crate) fn collect_body_presentation_names(
         if !is_custom_body_name(name) {
             continue;
         }
-        match stream_entity_names.entry((stream.to_owned(), presentation.entity_suffix)) {
-            std::collections::btree_map::Entry::Vacant(v) => {
-                v.insert(Some(name.to_string()));
-            }
-            std::collections::btree_map::Entry::Occupied(mut o) => {
-                if o.get().as_deref() != Some(name) {
-                    o.insert(None);
-                }
-            }
-        }
+        insert_consistent(
+            stream_entity_names,
+            (stream.to_owned(), presentation.entity_suffix),
+            name.to_string(),
+        );
     }
 }
 
