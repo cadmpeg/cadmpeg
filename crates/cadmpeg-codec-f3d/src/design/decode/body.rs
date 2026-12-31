@@ -19,7 +19,7 @@ use crate::metastream::next_indexed_record_offset;
 use cadmpeg_asm::brep::records::BodyNativeKey;
 use cadmpeg_core::decode::{bounded_len, index_from_u32, u64_from_index, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_f3d_native::bytes::take_reference;
+use cadmpeg_f3d_native::bytes::{take_reference, typed_local_reference, TYPED_LOCAL_REFERENCE_LEN};
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::{
@@ -81,15 +81,7 @@ pub(crate) fn decode_body_members(
         let mut decoded = Vec::new();
         for _ in 0..count {
             let cursor = view.position();
-            if view.u8() != Some(1) {
-                decoded.clear();
-                break;
-            }
-            let Some(entity_suffix) = view.u64_le() else {
-                decoded.clear();
-                break;
-            };
-            let Some(flags) = view.u16_le() else {
+            let Some((entity_suffix, flags)) = body_member(bytes, &mut view) else {
                 decoded.clear();
                 break;
             };
@@ -113,6 +105,18 @@ pub(crate) fn decode_body_members(
         }
     }
     Ok(out)
+}
+
+/// The entity suffix and the closing word of the member at the position of
+/// `view`, which is a local reference with or without an inline type GUID.
+fn body_member(bytes: &[u8], view: &mut View<'_>) -> Option<(u64, u16)> {
+    let start = view.position();
+    if let Some((target, _)) = typed_local_reference(bytes, start) {
+        view.seek(start.checked_add(TYPED_LOCAL_REFERENCE_LEN)?)?;
+        return Some((u64::from(target), 0));
+    }
+    (view.u8()? == 1).then_some(())?;
+    Some((view.u64_le()?, view.u16_le()?))
 }
 
 pub(crate) fn decode_body_bounds(
@@ -2006,6 +2010,24 @@ mod tests {
                 members[0].id(),
                 &cadmpeg_f3d_native::ids::native_design_body_member_id(ENTRY, member_offset)
             );
+        });
+        let mut typed = bulk[..member_offset - 4].to_vec();
+        typed.extend_from_slice(&2_u32.to_le_bytes());
+        for target in [9_u32, 12] {
+            crate::test_support::typed_reference_scopes::typed_reference(&mut typed, target);
+        }
+        typed.push(0);
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        write_synthetic_manifests(&mut zip, stored);
+        zip.start_file(ENTRY, stored).unwrap();
+        zip.write_all(&typed).unwrap();
+        let archive = zip.finish().unwrap().into_inner();
+        with_scan(&archive, |scan| {
+            let mut losses = Vec::new();
+            let members = super::decode_body_members(scan, &mut losses).unwrap();
+            assert!(losses.is_empty());
+            let suffixes = members.iter().map(|member| member.entity_suffix);
+            assert_eq!(suffixes.collect::<Vec<_>>(), [9, 12]);
         });
         let mut bad = bulk;
         bad[member_offset] = 9;

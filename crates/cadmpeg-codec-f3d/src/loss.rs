@@ -1034,6 +1034,7 @@ pub(crate) enum F3dLossCode {
     BodyMapSelectorsOrdinalAssumed,
     BodyLinkLengthAssumed,
     PersistentSubentityTagUnreadable,
+    PersistentSubentityTagUnnamed,
     BodyMembersUnreadable,
     SolvedRecordUntyped,
     MaterialNotTransferred,
@@ -2303,6 +2304,7 @@ impl F3dLossCode {
             Self::PersistentSubentityTagUnreadable => {
                 "geometry.persistent-subentity-tag-unreadable"
             }
+            Self::PersistentSubentityTagUnnamed => "geometry.persistent-subentity-tag-unnamed",
             Self::BodyMembersUnreadable => "design.body-members-unreadable",
             Self::SolvedRecordUntyped => "geometry.solved-record-untyped",
             Self::MaterialNotTransferred => "material.not-transferred",
@@ -2464,6 +2466,7 @@ impl F3dLossCode {
             Self::SettingsLengthUnitPrefixAssumed => Severity::Warning,
             Self::SceneOverrideAmbiguous
             | Self::SceneOverrideUnbound
+            | Self::PersistentSubentityTagUnnamed
             | Self::SceneOverrideDocumentUnread => Severity::Info,
             Self::ScopeOutputOwnerMismatch | Self::ScopeSketchOwnerMismatch => Severity::Warning,
             Self::WriterAppearancePropertiesOmitted => Severity::Warning,
@@ -3248,6 +3251,7 @@ impl F3dLossCode {
             | Self::BodyMapSelectorsOrdinalAssumed
             | Self::BodyLinkLengthAssumed
             | Self::PersistentSubentityTagUnreadable
+            | Self::PersistentSubentityTagUnnamed
             | Self::BodyMembersUnreadable
             | Self::SolvedRecordUntyped
             | Self::MaterialNotTransferred
@@ -4207,6 +4211,7 @@ impl F3dLossCode {
             | Self::BodyMapSelectorsOrdinalAssumed
             | Self::BodyLinkLengthAssumed
             | Self::PersistentSubentityTagUnreadable
+            | Self::PersistentSubentityTagUnnamed
             | Self::BodyMembersUnreadable
             | Self::SketchRegionBodyOmitted
             | Self::SketchCurveRegionBoundary
