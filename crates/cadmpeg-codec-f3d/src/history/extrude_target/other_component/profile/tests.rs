@@ -6,12 +6,16 @@ use super::super::tests::{
 use super::super::{Inputs, LimitFaces, Withdrawn};
 use super::bind;
 use crate::design::decode::operands::limit_places::LimitPlaces;
+use crate::design::decode::operands::lost_references::LostReferences;
 use crate::design::extrude_travel::{TravelEnd, TravelSides};
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::history::extrude_target::cached_profile::withdraw;
 use crate::loss::F3dLossCode;
 use crate::test_support::extrusion::{extrusion, travel};
 use crate::test_support::history::{authored_timeline, bounded_face_member, operand_group_wire};
+use crate::test_support::lost_reference_records::lost_selection;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
@@ -24,18 +28,20 @@ const PROFILE: u64 = 0x41 << 32;
 /// the group and its first member are gone.
 fn run(operands: &[DesignFaceOperand], order: [u32; 2]) -> (LimitFaces, bool) {
     let native = PlanarProfileRef::Native(GROUP.into());
-    let (faces, settled, _, _) = run_from(native, operands, order, false);
+    let (faces, settled, _, _) =
+        run_from(native, operands, order, false, &LostReferences::default());
     (faces, settled)
 }
 
 /// As [`run`], for an Extrude that holds `profile`, with the profile and the
 /// operands that it leaves. With `second_group` the Extrude has a further profile
-/// group, which has no places.
+/// group, which has no places. The faces of the selections in `lost` go first.
 fn run_from(
     profile: PlanarProfileRef,
     operands: &[DesignFaceOperand],
     order: [u32; 2],
     second_group: bool,
+    lost: &LostReferences,
 ) -> (LimitFaces, bool, ProfileRef, Vec<DesignFaceOperand>) {
     let mut operands = operands.to_vec();
     let extrude = source_scope(EXTRUDE_RECORD, 2);
@@ -78,6 +84,13 @@ fn run_from(
     let others = [note(&format!("{GROUP}1")), note(&format!("{member}1"))];
     let mut losses = vec![note(GROUP), note(&member)];
     losses.extend(others.clone());
+    withdraw(
+        std::slice::from_mut(&mut extrusion),
+        &mut operands,
+        &groups,
+        lost,
+        &mut losses,
+    );
     let faces = bind(
         std::slice::from_mut(&mut extrusion),
         &mut operands,
@@ -138,7 +151,13 @@ fn a_face_of_the_other_component_replaces_one_of_the_history_of_the_extrude() {
         operand.resolved_face_slots = vec![500];
         operand.resolved_active_face = None;
         let own = PlanarProfileRef::historical_faces(1, vec![500], vec![GROUP.into()]).unwrap();
-        let (faces, settled, profile, operands) = run_from(own.clone(), &[operand], order, false);
+        let (faces, settled, profile, operands) = run_from(
+            own.clone(),
+            &[operand],
+            order,
+            false,
+            &LostReferences::default(),
+        );
         assert_eq!((faces.len(), settled), (usize::from(replaced), replaced));
         assert_eq!(operands[0].resolved_face_slots.is_empty(), replaced);
         let native = PlanarProfileRef::Native(GROUP.into());
@@ -148,9 +167,37 @@ fn a_face_of_the_other_component_replaces_one_of_the_history_of_the_extrude() {
 }
 
 #[test]
+fn a_member_that_uses_cached_geometry_keeps_its_face_of_the_other_component() {
+    for (order, named) in [(AUTHORED, 1), ([EXTRUDE_RECORD, SOURCE_RECORD], 0)] {
+        let mut operand = operand();
+        operand.resolved_face_slots = vec![500];
+        operand.resolved_active_face = None;
+        let stream = native_stream(&operand.id).unwrap();
+        let lost = lost_selection(
+            stream,
+            operand.record_index(),
+            "ENTITY_REFERENCE_LOST_USE_CACHE",
+        );
+        let own = PlanarProfileRef::historical_faces(1, vec![500], vec![GROUP.into()]).unwrap();
+        let (faces, settled, profile, operands) = run_from(own, &[operand], order, false, &lost);
+        let slots = faces.iter().map(|(_, face)| face.face.slot);
+        assert_eq!(slots.collect::<Vec<_>>(), vec![100; named]);
+        assert!(settled && operands[0].resolved_face_slots.is_empty());
+        let native = PlanarProfileRef::Native(GROUP.into());
+        assert_eq!(profile, ProfileRef::Planar(native));
+    }
+}
+
+#[test]
 fn a_profile_group_beside_another_one_stays_as_it_is() {
     let native = PlanarProfileRef::Native(GROUP.into());
-    let (faces, settled, _, operands) = run_from(native, &[operand()], AUTHORED, true);
+    let (faces, settled, _, operands) = run_from(
+        native,
+        &[operand()],
+        AUTHORED,
+        true,
+        &LostReferences::default(),
+    );
     assert!(faces.is_empty() && !settled, "{faces:?}");
     assert_eq!(operands, [operand()]);
 }
