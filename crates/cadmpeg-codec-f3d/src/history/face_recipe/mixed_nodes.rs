@@ -182,7 +182,7 @@ fn side_sequence<'w>(
     words: &'w [i32],
     count: usize,
     min_faces: u32,
-) -> Result<Option<(Vec<ParsedSide>, &'w [i32])>, BudgetExhausted> {
+) -> Result<Option<ParsedSideSeq<'w>>, BudgetExhausted> {
     let mut sides = Vec::new();
     let mut rest = words;
     for _ in 0..count {
