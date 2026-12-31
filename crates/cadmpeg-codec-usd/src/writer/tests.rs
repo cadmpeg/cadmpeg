@@ -1819,14 +1819,17 @@ fn a_rootless_assembly_writes_the_occurrences_of_its_top_definition() {
     let mut top = ProductDefinition::new(top_id, Storage::Embedded);
     top.occurrences = vec![occurrence.clone()];
     ir.model.product_definitions = vec![part, top];
-    ir.model.occurrences = vec![Occurrence::new(
+    let mut placed = Occurrence::new(
         occurrence.clone(),
         part_id,
         Some(cadmpeg_ir::transform::Transform::identity()),
-    )];
+    );
+    placed.name = Some("Placed".to_owned());
+    ir.model.occurrences = vec![placed];
     ir.finalize();
 
-    let (_, report) = encode(&ir);
+    let (text, report) = encode(&ir);
+    assert!(text.contains("def Xform \"Placed\""), "{text}");
     assert!(
         !report
             .losses
