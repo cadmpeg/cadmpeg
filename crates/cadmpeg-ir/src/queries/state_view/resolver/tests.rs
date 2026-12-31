@@ -882,6 +882,18 @@ fn composing_from_the_parent_alone_equals_the_shared_session() {
         bodies[bodies.len() - 2..],
         [body(20, Some("again")), body(42, Some("twice"))]
     );
+
+    // Only a session that keeps nothing goes the direct way, and the two ways look up a
+    // different number of identities.
+    let first = alone.resolve(&id("evaluation", 1), &limits).unwrap();
+    let hashed = |kept: usize| {
+        let mut session = ir.evaluation_resolver().with_max_cached_states(kept);
+        session
+            .resolve_with_parent(&id("evaluation", 1), &first, &id("evaluation", 2), &limits)
+            .unwrap();
+        session.stats().hashed_identities
+    };
+    assert_ne!(hashed(0), hashed(1));
 }
 
 /// The cases a comparison of states hides or a delta alone does not reach: a restated record

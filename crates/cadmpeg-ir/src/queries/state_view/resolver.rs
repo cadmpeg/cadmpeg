@@ -444,7 +444,7 @@ impl SharedState {
 }
 
 /// `parent` with `delta` applied, for a session that keeps no state: with nobody to share the
-/// records with, the parent's are copied once and no index of the whole state is built.
+/// records with, the parent's are copied once and no arena is indexed.
 fn composed_state(parent: &ResolvedState, delta: &StateDelta, stats: &mut ResolverStats) -> State {
     fn mapped<K: Ord + Clone, V: Clone>(
         base: &BTreeMap<K, V>,
