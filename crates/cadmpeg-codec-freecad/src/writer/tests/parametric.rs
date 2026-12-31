@@ -1016,6 +1016,33 @@ fn every_level_maps_to_one_level_only_for_a_single_profile_loop() {
     expect_bodies_without_history(&ir);
 }
 
+/// Lets the pocket of `ir` cut the region inside `outer` and outside `holes`.
+fn cut_region(ir: &mut cadmpeg_ir::CadIr, outer: BoundaryUse, holes: Vec<Vec<BoundaryUse>>) {
+    design::extrude(ir, "Pocket").profile = design::picked(PickTarget::SketchRegion {
+        sketch: design::sketch_id("Sketch001"),
+        region: SketchRegion {
+            outer: vec![outer],
+            holes,
+            ..SketchRegion::new()
+        },
+    });
+}
+
+#[test]
+fn a_pocket_cuts_a_region_with_a_hole() {
+    let mut ring = authored_design(false);
+    append_annulus(&mut ring, 0.0);
+    let whole = |id: &str| BoundaryUse::whole(design::entity_id(id));
+    cut_region(
+        &mut ring,
+        whole("Sketch001-0"),
+        vec![vec![whole("Sketch001-inner")]],
+    );
+    let xml = xml_text(&encoded(&ring));
+    assert!(xml.contains("PartDesign::Pocket"), "{xml}");
+    assert_eq!(xml.matches("Part::GeomCircle").count(), 2, "{xml}");
+}
+
 #[test]
 fn bodies_are_written_without_each_unsupported_history() {
     let base = authored_design(false);
@@ -1093,31 +1120,13 @@ fn bodies_are_written_without_each_unsupported_history() {
         expect_bodies_without_history(&source_expression);
     }
 
-    for (fragment, holes) in [(Some(Fragment::of(0, 2)), false), (None, true)] {
-        let mut selection = base.clone();
-        let boundary = BoundaryUse {
-            fragment,
-            ..BoundaryUse::whole(design::entity_id("Sketch001-0"))
-        };
-        let inner = if holes {
-            append_annulus(&mut selection, 0.0);
-            vec![vec![BoundaryUse::whole(design::entity_id(
-                "Sketch001-inner",
-            ))]]
-        } else {
-            Vec::new()
-        };
-        design::extrude(&mut selection, "Pocket").profile =
-            design::picked(PickTarget::SketchRegion {
-                sketch: design::sketch_id("Sketch001"),
-                region: SketchRegion {
-                    outer: vec![boundary],
-                    holes: inner,
-                    ..SketchRegion::new()
-                },
-            });
-        expect_bodies_without_history(&selection);
-    }
+    let mut fragment = base.clone();
+    let part = BoundaryUse {
+        fragment: Some(Fragment::of(0, 2)),
+        ..BoundaryUse::whole(design::entity_id("Sketch001-0"))
+    };
+    cut_region(&mut fragment, part, Vec::new());
+    expect_bodies_without_history(&fragment);
 
     let mut unsupported_fillet = base.clone();
     design::push_feature(

@@ -127,13 +127,15 @@ impl Grower<'_> {
 }
 
 impl Regions {
-    /// Gives each connected part of a plane region a region of its own.
+    /// Gives each connected part of a region a region of its own. The parts of a
+    /// curved region keep its frame, whose reference direction points away from
+    /// all of them.
     pub(super) fn separate(&mut self, twin: &[u32]) -> Result<(), MeshBrepError> {
         let mut seen = vec![false; self.region_of.len()];
         let mut met = vec![false; self.list.len()];
         for start in 0..seen.len() {
             let region = *self.region_of.slot(start)?;
-            if *seen.slot(start)? || self.curved(region) {
+            if *seen.slot(start)? {
                 continue;
             }
             let again = std::mem::replace(met.slot_mut(to_usize(region)?)?, true);
@@ -142,8 +144,8 @@ impl Regions {
                 let part = Region {
                     origin: whole.origin,
                     normal: whole.normal,
-                    shape: None,
-                    frame: None,
+                    shape: whole.shape,
+                    frame: whole.frame,
                 };
                 let number = to_u32(self.list.len())?;
                 self.list.push(part);
@@ -340,4 +342,35 @@ fn grow_region(
         frame: None,
     });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Region, Regions, Shape, NONE};
+
+    #[test]
+    fn each_part_of_a_curved_region_is_a_curved_region() {
+        let axis = [0.0, 0.0, 1.0];
+        let cylinder = Shape::Cylinder {
+            origin: [0.0; 3],
+            axis,
+            radius: 1.0,
+        };
+        let mut regions = Regions {
+            list: vec![Region {
+                origin: [1.0, 0.0, 0.0],
+                normal: [1.0, 0.0, 0.0],
+                shape: Some((cylinder, 1.0)),
+                frame: Some((axis, [-1.0, 0.0, 0.0])),
+            }],
+            region_of: vec![0; 3],
+        };
+        // The first two triangles share an edge; the third one is apart.
+        let twin = [3, NONE, NONE, 0, NONE, NONE, NONE, NONE, NONE];
+        regions.separate(&twin).expect("the regions are separate");
+        assert_eq!(regions.region_of, [0, 0, 1]);
+        assert_eq!(regions.list.len(), 2);
+        assert!(regions.curved(0) && regions.curved(1));
+        assert_eq!(regions.list[1].frame, regions.list[0].frame);
+    }
 }
