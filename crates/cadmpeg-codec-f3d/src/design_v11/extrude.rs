@@ -993,7 +993,7 @@ fn keep_offset(
     source.unread.push("the side of a target offset");
 }
 
-fn facing(group: &Group, source: &Source<'_>) -> Option<(f64, bool)> {
+fn facing(group: &Group, source: &Source<'_>) -> Option<(Vector3, Vector3)> {
     const EPS_FACING: f64 = 1e-9;
     let outward = Vector3::from(source.read.face_plane(source.scope, group)?.normal);
     let normal = source.read.profile_normal_at_bodies(source.scope)?;
@@ -1001,9 +1001,7 @@ fn facing(group: &Group, source: &Source<'_>) -> Option<(f64, bool)> {
     if cosine.abs() <= EPS_FACING {
         return None;
     }
-    let parallel =
-        crate::design::face_resolve::parallel_vectors(outward, normal, EPS_PARALLEL).is_some();
-    Some((cosine, parallel))
+    Some((outward, normal))
 }
 
 fn starts_at_an_offset(
@@ -1097,10 +1095,17 @@ fn origin(
         });
     };
     let offset = stored.and_then(|offset| match facing {
-        Some((cosine, false)) => {
-            Length::new(offset.value / (cosine * sign)).map(Dimension::Literal)
+        Some((outward, normal)) => {
+            let length = Length::new(offset.value)?;
+            crate::history::extrude_face_offset::along_travel(
+                length,
+                outward,
+                normal.scale(sign),
+                EPS_PARALLEL,
+            )
+            .map(Dimension::Literal)
         }
-        facing => offset.length(facing.map_or(1.0, |(cosine, _)| (cosine * sign).signum())),
+        None => offset.length(1.0),
     });
     let mut faces = source.members(Some(group), START);
     let limited = other_component::FaceLimit::Start;

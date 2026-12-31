@@ -7,7 +7,7 @@
 //! exactly the named edge set is the selected face.
 
 use super::body_closures::stable_ref;
-use super::face_boundaries::complete_face_edges;
+use super::face_boundaries::fill_complete_face_edges;
 use super::topology_cache::TopologyQueryCache;
 use crate::design::face_resolve::effective_faces;
 use cadmpeg_f3d_native::history_records::face_points::FaceBoundaries;
@@ -46,8 +46,11 @@ pub(super) fn unique_edge_bounded_face<'a>(
     let boundaries = topology_queries
         .boundaries
         .get(topology, FaceBoundaries::new);
+    let mut edges = Vec::new();
     for slot in fallback {
-        let edges = complete_face_edges(boundaries, *slot)?;
+        fill_complete_face_edges(&mut edges, |push| {
+            boundaries.visit_complete_edges(*slot, push)
+        })?;
         if edges.is_empty() || edges.iter().any(|edge| named.contains(edge)) {
             return None;
         }
@@ -59,9 +62,13 @@ pub(super) fn unique_edge_bounded_face<'a>(
     let mut selected = None;
     for face in &referenced {
         let slot = stable_ref(face.as_str())?;
-        let Some(edges) = complete_face_edges(boundaries, slot) else {
+        if fill_complete_face_edges(&mut edges, |push| {
+            boundaries.visit_complete_edges(slot, push)
+        })
+        .is_none()
+        {
             continue;
-        };
+        }
         if edges != named {
             continue;
         }

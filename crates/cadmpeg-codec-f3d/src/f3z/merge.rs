@@ -1774,14 +1774,15 @@ impl PlacementIndex {
         occurrence: cadmpeg_ir::ids::OccurrenceId,
     ) {
         if let Some(&def_idx) = self.defs.get(owner) {
-            if self.def_children[def_idx].insert(occurrence.clone()) {
-                let pos = model.product_definitions[def_idx].occurrences.len();
+            let def = &mut model.product_definitions[def_idx];
+            let pos = def.occurrences.len();
+            let inserted = crate::tree::place_in_if_new(def, occurrence.clone(), |_, occ| {
+                self.def_children[def_idx].insert(occ.clone())
+            });
+            if inserted {
                 self.owners
-                    .entry(occurrence.clone())
+                    .entry(occurrence)
                     .or_insert_with(|| (owner.clone(), pos));
-                model.product_definitions[def_idx]
-                    .occurrences
-                    .push(occurrence);
             }
         }
     }

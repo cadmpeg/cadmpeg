@@ -356,16 +356,14 @@ pub(super) fn facing(
     group: &Group,
     prologue: DesignExtrudePrologue,
     source: &Source<'_>,
-) -> Option<(f64, bool)> {
+) -> Option<(Vector3, Vector3)> {
     let (_, normal) = limit_plane(group, source)?;
     let (_, profile) = profile_plane(prologue, source)?;
     let cosine = normal.dot(profile);
     if cosine.abs() <= EPS_PARALLEL {
         return None;
     }
-    let parallel =
-        crate::design::face_resolve::parallel_vectors(normal, profile, EPS_PARALLEL).is_some();
-    Some((cosine, parallel))
+    Some((normal, profile))
 }
 
 fn stored(measure: Option<&Measure>, role: &'static str, source: &Source<'_>) -> Option<f64> {

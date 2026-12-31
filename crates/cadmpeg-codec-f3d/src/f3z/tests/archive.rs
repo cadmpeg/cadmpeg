@@ -492,3 +492,70 @@ fn f3z_prefix_detects_as_f3d() {
         Confidence::High
     );
 }
+
+#[test]
+fn f3z_session_reports_conflicting_archive_identity_and_fills_absent() {
+    let root = f3d_without_brep("assembly-design", "root.f3d", &[("comp.f3d", XREF_ROLE)]);
+    let component = f3d_with_smbh(&synthetic_geometry_smbh());
+    let conflict_description = br#"{"name":"Autodesk Design Description","version":"0.1","designDescription":{"id":"0","designGraphs":[{"rootIds":[1],"designObjects":[{"id":1,"relativePath":"root.f3d","contentType":"f3d","lineage":"urn:adsk.wipprod:dm.lineage:RootKey","about":"urn:adsk.wipprod:fs.file:vf.RootKey?version=99","references":[]}]}]}}"#;
+    let conflict = f3z_archive_with_design_description(
+        "root.f3d",
+        &[
+            ("root.f3d", root.as_slice()),
+            ("comp.f3d", component.as_slice()),
+        ],
+        conflict_description,
+    );
+    let result = crate::test_support::archive_session::decode(
+        &mut Cursor::new(conflict),
+        &DecodeOptions::default(),
+    )
+    .unwrap();
+    let root_def = result
+        .ir()
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.is_root())
+        .expect("root definition");
+    let cadmpeg_ir::products::Storage::File { document, .. } = &root_def.storage else {
+        panic!("expected Storage::File root");
+    };
+    assert_eq!(
+        document.version.as_ref().map(|v| v.as_str()),
+        Some("urn:adsk.wipprod:fs.file:vf.RootKey?version=1")
+    );
+    assert!(
+        result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == F3dLossCode::XrefArchiveIdentityDisagrees.kind()),
+        "expected XrefArchiveIdentityDisagrees, got: {:?}",
+        result.report().losses
+    );
+
+    let same_description = br#"{"name":"Autodesk Design Description","version":"0.1","designDescription":{"id":"0","designGraphs":[{"rootIds":[1],"designObjects":[{"id":1,"relativePath":"root.f3d","contentType":"f3d","lineage":"urn:adsk.wipprod:dm.lineage:RootKey","references":[]}]}]}}"#;
+    let no_conflict = f3z_archive_with_design_description(
+        "root.f3d",
+        &[
+            ("root.f3d", root.as_slice()),
+            ("comp.f3d", component.as_slice()),
+        ],
+        same_description,
+    );
+    let result = crate::test_support::archive_session::decode(
+        &mut Cursor::new(no_conflict),
+        &DecodeOptions::default(),
+    )
+    .unwrap();
+    assert!(
+        result
+            .report()
+            .losses
+            .iter()
+            .all(|loss| loss.code != F3dLossCode::XrefArchiveIdentityDisagrees.kind()),
+        "absent archive version must not report a conflict: {:?}",
+        result.report().losses
+    );
+}

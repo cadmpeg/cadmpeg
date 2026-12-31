@@ -1716,39 +1716,6 @@ pub(super) fn finish_mirror_selection_planes(
     losses
 }
 
-#[cfg(test)]
-pub(crate) fn bind_mirror_selection_planes(
-    scopes: &mut [cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
-    inputs: &MirrorSelectionInputs<'_>,
-) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    let (plan, jobs) = prepare_mirror_selection_planes(scopes, inputs);
-    let MirrorSelectionInputs {
-        operands,
-        identities,
-        histories,
-        scope_histories,
-        ..
-    } = *inputs;
-    let batches = super::binding_histories::visit_histories_with_topology(
-        histories,
-        jobs,
-        true,
-        |all, h, _s, topology, group, out: &mut Vec<MirrorFacePlaneOutcome>| {
-            for job in group {
-                out.push(visit_mirror_face_plane_job(&all[h], topology, &job));
-            }
-        },
-    );
-    finish_mirror_selection_planes(
-        plan,
-        batches.into_iter().flatten(),
-        scopes,
-        operands,
-        identities,
-        (histories, scope_histories),
-    )
-}
-
 pub(super) fn assumed_mirror_plane_scope(
     operand: &cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionOperand,
     local_ids: &[u64],
@@ -1851,72 +1818,6 @@ fn historical_face_is_not_planar(
     )
 }
 
-#[cfg(test)]
-pub(super) fn historical_mirror_face_operand_plane(
-    operand: &cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
-    history: &AsmHistory,
-    previous_state_id: i64,
-) -> Option<HistoricalMirrorPlane> {
-    if !operand.resolved_face_slots.is_empty() {
-        return coincident_mirror_plane(
-            operand.resolved_face_slots.iter().copied(),
-            previous_state_id,
-            history,
-        );
-    }
-    if !operand.preceding_candidate_faces.is_empty() {
-        return coincident_mirror_plane(
-            operand
-                .preceding_candidate_faces
-                .iter()
-                .filter_map(|face| stable_ref(face.as_str())),
-            previous_state_id,
-            history,
-        );
-    }
-    let referenced = || {
-        operand.recipe_references.iter().flat_map(|reference| {
-            reference
-                .candidate_faces
-                .iter()
-                .chain(&reference.alternate_selector_faces)
-        })
-    };
-    if operand.recipe_kind == cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::Face
-        && referenced().next().is_some()
-    {
-        return coincident_mirror_plane(
-            referenced().filter_map(|face| stable_ref(face.as_str())),
-            previous_state_id,
-            history,
-        );
-    }
-    coincident_mirror_plane(
-        crate::design::face_resolve::face_operand_candidates(operand)
-            .iter()
-            .filter_map(|face| stable_ref(face.as_str())),
-        previous_state_id,
-        history,
-    )
-}
-
-#[cfg(test)]
-fn coincident_mirror_plane(
-    slots: impl Iterator<Item = i64> + Clone,
-    previous_state_id: i64,
-    history: &AsmHistory,
-) -> Option<HistoricalMirrorPlane> {
-    let first_slot = slots.clone().min()?;
-    let first = historical_mirror_plane_for_face_slot(first_slot, previous_state_id, history)?;
-    for slot in slots {
-        let candidate = historical_mirror_plane_for_face_slot(slot, previous_state_id, history)?;
-        if !mirror_planes_coincident(&first, &candidate) {
-            return None;
-        }
-    }
-    Some(first)
-}
-
 pub(super) fn unique_mirror_plane_candidate(
     mut primary: Vec<
         cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionFaceCandidate,
@@ -2012,24 +1913,6 @@ fn historical_mirror_plane_in_state(
         }
         _ => historical_mirror_plane_for_face_slot_in_topology(candidate.face_slot, &topology),
     }
-}
-
-#[cfg(test)]
-fn historical_mirror_plane_for_face_slot(
-    face_slot: i64,
-    state_id: i64,
-    history: &AsmHistory,
-) -> Option<HistoricalMirrorPlane> {
-    let mut matching_states = history
-        .states()
-        .iter()
-        .filter(|state| state.state_id == state_id);
-    let state = matching_states.next()?;
-    if matching_states.next().is_some() {
-        return None;
-    }
-    let topology = history.topology(state)?;
-    historical_mirror_plane_for_face_slot_in_topology(face_slot, &topology)
 }
 
 fn historical_mirror_plane_for_face_slot_in_topology(

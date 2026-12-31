@@ -925,3 +925,140 @@ fn own_once_reports_loss_when_occurrences_lack_a_root_definition() {
         "expected RootInstanceDefinitionUnbound loss, got: {losses:?}"
     );
 }
+
+#[test]
+fn state_root_definition_reports_conflicting_root_version_and_fills_absent() {
+    use cadmpeg_core::text::NonBlankString;
+    use cadmpeg_f3d_native::records::xref::{RequiredXrefText, XrefDesign};
+    use cadmpeg_ir::products::Storage;
+    use cadmpeg_ir::ExternalDocument;
+
+    let run = |manifest_version: Option<&str>| {
+        let mut ir = CadIr::empty();
+        ir.model.product_definitions = vec![ProductDefinition::new(
+            definition_id("f3d:model:product-definition#root"),
+            Storage::File {
+                document: ExternalDocument {
+                    document_id: NonBlankString::new("urn:adsk.wipprod:dm.lineage:root"),
+                    version: manifest_version.and_then(NonBlankString::new),
+                    ..ExternalDocument::default()
+                },
+                source: None,
+            },
+        )];
+        let design = XrefDesign {
+            id: "f3d:xref:design#0".to_owned(),
+            ordinal: 0,
+            file_version: 1,
+            target_file_name: RequiredXrefText::try_from("root.f3d".to_owned()).unwrap(),
+            display_name: "Root".to_owned(),
+            lineage_urn: "urn:adsk.wipprod:dm.lineage:root".to_owned(),
+            version_urn: "urn:adsk.wipprod:fs.file:vf.root?version=2".to_owned(),
+        };
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let policy = cadmpeg_core::decode::DecodePolicy::default();
+        let (ctx, _) =
+            cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let token = cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec);
+        ir.native
+            .own_mut(token)
+            .set_arena(&ctx, "xref_designs", &[design])
+            .unwrap();
+        let losses = super::state_root_definition(&ctx, token, &mut ir).unwrap();
+        let version = match &ir.model.product_definitions[0].storage {
+            Storage::File { document, .. } => {
+                document.version.as_ref().map(|v| v.as_str().to_owned())
+            }
+            _ => panic!("expected Storage::File"),
+        };
+        (version, losses)
+    };
+
+    let (kept, conflict_losses) = run(Some("urn:adsk.wipprod:fs.file:vf.root?version=1"));
+    assert_eq!(
+        kept.as_deref(),
+        Some("urn:adsk.wipprod:fs.file:vf.root?version=1")
+    );
+    assert!(
+        conflict_losses.iter().any(|loss| {
+            loss.code == crate::loss::F3dLossCode::XrefLineageDisagrees.kind()
+                && loss.message.contains("file root version")
+        }),
+        "expected XrefLineageDisagrees for root version, got: {conflict_losses:?}"
+    );
+
+    let (filled, fill_losses) = run(None);
+    assert_eq!(
+        filled.as_deref(),
+        Some("urn:adsk.wipprod:fs.file:vf.root?version=2")
+    );
+    assert!(
+        fill_losses
+            .iter()
+            .all(|loss| loss.code != crate::loss::F3dLossCode::XrefLineageDisagrees.kind()),
+        "absent version must not report a conflict: {fill_losses:?}"
+    );
+}
+
+#[test]
+fn a_captured_position_follows_its_occurrence_when_the_tree_is_folded() {
+    use cadmpeg_f3d_native::records::feature::position::{
+        DesignCapturedPosition, DesignCapturedPositions, DesignCapturedPrefix,
+        DesignPositionVersion, Located,
+    };
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    let mut ir = shared_bracket();
+    let mut scope = DesignParameterScope::try_empty(
+        "f3d:Design/BulkStream.dat:design-parameter-scope#10",
+        DesignFeatureKind::native("Position"),
+        10,
+    )
+    .unwrap();
+    scope.captured_positions = Some(Box::new(DesignCapturedPositions {
+        class_version: DesignPositionVersion::V6,
+        operation_base_version: None,
+        prefix: Some(DesignCapturedPrefix::default()),
+        rows: vec![DesignCapturedPosition {
+            flag: false,
+            target: Located {
+                value: 700,
+                offset: 0,
+            },
+            matrix: None,
+            path_index: None,
+            occurrence: Some(occurrence_id("f3d:model:occurrence#b:bolt")),
+        }],
+        paths: Vec::new(),
+    }));
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::default();
+    let (ctx, _) =
+        cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    cadmpeg_f3d_native::native::set_parameter_scopes_arena(
+        &ctx,
+        ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d")),
+        std::slice::from_ref(&scope),
+    )
+    .unwrap();
+    let mut scopes = [scope];
+    super::own_once(
+        &ctx,
+        cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        &mut ir,
+        &mut Vec::new(),
+        &mut scopes,
+        &BTreeMap::new(),
+    )
+    .unwrap();
+    let stored: Vec<DesignParameterScope> =
+        cadmpeg_f3d_native::native::load_design_parameter_scopes(
+            &ctx,
+            ir.native.namespace_any("f3d").unwrap(),
+        )
+        .unwrap();
+    let row = &stored[0].captured_positions.as_ref().unwrap().rows[0];
+    assert_eq!(
+        row.occurrence.as_ref().map(|id| id.as_str()),
+        Some("f3d:model:occurrence#bolt")
+    );
+}

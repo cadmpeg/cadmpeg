@@ -86,9 +86,7 @@ fn bound_start(
     touching: bool,
 ) -> (DesignFaceOperand, Vec<cadmpeg_ir::report::loss::LossNote>) {
     use crate::history::face_operand_history::bind_face_operand_history_candidates;
-    use cadmpeg_f3d_native::history_records::{
-        AsmDeltaState, AsmEntityVersion, AsmHistoricalPersistentSubentityTag,
-    };
+    use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmEntityVersion};
     use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
     use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
     use std::collections::HashMap;
@@ -146,16 +144,13 @@ fn bound_start(
     ]) {
         preceding
             .persistent_subentity_tags
-            .push(AsmHistoricalPersistentSubentityTag {
-                entity_kind: kind,
-                entity_ref: slot,
-                selector: reference.selector,
-                token: reference.token.as_str().into(),
-                token_integer: 0,
-                discriminator: 0,
-                design_references: vec![reference.design_reference].into(),
-                ordinal: 0,
-            });
+            .push(crate::test_support::history::entity_name_tag(
+                kind,
+                slot,
+                reference.token.as_str(),
+                0,
+                &[reference.design_reference],
+            ));
     }
     let mut after = crate::test_support::history::cylinder_topology(NEAR_CAP, WALL, FAR_CAP);
     after.faces.push(77);

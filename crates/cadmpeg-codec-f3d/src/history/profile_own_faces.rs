@@ -125,9 +125,13 @@ pub(crate) fn bind(
             )).about(&group));
         }
         if input.contradicted.contains(&group) {
-            let stays_native = format!("Extrude profile group {group} stays native:");
+            let disputed = F3dLossCode::FeatureExtrudeProfileFaceSetDisputed.kind();
             for loss in &mut *losses {
-                loss.message = loss.message.replacen(&stays_native, &takes_faces, 1);
+                if loss.code == disputed && loss.is_about(&group) {
+                    if let Some((_, reason)) = loss.message.split_once(": ") {
+                        loss.message = format!("{takes_faces} {reason}");
+                    }
+                }
             }
         } else {
             for code in [

@@ -478,15 +478,15 @@ fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<XrefTable, CodecError>
             "designs must contain the document entry",
         ));
     }
-    let mut designs = Vec::new();
+    let mut designs: Vec<XrefDesign> = Vec::new();
+    let mut identity_losses = Vec::new();
     for (ordinal, design) in parsed.designs.into_iter().enumerate() {
         let target_file_name = required_text(
             design.target_file_name,
             format_args!("designs[{ordinal}].targetFileName"),
         )?;
         let id = format!("f3d:xref:design#{ordinal}");
-
-        designs.push(XrefDesign {
+        let incoming = XrefDesign {
             id,
             ordinal: ordinal_at(ordinal)?,
             file_version: design.file_version,
@@ -494,7 +494,48 @@ fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<XrefTable, CodecError>
             display_name: design.display_name,
             lineage_urn: design.lineage_urn,
             version_urn: design.version_urn,
-        });
+        };
+        if let Some(existing) = designs
+            .iter_mut()
+            .find(|existing| existing.target_file_name == incoming.target_file_name)
+        {
+            let name = message_name(existing.target_file_name.as_str(), std::iter::empty());
+            if existing.file_version != incoming.file_version {
+                identity_losses.push(F3dLossCode::XrefArchiveIdentityDisagrees.note(format!(
+                    "{name}: conflicting design file_version values {} and {}; keeping the first design row",
+                    existing.file_version, incoming.file_version
+                )));
+            }
+            for (field, stored, other) in [
+                (
+                    "display_name",
+                    &mut existing.display_name,
+                    incoming.display_name,
+                ),
+                (
+                    "lineage_urn",
+                    &mut existing.lineage_urn,
+                    incoming.lineage_urn,
+                ),
+                (
+                    "version_urn",
+                    &mut existing.version_urn,
+                    incoming.version_urn,
+                ),
+            ] {
+                if stored.trim().is_empty() {
+                    if !other.trim().is_empty() {
+                        *stored = other;
+                    }
+                } else if !other.trim().is_empty() && *stored != other {
+                    identity_losses.push(F3dLossCode::XrefArchiveIdentityDisagrees.note(format!(
+                        "{name}: conflicting design {field} values {stored:?} and {other:?}; keeping the first design row"
+                    )));
+                }
+            }
+            continue;
+        }
+        designs.push(incoming);
     }
     let references = match parsed.references {
         ReferencesJson::List(references) if !references.is_empty() => references,
@@ -519,6 +560,7 @@ fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<XrefTable, CodecError>
         designs,
         references: admitted_references,
         derived_references,
+        identity_losses,
         ..Default::default()
     })
 }
@@ -1788,18 +1830,10 @@ fn compact_legacy_members<'a>(
     if !first.names_same(&repeated) {
         return None;
     }
-    let identity = *body.get(at)?;
-    at = at.checked_add(1)?;
-    let (transform, transform_offset) = match identity {
-        1 => (None, None),
-        0 => {
-            let matrix = decode_matrix::<XrefPlacementTransform>(body, at)?;
-            let offset = at;
-            at = at.checked_add(128)?;
-            (Some(matrix), Some(offset))
-        }
-        _ => return None,
-    };
+    let (transform, next) =
+        placement_matrix_end(body, at, true, decode_matrix::<XrefPlacementTransform>)?;
+    let transform_offset = transform.is_some().then(|| at.checked_add(1)).flatten();
+    at = next;
     if View::u32_le_at(body, at)? != 0 {
         return None;
     }
@@ -2202,20 +2236,14 @@ fn repeated_target_occurrence_placement_details(
     }
     let role = xref_some!(repeated.link_name()).to_owned();
     let role_offset = xref_some!(reference_role_offset(body, repeated_start));
-    let transform = match *xref_some!(body.get(at)) {
-        1 => {
-            at = xref_some!(at.checked_add(1));
-            None
-        }
-        0 => {
-            at = xref_some!(at.checked_add(1));
-            let offset = at;
-            let matrix = xref_some!(decode_matrix::<XrefPlacementTransform>(body, at));
-            at = xref_some!(at.checked_add(128));
-            Some((offset, matrix))
-        }
-        _ => return Ok(None),
-    };
+    let (matrix, next) = xref_some!(placement_matrix_end(
+        body,
+        at,
+        true,
+        decode_matrix::<XrefPlacementTransform>,
+    ));
+    let transform = matrix.map(|matrix| (at + 1, matrix));
+    at = next;
     if xref_some!(View::u32_le_at(body, at)) != 0 {
         return Ok(None);
     }
@@ -2633,10 +2661,7 @@ pub(crate) fn component_path_closing_chain(body: &[u8]) -> Option<ClosingOccurre
     })
     .next()?;
     let mut view = View::over_retained(body);
-    view.seek(placement.tail_offset)?;
-    let count = view.u32_le()?;
-    let count = view.counted(u64::from(count), 1)?.get();
-    let start = view.position();
+    let (count, start) = closing_run_count(body, placement.tail_offset, 0)?;
     let mut end = start;
     for _ in 0..count {
         take_reference(body, &mut end)?;
@@ -3631,18 +3656,15 @@ fn legacy_occurrence_placement_details(body: &[u8]) -> Option<LegacyPlacementDet
         ..
     } = legacy_occurrence_prefix(body, false)?;
     target?;
-    let identity_marker = *body.get(at)?;
-    at = at.checked_add(1)?;
-    let transform = match identity_marker {
-        1 => None,
-        0 => {
-            let matrix = decode_matrix::<XrefPlacementTransform>(body, at)?;
-            let offset = at;
-            at = at.checked_add(128)?;
-            Some((offset, matrix))
-        }
-        _ => return None,
+    let (matrix, next) =
+        placement_matrix_end(body, at, true, decode_matrix::<XrefPlacementTransform>)?;
+    let transform = matrix.map(|matrix| (at.checked_add(1), matrix));
+    let transform = match transform {
+        Some((Some(offset), matrix)) => Some((offset, matrix)),
+        Some((None, _)) => return None,
+        None => None,
     };
+    at = next;
     if View::u32_le_at(body, at)? != 0 {
         return None;
     }
@@ -3684,11 +3706,8 @@ pub(crate) fn legacy_typed_component_insert_carrier(
 
 fn legacy_occurrence_role(body: &[u8]) -> Option<Utf16View<'_>> {
     let mut at = legacy_occurrence_prefix(body, false)?.end;
-    match *body.get(at)? {
-        1 => at = at.checked_add(1)?,
-        0 => at = at.checked_add(129)?,
-        _ => return None,
-    }
+    let (_, mut at) =
+        placement_matrix_end(body, at, true, decode_matrix::<XrefPlacementTransform>)?;
     if View::u32_le_at(body, at)? != 0 {
         return None;
     }
