@@ -13,7 +13,6 @@ use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileRe
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::point_grid::PointGrid;
-use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::DirectedParameterRange;
 use std::collections::BTreeSet;
 

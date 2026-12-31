@@ -639,7 +639,7 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
         );
         check(
             "path_seed_members",
-            (!group.members().is_empty()
+            !group.members().is_empty()
                 || scope.is_some_and(|scope| {
                     matches!(
                     design::design_feature_family(&scope.kind()),
@@ -649,7 +649,7 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                     )
                 ) || scope.kind()
                     == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::PathPattern
-                }) && is_path_seed_group(group)),
+                }) && is_path_seed_group(group),
         );
         let mut seen = HashSet::new();
         check(

@@ -20,8 +20,12 @@ const EPS_POSITION: f64 = 1.0e-9;
 /// Sine of the angle between parallel normals.
 const EPS_PARALLEL_NORMALS: f64 = 1.0e-9;
 
+/// The angle, in radians, within which two solved lines are parallel.
+const EPS_SOLVED_RELATION_PARALLEL: f64 = 1.0e-9;
+
 /// The distance within which two positions with coordinates up to `size` are
 /// equal.
+
 fn position_tolerance(size: f64, linear_tolerance: f64) -> f64 {
     linear_tolerance.max(EPS_POSITION * (1.0 + size))
 }
@@ -31,6 +35,22 @@ pub(crate) fn points_close(first: Point2, second: Point2, linear_tolerance: f64)
         .into_iter()
         .fold(0.0_f64, |size, value| size.max(value.abs()));
     (first.u - second.u).hypot(first.v - second.v) <= position_tolerance(size, linear_tolerance)
+}
+
+/// The tolerance of [`points_close`] for the measures of a solved sketch.
+pub(crate) struct SolvedCoordinates {
+    pub(crate) linear_tolerance: f64,
+}
+
+impl cadmpeg_ir::design::sketch_measure::Tolerance for SolvedCoordinates {
+    fn length(&self, size: f64) -> f64 {
+        position_tolerance(size, self.linear_tolerance)
+    }
+
+    fn angle(&self, spread: f64) -> f64 {
+        self.linear_tolerance
+            .mul_add(spread, EPS_SOLVED_RELATION_PARALLEL)
+    }
 }
 
 pub(super) fn spatial_points_close(first: Point3, second: Point3, linear_tolerance: f64) -> bool {

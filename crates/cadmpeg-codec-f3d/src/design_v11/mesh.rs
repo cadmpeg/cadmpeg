@@ -270,7 +270,7 @@ pub(super) fn mesh(
                 source.unstated("the density");
             }
             let edge_length = edge_length_owner
-                .and_then(|record| source.owner(record, &LENGTH))
+                .and_then(|record| source.agreeing(record, &LENGTH))
                 .filter(|held| target == BY_EDGE_LENGTH && holds_positive_length(held));
             if edge_length.is_none() {
                 let options = if target == BY_DENSITY {
@@ -285,7 +285,7 @@ pub(super) fn mesh(
                 }
             }
             let shape = shape_preservation_owner
-                .and_then(|record| source.owner(record, &REAL))
+                .and_then(|record| source.agreeing(record, &REAL))
                 .filter(|held| holds_fraction(held));
             if shape.is_none() && shape_preservation_owner.is_some() {
                 source.unstated("the shape preservation");
@@ -563,8 +563,10 @@ fn keep(
     let Some(record) = record else {
         return false;
     };
-    if let Some(held) = source.owner(record, kind) {
-        return hold(held, Some(key), options);
+    if source.owner(record, kind).is_some() {
+        return source
+            .agreeing(record, kind)
+            .is_some_and(|held| hold(held, Some(key), options));
     }
     if let Some(held) = source
         .own_parameters()
@@ -594,7 +596,7 @@ fn owned<'a>(
     kind: &ValueKind,
 ) -> Option<&'a DesignParameter> {
     source
-        .owner(record?, kind)
+        .agreeing(record?, kind)
         .filter(|parameter| pattern::has_role(parameter, role))
 }
 

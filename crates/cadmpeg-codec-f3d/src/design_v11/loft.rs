@@ -10,6 +10,7 @@ use cadmpeg_ir::design::ops::swept::{
 };
 use cadmpeg_ir::design::options::SectionCondition;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
+use cadmpeg_ir::scalar::{Angle, PositiveReal};
 
 use super::body::{names_bodies, output, Source, TARGET_BODIES};
 use crate::design::feature_project::sweep_loft::{loft_groups, LoftGroups};
@@ -158,16 +159,17 @@ fn alignment(stored: Option<DesignLoftEndCondition>, source: &mut Source<'_>) {
 fn owned<T>(
     record: Option<u32>,
     quantity: Quantity,
+    literal: impl Fn(f64) -> Option<T>,
     operand: &'static str,
     source: &mut Source<'_>,
 ) -> Option<Dimension<T>> {
-    let parameter = record
-        .and_then(|record| source.owner(record, &ValueKind::Quantity(quantity)))
-        .map(|parameter| Dimension::Parameter(parameter.id.clone()));
-    if parameter.is_none() {
+    let value = record
+        .and_then(|record| source.bound_value(record, quantity, literal))
+        .flatten();
+    if value.is_none() {
         source.unstated(operand);
     }
-    parameter
+    value
 }
 
 fn section_condition(
@@ -184,6 +186,7 @@ fn section_condition(
         owned(
             stored.weight_owner,
             Quantity::REAL,
+            PositiveReal::new,
             "the weight of a section",
             source,
         )
@@ -204,6 +207,7 @@ fn section_condition(
             angle: owned(
                 stored.angle_owner,
                 Quantity::ANGLE,
+                Angle::new,
                 "the takeoff angle of a section",
                 source,
             ),
@@ -228,6 +232,7 @@ fn point_condition(
             weight: owned(
                 stored.weight_owner,
                 Quantity::REAL,
+                PositiveReal::new,
                 "the weight of a point section",
                 source,
             ),

@@ -385,7 +385,9 @@ fn a_frame_outside_the_payloads_completes_no_group_of_own_circles() {
 #[test]
 fn a_driven_frame_outside_the_payloads_states_its_measured_value() {
     let sketch = Diameters::new(&[(20, 5.0)], &[]);
-    let parameters = HashMap::from([((STREAM, 20), &sketch.parameters[0])]);
+    let parameters = [((STREAM, 20), &sketch.parameters[0])]
+        .into_iter()
+        .collect::<cadmpeg_f3d_native::history_records::fast_map::FastMap<_, _>>();
     for (held, radius, expected) in [
         (false, 0.3, Some((true, Some(6.0)))),
         (false, f64::NAN, None),

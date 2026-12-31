@@ -196,7 +196,7 @@ pub(crate) fn decode_component_occurrences(
         losses.extend(unadmitted_paths_loss(unadmitted_paths.len(), &scope));
         losses.extend(admitted.losses);
         given_up.extend(admitted.given_up);
-        superseded.append(&admitted.superseded);
+        superseded.append(&mut admitted.superseded);
         bind_current_poses(
             &mut stream_occurrences,
             &poses,

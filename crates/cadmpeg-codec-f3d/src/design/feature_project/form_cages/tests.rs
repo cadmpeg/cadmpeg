@@ -303,6 +303,7 @@ fn legacy_catalog_keeps_siblings_and_all_ambiguous_surface_paths() {
                 let mut facts = super::FormFacts {
                     inputs: super::form_inputs(&scope)?,
                     observations: Vec::new(),
+                    index: Default::default(),
                 };
                 let source = super::FormSource {
                     bytes: &bytes,
@@ -661,6 +662,7 @@ fn body_construction_in(
             let mut facts = super::FormFacts {
                 inputs: super::form_inputs(scope)?,
                 observations: Vec::new(),
+                index: Default::default(),
             };
             let source = super::FormSource {
                 bytes,
@@ -887,6 +889,7 @@ fn form_body_order_disagreeing_with_an_owned_list_order_leaves_order_unknown() {
     let mut facts = super::FormFacts {
         inputs: FormInputs::default(),
         observations: complete.observations().to_vec(),
+        index: Default::default(),
     };
     let membership = facts.reconcile(claim([0, 1]), claim([1, 0]));
     assert!(
@@ -1042,6 +1045,7 @@ fn form_resource_activity_uses_the_exact_active_asset_without_a_parse_diagnosis(
     let mut facts = super::FormFacts {
         inputs: FormInputs::default(),
         observations: Vec::new(),
+        index: Default::default(),
     };
     let mut wrong_asset = neutral_form_cage("f3d:model:subd#other", FIRST_CAGE_UUID);
     wrong_asset.source_object.as_mut().unwrap().object_id =

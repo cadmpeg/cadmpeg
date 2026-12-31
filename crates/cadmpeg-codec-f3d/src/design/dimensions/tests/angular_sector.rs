@@ -15,13 +15,10 @@ use crate::design::dimensions::{
 use crate::design::sketches::{
     AngleSweep, SketchConstraintDefinition, SketchEntity, SketchGeometry,
 };
+use crate::design::test_support::dimension_parameter;
 use crate::record_ids::{neutral_parameter_id, neutral_sketch_id};
 use crate::test_support::sketch_curve_identity;
-use cadmpeg_f3d_native::records::identity::{Located, RecordedValue};
-use cadmpeg_f3d_native::records::parameters::{
-    DesignCompanionPayload, DesignParameter, DesignParameterDiscriminator, DesignParameterDraft,
-    DesignParameterSource,
-};
+use cadmpeg_f3d_native::records::parameters::{DesignCompanionPayload, DesignParameter};
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::math::Point2;
 
@@ -199,34 +196,7 @@ fn an_angular_frame_states_its_lines_in_semantic_order() {
 
 /// An angle dimension `d1` of `value` radians.
 fn angle_parameter(value: f64) -> DesignParameter {
-    DesignParameter::try_from(DesignParameterDraft {
-        id: format!("{STREAM}:design-parameter#{PARAMETER}"),
-        byte_offset: 0,
-        class_tag: class_tag("305"),
-        record_index: PARAMETER,
-        source_ordinal: 1,
-        source: DesignParameterSource::new(
-            "Angular Dimension-2".into(),
-            Some(OWNER),
-            Some(Located {
-                value: DesignParameterDiscriminator::Code0,
-                offset: 22,
-            }),
-        )
-        .unwrap(),
-        expression: "value".into(),
-        expression_offset: 40,
-        source_kind_offset: 60,
-        unit: Some(RecordedValue {
-            value: "deg".into(),
-            offset: 70,
-        }),
-        name: "d1".into(),
-        name_offset: 80,
-        evaluated_value: value,
-        evaluated_value_offset: 90,
-    })
-    .unwrap()
+    dimension_parameter((1, "Angular Dimension-2"), "value", "d1", (value, "deg"))
 }
 
 /// The sweep of the one angle between the lines at `0` and `angle` whose

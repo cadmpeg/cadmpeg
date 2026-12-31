@@ -788,7 +788,12 @@ fn collect_reference_edge_selection<'a>(
         if let Some(candidate_faces) = candidate_faces {
             let terminal_faces = terminal_edge_recipe_faces(candidate_faces, &reference_faces);
             let faces = super::selection::faces_in_topology(&terminal_faces, topology);
-            let edges = face_boundary_edges(&faces, topology, topology_queries);
+            let edges = super::face_boundaries::complete_face_boundary_edges(
+                &faces,
+                topology,
+                topology_queries,
+            )
+            .unwrap_or_default();
             let ref_sets =
                 collect_reference_edge_sets(&reference_faces, topology, topology_queries);
             let all_sets =
@@ -2032,7 +2037,11 @@ pub(super) fn bind_active_edge_operand_candidates<'a>(
                 |ordinal| {
                     let faces = operand_terminal_faces(lanes.get(ordinal)?);
                     let faces = super::selection::faces_in_topology(&faces, topology);
-                    Some(face_boundary_edges(&faces, topology, topology_queries))
+                    super::face_boundaries::complete_face_boundary_edges(
+                        &faces,
+                        topology,
+                        topology_queries,
+                    )
                 },
                 &sel.boundary_edges,
             );

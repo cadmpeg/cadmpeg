@@ -638,6 +638,26 @@ fn the_holes_of_a_cut_through_the_body_show_its_profile() {
 }
 
 #[test]
+fn a_cut_to_a_face_behind_the_profile_enters_against_the_stored_byte() {
+    let before = block(10, [0, 9], [0, 9], [0, 9]);
+    // Only the upper end of the hole has a face parallel to the profile.
+    let mut after = pierced(&[([2, 5], [2, 5])]);
+    after[4].3.pop();
+    let target = TravelEnd::Faces {
+        group: "target".to_owned(),
+        offset: None,
+    };
+    let read = one(Case::through(target, false, &[4]), &before, &after).unwrap();
+    assert_eq!(
+        corners(&read),
+        (9.0, vec![vec![rectangle([2.0, 5.0], [2.0, 5.0])]])
+    );
+    // Through all, the byte gives the direction.
+    let case = Case::through(TravelEnd::ThroughAll, false, &[4]);
+    assert!(one(case, &before, &after).is_none());
+}
+
+#[test]
 fn a_cut_through_the_body_needs_whole_holes_and_no_floor() {
     let before = block(10, [0, 9], [0, 9], [0, 9]);
     let through = || Case::through(TravelEnd::ThroughAll, true, &[4]);

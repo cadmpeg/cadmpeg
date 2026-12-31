@@ -50,7 +50,7 @@ fn multiple_cages_from_each_serializer_route_keep_all_associations() {
             let source = form_cages::FormSource { bytes: &bytes, records: &records, scope: &scope, cages: &cages, stream: "FusionAssetName[Active]/Design1/BulkStream.dat" };
             form_cages::bind_serializers(ctx, source, &mut serializers, &mut form_cages::ReferenceGroups::default())?;
             for surface_route in [false, true] {
-                let mut facts = form_cages::FormFacts { inputs: FormInputs::default(), observations: Vec::new() };
+                let mut facts = form_cages::FormFacts { inputs: FormInputs::default(), observations: Vec::new(), index: Default::default() };
                 if surface_route {
                     facts.surface(ctx, scan, source, form_cages::FormSurface { path: form_cages::input_path(&scope, &[296])?, record: Some(296) }, &serializers, &mut Vec::new())?;
                 } else {

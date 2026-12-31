@@ -37,9 +37,9 @@ use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::{withdraw_all, LossNote};
 use cadmpeg_ir::scalar::FinitePoint3;
-use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 
-use super::body::{names_bodies, output, Source, TARGET_BODIES};
+use super::body::{names_bodies, output, Source, MM_PER_CM, TARGET_BODIES};
 use super::pattern::has_role;
 use super::read::{sketch_operands, ProfileFrame, Read};
 use crate::design::decode::body_consumers::EXTRUDE_TYPE_GUID;
@@ -385,7 +385,12 @@ fn thin_wall(
     }
     let mut wall = |index: usize| {
         let stored = walls.sides[index];
-        let value = Dimension::Parameter(bound(index)?.id.clone());
+        bound(index)?;
+        let value = source
+            .bound_value(stored.owner?, Quantity::LENGTH, |value| {
+                PositiveLength::new(value * MM_PER_CM)
+            })
+            .flatten()?;
         let side = match (stored.location, kind) {
             (DesignExtrudeWallLocation::Center, _) => return Some(Thickness::Symmetric(value)),
             (DesignExtrudeWallLocation::Side1, ProfileKind::Regions) => WallSide::Inside,

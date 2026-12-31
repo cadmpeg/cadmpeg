@@ -47,6 +47,7 @@ fn tracking_owner_survives_missing_or_impossible_member_count() {
                 let mut facts = form_cages::FormFacts {
                     inputs: FormInputs::default(),
                     observations: Vec::new(),
+                    index: Default::default(),
                 };
                 let mut losses = Vec::new();
                 facts.tracking(

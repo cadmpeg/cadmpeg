@@ -71,9 +71,10 @@ fn parameter<'a>(
     kind: &ValueKind,
     source: &Source<'a>,
 ) -> Option<&'a DesignParameter> {
-    record(stored, role)
-        .and_then(|record| source.owner(record, kind))
-        .or_else(|| by_role(stored, role, kind, source))
+    match record(stored, role).filter(|record| source.owner(*record, kind).is_some()) {
+        Some(record) => source.agreeing(record, kind),
+        None => by_role(stored, role, kind, source),
+    }
 }
 
 fn other_role<'a>(parameter: &'a DesignParameter, role: &str) -> Option<&'a str> {

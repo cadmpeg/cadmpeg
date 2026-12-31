@@ -303,6 +303,8 @@ pub enum Shape {
         major: Vector3,
         /// The major and the minor radius.
         radii: [f64; 2],
+        /// The start and end points of an arc, and the point at its middle.
+        arc: Option<([Vector3; 2], Vector3)>,
     },
 }
 
@@ -355,6 +357,7 @@ impl Shape {
             center: plane(center),
             major: plane(major),
             radii,
+            arc: None,
         }
     }
 
@@ -389,10 +392,23 @@ impl Shape {
                 center,
                 major,
                 radii: [major_radius, minor_radius],
-                ..
+                range,
             } => {
                 let radii = [major_radius.get(), minor_radius.get()];
-                Some(Self::ellipse(at(center), major.get(), radii))
+                let on = |angle: f64| curve.conic_point(angle).map(|point| plane(at(&point)));
+                let arc = match range {
+                    Some([start, end]) => {
+                        let (start, end) = (start.get(), end.get());
+                        Some(([on(start)?, on(end)?], on(start.midpoint(end))?))
+                    }
+                    None => None,
+                };
+                Some(Self::Ellipse {
+                    center: plane(at(center)),
+                    major: plane(major.get()),
+                    radii,
+                    arc,
+                })
             }
             _ => None,
         }
@@ -534,6 +550,7 @@ impl Shape {
                     center,
                     major,
                     radii,
+                    ..
                 },
             )
             | (
@@ -541,6 +558,7 @@ impl Shape {
                     center,
                     major,
                     radii,
+                    ..
                 },
                 Self::Line(line),
             ) => {
@@ -594,7 +612,10 @@ impl Shape {
         Some(Residual::positions(point, middle, tolerance))
     }
 
-    fn mirrors(self, other: Self, about: Self, tolerance: &impl Tolerance) -> Option<Residual> {
+    /// How far `other` is from the mirror image of this shape in `about`, a
+    /// line or a point. `None` where the two cannot be images of each other.
+    #[must_use]
+    pub fn mirrors(self, other: Self, about: Self, tolerance: &impl Tolerance) -> Option<Residual> {
         let across = |first: Vector3, second| match about {
             Self::Line(line) => Some(line.mirrors(first, second, tolerance)),
             Self::Point(center) => {
@@ -666,11 +687,13 @@ impl Shape {
                     center: first,
                     major: first_major,
                     radii: first_radii,
+                    arc: first_arc,
                 },
                 Self::Ellipse {
                     center: second,
                     major: second_major,
                     radii: second_radii,
+                    arc: second_arc,
                 },
             ) => {
                 let size = |axis: usize| {
@@ -681,7 +704,16 @@ impl Shape {
                 let [near, far] = [second + reach, second - reach].map(|end| across(vertex, end));
                 let vertex = near.filter(|near| near.holds()).or(far)?;
                 let center = across(first, second)?;
-                Some(center.and(vertex).and(size(0)).and(size(1)))
+                let whole = center.and(vertex).and(size(0)).and(size(1));
+                match (first_arc, second_arc) {
+                    (None, None) => Some(whole),
+                    (Some((first_ends, first_middle)), Some((second_ends, second_middle))) => Some(
+                        whole
+                            .and(across(first_middle, second_middle)?)
+                            .and(pair_mirrors(first_ends, second_ends)?),
+                    ),
+                    _ => None,
+                }
             }
             _ => None,
         }

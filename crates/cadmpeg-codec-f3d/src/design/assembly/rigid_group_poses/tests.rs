@@ -1057,6 +1057,10 @@ fn a_member_without_a_computable_pose_keeps_its_pose_and_the_group_places_the_ot
             [&F3dLossCode::AssemblyRigidGroupMemberUnplaced.kind()]
         );
         assert!(losses[0].message.starts_with(&format!("{scope_id}: 1 ")));
+        // The same note counts a member whose records give different poses.
+        assert!(losses[0]
+            .message
+            .contains("their records give different poses"));
     }
 }
 

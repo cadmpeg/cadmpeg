@@ -38,7 +38,7 @@ pub(super) const OWNER_COLLECTION: u32 = 199;
 pub(in crate::writer::generate::design) const CURVE_SECONDARY_IDENTITY: u64 = 0;
 pub(in crate::writer::generate::design) const ORIGIN_POINT: u32 = 25;
 pub(in crate::writer::generate::design) const ORIGIN_AXES: u32 = 26;
-const ORIGIN_PLANES: u32 = 29;
+pub(in crate::writer::generate::design) const ORIGIN_PLANES: u32 = 29;
 
 /// The record of the origin plane `plane`.
 pub(super) const fn origin_plane_record(plane: OriginPlane) -> u32 {

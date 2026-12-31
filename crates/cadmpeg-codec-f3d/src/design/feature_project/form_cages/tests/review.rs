@@ -115,6 +115,7 @@ fn form_partial_owned_list_and_complete_body_keep_both_members_and_conflicts() {
             let mut facts = form_cages::FormFacts {
                 inputs: form_cages::form_inputs(&scope)?,
                 observations: Vec::new(),
+                index: Default::default(),
             };
             facts.list(&scope, 210, FormListRole::CageObjects, &[Some(211), None])?;
             facts.observe(FormCageObservation {
@@ -621,6 +622,7 @@ fn complete_owned_list_does_not_hide_conflicting_body_evidence() {
             let mut facts = form_cages::FormFacts {
                 inputs: form_cages::form_inputs(&scope)?,
                 observations: Vec::new(),
+                index: Default::default(),
             };
             let membership = form_cages::collect_membership(
                 ctx,

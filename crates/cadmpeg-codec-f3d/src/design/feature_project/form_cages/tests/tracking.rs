@@ -52,6 +52,7 @@ fn routed_tracking_construction(
             let mut facts = super::super::FormFacts {
                 inputs: super::super::form_inputs(&scope)?,
                 observations: Vec::new(),
+                index: Default::default(),
             };
             let membership = super::super::collect_membership(
                 ctx,

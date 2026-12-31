@@ -1930,7 +1930,7 @@ pub(crate) fn decode_dimension_annotation_frames(
         let parameters_by_record = parameter_of_owner
             .iter()
             .map(|((scope, _), parameter)| ((*scope, parameter.record_index), *parameter))
-            .collect::<HashMap<_, _>>();
+            .collect::<cadmpeg_f3d_native::history_records::fast_map::FastMap<_, _>>();
         let readings = crate::design::dimensions::annotation_frame_readings(
             stream,
             out.iter()

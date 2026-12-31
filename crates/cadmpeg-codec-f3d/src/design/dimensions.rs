@@ -8,6 +8,7 @@ use crate::design::curve_offset::{
 };
 use crate::design::decode::dimension_frames::typed::is_outside_each_payload;
 use crate::design::geometry::{point_on_sketch_curve, sketch_entity_endpoints};
+use crate::design::index_by_stream_record;
 use crate::design::parameters::{design_dimension_unit, design_length};
 use crate::design::sketches::{
     AngleSweep, NativeOperandField, SketchAxis, SketchConstraintDefinition, SketchGeometry,
@@ -16,7 +17,7 @@ use crate::design::sketches::{
 };
 use crate::design::solved_relation::{
     coordinate_resolution, midpoint_relation, points_close, spatial_points_close, spatial_relation,
-    tangent, MidpointCarrier,
+    tangent, MidpointCarrier, SolvedCoordinates,
 };
 use crate::layout::sketch_item_dimension_frame_angular as angular_measurement;
 use crate::layout::sketch_item_dimension_frame_linear as linear_measurement;
@@ -45,7 +46,7 @@ use cadmpeg_ir::design::ids::{
     ParameterId, SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId,
 };
 use cadmpeg_ir::design::ops::sketch::{PlanarCurve, RadialMeasure};
-use cadmpeg_ir::design::sketch_measure::{Shape, Straight};
+use cadmpeg_ir::design::sketch_measure::{Residual, Shape, Straight};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::scalar::scalar_close;
@@ -248,7 +249,7 @@ pub(crate) struct TypedFrameConflicts {
     pub(crate) other_values: Vec<String>,
     /// The frames that state the sector of an angle whose kept relation has none.
     pub(crate) unused_sectors: Vec<String>,
-    /// The constraints of dimensions that name no operands, whose entities were
+    /// The constraints of dimensions that do not name every entity, whose entities were
     /// found by their measured size.
     pub(crate) found_by_size: BTreeSet<String>,
 }
@@ -1386,6 +1387,8 @@ fn project_all_dimension_constraints(
                 operands: native_operands,
             }
         };
+    // Definitions whose entities a search by size chose among several.
+    let searched = std::cell::RefCell::new(Vec::new());
     let exact_definition = |scope: &str,
                             source_parameter: &DesignParameter,
                             indices: &[u32],
@@ -1461,19 +1464,23 @@ fn project_all_dimension_constraints(
             });
         }
         if source_kind.starts_with("Angular Dimension") && entities.len() == 2 {
-            let (first, second) = indirect_angular_lines(
+            let ((first, second), by_size) = indirect_angular_lines(
                 scope,
                 &entities,
                 evaluated_value,
                 &projected,
                 linear_tolerance,
             )?;
-            return Some(Definition::Angle {
+            let definition = Definition::Angle {
                 first,
                 second,
                 sweep: None,
                 parameter,
-            });
+            };
+            if by_size {
+                searched.borrow_mut().push(definition.clone());
+            }
+            return Some(definition);
         }
         None
     };
@@ -1538,7 +1545,7 @@ fn project_all_dimension_constraints(
                 }
             }
         }
-        if let Some(definition) = radial_locus_dimension_definition(
+        if let Some((definition, by_size)) = radial_locus_dimension_definition(
             &locus_entities,
             entities,
             parameter.source_kind_str(),
@@ -1546,6 +1553,9 @@ fn project_all_dimension_constraints(
             &parameter_id,
             linear_tolerance,
         ) {
+            if by_size {
+                searched.borrow_mut().push(definition.clone());
+            }
             return Some(definition);
         }
         if parameter.source_kind_str().starts_with("Linear Dimension") {
@@ -2456,6 +2466,13 @@ fn project_all_dimension_constraints(
             constraints.push(result);
         }
     }
+    let searched = searched.borrow();
+    found_by_size.extend(
+        constraints
+            .iter()
+            .filter(|constraint| searched.contains(&constraint.definition))
+            .map(|constraint| constraint.id.as_str().to_owned()),
+    );
     constraints.sort_by(|a, b| a.id.cmp(&b.id));
     constraints
 }
@@ -5395,7 +5412,7 @@ fn radial_locus_dimension_definition(
     evaluated_value: f64,
     parameter: &cadmpeg_ir::design::ids::ParameterId,
     linear_tolerance: f64,
-) -> Option<crate::design::sketches::SketchConstraintDefinition> {
+) -> Option<(crate::design::sketches::SketchConstraintDefinition, bool)> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
 
     let mut direct = Vec::new();
@@ -5411,7 +5428,7 @@ fn radial_locus_dimension_definition(
         }
     }
     if direct.len() == 1 {
-        return direct.pop();
+        return direct.pop().map(|definition| (definition, false));
     }
     if !direct.is_empty() {
         let radius = direct
@@ -5440,7 +5457,7 @@ fn radial_locus_dimension_definition(
             unique.insert(id);
         }
         let parameter = parameter.clone();
-        return Some(if radius {
+        let definition = if radius {
             Definition::RepeatedRadius {
                 entities: ids,
                 parameter,
@@ -5450,7 +5467,8 @@ fn radial_locus_dimension_definition(
                 entities: ids,
                 parameter,
             }
-        });
+        };
+        return Some((definition, false));
     }
 
     let sketch = &loci.first()?.sketch;
@@ -5489,7 +5507,9 @@ fn radial_locus_dimension_definition(
         });
     let mut matched = None;
     let mut multiple = false;
+    let mut concentric = 0_usize;
     for entity in candidates {
+        concentric += 1;
         if let Some(result) = radial_dimension_definition_at_tolerance(
             entity,
             source_kind,
@@ -5507,7 +5527,8 @@ fn radial_locus_dimension_definition(
     if multiple {
         None
     } else {
-        matched
+        // Where several circles share the centre, the size alone chose one.
+        matched.map(|definition| (definition, concentric > 1))
     }
 }
 
@@ -6044,8 +6065,11 @@ fn indirect_angular_lines(
     projected: &HashMap<(&str, u32), &crate::design::sketches::SketchEntity>,
     linear_tolerance: f64,
 ) -> Option<(
-    cadmpeg_ir::design::ids::SketchEntityId,
-    cadmpeg_ir::design::ids::SketchEntityId,
+    (
+        cadmpeg_ir::design::ids::SketchEntityId,
+        cadmpeg_ir::design::ids::SketchEntityId,
+    ),
+    bool,
 )> {
     let pair = (|| {
         let [first, second] = operands else {
@@ -6066,7 +6090,7 @@ fn indirect_angular_lines(
         {
             return None;
         }
-        let candidates = projected
+        let meeting = projected
             .iter()
             .filter(|((candidate_scope, _), candidate)| {
                 *candidate_scope == scope
@@ -6082,14 +6106,17 @@ fn indirect_angular_lines(
                     || points_close(position.get(), end.get(), linear_tolerance))
                 .then_some(*candidate)
             })
-            .filter(|candidate| {
-                line_angle_matches(
-                    &explicit_line.geometry,
-                    &candidate.geometry,
-                    evaluated_value,
-                    linear_tolerance,
-                )
-            });
+            .collect::<Vec<_>>();
+        // Where several lines meet the point, the angle alone chooses one.
+        let by_size = meeting.iter().any(|line| line.id() != meeting[0].id());
+        let candidates = meeting.into_iter().filter(|candidate| {
+            line_angle_matches(
+                &explicit_line.geometry,
+                &candidate.geometry,
+                evaluated_value,
+                linear_tolerance,
+            )
+        });
         let mut candidate = None;
         for next in candidates {
             match candidate {
@@ -6099,14 +6126,15 @@ fn indirect_angular_lines(
             }
         }
         let candidate = candidate?;
-        Some(if point_ordinal == 0 {
+        let lines = if point_ordinal == 0 {
             (candidate.id(), explicit_line.id())
         } else {
             (explicit_line.id(), candidate.id())
-        })
+        };
+        Some((lines, by_size))
     })();
-    let (first, second) = pair?;
-    Some((first.clone(), second.clone()))
+    let ((first, second), by_size) = pair?;
+    Some(((first.clone(), second.clone()), by_size))
 }
 
 /// The angle an angular annotation frame measures between its two lines, in
@@ -7327,27 +7355,21 @@ fn reflected_geometry_matches_at_tolerance(
                 mirrors,
             )
         }),
-        (
-            SketchGeometry::Curve(PlanarCurve::Point(first)),
-            SketchGeometry::Curve(PlanarCurve::Point(second)),
-        ) => mirrors(first.get(), second.get()),
-        (
-            SketchGeometry::Curve(PlanarCurve::Circle {
-                center: first_center,
-                radius: first_radius,
-            }),
-            SketchGeometry::Curve(PlanarCurve::Circle {
-                center: second_center,
-                radius: second_radius,
-            }),
-        ) => {
-            linear_measurement_matches(first_radius.get(), second_radius.get(), linear_tolerance)
-                && mirrors(first_center.get(), second_center.get())
+        (first, second) => {
+            let shape = |geometry: &SketchGeometry| match geometry {
+                SketchGeometry::Curve(curve) => Shape::of_planar(curve),
+                _ => None,
+            };
+            let at = |point: &Point2| [point.u, point.v];
+            let shapes = shape(first).zip(shape(second));
+            shapes
+                .zip(Shape::segment(at(axis_start), at(axis_end)))
+                .and_then(|((first, second), axis)| {
+                    let tolerance = SolvedCoordinates { linear_tolerance };
+                    first.mirrors(second, axis, &tolerance)
+                })
+                .is_some_and(Residual::holds)
         }
-        (first, second) => first
-            .segment()
-            .zip(second.segment())
-            .is_some_and(|(first, second)| first.same_points(&second, mirrors)),
     }
 }
 

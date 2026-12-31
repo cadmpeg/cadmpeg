@@ -492,15 +492,6 @@ fn project_curve_fix(
     Ok(MemberOutcome::Emitted)
 }
 
-fn reflect_across_line(point: (f64, f64), origin: (f64, f64), unit: (f64, f64)) -> (f64, f64) {
-    let vx = point.0 - origin.0;
-    let vy = point.1 - origin.1;
-    let proj = vx * unit.0 + vy * unit.1;
-    let fx = origin.0 + proj * unit.0;
-    let fy = origin.1 + proj * unit.1;
-    (2.0 * fx - point.0, 2.0 * fy - point.1)
-}
-
 fn symmetric_curves(
     axis: &PlanarCurve,
     a: &PlanarCurve,
@@ -510,114 +501,33 @@ fn symmetric_curves(
         return Err("unsupported operand type");
     };
     let (p0, p1) = (start.get(), end.get());
-    let (dx, dy) = (p1.u - p0.u, p1.v - p0.v);
-    let len = dx.hypot(dy);
-    if len <= EPS_DIST_MM {
-        return Err("degenerate symmetry axis");
-    }
-    let origin = (p0.u, p0.v);
-    let unit = (dx / len, dy / len);
-    let close = |p: (f64, f64), q: (f64, f64)| (p.0 - q.0).hypot(p.1 - q.1) <= EPS_OFFSET_MM;
-    let reflected_ends_match = |a: &PlanarCurve, b: &PlanarCurve| -> bool {
-        let (Ok(Some([a0, a1])), Ok(Some([b0, b1]))) = (curve_ends(a), curve_ends(b)) else {
-            return false;
-        };
-        let r0 = reflect_across_line(a0, origin, unit);
-        let r1 = reflect_across_line(a1, origin, unit);
-        if !((close(r0, b0) && close(r1, b1)) || (close(r0, b1) && close(r1, b0))) {
-            return false;
-        }
-        match (
-            point_position(a, PointKind::Midpoint),
-            point_position(b, PointKind::Midpoint),
-        ) {
-            (Some(ma), Some(mb)) => close(reflect_across_line(ma, origin, unit), mb),
-            _ => false,
-        }
+    let axis = ((p1.u - p0.u).hypot(p1.v - p0.v) > EPS_DIST_MM)
+        .then(|| Shape::of_planar(axis))
+        .flatten()
+        .ok_or("degenerate symmetry axis")?;
+    let (Some(first), Some(second)) = (Shape::of_planar(a), Shape::of_planar(b)) else {
+        return Err("unsupported operand type");
     };
-    match (a, b) {
-        (PlanarCurve::Line { start: a0, end: a1 }, PlanarCurve::Line { start: b0, end: b1 }) => {
-            let (a0, a1, b0, b1) = (a0.get(), a1.get(), b0.get(), b1.get());
-            let r0 = reflect_across_line((a0.u, a0.v), origin, unit);
-            let r1 = reflect_across_line((a1.u, a1.v), origin, unit);
-            let direct = close(r0, (b0.u, b0.v)) && close(r1, (b1.u, b1.v));
-            let swapped = close(r0, (b1.u, b1.v)) && close(r1, (b0.u, b0.v));
-            Ok(direct || swapped)
-        }
-        (
-            PlanarCurve::Circle {
-                center: ac,
-                radius: ar,
-            },
-            PlanarCurve::Circle {
-                center: bc,
-                radius: br,
-            },
-        ) => {
-            let (ac, bc) = (ac.get(), bc.get());
-            let rc = reflect_across_line((ac.u, ac.v), origin, unit);
-            Ok(close(rc, (bc.u, bc.v)) && (ar.get() - br.get()).abs() <= EPS_OFFSET_MM)
-        }
-        (
-            PlanarCurve::Arc {
-                center: ac,
-                radius: ar,
-                ..
-            },
-            PlanarCurve::Arc {
-                center: bc,
-                radius: br,
-                ..
-            },
-        ) => {
-            let (ac, bc) = (ac.get(), bc.get());
-            let rc = reflect_across_line((ac.u, ac.v), origin, unit);
-            if !close(rc, (bc.u, bc.v)) || (ar.get() - br.get()).abs() > EPS_OFFSET_MM {
-                return Ok(false);
-            }
-            Ok(reflected_ends_match(a, b))
-        }
-        (
-            PlanarCurve::Ellipse {
-                center: ac,
-                major: am,
-                radii: ar,
-                range: arange,
-            },
-            PlanarCurve::Ellipse {
-                center: bc,
-                major: bm,
-                radii: br,
-                range: brange,
-            },
-        ) => {
-            let (ac, bc) = (ac.get(), bc.get());
-            let rc = reflect_across_line((ac.u, ac.v), origin, unit);
-            if !close(rc, (bc.u, bc.v))
-                || (ar[0].get() - br[0].get()).abs() > EPS_OFFSET_MM
-                || (ar[1].get() - br[1].get()).abs() > EPS_OFFSET_MM
-            {
-                return Ok(false);
-            }
-            let [mx, my] = am.get();
-            let [bx, by] = bm.get();
-            let proj = mx * unit.0 + my * unit.1;
-            let (rx, ry) = (2.0 * proj * unit.0 - mx, 2.0 * proj * unit.1 - my);
-            if (rx * by - ry * bx).abs() > EPS_PARALLEL {
-                return Ok(false);
-            }
-            match (arange, brange) {
-                (None, None) => Ok(true),
-                (Some(_), Some(_)) => Ok(reflected_ends_match(a, b)),
-                _ => Ok(false),
-            }
-        }
-        (PlanarCurve::Point(ap), PlanarCurve::Point(bp)) => {
-            let (ap, bp) = (ap.get(), bp.get());
-            let rp = reflect_across_line((ap.u, ap.v), origin, unit);
-            Ok(close(rp, (bp.u, bp.v)))
-        }
-        _ => Err("unsupported operand type"),
+    // A curve and a curve of another kind are not compared.
+    if std::mem::discriminant(a) != std::mem::discriminant(b) {
+        return Err("unsupported operand type");
+    }
+    // An arc and a full curve have no residual.
+    Ok(first
+        .mirrors(second, axis, &MirroredGeometry)
+        .is_some_and(Residual::holds))
+}
+
+/// How exact two curves are that mirror each other.
+struct MirroredGeometry;
+
+impl Tolerance for MirroredGeometry {
+    fn length(&self, _: f64) -> f64 {
+        EPS_OFFSET_MM
+    }
+
+    fn angle(&self, _: f64) -> f64 {
+        EPS_PARALLEL
     }
 }
 

@@ -2,9 +2,10 @@
 //! Role of an owned Design parameter: a sketch dimension or a construction input.
 
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
-use crate::loss::{F3dLossCode, NamedCount};
+use crate::loss::F3dLossCode;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::{
     entity_header::DesignFeatureTimeline,

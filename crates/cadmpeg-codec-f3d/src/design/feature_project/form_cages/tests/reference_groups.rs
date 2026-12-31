@@ -214,6 +214,7 @@ fn forms_sharing_a_body_use_the_same_group_bindings() {
                 let mut facts = form_cages::FormFacts {
                     inputs: FormInputs::default(),
                     observations: vec![],
+                    index: Default::default(),
                 };
                 form_cages::body_membership(
                     ctx,

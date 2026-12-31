@@ -1251,7 +1251,11 @@ fn angular_point_operand_selects_unique_incident_line_by_value() {
         0.0,
     )
     .unwrap();
-    assert_eq!(lines, (diagonal.id().clone(), explicit.id().clone()));
+    // Two lines meet the point, so the angle chose the diagonal one.
+    assert_eq!(
+        lines,
+        ((diagonal.id().clone(), explicit.id().clone()), true)
+    );
     let supplementary = indirect_angular_lines(
         "native",
         &[&point, &explicit],

@@ -2,8 +2,9 @@
 //! Contain errors at a bounded Design record.
 
 use crate::container::ContainerScan;
-use crate::loss::{F3dLossCode, NamedCount};
+use crate::loss::F3dLossCode;
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext};
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::at_offset::PartsAtOffset;

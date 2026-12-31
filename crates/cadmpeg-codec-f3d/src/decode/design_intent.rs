@@ -469,11 +469,11 @@ struct HistoryBudget {
 }
 
 impl Histories {
-    fn append(&mut self, later: Self) {
+    fn append(&mut self, mut later: Self) {
         self.decoded.extend(later.decoded);
         self.given_up.extend(later.given_up);
-        self.unbound.append(&later.unbound);
-        self.topology_unread.append(&later.topology_unread);
+        self.unbound.append(&mut later.unbound);
+        self.topology_unread.append(&mut later.topology_unread);
         self.archive_keys.extend(later.archive_keys);
     }
 

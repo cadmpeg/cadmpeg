@@ -618,17 +618,18 @@ fn radial_locus_groups_use_direct_curves_then_unique_center_witnesses() {
 
     assert!(matches!(
         radial_locus_dimension_definition(&[&measured, &annotation], &all, "Radial Dimension-2", 0.5, &parameter, 0.0),
-        Some(SketchConstraintDefinition::Radius { entity, .. }) if entity == measured.id().clone()
+        Some((SketchConstraintDefinition::Radius { entity, .. }, false)) if entity == measured.id().clone()
     ));
     let repeated = circle("synthetic:test:id#repeated", 12.0, 3.0, 5.0);
     assert!(matches!(
         radial_locus_dimension_definition(&[&measured, &annotation, &repeated], &all, "Diameter Dimension-3", 1.0, &parameter, 0.0),
-        Some(SketchConstraintDefinition::RepeatedDiameter { entities, parameter: actual })
+        Some((SketchConstraintDefinition::RepeatedDiameter { entities, parameter: actual }, false))
             if entities == vec![measured.id().clone(), repeated.id().clone()] && actual == parameter
     ));
     assert!(matches!(
         radial_locus_dimension_definition(&[&center], &all, "Diameter Dimension-2", 1.0, &parameter, 0.0),
-        Some(SketchConstraintDefinition::Diameter { entity, .. }) if entity == measured.id().clone()
+        // `other_radius` shares the centre, so the size alone chose.
+        Some((SketchConstraintDefinition::Diameter { entity, .. }, true)) if entity == measured.id().clone()
     ));
 }
 
@@ -657,7 +658,7 @@ fn radial_locus_respects_document_linear_tolerance() {
             &parameter,
             1.0e-4
         ),
-        Some(SketchConstraintDefinition::Radius { .. })
+        Some((SketchConstraintDefinition::Radius { .. }, false))
     ));
     assert!(matches!(
         radial_locus_dimension_definition(
@@ -668,7 +669,7 @@ fn radial_locus_respects_document_linear_tolerance() {
             &parameter,
             1.0e-4,
         ),
-        Some(SketchConstraintDefinition::Diameter { .. })
+        Some((SketchConstraintDefinition::Diameter { .. }, false))
     ));
 }
 

@@ -4,7 +4,6 @@
 use crate::container::ContainerScan;
 use crate::design::decode::operands::entity_selections::parse_entity_selection_frame;
 use crate::loss::F3dLossCode;
-use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::ids::sole_in_stream;
 use cadmpeg_f3d_native::ids::{native_scope_matches, native_stream};

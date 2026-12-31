@@ -6727,7 +6727,7 @@ fn resolve_entity_selection_path_indexed(
     let mut names = Vec::new();
     let mut member_records = HashSet::new();
     let mut primary_identity = None;
-    let mut asset_id = None;
+    let mut asset_id: Option<&str> = None;
     let mut context_id = None;
     for (ordinal, record_index) in group
         .members()

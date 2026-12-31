@@ -288,9 +288,9 @@ pub(super) fn collect_reference_edge_sets<'a>(
     let mut sets = Vec::new();
     for faces in reference_faces {
         let faces = super::selection::faces_in_topology(faces, topology);
-        let edges = face_boundary_edges(&faces, topology, topology_queries);
-
-        sets.push(edges);
+        // A set with a face that has no complete boundary shares no edge.
+        let edges = complete_face_boundary_edges(&faces, topology, topology_queries);
+        sets.push(edges.unwrap_or_default());
     }
     sets
 }

@@ -575,30 +575,64 @@ impl<'a> Source<'a> {
         quantity: Quantity,
         literal: impl Fn(f64) -> Option<T>,
     ) -> Option<Dimension<T>> {
-        let owner = self.read.scalar_owner(self.scope, record);
-        let stored = owner.map(|owner| owner.evaluated_value().get());
-        if let Some(parameter) = self.owner(record, &ValueKind::Quantity(quantity)) {
-            let agrees = match (stored, &parameter.value) {
-                (Some(value), Some(ParameterValue::Number(number))) => {
-                    let scale = match quantity {
-                        Quantity::LENGTH => MM_PER_CM,
-                        Quantity::ANGLE | Quantity::REAL => 1.0,
-                        _ => return Some(Dimension::Parameter(parameter.id.clone())),
-                    };
-                    cadmpeg_ir::scalar::scalar_close(number.get(), value * scale)
-                }
-                _ => true,
-            };
-            if agrees {
-                return Some(Dimension::Parameter(parameter.id.clone()));
-            }
-            self.sever(self.scope.record_index, record);
-            let value = literal(stored?)?;
-            return Some(Dimension::Literal(value));
+        if let Some(value) = self.bound_value(record, quantity, &literal) {
+            return value;
         }
-        let value = literal(stored?)?;
+        let value = literal(self.stored_value(record)?)?;
         self.cached(record);
         Some(Dimension::Literal(value))
+    }
+
+    /// The value that owner record `record` stores, in database units.
+    fn stored_value(&self, record: u32) -> Option<f64> {
+        let owner = self.read.scalar_owner(self.scope, record)?;
+        Some(owner.evaluated_value().get())
+    }
+
+    /// The value of an operand whose owner record has a parameter of
+    /// `quantity`: that parameter where it agrees with the stored value, and
+    /// otherwise the stored value, which `literal` reads. `None` where the
+    /// record has no such parameter.
+    pub(super) fn bound_value<T>(
+        &self,
+        record: u32,
+        quantity: Quantity,
+        literal: impl Fn(f64) -> Option<T>,
+    ) -> Option<Option<Dimension<T>>> {
+        let parameter = self.owner(record, &ValueKind::Quantity(quantity))?;
+        let scale = match quantity {
+            Quantity::LENGTH => Some(MM_PER_CM),
+            Quantity::ANGLE | Quantity::REAL => Some(1.0),
+            _ => None,
+        };
+        let compared = self
+            .stored_value(record)
+            .zip(scale)
+            .filter(|_| matches!(parameter.value, Some(ParameterValue::Number(_))));
+        let Some((stored, scale)) = compared else {
+            return Some(Some(Dimension::Parameter(parameter.id.clone())));
+        };
+        Some(match matched(Some(parameter), (), stored * scale) {
+            Dimension::Parameter(id) => Some(Dimension::Parameter(id)),
+            Dimension::Negated(id) => Some(Dimension::Negated(id)),
+            Dimension::Literal(()) => {
+                self.sever(self.scope.record_index, record);
+                literal(stored).map(Dimension::Literal)
+            }
+        })
+    }
+
+    /// The parameter of owner record `record`, unless the record stores another
+    /// value than it has.
+    pub(super) fn agreeing(&self, record: u32, kind: &ValueKind) -> Option<&'a DesignParameter> {
+        let parameter = self.owner(record, kind)?;
+        let ValueKind::Quantity(quantity) = kind else {
+            return Some(parameter);
+        };
+        match self.bound_value(record, quantity.clone(), |_| None::<()>) {
+            Some(Some(Dimension::Parameter(_))) => Some(parameter),
+            _ => None,
+        }
     }
 
     pub(super) fn cached(&mut self, record: u32) {

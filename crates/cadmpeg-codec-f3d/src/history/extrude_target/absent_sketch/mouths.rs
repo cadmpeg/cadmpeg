@@ -12,6 +12,7 @@ use crate::design::profile_select::cap_regions::outline::{
     flat_face_top, heights_along, wall_runs_along,
 };
 use crate::design::profile_select::cap_regions::HistoricalTopologyIndex;
+use crate::history::extrude_target::sole_target_ahead;
 use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -43,7 +44,28 @@ impl Inputs<'_> {
             _ => Some(self.stored_length(extrusion, false)?),
         };
         let normal = selection.normal.unit()?;
+        if matches!(travel.sides, TravelSides::One(TravelEnd::Faces { .. })) {
+            // The target plane gives the direction of a one-sided travel to a
+            // face, for both values of the stored byte.
+            let sweep = normal.scale(travel.sign()?);
+            return sole_target_ahead(sweep, travel, |sweep| {
+                let ahead = sweep.dot(normal).signum();
+                let shown = self.mouths_along(selection, step, normal, (ahead, None));
+                shown.into_iter().collect()
+            });
+        }
         let ahead = length.or_else(|| travel.sign())?.signum();
+        self.mouths_along(selection, step, normal, (ahead, length))
+    }
+
+    /// [`Inputs::mouths`] for a travel along `normal` times `ahead`.
+    fn mouths_along(
+        &self,
+        selection: &SketchlessProfile,
+        step: &Step,
+        normal: Vector3,
+        (ahead, length): (f64, Option<f64>),
+    ) -> Option<Shown> {
         let direction = normal.scale(ahead);
         let index = HistoricalTopologyIndex::new(&step.after);
         let made = step

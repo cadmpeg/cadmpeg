@@ -43,6 +43,7 @@ use cadmpeg_ir::design::stated_relation::{CurvePoint, Place, SketchLocus};
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 
 const RELATION_DIMENSION_RELATIVE_TOLERANCE: f64 = 1.0e-9;
@@ -323,8 +324,9 @@ pub(super) fn typed_relation_definition_with_profile_axis(
         profile,
         markers_by_id,
         loci_by_marker,
+        searched: Cell::new(false),
     };
-    match relation.family {
+    let (definition, loss) = match relation.family {
         PointPointDistance => Ok((record.point_distance(parameter, None)?, None)),
         PointPointHorizontalDistance => Ok((
             record.point_distance(parameter, Some(profile_axis.unwrap_or(ProfileAxis::U)))?,
@@ -338,7 +340,11 @@ pub(super) fn typed_relation_definition_with_profile_axis(
         LineLineDistance => record.line_distance(parameter),
         Angle => record.line_angle(parameter),
         CircleDiameter => Ok((record.circle_size(parameter)?, None)),
-    }
+    }?;
+    let loss = loss.or_else(|| {
+        (record.searched.get() && definition.is_some()).then(|| record.note_found_by_size())
+    });
+    Ok((definition, loss))
 }
 
 struct DimensionRecord<'a, 'c> {
@@ -347,9 +353,79 @@ struct DimensionRecord<'a, 'c> {
     profile: SketchRelationEntities<'a>,
     markers_by_id: &'a HashMap<&'a str, &'a SketchInputEntity>,
     loci_by_marker: &'a MarkerLoci,
+    /// Set when the size chose an operand among the entities of the sketch.
+    searched: Cell<bool>,
 }
 
 impl<'a> DimensionRecord<'a, '_> {
+    /// [`only_operands`] over a roster of the sketch. An operand that the
+    /// relation does not name is found by size when the roster offers others.
+    fn only_operands_of<K: Copy + PartialEq, V: Copy>(
+        &self,
+        known: [Option<(K, V)>; 2],
+        roster: impl FnOnce() -> Vec<(K, V)>,
+        fits: impl Fn(V, V) -> bool,
+    ) -> Option<[K; 2]> {
+        let mut offered = 0;
+        let pair = only_operands(
+            known,
+            || {
+                let roster = roster();
+                offered = roster.len();
+                roster
+            },
+            fits,
+        );
+        self.note_search(pair.is_some() && offered > 2);
+        pair
+    }
+
+    fn only_pair_of<K: Copy + PartialEq, V: Copy>(
+        &self,
+        roster: &[(K, V)],
+        fits: impl Fn(V, V) -> bool,
+    ) -> Option<[K; 2]> {
+        let pair = only_pair(roster, fits);
+        self.note_search(pair.is_some() && roster.len() > 2);
+        pair
+    }
+
+    /// The one point and line of the sketch that fit, where the relation names
+    /// at most one of them.
+    fn only_point_and_line<'k>(
+        &self,
+        point: Option<&'k SketchLocus>,
+        line: Option<&'k SketchEntityId>,
+        fits: impl Fn(Point2, Straight) -> bool,
+    ) -> Option<[Place<'k, SketchEntityId>; 2]>
+    where
+        'a: 'k,
+    {
+        let (points, lines) = self.point_and_line(point, line);
+        let pair = only_match(&points, &lines, fits);
+        self.note_search(
+            pair.is_some()
+                && (point.is_none() || line.is_none())
+                && points.len().max(lines.len()) > 1,
+        );
+        pair
+    }
+
+    fn note_search(&self, by_size: bool) {
+        if by_size {
+            self.searched.set(true);
+        }
+    }
+
+    fn note_found_by_size(&self) -> cadmpeg_ir::report::loss::LossNote {
+        crate::loss::SldprtLossCode::SketchDimensionOperandsBySize
+            .note(format!(
+                "relation {} in sketch {} does not name every measured entity; entities were found by the measured size, so equal sizes can bind other entities",
+                self.relation.id, self.profile.sketch
+            ))
+            .about(self.profile.sketch)
+    }
+
     fn point_distance(
         &self,
         parameter: &Parameter,
@@ -404,7 +480,7 @@ impl<'a> DimensionRecord<'a, '_> {
             let pair = (first != second).then(|| [first, second].map(SketchLocus::from));
             return Ok(pair.map(|pair| point_dimension(pair, axis, parameter)));
         }
-        let pair = only_operands(points, || self.profile.points(), fits);
+        let pair = self.only_operands_of(points, || self.profile.points(), fits);
         Ok(pair.map(|pair| point_dimension(pair.map(SketchLocus::from), axis, parameter)))
     }
 
@@ -445,7 +521,7 @@ impl<'a> DimensionRecord<'a, '_> {
         if self.names_an_entity() {
             return Ok(None);
         }
-        if let Some(pair) = only_pair(&self.direct_points(), &fits) {
+        if let Some(pair) = self.only_pair_of(&self.direct_points(), &fits) {
             return Ok(Some(pair.map(SketchLocus::from)));
         }
         for marker in [self.marker(0), self.marker(1)].into_iter().flatten() {
@@ -461,7 +537,7 @@ impl<'a> DimensionRecord<'a, '_> {
                 return Ok(None);
             }
         }
-        let pair = only_pair(&self.profile.points(), fits);
+        let pair = self.only_pair_of(&self.profile.points(), fits);
         Ok(pair.map(|pair| pair.map(SketchLocus::from)))
     }
 
@@ -480,8 +556,12 @@ impl<'a> DimensionRecord<'a, '_> {
             point_dimension(pair.map(SketchLocus::from), None, parameter)
         };
         if !relation_uses_dynamic_operands(self.relation) {
-            let (points, lines) = self.point_and_line(point.as_ref(), line.as_ref());
-            let pair = only_match(&points, &lines, |point, line| both || fits(point, line));
+            let pair = if both {
+                let (points, lines) = self.point_and_line(point.as_ref(), line.as_ref());
+                only_match(&points, &lines, |_, _| true)
+            } else {
+                self.only_point_and_line(point.as_ref(), line.as_ref(), fits)
+            };
             return Ok(pair.map(definition));
         }
         let points = match &point {
@@ -497,11 +577,11 @@ impl<'a> DimensionRecord<'a, '_> {
             operand.is_some_and(|operand| operand.entity_ref.is_some())
         };
         if (point.is_some() || !explicit(0)) && (line.is_some() || !explicit(1)) {
-            let (points, lines) = self.point_and_line(
+            if let Some(pair) = self.only_point_and_line(
                 point.as_ref().filter(|_| explicit(0)),
                 line.as_ref().filter(|_| explicit(1)),
-            );
-            if let Some(pair) = only_match(&points, &lines, fits) {
+                fits,
+            ) {
                 return Ok(Some(definition(pair)));
             }
         }
@@ -565,7 +645,7 @@ impl<'a> DimensionRecord<'a, '_> {
             };
         let other_line = |line| match self.relation.operands.as_slice() {
             [first, second] if first.entity_index != second.entity_index => {
-                only_operands([Some(line), None], || self.profile.lines(None), fits)
+                self.only_operands_of([Some(line), None], || self.profile.lines(None), fits)
             }
             _ => None,
         };
@@ -591,7 +671,7 @@ impl<'a> DimensionRecord<'a, '_> {
                     if marker.is_some() && on.is_none() {
                         return Ok((None, None));
                     }
-                    only_operands(lines, || self.profile.lines(on), fits)
+                    self.only_operands_of(lines, || self.profile.lines(on), fits)
                 }
             };
             return Ok((pair.map(definition), None));
@@ -608,10 +688,10 @@ impl<'a> DimensionRecord<'a, '_> {
         let lines = known_operands(&known, |id| self.profile.line(id))
             .filter(|lines| lines.iter().any(Option::is_some));
         let pair = lines
-            .and_then(|lines| only_operands(lines, || self.profile.lines(None), fits))
+            .and_then(|lines| self.only_operands_of(lines, || self.profile.lines(None), fits))
             .or_else(|| {
                 (!self.names_an_entity())
-                    .then(|| only_pair(&self.profile.lines(None), fits))
+                    .then(|| self.only_pair_of(&self.profile.lines(None), fits))
                     .flatten()
             })
             .or_else(|| match lines? {
@@ -653,7 +733,7 @@ impl<'a> DimensionRecord<'a, '_> {
                 }
                 lines => lines.and_then(|lines| {
                     let search = |fits: &dyn Fn(Straight, Straight) -> bool| {
-                        only_operands(lines, || self.profile.lines(None), fits)
+                        self.only_operands_of(lines, || self.profile.lines(None), fits)
                     };
                     search(&|first, second| at_directed_angle(first, second, expected))
                         .or_else(|| search(&fits))
@@ -668,7 +748,8 @@ impl<'a> DimensionRecord<'a, '_> {
             let loss = collinear.then(|| self.note_collinear_choice(pair));
             return Ok((Some(definition(pair)), loss));
         }
-        let pair = lines.and_then(|lines| only_operands(lines, || self.profile.lines(None), fits));
+        let pair =
+            lines.and_then(|lines| self.only_operands_of(lines, || self.profile.lines(None), fits));
         Ok((pair.map(definition), None))
     }
 
@@ -727,9 +808,17 @@ impl<'a> DimensionRecord<'a, '_> {
             }
             (None, None) => None,
         };
-        let Some(entity) =
-            named.or_else(|| unique_dimensioned_circle_entity(sketch, sketch_entities, parameter))
-        else {
+        let by_size = || {
+            let found = unique_dimensioned_circle_entity(sketch, sketch_entities, parameter);
+            let circles = || {
+                self.profile
+                    .entities()
+                    .filter(|entity| entity.geometry.circular().is_some())
+            };
+            self.note_search(found.is_some() && circles().nth(1).is_some());
+            found
+        };
+        let Some(entity) = named.or_else(by_size) else {
             return Ok(None);
         };
         if !sketch_entities.is_empty()

@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::ids::{BodyId, OccurrenceId, ShellId};
+use cadmpeg_ir::ids::{BodyId, OccurrenceId};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
@@ -544,26 +544,11 @@ fn project_neutral_subfigures(
         }
     }
 
-    // Build shell -> body lookup so sewn face bodies inherit a unique owning definition.
-    let region_to_body = ir
-        .geometry
-        .regions
-        .iter()
-        .map(|region| (&region.id, &region.body))
-        .collect::<BTreeMap<_, _>>();
-    let shell_to_body = ir
-        .geometry
-        .shells
-        .iter()
-        .filter_map(|shell| {
-            region_to_body
-                .get(&shell.region)
-                .map(|&body| (&shell.id, body))
-        })
-        .collect::<BTreeMap<&ShellId, &BodyId>>();
+    // Sewn face bodies inherit a unique owning definition.
+    let body_owners = ir.geometry.body_owners();
     let mut body_face_defs = BTreeMap::<&BodyId, BTreeSet<Option<u32>>>::new();
     for face in &ir.geometry.faces {
-        let Some(&body_id) = shell_to_body.get(&face.shell) else {
+        let Some(body_id) = body_owners.of_face(face) else {
             continue;
         };
         let owner = sequences

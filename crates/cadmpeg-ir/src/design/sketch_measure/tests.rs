@@ -205,6 +205,7 @@ fn mirror_images_lie_across_a_line_or_a_point() {
         center: Vector3::new(u, 0.0, 0.0),
         major: Vector3::new(major[0], major[1], 0.0),
         radii: [2.0, minor],
+        arc: None,
     };
     let first = || ellipse(3.0, [0.6, 0.8], 1.0);
     assert!(mirrored(first(), ellipse(-3.0, [-0.6, 0.8], 1.0), axis));

@@ -399,7 +399,7 @@ fn constraints(
     found_by_size.extend(spatial_dimensions.conflicts.found_by_size);
     if let Some(first) = found_by_size.first() {
         losses.push(crate::loss::F3dLossCode::DimensionOperandsFoundBySize.note(format!(
-            "{} sketch dimension(s), the first {first}, name no operands; their entities were found by the measured size, so equal sizes can bind other entities.",
+            "{} sketch dimension(s), the first {first}, do not name every measured entity; entities were found by the measured size, so equal sizes can bind other entities.",
             found_by_size.len()
         )));
     }

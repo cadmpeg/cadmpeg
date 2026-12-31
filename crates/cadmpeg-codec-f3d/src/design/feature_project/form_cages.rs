@@ -360,6 +360,7 @@ impl<'scan> FormProjection<'scan> {
         let mut facts = FormFacts {
             inputs: form_inputs(scope)?,
             observations: Vec::new(),
+            index: ObservationIndex::default(),
         };
         let source = FormSource {
             bytes: bytes.window(),
@@ -1000,6 +1001,28 @@ fn compatible_with_complete(complete: &FormMembership, other: &FormMembership) -
 struct FormFacts {
     inputs: FormInputs,
     observations: Vec<FormCageObservation>,
+    index: ObservationIndex,
+}
+
+/// Where the one observation of each cage and of each undecoded entry stands.
+#[derive(Default)]
+struct ObservationIndex {
+    cages: FastMap<SubdId, usize>,
+    entries: FastMap<cadmpeg_core::text::NonBlankString, usize>,
+}
+
+impl ObservationIndex {
+    fn insert(&mut self, binding: &FormCageBinding, index: usize) {
+        match binding {
+            FormCageBinding::Decoded { cage, .. } => {
+                self.cages.insert(cage.clone(), index);
+            }
+            FormCageBinding::Undecoded { resource, .. } => {
+                self.entries.insert(resource.entry.clone(), index);
+            }
+            FormCageBinding::Unresolved {} => {}
+        }
+    }
 }
 
 struct FormSurface {
@@ -1092,6 +1115,20 @@ fn native_reference(
     evidence.inline_type_guid = inline_type_guid;
     evidence.resource = resource;
     Ok(evidence)
+}
+
+/// The place of `association` in the sorted list of associations.
+fn association_place(
+    associations: &[FormResourceAssociation],
+    association: &FormResourceAssociation,
+) -> Result<usize, usize> {
+    associations.binary_search_by(|held| {
+        (&held.cage, &held.resource.entry, &held.resource.source).cmp(&(
+            &association.cage,
+            &association.resource.entry,
+            &association.resource.source,
+        ))
+    })
 }
 
 impl FormFacts {
@@ -1428,25 +1465,25 @@ impl FormFacts {
                 .sort_by(|a, b| a.entry.cmp(&b.entry).then(a.source.cmp(&b.source)));
         }
     }
+    /// Whether the association is the one that its cage observation holds.
+    fn is_primary(&self, association: &FormResourceAssociation) -> bool {
+        self.index
+            .cages
+            .get(&association.cage)
+            .is_some_and(|&index| {
+                matches!(&self.observations[index].binding,
+                    FormCageBinding::Decoded { resource: Some(resource), .. }
+                    if resource == &association.resource)
+            })
+    }
     fn remember_association(&mut self, cage: SubdId, resource: FormResource) {
         let association = FormResourceAssociation { cage, resource };
-        if self.observations.iter().any(|observation| {
-            matches!(&observation.binding,
-                FormCageBinding::Decoded { cage, resource: Some(resource) }
-                if cage == &association.cage && resource == &association.resource)
-        }) {
+        if self.is_primary(&association) {
             return;
         }
-        if !self.inputs.resource_associations.contains(&association) {
-            self.inputs.resource_associations.push(association);
+        if let Err(at) = association_place(&self.inputs.resource_associations, &association) {
+            self.inputs.resource_associations.insert(at, association);
         }
-        self.inputs.resource_associations.sort_by(|a, b| {
-            (&a.cage, &a.resource.entry, &a.resource.source).cmp(&(
-                &b.cage,
-                &b.resource.entry,
-                &b.resource.source,
-            ))
-        });
     }
     fn detach_resource_entry(&mut self, entry: &cadmpeg_core::text::NonBlankString) {
         let mut displaced = Vec::new();
@@ -1471,13 +1508,9 @@ impl FormFacts {
         self.normalize_resource_conflicts();
         let mapping = self.coalesce_resource_observations();
         self.reconcile_resource_states();
-        self.inputs.resource_associations.retain(|association| {
-            !self.observations.iter().any(|observation| {
-                matches!(&observation.binding,
-                    FormCageBinding::Decoded { cage, resource: Some(resource) }
-                    if cage == &association.cage && resource == &association.resource)
-            })
-        });
+        let mut associations = std::mem::take(&mut self.inputs.resource_associations);
+        associations.retain(|association| !self.is_primary(association));
+        self.inputs.resource_associations = associations;
         mapping
     }
     fn enforce_resource_membership(&mut self, mut membership: FormMembership) -> FormMembership {
@@ -1702,6 +1735,10 @@ impl FormFacts {
             }
         }
         self.observations = kept;
+        self.index = ObservationIndex::default();
+        for (index, observation) in self.observations.iter().enumerate() {
+            self.index.insert(&observation.binding, index);
+        }
         let mapping = merged_into
             .into_iter()
             .enumerate()
@@ -1741,6 +1778,10 @@ impl FormFacts {
         mapping
     }
     fn reconcile_resource_states(&mut self) {
+        let mut claims = FastMap::<_, Vec<&FormResourceStateEvidence>>::default();
+        for claim in &self.inputs.resource_state_evidence {
+            claims.entry(&claim.resource.entry).or_default().push(claim);
+        }
         let mut retained = Vec::new();
         for observation in &mut self.observations {
             let FormCageBinding::Undecoded {
@@ -1751,31 +1792,27 @@ impl FormFacts {
                 continue;
             };
             let previous = *availability;
-            *availability = self
-                .inputs
-                .resource_state_evidence
-                .iter()
-                .filter(|claim| claim.resource.entry == resource.entry)
-                .fold(previous, |state, claim| {
-                    merge_resource_availability(state, claim.availability)
-                });
+            let claimed = claims.get(&resource.entry).map_or(&[][..], Vec::as_slice);
+            *availability = claimed.iter().fold(previous, |state, claim| {
+                merge_resource_availability(state, claim.availability)
+            });
             if *availability == FormResourceAvailability::Ambiguous
                 && !matches!(
                     previous,
                     FormResourceAvailability::Unknown | FormResourceAvailability::Ambiguous
                 )
             {
-                retained.push(FormResourceStateEvidence {
+                let state = FormResourceStateEvidence {
                     resource: resource.clone(),
                     availability: previous,
-                });
+                };
+                // An entry has one observation, so no state repeats here.
+                if !claimed.iter().any(|claim| **claim == state) {
+                    retained.push(state);
+                }
             }
         }
-        for state in retained {
-            if !self.inputs.resource_state_evidence.contains(&state) {
-                self.inputs.resource_state_evidence.push(state);
-            }
-        }
+        self.inputs.resource_state_evidence.extend(retained);
     }
     fn observe(&mut self, mut observation: FormCageObservation) -> FormObservationIndex {
         if let FormCageBinding::Decoded {
@@ -1783,10 +1820,21 @@ impl FormFacts {
             resource: Some(resource),
         } = &observation.binding
         {
-            if self.observations.iter().any(|old| matches!(&old.binding, FormCageBinding::Undecoded { resource: existing, availability: FormResourceAvailability::Ambiguous } if existing.entry == resource.entry)) {
+            let held = self.index.entries.get(&resource.entry);
+            if held.is_some_and(|&index| {
+                matches!(
+                    self.observations[index].binding,
+                    FormCageBinding::Undecoded {
+                        availability: FormResourceAvailability::Ambiguous,
+                        ..
+                    }
+                )
+            }) {
                 self.remember_resource(resource.clone());
                 self.remember_association(cage.clone(), resource.clone());
-                if let FormCageBinding::Decoded { resource, .. } = &mut observation.binding { *resource = None; }
+                if let FormCageBinding::Decoded { resource, .. } = &mut observation.binding {
+                    *resource = None;
+                }
             }
         }
         if let FormCageBinding::Undecoded {
@@ -1796,24 +1844,16 @@ impl FormFacts {
         {
             self.detach_resource_entry(&resource.entry);
         }
-        if let Some(index) =
-            self.observations
-                .iter()
-                .position(|old| match (&old.binding, &observation.binding) {
-                    (
-                        FormCageBinding::Decoded { cage: a, .. },
-                        FormCageBinding::Decoded { cage: b, .. },
-                    ) => a == b,
-                    (FormCageBinding::Unresolved {}, FormCageBinding::Unresolved {}) => {
-                        old.paths == observation.paths
-                    }
-                    (
-                        FormCageBinding::Undecoded { resource: a, .. },
-                        FormCageBinding::Undecoded { resource: b, .. },
-                    ) => a.entry == b.entry,
-                    _ => old.binding == observation.binding,
-                })
-        {
+        let found = match &observation.binding {
+            FormCageBinding::Decoded { cage, .. } => self.index.cages.get(cage).copied(),
+            FormCageBinding::Undecoded { resource, .. } => {
+                self.index.entries.get(&resource.entry).copied()
+            }
+            FormCageBinding::Unresolved {} => self.observations.iter().position(|old| {
+                old.binding == observation.binding && old.paths == observation.paths
+            }),
+        };
+        if let Some(index) = found {
             let old_resource = match &self.observations[index].binding {
                 FormCageBinding::Decoded { resource, .. } => resource.clone(),
                 FormCageBinding::Undecoded { resource, .. } => Some(resource.clone()),
@@ -1885,10 +1925,15 @@ impl FormFacts {
             if let FormCageBinding::Decoded { cage, resource } = &self.observations[index].binding {
                 let cage = cage.clone();
                 let primary = resource.clone();
-                if let Some(primary) = &primary {
-                    self.inputs.resource_associations.retain(|association| {
-                        association.cage != cage || &association.resource != primary
-                    });
+                if let Some(primary) = primary {
+                    let association = FormResourceAssociation {
+                        cage: cage.clone(),
+                        resource: primary,
+                    };
+                    let associations = &mut self.inputs.resource_associations;
+                    if let Ok(at) = association_place(associations, &association) {
+                        associations.remove(at);
+                    }
                 }
                 for resource in [old_resource, new_resource].into_iter().flatten() {
                     self.remember_association(cage.clone(), resource);
@@ -1905,6 +1950,7 @@ impl FormFacts {
             return FormObservationIndex(index);
         }
         let index = self.observations.len();
+        self.index.insert(&observation.binding, index);
         self.observations.push(observation);
         FormObservationIndex(index)
     }

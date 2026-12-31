@@ -2365,7 +2365,6 @@ pub(crate) fn project_relation_bindings_with_cache(
                     None,
                 )?,
             };
-            losses.extend(relation_loss);
             let typed_definition = typed_definition
                 .filter(|definition| names_only_own_entities(definition, sketch, &entity_sketches));
             let typed_definition = match typed_definition {
@@ -2376,6 +2375,8 @@ pub(crate) fn project_relation_bindings_with_cache(
                 }
                 definition => definition,
             };
+            // Each loss tells how the typed definition was chosen.
+            losses.extend(relation_loss.filter(|_| typed_definition.is_some()));
             let definition = if let Some(definition) = typed_definition {
                 definition
             } else {

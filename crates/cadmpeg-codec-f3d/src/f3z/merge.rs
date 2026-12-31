@@ -1644,7 +1644,7 @@ fn place_contained_poses_in_members_cached(
         }
     }
     if pass == ContainedPass::Ordered {
-        own_counts.unbound.append(&superseded);
+        own_counts.unbound.append(&mut superseded);
     }
     let mut left_identity = 0usize;
     let mut posed = Vec::with_capacity(placed.len());

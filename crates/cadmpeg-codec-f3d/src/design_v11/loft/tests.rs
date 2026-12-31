@@ -268,6 +268,73 @@ fn a_direction_condition_states_the_angle_and_the_weight_of_its_own_section() {
 }
 
 #[test]
+fn a_condition_states_the_stored_value_where_its_parameter_has_another() {
+    let mut document = guided_document(
+        &[99, 109],
+        &[],
+        None,
+        [
+            Some(DesignLoftEndCondition {
+                angle_owner: Some(63),
+                weight_owner: Some(60),
+                ..ended(3)
+            }),
+            Some(ended(0)),
+        ],
+        [
+            group(0, 100, &[101], PROFILE),
+            group(2, 110, &[111], PROFILE),
+            group(7, 140, &[141], BODIES),
+        ],
+    );
+    for (record, role, quantity, value) in [
+        (60, "Start Weight", Quantity::REAL, 1.0),
+        (
+            63,
+            "Start TakeOff Angle",
+            Quantity::ANGLE,
+            std::f64::consts::FRAC_PI_3,
+        ),
+    ] {
+        let value = crate::test_support::real(value);
+        document = document.parameter(
+            role,
+            ValueKind::Quantity(quantity),
+            ParameterValue::Number(value),
+        );
+        let ordinal = document.parameters.len() - 1;
+        let native = format!("{STREAM}:design-parameter#{record}");
+        document.parameters[ordinal].native_ref =
+            cadmpeg_ir::native::native_record_id(native.clone());
+        document.places.insert(
+            native,
+            OwnerPlace {
+                list: (STREAM.to_owned(), SCOPE),
+                ordinal: u32::try_from(ordinal).unwrap(),
+                owner_index: record,
+                evaluated: value,
+            },
+        );
+    }
+    // The owner records hold other values than their parameters.
+    let document = document.owners([(60, 2.0), (63, std::f64::consts::FRAC_PI_6)]);
+    let stated = document.stated();
+    let loft = loft(&stated);
+    assert_eq!(
+        loft.sections[0].condition,
+        Some(SectionCondition::NormalToProfile {
+            angle: Some(Dimension::Literal(
+                cadmpeg_ir::scalar::Angle::new(std::f64::consts::FRAC_PI_6).unwrap()
+            )),
+            weight: Some(Dimension::Literal(
+                cadmpeg_ir::scalar::PositiveReal::new(2.0).unwrap()
+            )),
+        })
+    );
+    assert!(stated.noted(F3dLossCode::FeatureParameterValueUnbound));
+}
+
+#[test]
 fn a_loft_states_closed_and_its_body_form_from_its_stored_flags() {
     use cadmpeg_f3d_native::records::feature::path_features::DesignStoredFlag;
     use cadmpeg_ir::design::options::BodyForm;

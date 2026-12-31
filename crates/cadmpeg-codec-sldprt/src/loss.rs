@@ -151,6 +151,7 @@ pub(crate) enum SldprtLossCode {
     /// gives it the family and the two sketch points of a kept relation
     /// forms no second relation instance (open item EV-05).
     SketchDimensionRepeated => ("sketch.dimension-repeated", Info, FeatureHistoryRetained),
+    SketchDimensionOperandsBySize => ("sketch.dimension-operands-found-by-size", Warning, FeatureHistoryRetained),
     /// A spatial sketch whose configuration lanes state different points, vertex
     /// lines, or framed curves leaves the disagreeing reading out.
     SketchSpatialLaneDisagreement => ("sketch.spatial-lane-disagreement", Info, FeatureHistoryRetained),
@@ -861,6 +862,7 @@ mod tests {
                 "sketch.relation-multiply-projected",
                 "sketch.dimension-class-unknown",
                 "sketch.dimension-repeated",
+                "sketch.dimension-operands-found-by-size",
                 "sketch.spatial-lane-disagreement",
                 "feature.native-kind-retained",
                 "feature.split-operands-unread",

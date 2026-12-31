@@ -2,6 +2,7 @@
 //! The geometry of the solved model and of the stored states of one scope, by
 //! entity id, and the entities that each body reaches.
 
+use std::cell::OnceCell;
 use std::sync::Arc;
 
 use cadmpeg_ir::brep::Topology;
@@ -11,13 +12,14 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{BodyId, CurveId, EdgeId, FaceId, VertexId};
 use cadmpeg_ir::queries::body_reach::{BodyIndex, UsedRecord};
 use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::topology::owners::EntityOwners;
 use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeEnds, Face, Loop, LoopBoundary, Point, Sense, Vertex,
 };
 use cadmpeg_ir::transform::Transform;
 
 use super::{EntityPool, LiveState, PagedBits};
-use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 
 pub(super) struct BaseGeometry<'a> {
     pub(super) layer: TopoLayer<'a>,
@@ -91,6 +93,9 @@ pub(super) struct TopoIndex<'a> {
     pub(super) changed: TopoLayer<'a>,
     /// The solved model and the records of each stored state.
     pub(super) stored: Vec<&'a Topology>,
+    /// The owners that the records of `stored` state together, indexed at the
+    /// first question.
+    stored_owners: OnceCell<EntityOwners<'a>>,
 }
 
 impl<'a> TopoIndex<'a> {
@@ -99,6 +104,7 @@ impl<'a> TopoIndex<'a> {
             base,
             changed: TopoLayer::default(),
             stored: Vec::new(),
+            stored_owners: OnceCell::new(),
         }
     }
 
@@ -241,33 +247,31 @@ impl<'a> TopoIndex<'a> {
     /// state, or a transform places its body.
     pub(super) fn stored_plane_normals(&self, face: &FaceId) -> Option<Vec<UnitVector3>> {
         let stored = self.stored.as_slice();
+        let owners = self
+            .stored_owners
+            .get_or_init(|| EntityOwners::from_topologies(stored));
+        let placed = stored
+            .iter()
+            .flat_map(|state| state.bodies.iter())
+            .filter(|body| {
+                body.transform
+                    .is_some_and(|transform| transform != Transform::identity())
+            })
+            .map(|body| body.id.as_str())
+            .collect::<FastSet<_>>();
+        if owners
+            .of_face(face.as_str())
+            .iter()
+            .any(|body| placed.contains(body))
+        {
+            return None;
+        }
         let mut normals = Vec::new();
         for face in stored
             .iter()
             .flat_map(|state| state.faces.iter())
             .filter(|row| row.id == *face)
         {
-            let placed = stored
-                .iter()
-                .flat_map(|state| state.shells.iter())
-                .filter(|shell| shell.id == face.shell)
-                .flat_map(|shell| {
-                    stored
-                        .iter()
-                        .flat_map(|state| state.regions.iter())
-                        .filter(move |region| region.id == shell.region)
-                })
-                .flat_map(|region| {
-                    stored
-                        .iter()
-                        .flat_map(|state| state.bodies.iter())
-                        .filter(move |body| body.id == region.body)
-                })
-                .filter_map(|body| body.transform)
-                .any(|transform| transform != Transform::identity());
-            if placed {
-                return None;
-            }
             for surface in stored
                 .iter()
                 .flat_map(|state| state.surfaces.iter())

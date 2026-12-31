@@ -350,7 +350,7 @@ pub(crate) fn state_member_poses(
     for (scope_id, count) in unplaced {
         losses.push(
             F3dLossCode::AssemblyRigidGroupMemberUnplaced.note(format!(
-                "{scope_id}: {count} member(s) of the rigid group have no computable pose, because their owners hold each other or a pose is not finite or has no inverse; they keep the pose that they have, and the group does not place them"
+                "{scope_id}: {count} member(s) of the rigid group have no computable pose, because their owners hold each other, their records give different poses, or a pose is not finite or has no inverse; they keep the pose that they have, and the group does not place them"
             )),
         );
     }

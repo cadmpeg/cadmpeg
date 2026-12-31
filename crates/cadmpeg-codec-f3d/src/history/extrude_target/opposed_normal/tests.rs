@@ -155,7 +155,8 @@ fn opposed_from(
         bytes,
         records: Arc::new(IndexedRecordOffsets::build(bytes)),
     };
-    inputs.opposed(&design, &extrusion, &inputs.placements())
+    let groups = crate::design::scope_members::ScopeGroups::of(inputs.groups);
+    inputs.opposed(&design, &extrusion, &inputs.placements(), &groups)
 }
 
 fn caps(

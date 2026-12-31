@@ -506,3 +506,54 @@ fn ambiguous_point_pairs_still_stay_refused() {
         None
     );
 }
+
+#[test]
+fn a_circle_chosen_by_its_size_among_others_charges_a_loss() {
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
+    let measured = circle_entity(
+        "synthetic:test:id#measured",
+        &sketch,
+        Point2::new(0.0, 0.0),
+        5.0,
+    );
+    let other = circle_entity(
+        "synthetic:test:id#other",
+        &sketch,
+        Point2::new(20.0, 0.0),
+        7.0,
+    );
+    let relation = dynamic_relation(FeatureInputRelationFamily::CircleDiameter, [0, 0]);
+    let mut parameter = length_parameter(10.0);
+    parameter.display = Some(crate::design_read::parameters::DimensionDisplay::Diameter);
+    let read = |entities: &[SketchEntity]| {
+        super::typed_relation_definition_with_profile_axis(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            &relation,
+            Some(&parameter),
+            crate::resolved_features::roster::SketchRelationEntities {
+                sketch: &sketch,
+                sketch_entities: entities,
+            },
+            &HashMap::new(),
+            &MarkerLoci::new(HashMap::new(), &HashMap::new()),
+            None,
+        )
+        .unwrap()
+    };
+
+    let (found, loss) = read(&[measured.clone(), other]);
+    assert!(matches!(
+        found,
+        Some(SketchConstraintDefinitionInput::Diameter { ref entity, .. })
+            if entity == measured.id()
+    ));
+    assert_eq!(
+        loss.map(|loss| loss.code),
+        Some(crate::loss::SldprtLossCode::SketchDimensionOperandsBySize.kind())
+    );
+
+    // The only circle of a sketch is not chosen by size.
+    let (found, loss) = read(std::slice::from_ref(&measured));
+    assert!(found.is_some());
+    assert!(loss.is_none());
+}

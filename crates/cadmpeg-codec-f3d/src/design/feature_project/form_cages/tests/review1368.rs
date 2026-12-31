@@ -351,6 +351,7 @@ fn review1368_serializer_primary_identity_is_global_across_routes() {
                 let mut facts = form_cages::FormFacts {
                     inputs: form_cages::form_inputs(&scope)?,
                     observations: Vec::new(),
+                    index: Default::default(),
                 };
                 let source = form_cages::FormSource {
                     bytes: &bytes,
@@ -587,6 +588,7 @@ fn review1368_qualified_asset_text_obeys_retained_byte_limit() {
     let mut facts = form_cages::FormFacts {
         inputs: FormInputs::default(),
         observations: Vec::new(),
+        index: Default::default(),
     };
     assert!(matches!(
         facts.reference(

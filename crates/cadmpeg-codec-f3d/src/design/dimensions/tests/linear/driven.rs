@@ -576,7 +576,7 @@ fn driven_radial_helpers_use_measured_frame_value() {
         fixed: Some(false),
     };
     let (first, second, large) = (circle(1, 1.0), circle(2, 1.0), circle(3, 2.0));
-    let mut parameters = std::collections::HashMap::new();
+    let mut parameters = cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
     parameters.insert((stream, stale.record_index), &stale);
     let readings = annotation_frame_readings(
         stream,
