@@ -94,7 +94,7 @@ consumer cannot mistake for the placement declared by the source.
 
 **Question.** When a spindle `TOROIDAL_SURFACE` (minor radius greater than major radius) carries a face whose boundary geometry leaves the nearer sheet ambiguous, which sheet is authoritative?
 
-**Known.** `crates/cadmpeg-codec-step/src/reader/torus_sheet.rs:17-41` selects the nearer (inner) sheet and charges `geometry.torus-sheet-assumed` when the boundary does not distinguish the two sheets, and emits `geometry.torus-sheet-unresolved` when no sheet can be selected. `step.md` records the sheet-selection rule.
+**Known.** `crates/cadmpeg-ir/src/eval/torus_sheet.rs` (`state_spindle_sheets`) selects the nearer (inner) sheet; STEP charges `geometry.torus-sheet-assumed` when the boundary does not distinguish the two sheets, and emits `geometry.torus-sheet-unresolved` when no sheet can be selected. `step.md` records the sheet-selection rule.
 
 **Need.** Saved spindle-torus faces on both inner and outer sheets from the same producer, comparing their boundary curves and face normals to confirm the disambiguation rule.
 

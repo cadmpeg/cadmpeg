@@ -14,11 +14,12 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::AttributeTarget;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::torus_sheet::state_spindle_sheets;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::hash::digest::Sha256Digest;
-use cadmpeg_ir::ids::{Identity, UnknownId};
+use cadmpeg_ir::ids::{Identity, ProceduralSurfaceId, UnknownId};
 use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
@@ -69,7 +70,6 @@ mod representation;
 mod source_entities;
 pub(crate) mod tessellation;
 pub(crate) mod topology;
-mod torus_sheet;
 mod user_attributes;
 pub(crate) mod validation;
 
@@ -447,7 +447,19 @@ fn decode_exchange_mode(
             session.ctx,
         )?;
         session.charge_pending_ir_entities("step_torus_sheet_selection")?;
-        torus_sheet::select_spindle_sheets(&mut session.ir, session.ctx, &mut geometry.losses)?;
+        state_spindle_sheets(
+            session.ctx,
+            &mut session.ir,
+            &mut geometry.losses,
+            |surface, _| {
+                ProceduralSurfaceId::from(ids::construction(
+                    kind!("degenerate_torus"),
+                    surface.key(),
+                ))
+            },
+            |message| StepLossCode::TorusSheetUnresolved.note(message),
+            |message| StepLossCode::TorusSheetAssumed.note(message),
+        )?;
         let owned_carriers = geometry::topology_owned_carriers(&session.ir, &carrier_index);
         session.charge_pending_ir_entities("step_topology_association")?;
         geometry::associate_topology_carriers(
