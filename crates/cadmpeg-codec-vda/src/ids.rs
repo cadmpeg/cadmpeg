@@ -4,8 +4,8 @@
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::{
-    BodyId, CurveId, EdgeId, FaceId, Identity, LayerId, PointCloudId, PointId, ProductDefinitionId,
-    RegionId, ShellId, SurfaceId, VertexId,
+    BodyId, CoedgeId, CurveId, EdgeId, FaceId, Identity, LayerId, LoopId, PcurveId, PointCloudId,
+    PointId, ProductDefinitionId, RegionId, ShellId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::SourceObjectAssociation;
 
@@ -40,6 +40,18 @@ pub(crate) fn shell(ordinal: usize, suffix: &'static str) -> Result<ShellId, Cod
 
 pub(crate) fn face(ordinal: usize, suffix: &'static str) -> Result<FaceId, CodecError> {
     identity("face", ordinal, suffix).map(FaceId::from)
+}
+
+pub(crate) fn loop_id(ordinal: usize, suffix: &'static str) -> Result<LoopId, CodecError> {
+    identity("loop", ordinal, suffix).map(LoopId::from)
+}
+
+pub(crate) fn coedge(ordinal: usize, suffix: &'static str) -> Result<CoedgeId, CodecError> {
+    identity("coedge", ordinal, suffix).map(CoedgeId::from)
+}
+
+pub(crate) fn pcurve(ordinal: usize, suffix: &'static str) -> Result<PcurveId, CodecError> {
+    identity("pcurve", ordinal, suffix).map(PcurveId::from)
 }
 
 pub(crate) fn surface(ordinal: usize, suffix: &'static str) -> Result<SurfaceId, CodecError> {

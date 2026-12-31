@@ -9,30 +9,15 @@ use cadmpeg_ir::queries::{CurrentProducts, Placement, Shows};
 use cadmpeg_ir::topology::owners::EntityOwners;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
-use cadmpeg_test_support::product_state::{documents, shown};
+use cadmpeg_test_support::product_state::{documents, occurrence, shown};
 
-use crate::loss::StepLossCode;
 use crate::test_support::exchange::{decode_source, written_step};
 use crate::StepSchema;
 
 /// The bodies that `products` shows at stated places.
 fn placed(products: &CurrentProducts<'_>) -> Vec<(BodyId, Transform)> {
-    let inner: Vec<bool> = products
-        .definitions
-        .iter()
-        .flat_map(|entry| &entry.occurrences)
-        .fold(
-            vec![false; products.definitions.len()],
-            |mut inner, held| {
-                if let Shows::Definition(at) = held.shows {
-                    inner[at] = true;
-                }
-                inner
-            },
-        );
-    let mut pending: Vec<_> = (0..products.definitions.len())
-        .filter(|&at| !inner[at])
-        .map(|at| (at, Transform::identity()))
+    let mut pending: Vec<_> = (products.tops.iter())
+        .map(|&at| (at, Transform::identity()))
         .collect();
     let mut placed = Vec::new();
     while let Some((at, place)) = pending.pop() {
@@ -121,7 +106,8 @@ fn a_placement_the_document_does_not_state_is_reported() {
     let (_, report) = written_step(&stated.ir, StepSchema::Ap242Edition3);
     assert_eq!(
         (report.losses.iter())
-            .filter(|loss| loss.code == StepLossCode::OccurrencePlacementUnstated.kind())
+            .filter(|loss| loss.code.to_string() == "export/value.unwritable")
+            .filter(|loss| loss.message.contains(occurrence("arm-1").as_str()))
             .count(),
         1
     );

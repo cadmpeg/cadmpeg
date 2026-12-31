@@ -24,6 +24,7 @@ pub(super) struct ProductGraph<'a> {
     /// The instances that show their base values, with the reason.
     pub(super) unknown: Vec<(String, String)>,
     pub(super) unheld: BTreeSet<OccurrenceId>,
+    pub(super) cyclic_occurrences: BTreeSet<OccurrenceId>,
     pub(super) omitted: Vec<(ProductDefinitionId, Vec<BodyId>)>,
     pub(super) suppressed: Vec<OccurrenceId>,
     pub(super) rolled_back: Vec<OccurrenceId>,
@@ -105,6 +106,10 @@ pub(super) fn lower(ir: &CadIr) -> ProductGraph<'_> {
                 }
                 Shows::Unheld => {
                     unheld.insert(id.clone());
+                    continue;
+                }
+                Shows::Cyclic => {
+                    graph.cyclic_occurrences.insert(id.clone());
                     continue;
                 }
             };
@@ -207,7 +212,7 @@ fn written(products: &CurrentProducts<'_>) -> Vec<Written> {
                     && match held.shows {
                         Shows::Definition(child) => written[child].stored,
                         Shows::Nothing(_) => held.record.suppressed == Some(true),
-                        Shows::Unheld => true,
+                        Shows::Unheld | Shows::Cyclic => true,
                     }
             });
         written.push(Written {

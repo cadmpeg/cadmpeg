@@ -118,7 +118,6 @@ pub(crate) enum StepLossCode {
     OccurrenceUnresolvedParent,
     OccurrenceNoLocalProduct,
     OccurrencePlacementNotRigid,
-    OccurrencePlacementUnstated,
     BodyNonRigidTransform,
     /// A scale or a reflection was written as a transformation operator, which
     /// some readers do not apply.
@@ -537,7 +536,6 @@ impl StepLossCode {
             Self::OccurrenceUnresolvedParent => "occurrence.unresolved-parent",
             Self::OccurrenceNoLocalProduct => "occurrence.no-local-product",
             Self::OccurrencePlacementNotRigid => "occurrence.placement-not-rigid",
-            Self::OccurrencePlacementUnstated => "occurrence.placement-unstated",
             Self::BodyNonRigidTransform => "body.non-rigid-transform",
             Self::PlacementOperator => "placement.transformation-operator",
             Self::HiddenBodyVisibilityUnsupported => "body.hidden-visibility-unsupported",
@@ -961,7 +959,6 @@ impl StepLossCode {
             | Self::ProceduralDefinitionNotWritten => LossTaxonomy::GeometryNotTransferred,
             Self::OccurrenceUnresolvedParent
             | Self::OccurrenceNoLocalProduct
-            | Self::OccurrencePlacementUnstated
             | Self::WireShellFreeVertices
             | Self::BodyWithoutProductRepresentation
             | Self::SurfaceShellWireTopologyOmitted

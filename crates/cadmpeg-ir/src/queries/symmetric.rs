@@ -27,7 +27,7 @@ use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, FaceId, ProductDefinitionId, RegionId, ShellId};
 use crate::math::portable::Portable;
 use crate::math::{Point3, Vector3};
-use crate::queries::state_view::StateChains;
+use crate::queries::state_view::{is_usable_root, StateChains};
 use crate::queries::timeline::{ScopeTimeline, TimelineFeature, TimelineProblem, Timelines};
 use crate::scalar::{FinitePoint3, UnitVector3};
 use crate::topology::owners::BodyOwners;
@@ -821,7 +821,21 @@ impl<'a> StateSources<'a> {
         if let Some(&evaluation) = self.evaluations.get(&state) {
             return match evaluation {
                 Some(at)
-                    if self.chains.is_current(at) && self.chains.root(at, self.limits).is_ok() =>
+                    if self.chains.chain(at, self.limits).is_ok_and(|chain| {
+                        crate::queries::state_view::is_usable_chain(
+                            &scope.definition,
+                            configuration,
+                            &chain,
+                            |(root_scope, root_state)| {
+                                is_usable_root(
+                                    &self.ir.design,
+                                    &scope.definition,
+                                    configuration,
+                                    &self.ir.design.scopes[root_scope].current[root_state],
+                                )
+                            },
+                        )
+                    }) =>
                 {
                     StateSourceLookup::Found(StateSource::Eval(at))
                 }
@@ -838,10 +852,12 @@ impl<'a> StateSources<'a> {
             .filter(|(_, state)| &state.at == position);
         match (states.next(), states.next()) {
             (None, _) => StateSourceLookup::Absent,
-            (Some((state, _)), None) => {
+            (Some((state, current)), None)
+                if is_usable_root(&self.ir.design, &scope.definition, configuration, current) =>
+            {
                 StateSourceLookup::Found(StateSource::Root(Some((scope_idx, state))))
             }
-            (Some(_), Some(_)) => StateSourceLookup::Invalid,
+            (Some(_), _) => StateSourceLookup::Invalid,
         }
     }
 

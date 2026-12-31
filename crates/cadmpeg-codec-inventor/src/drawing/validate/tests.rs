@@ -49,15 +49,13 @@ fn reference_findings(
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut namespace = NativeNamespace::default();
     namespace.set_arena(&ctx, "drawing_metadata_references", records)?;
-    let mut findings = Vec::new();
-    validate_native(
+    let findings = validate_native(
         &ctx,
         &namespace,
         &[],
         &[],
         &[],
         std::slice::from_ref(section),
-        &mut findings,
     )?;
     Ok(findings.len())
 }
@@ -98,5 +96,77 @@ fn metadata_reference_ordinals_counts_and_lengths_must_close() -> TestResult {
     let mut wrong = source.clone();
     wrong.payload_len += 1;
     assert!(reference_findings(&records, &wrong)? > 0);
+    Ok(())
+}
+
+fn drawing_meta(kind: &str, seg_id: &str) -> crate::native::SegmentMetaRecord {
+    crate::native::SegmentMetaRecord {
+        id: "inventor:rse:segment-meta#seg".into(),
+        token: "seg".into(),
+        version: 8,
+        kind: kind.into(),
+        display_name: "Sheet".into(),
+        segment_id: seg_id.into(),
+        header_values: [0, 0, 0, 0, 0x0302, 22, 0, 0],
+        state_words: [0; 3],
+        created: String::new(),
+        modified: String::new(),
+        body_form: 1,
+        expanded_body_len: 0,
+        expanded_body_sha256: String::new(),
+        table_prefix: [0; 7],
+        block_count: 0,
+        type_count: 0,
+        terminal_id: String::new(),
+    }
+}
+
+fn drawing_registry(kind: &str, seg_id: &str) -> crate::native::SegmentRegistryRecord {
+    crate::native::SegmentRegistryRecord {
+        id: "inventor:rse:segment-registry#0".into(),
+        ordinal: 0,
+        display_name: "Sheet".into(),
+        segment_id: seg_id.into(),
+        revision_id: String::new(),
+        type_name: kind.into(),
+        object_count: 0,
+        node_count: 0,
+    }
+}
+
+#[test]
+fn drawing_document_with_only_app_segment_needs_no_drawing_arenas() -> TestResult {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let namespace = NativeNamespace::default();
+    let seg_id = "1".repeat(32);
+    let findings = validate_native(
+        &ctx,
+        &namespace,
+        &[],
+        &[drawing_meta("AppSegmentType", &seg_id)],
+        &[drawing_registry("AppSegmentType", &seg_id)],
+        &[],
+    )?;
+    assert!(
+        findings.is_empty(),
+        "AppSegmentType alone must not require drawing_* arenas, got {findings:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn non_drawing_document_with_sheet_segment_requires_drawing_arenas() -> TestResult {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let namespace = NativeNamespace::default();
+    let seg_id = "2".repeat(32);
+    let findings = validate_native(
+        &ctx,
+        &namespace,
+        &[],
+        &[drawing_meta("DlSheetDcSegmentType", &seg_id)],
+        &[drawing_registry("DlSheetDcSegmentType", &seg_id)],
+        &[],
+    )?;
+    assert_eq!(findings.len(), 1, "expected missing drawing_* finding");
     Ok(())
 }

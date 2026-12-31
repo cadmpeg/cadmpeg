@@ -2584,7 +2584,7 @@ impl<'a> Builder<'a> {
         let mut base_styled_items: FastMap<u64, Ref> = FastMap::default();
         let mut styled = Vec::new();
         for mesh in &ir.model.tessellations {
-            let Meshed::Definition { color: own, .. } = &mesh.of else {
+            let Some((_, (own, _))) = cadmpeg_ir::display::mesh_display(mesh) else {
                 continue;
             };
             if own.is_none() && !display.bindings(&mesh.id).is_empty() {
@@ -3275,18 +3275,26 @@ impl<'a> Builder<'a> {
                 format!("the state of instance '{path}' is not known, and its base values were written: {error}"),
             );
         }
-        self.losses.extend(told(
-            StepLossCode::OccurrencePlacementUnstated,
-            "occurrence(s)",
-            "were written with no placement; the document states none",
-            &graph.unstated,
-        ));
+        self.losses.extend(
+            cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+                "STEP",
+                "writes occurrences without a stated placement with no placement",
+                graph.unstated.iter().map(OccurrenceId::as_str),
+            ),
+        );
         self.losses.extend(told(
             StepLossCode::OccurrenceNoLocalProduct,
             "occurrence(s)",
             "were not written to STEP; the document does not hold their prototype",
             &graph.unheld,
         ));
+        if let Some(loss) = cadmpeg_ir::codec::write::ListedExportLoss::DependencyCycleBroken.note(
+            "STEP",
+            "breaks cyclic product-definition occurrence references",
+            graph.cyclic_occurrences.iter().map(OccurrenceId::as_str),
+        ) {
+            self.losses.push(loss);
+        }
         for (definition, bodies) in &graph.omitted {
             if !bodies.is_empty() && !graph.suppressed_definitions.contains(definition) {
                 self.loss(
@@ -6623,6 +6631,8 @@ impl Builder<'_> {
                         .as_deref()
                         .is_some_and(|schema| schema != "step_surface_style")
                     || appearance.category.is_some()
+                    || !appearance.textures.is_empty()
+                    || appearance.library_id.is_some()
                     || !appearance.properties.is_empty()
                     || alpha_unwritable
                     || bindings.is_empty()
@@ -6641,18 +6651,22 @@ impl Builder<'_> {
                 ),
             );
         }
-        let lossy_binding_metadata = self
+        let mut lossy_binding_ids: Vec<&str> = self
             .ir
             .model
             .appearance_bindings
             .iter()
-            .filter(|binding| !binding.channels.is_empty())
-            .count();
-        if lossy_binding_metadata > 0 {
+            .filter(|binding| !binding.channels.is_empty() || binding.precedence.is_some())
+            .map(|binding| binding.id.as_str())
+            .collect();
+        if !lossy_binding_ids.is_empty() {
+            lossy_binding_ids.sort_unstable();
             self.loss(
                 StepLossCode::AppearanceBindingMetadataReduced,
                 format!(
-                    "{lossy_binding_metadata} appearance binding(s) carry source object or channel metadata not represented in STEP"
+                    "{} appearance binding(s) carry source object, channel, or precedence metadata not represented in STEP: {}",
+                    lossy_binding_ids.len(),
+                    listed(&lossy_binding_ids)
                 ),
             );
         }

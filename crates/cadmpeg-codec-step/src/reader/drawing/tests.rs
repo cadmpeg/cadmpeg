@@ -712,6 +712,21 @@ fn a_draughting_model_and_its_callouts_are_no_drawings() {
 }
 
 #[test]
+fn invisibility_without_a_list_does_not_hide_a_drawing_view() {
+    let result = decode_inline(&format!(
+        "{UNITS}#1=PRESENTATION_VIEW('Direct',(),#903);
+#2=DRAWING_SHEET_REVISION('Sheet',(#1),#904,'A');
+#3=INVISIBILITY(#1);"
+    ));
+    assert_eq!(drawing(&result, "Direct").visible, None);
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind()));
+}
+
+#[test]
 fn a_record_with_too_few_attributes_is_given_up() {
     let result = decode_inline(
         "#1=REPRESENTATION_CONTEXT('','');

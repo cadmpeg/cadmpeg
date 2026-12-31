@@ -357,6 +357,15 @@ impl SketchPlaces<Spatial> for Places<'_> {
             Geometry::Nurbs(_) | Geometry::UnreadSpline => EntityClass::Curve,
         })
     }
+
+    fn bounded(&self, entity: &SpatialSketchEntityId) -> Option<bool> {
+        Some(match self.entities.get(entity)?.geometry.definition() {
+            Geometry::Point { .. } => false,
+            Geometry::Line { .. } | Geometry::Nurbs(_) => true,
+            Geometry::Arc(arc) => arc.start != arc.end,
+            Geometry::UnreadSpline => return None,
+        })
+    }
 }
 
 #[cfg(test)]

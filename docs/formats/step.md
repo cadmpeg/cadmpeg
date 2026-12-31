@@ -1959,6 +1959,16 @@ fundamental domain and stores the positive directed sweep to the end witness.
 The sweep is not greater than one period. An edge has no parameter interval
 when either endpoint cannot be inverted on the carrier or the witnesses do not
 define such an interval.
+CADIR decision: an endpoint vertex can lie off a line or conic carrier by more
+than the largest of `Tolerances.linear`, the tolerances of the edge and its
+vertices, and the fit tolerance of the carrier. The vertex keeps its position,
+and the edge takes the interval between the carrier parameters of its two
+vertices. A vertex on the axis of a circle or an ellipse has no such parameter,
+and its edge has no interval. The `tolerance` of the edge becomes the sum of
+`Tolerances.linear` and the largest distance of a vertex from the carrier, and
+`geometry.edge-vertex-off-carrier` reports the distance. This `tolerance` has
+`derived` exactness, because the file does not state it. A larger uncertainty
+of the representation context replaces it, and the replacement has no mark.
 
 Bounded-surface boundaries use `BOUNDARY_CURVE` or a degenerate pcurve. A
 `BOUNDARY_CURVE` is a closed composite curve on its bounded surface. Its

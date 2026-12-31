@@ -23,9 +23,10 @@ use crate::CadIr;
 /// The product that a document shows in its current state.
 #[derive(Debug, Default)]
 pub struct CurrentProducts<'ir> {
-    /// What the instances show, each entry after those that it places. The
-    /// tops are the entries that no other places.
+    /// What the instances show, each entry after those that it places.
     pub definitions: Vec<CurrentDefinition<'ir>>,
+    /// The entries of the definitions that no state places, by their index.
+    pub tops: Vec<usize>,
     /// The definitions that some state of the document places and its current
     /// state does not. They are parts of another state, and not parts that
     /// the document stores and places nowhere.
@@ -80,8 +81,30 @@ pub enum Shows {
     Definition(usize),
     /// Nothing: the instance is out of the product.
     Nothing(Absence),
-    /// A definition that the document does not hold, or that contains itself.
+    /// A definition that the document does not hold.
     Unheld,
+    /// A definition that the instance is itself inside.
+    Cyclic,
+}
+
+impl<'ir> CurrentProducts<'ir> {
+    /// The instance that `path` reaches from a top, by its occurrences.
+    #[must_use]
+    pub fn at(&self, path: &[&OccurrenceId]) -> Option<&CurrentOccurrence<'ir>> {
+        let (last, above) = path.split_last()?;
+        let find = |entry: usize, id: &OccurrenceId| {
+            (self.definitions[entry].occurrences.iter()).find(|held| &held.record.id == id)
+        };
+        self.tops.iter().find_map(|&top| {
+            let entry = above
+                .iter()
+                .try_fold(top, |entry, id| match find(entry, id)?.shows {
+                    Shows::Definition(child) => Some(child),
+                    Shows::Nothing(_) | Shows::Unheld | Shows::Cyclic => None,
+                })?;
+            find(entry, last)
+        })
+    }
 }
 
 /// What decides the content of an instance and is not a statement for one
@@ -144,7 +167,8 @@ impl CadIr {
         let placed = self.placed_in_some_state();
         for top in &self.model.product_definitions {
             if top.is_root() || !placed.contains(&top.id) {
-                walk.enter(top, &top.bodies, None);
+                let entry = walk.enter(top, &top.bodies, None);
+                walk.products.tops.push(entry);
             }
         }
         let shown: HashSet<_> = walk
@@ -288,11 +312,12 @@ impl<'ir> Walk<'ir, '_> {
         } else {
             let inside_itself = self.owners().any(|(_, above)| &above.id == prototype);
             match self.definitions.get(prototype).copied() {
-                Some(definition) if !inside_itself => {
+                Some(_) if inside_itself => Shows::Cyclic,
+                Some(definition) => {
                     let (bodies, listed) = self.content(definition);
                     Shows::Definition(self.enter(definition, bodies, listed))
                 }
-                _ => Shows::Unheld,
+                None => Shows::Unheld,
             }
         };
         CurrentOccurrence {

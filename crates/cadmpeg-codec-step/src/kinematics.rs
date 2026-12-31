@@ -855,34 +855,27 @@ pub(crate) fn mat4_inverse_rigid(m: &[f64; 16]) -> [f64; 16] {
 #[cfg(test)]
 const AXIS_NORM_EPS: f64 = 1e-12;
 
-/// Rotation matrix about an arbitrary unit axis (Rodrigues formula).
+/// Rotation matrix about an arbitrary unit axis.
 #[cfg(test)]
 pub(crate) fn mat4_rotation_about_axis(axis: [f64; 3], angle_rad: f64) -> [f64; 16] {
     let norm = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).sqrt();
-    let (ux, uy, uz) = if norm > AXIS_NORM_EPS {
-        (axis[0] / norm, axis[1] / norm, axis[2] / norm)
+    let unit = if norm > AXIS_NORM_EPS {
+        cadmpeg_ir::scalar::UnitVector3::new(cadmpeg_ir::math::Vector3::new(
+            axis[0] / norm,
+            axis[1] / norm,
+            axis[2] / norm,
+        ))
+        .unwrap_or(cadmpeg_ir::scalar::UnitVector3::Z_AXIS)
     } else {
-        (0.0, 0.0, 1.0)
+        cadmpeg_ir::scalar::UnitVector3::Z_AXIS
     };
-    let (s, c) = angle_rad.sin_cos();
-    let ic = 1.0 - c;
+    let rows = cadmpeg_ir::transform::Turn::new(unit, angle_rad)
+        .transform(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0))
+        .map_or(cadmpeg_ir::transform::Transform::identity(), Into::into)
+        .affine_rows();
     [
-        c + ux * ux * ic,
-        ux * uy * ic - uz * s,
-        ux * uz * ic + uy * s,
-        0.0,
-        uy * ux * ic + uz * s,
-        c + uy * uy * ic,
-        uy * uz * ic - ux * s,
-        0.0,
-        uz * ux * ic - uy * s,
-        uz * uy * ic + ux * s,
-        c + uz * uz * ic,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        1.0,
+        rows[0][0], rows[0][1], rows[0][2], 0.0, rows[1][0], rows[1][1], rows[1][2], 0.0,
+        rows[2][0], rows[2][1], rows[2][2], 0.0, 0.0, 0.0, 0.0, 1.0,
     ]
 }
 

@@ -6,9 +6,9 @@
 
 **Question.** How should `.BOARD_OUTLINE`, `.OTHER_OUTLINE`, `.DRILLED_HOLES`, and `.ELECTRICAL`/`.MECHANICAL` outlines with non-zero thickness or height be lowered into closed CADIR B-rep solid bodies alongside their 2D sketches?
 
-**Known.** `cadmpeg-codec-idf` lowers multi-loop board/panel/other/footprint outlines into CADIR planar `Sketch` records with explicit `SketchLoop::Boundary` loops and lowers drilled holes as circular profiles in canonical millimeters, emitting `idf/body.extrusion-pending` and `idf/holes.ecad-attributes-unmodeled`.
+**Known.** Resolved for well-formed positive-thickness outlines and qualifying board drilled holes: `cadmpeg-codec-idf` synthesizes closed, orientable, 2-manifold exact analytic CADIR B-rep solids (`PlaneSurface` top/bottom/straight-side faces, `CylinderSurface` arc/circle/bore side faces, involutive `radial_next` twins, classified outer/inner loops, and exact 2D `Pcurve`s) attached to the owning `ProductDefinition::bodies` and registered in `DesignScope::unproduced` alongside the 2D sketches. Outlines with zero/non-positive thickness, open/degenerate/self-intersecting/overlapping loops, or out-of-bounds/overlapping drilled holes fall back honestly to `idf/body.extrusion-pending`. `idf/holes.ecad-attributes-unmodeled` continues to record ECAD plating/type/associated-part metadata kept as source attributes.
 
-**Need.** Author minimal IDF 2.0 and 3.0 `.emn` and `.emp` boards with cutouts, rounded corners, and plated/unplated drilled holes, then verify extruded planar-prism and cylindrical-bore topology and volumes against `cadmpeg-check` and `cadmpeg-measure`.
+**Need.** Extend real-file evaluation coverage across diverse IDF 2.0/3.0 boards with complex multi-island/concave-arc outlines and verify downstream exporters against the synthesized solids.
 
 ### IDF-2. Multi-file `.emn` and `.emp` companion library binding
 

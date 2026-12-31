@@ -847,7 +847,12 @@ fn home(
     let Some(&(body, member)) = design.member_of.get(feature) else {
         return Home::Native;
     };
-    let stateless = ir.is_stateless(feature, None).unwrap_or(true);
+    let configuration = ir
+        .design
+        .scopes
+        .first()
+        .and_then(|scope| scope.active_configuration.as_ref());
+    let stateless = ir.is_stateless(feature, configuration).unwrap_or(true);
     match payload.property {
         "Shape" if design.bodies[body].tip == Some(member) => {
             let empty = design.bodies[body]

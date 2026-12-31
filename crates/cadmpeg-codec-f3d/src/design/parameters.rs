@@ -31,7 +31,7 @@ use cadmpeg_f3d_native::records::parameters::{
     DesignParameter, DesignParameterCompanion, DesignParameterKind, DesignParameterOwner,
 };
 
-pub(crate) const DESIGN_LENGTH_TO_MILLIMETRE: f64 = 10.0;
+pub(crate) use cadmpeg_f3d_native::records::DESIGN_LENGTH_TO_MILLIMETRE;
 
 fn design_scalar<T>(
     parameter: &DesignParameter,

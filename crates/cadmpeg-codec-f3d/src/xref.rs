@@ -4,8 +4,8 @@
 //! [§1.4](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#14-external-references)).
 //!
 //! [`decode`] collects external document identities and occurrence roles.
-//! [`docstruct`] reads document-type properties. [`is_assembly`] identifies
-//! a BREP-less placement assembly.
+//! [`document_type`] reads document-type properties. [`document_kind`]
+//! identifies a BREP-less placement assembly.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
@@ -16,7 +16,6 @@ pub(crate) mod operation_pose;
 
 use crate::loss::F3dLossCode;
 use cadmpeg_core::container::ContainerRole;
-use cadmpeg_core::error::readable;
 use cadmpeg_f3d_native::bytes::Utf16Controls;
 
 use std::collections::HashSet;
@@ -90,10 +89,29 @@ pub(crate) struct PlacementOverride {
     pub(crate) count: usize,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug)]
+pub(crate) enum DocumentType {
+    /// No entry, an empty payload, or a payload without a `docstruct` member.
+    NotStated,
+    Stated(Docstruct),
+    Unreadable(CodecError),
+}
+
+#[derive(Debug)]
 pub(crate) struct Docstruct {
     pub(crate) doc_type: String,
-    pub(crate) subtype: Option<String>,
+    pub(crate) subtype: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DocumentKind {
+    /// The model is the placement of the external-reference targets.
+    Assembly,
+    /// An assembly by its references and its absent B-rep streams. The stored
+    /// document type does not read, so the document can also be a model.
+    AssumedAssembly,
+    /// The document stores its own model.
+    Model,
 }
 
 #[derive(Deserialize)]
@@ -505,57 +523,97 @@ fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<XrefTable, CodecError>
     })
 }
 
-pub(crate) fn docstruct(
+/// The document type that `Properties.dat` states (spec §1.2).
+pub(crate) fn document_type(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan,
+) -> Result<DocumentType, CodecError> {
+    if !scan.lists_entry(PROPERTIES_ENTRY) {
+        return Ok(DocumentType::NotStated);
+    }
+    match read_docstruct(ctx, scan) {
+        Ok(Some(docstruct)) => Ok(DocumentType::Stated(docstruct)),
+        Ok(None) => Ok(DocumentType::NotStated),
+        Err(error) if error.is_fatal() => Err(error),
+        Err(error) => Ok(DocumentType::Unreadable(error)),
+    }
+}
+
+fn read_docstruct(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
 ) -> Result<Option<Docstruct>, CodecError> {
-    let Some(bytes) = readable(scan.entry_bytes(PROPERTIES_ENTRY))? else {
+    let mut view = View::over_retained(scan.entry_bytes(PROPERTIES_ENTRY)?);
+    let payload = view
+        .u32_le()
+        .and_then(|count| usize::try_from(count).ok())
+        .and_then(|count| view.take(count))
+        .ok_or_else(|| properties_error("the payload ends before its byte count"))?;
+    if payload.is_empty() {
+        return Ok(None);
+    }
+    let text = std::str::from_utf8(payload).map_err(properties_error)?;
+    let value = ctx
+        .parse_json_value(text, "parse F3D properties JSON")
+        .map_err(|error| match error {
+            CodecError::Malformed(error) => properties_error(error),
+            error => error,
+        })?;
+    let properties = value
+        .as_object()
+        .ok_or_else(|| properties_error("the payload is not a JSON object"))?;
+    let Some(docstruct) = properties.get("docstruct") else {
         return Ok(None);
     };
-    let mut view = View::over_retained(bytes);
-    let Some(count) = view.u32_le().and_then(|count| usize::try_from(count).ok()) else {
-        return Ok(None);
-    };
-    let Some(payload) = view.take(count) else {
-        return Ok(None);
-    };
-
-    let Ok(text) = std::str::from_utf8(payload) else {
-        return Ok(None);
-    };
-    let Some(value) = readable(ctx.parse_json_value(text, "parse F3D properties JSON"))? else {
-        return Ok(None);
-    };
-    let Some(docstruct) = value.get("docstruct") else {
-        return Ok(None);
-    };
-    let Some(doc_type) = docstruct.get("type").and_then(serde_json::Value::as_str) else {
-        return Ok(None);
-    };
-    let doc_type = doc_type.to_owned();
-    let subtype = docstruct
-        .get("subtype")
+    let doc_type = docstruct
+        .get("type")
         .and_then(serde_json::Value::as_str)
-        .map(std::borrow::ToOwned::to_owned);
-    Ok(Some(Docstruct { doc_type, subtype }))
+        .ok_or_else(|| properties_error("docstruct states no type string"))?
+        .to_owned();
+    Ok(Some(Docstruct {
+        doc_type,
+        subtype: docstruct.get("subtype").cloned(),
+    }))
 }
 
-pub(crate) fn is_assembly(
+pub(crate) fn properties_error(message: impl std::fmt::Display) -> CodecError {
+    CodecError::malformed(format_args!("{PROPERTIES_ENTRY}: {message}"))
+}
+
+/// Gives up `Properties.dat` for `error`. An entry that the container scan
+/// gave up is given up once.
+pub(crate) fn give_up_properties(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan<'_>,
+    error: CodecError,
+) -> Result<Option<GivenUpPart>, CodecError> {
+    let cause = Cause::Unreadable.of(&error);
+    scan.give_up_entry(ctx, PROPERTIES_ENTRY, cause, error)
+}
+
+pub(crate) fn document_kind(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
     table: Option<&XrefTable>,
     model_body_maps_empty: bool,
-) -> Result<bool, CodecError> {
+) -> Result<DocumentKind, CodecError> {
     if table.is_none_or(|table| table.references.is_empty()) {
-        return Ok(false);
+        return Ok(DocumentKind::Model);
     }
     if model_body_maps_empty {
-        return Ok(true);
+        return Ok(DocumentKind::Assembly);
     }
     if crate::container::design_breps(scan).next().is_some() {
-        return Ok(false);
+        return Ok(DocumentKind::Model);
     }
-    Ok(docstruct(ctx, scan)?.is_none_or(|docstruct| docstruct.doc_type == "assembly-design"))
+    Ok(match document_type(ctx, scan)? {
+        DocumentType::NotStated => DocumentKind::Assembly,
+        DocumentType::Stated(docstruct) if docstruct.doc_type == "assembly-design" => {
+            DocumentKind::Assembly
+        }
+        DocumentType::Stated(_) => DocumentKind::Model,
+        DocumentType::Unreadable(_) => DocumentKind::AssumedAssembly,
+    })
 }
 
 pub(crate) fn file_name(path: &str) -> Option<&str> {
