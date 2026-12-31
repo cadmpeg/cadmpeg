@@ -1011,7 +1011,7 @@
           "kind": "namespaced",
           "value": {
             "code": "topology.b5-gauge-substituted",
-            "kind": "topology_not_transferred",
+            "kind": "topology_gauge_substituted",
             "namespace": "catia"
           }
         },
