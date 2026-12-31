@@ -17,6 +17,7 @@ use cadmpeg_ir::ids::{SurfaceId, VertexId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::Face;
 use cadmpeg_ir::CadIr;
 use std::collections::BTreeSet;
@@ -137,10 +138,9 @@ fn vertices_lie_on_offset(
         let Some((position, _)) = index.vertex_position(vertex.as_str()) else {
             return Ok(false);
         };
-        let Some(carried) = back
-            .iter()
-            .try_fold(*position, |point, inverse| inverse.apply_point(point.get()))
-        else {
+        let Some(carried) = back.iter().try_fold(*position, |point, inverse| {
+            inverse.apply_point(point).map(FinitePoint3::get)
+        }) else {
             return Ok(false);
         };
         let Some((at, foot)) = cadmpeg_ir::eval::nurbs_surface_parameter_and_point_near_point(
