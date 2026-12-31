@@ -29,7 +29,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
-use cadmpeg_ir::topology::Sense;
+use cadmpeg_ir::topology::{parallel, Sense};
 use serde_json::Value;
 
 use super::lower::{Lineage, PlaneFrame};
@@ -232,15 +232,15 @@ fn live_plane(
         if !along.is_finite() || along.abs() > FRAME_AGREEMENT {
             return Err(refuse("resolved origin is not on the emitted plane"));
         }
-        let alignment = dot(resolved_frame.normal, frame.normal);
-        if alignment <= -1.0 + FRAME_AGREEMENT {
-            if after_flip {
-                return Err(refuse("resolved normal does not match the emitted plane"));
+        let sense = UnitVector3::normalized(Vector3::from(frame.normal))
+            .and_then(|emitted| parallel::directions(emitted, resolved.normal, FRAME_AGREEMENT));
+        match sense {
+            Some(Sense::Forward) => {}
+            Some(Sense::Reversed) if !after_flip => {
+                json_plane = json!({"type": "flipped", "base": json_plane});
+                frame.normal = neg(frame.normal);
             }
-            json_plane = json!({"type": "flipped", "base": json_plane});
-            frame.normal = neg(frame.normal);
-        } else if alignment < 1.0 - FRAME_AGREEMENT {
-            return Err(refuse("resolved normal does not match the emitted plane"));
+            _ => return Err(refuse("resolved normal does not match the emitted plane")),
         }
         if !resolved_frame.agrees(&frame, FRAME_AGREEMENT) {
             let x_differs = resolved_frame
@@ -480,6 +480,37 @@ mod tests {
     use cadmpeg_ir::design::options::NativeOption;
     use cadmpeg_ir::design::selection::{DefinitionRef, Members, PickContext, Picked, Selection};
     use cadmpeg_test_support::design;
+
+    #[test]
+    fn a_resolved_normal_tilted_beyond_the_frame_agreement_is_refused() {
+        let ir = design::cube();
+        let tilted = |tilt: f64| {
+            let selection = design::picked(PickTarget::Principal {
+                entity: PrincipalEntity::XyPlane,
+                container: None,
+            });
+            let input = ConstructionInput {
+                reference: Some(InputReference::Picks(selection)),
+                role: Some(InputRole {
+                    subject: Subject::Whole,
+                    relation: Relation::Offset,
+                }),
+                value: Some(ScalarDimension::Length(Dimension::Literal(
+                    Length::new(5.0).unwrap(),
+                ))),
+                ..ConstructionInput::new()
+            };
+            let value = PlaneValue {
+                origin: FinitePoint3::new(Point3::new(0.0, 0.0, 5.0)).unwrap(),
+                normal: UnitVector3::normalized(Vector3::new(0.0, tilt, 1.0)).unwrap(),
+                x_axis: UnitVector3::X_AXIS,
+            };
+            let plane = Construction::new(vec![input], Some(value));
+            mirror_plane_ref(&ir, &plane, &Lineage::default(), "Mirror")
+        };
+        assert_eq!(tilted(0.5e-6).unwrap()["type"], "offset");
+        assert!(matches!(tilted(1.0e-3), Err(CodecError::NotImplemented(_))));
+    }
 
     #[test]
     fn mirror_keeps_the_named_plane_and_refuses_unsupported_inputs_even_with_a_frame() {

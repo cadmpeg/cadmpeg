@@ -2,6 +2,7 @@
 //! Resolve feature lineage to `SolidCraft` face references.
 
 use cadmpeg_ir::math::array::cross;
+use cadmpeg_ir::math::Vector3;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,6 +17,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::VertexId;
 use cadmpeg_ir::scalar::reference::ReferenceRule;
 use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::{parallel, Sense};
 use serde_json::Value;
 
 use super::planes::FRAME_AGREEMENT as FACE_ALIGNMENT_TOLERANCE;
@@ -356,7 +358,14 @@ fn resolve_face_inner(
                 ];
                 let (axis, name) = axes
                     .into_iter()
-                    .find(|(axis, _)| dot(*axis, n) >= 1.0 - FACE_ALIGNMENT_TOLERANCE)
+                    .find(|(axis, _)| {
+                        UnitVector3::normalized(Vector3::from(*axis))
+                            .zip(UnitVector3::normalized(Vector3::from(n)))
+                            .and_then(|(axis, n)| {
+                                parallel::directions(axis, n, FACE_ALIGNMENT_TOLERANCE)
+                            })
+                            == Some(Sense::Forward)
+                    })
                     .ok_or_else(fail)?;
                 (*target_id, body, name.to_owned(), axis, [0.; 3])
             }
@@ -511,19 +520,13 @@ fn qualify_piece(parent: &str, marker: &str) -> Result<String, CodecError> {
 
 pub(super) fn face_plane_ref(face: &ResolvedFace, frame: &FrameValue) -> Result<Value, CodecError> {
     let n = unit(face.normal)?;
-    let z = vec3(frame.z_axis);
     let x = vec3(frame.x_axis);
     let y = vec3(frame.y_axis);
-    let alignment = dot(z, n);
-    let flipped = if alignment >= 1.0 - FACE_ALIGNMENT_TOLERANCE {
-        false
-    } else if alignment <= -1.0 + FACE_ALIGNMENT_TOLERANCE {
-        true
-    } else {
-        return Err(fail());
-    };
-    let y = if flipped { scale(y, -1.) } else { y };
     let normal = UnitVector3::new(n.into()).ok_or_else(fail)?;
+    let flipped = parallel::directions(normal, frame.z_axis, FACE_ALIGNMENT_TOLERANCE)
+        .ok_or_else(fail)?
+        == Sense::Reversed;
+    let y = if flipped { scale(y, -1.) } else { y };
     let cx = vec3(ReferenceRule::SOLIDCRAFT_FACE_ANCHOR.direction(normal));
     let cy = cross(n, cx);
     let origin = point(frame.origin);

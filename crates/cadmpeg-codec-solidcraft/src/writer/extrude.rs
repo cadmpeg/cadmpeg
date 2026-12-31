@@ -17,16 +17,17 @@ use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::regions::Arrangement;
 use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picked, Picks, SketchRegion};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::parallel;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
 use super::lower::{Lineage, LoweredFeature};
 use crate::history::boolean_name;
 
-use super::planes::FRAME_AGREEMENT as ORIGIN_PLANE_PARALLEL_TOLERANCE;
+use super::planes::FRAME_AGREEMENT as ORIGIN_PLANE_PARALLEL_SINE;
 const ORIGIN_PLANE_OFFSET_TOLERANCE: f64 = 1e-9;
 
 fn refuse(message: &str) -> CodecError {
@@ -170,17 +171,15 @@ pub(super) fn record(
                 .sketch_frames
                 .get(&sketch.id)
                 .ok_or_else(|| refuse("sketch frame is missing"))?;
-            let plane_normal = cadmpeg_ir::math::Vector3::from(resolved.normal);
-            let alignment = plane_normal.x * normal[0]
-                + plane_normal.y * normal[1]
-                + plane_normal.z * normal[2];
-            if (alignment.abs() - 1.0).abs() > ORIGIN_PLANE_PARALLEL_TOLERANCE {
-                return Err(refuse("has a non-parallel origin plane"));
-            }
-            let point = resolved.origin.get();
-            let offset = (point.x - origin[0]) * normal[0]
-                + (point.y - origin[1]) * normal[1]
-                + (point.z - origin[2]) * normal[2];
+            let (_, offset) = UnitVector3::normalized(Vector3::from(*normal))
+                .and_then(|normal| {
+                    parallel::planes(
+                        (Point3::from(*origin), normal),
+                        (resolved.origin.get(), resolved.normal),
+                        ORIGIN_PLANE_PARALLEL_SINE,
+                    )
+                })
+                .ok_or_else(|| refuse("has a non-parallel origin plane"))?;
             if offset.abs() > ORIGIN_PLANE_OFFSET_TOLERANCE {
                 extent["start_offset"] = json!(format!("{offset} mm"));
             }

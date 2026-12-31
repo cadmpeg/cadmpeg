@@ -3,7 +3,7 @@
 
 use crate::decode::operation::{Effect, Extrude, ExtrudeExtent, Operation, Profile, Travel};
 use crate::plane::PlaneEquation;
-use crate::vecmath::{dot, normalize, sub, unit_direction};
+use crate::vecmath::{normalize, unit_direction};
 use cadmpeg_ir::geometry::analytic::CylinderSurface;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::NonZeroLength;

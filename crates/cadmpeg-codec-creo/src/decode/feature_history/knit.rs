@@ -14,8 +14,6 @@ use crate::container::ContainerScan;
 use crate::decode::operation::{Faces, FillBoundary, Operation, ThickenSide};
 use crate::decode::source_carriers::SourceUnitCarriers;
 use crate::plane::PlaneEquation;
-use crate::vecmath::dot;
-use crate::vecmath::normalize;
 use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::PositiveLength;

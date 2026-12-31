@@ -13,7 +13,7 @@ use crate::surface::{
     PlaneEnvelope, PlaneEnvelopeRecord, PositionalCylinderFrame, SurfaceKind,
     SurfaceParameterRecord, SurfaceRow,
 };
-use crate::vecmath::{cross, dot, normalize, unit_length};
+use crate::vecmath::{dot, normalize, unit_length};
 use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
