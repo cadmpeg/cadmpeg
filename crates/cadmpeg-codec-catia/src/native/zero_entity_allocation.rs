@@ -115,7 +115,6 @@ pub(super) fn validate(
             {
                 return None;
             }
-            let mut vertices = [0, 0];
             for (index, (&distance, side)) in [first_vertex_distance, second_vertex_distance]
                 .iter()
                 .zip(&edge.uses)
@@ -143,7 +142,6 @@ pub(super) fn validate(
                 {
                     return None;
                 }
-                vertices[index] = vertex_ordinal;
                 let base = header_distance.checked_add(pair.base_columns[index])?;
                 let matches = runs
                     .iter()
@@ -171,9 +169,6 @@ pub(super) fn validate(
                 {
                     return None;
                 }
-            }
-            if vertices[0] == vertices[1] {
-                return None;
             }
         }
         let support_count: usize = runs.iter().map(|r| r.supports.len()).sum();
