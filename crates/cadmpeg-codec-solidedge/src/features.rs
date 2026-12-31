@@ -1585,7 +1585,10 @@ pub(crate) fn project<'a>(
                 design_entries = crate::parts_lite::design_entries(stream.window());
             }
             Err(reason) => {
-                notes.push(reason);
+                losses.push(
+                    SolidEdgeLossCode::FeatureStorageUnread
+                        .note(format!("{reason}; no folder name is read")),
+                );
                 design_entries = DesignEntries::Unproved;
             }
         }
