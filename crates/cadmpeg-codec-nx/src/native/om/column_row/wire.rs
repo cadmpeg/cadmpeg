@@ -4,31 +4,95 @@
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use super::{DataBlockColumnRow, IndexRow, LinkedRow, TargetRow};
-use crate::om::compact::{atom, row_indices, CompactIndexTarget, RawCompactIndex};
+use crate::om::compact::{
+    atom, row_indices, CompactIndexAtom, CompactIndexTarget, PositionedIndex, RawCompactIndex,
+};
 use crate::om::discriminators::{IndexRowMode, LinkedIndexDiscriminator, LinkedIndexFlag};
 use serde::{Deserialize, Serialize};
 
+pub(in crate::native::om) fn index_columns<T, R, const N: usize>(
+    indices: &[PositionedIndex<'_, T, u64>; N],
+    raw: impl Fn(CompactIndexAtom) -> R,
+) -> ([u32; N], [R; N], [u64; N]) {
+    (
+        indices.each_ref().map(|index| index.atom.value()),
+        indices.each_ref().map(|index| raw(index.atom)),
+        indices.each_ref().map(|index| index.offset),
+    )
+}
+
+pub(in crate::native) fn target_and_index_blocks<'a, T, U>(
+    target: &PositionedIndex<'a, T, u64>,
+    indices: &[PositionedIndex<'a, T, u64>; 3],
+    map: impl Fn(&'a T) -> U,
+) -> [U; 4] {
+    [
+        map(target.target),
+        map(indices[0].target),
+        map(indices[1].target),
+        map(indices[2].target),
+    ]
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(in crate::native::om) struct LinkedRowEncodingWire<R> {
-    pub(in crate::native::om) discriminator: LinkedIndexDiscriminator,
+pub(in crate::native::om) struct TargetFieldsWire<R> {
     pub(in crate::native::om) target_index: u32,
     pub(in crate::native::om) raw_target_index: R,
     pub(in crate::native::om) target_index_source_offset: u64,
     pub(in crate::native::om) indices: [u32; 3],
     pub(in crate::native::om) raw_indices: [R; 3],
     pub(in crate::native::om) index_source_offsets: [u64; 3],
+}
+
+impl TargetFieldsWire<RawCompactIndex> {
+    fn from_borrowed<T>(
+        target: &PositionedIndex<'_, T, u64>,
+        indices: &[PositionedIndex<'_, T, u64>; 3],
+    ) -> Self {
+        let (indices, raw_indices, index_source_offsets) = index_columns(indices, RawCompactIndex);
+        Self {
+            target_index: target.atom.value(),
+            raw_target_index: RawCompactIndex(target.atom),
+            target_index_source_offset: target.offset,
+            indices,
+            raw_indices,
+            index_source_offsets,
+        }
+    }
+}
+
+#[cfg(test)]
+impl TargetFieldsWire<NativeBytes<Vec<u8>>> {
+    fn from_owned<T>(
+        target: &PositionedIndex<'_, T, u64>,
+        indices: &[PositionedIndex<'_, T, u64>; 3],
+    ) -> Self {
+        let raw = |atom: CompactIndexAtom| NativeBytes::from(atom.raw().to_vec());
+        let (indices, raw_indices, index_source_offsets) = index_columns(indices, raw);
+        Self {
+            target_index: target.atom.value(),
+            raw_target_index: raw(target.atom),
+            target_index_source_offset: target.offset,
+            indices,
+            raw_indices,
+            index_source_offsets,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(in crate::native::om) struct LinkedRowEncodingWire<R> {
+    pub(in crate::native::om) discriminator: LinkedIndexDiscriminator,
+    #[serde(flatten)]
+    pub(in crate::native::om) target: TargetFieldsWire<R>,
     pub(in crate::native::om) flag: LinkedIndexFlag,
     pub(in crate::native::om) mode: IndexRowMode,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(in crate::native::om) struct TargetRowEncodingWire<R> {
-    pub(in crate::native::om) target_index: u32,
-    pub(in crate::native::om) raw_target_index: R,
-    pub(in crate::native::om) target_index_source_offset: u64,
-    pub(in crate::native::om) indices: [u32; 3],
-    pub(in crate::native::om) raw_indices: [R; 3],
-    pub(in crate::native::om) index_source_offsets: [u64; 3],
+    #[serde(flatten)]
+    pub(in crate::native::om) target: TargetFieldsWire<R>,
     pub(in crate::native::om) mode: IndexRowMode,
 }
 
@@ -36,12 +100,7 @@ impl LinkedRowEncodingWire<RawCompactIndex> {
     pub(in crate::native::om) fn from_borrowed<T>(row: &LinkedRow<T, u64>) -> Self {
         Self {
             discriminator: row.discriminator(),
-            target_index: row.target_index().atom.value(),
-            raw_target_index: RawCompactIndex(row.target_index().atom),
-            target_index_source_offset: row.target_index().offset,
-            indices: row.indices().map(|index| index.atom.value()),
-            raw_indices: row.indices().map(|index| RawCompactIndex(index.atom)),
-            index_source_offsets: row.indices().map(|index| index.offset),
+            target: TargetFieldsWire::from_borrowed(&row.target_index(), &row.indices()),
             flag: row.flag(),
             mode: row.mode(),
         }
@@ -51,12 +110,7 @@ impl LinkedRowEncodingWire<RawCompactIndex> {
 impl TargetRowEncodingWire<RawCompactIndex> {
     pub(in crate::native::om) fn from_borrowed<T>(row: &TargetRow<T, u64>) -> Self {
         Self {
-            target_index: row.target_index().atom.value(),
-            raw_target_index: RawCompactIndex(row.target_index().atom),
-            target_index_source_offset: row.target_index().offset,
-            indices: row.indices().map(|index| index.atom.value()),
-            raw_indices: row.indices().map(|index| RawCompactIndex(index.atom)),
-            index_source_offsets: row.indices().map(|index| index.offset),
+            target: TargetFieldsWire::from_borrowed(&row.target_index(), &row.indices()),
             mode: row.mode(),
         }
     }
@@ -67,12 +121,7 @@ impl LinkedRowEncodingWire<NativeBytes<Vec<u8>>> {
     pub(in crate::native::om) fn from_owned<T>(row: &LinkedRow<T, u64>) -> Self {
         Self {
             discriminator: row.discriminator(),
-            target_index: row.target_index().atom.value(),
-            raw_target_index: row.target_index().atom.raw().to_vec().into(),
-            target_index_source_offset: row.target_index().offset,
-            indices: row.indices().map(|index| index.atom.value()),
-            raw_indices: row.indices().map(|index| index.atom.raw().to_vec().into()),
-            index_source_offsets: row.indices().map(|index| index.offset),
+            target: TargetFieldsWire::from_owned(&row.target_index(), &row.indices()),
             flag: row.flag(),
             mode: row.mode(),
         }
@@ -83,12 +132,7 @@ impl LinkedRowEncodingWire<NativeBytes<Vec<u8>>> {
 impl TargetRowEncodingWire<NativeBytes<Vec<u8>>> {
     pub(in crate::native::om) fn from_owned<T>(row: &TargetRow<T, u64>) -> Self {
         Self {
-            target_index: row.target_index().atom.value(),
-            raw_target_index: row.target_index().atom.raw().to_vec().into(),
-            target_index_source_offset: row.target_index().offset,
-            indices: row.indices().map(|index| index.atom.value()),
-            raw_indices: row.indices().map(|index| index.atom.raw().to_vec().into()),
-            index_source_offsets: row.indices().map(|index| index.offset),
+            target: TargetFieldsWire::from_owned(&row.target_index(), &row.indices()),
             mode: row.mode(),
         }
     }
@@ -106,45 +150,6 @@ fn check_offsets<const N: usize>(actual: [u64; N], expected: [u64; N]) -> Result
         return Err("index_source_offsets differ from the row layout".into());
     }
     Ok(())
-}
-
-#[derive(Clone, Copy)]
-pub(in crate::native::om) struct TargetFieldsRef<'a> {
-    pub(in crate::native::om) target_index: u32,
-    pub(in crate::native::om) raw_target_index: &'a [u8],
-    pub(in crate::native::om) target_index_source_offset: u64,
-    pub(in crate::native::om) indices: &'a [u32; 3],
-    pub(in crate::native::om) raw_indices: &'a [NativeBytes<Vec<u8>>; 3],
-    pub(in crate::native::om) index_source_offsets: [u64; 3],
-    pub(in crate::native::om) mode: IndexRowMode,
-}
-
-impl LinkedRowEncodingWire<NativeBytes<Vec<u8>>> {
-    pub(in crate::native::om) fn target_fields(&self) -> TargetFieldsRef<'_> {
-        TargetFieldsRef {
-            target_index: self.target_index,
-            raw_target_index: &self.raw_target_index,
-            target_index_source_offset: self.target_index_source_offset,
-            indices: &self.indices,
-            raw_indices: &self.raw_indices,
-            index_source_offsets: self.index_source_offsets,
-            mode: self.mode,
-        }
-    }
-}
-
-impl TargetRowEncodingWire<NativeBytes<Vec<u8>>> {
-    pub(in crate::native::om) fn target_fields(&self) -> TargetFieldsRef<'_> {
-        TargetFieldsRef {
-            target_index: self.target_index,
-            raw_target_index: &self.raw_target_index,
-            target_index_source_offset: self.target_index_source_offset,
-            indices: &self.indices,
-            raw_indices: &self.raw_indices,
-            index_source_offsets: self.index_source_offsets,
-            mode: self.mode,
-        }
-    }
 }
 
 fn compact_targets<T, const N: usize>(
@@ -197,17 +202,17 @@ pub(in crate::native::om) fn build_linked_row<T>(
     first: (u32, &[u8], &str, u64),
     discriminator: LinkedIndexDiscriminator,
     flag: LinkedIndexFlag,
-    fields: TargetFieldsRef<'_>,
+    (fields, mode): (&TargetFieldsWire<NativeBytes<Vec<u8>>>, IndexRowMode),
     targets: (T, [T; 3]),
     source_offset: u64,
     overflow_field: &str,
 ) -> Result<LinkedRow<T, u64>, String> {
-    let indices = compact_targets(fields.indices, fields.raw_indices, targets.1)?;
+    let indices = compact_targets(&fields.indices, &fields.raw_indices, targets.1)?;
     let first_atom = atom(first.0, first.1, first.2)?;
     let target = CompactIndexTarget {
         atom: atom(
             fields.target_index,
-            fields.raw_target_index,
+            &fields.raw_target_index,
             "target_index/raw_target_index",
         )?,
         target: targets.0,
@@ -218,7 +223,7 @@ pub(in crate::native::om) fn build_linked_row<T>(
         target,
         indices,
         flag,
-        fields.mode,
+        mode,
         source_offset,
     )
     .ok_or_else(|| format!("{overflow_field}: row extent overflows"))?;
@@ -240,21 +245,22 @@ pub(in crate::native::om) fn build_linked_row<T>(
 }
 
 pub(in crate::native::om) fn build_target_row<T>(
-    fields: TargetFieldsRef<'_>,
+    fields: &TargetFieldsWire<NativeBytes<Vec<u8>>>,
+    mode: IndexRowMode,
     targets: (T, [T; 3]),
     source_offset: u64,
     overflow_field: &str,
 ) -> Result<TargetRow<T, u64>, String> {
-    let indices = compact_targets(fields.indices, fields.raw_indices, targets.1)?;
+    let indices = compact_targets(&fields.indices, &fields.raw_indices, targets.1)?;
     let target = CompactIndexTarget {
         atom: atom(
             fields.target_index,
-            fields.raw_target_index,
+            &fields.raw_target_index,
             "target_index/raw_target_index",
         )?,
         target: targets.0,
     };
-    let frame = TargetRow::<T, u64>::new(target, indices, fields.mode, source_offset)
+    let frame = TargetRow::<T, u64>::new(target, indices, mode, source_offset)
         .ok_or_else(|| format!("{overflow_field}: row extent overflows"))?;
     check_offset(
         frame.target_index().offset,
@@ -312,28 +318,16 @@ struct TargetAndIndicesWire {
 #[cfg(test)]
 impl TargetAndIndicesWire {
     fn from_parts(
-        target: &crate::om::compact::PositionedIndex<'_, String, u64>,
-        indices: &[crate::om::compact::PositionedIndex<'_, String, u64>; 3],
+        target: &PositionedIndex<'_, String, u64>,
+        indices: &[PositionedIndex<'_, String, u64>; 3],
         mode: IndexRowMode,
     ) -> Self {
         Self {
             encoding: TargetRowEncodingWire {
-                target_index: target.atom.value(),
-                raw_target_index: target.atom.raw().to_vec().into(),
-                target_index_source_offset: target.offset,
-                indices: indices.each_ref().map(|index| index.atom.value()),
-                raw_indices: indices
-                    .each_ref()
-                    .map(|index| index.atom.raw().to_vec().into()),
-                index_source_offsets: indices.each_ref().map(|index| index.offset),
+                target: TargetFieldsWire::from_owned(target, indices),
                 mode,
             },
-            data_blocks: [
-                target.target.clone(),
-                indices[0].target.clone(),
-                indices[1].target.clone(),
-                indices[2].target.clone(),
-            ],
+            data_blocks: target_and_index_blocks(target, indices, Clone::clone),
         }
     }
 }
@@ -341,11 +335,6 @@ impl TargetAndIndicesWire {
 fn split_target_blocks(blocks: [String; 4]) -> (String, [String; 3]) {
     let [target, a, b, c] = blocks;
     (target, [a, b, c])
-}
-
-#[cfg(test)]
-fn owned_atom(atom: crate::om::compact::CompactIndexAtom) -> (u32, NativeBytes<Vec<u8>>) {
-    (atom.value(), atom.raw().to_vec().into())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -419,7 +408,9 @@ impl TryFrom<DataBlockIndexRowWire> for DataBlockColumnRow<IndexRow<String, u64>
 #[cfg(test)]
 impl From<DataBlockColumnRow<IndexRow<String, u64>>> for DataBlockIndexRowWire {
     fn from(value: DataBlockColumnRow<IndexRow<String, u64>>) -> Self {
-        let (first_index, raw_first_index) = owned_atom(value.frame.first_index().atom);
+        let first = value.frame.first_index();
+        let (indices, raw_indices, index_source_offsets) =
+            index_columns(&value.frame.indices(), |atom| atom.raw().to_vec().into());
         Self {
             meta: ColumnRowMetaWire::from_parts(
                 value.id,
@@ -430,15 +421,12 @@ impl From<DataBlockColumnRow<IndexRow<String, u64>>> for DataBlockIndexRowWire {
                 value.opening_block_offset,
                 value.frame.offset(),
             ),
-            first_index,
-            raw_first_index,
-            first_index_source_offset: value.frame.first_index().offset,
-            indices: value.frame.indices().map(|index| index.atom.value()),
-            raw_indices: value
-                .frame
-                .indices()
-                .map(|index| index.atom.raw().to_vec().into()),
-            index_source_offsets: value.frame.indices().map(|index| index.offset),
+            first_index: first.atom.value(),
+            raw_first_index: first.atom.raw().to_vec().into(),
+            first_index_source_offset: first.offset,
+            indices,
+            raw_indices,
+            index_source_offsets,
             data_blocks: value.frame.indices().map(|index| index.target.clone()),
             flag: u8::from(value.frame.flag()),
         }
@@ -470,7 +458,7 @@ impl TryFrom<DataBlockLinkedIndexRowWire> for DataBlockColumnRow<LinkedRow<Strin
             ),
             wire.discriminator,
             wire.flag,
-            wire.tail.encoding.target_fields(),
+            (&wire.tail.encoding.target, wire.tail.encoding.mode),
             split_target_blocks(wire.tail.data_blocks),
             wire.meta.source_offset,
             "source_offset",
@@ -490,7 +478,7 @@ impl TryFrom<DataBlockLinkedIndexRowWire> for DataBlockColumnRow<LinkedRow<Strin
 #[cfg(test)]
 impl From<DataBlockColumnRow<LinkedRow<String, u64>>> for DataBlockLinkedIndexRowWire {
     fn from(value: DataBlockColumnRow<LinkedRow<String, u64>>) -> Self {
-        let (first_index, raw_first_index) = owned_atom(value.frame.first_index().atom);
+        let first = value.frame.first_index();
         Self {
             meta: ColumnRowMetaWire::from_parts(
                 value.id,
@@ -501,9 +489,9 @@ impl From<DataBlockColumnRow<LinkedRow<String, u64>>> for DataBlockLinkedIndexRo
                 value.opening_block_offset,
                 value.frame.offset(),
             ),
-            first_index,
-            raw_first_index,
-            first_index_source_offset: value.frame.first_index().offset,
+            first_index: first.atom.value(),
+            raw_first_index: first.atom.raw().to_vec().into(),
+            first_index_source_offset: first.offset,
             discriminator: value.frame.discriminator(),
             flag: value.frame.flag(),
             tail: TargetAndIndicesWire::from_parts(
@@ -527,7 +515,8 @@ impl TryFrom<DataBlockTargetIndexRowWire> for DataBlockColumnRow<TargetRow<Strin
     type Error = String;
     fn try_from(wire: DataBlockTargetIndexRowWire) -> Result<Self, Self::Error> {
         let frame = build_target_row(
-            wire.tail.encoding.target_fields(),
+            &wire.tail.encoding.target,
+            wire.tail.encoding.mode,
             split_target_blocks(wire.tail.data_blocks),
             wire.meta.source_offset,
             "source_offset",

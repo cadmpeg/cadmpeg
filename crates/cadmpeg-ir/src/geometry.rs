@@ -276,16 +276,7 @@ pub enum SolvedSurfaceGeometry {
 
 impl SolvedSurfaceGeometry {
     /// The link to a kept source record that an unknown surface holds, also
-    /// under placements.
-    #[must_use]
-    pub fn record_link(&self) -> Option<&Option<UnknownId>> {
-        match self.unplaced() {
-            Self::Unknown { record } => Some(record),
-            _ => None,
-        }
-    }
-
-    /// [`Self::record_link`], to change it.
+    /// under placements, to change it.
     pub fn record_link_mut(&mut self) -> Option<&mut Option<UnknownId>> {
         match self {
             Self::Unknown { record } => Some(record),
@@ -459,21 +450,8 @@ pub enum SurfaceGeometry {
 }
 
 impl SurfaceGeometry {
-    /// [`SolvedSurfaceGeometry::record_link`] of the solved surface, or of the
+    /// [`SolvedSurfaceGeometry::record_link_mut`] of the solved surface, or of the
     /// cache of a procedural one.
-    #[must_use]
-    pub fn record_link(&self) -> Option<&Option<UnknownId>> {
-        match self {
-            Self::Solved(solved)
-            | Self::Procedural {
-                cache: Some(solved),
-                ..
-            } => solved.record_link(),
-            Self::Procedural { cache: None, .. } => None,
-        }
-    }
-
-    /// [`Self::record_link`], to change it.
     pub fn record_link_mut(&mut self) -> Option<&mut Option<UnknownId>> {
         match self {
             Self::Solved(solved)
@@ -615,16 +593,7 @@ pub enum SolvedCurveGeometry {
 
 impl SolvedCurveGeometry {
     /// The link to a kept source record that an unknown curve holds, also
-    /// under placements.
-    #[must_use]
-    pub fn record_link(&self) -> Option<&Option<UnknownId>> {
-        match self.unplaced() {
-            Self::Unknown { record } => Some(record),
-            _ => None,
-        }
-    }
-
-    /// [`Self::record_link`], to change it.
+    /// under placements, to change it.
     pub fn record_link_mut(&mut self) -> Option<&mut Option<UnknownId>> {
         match self {
             Self::Unknown { record } => Some(record),
@@ -959,21 +928,8 @@ pub enum CurveGeometry {
 }
 
 impl CurveGeometry {
-    /// [`SolvedCurveGeometry::record_link`] of the solved curve, or of the
+    /// [`SolvedCurveGeometry::record_link_mut`] of the solved curve, or of the
     /// cache of a procedural one.
-    #[must_use]
-    pub fn record_link(&self) -> Option<&Option<UnknownId>> {
-        match self {
-            Self::Solved(solved)
-            | Self::Procedural {
-                cache: Some(solved),
-                ..
-            } => solved.record_link(),
-            Self::Procedural { cache: None, .. } => None,
-        }
-    }
-
-    /// [`Self::record_link`], to change it.
     pub fn record_link_mut(&mut self) -> Option<&mut Option<UnknownId>> {
         match self {
             Self::Solved(solved)

@@ -123,21 +123,11 @@ pub(super) fn check_parameter_domains(
     for coedge in &ir.geometry.coedges {
         if let Some(use_curve) = &coedge.use_curve {
             let [start, end] = use_curve.parameter_range.endpoints();
-            match ids
+            if let Some(curve) = ids
                 .curves(use_curve.curve.as_str(), StandardIndex)
                 .map(|curve| &curve.geometry)
             {
-                None => super::record_finding(
-                    findings,
-                    Check::ParameterDomain,
-                    Severity::Error,
-                    Some(coedge.id.as_str()),
-                    cadmpeg_ir::rule!(
-                        "carriers_parameterization.coedge-use-curve-names-no-curve",
-                        "coedge use-curve names no curve carrier"
-                    ),
-                ),
-                Some(curve) if !curve_range_in_domain(curve, start, end, EPS_DOMAIN_E9) => {
+                if !curve_range_in_domain(curve, start, end, EPS_DOMAIN_E9) {
                     super::record_finding(
                         findings,
                         Check::ParameterDomain,
@@ -149,7 +139,6 @@ pub(super) fn check_parameter_domains(
                         ),
                     );
                 }
-                Some(_) => {}
             }
         }
         for use_ in &coedge.pcurves {

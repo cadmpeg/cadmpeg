@@ -3,7 +3,7 @@
 
 use super::super::super::reader::{Reader, Res, V};
 use super::{block, objat};
-use crate::framed_string::MARKER as STRING_MARKER;
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 
 /// The bytes after a detail folder's block before its author record, zero but for an f64 `1`.
 const AUTHOR_LEAD: usize = 104;

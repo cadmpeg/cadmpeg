@@ -2487,7 +2487,7 @@
         }
       ]
     },
-    "ir_version": "12",
+    "ir_version": "11",
     "model": {
       "appearance_bindings": [
         {
@@ -5655,7 +5655,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "45ac92c00ebe51a6d3fc179cf5f0914cb7be650636fbecd16cbc4fa5acf23c89",
+    "content_digest": "fde5c9ce298226b49c6c1ce1c3e2ef3b3a78f7844a8ae15e14169fa4691300d6",
     "decode_digest": "2c59fb42c87dfd04875a8ad95fa7a20d0594d308525482bbba21893a894b7d2e",
     "file_digests": {},
     "retained_records": {},
