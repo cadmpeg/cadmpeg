@@ -538,3 +538,20 @@ fn compact_cone_body_end_skips_ambiguous_early_close() {
         "must skip ambiguous early close at {first_close}"
     );
 }
+
+#[test]
+fn an_unmatched_counted_table_admits_no_header_outside_it() {
+    let mut payload = b"srf_array\0\xf8\x01".to_vec();
+    payload.extend_from_slice(&[0x0f, 0xe3]);
+    payload.extend_from_slice(b"crv_array\0\xf8\x02\xe3");
+    payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0, 0x0f, 0xe3]);
+    payload.extend_from_slice(&[7, 0x24, 5, 0x01, 0, 0, 0x0f, 0xe3]);
+
+    let (found, readings) = crate::surface::rows_with_packed_readings(&payload);
+    assert_eq!(found, []);
+    assert_eq!(readings, []);
+
+    let mut payload = b"srf_array\0\xf8\x01\x0f\xe3crv_array\0\xf8\x01\xe3".to_vec();
+    payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
+    assert_eq!(rows(&payload), []);
+}

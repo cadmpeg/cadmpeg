@@ -2,8 +2,8 @@
 //! Mirror-history unit tests.
 
 use crate::history::{
-    discard_projection_caches, selection::historical_mirror_coedge_plane,
-    selection::historical_mirror_face_operand_plane, selection::historical_mirror_plane,
+    discard_projection_caches, selection::coincident_mirror_plane_in_topology,
+    selection::historical_mirror_coedge_plane, selection::historical_mirror_plane,
     selection::historical_selection_identity_kind,
 };
 use cadmpeg_core::serde_erase::json;
@@ -180,8 +180,16 @@ fn mirror_face_recipe_accepts_coincident_preceding_plane_faces() {
         )],
     );
 
-    let plane = historical_mirror_face_operand_plane(&operand, &history, 1)
-        .expect("coincident preceding faces share one mirror plane");
+    let slots: Vec<i64> = operand
+        .preceding_candidate_faces
+        .iter()
+        .filter_map(|face| crate::history::body_closures::stable_ref(face.as_str()))
+        .collect();
+    let plane = coincident_mirror_plane_in_topology(
+        &slots,
+        &history.topology(&history.states()[0]).unwrap(),
+    )
+    .expect("coincident preceding faces share one mirror plane");
     assert_eq!(plane.origin, Point3::new(1.0, 2.0, 3.0));
     assert_eq!(plane.normal, Vector3::new(0.0, 0.0, 1.0));
 
@@ -189,7 +197,11 @@ fn mirror_face_recipe_accepts_coincident_preceding_plane_faces() {
     crate::test_support::history::edit(&mut noncoincident, 0, |topology, _| {
         topology.surface_planes[1].origin.z = 4.0;
     });
-    assert!(historical_mirror_face_operand_plane(&operand, &noncoincident, 1).is_none());
+    assert!(coincident_mirror_plane_in_topology(
+        &slots,
+        &noncoincident.topology(&noncoincident.states()[0]).unwrap()
+    )
+    .is_none());
 }
 
 #[test]
