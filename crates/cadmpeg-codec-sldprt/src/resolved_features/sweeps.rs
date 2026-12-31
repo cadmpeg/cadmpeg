@@ -108,8 +108,10 @@ fn bind_path(
                     )
                 },
                 |known, new| {
-                    (known.id() == new.id())
-                        .then(|| known.sketch == new.sketch && known.geometry == new.geometry)
+                    (known.id() == new.id()).then(|| {
+                        known.sketch == new.sketch
+                            && paths::same_curve(&known.geometry, &new.geometry)
+                    })
                 },
             )?;
             let ids = bound
@@ -140,8 +142,10 @@ fn bind_path(
                     )
                 },
                 |known, new| {
-                    (known.id() == new.id())
-                        .then(|| known.sketch == new.sketch && known.geometry == new.geometry)
+                    (known.id() == new.id()).then(|| {
+                        known.sketch == new.sketch
+                            && paths::same_line(&known.geometry, &new.geometry)
+                    })
                 },
             )?;
             let ids = bound

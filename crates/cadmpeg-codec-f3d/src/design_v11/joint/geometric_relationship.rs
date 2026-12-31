@@ -219,7 +219,7 @@ pub(super) fn project_feature(
             )
         };
         return Err(format!(
-            "GeometricRelationship holds {} constraints; CADIR has no constraint-set operation{left_out}",
+            "GeometricRelationship holds {} constraints; CADIR v11 has no constraint-set operation{left_out}",
             relationship.constraints.len()
         ));
     }

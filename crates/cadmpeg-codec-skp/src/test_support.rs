@@ -9,31 +9,12 @@ use zip::{CompressionMethod, ZipWriter};
 use cadmpeg_ir::assets::PNG_MAGIC;
 
 use crate::classic::{CDIB_MARKER, VERSION_MAP_MARKER, VERSION_MAP_TERMINATOR};
-use crate::mfc::MFC_UTF16_MARKER;
 use crate::vff::VFF_MAGIC;
+use cadmpeg_core::mfc_string;
 
 pub(crate) fn push_mfc_utf16(out: &mut Vec<u8>, text: &str) {
     let units: Vec<u16> = text.encode_utf16().collect();
-    out.extend_from_slice(&MFC_UTF16_MARKER);
-    if let Ok(len) = u8::try_from(units.len()) {
-        if len < 0xFF {
-            out.push(len);
-        } else {
-            out.push(0xFF);
-            out.extend_from_slice(&u16::from(len).to_le_bytes());
-        }
-    } else if let Ok(len) = u16::try_from(units.len()) {
-        out.push(0xFF);
-        out.extend_from_slice(&len.to_le_bytes());
-    } else {
-        out.push(0xFF);
-        out.extend_from_slice(&0xFFFF_u16.to_le_bytes());
-        let len = u32::try_from(units.len()).expect("test string length fits u32");
-        out.extend_from_slice(&len.to_le_bytes());
-    }
-    for unit in units {
-        out.extend_from_slice(&unit.to_le_bytes());
-    }
+    out.extend(mfc_string::encode_units(&units).expect("fixture text fits a count frame"));
 }
 
 pub(crate) fn skp_preamble(version: &str) -> Vec<u8> {

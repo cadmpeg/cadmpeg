@@ -20,19 +20,19 @@ class VersionPins(harness.FixtureCase):
         version = "crates/cadmpeg-ir/src/document.rs"
         golden = "crates/example/tests/golden/result.json"
         report = "scripts/report-input.json"
-        self.repo.commit({version: 'pub const IR_VERSION: &str = "1";\n',
-                          golden: '{"ir_version": "1"}\n',
-                          report: '{"ir_version": "1"}\n'})
+        self.repo.commit({version: 'pub const IR_VERSION: &str = "11";\n',
+                          golden: '{"ir_version": "11"}\n',
+                          report: '{"ir_version": "11"}\n'})
         self.repo.branch()
-        head = self.repo.commit({version: 'pub const IR_VERSION: &str = "2";\n',
-                                 golden: '{"ir_version": "2"}\n'})
+        head = self.repo.commit({version: 'pub const IR_VERSION: &str = "12";\n',
+                                 golden: '{"ir_version": "12"}\n'})
         check = harness.load("preflight_version_pins")
         for rev in (None, head):
             result = harness.run_check(check, self.repo.context(rev=rev))[0]
             self.assertEqual(result.status, "FAIL")
             self.assertIn(report, result.details)
             self.assertNotIn(golden, result.details)
-        self.repo.write({report: '{"ir_version": "2"}\n'})
+        self.repo.write({report: '{"ir_version": "12"}\n'})
         self.assertEqual(harness.run_check(check, self.repo.context())[0].status, "PASS")
 
 

@@ -509,6 +509,29 @@ fn inert_expressions_cycles_missing_deps_and_unit_conversion() {
 }
 
 #[test]
+fn a_chain_listed_in_reverse_order_evaluates_from_its_driver() {
+    let data = "\
+        #21=DESCRIPTIVE_REPRESENTATION_ITEM('cadmpeg.recipe.meta','part=chain_part|occ=|key=chain|name=chain|rev=r1|origin=authored|lu=mm|au=deg');\n\
+        #22=DESCRIPTIVE_REPRESENTATION_ITEM('cadmpeg.recipe.param','key=L|name=L|role=driving|unit=mm|val=24.');\n\
+        #23=DESCRIPTIVE_REPRESENTATION_ITEM('cadmpeg.recipe.param','key=A|name=A|role=driven|unit=mm|val=0.');\n\
+        #24=DESCRIPTIVE_REPRESENTATION_ITEM('cadmpeg.recipe.param','key=B|name=B|role=driven|unit=mm|val=0.');\n\
+        #25=DESCRIPTIVE_REPRESENTATION_ITEM('cadmpeg.recipe.param','key=C|name=C|role=driven|unit=mm|val=0.');\n\
+        #26=DESCRIPTIVE_REPRESENTATION_ITEM('cadmpeg.recipe.expr','key=e1|target=C|unit=mm|elems=|refs=B|src=B + 1 mm');\n\
+        #27=DESCRIPTIVE_REPRESENTATION_ITEM('cadmpeg.recipe.expr','key=e2|target=B|unit=mm|elems=|refs=A|src=A + 1 mm');\n\
+        #28=DESCRIPTIVE_REPRESENTATION_ITEM('cadmpeg.recipe.expr','key=e3|target=A|unit=mm|elems=|refs=L|src=L + 1 mm');\n\
+        #50=PROCEDURAL_SHAPE_REPRESENTATION('chain',(#21,#22,#23,#24,#25,#26,#27,#28),#4);";
+    let step = wrap_exchange(AP242_E3_SCHEMA, data);
+    let (_, recipes) = decode_recipes(step.as_bytes());
+
+    let eval = recipes[0].evaluate_expressions();
+    for (key, value) in [("A", 25.0), ("B", 26.0), ("C", 27.0)] {
+        assert!((eval.values[key].value - value).abs() < 1e-9, "{key}");
+    }
+    assert!(eval.cycles.is_empty());
+    assert!(eval.evaluation_errors.is_empty());
+}
+
+#[test]
 fn edition_matrix_cross_part_occurrence_suppression_and_opaque_recovery() {
     // Shared-part occurrence pairing (#5571), cross-part isolation (#5800),
     // linked feature definition, suppression state, and retained opaque record.

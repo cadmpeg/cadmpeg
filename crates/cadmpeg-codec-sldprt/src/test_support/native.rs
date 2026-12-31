@@ -33,7 +33,7 @@ pub(crate) fn update_sldprt_native<R>(
     let mut native = sldprt_native(ir);
     let result = update(&mut native);
     native
-        .store(
+        .emit(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("sldprt")),
         )

@@ -343,12 +343,7 @@ fn with_one_curve_per_fin(ir: Cow<'_, CadIr>) -> (Cow<'_, CadIr>, Vec<PcurveUseR
     if !ir.geometry.coedges.iter().any(further) {
         return (ir, Vec::new());
     }
-    let records: BTreeMap<_, _> = ir
-        .geometry
-        .pcurves
-        .iter()
-        .map(|pcurve| (&pcurve.id, pcurve))
-        .collect();
+    let records = cadmpeg_ir::index::records::TopologyRecords::new(&ir.geometry);
     let omitted = ir
         .geometry
         .coedges
@@ -357,7 +352,13 @@ fn with_one_curve_per_fin(ir: Cow<'_, CadIr>) -> (Cow<'_, CadIr>, Vec<PcurveUseR
             let further = coedge.pcurves.iter().skip(kept(coedge));
             further.map(move |use_| (coedge, use_))
         })
-        .filter_map(|(coedge, use_)| Some(use_record(coedge, use_, records.get(&use_.pcurve)?)))
+        .filter_map(|(coedge, use_)| {
+            Some(use_record(
+                coedge,
+                use_,
+                records.pcurves(use_.pcurve.as_str())?,
+            ))
+        })
         .collect();
     let mut owned = ir.into_owned();
     for coedge in &mut owned.geometry.coedges {
@@ -373,41 +374,40 @@ fn uses_of(ir: &CadIr, pcurves: &[PcurveId]) -> Vec<PcurveUseRecord> {
     }
     let model = &ir.geometry;
     let named: BTreeSet<_> = pcurves.iter().collect();
-    let records: BTreeMap<_, _> = model
-        .pcurves
-        .iter()
-        .filter(|pcurve| named.contains(&pcurve.id))
-        .map(|pcurve| (&pcurve.id, pcurve))
-        .collect();
+    let records = cadmpeg_ir::index::records::TopologyRecords::new(model);
     model
         .coedges
         .iter()
         .flat_map(|coedge| coedge.pcurves.iter().map(move |use_| (coedge, use_)))
-        .filter_map(|(coedge, use_)| Some(use_record(coedge, use_, records.get(&use_.pcurve)?)))
+        .filter(|(_, use_)| named.contains(&use_.pcurve))
+        .filter_map(|(coedge, use_)| {
+            Some(use_record(
+                coedge,
+                use_,
+                records.pcurves(use_.pcurve.as_str())?,
+            ))
+        })
         .collect()
 }
 
 fn vertex_intervals(ir: &CadIr) -> Result<Vec<String>, ResourceLimit> {
-    let curves: BTreeMap<&CurveId, &cadmpeg_ir::geometry::Curve> = ir
-        .geometry
-        .curves
-        .iter()
-        .filter(|curve| match curve.geometry.solved() {
-            Some(SolvedCurveGeometry::Nurbs(nurbs)) => nurbs.degree() == 1 && !nurbs.periodic(),
-            _ => false,
-        })
-        .map(|curve| (&curve.id, curve))
-        .collect();
-    if curves.is_empty() {
-        return Ok(Vec::new());
-    }
+    let records = cadmpeg_ir::index::records::TopologyRecords::new(&ir.geometry);
     let index = EdgeIntervalIndex::new(ir);
     let mut edges = Vec::new();
     for edge in &ir.geometry.edges {
         let EdgeCarrier::Curve(curve) = &edge.carrier else {
             continue;
         };
-        let (Some(curve), Some(ends)) = (curves.get(curve), index.ends(edge)) else {
+        let Some(curve) = records.curves(curve.as_str()) else {
+            continue;
+        };
+        if !matches!(
+            curve.geometry.solved(),
+            Some(SolvedCurveGeometry::Nurbs(nurbs)) if nurbs.degree() == 1 && !nurbs.periodic()
+        ) {
+            continue;
+        }
+        let Some(ends) = index.ends(edge) else {
             continue;
         };
         let domain = curve
