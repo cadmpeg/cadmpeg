@@ -17,22 +17,18 @@ use crate::native::{
 };
 use std::collections::{HashMap, HashSet};
 
+use super::require_ordered_records_named;
+
 pub(super) fn validate_consolidated_owner_packets(
     packets: &[CatiaConsolidatedOwnerPacket],
 ) -> Result<(), cadmpeg_ir::NativeConvertError> {
-    for (index, packet) in packets.iter().enumerate() {
-        let valid_payload = crate::native::owner_frames::valid_owner_packet(packet);
-        if packet.id != format!("catia:consolidated:owner-packet#{:010}", packet.frame.pos)
-            || !valid_payload
-            || index > 0 && packets[index - 1].frame.pos >= packet.frame.pos
-        {
-            return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
-                "consolidated owner packet `{}` is structurally invalid",
-                packet.id
-            )));
-        }
-    }
-    Ok(())
+    require_ordered_records_named(
+        packets,
+        |_, packet| format!("catia:consolidated:owner-packet#{:010}", packet.frame.pos),
+        |packet| (&packet.id, packet.frame.pos),
+        |packet| !crate::native::owner_frames::valid_owner_packet(packet),
+        |id| format!("consolidated owner packet `{id}` is structurally invalid"),
+    )
 }
 
 pub(super) struct ConsolidatedSupportArenas<'a> {
@@ -162,7 +158,7 @@ pub(super) fn validate_consolidated_edge_runs(
                 && matches!(descriptor.control, 0x02 | 0x0a)
                 && matches!(descriptor.values.len(), 2 | 3)
         });
-        if node.id != format!("catia:consolidated:edge-node#{index}")
+        if node.id != crate::native::consolidated_id("edge-node", node.byte_offset)
             || !uses_valid
             || !definition_valid
             || !analytic_circle_valid
@@ -176,7 +172,7 @@ pub(super) fn validate_consolidated_edge_runs(
         }
     }
     for (index, run) in runs.iter().enumerate() {
-        let expected_id = format!("catia:consolidated:edge-run#{index}");
+        let expected_id = crate::native::consolidated_id("edge-run", run.byte_offset);
         let pcurve_offsets = run
             .pcurves
             .each_ref()
@@ -255,7 +251,15 @@ pub(super) fn validate_consolidated_edge_runs(
         }
     }
     let expected_nodes = nodes.to_vec();
-    let expected_identities = consolidated_vertex_identities(&expected_nodes);
+    let expected_identities = consolidated_vertex_identities(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &expected_nodes,
+    )
+    .map_err(|error| {
+        cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
+            "CATIA records do not rederive: {error}"
+        ))
+    })?;
     if expected_nodes != nodes || expected_identities != vertex_identities {
         return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(
             "consolidated vertex identities disagree with edge incidence".to_string(),
@@ -319,9 +323,9 @@ pub(super) fn validate_native_links(
             )));
         }
     }
-    for (index, segment) in segments.iter().enumerate() {
+    for segment in segments {
         let parsed = container::finjpl_segments(&container::BodyExtent::whole(&segment.data));
-        let expected_id = format!("catia:outer:finjpl#{index}");
+        let expected_id = crate::native::offset_id("outer:finjpl", segment.byte_offset);
         if segment.id != expected_id
             || u64::try_from(segment.data.len()).ok() != Some(segment.byte_len)
             || segment.byte_offset.checked_add(segment.byte_len).is_none()

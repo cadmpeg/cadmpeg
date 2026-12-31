@@ -5,6 +5,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{u64_from_index, WorkBudget};
@@ -752,8 +753,7 @@ pub(crate) fn parse_stream(bytes: &[u8], work: &WorkBudget) -> Result<ParsedStre
                 ));
             }
             let take_usize = usize::try_from(take_u64).unwrap_or(0);
-            let payload_slice = &body[offset..offset.checked_add(take_usize).unwrap_or(body.len())];
-            offset = offset.checked_add(take_usize).unwrap_or(body.len());
+            let payload_slice = take_at(body, &mut offset, take_usize).unwrap_or_default();
 
             if payload_slice
                 .iter()

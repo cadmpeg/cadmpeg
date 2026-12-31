@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::ControlFlow;
 
@@ -1546,32 +1547,12 @@ fn parse_nurbs_pcurve(
         1 => true,
         _ => return None,
     };
-    let (degree, zero0, zero1, knot_count, zero2) = (|| {
-        Some((
-            view.u32_le()?,
-            view.u32_le()?,
-            view.u32_le()?,
-            usize::try_from(view.u32_le()?).ok()?,
-            view.u32_le()?,
-        ))
-    })()?;
-    if degree == 0 || knot_count == 0 || [zero0, zero1, zero2] != [0; 3] {
+    let (degree, word, knot_count, first_arc) = super::records::nurbs_axis_header(&mut view)?;
+    if word != 0 || first_arc != 0 {
         return None;
     }
-    let knot_count_u64 = u64_from_index(knot_count);
-    view.counted(knot_count_u64, 12)?;
-    let mut knots = Vec::new();
-
-    for _ in 0..knot_count {
-        let knot = finite_f64_le(&mut view)?;
-        knots.push(knot);
-    }
-    let mut multiplicities = Vec::new();
-
-    for _ in 0..knot_count {
-        let multiplicity = view.u32_le()?;
-        multiplicities.push(multiplicity);
-    }
+    let knots = read_finite_lane(&mut view, knot_count)?;
+    let multiplicities = read_u32_lane(&mut view, knot_count)?;
     let max_control_count = view
         .remaining()
         .checked_sub(E5_NURBS_PCURVE_TAIL_BYTES)
@@ -1972,11 +1953,9 @@ fn parse_root_with_head(payload: &[u8], head: i16) -> Option<Vec<E5BodyFace>> {
     for _ in 0..count {
         faces.push(e5_object_ref(payload, &mut position)?);
     }
-    let sign_marker = payload.get(position..)?;
-    if !sign_marker.starts_with(count_token) {
+    if take_at(payload, &mut position, count_token.len())? != count_token {
         return None;
     }
-    position = position.checked_add(count_token.len())?;
     let sign_bytes = payload.get(position..)?;
     let expected_sign_len = faces.len().checked_add(2_usize)?.checked_mul(2_usize)?;
     if sign_bytes.len() != expected_sign_len {
@@ -2011,14 +1990,11 @@ pub(crate) fn face_record_ids(bytes: &[u8]) -> std::collections::BTreeSet<u32> {
 
 fn records(bytes: &[u8]) -> impl Iterator<Item = Record<'_>> + '_ {
     crate::container::all_e5_record_spans(bytes).filter_map(|span| {
-        let start = span.start;
-        let class_at = start.checked_add(3_usize)?;
-        let id_at = start.checked_add(9_usize)?;
-        let payload_at = start.checked_add(13_usize)?;
+        let head = crate::container::e5_head(bytes.get(span)?)?;
         Some(Record {
-            class: *bytes.get(class_at)?,
-            id: View::u32_le_at(bytes, id_at)?,
-            payload: bytes.get(payload_at..span.end)?,
+            class: head.class_word.to_le_bytes()[0],
+            id: head.record_id,
+            payload: head.payload,
         })
     })
 }

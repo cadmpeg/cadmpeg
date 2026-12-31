@@ -423,7 +423,10 @@ fn finish_plan_output<E: EncoderBackend>(
         .any(|loss| loss.code.local_code() == target::SOURCE_DIALECT_DISPLACED);
     losses.extend(loss::carried_source_losses(input.fidelity, &write_path));
     losses.extend(body_losses);
-    if identity.is_some() {
+    // The source file states what the document marks as unread or cannot give a
+    // writer, so a copy of it loses none of that.
+    let copies_source = matches!(write_path, WritePath::VerbatimReplay);
+    if identity.is_some() && !copies_source {
         let marked = input
             .ir
             .design
@@ -528,10 +531,10 @@ fn finish_plan_output<E: EncoderBackend>(
             incomplete,
         ));
     }
-    if E::NAME != CadirEncoder::NAME {
+    if E::NAME != CadirEncoder::NAME && !copies_source {
         losses.extend(unhomed_members::<E>(input.ir));
     }
-    if E::EDIT_SUPPORT == EditSupport::EvaluatedOnly {
+    if E::EDIT_SUPPORT == EditSupport::EvaluatedOnly && !copies_source {
         losses.extend(stale_current_geometry(input.ir, E::NAME));
     }
     losses.extend(coverage.omission_losses(input.ir, E::FORMAT.as_str()));
@@ -558,6 +561,9 @@ fn finish_plan_output<E: EncoderBackend>(
     for omitted in input.ir.omitted().iter() {
         match omitted {
             Omitted::Product(product) if !E::DEMAND.wants(*product) => {
+                if copies_source {
+                    continue;
+                }
                 losses.push(loss::ExportLossCode::ProductOmitted.note(format!(
                     "the {} write does not represent `{product}`, which the decode skipped",
                     E::FORMAT

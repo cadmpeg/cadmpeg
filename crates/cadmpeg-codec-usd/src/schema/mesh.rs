@@ -7,6 +7,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use std::collections::BTreeSet;
 
 use cadmpeg_ir::math::Point3;
@@ -225,9 +226,9 @@ pub(crate) fn read(
     let mut face_triangles: Vec<Vec<u32>> = Vec::new();
     for (face, count) in counts.iter().enumerate() {
         face_triangles.push(Vec::new());
-        let Some(end) = index(*count)
-            .and_then(|count| start.checked_add(count))
-            .filter(|end| *end <= indices.len())
+        let face_start = start;
+        let Some(face_indices) =
+            index(*count).and_then(|count| take_at(&indices, &mut start, count))
         else {
             if let Some(next) = counts
                 .len()
@@ -238,9 +239,7 @@ pub(crate) fn read(
             }
             break;
         };
-        let vertices: Option<Vec<(usize, u32)>> = indices
-            .get(start..end)
-            .unwrap_or_default()
+        let vertices: Option<Vec<(usize, u32)>> = face_indices
             .iter()
             .map(|value| {
                 index(*value)
@@ -248,8 +247,6 @@ pub(crate) fn read(
                     .and_then(|vertex| Some((vertex, u32::try_from(vertex).ok()?)))
             })
             .collect();
-        let face_start = start;
-        start = end;
         if holes.contains(&face) {
             continue;
         }

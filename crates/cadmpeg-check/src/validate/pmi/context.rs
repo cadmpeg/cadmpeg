@@ -16,8 +16,8 @@ use std::collections::HashMap;
 use cadmpeg_ir::design::selection::OccurrencePath;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
+use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::pmi::{PmiAnnotation, PmiDimension, PmiDimensionKind, PmiTarget};
-use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::queries::design::{DesignRecords, MemberKey};
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::tessellation::Meshed;
@@ -38,9 +38,7 @@ pub(super) struct Context<'a> {
     point_vertices: FastMap<&'a str, Vec<&'a str>>,
     curve_edges: FastMap<&'a str, Vec<&'a str>>,
     occurrence_definition: FastMap<&'a str, Option<&'a str>>,
-    definitions: FastMap<&'a str, &'a ProductDefinition>,
     feature_scopes: OnceCell<FastMap<&'a str, &'a str>>,
-    meshes: OnceCell<FastMap<&'a str, &'a Meshed>>,
 }
 
 impl<'a> Context<'a> {
@@ -48,9 +46,7 @@ impl<'a> Context<'a> {
         let geometry = &ir.geometry;
         let mut body_definition = FastMap::default();
         let mut occurrence_definition = FastMap::default();
-        let mut definitions = FastMap::default();
         for definition in &ir.model.product_definitions {
-            definitions.insert(definition.id.as_str(), definition);
             for body in &definition.bodies {
                 insert_consistent(&mut body_definition, body.as_str(), definition.id.as_str());
             }
@@ -95,18 +91,13 @@ impl<'a> Context<'a> {
             point_vertices,
             curve_edges,
             occurrence_definition,
-            definitions,
             feature_scopes: OnceCell::new(),
-            meshes: OnceCell::new(),
         }
-    }
-
-    pub(super) fn definition(&self, id: &str) -> Option<&'a ProductDefinition> {
-        self.definitions.get(id).copied()
     }
 
     pub(super) fn of_dimension(
         &self,
+        ids: &ModelIndex<'a>,
         annotation: &PmiAnnotation,
         dimension: &PmiDimension,
     ) -> Agreement<'a> {
@@ -114,11 +105,15 @@ impl<'a> Context<'a> {
             PmiDimensionKind::CurveLength { path } => path.as_slice(),
             _ => &[],
         };
-        self.of_targets(annotation.targets.iter().chain(path))
+        self.of_targets(ids, annotation.targets.iter().chain(path))
     }
 
-    pub(super) fn of_datum_target(&self, annotation: &PmiAnnotation) -> Option<&'a str> {
-        match self.of_targets(annotation.targets.iter()) {
+    pub(super) fn of_datum_target(
+        &self,
+        ids: &ModelIndex<'a>,
+        annotation: &PmiAnnotation,
+    ) -> Option<&'a str> {
+        match self.of_targets(ids, annotation.targets.iter()) {
             Agreement::One(definition) => Some(definition),
             Agreement::None => match &self.ir.model.product_definitions[..] {
                 [definition] => Some(definition.id.as_str()),
@@ -130,11 +125,12 @@ impl<'a> Context<'a> {
 
     fn of_targets<'t>(
         &self,
+        ids: &ModelIndex<'a>,
         targets: impl Iterator<Item = &'t InstanceTarget<PmiTarget>>,
     ) -> Agreement<'a> {
         let mut found = None;
         for target in targets {
-            let Some(definition) = self.of_target(target) else {
+            let Some(definition) = self.of_target(ids, target) else {
                 return Agreement::None;
             };
             match found {
@@ -149,7 +145,11 @@ impl<'a> Context<'a> {
         }
     }
 
-    fn of_target(&self, target: &InstanceTarget<PmiTarget>) -> Option<&'a str> {
+    fn of_target(
+        &self,
+        ids: &ModelIndex<'a>,
+        target: &InstanceTarget<PmiTarget>,
+    ) -> Option<&'a str> {
         if matches!(
             target.entity,
             PmiTarget::Annotation { .. }
@@ -162,7 +162,7 @@ impl<'a> Context<'a> {
         if let Some(path) = &target.path {
             return self.path_definition(path);
         }
-        self.entity_definition(&target.entity)
+        self.entity_definition(ids, &target.entity)
     }
 
     fn path_definition(&self, path: &OccurrencePath) -> Option<&'a str> {
@@ -173,7 +173,7 @@ impl<'a> Context<'a> {
             .flatten()
     }
 
-    fn entity_definition(&self, entity: &PmiTarget) -> Option<&'a str> {
+    fn entity_definition(&self, ids: &ModelIndex<'a>, entity: &PmiTarget) -> Option<&'a str> {
         match entity {
             PmiTarget::Body { body } => self.definition_of_body(body.as_str()),
             PmiTarget::Face { face } => {
@@ -193,9 +193,8 @@ impl<'a> Context<'a> {
                 let edges = self.curve_edges.get(curve.as_str())?;
                 self.agreed(edges, |edge| self.owners().of_edge(edge))
             }
-            PmiTarget::Product { product } => self
-                .definitions
-                .get(product.as_str())
+            PmiTarget::Product { product } => ids
+                .product_definitions(product.as_str(), StandardIndex)
                 .map(|definition| definition.id.as_str()),
             PmiTarget::Occurrence { occurrence } => self
                 .occurrence_definition
@@ -204,11 +203,8 @@ impl<'a> Context<'a> {
                 .flatten(),
             PmiTarget::Feature { feature } => self.feature_scope(feature.as_str()),
             PmiTarget::Tessellation { tessellation } => {
-                let meshes = self.meshes.get_or_init(|| {
-                    let meshes = self.ir.model.tessellations.iter();
-                    meshes.map(|mesh| (mesh.id.as_str(), &mesh.of)).collect()
-                });
-                match meshes.get(tessellation.as_str())? {
+                let of = &ids.tessellations(tessellation.as_str(), StandardIndex)?.of;
+                match of {
                     Meshed::Body { body, .. } => self.definition_of_body(body.as_str()),
                     Meshed::Display { definition } | Meshed::Definition { definition, .. } => {
                         Some(definition.as_str())
@@ -273,22 +269,28 @@ impl<'a> Context<'a> {
 }
 
 /// The context definitions of the targets of a document.
-pub struct PmiContexts<'a>(Context<'a>);
+pub struct PmiContexts<'a> {
+    context: Context<'a>,
+    ids: ModelIndex<'a>,
+}
 
 impl<'a> PmiContexts<'a> {
     /// The contexts of `ir`.
     pub fn new(ir: &'a CadIr) -> Self {
-        Self(Context::new(ir))
+        Self {
+            context: Context::new(ir),
+            ids: ModelIndex::new_model_only(ir),
+        }
     }
 
     /// The definition that `target` names.
     pub fn of_target(&self, target: &InstanceTarget<PmiTarget>) -> Option<&'a str> {
-        self.0.of_target(target)
+        self.context.of_target(&self.ids, target)
     }
 
     /// The definition whose coordinates a datum target states.
     pub fn of_datum_target(&self, annotation: &PmiAnnotation) -> Option<&'a str> {
-        self.0.of_datum_target(annotation)
+        self.context.of_datum_target(&self.ids, annotation)
     }
 
     /// The definition that the targets of a dimension name.
@@ -297,7 +299,7 @@ impl<'a> PmiContexts<'a> {
         annotation: &PmiAnnotation,
         dimension: &PmiDimension,
     ) -> Option<&'a str> {
-        match self.0.of_dimension(annotation, dimension) {
+        match self.context.of_dimension(&self.ids, annotation, dimension) {
             Agreement::One(definition) => Some(definition),
             Agreement::None | Agreement::Several => None,
         }

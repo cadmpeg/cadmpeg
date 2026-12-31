@@ -237,18 +237,10 @@ fn number<T: Copy>(
     dimension: &ProcessDimension<T>,
     get: fn(T) -> f64,
 ) -> Option<f64> {
-    let (reference, negated) = match dimension {
-        Dimension::Literal(value) => return Some(get(*value)),
-        Dimension::Parameter(reference) => (reference, false),
-        Dimension::Negated(reference) => (reference, true),
+    let Some((reference, negated)) = dimension.binding() else {
+        return dimension.literal().map(get);
     };
-    match parameter_cache(records, reference)? {
-        ParameterValue::Number(number) => {
-            let value = number.get();
-            Some(if negated { -value } else { value })
-        }
-        _ => None,
-    }
+    Dimension::<f64>::from_cache(parameter_cache(records, reference)?, negated).ok()
 }
 
 fn parameter_cache<'a>(
