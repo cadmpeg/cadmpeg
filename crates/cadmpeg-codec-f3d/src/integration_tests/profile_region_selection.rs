@@ -379,13 +379,11 @@ fn each_extrude_that_reads_a_coincident_edge_has_a_direction_loss_with_its_id() 
 
 #[test]
 fn a_selection_that_an_unread_curve_may_cut_reports_no_island_assumption() {
-    // A full ellipse has a box but is not an edge of the arrangement.
-    let outside = SketchGeometry::Curve(PlanarCurve::Ellipse {
-        center: cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(1.2, 1.2)).unwrap(),
-        major: cadmpeg_ir::scalar::UnitVector2::new([1.0, 0.0]).unwrap(),
-        radii: [0.285, 0.285]
-            .map(|radius| cadmpeg_ir::scalar::PositiveLength::new(radius).unwrap()),
-        range: None,
+    // An infinite line has no box, so it may cut any boundary, and it is not
+    // an edge of the arrangement.
+    let outside = SketchGeometry::Curve(PlanarCurve::InfiniteLine {
+        through: cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(1.2, 1.2)).unwrap(),
+        direction: cadmpeg_ir::scalar::UnitVector2::new([1.0, 0.0]).unwrap(),
     });
     let geometry = vec![
         line((-1.0, -1.0), (1.0, -1.0)),

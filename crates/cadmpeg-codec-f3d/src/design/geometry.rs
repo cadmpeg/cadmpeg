@@ -1151,7 +1151,7 @@ impl ProfileGeometryWork {
             (
                 ProfileNotes::ISLAND_ABSENCE,
                 F3dLossCode::FeatureProfileIslandAbsenceAssumed,
-                "profile selection(s) took a face that a curve outside the arrangement can lie in: a periodic NURBS or an ellipse whose box meets or holds a piece of the face boundary or lies in a face with islands, an open elliptical arc in the face, or another curve without a box. The region was taken without an island of that curve (DR-124).",
+                "profile selection(s) took a face that a curve outside the arrangement can lie in: an ellipse whose box meets or holds a piece of the face boundary or lies in a face with islands, an open elliptical arc in the face, or another curve without a box. The region was taken without an island of that curve (DR-124).",
             ),
             (
                 ProfileNotes::POLYLINE_SIDE,
