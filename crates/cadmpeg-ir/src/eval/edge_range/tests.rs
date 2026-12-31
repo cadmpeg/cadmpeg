@@ -336,3 +336,58 @@ fn an_edge_on_a_spline_ends_at_the_feet_of_its_vertices() {
         }
     }
 }
+
+#[test]
+fn a_parameterized_tolerant_intersection_takes_its_parameters_from_its_supports_not_its_cache() {
+    use crate::geometry::intersection_curves::{
+        TolerantIntersectionConstruction, TolerantIntersectionParameterization,
+    };
+    use crate::geometry::pcurve::{LinePcurve, PcurveGeometry};
+    use crate::geometry::{ProceduralCurve, ProceduralCurveDefinition};
+    use crate::ids::{CurveId, ProceduralCurveId, SurfaceId};
+    use crate::math::Point2;
+
+    let mut ir = crate::CadIr::empty();
+    let supports = ["test:model:surface#first", "test:model:surface#second"]
+        .map(|id| SurfaceId::mint(id).unwrap());
+    let pcurve = PcurveGeometry::Line(
+        LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)).unwrap(),
+    );
+    let curve_id = CurveId::mint("test:model:curve#tolerant").unwrap();
+    ir.geometry.curves.push(Curve::new(
+        curve_id.clone(),
+        CurveGeometry::Solved(unit_circle()),
+    ));
+    ir.geometry
+        .add_procedural_curve(
+            &curve_id,
+            ProceduralCurve::new(
+                ProceduralCurveId::mint("test:model:procedural-curve#tolerant").unwrap(),
+                ProceduralCurveDefinition::TolerantIntersection {
+                    construction: TolerantIntersectionConstruction::try_new(
+                        supports,
+                        [Point3::new(0.0, 0.0, 0.0), Point3::new(2.0, 0.0, 0.0)],
+                        1.0e-6,
+                    )
+                    .unwrap(),
+                    parameterization: Some(
+                        TolerantIntersectionParameterization::try_new(
+                            [pcurve.clone(), pcurve],
+                            [0.0, 2.0],
+                        )
+                        .unwrap(),
+                    ),
+                    cache: None,
+                },
+            ),
+        )
+        .unwrap();
+    assert!(ir.geometry.curves[0].geometry.solved().is_some(), "cached");
+    let index = crate::index::ModelIndex::build(&ir);
+
+    assert_eq!(super::model_curve_period(&index, &curve_id), None);
+    assert_eq!(
+        super::whole_range(&index, &ir.geometry.curves[0]),
+        Some([0.0, 2.0])
+    );
+}
