@@ -304,11 +304,18 @@ fn a_pinned_decode_refuses_an_exact_stream_that_does_not_decode() {
 }
 
 fn wide_package(count: usize) -> Vec<u8> {
-    use crate::test_support::pvs::{self, definition, occurrence, Node, Place};
+    use crate::test_support::pvs::{occurrence, Place};
+    leaf_package(
+        (0..count)
+            .map(|_| occurrence(1, Place::Identity, ""))
+            .collect(),
+    )
+}
+
+/// A package whose root definition holds `children`, each placing one leaf.
+fn leaf_package(children: Vec<crate::test_support::pvs::Node>) -> Vec<u8> {
+    use crate::test_support::pvs::{self, definition, Node};
     let pool = Node::leaf(0x01, pvs::string_pool_payload(&[])).encode();
-    let children = (0..count)
-        .map(|_| occurrence(1, Place::Identity, ""))
-        .collect();
     let structure = Node::list(
         0x02,
         vec![
@@ -319,6 +326,25 @@ fn wide_package(count: usize) -> Vec<u8> {
     .encode();
     let member = pvs::member("PV-PVS0304", &[(1, "", pool), (2, "", structure)]);
     stored_archive(&[("model.pvs", &member)])
+}
+
+#[test]
+fn a_mirrored_occurrence_keeps_its_stored_basis_with_a_loss() {
+    use crate::test_support::pvs::{occurrence, Place};
+    let mirrored = Place::Basis([-1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
+    let result = decode(&leaf_package(vec![occurrence(1, mirrored, "")]));
+    let [placed] = result.ir().model.occurrences.as_slice() else {
+        panic!("one occurrence: {:?}", result.ir().model.occurrences);
+    };
+    assert_eq!(
+        placed.transform.unwrap().affine_rows(),
+        [
+            [-1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0]
+        ]
+    );
+    assert!(loss_kinds(&result).contains(&PvzLossCode::StructurePlacementNotSimilarity.kind()));
 }
 
 #[test]
