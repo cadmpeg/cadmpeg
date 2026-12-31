@@ -27,7 +27,6 @@ fn an_entity_that_only_the_act_table_names_gives_its_channels_to_the_binding() {
         let assets = crate::materials::decode_assets(&ctx, scan).unwrap();
         let assignments = assets.design_assignments();
         let materials = crate::materials::bind_with_body_bindings(
-            &ctx,
             assets,
             &[entity],
             &assignments,
@@ -608,7 +607,6 @@ fn an_override_with_an_undecoded_token_replaces_no_decoded_appearance() {
                 .chain(other_body.then_some(other))
                 .collect::<Vec<_>>();
             let materials = crate::materials::bind_with_body_bindings(
-                &ctx,
                 assets,
                 &[],
                 &assignments,

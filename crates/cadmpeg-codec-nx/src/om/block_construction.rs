@@ -26,9 +26,8 @@ fn compute_offsets(origin: u64, tokens: &[PayloadIndexToken; 19]) -> Option<[u64
             at = at.checked_add(1_u64)?;
         }
         *offset = at;
-        at = at.checked_add(cadmpeg_core::decode::u64_from_index(token.raw().len()))?;
+        at = super::checked_relocate(at, token.raw().len())?;
     }
-    at.checked_add(cadmpeg_core::decode::u64_from_index(TRAILER.len()))?;
     Some(offsets)
 }
 
@@ -38,8 +37,9 @@ impl BlockConstructionReferenceField {
     }
 
     pub(crate) fn relocate(mut self, base: u64) -> Option<Self> {
-        let fixed_bytes = 7_u64.checked_add(cadmpeg_core::decode::u64_from_index(TRAILER.len()))?;
-        self.origin = relocate_token_field(self.origin, base, fixed_bytes, &self.tokens)?;
+        let fixed_bytes = crate::om::checked_relocate(7_u64, TRAILER.len())?;
+        self.origin =
+            relocate_token_field(self.origin, base, fixed_bytes, self.tokens.iter().map(Some))?;
         self.offsets = compute_offsets(self.origin, &self.tokens)?;
         Some(self)
     }
@@ -57,19 +57,19 @@ pub(crate) fn block_construction_references(
     {
         return None;
     }
-    let first = PayloadIndexToken::read(record.payload().get(6..)?)?;
-    let mut at = 6_usize.checked_add(first.raw().len())?;
-    let mut tokens = [first; 19];
-    for (slot, token) in tokens.iter_mut().enumerate().skip(1) {
-        if slot == 18 {
-            if record.payload().get(at) != Some(&0x01) {
-                return None;
-            }
-            at = at.checked_add(1_usize)?;
-        }
-        *token = PayloadIndexToken::read(record.payload().get(at..)?)?;
-        at = at.checked_add(token.raw().len())?;
+    let mut at = 6_usize;
+    let leading: [PayloadIndexToken; 18] =
+        super::read_fixed_array(record.payload(), &mut at, |bytes, off| {
+            let token = PayloadIndexToken::read(bytes.get(off..)?)?;
+            Some((token, token.raw().len()))
+        })?;
+    if record.payload().get(at) != Some(&0x01) {
+        return None;
     }
+    at = at.checked_add(1_usize)?;
+    let last = PayloadIndexToken::read(record.payload().get(at..)?)?;
+    at = at.checked_add(last.raw().len())?;
+    let tokens = std::array::from_fn(|slot| if slot < 18 { leading[slot] } else { last });
     let end = at.checked_add(TRAILER.len())?;
     if record.payload().get(at..end) != Some(&TRAILER) {
         return None;

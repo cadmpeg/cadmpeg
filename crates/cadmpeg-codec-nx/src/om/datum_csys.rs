@@ -47,8 +47,7 @@ impl<B> DatumCsysFrame<B> {
         origin: u64,
         references: [(PayloadIndexToken, B); 8],
     ) -> Result<Self, &'static str> {
-        let fixed = 14_u64
-            .checked_add(cadmpeg_core::decode::u64_from_index(TRAILER.len()))
+        let fixed = crate::om::checked_relocate(14_u64, TRAILER.len())
             .ok_or("source_offsets: datum-CSYS frame end overflows")?;
         checked_token_frame_end(
             origin,
@@ -124,15 +123,10 @@ pub(crate) fn datum_csys_references(record: OperationPayload<'_>) -> Option<Datu
         return None;
     }
     let mut at = 14_usize;
-    let [slot0, slot1, slot2, slot3, slot4, slot5, slot6, slot7] =
-        std::array::from_fn::<_, 8, _>(|_| {
-            let token = PayloadIndexToken::read(record.payload().get(at..)?)?;
-            at = at.checked_add(token.raw().len())?;
-            Some((token, ()))
-        });
-    let references = [
-        slot0?, slot1?, slot2?, slot3?, slot4?, slot5?, slot6?, slot7?,
-    ];
+    let references = super::read_fixed_array(record.payload(), &mut at, |bytes, offset| {
+        let token = PayloadIndexToken::read(bytes.get(offset..)?)?;
+        Some(((token, ()), token.raw().len()))
+    })?;
     let end = at.checked_add(TRAILER.len())?;
     if record.payload().get(at..end) != Some(&TRAILER) {
         return None;

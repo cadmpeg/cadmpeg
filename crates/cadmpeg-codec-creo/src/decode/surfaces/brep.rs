@@ -2177,13 +2177,7 @@ fn geometry_chart_point(
         point[1] - projected.y,
         point[2] - projected.z,
     ];
-    if residual
-        .into_iter()
-        .map(|value| value * value)
-        .sum::<f64>()
-        .sqrt()
-        > EPS_GEOMETRY_CHART_AGREE * scale
-    {
+    if crate::vecmath::dot(residual, residual).sqrt() > EPS_GEOMETRY_CHART_AGREE * scale {
         return Ok(None);
     }
     Ok(Some([u, v]))
