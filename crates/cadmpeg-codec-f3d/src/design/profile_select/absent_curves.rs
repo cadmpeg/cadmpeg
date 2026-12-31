@@ -13,7 +13,7 @@ use crate::container::ContainerScan;
 use crate::design::decode::operands::tracked_curves::{bind_tracked_curves, TrackedCurve};
 use crate::design::extrusions::{AbsentProfileCurves, Extrusion};
 use crate::design::geometry::counted_incidence::named_pieces::{
-    members_of_whole_curves, named_piece,
+    members_of_whole_curves, named_piece, piece_counts,
 };
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::geometry::{
@@ -1043,7 +1043,8 @@ fn area_beside(
     }
 }
 
-/// The largest number of places for the lost curves of one region.
+/// The largest number of places for the lost curves of one region. A region with
+/// more keeps its native profile.
 const MAX_CUT_CHOICES: usize = 256;
 
 /// The one area that the rings of `region` enclose when each lost curve ran
@@ -1058,7 +1059,36 @@ fn area_without_cuts(
     held: &HeldCurves<'_>,
     resolution: ScopedExtrudeProfileResolution<'_>,
 ) -> Result<Option<SketchProfileRegion>, CodecError> {
+    if held.lost_in(region).is_empty() {
+        return Ok(None);
+    }
+    let shared = resolution.profile_work;
+    let work = shared.with_isolated_flags();
+    let area = area_of_one_place(
+        region,
+        held,
+        ScopedExtrudeProfileResolution {
+            profile_work: &work,
+            ..resolution
+        },
+    );
+    shared.note_skips_of(&work);
+    let area = area?;
+    if area.is_some() && work.assumed().holds(ProfileNotes::COINCIDENT) {
+        shared.note(ProfileNotes::COINCIDENT);
+    }
+    Ok(area)
+}
+
+/// As [`area_without_cuts`]. The rings are compared for the places that give
+/// each curve of today its number of pieces.
+fn area_of_one_place(
+    region: &StoredRegion,
+    held: &HeldCurves<'_>,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Result<Option<SketchProfileRegion>, CodecError> {
     let mut choices = Vec::new();
+    let mut counts = Vec::new();
     for (ring, stored) in region.first.iter().enumerate() {
         let (kept, lost) = stored
             .entries
@@ -1068,6 +1098,25 @@ fn area_without_cuts(
             .iter()
             .map(|entry| entry.identity())
             .collect::<BTreeSet<_>>();
+        let today = kept
+            .iter()
+            .map(|entry| {
+                let use_ = SketchEntityUse {
+                    entity: held.entity(entry)?,
+                    reversed: entry.reversed,
+                };
+                Some((use_, entry.piece))
+            })
+            .collect::<Option<Vec<_>>>()
+            .and_then(|kept| {
+                piece_counts(
+                    &kept,
+                    resolution.entities,
+                    resolution.linear_tolerance,
+                    resolution.profile_work,
+                )
+            });
+        counts.push(today);
         for entry in lost {
             if entry.piece != [1, 1] {
                 return Ok(None);
@@ -1083,10 +1132,12 @@ fn area_without_cuts(
         .try_fold(1_usize, |count, places| count.checked_mul(places.len()))
         .filter(|count| *count <= MAX_CUT_CHOICES);
     let work = resolution.profile_work;
-    let walks = count.and_then(|count| count.checked_mul(resolution.entities.len()));
-    let (Some(count), true) = (count, work.charge_walks(walks)) else {
+    let Some(count) = count else {
         return Ok(None);
     };
+    if !work.charge_walks(count.checked_mul(resolution.entities.len())) {
+        return Ok(None);
+    }
     let mut found = None;
     for mut number in 1..count {
         let mut cuts = BTreeMap::<_, u32>::new();
@@ -1109,7 +1160,13 @@ fn area_without_cuts(
             .iter()
             .enumerate()
             .map(|(ring, stored)| without_cuts(stored, ring, &cuts, held))
-            .collect::<Option<Vec<_>>>();
+            .collect::<Option<Vec<_>>>()
+            .filter(|loops| {
+                loops
+                    .iter()
+                    .zip(&counts)
+                    .all(|(stored, counts)| have_counts(stored, counts.as_deref(), held))
+            });
         let Some(rings) = loops.and_then(|loops| rings(&loops, |entry| held.entity(entry))) else {
             continue;
         };
@@ -1123,6 +1180,24 @@ fn area_without_cuts(
         found = Some(area);
     }
     Ok(found)
+}
+
+/// Whether each entry of `stored` counts the pieces of its curve in `counts`,
+/// which has none for a ring with a curve that is not read.
+fn have_counts(
+    stored: &Loop,
+    counts: Option<&[(SketchEntityId, u32)]>,
+    held: &HeldCurves<'_>,
+) -> bool {
+    counts.is_none_or(|counts| {
+        stored.entries.iter().all(|entry| {
+            held.entity(entry).is_some_and(|curve| {
+                counts
+                    .iter()
+                    .any(|(id, count)| *id == curve && *count == entry.piece[1])
+            })
+        })
+    })
 }
 
 /// The held entries of `stored` with the pieces that their curves have without

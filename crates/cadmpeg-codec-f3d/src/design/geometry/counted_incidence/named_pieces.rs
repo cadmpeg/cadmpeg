@@ -556,6 +556,36 @@ pub(in crate::design) fn members_of_whole_curves(
     Some(members)
 }
 
+/// The number of pieces into which the curves of `ring` cut each other. `None`
+/// when a curve is not read.
+pub(in crate::design) fn piece_counts(
+    ring: &[(SketchEntityUse, [u32; 2])],
+    entities: &[SketchEntity],
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+) -> Option<Vec<(SketchEntityId, u32)>> {
+    if !ring
+        .len()
+        .checked_mul(ring.len())
+        .is_some_and(|count| work.arrangement.charge_by(count))
+    {
+        work.note(ProfileNotes::ARRANGEMENT_SKIPPED);
+        return None;
+    }
+    let curves = ring_curves(ring, entities, work)?;
+    curves
+        .iter()
+        .enumerate()
+        .map(|(index, (curve, _))| {
+            let partition = pieces_among(&curves, index, Cuts::Crossings, tolerance)?;
+            Some((
+                curve.id().clone(),
+                u32::try_from(partition.ranges.len()).ok()?,
+            ))
+        })
+        .collect()
+}
+
 /// A part of a curve that an entry of a ring names.
 pub(in crate::design) struct NamedPart {
     pub(in crate::design) curve: SketchEntityId,
