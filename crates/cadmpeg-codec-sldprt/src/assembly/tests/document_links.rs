@@ -2,7 +2,7 @@
 
 use super::{
     ctx, decoded_without_a_model, definition, owned, placed, project_of, reference, tree, IDENTITY,
-    SHIFTED_X,
+    ROTATED, SHIFTED_X,
 };
 use crate::assembly::project;
 use crate::loss::SldprtLossCode;
