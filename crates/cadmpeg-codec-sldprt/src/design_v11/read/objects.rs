@@ -215,7 +215,8 @@ impl<'a> Objects<'a> {
             end_specs: extrusion_end_specs(
                 histories,
                 lanes,
-                &crate::design_read::WalkedStartTags::of(witnessed.exact_profiles),
+                &crate::design_read::WalkedStartTags::of(witnessed.exact_profiles)
+                    .with_face_planes(ctx, lanes)?,
                 length_unit,
             ),
             operations,
