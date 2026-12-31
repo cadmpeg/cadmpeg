@@ -57,12 +57,7 @@ pub enum Confidence {
 
 impl fmt::Display for Confidence {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::No => "no",
-            Self::Low => "low",
-            Self::Medium => "medium",
-            Self::High => "high",
-        })
+        Serialize::serialize(self, f)
     }
 }
 

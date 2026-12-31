@@ -266,11 +266,7 @@ impl<'a> IntoIterator for &'a ArenaClasses {
 }
 impl fmt::Display for ArenaClass {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Model => "model",
-            Self::Design => "design",
-            Self::Process => "process",
-        })
+        Serialize::serialize(self, f)
     }
 }
 impl fmt::Display for ArenaClasses {

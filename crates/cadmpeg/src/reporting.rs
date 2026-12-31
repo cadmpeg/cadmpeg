@@ -355,6 +355,8 @@ impl CommandReportBody<'_> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(cadmpeg_derive::VariantName)]
+#[variant_name(name)]
 pub(crate) enum ReportCommand {
     Inspect,
     Dump,
@@ -367,24 +369,6 @@ pub(crate) enum ReportCommand {
     Formats,
     Dialects,
     Repro,
-}
-
-impl ReportCommand {
-    pub(crate) const fn name(self) -> &'static str {
-        match self {
-            Self::Inspect => "inspect",
-            Self::Dump => "dump",
-            Self::Check => "check",
-            Self::Convert => "convert",
-            Self::Edit => "edit",
-            Self::Diff => "diff",
-            Self::Measure => "measure",
-            Self::Query => "query",
-            Self::Formats => "formats",
-            Self::Dialects => "dialects",
-            Self::Repro => "repro",
-        }
-    }
 }
 
 fn generator() -> String {

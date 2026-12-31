@@ -602,6 +602,8 @@ pub enum BinaryOp {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::VariantName)]
+#[variant_name(name)]
 pub enum Function {
     /// Sine of an angle.
     Sin,
@@ -669,33 +671,6 @@ impl Function {
         Self::Mod,
         Self::Sign,
     ];
-
-    /// The function's name in canonical text.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Sin => "sin",
-            Self::Cos => "cos",
-            Self::Tan => "tan",
-            Self::Asin => "asin",
-            Self::Acos => "acos",
-            Self::Atan => "atan",
-            Self::Atan2 => "atan2",
-            Self::Sqrt => "sqrt",
-            Self::Abs => "abs",
-            Self::Exp => "exp",
-            Self::Ln => "ln",
-            Self::Log10 => "log10",
-            Self::Min => "min",
-            Self::Max => "max",
-            Self::Floor => "floor",
-            Self::Ceil => "ceil",
-            Self::Round => "round",
-            Self::Trunc => "trunc",
-            Self::Mod => "mod",
-            Self::Sign => "sign",
-        }
-    }
 }
 
 /// A quantity of geometry.

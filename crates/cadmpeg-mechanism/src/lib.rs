@@ -40,7 +40,7 @@ use cadmpeg_ir::physics::{
 use cadmpeg_ir::queries::followers::{applied_coupling, Couplings};
 use cadmpeg_ir::queries::joint_sides::{JointSides, ROTATION_TOLERANCE};
 use cadmpeg_ir::queries::joint_trees::{applied_motion, joint_trees, JointTree};
-use cadmpeg_ir::queries::placed::EnumerationFailure;
+use cadmpeg_ir::queries::placed::{top_definitions, EnumerationFailure};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
@@ -497,11 +497,10 @@ fn joint_id(pair: [Option<&Part>; 2]) -> FeatureId {
     )
 }
 
-/// Adds `joints` to the design of the root definition.
+/// Adds `joints` to the design of the top definition.
 fn add_scope_group(ir: &mut CadIr, joints: Vec<Feature>) {
-    let mut definitions = ir.model.product_definitions.iter();
-    let root = definitions.find(|definition| definition.is_root());
-    let (Some(root), Some(first)) = (root.map(|root| root.id.clone()), joints.first()) else {
+    let root = top_definitions(&ir.model).first().map(|top| top.id.clone());
+    let (Some(root), Some(first)) = (root, joints.first()) else {
         return;
     };
     // A second run adds other joints beside those of the first.

@@ -24,6 +24,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::queries::followers::{applied_coupling, followers, Coordinate};
 use cadmpeg_ir::queries::joint_sides::{JointSides, ROTATION_TOLERANCE};
 use cadmpeg_ir::queries::joint_trees::{applied_motion, link_trees, TreeJoint};
+use cadmpeg_ir::queries::placed::top_definitions;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteVector3;
 use cadmpeg_ir::transform::Transform;
@@ -238,9 +239,9 @@ impl Robot {
         losses: &mut Vec<LossNote>,
     ) -> Self {
         let (world, gravity) = gravity(ir);
-        let mut definitions = ir.model.product_definitions.iter();
-        let root = definitions.find(|definition| definition.is_root());
-        let name = root.and_then(|root| root.name());
+        let name = top_definitions(&ir.model)
+            .first()
+            .and_then(|top| top.name());
         let mut shapes = shape::Shapes::new(ir, assembly, losses);
         let mut builder = Builder {
             ir,

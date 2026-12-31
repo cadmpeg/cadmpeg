@@ -44,6 +44,8 @@ pub(crate) fn body_stream_index(body: &cadmpeg_ir::ids::BodyId) -> Option<usize>
 /// Classification of an inflated payload in the part stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(cadmpeg_derive::VariantName)]
+#[variant_name(label)]
 pub(crate) enum StreamKind {
     /// A Parasolid `(partition)` body snapshot.
     Partition,
@@ -57,15 +59,6 @@ pub(crate) enum StreamKind {
 }
 
 impl StreamKind {
-    pub(crate) fn label(self) -> &'static str {
-        match self {
-            StreamKind::Partition => "partition",
-            StreamKind::Deltas => "deltas",
-            StreamKind::Plain => "plain",
-            StreamKind::Preview => "preview",
-        }
-    }
-
     pub(crate) fn is_parasolid(self) -> bool {
         !matches!(self, StreamKind::Preview)
     }

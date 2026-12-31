@@ -13,7 +13,7 @@ use super::{
 };
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
+use cadmpeg_ir::attributes::SourceAttribute;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::edge_range::{forward_range, model_curve_period, vertex_parameters};
 use cadmpeg_ir::eval::offset_nurbs::{offset_nurbs, OffsetFit};
@@ -31,10 +31,11 @@ use cadmpeg_ir::geometry::{
     ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
-    AttributeId, CurveId, EdgeId, IdentityKey, PcurveId, PointId, ProceduralCurveId,
-    ProceduralSurfaceId, SurfaceId,
+    CurveId, EdgeId, IdentityKey, PcurveId, PointId, ProceduralCurveId, ProceduralSurfaceId,
+    SurfaceId,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::queries::carrier_display::CarrierRef;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::FinitePoint3;
@@ -91,24 +92,15 @@ fn attach_geometry_source(ir: &mut CadIr, carrier: FreeCarrier, id: u64, name: O
     let (source, named) = match carrier {
         FreeCarrier::Curve(index) => {
             let curve = &mut ir.geometry.curves[index];
-            (
-                &mut curve.source_object,
-                NamedCarrier::Curve(curve.id.clone()),
-            )
+            (&mut curve.source_object, CarrierRef::Curve(&curve.id))
         }
         FreeCarrier::Point(index) => {
             let point = &mut ir.geometry.points[index];
-            (
-                &mut point.source_object,
-                NamedCarrier::Point(point.id.clone()),
-            )
+            (&mut point.source_object, CarrierRef::Point(&point.id))
         }
         FreeCarrier::Surface(index) => {
             let surface = &mut ir.geometry.surfaces[index];
-            (
-                &mut surface.source_object,
-                NamedCarrier::Surface(surface.id.clone()),
-            )
+            (&mut surface.source_object, CarrierRef::Surface(&surface.id))
         }
     };
     if source.is_some() {
@@ -116,39 +108,13 @@ fn attach_geometry_source(ir: &mut CadIr, carrier: FreeCarrier, id: u64, name: O
     }
     *source = Some(super::step_source_association(id));
     if let Some(name) = name {
-        push_name_attribute(ir, named, name.to_owned());
+        push_name_attribute(&mut ir.model.attributes, named, name);
     }
 }
 
-enum NamedCarrier {
-    Curve(CurveId),
-    Point(PointId),
-    Surface(SurfaceId),
-}
-
-fn push_name_attribute(ir: &mut CadIr, carrier: NamedCarrier, name: String) {
-    let (key, target) = match carrier {
-        NamedCarrier::Curve(id) => (
-            cadmpeg_ir::identity_key!("curve.").then(id.key()),
-            AttributeTarget::Curve(id),
-        ),
-        NamedCarrier::Point(id) => (
-            cadmpeg_ir::identity_key!("point.").then(id.key()),
-            AttributeTarget::Point(id),
-        ),
-        NamedCarrier::Surface(id) => (
-            cadmpeg_ir::identity_key!("surface.").then(id.key()),
-            AttributeTarget::Surface(id),
-        ),
-    };
-    ir.model.attributes.push(SourceAttribute {
-        values: vec![Some(AttributeValue::String(name))],
-        ..SourceAttribute::new(
-            AttributeId::from(ids::data(kind!("attribute"), key)),
-            target.into(),
-            "name".to_owned(),
-        )
-    });
+fn push_name_attribute(attributes: &mut Vec<SourceAttribute>, carrier: CarrierRef<'_>, name: &str) {
+    let namespace = cadmpeg_ir::identity_namespace!("step", "data", "attribute");
+    attributes.push(carrier.name_attribute(&namespace, name));
 }
 
 pub(super) struct GeometryData {
@@ -872,7 +838,11 @@ pub(super) fn decode(
                 .then(|| super::step_source_association(id)),
         ));
         if let Some(Some(name)) = source_name {
-            push_name_attribute(ir, NamedCarrier::Point(point_id), name);
+            push_name_attribute(
+                &mut ir.model.attributes,
+                CarrierRef::Point(&point_id),
+                &name,
+            );
         }
     }
     for (id, record) in exchange.entities("VECTOR") {
@@ -2796,7 +2766,7 @@ fn decode_tessellated_curve_sets(
                 )
             });
             if let Some(name) = &source_name {
-                push_name_attribute(ir, NamedCarrier::Curve(curve_id), name.clone());
+                push_name_attribute(&mut ir.model.attributes, CarrierRef::Curve(&curve_id), name);
             }
         }
         for source_id in [id, coordinates_id] {

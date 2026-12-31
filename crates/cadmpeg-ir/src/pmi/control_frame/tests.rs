@@ -4,7 +4,7 @@ use super::{read_frame, FrameRow};
 
 fn row(text: &str) -> FrameRow {
     let codec = cadmpeg_core::codec_id!("dxf");
-    read_frame(text, codec, &str::to_owned)
+    read_frame(text, &codec, &str::to_owned)
         .rows
         .remove(0)
         .expect("a row")

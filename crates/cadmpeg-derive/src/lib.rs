@@ -25,6 +25,7 @@ mod lanes;
 mod new;
 mod structural;
 mod tagged;
+mod variant_name;
 mod wire_code;
 
 /// Derives a `Deserialize` that reads a data-free enum from its variant's
@@ -53,6 +54,26 @@ mod wire_code;
 #[proc_macro_derive(DeserializeName, attributes(serde))]
 pub fn deserialize_name(input: TokenStream) -> TokenStream {
     tokens(parse(input).map(|enumeration| expand(&enumeration)))
+}
+
+/// Derives a `const fn` that gives the name serde writes for a data-free enum:
+/// `as_str`, or the name that `#[variant_name(..)]` states.
+///
+/// ```
+/// #[derive(Clone, Copy, serde::Serialize, cadmpeg_derive::VariantName)]
+/// #[serde(rename_all = "snake_case")]
+/// #[variant_name(label)]
+/// enum Kind {
+///     HiddenSeam,
+///     #[serde(rename = "Other")]
+///     Rest,
+/// }
+///
+/// assert_eq!([Kind::HiddenSeam.label(), Kind::Rest.label()], ["hidden_seam", "Other"]);
+/// ```
+#[proc_macro_derive(VariantName, attributes(serde, variant_name))]
+pub fn variant_name(input: TokenStream) -> TokenStream {
+    tokens(variant_name::derive(input))
 }
 
 /// Derives a `Deserialize` for an enum tagged by serde's `tag`, or by `tag`

@@ -78,7 +78,8 @@ impl Unit {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::OneZero, cadmpeg_derive::VariantName)]
+#[variant_name(name)]
 pub enum UnitSymbol {
     /// Nanometre.
     Nm,
@@ -183,36 +184,6 @@ impl UnitSymbol {
             Self::G => (1.0 / 1_000.0, MASS),
             Self::Kg => (1.0, MASS),
             Self::Lb => (0.453_592_37, MASS),
-        }
-    }
-
-    /// The wire name of the symbol, which canonical expression text also
-    /// writes.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Nm => "nm",
-            Self::Um => "um",
-            Self::Mm => "mm",
-            Self::Cm => "cm",
-            Self::M => "m",
-            Self::Km => "km",
-            Self::In => "in",
-            Self::Ft => "ft",
-            Self::Yd => "yd",
-            Self::Mi => "mi",
-            Self::Rad => "rad",
-            Self::Deg => "deg",
-            Self::Grad => "grad",
-            Self::Arcmin => "arcmin",
-            Self::Arcsec => "arcsec",
-            Self::Rev => "rev",
-            Self::S => "s",
-            Self::Min => "min",
-            Self::H => "h",
-            Self::G => "g",
-            Self::Kg => "kg",
-            Self::Lb => "lb",
         }
     }
 }

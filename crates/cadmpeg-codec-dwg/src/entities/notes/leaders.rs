@@ -803,7 +803,7 @@ pub(crate) fn emit_tolerance(
     });
 
     let codepage = nctx.db.codepage;
-    let frame = read_frame(&data.text, cadmpeg_core::codec_id!("dwg"), &|text| {
+    let frame = read_frame(&data.text, &cadmpeg_core::codec_id!("dwg"), &|text| {
         clean_text(text, codepage).plain
     });
     let mut display_rows = Vec::with_capacity(frame.rows.len());

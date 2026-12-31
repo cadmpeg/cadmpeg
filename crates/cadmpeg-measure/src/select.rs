@@ -80,6 +80,7 @@ impl FaceFilter {
 /// The canonical kind of a face's carrier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(cadmpeg_derive::VariantName)]
 pub enum SurfaceKind {
     /// A plane.
     Plane,
@@ -114,22 +115,6 @@ impl SurfaceKind {
         Self::Procedural,
         Self::Unknown,
     ];
-
-    /// The serialized name.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Plane => "plane",
-            Self::Cylinder => "cylinder",
-            Self::Cone => "cone",
-            Self::Sphere => "sphere",
-            Self::Torus => "torus",
-            Self::Nurbs => "nurbs",
-            Self::Polygonal => "polygonal",
-            Self::Procedural => "procedural",
-            Self::Unknown => "unknown",
-        }
-    }
 
     /// The kind with this serialized name.
     #[must_use]

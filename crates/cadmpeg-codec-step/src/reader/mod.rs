@@ -2138,10 +2138,10 @@ impl ValueExt for Value {
         }
     }
     fn reference(&self) -> Option<u64> {
-        if let Value::Reference(id) = self {
-            Some(*id)
-        } else {
-            None
+        match self {
+            Value::Reference(id) => Some(*id),
+            Value::Typed(_, value) => value.reference(),
+            _ => None,
         }
     }
     fn list(&self) -> Option<&[Value]> {

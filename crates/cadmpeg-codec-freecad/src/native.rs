@@ -1615,6 +1615,7 @@ impl TryFrom<ArchiveSpanWire> for ArchiveSpan {
 /// Structural document-kind classification from declared object domains.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
+#[derive(cadmpeg_derive::VariantName)]
 pub(crate) enum DocumentKind {
     /// At least one `Assembly::` object.
     Assembly,
@@ -1628,19 +1629,6 @@ pub(crate) enum DocumentKind {
     Empty,
     /// Declared objects with none of the classified domains.
     ApplicationDocument,
-}
-
-impl DocumentKind {
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Self::Assembly => "assembly",
-            Self::Drawing => "drawing",
-            Self::PartDesign => "part-design",
-            Self::Part => "part",
-            Self::Empty => "empty",
-            Self::ApplicationDocument => "application-document",
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

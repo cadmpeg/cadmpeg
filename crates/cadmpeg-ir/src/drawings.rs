@@ -580,15 +580,7 @@ pub enum EdgeClass {
 
 impl std::fmt::Display for EdgeClass {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(match self {
-            Self::VisibleSmooth => "visible_smooth",
-            Self::VisibleSeam => "visible_seam",
-            Self::VisibleIso => "visible_iso",
-            Self::HiddenHard => "hidden_hard",
-            Self::HiddenSmooth => "hidden_smooth",
-            Self::HiddenSeam => "hidden_seam",
-            Self::HiddenIso => "hidden_iso",
-        })
+        Serialize::serialize(self, formatter)
     }
 }
 

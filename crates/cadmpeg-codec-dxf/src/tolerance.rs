@@ -103,7 +103,7 @@ pub(crate) fn lower_tolerance(
 ) -> Result<(), CodecError> {
     let frame = read_frame(
         input.text,
-        cadmpeg_ir::codec_id!(dialect::registry_ids::FORMAT),
+        &cadmpeg_ir::codec_id!(dialect::registry_ids::FORMAT),
         &str::to_owned,
     );
     let stated = frame.rows.iter().flatten().count();

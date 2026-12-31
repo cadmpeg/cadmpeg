@@ -82,7 +82,7 @@ pub struct StateContent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::OneZero)]
+#[derive(cadmpeg_derive::OneZero, cadmpeg_derive::VariantName)]
 pub enum EvaluationStatus {
     /// The source does not flag the values.
     Current,
@@ -90,18 +90,6 @@ pub enum EvaluationStatus {
     Stale,
     /// The source records a failure to compute the values.
     Failed,
-}
-
-impl EvaluationStatus {
-    /// The status as the wire names it.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Current => "current",
-            Self::Stale => "stale",
-            Self::Failed => "failed",
-        }
-    }
 }
 
 /// The state a delta applies to. Bases form a forest: no evaluation is its own

@@ -1840,3 +1840,43 @@ fn a_rootless_assembly_writes_the_occurrences_of_its_top_definition() {
         report.losses
     );
 }
+
+#[test]
+fn each_of_two_top_definitions_stands_in_the_scene() {
+    use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+    use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+    let definition = |key: &str, name: &str| {
+        let id: ProductDefinitionId = format!("test:model:product-definition#{key}")
+            .try_into()
+            .unwrap();
+        let mut definition = ProductDefinition::new(id, Storage::Embedded);
+        definition.label = Some(name.to_owned());
+        definition
+    };
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    let mut part = definition("part", "Part");
+    part.bodies = vec![ir.geometry.bodies[0].id.clone()];
+    let mut tops = [definition("left", "Left"), definition("right", "Right")];
+    for (position, top) in tops.iter_mut().enumerate() {
+        let id: OccurrenceId = format!("test:model:occurrence#{position}")
+            .try_into()
+            .unwrap();
+        top.occurrences = vec![id.clone()];
+        ir.model
+            .occurrences
+            .push(Occurrence::new(id, part.id.clone(), None));
+    }
+    ir.model.product_definitions = std::iter::once(part).chain(tops).collect();
+
+    let (text, _) = encode(&ir);
+    let scene: Vec<_> = text
+        .lines()
+        .filter(|line| line.starts_with("def "))
+        .collect();
+    assert!(
+        ["\"Left\"", "\"Right\""]
+            .iter()
+            .all(|name| scene.iter().any(|line| line.ends_with(name))),
+        "{text}"
+    );
+}

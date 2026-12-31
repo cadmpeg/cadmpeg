@@ -8,11 +8,12 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::appearance::AppearanceTarget;
+use crate::design::nested_override::NestedOverride;
 use crate::design::selection::{OccurrencePath, StepRef};
 use crate::ids::{AppearanceBindingId, BodyId, OccurrenceId, ProductDefinitionId};
 use crate::pmi::PmiTarget;
 use crate::presentation::PresentationItem;
-use crate::products::{first_listing, NestedOverride, Occurrence, ProductDefinition, Storage};
+use crate::products::{first_listing, Occurrence, ProductDefinition, Storage};
 use crate::references::InstanceTarget;
 use crate::tessellation::Meshed;
 use crate::transform::Transform;

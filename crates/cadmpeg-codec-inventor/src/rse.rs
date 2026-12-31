@@ -106,7 +106,10 @@ impl MetaStreamDeclaration {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::VariantName,
+)]
+#[variant_name(type_name)]
 pub(crate) enum Family {
     #[serde(rename = "DlDocDcSegmentType")]
     Document,
@@ -141,21 +144,12 @@ impl Family {
     pub(crate) const fn is_drawing_content(self) -> bool {
         !matches!(self, Self::Application)
     }
-
-    pub(crate) const fn type_name(self) -> &'static str {
-        match self {
-            Self::Document => "DlDocDcSegmentType",
-            Self::Browser => "DlBRxSegmentType",
-            Self::Directory => "DlDirectorySegmentType",
-            Self::Application => "AppSegmentType",
-            Self::Sheet => "DlSheetDcSegmentType",
-            Self::SheetCache => "DlSheetSmSegmentType",
-            Self::SheetDisplay => "DlSheetDlSegmentType",
-        }
-    }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::VariantName,
+)]
+#[variant_name(type_name)]
 pub(crate) enum PresentationFamily {
     #[serde(rename = "DxDocDcSegmentType")]
     Document,
@@ -190,20 +184,6 @@ impl PresentationFamily {
             "IpnStoryboardSegmentType" => Some(Self::Storyboard),
             "PresentationDocSegmentType" => Some(Self::PresentationDocument),
             _ => None,
-        }
-    }
-
-    pub(crate) const fn type_name(self) -> &'static str {
-        match self {
-            Self::Document => "DxDocDcSegmentType",
-            Self::Design => "DxDcSegmentType",
-            Self::Browser => "DxBRxSegmentType",
-            Self::Graphics => "DxGRxSegmentType",
-            Self::Application => "DxAppSegmentType",
-            Self::View => "DxViewSegmentType",
-            Self::IpnDocument => "IpnDocSegmentType",
-            Self::Storyboard => "IpnStoryboardSegmentType",
-            Self::PresentationDocument => "PresentationDocSegmentType",
         }
     }
 }

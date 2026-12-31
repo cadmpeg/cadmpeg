@@ -13,6 +13,7 @@ use serde::{Serialize, Serializer};
 /// The closed set of reasons a value is unavailable or carries a caveat.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(cadmpeg_derive::VariantName)]
 pub enum Category {
     /// The document's topology or geometry is missing, inconsistent, or
     /// contradicts itself for this quantity.
@@ -39,18 +40,6 @@ impl Category {
         Self::Budget,
         Self::Placement,
     ];
-
-    /// The serialized name.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Input => "input",
-            Self::Undefined => "undefined",
-            Self::Unsupported => "unsupported",
-            Self::Budget => "budget",
-            Self::Placement => "placement",
-        }
-    }
 }
 
 /// Why a value is unavailable.

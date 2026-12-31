@@ -102,17 +102,7 @@ pub enum LossCategory {
 
 impl fmt::Display for LossCategory {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Geometry => "geometry",
-            Self::Topology => "topology",
-            Self::Material => "material",
-            Self::Metadata => "metadata",
-            Self::Attribute => "attribute",
-            Self::DesignIntent => "design_intent",
-            Self::Product => "product",
-            Self::Process => "process",
-            Self::Other => "other",
-        })
+        Serialize::serialize(self, f)
     }
 }
 
@@ -127,6 +117,7 @@ impl fmt::Display for LossCategory {
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::VariantName)]
 pub enum LossTaxonomy {
     /// No geometry stream was located in the container, so no B-rep could be
     /// transferred.
@@ -249,57 +240,6 @@ pub enum LossTaxonomy {
 }
 
 impl LossTaxonomy {
-    /// The stable `snake_case` identifier for this taxonomy variant.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::MissingGeometryStream => "missing_geometry_stream",
-            Self::TopologyNotTransferred => "topology_not_transferred",
-            Self::SourceTopologyInvalid => "source_topology_invalid",
-            Self::GeometryNotTransferred => "geometry_not_transferred",
-            Self::GeometryAgreementSampled => "geometry_agreement_sampled",
-            Self::ReferenceGraphNotClosed => "reference_graph_not_closed",
-            Self::TopologyGaugeSubstituted => "topology_gauge_substituted",
-            Self::CarrierAxisInferred => "carrier_axis_inferred",
-            Self::CarrierSummary => "carrier_summary",
-            Self::MaterialNotTransferred => "material_not_transferred",
-            Self::MetadataNotTransferred => "metadata_not_transferred",
-            Self::AttributesNotTransferred => "attributes_not_transferred",
-            Self::FeatureHistoryRetained => "feature_history_retained",
-            Self::AssemblyComponentsExternal => "assembly_components_external",
-            Self::AssemblyPlacementsNotTransferred => "assembly_placements_not_transferred",
-            Self::RecordNotTyped => "record_not_typed",
-            Self::DecodeDiagnostic => "decode_diagnostic",
-            Self::IntegrityFailure => "integrity_failure",
-            Self::NoncanonicalSourceSyntax => "noncanonical_source_syntax",
-            Self::SourceDialectUnverified => "source_dialect_unverified",
-            Self::SourceDialectDisplaced => "source_dialect_displaced",
-            Self::MeshVertexPrecision => "mesh_vertex_precision",
-            Self::ObjectRecordsUntransferred => "object_records_untransferred",
-            Self::UnsupportedObjectFamily => "unsupported_object_family",
-            Self::AssetNotTransferred => "asset_not_transferred",
-            Self::NoExportableSolids => "no_exportable_solids",
-            Self::HiddenBodyOmitted => "hidden_body_omitted",
-            Self::BodyTransformNotApplied => "body_transform_not_applied",
-            Self::AnalyticSurfaceNormalized => "analytic_surface_normalized",
-            Self::EllipticalConeReduced => "elliptical_cone_reduced",
-            Self::CurvelessEdgeOmitted => "curveless_edge_omitted",
-            Self::UnknownSurfaceFaceOmitted => "unknown_surface_face_omitted",
-            Self::PcurveOmitted => "pcurve_omitted",
-            Self::SubdOmitted => "subd_omitted",
-            Self::TessellationOmitted => "tessellation_omitted",
-            Self::PointCloudOmitted => "point_cloud_omitted",
-            Self::PmiOmitted => "pmi_omitted",
-            Self::SourceAssociationOmitted => "source_association_omitted",
-            Self::PassthroughRecordOmitted => "passthrough_record_omitted",
-            Self::ProceduralReduced => "procedural_reduced",
-            Self::ParametricRecordOmitted => "parametric_record_omitted",
-            Self::AppearanceReduced => "appearance_reduced",
-            Self::PreservedSourceUnavailable => "preserved_source_unavailable",
-            Self::PhysicsNotTransferred => "physics_not_transferred",
-            Self::ProcessRecordOmitted => "process_record_omitted",
-        }
-    }
-
     /// Returns the subsystem affected by this kind of loss.
     pub const fn category(self) -> LossCategory {
         match self {

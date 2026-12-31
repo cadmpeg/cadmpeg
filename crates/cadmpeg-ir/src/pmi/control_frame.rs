@@ -78,7 +78,7 @@ pub fn frame_lines(text: &str) -> Vec<String> {
 
 /// The frame that `text` states. `plain` decodes the character escapes of one
 /// text run, and `codec` names the modifiers that are the codec's own.
-pub fn read_frame(text: &str, codec: CodecId, plain: &dyn Fn(&str) -> String) -> Frame {
+pub fn read_frame(text: &str, codec: &CodecId, plain: &dyn Fn(&str) -> String) -> Frame {
     let mut frame = Frame::default();
     for line in frame_lines(text) {
         if line.is_empty() {
@@ -97,7 +97,7 @@ pub fn read_frame(text: &str, codec: CodecId, plain: &dyn Fn(&str) -> String) ->
 
 fn read_row(
     line: &str,
-    codec: CodecId,
+    codec: &CodecId,
     plain: &dyn Fn(&str) -> String,
     truncated: &mut bool,
 ) -> FrameRow {
@@ -282,7 +282,7 @@ fn characteristic(tokens: &[Token], unread: &mut Vec<String>) -> Option<Geometri
     None
 }
 
-fn read_tolerance_box(tokens: &[Token], codec: CodecId, row: &mut FrameRow) {
+fn read_tolerance_box(tokens: &[Token], codec: &CodecId, row: &mut FrameRow) {
     let mut spherical = false;
     for token in tokens {
         match token {
@@ -303,7 +303,7 @@ fn read_tolerance_box(tokens: &[Token], codec: CodecId, row: &mut FrameRow) {
             Token::Gdt('s') => row
                 .modifiers
                 .push(ToleranceModifier::Native(NativeName::text(
-                    codec,
+                    codec.clone(),
                     cadmpeg_core::nonblank_const!("rfs"),
                 ))),
             Token::Gdt('p') => row
@@ -363,7 +363,7 @@ fn leading_value(text: &str) -> Option<f64> {
     (value.is_finite() && value >= 0.0).then_some(value)
 }
 
-fn read_datum_box(tokens: &[Token], codec: CodecId, unread: &mut Vec<String>) -> Vec<FrameDatum> {
+fn read_datum_box(tokens: &[Token], codec: &CodecId, unread: &mut Vec<String>) -> Vec<FrameDatum> {
     let mut datums = Vec::new();
     let mut identifier = String::new();
     let mut modifiers = Vec::new();
@@ -381,7 +381,7 @@ fn read_datum_box(tokens: &[Token], codec: CodecId, unread: &mut Vec<String>) ->
             Token::Gdt('m') => modifiers.push(DatumModifier::MaximumMaterialRequirement),
             Token::Gdt('l') => modifiers.push(DatumModifier::LeastMaterialRequirement),
             Token::Gdt('s') => modifiers.push(DatumModifier::Native(NativeName::text(
-                codec,
+                codec.clone(),
                 cadmpeg_core::nonblank_const!("rfs"),
             ))),
             Token::Gdt('f') => modifiers.push(DatumModifier::FreeState),

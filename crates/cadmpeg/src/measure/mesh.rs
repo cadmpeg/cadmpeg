@@ -17,6 +17,7 @@ use crate::digits::number;
 /// `meshed`, `exhausted`, or `refused`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(cadmpeg_derive::VariantName)]
 pub(super) enum MeshStatus {
     /// The face mesh meets the chord and angle limits.
     Meshed,
@@ -24,16 +25,6 @@ pub(super) enum MeshStatus {
     Exhausted,
     /// The face has no mesh.
     Refused,
-}
-
-impl MeshStatus {
-    pub(super) const fn as_str(self) -> &'static str {
-        match self {
-            Self::Meshed => "meshed",
-            Self::Exhausted => "exhausted",
-            Self::Refused => "refused",
-        }
-    }
 }
 
 /// One face in `measure.mesh.faces`.

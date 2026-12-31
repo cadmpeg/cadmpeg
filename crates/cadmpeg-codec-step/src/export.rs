@@ -36,6 +36,7 @@ use cadmpeg_ir::pmi::{PmiDefinition, PmiTarget};
 use cadmpeg_ir::presentation::PresentationItem;
 use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::queries::carrier_display::{CarrierRef, LooseCarriers, UsedCarriers, WireCarriers};
+use cadmpeg_ir::queries::placed::top_definitions;
 use cadmpeg_ir::references::InstanceTarget;
 #[cfg(test)]
 use cadmpeg_ir::report::export::ExportReport;
@@ -1508,7 +1509,7 @@ fn neutral_product_ids(
             .find(|product| &product.id == root_id)
         {
             let base = shared_products.get(&root.id).unwrap_or(&root.id);
-            let name = candidate(root, false).unwrap_or_else(|| "root".to_owned());
+            let name = candidate(root, !root.is_root()).unwrap_or_else(|| "root".to_owned());
             let id = used.unique(&name, "-", 2);
             base_ids.insert(base, id);
         }
@@ -3524,23 +3525,22 @@ impl<'a> Builder<'a> {
                     .or_insert_with(|| (product.id.clone(), position));
             }
         }
+        let tops = top_definitions(&self.ir.model);
         let mut root_products = products
             .iter()
-            .filter(|product| product.is_root())
             .map(|product| &product.id)
+            .filter(|id| tops.iter().any(|top| top.id == **id))
             .collect::<BTreeSet<_>>();
         let root_product = match root_products.len() {
             1 => root_products.pop_first(),
             _ => None,
         };
         // The product that holds what no definition of the document claims.
-        let host = root_product.or(match products.as_slice() {
-            [product]
-                if occurrences.is_empty() && !matches!(product.storage, Storage::External(_)) =>
-            {
-                Some(&product.id)
-            }
-            _ => None,
+        let host = root_product.filter(|id| {
+            products.iter().any(|product| {
+                product.id == **id
+                    && (product.is_root() || !matches!(product.storage, Storage::External(_)))
+            })
         });
         let product_names = distinct_names(
             &products

@@ -296,20 +296,13 @@ impl StepActuationAxis {
 /// Actuation kinematic degree-of-freedom kind (strictly separates rotation from translation).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(cadmpeg_derive::VariantName), variant_name(label))]
 pub(crate) enum StepActuationKind {
     Rotation,
     Translation,
 }
 
 impl StepActuationKind {
-    #[cfg(test)]
-    pub(crate) fn label(self) -> &'static str {
-        match self {
-            Self::Rotation => "rotation",
-            Self::Translation => "translation",
-        }
-    }
-
     pub(crate) fn from_token(token: &str) -> Option<(Self, StepActuationAxis)> {
         match token.trim() {
             "Rx" => Some((Self::Rotation, StepActuationAxis::X)),

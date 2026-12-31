@@ -99,6 +99,11 @@ mod tests {
                 first_matching([&value], ctx, |id| id > 1).expect("matching traversal"),
                 Some(2)
             );
+            let Value::List(members) = &value else {
+                panic!("a list");
+            };
+            let wrapped = Value::Typed("WRAPPER".into(), Box::new(members[0].clone()));
+            assert_eq!(crate::reader::ValueExt::reference(&wrapped), Some(1));
         });
     }
 

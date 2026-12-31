@@ -22,6 +22,7 @@ required-features = ["test-support"]
 
 [dependencies]
 cadmpeg-core.workspace = true
+cadmpeg-derive.workspace = true
 cadmpeg-ir.workspace = true
 serde.workspace = true
 thiserror.workspace = true

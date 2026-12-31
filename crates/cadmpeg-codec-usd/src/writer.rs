@@ -386,28 +386,22 @@ fn is_part_definition(definition: &ProductDefinition) -> bool {
 
 type FastMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::identity_hash::FastBuildHasher>;
 
-/// The definition that the scene stands for: the one at the top of the
-/// model. A model with several there and no root has none.
-fn root_definition(ir: &CadIr) -> Option<&ProductDefinition> {
-    match top_definitions(&ir.model).as_slice() {
-        [top] => Some(top),
-        _ => None,
-    }
-}
-
-/// The occurrence whose prim is the root prim: the one of a root definition
-/// that is more than the document.
-fn root_prim(root: Option<&ProductDefinition>) -> Option<Occurrence> {
-    let definition = root.filter(|definition| {
-        !definition.is_document_root()
-            && (definition.source_name.is_some()
-                || definition.label.is_some()
-                || !definition.bodies.is_empty())
-    })?;
-    let id = OccurrenceId::mint(format!("{}:root-prim", definition.id.as_str())).ok()?;
-    let mut occurrence = Occurrence::new(id, definition.id.clone(), None);
-    occurrence.name = definition.name().map(str::to_owned);
-    Some(occurrence)
+/// The occurrences that stand for the tops of the model. One top has one if
+/// it is more than the document. Each of several tops has one.
+fn root_prims(tops: &[&ProductDefinition]) -> Vec<Occurrence> {
+    let only_the_document = |top: &ProductDefinition| {
+        top.is_document_root()
+            || (top.source_name.is_none() && top.label.is_none() && top.bodies.is_empty())
+    };
+    tops.iter()
+        .filter(|top| tops.len() > 1 || !only_the_document(top))
+        .filter_map(|top| {
+            let id = OccurrenceId::mint(format!("{}:root-prim", top.id.as_str())).ok()?;
+            let mut occurrence = Occurrence::new(id, top.id.clone(), None);
+            occurrence.name = top.name().map(str::to_owned);
+            Some(occurrence)
+        })
+        .collect()
 }
 
 /// What the prim of a shared definition holds.
@@ -638,7 +632,7 @@ struct Writer<'ir> {
     physics: physics::Plan,
     /// The occurrence that places the root definition, until the writer
     /// writes it.
-    root_prim: Option<Occurrence>,
+    root_prims: Vec<Occurrence>,
     tessellator: cadmpeg_tessellate::Tessellator<'ir>,
     mesh_options: BTreeMap<BodyId, cadmpeg_tessellate::Options>,
     index: ModelIndex<'ir>,
@@ -734,7 +728,12 @@ impl<'ir> Writer<'ir> {
         for occurrence in &ir.model.occurrences {
             *uses.entry(&occurrence.prototype).or_default() += 1;
         }
-        let root_definition = root_definition(ir);
+        let tops = top_definitions(&ir.model);
+        // The definition that the scene stands for. Several tops have none.
+        let root_definition = match tops.as_slice() {
+            [top] => Some(*top),
+            _ => None,
+        };
         let mut names = Names::default();
         let shared: BTreeMap<ProductDefinitionId, String> = ir
             .model
@@ -743,7 +742,7 @@ impl<'ir> Writer<'ir> {
             .filter(|definition| {
                 let placements = uses.get(&definition.id).copied().unwrap_or_default();
                 let unplaced = placements == 0
-                    && root_definition.is_none_or(|root| root.id != definition.id)
+                    && !tops.iter().any(|top| top.id == definition.id)
                     && !matches!(definition.storage, Storage::External(_));
                 (placements > 1 || unplaced)
                     && (!definition.bodies.is_empty()
@@ -852,7 +851,7 @@ impl<'ir> Writer<'ir> {
                 (idx, positions(ir))
             }
         };
-        let root_prim = root_prim(root_definition);
+        let root_prims = root_prims(&tops);
         Ok(Self {
             ir,
             loose,
@@ -892,8 +891,12 @@ impl<'ir> Writer<'ir> {
             written_bindings: BTreeSet::new(),
             paths: BTreeMap::new(),
             target_paths: BTreeMap::new(),
-            physics: physics::Plan::new(ir, millimetres_per_unit, root_prim.as_ref()),
-            root_prim,
+            physics: physics::Plan::new(
+                ir,
+                millimetres_per_unit,
+                root_definition.and(root_prims.first()),
+            ),
+            root_prims,
             index,
             positions,
             definition_meshes,
@@ -984,11 +987,10 @@ impl<'ir> Writer<'ir> {
         allow_live_stream: bool,
     ) -> LayerOutcome {
         let root_definition = self.root_definition;
-        let root_prim = self.root_prim.take();
-        let roots: Vec<&Occurrence> = match (&root_prim, root_definition) {
-            (Some(root), _) => vec![root],
-            (None, Some(definition)) => self.owned_occurrences(definition),
-            (None, None) => Vec::new(),
+        let root_prims = std::mem::take(&mut self.root_prims);
+        let roots: Vec<&Occurrence> = match root_definition {
+            Some(definition) if root_prims.is_empty() => self.owned_occurrences(definition),
+            _ => root_prims.iter().collect(),
         };
         let orphans = self
             .ir
@@ -1002,7 +1004,7 @@ impl<'ir> Writer<'ir> {
                 .tessellations
                 .iter()
                 .any(|tessellation| self.is_free_mesh(tessellation))
-            || (root_prim.is_none()
+            || (root_prims.is_empty()
                 && root_definition
                     .is_some_and(|definition| self.definition_meshes.contains_key(&definition.id)))
             || self.free_curves().next().is_some()
@@ -1061,7 +1063,7 @@ impl<'ir> Writer<'ir> {
                 self.stream = Some(text::StreamState::new(spool, initial.text.len()));
             }
         }
-        if root_prim.is_none() {
+        if root_prims.is_empty() {
             if let Some(definition) = root_definition {
                 self.scene.hold_stage(definition.id.as_str());
             }
@@ -1088,7 +1090,7 @@ impl<'ir> Writer<'ir> {
                 for occurrence in roots {
                     self.occurrence(occurrence, &mut names, &[]);
                 }
-                if root_prim.is_none() {
+                if root_prims.is_empty() {
                     if let Some(definition) = root_definition {
                         for mesh in self.definition_meshes(&definition.id) {
                             let name = names.unique(mesh_name(mesh));

@@ -444,6 +444,8 @@ pub(crate) struct StepLaminateOccurrence {
 /// AP242 E4 composite instruction kind distinguishing point, line, and area specs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(cadmpeg_derive::VariantName)]
+#[variant_name(label)]
 pub(crate) enum StepLaminateInstructionKind {
     /// Point-based specification (`point_zone_given_by_point` / `core_sample`).
     Point,
@@ -454,14 +456,6 @@ pub(crate) enum StepLaminateInstructionKind {
 }
 
 impl StepLaminateInstructionKind {
-    pub(crate) const fn label(self) -> &'static str {
-        match self {
-            Self::Point => "point",
-            Self::Line => "line",
-            Self::Area => "area",
-        }
-    }
-
     pub(crate) const fn default_step_entity(self) -> &'static str {
         match self {
             Self::Point => "POINT_ZONE_GIVEN_BY_POINT",
@@ -483,6 +477,8 @@ impl StepLaminateInstructionKind {
 /// Permitted target scope of an E4 composite instruction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(cadmpeg_derive::VariantName)]
+#[variant_name(label)]
 pub(crate) enum StepLaminateInstructionScope {
     Ply,
     Zone,
@@ -490,14 +486,6 @@ pub(crate) enum StepLaminateInstructionScope {
 }
 
 impl StepLaminateInstructionScope {
-    pub(crate) const fn label(self) -> &'static str {
-        match self {
-            Self::Ply => "ply",
-            Self::Zone => "zone",
-            Self::Panel => "panel",
-        }
-    }
-
     pub(crate) fn from_label(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "ply" => Some(Self::Ply),

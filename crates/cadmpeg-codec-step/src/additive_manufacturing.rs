@@ -121,19 +121,14 @@ impl StepAdditiveResourceRole {
 /// being conflated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(cadmpeg_derive::VariantName)]
+#[variant_name(label)]
 pub(crate) enum StepAdditiveShapeRole {
     ExactBrep,
     Tessellated,
 }
 
 impl StepAdditiveShapeRole {
-    pub(crate) const fn label(self) -> &'static str {
-        match self {
-            Self::ExactBrep => "exact_brep",
-            Self::Tessellated => "tessellated",
-        }
-    }
-
     pub(crate) fn from_label(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "exact_brep" | "exact" => Some(Self::ExactBrep),
