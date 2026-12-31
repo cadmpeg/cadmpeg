@@ -1939,6 +1939,31 @@ impl PcurveGeometry {
         }
     }
 
+    /// Whether the parameter of the carrier, or of the carrier that a
+    /// placement, an offset or a trim stands on, is an angle.
+    #[must_use]
+    pub fn has_angular_parameterization(&self) -> bool {
+        let mut current = self;
+        loop {
+            current = match current {
+                Self::Transformed(placed) => placed.basis(),
+                Self::Offset(offset) => offset.basis(),
+                Self::Trimmed(trimmed) => trimmed.basis(),
+                Self::Circle(_)
+                | Self::Ellipse(_)
+                | Self::Harmonic(_)
+                | Self::SphericalGreatCircle(_) => return true,
+                Self::Line(_)
+                | Self::PolarHarmonic(_)
+                | Self::PolarNurbs { .. }
+                | Self::Nurbs { .. }
+                | Self::Parabola(_)
+                | Self::Hyperbola(_)
+                | Self::Hyperbolic(_) => return false,
+            };
+        }
+    }
+
     #[must_use]
     pub(crate) const fn nesting_depth(&self) -> usize {
         match self {

@@ -183,7 +183,6 @@ fn a_step_to_an_equal_distance_does_not_end_the_search() {
         &pcurve,
         Point3::new(2.0, 0.0, 0.0),
         FiniteReal::ZERO,
-        1.0e-9,
         |uv| Ok(FinitePoint3::new(on_plane(uv))),
         |uv| {
             Ok(

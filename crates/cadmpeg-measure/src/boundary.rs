@@ -667,8 +667,16 @@ impl<'ir> FaceFrame<'_, 'ir> {
                     "the coedge's vertices have no points",
                 ));
             };
+            let Some(surface) = self.owners.surface(self.face.surface.as_str()) else {
+                return Err(MeasureFailure::unavailable(
+                    UnavailableReason::CarrierUnresolved,
+                    Some(entity),
+                    "the coedge's face surface does not resolve",
+                ));
+            };
             let frame = UseFrame {
                 owners: self.owners,
+                surface,
                 chart: self.chart,
                 alpha: self.alpha,
                 start,

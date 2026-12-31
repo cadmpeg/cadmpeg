@@ -15,9 +15,9 @@ use crate::eval::foot::pcurve_foot;
 use crate::eval::model_curve_point_by_id;
 use crate::eval::model_surface_partials_by_id;
 use crate::eval::model_surface_point_by_id;
+use crate::eval::pcurve_interval::{search_seeds, stated_intervals};
 use crate::eval::EvaluationFailure;
-use crate::geometry::nurbs::nurbs_pcurve_parameter_domain;
-use crate::geometry::{pcurve::PcurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
+use crate::geometry::{pcurve::PcurveGeometry, SurfaceGeometry};
 use crate::math::Point3;
 use crate::scalar::FiniteReal;
 use crate::scalar::{FinitePoint3, FiniteVector3};
@@ -28,6 +28,10 @@ use crate::units::{
 };
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit, WorkBudget};
 use cadmpeg_core::CodecError;
+
+/// Parameters nearer to each other than this share, of their magnitude or of
+/// one, are one place.
+const EPS_SAME_PARAMETER: f64 = 1.0e-9;
 
 use crate::index::identities::BorrowedIdentities;
 use crate::index::StandardIndex;
@@ -1064,17 +1068,14 @@ fn pcurve_parameter_ranges(
     pcurve_range: Option<[f64; 2]>,
     edge_range: Option<[f64; 2]>,
 ) -> Result<Option<Vec<[f64; 2]>>, ResourceLimit> {
-    let mut ranges = Vec::new();
-    if let Some(range) = pcurve_range.or(pcurve
-        .parameter_range()
-        .map(crate::scalar::FiniteVector::get))
-    {
-        ranges.push(range);
-    }
-    if let Some([start, end]) = edge_range {
-        ranges.extend([[start, end], [-start, -end]]);
-    }
-    ranges.extend(pcurve_parameter_extremes(ctx, pcurve)?);
+    let mut ranges = stated_intervals(
+        pcurve_range,
+        pcurve
+            .parameter_range()
+            .map(crate::scalar::FiniteVector::get),
+        pcurve.geometry.trim_range(ctx)?,
+        edge_range,
+    );
     if !ranges.is_empty() {
         if let Some(domain) = pcurve.geometry.parameter_domain(ctx)? {
             ranges.push(domain.endpoints());
@@ -1099,36 +1100,20 @@ fn edge_pcurve_parameter_ranges(
     tolerance: f64,
 ) -> Result<Option<Vec<[f64; 2]>>, ResourceLimit> {
     let [start, end] = endpoints;
-    let mut start_parameters = Vec::new();
-    for seed in pcurve_parameter_seeds_on_surface(ctx, context, first)? {
-        if let Some(parameter) = mapped_pcurve_parameter_near_point(
-            ctx,
-            context,
-            &first.geometry,
-            start,
-            seed,
-            tolerance,
-        )? {
-            start_parameters.push(parameter);
-        }
-    }
-    let start_parameters = unique(start_parameters, Some);
-    let mut end_parameters = Vec::new();
-    for seed in pcurve_parameter_seeds_on_surface(ctx, context, last)? {
-        if let Some(parameter) =
-            mapped_pcurve_parameter_near_point(ctx, context, &last.geometry, end, seed, tolerance)?
-        {
-            end_parameters.push(parameter);
-        }
-    }
-    let end_parameters = unique(end_parameters, Some);
-    let ranges = parameter_pairs(&start_parameters, &end_parameters);
+    let first_seeds = pcurve_seeds(ctx, context, first)?;
+    let last_seeds = pcurve_seeds(ctx, context, last)?;
+    let on_pcurve = |geometry: &PcurveGeometry, target, seeds: &[FiniteReal]| {
+        distinct_roots(seeds, |seed| {
+            mapped_pcurve_parameter_near_point(ctx, context, geometry, target, seed, tolerance)
+        })
+    };
+    let ranges = parameter_pairs(
+        &on_pcurve(&first.geometry, start, &first_seeds)?,
+        &on_pcurve(&last.geometry, end, &last_seeds)?,
+    );
     if !ranges.is_empty() {
         return Ok(Some(ranges));
     }
-    drop(ranges);
-    drop(start_parameters);
-    drop(end_parameters);
     let Some(curve_geometry) = curve_geometry else {
         return Ok(None);
     };
@@ -1138,28 +1123,59 @@ fn edge_pcurve_parameter_ranges(
     ) {
         return Ok(None);
     }
-    let mut seeds = pcurve_parameter_seeds_on_surface(ctx, context, first)?;
-    seeds.extend(pcurve_parameter_seeds_on_surface(ctx, context, last)?);
-    let mut start_parameters = Vec::new();
-    for seed in &seeds {
-        if let Some(parameter) =
-            curve_parameter_near_point(ctx, curve_geometry, start, tolerance, seed.get())?
-        {
-            start_parameters.push(parameter);
-        }
-    }
-    let start_parameters = unique(start_parameters, Some);
-    let mut end_parameters = Vec::new();
-    for seed in &seeds {
-        if let Some(parameter) =
-            curve_parameter_near_point(ctx, curve_geometry, end, tolerance, seed.get())?
-        {
-            end_parameters.push(parameter);
-        }
-    }
-    let end_parameters = unique(end_parameters, Some);
-    let ranges = parameter_pairs(&start_parameters, &end_parameters);
+    let mut seeds = first_seeds;
+    seeds.extend(last_seeds);
+    let on_curve = |target| {
+        distinct_roots(&seeds, |seed| {
+            curve_parameter_near_point(ctx, curve_geometry, target, tolerance, seed.get())
+        })
+    };
+    let ranges = parameter_pairs(&on_curve(start)?, &on_curve(end)?);
     Ok((!ranges.is_empty()).then_some(ranges))
+}
+
+/// The parameters that `find` reaches from the seeds, one for each place that
+/// several of them reach.
+fn distinct_roots(
+    seeds: &[FiniteReal],
+    mut find: impl FnMut(FiniteReal) -> Result<Option<FiniteReal>, ResourceLimit>,
+) -> Result<Vec<FiniteReal>, ResourceLimit> {
+    let mut roots: Vec<FiniteReal> = Vec::new();
+    for &seed in seeds {
+        let Some(root) = find(seed)? else {
+            continue;
+        };
+        let room = EPS_SAME_PARAMETER * (1.0 + root.get().abs());
+        if roots
+            .iter()
+            .all(|known| (known.get() - root.get()).abs() > room)
+        {
+            roots.push(root);
+        }
+    }
+    Ok(roots)
+}
+
+/// The seeds of a search along `pcurve`, its stored range among them.
+fn pcurve_seeds(
+    ctx: &DecodeContext<'_>,
+    context: &SurfacePcurveContext<'_, '_, impl EvaluationWork>,
+    pcurve: &crate::geometry::pcurve::Pcurve,
+) -> Result<Vec<FiniteReal>, ResourceLimit> {
+    let seeds = search_seeds(
+        ctx,
+        context.model.index,
+        context.surface_id,
+        context.geometry,
+        &pcurve.geometry,
+    )?;
+    Ok(pcurve
+        .parameter_range()
+        .into_iter()
+        .flat_map(crate::scalar::FiniteVector::get)
+        .chain(seeds)
+        .filter_map(FiniteReal::new)
+        .collect())
 }
 
 fn parameter_pairs(starts: &[FiniteReal], ends: &[FiniteReal]) -> Vec<[f64; 2]> {
@@ -1189,7 +1205,6 @@ fn mapped_pcurve_parameter_near_point(
         pcurve_geometry,
         target,
         seed,
-        tolerance,
         |uv| {
             finite_or_refusal(if solved {
                 crate::eval::decode::surface_point(ctx, context.geometry, uv.u, uv.v)
@@ -1212,180 +1227,6 @@ fn mapped_pcurve_parameter_near_point(
     Ok(foot
         .filter(|foot| foot.distance <= tolerance)
         .map(|foot| foot.parameters[0]))
-}
-
-fn unique<T>(
-    values: impl IntoIterator<Item = T>,
-    mut project: impl FnMut(T) -> Option<FiniteReal>,
-) -> Vec<FiniteReal> {
-    let mut unique = Vec::new();
-    for value in values {
-        let Some(value) = project(value) else {
-            continue;
-        };
-        let mut present = false;
-        for candidate in &unique {
-            if *candidate == value {
-                present = true;
-                break;
-            }
-        }
-        if !present {
-            unique.push(value);
-        }
-    }
-    unique
-}
-
-fn pcurve_parameter_seeds(
-    ctx: &DecodeContext<'_>,
-    pcurve: &crate::geometry::pcurve::Pcurve,
-) -> Result<Vec<f64>, ResourceLimit> {
-    let mut seeds = Vec::new();
-    seeds.push(0.0);
-    if let Some(range) = pcurve.parameter_range() {
-        seeds.extend(range.get());
-    }
-    let domain = pcurve.geometry.parameter_domain(ctx)?;
-    if let Some(domain) = domain {
-        let [start, end] = domain.endpoints();
-        seeds.extend([start, start.midpoint(end), end]);
-    }
-    let domain_bounds = domain.map(crate::scalar::IncreasingParameterInterval::endpoints);
-    let mut current = &pcurve.geometry;
-    loop {
-        match current {
-            PcurveGeometry::Transformed(placed) => current = placed.basis(),
-            PcurveGeometry::Trimmed(trimmed) => current = trimmed.basis(),
-            PcurveGeometry::Offset(offset) => current = offset.basis(),
-            PcurveGeometry::Nurbs { nurbs } => {
-                push_knot_span_midpoints(nurbs.knots(), domain_bounds, &mut seeds);
-                break;
-            }
-            PcurveGeometry::PolarNurbs { nurbs } => {
-                push_knot_span_midpoints(nurbs.knots(), domain_bounds, &mut seeds);
-                break;
-            }
-            _ => break,
-        }
-    }
-    Ok(seeds)
-}
-
-fn push_knot_span_midpoints(knots: &[f64], domain: Option<[f64; 2]>, seeds: &mut Vec<f64>) {
-    // resource-cap: MAX_SPAN_SEEDS = N
-    const MAX_SPAN_SEEDS: usize = 128;
-    let Some(last) = knots.len().checked_sub(1) else {
-        return;
-    };
-    let span_midpoints = || {
-        crate::geometry::nurbs::nonzero_knot_spans(knots, 0, last)
-            .into_iter()
-            .flatten()
-            .filter_map(|(_, [a, b])| {
-                let [lo, hi] = match domain {
-                    Some([d0, d1]) => [a.max(d0), b.min(d1)],
-                    None => [a, b],
-                };
-                (lo < hi).then(|| lo.midpoint(hi))
-            })
-    };
-    let count = span_midpoints().count();
-    if count <= MAX_SPAN_SEEDS {
-        seeds.extend(span_midpoints());
-    } else {
-        let mut iter = span_midpoints();
-        let mut seen = 0;
-        for i in 0..MAX_SPAN_SEEDS {
-            let target = i * (count - 1) / (MAX_SPAN_SEEDS - 1);
-            if let Some(mid) = iter.nth(target - seen) {
-                seeds.push(mid);
-                seen = target + 1;
-            }
-        }
-    }
-}
-
-fn pcurve_parameter_seeds_on_surface(
-    ctx: &DecodeContext<'_>,
-    context: &SurfacePcurveContext<'_, '_, impl EvaluationWork>,
-    pcurve: &crate::geometry::pcurve::Pcurve,
-) -> Result<Vec<FiniteReal>, ResourceLimit> {
-    let mut seeds = pcurve_parameter_seeds(ctx, pcurve)?;
-    let Some((origin, direction)) = pcurve.geometry.line_parameters(ctx)? else {
-        return Ok(unique(seeds, FiniteReal::new));
-    };
-    if direction.u != 0.0
-        && matches!(
-            context.geometry.solved(),
-            Some(SolvedSurfaceGeometry::Cylinder(_) | SolvedSurfaceGeometry::Cone(_))
-        )
-    {
-        let quarter_turn = std::f64::consts::FRAC_PI_2 / direction.u;
-        seeds.extend([quarter_turn, -quarter_turn]);
-    }
-    let domains = match context.geometry.solved() {
-        Some(geometry) => solved_surface_parameter_domains(ctx, geometry)?,
-        None => None,
-    };
-    let Some([[u_lower, u_upper], [v_lower, v_upper]]) = domains else {
-        return Ok(unique(seeds, FiniteReal::new));
-    };
-    for boundary in [u_lower, u_lower.midpoint(u_upper), u_upper] {
-        if direction.u != 0.0 {
-            seeds.push((boundary - origin.u) / direction.u);
-        }
-    }
-    for boundary in [v_lower, v_lower.midpoint(v_upper), v_upper] {
-        if direction.v != 0.0 {
-            seeds.push((boundary - origin.v) / direction.v);
-        }
-    }
-    Ok(unique(seeds, FiniteReal::new))
-}
-
-fn solved_surface_parameter_domains(
-    ctx: &DecodeContext<'_>,
-    geometry: &SolvedSurfaceGeometry,
-) -> Result<Option<[[f64; 2]; 2]>, ResourceLimit> {
-    let _depth = ctx.enter_nested_limit("surface parameter domain nesting")?;
-
-    Ok(match geometry {
-        SolvedSurfaceGeometry::Nurbs(surface) => {
-            let u_count = surface.u_count();
-            let v_count = surface.v_count();
-            match (
-                nurbs_pcurve_parameter_domain(surface.u_degree(), surface.u_knots(), u_count),
-                nurbs_pcurve_parameter_domain(surface.v_degree(), surface.v_knots(), v_count),
-            ) {
-                (Some(u), Some(v)) => Some([u.endpoints(), v.endpoints()]),
-                _ => None,
-            }
-        }
-        SolvedSurfaceGeometry::Transformed(placed) => {
-            solved_surface_parameter_domains(ctx, placed.basis())?
-        }
-        SolvedSurfaceGeometry::Plane(_)
-        | SolvedSurfaceGeometry::Cylinder(_)
-        | SolvedSurfaceGeometry::Cone(_)
-        | SolvedSurfaceGeometry::Sphere(_)
-        | SolvedSurfaceGeometry::Torus(_)
-        | SolvedSurfaceGeometry::Polygonal(_)
-        | SolvedSurfaceGeometry::Unknown { .. } => None,
-    })
-}
-
-fn pcurve_parameter_extremes(
-    ctx: &DecodeContext<'_>,
-    pcurve: &crate::geometry::pcurve::Pcurve,
-) -> Result<Option<[f64; 2]>, ResourceLimit> {
-    match pcurve
-        .parameter_range()
-        .map(crate::scalar::FiniteVector::get)
-    {
-        Some(range) => Ok(Some(range)),
-        None => pcurve.geometry.trim_range(ctx),
-    }
 }
 
 #[cfg(test)]

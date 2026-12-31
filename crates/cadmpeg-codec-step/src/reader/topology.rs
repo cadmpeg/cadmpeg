@@ -28,11 +28,12 @@ use cadmpeg_ir::eval::model_curve_parameter_near_point_in_index_with_tolerance;
 use cadmpeg_ir::eval::model_curve_point_by_id;
 use cadmpeg_ir::eval::model_surface_partials_by_id;
 use cadmpeg_ir::eval::model_surface_point_by_id;
+use cadmpeg_ir::eval::pcurve_interval::{
+    break_fractions, curve_parameter_domain, search_seeds, surface_parameter_domains,
+};
 use cadmpeg_ir::eval::swept::{model_surface_periods, SweptSurface};
-use cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::periods::{joint, unwrap_lane};
-use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, IdentityKey, IdentityKeyTail, LoopId, PcurveId,
@@ -1947,12 +1948,7 @@ fn boundary_parameter_area_and_uvs(
     let domains = if solved.is_some() {
         [None, None]
     } else {
-        surface_selection_parameter_domains(
-            sources.index,
-            support_id,
-            &surface.geometry,
-            sources.ctx,
-        )?
+        surface_parameter_domains(sources.ctx, sources.index, support_id, &surface.geometry)?
     };
     let mut previous_uv: Option<[f64; 2]> = None;
     let mut uvs: Vec<Point2> = Vec::new();
@@ -4459,8 +4455,6 @@ impl From<CodecError> for PcurveSelectionFailure {
     }
 }
 
-const PCURVE_ENDPOINT_GRID_DIVISIONS: usize = 64;
-
 #[derive(Clone, Copy)]
 struct PcurveEndpointFit {
     start_parameter: f64,
@@ -4695,7 +4689,7 @@ fn pcurve_interval_of_edge(
         return Ok(None);
     };
     let at_vertex = |vertex: Point3, parameter: f64| -> Result<f64, ResourceLimit> {
-        let foot = mapped_pcurve_closest(ctx, index, surface_id, geometry, vertex, parameter, 0.0)?;
+        let foot = mapped_pcurve_closest(ctx, index, surface_id, geometry, vertex, parameter)?;
         Ok(foot.map_or(parameter, |(_, parameter)| parameter))
     };
     let interval = [at_vertex(curve_start, first)?, at_vertex(curve_end, last)?];
@@ -4742,7 +4736,7 @@ fn pcurve_locus_witness(
         return Ok(false);
     };
     let curve_id = CurveId::from(ids::data(kind!("curve"), curve_step));
-    let curve_seeds = curve_selection_parameter_domain(index, &curve_id).map_or(
+    let curve_seeds = curve_parameter_domain(index, &curve_id).map_or(
         [
             0.0,
             1.0,
@@ -4776,14 +4770,10 @@ fn pcurve_locus_witness(
     for step in 0..PCURVE_LOCUS_SAMPLE_COUNT {
         fractions.push(index_fraction(step, PCURVE_LOCUS_SAMPLE_COUNT - 1));
     }
-    let mut break_fractions = Vec::new();
-    pcurve_parameter_break_fractions(
+    fractions.append(&mut break_fractions(
         geometry,
         [endpoint.start_parameter, endpoint.end_parameter],
-        &mut break_fractions,
-        ctx,
-    )?;
-    fractions.append(&mut break_fractions);
+    ));
     fractions.sort_by(f64::total_cmp);
     fractions.dedup_by(|left, right| *left == *right);
     for fraction in fractions {
@@ -4929,9 +4919,7 @@ fn surface_selection_parameters(
     ctx: &DecodeContext<'_>,
 ) -> Result<[f64; 2], ResourceLimit> {
     let domains = match index.surfaces(surface_id.as_str(), cadmpeg_ir::index::StandardIndex) {
-        Some(surface) => {
-            surface_selection_parameter_domains(index, surface_id, &surface.geometry, ctx)?
-        }
+        Some(surface) => surface_parameter_domains(ctx, index, surface_id, &surface.geometry)?,
         None => [None, None],
     };
     Ok([
@@ -5033,15 +5021,8 @@ fn pcurve_surface_closest(
 ) -> Result<Option<(f64, f64)>, ResourceLimit> {
     let mut best: Option<(f64, f64)> = None;
     for &seed in seeds {
-        let Some(candidate) = mapped_pcurve_closest(
-            ctx,
-            index,
-            surface_id,
-            geometry,
-            target,
-            seed,
-            COINCIDENCE_TOLERANCE,
-        )?
+        let Some(candidate) =
+            mapped_pcurve_closest(ctx, index, surface_id, geometry, target, seed)?
         else {
             continue;
         };
@@ -5062,7 +5043,6 @@ fn mapped_pcurve_closest(
     geometry: &PcurveGeometry,
     target: Point3,
     seed: f64,
-    reach: f64,
 ) -> Result<Option<(f64, f64)>, ResourceLimit> {
     let Some(seed) = FiniteReal::new(seed) else {
         return Ok(None);
@@ -5072,7 +5052,6 @@ fn mapped_pcurve_closest(
         geometry,
         target,
         seed,
-        reach,
         |uv| {
             Ok(surface_selection_point(ctx, index, surface_id, uv.u, uv.v)?
                 .and_then(FinitePoint3::new))
@@ -5089,61 +5068,6 @@ fn mapped_pcurve_closest(
         },
     )?;
     Ok(foot.map(|foot| (foot.distance, foot.parameters[0].get())))
-}
-
-fn add_pcurve_break_fraction(parameter: f64, parameters: [f64; 2], fractions: &mut Vec<f64>) {
-    if let Some(fraction) =
-        cadmpeg_ir::scalar::parameter_fraction(parameter, parameters[0], parameters[1])
-    {
-        if fraction.get() > 0.0 && fraction.get() < 1.0 {
-            fractions.push(fraction.get());
-        }
-    }
-}
-
-fn pcurve_parameter_break_fractions(
-    geometry: &PcurveGeometry,
-    parameters: [f64; 2],
-    fractions: &mut Vec<f64>,
-    ctx: &DecodeContext<'_>,
-) -> Result<(), CodecError> {
-    let _depth = ctx.enter_nested("step_pcurve_break_recursion")?;
-    match geometry {
-        PcurveGeometry::Nurbs { nurbs } => {
-            for parameter in nurbs.knots().iter().copied() {
-                add_pcurve_break_fraction(parameter, parameters, fractions);
-            }
-        }
-        PcurveGeometry::PolarNurbs { nurbs } => {
-            for parameter in nurbs.knots().iter().copied() {
-                add_pcurve_break_fraction(parameter, parameters, fractions);
-            }
-        }
-        PcurveGeometry::Trimmed(trimmed_pcurve) => {
-            let parameter_range = trimmed_pcurve.parameter_range();
-            let basis = trimmed_pcurve.basis();
-            add_pcurve_break_fraction(parameter_range.endpoints()[0], parameters, fractions);
-            add_pcurve_break_fraction(parameter_range.endpoints()[1], parameters, fractions);
-            pcurve_parameter_break_fractions(basis, parameters, fractions, ctx)?;
-        }
-        PcurveGeometry::Offset(offset_pcurve) => {
-            let basis = offset_pcurve.basis();
-            pcurve_parameter_break_fractions(basis, parameters, fractions, ctx)?;
-        }
-        PcurveGeometry::Transformed(placed) => {
-            pcurve_parameter_break_fractions(placed.basis(), parameters, fractions, ctx)?;
-        }
-        PcurveGeometry::Line(_)
-        | PcurveGeometry::Circle(_)
-        | PcurveGeometry::Ellipse(_)
-        | PcurveGeometry::Harmonic(_)
-        | PcurveGeometry::Parabola(_)
-        | PcurveGeometry::Hyperbola(_)
-        | PcurveGeometry::Hyperbolic(_)
-        | PcurveGeometry::PolarHarmonic(_)
-        | PcurveGeometry::SphericalGreatCircle(_) => {}
-    }
-    Ok(())
 }
 
 #[derive(Default)]
@@ -5168,8 +5092,7 @@ fn cached_pcurve_selection_seeds(
     {
         return Ok(Rc::clone(seeds));
     }
-    let seeds = pcurve_selection_seeds(index, surface_id, geometry, surface, ctx)?;
-
+    let seeds = search_seeds(ctx, index, surface_id, surface, geometry)?;
     let seeds = Rc::new(seeds);
     let mut cache = cache.borrow_mut();
     if !cache.surfaces.contains_key(surface_id) {
@@ -5181,275 +5104,6 @@ fn cached_pcurve_selection_seeds(
         .ok_or_else(|| CodecError::malformed("pcurve seed cache surface was not indexed"))?;
     curves.insert(pcurve_id.clone(), Rc::clone(&seeds));
     Ok(seeds)
-}
-
-fn pcurve_selection_seeds(
-    index: &ModelIndex<'_>,
-    surface_id: &SurfaceId,
-    geometry: &PcurveGeometry,
-    surface: &SurfaceGeometry,
-    ctx: &DecodeContext<'_>,
-) -> Result<Vec<f64>, CodecError> {
-    let mut seeds = vec![0.0];
-    let domain = geometry
-        .parameter_domain(ctx)?
-        .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints);
-    if let Some([start, end]) = domain {
-        let at_fraction = |fraction: f64| {
-            let ordinary = start + (end - start) * fraction;
-            if ordinary.is_finite() {
-                Some(ordinary)
-            } else {
-                cadmpeg_ir::scalar::interpolate(start, end, fraction)
-                    .map(cadmpeg_ir::scalar::FiniteReal::get)
-            }
-        };
-        seeds.push(start);
-        if let Some(seed) = at_fraction(0.5) {
-            seeds.push(seed);
-        }
-        seeds.push(end);
-        for step in 1..PCURVE_ENDPOINT_GRID_DIVISIONS {
-            if PCURVE_ENDPOINT_GRID_DIVISIONS.is_multiple_of(2)
-                && step == PCURVE_ENDPOINT_GRID_DIVISIONS / 2
-            {
-                continue;
-            }
-            let fraction = index_fraction(step, PCURVE_ENDPOINT_GRID_DIVISIONS);
-            if let Some(seed) = at_fraction(fraction) {
-                seeds.push(seed);
-            }
-        }
-        let mut fractions = vec![0.0, 1.0];
-        pcurve_parameter_break_fractions(geometry, [start, end], &mut fractions, ctx)?;
-        fractions.sort_unstable_by(f64::total_cmp);
-        fractions.dedup_by(|left, right| *left == *right);
-        for seed in fractions
-            .iter()
-            .filter(|&&fraction| fraction != 0.0 && fraction != 0.5 && fraction != 1.0)
-            .filter_map(|fraction| at_fraction(*fraction))
-        {
-            seeds.push(seed);
-        }
-        for seed in fractions.windows(2).filter_map(|window| {
-            let lower = window[0];
-            let upper = window[1];
-            at_fraction(lower + (upper - lower) * 0.5)
-        }) {
-            seeds.push(seed);
-        }
-    }
-    if pcurve_has_angular_parameterization(geometry) {
-        for seed in [
-            std::f64::consts::FRAC_PI_2,
-            std::f64::consts::PI,
-            std::f64::consts::PI * 1.5,
-        ] {
-            seeds.push(seed);
-        }
-    }
-    if let Some((origin, direction)) = geometry.line_parameters(ctx)? {
-        if let Some(domain) = surface
-            .solved()
-            .and_then(|surface| surface.periodic_domains()[0])
-        {
-            if direction.u != 0.0 {
-                for fraction in [0.0, 0.25, 0.5, 0.75, 1.0] {
-                    if let Some(coordinate) = periodic_seed_coordinate(domain, fraction) {
-                        seeds.push((coordinate - origin.u) / direction.u);
-                    }
-                }
-            }
-        }
-        if let Some(domain) = surface
-            .solved()
-            .and_then(|surface| surface.periodic_domains()[1])
-        {
-            if direction.v != 0.0 {
-                for fraction in [0.0, 0.25, 0.5, 0.75, 1.0] {
-                    if let Some(coordinate) = periodic_seed_coordinate(domain, fraction) {
-                        seeds.push((coordinate - origin.v) / direction.v);
-                    }
-                }
-            }
-        }
-        let [u_domain, v_domain] =
-            surface_selection_parameter_domains(index, surface_id, surface, ctx)?;
-        if let Some([u_lower, u_upper]) = u_domain {
-            for boundary in [u_lower, u_lower.midpoint(u_upper), u_upper] {
-                if direction.u != 0.0 {
-                    seeds.push((boundary - origin.u) / direction.u);
-                }
-            }
-        }
-        if let Some([v_lower, v_upper]) = v_domain {
-            for boundary in [v_lower, v_lower.midpoint(v_upper), v_upper] {
-                if direction.v != 0.0 {
-                    seeds.push((boundary - origin.v) / direction.v);
-                }
-            }
-        }
-    }
-    retain_distinct_finite(&mut seeds);
-    Ok(seeds)
-}
-
-fn retain_distinct_finite(seeds: &mut Vec<f64>) {
-    let mut seen = HashSet::new();
-    seeds.retain(|seed| seed.is_finite() && seen.insert((seed + 0.0).to_bits()));
-}
-
-fn periodic_seed_coordinate([lower, upper]: [f64; 2], fraction: f64) -> Option<f64> {
-    let period = upper - lower;
-    if period.is_finite() {
-        Some(period * fraction)
-    } else {
-        cadmpeg_ir::scalar::interpolate(lower, upper, fraction)
-            .map(cadmpeg_ir::scalar::FiniteReal::get)
-    }
-}
-
-pub(super) fn pcurve_has_angular_parameterization(geometry: &PcurveGeometry) -> bool {
-    match geometry {
-        PcurveGeometry::Circle(_)
-        | PcurveGeometry::Ellipse(_)
-        | PcurveGeometry::Harmonic(_)
-        | PcurveGeometry::SphericalGreatCircle(_) => true,
-        PcurveGeometry::Offset(offset_pcurve) => {
-            let basis = offset_pcurve.basis();
-            pcurve_has_angular_parameterization(basis)
-        }
-        PcurveGeometry::Transformed(placed) => pcurve_has_angular_parameterization(placed.basis()),
-        PcurveGeometry::Trimmed(trimmed_pcurve) => {
-            let basis = trimmed_pcurve.basis();
-            pcurve_has_angular_parameterization(basis)
-        }
-        PcurveGeometry::Line(_)
-        | PcurveGeometry::PolarHarmonic(_)
-        | PcurveGeometry::PolarNurbs { .. }
-        | PcurveGeometry::Nurbs { .. }
-        | PcurveGeometry::Parabola(_)
-        | PcurveGeometry::Hyperbola(_)
-        | PcurveGeometry::Hyperbolic(_) => false,
-    }
-}
-
-fn surface_selection_parameter_domains(
-    index: &ModelIndex<'_>,
-    surface_id: &SurfaceId,
-    surface: &SurfaceGeometry,
-    ctx: &DecodeContext<'_>,
-) -> Result<[Option<[f64; 2]>; 2], ResourceLimit> {
-    let _depth = ctx.enter_nested_limit("STEP surface selection domain depth")?;
-    let definition = index
-        .procedural_surface_for_surface(surface_id.as_str(), cadmpeg_ir::index::StandardIndex)
-        .map(cadmpeg_ir::geometry::ProceduralSurface::definition);
-    Ok(match definition {
-        Some(ProceduralSurfaceDefinition::Subset(definition_payload)) => {
-            let parameter_ranges = definition_payload
-                .parameter_ranges()
-                .map(cadmpeg_ir::scalar::DirectedParameterRange::endpoints);
-            [
-                subset_parameter_domain(parameter_ranges[0]),
-                subset_parameter_domain(parameter_ranges[1]),
-            ]
-        }
-        Some(ProceduralSurfaceDefinition::AxisRevolution(definition_payload)) => [
-            Some([0.0, std::f64::consts::TAU]),
-            curve_selection_parameter_domain(index, definition_payload.directrix()),
-        ],
-        Some(ProceduralSurfaceDefinition::Extrusion(payload)) => [
-            curve_selection_parameter_domain(index, payload.directrix()),
-            None,
-        ],
-        Some(ProceduralSurfaceDefinition::LinearSweep(definition_payload)) => [
-            curve_selection_parameter_domain(index, definition_payload.directrix()),
-            None,
-        ],
-        Some(ProceduralSurfaceDefinition::Replica { source, .. }) => match index
-            .surfaces(source.as_str(), cadmpeg_ir::index::StandardIndex)
-        {
-            Some(source_surface) => {
-                surface_selection_parameter_domains(index, source, &source_surface.geometry, ctx)?
-            }
-            None => [None, None],
-        },
-        _ => surface.solved().map_or(
-            [None, None],
-            surface_selection_parameter_domains_from_geometry,
-        ),
-    })
-}
-
-fn surface_selection_parameter_domains_from_geometry(
-    surface: &SolvedSurfaceGeometry,
-) -> [Option<[f64; 2]>; 2] {
-    match surface {
-        SolvedSurfaceGeometry::Nurbs(surface) => {
-            let (u_count, v_count) = (surface.u_count(), surface.v_count());
-            [
-                nurbs_pcurve_parameter_domain(surface.u_degree(), surface.u_knots(), u_count)
-                    .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints),
-                nurbs_pcurve_parameter_domain(surface.v_degree(), surface.v_knots(), v_count)
-                    .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints),
-            ]
-        }
-        SolvedSurfaceGeometry::Transformed(placed) => {
-            surface_selection_parameter_domains_from_geometry(placed.basis())
-        }
-        SolvedSurfaceGeometry::Plane(_)
-        | SolvedSurfaceGeometry::Cylinder(_)
-        | SolvedSurfaceGeometry::Cone(_)
-        | SolvedSurfaceGeometry::Sphere(_)
-        | SolvedSurfaceGeometry::Torus(_)
-        | SolvedSurfaceGeometry::Polygonal(_)
-        | SolvedSurfaceGeometry::Unknown { .. } => [None, None],
-    }
-}
-
-fn subset_parameter_domain(range: [f64; 2]) -> Option<[f64; 2]> {
-    let span = (range[1] - range[0]).abs();
-    (span.is_finite() && span > 0.0).then_some([0.0, span])
-}
-
-fn curve_selection_parameter_domain(
-    index: &ModelIndex<'_>,
-    curve_id: &CurveId,
-) -> Option<[f64; 2]> {
-    let curve = index.curves(curve_id.as_str(), cadmpeg_ir::index::StandardIndex)?;
-    curve
-        .geometry
-        .solved()
-        .and_then(curve_selection_parameter_domain_from_geometry)
-}
-
-fn curve_selection_parameter_domain_from_geometry(
-    geometry: &SolvedCurveGeometry,
-) -> Option<[f64; 2]> {
-    match geometry {
-        SolvedCurveGeometry::Circle(_)
-        | SolvedCurveGeometry::Ellipse(_)
-        | SolvedCurveGeometry::Nurbs(_) => geometry
-            .closed_traversal_range()
-            .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints),
-        SolvedCurveGeometry::Polyline(polyline) => {
-            let mut parameters = polyline.parameters()?;
-            let lower = parameters.next()?.get();
-            let upper = parameters
-                .last()
-                .map_or(lower, cadmpeg_ir::scalar::FiniteReal::get);
-            (lower < upper).then_some([lower, upper])
-        }
-        SolvedCurveGeometry::Transformed(placed) => {
-            curve_selection_parameter_domain_from_geometry(placed.basis())
-        }
-        SolvedCurveGeometry::Line(_)
-        | SolvedCurveGeometry::Parabola(_)
-        | SolvedCurveGeometry::Hyperbola(_)
-        | SolvedCurveGeometry::Degenerate(_)
-        | SolvedCurveGeometry::Composite { .. }
-        | SolvedCurveGeometry::Unknown { .. } => None,
-    }
 }
 
 struct ShellDef {

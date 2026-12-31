@@ -99,12 +99,15 @@ mod fast_nurbs;
 pub use fast_nurbs::acceptance_for as nurbs_acceptance_for;
 /// Nearest-point search on a curve or surface from a seed.
 pub mod foot;
+/// Two curves compared at fixed fractions of their ranges.
+pub mod fraction_agreement;
 pub mod model_surface_point;
 mod near_point;
 pub mod nurbs_projection;
 /// Cubic B-spline approximation of planar offsets.
 mod offset_inversion;
 pub mod offset_nurbs;
+pub mod pcurve_interval;
 mod planar_sketch;
 pub mod pole_box;
 mod pole_hull_bounds;

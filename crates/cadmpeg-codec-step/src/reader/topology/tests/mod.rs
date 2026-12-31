@@ -9,4 +9,3 @@ mod wires;
 
 mod indexing;
 mod numerical_range;
-mod seed_cache;

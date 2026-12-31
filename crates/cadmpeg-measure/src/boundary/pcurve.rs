@@ -19,8 +19,10 @@
 use cadmpeg_ir::eval::decode::pcurve_uv;
 use cadmpeg_ir::eval::end_order::{chain_follows, EndMisses, EndOrder};
 use cadmpeg_ir::eval::foot::{curve_foot, FootAxis, FootJet, FootSearch};
+use cadmpeg_ir::eval::pcurve_interval::search_seeds;
 use cadmpeg_ir::eval::{pcurve_point_and_tangent, EvaluationFailure};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
+use cadmpeg_ir::geometry::Surface;
 use cadmpeg_ir::math::period::nearest_lift;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
@@ -115,6 +117,7 @@ impl Span<'_> {
 
 pub(crate) struct UseFrame<'a, 'ir> {
     pub(crate) owners: &'a Owners<'a, 'ir>,
+    pub(crate) surface: &'a Surface,
     pub(crate) chart: &'a Chart<'ir>,
     pub(crate) alpha: f64,
     pub(crate) start: Point3,
@@ -284,6 +287,15 @@ impl<'ir> UseFrame<'_, 'ir> {
             )?,
         };
         let [a, b] = chosen.range;
+        if let Some(sense) = direction {
+            if let Some(spans) = self.across_closing_point(eval, &span, sense.along([a, b]))? {
+                return Ok(Resolved {
+                    spans,
+                    directed: true,
+                    listed_backward: false,
+                });
+            }
+        }
         match direction {
             Some(Sense::Forward) => Ok(Resolved {
                 spans: vec![span([a, b])],
@@ -396,6 +408,41 @@ impl<'ir> UseFrame<'_, 'ir> {
         Ok(declared.then_some(Sense::Forward))
     }
 
+    /// The two pieces that lead from parameter `from` to parameter `to` of a
+    /// closed pcurve through its closing point, where the direct interval
+    /// between them does not follow the edge's curve and they do.
+    fn across_closing_point(
+        &self,
+        eval: &Eval<'_, '_>,
+        span: &impl Fn([f64; 2]) -> Span<'ir>,
+        [from, to]: [f64; 2],
+    ) -> Measure<Option<Vec<Span<'ir>>>> {
+        if self.curve.is_none() {
+            return Ok(None);
+        }
+        let Some(domain) = span([from, to]).geometry.parameter_domain(eval.ctx)? else {
+            return Ok(None);
+        };
+        let [low, high] = domain.endpoints();
+        let ends = span([low, high]);
+        let (Some(first), Some(last)) = (soft(ends.uv(eval, low))?, soft(ends.uv(eval, high))?)
+        else {
+            return Ok(None);
+        };
+        if self.map(eval, first)?.distance(self.map(eval, last)?) > self.alpha.max(ends.fit)
+            || soft(self.witness(eval, &[span([from, to])]))?.is_some()
+        {
+            return Ok(None);
+        }
+        let [near, far] = if from < to { [low, high] } else { [high, low] };
+        let pieces: Vec<Span<'ir>> = [[from, near], [far, to]]
+            .into_iter()
+            .filter(|[start, end]| start != end)
+            .map(span)
+            .collect();
+        Ok(soft(self.witness(eval, &pieces))?.map(|_| pieces))
+    }
+
     fn recover(
         &self,
         eval: &Eval<'_, '_>,
@@ -409,9 +456,13 @@ impl<'ir> UseFrame<'_, 'ir> {
         if let Some([low, high]) = candidates.last().map(|candidate| candidate.range) {
             seeds.push(low.midpoint(high));
         }
-        if seeds.is_empty() {
-            seeds.push(0.0);
-        }
+        seeds.extend(search_seeds(
+            eval.ctx,
+            &self.owners.index,
+            &self.surface.id,
+            &self.surface.geometry,
+            template.geometry,
+        )?);
         let start = self.solve(eval, template, self.start, &seeds)?;
         let end = self.solve(eval, template, self.end, &seeds)?;
         Ok(match (start, end) {
@@ -431,8 +482,12 @@ impl<'ir> UseFrame<'_, 'ir> {
         target: Point3,
         seeds: &[f64],
     ) -> Measure<Option<f64>> {
+        let axis = template
+            .geometry
+            .parameter_domain(eval.ctx)?
+            .map_or(FootAxis::Free, |domain| FootAxis::Within(domain.into()));
         let search = FootSearch {
-            axes: [FootAxis::Free],
+            axes: [axis],
             steps: MAX_PCURVE_RECOVERY_STEPS,
             trials: PCURVE_RECOVERY_TRIALS,
             reach: 0.0,

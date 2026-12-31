@@ -10,9 +10,11 @@
 //! parameter, then the domain of a spline, and otherwise the pcurve parameters
 //! of the vertices' surface parameters. Of the arcs of a harmonic pcurve
 //! between those parameters, the use takes the arc whose middle lies nearest
-//! the middle of the edge curve. A line on a B-spline surface whose vertex
-//! surface parameters reach no interval takes the line parameters whose surface
-//! points lie nearest the vertices inside the knot rectangle.
+//! the middle of the edge curve. Where the vertices' surface parameters reach
+//! no interval, a pcurve with a domain, or a line on a B-spline surface inside
+//! the knot rectangle, takes the parameters whose surface points lie nearest
+//! the vertices: a sampled search reads no surface inverse, which can take
+//! another preimage of a point or stop at a singular Jacobian.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
@@ -173,87 +175,19 @@ impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
         else {
             return Ok(None);
         };
-        let allowance = self
-            .allowance(edge, [start_tolerance, end_tolerance])
-            .max(fit_tolerance(pcurve));
-        let reaches = |interval: [f64; 2]| -> Result<bool, ResourceLimit> {
-            let (Some(first), Some(second)) = (
-                self.surface_point(surface, &pcurve.geometry, interval[0])?,
-                self.surface_point(surface, &pcurve.geometry, interval[1])?,
-            ) else {
-                return Ok(false);
-            };
-            Ok(EndMisses::new([first, second], [start, end])
-                .within(allowance)
-                .is_some())
-        };
-        let domain = finite_domain(&pcurve.geometry);
         let of_edge = match &edge.carrier {
             EdgeCarrier::Bounded(_, interval) => Some(interval.endpoints()),
             _ => None,
         };
-        let of_edge = match (of_edge, domain) {
-            (Some([first, last]), Some([low, high])) => Some([first.max(low), last.min(high)]),
-            (of_edge, _) => of_edge,
-        };
-        for interval in [of_edge, domain].into_iter().flatten() {
-            if interval[0] < interval[1] && reaches(interval)? {
-                return Ok(Some(interval));
-            }
-        }
-        if domain.is_some() {
-            return Ok(None);
-        }
-        let mut candidates = Vec::new();
-        if let (Some(first), Some(second)) = (
-            self.vertex_parameter(&surface.geometry, &pcurve.geometry, start)?,
-            self.vertex_parameter(&surface.geometry, &pcurve.geometry, end)?,
-        ) {
-            if matches!(pcurve.geometry, PcurveGeometry::Line(_)) {
-                candidates.extend(ascending([first, second]));
-            } else {
-                let low = first.min(second);
-                let high = first.max(second);
-                if low == high {
-                    candidates.push([low, low + TAU]);
-                } else {
-                    candidates.extend([[low, high], [high, low + TAU]]);
-                }
-            }
-        }
-        let mut reached = Vec::with_capacity(candidates.len());
-        for interval in candidates {
-            if reaches(interval)? {
-                reached.push(interval);
-            }
-        }
-        if reached.is_empty() {
-            if let (Some(first), Some(second)) = (
-                self.line_parameter_on_nurbs(surface, &pcurve.geometry, start)?,
-                self.line_parameter_on_nurbs(surface, &pcurve.geometry, end)?,
-            ) {
-                if let Some(interval) = ascending([first, second]) {
-                    if reaches(interval)? {
-                        reached.push(interval);
-                    }
-                }
-            }
-        }
-        let middle = self.edge_middle(edge)?;
-        let mut best: Option<([f64; 2], f64)> = None;
-        for interval in reached {
-            let distance = match (
-                middle,
-                self.surface_point(surface, &pcurve.geometry, 0.5 * (interval[0] + interval[1]))?,
-            ) {
-                (Some(middle), Some(point)) => Point3::distance(middle, point),
-                _ => 0.0,
-            };
-            if best.is_none_or(|(_, nearest)| distance < nearest) {
-                best = Some((interval, distance));
-            }
-        }
-        Ok(best.map(|(interval, _)| interval))
+        interval_reaching(
+            self.admission,
+            surface,
+            pcurve,
+            [start, end],
+            self.allowance(edge, [start_tolerance, end_tolerance]),
+            of_edge,
+            self.edge_middle(edge)?,
+        )
     }
 
     /// The sense in which `coedge` runs along `pcurve` over the ascending
@@ -295,7 +229,8 @@ impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
         ) else {
             return Ok(None);
         };
-        let image = |pcurve: &Pcurve, at: f64| self.surface_point(surface, &pcurve.geometry, at);
+        let image =
+            |pcurve: &Pcurve, at: f64| surface_point(self.admission, surface, &pcurve.geometry, at);
         let mut by_ends = None;
         if let Some(ends) = edge.ends.as_ref().filter(|ends| ends.start != ends.end) {
             let (Some((start, at_start)), Some((end, at_end)), Some(first), Some(last)) = (
@@ -358,8 +293,8 @@ impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
             return Ok(None);
         };
         let (Some(first), Some(second), Some(start), Some(end)) = (
-            self.surface_point(surface, &pcurve.geometry, interval[0])?,
-            self.surface_point(surface, &pcurve.geometry, interval[1])?,
+            surface_point(self.admission, surface, &pcurve.geometry, interval[0])?,
+            surface_point(self.admission, surface, &pcurve.geometry, interval[1])?,
             self.edge_point(edge, 0.0)?,
             self.edge_point(edge, 1.0)?,
         ) else {
@@ -403,170 +338,248 @@ impl<'a, 'ctx, 'arena> UseIntervals<'a, 'ctx, 'arena> {
     fn vertex(&self, id: &VertexId) -> Option<(Point3, Option<f64>)> {
         self.index.vertex_position(id.as_str()).copied()
     }
+}
 
-    fn surface_point(
-        &self,
-        surface: &Surface,
-        geometry: &PcurveGeometry,
-        parameter: f64,
-    ) -> Result<Option<Point3>, ResourceLimit> {
-        let Some(uv) = finite_or_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
-            self.admission,
-            geometry,
-            parameter,
-        ))?
-        else {
-            return Ok(None);
-        };
-        let uv = uv.get();
-        Ok(finite_or_refusal(cadmpeg_ir::eval::decode::surface_point(
-            self.admission,
-            &surface.geometry,
-            uv.u,
-            uv.v,
-        ))?
-        .map(cadmpeg_ir::scalar::FinitePoint3::get))
-    }
-
-    fn vertex_parameter(
-        &self,
-        surface: &SurfaceGeometry,
-        geometry: &PcurveGeometry,
-        point: Point3,
-    ) -> Result<Option<f64>, ResourceLimit> {
-        let uv = match surface {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
-                cadmpeg_ir::eval::nurbs_surface_parameter_and_point_near_point(
-                    self.admission,
-                    nurbs,
-                    point,
-                    None,
-                )
-                .map(|found| found.map(|(uv, _)| uv))?
-            }
-            _ => cadmpeg_ir::eval::analytic_surface_parameters(surface, point),
-        };
-        let Some(uv) = uv else {
-            return Ok(None);
-        };
-        let uv = uv.get();
-        let parameter = match geometry {
-            PcurveGeometry::Line(line) => {
-                let origin = line.origin().as_raw();
-                let direction = line.direction().as_raw();
-                let length = direction.u * direction.u + direction.v * direction.v;
-                let [lifts_u, lifts_v] = angular_parameters(surface).map(|angular| {
-                    if angular {
-                        &PERIOD_LIFTS[..]
-                    } else {
-                        &PERIOD_LIFTS[..1]
-                    }
-                });
-                let mut nearest: Option<(f64, f64)> = None;
-                for lift_u in lifts_u {
-                    for lift_v in lifts_v {
-                        let offset = [uv.u + lift_u - origin.u, uv.v + lift_v - origin.v];
-                        let parameter =
-                            (offset[0] * direction.u + offset[1] * direction.v) / length;
-                        let across = (offset[0] * direction.v - offset[1] * direction.u).abs()
-                            / length.sqrt();
-                        if nearest.is_none_or(|(_, distance)| {
-                            distance > EPS_LINE_PARAMETER_ACROSS && across < distance
-                        }) {
-                            nearest = Some((parameter, across));
-                        }
-                    }
-                }
-                nearest.map(|(parameter, _)| parameter)
-            }
-            harmonic => harmonic.harmonic_axes().map(|[center, cosine, sine]| {
-                let offset = [uv.u - center.u, uv.v - center.v];
-                let determinant = cosine.u * sine.v - sine.u * cosine.v;
-                let cos = (offset[0] * sine.v - sine.u * offset[1]) / determinant;
-                let sin = (cosine.u * offset[1] - offset[0] * cosine.v) / determinant;
-                sin.portable_atan2(cos)
-            }),
-        };
-        Ok(parameter.filter(|parameter| parameter.is_finite()))
-    }
-
-    /// The parameter of the line pcurve `geometry` inside the knot rectangle of
-    /// the B-spline `surface` whose surface point lies nearest `point`. The search
-    /// samples the line and refines the nearest sample by golden-section search,
-    /// so it reads no surface inverse, which can take another preimage of the
-    /// point or stop at a singular Jacobian. `None` for another pair of
-    /// geometries or a line that misses the rectangle.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ResourceLimit`] when an evaluation refuses to continue.
-    fn line_parameter_on_nurbs(
-        &self,
-        surface: &Surface,
-        geometry: &PcurveGeometry,
-        point: Point3,
-    ) -> Result<Option<f64>, ResourceLimit> {
-        let (
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
-            PcurveGeometry::Line(line),
-        ) = (&surface.geometry, geometry)
-        else {
-            return Ok(None);
-        };
-        let knot_domain = |knots: &[f64], degree: u32, count: usize| {
-            let degree = usize::try_from(degree).ok()?;
-            Some([*knots.get(degree)?, *knots.get(count)?])
-        };
-        let (Some(u_domain), Some(v_domain)) = (
-            knot_domain(
-                nurbs.u_knots().as_slice(),
-                nurbs.u_degree(),
-                nurbs.u_count(),
-            ),
-            knot_domain(
-                nurbs.v_knots().as_slice(),
-                nurbs.v_degree(),
-                nurbs.v_count(),
-            ),
+/// The ascending interval over which `pcurve` reaches `ends` through `surface`
+/// within `allowance` or its own fit tolerance, as the module states. The
+/// interval `of_edge` is the one of an edge curve whose parameter the pcurve
+/// may share, and `middle` the middle of that curve. `None` when no interval
+/// reaches the ends.
+///
+/// # Errors
+///
+/// Returns [`ResourceLimit`] when an evaluation refuses to continue.
+pub(crate) fn interval_reaching(
+    admission: EvaluationAdmission<'_, '_>,
+    surface: &Surface,
+    pcurve: &Pcurve,
+    [start, end]: [Point3; 2],
+    allowance: f64,
+    of_edge: Option<[f64; 2]>,
+    middle: Option<Point3>,
+) -> Result<Option<[f64; 2]>, ResourceLimit> {
+    let geometry = &pcurve.geometry;
+    let allowance = allowance.max(fit_tolerance(pcurve));
+    let reaches = |interval: [f64; 2]| -> Result<bool, ResourceLimit> {
+        let (Some(first), Some(second)) = (
+            surface_point(admission, surface, geometry, interval[0])?,
+            surface_point(admission, surface, geometry, interval[1])?,
         ) else {
-            return Ok(None);
+            return Ok(false);
         };
-        let origin = line.origin().as_raw();
-        let direction = line.direction().as_raw();
-        let mut span = [f64::NEG_INFINITY, f64::INFINITY];
-        for (start, step, [low, high]) in [
-            (origin.u, direction.u, u_domain),
-            (origin.v, direction.v, v_domain),
-        ] {
-            if step == 0.0 {
-                if !(low..=high).contains(&start) {
-                    return Ok(None);
-                }
-                continue;
-            }
-            let ends = [(low - start) / step, (high - start) / step];
-            span = [
-                span[0].max(ends[0].min(ends[1])),
-                span[1].min(ends[0].max(ends[1])),
-            ];
+        Ok(EndMisses::new([first, second], [start, end])
+            .within(allowance)
+            .is_some())
+    };
+    let domain = finite_domain(geometry);
+    let of_edge = match (of_edge, domain) {
+        (Some([first, last]), Some([low, high])) => Some([first.max(low), last.min(high)]),
+        (of_edge, _) => of_edge,
+    };
+    for interval in [of_edge, domain].into_iter().flatten() {
+        if interval[0] < interval[1] && reaches(interval)? {
+            return Ok(Some(interval));
         }
-        if !(span[0].is_finite() && span[1].is_finite() && span[0] < span[1]) {
-            return Ok(None);
-        }
-        let distance = |parameter: f64| -> Result<f64, ResourceLimit> {
-            Ok(self
-                .surface_point(surface, geometry, parameter)?
-                .map_or(f64::INFINITY, |at| Point3::distance(at, point)))
-        };
-        let nearest = minimum::sampled(
-            span,
-            LINE_VERTEX_SAMPLES,
-            LINE_VERTEX_REFINEMENTS,
-            f64::NEG_INFINITY,
-            distance,
-        )?;
-        Ok(nearest.map(|nearest| nearest.parameter))
     }
+    let mut candidates = Vec::new();
+    if let (Some(first), Some(second)) = (
+        vertex_parameter(admission, &surface.geometry, geometry, start)?,
+        vertex_parameter(admission, &surface.geometry, geometry, end)?,
+    ) {
+        if matches!(geometry, PcurveGeometry::Line(_)) {
+            candidates.extend(ascending([first, second]));
+        } else {
+            let low = first.min(second);
+            let high = first.max(second);
+            if low == high {
+                candidates.push([low, low + TAU]);
+            } else {
+                candidates.extend([[low, high], [high, low + TAU]]);
+            }
+        }
+    }
+    let mut reached = Vec::with_capacity(candidates.len());
+    for interval in candidates {
+        if reaches(interval)? {
+            reached.push(interval);
+        }
+    }
+    if reached.is_empty() {
+        if let Some(span) = domain.or_else(|| line_span_on_nurbs(surface, geometry)) {
+            let nearest = |point: Point3| -> Result<Option<f64>, ResourceLimit> {
+                let distance = |parameter: f64| -> Result<f64, ResourceLimit> {
+                    Ok(surface_point(admission, surface, geometry, parameter)?
+                        .map_or(f64::INFINITY, |at| Point3::distance(at, point)))
+                };
+                Ok(minimum::sampled(
+                    span,
+                    VERTEX_SAMPLES,
+                    VERTEX_REFINEMENTS,
+                    f64::NEG_INFINITY,
+                    distance,
+                )?
+                .map(|nearest| nearest.parameter))
+            };
+            if let (Some(first), Some(second)) = (nearest(start)?, nearest(end)?) {
+                if let Some(interval) = ascending([first, second]) {
+                    if reaches(interval)? {
+                        reached.push(interval);
+                    }
+                }
+            }
+        }
+    }
+    let mut best: Option<([f64; 2], f64)> = None;
+    for interval in reached {
+        let distance = match (
+            middle,
+            surface_point(
+                admission,
+                surface,
+                geometry,
+                0.5 * (interval[0] + interval[1]),
+            )?,
+        ) {
+            (Some(middle), Some(point)) => Point3::distance(middle, point),
+            _ => 0.0,
+        };
+        if best.is_none_or(|(_, nearest)| distance < nearest) {
+            best = Some((interval, distance));
+        }
+    }
+    Ok(best.map(|(interval, _)| interval))
+}
+
+fn surface_point(
+    admission: EvaluationAdmission<'_, '_>,
+    surface: &Surface,
+    geometry: &PcurveGeometry,
+    parameter: f64,
+) -> Result<Option<Point3>, ResourceLimit> {
+    let Some(uv) = finite_or_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
+        admission, geometry, parameter,
+    ))?
+    else {
+        return Ok(None);
+    };
+    let uv = uv.get();
+    Ok(finite_or_refusal(cadmpeg_ir::eval::decode::surface_point(
+        admission,
+        &surface.geometry,
+        uv.u,
+        uv.v,
+    ))?
+    .map(cadmpeg_ir::scalar::FinitePoint3::get))
+}
+
+fn vertex_parameter(
+    admission: EvaluationAdmission<'_, '_>,
+    surface: &SurfaceGeometry,
+    geometry: &PcurveGeometry,
+    point: Point3,
+) -> Result<Option<f64>, ResourceLimit> {
+    let uv = match surface {
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
+            cadmpeg_ir::eval::nurbs_surface_parameter_and_point_near_point(
+                admission, nurbs, point, None,
+            )
+            .map(|found| found.map(|(uv, _)| uv))?
+        }
+        _ => cadmpeg_ir::eval::analytic_surface_parameters(surface, point),
+    };
+    let Some(uv) = uv else {
+        return Ok(None);
+    };
+    let uv = uv.get();
+    let parameter = match geometry {
+        PcurveGeometry::Line(line) => {
+            let origin = line.origin().as_raw();
+            let direction = line.direction().as_raw();
+            let length = direction.u * direction.u + direction.v * direction.v;
+            let [lifts_u, lifts_v] = angular_parameters(surface).map(|angular| {
+                if angular {
+                    &PERIOD_LIFTS[..]
+                } else {
+                    &PERIOD_LIFTS[..1]
+                }
+            });
+            let mut nearest: Option<(f64, f64)> = None;
+            for lift_u in lifts_u {
+                for lift_v in lifts_v {
+                    let offset = [uv.u + lift_u - origin.u, uv.v + lift_v - origin.v];
+                    let parameter = (offset[0] * direction.u + offset[1] * direction.v) / length;
+                    let across =
+                        (offset[0] * direction.v - offset[1] * direction.u).abs() / length.sqrt();
+                    if nearest.is_none_or(|(_, distance)| {
+                        distance > EPS_LINE_PARAMETER_ACROSS && across < distance
+                    }) {
+                        nearest = Some((parameter, across));
+                    }
+                }
+            }
+            nearest.map(|(parameter, _)| parameter)
+        }
+        harmonic => harmonic.harmonic_axes().map(|[center, cosine, sine]| {
+            let offset = [uv.u - center.u, uv.v - center.v];
+            let determinant = cosine.u * sine.v - sine.u * cosine.v;
+            let cos = (offset[0] * sine.v - sine.u * offset[1]) / determinant;
+            let sin = (cosine.u * offset[1] - offset[0] * cosine.v) / determinant;
+            sin.portable_atan2(cos)
+        }),
+    };
+    Ok(parameter.filter(|parameter| parameter.is_finite()))
+}
+
+/// The parameters of the line pcurve `geometry` inside the knot rectangle of
+/// the B-spline `surface`. `None` for another pair of geometries or a line that
+/// misses the rectangle.
+fn line_span_on_nurbs(surface: &Surface, geometry: &PcurveGeometry) -> Option<[f64; 2]> {
+    let (SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)), PcurveGeometry::Line(line)) =
+        (&surface.geometry, geometry)
+    else {
+        return None;
+    };
+    let knot_domain = |knots: &[f64], degree: u32, count: usize| {
+        let degree = usize::try_from(degree).ok()?;
+        Some([*knots.get(degree)?, *knots.get(count)?])
+    };
+    let (Some(u_domain), Some(v_domain)) = (
+        knot_domain(
+            nurbs.u_knots().as_slice(),
+            nurbs.u_degree(),
+            nurbs.u_count(),
+        ),
+        knot_domain(
+            nurbs.v_knots().as_slice(),
+            nurbs.v_degree(),
+            nurbs.v_count(),
+        ),
+    ) else {
+        return None;
+    };
+    let origin = line.origin().as_raw();
+    let direction = line.direction().as_raw();
+    let mut span = [f64::NEG_INFINITY, f64::INFINITY];
+    for (start, step, [low, high]) in [
+        (origin.u, direction.u, u_domain),
+        (origin.v, direction.v, v_domain),
+    ] {
+        if step == 0.0 {
+            if !(low..=high).contains(&start) {
+                return None;
+            }
+            continue;
+        }
+        let ends = [(low - start) / step, (high - start) / step];
+        span = [
+            span[0].max(ends[0].min(ends[1])),
+            span[1].min(ends[0].max(ends[1])),
+        ];
+    }
+    if !(span[0].is_finite() && span[1].is_finite() && span[0] < span[1]) {
+        return None;
+    }
+    Some(span)
 }
 
 fn along_coedge(along_edge: Sense, coedge: &Coedge) -> Sense {
@@ -606,9 +619,9 @@ fn doubled_area(
     Ok(Some(area))
 }
 
-const LINE_VERTEX_SAMPLES: u32 = 64;
+const VERTEX_SAMPLES: u32 = 64;
 
-const LINE_VERTEX_REFINEMENTS: u32 = 96;
+const VERTEX_REFINEMENTS: u32 = 96;
 
 fn angular_parameters(surface: &SurfaceGeometry) -> [bool; 2] {
     match surface.solved() {

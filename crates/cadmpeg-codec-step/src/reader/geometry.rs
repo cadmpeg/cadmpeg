@@ -55,7 +55,6 @@ use crate::parse::{Exchange, RawRecord, Value};
 use super::claims::Claims;
 use super::index::{CarrierIndex, CurveIndex, PointIndex, SurfaceIndex};
 use super::placement2::{direction2_of, pair2, resolve_placement2};
-use super::topology::pcurve_has_angular_parameterization;
 use super::{opaque_record_id, StageOutcome};
 
 mod units;
@@ -5169,7 +5168,7 @@ fn decode_pcurve_geometry(
                     let (basis, basis_records) = geometry_or_none!(decode_pcurve_geometry(
                         basis_id, exchange, sources, losses, active, ctx,
                     )?);
-                    let scale = if pcurve_has_angular_parameterization(&basis) {
+                    let scale = if basis.has_angular_parameterization() {
                         angle_scale
                     } else {
                         1.0

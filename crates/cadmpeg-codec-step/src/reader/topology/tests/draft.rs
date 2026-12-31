@@ -16,13 +16,13 @@ use std::io::Cursor;
 
 use crate::loss::StepLossCode;
 use crate::reader::topology::{
-    drop_committed_surfaces, pcurve_selection_seeds, pcurve_surface_closest,
-    PCURVE_LOCUS_SAMPLE_COUNT,
+    drop_committed_surfaces, pcurve_surface_closest, PCURVE_LOCUS_SAMPLE_COUNT,
 };
 use crate::test_support::assert_valid;
 use crate::test_support::exchange::{decode_patched, decode_source};
 use crate::test_support::has_loss;
 use cadmpeg_ir::eval::model_surface_point_by_id;
+use cadmpeg_ir::eval::pcurve_interval::search_seeds;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::units::COINCIDENCE_TOLERANCE;
 
@@ -119,7 +119,7 @@ fn bounded_pcurve_search_can_miss_an_unsampled_exact_point() {
     let policy = DecodePolicy::service();
     let (ctx, _) =
         DecodeContext::from_root_bytes(b"", &arena, &policy).expect("empty root fits policy");
-    let seeds = pcurve_selection_seeds(&index, &surface_id, &pcurve, &surface_geometry, &ctx)
+    let seeds = search_seeds(&ctx, &index, &surface_id, &surface_geometry, &pcurve)
         .expect("seed collection fits policy");
     assert_eq!(seeds, vec![0.0]);
     let bounded = pcurve_surface_closest(&ctx, &index, &surface_id, &pcurve, target, &seeds)

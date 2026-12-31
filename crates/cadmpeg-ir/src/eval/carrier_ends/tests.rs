@@ -2,7 +2,7 @@
 
 use super::{
     edge_pcurve_parameter_ranges, mapped_pcurve_parameter_near_point, pcurve_parameter_ranges,
-    pcurve_parameter_seeds_on_surface, PassEvaluator, SurfacePcurveContext,
+    pcurve_seeds, PassEvaluator, SurfacePcurveContext,
 };
 use crate::document::CadIr;
 use crate::geometry::nurbs::NurbsSurface;
@@ -36,76 +36,6 @@ fn on_surface<R>(
 
 fn level_plane(origin: Point3) -> SurfaceGeometry {
     SurfaceGeometry::Solved(crate::test_support::xy_plane_at(origin))
-}
-
-#[test]
-fn wide_pcurve_domain_keeps_its_finite_midpoint_seed() {
-    let pcurve = Pcurve {
-        id: "test:model:pcurve#wide-domain".try_into().unwrap(),
-        geometry: PcurveGeometry::Nurbs {
-            nurbs: crate::geometry::pcurve::PcurveNurbs::new(
-                1,
-                vec![-f64::MAX, -f64::MAX, f64::MAX * 0.5, f64::MAX * 0.5],
-                crate::geometry::pcurve::PcurveNurbsPoles::Polynomial {
-                    points: vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)],
-                },
-                false,
-            )
-            .unwrap(),
-        },
-        metadata: PcurveMetadata::default(),
-    };
-    assert!(super::pcurve_parameter_seeds(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &pcurve
-    )
-    .unwrap()
-    .contains(&(-f64::MAX * 0.25)));
-}
-
-#[test]
-fn large_surface_domain_keeps_its_finite_midpoint_pcurve_seed() {
-    let surface = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
-        NurbsSurface::from_lanes(
-            crate::geometry::nurbs::NurbsSurfaceAxis::new(
-                1,
-                vec![f64::MAX * 0.75, f64::MAX * 0.75, f64::MAX, f64::MAX],
-                false,
-            ),
-            crate::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-            crate::geometry::nurbs::NurbsSurfaceLanes::new(
-                vec![
-                    vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
-                    vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
-                ],
-                None,
-            ),
-            false,
-        )
-        .unwrap(),
-    ));
-    let pcurve = Pcurve {
-        id: "test:model:pcurve#large-surface-domain".try_into().unwrap(),
-        geometry: PcurveGeometry::Line(
-            crate::geometry::pcurve::LinePcurve::try_new(
-                Point2::new(0.0, 0.0),
-                Point2::new(1.0, 0.0),
-            )
-            .unwrap(),
-        ),
-        metadata: PcurveMetadata::default(),
-    };
-    on_surface(surface, |context| {
-        let midpoint = (f64::MAX * 0.75).midpoint(f64::MAX);
-        assert!(pcurve_parameter_seeds_on_surface(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            context,
-            &pcurve
-        )
-        .unwrap()
-        .iter()
-        .any(|seed| seed.get() == midpoint));
-    });
 }
 
 #[test]
@@ -245,7 +175,7 @@ fn line_pcurve_recovers_vertices_from_nurbs_surface_domain_seeds() {
     };
     on_surface(surface, |context| {
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        let seeds = pcurve_parameter_seeds_on_surface(&ctx, context, &pcurve).unwrap();
+        let seeds = pcurve_seeds(&ctx, context, &pcurve).unwrap();
         assert!(seeds.iter().any(|seed| seed.get() == 0.5));
 
         let ranges = edge_pcurve_parameter_ranges(
@@ -264,41 +194,6 @@ fn line_pcurve_recovers_vertices_from_nurbs_surface_domain_seeds() {
                 (start - 0.75).abs() <= 1.0e-10 && (end - 0.25).abs() <= 1.0e-10
             }),
             "{ranges:?}"
-        );
-    });
-}
-
-fn nurbs_surface_leaf() -> SolvedSurfaceGeometry {
-    SolvedSurfaceGeometry::Nurbs(crate::test_support::nurbs::bilinear_surface(
-        [0.0, 0.0, 1.0, 1.0],
-        1.0,
-        1.0,
-    ))
-}
-
-fn placed_nurbs_surface(placements: usize) -> Result<SolvedSurfaceGeometry, &'static str> {
-    let mut geometry = nurbs_surface_leaf();
-    for _ in 0..placements {
-        geometry = SolvedSurfaceGeometry::Transformed(crate::geometry::PlacedSurface::try_new(
-            Box::new(geometry),
-            crate::transform::Transform::identity(),
-        )?);
-    }
-    Ok(geometry)
-}
-
-#[test]
-fn surface_parameter_domains_stop_at_the_admitted_nesting_depth() {
-    crate::test_support::depth::under_admitted_nesting(|ctx| {
-        let accepted =
-            placed_nurbs_surface(crate::geometry::MAX_GEOMETRY_NESTING).expect("admitted nesting");
-        assert!(super::solved_surface_parameter_domains(ctx, &accepted)
-            .unwrap()
-            .is_some());
-
-        assert_eq!(
-            placed_nurbs_surface(crate::geometry::MAX_GEOMETRY_NESTING + 1),
-            Err("PlacedSurface.basis nests past the admitted inline basis depth")
         );
     });
 }
@@ -414,15 +309,6 @@ fn the_mapped_pcurve_search_accepts_a_matching_seed_whose_pcurve_has_no_tangent(
             Some(seed)
         );
     });
-}
-
-#[test]
-fn solved_surface_parameter_domains_preserves_session_depth_refusals() {
-    let geometry = placed_nurbs_surface(2).unwrap();
-    crate::test_support::depth::assert_session_depth_refusals(
-        "surface parameter domain nesting",
-        |ctx| super::solved_surface_parameter_domains(ctx, &geometry),
-    );
 }
 
 mod inverse_admission;

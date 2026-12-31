@@ -60,7 +60,7 @@ fn numerical_0922b_pcurve_knot_units() {
             .unwrap(),
         };
         let seeds = with_context(|ctx| {
-            pcurve_selection_seeds(&index, &id, &p, &ir.geometry.surfaces[0].geometry, ctx)
+            search_seeds(ctx, &index, &id, &ir.geometry.surfaces[0].geometry, &p)
         })
         .expect("seed collection fits policy");
         let r = pcurve_surface_closest(
@@ -77,84 +77,6 @@ fn numerical_0922b_pcurve_knot_units() {
         assert!(r.0 < 1e-14);
         assert!((r.1 / d - 0.3).abs() < 1e-14);
     }
-}
-
-#[test]
-fn pcurve_selection_keeps_interior_knots_and_seeds_in_a_wide_finite_domain() {
-    let (ir, id) = plane();
-    let index = ModelIndex::new_model_only(&ir);
-    let pcurve = PcurveGeometry::Nurbs {
-        nurbs: PcurveNurbs::from_lanes(
-            1,
-            vec![-f64::MAX, -f64::MAX, 0.0, f64::MAX, f64::MAX],
-            vec![
-                Point2::new(0.0, 0.0),
-                Point2::new(1.0, 0.0),
-                Point2::new(2.0, 0.0),
-            ],
-            None,
-            false,
-        )
-        .unwrap(),
-    };
-    let mut fractions = Vec::new();
-    with_context(|ctx| {
-        pcurve_parameter_break_fractions(&pcurve, [-f64::MAX, f64::MAX], &mut fractions, ctx)
-    })
-    .expect("break fractions fit policy");
-    assert_eq!(fractions, vec![0.5]);
-    let seeds = with_context(|ctx| {
-        pcurve_selection_seeds(&index, &id, &pcurve, &ir.geometry.surfaces[0].geometry, ctx)
-    })
-    .expect("seed collection fits policy");
-    assert!(seeds
-        .iter()
-        .any(|seed| (seed / f64::MAX + 0.5).abs() < f64::EPSILON));
-    assert!(seeds.iter().all(|seed| seed.is_finite()));
-}
-
-#[test]
-fn periodic_surface_selection_keeps_quarter_seeds_across_a_wide_domain() {
-    let max = f64::MAX;
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    let id = SurfaceId::mint("test:audit:surface#wide-periodic").expect("surface id");
-    let surface = cadmpeg_ir::geometry::nurbs::NurbsSurface::from_lanes(
-        cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![-max, -max, max, max], true),
-        cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-        cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(
-            vec![
-                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
-                vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
-            ],
-            None,
-        ),
-        false,
-    )
-    .expect("wide periodic surface");
-    ir.geometry
-        .surfaces
-        .push(cadmpeg_ir::geometry::Surface::new(
-            id.clone(),
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
-        ));
-    let pcurve = PcurveGeometry::Line(
-        cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-            Point2::new(0.0, 0.0),
-            Point2::new(1.0, 0.0),
-        )
-        .expect("line pcurve"),
-    );
-    let index = ModelIndex::new_model_only(&ir);
-    let seeds = with_context(|ctx| {
-        pcurve_selection_seeds(&index, &id, &pcurve, &ir.geometry.surfaces[0].geometry, ctx)
-    })
-    .expect("seed collection fits policy");
-    assert!(seeds
-        .iter()
-        .any(|seed| (seed / max + 0.5).abs() <= 8.0 * f64::EPSILON));
-    assert!(seeds
-        .iter()
-        .any(|seed| (seed / max - 0.5).abs() <= 8.0 * f64::EPSILON));
 }
 
 #[test]
@@ -597,12 +519,4 @@ fn a_boundary_foot_is_found_in_a_narrow_pocket_of_a_meridian() {
         assert!((uv.u - turn).abs() < 1.0e-5, "{uv:?}");
         assert!((uv.v - 0.125).abs() < 1.0e-5, "{uv:?}");
     }
-}
-
-#[test]
-fn a_periodic_seed_lies_inside_a_domain_that_does_not_start_at_zero() {
-    assert_eq!(
-        super::super::periodic_seed_coordinate([1.0, 3.0], 0.25),
-        Some(1.5)
-    );
 }

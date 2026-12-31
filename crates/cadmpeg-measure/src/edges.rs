@@ -263,6 +263,7 @@ fn pcurve_trace<'a>(
     let [start, end] = coedge.sense.along([ends.start, ends.end]);
     let frame = UseFrame {
         owners,
+        surface,
         chart,
         alpha: ends.alpha,
         start,

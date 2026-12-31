@@ -1226,11 +1226,10 @@ fn newton_step_along(
 }
 
 /// The foot of `target` on `pcurve` lifted through a surface, from `seed`,
-/// within the parameter domain of the pcurve. The search is done within
-/// `reach` of the target.
+/// within the parameter domain of the pcurve. The search does not stop at a
+/// distance from the target that an allowance accepts.
 ///
-/// `point_at` and `partials_at` evaluate the surface. The partials are read
-/// only where the seed is not within reach.
+/// `point_at` and `partials_at` evaluate the surface.
 ///
 /// # Errors
 ///
@@ -1240,7 +1239,6 @@ pub fn pcurve_foot(
     pcurve: &PcurveGeometry,
     target: Point3,
     seed: FiniteReal,
-    reach: f64,
     point_at: impl Fn(FinitePoint2) -> Result<Option<FinitePoint3>, ResourceLimit>,
     partials_at: impl Fn(
         FinitePoint2,
@@ -1254,7 +1252,7 @@ pub fn pcurve_foot(
         axes: [axis],
         steps: 32,
         trials: 13,
-        reach,
+        reach: 0.0,
     };
     bounded_pcurve_foot(ctx, pcurve, &search, target, seed, point_at, partials_at)
 }
