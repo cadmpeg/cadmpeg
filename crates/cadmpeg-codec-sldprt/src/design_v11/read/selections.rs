@@ -31,7 +31,7 @@ use crate::resolved_features::side_generators::LaneTagClasses;
 use crate::resolved_features::stream_votes::StreamVotes;
 use crate::resolved_features::terminations::{compact_surface_selection_value, WalkedFace};
 use crate::sole;
-use crate::word::{is_class_token, CLASS_TAG_BIT};
+use crate::word::{class_tag_at, class_tag_before};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -1210,16 +1210,14 @@ fn post_stop_plane_face_markers(
             .filter(|&from| from >= start)
             .and_then(|from| payload.get(from..h))
             == Some(INLINE_FACE_REF);
-        let tag_before = h
-            .checked_sub(2)
-            .filter(|&at| at >= start)
-            .and_then(|at| cadmpeg_core::decode::View::u16_le_at(payload, at))
-            .filter(|&tag| is_class_token(tag));
+        let tag_before = class_tag_before(payload, h)
+            .filter(|&(_, at)| at >= start)
+            .map(|(index, _)| index);
         if !inline_face_ref && tag_before.is_none() {
             continue;
         }
         if let (Some(classes), Some(tag)) = (classes, tag_before) {
-            if let Some(known_name) = classes.get(&(tag & !CLASS_TAG_BIT)) {
+            if let Some(known_name) = u16::try_from(tag).ok().and_then(|tag| classes.get(&tag)) {
                 if known_name != "moFaceRef_c" {
                     continue;
                 }
@@ -1237,9 +1235,8 @@ fn post_stop_plane_face_markers(
                 )
         }) || classes.is_some_and(|classes| {
             (lookback_start..tag_end).any(|pos| {
-                cadmpeg_core::decode::View::u16_le_at(payload, pos)
-                    .filter(|&tag| is_class_token(tag))
-                    .and_then(|tag| classes.get(&(tag & !CLASS_TAG_BIT)))
+                class_tag_at(payload, pos)
+                    .and_then(|(index, _)| classes.get(&u16::try_from(index).ok()?))
                     .is_some_and(|name| {
                         matches!(name.as_str(), "moCompRefPlane_c" | "moFaceRefPlnData_c")
                     })
