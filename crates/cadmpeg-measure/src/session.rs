@@ -1292,22 +1292,17 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
                 "the decode transferred no geometry",
             ));
         }
-        caveats.extend(
-            edge_out
-                .iter()
-                .filter(|row| {
-                    row.curve()
-                        .as_deref()
-                        .is_some_and(|curve| self.owners.curve_cache_unbounded(curve))
-                })
-                .map(|row| {
-                    Caveat::new(
-                        CaveatCode::CurveCacheDeviationUnstated,
-                        Some(row.edge()),
-                        "the curve is a cache of a construction that states no deviation",
-                    )
-                }),
-        );
+        // Every edge, not the listed rows: a body's volume uses the curves too.
+        caveats.extend(self.input.ir.geometry.edges.iter().filter_map(|edge| {
+            let curve = edge.carrier.curve()?;
+            self.owners.curve_cache_unbounded(curve.as_str()).then(|| {
+                Caveat::new(
+                    CaveatCode::CurveCacheDeviationUnstated,
+                    Some(edge.id.as_str()),
+                    "the curve is a cache of a construction that states no deviation",
+                )
+            })
+        }));
         caveats.sort();
         let losses = if self.input.ir.scope().model {
             Vec::new()
