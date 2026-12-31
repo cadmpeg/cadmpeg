@@ -113,6 +113,15 @@ pub enum XtLoss {
         /// Record type name (`SWEPT_SURF` or `SPUN_SURF`).
         kind: &'static str,
     },
+    /// A surface or curve record whose support or basis reference is null.
+    CarrierReferenceNull {
+        /// Ordinal of the stream in the caller's stream list.
+        stream: usize,
+        /// Byte offset of the record in the inflated stream.
+        offset: usize,
+        /// Record type name.
+        kind: &'static str,
+    },
     /// A spun surface transfers as the full revolution about its profile.
     CarrierSpunFrameAssumed {
         /// Ordinal of the stream in the caller's stream list.
@@ -1051,6 +1060,7 @@ impl XtLoss {
             | Self::CarrierBlendSubtypeAssumed { stream, .. }
             | Self::CarrierSweptScaleAssumed { stream, .. }
             | Self::CarrierSurfaceProfileUnresolved { stream, .. }
+            | Self::CarrierReferenceNull { stream, .. }
             | Self::CarrierSpunFrameAssumed { stream, .. }
             | Self::CarrierMeshReceiveAssumed { stream, .. }
             | Self::CarrierMeshNotTransferred { stream, .. }
@@ -1147,6 +1157,11 @@ impl std::fmt::Display for XtLoss {
                 f,
                 "{kind} at stream byte {offset} references a profile curve that does not \
                  resolve; the surface is omitted"
+            ),
+            Self::CarrierReferenceNull { offset, kind, .. } => write!(
+                f,
+                "{kind} at stream byte {offset} states a null support or basis reference; \
+                 the record is not transferred"
             ),
             Self::CarrierSpunFrameAssumed {
                 offset,

@@ -279,10 +279,14 @@ pub(super) fn transfer(
                     NativeOption::Text(Dimension::Literal(text)),
                 );
             } else if !text.is_empty() {
-                losses.push(CreoLossCode::PmiRecordUnresolved.note(format!(
-                    "Dimension {}:{} has unread display text.",
-                    element.owner_type, element.owner
-                )));
+                losses.push(
+                    CreoLossCode::PmiRecordUnresolved
+                        .note(format!(
+                            "Dimension {}:{} has unread display text.",
+                            element.owner_type, element.owner
+                        ))
+                        .with_entity(record.as_str()),
+                );
             }
         }
         if quantity == PmiQuantity::Length {
@@ -382,7 +386,6 @@ pub(super) fn transfer(
         })
         .collect::<Vec<_>>();
     losses.extend(super::annotation_notes(
-        ir,
         CreoLossCode::PmiFirstAttributeAssumed,
         "The dimension uses the first value of conflicting attributes",
         &conflicting,
@@ -483,10 +486,14 @@ fn push_callouts(
             }
         }
         if unread {
-            losses.push(CreoLossCode::PmiAssociationsUnresolved.note(format!(
-                "Dimension {} has an unresolved displayed dimension reference.",
-                own.as_str()
-            )));
+            losses.push(
+                CreoLossCode::PmiAssociationsUnresolved
+                    .note(format!(
+                        "Dimension {} has an unresolved displayed dimension reference.",
+                        own.as_str()
+                    ))
+                    .with_entity(own.as_str()),
+            );
         }
         if semantics.len() == 1 {
             continue;

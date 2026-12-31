@@ -7,6 +7,7 @@ use cadmpeg_core::bytes::take_at;
 use std::collections::HashMap;
 
 use crate::loss::named_records::NamedRecords;
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_f3d_native::bytes::property_block::PropertyBlock;
 use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
 use cadmpeg_f3d_native::records::feature::scope::{
@@ -321,12 +322,6 @@ fn parse_constructed_plane_display_name(framed_bytes: &[u8], entity_id: u64) -> 
     })
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum WorkPlaneFeatureName {
-    Unique(Option<String>),
-    Conflict,
-}
-
 struct ConstructedPlaneEntity {
     entry_name: String,
     entity_id: u64,
@@ -493,23 +488,24 @@ fn decode_constructed_plane_entities(
     Ok(out)
 }
 
+/// The name that one plane entity states, where it states one.
+type StatedName = Option<String>;
+
+/// The display name of each plane scope, or `None` for a scope whose entities
+/// state different names.
 fn feature_names(
     entities: &[ConstructedPlaneEntity],
-) -> std::collections::BTreeMap<(String, u32), WorkPlaneFeatureName> {
+) -> std::collections::BTreeMap<(String, u32), Option<StatedName>> {
     let mut out = std::collections::BTreeMap::new();
     for entity in entities
         .iter()
         .filter(|entity| entity.version == WORK_PLANE_FEATURE_NAME_VERSION)
     {
-        let name = &entity.display_name;
-        out.entry((entity.entry_name.clone(), entity.scope_record_index))
-            .and_modify(|existing| match existing {
-                WorkPlaneFeatureName::Unique(prev) if prev != name => {
-                    *existing = WorkPlaneFeatureName::Conflict;
-                }
-                WorkPlaneFeatureName::Unique(_) | WorkPlaneFeatureName::Conflict => {}
-            })
-            .or_insert_with(|| WorkPlaneFeatureName::Unique(name.clone()));
+        insert_consistent(
+            &mut out,
+            (entity.entry_name.clone(), entity.scope_record_index),
+            entity.display_name.clone(),
+        );
     }
     out
 }
@@ -586,7 +582,7 @@ pub(crate) fn bind_constructed_planes(
         let Some(stream) = native_stream(&scope.id) else {
             continue;
         };
-        let mut matched: Option<&WorkPlaneFeatureName> = None;
+        let mut matched: Option<&Option<StatedName>> = None;
         for ((entry_name, feature_rec), candidate) in &decoded {
             if *feature_rec == scope.record_index
                 && cadmpeg_f3d_native::ids::native_scope_matches(stream, entry_name)
@@ -596,7 +592,7 @@ pub(crate) fn bind_constructed_planes(
             }
         }
         match matched {
-            Some(WorkPlaneFeatureName::Conflict) => {
+            Some(None) => {
                 scope.display_name = None;
                 losses.push(
                     crate::loss::F3dLossCode::WorkPlaneDisplayNameAmbiguous.note(format!(
@@ -605,7 +601,7 @@ pub(crate) fn bind_constructed_planes(
                     )),
                 );
             }
-            Some(WorkPlaneFeatureName::Unique(Some(name))) => {
+            Some(Some(Some(name))) => {
                 if let Some(label) = scope.label.as_ref() {
                     if label.value != *name {
                         scope.display_name = None;
@@ -620,7 +616,7 @@ pub(crate) fn bind_constructed_planes(
                 }
                 scope.display_name = Some(name.clone());
             }
-            Some(WorkPlaneFeatureName::Unique(None)) | None => {}
+            Some(Some(None)) | None => {}
         }
     }
     losses

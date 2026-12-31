@@ -90,7 +90,8 @@ const PROTOTYPES: &str = "Prototypes";
 const PROTOTYPE: &str = "Prototype";
 const LOOKS: &str = "Looks";
 const MATERIAL_BINDING_API: &str = "prepend apiSchemas = [\"MaterialBindingAPI\"]";
-pub(super) const MILLIMETRES_PER_METRE: f64 = 1000.0;
+pub(super) const MILLIMETRES_PER_METRE: f64 =
+    cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get();
 const UP_AXIS_OP: &str = "xformOp:rotateX:upAxis";
 const DEFAULT_UP_AXIS: UpAxis = UpAxis::Z;
 const GROUP_FAMILY: &str = "triangleGroup";
