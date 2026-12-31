@@ -763,6 +763,17 @@ fn native_namespace_retains_count_framed_owner_packet_and_face_node_relation() {
 }
 
 #[test]
+fn an_edge_run_with_its_senses_in_the_other_order_is_retained() {
+    let mut bytes = a5_native_edge_run_stream(6, 139, 142);
+    let identity = crate::test_support::test_a5a8::a5_native_edge_identity_stream(6, 139, 142);
+    let at = bytes.len() - identity.len();
+    bytes[at + 8] = 0x84;
+    bytes[at + 17] = 0x88;
+    let native = crate::native::CatiaNative::decode(&bytes);
+    assert_eq!(native.consolidated_edge_runs.len(), 1);
+}
+
+#[test]
 fn native_namespace_retains_consolidated_historical_edge_runs() {
     let bytes = a5_native_edge_run_stream(6, 139, 142);
     let native = crate::native::CatiaNative::decode(&bytes);

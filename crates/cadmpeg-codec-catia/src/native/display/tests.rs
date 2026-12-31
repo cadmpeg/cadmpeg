@@ -161,6 +161,12 @@ const ELEMENT_CATALOG: [&str; 7] = [
 ];
 
 fn element(value: Vec<u8>, group: &[Vec<u8>]) -> CatiaNative {
+    element_of("2DLine", value, group)
+}
+
+fn element_of(class: &str, value: Vec<u8>, group: &[Vec<u8>]) -> CatiaNative {
+    let mut catalog = ELEMENT_CATALOG;
+    catalog[4] = class;
     let mut values = vec![0x80];
     values.extend(u32::try_from(group.len()).expect("a group").to_le_bytes());
     values.extend(group.concat());
@@ -171,13 +177,25 @@ fn element(value: Vec<u8>, group: &[Vec<u8>]) -> CatiaNative {
         value,
         suffix: Vec::new(),
     };
-    CatiaNative::decode(&stream_with_value_block(&[line], &values, &ELEMENT_CATALOG))
+    CatiaNative::decode(&stream_with_value_block(&[line], &values, &catalog))
 }
 
 fn marks(octets: &[u8]) -> Vec<u8> {
     let count = 0x81 + u8::try_from(octets.len()).expect("a small count");
     let head = [0x39, 0x81, 0xe8, 0x20, 0x0a, 0x37, count, 0x81];
     [&head, octets, &[0xfe]].concat()
+}
+
+#[test]
+fn the_body_line_look_is_unchanged_only_for_its_edges() {
+    let native = element_of(
+        "MechanicalTool",
+        marks(&[0; 4]),
+        &[display_value(0x3a, &[0x18, 1, 2])],
+    );
+    let displays = BlockDisplay::all(&native);
+    let record = displays[0].record(2).expect("a group");
+    assert_eq!(record.unread, ["VPLine"]);
 }
 
 #[test]

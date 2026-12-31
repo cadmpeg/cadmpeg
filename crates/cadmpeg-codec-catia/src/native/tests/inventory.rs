@@ -10,7 +10,7 @@ use cadmpeg_test_support::wire;
 
 use crate::test_support::test_container::{
     grouped_surface_alias_stream, outer_container_catpart, outer_package_catpart, preview_stream,
-    sample_jpeg, summary_property_sets, surface_alias_stream,
+    sample_jpeg, standard_catpart_with_outer_body, summary_property_sets, surface_alias_stream,
 };
 use crate::test_support::test_object_graph::{
     catalog_stream, object_graph_from_records, object_graph_record, object_graph_stream,
@@ -57,6 +57,26 @@ fn decode_stores_preview_bytes_once_in_model_assets_and_metadata_in_native() {
     assert_eq!(attributes["preview_0_width"], "640");
     assert_eq!(attributes["preview_0_height"], "288");
     assert_eq!(attributes["preview_0_components"], "1");
+}
+
+#[test]
+fn a_value_block_with_a_refused_catalog_is_reported() {
+    let mut stream = value_block_stream(&[0x81]);
+    let count_at = stream.len() + 6;
+    stream.extend(catalog_stream(&[
+        "CATCatalogManager",
+        "catalogManager",
+        "catalogLinks",
+        "",
+    ]));
+    stream[count_at] += 1;
+    let decoded = crate::test_support::decode_catpart(standard_catpart_with_outer_body(stream));
+
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "source.value-block-catalog-unread"));
 }
 
 #[test]

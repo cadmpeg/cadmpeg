@@ -297,6 +297,20 @@ fn a_named_value_record_is_a_parameter_of_its_type() {
 }
 
 #[test]
+fn a_boolean_record_with_another_number_is_a_boolean_without_a_value() {
+    let mut run = Run::new(&[]);
+    run.value_head("Boolean", 15);
+    run.identity(1)
+        .text("name", "Closed")
+        .integer_value("Boolean", 0);
+    let decoded = decode(&run);
+    let closed = parameter(&decoded, "Closed");
+    assert_eq!((&closed.kind, &closed.value), (&ValueKind::Boolean, &None));
+    assert!(!has_loss(&decoded, "history.legacy-inline-quantity-unread"));
+    assert!(has_loss(&decoded, "history.parameter-value-unread"));
+}
+
+#[test]
 fn a_non_finite_inline_real_is_charged_as_unread() {
     let mut run = Run::new(&[]);
     run.identity(1).field_real("Depth", f64::NAN);
