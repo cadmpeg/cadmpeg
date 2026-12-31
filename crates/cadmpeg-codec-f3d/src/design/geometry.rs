@@ -3872,8 +3872,8 @@ fn sketch_arrangement_faces_with_nodes(
     let mut ends = Vec::with_capacity(split_pending.len());
     for (_, polyline, _) in &split_pending {
         ends.push([
-            nodes.weld(*geometric!(polyline.first())),
-            nodes.weld(*geometric!(polyline.last())),
+            nodes.push(*geometric!(polyline.first())),
+            nodes.push(*geometric!(polyline.last())),
         ]);
     }
     let joints = nodes.joints();

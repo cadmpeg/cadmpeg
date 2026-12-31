@@ -312,16 +312,14 @@ fn arrangement_nodes(
     tolerance: f64,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<PointGrid<Point2, 2>>, CodecError> {
-    let mut nodes = PointGrid::<_, 2>::new(tolerance);
+    let mut points = Vec::new();
     let mut curves = Vec::with_capacity(entities.len());
     for entity in entities {
         let Some(curve) = ArrangementCurveKind::of(entity) else {
             return Ok(None);
         };
         curves.push(curve);
-        for end in sketch_entity_endpoints(entity, ctx)?.into_iter().flatten() {
-            nodes.weld(end);
-        }
+        points.extend(sketch_entity_endpoints(entity, ctx)?.into_iter().flatten());
     }
     let mut met = Vec::new();
     for (index, left) in curves.iter().enumerate() {
@@ -335,12 +333,17 @@ fn arrangement_nodes(
             if !left.meet(right, tolerance, &mut met) {
                 return Ok(None);
             }
-            for point in met.drain(..) {
-                nodes.weld(point);
-            }
+            points.append(&mut met);
         }
     }
-    Ok(Some(nodes))
+    let joints = PointGrid::<_, 2>::of(tolerance, points.iter().copied()).joints();
+    let nodes = points
+        .into_iter()
+        .zip(joints)
+        .enumerate()
+        .filter(|(number, (_, joint))| number == joint)
+        .map(|(_, (point, _))| point);
+    Ok(Some(PointGrid::of(tolerance, nodes)))
 }
 
 fn has_coincident_twin(
