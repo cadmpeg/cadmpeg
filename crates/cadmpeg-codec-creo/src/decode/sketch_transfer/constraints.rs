@@ -1188,8 +1188,6 @@ pub(in super::super) fn section_dimension_constraints(
     section_dimension_constraints_with_losses(ctx, definition, sketch, &mut Vec::new())
 }
 
-const EPS_SECTION_DIMENSION_BINDING: f64 = 1.0e-9;
-
 /// Whether the magnitude of the dimension `value` is not the distance of the
 /// points. A stored linear dimension can be negative.
 fn linear_binding_contradicts(
@@ -1204,7 +1202,7 @@ fn linear_binding_contradicts(
         || delta[0].hypot(delta[1]),
         |axis| delta[axis.index()].abs(),
     );
-    (distance - value).abs() > EPS_SECTION_DIMENSION_BINDING * distance.max(value).max(1.0)
+    !approximately_equal(distance, value)
 }
 
 fn radius_binding_contradicts(

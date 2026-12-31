@@ -2,6 +2,7 @@
 //! Resolved section radii and intersection carriers.
 
 use super::axis::SectionAxis;
+use super::equations_coordinate::approximately_equal;
 
 use crate::feature::definitions::VariableType;
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,7 +20,7 @@ use super::equations_coordinate::{
     section_equation_function_six_distance_values, section_equation_radius_dimensions,
 };
 use super::equations_scalar::{
-    active_rows, next_connected_component, section_equation_radial_constraints,
+    active_rows, linked_groups, section_equation_radial_constraints,
     section_equation_scalar_equality_components, section_relation_radius_scalar_values,
 };
 use super::geometry::{
@@ -43,13 +44,6 @@ const EPS_RADIUS_AGREEMENT: f64 = 1.0e-9;
 fn append_radius_candidate(candidates: &mut BTreeMap<u32, Vec<f64>>, radius_id: u32, value: f64) {
     let values = candidates.entry(radius_id).or_default();
     values.push(value);
-}
-
-fn link_radii(adjacency: &mut BTreeMap<u32, BTreeSet<u32>>, first: u32, second: u32) {
-    for (radius_id, neighbor) in [(first, second), (second, first)] {
-        let neighbors = adjacency.entry(radius_id).or_default();
-        neighbors.insert(neighbor);
-    }
 }
 
 #[cfg(test)]
@@ -244,7 +238,8 @@ pub(in crate::decode) fn section_radii_with_coordinates(
             append_radius_candidate(&mut candidates, radius_id, radius);
         }
     }
-    let mut adjacency = BTreeMap::<u32, BTreeSet<u32>>::new();
+    let mut links = Vec::new();
+    let mut invalid_scalar_radius_ids = BTreeSet::new();
     if let Some(variables) = definition
         .variables
         .as_ref()
@@ -276,7 +271,7 @@ pub(in crate::decode) fn section_radii_with_coordinates(
             let mut previous = None;
             for &(_, radius_id) in &component {
                 if let Some(first) = previous {
-                    link_radii(&mut adjacency, first, radius_id);
+                    links.push((first, radius_id));
                 }
                 previous = Some(radius_id);
             }
@@ -297,7 +292,7 @@ pub(in crate::decode) fn section_radii_with_coordinates(
         };
         match (first_radius, second_radius) {
             (SectionRadiusSource::Reference(first), SectionRadiusSource::Reference(second)) => {
-                link_radii(&mut adjacency, first, second);
+                links.push((first, second));
             }
             (SectionRadiusSource::Reference(reference), SectionRadiusSource::Value(value))
             | (SectionRadiusSource::Value(value), SectionRadiusSource::Reference(reference)) => {
@@ -306,14 +301,8 @@ pub(in crate::decode) fn section_radii_with_coordinates(
             (SectionRadiusSource::Value(_), SectionRadiusSource::Value(_)) => {}
         }
     }
-    let mut remaining = BTreeSet::new();
-    for radius_id in candidates.keys().chain(adjacency.keys()) {
-        remaining.insert(*radius_id);
-    }
     let mut radii = BTreeMap::new();
-    while let Some(component) = next_connected_component(&mut remaining, |radius_id| {
-        adjacency.get(radius_id).into_iter().flatten().copied()
-    }) {
+    for component in linked_groups(candidates.keys().copied(), &links) {
         if component
             .iter()
             .any(|radius_id| invalid_scalar_radius_ids.contains(radius_id))
@@ -336,7 +325,6 @@ pub(in crate::decode) fn section_radii_with_coordinates(
                 radii.insert(*radius_id, value);
             }
         }
-        remaining.retain(|radius_id| !component.contains(radius_id));
     }
     radii
 }
@@ -504,8 +492,7 @@ fn section_fixed_coordinate_line_carrier(
     ) else {
         return None;
     };
-    let scale = first.abs().max(second.abs()).max(1.0);
-    ((first - second).abs() <= EPS_RADIUS_AGREEMENT * scale)
+    approximately_equal(first, second)
         .then(|| section_axis_aligned_reference_line(fixed_coordinate, first))
         .flatten()
 }
@@ -550,9 +537,8 @@ pub(in crate::decode) fn section_axis_reference_line_geometry(
         };
         (values().count() == expected_value_count).then_some(())?;
         let value = values().next()?;
-        let scale = values().map(f64::abs).fold(value.abs().max(1.0), f64::max);
         values()
-            .all(|candidate| (candidate - value).abs() <= EPS_RADIUS_AGREEMENT * scale)
+            .all(|candidate| approximately_equal(candidate, value))
             .then_some(())?;
         section_axis_aligned_reference_line(fixed_coordinate, value)
     })()
@@ -580,8 +566,7 @@ pub(in crate::decode) fn section_segment_intersection_carrier_with_missing_line(
         } = geometry
         {
             if let Some(stored) = segment.radius_ref.and_then(|key| radii.get(&key).copied()) {
-                let scale = radius.get().abs().max(stored.abs()).max(1.0);
-                if (radius.get() - stored).abs() > EPS_RADIUS_AGREEMENT * scale {
+                if !approximately_equal(radius.get(), stored) {
                     return None;
                 }
                 let radius = PositiveLength::new(stored)?;

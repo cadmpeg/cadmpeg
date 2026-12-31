@@ -17,7 +17,6 @@ use super::equations_coordinate::{
     approximately_equal, solve_section_coordinate_components, solve_section_coordinate_equations,
     SectionCoordinateEquation, SectionCoordinateVariable,
 };
-use super::equations_scalar::next_connected_component;
 use super::radii::section_relation_length_dimension;
 use super::skamp::section_line_fixed_coordinate;
 use crate::decode::sketch_transfer::constraints::{
@@ -308,27 +307,14 @@ fn append_consistent_equations(
     let established = equations.len();
     equations.extend(evidence.iter().cloned());
     let after = solve_section_coordinate_components(ctx, equations, stored_coordinates)?;
-    let mut added = after
+    let before = before.contradicted.into_iter().flatten().collect();
+    let contradicted = after
         .contradicted
-        .difference(&before.contradicted)
-        .copied()
+        .into_iter()
+        .filter(|group| !group.is_subset(&before))
+        .flatten()
         .collect::<BTreeSet<_>>();
-    if !added.is_empty() {
-        let mut adjacency = BTreeMap::<SectionCoordinateVariable, BTreeSet<_>>::new();
-        for equation in equations.iter() {
-            for &variable in equation.terms.keys() {
-                adjacency
-                    .entry(variable)
-                    .or_default()
-                    .extend(equation.terms.keys().copied());
-            }
-        }
-        let mut contradicted = BTreeSet::new();
-        while let Some(component) = next_connected_component(&mut added, |variable| {
-            adjacency.get(variable).into_iter().flatten().copied()
-        }) {
-            contradicted.extend(component);
-        }
+    if !contradicted.is_empty() {
         equations.truncate(established);
         let (contradicting, kept): (Vec<_>, Vec<_>) = evidence.into_iter().partition(|equation| {
             equation

@@ -570,6 +570,7 @@ fn subdiv_catmull_clark_levels_0_1_2_and_honest_crease_cap_losses() {
         decoded.report().losses
     );
     assert_eq!(decoded.ir().model.tessellations.len(), 1);
+    assert!(decoded.report().geometry_transferred());
     let tess = &decoded.ir().model.tessellations[0];
     // Cube has 6 quads -> level 1 produces 24 quads -> 48 triangles, 26 vertices.
     assert_eq!(tess.mesh().vertex_count(), 26);

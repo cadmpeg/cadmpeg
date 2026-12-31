@@ -20,7 +20,7 @@ use cadmpeg_ir::design::ops::sketch::{
 };
 use cadmpeg_ir::design::regions::EPS_CUT_MM;
 use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
-use cadmpeg_ir::disjoint_set::{root, union_to_least};
+use cadmpeg_ir::disjoint_set::{root, roots, union_to_least};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::{point_grid::PointGrid, Point2, Vector3};
 use cadmpeg_ir::numeric::planar::same_circle;
@@ -57,11 +57,11 @@ impl Points {
             .is_some_and(|stored| (stored[0] - u).hypot(stored[1] - v) <= POINT_ROLE_AGREEMENT_MM)
     }
 
-    fn weld(&mut self, welds: &[usize], entities: &mut SketchEntityMap, curves: &mut [Value]) {
-        if welds.iter().enumerate().any(|(index, &to)| index != to) {
+    fn weld(&mut self, welds: Vec<usize>, entities: &mut SketchEntityMap, curves: &mut [Value]) {
+        let welds = roots(welds);
+        if welds.iter().enumerate().any(|(index, &root)| index != root) {
             self.reindex(entities, curves, |index, indices| {
-                let earlier = welds[index];
-                (earlier != index).then(|| indices[earlier])
+                (welds[index] != index).then(|| indices[welds[index]])
             });
         }
     }
@@ -2205,7 +2205,7 @@ pub(super) fn record(
         })
         .collect();
     pattern::join_copies(&copied, &entities, &points.0, &mut welds);
-    points.weld(&welds, &mut entities, &mut curves);
+    points.weld(welds, &mut entities, &mut curves);
     let mut patterns = Vec::new();
     for entry in relations {
         let relation = &entry.relation;
