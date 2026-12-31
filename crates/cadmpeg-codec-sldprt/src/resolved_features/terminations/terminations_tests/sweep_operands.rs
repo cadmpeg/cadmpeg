@@ -295,6 +295,15 @@ fn two_lanes_with_same_unsourced_section_reference_keep_profile() {
 #[test]
 fn two_lanes_with_a_section_reference_without_a_source_keep_the_profile() {
     let mut input = input(false, false, false);
+    // With its component reference cleared, the section names no source.
+    let prefix = input.section_prefix;
+    input.lane.native_payload[prefix..prefix + 140].fill(0);
+    let mut alone = input.history.clone();
+    enrich_history_sweep_profiles(
+        std::slice::from_mut(&mut alone),
+        std::slice::from_ref(&input.lane),
+    );
+    assert!(alone.features[2].properties["Profile"].contains("general-curve-ref"));
     let other = other_configuration(&input);
     enrich_history_sweep_profiles(
         std::slice::from_mut(&mut input.history),
