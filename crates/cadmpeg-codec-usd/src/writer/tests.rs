@@ -1570,7 +1570,11 @@ fn a_rootless_assembly_writes_the_occurrences_of_its_top_definition() {
     let mut top = ProductDefinition::new(top_id, Storage::Embedded);
     top.occurrences = vec![occurrence.clone()];
     ir.model.product_definitions = vec![part, top];
-    ir.model.occurrences = vec![Occurrence::new(occurrence.clone(), part_id, None)];
+    ir.model.occurrences = vec![Occurrence::new(
+        occurrence.clone(),
+        part_id,
+        Some(cadmpeg_ir::transform::Transform::identity()),
+    )];
     ir.finalize();
 
     let (_, report) = encode(&ir);

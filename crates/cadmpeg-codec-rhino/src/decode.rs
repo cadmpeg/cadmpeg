@@ -806,7 +806,7 @@ impl<'a> DecodeContext<'a> {
                     object,
                     "NURBS cage",
                     crate::cage::decode,
-                    |native, cage| native.cage(cage),
+                    NativeObject::cage,
                     None,
                 )?;
                 continue;
@@ -817,7 +817,7 @@ impl<'a> DecodeContext<'a> {
                     object,
                     "morph control",
                     crate::morph::decode,
-                    |native, morph| native.morph(morph),
+                    NativeObject::morph,
                     Some(RhinoLossCode::MorphDeformationNotApplied),
                 )? {
                     for captive in &morph.captive_ids {

@@ -645,7 +645,7 @@ fn conflicting_carrier_placements_report_ambiguity_even_with_annotation_plane() 
 #[test]
 fn annotation_planes_that_differ_state_no_placement() {
     let result = decode(
-        "#50=AXIS2_PLACEMENT_3D('',#12,#5,#6);
+        "#50=AXIS2_PLACEMENT_3D('',#15,#5,#6);
 #51=PLANE('',#50);
 #52=ANNOTATION_PLANE('',(),#30,(#24));
 #53=ANNOTATION_PLANE('',(),#51,(#24));

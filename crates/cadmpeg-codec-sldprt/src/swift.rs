@@ -1171,7 +1171,7 @@ fn project_with_feature_index_and_displays(
             continue;
         };
         let mut unresolved_position_target = false;
-        let disposition = if let Some(tolerance) = project_tolerance(entity, &datum_ids)? {
+        let disposition = if let Some(tolerance) = project_tolerance(entity, &datum_ids) {
             let target_selection = if short_class(&entity.class) == "GdtPosition" {
                 target_walk(
                     ctx,
@@ -1412,20 +1412,18 @@ fn tolerance_zones(class: &str, entity: &Entity) -> Vec<ToleranceZone> {
 fn project_tolerance(
     entity: &Entity,
     datum_ids: &BTreeMap<&str, PmiId>,
-) -> Result<Option<ProjectedTolerance>, CodecError> {
-    let Some(kind) = tolerance_kind(short_class(&entity.class)) else {
-        return Ok(None);
-    };
+) -> Option<ProjectedTolerance> {
+    let kind = tolerance_kind(short_class(&entity.class))?;
     let magnitude = entity
         .doubles
         .get("Tolerance")
         .copied()
         .and_then(length_magnitude);
-    Ok(Some(ProjectedTolerance {
+    Some(ProjectedTolerance {
         kind,
         magnitude,
         references: datum_references(entity, datum_ids),
-    }))
+    })
 }
 
 fn length_magnitude(value: f64) -> Option<cadmpeg_ir::pmi::PmiMagnitude> {
