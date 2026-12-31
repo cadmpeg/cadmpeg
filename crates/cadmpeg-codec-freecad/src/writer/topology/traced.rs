@@ -6,8 +6,8 @@ use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::decode::curve_point_solved;
-use cadmpeg_ir::eval::{curve_tangent_solved, finite_or_refusal};
+use cadmpeg_ir::eval::decode::{curve_point, curve_tangent};
+use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::pcurve::trace::{
     parameter_rate, spline, trace, TraceLimits, TraceNode, TraceSpan,
 };
@@ -16,7 +16,7 @@ use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use crate::writer::reached::{poles, MAX_GAP_MM};
 
@@ -89,7 +89,7 @@ fn parameters(form: &RevolvedForm, point: Point3, near: Option<Point2>) -> (Opti
 
 impl OnForm<'_, '_, '_> {
     fn point(&self, t: f64) -> Result<Option<Point3>, ResourceLimit> {
-        let point = curve_point_solved(self.admission, self.curve, t);
+        let point = curve_point(self.admission, self.curve, t);
         Ok(finite_or_refusal(point)?.map(FinitePoint3::get))
     }
 
@@ -109,7 +109,7 @@ impl OnForm<'_, '_, '_> {
             around.scale(form.radius_at(uv.v)),
             radial.scale(across) + form.z.scale(up),
         ];
-        let along = finite_or_refusal(curve_tangent_solved(self.admission, self.curve, t))?;
+        let along = finite_or_refusal(curve_tangent(self.admission, self.curve, t))?;
         let tangent = along
             .filter(|_| !form.is_pole(uv.v))
             .and_then(|along| parameter_rate(partials, along.get()));
