@@ -372,7 +372,8 @@ fn filter_entries(
     let copies = unstated_copies(cluster, &entries);
     let mut seen_names = BTreeSet::new();
     let mut kept = Vec::new();
-    let mut assumed = Vec::new();
+    let mut assumed_diameters = Vec::new();
+    let mut assumed_doubles = Vec::new();
     for (index, entry) in entries.into_iter().enumerate() {
         let Ok(ordinal) = u32::try_from(index) else {
             break;
@@ -463,9 +464,11 @@ fn filter_entries(
             read_double_value(object.bytes)
         } else {
             let circle = diameters.get(&entry.object_id);
-            read_dimension_value(ctx, object.bytes, circle).map(|(read, by_form)| {
-                if by_form {
-                    assumed.push(trimmed.to_owned());
+            read_dimension_value(ctx, object.bytes, circle).map(|(read, assumption)| {
+                match assumption {
+                    Some(Assumption::Diameter) => assumed_diameters.push(trimmed.to_owned()),
+                    Some(Assumption::DoubledDistance) => assumed_doubles.push(trimmed.to_owned()),
+                    None => {}
                 }
                 read
             })
@@ -483,12 +486,21 @@ fn filter_entries(
             read,
         });
     }
-    if !assumed.is_empty() {
+    if !assumed_diameters.is_empty() {
         losses.push(SolidEdgeLossCode::ParameterDiameterAssumed.note(format!(
             "a diameter dimension without a trailing value and without a sketch circle is read \
              as its driving state gives it, which no other value confirms: {}",
-            assumed.join(", ")
+            assumed_diameters.join(", ")
         )));
+    }
+    if !assumed_doubles.is_empty() {
+        losses.push(
+            SolidEdgeLossCode::ParameterDoubledDistanceAssumed.note(format!(
+                "a dimension of kind 9 without a trailing value is read as twice its header \
+                 value: {}",
+                assumed_doubles.join(", ")
+            )),
+        );
     }
     kept
 }
@@ -518,28 +530,36 @@ fn read_double_value(bytes: &[u8]) -> Option<ReadValue> {
     })
 }
 
+/// The part of a `CLSID_JDim` value that no other stored value confirms.
+enum Assumption {
+    /// The driving state tells whether the header value is a radius.
+    Diameter,
+    /// A header value of kind `9` is half of the stated distance.
+    DoubledDistance,
+}
+
 /// The value of a `CLSID_JDim` object, where `circle` is the diameter in
-/// millimetres that its sketch dimension states, and whether only the diameter
-/// form states it.
+/// millimetres that its sketch dimension states, and what it assumes.
 fn read_dimension_value(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
     circle: Option<&f64>,
-) -> Option<(ReadValue, bool)> {
+) -> Option<(ReadValue, Option<Assumption>)> {
     let kind_byte = *bytes.get(jdim_kind_header::KIND)?;
     let primary = crate::dimension::value(bytes);
     let tail = parse_jdim_tail(ctx, bytes);
     let trailing = tail.as_ref().map(|(value, _)| *value);
-    let (raw, by_form) = match kind_byte {
+    let (raw, assumption) = match kind_byte {
         4 | 5 => {
             let circle = circle.map(|circle| circle / MM_PER_M);
-            diameter(bytes, primary, trailing, circle)?
+            let (value, by_form) = diameter(bytes, primary, trailing, circle)?;
+            (value, by_form.then_some(Assumption::Diameter))
         }
-        9 => {
-            let stored = trailing.filter(|value| *value != 0.0);
-            (stored.or(primary.map(|value| 2.0 * value))?, false)
-        }
-        _ => (primary.or(trailing)?, false),
+        9 => match trailing.filter(|value| *value != 0.0) {
+            Some(stored) => (stored, None),
+            None => (2.0 * primary?, Some(Assumption::DoubledDistance)),
+        },
+        _ => (primary.or(trailing)?, None),
     };
     if !raw.is_finite() {
         return None;
@@ -555,7 +575,7 @@ fn read_dimension_value(
         value,
         comment,
     };
-    Some((read, by_form))
+    Some((read, assumption))
 }
 
 /// The objects of entries without an owner that hold a physical property or

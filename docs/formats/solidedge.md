@@ -6828,7 +6828,9 @@ counted UTF-16LE strings for each set bit in order `0x10`, `0x04`, `0x02`,
 starting with a `u32` word in `0..=3`. When both header and tail carry a
 value, the §7.1 header value is authoritative, except for kinds `4`, `5` and
 `9`. A variable of kind `9` has the trailing value, or twice the header value
-without one (§5.5). For kinds `4` and `5` the trailing value is the diameter, and the header value is the radius or
+without one (§5.5). The second case is an assumption (DR-6415):
+`parameters.doubled-distance-assumed` names the variables. For kinds `4` and
+`5` the trailing value is the diameter, and the header value is the radius or
 the diameter (§5.5). Without a trailing value, the variable has the diameter
 that the sketch dimension of the same object states. Without such a dimension,
 the driving state of the header decides, which is an inference for these

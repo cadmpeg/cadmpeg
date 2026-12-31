@@ -60,6 +60,7 @@ pub(crate) enum SolidEdgeLossCode {
     ParameterExpressionUnread,
     ParameterLinkMismatch,
     ParameterDiameterAssumed,
+    ParameterDoubledDistanceAssumed,
     ObjectReadsCapped,
     FeatureStorageUnread,
     FeatureChainAssumed,
@@ -459,6 +460,10 @@ impl SolidEdgeLossCode {
             }
             Self::ParameterDiameterAssumed => (
                 "parameters.diameter-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::ParameterDoubledDistanceAssumed => (
+                "parameters.doubled-distance-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
             Self::AssemblyCopyHeaderUnread => (
@@ -1295,6 +1300,7 @@ mod tests {
             SolidEdgeLossCode::ParameterExpressionUnread,
             SolidEdgeLossCode::ParameterLinkMismatch,
             SolidEdgeLossCode::ParameterDiameterAssumed,
+            SolidEdgeLossCode::ParameterDoubledDistanceAssumed,
             SolidEdgeLossCode::SketchRelationDisagrees,
             SolidEdgeLossCode::SketchFixedPointAssumed,
             SolidEdgeLossCode::SketchProjectionEndsDiffer,

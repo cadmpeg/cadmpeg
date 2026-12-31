@@ -978,7 +978,8 @@ is the perpendicular distance from the plane to the selected point of the sketch
 line. The orientation byte is `0x06` or `0x0E`. The trailing value is twice the
 header value, so the record states a doubled distance (§5.5). An older record
 has no trailing value; the decoder reads it in the same way, with
-`sketch.dimension-kind-assumed`. A record with a zero reference word has the
+`sketch.dimension-kind-assumed` for the sketch dimension and
+`parameters.doubled-distance-assumed` for its variable (§17.2). A record with a zero reference word has the
 orientation byte `0x04` or `0x08` and measures between the two selected points
 along that axis.
 
