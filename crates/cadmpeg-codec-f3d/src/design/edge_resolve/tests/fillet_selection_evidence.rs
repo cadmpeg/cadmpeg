@@ -3,13 +3,13 @@
 
 use super::super::group_edges;
 use super::{fixed_scope, group_with_members, identity, recipe_edge_operand, recipe_reference};
+use crate::design::scope_histories::HistoryDraft;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_f3d_native::records::topology::construction::{
     DesignMemberEvidence, DesignUnresolvedMember, DesignUnresolvedMemberReason,
 };
 use cadmpeg_f3d_native::records::topology::fillet::HistoricalBinding;
-use std::collections::HashMap;
 
 #[test]
 fn historical_fillet_selection_evidence_covers_alias_partial_conflict_ambiguity_and_other_evaluation(
@@ -53,8 +53,10 @@ fn historical_fillet_selection_evidence_covers_alias_partial_conflict_ambiguity_
         )],
     );
     let histories = [history];
-    let scope_histories =
-        std::collections::HashMap::from([(scopes[0].id.clone(), histories[0].id.clone())]);
+    let scope_histories = crate::test_support::history::settled_histories([(
+        scopes[0].id.clone(),
+        histories[0].id.clone(),
+    )]);
 
     let mut id0 = identity(10, &[]);
     id0.group_member_ordinal = 0;
@@ -76,7 +78,7 @@ fn historical_fillet_selection_evidence_covers_alias_partial_conflict_ambiguity_
             parameters: &[],
             boundaries: &[],
         },
-        (&histories, &HashMap::new()),
+        (&histories, &HistoryDraft::default()),
         &mut Vec::new(),
     )
     .into_groups();
@@ -122,7 +124,7 @@ fn historical_fillet_selection_evidence_covers_alias_partial_conflict_ambiguity_
             parameters: &[],
             boundaries: &[],
         },
-        (&histories, &HashMap::new()),
+        (&histories, &HistoryDraft::default()),
         &mut Vec::new(),
     )
     .into_groups();
@@ -175,7 +177,7 @@ fn historical_fillet_selection_evidence_covers_alias_partial_conflict_ambiguity_
             parameters: &[],
             boundaries: &[],
         },
-        (&histories, &HashMap::new()),
+        (&histories, &HistoryDraft::default()),
         &mut Vec::new(),
     )
     .into_groups();
@@ -231,7 +233,7 @@ fn historical_fillet_selection_evidence_covers_alias_partial_conflict_ambiguity_
             parameters: &[],
             boundaries: &[],
         },
-        (&histories, &HashMap::new()),
+        (&histories, &HistoryDraft::default()),
         &mut Vec::new(),
     )
     .into_groups();

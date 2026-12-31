@@ -280,7 +280,7 @@ fn parse_jdim_tail_strings(
         if units == 0 || units > MAX_JDIM_STR_UNITS {
             return false;
         }
-        let Ok(text) = cadmpeg_core::decode::utf16le_text(raw, units, false) else {
+        let Some(text) = cadmpeg_core::decode::utf16le(raw) else {
             return false;
         };
         if bit == JDIM_TAIL_COMMENT_BIT && !text.is_empty() {

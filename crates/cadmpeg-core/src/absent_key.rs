@@ -83,6 +83,54 @@ fn named(field: &str, error: &dyn std::fmt::Display) -> String {
     format!("{field}: {error}")
 }
 
+/// Deserialize a required field and prefix any refusal with `field`.
+///
+/// # Errors
+///
+/// Returns the inner type's refusal with the field name before it.
+pub fn named_field<'de, D, T>(deserializer: D, field: &str) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map_err(|error| serde::de::Error::custom(named(field, &error)))
+}
+
+/// Deserialize `Raw`, admit it with `admit`, and refuse with `message` when rejected.
+///
+/// # Errors
+///
+/// Returns `Raw`'s refusal, or `message` when `admit` returns `None`.
+pub fn deserialize_validated<'de, D, Raw, T>(
+    deserializer: D,
+    admit: impl FnOnce(Raw) -> Option<T>,
+    message: &str,
+) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    Raw: Deserialize<'de>,
+{
+    admit(Raw::deserialize(deserializer)?).ok_or_else(|| serde::de::Error::custom(message))
+}
+
+/// Define a concrete `deserialize_with` function that forwards to
+/// [`deserialize_validated`].
+#[doc(hidden)]
+#[macro_export]
+macro_rules! validated_field {
+    ($vis:vis $name:ident, $raw:ty => $value:ty, $admit:expr, $message:expr) => {
+        $vis fn $name<'de, D: ::serde::Deserializer<'de>>(
+            deserializer: D,
+        ) -> ::core::result::Result<$value, D::Error> {
+            $crate::absent_key::deserialize_validated::<D, $raw, $value>(
+                deserializer,
+                $admit,
+                $message,
+            )
+        }
+    };
+}
+
 /// Define the named reader one optional key is declared with.
 ///
 /// The expansion is the concrete function serde's field-deserializer path
@@ -184,5 +232,34 @@ mod tests {
         assert_eq!(read.expect("a session reads null").note, None);
         assert_eq!(repairs.len(), 1);
         assert!(repairs[0].what.contains("`note`"), "{repairs:?}");
+    }
+
+    #[test]
+    fn named_field_and_validated_report_their_keys() {
+        #[derive(Debug, PartialEq, serde::Deserialize)]
+        struct Required {
+            #[serde(deserialize_with = "deserialize_count")]
+            count: std::num::NonZeroU32,
+        }
+        crate::validated_field!(
+            deserialize_count,
+            u32 => std::num::NonZeroU32,
+            std::num::NonZeroU32::new,
+            "count must be nonzero"
+        );
+        assert_eq!(
+            serde_json::from_str::<Required>(r#"{"count":3}"#)
+                .unwrap()
+                .count
+                .get(),
+            3
+        );
+        let err = serde_json::from_str::<Required>(r#"{"count":0}"#).unwrap_err();
+        assert!(err.to_string().contains("count must be nonzero"), "{err}");
+
+        let err =
+            super::named_field::<_, u32>(serde_json::Value::String("bad".into()), "operation")
+                .unwrap_err();
+        assert!(err.to_string().starts_with("operation: "), "{err}");
     }
 }

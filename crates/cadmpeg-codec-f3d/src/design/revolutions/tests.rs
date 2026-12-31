@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::scope_histories::ScopeHistories;
 use crate::design::scope_members::Operands;
 use std::collections::BTreeSet;
 
@@ -116,7 +117,7 @@ fn directed_by(
     let resolution = SketchProfileResolution {
         entities: &[],
         histories: &[],
-        scope_histories: &std::collections::HashMap::new(),
+        scope_histories: &ScopeHistories::default(),
         linear_tolerance: 1e-6,
         angular_tolerance: 1e-6,
         paths: EntitySelectionPathResolution {

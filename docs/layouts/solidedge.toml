@@ -1511,11 +1511,33 @@ source = "spec"
 anchor = "| 8 | `u32` identifier of the fixed curve |"
 
 [[record.field]]
-name = "tail"
+name = "point"
 offset = 12
-type = "bytes[18]"
+type = "u32"
 source = "spec"
-anchor = "| 12 | 18-byte whole-entity selector |"
+anchor = "| 12 | `u32` point number |"
+
+[[record.field]]
+name = "zero"
+offset = 16
+type = "bytes[6]"
+value = [0, 0, 0, 0, 0, 0]
+source = "spec"
+anchor = "| 16 | six zero bytes |"
+
+[[record.field]]
+name = "point_repeat"
+offset = 22
+type = "u32"
+source = "spec"
+anchor = "| 22 | `u32` point number, repeated |"
+
+[[record.field]]
+name = "selector"
+offset = 26
+type = "u32"
+source = "spec"
+anchor = "| 26 | `u32` selector of the fixed part |"
 
 [[record]]
 name = "symmetric_2d"

@@ -77,11 +77,10 @@ pub(super) fn read_base(
     properties: &[&PropertyRecord],
     feature_ids: &HashMap<&str, FeatureId>,
 ) -> Option<FeatureId> {
-    let mut base_properties = properties
-        .iter()
-        .filter(|property| property.name == "BaseFeature");
-    let property = base_properties.next()?;
-    if base_properties.next().is_some() || property.type_name != "App::PropertyLink" {
+    let property =
+        crate::native::sole_named_property("", properties.iter().copied(), "BaseFeature")
+            .ok()??;
+    if property.type_name != "App::PropertyLink" {
         return None;
     }
     let [link] = property.links() else {

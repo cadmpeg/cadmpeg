@@ -230,14 +230,14 @@ fn scopes_of_an_item_that_change_one_history_out_of_order_are_parts_of_it() {
         let histories = scopes
             .iter()
             .zip(histories)
-            .map(|(scope, history)| (scope.id.clone(), history.to_owned()))
+            .map(|(scope, history)| (scope.id.as_str(), history))
             .collect::<HashMap<_, _>>();
         let timelines = [timeline(STREAM, 0, &[10])];
         let mut ordinals = crate::design::features::ordinals(&scopes, &timelines);
         crate::design::feature_project::linked_items::release_parts(
             &mut ordinals,
             &scopes,
-            &histories,
+            |scope| histories.get(scope).copied(),
         );
         let stored = crate::design::features::read(&scopes, &ordinals, &[], &mut Vec::new());
         let documents = crate::test_support::with_decode_context(|ctx| {

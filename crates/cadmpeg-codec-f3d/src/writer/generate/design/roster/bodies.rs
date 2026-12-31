@@ -32,8 +32,8 @@ const UNIT_BOX: [f64; 6] = [1.0, 1.0, 1.0, 0.0, 0.0, 0.0];
 
 pub(super) fn stream_basenames(ctx: &Context<'_>) -> [String; 2] {
     [
-        format!("BREP.{}.smbh", ctx.values.lower_guid("history-stream")),
-        format!("BREP.{}.smb", ctx.values.lower_guid("snapshot-stream")),
+        ctx.values.guid_basename("BREP", "history-stream", "smbh"),
+        ctx.values.guid_basename("BREP", "snapshot-stream", "smb"),
     ]
 }
 

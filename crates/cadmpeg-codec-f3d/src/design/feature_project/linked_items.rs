@@ -49,10 +49,10 @@ fn places_linked_scopes_itself(kind: &DesignFeatureKind) -> bool {
     )
 }
 
-pub(crate) fn release_parts<'a>(
+pub(crate) fn release_parts<'a, 'h>(
     order: &mut ScopeOrder<'a>,
     scopes: &'a [DesignParameterScope],
-    histories: &HashMap<String, String>,
+    history_of: impl Fn(&str) -> Option<&'h str>,
 ) {
     if order.leaders.is_empty() {
         return;
@@ -73,11 +73,10 @@ pub(crate) fn release_parts<'a>(
             None if items.contains(&key) => scope.record_index,
             None => continue,
         };
-        if let (Some(history), Some(position)) =
-            (histories.get(&scope.id), order.positions.get(&key))
+        if let (Some(history), Some(position)) = (history_of(&scope.id), order.positions.get(&key))
         {
             changes
-                .entry((stream, item, history.as_str()))
+                .entry((stream, item, history))
                 .or_default()
                 .push((*position, key, scope));
         }

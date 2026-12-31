@@ -477,14 +477,7 @@ pub(super) fn indexed_operand_recipes(
 pub(crate) type OperandHeaderIndex<'a> = FastMap<(&'a str, u32), &'a DesignRecordHeader>;
 
 pub(crate) fn indexed_operand_headers(headers: &[DesignRecordHeader]) -> OperandHeaderIndex<'_> {
-    let mut indexed = FastMap::default();
-    for header in headers {
-        let Some(stream) = native_stream(&header.id) else {
-            continue;
-        };
-        indexed.insert((stream, header.record_index), header);
-    }
-    indexed
+    crate::design::index_by_stream_record(headers, |header| (&header.id, header.record_index))
 }
 
 pub(super) fn referenced_operand_faces(

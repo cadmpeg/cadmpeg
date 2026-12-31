@@ -8,22 +8,42 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::appearance::{
+    Appearance, AppearanceBinding, AppearanceTarget, TextureAssetId, TextureMap2d, TextureRef,
+};
+use cadmpeg_ir::assets::{Asset, AssetId};
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
-use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId, SavedViewId, TessellationId};
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::geometry::analytic::LineCurve;
+use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
+use cadmpeg_ir::ids::{
+    AppearanceBindingId, AppearanceId, BodyId, CurveId, EdgeId, OccurrenceId, PointCloudId,
+    PointId, ProductDefinitionId, RegionId, ShellId, TessellationId, VertexId,
+};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::point_cloud::PointCloud;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
-use cadmpeg_ir::tessellation::{Meshed, ShadedTriangle, Tessellation, TessellationMesh};
+use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, FiniteReal, FiniteVector3};
+use cadmpeg_ir::tessellation::{
+    ColorAddressing, MeshColors, Meshed, ShadedTriangle, Tessellation, TessellationMesh,
+    TessellationTriangleGroup, TextureCoordinateAddressing, TextureCoordinates,
+};
+use cadmpeg_ir::topology::{
+    Body, BodyKind, Color, Edge, EdgeCarrier, EdgeEnds, Point, Region, Shell, Vertex,
+};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::views::SavedView;
 use cadmpeg_ir::{CadIr, ExternalDocument, SourceFidelity, SourceMeta};
 
 use crate::container::{self, insert_attribute, OpenedU3dStream};
 use crate::dialect::{self, U3dDialect};
 use crate::loss::U3dLossCode;
-use crate::u3d::{U3dBaseMesh, U3dMetadataValue, U3dNodeKind};
+use crate::pdf_views;
+use crate::texture::{self, ResolvedTexture};
+use crate::u3d::{
+    U3dBaseMesh, U3dLineSet, U3dLitTextureShader, U3dMaterial, U3dMetadataValue, U3dNodeKind,
+    U3dPointSet, U3dShadingModifier,
+};
 
 /// Maximum file-header metadata entries mirrored into `SourceMeta` attributes.
 // resource-cap: MAX_EXPOSED_METADATA_ATTRS = 2
@@ -129,10 +149,10 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
 
     let holds_model = ctx.depth().scope().holds(ArenaClass::Model);
     let mut has_compressed_faces = false;
-    let mut has_progressive_continuations = false;
-    let mut has_point_sets = false;
-    let mut has_line_sets = false;
-    let mut has_shading_resources = false;
+    let mut has_progressive_pending = false;
+    let mut has_point_set_pending = false;
+    let mut has_line_set_pending = false;
+    let mut pending_shading_reasons: Vec<String> = Vec::new();
     let mut has_unsupported_modifiers = false;
     let mut has_unsupported_blocks = false;
     let mut has_model_content = false;
@@ -146,7 +166,9 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             || !stream.parsed.mesh_declarations.is_empty()
             || !stream.parsed.base_meshes.is_empty()
             || !stream.parsed.point_sets.is_empty()
+            || !stream.parsed.decoded_point_sets.is_empty()
             || !stream.parsed.line_sets.is_empty()
+            || !stream.parsed.decoded_line_sets.is_empty()
             || !stream.parsed.materials.is_empty()
             || !stream.parsed.shader_names.is_empty()
             || !stream.parsed.texture_names.is_empty()
@@ -165,20 +187,95 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         {
             has_compressed_faces = true;
         }
-        if stream.parsed.progressive_mesh_continuations > 0 {
-            has_progressive_continuations = true;
-        }
-        if !stream.parsed.point_sets.is_empty() || stream.parsed.point_set_continuations > 0 {
-            has_point_sets = true;
-        }
-        if !stream.parsed.line_sets.is_empty() || stream.parsed.line_set_continuations > 0 {
-            has_line_sets = true;
-        }
-        if !stream.parsed.materials.is_empty()
-            || !stream.parsed.shader_names.is_empty()
-            || !stream.parsed.texture_names.is_empty()
+        if stream.parsed.progressive_mesh_failed > 0
+            || stream
+                .parsed
+                .base_meshes
+                .iter()
+                .any(|m| m.progressive_texcoord_diffs_omitted)
         {
-            has_shading_resources = true;
+            has_progressive_pending = true;
+        }
+        let decoded_point_names: BTreeSet<&str> = stream
+            .parsed
+            .decoded_point_sets
+            .iter()
+            .map(|p| p.name.as_str())
+            .collect();
+        if stream.parsed.point_set_failed > 0
+            || stream
+                .parsed
+                .point_sets
+                .iter()
+                .any(|d| !decoded_point_names.contains(d.name.as_str()))
+        {
+            has_point_set_pending = true;
+        }
+        let decoded_line_names: BTreeSet<&str> = stream
+            .parsed
+            .decoded_line_sets
+            .iter()
+            .map(|l| l.name.as_str())
+            .collect();
+        if stream.parsed.line_set_failed > 0
+            || stream
+                .parsed
+                .line_sets
+                .iter()
+                .any(|d| !decoded_line_names.contains(d.name.as_str()))
+        {
+            has_line_set_pending = true;
+        }
+        let material_names: BTreeSet<&str> = stream
+            .parsed
+            .materials
+            .iter()
+            .map(|m| m.name.as_str())
+            .collect();
+        let resolved_textures = texture::resolve_textures(
+            &stream.parsed.texture_declarations,
+            &stream.parsed.texture_continuations,
+        );
+        let embedded_tex_names: BTreeSet<&str> = resolved_textures
+            .iter()
+            .filter_map(|t| match t {
+                ResolvedTexture::Embedded { name, .. } => Some(name.as_str()),
+                ResolvedTexture::Pending { .. } => None,
+            })
+            .collect();
+        for tex in &resolved_textures {
+            if let ResolvedTexture::Pending { name, reason } = tex {
+                pending_shading_reasons.push(format!("{name}: {reason}"));
+            }
+        }
+        let declared_tex_names: BTreeSet<&str> = stream
+            .parsed
+            .texture_declarations
+            .iter()
+            .map(|d| d.name.as_str())
+            .collect();
+        for name in &stream.parsed.texture_names {
+            if !declared_tex_names.contains(name.as_str()) {
+                pending_shading_reasons.push(format!("{name}: unreadable texture declaration"));
+            }
+        }
+        for shader in &stream.parsed.shaders {
+            if !shader.material_name.is_empty()
+                && !material_names.contains(shader.material_name.as_str())
+            {
+                pending_shading_reasons.push(format!(
+                    "unresolved shader material `{}`",
+                    shader.material_name
+                ));
+            }
+            for layer in &shader.texture_layers {
+                if !embedded_tex_names.contains(layer.texture_name.as_str()) {
+                    pending_shading_reasons.push(format!(
+                        "unbound texture layer `{}` on shader `{}`",
+                        layer.texture_name, shader.name
+                    ));
+                }
+            }
         }
         if stream.parsed.unsupported_modifier_count > 0 {
             has_unsupported_modifiers = true;
@@ -188,33 +285,30 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         }
 
         if holds_model {
-            emit_stream_model(ctx, stream, stream_idx, &mut ir, &mut losses)?;
+            emit_stream_model(
+                ctx,
+                stream,
+                stream_idx,
+                &resolved_textures,
+                &mut ir,
+                &mut losses,
+            )?;
         }
     }
 
     if holds_model {
-        for view in &opened.views {
-            let camera = view.to_view_camera();
-            let section = view.to_view_section();
-            if camera.is_none() && section.is_none() {
-                losses.push(U3dLossCode::PdfViewIncomplete.note(format!(
-                    "PDF /Type /3DView obj {} {} lacks complete camera or cross-section data for neutral SavedView",
-                    view.object_id.0, view.object_id.1
-                )));
-                continue;
-            }
-            let view_id = SavedViewId::mint(format!(
-                "u3d:model:saved-view#pdf-obj-{}-{}",
-                view.object_id.0, view.object_id.1
-            ))
-            .map_err(|error| CodecError::malformed(format_args!("u3d saved view id: {error}")))?;
-            ctx.charge_entities(1, "U3D PDF saved view")?;
-            let mut saved = SavedView::new(view_id, view.is_default);
-            saved.name = view.display_name().map(str::to_owned);
-            saved.camera = camera;
-            saved.section = section;
-            ir.model.saved_views.push(saved);
-        }
+        let primary_scale_to_mm = opened
+            .streams
+            .first()
+            .and_then(|s| s.header.units_scaling_factor)
+            .map_or(1.0, |m| m * 1000.0);
+        pdf_views::apply_pdf_views_and_nodes(
+            ctx,
+            &opened.views,
+            primary_scale_to_mm,
+            &mut ir,
+            &mut losses,
+        )?;
         if !opened.callouts.is_empty() {
             losses.push(U3dLossCode::PmiSemanticsUnavailable.note(format!(
                 "3D PDF carries {} graphic-only callout annotation(s); no semantic PMI requirement is inferred",
@@ -226,27 +320,46 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 "U3D arithmetic-coded CLOD Base Mesh Continuation face indices are pending decode",
             ));
         }
-        if has_progressive_continuations {
+        if has_progressive_pending
+            && !losses
+                .iter()
+                .any(|l| l.code.local_code() == "mesh.progressive-continuation-pending")
+        {
             losses.push(U3dLossCode::ProgressiveContinuationPending.note(
-                "U3D CLOD Progressive Mesh Continuation refinement blocks are pending decode",
+                "U3D CLOD Progressive Mesh Continuation omitted optional texture coordinate diffs",
             ));
         }
-        if has_point_sets {
-            losses.push(
-                U3dLossCode::PointSetPending
-                    .note("U3D Point Set declarations and continuations are pending decode"),
-            );
+        if has_point_set_pending
+            && !losses
+                .iter()
+                .any(|l| l.code.local_code() == "point-set.decode-pending")
+        {
+            losses
+                .push(U3dLossCode::PointSetPending.note(
+                    "U3D Point Set declaration lacks a decoded Point Set Continuation block",
+                ));
         }
-        if has_line_sets {
+        if has_line_set_pending
+            && !losses
+                .iter()
+                .any(|l| l.code.local_code() == "line-set.decode-pending")
+        {
             losses.push(
                 U3dLossCode::LineSetPending
-                    .note("U3D Line Set declarations and continuations are pending decode"),
+                    .note("U3D Line Set declaration lacks a decoded Line Set Continuation block"),
             );
         }
-        if has_shading_resources {
-            losses.push(U3dLossCode::ShadingResourcesPending.note(
-                "U3D material, shader, and texture resources are not yet lowered to CADIR appearances",
-            ));
+        if !pending_shading_reasons.is_empty() {
+            let mut unique: Vec<String> = Vec::new();
+            for reason in pending_shading_reasons {
+                if !unique.contains(&reason) {
+                    unique.push(reason);
+                }
+            }
+            losses.push(U3dLossCode::ShadingResourcesPending.note(format!(
+                "U3D shading resources incomplete ({})",
+                unique.join("; ")
+            )));
         }
         if has_unsupported_modifiers {
             losses.push(U3dLossCode::UnsupportedModifier.note(
@@ -403,6 +516,7 @@ fn emit_stream_model(
     ctx: &DecodeContext<'_>,
     stream: &OpenedU3dStream<'_>,
     stream_idx: usize,
+    resolved_textures: &[ResolvedTexture],
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
@@ -419,6 +533,7 @@ fn emit_stream_model(
         .collect();
 
     let mut mesh_owner_by_resource: BTreeMap<&str, ProductDefinitionId> = BTreeMap::new();
+    let mut node_name_by_resource: BTreeMap<&str, &str> = BTreeMap::new();
     let mut emitted_spatial_data = false;
 
     if !scene_nodes.is_empty() {
@@ -452,6 +567,9 @@ fn emit_stream_model(
                 mesh_owner_by_resource
                     .entry(res_name)
                     .or_insert_with(|| def_id.clone());
+                node_name_by_resource
+                    .entry(res_name)
+                    .or_insert(node.name.as_str());
             }
             node_def_ids.insert(node.name.as_str(), def_id.clone());
             child_defs.insert(def_id, def);
@@ -528,17 +646,108 @@ fn emit_stream_model(
         }
     }
 
+    let embedded_assets_by_name = emit_texture_assets(ctx, stream_idx, resolved_textures, ir)?;
+    let appearances_by_name = emit_appearances(
+        ctx,
+        stream_idx,
+        &stream.parsed.materials,
+        &stream.parsed.shaders,
+        &embedded_assets_by_name,
+        ir,
+    )?;
+    let shaders_by_name: BTreeMap<&str, &U3dLitTextureShader> = stream
+        .parsed
+        .shaders
+        .iter()
+        .map(|s| (s.name.as_str(), s))
+        .collect();
+    let shading_mods_by_chain: BTreeMap<&str, &U3dShadingModifier> = stream
+        .parsed
+        .shading_modifiers
+        .iter()
+        .map(|m| (m.name.as_str(), m))
+        .collect();
+
     for (mesh_idx, base_mesh) in stream.parsed.base_meshes.iter().enumerate() {
         if base_mesh.triangles.is_empty() {
             continue;
         }
         let owner = mesh_owner_by_resource.get(base_mesh.name.as_str()).cloned();
+        let shading_mod = shading_mods_by_chain
+            .get(base_mesh.name.as_str())
+            .copied()
+            .or_else(|| {
+                node_name_by_resource
+                    .get(base_mesh.name.as_str())
+                    .and_then(|node_name| shading_mods_by_chain.get(node_name).copied())
+            });
         if emit_mesh_with_args(
             ctx,
             &MeshEmitArgs {
                 stream_idx,
                 mesh_idx,
                 base_mesh,
+                scale_to_mm,
+                owner,
+                shading_mod,
+                shaders_by_name: &shaders_by_name,
+                appearances_by_name: &appearances_by_name,
+            },
+            ir,
+            losses,
+        )? {
+            emitted_spatial_data = true;
+        }
+    }
+
+    for (point_idx, point_set) in stream.parsed.decoded_point_sets.iter().enumerate() {
+        if point_set.positions.is_empty() {
+            continue;
+        }
+        let owner = match mesh_owner_by_resource.get(point_set.name.as_str()).cloned() {
+            Some(def_id) => def_id,
+            None => ensure_fallback_product_def(
+                ctx,
+                ir,
+                format!("u3d:model:product#stream-{stream_idx}-point-set-{point_idx}"),
+                &point_set.name,
+            )?,
+        };
+        if emit_point_set(
+            ctx,
+            &PointSetEmitArgs {
+                stream_idx,
+                point_idx,
+                point_set,
+                scale_to_mm,
+                owner,
+            },
+            ir,
+            losses,
+        )? {
+            emitted_spatial_data = true;
+        }
+    }
+
+    for (line_idx, line_set) in stream.parsed.decoded_line_sets.iter().enumerate() {
+        if line_set.segments.is_empty() {
+            continue;
+        }
+        let owner = match mesh_owner_by_resource.get(line_set.name.as_str()).cloned() {
+            Some(def_id) => Some(def_id),
+            None => Some(ensure_fallback_product_def(
+                ctx,
+                ir,
+                format!("u3d:model:product#stream-{stream_idx}-line-set-{line_idx}"),
+                &line_set.name,
+            )?),
+        };
+        if emit_line_set(
+            ctx,
+            &LineSetEmitArgs {
+                stream_idx,
+                line_idx,
+                line_set,
                 scale_to_mm,
                 owner,
             },
@@ -638,6 +847,450 @@ struct MeshEmitArgs<'a> {
     base_mesh: &'a U3dBaseMesh,
     scale_to_mm: f64,
     owner: Option<ProductDefinitionId>,
+    shading_mod: Option<&'a U3dShadingModifier>,
+    shaders_by_name: &'a BTreeMap<&'a str, &'a U3dLitTextureShader>,
+    appearances_by_name: &'a BTreeMap<String, AppearanceId>,
+}
+
+fn emit_texture_assets(
+    ctx: &DecodeContext<'_>,
+    stream_idx: usize,
+    resolved_textures: &[ResolvedTexture],
+    ir: &mut CadIr,
+) -> Result<BTreeMap<String, AssetId>, CodecError> {
+    let mut map: BTreeMap<String, AssetId> = BTreeMap::new();
+    for (tex_idx, tex) in resolved_textures.iter().enumerate() {
+        let ResolvedTexture::Embedded {
+            name,
+            media_type,
+            bytes,
+        } = tex
+        else {
+            continue;
+        };
+        if map.contains_key(name) {
+            continue;
+        }
+        let asset_id = AssetId::mint(format!("u3d:model:asset#stream-{stream_idx}-tex-{tex_idx}"))
+            .map_err(|error| {
+                CodecError::malformed(format_args!("u3d texture asset id: {error}"))
+            })?;
+        let display_name = if name.trim().is_empty() {
+            None
+        } else {
+            Some(name.as_str())
+        };
+        if let Some(asset) = Asset::embed(
+            ctx,
+            "retain U3D embedded texture",
+            asset_id.clone(),
+            display_name,
+            Some(*media_type),
+            bytes,
+        )? {
+            ctx.charge_entities(1, "U3D embedded texture asset")?;
+            ir.model.assets.push(asset);
+            map.insert(name.clone(), asset_id);
+        }
+    }
+    Ok(map)
+}
+
+fn emit_appearances(
+    ctx: &DecodeContext<'_>,
+    stream_idx: usize,
+    materials: &[U3dMaterial],
+    shaders: &[U3dLitTextureShader],
+    embedded_assets_by_name: &BTreeMap<String, AssetId>,
+    ir: &mut CadIr,
+) -> Result<BTreeMap<String, AppearanceId>, CodecError> {
+    let mut map: BTreeMap<String, AppearanceId> = BTreeMap::new();
+    for (mat_idx, mat) in materials.iter().enumerate() {
+        if map.contains_key(&mat.name) {
+            continue;
+        }
+        let app_id = AppearanceId::mint(format!(
+            "u3d:model:appearance#stream-{stream_idx}-mat-{mat_idx}"
+        ))
+        .map_err(|error| CodecError::malformed(format_args!("u3d appearance id: {error}")))?;
+        let mut appearance = Appearance::new(app_id.clone());
+        if !mat.name.trim().is_empty() {
+            appearance.name = Some(mat.name.clone());
+        }
+        appearance.schema = Some("u3d-material".to_owned());
+
+        let r = f64::from(mat.diffuse[0]);
+        let g = f64::from(mat.diffuse[1]);
+        let b = f64::from(mat.diffuse[2]);
+        let a = f64::from(mat.opacity);
+        if r.is_finite() && g.is_finite() && b.is_finite() && a.is_finite() {
+            appearance.base_color = Color::new(
+                r.clamp(0.0, 1.0),
+                g.clamp(0.0, 1.0),
+                b.clamp(0.0, 1.0),
+                a.clamp(0.0, 1.0),
+            );
+        }
+
+        let refl = f64::from(mat.reflectivity);
+        if refl.is_finite() {
+            let clamped_refl = refl.clamp(0.0, 1.0);
+            if let Some(val) = FiniteReal::new(clamped_refl) {
+                appearance
+                    .properties
+                    .insert(cadmpeg_core::nonblank_const!("reflectivity"), val);
+            }
+            if let Some(val) = FiniteReal::new(1.0 - clamped_refl) {
+                appearance
+                    .properties
+                    .insert(cadmpeg_core::nonblank_const!("roughness"), val);
+            }
+        }
+        if a.is_finite() {
+            if let Some(val) = FiniteReal::new(a.clamp(0.0, 1.0)) {
+                appearance
+                    .properties
+                    .insert(cadmpeg_core::nonblank_const!("opacity"), val);
+            }
+        }
+        for (key, raw) in [
+            (cadmpeg_core::nonblank_const!("ambient_r"), mat.ambient[0]),
+            (cadmpeg_core::nonblank_const!("ambient_g"), mat.ambient[1]),
+            (cadmpeg_core::nonblank_const!("ambient_b"), mat.ambient[2]),
+            (cadmpeg_core::nonblank_const!("specular_r"), mat.specular[0]),
+            (cadmpeg_core::nonblank_const!("specular_g"), mat.specular[1]),
+            (cadmpeg_core::nonblank_const!("specular_b"), mat.specular[2]),
+            (cadmpeg_core::nonblank_const!("emissive_r"), mat.emissive[0]),
+            (cadmpeg_core::nonblank_const!("emissive_g"), mat.emissive[1]),
+            (cadmpeg_core::nonblank_const!("emissive_b"), mat.emissive[2]),
+        ] {
+            if let Some(val) = FiniteReal::new(f64::from(raw)) {
+                appearance.properties.insert(key, val);
+            }
+        }
+
+        for shader in shaders {
+            if shader.material_name != mat.name {
+                continue;
+            }
+            for layer in &shader.texture_layers {
+                let Some(asset_id) = embedded_assets_by_name.get(&layer.texture_name) else {
+                    continue;
+                };
+                let slot = if layer.channel_bit == 0 {
+                    "generic_diffuse".to_owned()
+                } else {
+                    format!("u3d_layer_{}", layer.channel_bit)
+                };
+                let already_bound = appearance.textures.iter().any(|t| {
+                    t.slot == slot && t.asset_guid == TextureAssetId::Asset(asset_id.clone())
+                });
+                if already_bound {
+                    continue;
+                }
+                let mut mapping = TextureMap2d::new();
+                mapping.map_channel = Some(u32::from(layer.channel_bit));
+                mapping.coordinates = Some(cadmpeg_core::nonblank_const!("uv0"));
+                if let Some(rep) = layer.repeat {
+                    mapping.repeat_u = Some(rep);
+                    mapping.repeat_v = Some(rep);
+                }
+                appearance.textures.push(TextureRef {
+                    bump: None,
+                    urn: None,
+                    ..TextureRef::new(
+                        TextureAssetId::Asset(asset_id.clone()),
+                        slot,
+                        "u3d-texture".to_owned(),
+                        mapping,
+                    )
+                });
+            }
+        }
+
+        ctx.charge_entities(1, "U3D appearance")?;
+        ir.model.appearances.push(appearance);
+        map.insert(mat.name.clone(), app_id);
+    }
+    Ok(map)
+}
+
+fn ensure_fallback_product_def(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    minted_id: String,
+    name: &str,
+) -> Result<ProductDefinitionId, CodecError> {
+    let def_id = ProductDefinitionId::mint(minted_id)
+        .map_err(|error| CodecError::malformed(format_args!("u3d product def id: {error}")))?;
+    let mut def = ProductDefinition::new(def_id.clone(), Storage::Embedded);
+    def.kind = Some(ProductDefinitionKind::Part);
+    if !name.trim().is_empty() {
+        def.source_name = Some(name.to_owned());
+    }
+    ctx.charge_entities(1, "U3D primitive product definition")?;
+    ir.model.product_definitions.push(def);
+    Ok(def_id)
+}
+
+fn resolve_shading_appearance<'a>(
+    shading_id: u32,
+    shading_mod: Option<&'a U3dShadingModifier>,
+    shaders_by_name: &'a BTreeMap<&'a str, &'a U3dLitTextureShader>,
+    appearances_by_name: &'a BTreeMap<String, AppearanceId>,
+) -> Option<&'a AppearanceId> {
+    let modifier = shading_mod?;
+    let idx = usize::try_from(shading_id).ok()?;
+    let shader_name = modifier.shader_lists.get(idx)?.first()?;
+    let shader = shaders_by_name.get(shader_name.as_str())?;
+    appearances_by_name.get(&shader.material_name)
+}
+
+struct PointSetEmitArgs<'a> {
+    stream_idx: usize,
+    point_idx: usize,
+    point_set: &'a U3dPointSet,
+    scale_to_mm: f64,
+    owner: ProductDefinitionId,
+}
+
+fn emit_point_set(
+    ctx: &DecodeContext<'_>,
+    args: &PointSetEmitArgs<'_>,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) -> Result<bool, CodecError> {
+    let stream_idx = args.stream_idx;
+    let point_idx = args.point_idx;
+    let point_set = args.point_set;
+    let scale_to_mm = args.scale_to_mm;
+    let owner = args.owner.clone();
+    let mut positions = Vec::with_capacity(point_set.positions.len());
+    for &[x, y, z] in &point_set.positions {
+        let Some(pt) = FinitePoint3::new(Point3::new(
+            x * scale_to_mm,
+            y * scale_to_mm,
+            z * scale_to_mm,
+        )) else {
+            losses.push(U3dLossCode::PointSetPending.note(format!(
+                "U3D point set `{}` contains non-finite coordinate",
+                point_set.name
+            )));
+            return Ok(false);
+        };
+        positions.push(pt);
+    }
+
+    let mut normals = Vec::new();
+    if point_set.normals.len() == point_set.positions.len() {
+        normals.reserve(point_set.normals.len());
+        let mut all_finite = true;
+        for &[nx, ny, nz] in &point_set.normals {
+            if let Some(v) = FiniteVector3::new(Vector3::new(nx, ny, nz)) {
+                normals.push(v);
+            } else {
+                all_finite = false;
+                break;
+            }
+        }
+        if !all_finite {
+            normals.clear();
+        }
+    }
+
+    let cloud_id = PointCloudId::mint(format!(
+        "u3d:model:point-cloud#stream-{stream_idx}-points-{point_idx}"
+    ))
+    .map_err(|error| CodecError::malformed(format_args!("u3d point cloud id: {error}")))?;
+    let name = if point_set.name.trim().is_empty() {
+        None
+    } else {
+        NonBlankString::new(point_set.name.clone())
+    };
+    ctx.charge_entities(1, "U3D point cloud")?;
+    ir.model.point_clouds.push(PointCloud {
+        name,
+        positions,
+        normals,
+        ..PointCloud::new(cloud_id, owner)
+    });
+    Ok(true)
+}
+
+struct LineSetEmitArgs<'a> {
+    stream_idx: usize,
+    line_idx: usize,
+    line_set: &'a U3dLineSet,
+    scale_to_mm: f64,
+    owner: Option<ProductDefinitionId>,
+}
+
+fn emit_line_set(
+    ctx: &DecodeContext<'_>,
+    args: &LineSetEmitArgs<'_>,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) -> Result<bool, CodecError> {
+    let stream_idx = args.stream_idx;
+    let line_idx = args.line_idx;
+    let line_set = args.line_set;
+    let scale_to_mm = args.scale_to_mm;
+    let owner = args.owner.clone();
+    let mut scaled_positions = Vec::with_capacity(line_set.positions.len());
+    for &[x, y, z] in &line_set.positions {
+        let Some(pt) = FinitePoint3::new(Point3::new(
+            x * scale_to_mm,
+            y * scale_to_mm,
+            z * scale_to_mm,
+        )) else {
+            losses.push(U3dLossCode::LineSetPending.note(format!(
+                "U3D line set `{}` contains non-finite coordinate",
+                line_set.name
+            )));
+            return Ok(false);
+        };
+        scaled_positions.push(pt);
+    }
+
+    let mut vertex_ids: BTreeMap<u32, VertexId> = BTreeMap::new();
+    let mut wire_edges: Vec<EdgeId> = Vec::with_capacity(line_set.segments.len());
+
+    for (seg_idx, seg) in line_set.segments.iter().enumerate() {
+        let (Ok(si), Ok(ei)) = (usize::try_from(seg.start), usize::try_from(seg.end)) else {
+            continue;
+        };
+        let (Some(&p_start), Some(&p_end)) = (scaled_positions.get(si), scaled_positions.get(ei))
+        else {
+            continue;
+        };
+        let s_raw = p_start.get();
+        let e_raw = p_end.get();
+        let delta = Vector3::new(e_raw.x - s_raw.x, e_raw.y - s_raw.y, e_raw.z - s_raw.z);
+        let len_sq = delta.x * delta.x + delta.y * delta.y + delta.z * delta.z;
+        if !len_sq.is_finite() || len_sq <= 0.0 {
+            continue;
+        }
+        let length = len_sq.sqrt();
+        if !length.is_finite() || length <= 0.0 {
+            continue;
+        }
+        let dir = Vector3::new(delta.x / length, delta.y / length, delta.z / length);
+        let Ok(line_curve) = LineCurve::try_new(s_raw, dir) else {
+            continue;
+        };
+        let cid = CurveId::mint(format!(
+            "u3d:geometry:curve#stream-{stream_idx}-line-{line_idx}-seg-{seg_idx}"
+        ))
+        .map_err(|error| CodecError::malformed(format_args!("u3d curve id: {error}")))?;
+        let Ok(carrier) = EdgeCarrier::new(Some(cid.clone()), Some([0.0, length])) else {
+            continue;
+        };
+
+        let start_vid = if let Some(vid) = vertex_ids.get(&seg.start) {
+            vid.clone()
+        } else {
+            let pid = PointId::mint(format!(
+                "u3d:geometry:point#stream-{stream_idx}-line-{line_idx}-pt-{}",
+                seg.start
+            ))
+            .map_err(|error| CodecError::malformed(format_args!("u3d point id: {error}")))?;
+            let vid = VertexId::mint(format!(
+                "u3d:geometry:vertex#stream-{stream_idx}-line-{line_idx}-v-{}",
+                seg.start
+            ))
+            .map_err(|error| CodecError::malformed(format_args!("u3d vertex id: {error}")))?;
+            ir.geometry
+                .points
+                .push(Point::new(pid.clone(), p_start, None));
+            ir.geometry.vertices.push(Vertex::new(vid.clone(), pid));
+            vertex_ids.insert(seg.start, vid.clone());
+            vid
+        };
+
+        let end_vid = if let Some(vid) = vertex_ids.get(&seg.end) {
+            vid.clone()
+        } else {
+            let pid = PointId::mint(format!(
+                "u3d:geometry:point#stream-{stream_idx}-line-{line_idx}-pt-{}",
+                seg.end
+            ))
+            .map_err(|error| CodecError::malformed(format_args!("u3d point id: {error}")))?;
+            let vid = VertexId::mint(format!(
+                "u3d:geometry:vertex#stream-{stream_idx}-line-{line_idx}-v-{}",
+                seg.end
+            ))
+            .map_err(|error| CodecError::malformed(format_args!("u3d vertex id: {error}")))?;
+            ir.geometry
+                .points
+                .push(Point::new(pid.clone(), p_end, None));
+            ir.geometry.vertices.push(Vertex::new(vid.clone(), pid));
+            vertex_ids.insert(seg.end, vid.clone());
+            vid
+        };
+
+        let eid = EdgeId::mint(format!(
+            "u3d:geometry:edge#stream-{stream_idx}-line-{line_idx}-seg-{seg_idx}"
+        ))
+        .map_err(|error| CodecError::malformed(format_args!("u3d edge id: {error}")))?;
+        ir.geometry.curves.push(Curve::new(
+            cid,
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve)),
+        ));
+        ir.geometry.edges.push(Edge {
+            ends: Some(EdgeEnds::new(start_vid, end_vid)),
+            ..Edge::new(eid.clone(), carrier)
+        });
+        wire_edges.push(eid);
+    }
+
+    if wire_edges.is_empty() {
+        return Ok(false);
+    }
+
+    let body_id = BodyId::mint(format!(
+        "u3d:geometry:body#stream-{stream_idx}-line-{line_idx}"
+    ))
+    .map_err(|error| CodecError::malformed(format_args!("u3d body id: {error}")))?;
+    let region_id = RegionId::mint(format!(
+        "u3d:geometry:region#stream-{stream_idx}-line-{line_idx}"
+    ))
+    .map_err(|error| CodecError::malformed(format_args!("u3d region id: {error}")))?;
+    let shell_id = ShellId::mint(format!(
+        "u3d:geometry:shell#stream-{stream_idx}-line-{line_idx}"
+    ))
+    .map_err(|error| CodecError::malformed(format_args!("u3d shell id: {error}")))?;
+
+    ir.geometry.shells.push(Shell::with_members(
+        shell_id.clone(),
+        region_id.clone(),
+        wire_edges,
+        Vec::new(),
+    ));
+    ir.geometry
+        .regions
+        .push(Region::new(region_id, body_id.clone(), vec![shell_id]));
+    ir.geometry.bodies.push(Body {
+        name: if line_set.name.trim().is_empty() {
+            None
+        } else {
+            Some(line_set.name.clone())
+        },
+        ..Body::new(body_id.clone(), BodyKind::Wire)
+    });
+
+    if let Some(def_id) = owner {
+        if let Some(def) = ir
+            .model
+            .product_definitions
+            .iter_mut()
+            .find(|d| d.id == def_id)
+        {
+            def.bodies.push(body_id);
+        }
+    }
+
+    ctx.charge_entities(1, "U3D wire body")?;
+    Ok(true)
 }
 
 fn emit_mesh_with_args(
@@ -650,9 +1303,9 @@ fn emit_mesh_with_args(
     let mut vertices = Vec::with_capacity(base_mesh.positions.len());
     for &[x, y, z] in &base_mesh.positions {
         let pt = Point3::new(
-            f64::from(x) * args.scale_to_mm,
-            f64::from(y) * args.scale_to_mm,
-            f64::from(z) * args.scale_to_mm,
+            x * args.scale_to_mm,
+            y * args.scale_to_mm,
+            z * args.scale_to_mm,
         );
         let Some(admitted) = FinitePoint3::new(pt) else {
             losses.push(U3dLossCode::MeshUnreadable.note(format!(
@@ -671,11 +1324,7 @@ fn emit_mesh_with_args(
             for (&corners, &tri_normals) in base_mesh.triangles.iter().zip(raw_cn.iter()) {
                 let mut admitted_normals = [FiniteVector3::ZERO; 3];
                 for (slot, &[nx, ny, nz]) in admitted_normals.iter_mut().zip(tri_normals.iter()) {
-                    if let Some(v) = FiniteVector3::new(Vector3::new(
-                        f64::from(nx),
-                        f64::from(ny),
-                        f64::from(nz),
-                    )) {
+                    if let Some(v) = FiniteVector3::new(Vector3::new(nx, ny, nz)) {
                         *slot = v;
                     } else {
                         all_finite = false;
@@ -723,7 +1372,16 @@ fn emit_mesh_with_args(
     ))
     .map_err(|error| CodecError::malformed(format_args!("u3d tessellation id: {error}")))?;
 
-    let tessellation = match Tessellation::from_parts(tess_id, mesh, Vec::new()) {
+    let mut shading_buckets: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    if base_mesh.face_shading_ids.len() == base_mesh.triangles.len() {
+        for (tri_idx, &sid) in base_mesh.face_shading_ids.iter().enumerate() {
+            if let Ok(tri_u32) = u32::try_from(tri_idx) {
+                shading_buckets.entry(sid).or_default().push(tri_u32);
+            }
+        }
+    }
+
+    let mut tessellation = match Tessellation::from_parts(tess_id.clone(), mesh, Vec::new()) {
         Ok(tess) => match &args.owner {
             Some(def_id) => {
                 let name = if base_mesh.name.trim().is_empty() {
@@ -748,6 +1406,143 @@ fn emit_mesh_with_args(
             return Ok(false);
         }
     };
+
+    if shading_buckets.len() > 1 {
+        let groups: Vec<TessellationTriangleGroup> = shading_buckets
+            .iter()
+            .map(|(sid, triangles)| {
+                TessellationTriangleGroup::new(Some(format!("shading-{sid}")), triangles.clone())
+            })
+            .collect();
+        tessellation = tessellation.with_triangle_groups(groups).map_err(|error| {
+            CodecError::malformed(format_args!("u3d triangle groups rejected: {error}"))
+        })?;
+        for &sid in shading_buckets.keys() {
+            if let Some(app_id) = resolve_shading_appearance(
+                sid,
+                args.shading_mod,
+                args.shaders_by_name,
+                args.appearances_by_name,
+            ) {
+                let binding_id = AppearanceBindingId::mint(format!(
+                    "u3d:model:appearance-binding#stream-{}-mesh-{}-shading-{sid}",
+                    args.stream_idx, args.mesh_idx
+                ))
+                .map_err(|error| {
+                    CodecError::malformed(format_args!("u3d appearance binding id: {error}"))
+                })?;
+                ctx.charge_entities(1, "U3D triangle group appearance binding")?;
+                ir.model.appearance_bindings.push(AppearanceBinding::new(
+                    binding_id,
+                    AppearanceTarget::TriangleGroup {
+                        tessellation: tess_id.clone(),
+                        group: format!("shading-{sid}"),
+                    },
+                    app_id.clone(),
+                ));
+            }
+        }
+    } else if let Some((&sid, _)) = shading_buckets.iter().next() {
+        if let Some(app_id) = resolve_shading_appearance(
+            sid,
+            args.shading_mod,
+            args.shaders_by_name,
+            args.appearances_by_name,
+        ) {
+            let binding_id = AppearanceBindingId::mint(format!(
+                "u3d:model:appearance-binding#stream-{}-mesh-{}-shading-{sid}",
+                args.stream_idx, args.mesh_idx
+            ))
+            .map_err(|error| {
+                CodecError::malformed(format_args!("u3d appearance binding id: {error}"))
+            })?;
+            ctx.charge_entities(1, "U3D tessellation appearance binding")?;
+            ir.model.appearance_bindings.push(AppearanceBinding::new(
+                binding_id,
+                AppearanceTarget::Tessellation(tess_id),
+                app_id.clone(),
+            ));
+        }
+    }
+
+    if let Some(ref raw_uvs) = base_mesh.corner_texcoords {
+        if raw_uvs.len() == base_mesh.triangles.len() {
+            let uv_cap = raw_uvs.len().checked_mul(3).unwrap_or(0);
+            let mut values = Vec::with_capacity(uv_cap);
+            let mut all_finite = true;
+            for tri_uv in raw_uvs {
+                for &[u, v] in tri_uv {
+                    if let Some(pt) = FinitePoint2::new(Point2 { u, v }) {
+                        values.push(pt);
+                    } else {
+                        all_finite = false;
+                        break;
+                    }
+                }
+                if !all_finite {
+                    break;
+                }
+            }
+            if all_finite && !values.is_empty() {
+                let uv_set = TextureCoordinates {
+                    values,
+                    ..TextureCoordinates::new(
+                        cadmpeg_core::nonblank_const!("uv0"),
+                        TextureCoordinateAddressing::Corner,
+                    )
+                };
+                tessellation = tessellation
+                    .with_texture_coordinates(vec![uv_set])
+                    .map_err(|error| {
+                        CodecError::malformed(format_args!(
+                            "u3d texture coordinates rejected: {error}"
+                        ))
+                    })?;
+            }
+        }
+    }
+
+    if let Some(ref raw_colors) = base_mesh.corner_diffuse_colors {
+        if raw_colors.len() == base_mesh.triangles.len() {
+            let col_cap = raw_colors.len().checked_mul(3).unwrap_or(0);
+            let mut values = Vec::with_capacity(col_cap);
+            let mut all_valid = true;
+            for tri_col in raw_colors {
+                for &[r, g, b, a] in tri_col {
+                    if r.is_finite() && g.is_finite() && b.is_finite() && a.is_finite() {
+                        if let Some(c) = Color::new(
+                            r.clamp(0.0, 1.0),
+                            g.clamp(0.0, 1.0),
+                            b.clamp(0.0, 1.0),
+                            a.clamp(0.0, 1.0),
+                        ) {
+                            values.push(c);
+                        } else {
+                            all_valid = false;
+                            break;
+                        }
+                    } else {
+                        all_valid = false;
+                        break;
+                    }
+                }
+                if !all_valid {
+                    break;
+                }
+            }
+            if all_valid && !values.is_empty() {
+                let mesh_colors = MeshColors {
+                    values,
+                    ..MeshColors::new(ColorAddressing::Corner)
+                };
+                tessellation = tessellation
+                    .with_colors(Some(mesh_colors))
+                    .map_err(|error| {
+                        CodecError::malformed(format_args!("u3d vertex colors rejected: {error}"))
+                    })?;
+            }
+        }
+    }
 
     ctx.charge_entities(1, "U3D tessellation")?;
     ir.model.tessellations.push(tessellation);

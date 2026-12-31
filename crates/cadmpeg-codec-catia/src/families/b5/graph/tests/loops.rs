@@ -9,7 +9,13 @@ fn resolve_surface_aliases(
     surfaces: &mut BTreeMap<u32, B5Surface>,
     conflicts: &mut HashSet<u32>,
 ) -> bool {
-    super::super::resolve_surface_aliases(records, by_id, surfaces, conflicts)
+    let mut changed = false;
+    let mut resolved = HashMap::new();
+    for record in records {
+        changed |=
+            super::super::resolve_surface_alias(record, by_id, &mut resolved, surfaces, conflicts);
+    }
+    changed
 }
 
 #[test]
@@ -155,7 +161,7 @@ fn plane_record(object_id: u32) -> B5Record {
 }
 
 #[test]
-fn a_chain_of_surfaces_past_the_pass_bound_keeps_the_resolved_ones_and_says_so() {
+fn a_chain_of_surfaces_past_256_resolves_within_the_record_count_bound() {
     const BOUND: u32 = 256;
     const PLANE: u32 = 1000;
     let chain = |length: u32| {
@@ -188,16 +194,12 @@ fn a_chain_of_surfaces_past_the_pass_bound_keeps_the_resolved_ones_and_says_so()
     assert!(notes.is_empty());
 
     let (surfaces, notes) = chain(BOUND + 1);
-    assert_eq!(surfaces.get(&(PLANE + BOUND)), surfaces.get(&PLANE));
-    assert_eq!(surfaces.get(&(PLANE + BOUND + 1)), None);
-    let [note] = notes.as_slice() else {
-        panic!("one bounded population");
-    };
     assert_eq!(
-        note.code,
-        crate::loss::CatiaLossCode::TopologyObjectStreamWorkSliceExhausted.kind()
+        surfaces.get(&(PLANE + BOUND + 1)),
+        surfaces.get(&PLANE),
+        "acyclic chain past 256 resolves within the record-count wave bound"
     );
-    assert!(note.message.contains("256 passes"));
+    assert!(notes.is_empty());
 }
 
 fn copy_record(object_id: u32, source: u32, scale: f64, translation: [f64; 3]) -> B5Record {
@@ -323,6 +325,91 @@ fn an_offset_lies_on_the_side_that_the_sign_of_its_distance_states() {
 }
 
 #[test]
+fn an_offset_through_a_cache_wakes_when_the_cache_source_resolves_in_a_later_wave() {
+    let mut cache_payload = vec![0x81];
+    cache_payload.extend_from_slice(&crate::test_support::test_b5::b5_object_ref(2));
+    for value in [3.0_f64, 0.0, 0.0, 1.0, 1.0] {
+        cache_payload.extend_from_slice(&value.to_le_bytes());
+    }
+    let cache = B5Record {
+        offset: 0,
+        family: 0xb5,
+        class: 0x31,
+        object_id: 3,
+        payload: cache_payload,
+    };
+    let mut offset = offset_record(4, 3, 1, 3.0);
+    // Byte after carrier, source, and distance f64 is B5OffsetCarrierKind (0x01 = Cache).
+    let kind_at = offset.payload.len() - 33;
+    offset.payload[kind_at] = 0x01;
+    let graph = carrier_graph(&[
+        plane_record(1),
+        copy_record(2, 6, 1.0, [0.0, 0.0, 0.0]),
+        copy_record(6, 1, 1.0, [0.0, 0.0, 0.0]),
+        cache,
+        offset,
+    ]);
+    assert!(
+        graph.offset_surfaces.contains_key(&4),
+        "offset 4 must wake when indirect cache source 2 resolves in wave 1"
+    );
+}
+
+#[test]
+fn a_copy_of_a_revolution_wakes_when_its_profile_copy_resolves_in_a_later_wave() {
+    let mut line_payload = vec![0x80];
+    for value in [2.0_f64, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0] {
+        line_payload.extend_from_slice(&value.to_le_bytes());
+    }
+    let profile = B5Record {
+        offset: 0,
+        family: 0xb5,
+        class: 0x0e,
+        object_id: 10,
+        payload: line_payload,
+    };
+    let revolution_record = |object_id: u32, profile_curve: u32| {
+        let mut payload = vec![0x81];
+        payload.extend_from_slice(&crate::test_support::test_b5::b5_object_ref(profile_curve));
+        for value in [
+            0.0_f64, 0.0, 0.0, // axis origin
+            1.0, 0.0, 0.0, // reference_x
+            0.0, 1.0, 0.0, // reference_y
+            0.0, 0.0, 1.0, // axis
+            0.0, 1.0, // angular range
+            0.0, 1.0, // profile range
+        ] {
+            payload.extend_from_slice(&value.to_le_bytes());
+        }
+        payload.extend_from_slice(&[0x05, 0x05]);
+        for value in [1.0_f64, 1.0, 1.0, 0.0] {
+            payload.extend_from_slice(&value.to_le_bytes());
+        }
+        payload.push(0x01);
+        payload.extend_from_slice(&0.5_f64.to_le_bytes());
+        B5Record {
+            offset: 0,
+            family: 0xb5,
+            class: 0x2d,
+            object_id,
+            payload,
+        }
+    };
+    let graph = carrier_graph(&[
+        profile,
+        revolution_record(11, 10),
+        revolution_record(40, 20),
+        copy_record(20, 21, 1.0, [0.0, 0.0, 0.0]),
+        copy_record(21, 11, 1.0, [0.0, 0.0, 0.0]),
+        copy_record(30, 40, 1.0, [0.0, 0.0, 0.0]),
+    ]);
+    assert!(
+        graph.surfaces.contains_key(&30),
+        "copy 30 of revolution 40 must wake when profile copy 20 resolves in wave 1"
+    );
+}
+
+#[test]
 fn a_copy_that_leads_back_to_a_rolling_ball_leaves_the_ball_its_own_width() {
     let ball = |object_id: u32| {
         let mut record = crate::test_support::test_a5a8::a8_freeform_curve_stream();
@@ -372,4 +459,48 @@ fn a_copy_that_leads_back_to_a_rolling_ball_leaves_the_ball_its_own_width() {
             assert!(!graph.is_copied_surface(object_id));
         }
     }
+}
+
+#[test]
+fn conflicting_duplicate_loop_id_keeps_other_face() {
+    use crate::test_support::test_b5::{
+        append_b5_record, b5_closed_triangle_stream, b5_object_ref,
+    };
+    let mut stream = b5_closed_triangle_stream();
+    let tail_at = stream.len() - 45;
+    let tail = stream.split_off(tail_at);
+    let mut loop_payload = vec![0x83];
+    loop_payload.extend(b5_object_ref(200));
+    loop_payload.extend(b5_object_ref(300));
+    loop_payload.extend(b5_object_ref(100));
+    loop_payload.extend([
+        0x83, 0x05, 0x05, 0x03, 0x01, 0x00, 0xff, 0xff, 0x01, 0x00, 0x01,
+    ]);
+    // Add a second independent face (id 501) using loop 401 on surface 100.
+    append_b5_record(&mut stream, 0x62, 401, &loop_payload);
+    let mut second_face = vec![0x82];
+    second_face.extend(b5_object_ref(100));
+    second_face.extend(b5_object_ref(401));
+    second_face.push(0x05);
+    append_b5_record(&mut stream, 0x5f, 501, &second_face);
+    // Append a conflicting copy of loop 401 with a different byte.
+    let mut conflicting = loop_payload;
+    let at = conflicting.len() - 2;
+    conflicting[at] = 0x02;
+    append_b5_record(&mut stream, 0x62, 401, &conflicting);
+    stream.extend(tail);
+    let mut refusal = crate::nurbs::LaneRefusals::new();
+    let graph = crate::test_support::with_service_context(|ctx| {
+        super::super::parse(ctx, &stream, &mut refusal)
+    })
+    .expect("parse");
+    let graph = graph.expect("conflicting duplicate loop 401 must not discard the whole graph");
+    assert!(graph.faces.iter().any(|face| face.object_id == 500));
+    assert!(
+        refusal
+            .take_notes()
+            .iter()
+            .any(|note| note.message.contains("401")),
+        "conflicting duplicate loop 401 must record a loss note"
+    );
 }

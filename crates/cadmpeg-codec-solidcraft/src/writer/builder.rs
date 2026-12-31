@@ -2733,7 +2733,7 @@ fn build_once(
         .and_then(|source| source.attributes.get("document_name"))
         .map_or(DEFAULT_NAME, String::as_str);
     let appearances = super::assembly::appearances(ir, &lowered.lineage);
-    lowered.lineage.losses.get_mut().extend(appearances.loss);
+    lowered.lineage.losses.get_mut().extend(appearances.losses);
     let (records, looks) = (&timeline.records, &appearances.record);
     let assumed_names = assumed_body_names(
         ir,
@@ -3400,7 +3400,7 @@ pub(super) fn write(
         records,
         losses,
         lowering,
-    } = build_document(ctx, input.ir, encoding, step_exporter)?;
+    } = build_document(ctx, input.ir(), encoding, step_exporter)?;
     let bytes = match encoding {
         Encoding::Json => {
             let mut out =
@@ -3420,12 +3420,12 @@ pub(super) fn write(
     let mut body = ExportBody::new(
         bytes,
         EntityCensus {
-            counts: input.ir.census(),
+            counts: input.ir().census(),
             ..EntityCensus::new(CensusBasis::IrArenas)
         },
         WritePath::Synthesized { consumption },
         ArenaCoverage::Declared(coverage(
-            input.ir,
+            input.ir(),
             frozen_imports > 0 || stored_imports > 0,
             &sketches,
             &omissions,
@@ -3437,8 +3437,8 @@ pub(super) fn write(
     );
     body.notes = vec![format!(
         "a {CURRENT_FORMAT} design was generated from {} parameters and {} features",
-        input.ir.design.parameters.len(),
-        input.ir.design.features.len()
+        input.ir().design.parameters.len(),
+        input.ir().design.features.len()
     )];
     if let Some(note) = feature_outcomes {
         body.notes.push(note);

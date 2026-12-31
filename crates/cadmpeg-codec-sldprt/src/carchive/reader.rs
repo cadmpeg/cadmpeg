@@ -1222,6 +1222,8 @@ pub(crate) enum PlaneRelation {
     Tangent,
     /// At this angle, in radians.
     Angle(f64),
+    /// At the angle that the dimension of the plane holds.
+    DimensionAngle,
     /// Midway between this reference and another one.
     Midway,
 }
@@ -1233,6 +1235,8 @@ pub(crate) struct WalkedPlaneReference {
     pub(crate) relation: Option<PlaneRelation>,
     /// What the reference names, where it names one entity.
     pub(crate) entity: Option<WalkedEntity>,
+    /// The sketch line that the reference names, where it names one.
+    pub(crate) line: Option<WalkedLine>,
 }
 
 /// The references of a plane that constraints place (`moConstraintRefplaneInterfaceData_c`).
@@ -1464,7 +1468,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) end_specs: Vec<WalkedEndSpec>,
     pub(crate) end_direction: Option<[f64; 3]>,
     pub(crate) threads: Vec<WalkedThread>,
-    pub(crate) flat_faces: Vec<(String, Vec<u32>)>,
+    /// The fixed face of each flat pattern object read, with its name, in stream order.
+    pub(crate) flat_faces: Vec<(String, Option<Vec<u32>>)>,
     pub(crate) lines: Vec<WalkedLine>,
     /// The parts of structural members, each with the place of its object, in stream order.
     pub(crate) member_parts: Vec<(usize, MemberPart)>,
@@ -2325,11 +2330,10 @@ impl<'b> Reader<'b> {
 
     fn take<const N: usize>(&mut self) -> Res<[u8; N]> {
         self.check_depth_stop()?;
-        let end = self.p.checked_add(N).ok_or(Stop::End(self.p))?;
-        let bytes = self.b.get(self.p..end).ok_or(Stop::End(self.p))?;
+        let start = self.p;
+        let bytes = cadmpeg_core::bytes::take_at(self.b, &mut self.p, N).ok_or(Stop::End(start))?;
         let mut out = [0; N];
         out.copy_from_slice(bytes);
-        self.p = end;
         Ok(out)
     }
 

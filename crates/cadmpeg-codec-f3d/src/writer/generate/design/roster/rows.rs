@@ -6,6 +6,7 @@
 //! it.
 
 use super::super::types;
+use super::sketches::{ORIGIN_AXES, ORIGIN_PLANES, ORIGIN_POINT};
 use crate::design::registrations::DATA_MODEL_BASE_TYPE;
 use crate::writer::generate::presentation::TypeRow;
 
@@ -199,13 +200,13 @@ pub(super) const ONE_BODY: [(u32, TypeRow); 214] = [
         ),
     ),
     (24, types::ORIGIN),
-    (25, types::ORIGIN_POINT),
-    (26, types::ORIGIN_AXIS),
-    (27, types::ORIGIN_AXIS),
-    (28, types::ORIGIN_AXIS),
-    (29, types::ORIGIN_PLANE),
-    (30, types::ORIGIN_PLANE),
-    (31, types::ORIGIN_PLANE),
+    (ORIGIN_POINT, types::ORIGIN_POINT),
+    (ORIGIN_AXES, types::ORIGIN_AXIS),
+    (ORIGIN_AXES + 1, types::ORIGIN_AXIS),
+    (ORIGIN_AXES + 2, types::ORIGIN_AXIS),
+    (ORIGIN_PLANES, types::ORIGIN_PLANE),
+    (ORIGIN_PLANES + 1, types::ORIGIN_PLANE),
+    (ORIGIN_PLANES + 2, types::ORIGIN_PLANE),
     (
         32,
         row(

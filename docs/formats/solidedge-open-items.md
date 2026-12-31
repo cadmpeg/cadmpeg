@@ -64,7 +64,12 @@ whose cached planar witness matches the limit plane and whose resulting face
 passes through the hinge line at the draft angle). A later feature can remove
 or modify the face that lay on a limit plane.
 The meaning of the side for two planes that cross inside the profile is open;
-the decoder keeps the stored order with `feature.limit-order-assumed`. Save one
+the decoder keeps the stored order with `feature.limit-order-assumed`. The
+result for two planes that cross in the region of an open profile, but not on
+its curves, is also open; the decoder keeps the order of the curves with the
+same loss (§6.2). Save a cutout with one open line and a tilted end plane that
+crosses the start plane inside the body, on the removed side, and compare the
+walls. Save one
 extent between crossing planes with side `1` and with side `2`, and compare the
 walls. The part of a picked body that ends the extent is open; the decoder
 charges `feature.limit-body-assumed`. Save an extent that ends at a
@@ -586,7 +591,8 @@ that control the origin within the plane and the undirected x axis.
 **Question.** Which way does the walk of an open chain go when other members
 join both ends of the first listed member? With several open chains of a
 protrusion or of a revolved feature, which material region does the side
-select? What does an empty profile-side reference select for an open
+select? How does a chain extend past an end that is an arc, an elliptical arc
+or a spline? What does an empty profile-side reference select for an open
 protrusion? Does the thickness side of a base
 contour flange (§15.5) use the same walk, with value `1` on its left?
 
@@ -611,8 +617,11 @@ The decoder reads the other cases by the same rules and charges
 `feature.open-profile-side-assumed`. It states no side for chains that disagree.
 For the thickness side of a base contour flange it uses the same walk (§15.5)
 and charges `sheet-metal.contour-thickness-assumed`.
+It does not assume an extension of a curved end: for limit planes that are not
+parallel it charges `feature.limit-order-assumed` (§6.2).
 
-**Need.** Save a cutout whose first listed member lies inside the chain, and
+**Need.** Save a cutout with one arc, and one with one spline, whose ends lie
+inside the body, and compare the walls past the two ends. Save a cutout whose first listed member lies inside the chain, and
 compare the trimmed walls with the walk. Save a protrusion with two open
 profiles in matching and in opposing directions, and one with two open chains
 in one profile, and compare the added material regions. Repeat with a revolved
@@ -796,7 +805,13 @@ structured?
 **Known.** Section 5.5 defines selector bits `0x1`, `0x2`, `0x4` and `0x20` for
 `CLSID_JKeyPoint2d` (46 bytes), `CLSID_JPointOn2d` (34 bytes),
 `CLSID_JAlignHz2d` (74 bytes), `CLSID_JAlignVt2d` (74 bytes) and
-`CLSID_JIntersect2d` (38 bytes), plus `CLSID_JColinear2d` (22 bytes) and
+`CLSID_JIntersect2d` (38 bytes), and for one fixed point of a line, circle, arc
+or hole position in `CLSID_JFix2d` (30 bytes). The point number of a hole
+position, a sketch point, an elliptical arc or a spline end, and a point number
+with the whole-curve selector, are assumptions that charge
+`sketch.fixed-point-assumed`. A fixed point with another number or selector
+stays unread. Section 5.5 also defines
+`CLSID_JColinear2d` (22 bytes) and
 `CLSID_JSymmetric2d` (26 bytes, selector `0x0` for lines and `0x4` for
 centered curves; selector `0x6` and proxy axes stay unread). Section 5.5 also
 states the older named constraint classes at the current record lengths; their
@@ -852,7 +867,8 @@ ellipse, two lines and a mirror axis. Save one variant per change: attach a
 line end to a spline interior point; attach a line end to a circle quadrant
 point; rotate the sketch coordinate system and place a horizontal constraint;
 place a symmetric constraint about a model edge and about a reference plane;
-place a chamfer constraint between two lines. Compare the changed selector
+place a chamfer constraint between two lines; fix the centre of a hole, the
+end of a spline and the end of an elliptical arc. Compare the changed selector
 words, reference direction vectors, proxy headers and operand identifiers.
 Extend the neutral IR if projected model-edge keypoints must be stated.
 

@@ -2,6 +2,7 @@
 use super::*;
 use crate::design::extrude_travel::ExtrudeTravel;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::design::scope_histories::ScopeHistories;
 use crate::history::face_operand_history::{
     bind_historical_face_operand_candidates, FaceOperandCaches, FaceOperandTransition,
 };
@@ -260,7 +261,7 @@ fn run_steps(
             operands: std::slice::from_mut(&mut operand),
             own_names: &mut own_names,
             histories: &histories,
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             linear_tolerance: LINEAR_TOLERANCE,
             angular_tolerance: ANGULAR_TOLERANCE,
         },
@@ -490,7 +491,7 @@ fn a_target_cap_from_an_earlier_link_of_the_state_chain_selects_the_recipe_face(
             operands: std::slice::from_mut(&mut operand),
             own_names: &mut Vec::new(),
             histories: &[history],
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             linear_tolerance: LINEAR_TOLERANCE,
             angular_tolerance: ANGULAR_TOLERANCE,
         },

@@ -309,7 +309,7 @@ pub(super) fn validate_consolidated_tori(
         "consolidated:torus",
         |torus| (&torus.id, torus.byte_offset),
         |torus| {
-            UnitFrame3::right_handed(torus.axis, torus.direction_x, torus.direction_y).is_none()
+            UnitFrame3::either_handed(torus.axis, torus.direction_x, torus.direction_y).is_none()
                 || !crate::analytic::periodic_angular_range_is_valid(
                     torus.major_angular_range.endpoints(),
                     torus.major_angular_domain.endpoints(),
@@ -322,4 +322,49 @@ pub(super) fn validate_consolidated_tori(
         },
         |id| format!("consolidated torus `{id}` is structurally invalid"),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_consolidated_tori;
+    use crate::checked::ExactUnitVector3;
+    use crate::native::CatiaConsolidatedTorus;
+    use cadmpeg_ir::scalar::{
+        FinitePoint3, FiniteReal, IncreasingParameterInterval, PositiveLength, PositiveReal,
+    };
+
+    #[test]
+    fn validate_consolidated_tori_accepts_left_handed_frame() {
+        let torus = CatiaConsolidatedTorus {
+            id: "catia:consolidated:torus#0".to_owned(),
+            byte_offset: 0,
+            center: FinitePoint3::from_coordinates(
+                FiniteReal::ZERO,
+                FiniteReal::ZERO,
+                FiniteReal::ZERO,
+            )
+            .coordinates()
+            .into(),
+            direction_x: ExactUnitVector3::new([1.0, 0.0, 0.0]).expect("dx"),
+            direction_y: ExactUnitVector3::new([0.0, -1.0, 0.0]).expect("dy"),
+            axis: ExactUnitVector3::new([0.0, 0.0, 1.0]).expect("axis"),
+            major_radius: PositiveLength::new(10.0).expect("major"),
+            minor_radius: PositiveLength::new(2.0).expect("minor"),
+            major_angular_range: IncreasingParameterInterval::new([0.0, 1.0]).expect("range"),
+            major_angular_domain: IncreasingParameterInterval::new([
+                0.5 - std::f64::consts::PI,
+                0.5 + std::f64::consts::PI,
+            ])
+            .expect("domain"),
+            minor_angular_range: IncreasingParameterInterval::new([0.0, 1.0]).expect("range"),
+            minor_angular_domain: IncreasingParameterInterval::new([
+                0.5 - std::f64::consts::PI,
+                0.5 + std::f64::consts::PI,
+            ])
+            .expect("domain"),
+            major_scale: PositiveReal::new(10.0).expect("scale"),
+            minor_scale: PositiveReal::new(2.0).expect("scale"),
+        };
+        assert!(validate_consolidated_tori(&[torus]).is_ok());
+    }
 }

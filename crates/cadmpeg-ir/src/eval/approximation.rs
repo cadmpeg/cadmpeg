@@ -1630,13 +1630,12 @@ pub(crate) fn follow_spans(
 }
 
 pub(crate) fn distinct_knots(curve: &SolvedCurveGeometry) -> Vec<f64> {
-    match curve {
+    match curve.unplaced() {
         SolvedCurveGeometry::Nurbs(nurbs) => {
             let mut knots = nurbs.knots().as_slice().to_vec();
             knots.dedup();
             knots
         }
-        SolvedCurveGeometry::Transformed(placed) => distinct_knots(placed.basis()),
         _ => Vec::new(),
     }
 }

@@ -911,15 +911,21 @@ fn merge_memberships(left: FormMembership, right: FormMembership) -> FormMembers
             members.push(member);
         }
     }
-    let mut holders = FastMap::<_, usize>::default();
+    let mut held = FastSet::default();
+    let mut shared = FastSet::default();
     for ordinal in members.iter().filter_map(|member| member.ordinal) {
-        let count = holders.entry(ordinal).or_default();
-        *count = count.saturating_add(1);
+        if !held.insert(ordinal) {
+            shared.insert(ordinal);
+        }
     }
     conflicting.extend(
         members
             .iter()
-            .filter(|member| member.ordinal.is_some_and(|ordinal| holders[&ordinal] > 1))
+            .filter(|member| {
+                member
+                    .ordinal
+                    .is_some_and(|ordinal| shared.contains(&ordinal))
+            })
             .map(|member| member.observation),
     );
     for member in &mut members {

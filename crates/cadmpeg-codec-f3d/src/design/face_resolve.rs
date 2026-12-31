@@ -1850,7 +1850,7 @@ pub(crate) fn placement_vector(placement: &DesignSketchPlacement, vector: &Vecto
 
 /// A placement frame stores its translation in centimetres. The points and
 /// curves of its Sketch are read in millimetres.
-const PLACEMENT_ORIGIN_SCALE: f64 = 10.0;
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as PLACEMENT_ORIGIN_SCALE;
 
 pub(super) fn sketch_curve_is_spatial(curve: &SketchCurveIdentity, linear_tolerance: f64) -> bool {
     let planar_point = |point: &Point3| point.is_finite() && point.z.abs() <= linear_tolerance;

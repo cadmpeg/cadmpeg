@@ -143,7 +143,9 @@ fn limit_after(
         Some(1),
     );
     let group = limit_group(usage);
-    let scope_histories = HashMap::from([(scope.id.clone(), history.id.clone())]);
+    let bindings = [(scope.id.clone(), history.id.clone())];
+    let history_draft = crate::test_support::history::drafted_histories(bindings.clone());
+    let scope_histories = crate::test_support::history::settled_histories(bindings);
     let mut operands = [operand];
     let losses = crate::test_support::with_decode_context(|ctx| {
         bind_face_operand_history_candidates(
@@ -153,7 +155,7 @@ fn limit_after(
             std::slice::from_ref(&group),
             &[],
             std::slice::from_ref(&history),
-            &scope_histories,
+            &history_draft,
         )
     })
     .unwrap();
@@ -366,7 +368,9 @@ fn start_at_face_recovers_start_point_for_stored_cap_support() {
     start_operand.scope_reference_ordinal = 1;
     start_operand.resolved_face_slots = vec![200];
 
-    let scope_histories = HashMap::from([(scope.id.clone(), history.id.clone())]);
+    let bindings = [(scope.id.clone(), history.id.clone())];
+    let history_draft = crate::test_support::history::drafted_histories(bindings.clone());
+    let scope_histories = crate::test_support::history::settled_histories(bindings);
     let mut operands = [operand, start_operand];
     let groups = [end_group, start_group];
     let losses = crate::test_support::with_decode_context(|ctx| {
@@ -377,7 +381,7 @@ fn start_at_face_recovers_start_point_for_stored_cap_support() {
             &groups[..1],
             &[],
             std::slice::from_ref(&history),
-            &scope_histories,
+            &history_draft,
         )
     })
     .unwrap();

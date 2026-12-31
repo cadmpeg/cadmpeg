@@ -26,8 +26,7 @@ fn write_values(bytes: &mut [u8], at: usize, values: &[f64]) -> bool {
     let Some(slots) = values
         .len()
         .checked_mul(8)
-        .and_then(|size| at.checked_add(size))
-        .and_then(|end| bytes.get_mut(at..end))
+        .and_then(|size| cadmpeg_core::bytes::slot_mut(bytes, at, size).ok())
     else {
         return false;
     };
