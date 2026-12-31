@@ -5,8 +5,10 @@
 
 use crate::error::Error;
 use crate::loss::OnshapeLossCode;
+use cadmpeg_container::has_extension;
 use cadmpeg_container::{ArchiveSnapshot, EntryRecord, MemberPath, ZipCompression};
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
+use cadmpeg_core::text::split_extension;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{
@@ -625,7 +627,7 @@ fn give_up_entry(
     Ok(())
 }
 
-pub(super) fn directory(root: View<'_>) -> Option<()> {
+fn directory(root: View<'_>) -> Option<()> {
     ArchiveSnapshot::admit_directory(
         root,
         cadmpeg_core::decode::u64_from_index(MEMBERS),
@@ -701,11 +703,6 @@ fn reference_manifest(name: &str) -> bool {
     false
 }
 
-fn has_extension(name: &str, suffix: &str) -> bool {
-    name.rsplit_once('.')
-        .is_some_and(|(_, extension)| extension == suffix)
-}
-
 fn schema_response(name: &str, prefix: &str) -> bool {
     let Some(member) = name.strip_prefix(prefix) else {
         return false;
@@ -724,9 +721,9 @@ fn schema_response(name: &str, prefix: &str) -> bool {
     }
     member
         .strip_prefix("bodydetails/")
-        .and_then(|name| name.rsplit_once('.'))
+        .and_then(split_extension)
         .is_some_and(|(ordinal, extension)| {
-            extension == "json"
+            extension.eq_ignore_ascii_case("json")
                 && !ordinal.is_empty()
                 && ordinal.bytes().all(|b| b.is_ascii_digit())
         })

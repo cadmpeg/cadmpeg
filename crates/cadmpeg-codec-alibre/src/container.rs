@@ -403,10 +403,7 @@ fn classify(entry: &CompoundEntry) -> ContainerRole {
     if is_drawing_stream_name(path) {
         return ContainerRole::Document;
     }
-    match entry {
-        CompoundEntry::Storage(_) => ContainerRole::Storage,
-        CompoundEntry::Stream(_) => ContainerRole::Stream,
-    }
+    entry.role()
 }
 
 #[cfg(test)]

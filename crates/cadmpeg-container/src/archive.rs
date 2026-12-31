@@ -906,15 +906,21 @@ fn central_directory_inventory(
     })
 }
 
-/// Whether the file that `name` ends in has the extension `extension`, in any
-/// case. `name` can separate its folders with `/` or `\\`. A file name that
-/// starts with its only dot has no extension, and a folder name that ends in a
-/// separator names no file.
-pub fn has_extension(name: &str, extension: &str) -> bool {
-    name.rsplit(['/', '\\'])
-        .next()
-        .and_then(|file| file.rsplit_once('.'))
-        .is_some_and(|(stem, found)| !stem.is_empty() && found.eq_ignore_ascii_case(extension))
+/// `raw` with `/` between its folders and without a leading `./` or `/`.
+#[must_use]
+pub fn normalize_member_name(raw: &str) -> String {
+    let replaced = raw.replace('\\', "/");
+    let mut trimmed = replaced.as_str();
+    loop {
+        if let Some(rest) = trimmed.strip_prefix("./") {
+            trimmed = rest;
+        } else if let Some(rest) = trimmed.strip_prefix('/') {
+            trimmed = rest;
+        } else {
+            break;
+        }
+    }
+    trimmed.to_owned()
 }
 
 /// The structural role of a ZIP physical range.

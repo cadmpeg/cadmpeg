@@ -8,6 +8,24 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+/// `name` before the last dot of the file that it ends in, with the folders, and
+/// the extension after that dot. `name` can separate its folders with `/` or
+/// `\\`. A file name that starts with its only dot has no extension, and a
+/// folder name that ends in a separator names no file.
+#[must_use]
+pub fn split_extension(name: &str) -> Option<(&str, &str)> {
+    let (stem, extension) = name.rsplit_once('.')?;
+    let no_stem = stem.is_empty() || stem.ends_with(['/', '\\']);
+    (!no_stem && !extension.contains(['/', '\\'])).then_some((stem, extension))
+}
+
+/// Whether the file that `name` ends in has the extension `extension`, in any
+/// case. See [`split_extension`].
+#[must_use]
+pub fn has_extension(name: &str, extension: &str) -> bool {
+    split_extension(name).is_some_and(|(_, found)| found.eq_ignore_ascii_case(extension))
+}
+
 /// Returns the Unicode character for a Windows-1252 byte, or `None` for the
 /// five bytes (`0x81`, `0x8d`, `0x8f`, `0x90`, `0x9d`) that the code page
 /// leaves unassigned.

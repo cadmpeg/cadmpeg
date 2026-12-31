@@ -5,6 +5,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_container::has_extension;
+use cadmpeg_container::normalize_member_name;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_container::ArchiveSnapshot;
@@ -453,7 +454,7 @@ fn decode_w2d_members(
                 Some(format!("W2D member `{member}` could not be expanded"));
             continue;
         };
-        let norm_key = container::normalize_path(member).to_ascii_lowercase();
+        let norm_key = normalize_member_name(member).to_ascii_lowercase();
         let fallback_units = state
             .units_by_resource
             .get(&norm_key)
@@ -668,7 +669,7 @@ fn decode_w3d_members(
                 .clone()
                 .or_else(|| Some(format!("unsupported HSF opcodes in `{member}`")));
         }
-        let norm_key = container::normalize_path(member).to_ascii_lowercase();
+        let norm_key = normalize_member_name(member).to_ascii_lowercase();
         let scale_to_mm = state
             .units_by_resource
             .get(&norm_key)
@@ -1137,13 +1138,13 @@ fn parse_descriptors(
             }
             for resource in &desc.resources {
                 if let Some(href) = &resource.href {
-                    let norm = container::normalize_path(href).to_ascii_lowercase();
+                    let norm = normalize_member_name(href).to_ascii_lowercase();
                     state.units_by_resource.insert(norm, units.clone());
                     if !desc_dir.is_empty() {
                         let rel = format!(
                             "{}/{}",
                             desc_dir.trim_end_matches('/'),
-                            container::normalize_path(href)
+                            normalize_member_name(href)
                         )
                         .to_ascii_lowercase();
                         state.units_by_resource.insert(rel, units.clone());
@@ -1488,11 +1489,11 @@ fn tally_resource(resource: &xml::DwfResource, counts: &mut DeclaredResourceCoun
 }
 
 fn push_unique(list: &mut Vec<String>, item: &str) {
-    let normalized = container::normalize_path(item);
+    let normalized = normalize_member_name(item);
     if !normalized.is_empty()
         && !list
             .iter()
-            .any(|existing| container::normalize_path(existing).eq_ignore_ascii_case(&normalized))
+            .any(|existing| normalize_member_name(existing).eq_ignore_ascii_case(&normalized))
     {
         list.push(item.to_owned());
     }

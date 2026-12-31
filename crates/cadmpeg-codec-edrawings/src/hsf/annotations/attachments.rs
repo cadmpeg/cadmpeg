@@ -11,6 +11,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::text::split_extension;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_container::{cp437_to_latin1, ArchiveSnapshot, EntryRecord};
@@ -507,7 +508,7 @@ fn record_decl_metadata(
 }
 
 fn media_type_for_name(name: &str) -> Option<&'static str> {
-    let extension = name.rsplit_once('.')?.1.to_ascii_lowercase();
+    let extension = split_extension(name)?.1.to_ascii_lowercase();
     match extension.as_str() {
         "stp" | "step" => Some("application/step"),
         "pdf" => Some("application/pdf"),

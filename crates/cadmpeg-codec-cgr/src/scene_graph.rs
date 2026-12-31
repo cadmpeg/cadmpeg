@@ -177,7 +177,7 @@ pub(crate) fn inspect(
 }
 
 fn has_zlib_header(bytes: &[u8]) -> bool {
-    matches!(bytes.get(..2), Some(&[0x78, flg]) if flg & 0x20 == 0 && is_zlib_header([0x78, flg]))
+    matches!(bytes.get(..2), Some(&[0x78, flg]) if is_zlib_header([0x78, flg]))
 }
 
 fn walk_bagrep(

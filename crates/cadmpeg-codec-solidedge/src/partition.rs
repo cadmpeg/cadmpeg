@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::text::{has_extension, split_extension};
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{ParseError, View};
@@ -64,7 +65,7 @@ pub(crate) fn delta_state_assumption(delta: View<'_>) -> Result<Option<String>, 
     };
     let records = match DeltasRecords::read(payload.window()) {
         Ok(records) => records,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(error) if error.is_fatal() => return Err(error),
         Err(error) => {
             return Ok(Some(format!(
                 "primary partition paired delta stream does not read: {error}; whether another \
@@ -267,13 +268,13 @@ fn has_stream_subindex(stem: &str, marker: &str) -> bool {
 pub(crate) fn classify_other(path: &str) -> Option<OtherKind> {
     let upper = path.to_ascii_uppercase();
     let rest = upper.strip_prefix("PARASOLID/")?;
-    if !(rest.ends_with(".P_B") || rest.ends_with(".X_B")) || content(&upper).is_some() {
+    if !(has_extension(rest, "p_b") || has_extension(rest, "x_b")) || content(&upper).is_some() {
         return None;
     }
     if rest.contains('/') {
         return Some(OtherKind::Other);
     }
-    let Some(stem) = rest.strip_suffix(".P_B") else {
+    let Some((stem, "P_B")) = split_extension(rest) else {
         return Some(OtherKind::Other);
     };
     Some(match stem {

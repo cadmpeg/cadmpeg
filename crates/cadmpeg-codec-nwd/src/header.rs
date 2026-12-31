@@ -277,12 +277,14 @@ fn open_cfb<'a>(
     ctx: &DecodeContext<'a>,
     root: View<'a>,
 ) -> Result<OpenedContainer<'a>, CodecError> {
-    let snapshot = CompoundSnapshot::new(ctx, root)?;
-    if !has_navisworks_cfb_evidence(|path| snapshot.entry(path).is_some()) {
-        return Err(CodecError::WrongFormat(
-            "Compound File Binary container lacks Autodesk Navisworks stream markers".to_owned(),
-        ));
-    }
+    let (snapshot, ()) = CompoundSnapshot::open_as(
+        ctx,
+        root,
+        |snapshot| {
+            Ok(has_navisworks_cfb_evidence(|path| snapshot.entry(path).is_some()).then_some(()))
+        },
+        "Compound File Binary container lacks Autodesk Navisworks stream markers",
+    )?;
 
     let mut losses = Vec::new();
     let mut cfb_streams = Vec::new();

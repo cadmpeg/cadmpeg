@@ -12,6 +12,7 @@
 use crate::ascii_case::contains_ascii_case_insensitive;
 use crate::parasolid::WRAPPED_PAYLOAD_MAGIC;
 use crate::sole::sole;
+use cadmpeg_container::has_extension;
 use cadmpeg_core::container::{CompressionMethod, ContainerRole, EntryStorage, VerbatimLabel};
 use cadmpeg_core::error::readable;
 
@@ -2072,7 +2073,7 @@ pub(crate) fn active_configuration_name_ref<'a>(scan: &'a ContainerScan<'_>) -> 
 }
 
 const EMBEDDED_PREFIX: &str = "ImportedComp/";
-const EMBEDDED_EXTENSIONS: [&str; 2] = [".sldprt", ".sldasm"];
+const EMBEDDED_EXTENSIONS: [&str; 2] = ["sldprt", "sldasm"];
 
 /// The name suffix of a compound stream in the nested payload wrapper (spec §1).
 const WRAPPED_NAME_SUFFIX: &str = "__ZLB";
@@ -2094,16 +2095,10 @@ pub(crate) fn is_embedded_document(name: &str) -> bool {
     let has_prefix = name
         .get(..EMBEDDED_PREFIX.len())
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case(EMBEDDED_PREFIX));
-    let ends_with = |suffix: &str| {
-        name.len()
-            .checked_sub(suffix.len())
-            .and_then(|start| name.get(start..))
-            .is_some_and(|tail| tail.eq_ignore_ascii_case(suffix))
-    };
     has_prefix
         || EMBEDDED_EXTENSIONS
             .iter()
-            .any(|extension| ends_with(extension))
+            .any(|extension| has_extension(&name, extension))
 }
 
 /// Folder of the sections that hold virtual component documents (`sldprt.md`

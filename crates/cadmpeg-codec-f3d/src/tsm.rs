@@ -6,6 +6,7 @@
 use cadmpeg_container::has_extension;
 use cadmpeg_core::bytes::{take_at_checked, RangeError};
 use cadmpeg_core::decode::index_from_u32;
+use cadmpeg_core::text::split_extension;
 use cadmpeg_core::text::write_separated;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -1793,11 +1794,9 @@ fn parse(ctx: &DecodeContext<'_>, name: &str, bytes: &[u8]) -> Result<ParsedCage
         edge.user_knot = user_knots[index];
         edges.push(edge);
     }
-    let source_key = name
-        .rsplit_once('/')
-        .map_or(name, |(_, base)| base)
-        .strip_suffix(".tsm")
-        .unwrap_or(name);
+    let source_key = split_extension(name.rsplit_once('/').map_or(name, |(_, base)| base))
+        .filter(|(_, extension)| extension.eq_ignore_ascii_case("tsm"))
+        .map_or(name, |(stem, _)| stem);
     Ok(ParsedCage {
         surface: SubdSurface {
             source_object: Some(SourceObjectAssociation::new(

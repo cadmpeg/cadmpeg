@@ -161,7 +161,7 @@ pub(crate) fn open_document_maps<'a, 's>(
     };
     let types = match open(types_entry) {
         Ok(types) => types,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(error) if error.is_fatal() => return Err(error),
         Err(error) => {
             return Ok(Err(ClusterMapError::Read(format!(
                 "the PSM space map or type table could not be read: {error}"
@@ -198,7 +198,7 @@ pub(crate) fn open_cluster_maps<'a, 's>(
             ),
         ),
         Some(table) => match open(table) {
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(error) if error.is_fatal() => return Err(error),
             Err(error) => (
                 vec![0],
                 Some(format!(
@@ -233,7 +233,7 @@ pub(crate) fn open_cluster_maps<'a, 's>(
         };
         let stream = match open(entry) {
             Ok(stream) => stream,
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(error) if error.is_fatal() => return Err(error),
             Err(error) => {
                 return Ok(Err(ClusterMapError::Read(format!(
                     "PSM space map {path} could not be read: {error}"

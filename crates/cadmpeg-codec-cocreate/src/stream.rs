@@ -8,6 +8,7 @@
 use cadmpeg_container::compound::MAGIC as CFB_MAGIC;
 use cadmpeg_container::ArchiveSnapshot;
 use cadmpeg_core::bytes::take_at;
+use cadmpeg_core::text::split_extension;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{u64_from_index, WorkBudget};
@@ -1422,10 +1423,7 @@ pub(crate) fn infer_member_kind(name: &str, declared_type: Option<&str>) -> Memb
             return MemberKind::Metadata;
         }
     }
-    let ext = std::path::Path::new(name)
-        .extension()
-        .and_then(|value| value.to_str())
-        .map(str::to_ascii_lowercase);
+    let ext = split_extension(name).map(|(_, extension)| extension.to_ascii_lowercase());
     if let Some(ext_str) = ext.as_deref() {
         match ext_str {
             "sdpc" => return MemberKind::Part,

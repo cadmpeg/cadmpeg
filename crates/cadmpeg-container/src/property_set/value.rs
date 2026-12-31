@@ -297,15 +297,15 @@ impl<'a> Value<'a> {
 }
 
 /// Reads the code page that the value in `slot` states, or `None` when it has
-/// another type than [`VT_I2`].
+/// another type than [`VT_I2`]. The padding of the type does not change the
+/// page and is not judged.
 ///
 /// # Errors
 ///
-/// Returns a fault when the value is cut or the padding of its type is not
-/// zero.
+/// Returns a fault when the value is cut.
 pub fn code_page(slot: View<'_>) -> Result<Option<u16>, Fault> {
     let mut cursor = slot;
-    if ValueHeader::read_padded(&mut cursor)?.type_code != VT_I2 {
+    if ValueHeader::read(&mut cursor)?.type_code != VT_I2 {
         return Ok(None);
     }
     field(cursor.req_u16_le(), "code page").map(Some)

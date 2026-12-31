@@ -2,6 +2,7 @@
 //! Parse body members, bounds, bindings, and visibility.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_container::has_extension;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 use cadmpeg_f3d_native::bytes::zeros_in;
@@ -856,9 +857,7 @@ fn parse_snapshot_body_map_frame(
             };
             if name_end != end
                 || (!blob_name.is_empty()
-                    && (!is_brep_blob_basename(&blob_name)
-                        || std::path::Path::new(&blob_name).extension()
-                            != Some(std::ffi::OsStr::new("smb"))))
+                    && (!is_brep_blob_basename(&blob_name) || !has_extension(&blob_name, "smb")))
                 || (blob_name.is_empty() && pair_count != 0)
             {
                 continue;
@@ -1255,9 +1254,7 @@ fn parse_body_map_frame(
         };
         Ok((name_end == end
             && ((pair_count == 0 && blob_name.is_empty())
-                || (is_brep_blob_basename(&blob_name)
-                    && std::path::Path::new(&blob_name).extension()
-                        == Some(std::ffi::OsStr::new("smbh")))))
+                || (is_brep_blob_basename(&blob_name) && has_extension(&blob_name, "smbh"))))
         .then_some((name_at, blob_name)))
     };
     let mut typed_name = None;
@@ -1341,9 +1338,8 @@ fn parse_body_map_frame(
 }
 
 fn is_brep_blob_basename(value: &str) -> bool {
-    let extension = value.rsplit_once('.').map(|(_, extension)| extension);
     value.starts_with("BREP.")
-        && matches!(extension, Some("smb" | "smbh"))
+        && (has_extension(value, "smb") || has_extension(value, "smbh"))
         && !value.contains(['/', '\\'])
 }
 

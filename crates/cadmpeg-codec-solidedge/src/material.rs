@@ -160,7 +160,7 @@ fn property_set(
     };
     let slots = match section.slots(ctx) {
         Ok(slots) => slots,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(error) if error.is_fatal() => return Err(error),
         Err(error) => return Ok(Err(error.to_string())),
     };
     let mut name: Option<String> = None;
@@ -234,7 +234,7 @@ fn table_density<'a>(
     };
     match member.open(ctx, entry) {
         Ok(table) => Ok(sheet_metal::density(table.window())),
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+        Err(error) if error.is_fatal() => Err(error),
         Err(error) => Ok(Err(error.to_string())),
     }
 }
@@ -253,7 +253,7 @@ pub(crate) fn project<'a>(
     };
     let stored = match member.open(ctx, stream) {
         Ok(stream) => property_set(ctx, stream)?,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(error) if error.is_fatal() => return Err(error),
         Err(error) => Err(error.to_string()),
     }
     .unwrap_or_else(|reason| {

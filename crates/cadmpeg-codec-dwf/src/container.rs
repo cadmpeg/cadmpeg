@@ -5,6 +5,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_container::has_extension;
+use cadmpeg_container::normalize_member_name;
 use std::collections::BTreeMap;
 
 use cadmpeg_container::{ArchiveSnapshot, EntryRecord, ZipCompression};
@@ -59,56 +60,40 @@ pub(crate) struct OpenedContainer<'a> {
     pub(crate) losses: Vec<LossNote>,
 }
 
-/// Normalizes ZIP archive paths (`\` -> `/`, trims leading `./` and `/`).
-pub(crate) fn normalize_path(raw: &str) -> String {
-    let replaced = raw.replace('\\', "/");
-    let mut trimmed = replaced.as_str();
-    loop {
-        if let Some(rest) = trimmed.strip_prefix("./") {
-            trimmed = rest;
-        } else if let Some(rest) = trimmed.strip_prefix('/') {
-            trimmed = rest;
-        } else {
-            break;
-        }
-    }
-    trimmed.to_owned()
-}
-
 pub(crate) fn is_root_manifest_name(name: &str) -> bool {
-    let normalized = normalize_path(name);
+    let normalized = normalize_member_name(name);
     !normalized.contains('/') && normalized.eq_ignore_ascii_case(ROOT_MANIFEST_MEMBER)
 }
 
 pub(crate) fn is_dwfx_manifest_name(name: &str) -> bool {
-    let lower = normalize_path(name).to_ascii_lowercase();
+    let lower = normalize_member_name(name).to_ascii_lowercase();
     lower.starts_with("dwf/") && lower.ends_with("/manifest.xml")
 }
 
 pub(crate) fn is_dwfx_doc_sequence_name(name: &str) -> bool {
-    let lower = normalize_path(name).to_ascii_lowercase();
+    let lower = normalize_member_name(name).to_ascii_lowercase();
     lower.starts_with("dwf/") && has_extension(&lower, "ds")
 }
 
 pub(crate) fn is_dwf_v6_section_path(name: &str) -> bool {
-    let lower = normalize_path(name).to_ascii_lowercase();
+    let lower = normalize_member_name(name).to_ascii_lowercase();
     lower.starts_with("com.autodesk.dwf.")
 }
 
 pub(crate) fn is_dwf_subtree_member(name: &str) -> bool {
-    let lower = normalize_path(name).to_ascii_lowercase();
+    let lower = normalize_member_name(name).to_ascii_lowercase();
     lower.starts_with("dwf/") && !lower.ends_with('/')
 }
 
 pub(crate) fn is_dwf_descriptor_name(name: &str) -> bool {
-    let lower = normalize_path(name).to_ascii_lowercase();
+    let lower = normalize_member_name(name).to_ascii_lowercase();
     lower == "descriptor.xml"
         || (lower.ends_with("/descriptor.xml")
             && (lower.starts_with("com.autodesk.dwf.") || lower.starts_with("dwf/")))
 }
 
 pub(crate) fn is_any_descriptor_name(name: &str) -> bool {
-    let lower = normalize_path(name).to_ascii_lowercase();
+    let lower = normalize_member_name(name).to_ascii_lowercase();
     lower == "descriptor.xml" || lower.ends_with("/descriptor.xml")
 }
 
@@ -129,11 +114,11 @@ pub(crate) fn is_xps_page_name(name: &str) -> bool {
 }
 
 pub(crate) fn is_content_types_name(name: &str) -> bool {
-    normalize_path(name).eq_ignore_ascii_case(CONTENT_TYPES_MEMBER)
+    normalize_member_name(name).eq_ignore_ascii_case(CONTENT_TYPES_MEMBER)
 }
 
 pub(crate) fn is_root_rels_name(name: &str) -> bool {
-    normalize_path(name).eq_ignore_ascii_case(ROOT_RELS_MEMBER)
+    normalize_member_name(name).eq_ignore_ascii_case(ROOT_RELS_MEMBER)
 }
 
 pub(crate) fn is_image_name(name: &str) -> bool {
@@ -149,12 +134,12 @@ pub(crate) fn is_thumbnail_name(name: &str) -> bool {
     if !is_image_name(name) {
         return false;
     }
-    let lower = normalize_path(name).to_ascii_lowercase();
+    let lower = normalize_member_name(name).to_ascii_lowercase();
     lower.contains("thumb") || lower.contains("preview") || lower.contains("icon")
 }
 
 pub(crate) fn is_object_data_name(name: &str) -> bool {
-    let lower = normalize_path(name).to_ascii_lowercase();
+    let lower = normalize_member_name(name).to_ascii_lowercase();
     let base = lower.rsplit('/').next().unwrap_or("");
     base == "objectdefinition.xml"
         || base == "contentdefinition.xml"
@@ -250,15 +235,7 @@ pub(crate) fn detect(ctx: &DecodeContext<'_>, prefix: View<'_>) -> Result<Confid
         return Ok(Confidence::No);
     }
 
-    if ArchiveSnapshot::starts_with_member(bytes) {
-        return detect_zip_prefix(ctx, bytes);
-    }
-
-    if ArchiveSnapshot::footer_lists(ctx, bytes, is_exclusive_dwf_member_name)? {
-        return Ok(Confidence::Medium);
-    }
-
-    Ok(Confidence::No)
+    detect_zip_prefix(ctx, bytes)
 }
 
 /// Whole-input detection for legacy DWF, prefixed/unprefixed DWF v6, and `DWFx`.
@@ -442,7 +419,7 @@ pub(crate) fn summary(
 
 /// Maps a DWF/`DWFx` ZIP archive member path to its [`ContainerRole`].
 pub(crate) fn entry_role(name: &str) -> ContainerRole {
-    let normalized = normalize_path(name);
+    let normalized = normalize_member_name(name);
     if name.ends_with('/') || normalized.ends_with('/') {
         return ContainerRole::Directory;
     }
@@ -499,14 +476,14 @@ pub(crate) fn resolve_member<'a>(
     if let Some(entry) = snapshot.entry(target) {
         return Some(entry);
     }
-    let normalized = normalize_path(target);
+    let normalized = normalize_member_name(target);
     if let Some(entry) = snapshot.entry(&normalized) {
         return Some(entry);
     }
     snapshot
         .entries()
         .iter()
-        .find(|entry| normalize_path(&entry.name).eq_ignore_ascii_case(&normalized))
+        .find(|entry| normalize_member_name(&entry.name).eq_ignore_ascii_case(&normalized))
 }
 
 /// Locates the primary DWF `manifest.xml` entry inside an archive.
@@ -675,26 +652,23 @@ fn open_zip_snapshot<'a>(
 }
 
 fn detect_zip_prefix(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Confidence, CodecError> {
-    let mut saw_exclusive_name = false;
-    for member in
-        cadmpeg_container::PackageEvidence::local_members(bytes).take(MAX_PREFIX_LOCAL_MEMBERS)
-    {
-        let name = member.name();
-        if is_exclusive_dwf_member_name(name) {
-            saw_exclusive_name = true;
-        }
-        if is_probeable_member_name(name) {
-            if let Some(probe) = member.probe(ctx, MAX_PROBE_BYTES)? {
-                if is_package_member(name, Some(&probe)) {
-                    return Ok(Confidence::High);
-                }
+    cadmpeg_container::PackagePolicy {
+        forbids: |_: &str| false,
+        identifies: is_exclusive_dwf_member_name,
+        proves: |member: &cadmpeg_container::LocalMember<'_>| {
+            let name = member.name();
+            if !is_probeable_member_name(name) {
+                return Ok(false);
             }
-        }
+            Ok(member
+                .probe(ctx, MAX_PROBE_BYTES)?
+                .is_some_and(|probe| is_package_member(name, Some(&probe))))
+        },
+        member_limit: MAX_PREFIX_LOCAL_MEMBERS,
+        named: Confidence::Medium,
+        bare: Confidence::Low,
     }
-    if saw_exclusive_name {
-        return Ok(Confidence::Medium);
-    }
-    Ok(Confidence::Low)
+    .confidence(ctx, bytes)
 }
 
 fn is_probeable_member_name(name: &str) -> bool {
@@ -732,8 +706,8 @@ fn classify_zip_archive(
         let name = entry.name.as_str();
         if has_extension(name, "3dxml")
             || has_extension(name, "3drep")
-            || normalize_path(name).eq_ignore_ascii_case("SpaceClaim/document.xml")
-            || normalize_path(name).eq_ignore_ascii_case("Document.xml")
+            || normalize_member_name(name).eq_ignore_ascii_case("SpaceClaim/document.xml")
+            || normalize_member_name(name).eq_ignore_ascii_case("Document.xml")
         {
             has_foreign_format_marker = true;
         }

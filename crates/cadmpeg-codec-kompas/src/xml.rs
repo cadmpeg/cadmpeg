@@ -4,6 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_container::has_extension;
+use cadmpeg_core::text::split_extension;
 use std::borrow::Cow;
 
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -275,7 +276,7 @@ pub(crate) fn clean_text(raw: &str) -> Option<String> {
 }
 
 pub(crate) fn kind_from_path(path: &str) -> Option<KompasDocKind> {
-    let ext = std::path::Path::new(path.trim()).extension()?;
+    let (_, ext) = split_extension(path.trim())?;
     if ext.eq_ignore_ascii_case("m3d") {
         Some(KompasDocKind::Part)
     } else if ext.eq_ignore_ascii_case("a3d") {

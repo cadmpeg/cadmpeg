@@ -17,6 +17,7 @@ pub(crate) mod scene_tree;
 
 use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::decode::{index_from_u32, u64_from_index};
+use cadmpeg_core::text::has_extension;
 
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -410,21 +411,9 @@ fn length_prefixed_ascii<'a>(data: &'a [u8], at: &mut usize) -> Option<&'a str> 
 }
 
 fn is_catia_document_name(value: &str) -> bool {
-    [
-        ".catpart",
-        ".catproduct",
-        ".catdrawing",
-        ".catshape",
-        ".cgr",
-    ]
-    .iter()
-    .any(|extension| {
-        value
-            .len()
-            .checked_sub(extension.len())
-            .and_then(|start| value.get(start..))
-            .is_some_and(|tail| tail.eq_ignore_ascii_case(extension))
-    })
+    ["catpart", "catproduct", "catdrawing", "catshape", "cgr"]
+        .iter()
+        .any(|extension| has_extension(value, extension))
 }
 
 /// Validate a single JPEG stream starting at offset 0 and return its exact

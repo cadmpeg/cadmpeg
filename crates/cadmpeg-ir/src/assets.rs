@@ -242,7 +242,7 @@ pub fn image_media_type_from_bytes(bytes: &[u8]) -> Option<&'static str> {
 /// The media type that the extension of the image file `name` states.
 #[must_use]
 pub fn image_media_type(name: &str) -> Option<&'static str> {
-    let (_, extension) = name.rsplit_once('.')?;
+    let (_, extension) = cadmpeg_core::text::split_extension(name)?;
     [
         ("png", "image/png"),
         ("jpg", "image/jpeg"),

@@ -422,11 +422,11 @@ fn a_vector_without_element_bytes_ends_at_once() {
 }
 
 #[test]
-fn a_code_page_is_a_two_byte_integer_with_zero_padding() {
+fn a_code_page_is_a_two_byte_integer() {
     let page = |bytes: &[u8]| code_page(View::over_retained(bytes));
     assert_eq!(page(&[2, 0, 0, 0, 0xe9, 0xfd, 0, 0]), Ok(Some(65001)));
     assert_eq!(page(&[3, 0, 0, 0, 0xe9, 0xfd, 0, 0]), Ok(None));
-    assert_eq!(page(&[2, 0, 1, 0, 0xe9, 0xfd, 0, 0]), Err(Fault::Padding));
+    assert_eq!(page(&[2, 0, 1, 0, 0xe9, 0xfd, 0, 0]), Ok(Some(65001)));
     assert!(matches!(
         page(&[2, 0, 0, 0, 0xe9]),
         Err(Fault::Truncated {

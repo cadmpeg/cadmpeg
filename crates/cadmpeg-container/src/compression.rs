@@ -618,11 +618,15 @@ pub fn is_gzip(source: &[u8]) -> bool {
     source.starts_with(&[0x1f, 0x8b])
 }
 
-/// Whether `header` is the two-byte header of a zlib stream: deflate, a window
-/// of at most 32 KiB and a check value that makes the two bytes a multiple of 31
+/// Whether `header` is the two-byte header of a zlib stream that needs no preset
+/// dictionary: deflate, a window of at most 32 KiB, a clear dictionary bit and a
+/// check value that makes the two bytes a multiple of 31
 /// ([RFC 1950](https://www.rfc-editor.org/rfc/rfc1950)).
 pub fn is_zlib_header([cmf, flg]: [u8; 2]) -> bool {
-    cmf & 0x0f == 8 && cmf >> 4 <= 7 && ((u16::from(cmf) << 8) | u16::from(flg)).is_multiple_of(31)
+    cmf & 0x0f == 8
+        && cmf >> 4 <= 7
+        && flg & 0x20 == 0
+        && ((u16::from(cmf) << 8) | u16::from(flg)).is_multiple_of(31)
 }
 
 /// The first expanded bytes of the GZIP stream that starts at `source`, for

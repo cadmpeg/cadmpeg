@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 #[cfg(test)]
 use std::io::Read;
 
-use cadmpeg_container::{ArchiveSnapshot, PackageEvidence};
+use cadmpeg_container::{ArchiveSnapshot, LocalMember, PackagePolicy};
 use cadmpeg_core::decode::{
     ArenaClass, DecodeArena, DecodeCheckpoint, DecodeContext, LimitScope, ResourceLimit, View,
 };
@@ -62,14 +62,15 @@ pub(crate) fn is_marker_name(name: &str) -> bool {
 }
 
 pub(crate) fn confidence(ctx: &DecodeContext<'_>, prefix: &[u8]) -> Result<Confidence, CodecError> {
-    Ok(
-        match PackageEvidence::read(ctx, prefix, is_marker_name, |_| false)? {
-            PackageEvidence::Signed | PackageEvidence::Named => Confidence::High,
-            PackageEvidence::Listed => Confidence::Medium,
-            PackageEvidence::Zip => Confidence::Low,
-            PackageEvidence::None => Confidence::No,
-        },
-    )
+    PackagePolicy {
+        forbids: |_: &str| false,
+        identifies: is_marker_name,
+        proves: |_: &LocalMember<'_>| Ok(false),
+        member_limit: usize::MAX,
+        named: Confidence::High,
+        bare: Confidence::Low,
+    }
+    .confidence(ctx, prefix)
 }
 
 pub(crate) const ENTRY_PART: &str = "archive-entry";
@@ -115,11 +116,11 @@ pub(crate) fn classify(name: &str) -> ContainerRole {
         ContainerRole::BrepSmb
     } else if has_extension(name, "sat") || has_extension(name, "smt") {
         ContainerRole::BrepText
-    } else if name.ends_with(".protein") {
+    } else if has_extension(name, "protein") {
         ContainerRole::ProteinAssets
-    } else if name.ends_with(".paramesh") {
+    } else if has_extension(name, "paramesh") {
         ContainerRole::Paramesh
-    } else if name.ends_with(".dsgcfg") || name.ends_with(".dsgcfgrule") {
+    } else if has_extension(name, "dsgcfg") || has_extension(name, "dsgcfgrule") {
         ContainerRole::DesignConfig
     } else if base == "Manifest.dat" {
         ContainerRole::Manifest
@@ -154,7 +155,7 @@ fn scan_only(role: ContainerRole, name: &str) -> bool {
             | "ComponentReferenceData.json"
             | REDIRECTIONS_ENTRY
     ) && !name.ends_with("/OGS.BlobFolder/OGS/DefaultScene/world")
-        && !name.ends_with(".irondoc")
+        && !has_extension(name, "irondoc")
         && !name.ends_with("MetaStream.dat")
         && !name.ends_with("BulkStream.dat")
         && !is_f3d_name(name)

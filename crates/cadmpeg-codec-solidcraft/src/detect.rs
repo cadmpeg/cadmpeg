@@ -10,7 +10,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use cadmpeg_container::{ArchiveSnapshot, PackageEvidence};
+use cadmpeg_container::{ArchiveSnapshot, LocalMember, PackagePolicy};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
@@ -20,27 +20,29 @@ use crate::package::{is_design_member, DOCUMENT_MEMBER, MARKER_MEMBER};
 
 const BOM: &[u8] = &[0xef, 0xbb, 0xbf];
 
-fn evidence(ctx: &DecodeContext<'_>, prefix: &[u8]) -> Result<PackageEvidence, CodecError> {
-    PackageEvidence::read(ctx, prefix, is_design_member, |_| false)
+fn package(ctx: &DecodeContext<'_>, prefix: &[u8]) -> Result<Confidence, CodecError> {
+    PackagePolicy {
+        forbids: |_: &str| false,
+        identifies: is_design_member,
+        proves: |_: &LocalMember<'_>| Ok(false),
+        member_limit: usize::MAX,
+        named: Confidence::Medium,
+        bare: Confidence::Low,
+    }
+    .confidence(ctx, prefix)
 }
 
 /// Whether `bytes` are a package. A ZIP whose directory lists a design member
 /// is a package even when the bytes start as JSON.
 pub(crate) fn is_container(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<bool, CodecError> {
-    Ok(evidence(ctx, bytes)? != PackageEvidence::None)
+    Ok(package(ctx, bytes)? != Confidence::No)
 }
 
 pub(crate) fn confidence(ctx: &DecodeContext<'_>, prefix: &[u8]) -> Result<Confidence, CodecError> {
-    Ok(match evidence(ctx, prefix)? {
-        PackageEvidence::None => json_confidence(prefix),
-        PackageEvidence::Zip => Confidence::Low,
-        PackageEvidence::Listed | PackageEvidence::Named | PackageEvidence::Signed => {
-            if lists_marker_and_document(ctx, prefix)? {
-                Confidence::High
-            } else {
-                Confidence::Medium
-            }
-        }
+    Ok(match package(ctx, prefix)? {
+        Confidence::No => json_confidence(prefix),
+        Confidence::Medium if lists_marker_and_document(ctx, prefix)? => Confidence::High,
+        confidence => confidence,
     })
 }
 

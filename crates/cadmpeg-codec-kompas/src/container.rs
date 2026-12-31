@@ -5,6 +5,7 @@
 
 use cadmpeg_container::compression::is_zlib_header;
 use cadmpeg_container::has_extension;
+use cadmpeg_container::normalize_member_name;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_container::compound::{
@@ -142,38 +143,22 @@ pub(crate) struct StreamInventory {
     pub(crate) probe_capped: bool,
 }
 
-/// Normalizes ZIP archive paths (`\` -> `/`, trims leading `./` and `/`).
-pub(crate) fn normalize_path(raw: &str) -> String {
-    let replaced = raw.replace('\\', "/");
-    let mut trimmed = replaced.as_str();
-    loop {
-        if let Some(rest) = trimmed.strip_prefix("./") {
-            trimmed = rest;
-        } else if let Some(rest) = trimmed.strip_prefix('/') {
-            trimmed = rest;
-        } else {
-            break;
-        }
-    }
-    trimmed.to_owned()
-}
-
 pub(crate) fn is_meta_product_info_name(name: &str) -> bool {
-    let normalized = normalize_path(name);
+    let normalized = normalize_member_name(name);
     !normalized.contains('/')
         && (normalized.eq_ignore_ascii_case("MetaProductInfo")
             || normalized.eq_ignore_ascii_case("MetaProductInfo.xml"))
 }
 
 pub(crate) fn is_meta_info_name(name: &str) -> bool {
-    let normalized = normalize_path(name);
+    let normalized = normalize_member_name(name);
     !normalized.contains('/')
         && (normalized.eq_ignore_ascii_case("MetaInfo")
             || normalized.eq_ignore_ascii_case("MetaInfo.xml"))
 }
 
 fn is_kompas_zip_companion_name(name: &str) -> bool {
-    let normalized = normalize_path(name);
+    let normalized = normalize_member_name(name);
     let top = normalized.split('/').next().unwrap_or(&normalized);
     if has_extension(&normalized, "c3d") {
         return true;
@@ -202,7 +187,7 @@ fn is_kompas_zip_companion_name(name: &str) -> bool {
 }
 
 fn is_foreign_zip_marker(name: &str) -> bool {
-    let normalized = normalize_path(name);
+    let normalized = normalize_member_name(name);
     let lower = normalized.to_ascii_lowercase();
     lower == "[content_types].xml"
         || lower == "_rels/.rels"
@@ -317,19 +302,7 @@ pub(crate) fn detect(ctx: &DecodeContext<'_>, prefix: View<'_>) -> Result<Confid
         });
     }
 
-    if ArchiveSnapshot::starts_with_member(bytes) {
-        return detect_zip_prefix(ctx, bytes);
-    }
-
-    if ArchiveSnapshot::footer_lists(ctx, bytes, is_foreign_zip_marker)? {
-        return Ok(Confidence::No);
-    }
-
-    if ArchiveSnapshot::footer_lists(ctx, bytes, is_meta_product_info_name)? {
-        return Ok(Confidence::Medium);
-    }
-
-    Ok(Confidence::No)
+    detect_zip_prefix(ctx, bytes)
 }
 
 /// Whole-input detection for both modern KOMPAS-3D ZIP archives and legacy
@@ -345,7 +318,7 @@ pub(crate) fn detect_whole(
             Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => return Err(error),
             Err(_) => return Ok(Confidence::No),
         };
-        return Ok(if is_kompas_cfb_snapshot(ctx, &snapshot) {
+        return Ok(if is_kompas_cfb_snapshot(ctx, &snapshot)? {
             Confidence::High
         } else {
             Confidence::No
@@ -385,7 +358,7 @@ pub(crate) fn open<'a>(
                 "input is not a readable KOMPAS-3D OLE2 compound container".into(),
             ),
         })?;
-        if !is_kompas_cfb_snapshot(ctx, &snapshot) {
+        if !is_kompas_cfb_snapshot(ctx, &snapshot)? {
             return Err(CodecError::WrongFormat(
                 "OLE2 compound file does not carry KOMPAS-3D stream or metadata markers".into(),
             ));
@@ -604,6 +577,7 @@ pub(crate) fn inventory_ole2(
     ctx: &DecodeContext<'_>,
     snapshot: &CompoundSnapshot<'_>,
     probe_streams: bool,
+    losses: &mut Vec<LossNote>,
 ) -> Result<StreamInventory, CodecError> {
     let mut inv = StreamInventory::default();
     for entry in snapshot.entries() {
@@ -631,8 +605,8 @@ pub(crate) fn inventory_ole2(
             let Some(stream) = snapshot.stream(&stream_path) else {
                 continue;
             };
-            if let Some(head) = probe_ole2_stream_head(ctx, snapshot, stream) {
-                probe_c3d_bytes(&head, &mut inv.c3d_markers);
+            if let Some(view) = ole2::read_bounded_stream(ctx, snapshot, stream, losses)? {
+                probe_c3d_bytes(probe_head(view.window()), &mut inv.c3d_markers);
             }
         }
     }
@@ -642,7 +616,7 @@ pub(crate) fn inventory_ole2(
 
 /// Maps a KOMPAS-3D ZIP member or OLE2 stream path to its [`ContainerRole`].
 pub(crate) fn entry_role(name: &str) -> ContainerRole {
-    let normalized = normalize_path(name);
+    let normalized = normalize_member_name(name);
     if name.ends_with('/') || normalized.ends_with('/') {
         return ContainerRole::Directory;
     }
@@ -701,7 +675,7 @@ pub(crate) fn entry_role(name: &str) -> ContainerRole {
 }
 
 fn classify_member_into_inventory(name: &str, inv: &mut StreamInventory) {
-    let normalized = normalize_path(name);
+    let normalized = normalize_member_name(name);
     let lower = normalized.to_ascii_lowercase();
     let top = lower.split('/').next().unwrap_or(&lower);
 
@@ -846,23 +820,8 @@ fn probe_zip_member_head(
     }
 }
 
-fn probe_ole2_stream_head(
-    ctx: &DecodeContext<'_>,
-    snapshot: &CompoundSnapshot<'_>,
-    entry: &CompoundStreamEntry,
-) -> Option<Vec<u8>> {
-    if entry.logical_size() == 0
-        || entry.logical_size() > ole2::MAX_OLE_STREAM_BYTES
-        || entry.chain_error().is_some()
-    {
-        return None;
-    }
-    let Ok(view) = snapshot.open(ctx, entry) else {
-        return None;
-    };
-    let slice = view.window();
-    let len = slice.len().min(MAX_PROBE_BYTES);
-    Some(slice[..len].to_vec())
+fn probe_head(bytes: &[u8]) -> &[u8] {
+    &bytes[..bytes.len().min(MAX_PROBE_BYTES)]
 }
 
 fn probe_c3d_bytes(bytes: &[u8], markers: &mut BTreeSet<String>) {
@@ -883,73 +842,72 @@ fn probe_c3d_bytes(bytes: &[u8], markers: &mut BTreeSet<String>) {
     }
 }
 
-fn is_kompas_cfb_snapshot(ctx: &DecodeContext<'_>, snapshot: &CompoundSnapshot<'_>) -> bool {
+fn is_kompas_cfb_snapshot(
+    ctx: &DecodeContext<'_>,
+    snapshot: &CompoundSnapshot<'_>,
+) -> Result<bool, CodecError> {
     let has = |path: &str| snapshot.entry(path).is_some();
     if has_foreign_cfb_marker(has) {
-        return false;
+        return Ok(false);
     }
     if has_strong_kompas_cfb_evidence(has) {
-        return true;
+        return Ok(true);
     }
     if !has_any_kompas_cfb_candidate(has) {
-        return false;
+        return Ok(false);
     }
 
     // Check content-level markers inside `MetaInfo`, `FileHeader`, or `\x05SummaryInformation`.
+    // A detection probe has no report, so a stream that does not read states
+    // nothing.
+    let mut unread = Vec::new();
     for stream_name in ["MetaInfo", "MetaInfo.xml", "FileHeader"] {
         if let Some(entry) = snapshot.stream(stream_name) {
-            if let Some(head) = probe_ole2_stream_head(ctx, snapshot, entry) {
-                if ole2::stream_bytes_mention_kompas(&head) {
-                    return true;
+            if let Some(view) = ole2::read_bounded_stream(ctx, snapshot, entry, &mut unread)? {
+                if ole2::stream_bytes_mention_kompas(probe_head(view.window())) {
+                    return Ok(true);
                 }
             }
         }
     }
-    if let Some(summary_entry) = snapshot.stream(ole2::SUMMARY_INFO_STREAM) {
-        if summary_entry.logical_size() > 0
-            && summary_entry.logical_size() <= ole2::MAX_OLE_STREAM_BYTES
-            && summary_entry.chain_error().is_none()
-        {
-            if let Ok(view) = snapshot.open(ctx, summary_entry) {
-                if ole2::summary_info_mentions_kompas(view) {
-                    return true;
-                }
+    if let Some(entry) = snapshot.stream(ole2::SUMMARY_INFO_STREAM) {
+        if let Some(view) = ole2::read_bounded_stream(ctx, snapshot, entry, &mut unread)? {
+            if ole2::summary_info_mentions_kompas(view) {
+                return Ok(true);
             }
         }
     }
-    false
+    Ok(false)
 }
 
 fn detect_zip_prefix(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Confidence, CodecError> {
-    let mut saw_meta_product_info = false;
-    let mut saw_meta_info = false;
+    // `MetaProductInfo` identifies a package alone; `MetaInfo` does so only
+    // beside a companion member.
+    let mut saw_product_info = false;
+    let mut saw_info = false;
     let mut saw_companion = false;
-    for member in
-        cadmpeg_container::PackageEvidence::local_members(bytes).take(MAX_PREFIX_LOCAL_MEMBERS)
-    {
-        let name = member.name();
-        if is_foreign_zip_marker(name) {
-            return Ok(Confidence::No);
-        }
-        if is_meta_product_info_name(name) {
-            saw_meta_product_info = true;
-        } else if is_meta_info_name(name) {
-            saw_meta_info = true;
-        } else if is_kompas_zip_companion_name(name) {
-            saw_companion = true;
-        }
-        if is_meta_product_info_name(name) || is_meta_info_name(name) {
-            if let Some(probe) = member.probe(ctx, MAX_PROBE_BYTES)? {
-                if is_package_member(name, Some(&probe)) {
-                    return Ok(Confidence::High);
-                }
+    cadmpeg_container::PackagePolicy {
+        forbids: is_foreign_zip_marker,
+        identifies: |name: &str| {
+            saw_product_info |= is_meta_product_info_name(name);
+            saw_info |= is_meta_info_name(name);
+            saw_companion |= is_kompas_zip_companion_name(name);
+            saw_product_info || (saw_info && saw_companion)
+        },
+        proves: |member: &cadmpeg_container::LocalMember<'_>| {
+            let name = member.name();
+            if !is_meta_product_info_name(name) && !is_meta_info_name(name) {
+                return Ok(false);
             }
-        }
+            Ok(member
+                .probe(ctx, MAX_PROBE_BYTES)?
+                .is_some_and(|probe| is_package_member(name, Some(&probe))))
+        },
+        member_limit: MAX_PREFIX_LOCAL_MEMBERS,
+        named: Confidence::Medium,
+        bare: Confidence::Low,
     }
-    if saw_meta_product_info || (saw_meta_info && saw_companion) {
-        return Ok(Confidence::Medium);
-    }
-    Ok(Confidence::Low)
+    .confidence(ctx, bytes)
 }
 
 fn classify_zip_archive(
@@ -975,7 +933,7 @@ fn classify_zip_archive(
             return Ok(None);
         }
 
-        let normalized = normalize_path(name);
+        let normalized = normalize_member_name(name);
         let top = normalized
             .split('/')
             .next()

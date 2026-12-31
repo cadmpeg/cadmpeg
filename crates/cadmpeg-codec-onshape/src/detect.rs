@@ -1,49 +1,31 @@
 // SPDX-License-Identifier: Apache-2.0
 //! ZIP-prefix and complete-bundle recognition.
-use cadmpeg_container::ArchiveSnapshot;
+use cadmpeg_container::{LocalMember, PackagePolicy};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 
 pub(super) fn prefix(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Confidence, CodecError> {
-    let window = root.window();
-    let framed = ArchiveSnapshot::starts_with_member(window);
-    let unproven = if framed {
-        Confidence::Low
-    } else {
-        Confidence::No
-    };
     let mut manifest = false;
     let mut features = false;
     let mut rollback = false;
     let mut assembly = false;
-    let mut matches_bundle = |name: &str| {
-        manifest |= name == "manifest.json";
-        features |= name.starts_with("partstudios/") && name.ends_with("/features.json");
-        rollback |= name.starts_with("partstudios/") && name.ends_with("/bodydetails/index.json");
-        assembly |= name.starts_with("assemblies/") && name.ends_with("/definition.json");
-        manifest && (assembly || features && rollback)
-    };
-    if !ArchiveSnapshot::has_footer(window) {
-        return Ok(
-            if framed
-                && cadmpeg_container::local_member_names(window).any(|name| matches_bundle(&name))
-            {
-                Confidence::Medium
-            } else {
-                unproven
-            },
-        );
+    PackagePolicy {
+        forbids: |_: &str| false,
+        identifies: |name: &str| {
+            manifest |= name == "manifest.json";
+            features |= name.starts_with("partstudios/") && name.ends_with("/features.json");
+            rollback |=
+                name.starts_with("partstudios/") && name.ends_with("/bodydetails/index.json");
+            assembly |= name.starts_with("assemblies/") && name.ends_with("/definition.json");
+            manifest && (assembly || features && rollback)
+        },
+        proves: |_: &LocalMember<'_>| Ok(false),
+        member_limit: usize::MAX,
+        named: Confidence::Medium,
+        bare: Confidence::Low,
     }
-    if framed && crate::archive::directory(root).is_none() {
-        return Ok(unproven);
-    }
-    let named = ArchiveSnapshot::contains_matching_name(ctx, root, matches_bundle);
-    match named {
-        Ok(true) => Ok(Confidence::Medium),
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-        Ok(false) | Err(_) => Ok(unproven),
-    }
+    .confidence(ctx, root.window())
 }
 
 pub(super) fn whole(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Confidence, CodecError> {

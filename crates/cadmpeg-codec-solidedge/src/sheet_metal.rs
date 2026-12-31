@@ -383,13 +383,13 @@ pub(crate) fn project_rule<'a>(
     let Some(entry) = snapshot.stream(STREAM) else {
         return Ok(());
     };
-    let stream = match snapshot.open(ctx, entry) {
+    let stream = match snapshot.open_bounded(ctx, entry)? {
         Ok(stream) => stream,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(error) => {
-            losses.push(SolidEdgeLossCode::SheetMetalRuleUnread.note(format!(
-                "the {STREAM} stream could not be read: {error}; no sheet-metal rule is stated"
-            )));
+        Err(reason) => {
+            losses.push(
+                SolidEdgeLossCode::SheetMetalRuleUnread
+                    .note(format!("{reason}; no sheet-metal rule is stated")),
+            );
             return Ok(());
         }
     };
@@ -718,14 +718,20 @@ fn code_of(value: f64) -> Option<i64> {
 pub(crate) fn document_variables<'a>(
     ctx: &DecodeContext<'a>,
     snapshot: &DocStreams<'_, 'a>,
+    losses: &mut Vec<LossNote>,
 ) -> Result<VariableObjects, CodecError> {
     let Some(entry) = snapshot.stream(STREAM) else {
         return Ok([None; SLOTS]);
     };
-    let stream = match snapshot.open(ctx, entry) {
+    let stream = match snapshot.open_bounded(ctx, entry)? {
         Ok(stream) => stream,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok([None; SLOTS]),
+        Err(reason) => {
+            losses.push(
+                SolidEdgeLossCode::SheetMetalRuleUnread
+                    .note(format!("{reason}; no document variable is read")),
+            );
+            return Ok([None; SLOTS]);
+        }
     };
     Ok(read_table(stream.window()).map_or([None; SLOTS], |table| table.objects))
 }

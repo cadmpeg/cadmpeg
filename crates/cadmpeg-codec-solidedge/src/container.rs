@@ -74,7 +74,7 @@ pub(crate) fn detect(ctx: &DecodeContext<'_>, prefix: View<'_>) -> Result<Confid
             Ok(snapshot) if crate::container::is_drawing(ctx, &DocStreams::root(&snapshot))? => {
                 Confidence::High
             }
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(error) if error.is_fatal() => return Err(error),
             _ => Confidence::No,
         },
     })
@@ -304,6 +304,17 @@ impl<'s, 'a> DocStreams<'s, 'a> {
     ) -> Result<View<'a>, CodecError> {
         self.account_for(entry.id());
         self.snapshot.open(ctx, entry)
+    }
+
+    /// Opens a stream whose sector chain can be followed. The inner error
+    /// states why the stream is not read.
+    pub(crate) fn open_bounded(
+        &self,
+        ctx: &DecodeContext<'a>,
+        entry: &CompoundStreamEntry,
+    ) -> Result<Result<View<'a>, String>, CodecError> {
+        self.account_for(entry.id());
+        self.snapshot.open_bounded(ctx, entry, u64::MAX)
     }
 
     /// Opens a stream whose failure costs that stream alone.

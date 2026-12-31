@@ -6,9 +6,10 @@
 
 use cadmpeg_container::compound::MAGIC as CFB_MAGIC;
 use cadmpeg_container::has_extension;
+use cadmpeg_container::normalize_member_name;
 use std::collections::BTreeMap;
 
-use cadmpeg_container::{ArchiveSnapshot, EntryRecord, PackageEvidence, ZipCompression};
+use cadmpeg_container::{ArchiveSnapshot, EntryRecord, LocalMember, PackagePolicy, ZipCompression};
 use cadmpeg_core::container::{
     ContainerEntry, ContainerRole, EntryStorage, VerbatimLabel, VerbatimSize,
 };
@@ -162,22 +163,6 @@ pub(crate) struct OpenedContainer<'a> {
     pub(crate) losses: Vec<LossNote>,
 }
 
-/// Normalizes a ZIP member path for case-insensitive inspection.
-fn normalize_zip_path(raw: &str) -> String {
-    let replaced = raw.replace('\\', "/");
-    let mut trimmed = replaced.as_str();
-    loop {
-        if let Some(rest) = trimmed.strip_prefix("./") {
-            trimmed = rest;
-        } else if let Some(rest) = trimmed.strip_prefix('/') {
-            trimmed = rest;
-        } else {
-            break;
-        }
-    }
-    trimmed.to_owned()
-}
-
 fn is_c3d_member_name(name: &str) -> bool {
     has_extension(name, "c3d")
 }
@@ -186,7 +171,7 @@ fn is_c3d_member_name(name: &str) -> bool {
 /// CAD archive format (`F3D`, `FCStd`, `3DXML`, `DWF`/`DWFx`, `PVZ`, `Shapr3D`,
 /// `SCDOC`).
 fn is_foreign_cad_zip_member(name: &str) -> bool {
-    let lower = normalize_zip_path(name).to_ascii_lowercase();
+    let lower = normalize_member_name(name).to_ascii_lowercase();
     lower == "fusionassetname"
         || lower.starts_with("fusion/")
         || lower == "guidocument.xml"
@@ -950,29 +935,26 @@ fn sanitize_ascii(bytes: &[u8]) -> String {
     out.trim().to_owned()
 }
 
-/// Prefix-only ZIP detection: scans local headers linearly (bounded by
-/// `MAX_PREFIX_LOCAL_MEMBERS`), rejects foreign CAD ZIPs, and verifies that a
-/// `.c3d` member's leading bytes parse as a canonical C3D stream.
+/// Prefix-only ZIP detection: rejects foreign CAD ZIPs, and verifies that a
+/// `.c3d` member's leading bytes parse as a canonical C3D stream. The member
+/// name alone proves nothing.
 fn detect_zip_prefix(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Confidence, CodecError> {
-    let mut saw_verified_c3d = false;
-
-    for member in PackageEvidence::local_members(bytes).take(MAX_PREFIX_LOCAL_MEMBERS) {
-        if is_foreign_cad_zip_member(member.name()) {
-            return Ok(Confidence::No);
-        }
-        if !saw_verified_c3d && is_c3d_member_name(member.name()) {
-            if let Some(head) = member.probe(ctx, MAX_ZIP_PROBE_BYTES)? {
-                let head = head.get(..MAX_ZIP_PROBE_BYTES).unwrap_or(&head);
-                saw_verified_c3d = is_canonical_stream_prefix(head);
+    PackagePolicy {
+        forbids: is_foreign_cad_zip_member,
+        identifies: |_: &str| false,
+        proves: |member: &LocalMember<'_>| {
+            if !is_c3d_member_name(member.name()) {
+                return Ok(false);
             }
-        }
+            Ok(member.probe(ctx, MAX_ZIP_PROBE_BYTES)?.is_some_and(|head| {
+                is_canonical_stream_prefix(head.get(..MAX_ZIP_PROBE_BYTES).unwrap_or(&head))
+            }))
+        },
+        member_limit: MAX_PREFIX_LOCAL_MEMBERS,
+        named: Confidence::Medium,
+        bare: Confidence::No,
     }
-
-    Ok(if saw_verified_c3d {
-        Confidence::High
-    } else {
-        Confidence::No
-    })
+    .confidence(ctx, bytes)
 }
 
 /// Whole-input ZIP detection via `ArchiveSnapshot`.

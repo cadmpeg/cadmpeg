@@ -6,7 +6,7 @@
 use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot, CompoundStreamEntry};
 use cadmpeg_container::property_set::frame::{Dictionary, NamePadding, PropertySetStream, Section};
 use cadmpeg_container::property_set::value::{
-    Value, ValueHeader, CODE_PAGE_UTF16, CODE_PAGE_WIN1252, VT_LPSTR, VT_LPWSTR,
+    code_page, Value, ValueHeader, CODE_PAGE_UTF16, CODE_PAGE_WIN1252, VT_LPSTR, VT_LPWSTR,
 };
 use cadmpeg_container::property_set::{
     is_user_pid, Fault, DOCUMENT_SUMMARY_INFORMATION, PID_APP_NAME, PID_AUTHOR, PID_CODE_PAGE,
@@ -236,7 +236,7 @@ fn is_scannable_kompas_stream(path: &str) -> bool {
     .any(|name| top.eq_ignore_ascii_case(name))
 }
 
-fn read_bounded_stream<'a>(
+pub(crate) fn read_bounded_stream<'a>(
     ctx: &DecodeContext<'a>,
     snapshot: &CompoundSnapshot<'a>,
     entry: &CompoundStreamEntry,
@@ -315,13 +315,7 @@ fn parse_ole_property_stream(
 
 fn read_code_page(section: &Section<'_>) -> Option<u16> {
     let entry = section.properties().find(|prop| prop.id == PID_CODE_PAGE)?;
-    let mut cursor = section.value_at(entry.offset).ok()?;
-    let header = ValueHeader::read(&mut cursor).ok()?;
-    match Value::read(&mut cursor, header.type_code, CODE_PAGE_WIN1252).ok()? {
-        Value::Signed(cp) => u16::try_from(cp).ok(),
-        Value::Unsigned(cp) => u16::try_from(cp).ok(),
-        _ => None,
-    }
+    code_page(section.value_at(entry.offset).ok()?).ok()?
 }
 
 fn read_dictionary(section: &Section<'_>, code_page: u16) -> Vec<(u32, String)> {
@@ -571,5 +565,30 @@ fn is_sheet_label(text: &str) -> bool {
 fn set_if_none(slot: &mut Option<String>, value: &str) {
     if slot.is_none() {
         *slot = xml::clean_text(value);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_code_page;
+    use cadmpeg_container::property_set::frame::Section;
+    use cadmpeg_core::decode::View;
+
+    fn stated(value: [u8; 8]) -> Option<u16> {
+        // A section of one property: the code page, at offset 16.
+        let mut bytes = Vec::new();
+        for word in [24_u32, 1, 1, 16] {
+            bytes.extend_from_slice(&word.to_le_bytes());
+        }
+        bytes.extend_from_slice(&value);
+        read_code_page(&Section::read(View::over_retained(&bytes), 0).expect("section"))
+    }
+
+    #[test]
+    fn the_code_page_is_the_two_byte_integer_of_the_property_set() {
+        // 65001 does not fit a signed two-byte integer and is stored as -535.
+        assert_eq!(stated([2, 0, 0, 0, 0xe9, 0xfd, 0, 0]), Some(65001));
+        // A four-byte integer states no code page.
+        assert_eq!(stated([3, 0, 0, 0, 0xe3, 0x04, 0, 0]), None);
     }
 }

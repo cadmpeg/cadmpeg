@@ -63,12 +63,12 @@ pub(crate) fn open<'a>(
     ctx: &DecodeContext<'a>,
     root: View<'a>,
 ) -> Result<CompoundSnapshot<'a>, CodecError> {
-    let snapshot = CompoundSnapshot::new(ctx, root)?;
-    if !has_revit_evidence(|path| snapshot.entry(path).is_some()) {
-        return Err(CodecError::WrongFormat(
-            "Autodesk Revit compound directory signature is absent".into(),
-        ));
-    }
+    let (snapshot, ()) = CompoundSnapshot::open_as(
+        ctx,
+        root,
+        |snapshot| Ok(has_revit_evidence(|path| snapshot.entry(path).is_some()).then_some(())),
+        "Autodesk Revit compound directory signature is absent",
+    )?;
     Ok(snapshot)
 }
 

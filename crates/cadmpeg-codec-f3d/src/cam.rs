@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_container::has_extension;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 
@@ -34,7 +35,7 @@ fn document_member(name: &str) -> bool {
                 .is_some_and(|suffix| suffix.ends_with(']')))
             && parts.next() == Some("Iron.Document")
         {
-            return name.ends_with(".irondoc");
+            return has_extension(name, "irondoc");
         }
     }
     false

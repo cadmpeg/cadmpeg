@@ -54,14 +54,10 @@ pub(crate) fn project<'a>(
         );
         return Ok(());
     };
-    let cluster_stream = match snapshot.open(ctx, cluster_entry) {
+    let cluster_stream = match snapshot.open_bounded(ctx, cluster_entry)? {
         Ok(stream) => stream,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(error) => {
-            losses.push(Loss::DrawingSheetPrefixUnread.note(format!(
-                "the {} stream could not be read: {error}",
-                crate::settings::CLUSTER_STREAM
-            )));
+        Err(reason) => {
+            losses.push(Loss::DrawingSheetPrefixUnread.note(reason));
             return Ok(());
         }
     };

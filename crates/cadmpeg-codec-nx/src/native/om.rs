@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::container::is_part_name;
 use cadmpeg_core::error::readable;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
@@ -3171,13 +3172,7 @@ pub(super) fn external_reference_record_children(
         let (Some(name), Some(directory)) = (resolved[0], resolved[2]) else {
             continue;
         };
-        let Some(suffix_start) = name.path.len().checked_sub(4) else {
-            continue;
-        };
-        let Some(suffix) = name.path.get(suffix_start..) else {
-            continue;
-        };
-        if !suffix.eq_ignore_ascii_case(".prt") || directory.path.is_empty() {
+        if !is_part_name(&name.path) || directory.path.is_empty() {
             continue;
         }
 

@@ -4,6 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_container::compression::is_zlib_header;
+use cadmpeg_core::text::has_extension;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
@@ -90,8 +91,8 @@ impl Target3dFormat {
 
     const fn extension(self) -> &'static str {
         match self {
-            Self::Prc => ".prc",
-            Self::U3d => ".u3d",
+            Self::Prc => "prc",
+            Self::U3d => "u3d",
         }
     }
 }
@@ -492,8 +493,7 @@ fn matches_embedded_target(
         return true;
     }
     if let Some(name) = filename {
-        let lower = name.to_ascii_lowercase();
-        if lower.ends_with(target.extension()) {
+        if has_extension(name, target.extension()) {
             return true;
         }
     }
@@ -1841,40 +1841,39 @@ fn process_filespec(
 }
 
 fn is_cad_attachment(name: &str, mime: Option<&str>) -> bool {
-    let lower = name.to_ascii_lowercase();
     if [
-        ".stp",
-        ".step",
-        ".stpz",
-        ".p21",
-        ".iges",
-        ".igs",
-        ".jt",
-        ".sat",
-        ".sab",
-        ".x_t",
-        ".x_b",
-        ".prt",
-        ".asm",
-        ".sldprt",
-        ".sldasm",
-        ".catpart",
-        ".catproduct",
-        ".dwg",
-        ".dxf",
-        ".obj",
-        ".stl",
-        ".3mf",
-        ".gltf",
-        ".glb",
-        ".brep",
-        ".ifc",
-        ".ipt",
-        ".iam",
-        ".3dm",
+        "stp",
+        "step",
+        "stpz",
+        "p21",
+        "iges",
+        "igs",
+        "jt",
+        "sat",
+        "sab",
+        "x_t",
+        "x_b",
+        "prt",
+        "asm",
+        "sldprt",
+        "sldasm",
+        "catpart",
+        "catproduct",
+        "dwg",
+        "dxf",
+        "obj",
+        "stl",
+        "3mf",
+        "gltf",
+        "glb",
+        "brep",
+        "ifc",
+        "ipt",
+        "iam",
+        "3dm",
     ]
     .iter()
-    .any(|ext| lower.ends_with(ext))
+    .any(|ext| has_extension(name, ext))
     {
         return true;
     }

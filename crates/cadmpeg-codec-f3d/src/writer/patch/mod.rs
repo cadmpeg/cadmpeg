@@ -2,6 +2,7 @@
 //! Edit-and-patch engine: diff a neutral `CadIr` against a decoded baseline and
 //! patch a retained F3D archive in place.
 
+use cadmpeg_container::has_extension;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 
@@ -730,7 +731,7 @@ pub(crate) fn write_semantic<'c: 'a, 'a>(
                     patch_history_states(bytes, edits)?;
                 }
             } else {
-                if name.ends_with(".protein") && !protein_appearance_edits.is_empty() {
+                if has_extension(name, "protein") && !protein_appearance_edits.is_empty() {
                     let protein = crate::materials::protein_source(ctx, scan, name)?;
                     let (patched_bytes, patched_guids) = crate::materials::patch_protein_source(
                         &protein,

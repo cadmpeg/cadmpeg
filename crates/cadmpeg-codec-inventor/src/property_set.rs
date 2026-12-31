@@ -373,7 +373,7 @@ fn uses_code_page(type_code: u16, value: Value<'_>) -> bool {
 
 fn parse_code_page(slot: View<'_>) -> Result<u16, CodecError> {
     let page = code_page(slot)?
-        .ok_or_else(|| CodecError::malformed("OLE code-page property is not a padded VT_I2"))?;
+        .ok_or_else(|| CodecError::malformed("OLE code-page property is not a VT_I2"))?;
     // The type, its padding and the page take six bytes.
     require_zero(
         slot.window().get(6..).unwrap_or_default(),

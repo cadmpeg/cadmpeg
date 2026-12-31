@@ -236,10 +236,7 @@ pub(crate) fn scan_body(
         }
 
         let remaining = &full[cursor..scan_end];
-        if remaining.len() >= 6
-            && is_zlib_header([remaining[0], remaining[1]])
-            && remaining[1] & 0x20 == 0
-        {
+        if remaining.len() >= 6 && is_zlib_header([remaining[0], remaining[1]]) {
             if result.zlib_streams.len() >= MAX_ZLIB_STREAMS {
                 result.scan_capped = true;
                 break;

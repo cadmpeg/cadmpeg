@@ -6,6 +6,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_container::has_extension;
+use cadmpeg_container::normalize_member_name;
 use std::collections::BTreeMap;
 
 use cadmpeg_container::{compression, ArchiveSnapshot, EntryRecord, ZipCompression};
@@ -76,24 +77,8 @@ pub(crate) struct OpenedContainer<'a> {
     pub(crate) losses: Vec<LossNote>,
 }
 
-/// Normalizes ZIP archive paths (`\` -> `/`, trims leading `./` and `/`).
-pub(crate) fn normalize_path(raw: &str) -> String {
-    let replaced = raw.replace('\\', "/");
-    let mut trimmed = replaced.as_str();
-    loop {
-        if let Some(rest) = trimmed.strip_prefix("./") {
-            trimmed = rest;
-        } else if let Some(rest) = trimmed.strip_prefix('/') {
-            trimmed = rest;
-        } else {
-            break;
-        }
-    }
-    trimmed.to_owned()
-}
-
 fn basename_lower(name: &str) -> String {
-    let normalized = normalize_path(name);
+    let normalized = normalize_member_name(name);
     normalized
         .rsplit('/')
         .next()
@@ -151,12 +136,12 @@ pub(crate) fn is_thumbnail_name(name: &str) -> bool {
     if !is_img {
         return false;
     }
-    let lower = normalize_path(name).to_ascii_lowercase();
+    let lower = normalize_member_name(name).to_ascii_lowercase();
     lower.contains("thumb") || lower.contains("preview") || lower.contains("icon")
 }
 
 fn is_foreign_zip_marker(name: &str) -> bool {
-    let normalized = normalize_path(name);
+    let normalized = normalize_member_name(name);
     let lower = normalized.to_ascii_lowercase();
     has_extension(&normalized, "3dxml")
         || has_extension(&normalized, "3drep")
@@ -240,15 +225,7 @@ pub(crate) fn detect(ctx: &DecodeContext<'_>, prefix: View<'_>) -> Result<Confid
         return Ok(Confidence::High);
     }
 
-    if ArchiveSnapshot::starts_with_member(bytes) {
-        return detect_zip_prefix(ctx, bytes);
-    }
-
-    if ArchiveSnapshot::footer_lists(ctx, bytes, is_exclusive_cocreate_member_name)? {
-        return Ok(Confidence::Medium);
-    }
-
-    Ok(Confidence::No)
+    detect_zip_prefix(ctx, bytes)
 }
 
 /// Whole-input detection for plain, GZIP, Unix `compress`, and ZIP `CoCreate` containers.
@@ -508,7 +485,7 @@ fn stream_member_role(kind: &MemberKind) -> ContainerRole {
 
 /// Maps a `CoCreate` ZIP archive member path to its [`ContainerRole`].
 pub(crate) fn zip_entry_role(name: &str) -> ContainerRole {
-    let normalized = normalize_path(name);
+    let normalized = normalize_member_name(name);
     if name.ends_with('/') || normalized.ends_with('/') {
         return ContainerRole::Directory;
     }
@@ -658,30 +635,23 @@ pub(crate) fn insert_attribute(
 }
 
 fn detect_zip_prefix(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Confidence, CodecError> {
-    let mut saw_exclusive_name = false;
-    let mut saw_foreign_marker = false;
-    for member in
-        cadmpeg_container::PackageEvidence::local_members(bytes).take(MAX_PREFIX_LOCAL_MEMBERS)
-    {
-        let name = member.name();
-        if is_foreign_zip_marker(name) {
-            saw_foreign_marker = true;
-        }
-        if is_exclusive_cocreate_member_name(name) {
-            saw_exclusive_name = true;
-        }
-        if !saw_foreign_marker && is_probeable_member_name(name) {
-            if let Some(probe) = member.probe(ctx, MAX_PROBE_BYTES)? {
-                if is_package_member(name, Some(&probe)) {
-                    return Ok(Confidence::High);
-                }
+    cadmpeg_container::PackagePolicy {
+        forbids: is_foreign_zip_marker,
+        identifies: is_exclusive_cocreate_member_name,
+        proves: |member: &cadmpeg_container::LocalMember<'_>| {
+            let name = member.name();
+            if !is_probeable_member_name(name) {
+                return Ok(false);
             }
-        }
+            Ok(member
+                .probe(ctx, MAX_PROBE_BYTES)?
+                .is_some_and(|probe| is_package_member(name, Some(&probe))))
+        },
+        member_limit: MAX_PREFIX_LOCAL_MEMBERS,
+        named: Confidence::Medium,
+        bare: Confidence::Low,
     }
-    if saw_exclusive_name && !saw_foreign_marker {
-        return Ok(Confidence::Medium);
-    }
-    Ok(Confidence::Low)
+    .confidence(ctx, bytes)
 }
 
 fn classify_zip_archive(

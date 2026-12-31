@@ -160,21 +160,24 @@ pub(crate) struct InventorContainer<'a> {
 
 impl<'a> InventorContainer<'a> {
     pub(crate) fn open(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Self, CodecError> {
-        let snapshot = CompoundSnapshot::new(ctx, root)?;
-        let has_rse = matches!(
-            snapshot.entry("RSeStorage"),
-            Some(CompoundEntry::Storage(_))
-        );
-        let corroborated_companion = is_companion_class(snapshot.root_class())
-            && snapshot
-                .entries()
-                .iter()
-                .any(|entry| has_companion_corroboration(entry.path()));
-        if !has_rse && !corroborated_companion {
-            return Err(CodecError::WrongFormat(
-                "not an Inventor document: the compound file has no RSeStorage storage".into(),
-            ));
-        }
+        let classify = |snapshot: &CompoundSnapshot<'a>| {
+            let has_rse = matches!(
+                snapshot.entry("RSeStorage"),
+                Some(CompoundEntry::Storage(_))
+            );
+            let corroborated_companion = is_companion_class(snapshot.root_class())
+                && snapshot
+                    .entries()
+                    .iter()
+                    .any(|entry| has_companion_corroboration(entry.path()));
+            Ok((has_rse || corroborated_companion).then_some(()))
+        };
+        let (snapshot, ()) = CompoundSnapshot::open_as(
+            ctx,
+            root,
+            classify,
+            "not an Inventor document: the compound file has no RSeStorage storage",
+        )?;
         let mut streams = StreamLedger::default();
         let rse = RseInventory::build(ctx, &snapshot, &mut streams)?;
         let protein = parse_protein(ctx, &snapshot, &mut streams)?;

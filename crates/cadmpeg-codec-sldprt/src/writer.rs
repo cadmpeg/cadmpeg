@@ -8,6 +8,7 @@ use crate::metadata::{
 };
 use crate::parasolid::XT_PRODUCT_LABEL;
 use cadmpeg_core::error::readable;
+use cadmpeg_core::text::split_extension;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::Write;
 
@@ -912,11 +913,9 @@ fn native_skeleton(
 
 fn native_part_name(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
-    let stem = base
-        .len()
-        .checked_sub(".sldprt".len())
-        .filter(|&cut| base.is_char_boundary(cut) && base[cut..].eq_ignore_ascii_case(".sldprt"))
-        .map_or(base, |cut| &base[..cut]);
+    let stem = split_extension(base)
+        .filter(|(_, extension)| extension.eq_ignore_ascii_case("sldprt"))
+        .map_or(base, |(stem, _)| stem);
     stem.to_owned()
 }
 

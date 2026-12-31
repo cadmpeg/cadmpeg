@@ -69,7 +69,12 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 cadmpeg_core::nonblank_const!("kompas.container_kind"),
                 "ole2".to_owned(),
             );
-            let inv = container::inventory_ole2(ctx, snapshot, !ctx.container_only())?;
+            let inv = container::inventory_ole2(
+                ctx,
+                snapshot,
+                !ctx.container_only(),
+                &mut opened.losses,
+            )?;
             if !ctx.container_only() {
                 meta = ole2::extract_ole2_metadata(ctx, snapshot, &mut opened.losses)?;
             }

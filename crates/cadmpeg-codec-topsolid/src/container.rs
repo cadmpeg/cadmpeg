@@ -8,6 +8,7 @@
 use cadmpeg_container::compound::MAGIC as CFB_MAGIC;
 use cadmpeg_container::compound::{CompoundEntry, CompoundPrefixProbe, CompoundSnapshot};
 use cadmpeg_container::has_extension;
+use cadmpeg_container::normalize_member_name;
 use cadmpeg_container::{ArchiveSnapshot, EntryRecord, ZipCompression};
 use cadmpeg_core::bytes;
 use cadmpeg_core::container::ContainerRole;
@@ -177,27 +178,11 @@ pub(crate) struct OpenedContainer<'a> {
     pub(crate) losses: Vec<LossNote>,
 }
 
-/// Normalizes ZIP archive paths (`\` -> `/`, trims leading `./` and `/`).
-pub(crate) fn normalize_path(raw: &str) -> String {
-    let replaced = raw.replace('\\', "/");
-    let mut trimmed = replaced.as_str();
-    loop {
-        if let Some(rest) = trimmed.strip_prefix("./") {
-            trimmed = rest;
-        } else if let Some(rest) = trimmed.strip_prefix('/') {
-            trimmed = rest;
-        } else {
-            break;
-        }
-    }
-    trimmed.to_owned()
-}
-
 /// Checks whether a ZIP member path uniquely identifies a foreign CAD or
 /// office package format (DWF, 3DXML, F3D, `FCStd`, SCDOC, `Shapr3D`, PVZ,
 /// OOXML, 3MF, XPS, IFCZIP, STEP ZIP).
 pub(crate) fn is_foreign_zip_member(name: &str) -> bool {
-    let lower = normalize_path(name).to_ascii_lowercase();
+    let lower = normalize_member_name(name).to_ascii_lowercase();
     if lower.is_empty() {
         return false;
     }
@@ -270,7 +255,7 @@ pub(crate) fn is_foreign_zip_member(name: &str) -> bool {
 
 /// Checks whether a ZIP member path is exclusive to `TopSolid` 7 packages.
 pub(crate) fn is_exclusive_topsolid_member(name: &str) -> bool {
-    let lower = normalize_path(name).to_ascii_lowercase();
+    let lower = normalize_member_name(name).to_ascii_lowercase();
     if lower.is_empty() || lower.ends_with('/') || is_foreign_zip_member(&lower) {
         return false;
     }
@@ -308,7 +293,7 @@ fn is_probeable_member_name(name: &str) -> bool {
     if is_exclusive_topsolid_member(name) {
         return true;
     }
-    let lower = normalize_path(name).to_ascii_lowercase();
+    let lower = normalize_member_name(name).to_ascii_lowercase();
     let base = lower.rsplit('/').next().unwrap_or("");
     matches!(
         base,
@@ -368,14 +353,9 @@ pub(crate) fn detect(ctx: &DecodeContext<'_>, prefix: View<'_>) -> Result<Confid
         return Ok(Confidence::No);
     }
 
-    if ArchiveSnapshot::starts_with_member(bytes) {
-        return detect_zip_prefix(ctx, bytes);
-    }
-
-    if ArchiveSnapshot::footer_lists(ctx, bytes, is_exclusive_topsolid_member)?
-        && !ArchiveSnapshot::footer_lists(ctx, bytes, is_foreign_zip_member)?
-    {
-        return Ok(Confidence::Medium);
+    let package = detect_zip_prefix(ctx, bytes)?;
+    if ArchiveSnapshot::starts_with_member(bytes) || package != Confidence::No {
+        return Ok(package);
     }
 
     if bytes.starts_with(&CFB_MAGIC) {
@@ -561,7 +541,7 @@ fn open_v6_cfb<'a>(
                 break;
             };
             inspected = next;
-            match snapshot.open(ctx, stream) {
+            match snapshot.open_bounded(ctx, stream, MAX_CFB_STREAM_BYTES)? {
                 Ok(data) => {
                     let owned = data.window().to_vec();
                     if path == SUMMARY_INFO_STREAM {
@@ -571,13 +551,11 @@ fn open_v6_cfb<'a>(
                     }
                     Some(owned)
                 }
-                Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => {
-                    return Err(error);
-                }
-                Err(error) => {
-                    losses.push(TopSolidLossCode::MetadataUnreadable.note(format!(
-                        "TopSolid 6 CFB stream `{path}` could not be read: {error}"
-                    )));
+                Err(reason) => {
+                    losses.push(
+                        TopSolidLossCode::MetadataUnreadable
+                            .note(format!("TopSolid 6 CFB {reason}")),
+                    );
                     None
                 }
             }
@@ -603,29 +581,23 @@ fn open_v6_cfb<'a>(
 }
 
 fn detect_zip_prefix(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Confidence, CodecError> {
-    let mut saw_exclusive_name = false;
-    for member in
-        cadmpeg_container::PackageEvidence::local_members(bytes).take(MAX_PREFIX_LOCAL_MEMBERS)
-    {
-        let name = member.name();
-        if is_foreign_zip_member(name) {
-            return Ok(Confidence::No);
-        }
-        if is_exclusive_topsolid_member(name) {
-            saw_exclusive_name = true;
-        }
-        if is_probeable_member_name(name) {
-            if let Some(probe) = member.probe(ctx, MAX_PROBE_BYTES)? {
-                if is_package_member(name, Some(&probe)) {
-                    return Ok(Confidence::High);
-                }
+    cadmpeg_container::PackagePolicy {
+        forbids: is_foreign_zip_member,
+        identifies: is_exclusive_topsolid_member,
+        proves: |member: &cadmpeg_container::LocalMember<'_>| {
+            let name = member.name();
+            if !is_probeable_member_name(name) {
+                return Ok(false);
             }
-        }
+            Ok(member
+                .probe(ctx, MAX_PROBE_BYTES)?
+                .is_some_and(|probe| is_package_member(name, Some(&probe))))
+        },
+        member_limit: MAX_PREFIX_LOCAL_MEMBERS,
+        named: Confidence::Medium,
+        bare: Confidence::Low,
     }
-    if saw_exclusive_name {
-        return Ok(Confidence::Medium);
-    }
-    Ok(Confidence::Low)
+    .confidence(ctx, bytes)
 }
 
 enum ZipClassification {
@@ -651,7 +623,7 @@ fn classify_v7_zip(
         if is_foreign_zip_member(name) {
             return Ok(ZipClassification::Unmatched);
         }
-        let lower = normalize_path(name).to_ascii_lowercase();
+        let lower = normalize_member_name(name).to_ascii_lowercase();
         if is_exclusive_topsolid_member(name) {
             has_exclusive_member = true;
         }
@@ -744,7 +716,7 @@ fn has_topsolid_cfb_snapshot_evidence(snapshot: &CompoundSnapshot<'_>) -> bool {
 }
 
 fn is_foreign_cfb_path(path: &str) -> bool {
-    let lower = normalize_path(path).to_ascii_lowercase();
+    let lower = normalize_member_name(path).to_ascii_lowercase();
     if FOREIGN_CFB_MARKERS
         .iter()
         .chain(FOREIGN_OFFICE_CFB_MARKERS.iter())
@@ -760,7 +732,7 @@ fn is_foreign_cfb_path(path: &str) -> bool {
 }
 
 fn is_topsolid_cfb_path(path: &str) -> bool {
-    let lower = normalize_path(path).to_ascii_lowercase();
+    let lower = normalize_member_name(path).to_ascii_lowercase();
     let first = lower.split('/').next().unwrap_or("");
     TOPSOLID_CFB_MARKERS
         .iter()
@@ -1048,7 +1020,7 @@ fn tokenize_header(line: &[u8]) -> Vec<String> {
 
 /// Maps a `TopSolid` 7 ZIP member path to its [`ContainerRole`].
 pub(crate) fn zip_entry_role(name: &str) -> ContainerRole {
-    let normalized = normalize_path(name);
+    let normalized = normalize_member_name(name);
     if name.ends_with('/') || normalized.ends_with('/') {
         return ContainerRole::Directory;
     }
@@ -1103,7 +1075,7 @@ pub(crate) fn cfb_entry_role(path: &str) -> ContainerRole {
     if path == SUMMARY_INFO_STREAM || path == DOC_SUMMARY_INFO_STREAM {
         return ContainerRole::Properties;
     }
-    let lower = normalize_path(path).to_ascii_lowercase();
+    let lower = normalize_member_name(path).to_ascii_lowercase();
     if lower.contains("parasolid") || has_extension(&lower, "x_t") || has_extension(&lower, "x_b") {
         return ContainerRole::ParasolidStream;
     }

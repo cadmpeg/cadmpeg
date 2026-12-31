@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode and project Design configuration records.
 
+use cadmpeg_container::has_extension;
 use cadmpeg_core::container::ContainerRole;
 
 use crate::container::ContainerScan;
@@ -81,7 +82,7 @@ fn decode_configuration_document(
             "F3D configuration JSON must be an object",
         ));
     };
-    let kind = if name.ends_with(".dsgcfgrule") {
+    let kind = if has_extension(name, "dsgcfgrule") {
         DesignConfigurationKind::Rule
     } else {
         DesignConfigurationKind::Table

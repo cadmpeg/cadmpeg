@@ -122,6 +122,71 @@ impl PackageEvidence {
     }
 }
 
+/// What one package format makes of the members of a ZIP. [`Self::confidence`]
+/// is the one ladder that reads them: the local headers when the bytes start
+/// with a member, else the directory that ends them.
+pub struct PackagePolicy<F, I, P> {
+    /// Whether a member name shows that the ZIP belongs to another format.
+    pub forbids: F,
+    /// Takes each member name, and returns whether the names so far identify
+    /// the format.
+    pub identifies: I,
+    /// Whether a local member proves the format by what it holds.
+    pub proves: P,
+    /// The most local headers that are read.
+    pub member_limit: usize,
+    /// The confidence when the local headers identify the format and no member
+    /// proves it.
+    pub named: Confidence,
+    /// The confidence of a ZIP whose local headers do neither.
+    pub bare: Confidence,
+}
+
+impl<F, I, P> PackagePolicy<F, I, P>
+where
+    F: Fn(&str) -> bool,
+    I: FnMut(&str) -> bool,
+    P: FnMut(&LocalMember<'_>) -> Result<bool, CodecError>,
+{
+    /// The confidence of the format for `prefix`, the first bytes of a file or
+    /// its directory image. A forbidding name gives [`Confidence::No`], a
+    /// proving member [`Confidence::High`]. A directory that identifies the
+    /// format without local headers before it gives [`Confidence::Medium`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the resource refusal of a read or of `proves`.
+    pub fn confidence(
+        mut self,
+        ctx: &DecodeContext<'_>,
+        prefix: &[u8],
+    ) -> Result<Confidence, CodecError> {
+        if !ArchiveSnapshot::starts_with_member(prefix) {
+            let listed = !ArchiveSnapshot::footer_lists(ctx, prefix, &self.forbids)?
+                && ArchiveSnapshot::footer_lists(ctx, prefix, &mut self.identifies)?;
+            return Ok(if listed {
+                Confidence::Medium
+            } else {
+                Confidence::No
+            });
+        }
+        let mut proved = false;
+        let mut identified = false;
+        for member in local_members(prefix).take(self.member_limit) {
+            if (self.forbids)(&member.name) {
+                return Ok(Confidence::No);
+            }
+            proved = proved || (self.proves)(&member)?;
+            identified = (self.identifies)(&member.name) || identified;
+        }
+        Ok(match (proved, identified) {
+            (true, _) => Confidence::High,
+            (false, true) => self.named,
+            (false, false) => self.bare,
+        })
+    }
+}
+
 /// A member read from a local ZIP header in a file prefix.
 pub struct LocalMember<'bytes> {
     name: Cow<'bytes, str>,

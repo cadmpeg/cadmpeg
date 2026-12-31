@@ -3,6 +3,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_core::text::has_extension;
 use cadmpeg_core::CodecError;
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Serialize, Serializer};
@@ -97,12 +98,12 @@ impl DesignConfiguration {
         payload: Map<String, Value>,
     ) -> Result<Self, CodecError> {
         let extension = match kind {
-            DesignConfigurationKind::Table => ".dsgcfg",
-            DesignConfigurationKind::Rule => ".dsgcfgrule",
+            DesignConfigurationKind::Table => "dsgcfg",
+            DesignConfigurationKind::Rule => "dsgcfgrule",
         };
-        if !entry_name.ends_with(extension) {
+        if !has_extension(&entry_name, extension) {
             return Err(CodecError::malformed(format_args!(
-                "configuration.entry_name must end with {extension} for {kind:?}"
+                "configuration.entry_name must end with .{extension} for {kind:?}"
             )));
         }
         let content = match kind {

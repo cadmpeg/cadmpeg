@@ -73,7 +73,7 @@ pub(crate) fn decode(
         let cluster = match member.stream(settings::CLUSTER_STREAM) {
             Some(entry) => match member.open(ctx, entry) {
                 Ok(cluster) => Ok(cluster),
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                Err(error) if error.is_fatal() => return Err(error),
                 Err(error) => Err(format!(
                     "the {} stream could not be read: {error}",
                     settings::CLUSTER_STREAM
@@ -162,7 +162,7 @@ pub(crate) fn decode(
                     mass_per_volume = material::mass_per_volume(stream.window());
                     parts_lite::entries(stream.window(), &mut body.losses)
                 }
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                Err(error) if error.is_fatal() => return Err(error),
                 Err(_) => {
                     body.losses.push(SolidEdgeLossCode::BodyDisplayUnread.note(
                         "PartsLiteData is present but unreadable; body display states are unread",

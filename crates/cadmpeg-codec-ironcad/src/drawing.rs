@@ -264,8 +264,7 @@ fn scan_drawing_streams(
         let path = stream.path();
         if !is_drawing_metadata_stream(path)
             || stream.logical_size() == 0
-            || stream.logical_size() > SCAN_STREAM_BYTE_LIMIT
-            || stream.chain_error().is_some()
+            || stream.refusal(SCAN_STREAM_BYTE_LIMIT).is_some()
         {
             continue;
         }

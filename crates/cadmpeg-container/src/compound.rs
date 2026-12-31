@@ -407,6 +407,20 @@ enum StreamData {
 }
 
 impl CompoundStreamEntry {
+    /// Why the stream is not to be opened: it holds more than `max_bytes`
+    /// bytes, or its sector chain cannot be followed.
+    pub fn refusal(&self, max_bytes: u64) -> Option<String> {
+        let path = self.path();
+        let length = self.logical_size();
+        if length > max_bytes {
+            return Some(format!(
+                "stream `{path}` ({length} bytes) exceeds admission bound ({max_bytes} bytes)"
+            ));
+        }
+        self.chain_error()
+            .map(|reason| format!("stream `{path}` has a damaged sector chain ({reason})"))
+    }
+
     /// Returns the stable stream identity.
     pub const fn id(&self) -> CompoundStreamId {
         self.id
@@ -475,6 +489,15 @@ pub enum CompoundEntry {
 }
 
 impl CompoundEntry {
+    /// The role that the kind of a directory entry gives it in a summary,
+    /// where no name gives it another.
+    pub const fn role(&self) -> ContainerRole {
+        match self {
+            Self::Storage(_) => ContainerRole::Storage,
+            Self::Stream(_) => ContainerRole::Stream,
+        }
+    }
+
     /// Returns the exact hierarchy path.
     pub fn path(&self) -> &str {
         match self {
@@ -698,10 +721,7 @@ impl<'a> CompoundSnapshot<'a> {
         losses: Vec<LossNote>,
         notes: Vec<String>,
     ) -> ContainerSummary {
-        let entries = self.container_entries(|entry| match entry {
-            CompoundEntry::Storage(_) => ContainerRole::Storage,
-            CompoundEntry::Stream(_) => ContainerRole::Stream,
-        });
+        let entries = self.container_entries(CompoundEntry::role);
         ContainerSummary::new(identity, ContainerKind::Cfb, entries, losses, notes)
     }
 
@@ -823,18 +843,10 @@ impl<'a> CompoundSnapshot<'a> {
         entry: &CompoundStreamEntry,
         max_bytes: u64,
     ) -> Result<Result<View<'a>, String>, CodecError> {
+        if let Some(reason) = entry.refusal(max_bytes) {
+            return Ok(Err(reason));
+        }
         let path = entry.path();
-        let length = entry.logical_size();
-        if length > max_bytes {
-            return Ok(Err(format!(
-                "stream `{path}` ({length} bytes) exceeds admission bound ({max_bytes} bytes)"
-            )));
-        }
-        if let Some(reason) = entry.chain_error() {
-            return Ok(Err(format!(
-                "stream `{path}` has a damaged sector chain ({reason})"
-            )));
-        }
         match self.open(ctx, entry) {
             Ok(view) => Ok(Ok(view)),
             Err(error) if error.is_fatal() => Err(error),

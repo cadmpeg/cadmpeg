@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::text::{has_extension, split_extension};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
@@ -41,7 +42,7 @@ use joints::occurrence_path;
 use paths::Step;
 use structure::{Component, ContextualState, DocumentLink, Instance, Placement, Structure, Texts};
 
-const DOCUMENT_EXTENSIONS: [&str; 4] = [".catpart", ".catproduct", ".catshape", ".cgr"];
+const DOCUMENT_EXTENSIONS: [&str; 4] = ["catpart", "catproduct", "catshape", "cgr"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ProductAdmission {
@@ -749,10 +750,9 @@ fn linked_path<'a>(
         .filter(|target| stem(target) == wanted && files.insert(file_name(target)))
         .collect::<Vec<_>>();
     let Some(&first) = names.first() else {
-        let lower = part_number.to_ascii_lowercase();
         return DOCUMENT_EXTENSIONS
             .iter()
-            .any(|extension| lower.ends_with(extension))
+            .any(|extension| has_extension(part_number, extension))
             .then_some(LinkedPath {
                 name: part_number,
                 assumed: false,
@@ -775,10 +775,9 @@ fn linked_path<'a>(
 }
 
 fn definition_kind(filename: &str) -> Option<ProductDefinitionKind> {
-    let lower = filename.to_ascii_lowercase();
-    if lower.ends_with(".catpart") {
+    if has_extension(filename, "catpart") {
         Some(ProductDefinitionKind::Part)
-    } else if lower.ends_with(".catproduct") {
+    } else if has_extension(filename, "catproduct") {
         Some(ProductDefinitionKind::Assembly)
     } else {
         None
@@ -794,10 +793,9 @@ fn file_name(path: &str) -> String {
 
 fn stem(name: &str) -> String {
     let lower = file_name(name);
-    DOCUMENT_EXTENSIONS
-        .iter()
-        .find_map(|extension| lower.strip_suffix(extension))
-        .unwrap_or(&lower)
+    split_extension(&lower)
+        .filter(|(_, extension)| DOCUMENT_EXTENSIONS.contains(extension))
+        .map_or(lower.as_str(), |(stem, _)| stem)
         .to_owned()
 }
 

@@ -514,10 +514,7 @@ fn scan_binary_body(
         }
 
         // 2. Probe embedded RFC 1950 zlib streams linearly.
-        if remaining.len() >= 6 && is_zlib_header([remaining[0], remaining[1]])
-            // A stream that names a preset dictionary does not open here.
-            && remaining[1] & 0x20 == 0
-        {
+        if remaining.len() >= 6 && is_zlib_header([remaining[0], remaining[1]]) {
             if result.zlib_streams.len() >= MAX_ZLIB_STREAMS {
                 result.scan_capped = true;
                 break;

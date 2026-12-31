@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::text::split_extension;
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::collections::insert_consistent;
@@ -81,7 +82,7 @@ impl<'a> ExternalFilenames<'a> {
     fn new(paths: impl IntoIterator<Item = &'a str>) -> Self {
         let mut by_stem = HashMap::new();
         for filename in paths.into_iter().map(file_name) {
-            let Some((stem, extension)) = filename.rsplit_once('.') else {
+            let Some((stem, extension)) = split_extension(filename) else {
                 continue;
             };
             if extension.eq_ignore_ascii_case("prt") {

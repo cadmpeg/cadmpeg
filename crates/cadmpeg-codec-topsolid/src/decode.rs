@@ -5,6 +5,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_container::has_extension;
+use cadmpeg_container::normalize_member_name;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_container::{ArchiveSnapshot, ZipCompression};
@@ -383,7 +384,7 @@ fn seed_stream_header_metadata(header: &ParsedStreamHeader, meta: &mut TopSolidM
 }
 
 fn classify_member_name_flags(name: &str, flags: &mut SubsystemFlags) {
-    let lower = container::normalize_path(name).to_ascii_lowercase();
+    let lower = normalize_member_name(name).to_ascii_lowercase();
     if lower.contains("feature") || lower.contains("history") || lower.contains("operation") {
         flags.set_feature_tree();
     }

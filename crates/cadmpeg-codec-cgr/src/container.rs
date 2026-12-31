@@ -5,6 +5,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::bytes::take_at;
+use cadmpeg_core::text::has_extension;
 use std::borrow::Cow;
 use std::ops::Range;
 
@@ -855,15 +856,9 @@ fn is_null_pointer(data: &[u8], at: usize) -> bool {
 }
 
 fn is_catia_document_name(value: &str) -> bool {
-    [".catpart", ".catproduct", ".catshape", ".cgr"]
+    ["catpart", "catproduct", "catshape", "cgr"]
         .iter()
-        .any(|ext| {
-            value
-                .len()
-                .checked_sub(ext.len())
-                .and_then(|start| value.get(start..))
-                .is_some_and(|tail| tail.eq_ignore_ascii_case(ext))
-        })
+        .any(|extension| has_extension(value, extension))
 }
 
 fn extract_summary_information(

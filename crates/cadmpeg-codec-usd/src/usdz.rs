@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_container::has_extension;
 use cadmpeg_container::{
     push_central_header, push_end_of_central_directory, push_local_header, ArchiveSnapshot,
     PackageEvidence, RawZipMember,
@@ -14,17 +15,16 @@ use cadmpeg_ir::report::loss::LossNote;
 
 pub(crate) mod source;
 
-const LAYER_EXTENSIONS: [&str; 3] = [".usda", ".usdc", ".usd"];
+const LAYER_EXTENSIONS: [&str; 3] = ["usda", "usdc", "usd"];
 const DATA_ALIGNMENT: usize = 64;
 pub(crate) const ROOT_MEMBER: &str = "root.usda";
 // resource-cap: MAX_MEMBER = N
 pub(crate) const MAX_MEMBER: u64 = 0xFFFF_FFFF;
 
 pub(crate) fn is_layer_name(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
     LAYER_EXTENSIONS
         .iter()
-        .any(|extension| lower.ends_with(extension))
+        .any(|extension| has_extension(name, extension))
 }
 
 pub(crate) fn is_archive(bytes: &[u8]) -> bool {

@@ -1577,15 +1577,17 @@ pub(crate) fn project<'a>(
     let mut names = BTreeMap::new();
     let mut design_entries = DesignEntries::Absent;
     if let Some(entry) = snapshot.stream(NAMES_STREAM) {
-        match snapshot.open(ctx, entry) {
+        match snapshot.open_bounded(ctx, entry)? {
             Ok(stream) => {
                 if !wanted.is_empty() {
                     names = item_names(stream.window(), &wanted);
                 }
                 design_entries = crate::parts_lite::design_entries(stream.window());
             }
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(_) => design_entries = DesignEntries::Unproved,
+            Err(reason) => {
+                notes.push(reason);
+                design_entries = DesignEntries::Unproved;
+            }
         }
     }
     let Some(Timeline {
@@ -1638,7 +1640,7 @@ pub(crate) fn project<'a>(
     crate::sheet_metal::project_insert_bends(cluster, types, &listed, ir, losses);
     crate::sheet_metal::flange::project(cluster, types, &listed, ir, losses);
     crate::sheet_metal::hem::project(cluster, types, &listed, ir, losses);
-    let sheet_variables = crate::sheet_metal::document_variables(ctx, snapshot)?;
+    let sheet_variables = crate::sheet_metal::document_variables(ctx, snapshot, losses)?;
     crate::sheet_metal::contour::project(cluster, types, &listed, &sheet_variables, ir, losses);
     crate::sheet_metal::attached_contour::project(
         cluster,

@@ -157,10 +157,7 @@ fn classify(entry: &CompoundEntry, segment_bands: &[StorageBand]) -> ContainerRo
             return ContainerRole::RseSegmentBulk;
         }
     }
-    match entry {
-        CompoundEntry::Storage(_) => ContainerRole::Storage,
-        CompoundEntry::Stream(_) => ContainerRole::Stream,
-    }
+    entry.role()
 }
 
 fn is_band_revision_table(path: &str, segment_bands: &[StorageBand]) -> bool {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::text::split_extension;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -214,8 +215,9 @@ fn rollback_indices(bundle: &Bundle<'_>, prefix: &str) -> Mapping<BTreeSet<usize
         } else {
             entry
                 .as_str()
-                .and_then(|path| path.strip_suffix(".json"))
-                .and_then(|i| i.parse::<usize>().ok())
+                .and_then(split_extension)
+                .filter(|(_, extension)| extension.eq_ignore_ascii_case("json"))
+                .and_then(|(i, _)| i.parse::<usize>().ok())
                 .ok_or("a rollback index has no integer or file name")?
         };
         if !indices.insert(ordinal) {
