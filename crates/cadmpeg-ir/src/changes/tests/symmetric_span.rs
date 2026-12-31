@@ -719,6 +719,47 @@ fn rejects_off_center_caps_and_conflicting_evidence() {
 }
 
 #[test]
+fn a_join_that_renames_a_face_on_a_cap_plane_still_measures_the_total_span() {
+    let limits = DecodeLimits::desktop();
+    let n = unit(0.0, 0.0, 1.0);
+    let origin = Point3::new(0.0, 0.0, 0.0);
+    let mut before = Topology::default();
+    add_box_caps_to_topology(&mut before, 1, None, None, origin, n, &[(10, -5.0)]);
+    let mut after = Topology::default();
+    add_box_caps_to_topology(
+        &mut after,
+        1,
+        None,
+        None,
+        origin,
+        n,
+        &[(11, -5.0), (12, 5.0)],
+    );
+    let doc = span_doc(
+        vec![symmetric_extrude_feature(
+            2,
+            None,
+            1,
+            10.0,
+            None,
+            None,
+            Boolean::Apply {
+                op: BooleanOp::Join,
+                targets: None,
+            },
+        )],
+        origin,
+        n,
+        before,
+        after,
+    );
+    assert_eq!(
+        doc.resolve_symmetric_extrude_measure(&feature(2), None, &limits),
+        Some(SymmetricMeasure::Total)
+    );
+}
+
+#[test]
 fn explicit_measures_survive_unchanged_and_renaming_preserves_result() {
     let limits = DecodeLimits::desktop();
     let n = unit(0.0, 0.0, 1.0);
