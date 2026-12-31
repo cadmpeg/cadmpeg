@@ -1257,15 +1257,19 @@ pub fn refine_offset_surface_parameters_with_index_and_budget(
         .map(|(parameters, _)| parameters))
 }
 
-/// The axes of a search on `surface` without a domain. Each parameter of a sweep
-/// that repeats stays in the one period around `seed`: a step near a place
-/// without a partial can go any number of turns, and each turn costs the
-/// parameter digits.
-fn turn_axes(
+/// The axes of a search on `surface` from `seed`: the domain where there is one.
+/// Without a domain, each parameter of a sweep, or of an offset of one, that
+/// repeats stays in the one period around `seed`. A step near a place without a
+/// partial can go any number of turns, and each turn costs the parameter digits.
+pub(super) fn foot_axes(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
     seed: Point2,
+    domain: Option<[[f64; 2]; 2]>,
 ) -> [FootAxis; 2] {
+    if let Some(domain) = domain {
+        return domain.map(FootAxis::between);
+    }
     if SweptSurface::of(index, surface).is_none() {
         return [FootAxis::Free; 2];
     }
@@ -1286,10 +1290,7 @@ pub(super) fn model_surface_foot(
     domain: Option<[[f64; 2]; 2]>,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<(Point2, f64)>, cadmpeg_core::decode::ResourceLimit> {
-    let axes = domain.map_or_else(
-        || turn_axes(index, surface, seed),
-        |domain| domain.map(FootAxis::between),
-    );
+    let axes = foot_axes(index, surface, seed, domain);
     let foot = model_surface_foot_by(target, seed, axes, geometry_budget, |at| {
         model_surface_jet(index, surface, at, domain, geometry_budget)
     })?;

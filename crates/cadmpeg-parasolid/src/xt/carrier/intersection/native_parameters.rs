@@ -18,7 +18,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use cadmpeg_core::decode::{u64_from_index, ResourceLimit};
-use cadmpeg_ir::eval::foot::{FootAxis, FootJet};
+use cadmpeg_ir::eval::foot::FootJet;
 use cadmpeg_ir::eval::normal_pair::NormalPair;
 use cadmpeg_ir::eval::swept::{offset_base, SweepMotion};
 use cadmpeg_ir::eval::{analytic_surface_parameters_solved, finite_or_refusal};
@@ -36,7 +36,7 @@ use crate::xt::carrier::geometry_work::{
     GeometryWorkBudget, CHART_POINT_GEOMETRY_WORK, CHART_START_GEOMETRY_WORK,
 };
 use crate::xt::carrier::offset::{
-    coarse_model_surface_parameters, model_surface_foot_by, model_surface_jet,
+    coarse_model_surface_parameters, foot_axes, model_surface_foot_by, model_surface_jet,
     surface_parameter_domain_with_index,
 };
 use crate::xt::carrier::pcurves::surface_parameters_for_fit_with_index_and_budget;
@@ -927,13 +927,12 @@ impl<'a, 'm> SupportTangents<'a, 'm> {
             }));
         }
         let domain = self.domain(surface);
-        let axes = domain.map_or([FootAxis::Free; 2], |domain| domain.map(FootAxis::between));
         let mut last = None::<Foot>;
         for _ in 0..MAX_FOOT_SEARCHES {
             let foot = some!(model_surface_foot_by(
                 target,
                 at,
-                axes,
+                foot_axes(self.index, surface, at, domain),
                 self.budget,
                 |at| self.jet(surface, at, domain),
             )?);

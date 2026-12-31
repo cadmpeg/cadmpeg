@@ -2,7 +2,9 @@
 
 use super::super::{model_surface_foot, swept_surface_parameters_with_index_and_budget};
 use crate::test_support::inversion::invert_surface_point;
+use crate::xt::carrier::offset::foot_axes;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::foot::FootAxis;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::surface_payloads::{
@@ -220,5 +222,36 @@ fn a_step_beside_the_axis_keeps_the_angle_in_the_turn_of_its_seed() {
             "{found:?}"
         );
         assert!((found.v - 1.0).abs() <= FIT_TOLERANCE, "{found:?}");
+    }
+}
+
+#[test]
+fn a_search_on_a_revolution_stays_in_the_period_around_its_start() {
+    use std::f64::consts::PI;
+
+    let circle = CircleCurve::try_new(
+        Point3::new(-3.0, 0.0, 1.5),
+        Vector3::new(0.0, 1.0, 0.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        1.0,
+    )
+    .expect("circle");
+    let line =
+        LineCurve::try_new(Point3::new(2.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0)).expect("line");
+    let seed = Point2::new(8.0, -5.0);
+    let turn = |start: f64| Some([start - PI, start + PI]);
+    for (profile, along) in [
+        (SolvedCurveGeometry::Circle(circle), turn(seed.v)),
+        (SolvedCurveGeometry::Line(line), None),
+    ] {
+        let (ir, revolution, offset) = revolution_model_with_profile(profile);
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+        for surface in [&revolution, &offset] {
+            let axes = foot_axes(&index, surface, seed, None);
+            assert_eq!(axes.map(FootAxis::domain), [turn(seed.u), along]);
+            let stated = [[0.0, 1.0], [2.0, 3.0]];
+            let axes = foot_axes(&index, surface, seed, Some(stated));
+            assert_eq!(axes.map(FootAxis::domain), stated.map(Some));
+        }
     }
 }
