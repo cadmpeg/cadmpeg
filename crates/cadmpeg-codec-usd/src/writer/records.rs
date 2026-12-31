@@ -1304,7 +1304,9 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
                             match self.pcurve(&face.surface, coedge, chart, planar) {
                                 Ok(pcurve) => pcurve,
                                 Err(limit) => {
-                                    self.unwritten.unmeshed.push(format!("{face_id}: {limit}"));
+                                    self.unwritten
+                                        .unmeshed
+                                        .push(format!("{face_id}: {limit:?}"));
                                     None
                                 }
                             }

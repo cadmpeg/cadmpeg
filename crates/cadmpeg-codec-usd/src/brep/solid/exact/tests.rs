@@ -374,7 +374,7 @@ fn carrier_with_out_of_range_face_or_edge_index_is_counted_refused() {
         999,
         AnalyticSurface {
             kind: SurfaceKind::Plane,
-            frame,
+            frame: frame.clone(),
             params: Vec::new(),
             profile: None,
         },

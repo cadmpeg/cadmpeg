@@ -465,7 +465,7 @@ pub(crate) fn emit_mesh_85(
     ab: usize,
     parent_transform: Option<Transform>,
     tessellations: &mut Vec<Tessellation>,
-) -> Result<TessellationId, MeshError> {
+) -> Result<(TessellationId, usize), MeshError> {
     if raw.len() < ab.checked_add(16).ok_or("offset overflow")? {
         return Err("type 85 record truncated before counts".into());
     }
@@ -562,7 +562,7 @@ pub(crate) fn emit_mesh_40_41(
     faces41: &[&[u8]],
     parent_transform: Option<Transform>,
     tessellations: &mut Vec<Tessellation>,
-) -> Result<TessellationId, MeshError> {
+) -> Result<(TessellationId, usize), MeshError> {
     let Mesh40Context {
         ctx,
         work,
