@@ -108,9 +108,7 @@ fn indexed_relation_lookups_match_the_linear_scans() {
                     last = Some(name.value.as_str());
                 }
             }
-            let first = lane.names.iter().find(|name| name.id == id);
-            assert_eq!(ids.first_name(&id), first.map(|name| name.value.as_str()));
-            assert_eq!(ids.last_name(&id), last);
+            assert_eq!(ids.name(&id), last);
         }
 
         let features = (0..6)

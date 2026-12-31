@@ -313,6 +313,7 @@ fn two_lanes_with_a_section_reference_without_a_source_keep_the_profile() {
     enrich_history_sweep_profiles(
         std::slice::from_mut(&mut alone),
         std::slice::from_ref(&input.lane),
+        &Default::default(),
     );
     assert!(alone.features[2].properties["Profile"].contains("general-curve-ref"));
     let other = other_configuration(&input);
