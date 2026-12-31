@@ -690,23 +690,17 @@ pub(super) fn lower(ir: &CadIr) -> Result<LoweredDesign, CodecError> {
                 None => return Err(refuse(format!("feature {id} has unresolved suppression"))),
             }
         } else {
-            match &feature.suppressed {
-                None => false,
-                Some(Dimension::Literal(value)) => *value,
-                Some(Dimension::Parameter(id) | Dimension::Negated(id)) => {
-                    let negated = matches!(feature.suppressed, Some(Dimension::Negated(_)));
-                    match ir
-                        .design
-                        .parameters
-                        .iter()
-                        .find(|p| &p.id == id)
-                        .and_then(|p| p.value.as_ref())
+            feature
+                .suppressed_under([], |id| {
+                    match (ir.design.parameters.iter())
+                        .find(|parameter| &parameter.id == id)
+                        .and_then(|parameter| parameter.value.as_ref())
                     {
-                        Some(ParameterValue::Boolean(value)) => *value != negated,
-                        _ => return Err(refuse("a feature has unresolved suppression")),
+                        Some(ParameterValue::Boolean(value)) => Ok(Some(*value)),
+                        _ => Err(refuse("a feature has unresolved suppression")),
                     }
-                }
-            }
+                })?
+                .unwrap_or(false)
         };
         if let Some(Dimension::Parameter(parameter) | Dimension::Negated(parameter)) =
             &feature.suppressed
@@ -748,11 +742,8 @@ pub(super) fn identity_state(
     position: &Position,
     limits: &ResourceLimits,
 ) -> Result<Option<ResolvedState>, CodecError> {
-    let Some(evaluation) = ir.design.evaluations.iter().find(|e| {
-        &e.scope == scope
-            && e.configuration.as_ref() == configuration
-            && e.of == Evaluated::State(position.clone())
-    }) else {
+    let of = Evaluated::State(position.clone());
+    let Some(evaluation) = ir.design.evaluation_of(Some(scope), configuration, &of) else {
         return Ok(None);
     };
     match states.resolve(&evaluation.id, limits) {
