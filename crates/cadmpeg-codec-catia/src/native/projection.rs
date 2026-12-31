@@ -255,10 +255,12 @@ pub(crate) fn consolidated_edge_runs(
         let id = pcurve.id.clone();
         pcurve_ids.insert(pcurve.byte_offset, id);
     }
-    let runs =
-        crate::families::consolidated::records::consolidated_topology_edge_runs_from_records(
-            bytes, records,
-        )?;
+    let crate::families::consolidated::records::ConsolidatedTopologyEdgeRuns {
+        runs,
+        untyped: mut unread,
+    } = crate::families::consolidated::records::consolidated_topology_edge_runs_from_records(
+        bytes, records,
+    )?;
     let nodes_by_offset = nodes
         .iter()
         .map(|node| (node.byte_offset, node))
@@ -288,7 +290,6 @@ pub(crate) fn consolidated_edge_runs(
         resolved.insert(block.block.pcurves[0].pos, block);
     }
     let mut output = Vec::new();
-    let mut unread = 0_usize;
     for run in runs {
         let pcurve_offsets = run
             .edge

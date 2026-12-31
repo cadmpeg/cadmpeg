@@ -746,7 +746,12 @@ fn object_layer_tables_are_charged_one_record_at_a_time() {
         &crate::test_support::test_object_graph::standard_catpart_with_nested_design_objects(),
     );
     assert!(!native.object_graphs.is_empty());
-    assert!(!native.catalogs.is_empty());
     assert!(!native.design_objects.is_empty());
     assert!(operations.contains(&"admit CATIA native record"));
+
+    let (_, _, native) = crate::test_support::entity_refusals(
+        &crate::test_support::test_object_graph::standard_catpart_with_value_block(),
+    );
+    assert!(!native.catalogs.is_empty());
+    assert!(!native.value_blocks.is_empty());
 }

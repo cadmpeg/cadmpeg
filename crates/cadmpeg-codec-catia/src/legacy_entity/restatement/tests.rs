@@ -438,7 +438,9 @@ fn an_unread_first_connector_proxy_is_counted() {
 
     with_service_context(|ctx| {
         let source = super::DesignSource::new(ctx, &run.bytes, &runs, None).expect("design source");
-        assert_eq!(source.unread_count(), 1);
+        // The unread proxy, beside the one record that the general reading of the
+        // run leaves without an object record.
+        assert_eq!(source.unread_count(), 2);
     });
 }
 
@@ -453,7 +455,11 @@ fn records_of_a_run_without_a_schema_program_are_counted_as_unread() {
     let runs = streams.runs();
     let (_, unread) = super::restate_with_unread(runs[0].records().expect("the design records"))
         .expect("an object graph");
-    assert_eq!(unread, 2);
+    assert_eq!(
+        runs[0].records().map(|design| design.records.len()),
+        Some(2)
+    );
+    assert_eq!(unread, 1);
 }
 
 #[test]

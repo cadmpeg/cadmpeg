@@ -540,12 +540,20 @@ fn consolidated_topology_edge_runs(data: &[u8]) -> Vec<ConsolidatedTopologyEdgeR
     let records = consolidated_records(data);
     consolidated_topology_edge_runs_from_records(data, &records)
         .expect("decode the consolidated topology edge runs")
+        .runs
+}
+
+/// The edge runs of a record stream.
+pub(crate) struct ConsolidatedTopologyEdgeRuns {
+    pub(crate) runs: Vec<ConsolidatedTopologyEdgeRun>,
+    /// Runs whose two side uses do not chain to their edge node.
+    pub(crate) untyped: usize,
 }
 
 pub(crate) fn consolidated_topology_edge_runs_from_records(
     data: &[u8],
     records: &[ConsolidatedRecord],
-) -> Result<Vec<ConsolidatedTopologyEdgeRun>, CodecError> {
+) -> Result<ConsolidatedTopologyEdgeRuns, CodecError> {
     let mut edges = BTreeMap::new();
     for edge in consolidated_edge_blocks_from_records(data, records) {
         edges.insert(edge.pcurves[0].pos, edge);
@@ -555,6 +563,7 @@ pub(crate) fn consolidated_topology_edge_runs_from_records(
         use_runs.insert(value.uses[0].pos, value);
     }
     let mut runs = Vec::new();
+    let mut untyped = 0_usize;
     for window in records.windows(6) {
         let [pcurve0, pcurve1, _, use0, _, _] = window else {
             continue;
@@ -565,18 +574,23 @@ pub(crate) fn consolidated_topology_edge_runs_from_records(
             && b_run(&window[2..], [0x23, 0x06, 0x06, 0x5e]).is_some()
             && records_are_contiguous(window)
         {
-            if let (Some(edge), Some(use_run)) = (
-                edges.remove(&pcurve0.byte_offset()),
-                use_runs.remove(&use0.byte_offset()),
-            ) {
-                runs.push(ConsolidatedTopologyEdgeRun {
+            let Some(edge) = edges.remove(&pcurve0.byte_offset()) else {
+                continue;
+            };
+            match use_runs.remove(&use0.byte_offset()) {
+                Some(use_run) => runs.push(ConsolidatedTopologyEdgeRun {
                     edge,
                     node: use_run.node,
-                });
+                }),
+                None => {
+                    untyped = untyped
+                        .checked_add(1)
+                        .ok_or_else(|| CodecError::malformed("edge run count overflows"))?;
+                }
             }
         }
     }
-    Ok(runs)
+    Ok(ConsolidatedTopologyEdgeRuns { runs, untyped })
 }
 
 /// Decode adjacent `18,19,23,06,06,5e` analytic-circle edge runs. The
