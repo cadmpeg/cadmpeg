@@ -4733,7 +4733,7 @@ impl AuthoredDecoded {
     ) -> Result<(), CodecError> {
         self.source_fidelity.retain_unknown_records(
             "f3d",
-            [preserve_source_image_with_ctx(ctx, bytes, member_arc)?],
+            [preserve_source_image_with_ctx(ctx, bytes, member_arc)],
         )?;
         self.source_fidelity.mark_untyped(
             cadmpeg_f3d_native::ids::FILE_SOURCE_IMAGE_ID,
@@ -4952,17 +4952,21 @@ pub(crate) fn preserve_source_image_with_ctx(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
     member_arc: Option<&std::sync::Arc<[u8]>>,
-) -> Result<UnknownRecord, CodecError> {
-    let shared = match member_arc.filter(|arc| std::ptr::eq(bytes, &arc[..])) {
-        Some(arc) => std::sync::Arc::clone(arc),
-        None => ctx.retain_image(bytes, "retain F3D source image")?,
-    };
-    Ok(UnknownRecord::retained_arc(
+) -> UnknownRecord {
+    let shared = member_arc
+        .filter(|arc| std::ptr::eq(bytes.as_ptr(), arc.as_ptr()) && bytes.len() == arc.len())
+        .or_else(|| {
+            ctx.source_image().filter(|arc| {
+                std::ptr::eq(bytes.as_ptr(), arc.as_ptr()) && bytes.len() == arc.len()
+            })
+        })
+        .map_or_else(|| std::sync::Arc::from(bytes), std::sync::Arc::clone);
+    UnknownRecord::retained_arc(
         cadmpeg_f3d_native::ids::file_source_image_id(),
         0,
         shared,
         Vec::new(),
-    ))
+    )
 }
 
 fn stream_name(entry_name: &str) -> cadmpeg_ir::StreamName {

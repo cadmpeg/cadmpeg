@@ -347,11 +347,18 @@ fn patch_edits(
         .and_then(|fidelity| fidelity.codec_digests.get(UNCARRIED_DIGEST));
     let mut losses = Vec::new();
     if Some(&uncarried_digest(ctx, &elsewhere)?) != expected {
+        // The native records of the two documents also differ in the layout
+        // of the archive that states them, so they name no edit.
+        let [stored, edited] = [edits.stored(), &elsewhere].map(|document| {
+            let mut neutral = document.clone();
+            neutral.native = cadmpeg_ir::native::Native::default();
+            neutral
+        });
         let named = dropped_records(
             "FCStd",
             "holds these records as the source file stores them",
-            edits.stored(),
-            &elsewhere,
+            &stored,
+            &edited,
         );
         if named.is_empty() {
             losses.extend(document_edit_dropped(resolution));

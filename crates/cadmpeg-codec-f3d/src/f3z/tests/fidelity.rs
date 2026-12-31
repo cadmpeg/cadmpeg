@@ -398,7 +398,7 @@ fn t26_zero_copy_root_and_outer_f3z_arc_parity_and_evictable_member_entry_buffer
     let resumed_arena = DecodeArena::new();
     let resumed = ctx.checkpoint().resume(&resumed_arena);
     assert!(resumed.source_image().is_none());
-    let non_aliased = crate::decode::preserve_source_image_with_ctx(&ctx, &copy_buf, None).unwrap();
+    let non_aliased = crate::decode::preserve_source_image_with_ctx(&ctx, &copy_buf, None);
     let non_aliased_bytes = non_aliased.data().unwrap();
     assert!(!std::ptr::eq(non_aliased_bytes.as_ptr(), root_arc.as_ptr()));
     assert_eq!(non_aliased_bytes, copy_buf.as_slice());

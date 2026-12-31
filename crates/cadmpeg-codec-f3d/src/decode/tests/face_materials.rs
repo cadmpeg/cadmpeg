@@ -223,13 +223,15 @@ fn a_malformed_face_material_attribute_charges_a_loss() {
             binding.target,
             cadmpeg_ir::appearance::AppearanceTarget::Face(face).into()
         );
-        let [loss] = losses.as_slice() else {
-            panic!("one loss: {losses:?}")
+        let [attribute, assignment] = losses.as_slice() else {
+            panic!("the attribute and the assignment that no face carries: {losses:?}")
         };
-        assert_eq!(
-            loss.code,
-            crate::loss::F3dLossCode::FaceAppearanceUnresolved.kind()
-        );
+        for loss in [attribute, assignment] {
+            assert_eq!(
+                loss.code,
+                crate::loss::F3dLossCode::FaceAppearanceUnresolved.kind()
+            );
+        }
     }
 }
 

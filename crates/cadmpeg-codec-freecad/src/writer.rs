@@ -846,7 +846,7 @@ fn read_back(
     resolve: bool,
 ) -> Result<Option<Graph>, CodecError> {
     let written = |ctx: &DecodeContext<'_>, _: View<'_>| {
-        let admitted = parse_retained(ctx, xml, DOCUMENT_XML)?;
+        let admitted = ctx.parse_xml(xml, DOCUMENT_XML)?;
         let mut graph = crate::persistence::parse_document(&admitted, resolution.vocabulary())?;
         if !resolve {
             return Ok(graph);

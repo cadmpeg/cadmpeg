@@ -247,7 +247,7 @@ fn compose_with_workers(
             ctx,
             scan.source_image,
             scan.source_image_arc.as_ref(),
-        )?],
+        )],
     )?;
     let archive_untyped = if ctx.container_only() {
         [ArenaClass::Model, ArenaClass::Design].into()
