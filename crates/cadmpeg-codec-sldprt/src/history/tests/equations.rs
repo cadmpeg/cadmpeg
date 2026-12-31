@@ -495,3 +495,27 @@ fn decode_separates_document_expression_from_evaluated_feature_scalar() {
     );
     assert_eq!(record.parameters["D1"], "2.5");
 }
+
+#[test]
+fn decode_names_a_constant_feature_dimension_nested_too_deep_to_value() {
+    let mut source = sldprt_with_body(&triangle_body());
+    let text = format!("{}2*3", "-".repeat(65));
+    let keywords = format!(
+        r#"<Keywords><Extrusion Name="Boss" Type="BossExtrude" id="2"><Dimension Name="Deep">{text}</Dimension></Extrusion></Keywords>"#
+    );
+    source.extend(make_block(
+        0x42,
+        "swXmlContents/KeyWords",
+        keywords.as_bytes(),
+    ));
+
+    let decoded = SldprtCodec
+        .decode(&mut Cursor::new(source), &DecodeOptions::default())
+        .unwrap();
+    let deep = parameter(decoded.ir(), "Deep");
+
+    assert_eq!(deep.value, None);
+    assert!(decoded.report().losses.iter().any(|loss| loss.code
+        == crate::loss::SldprtLossCode::DesignParameterValueUnread.kind()
+        && loss.message.contains(deep.id.as_str())));
+}
