@@ -10,6 +10,7 @@ use crate::layout::identity_reference_header as header;
 use crate::layout::three_sentinel_box_block as sentinel_box;
 use crate::stored::{marker_count, marker_header};
 use crate::word::LONG_TAG_WORD;
+use cadmpeg_core::decode::utf16le_units;
 use cadmpeg_core::mfc_string::text_range;
 
 /// The zero bytes that end the entries of a reference in a file whose `swVersion` is below 10000.
@@ -89,11 +90,7 @@ fn guid_at(r: &Reader<'_>, at: usize) -> bool {
     text_range(r.b, at)
         .and_then(|text| r.b.get(text))
         .is_some_and(|text| {
-            let (units, rest) = text.as_chunks();
-            rest.is_empty()
-                && cadmpeg_core::text::is_guid_units(
-                    units.iter().map(|&unit| u16::from_le_bytes(unit)),
-                )
+            text.len().is_multiple_of(2) && cadmpeg_core::text::is_guid_units(utf16le_units(text))
         })
 }
 

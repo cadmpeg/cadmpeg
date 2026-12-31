@@ -3,6 +3,7 @@
 //! ([spec §3.2](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#32-materials)).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::decode::utf16le_units;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::topology::Color;
 
@@ -241,9 +242,8 @@ fn has_lp_lowercase_guid(bytes: &[u8], start: usize) -> bool {
     }) else {
         return false;
     };
-    let (units, _) = payload.as_chunks();
-    let units = units.iter().map(|&unit| u16::from_le_bytes(unit));
-    cadmpeg_core::text::is_guid_units(units) && !payload.iter().any(u8::is_ascii_uppercase)
+    cadmpeg_core::text::is_guid_units(utf16le_units(payload))
+        && !payload.iter().any(u8::is_ascii_uppercase)
 }
 
 pub(super) fn face_entries(bytes: &[u8], version: Option<u32>) -> FaceEntries {
