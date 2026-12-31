@@ -2,6 +2,7 @@
 //! Cross-section projection of `model` and `expressions` OM records onto
 //! `feature_history` operations.
 
+use cadmpeg_core::collections::insert_consistent;
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::construction::{AxisValue, FrameValue, PlaneValue};
@@ -139,14 +140,7 @@ impl ModelProjection {
                     resolve_sketch(record, &ext_links, tables, length_scale, tolerances)
                 {
                     let mut note_owner = |oid: u32| {
-                        curve_oid_to_sketch
-                            .entry(oid)
-                            .and_modify(|existing| {
-                                if *existing != Some(label_offset) {
-                                    *existing = None;
-                                }
-                            })
-                            .or_insert(Some(label_offset));
+                        insert_consistent(&mut curve_oid_to_sketch, oid, label_offset);
                     };
                     note_owner(tol_csys_oid);
                     for entity in &sketch.entities {

@@ -584,7 +584,9 @@ use cadmpeg_ir::math::array::{cross, distance, dot, scale, segment_distance, sub
 #[cfg(test)]
 pub(crate) fn attach_loop_mesh(ir: &mut CadIr) {
     use cadmpeg_ir::ids::TessellationId;
-    use cadmpeg_ir::tessellation::{Tessellation, TessellationMesh, TessellationTriangleGroup};
+    use cadmpeg_ir::tessellation::{
+        fan_indices, Tessellation, TessellationMesh, TessellationTriangleGroup,
+    };
 
     let mut vertices = Vec::new();
     let mut triangles = Vec::new();
@@ -601,9 +603,7 @@ pub(crate) fn attach_loop_mesh(ir: &mut CadIr) {
         let base = u32::try_from(vertices.len()).expect("vertex ordinal");
         vertices.extend_from_slice(&ring);
         let count = u32::try_from(ring.len()).expect("ring length");
-        for offset in 1..count - 1 {
-            triangles.push([base, base + offset, base + offset + 1]);
-        }
+        triangles.extend(fan_indices(base..base + count));
         let end = u32::try_from(triangles.len()).expect("triangle ordinal");
         groups.push(
             TessellationTriangleGroup::new(None, (start..end).collect()).with_face(face.id.clone()),

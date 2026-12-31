@@ -8,6 +8,7 @@ mod shell_nesting;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_core::decode::insert_unique;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::brep::wire_body::WireBodyIds;
@@ -46,12 +47,9 @@ const EDGE_SAMPLES: u32 = 40;
 const MAX_SHARED_EDGE_SEED_GAP_MM: f64 = 0.005;
 // resource-cap: MAX_CORROBORATED_VERTEX_GAP_MM = N
 pub(super) const MAX_CORROBORATED_VERTEX_GAP_MM: f64 = 0.005;
-enum AdmittedEdge {
-    Once(usize, usize),
-    Multiple,
-}
-
-type AdmittedEdges = BTreeMap<usize, AdmittedEdge>;
+/// The face and side that admitted each edge. `None` is an edge that two sides
+/// use.
+type AdmittedEdges = BTreeMap<usize, Option<(usize, usize)>>;
 
 #[derive(Clone, Copy, Default)]
 struct Reconciliation {
@@ -522,7 +520,7 @@ fn repair_corroborated_vertices(
                 continue;
             }
             let witnessed = patch.sides.iter().any(|witness| {
-                let Some(&AdmittedEdge::Once(face, edge)) = edges.get(&witness.edge) else {
+                let Some(&Some((face, edge))) = edges.get(&witness.edge) else {
                     return false;
                 };
                 let prior = &prior[face].sides[edge];
@@ -642,7 +640,7 @@ fn compatible_patches(
                     .or_insert_with(|| *vertices.get(&vertex).unwrap_or(&point));
                 point.distance(existing) <= GAP_MM
             }) && match edges.get(&side.edge) {
-                Some(&AdmittedEdge::Once(face, side_index)) => {
+                Some(&Some((face, side_index))) => {
                     let first = &prior[face].sides[side_index];
                     let native_bound = first
                         .inferred_accuracy
@@ -713,10 +711,7 @@ fn compatible_patches(
         admitted.insert(index);
         vertices.extend(local);
         for (side_index, side) in patch.sides.iter().enumerate() {
-            edges
-                .entry(side.edge)
-                .and_modify(|entry| *entry = AdmittedEdge::Multiple)
-                .or_insert(AdmittedEdge::Once(index, side_index));
+            insert_unique(&mut edges, side.edge, (index, side_index));
         }
         rest[0] = candidate;
     }
@@ -762,10 +757,7 @@ fn compatible_patches(
                     incident.entry(id).or_default().push(index);
                     vertices.entry(id).or_insert(point);
                 }
-                edges
-                    .entry(side.edge)
-                    .and_modify(|entry| *entry = AdmittedEdge::Multiple)
-                    .or_insert(AdmittedEdge::Once(index, side_index));
+                insert_unique(&mut edges, side.edge, (index, side_index));
             }
             admitted.insert(index);
             admitted_faces.insert(retry.face);
@@ -905,7 +897,7 @@ fn retry_shared_boundary(
     let mut modified = vertex_gap > 0.0;
     for side in &mut retry.sides {
         match edges.get(&side.edge) {
-            Some(&AdmittedEdge::Once(face, edge)) => {
+            Some(&Some((face, edge))) => {
                 let prior = &admitted[face].sides[edge];
                 if matches_edge(prior, side).is_none() {
                     if edge_alignment::align(prior, side, &retry.surface).is_none() {

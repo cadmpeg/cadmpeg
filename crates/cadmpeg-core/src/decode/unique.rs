@@ -91,9 +91,27 @@ pub fn insert_unique_with<K, V>(
 pub trait UniqueTable<K, V> {
     /// See [`insert_unique_with`].
     fn insert_unique_with(&mut self, key: K, value: impl FnOnce() -> Option<V>);
+
+    /// See [`insert_agreeing`](crate::collections::insert_agreeing).
+    fn insert_agreeing_with(&mut self, key: K, value: V, agrees: impl FnOnce(&V, &V) -> bool);
 }
 
 impl<K: Eq + Hash, V, S: BuildHasher> UniqueTable<K, V> for HashMap<K, Option<V>, S> {
+    fn insert_agreeing_with(&mut self, key: K, value: V, agrees: impl FnOnce(&V, &V) -> bool) {
+        match self.entry(key) {
+            std::collections::hash_map::Entry::Vacant(entry) => _ = entry.insert(Some(value)),
+            std::collections::hash_map::Entry::Occupied(mut entry) => {
+                if entry
+                    .get()
+                    .as_ref()
+                    .is_some_and(|held| !agrees(held, &value))
+                {
+                    entry.insert(None);
+                }
+            }
+        }
+    }
+
     fn insert_unique_with(&mut self, key: K, value: impl FnOnce() -> Option<V>) {
         self.entry(key)
             .and_modify(|held| *held = None)
@@ -102,6 +120,21 @@ impl<K: Eq + Hash, V, S: BuildHasher> UniqueTable<K, V> for HashMap<K, Option<V>
 }
 
 impl<K: Ord, V> UniqueTable<K, V> for BTreeMap<K, Option<V>> {
+    fn insert_agreeing_with(&mut self, key: K, value: V, agrees: impl FnOnce(&V, &V) -> bool) {
+        match self.entry(key) {
+            std::collections::btree_map::Entry::Vacant(entry) => _ = entry.insert(Some(value)),
+            std::collections::btree_map::Entry::Occupied(mut entry) => {
+                if entry
+                    .get()
+                    .as_ref()
+                    .is_some_and(|held| !agrees(held, &value))
+                {
+                    entry.insert(None);
+                }
+            }
+        }
+    }
+
     fn insert_unique_with(&mut self, key: K, value: impl FnOnce() -> Option<V>) {
         self.entry(key)
             .and_modify(|held| *held = None)

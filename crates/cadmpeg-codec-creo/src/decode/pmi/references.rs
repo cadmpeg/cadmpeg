@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed dimension slots named by annotation texts.
 
+use cadmpeg_core::decode::insert_unique;
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::ids::PmiId;
@@ -20,10 +21,11 @@ impl<'a> DimensionSlots<'a> {
         for (section, elements) in tables {
             for element in elements.iter().flatten() {
                 if let (Some(8), Some(slot)) = (element.annotation_type, element.annotation) {
-                    owners
-                        .entry((*section, slot))
-                        .and_modify(|held| *held = None)
-                        .or_insert(Some((element.owner_type, element.owner)));
+                    insert_unique(
+                        &mut owners,
+                        (*section, slot),
+                        (element.owner_type, element.owner),
+                    );
                 }
             }
         }
