@@ -223,11 +223,10 @@ impl Wall {
                 },
             ) => {
                 let plane = |at: &Point2, normal: Vector3| {
-                    let point = frame.u.scale(at.u) + frame.v.scale(at.v);
-                    Some((
-                        Point3::new(point.x, point.y, point.z),
-                        UnitVector3::normalized(normal)?,
-                    ))
+                    let point = Point3::new(0.0, 0.0, 0.0)
+                        .translated(frame.u, at.u)
+                        .translated(frame.v, at.v);
+                    Some((point, UnitVector3::normalized(normal)?))
                 };
                 plane(at, *normal)
                     .zip(plane(other_at, *other_normal))
