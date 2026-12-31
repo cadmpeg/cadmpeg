@@ -81,7 +81,7 @@ pub(super) fn check<'a>(
                 let definition = resolving_definition(index, Some(&configuration.scope), pick);
                 if let Some(definition) = definition {
                     if stands && !index.records.may_span(scope, definition) {
-                        super::error(findings, at, cadmpeg_ir::rule!("design.material-target-picks-no-definition-scope", "a material's target picks in {definition}, which is no definition the scope spans"));
+                        super::missing_record(findings, at, definition, cadmpeg_ir::rule!("design.material-target-picks-no-definition-scope", "a material's target picks in {definition}, which is no definition the scope spans"));
                     }
                 }
                 match &pick.resolved {

@@ -183,11 +183,10 @@ fn emits_typed_losses_for_compressed_progressive_point_line_shading_modifier_and
         .expect("decode succeeds with explicit losses");
     let losses = &outcome.report().losses;
     for expected in [
-        U3dLossCode::CompressedContinuationPending,
+        U3dLossCode::MeshUnreadable,
         U3dLossCode::ProgressiveContinuationPending,
         U3dLossCode::PointSetPending,
         U3dLossCode::LineSetPending,
-        U3dLossCode::ShadingResourcesPending,
         U3dLossCode::UnsupportedModifier,
         U3dLossCode::UnsupportedBlock,
     ] {
@@ -196,6 +195,11 @@ fn emits_typed_losses_for_compressed_progressive_point_line_shading_modifier_and
             "missing expected loss {expected:?} in {losses:?}"
         );
     }
+    // Material Resource (`0xFFFFFF54`) now lowers directly to a CADIR Appearance.
+    assert_eq!(outcome.ir().model.appearances.len(), 1);
+    assert!(!losses
+        .iter()
+        .any(|note| U3dLossCode::ShadingResourcesPending.matches(note)));
 }
 
 #[test]

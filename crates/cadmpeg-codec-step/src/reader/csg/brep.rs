@@ -31,8 +31,10 @@ use cadmpeg_ir::topology::{
     LoopBoundary, LoopRing, Point, Region, Sense, Shell, Vertex,
 };
 
+use cadmpeg_ir::transform::Turn;
+
 use super::angles::near_turn;
-use super::frame::{rotate_about, turn, unit, Frame};
+use super::frame::{unit, Frame};
 use super::profile::{Profile, Segment, PROFILE_RELATIVE_RESOLUTION};
 use crate::ids::{self, kind};
 
@@ -627,8 +629,12 @@ pub(super) fn revolve(
     let cap_normal = sweep_direction.scale(-1.0);
     let (profile, groups) = meridian(profile, axis, away, tolerance).oriented_groups(cap_normal);
     let full = near_turn(angle, TAU);
-    let place = |point: Point3| rotate_about(point, axis.point, axis.direction, angle);
-    let spin = |vector: Vector3| turn(vector, axis.direction, angle);
+    let turned = Turn::new(
+        UnitVector3::normalized(axis.direction).ok_or("the revolution axis has no direction")?,
+        angle,
+    );
+    let place = |point: Point3| turned.point(axis.point, point);
+    let spin = |vector: Vector3| turned.vector(vector);
     let on_axis = |point: Point3| axis.radial(point).norm() <= tolerance;
     let start = loop_edges(builder, &profile.loops)?;
     let end = if full {

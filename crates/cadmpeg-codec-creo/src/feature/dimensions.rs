@@ -389,8 +389,8 @@ fn value(view: &mut View<'_>) -> Option<f64> {
             view.skip(1)?;
             let mut raw = 0.5_f64.to_be_bytes();
             let low = usize::from(head).checked_add(1)?;
-            raw.get_mut(8_usize.checked_sub(low)?..)?
-                .copy_from_slice(view.take(low)?);
+            cadmpeg_core::bytes::overwrite(&mut raw, 8_usize.checked_sub(low)?, view.take(low)?)
+                .ok()?;
             // endian-exception: reconstructed-scalar
             Some(f64::from_be_bytes(raw))
         }

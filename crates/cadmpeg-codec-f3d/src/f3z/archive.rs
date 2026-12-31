@@ -326,12 +326,13 @@ fn member_metadata(
                 .map(|reference| reference.relative_path.as_str().to_owned()),
         );
         let selection = crate::design::decode::body::design_model_selection(member_scan)?;
-        crate::xref::is_assembly(
+        let kind = crate::xref::document_kind(
             &metadata_ctx,
             member_scan,
             Some(&table),
             selection.explicitly_empty,
-        )
+        )?;
+        Ok::<_, CodecError>(kind == crate::xref::DocumentKind::Assembly)
     })();
     match result {
         Ok(placement_only) => metadata.placement_only = placement_only,

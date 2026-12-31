@@ -672,12 +672,10 @@ fn canonical_axis(axis: Vector3) -> Option<Vector3> {
 }
 
 fn orthonormal_perp(axis: Vector3) -> Option<(Vector3, Vector3)> {
-    let helper = if axis.x.abs() < 0.9 {
-        Vector3::new(1.0, 0.0, 0.0)
-    } else {
-        Vector3::new(0.0, 1.0, 0.0)
-    };
-    let u = axis.cross(helper).unit()?;
+    let unit = cadmpeg_ir::scalar::UnitVector3::normalized(axis)?;
+    let u = *cadmpeg_ir::scalar::reference::ReferenceRule::SLDPRT_OWNER_INDEX
+        .direction(unit)
+        .as_raw();
     let v = axis.cross(u).unit()?;
     (u.is_finite() && v.is_finite()).then_some((u, v))
 }

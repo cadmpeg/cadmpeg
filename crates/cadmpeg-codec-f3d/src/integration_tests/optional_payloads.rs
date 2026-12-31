@@ -128,6 +128,7 @@ fn unreadable_assets_preserve_the_complete_model_and_exact_archive() {
         "FusionAssetName[Active]/Previews/thumbnail.png",
         "FusionAssetName[Active]/Images.BlobParts/image.png",
         "FusionAssetName[Active]/OGS.BlobFolder/cache.dat",
+        "Properties.dat",
     ] {
         let original = f3d_with_configuration(&synthetic_geometry_smbh(), name, b"preview");
         let expected = super::decode(original.clone());
@@ -204,6 +205,50 @@ fn unreadable_assets_preserve_the_complete_model_and_exact_archive() {
             .unwrap();
             assert_eq!(replayed, changed);
         }
+    }
+}
+
+/// f3d.md §1.2: without a B-rep stream, the document type separates an
+/// assembly from a part. An entry that does not open states neither, so the
+/// document opens and its missing geometry stays an error.
+#[test]
+fn an_unopened_document_type_keeps_the_references_and_the_geometry_errors() {
+    use crate::loss::F3dLossCode;
+    use crate::test_support::assembly_fixture::{
+        properties_payload, referencing_f3d_with_properties,
+    };
+    let original = referencing_f3d_with_properties(Some(&properties_payload(
+        br#"{"docstruct":{"type":"assembly-design"}}"#,
+    )));
+    let expected = super::decode(original.clone());
+    for defect in [
+        Defect::Crc,
+        Defect::Encryption,
+        Defect::UnsupportedCompression,
+        Defect::InvalidDeflate,
+    ] {
+        let mut changed = original.clone();
+        damage_entry(&mut changed, "Properties.dat", defect);
+        let decoded = super::decode(changed);
+        assert_same_model_and_design(decoded.ir(), expected.ir());
+        let count = |code: F3dLossCode| {
+            let losses = &decoded.report().losses;
+            losses
+                .iter()
+                .filter(|loss| loss.code == code.kind())
+                .count()
+        };
+        assert_eq!(count(F3dLossCode::GeometryNotTransferred), 1);
+        assert_eq!(count(F3dLossCode::TopologyNotTransferred), 1);
+        assert_eq!(count(F3dLossCode::DocumentTypeAssumed), 1);
+        let given_up = decoded
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| cadmpeg_ir::unknown::part::gives_up(&loss.code))
+            .collect::<Vec<_>>();
+        assert_eq!(given_up.len(), 1, "{given_up:?}");
+        assert!(given_up[0].message.contains("Properties.dat"));
     }
 }
 

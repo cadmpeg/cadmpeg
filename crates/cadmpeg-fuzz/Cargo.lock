@@ -391,7 +391,6 @@ dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
  "cadmpeg-mechanism",
- "roxmltree",
 ]
 
 [[package]]
@@ -673,6 +672,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-urdf"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-mechanism",
+]
+
+[[package]]
 name = "cadmpeg-codec-usd"
 version = "0.7.19"
 dependencies = [
@@ -837,6 +845,7 @@ dependencies = [
  "cadmpeg-codec-svg",
  "cadmpeg-codec-topsolid",
  "cadmpeg-codec-u3d",
+ "cadmpeg-codec-urdf",
  "cadmpeg-codec-usd",
  "cadmpeg-codec-vda",
  "cadmpeg-codec-vwx",
