@@ -79,12 +79,7 @@ impl CadIr {
             .entries_mut()
             .retain(|entity, _| !leaving.contains(entity.id()));
         for definition in &mut self.model.product_definitions {
-            definition
-                .bodies
-                .retain(|body| !leaving.contains(body.as_str()));
-            for entry in &mut definition.instance_bodies {
-                entry.bodies.retain(|body| !leaving.contains(body.as_str()));
-            }
+            definition.retain_current_bodies(|body| !leaving.contains(body.as_str()));
             definition
                 .instance_bodies
                 .retain(|entry| !entry.bodies.is_empty());

@@ -7,6 +7,7 @@ use super::body_closures::stable_ref;
 use super::brep_source::is_history_of_blob;
 use super::cache::SnapshotCache;
 use super::edge_operand_history::{design_axis, historical_edge_axis};
+use super::topology_cache::EdgeCurveRows;
 use super::topology_rows::{plane_of_face, surface_of_face};
 use super::treatment_candidates::treatment_edge_candidates;
 use super::{
@@ -1939,33 +1940,17 @@ pub(super) fn historical_loop_plane(
     if loop_relations.next().is_some() || relation.member_refs.is_empty() {
         return None;
     }
+    let coedges = KeyedRows::new(&topology.coedge_topology);
+    let rows = EdgeCurveRows::new(topology);
     let mut planes = Vec::new();
     for coedge_ref in &relation.member_refs {
-        let mut coedges = topology
-            .coedge_topology
-            .iter()
-            .filter(|coedge| coedge.coedge == *coedge_ref && coedge.owner_loop == loop_ref);
-        let coedge = coedges.next()?;
-        if coedges.next().is_some() {
-            return None;
-        }
-        let mut bindings = topology
-            .edge_curves
-            .iter()
-            .filter(|binding| binding.entity == coedge.edge);
-        let binding = bindings.next()?;
-        if bindings.next().is_some() {
-            return None;
-        }
-        let curve = binding.carrier?;
-        let mut axes = topology
-            .curve_axes
-            .iter()
-            .filter(|axis| axis.curve == curve);
-        let axis = axes.next()?;
-        if axes.next().is_some() {
-            return None;
-        }
+        let coedge = cadmpeg_core::decode::exactly_one(
+            coedges
+                .each(*coedge_ref)
+                .filter(|coedge| coedge.owner_loop == loop_ref),
+        )?;
+        let curve = rows.curves.sole(coedge.edge)?.carrier?;
+        let axis = rows.axes.sole(curve)?;
         let norm = (axis.direction.x * axis.direction.x
             + axis.direction.y * axis.direction.y
             + axis.direction.z * axis.direction.z)

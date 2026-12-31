@@ -10,9 +10,8 @@
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use crate::design::face_resolve::placement_basis;
-use cadmpeg_core::decode::exactly_one;
+use crate::history::topology_cache::EdgeCurveRows;
 use cadmpeg_f3d_native::history_records::face_points::VertexPositions;
-use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveGeometry;
 use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
 
@@ -85,15 +84,15 @@ enum Projection {
 }
 
 impl Projection {
-    fn of(topology: &AsmHistoricalTopology, edge: i64, axes: &SketchAxes) -> Option<Self> {
-        let [start, end] = VertexPositions::new(topology)
-            .edge_ends(edge)?
-            .map(|end| axes.point(end));
-        let sample = exactly_one(topology.edge_samples.iter().filter(|row| row.edge == edge))?;
-        let interior = axes.point(sample.interior);
-        let curve =
-            exactly_one(topology.edge_curves.iter().filter(|row| row.entity == edge))?.carrier?;
-        let carrier = exactly_one(topology.curve_axes.iter().filter(|row| row.curve == curve))?;
+    fn of(
+        (vertices, rows): (&VertexPositions, &EdgeCurveRows<'_>),
+        edge: i64,
+        axes: &SketchAxes,
+    ) -> Option<Self> {
+        let [start, end] = vertices.edge_ends(edge)?.map(|end| axes.point(end));
+        let interior = axes.point(rows.samples.sole(edge)?.interior);
+        let curve = rows.curves.sole(edge)?.carrier?;
+        let carrier = rows.axes.sole(curve)?;
         let center = axes.point(carrier.origin);
         let axis = axes.direction(carrier.direction).unit()?;
 
@@ -209,12 +208,12 @@ impl Projection {
 }
 
 pub(super) fn results_are_projection(
-    topology: &AsmHistoricalTopology,
+    rows: (&VertexPositions, &EdgeCurveRows<'_>),
     edge: i64,
     axes: &SketchAxes,
     results: &[ResultGeometry<'_>],
 ) -> bool {
-    let Some(projection) = Projection::of(topology, edge, axes) else {
+    let Some(projection) = Projection::of(rows, edge, axes) else {
         return false;
     };
     let mut points = results.iter().filter_map(|result| match result {
@@ -248,6 +247,7 @@ mod tests {
     use cadmpeg_f3d_native::history_records::{
         AsmHistoricalCarrierBinding, AsmHistoricalCurveAxis, AsmHistoricalEdge,
         AsmHistoricalEdgeSample, AsmHistoricalOptionalCarrierBinding, AsmHistoricalPoint,
+        AsmHistoricalTopology,
     };
     use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
@@ -312,7 +312,11 @@ mod tests {
             origin: at(0.0, 0.0, 0.0),
             axes: [X, Y, Z],
         };
-        results_are_projection(topology, 1, &axes, results)
+        let rows = (
+            &VertexPositions::new(topology),
+            &EdgeCurveRows::new(topology),
+        );
+        results_are_projection(rows, 1, &axes, results)
     }
 
     fn line(start: Point3, end: Point3) -> SketchCurveGeometry {

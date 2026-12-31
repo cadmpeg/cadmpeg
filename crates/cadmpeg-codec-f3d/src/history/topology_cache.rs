@@ -4,8 +4,11 @@ use super::cache::SnapshotCache;
 use super::selection::EdgeContextIndex;
 use cadmpeg_f3d_native::history_records::face_points::{FaceBoundaries, LazyFaceBoundaries};
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
-use cadmpeg_f3d_native::history_records::keyed_rows::{unique_rows, LazyKeyedRows};
-use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
+use cadmpeg_f3d_native::history_records::keyed_rows::{unique_rows, KeyedRows, LazyKeyedRows};
+use cadmpeg_f3d_native::history_records::{
+    AsmHistoricalCurveAxis, AsmHistoricalEdgeSample, AsmHistoricalOptionalCarrierBinding,
+    AsmHistoricalTopology,
+};
 use std::cell::{OnceCell, RefCell};
 #[cfg(test)]
 use std::ops::Range;
@@ -166,6 +169,24 @@ pub(super) struct TopologyQueryCache<'a> {
     pub(super) edge_contexts: SnapshotCache<'a, AsmHistoricalTopology, EdgeContextIndex<'a>>,
     pub(super) face_recipes:
         SnapshotCache<'a, AsmHistoricalTopology, super::face_recipe::FaceRecipeIndex>,
+}
+
+/// The sample and curve rows of the edges of one topology, and the axis rows of
+/// its curves, each by key.
+pub(super) struct EdgeCurveRows<'a> {
+    pub(super) samples: KeyedRows<'a, AsmHistoricalEdgeSample>,
+    pub(super) curves: KeyedRows<'a, AsmHistoricalOptionalCarrierBinding>,
+    pub(super) axes: KeyedRows<'a, AsmHistoricalCurveAxis>,
+}
+
+impl<'a> EdgeCurveRows<'a> {
+    pub(super) fn new(topology: &'a AsmHistoricalTopology) -> Self {
+        Self {
+            samples: KeyedRows::new(&topology.edge_samples),
+            curves: KeyedRows::new(&topology.edge_curves),
+            axes: KeyedRows::new(&topology.curve_axes),
+        }
+    }
 }
 
 pub(super) struct VertexBoundaryIndex {

@@ -82,7 +82,7 @@ fn is_closed_spline(geometry: &SketchGeometry, tolerance: f64) -> bool {
     let SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) = geometry else {
         return false;
     };
-    PlanarSpans::build(curve).is_some_and(|spans| {
+    PlanarSpans::of_period(curve).is_some_and(|spans| {
         let [start, end] = spans.domain().map(|parameter| spans.point_at(parameter));
         point_distance(start, end) <= tolerance
     })
@@ -157,7 +157,7 @@ pub(super) fn split_parameters(
     tolerance: f64,
 ) -> Option<Vec<f64>> {
     if let SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) = geometry {
-        return PlanarSpans::build(curve)?.split_parameters(range, nodes, tolerance);
+        return PlanarSpans::of_period(curve)?.split_parameters(range, nodes, tolerance);
     }
     let mut parameters = Vec::new();
     parameters.extend(range);

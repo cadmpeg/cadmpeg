@@ -186,6 +186,15 @@ pub struct ProductDefinition {
 entity_schema!(ProductDefinition, ProductDefinition);
 
 impl ProductDefinition {
+    /// Keeps the bodies of the definition and of its instance-body entries
+    /// that `keep` accepts. An entry left with no body stays.
+    pub(crate) fn retain_current_bodies(&mut self, keep: impl Fn(&BodyId) -> bool) {
+        self.bodies.retain(|body| keep(body));
+        for entry in &mut self.instance_bodies {
+            entry.bodies.retain(|body| keep(body));
+        }
+    }
+
     /// A definition with the given storage and nothing else stated.
     #[must_use]
     pub fn new(id: ProductDefinitionId, storage: Storage) -> Self {

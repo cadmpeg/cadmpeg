@@ -3155,7 +3155,7 @@ impl ArrangementCurveKind {
     fn of(entity: &crate::design::sketches::SketchEntity) -> Option<Self> {
         match &entity.geometry {
             SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) => {
-                PlanarSpans::build(curve).map(|spans| Self::Nurbs { spans, range: None })
+                PlanarSpans::of_period(curve).map(|spans| Self::Nurbs { spans, range: None })
             }
             geometry => geometry.whole_segment().map(Self::Analytic),
         }
@@ -3171,7 +3171,7 @@ impl ArrangementCurveKind {
         entity: &crate::design::sketches::SketchEntity,
     ) -> Option<Self> {
         if let SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) = &entity.geometry {
-            return PlanarSpans::build(curve).map(|spans| Self::Nurbs {
+            return PlanarSpans::of_period(curve).map(|spans| Self::Nurbs {
                 spans,
                 range: Some(edge.boundary.parameter_range.endpoints()),
             });
@@ -4551,7 +4551,7 @@ fn arrangement_departure(
             let ascending = reverse == edge.boundary.reversed;
             let range = edge.boundary.parameter_range.endpoints();
             let departure =
-                PlanarSpans::build(curve).and_then(|spans| spans.departure(range, ascending));
+                PlanarSpans::of_period(curve).and_then(|spans| spans.departure(range, ascending));
             Some(
                 departure.map_or(chord_departure, |(angle, bend)| Departure {
                     angle,
@@ -5489,8 +5489,8 @@ fn runs_coincide(
     match (left.curve(), right.curve()) {
         (Some(PlanarCurve::Line { .. }), Some(PlanarCurve::Line { .. })) => true,
         (Some(PlanarCurve::Nurbs(left)), Some(PlanarCurve::Nurbs(right))) => {
-            PlanarSpans::build(left)
-                .zip(PlanarSpans::build(right))
+            PlanarSpans::of_period(left)
+                .zip(PlanarSpans::of_period(right))
                 .is_some_and(|(left, right)| {
                     left.runs_along(left_range, &right, right_range, tolerance)
                 })
@@ -5523,7 +5523,6 @@ fn arrangement_edge_pieces(
             let segment = analytic_segment_for_entity(edge, &entities[edge.entity])?;
             return Some(vec![CertifiedPiece::Exact(segment)]);
         }
-        PlanarCurve::Nurbs(curve) if curve.periodic() => return None,
         _ => {
             let range = edge.boundary.parameter_range.endpoints();
             certified_curve_pieces(geometry, Some(range), tolerance, work)?
@@ -5602,7 +5601,7 @@ pub(super) fn sketch_geometry_parameter_range(
             end: end_angle,
             ..
         }) => Some([start_angle.get(), end_angle.get()]),
-        SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) if !curve.periodic() => Some([
+        SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) => Some([
             curve.knots()[index_from_u32(curve.degree())],
             curve.knots()[curve.pole_rows().count()],
         ]),
@@ -5673,9 +5672,7 @@ fn sketch_geometry_speed_bound(geometry: &SketchGeometry) -> Option<f64> {
         SketchGeometry::Curve(PlanarCurve::Ellipse { radii, .. }) => {
             Some(radii[0].get().max(radii[1].get()))
         }
-        SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) if !curve.periodic() => {
-            nurbs_speed_bound(curve)
-        }
+        SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) => nurbs_speed_bound(curve),
         _ => None,
     }
 }
@@ -5699,7 +5696,7 @@ pub(super) fn sketch_geometry_point(
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<Point2>, CodecError> {
     Ok(match geometry {
-        SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) if !curve.periodic() => {
+        SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) => {
             let lanes = PcurveEvaluatorLanes::new(curve.pole_rows());
             cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::nurbs_pcurve_uv(
                 ctx,
@@ -5728,7 +5725,7 @@ fn point_on_profile_boundary_use(
     let range = use_.parameter_range.endpoints();
     match entity.geometry.curve() {
         Some(PlanarCurve::Nurbs(curve)) => {
-            PlanarSpans::build(curve).is_some_and(|spans| spans.passes(range, point, tolerance))
+            PlanarSpans::of_period(curve).is_some_and(|spans| spans.passes(range, point, tolerance))
         }
         Some(curve @ PlanarCurve::Ellipse { .. }) => elliptical_arcs::spans(curve, range)
             .is_some_and(|spans| spans.passes(spans.domain(), point, tolerance)),

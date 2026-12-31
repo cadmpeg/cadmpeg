@@ -12,7 +12,9 @@ use super::face_operand_history::{
 use super::feature_states::{last_states, FeatureStates, StateIndex};
 use super::history_stream;
 use super::recipe_index::{RecipeTopologyCache, ReferenceJoin};
-use super::topology_cache::{endpoint_index, BoundaryEdges, EdgeEndpoints, TopologyQueryCache};
+use super::topology_cache::{
+    endpoint_index, BoundaryEdges, EdgeCurveRows, EdgeEndpoints, TopologyQueryCache,
+};
 use super::topology_rows::{outward, plane_of_surface, surface_of_face};
 use super::vertex_recipes::{common_recipe_vertex, input_state};
 use crate::design::decode::operands::datum_inputs::{
@@ -291,6 +293,7 @@ struct Surroundings<'a> {
     vertex_faces: FastMap<i64, Vec<i64>>,
     ends: EdgeEndpoints,
     vertices: VertexPositions,
+    rows: EdgeCurveRows<'a>,
     samples: FastMap<i64, &'a AsmHistoricalFaceSample>,
 }
 
@@ -327,6 +330,7 @@ impl<'a> Surroundings<'a> {
             vertex_faces,
             ends,
             vertices: VertexPositions::new(topology),
+            rows: EdgeCurveRows::new(topology),
             samples,
         }
     }
@@ -629,27 +633,13 @@ impl<'a> Surroundings<'a> {
     fn straight_edge(&self, edge: i64) -> Option<(Point3, Vector3)> {
         let [start, end] = self.vertices.edge_ends(edge)?;
         let direction = end.vector_from(start).unit()?;
-        let interior = self
-            .topology
-            .edge_samples
-            .iter()
-            .find(|sample| sample.edge == edge)?
-            .interior;
+        let interior = self.rows.samples.first(edge)?.interior;
         line_holds(start, direction, interior).then_some((start, direction))
     }
 
     fn center(&self, edge: i64) -> Option<Point3> {
-        let curve = self
-            .topology
-            .edge_curves
-            .iter()
-            .find(|binding| binding.entity == edge)?
-            .carrier?;
-        self.topology
-            .curve_axes
-            .iter()
-            .find(|axis| axis.curve == curve)
-            .map(|axis| axis.origin)
+        let curve = self.rows.curves.first(edge)?.carrier?;
+        self.rows.axes.first(curve).map(|axis| axis.origin)
     }
 }
 

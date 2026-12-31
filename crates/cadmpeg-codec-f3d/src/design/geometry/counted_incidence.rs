@@ -782,8 +782,8 @@ pub(super) fn coincident_interval_overlap(
             SketchGeometry::Curve(PlanarCurve::Nurbs(mem_curve)),
         ) => {
             let (Some(fs), Some(ms)) = (
-                PlanarSpans::build(frag_curve),
-                PlanarSpans::build(mem_curve),
+                PlanarSpans::of_period(frag_curve),
+                PlanarSpans::of_period(mem_curve),
             ) else {
                 return Ok(Vec::new());
             };

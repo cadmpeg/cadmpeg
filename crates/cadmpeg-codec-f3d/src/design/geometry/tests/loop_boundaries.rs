@@ -89,6 +89,19 @@ fn a_periodic_spline_loop_nests_and_holds_its_points() {
 }
 
 #[test]
+fn a_periodic_spline_bounds_an_arrangement_face() {
+    let outline = [periodic_spline("ring")];
+    let sketch = sketch_with_loops(sketch_id(), &[&outline]);
+    let work = local_profile_work();
+    let regions = crate::test_support::with_decode_context(|ctx| {
+        super::super::atomic_sketch_regions(&sketch, &outline, TOLERANCE, &work, ctx)
+    })
+    .unwrap()
+    .expect("the arrangement of one closed spline");
+    assert_eq!(regions.len(), 1);
+}
+
+#[test]
 fn a_distant_construction_curve_does_not_blur_a_spline_loop() {
     let outline = [
         line("base", (0.0, 0.0), (10.0, 0.0)),

@@ -7,6 +7,7 @@
 mod projection;
 
 use crate::design::scope_histories::HistoryDraft;
+use cadmpeg_f3d_native::history_records::face_points::VertexPositions;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
@@ -31,7 +32,7 @@ use super::feature_states::{last_state_in, FeatureState, FeatureStates, StateInd
 use super::own_edge::first_operand;
 use super::recipe_index::RecipeTopologyCache;
 use super::reference_edge::primary_reference_common_edge;
-use super::topology_cache::{TopologyQueryCache, VertexBoundaryIndex};
+use super::topology_cache::{EdgeCurveRows, TopologyQueryCache, VertexBoundaryIndex};
 use super::vertex_recipes::common_recipe_vertex;
 use crate::container::ContainerScan;
 use crate::design::decode::body_reference_tails::{
@@ -783,6 +784,7 @@ pub(super) fn visit_sketch_derivation_primary_group(
     let history = &all[history_index];
     let state_id = history.states()[state_index].state_id;
     let mut caches = SketchDerivationCaches::default();
+    let mut edge_rows = None;
     for job in group {
         let job_idx = job.job_idx;
         let outcome = eval_derivation_job(
@@ -796,8 +798,12 @@ pub(super) fn visit_sketch_derivation_primary_group(
         );
         let projected = match (&outcome, &plan.jobs[job_idx].stored) {
             (Ok(Some(Finding::Stated(hit))), Some((axes, results))) => {
-                hit.entity_kind == SketchDerivationEntityKind::Edge
-                    && results_are_projection(topology, hit.slot, axes, results)
+                hit.entity_kind == SketchDerivationEntityKind::Edge && {
+                    let (vertices, rows) = edge_rows.get_or_insert_with(|| {
+                        (VertexPositions::new(topology), EdgeCurveRows::new(topology))
+                    });
+                    results_are_projection((vertices, rows), hit.slot, axes, results)
+                }
             }
             _ => false,
         };

@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 
 use crate::brep::Topology;
 use crate::document::CadIr;
-use crate::ids::{BodyId, RegionId, ShellId};
+use crate::ids::{BodyId, ShellId};
 use crate::products::RepresentationContent;
 use crate::topology::ShellMember;
 
@@ -87,25 +87,11 @@ pub fn remove_cage_bodies(ir: &mut CadIr) -> Vec<BodyId> {
         return bodies;
     }
     let removed: BTreeSet<&BodyId> = bodies.iter().collect();
-    let geometry = &ir.geometry;
-    let regions: BTreeSet<RegionId> = geometry
-        .regions
-        .iter()
-        .filter(|region| removed.contains(&region.body))
-        .map(|region| region.id.clone())
-        .collect();
-    let shells: BTreeSet<ShellId> = geometry
-        .regions
-        .iter()
-        .filter(|region| removed.contains(&region.body))
-        .flat_map(|region| region.stated_shells().cloned())
-        .collect();
-    let geometry = &mut ir.geometry;
-    geometry.bodies.retain(|body| !removed.contains(&body.id));
-    geometry
-        .regions
-        .retain(|region| !regions.contains(&region.id));
-    geometry.shells.retain(|shell| !shells.contains(&shell.id));
+    super::partial::leave_out(
+        &mut ir.geometry,
+        |_| false,
+        |body| removed.contains(&body.id),
+    );
     forget_bodies(ir, &removed);
     bodies
 }
@@ -113,10 +99,7 @@ pub fn remove_cage_bodies(ir: &mut CadIr) -> Vec<BodyId> {
 pub(super) fn forget_bodies(ir: &mut CadIr, removed: &BTreeSet<&BodyId>) {
     let kept = |body: &BodyId| !removed.contains(body);
     for definition in &mut ir.model.product_definitions {
-        definition.bodies.retain(kept);
-        for instance in &mut definition.instance_bodies {
-            instance.bodies.retain(kept);
-        }
+        definition.retain_current_bodies(kept);
         for representation in definition.representations.iter_mut().flatten() {
             if let Some(RepresentationContent::Listed(listed)) = &mut representation.content {
                 listed.bodies.retain(kept);
