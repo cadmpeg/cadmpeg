@@ -125,7 +125,7 @@ impl DecodeContext<'_> {
         operation: &'static str,
     ) -> Result<XmlDocument<'input>, CodecError> {
         let plan = self.admit_xml(text, operation)?;
-        self.parse_admitted_xml(text, plan, operation)
+        self.parse_admitted_xml(text, &plan, operation)
     }
 
     /// Parses admitted XML, and again with a declaration for the entities of
@@ -133,7 +133,7 @@ impl DecodeContext<'_> {
     fn parse_admitted_xml<'input>(
         &self,
         text: &'input str,
-        plan: XmlPlan,
+        plan: &XmlPlan,
         operation: &'static str,
     ) -> Result<XmlDocument<'input>, CodecError> {
         match self.parse_charged_xml(text, &plan, operation)? {
@@ -191,7 +191,7 @@ impl DecodeContext<'_> {
             .charge_for(Charge::Input, u64_from_index(text.len()), operation)?;
         let plan = self.admit_xml(text, operation)?;
         self.charge_entities(plan.entities, operation)?;
-        self.parse_admitted_xml(text, plan, operation)
+        self.parse_admitted_xml(text, &plan, operation)
     }
 
     /// What the session's XML parses left unread from DOCTYPEs since the

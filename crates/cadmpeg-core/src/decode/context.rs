@@ -548,7 +548,7 @@ impl<'a> DecodeContext<'a> {
     ) -> Result<Arc<[u8]>, CodecError> {
         match self
             .source_image()
-            .filter(|image| std::ptr::eq(bytes, &image[..]))
+            .filter(|image| std::ptr::eq(bytes, image.as_ref()))
         {
             Some(image) => Ok(Arc::clone(image)),
             None => Ok(self.retained_copy(bytes, operation)?.into()),
