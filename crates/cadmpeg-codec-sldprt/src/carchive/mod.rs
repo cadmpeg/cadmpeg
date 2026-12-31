@@ -31,6 +31,7 @@ pub(crate) mod boundary;
 pub(crate) mod face_moves;
 pub(crate) mod flex;
 mod layered_map;
+pub(crate) mod lofts;
 pub(crate) mod reader;
 pub(crate) mod references;
 pub(crate) mod rules;
