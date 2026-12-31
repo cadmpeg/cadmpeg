@@ -2760,8 +2760,13 @@ mod tests {
             let id = format!("f3d:Breps/BREP.{blob}.smbh:asm-history#0");
             body_state_with_inserted(&id, state, vec![1])
         });
-        let (derivation, losses) =
-            resolved_derivation(&archive, &[BODY_SCOPE, COPY_SCOPE], &histories, None, None);
+        let (derivation, losses) = resolved_derivation(
+            &archive,
+            &[SKETCH, BODY_SCOPE, COPY_SCOPE],
+            &histories,
+            None,
+            None,
+        );
         assert!(derivation.resolved_source.is_none());
         assert_eq!(losses.len(), 1, "{losses:?}");
     }
