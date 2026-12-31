@@ -117,7 +117,10 @@ pub(super) fn configuration_states(
                 };
                 let base = BaseChain::new(StateBase::Empty, 0, &ctx.policy().limits)
                     .link(evaluation_id(&configuration.id))?;
-                let table = names.entries(&topology, bodies, |feature| depended.contains(feature));
+                let table =
+                    names.held_entries(&ir.model.attributes, &topology, bodies, |feature| {
+                        depended.contains(feature)
+                    });
                 let added = topology_len(&topology)
                     .and_then(|n| n.checked_add(table.len()))
                     .ok_or_else(|| CodecError::malformed("state record count overflow"))?;

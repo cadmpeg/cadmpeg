@@ -8,11 +8,12 @@
 //! `mo*SurfIdRep_c` identity class, the producer the history feature that
 //! made the face, and a wrapping class is followed by the hop it wraps
 //! (`docs/formats/sldprt.md` §5). The partition reader keeps lists of four to
-//! seven values, which are single hops, so a face of a pattern, mirror, copy
-//! or shell, whose list wraps a hop, has no name entry. A pick that stores the
-//! list of such a face names it by the copy and the name of the wrapped list. A face of merged faces
-//! carries one list for each face it merged: its native name is all its lists
-//! end to end, in stored order. Where each list names a face, its name merges
+//! seven values, which are single hops, as the plain lists of a face. A face of
+//! a pattern, mirror, copy or shell has a list that wraps a hop, which is read
+//! from its attributes; its name is that of the copy and the wrapped list. A
+//! face of merged faces carries one list for each face it merged: its native
+//! name is all its lists end to end, the plain lists before the wrapped ones,
+//! each kind in stored order. Where each list names a face, its name merges
 //! those names; otherwise it has no structured name. A face whose
 //! producer is a feature of the timeline is named by that feature, its role
 //! and index read from the class: a side swept from a sketch entity, a start
@@ -34,6 +35,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::unique_entries;
+use cadmpeg_ir::attributes::SourceAttribute;
 use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchEntityId;
@@ -45,7 +47,7 @@ use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::ids::{BodyId, FaceId};
 use cadmpeg_ir::topology::Face;
 
-use crate::brep::attrib::NativeIdentity;
+use crate::brep::attrib::{wrapped_face_lists, NativeIdentity};
 use crate::classification::TreeNodeRole;
 use crate::history::classify::{HistoryMetadata, HistoryRoles};
 use crate::records::FeatureHistory;
@@ -323,6 +325,26 @@ impl<'a> Names<'a> {
         depends: impl Fn(&FeatureId) -> bool,
     ) -> BTreeMap<EntityRef, NameEntry> {
         self.table(&self.faces, &self.bodies, topology, bodies, depends)
+    }
+
+    /// The entries of bodies that the current model does not hold, whose wrapped face lists
+    /// `attributes` state.
+    pub(super) fn held_entries(
+        &self,
+        attributes: &[SourceAttribute],
+        topology: &Topology,
+        bodies: &[BodyId],
+        depends: impl Fn(&FeatureId) -> bool,
+    ) -> BTreeMap<EntityRef, NameEntry> {
+        let wrapped = wrapped_face_lists(attributes, &faces_of(topology, bodies).collect());
+        let mut faces = self.faces.clone();
+        for identity in &wrapped {
+            faces
+                .entry(identity.target.as_str())
+                .or_default()
+                .push(identity.values.as_slice());
+        }
+        self.table(&faces, &self.bodies, topology, bodies, depends)
     }
 
     pub(super) fn state_entries(
