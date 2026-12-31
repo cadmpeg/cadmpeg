@@ -290,6 +290,12 @@ pub(in crate::design::decode) fn parse_entity_selection_prefix(
     } else {
         return None;
     };
+    parse_selection_guid_prefix(bytes, asset_start)
+}
+
+/// The asset GUID, context GUID and serialization form that start at
+/// `asset_start`.
+fn parse_selection_guid_prefix(bytes: &[u8], asset_start: usize) -> Option<EntitySelectionPrefix> {
     let (asset_id, after_asset_id) = lp_utf16_bounded(bytes, asset_start, 1..=256)?;
     let (context_text, after_context_id) = lp_utf16_bounded(bytes, after_asset_id, 1..=256)?;
     let (context_id, context_units_at) =
@@ -704,27 +710,15 @@ pub(in crate::design::decode) fn parse_compact_three_record_entity_selection_fra
     {
         return None;
     }
-    let asset_start = start.checked_add(coil_persist_sel::ASSET_UUID_LENGTH)?;
-    let (asset_id, after_asset_id) = lp_utf16_bounded(bytes, asset_start, 1..=256)?;
-    let (context_text, after_context_id) = lp_utf16_bounded(bytes, after_asset_id, 1..=256)?;
-    let (context_id, context_units_at) =
-        unbraced_guid(context_text, after_asset_id.checked_add(4)?)?;
-    let serialization_form = SelectionSerializationForm::try_from(View::u32_le_at(
+    let prefix = parse_selection_guid_prefix(
         bytes,
-        after_context_id.checked_add(4)?,
-    )?)
-    .ok()?;
-    if !is_guid_relaxed(&asset_id)
-        || !is_guid_relaxed(&context_id)
-        || View::u32_le_at(bytes, after_context_id)? != 2
-    {
-        return None;
-    }
+        start.checked_add(coil_persist_sel::ASSET_UUID_LENGTH)?,
+    )?;
     let NestedIdentity {
         identity_at,
         next_at,
         next_record_index,
-    } = nested_identity::<2>(bytes, after_context_id, record_index)?;
+    } = nested_identity::<2>(bytes, prefix.after_context_id, record_index)?;
     if next_record_index != next_expected
         || bytes.get(identity_at.checked_add(11_usize)?..identity_at.checked_add(21_usize)?)?
             != [0; 10]
@@ -738,11 +732,11 @@ pub(in crate::design::decode) fn parse_compact_three_record_entity_selection_fra
         record_index,
         byte_offset,
         class_tag: crate::design::decode::text::class_tag_from_view(class_tag).ok()?,
-        asset_id,
-        asset_id_offset: u64::try_from(asset_start.checked_add(4)?).ok()?,
-        context_id,
-        context_id_offset: u64::try_from(context_units_at).ok()?,
-        serialization_form,
+        asset_id: prefix.asset_id,
+        asset_id_offset: prefix.asset_id_offset,
+        context_id: prefix.context_id,
+        context_id_offset: prefix.context_id_offset,
+        serialization_form: prefix.serialization_form,
         identity_record_index,
         identity_record_offset: u64::try_from(identity_at).ok()?,
         primary_identity,

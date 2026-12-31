@@ -3,7 +3,8 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::entity_selections::{
-    parse_entity_selection_frame, parse_work_point_sketch_point_frame, WorkPointSketchPointFrame,
+    parse_entity_selection_frame, parse_work_point_sketch_point_frame, EntitySelectionFrame,
+    WorkPointSketchPointFrame,
 };
 use super::face_sources::OperandHeaderIndex;
 use super::recipe_operands::parse_vertex_recipe;
@@ -565,20 +566,36 @@ pub(crate) fn registered_input_selection(registrations: &Registrations<'_>, reco
     registered_selection(registrations, record, TRACKED_ENTITY_IDENTITY_TYPE_GUID)
 }
 
+/// The entity-selection frame of the record that `header` opens, when
+/// `registered_selection` holds for it.
+fn registered_entity_selection_frame(
+    bytes: &[u8],
+    registrations: &Registrations<'_>,
+    header: &DesignRecordHeader,
+    identity_type: &str,
+) -> Option<EntitySelectionFrame> {
+    if !registered_selection(registrations, header.record_index, identity_type) {
+        return None;
+    }
+    parse_entity_selection_frame(
+        bytes,
+        header.record_index,
+        header.byte_offset,
+        header.class_tag.as_str(),
+    )
+}
+
 pub(in crate::design::decode) fn work_plane_input_selection(
     bytes: &[u8],
     registrations: &Registrations<'_>,
     header: &DesignRecordHeader,
 ) -> Option<cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInputSelection> {
     let record_index = header.record_index;
-    if !registered_input_selection(registrations, record_index) {
-        return None;
-    }
-    let frame = parse_entity_selection_frame(
+    let frame = registered_entity_selection_frame(
         bytes,
-        record_index,
-        header.byte_offset,
-        header.class_tag.as_str(),
+        registrations,
+        header,
+        TRACKED_ENTITY_IDENTITY_TYPE_GUID,
     )
     .filter(|frame| {
         frame.secondary.is_none()
@@ -629,14 +646,11 @@ fn work_plane_path_curve_selection(
     header: &DesignRecordHeader,
 ) -> Option<cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneSketchCurveInput> {
     let record_index = header.record_index;
-    if !registered_path_curve_selection(registrations, record_index) {
-        return None;
-    }
-    let frame = parse_entity_selection_frame(
+    let frame = registered_entity_selection_frame(
         bytes,
-        record_index,
-        header.byte_offset,
-        header.class_tag.as_str(),
+        registrations,
+        header,
+        PATH_CURVE_IDENTITY_TYPE_GUID,
     )?;
     let secondary = frame.secondary.as_ref()?;
     if secondary.curve_identity.is_some()
