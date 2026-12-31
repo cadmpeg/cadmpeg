@@ -198,13 +198,13 @@ pub(in crate::design::decode) struct EntitySelectionFrame {
     pub(in crate::design::decode) next_byte_offset: u64,
 }
 
-pub(in crate::design::decode) struct EntitySelectionPrefix {
+pub(crate) struct EntitySelectionPrefix {
     pub(in crate::design::decode) asset_id: String,
     pub(in crate::design::decode) asset_id_offset: u64,
     pub(in crate::design::decode) context_id: String,
     pub(in crate::design::decode) context_id_offset: u64,
-    pub(in crate::design::decode) serialization_form: SelectionSerializationForm,
-    pub(in crate::design::decode) after_context_id: usize,
+    pub(crate) serialization_form: SelectionSerializationForm,
+    pub(crate) after_context_id: usize,
 }
 
 pub(in crate::design::decode) fn parse_entity_selection_prefix(

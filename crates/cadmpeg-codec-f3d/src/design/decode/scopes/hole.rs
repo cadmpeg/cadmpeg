@@ -537,7 +537,7 @@ fn exact_hole_face_selection(
             let next = DesignHoleFaceSelection {
                 record_index: frame.record_index,
                 byte_offset: frame.byte_offset,
-                class_tag,
+                class_tag: class_tag.to_owned().try_into().ok()?,
                 asset_id,
                 asset_id_offset: frame.asset_id_offset,
                 context_id,

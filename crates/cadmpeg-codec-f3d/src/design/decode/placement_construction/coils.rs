@@ -213,7 +213,7 @@ fn place_stored_matrix<'a>(
 pub(crate) fn bind(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
-    headers: &OperandHeaderIndex<'_>,
+    headers: &[DesignRecordHeader],
     placements: &[DesignPlacementConstruction],
 ) -> Result<Vec<LossNote>, CodecError> {
     let header_index = indexed_operand_headers(headers);

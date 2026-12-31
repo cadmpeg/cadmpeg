@@ -626,12 +626,12 @@ fn exact_legacy_class_388_operand_path_envelope(
         DesignAssemblyOperandPathLink {
             locator_reference_offset,
             locator_record_index,
-            locator_class_tag: locator_class_tag.try_into().ok()?,
+            locator_class_tag: locator_class_tag.to_owned().try_into().ok()?,
             locator_byte_offset: u64::try_from(locator_at).ok()?,
             locator_scope_reference_offset,
             wrapper_record_index,
             wrapper_reference_offset,
-            wrapper_class_tag: wrapper_class_tag.try_into().ok()?,
+            wrapper_class_tag: wrapper_class_tag.to_owned().try_into().ok()?,
             wrapper_byte_offset: u64::try_from(wrapper_at).ok()?,
             path_reference_offset: final_path_reference_offset?,
         },
@@ -650,7 +650,7 @@ fn exact_legacy_class_412_path(
     record_index: u32,
     end: usize,
 ) -> Option<LegacyClass412Path> {
-    if exact_indexed_header_at(bytes, start, record_index)?.as_str() != "412"
+    if exact_indexed_header_at(bytes, start, record_index)? != "412"
         || end != start.checked_add(class_412_path::LEN)?
         || bytes.get(start.checked_add(11)?..start.checked_add(class_412_path::PATH_MARKER)?)?
             != [0; 10]

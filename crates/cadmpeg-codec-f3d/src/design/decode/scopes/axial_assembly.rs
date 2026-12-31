@@ -463,14 +463,14 @@ fn exact_assembly_axial_component_operand_at(
     }
     Some(AxialComponentOperand {
         construction_record_index: frame.reference_record_index,
-        construction_class_tag,
+        construction_class_tag: construction_class_tag.to_owned(),
         construction_byte_offset: u64::try_from(start).ok()?,
         construction_transform_offset: u64::try_from(construction_transform_at).ok()?,
         axis_record_index_offsets: [
             first_axis_record_index_offset,
             second_axis_record_index_offset,
         ],
-        construction_paired_class_tag,
+        construction_paired_class_tag: construction_paired_class_tag.to_owned(),
         construction_paired_byte_offset: u64::try_from(paired_at).ok()?,
         selectors: Box::new([first, second]),
     })
@@ -552,9 +552,9 @@ fn exact_assembly_axial_selector(
         axis_paired_class_tag: axis.paired_class_tag.try_into().ok()?,
         axis_paired_byte_offset: u64::try_from(axis.paired_byte_offset).ok()?,
         selector_record_index,
-        selector_class_tag: selector_class_tag.try_into().ok()?,
+        selector_class_tag: selector_class_tag.to_owned().try_into().ok()?,
         selector_byte_offset: u64::try_from(selector_at).ok()?,
-        selector_paired_class_tag: selector_paired_class_tag.try_into().ok()?,
+        selector_paired_class_tag: selector_paired_class_tag.to_owned().try_into().ok()?,
         selector_paired_byte_offset: u64::try_from(selector_paired_at).ok()?,
         nested_record_index,
         nested_record_index_offset: u64::try_from(nested_record_index_offset).ok()?,
@@ -563,7 +563,7 @@ fn exact_assembly_axial_selector(
         external_object_reference_offset: object.offset,
         document,
         role_record_index,
-        role_class_tag: role_class_tag.try_into().ok()?,
+        role_class_tag: role_class_tag.to_owned().try_into().ok()?,
         role_byte_offset: u64::try_from(role_at).ok()?,
         occurrence_role,
         occurrence_role_offset: u64::try_from(occurrence_role_at.checked_add(4)?).ok()?,
@@ -591,9 +591,9 @@ fn exact_paired_indexed_record_between(
     let paired_class_tag = exact_indexed_header_at(bytes, paired_at, record_index)?;
     Some(ExactIndexedRecordPair {
         record_index,
-        class_tag,
+        class_tag: class_tag.to_owned(),
         byte_offset: primary_at,
-        paired_class_tag,
+        paired_class_tag: paired_class_tag.to_owned(),
         paired_byte_offset: paired_at,
     })
 }

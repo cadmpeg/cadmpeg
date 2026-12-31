@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The entity that the selection operand of a direction record names.
 
-use crate::design::decode::meta::StreamTypes;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::records::feature::patterns::DesignPatternAxisEntity;
@@ -32,16 +31,21 @@ fn read(
     selection: (&'static str, u32),
     identity: (&'static str, u32),
 ) -> Option<DesignPatternAxisEntity> {
-    let types: StreamTypes<'_> = [
-        (u64::from(SELECTION), selection),
-        (u64::from(SELECTION + 3), identity),
-    ]
-    .into_iter()
-    .collect();
+    let rows =
+        [(SELECTION, selection), (SELECTION + 3, identity)].map(|(record, (guid, version))| {
+            crate::design::test_support::design_type(
+                guid,
+                None,
+                version,
+                "Fusion",
+                vec![u64::from(record)],
+            )
+        });
+    let registrations = crate::metastream::sole_types(rows.iter().map(|row| &**row));
     super::super::selection_entity(
         bytes,
         &IndexedRecordOffsets::build(bytes),
-        &types,
+        &registrations,
         SELECTION,
     )
 }

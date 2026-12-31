@@ -219,7 +219,7 @@ pub(crate) fn decode_construction_operand_groups(
                         bytes,
                         scope,
                         ordinal,
-                        &RecordFrame::from(*header),
+                        &RecordFrame::from(header),
                         offsets.get_or_init(|| IndexedRecordOffsets::build(bytes)),
                         metadata,
                     )
@@ -673,9 +673,9 @@ pub(super) fn parse_construction_operand_group_in_stream(
     ) else {
         return Unclosed;
     };
-    let Ok(paired_class_tag) =
-        cadmpeg_f3d_native::records::references::DesignClassTag::try_from(paired_class_tag)
-    else {
+    let Ok(paired_class_tag) = cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+        paired_class_tag.to_owned(),
+    ) else {
         return Unclosed;
     };
     let Ok(opaque_scalar) = cadmpeg_ir::scalar::NonNegativeReal::try_from(opaque_scalar) else {

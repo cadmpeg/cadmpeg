@@ -682,12 +682,12 @@ fn exact_assembly_operand_path_envelope(
     let link = DesignAssemblyOperandPathLink {
         locator_reference_offset,
         locator_record_index,
-        locator_class_tag: locator_class_tag.try_into().ok()?,
+        locator_class_tag: locator_class_tag.to_owned().try_into().ok()?,
         locator_byte_offset: u64::try_from(locator_at).ok()?,
         locator_scope_reference_offset,
         wrapper_record_index,
         wrapper_reference_offset,
-        wrapper_class_tag: wrapper_class_tag.try_into().ok()?,
+        wrapper_class_tag: wrapper_class_tag.to_owned().try_into().ok()?,
         wrapper_byte_offset: u64::try_from(wrapper_at).ok()?,
         path_reference_offset,
     };

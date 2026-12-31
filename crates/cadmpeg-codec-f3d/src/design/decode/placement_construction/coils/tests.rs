@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::design::decode::operands::face_sources::indexed_operand_headers as index;
 use crate::test_support::{indexed_header, lp_utf16};
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_f3d_native::records::identity::RecordedValue;
@@ -99,23 +100,32 @@ fn compact_coil_requires_unique_checked_local_carriers() {
         vec![reflected],
         vec![placement.clone(), placement.clone()],
     ] {
-        assert!(
-            resolved_placement(&bytes, &scope, std::slice::from_ref(&header), &placements)
-                .is_none()
-        );
+        assert!(resolved_placement(
+            &bytes,
+            &scope,
+            &index(std::slice::from_ref(&header)),
+            &placements
+        )
+        .is_none());
     }
-    assert!(resolved_placement(&bytes, &scope, &[header.clone(), header], &[placement]).is_none());
+    assert!(resolved_placement(
+        &bytes,
+        &scope,
+        &index(&[header.clone(), header]),
+        &[placement]
+    )
+    .is_none());
     let (bytes, scope, header, placement) = fixture();
     assert!(resolved_placement(
         &[],
         &scope,
-        std::slice::from_ref(&header),
+        &index(std::slice::from_ref(&header)),
         std::slice::from_ref(&placement)
     )
     .is_none());
     let mut foreign = header.clone();
     foreign.id = "f3d:Other/BulkStream.dat:design-record-header#0".into();
-    assert!(resolved_placement(&bytes, &scope, &[foreign], &[placement]).is_none());
+    assert!(resolved_placement(&bytes, &scope, &index(&[foreign]), &[placement]).is_none());
 }
 
 fn version_twelve_placement() -> DesignPlacementConstruction {
@@ -166,7 +176,7 @@ fn version_twelve_coils_bind_the_placement_after_their_support_selection() {
         let resolved = placed(resolved_placement(
             &bytes,
             &scope,
-            std::slice::from_ref(&header),
+            &index(std::slice::from_ref(&header)),
             std::slice::from_ref(&placement),
         ));
         assert_eq!(resolved.selection_record_index, 100);
@@ -186,13 +196,19 @@ fn version_twelve_coils_bind_the_placement_after_their_support_selection() {
     assert!(resolved_placement(
         &bytes,
         &both,
-        std::slice::from_ref(&header),
+        &index(std::slice::from_ref(&header)),
         &[placement.clone(), second]
     )
     .is_none());
     let eight = crate::test_support::placement_construction::grammar_placement(8, 0);
     let scope = version_twelve(scope, 444, vec![100, 41, 300, 301, 302, 303, 304, 305]);
-    assert!(resolved_placement(&bytes, &scope, std::slice::from_ref(&header), &[eight]).is_none());
+    assert!(resolved_placement(
+        &bytes,
+        &scope,
+        &index(std::slice::from_ref(&header)),
+        &[eight]
+    )
+    .is_none());
 }
 
 fn version_sixteen_placement() -> DesignPlacementConstruction {
@@ -314,7 +330,7 @@ fn version_four_coils_bind_the_placement_after_their_support_selection() {
             resolved_placement(
                 bytes,
                 &scope,
-                std::slice::from_ref(&header),
+                &index(std::slice::from_ref(&header)),
                 std::slice::from_ref(placement),
             )
             .map(|(bound, _)| bound)
@@ -363,7 +379,7 @@ fn a_version_four_coil_without_the_prefix_word_is_four_bytes_shorter() {
             resolved_placement(
                 &bytes,
                 &scope,
-                std::slice::from_ref(&header),
+                &index(std::slice::from_ref(&header)),
                 std::slice::from_ref(&placement),
             )
             .map(|(bound, _)| match bound {

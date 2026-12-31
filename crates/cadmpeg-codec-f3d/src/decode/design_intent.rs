@@ -3054,7 +3054,7 @@ fn extend_related_design_records(
             Ok(DesignRecordHeader {
                 id: format!("{stream}:design-record-header#{start}"),
                 record_index: transform_record_index,
-                class_tag: tag.try_into().map_err(|_| invalid())?,
+                class_tag: tag.to_owned().try_into().map_err(|_| invalid())?,
                 byte_offset: cadmpeg_core::decode::u64_from_index(start),
             })
         })();

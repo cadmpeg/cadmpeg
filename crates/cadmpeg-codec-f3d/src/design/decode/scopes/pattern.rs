@@ -353,6 +353,19 @@ fn selection_entity(
     })
 }
 
+fn pattern_axis_entity(frame: &EntitySelectionFrame) -> patterns::DesignPatternAxisEntity {
+    patterns::DesignPatternAxisEntity {
+        identity: Located {
+            value: frame.primary_identity,
+            offset: frame.primary_identity_offset,
+        },
+        curve: frame.secondary.map(|secondary| secondary.identity),
+        curve_secondary: frame
+            .secondary
+            .and_then(|secondary| secondary.curve_identity),
+    }
+}
+
 fn exact_rectangular_pattern_direction(
     bytes: &[u8],
     start: usize,

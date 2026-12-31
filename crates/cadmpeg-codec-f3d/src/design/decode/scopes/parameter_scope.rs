@@ -2824,7 +2824,7 @@ fn stated_joint(
         bytes,
         records,
         record,
-        &class_tag.try_into().ok()?,
+        &class_tag.to_owned().try_into().ok()?,
         u64_from_index(at),
         Some(types.get(u64::from(record))?.0),
         None,
