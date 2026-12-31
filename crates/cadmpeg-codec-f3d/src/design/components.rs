@@ -3079,6 +3079,7 @@ mod tests {
                             carrier_record_index: 99,
                             frame_bytes: cadmpeg_ir::native::bytes::NativeBytes::default(),
                             transform: Some(rows.try_into().unwrap()),
+                            last_operation_record_index: None,
                             superseded: false,
                         });
                 }
@@ -3608,6 +3609,7 @@ mod tests {
                 carrier_record_index: 900,
                 frame_bytes: Vec::new().into(),
                 transform: Some(rows.try_into().unwrap()),
+                last_operation_record_index: None,
                 superseded: false,
             })
         };
@@ -4298,6 +4300,7 @@ mod tests {
             operation_pose: None,
             contained_poses: Vec::new(),
             owned_poses: Vec::new(),
+            nested_contained_poses: Vec::new(),
             hidden_contained: Vec::new(),
             id: "f3d:xref:reference#0-occurrence-0".into(),
             ordinal: 0,

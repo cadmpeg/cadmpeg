@@ -140,7 +140,7 @@ impl Encoding for LittleEndian<'_> {
         out: &mut Vec<u8>,
     ) -> Result<(), Stop> {
         let (width, words): (usize, usize) = match data_type {
-            DataType::Pointer => {
+            DataType::Pointer | DataType::Tag => {
                 for _ in 0..count {
                     let index = self.index()?;
                     write_index(out, index)?;

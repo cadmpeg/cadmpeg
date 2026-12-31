@@ -278,6 +278,7 @@ fn module_record(
         carrier_record_index: 900,
         frame_bytes: path.frame_bytes.clone(),
         transform: Some(rows.try_into().unwrap()),
+        last_operation_record_index: None,
         superseded: false,
     });
     path

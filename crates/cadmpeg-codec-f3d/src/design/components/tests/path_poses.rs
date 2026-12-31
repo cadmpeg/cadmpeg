@@ -845,6 +845,7 @@ fn versioned_joint_relations_preserve_saved_occurrence_poses() {
         carrier_record_index: 900,
         frame_bytes: Vec::new().into(),
         transform: Some(saved.try_into().unwrap()),
+        last_operation_record_index: None,
         superseded: false,
     });
     let operand = |ordinal: u32| {

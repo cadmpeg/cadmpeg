@@ -293,6 +293,7 @@ fn a_superseded_own_path_admits_only_the_table_of_the_present_chain() {
             carrier_record_index: 41,
             frame_bytes: Vec::new().into(),
             transform: None,
+            last_operation_record_index: None,
             superseded: false,
         });
         let mut records = vec![inner];
@@ -376,6 +377,7 @@ fn operation_pose_does_not_claim_a_solved_world_pose() {
         carrier_record_index: definition.carrier_record_index,
         frame_bytes: definition.frame_bytes,
         transform: definition.transform,
+        last_operation_record_index: None,
         superseded: false,
     });
     assert!(!crate::xref::current_pose_matches(&refs[0]));
@@ -914,4 +916,52 @@ fn a_definition_whose_owners_hold_each_other_binds_no_table() {
         &mut Vec::new(),
     );
     assert!(matches!(bound, Err(CodecError::Malformed(_))), "{bound:?}");
+}
+
+/// Each table has the final entry of operation 31.
+#[test]
+fn the_last_operation_is_that_of_the_table_of_the_placement_alone() {
+    let stream = cadmpeg_f3d_native::ids::native_scope("Design/BulkStream.dat");
+    for (paths, expected) in [
+        (&[&[10_u64][..]][..], Some(31)),
+        (&[&[12, 10]], Some(31)),
+        (&[&[12, 10], &[13, 10]], None),
+        (&[&[10], &[12, 10]], Some(31)),
+        (&[&[10], &[10]], None),
+        (&[&[12]], None),
+    ] {
+        let mut last = LastOperations::default();
+        for path in paths {
+            let ordinals = (1..).take(path.len()).collect::<Vec<u32>>();
+            let count = u32::try_from(path.len()).unwrap();
+            let body = path_ordinal_frame(path, count, &ordinals);
+            let history = parse_history(&body, 4).unwrap();
+            last.add(stream.clone(), &history, &BTreeMap::new());
+        }
+        assert_eq!(last.of(&stream, 10), expected, "{paths:?}");
+        assert_eq!(last.of("f3d:other", 10), None);
+    }
+}
+
+#[test]
+fn a_table_that_stores_occurrence_numbers_names_its_occurrence_by_number() {
+    let history = |removed: bool| PoseHistory {
+        path_record_indices: Vec::new(),
+        path_numbers: vec![4],
+        cursor: Some(0),
+        entries: vec![PoseEntry {
+            operation_record_index: 30,
+            flags: if removed { [1, 1] } else { [1, 0] },
+            matrix: IDENTITY_ROWS,
+        }],
+    };
+    for (removed, number, expected) in [(false, 4, Some(30)), (false, 5, None), (true, 4, None)] {
+        let mut last = LastOperations::default();
+        last.add(
+            "f3d:design".to_owned(),
+            &history(removed),
+            &BTreeMap::from([(number, 10)]),
+        );
+        assert_eq!(last.of("f3d:design", 10), expected, "{removed}, {number}");
+    }
 }

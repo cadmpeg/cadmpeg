@@ -879,7 +879,7 @@ fn skip_repeated_marker(
 
 /// Consume one transmitted field's bytes.
 ///
-/// A pointer field consumes its cell's own width: a first `i16` of zero is the
+/// A pointer or tag field consumes its cell's own width: a first `i16` of zero is the
 /// two-byte null-like cell that base 11000 admits, `1` through `0x7fff` is the
 /// two-byte small form, and a negative first word is the four-byte extended
 /// form. The extended form starts `0x8001` or above, so a wire-zero cell cannot
@@ -900,7 +900,7 @@ fn consume_field(
         return Ok(());
     }
     let width = match data_type {
-        DataType::Pointer => {
+        DataType::Pointer | DataType::Tag => {
             for _ in 0..count {
                 let Some(value) = crate::pointer::read(view) else {
                     return Err(StopReason::IncompleteField);

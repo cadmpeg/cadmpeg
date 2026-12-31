@@ -183,14 +183,14 @@ fn a_spline_reads_with_each_word_that_the_layout_admits_before_its_knots() {
     let ends = memchr::memmem::find(&payload, &ends).unwrap();
     let word = ends + 16 + 8;
     assert_eq!(payload[word..word + 4], 9_u32.to_le_bytes());
-    for admitted in [9_u32, 11, 13, 15] {
+    for admitted in [1_u32, 9, 11, 13, 15] {
         payload[word..word + 4].copy_from_slice(&admitted.to_le_bytes());
         let spline = read(&payload, record, &millimetres);
         assert!(matches!(spline, Some(Ok(_))), "{admitted}");
     }
     for other in [0_u32, 7] {
         payload[word..word + 4].copy_from_slice(&other.to_le_bytes());
-        assert!(spline_conflict(&payload, record).contains("9, 11, 13 or 15"));
+        assert!(spline_conflict(&payload, record).contains("1, 9, 11, 13 or 15"));
     }
 }
 
@@ -853,4 +853,22 @@ fn passing_handles_knot_span_exceeding_f64_max() {
         .expect("passing parameter on span wider than f64::MAX");
     assert!(at.is_finite(), "at={at}");
     assert!(at.abs() < 1.0e292, "expected parameter near 0, got {at}");
+}
+
+/// `docs/formats/sldprt.md` §2.3: a record of curve type `0` with a fit-point list is a spline.
+#[test]
+fn a_record_of_curve_type_0_with_a_fit_point_list_is_a_spline() {
+    let (mut payload, _, record) = spline_sample(&[0.0, 0.0, 0.0, 1.0, 1.0, 1.0], 0);
+    let typed = read(&payload, record, &millimetres);
+    let typed = typed.expect("a listed record").expect("a spline").geometry;
+    let sense = record + CURRENT_FIELDS + SENSE;
+    payload[sense..sense + 4].copy_from_slice(&0_i32.to_le_bytes());
+    let untyped = read(&payload, record, &millimetres);
+    assert_eq!(
+        untyped
+            .expect("a listed record")
+            .expect("a spline")
+            .geometry,
+        typed
+    );
 }
