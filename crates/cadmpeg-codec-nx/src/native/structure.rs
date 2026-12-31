@@ -1151,6 +1151,17 @@ mod tests {
     }
 
     #[test]
+    fn a_roster_with_no_counted_reference_keeps_its_three_base_references() {
+        let parts = RosterParts {
+            lane_state: &[1, 1, 0],
+            references: &[1, 1, 0xff, 0xff, 0xff],
+            ..unanchored_roster()
+        };
+        let (_, _, occurrences) = read_roster(&container(roster(&parts)));
+        assert_eq!(occurrences.as_slice().len(), 3);
+    }
+
+    #[test]
     fn roster_lane_state_and_references_take_their_counted_lengths() {
         for (lane_state, references) in [
             (&[0, 0][..], &[1, 2, 0xff, 0xff, 0xff, 0xff][..]),
