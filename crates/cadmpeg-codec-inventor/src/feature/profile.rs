@@ -1364,17 +1364,16 @@ fn chain(curves: &[&ReadEntity]) -> Option<Vec<CurveUse>> {
         };
         return closed.then(|| vec![use_(first, false)]);
     }
-    let mut joints = PointGrid::<_, 2>::new(EPS_PROFILE_WIRE_POINT_MM);
     let ends = curves
         .iter()
-        .map(|entity| {
-            Some(
-                LoopCurve::new(entity, false)?
-                    .ends()
-                    .map(|end| joints.weld(end)),
-            )
-        })
+        .map(|entity| Some(LoopCurve::new(entity, false)?.ends()))
         .collect::<Option<Vec<_>>>()?;
+    let joints = PointGrid::<_, 2>::of(EPS_PROFILE_WIRE_POINT_MM, ends.into_iter().flatten());
+    let ends: Vec<_> = joints
+        .joints()
+        .chunks_exact(2)
+        .map(|joint| [joint[0], joint[1]])
+        .collect();
     let [Chain::Closed(links)] = &chains(&ends)[..] else {
         return None;
     };
