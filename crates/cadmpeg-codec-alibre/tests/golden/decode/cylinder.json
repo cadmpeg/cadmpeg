@@ -2069,18 +2069,6 @@
           },
           "kind": "fields"
         },
-        "alibre:brep:entity#23": {
-          "fields": {
-            "carrier.param_range": "derived"
-          },
-          "kind": "fields"
-        },
-        "alibre:brep:entity#27": {
-          "fields": {
-            "carrier.param_range": "derived"
-          },
-          "kind": "fields"
-        },
         "alibre:brep:entity#30": {
           "fields": {
             "geometry.value.axis": "derived",

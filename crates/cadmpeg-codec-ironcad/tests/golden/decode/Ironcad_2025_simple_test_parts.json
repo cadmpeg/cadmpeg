@@ -29947,18 +29947,6 @@
           },
           "kind": "fields"
         },
-        "ironcad:brep/record-3/brep:entity#22": {
-          "fields": {
-            "carrier.param_range": "derived"
-          },
-          "kind": "fields"
-        },
-        "ironcad:brep/record-3/brep:entity#25": {
-          "fields": {
-            "carrier.param_range": "derived"
-          },
-          "kind": "fields"
-        },
         "ironcad:brep/record-3/brep:entity#28": {
           "fields": {
             "geometry.value.axis": "derived",
