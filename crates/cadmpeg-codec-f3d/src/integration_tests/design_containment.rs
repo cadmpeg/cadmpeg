@@ -190,9 +190,9 @@ fn native_validation_skips_design_intent_links_after_a_contained_failure() {
 
     let mut unmarked = contained.ir().clone();
     f3d_native_mut(&mut unmarked).design_intent_failures.clear();
-    assert!(native_findings(&unmarked)
-        .iter()
-        .any(|message| message == "Fusion Design parameter scope has an invalid paired frame"));
+    assert!(native_findings(&unmarked).iter().any(|message| {
+        message.starts_with("Fusion Design parameter scope has an invalid paired frame")
+    }));
 
     let full = decode(source);
     assert_eq!(native_findings(full.ir()), Vec::<String>::new());

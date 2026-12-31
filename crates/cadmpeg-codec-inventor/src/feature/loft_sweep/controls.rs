@@ -373,8 +373,8 @@ pub(crate) fn face_loop_participant<'a, 't>(
     };
     let participant_type = type_id_string(FACE_LOOP_PARTICIPANT_TYPE);
     let group_type = type_id_string(FACE_LOOP_GROUP_TYPE);
-    let face_item_type = type_id_string(crate::feature::FACE_ITEM_TYPE);
-    let edge_item_type = type_id_string(crate::feature::EDGE_ITEM_TYPE);
+    let face_item_type = type_id_string(crate::pmdc::class_offsets::FACE_ITEM_TYPE);
+    let edge_item_type = type_id_string(crate::pmdc::class_offsets::EDGE_ITEM_TYPE);
     if type_at(participant_ordinal) != Some(participant_type.as_str()) {
         return false;
     }

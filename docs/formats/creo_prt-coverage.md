@@ -275,7 +275,7 @@ that gate.
   row-major direction matrix and three-slot chart origin. Named prototypes and
   positional plane rows use one expansion gate. The direction columns must be
   a right-handed signed basis, and the twelve finite slots must consume the
-  complete bounded body. Incomplete origins remain native with one
+  complete bounded body. A frame that fails either rule remains native with one
   `geometry.plane-compact-frame-unresolved` loss at the selected local-system
   row and offset. The search for the local-system compound close records no
   refusal at an `e3` inside a scalar payload. Existing carrier and chart
@@ -558,7 +558,10 @@ that gate.
   faces. Type-4 stacked frames and type-5 dimension leaders use the selected
   annotation's targets with an inference loss. Segment texts transfer zone
   forms, material and state modifiers, projected lengths, profile displacement,
-  maximum values, and unit areas. Conflicts and unread suffixes retain native
+  maximum values, and unit areas. Matching dual-unit brackets ` [<value>]`
+  immediately after the primary magnitude are accepted across millimetres and
+  inches within half of the displayed decimal unit; mismatches and repeated
+  brackets remain unread. Conflicts and unread suffixes retain native
   text and name the affected segment in a loss. Displayed tangent symbols take
   precedence over clear logical fields with `pmi.tangent-plane-display-assumed`. Composite segments retain their
   grouping and separate datum systems; `PTC_GTOL_COMP_SHARE_DTM_REFS` accepts
@@ -1360,7 +1363,12 @@ both agree in ten, both fail in 18, and 214 remain unevaluable.
 
 The diagonal middle-sign relation holds in all 410 images examined across the
 53 files. The compact rotation gate requires a direction repeat and a complete
-right-handed rotation. The repeated-origin test supplies a right-handed
+right-handed rotation. Bounded rotation cylinders also accept the §9.1
+`frame_scalar` lattice (with `0d` denoting `0.25`) across their ten-slot
+envelope, `e3`-separated twelve-slot `local_sys`, and trailing radius when
+the envelope contains at least one grouped-lattice token (`19..4a`) and agrees
+with the cylinder patch box; synthetic tests cover acceptance and box-mismatch
+refusal. The repeated-origin test supplies a right-handed
 negative-unit matrix and retains its signed-origin assertion.
 
 The frozen `axis_aligned_plane` and `closed_plane_intersection_brep` envelopes
@@ -1428,6 +1436,63 @@ and that endpoint is the sample's model point; an interior sample disagreement
 still refuses the carrier. Synthetic coverage admits an equal-radius
 skew-cylinder intersection and an endpoint-only chart mismatch, and refuses an
 interior mismatch.
+
+## Datum steps and stored placements
+
+A datum feature row without a stored name or operation is a design step when a
+`FeatDefsDtm` row of its class or an `ActEntity` group head names its feature
+(§8.13). A row whose feature and class have no such record is not a step.
+A datum plane that only its definition row places does not count as unplaced.
+
+Datum definition rows (§8.13) supply principal-plane, signed-offset, and
+signed two-plane alignment inputs. Repeated frames, all axes, and the
+projected origin are checked before the inputs transfer. Other instruction
+combinations retain their stored placement with a named loss. Hidden-plane
+and outline placement rules are separate.
+
+A read class-926 datum definition supplies an axis step instead of a section
+step. The stored z column gives its direction. Plane-incidence and cylinder
+axis inputs transfer only after checks against their parent carriers. A
+class-926 row without a section or a unique axis definition reports the
+missing definition and direction.
+
+Class-931 features transfer stored point positions from definition transforms
+or a complete owned `ActEntity` group. Unchecked supports, dimensions, and
+support parameters have an explicit unread construction and loss.
+
+A class-949 datum curve that is the only user of its one section is a sketch
+step of that section and keeps its row's parents and settings on the sketch.
+A class-949 row without a section, with more than one section, or with a
+section that another step uses stays native. Only native datum curves report
+missing component ownership, parameterization, and end constraints. Synthetic
+checks cover each of these cases.
+
+Class-979 coordinate-system steps take a unique complete `ActEntity` frame,
+named or positional, without a required display name. Asymmetric axis matrices
+carry an explicit axis-order assumption. Duplicate, incomplete, nonorthogonal,
+or left-handed frames remain unresolved. Translation and rotation constraints
+remain unread with a named loss.
+
+Datum records retain independent row bounds when a preceding frame or header
+is unread. The frame scalar reader accepts bounded repeats and the four-byte
+`eb` image. Each unread record has `feature.datum-record-unread`.
+Group admission checks the first entity type: points, lines, coordinate systems,
+and composite curves establish their own datum class. Other types admit no
+datum feature. An instruction boundary inferred through unread picks has
+`feature.datum-record-boundary-assumed`; that construction keeps unread inputs.
+Construction-geometry placements take precedence over disagreeing definition
+frames with `feature.datum-sources-differ`. Projection updates operations in
+place and retains the stored history order.
+
+Synthetic datum checks cover visible and hidden plane conflicts, shared parent
+identifiers, parent feature kinds, consistent axis output identifiers, complete
+class tokens at instruction boundaries, and coordinate-system groups beyond
+4096 records. Refused cases retain unread inputs or no placed value. Coverage
+and loss checks use the final datum operation, including native rows that
+become placed or unplaced datums. Datum-only files charge the millimetre-scale
+assumption only when a placed value uses it. An existing definition frame stays
+placed when an entity frame is absent or unread; duplicate entity frames remain
+refused.
 
 ### Bounded rotation carriers and cap charts
 
@@ -1538,10 +1603,13 @@ Section ownership and frame reconciliation:
 ## Stored part metadata
 
 Named materials, set density, and the mass and time units of `BasicText` transfer
-by the rules in `creo_prt.md` §8.12. Body assignment requires a stored identifier
+by the rules in `creo_prt.md` §8.12, including legacy ASCII `@Sld_BasicText`
+persistence trees and `HOURS` time units. Body assignment requires a stored identifier
 joined through every admitted face. A calculated mass result does not transfer and
 charges a loss, because the field that marks it as current is not known. No field
-of the mass record transfers as a source attribute.
+of the mass record transfers as a source attribute. Synthetic tests cover legacy
+ASCII two- and three-entry unit arrays, `HOURS`, the `-1` unset revision sentinel,
+and missing time units when `p_unit_info` is present.
 
 `LargeText` symbol sets of the part and of its features transfer as design
 parameters with their current typed value, unit, description, owner, and part

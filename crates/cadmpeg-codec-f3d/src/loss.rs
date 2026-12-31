@@ -39,6 +39,7 @@ pub(crate) enum F3dLossCode {
     CamParameterUnitUnread,
     CamToolUnitAssumed,
     CamToolUnitUnread,
+    CamParameterConflict,
     SceneOverrideRefused,
     SettingsUpAxisUnrecognized,
     SettingsUpAxisCopyAssumed,
@@ -332,6 +333,7 @@ pub(crate) enum F3dLossCode {
     DecalPlacementNormalAssumed,
     DecalPlacementOrientationAssumed,
     DecalImageUnresolved,
+    CanvasImageUnresolved,
     DecalDefinitionUnresolved,
     BodyOpacityNative,
     BodyDisplayAssumed,
@@ -1013,6 +1015,7 @@ pub(crate) enum F3dLossCode {
     DesignRecordsUntransferred,
     MeshOnlyDesignUntransferred,
     AssemblyComponentsExternal,
+    DocumentTypeAssumed,
     NurbsSurfaceCarrier,
     SketchRegionBodyOmitted,
     NurbsCurveCarrier,
@@ -1030,6 +1033,8 @@ pub(crate) enum F3dLossCode {
     IntersectionWayAssumed,
     BodyMapSelectorsOrdinalAssumed,
     BodyLinkLengthAssumed,
+    PersistentSubentityTagUnreadable,
+    BodyMembersUnreadable,
     SolvedRecordUntyped,
     MaterialNotTransferred,
     GeometryNotTransferred,
@@ -1119,6 +1124,7 @@ impl F3dLossCode {
             Self::CamParameterUnitUnread => "cam.parameter-unit-unread",
             Self::CamToolUnitAssumed => "cam.tool-unit-assumed",
             Self::CamToolUnitUnread => "cam.tool-unit-unread",
+            Self::CamParameterConflict => "cam.parameter-conflict",
             Self::SceneOverrideRefused => "scene.override-refused",
             Self::SettingsUpAxisCopyAssumed => "settings.up-axis-copy-assumed",
             Self::SettingsUpAxisUnrecognized => "settings.up-axis-unrecognized",
@@ -1426,6 +1432,7 @@ impl F3dLossCode {
                 "appearance.decal-placement-orientation-assumed"
             }
             Self::DecalImageUnresolved => "appearance.decal-image-unresolved",
+            Self::CanvasImageUnresolved => "appearance.canvas-image-unresolved",
             Self::DecalDefinitionUnresolved => "appearance.decal-definition-unresolved",
             Self::BodyOpacityNative => "appearance.body-opacity-native",
             Self::BodyDisplayAssumed => "appearance.body-display-assumed",
@@ -2273,6 +2280,7 @@ impl F3dLossCode {
             Self::DesignRecordsUntransferred => "design.records-untransferred",
             Self::MeshOnlyDesignUntransferred => "design.mesh-only-untransferred",
             Self::AssemblyComponentsExternal => "assembly.components-external",
+            Self::DocumentTypeAssumed => "document.type-assumed",
             Self::NurbsSurfaceCarrier => "geometry.nurbs-surface-carrier",
             Self::SketchRegionBodyOmitted => "geometry.sketch-region-body-omitted",
             Self::NurbsCurveCarrier => "geometry.nurbs-curve-carrier",
@@ -2292,6 +2300,10 @@ impl F3dLossCode {
             Self::IntersectionWayAssumed => "geometry.intersection-way-assumed",
             Self::BodyMapSelectorsOrdinalAssumed => "geometry.body-map-selectors-ordinal-assumed",
             Self::BodyLinkLengthAssumed => "geometry.body-link-length-assumed",
+            Self::PersistentSubentityTagUnreadable => {
+                "geometry.persistent-subentity-tag-unreadable"
+            }
+            Self::BodyMembersUnreadable => "design.body-members-unreadable",
             Self::SolvedRecordUntyped => "geometry.solved-record-untyped",
             Self::MaterialNotTransferred => "material.not-transferred",
             Self::GeometryNotTransferred => "geometry.not-transferred",
@@ -2383,6 +2395,7 @@ impl F3dLossCode {
             Self::CamParameterUnitUnread => Severity::Warning,
             Self::CamToolUnitAssumed => Severity::Warning,
             Self::CamToolUnitUnread => Severity::Warning,
+            Self::CamParameterConflict => Severity::Warning,
             Self::SettingsUpAxisCopyAssumed => Severity::Warning,
             Self::SceneOverrideRefused
             | Self::SettingsUpAxisUnrecognized
@@ -2696,6 +2709,7 @@ impl F3dLossCode {
             | Self::DecalPlacementNormalAssumed
             | Self::DecalPlacementOrientationAssumed
             | Self::DecalImageUnresolved
+            | Self::CanvasImageUnresolved
             | Self::MeshTextureUnresolved
             | Self::DecalDefinitionUnresolved
             | Self::EdgeReferenceLostUnrepaired
@@ -3216,6 +3230,7 @@ impl F3dLossCode {
             | Self::XrefContainedPoseDisagrees
             | Self::XrefOwnedPoseDisagrees
             | Self::XrefPlacementMetadataMissing
+            | Self::DocumentTypeAssumed
             | Self::XrefPlacementSuperseded
             | Self::XrefOwnerUnresolved
             | Self::JointPlacedOccurrenceUnsolved
@@ -3232,6 +3247,8 @@ impl F3dLossCode {
             | Self::IntersectionWayAssumed
             | Self::BodyMapSelectorsOrdinalAssumed
             | Self::BodyLinkLengthAssumed
+            | Self::PersistentSubentityTagUnreadable
+            | Self::BodyMembersUnreadable
             | Self::SolvedRecordUntyped
             | Self::MaterialNotTransferred
             | Self::TsplineRecordUntyped
@@ -3305,6 +3322,7 @@ impl F3dLossCode {
             Self::CamParameterUnitUnread => LossTaxonomy::ObjectRecordsUntransferred,
             Self::CamToolUnitAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::CamToolUnitUnread => LossTaxonomy::ObjectRecordsUntransferred,
+            Self::CamParameterConflict => LossTaxonomy::DecodeDiagnostic,
             Self::SettingsUpAxisCopyAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::SceneOverrideRefused
             | Self::SettingsUpAxisUnrecognized
@@ -4123,6 +4141,7 @@ impl F3dLossCode {
             | Self::DecalPlacementNormalAssumed
             | Self::DecalPlacementOrientationAssumed
             | Self::DecalImageUnresolved
+            | Self::CanvasImageUnresolved
             | Self::MeshTextureUnresolved
             | Self::DecalDefinitionUnresolved
             | Self::EdgeReferenceLostUnrepaired
@@ -4181,11 +4200,14 @@ impl F3dLossCode {
             | Self::NurbsCurveCarrier
             | Self::MeshSurfaceSentinel => LossTaxonomy::CarrierSummary,
             Self::VertexToleranceWidened
+            | Self::DocumentTypeAssumed
             | Self::HelixAxisAssumed
             | Self::IntersectionWayAssumed
             | Self::TsplineSharpListAssumed
             | Self::BodyMapSelectorsOrdinalAssumed
             | Self::BodyLinkLengthAssumed
+            | Self::PersistentSubentityTagUnreadable
+            | Self::BodyMembersUnreadable
             | Self::SketchRegionBodyOmitted
             | Self::SketchCurveRegionBoundary
             | Self::SketchCurveUnprofiledSelected => LossTaxonomy::DecodeDiagnostic,
@@ -4313,6 +4335,7 @@ mod tests {
                 "cam.parameter-unit-unread",
                 "cam.tool-unit-assumed",
                 "cam.tool-unit-unread",
+                "cam.parameter-conflict",
                 "scene.override-refused",
                 "settings.up-axis-unrecognized",
                 "settings.up-axis-copy-assumed",
@@ -4556,6 +4579,7 @@ mod tests {
                 "appearance.decal-placement-normal-assumed",
                 "appearance.decal-placement-orientation-assumed",
                 "appearance.decal-image-unresolved",
+                "appearance.canvas-image-unresolved",
                 "appearance.decal-definition-unresolved",
                 "appearance.body-opacity-native",
                 "appearance.body-display-assumed",
@@ -5133,6 +5157,7 @@ mod tests {
                 "design.records-untransferred",
                 "design.mesh-only-untransferred",
                 "assembly.components-external",
+                "document.type-assumed",
                 "geometry.nurbs-surface-carrier",
                 "geometry.sketch-region-body-omitted",
                 "geometry.nurbs-curve-carrier",
@@ -5150,6 +5175,8 @@ mod tests {
                 "geometry.intersection-way-assumed",
                 "geometry.body-map-selectors-ordinal-assumed",
                 "geometry.body-link-length-assumed",
+                "geometry.persistent-subentity-tag-unreadable",
+                "design.body-members-unreadable",
                 "geometry.solved-record-untyped",
                 "material.not-transferred",
                 "geometry.not-transferred",

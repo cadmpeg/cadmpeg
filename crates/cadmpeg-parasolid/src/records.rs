@@ -24,10 +24,34 @@ pub mod transcode;
 pub mod node_type;
 
 pub use deltas::DeltasRecords;
-pub use primary::{EdgeFrame, PrimaryRead, PrimaryRecords};
+pub use primary::{EdgeFrame, PrimaryRead, PrimaryReadLosses, PrimaryRecords};
 
 /// The node index that a pointer states when it names no node.
 pub(crate) const NULL_XMT: u32 = 1;
+
+const BODY_TYPE_CODES: [(u8, cadmpeg_ir::topology::BodyKind); 4] = [
+    (1, cadmpeg_ir::topology::BodyKind::Solid),
+    (2, cadmpeg_ir::topology::BodyKind::Wire),
+    (3, cadmpeg_ir::topology::BodyKind::Sheet),
+    (6, cadmpeg_ir::topology::BodyKind::General),
+];
+
+/// The kind that a BODY `body_type` byte states (`parasolid.md` §5.3).
+#[must_use]
+pub fn stored_body_kind(body_type: u8) -> Option<cadmpeg_ir::topology::BodyKind> {
+    BODY_TYPE_CODES
+        .into_iter()
+        .find_map(|(code, kind)| (code == body_type).then_some(kind))
+}
+
+/// The BODY `body_type` byte that represents `kind` (`parasolid.md` §5.3).
+#[must_use]
+pub fn body_type_code(kind: cadmpeg_ir::topology::BodyKind) -> u8 {
+    BODY_TYPE_CODES
+        .into_iter()
+        .find_map(|(code, candidate)| (candidate == kind).then_some(code))
+        .unwrap_or(6)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BaseVersion {

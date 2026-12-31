@@ -30,7 +30,7 @@
 //! continues past the contact on both sides, and a point beside the track
 //! leaves the pipe by only the square of its offset.
 
-use crate::xt::emitted::blend_fit::BlendGeometry;
+use crate::xt::emitted::blend_fit::{offset_foot, BlendGeometry};
 use crate::xt::emitted::evaluate;
 use std::cell::RefCell;
 
@@ -53,6 +53,8 @@ pub(crate) const REFINED_CHORD_LIMIT_MM: f64 = 1.0e-3;
 const NEWTON_STEP_TOLERANCE_MM: f64 = 1.0e-11;
 // resource-cap: MAX_NEWTON_STEPS = 4
 const MAX_NEWTON_STEPS: usize = 32;
+// resource-cap: MAX_ALTERNATING_STEPS = 4
+const MAX_ALTERNATING_STEPS: usize = 64;
 const MIN_TRANSVERSALITY: f64 = 1.0e-8;
 // resource-cap: MAX_SUBDIVISION_DEPTH = 4
 const MAX_SUBDIVISION_DEPTH: usize = 10;
@@ -134,6 +136,164 @@ pub(crate) fn refine_with_feet(
     finish(refiner, refined)
 }
 
+/// The stretch of a stored chart between the stored points around `used`, the
+/// parameters that edges run over. A stored point within
+/// [`REFINED_CHORD_LIMIT_MM`] of an end of `used` is that end. `None` where the
+/// stretch is the whole chart, or is no stretch.
+pub(crate) fn used_stretch(chart: &NurbsCurve, used: [f64; 2]) -> Option<[usize; 2]> {
+    let NurbsPoles3::Polynomial { points } = chart.pole_rows() else {
+        return None;
+    };
+    let knots = chart.knots().as_slice();
+    if chart.degree() != 1 || chart.periodic() || knots.len() != points.len() + 2 {
+        return None;
+    }
+    let parameters = &knots[1..=points.len()];
+    let last = points.len().checked_sub(1)?;
+    let beside = |parameter: f64, after: bool| -> Option<usize> {
+        let next = parameters.partition_point(|&stored| stored < parameter);
+        if next == 0 {
+            return Some(0);
+        }
+        if next > last {
+            return Some(last);
+        }
+        let from = next - 1;
+        let fraction = (parameter - parameters[from]) / (parameters[next] - parameters[from]);
+        let length = points[from].get().distance(points[next].get());
+        Some(if fraction * length <= REFINED_CHORD_LIMIT_MM {
+            from
+        } else if after || (1.0 - fraction) * length <= REFINED_CHORD_LIMIT_MM {
+            next
+        } else {
+            from
+        })
+    };
+    let first = beside(used[0].min(used[1]), false)?;
+    let end = beside(used[0].max(used[1]), true)?;
+    (first < end && (first, end) != (0, last)).then_some([first, end])
+}
+
+/// Refines the stored points `stretch` of a chart alone. The chart keeps its
+/// stored straight pieces before and after them, so its parameters and its ends
+/// stay. `chord_error_mm` and `left_points` are those of the stretch.
+pub(crate) fn refine_stretch(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    chart: &NurbsCurve,
+    [first, last]: [usize; 2],
+    supports: [Support<'_, '_, '_>; 2],
+    limit_mm: f64,
+) -> Result<Option<RefinedChart>, CodecError> {
+    let NurbsPoles3::Polynomial { points } = chart.pole_rows() else {
+        return Ok(None);
+    };
+    let knots = chart.knots().as_slice();
+    if knots.len() != points.len() + 2 {
+        return Ok(None);
+    }
+    let parameters = &knots[1..=points.len()];
+    let (Some(kept_points), Some(kept_parameters)) =
+        (points.get(first..=last), parameters.get(first..=last))
+    else {
+        return Ok(None);
+    };
+    let (Some(&low), Some(&high)) = (kept_parameters.first(), kept_parameters.last()) else {
+        return Ok(None);
+    };
+    let mut part_knots = vec![low];
+    part_knots.extend_from_slice(kept_parameters);
+    part_knots.push(high);
+    let part_points = kept_points.iter().map(|point| point.get()).collect();
+    let Ok(part) = NurbsCurve::new(
+        1,
+        part_knots,
+        NurbsPoles3::Polynomial {
+            points: part_points,
+        },
+        false,
+    ) else {
+        return Ok(None);
+    };
+    let part = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(part));
+    let Some(refined) = refine_with_feet(ctx, &part, supports, InitialSupportFeet::default())?
+    else {
+        return Ok(None);
+    };
+    let NurbsPoles3::Polynomial { points: poles } = refined.curve.pole_rows() else {
+        return Ok(None);
+    };
+    let (Some(start), Some(end)) = (poles.first(), poles.last()) else {
+        return Ok(None);
+    };
+    if start.get().distance(points[first].get()) > limit_mm
+        || end.get().distance(points[last].get()) > limit_mm
+        || refined.chord_error_mm > limit_mm
+    {
+        return Ok(None);
+    }
+    let mut spliced = Splice::new(parameters[0], points[0].get());
+    for index in 1..=first {
+        let to = if index == first {
+            start
+        } else {
+            &points[index]
+        };
+        spliced.straight(parameters[index], to.get());
+    }
+    // The first knot four times, each inner knot three times, the last four times.
+    for (piece, controls) in poles[1..].chunks_exact(3).enumerate() {
+        spliced.push(
+            refined.curve.knots().as_slice()[4 + 3 * piece],
+            [controls[0].get(), controls[1].get(), controls[2].get()],
+        );
+    }
+    for index in last + 1..points.len() {
+        spliced.straight(parameters[index], points[index].get());
+    }
+    Ok(spliced
+        .finish()
+        .map(|curve| RefinedChart { curve, ..refined }))
+}
+
+/// A cubic that is put together piece by piece.
+struct Splice {
+    knots: Vec<f64>,
+    poles: Vec<Point3>,
+}
+
+impl Splice {
+    fn new(parameter: f64, point: Point3) -> Self {
+        Self {
+            knots: vec![parameter; 4],
+            poles: vec![point],
+        }
+    }
+
+    fn push(&mut self, parameter: f64, controls: [Point3; 3]) {
+        self.knots.extend([parameter; 3]);
+        self.poles.extend(controls);
+    }
+
+    fn straight(&mut self, parameter: f64, to: Point3) {
+        let from = self.poles[self.poles.len() - 1];
+        let step = to.vector_from(from);
+        let at = |share: f64| {
+            Point3::new(
+                from.x + step.x * share,
+                from.y + step.y * share,
+                from.z + step.z * share,
+            )
+        };
+        self.push(parameter, [at(1.0 / 3.0), at(2.0 / 3.0), to]);
+    }
+
+    fn finish(mut self) -> Option<NurbsCurve> {
+        self.knots.push(*self.knots.last()?);
+        let points = self.poles;
+        NurbsCurve::new(3, self.knots, NurbsPoles3::Polynomial { points }, false).ok()
+    }
+}
+
 pub(crate) fn stored_on_supports_with_feet(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     nurbs: &NurbsCurve,
@@ -145,11 +305,7 @@ pub(crate) fn stored_on_supports_with_feet(
     let NurbsPoles3::Polynomial { points } = nurbs.pole_rows() else {
         return Ok((false, InitialSupportFeet::default()));
     };
-    if points.len() < 2
-        || supports
-            .iter()
-            .any(|support| matches!(support, Support::Analytic(surface) if !supported(surface)))
-    {
+    if points.len() < 2 || supports.iter().any(|support| !support.is_supported()) {
         return Ok((false, InitialSupportFeet::default()));
     }
     let refiner = Refiner {
@@ -219,7 +375,9 @@ struct Refiner<'a, 'ctx> {
 
 fn hoist_feet(supports: [Support<'_, '_, '_>; 2]) -> [Option<evaluate::HoistedFoot>; 2] {
     supports.map(|support| match support {
-        Support::Analytic(surface) => evaluate::HoistedFoot::new(surface),
+        Support::Analytic(surface) | Support::Offset { base: surface, .. } => {
+            evaluate::HoistedFoot::new(surface)
+        }
         Support::Pipe(_) | Support::Track(..) => None,
     })
 }
@@ -227,8 +385,35 @@ fn hoist_feet(supports: [Support<'_, '_, '_>; 2]) -> [Option<evaluate::HoistedFo
 #[derive(Clone, Copy)]
 pub(crate) enum Support<'a, 'g, 'ctx> {
     Analytic(&'a SurfaceGeometry),
+    /// The surface `distance` from `base` along its normal.
+    Offset {
+        base: &'a SurfaceGeometry,
+        distance: f64,
+    },
     Pipe(&'a BlendGeometry<'g, 'ctx>),
     Track(&'a BlendGeometry<'g, 'ctx>, usize),
+}
+
+impl Support<'_, '_, '_> {
+    fn spine_seed(&self) -> Option<f64> {
+        match self {
+            Self::Pipe(blend) | Self::Track(blend, _) => blend.spine_seed(),
+            Self::Analytic(_) | Self::Offset { .. } => None,
+        }
+    }
+
+    fn start_from(&self, spine_seed: Option<f64>) {
+        if let Self::Pipe(blend) | Self::Track(blend, _) = self {
+            blend.start_from(spine_seed);
+        }
+    }
+
+    const fn is_supported(&self) -> bool {
+        match self {
+            Self::Analytic(surface) | Self::Offset { base: surface, .. } => supported(surface),
+            Self::Pipe(_) | Self::Track(..) => true,
+        }
+    }
 }
 
 fn refine_with(
@@ -246,10 +431,7 @@ fn refine_with(
     let NurbsPoles3::Polynomial { points } = nurbs.pole_rows() else {
         return None;
     };
-    if supports
-        .iter()
-        .any(|support| matches!(support, Support::Analytic(surface) if !supported(surface)))
-    {
+    if supports.iter().any(|support| !support.is_supported()) {
         return None;
     }
     let knots = nurbs.knots().as_slice();
@@ -258,6 +440,7 @@ fn refine_with(
     }
     let mut stored = Vec::with_capacity(points.len());
     let mut stored_seeds = Vec::with_capacity(points.len());
+    let mut spine_seeds = Vec::with_capacity(points.len());
     let mut left_points = Vec::new();
     for (index, point) in points.iter().enumerate() {
         let parameter = *knots.get(index + 1)?;
@@ -282,7 +465,7 @@ fn refine_with(
         }
         let stored_point = point.get();
         let (point, tangent) = match projected {
-            Some((point, tangent)) => (point, Some(tangent)),
+            Some((point, tangent)) => (point, tangent),
             None if point_within_supports(refiner, point.get(), REFINED_CHORD_TOLERANCE_MM)? => {
                 (point.get(), None)
             }
@@ -294,7 +477,16 @@ fn refine_with(
         }
         stored.push((parameter, point, tangent));
         stored_seeds.push(*refiner.seeds.borrow());
+        spine_seeds.push(supports.map(|support| support.spine_seed()));
     }
+    // A fillet that turns back on itself has a second nearest point on its far
+    // arm, so each search starts from the stored point that it leaves.
+    let start_at = |index: usize| {
+        *refiner.seeds.borrow_mut() = stored_seeds[index];
+        for (support, seed) in supports.iter().zip(spine_seeds[index]) {
+            support.start_from(seed);
+        }
+    };
     if points.first() == points.last() {
         let first = stored.first()?.1;
         stored.last_mut()?.1 = first;
@@ -330,7 +522,7 @@ fn refine_with(
         let mut reach = None;
         let mut first_departure = None;
         for to in from + 1..=last {
-            *refiner.seeds.borrow_mut() = stored_seeds[from];
+            start_at(from);
             if to == from + 1 {
                 let Some(dep) = departure(refiner, nodes[from], nodes[to], None) else {
                     break;
@@ -363,6 +555,7 @@ fn refine_with(
             }
             None => {
                 let (start, end) = (nodes[from], nodes[from + 1]);
+                start_at(from);
                 split(
                     refiner,
                     &SplitSpan {
@@ -464,7 +657,7 @@ fn departure(
 struct Departure {
     error: f64,
     measured_on_supports: bool,
-    midpoint: Option<(Point3, Vector3)>,
+    midpoint: Option<(Point3, Option<Vector3>)>,
     midpoint_seed: Option<[Option<Point2>; 2]>,
 }
 
@@ -476,7 +669,9 @@ fn first_point_within_supports(
     seed_on_supports(refiner, point);
     for (slot, support) in refiner.supports.into_iter().enumerate() {
         let (foot, normal) = match support {
-            Support::Analytic(_) | Support::Pipe(_) => support_foot(refiner, slot, support, point)?,
+            Support::Analytic(_) | Support::Offset { .. } | Support::Pipe(_) => {
+                support_foot(refiner, slot, support, point)?
+            }
             Support::Track(blend, side) => track_foot(blend, side, point)?,
         };
         if matches!(
@@ -547,7 +742,9 @@ fn support_distance(
     track: impl FnOnce(&BlendGeometry<'_, '_>, usize, Point3) -> Option<(Point3, Vector3)>,
 ) -> Option<f64> {
     let (foot, _) = match support {
-        Support::Analytic(_) | Support::Pipe(_) => support_foot(refiner, slot, support, point)?,
+        Support::Analytic(_) | Support::Offset { .. } | Support::Pipe(_) => {
+            support_foot(refiner, slot, support, point)?
+        }
         Support::Track(blend, side) => track(blend, side, point)?,
     };
     Some(foot.distance(point))
@@ -562,6 +759,20 @@ fn point_within_supports(refiner: &Refiner<'_, '_>, point: Point3, tolerance: f6
     Some(true)
 }
 
+fn track_point(
+    blend: &BlendGeometry<'_, '_>,
+    side: usize,
+    point: Point3,
+) -> Option<(Point3, Vector3)> {
+    blend.allow_station();
+    blend.track_point(side, point)
+}
+
+fn pipe_foot(blend: &BlendGeometry<'_, '_>, point: Point3) -> Option<(Point3, Vector3)> {
+    blend.allow_station();
+    blend.pipe_foot(point)
+}
+
 /// The point of the contact track of side `side` nearest `point`, or the foot
 /// on the ball's pipe where the track has no solution.
 fn track_foot(
@@ -569,9 +780,7 @@ fn track_foot(
     side: usize,
     point: Point3,
 ) -> Option<(Point3, Vector3)> {
-    blend
-        .track_point(side, point)
-        .or_else(|| blend.pipe_foot(point))
+    track_point(blend, side, point).or_else(|| pipe_foot(blend, point))
 }
 
 fn on_supports(refiner: &Refiner<'_, '_>, point: Point3) -> Option<f64> {
@@ -582,7 +791,7 @@ fn on_supports(refiner: &Refiner<'_, '_>, point: Point3) -> Option<f64> {
             slot,
             support,
             point,
-            |blend, _, point| blend.pipe_foot(point),
+            |blend, _, point| pipe_foot(blend, point),
         )?);
     }
     Some(distance)
@@ -656,11 +865,19 @@ fn split(
         return None;
     }
     let (point, tangent, mid_seed) = match midpoint {
-        Some((point, tangent)) => (point, tangent, midpoint_seed.unwrap_or(start_seed)),
+        Some((point, Some(tangent))) => (point, tangent, midpoint_seed.unwrap_or(start_seed)),
+        Some((point, None)) => (
+            point,
+            arc_tangent(point, start.point, Some(start.tangent))?,
+            midpoint_seed.unwrap_or(start_seed),
+        ),
         None => {
             *refiner.seeds.borrow_mut() = start_seed;
             let (point, tangent) = match project(refiner, bezier_point(&control, 0.5)) {
-                Some(exact) => exact,
+                Some((point, Some(tangent))) => (point, tangent),
+                Some((point, None)) => {
+                    (point, arc_tangent(point, start.point, Some(start.tangent))?)
+                }
                 None => {
                     let middle = bezier_point(&control, 0.5);
                     (
@@ -737,18 +954,51 @@ const fn supported(surface: &SurfaceGeometry) -> bool {
     )
 }
 
-fn project(refiner: &Refiner<'_, '_>, point: Point3) -> Option<(Point3, Vector3)> {
+fn project(refiner: &Refiner<'_, '_>, point: Point3) -> Option<(Point3, Option<Vector3>)> {
     project_with_initial_feet(refiner, point, InitialSupportFeet::default())
+}
+
+fn alternate_tangent_project(
+    refiner: &Refiner<'_, '_>,
+    start: Point3,
+    reach: f64,
+) -> Option<(Point3, Option<Vector3>)> {
+    let before = (*refiner.seeds.borrow(), *refiner.span_hints.borrow());
+    let restore = || {
+        *refiner.seeds.borrow_mut() = before.0;
+        *refiner.span_hints.borrow_mut() = before.1;
+    };
+    let Some([(first, n0), (point, n1)]) = cadmpeg_ir::eval::normal_pair::alternate_projection(
+        start,
+        MAX_ALTERNATING_STEPS,
+        Some(reach),
+        |second| NEWTON_STEP_TOLERANCE_MM.max(evaluate::rounding_scale(second)),
+        |side, point| Ok::<_, ()>(support_foot(refiner, side, refiner.supports[side], point)),
+    )
+    .ok()
+    .flatten() else {
+        restore();
+        return None;
+    };
+    if first.distance(point) > REFINED_CHORD_TOLERANCE_MM {
+        restore();
+        return None;
+    }
+    let pair = NormalPair::new([n0, n1]);
+    let tangent = (pair.cross().dot(pair.cross()) >= MIN_TRANSVERSALITY)
+        .then(|| pair.tangent())
+        .flatten();
+    Some((point, tangent))
 }
 
 fn project_with_initial_feet(
     refiner: &Refiner<'_, '_>,
     point: Point3,
     first_feet: InitialSupportFeet,
-) -> Option<(Point3, Vector3)> {
+) -> Option<(Point3, Option<Vector3>)> {
     for support in refiner.supports {
         if let Support::Track(blend, side) = support {
-            return blend.track_point(side, point);
+            return track_point(blend, side, point).map(|(found, tangent)| (found, Some(tangent)));
         }
     }
     let mut current = point;
@@ -770,7 +1020,14 @@ fn project_with_initial_feet(
             na.dot(a.vector_from(current)),
             nb.dot(b.vector_from(current)),
         ];
-        let next = current.translated(pair.least_step(gaps, MIN_TRANSVERSALITY)?, 1.0);
+        let Some(delta) = pair.least_step(gaps, MIN_TRANSVERSALITY) else {
+            let max_off = a.distance(current).max(b.distance(current));
+            if max_off <= REFINED_CHORD_TOLERANCE_MM {
+                return None;
+            }
+            return alternate_tangent_project(refiner, current, 2.0 * max_off);
+        };
+        let next = current.translated(delta, 1.0);
         if !(next.x.is_finite() && next.y.is_finite() && next.z.is_finite()) {
             return None;
         }
@@ -783,7 +1040,7 @@ fn project_with_initial_feet(
             {
                 return None;
             }
-            return Some((current, pair.tangent()?));
+            return Some((current, pair.tangent()));
         }
     }
     None
@@ -795,38 +1052,40 @@ fn support_foot(
     support: Support<'_, '_, '_>,
     point: Point3,
 ) -> Option<(Point3, Vector3)> {
-    match support {
-        Support::Analytic(surface) => {
-            if let Some(foot) = refiner.hoisted_feet[slot]
-                .as_ref()
-                .and_then(|hoisted| hoisted.foot(surface, point))
-            {
-                return Some(foot);
+    let surface_foot = |surface| {
+        if let Some(foot) = refiner.hoisted_feet[slot]
+            .as_ref()
+            .and_then(|hoisted| hoisted.foot(surface, point))
+        {
+            return Some(foot);
+        }
+        let seed = refiner.seeds.borrow()[slot];
+        let mut span_hint = refiner.span_hints.borrow()[slot];
+        let outcome = evaluate::nurbs_surface_foot_seeded_hinted(
+            refiner.ctx,
+            surface,
+            point,
+            seed,
+            &mut span_hint,
+            evaluate::CollapsedNormal::AlongFoot,
+        );
+        refiner.span_hints.borrow_mut()[slot] = span_hint;
+        match outcome {
+            Ok(Some((foot, normal, uv))) => {
+                refiner.seeds.borrow_mut()[slot] = Some(uv);
+                Some((foot, normal))
             }
-            let seed = refiner.seeds.borrow()[slot];
-            let mut span_hint = refiner.span_hints.borrow()[slot];
-            let outcome = evaluate::nurbs_surface_foot_seeded_hinted(
-                refiner.ctx,
-                surface,
-                point,
-                seed,
-                &mut span_hint,
-                evaluate::CollapsedNormal::AlongFoot,
-            );
-            refiner.span_hints.borrow_mut()[slot] = span_hint;
-            match outcome {
-                Ok(Some((foot, normal, uv))) => {
-                    refiner.seeds.borrow_mut()[slot] = Some(uv);
-                    Some((foot, normal))
-                }
-                Ok(None) => None,
-                Err(limit) => {
-                    refiner.refusal.borrow_mut().get_or_insert(limit);
-                    None
-                }
+            Ok(None) => None,
+            Err(limit) => {
+                refiner.refusal.borrow_mut().get_or_insert(limit);
+                None
             }
         }
-        Support::Pipe(blend) => blend.pipe_foot(point),
+    };
+    match support {
+        Support::Analytic(surface) => surface_foot(surface),
+        Support::Offset { base, distance } => offset_foot(base, surface_foot(base), distance),
+        Support::Pipe(blend) => pipe_foot(blend, point),
         Support::Track(..) => None,
     }
 }

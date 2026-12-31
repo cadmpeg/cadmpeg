@@ -201,13 +201,8 @@ fn directory_image(
         let at = base
             .checked_add(field)
             .ok_or_else(|| CodecError::malformed("ZIP probe offset overflows"))?;
-        let stop = at
-            .checked_add(value.len())
-            .ok_or_else(|| CodecError::malformed("ZIP probe offset overflows"))?;
-        if let Some(slot) = image.get_mut(at..stop) {
-            slot.copy_from_slice(value);
-        }
-        Ok(())
+        cadmpeg_core::bytes::overwrite(&mut image, at, value)
+            .map_err(|_| CodecError::malformed("ZIP probe field lies outside its directory image"))
     };
     put(
         end_record,

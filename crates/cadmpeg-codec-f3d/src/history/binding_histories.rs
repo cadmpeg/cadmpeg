@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::design::scope_histories::{HistoryDraft, ScopeHistories};
 use std::collections::hash_map::Entry;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -31,10 +32,10 @@ pub(super) fn previous_state(
 
 pub(super) fn scope_states(
     scope: &DesignParameterScope,
-    scope_histories: &std::collections::HashMap<String, String>,
+    bound: Option<&str>,
     lookup: &cadmpeg_f3d_native::history_records::states::StateLookup<'_>,
 ) -> Option<ScopeStates> {
-    let bound = match scope_histories.get(&scope.id) {
+    let bound = match bound {
         Some(name) => Some(lookup.named(name)?),
         None => None,
     };
@@ -524,7 +525,7 @@ pub(crate) struct RelatedHistoryInputs<'a> {
         &'a [cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup],
     pub(crate) recipes: &'a [cadmpeg_f3d_native::records::recipes::ConstructionRecipe],
     pub(crate) histories: &'a [AsmHistory],
-    pub(crate) scope_histories: &'a std::collections::HashMap<String, String>,
+    pub(crate) scope_histories: &'a HistoryDraft,
     pub(crate) lineage_scopes: &'a std::collections::HashSet<String>,
 }
 
@@ -820,7 +821,7 @@ pub(crate) struct PostRelatedHistoryInputs<'a> {
     pub(crate) recipes: &'a [cadmpeg_f3d_native::records::recipes::ConstructionRecipe],
     pub(crate) design_types: &'a [cadmpeg_f3d_native::records::entity_header::SegmentType],
     pub(crate) histories: &'a [AsmHistory],
-    pub(crate) scope_histories: &'a std::collections::HashMap<String, String>,
+    pub(crate) scope_histories: &'a HistoryDraft,
     pub(crate) model_blobs: &'a [String],
 }
 
@@ -1122,7 +1123,7 @@ pub(crate) struct TailHistoryInputs<'a> {
     pub(crate) entity_operands:
         &'a [cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionOperand],
     pub(crate) histories: &'a [AsmHistory],
-    pub(crate) scope_histories: &'a std::collections::HashMap<String, String>,
+    pub(crate) scope_histories: &'a ScopeHistories,
 }
 
 pub(crate) fn bind_tail_history_sweep(
@@ -1459,7 +1460,7 @@ mod tests {
         use cadmpeg_f3d_native::records::feature::scope::{
             DesignFeatureKind, DesignParameterScope,
         };
-        use std::collections::{BTreeSet, HashMap};
+        use std::collections::BTreeSet;
 
         let state_count = 72usize;
         let mut states = Vec::with_capacity(state_count);
@@ -1476,7 +1477,7 @@ mod tests {
         let history =
             crate::test_support::history::history("f3d:history".into(), 0, None, false, states);
         let histories = [history];
-        let scope_histories = HashMap::new();
+        let scope_histories = ScopeHistories::default();
         let archive = crate::test_support::zip_fixture::synthetic_f3d(false);
         crate::test_support::zip_fixture::with_scan(&archive, |scan| {
             let empty_roots = BTreeSet::new();
@@ -1515,7 +1516,7 @@ mod tests {
                             recipes: &[],
                             design_types: &[],
                             histories: &histories,
-                            scope_histories: &scope_histories,
+                            scope_histories: &HistoryDraft::default(),
                             model_blobs: &[],
                         },
                     )

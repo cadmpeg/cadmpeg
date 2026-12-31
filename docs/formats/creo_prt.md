@@ -1422,7 +1422,11 @@ A bounded rotation-matrix cylinder stores four parameter bounds in the order
 `u0`, `v0`, `u1`, `v1`, followed by two XYZ envelope corners. Both parameter
 intervals have increasing finite bounds. The ten scalars use the signed
 first-coordinate lane and the compact rotation scalar forms in §4.1. They also
-admit the surface-row tiny-magnitude literals of §2.3. `18` is zero, and `e4`,
+admit the surface-row tiny-magnitude literals of §2.3. Alternatively, the ten
+envelope scalars, the `e3`-separated twelve-slot `local_sys`, and the trailing
+radius may use the §9.1 `frame_scalar` lattice (with `0d` denoting `0.25` and
+`e4..e6` repeat runs, requiring at least one grouped-lattice token `19..4a` in
+the envelope). `18` is zero, and `e4`,
 `e5`, and `e6` repeat the preceding scalar one, two, and three times.
 Repetition carries across the four parameter bounds and across the six corner
 coordinates; each group must be complete.
@@ -5993,7 +5997,13 @@ feature-name entry establishes
 ownership for a section row, or for a datum-plane row when the stored name is
 `Datum Plane id <feature-id>`, `Bezugsebene ID <feature-id>`, or
 `DTM<decimal-ordinal>`. The exact `PRT_CSYS_DEF` name establishes ownership of
-a class-979 coordinate-system row. Numeric equality alone does not establish
+a class-979 coordinate-system row. A `FeatDefsDtm` row of table class 923, 926,
+or 931 (§8.13) establishes ownership of a row with the same feature identifier
+and the same class. An `ActEntity` group head (§8.13) establishes ownership of
+a class-979 row when its first entity has type 18, of a class-931 row when it
+has type 1, and of a class-926 row when it has type 11. A class-949 datum curve
+row owns what its sketch holds, so type 41, 1, or 11 establishes its ownership.
+Such a datum feature needs no stored name. Numeric equality alone does not establish
 ownership.
 
 Each `DEPDB_DATA` recipe row ends with its canonical `f7` recipe binding. Its
@@ -8659,7 +8669,10 @@ tolerance-zone symbols.
 
 `PTC_GTOL_1_TOL_STRING` stores the first segment's displayed value. One leading
 `e8` is a font marker. A leading `⌀` states a cylindrical or circular zone;
-`S⌀` states a spherical zone. The decimal magnitude follows. The suffix symbols
+`S⌀` states a spherical zone. The decimal magnitude follows. An optional
+dual-unit bracket ` [<value>]` immediately after the magnitude is accepted when
+its value matches the primary magnitude converted between millimetres and inches
+within half of its displayed decimal unit. The suffix symbols
 `Ⓜ`, `Ⓛ`, `Ⓕ`, `Ⓣ`, and U+E002 state maximum material, least material, free
 state, tangent plane, and statistical tolerance. `Ⓟ<length>` states a projected
 zone. `Ⓤ<length>` states profile displacement. After a material symbol,
@@ -8917,6 +8930,14 @@ definition names that feature and its operation names no section. A section
 that none of these places is the sketch of a feature without a name, in the
 unordered group `creo:model:sections#root`.
 
+A class-949 datum curve feature that its definition record makes the owner of
+exactly one section is a sketch feature of that section, where no other
+feature uses the section. It keeps its identity, its name, and its place in
+the timeline. Its parents, its other stored values, and its recipe are the
+options and settings of the sketch. A class-949 feature with no section, with
+more than one section, or with a section that another feature uses is a native
+operation of kind `creo:949` and charges `feature.datum-definition-unread`.
+
 A class-`1242` row whose identifier owns a positional `MdlRefInfo` list has
 model-feature identity even without materialized geometry or a stored name.
 Its leading identity can use the packed three-byte form. The row marks a
@@ -9117,8 +9138,18 @@ is not known (open item PP-4071). The decoder leaves such a result out and charg
 `name`, and integer `unit_type`. Kinds 0, 1, and 2 identify length, mass, and time.
 The first row labels its fields. Later rows use field references and field
 successors. `p_unit_info` follows the array. The unit name states the unit;
-the stored factor is not used. An unknown name charges
+the stored factor is not used. Recognized time unit names are `SECS` and `HOURS`.
+An unknown name charges
 `metadata.unit-unresolved`. No scale is selected from an unknown name.
+
+In legacy ASCII files whose `BasicText` section carries the `@Sld_BasicText`
+object tree instead of the binary field-linked stream, the decoder reads the
+same fields from the parsed persistence tree. In `assem_mass_prop_ptr`,
+`mass_prop_ptr`, and `p_calc_obj_mp`, a revision value of `-1` is the unset
+sentinel; any other revision or any nonzero measure states a calculated result.
+When `p_unit_info` is absent from a legacy ASCII `Sld_BasicText` record, a
+`unit_arr` with kinds `0` and `1` (length and mass) is complete and leaves the
+time unit unset.
 
 The reading of `init_dens = 1` as a set absolute density is an assumption. It
 requires `init_rel_dens = 0`, zero relative density, a positive finite density,
@@ -9208,6 +9239,135 @@ parameter that the tree of its own set names keeps its stored value, has an unre
 expression, and charges `metadata.record-unresolved`.
 
 Each reason charges one loss for a file, with the number of rows.
+
+### 8.13 Datum definition rows
+
+`FeatDefsDtm` contains the tables `feat_defs_923`, `feat_defs_926`, and
+`feat_defs_931`. A table opens with `e0 00 <name> 00 [f2] f8 <count> f7
+<class> fb e3`. The first plane row names `id`, `symbol_key`, `model_type`,
+`group_info_ptr`, `place_rec_ptr`, `local_sys`, `own_ref_id`, `orient`,
+`place_instruction_ptrs`, and `trf_arr`. The model type is 2. The instruction
+array declares its element class and attribute count. The transform array
+declares its element class. Subsequent rows use these classes. Named schema
+fields establish the classes
+and attribute count independently of the first plane's values. Each row is
+bounded before its values read. An unread row retains its feature ownership
+and reports `feature.datum-record-unread`; independent rows still read.
+Repeated tables and invalid counts report the same loss. Instruction boundaries
+found through an unread pick payload are an assumption and report
+`feature.datum-record-boundary-assumed` on that path only.
+
+A positional row stores its feature identifier, `f6 02`, its group reference,
+`[f1] [f7 <class>] e3`, twelve local-system scalars, an optional reference
+identifier, an orientation integer, and the instruction array. An instruction
+stores its type, scalar offset, dimension identifier, reference identifier,
+two geometry identifiers, two member numbers, attributes, and a pick array.
+The first geometry identifier names the parent. The second names the datum.
+Null identifiers use `f6`. Scalars use the frame scalar lane, with the
+additional constants `05` (the negative value adjacent to minus one toward
+zero), `0d` (one quarter), and `0e` (one half). Scalar repeats must fit the
+owning field. The `eb` form stores the first four big-endian IEEE bytes and
+supplies four trailing zero bytes.
+
+The first nine local-system scalars form a matrix whose columns are the x,
+y, and z axes. The last three scalars are the origin. Transform type 11
+repeats a plane frame. The two copies must agree. The frame must be finite,
+unit, orthogonal, and right-handed. Types 98 and 535 require a different
+placement rule.
+
+Types 513, 514, and 515 define the principal YZ, XZ, and XY planes. Their
+frames use cyclic permutations of the model axes and origin zero. Type 503
+places a plane at its signed scalar distance along its parent's normal and
+keeps its parent's axes. Type 509 places a plane on its parent with its
+normal multiplied by the scalar sign. Type 510 aligns the plane's y axis
+with a second parent's signed normal. Type 511 aligns its x axis instead.
+The origin is the second parent's origin projected onto the first plane.
+
+A construction states these relations only when the complete result agrees
+with the stored frame. A complete construction-geometry placement takes
+precedence over a conflicting definition frame. A disagreement retains that
+stored place, replaces construction inputs with one unread input, and reports
+`feature.datum-sources-differ`. A parent
+must be a unique earlier datum with a valid frame and an unambiguous geometry
+identifier. Its feature must project as a datum plane. Visible and hidden
+construction-geometry frames have the same precedence. A parent with
+conflicting construction geometry gives no live link. An identifier that also
+names a surface of another feature gives no live link.
+An unread relation or parent reports
+`feature.datum-definition-unread`. Stored distances remain literal values;
+parameter bindings require a separate dimension association. An instruction
+with a dimension identifier keeps its construction unread until that
+association is read. An instruction with a nonnull reference identifier
+requires a qualified-reference rule and also remains unread.
+
+A `feat_defs_926` row defines a datum axis. Its z column gives the signed
+axis direction. Transform type 8 repeats its frame. Type 703 places the
+axis in a parent plane. Both its origin and its direction must satisfy the
+plane equation, and its scalar offset must be zero. Type 702 places it on a parent cylinder axis. The lines
+must agree in direction up to sign and have zero radial separation. Its scalar
+offset must be zero. The
+result direction remains the stored z column. All instructions must name the
+same output geometry identifier. A complete axis construction
+uses one type-702 input or two type-703 inputs on distinct nonparallel planes.
+One incidence plane leaves the direction and in-plane position underdefined.
+A missing or conflicting
+parent leaves the construction unread and retains the stored line.
+
+A `feat_defs_931` row stores points in instruction groups of five:
+801, 48, 48, 803, 803. A type-7 transform with index `i` stores point `i`
+in its origin. The row frame repeats the last point transform. Transform
+arrays can retain trailing transforms of removed points; the instruction
+count gives the active point count. Point positions transfer when the row
+and last transform agree. Type 801 names a support plane, type 48 stores a
+signed distance, and type 803 stores a support parameter. An unchecked
+support or parameter leaves the point construction unread with
+`feature.datum-definition-unread`.
+
+`ActEntity` stores `act_feat_ents`, one group for each feature with active
+entities. A group head stores `e2 <feature> <datum id> <revision>`. The datum
+identifier is `f6` for a group that holds no datum plane. The first entity of
+such a group is named or positional. The named form is `e0 00 entity_ptr(<kind>)
+00 e3 e0 01 id 00 <entity> e0 01 type 00 <type>`. The positional form is
+`[f7 <class>] e3 <entity> <type> e2`. Type 1 is a point, 11 a line, 18 a
+coordinate system, and 41 a composite curve. The first group of the array names
+its head fields.
+
+An `ActEntity` point group opens with `e2 <feature> f6 <integer> [f7 <class>]
+e3`. Each point stores its entity identifier, `01 e2 02`, an optional class,
+an integer, three position scalars, `f6 <feature> e3 21`, its name and NUL,
+`01 00 18 e5`, an optional class, and `<feature> 10 10 e2 10`. Rows continue
+with `[f1] [f7 <class>] e3`. The group ends at `f2` or `f4`. Its entity
+identifiers must match the feature's class-532 entity entries. Duplicate
+groups or identifiers leave the group unread. An independent complete group
+can supply positions when a definition table is unread. Disagreeing point
+sources retain the entity positions and report `feature.datum-sources-differ`.
+
+`ActEntity` names coordinate systems with `entity_ptr(coord_sys)`. The
+record stores `id`, type 18, `gen_info`, `color`, `sys_type`, `ref_csys_type`,
+`radius`, `local_sys`, `length`, `disp_flags`, and `feat_id`. A complete
+`local_sys` has the shape `f9 04 03` and exactly twelve scalars. `feat_id`
+identifies the coordinate-system step independently of its displayed name.
+A positional record follows a group head as `[f7 <class>] e3 <id> 12 e2
+<color> <sys_type> <ref_csys_type> <radius> <local_sys> <length> <disp_flags>
+<feat_id>`. `f1` and `f7 <class>` can precede each of the first three fields.
+Its `feat_id` must equal the feature of the group head.
+The first three triples are read as axes and the last as origin. This axis
+order is an assumption when transposition changes the matrix; that path
+reports `feature.coordinate-system-axes-assumed`. A nonunit, nonorthogonal,
+left-handed, or incomplete entity frame is unread. A single unread entity
+frame permits an independent complete definition frame. Duplicate entity
+records state no frame. A unique entity frame takes precedence over a
+conflicting feature-definition frame and reports `feature.datum-sources-differ`.
+When no complete unique entity frame is present and at most one entity
+record is present, an already resolved definition frame remains placed under
+its definition's frame rule.
+Translation and rotation inputs remain unread with
+`feature.datum-definition-unread` until their parent references are read.
+
+A placed datum uses the model length unit. If that unit is unread, the
+millimetre scale is an assumption with `geometry.length-unit-assumed`.
+Unplaced datums use no inferred length scale. Coverage counts and unplaced
+losses use the projected datum value.
 
 ## 9. Assembly component table
 

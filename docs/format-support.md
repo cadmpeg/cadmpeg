@@ -114,6 +114,7 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | C3D Labs Geometric Kernel `.c3d`                              | L0    |
 | TopSolid (`.TopPrt`, `.TopAsm`, and `.top`)                   | L0    |
 | MuJoCo MJCF `.xml` and `.mjcf`                                | L0    |
+| URDF `.urdf`                                                  | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -1523,12 +1524,12 @@ See [`formats/dwf.md`](formats/dwf.md) and [`formats/dwf-open-items.md`](formats
 
 <!-- /generated: dialects idf -->
 
-Content detection separating `.HEADER`-framed IDF files from unrelated text formats, header metadata and unit scaling (`MM`, `THOU`, `TNM`), 2D outline/cutout/arc/circle profile lowering into CADIR v11 sketches, drilled-hole circle lowering, 3D component placement occurrences, library footprint lowering, and explicit losses establish L0 with partial design transfer. 3D B-rep solid extrusion synthesis from 2D outlines and heights, companion `.emn`+`.emp` multi-file library resolution, and real-file evaluation block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+Content detection separating `.HEADER`-framed IDF files from unrelated text formats, header metadata and unit scaling (`MM`, `THOU`, `TNM`), 2D outline/cutout/arc/circle profile lowering into CADIR sketches, drilled-hole circle lowering, 3D component placement occurrences, library footprint lowering, and explicit losses establish L0 with partial design transfer. 3D B-rep solid extrusion synthesis from 2D outlines and heights, companion `.emn`+`.emp` multi-file library resolution, and real-file evaluation block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
 
 ### Read profile
 
 - **Container and headers:** Detects `.HEADER` followed by `BOARD_FILE`, `PANEL_FILE`, or `LIBRARY_FILE` with a numeric version token (`2.0`, `3.0`, `4.0`, or recovered under `idf:unknown`), skipping optional UTF-8 BOM, blank lines, and `#` comments while rejecting binary and unrelated text formats. Extracts source system, timestamp, file version, board name, and linear units (`MM`, `THOU`, `TNM`) into `SourceMeta` attributes.
-- **Design and assembly (Partial):** Lowers `.BOARD_OUTLINE`, `.PANEL_OUTLINE`, `.OTHER_OUTLINE`, `.ROUTE_OUTLINE`, `.PLACE_OUTLINE`, `.ROUTE_KEEPOUT`, `.VIA_KEEPOUT`, `.PLACE_KEEPOUT`, `.PLACE_REGION`, and `.ELECTRICAL`/`.MECHANICAL` multi-loop outlines (straight lines, signed included-angle circular arcs, and 360° full circles) into CADIR v11 planar `Sketch` records with explicit `SketchLoop::Boundary` loops in canonical millimeters. Lowers `.DRILLED_HOLES` as 2D circular sketch profiles and `.PLACEMENT` entries as `Occurrence` transforms (`TOP`/`BOTTOM`, Z offset, rotation, grounded/suppressed status) referencing external package `ProductDefinition`s. Emits explicit `idf/*` losses for pending 3D extrusion (`idf/body.extrusion-pending`), unmodeled ECAD rules (`idf/ecad.constraints-unmodeled`), hole ECAD attributes (`idf/holes.ecad-attributes-unmodeled`), unresolved external `.emp` libraries (`idf/library.external-unresolved`), notes (`idf/notes.decode-pending`), unknown sections (`idf/section.unknown`), unknown versions (`idf/header.unknown-version`), noncanonical syntax (`idf/container.noncanonical`), and scan caps (`idf/body.scan-capped`).
+- **Design and assembly (Partial):** Lowers `.BOARD_OUTLINE`, `.PANEL_OUTLINE`, `.OTHER_OUTLINE`, `.ROUTE_OUTLINE`, `.PLACE_OUTLINE`, `.ROUTE_KEEPOUT`, `.VIA_KEEPOUT`, `.PLACE_KEEPOUT`, `.PLACE_REGION`, and `.ELECTRICAL`/`.MECHANICAL` multi-loop outlines (straight lines, signed included-angle circular arcs, and 360° full circles) into CADIR planar `Sketch` records with explicit `SketchLoop::Boundary` loops in canonical millimeters. Lowers `.DRILLED_HOLES` as 2D circular sketch profiles and `.PLACEMENT` entries as `Occurrence` transforms (`TOP`/`BOTTOM`, Z offset, rotation, grounded/suppressed status) referencing external package `ProductDefinition`s. Emits explicit `idf/*` losses for pending 3D extrusion (`idf/body.extrusion-pending`), unmodeled ECAD rules (`idf/ecad.constraints-unmodeled`), hole ECAD attributes (`idf/holes.ecad-attributes-unmodeled`), unresolved external `.emp` libraries (`idf/library.external-unresolved`), notes (`idf/notes.decode-pending`), unknown sections (`idf/section.unknown`), unknown versions (`idf/header.unknown-version`), noncanonical syntax (`idf/container.noncanonical`), and scan caps (`idf/body.scan-capped`).
 - **Write:** None.
 
 See [`formats/idf.md`](formats/idf.md) and [`formats/idf-open-items.md`](formats/idf-open-items.md).
@@ -1557,7 +1558,7 @@ Content detection, flat container inspection, bounded header/unit/transaction pa
 
 - **Container and detection:** Detects `<EDMDDataSet>` XML documents with optional BOM, prologue, and namespace prefixes (`foundation:EDMDDataSet`, default `http://www.prostep.org/EDMD`) while rejecting foreign XML (`3DXML`, `QIF`, `SVG`, `STEP XML`, `ifcXML`) and binary archives.
 - **Header and transactions:** Extracts creator metadata, timestamps, schema version (`idx:v2`, `idx:v3`, `idx:v4`, `idx:v4.5`, or recovered `idx:unknown`), `<GlobalUnitLength>` (`UNIT_MM`, `UNIT_INCH`, `UNIT_MIL`, `UNIT_CM`, `UNIT_M`, `UNIT_UM`, `UNIT_FOOT`), and `<ProcessInstruction>` (`SendInformation`, `SendChanges`, `RequestForInformation`), reporting explicit losses for assumed/unknown units and unmodeled incremental change-negotiation semantics.
-- **Geometry and structure:** Lowers `EDMDItem` assemblies and single parts, `EDMDItemInstance` 2D/3D placements, `EDMDShapeElement` profiles, and `EDMDCurveSet2d` closed/open contours into CADIR v11 product definitions, occurrences, extruded B-rep solids, wire bodies, and `SourceAttribute` records, emitting explicit losses for subtractive cutout booleans, keepout DRC rules, external 3D models, unsupported curves, and degenerate inputs.
+- **Geometry and structure:** Lowers `EDMDItem` assemblies and single parts, `EDMDItemInstance` 2D/3D placements, `EDMDShapeElement` profiles, and `EDMDCurveSet2d` closed/open contours into CADIR product definitions, occurrences, extruded B-rep solids, wire bodies, and `SourceAttribute` records, emitting explicit losses for subtractive cutout booleans, keepout DRC rules, external 3D models, unsupported curves, and degenerate inputs.
 - **Write:** None.
 
 See [`formats/idx.md`](formats/idx.md) and [`formats/idx-open-items.md`](formats/idx-open-items.md).
@@ -1862,12 +1863,12 @@ See [`formats/ckd.md`](formats/ckd.md) and [`formats/ckd-open-items.md`](formats
 
 <!-- /generated: dialects kompas -->
 
-Content detection and strict ZIP/OLE2 cross-CAD disambiguation, `MetaInfo`/`MetaProductInfo` XML and OLE2 property-set/header metadata extraction, external assembly/drawing reference projection into CADIR v11, embedded C3D/model/sheet/preview stream classification, and explicit typed `kompas/*` losses establish L0. Opaque C3D B-rep geometry, parametric feature trees, sketches, and 2D drawing views and annotations block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+Content detection and strict ZIP/OLE2 cross-CAD disambiguation, `MetaInfo`/`MetaProductInfo` XML and OLE2 property-set/header metadata extraction, external assembly/drawing reference projection into CADIR, embedded C3D/model/sheet/preview stream classification, and explicit typed `kompas/*` losses establish L0. Opaque C3D B-rep geometry, parametric feature trees, sketches, and 2D drawing views and annotations block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
 
 ### Read profile
 
 - **Container and detection:** Detects modern KOMPAS-3D v17+ ZIP archives via `MetaProductInfo` / `MetaInfo` manifests (`is_package`, `is_package_member`, `detect`, `detect_whole`) while strictly rejecting DWF/DWFx, 3DXML, F3D, FCStd, SCDOC, Shapr3D, PVZ, OOXML, 3MF, STEPZ, IFCZip, and generic ZIPs; detects legacy KOMPAS-3D OLE2 CFBF containers via `FileHeader`/`MetaInfo`/`MetaProductInfo`/`Kompas*` markers while rejecting SolidWorks, Inventor, Alibre, IronCAD, Solid Edge, Revit, Navisworks, DGN v8, Microsoft Office, and generic OLE2 containers. Refuses unmatched inputs (`kompas:unknown`) with `WrongFormat`.
-- **Metadata, references, and losses:** Extracts UTF-8/UTF-16 XML `MetaInfo`/`MetaProductInfo` and OLE2 `\x05SummaryInformation`/`\x05DocumentSummaryInformation`/`FileHeader` metadata (title, designation, author, organization, material, mass, density, KOMPAS version, sheets, and external `.m3d`/`.a3d`/`.cdw` references) into validated CADIR v11 `SourceMeta`, external `ProductDefinition` records, and drawing sheet stubs, and reports explicit pending losses (`kompas/c3d-geometry.decode-pending`, `kompas/feature-tree.decode-pending`, `kompas/sketches.decode-pending`, `kompas/drawing-views.decode-pending`, `kompas/drawing-annotations.decode-pending`, `kompas/references.external-unresolved`, `kompas/preview.decode-pending`).
+- **Metadata, references, and losses:** Extracts UTF-8/UTF-16 XML `MetaInfo`/`MetaProductInfo` and OLE2 `\x05SummaryInformation`/`\x05DocumentSummaryInformation`/`FileHeader` metadata (title, designation, author, organization, material, mass, density, KOMPAS version, sheets, and external `.m3d`/`.a3d`/`.cdw` references) into validated CADIR `SourceMeta`, external `ProductDefinition` records, and drawing sheet stubs, and reports explicit pending losses (`kompas/c3d-geometry.decode-pending`, `kompas/feature-tree.decode-pending`, `kompas/sketches.decode-pending`, `kompas/drawing-views.decode-pending`, `kompas/drawing-annotations.decode-pending`, `kompas/references.external-unresolved`, `kompas/preview.decode-pending`).
 - **Write:** None.
 
 See [`formats/kompas.md`](formats/kompas.md) and [`formats/kompas-open-items.md`](formats/kompas-open-items.md).
@@ -1947,6 +1948,30 @@ Content detection, the name of a model, and the counts of its elements establish
 - **Write:** Writes a [link model](simulation.md#link-models) of an assembly as one file with its meshes. Each part that moves is a body with its joints, mass, and geometry. Couplings, closed loops, drives, and contact filters are written.
 
 See [`formats/mjcf.md`](formats/mjcf.md) and [`formats/mjcf-open-items.md`](formats/mjcf-open-items.md).
+
+## URDF `.urdf`
+
+**Container and kernel:** The XML robot model format of ROS. A model is a tree of links with joints, masses, and geometry, has its meshes in files of their own, and has no exact geometry.
+
+<!-- generated: dialects urdf -->
+
+**Ladder: L0.**
+
+| Dialect        | Read     | Write   |
+| -------------- | -------- | ------- |
+| `urdf:xml`     | detected | emitted |
+| `urdf:unknown` | refused  | none    |
+
+<!-- /generated: dialects urdf -->
+
+Content detection, the name of a model, and the counts of its elements establish L0. Links, joints, and geometry are not read. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and detection:** Detects a first element `<robot>` after an optional byte order mark, declarations, and comments. Reports `urdf/model.decode-pending`.
+- **Write:** Writes a [link model](simulation.md#link-models) of an assembly as one file and one STL file for each mesh. Each part that moves is a link with its joint, mass, and geometry. A coupling is a `mimic`. Closed loops, motors, springs, and friction are left out and reported.
+
+See [`formats/urdf.md`](formats/urdf.md) and [`formats/urdf-open-items.md`](formats/urdf-open-items.md).
 
 ## Maintaining these profiles
 

@@ -114,16 +114,13 @@ pub(crate) fn utf16_text(
 /// A u32-counted UTF-16LE text. The count is the number of code units, and a
 /// trailing NUL unit stays in the text.
 pub(crate) fn counted_utf16_text(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     view: &mut View<'_>,
     field: &'static str,
-    operation: &'static str,
+    _operation: &'static str,
 ) -> Result<String, CodecError> {
-    let count = u32(view, field)?;
-    let count = view
-        .counted(u64::from(count), 2)
-        .ok_or_else(|| CodecError::malformed(format_args!("{field} count exceeds its payload")))?;
-    utf16_text(ctx, view, count.get(), field, operation)
+    cadmpeg_core::decode::utf16le_counted(view)
+        .map_err(|err| CodecError::malformed(format_args!("{field}: {err}")))
 }
 
 pub(crate) fn take_child<'a>(

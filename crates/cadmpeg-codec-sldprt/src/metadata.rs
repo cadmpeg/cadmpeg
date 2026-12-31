@@ -23,7 +23,7 @@ use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::AttributeId;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::unknown::part::{DecodeParts as _, GivenUpPart, Part};
+use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::Exactness;
 
 use crate::layout::{
@@ -185,20 +185,15 @@ fn give_up_carrier(
     error: CodecError,
     given_up: &mut Vec<GivenUpPart>,
 ) -> Result<(), CodecError> {
-    let stream = owner.source_stream();
-    let part = Part::at(
-        "sldprt",
-        PROPERTY_CARRIER_PART,
-        0,
-        owner.stored_payload(),
-        [ArenaClass::Model],
-    )
-    .named(stream.as_str())
-    .in_stream(stream.clone())
-    .digest_only();
     let cause = cadmpeg_ir::unknown::part::Cause::Unreadable.of(&error);
-    given_up.push(ctx.give_up_part(part, cause, error)?);
-    Ok(())
+    owner.give_up_digest_part(
+        ctx,
+        PROPERTY_CARRIER_PART,
+        ArenaClass::Model,
+        cause,
+        error,
+        given_up,
+    )
 }
 
 fn canonical_decimal(text: &str) -> Option<u32> {
@@ -340,16 +335,7 @@ fn scan_vectors(
         all_lengths,
     } = *scan;
     let payload = section.payload();
-    let finder = memchr::memmem::Finder::new(token);
-    let mut cursor = 0;
-    while let Some(rel) = finder.find(&payload[cursor..]) {
-        let Some(offset) = cursor.checked_add(rel) else {
-            break;
-        };
-        let Some(next_cursor) = offset.checked_add(1) else {
-            break;
-        };
-        cursor = next_cursor;
+    for offset in crate::word::matching_offsets(payload, token, 0..payload.len(), |_| true) {
         let Some(start) = offset
             .checked_add(token.len())
             .and_then(|end| end.checked_add(skip))

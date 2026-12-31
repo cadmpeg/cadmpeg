@@ -16,8 +16,8 @@ use super::endpoints::{
 };
 use super::grid::{native_cell, QUANTUM};
 use super::markers::{
-    compact_legacy_marker_body, finite_coordinate_pair, has_prefix, marker_head,
-    marker_native_code, sketch_marker_follows, sketch_marker_prefix_at,
+    compact_legacy_marker_body, has_prefix, marker_head, marker_native_code, sketch_marker_follows,
+    sketch_marker_prefix_at,
 };
 use super::reference_geometry::reference_plane_frame_key;
 use super::relation_loci::same_dimension_length;
@@ -387,12 +387,11 @@ pub(super) fn compact_bounded_curve_tangent(payload: &[u8], offset: usize) -> Op
             .zip(base.checked_add(end))
             .and_then(|(s, e)| payload.get(s..e))
     };
-    if !sketch_marker_prefix_at(payload, detail)
+    if !super::markers::has_sketch_marker_head(payload, detail)
         || slice(detail, 5, 13) != Some(&[0xff, 0xff, 0xff, 0xff, 0x04, 0x00, 0xff, 0xff])
-        || slice(detail, 13, 17) != Some(&[0x00, 0x00, 0x80, 0xbf])
         || slice(detail, 23, 27) != slice(offset, 23, 27)
         || marker_profile_curve_role(payload, detail) != Some(2)
-        || slice(detail, 31, 35) != Some(&[0x00, 0x00, 0x80, 0xbf])
+        || slice(detail, 31, 35) != Some(&super::markers::NEG_ONE_F32)
         || slice(detail, 35, 39) != Some(&[0x00, 0x00, 0x0c, 0x00])
         || View::f64_le_at(payload, detail.checked_add(48)?)? != 1.0
     {
@@ -562,7 +561,7 @@ pub(super) fn resolve_slot_marker_arcs(
             curves.push(*marker);
         }
     }
-    curves.sort_unstable_by_key(|left| left.offset());
+    super::endpoints::sort_markers_by_position(&mut curves);
     if curves.len() != 4 {
         return;
     }
@@ -590,7 +589,7 @@ pub(super) fn resolve_slot_marker_arcs(
             points.push(*marker);
         }
     }
-    points.sort_unstable_by_key(|left| left.offset());
+    super::endpoints::sort_markers_by_position(&mut points);
     let [Some(first_center), Some(second_center)] =
         center_indices.map(|index| points.get(index).map(|point| point.id()))
     else {
@@ -1620,7 +1619,7 @@ pub(super) fn indexed_rectangle_from_line_cycle(
 
     let mut roster = Vec::new();
     roster.extend_from_slice(markers);
-    roster.sort_unstable_by_key(|left| left.offset());
+    super::endpoints::sort_markers_by_position(&mut roster);
     let mut records = Vec::new();
     for marker in markers {
         let record = (|| {
@@ -1972,10 +1971,10 @@ pub(super) fn legacy_extended_rectangle_diagonal_endpoint(
     if marker.kind() != SketchInputKind::LineOrCircle
         || !marker_head(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
         || CurveHead::at(payload, offset) != Some(CurveHead(2, Locus::Profile, 1, 0, 0x04))
-        || slice(56, 58) != Some(&[0x1e, 0x00])
     {
         return None;
     }
+    let point = super::markers::tagged_point_body(payload, offset, false)?;
     let (first, second, tail_valid) = if slice(74, 78) == Some(&[0x00, 0x00, 0x03, 0x00]) {
         let identity_end = slice(100, 136) == Some(&[0; 36])
             && slice(136, 140) == Some(&1u32.to_le_bytes())
@@ -2008,7 +2007,7 @@ pub(super) fn legacy_extended_rectangle_diagonal_endpoint(
     {
         return None;
     }
-    finite_coordinate_pair(payload, offset.checked_add(58)?)
+    Some(point)
 }
 
 pub(super) fn unique_dimensioned_rectangle_markers<'a>(

@@ -1039,6 +1039,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-urdf"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-check",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-measure",
+ "cadmpeg-mechanism",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "roxmltree",
+]
+
+[[package]]
 name = "cadmpeg-codec-usd"
 version = "0.7.19"
 dependencies = [
@@ -1355,6 +1369,7 @@ dependencies = [
  "cadmpeg-codec-svg",
  "cadmpeg-codec-topsolid",
  "cadmpeg-codec-u3d",
+ "cadmpeg-codec-urdf",
  "cadmpeg-codec-usd",
  "cadmpeg-codec-vda",
  "cadmpeg-codec-vwx",

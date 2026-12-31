@@ -500,10 +500,10 @@ impl Inputs<'_> {
                     .strip_prefix('M')
                     .is_some_and(|size| size.starts_with(|digit: char| digit.is_ascii_digit())) =>
             {
-                Some(StandardSize {
-                    size: make::text(designation).map(Dimension::Literal),
-                    ..StandardSize::new(make::text("metric")?)
-                })
+                Some(StandardSize::sized(
+                    make::text("metric")?,
+                    make::text(designation),
+                ))
             }
             Some(designation) => {
                 if let (Some(name), Some(value)) = (

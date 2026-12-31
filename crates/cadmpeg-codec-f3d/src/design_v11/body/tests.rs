@@ -303,7 +303,7 @@ impl Document {
     }
 
     /// The same document as a member of an archive, whose features state no
-    /// component.
+    /// component. [`Self::stating_component`] states it.
     pub(in crate::design_v11) fn in_archive(mut self) -> Self {
         let records = &mut self.records;
         let ids = records
@@ -339,6 +339,12 @@ impl Document {
         }
         self.member = true;
         self.member_owner = self.component.take();
+        self
+    }
+
+    /// The same member with its model owner as the stated component.
+    pub(in crate::design_v11) fn stating_component(mut self) -> Self {
+        self.component = self.member_owner.clone();
         self
     }
 
@@ -1028,8 +1034,11 @@ pub(in crate::design_v11) fn circular_with(
         axis_entity: None,
         axis_separator_flag_offset: separator.then_some(0),
         symmetric: symmetric.map(|value| Located { value, offset: 0 }),
+        compute_option: suppressed.is_some().then_some(Located {
+            value: 1,
+            offset: 0,
+        }),
         suppressed: suppressed.map(|value| Located { value, offset: 0 }),
-        compute_option: None,
         seed_kind: None,
         count: std::num::NonZeroU32::new(count).unwrap(),
         count_record_index: 11,

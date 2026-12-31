@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The points at which an Extrude ends.
 
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_ir::ids::VertexId;
 
 use super::loft_sections::cube_topology_with_slots;
@@ -90,7 +91,7 @@ fn resolved_end(limit: &str, slot: Option<i64>) -> (serde_json::Value, Vec<Strin
         &records,
         &definition,
         &Inputs {
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             body_tails: &[],
             bound_move_faces: &BTreeSet::new(),
         },

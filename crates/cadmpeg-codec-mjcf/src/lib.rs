@@ -1,17 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Writes [`cadmpeg_ir::CadIr`] assemblies as `MuJoCo` MJCF models.
+//! Reads and writes [`cadmpeg_ir::CadIr`] assemblies as `MuJoCo` MJCF models.
 //!
 //! [`MjcfCodec`] writes each part that moves as a body with its joints, mass,
-//! and geometry, from the link model of [`cadmpeg_mechanism::robot`]. It reads
-//! the identity and the element counts of a model, and no geometry.
+//! and geometry, from the link model of [`cadmpeg_mechanism::robot`]. Its
+//! reader lowers `<compiler>`, `<option>`, `<default>` classes, `<asset>`
+//! materials and inline meshes, `<worldbody>` body trees, `<inertial>` mass
+//! properties (and `inertiafromgeom` derivation from primitive and closed
+//! inline mesh geoms), `<geom>` primitives and inline meshes, `<joint>` /
+//! `<freejoint>` motion joints, `<equality><joint>` linear couplings,
+//! `<equality><weld>` / `<equality><connect>` closed-loop constraints,
+//! `<camera>` saved views, `<site>` datum frames, `<tendon><fixed>`,
+//! `<contact><exclude>` / `<pair>`, `<sensor>` metadata, and `<actuator>`
+//! drives into neutral CADIR millimetres, kilograms, seconds, and radians.
 //!
 //! <!-- generated: capability mjcf -->
 //! Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#mujoco-mjcf-xml-and-mjcf)).
 //! <!-- /generated: capability mjcf -->
 
+mod cameras_sites;
 mod decode;
 mod dialect;
+mod ids;
+mod inertia;
 mod loss;
+mod math;
+mod parse;
 mod writer;
 
 use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth, NativeDemand, View};
@@ -24,12 +37,27 @@ use cadmpeg_ir::codec::write::{
 use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded};
 use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::ContainerSummary;
+use cadmpeg_mechanism::model_file::ModelFormat;
 
 const TARGETS: &[TargetDescriptor] = &[TargetDescriptor {
     id: dialect::registry_ids::MJCF_XML,
     aliases: &["xml"],
 }];
+
+const MODEL: ModelFormat = ModelFormat {
+    id: dialect::registry_ids::FORMAT,
+    title: "MJCF",
+    root: "mujoco",
+    name: "model",
+    counted: &["body", "joint", "geom", "mesh", "actuator"],
+};
+
+fn pending() -> LossNote {
+    loss::MjcfLossCode::ModelDecodePending
+        .note("the bodies, joints, and geometry of the MJCF model are not read")
+}
 
 /// Codec for `MuJoCo` MJCF models.
 #[derive(Debug, Default, Clone, Copy)]
@@ -43,7 +71,7 @@ impl CodecBackend for MjcfCodec {
         _ctx: &DecodeContext<'_>,
         prefix: View<'_>,
     ) -> Result<Confidence, CodecError> {
-        Ok(decode::detect(prefix.window()))
+        Ok(MODEL.detect(prefix.window()))
     }
 
     fn inspect_impl(
@@ -51,7 +79,7 @@ impl CodecBackend for MjcfCodec {
         ctx: &DecodeContext<'_>,
         root: View<'_>,
     ) -> Result<ContainerSummary, CodecError> {
-        decode::inspect(ctx, root)
+        MODEL.inspect(ctx, root, dialect::layers(), pending())
     }
 
     fn decode_impl(
@@ -82,9 +110,13 @@ impl EncoderBackend for MjcfCodec {
         input: EncodeInput<'_>,
         _target: ResolvedWrite<'_>,
     ) -> Result<ExportBody, CodecError> {
-        writer::plan(ctx, input.ir)
+        writer::plan(ctx, input.ir())
     }
 }
 
 #[cfg(test)]
 mod integration_tests;
+#[cfg(test)]
+mod reader_tests;
+#[cfg(test)]
+mod wave2_tests;

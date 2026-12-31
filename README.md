@@ -72,6 +72,7 @@ See the [CLI guide](crates/cadmpeg/README.md) for all subcommands and options.
 | [Creo](docs/format-support.md#creo-parametric-prt) `.prt` `.asm` `.drw`                        |   L1  |       ◐       |      ◐      |                |              |
 | [MJCF](docs/format-support.md#mujoco-mjcf-xml-and-mjcf) `.mjcf` `.xml`                         |   L0  |               |             |       ◐        |              |
 | [QIF](docs/format-support.md#quality-information-framework-qif) `.qif`                         |   L0  |               |             |       ◐        |              |
+| [URDF](docs/format-support.md#urdf-urdf) `.urdf`                                               |   L0  |               |             |       ◐        |              |
 | [IDF](docs/format-support.md#intermediate-data-format-emn-and-emp) `.emn` `.emp`               |   L0  |               |      ◐      |                |              |
 
 | Geometry formats                                                                                    | Level | Read geometry | Write geometry |
@@ -101,11 +102,11 @@ Container parsed (L0): [3DXML](docs/format-support.md#3dxml-3dxml), [ArchiCAD](d
  .CATPart ─┘                            └─  .step
 ```
 
-Every decoder emits CADIR v11 as flat, typed entity arenas linked by persistent IDs, paired with a source-fidelity sidecar for provenance and retained native records. Each writer lowers that model into its target format, so codecs compose through one IR instead of pairwise converters.
+Every decoder emits CADIR v12 as flat, typed entity arenas linked by persistent IDs, paired with a source-fidelity sidecar for provenance and retained native records. Each writer lowers that model into its target format, so codecs compose through one IR instead of pairwise converters.
 
 cadmpeg embeds no solid-modeling kernel. Native CAD files store evaluated B-rep geometry alongside their design history, which `measure`, `diff --geometry`, and geometry writers read directly. Parametric writers lower construction steps and symbolic topological references into the target format so the target CAD engine rebuilds the solid on open. When a feature has no native equivalent, lowering freezes only the required dependency boundary and records the cut in the export report.
 
-Run `cadmpeg dump` to emit canonical CADIR JSON. See [docs/architecture.md](docs/architecture.md) and the [CADIR v11 specification](docs/cadir-v11.md).
+Run `cadmpeg dump` to emit canonical CADIR JSON. See [docs/architecture.md](docs/architecture.md) and the [CADIR v12 specification](docs/cadir-v11.md).
 
 ## Library
 

@@ -5,7 +5,7 @@ use super::projection;
 use super::{block_inventory, closed_square_inventory, real};
 use crate::pmdc::PmDcReferenceList;
 use crate::sketch::project;
-use crate::sketch::{degenerate_line, PmDcSketchEntityKind, SketchInventory};
+use crate::sketch::{line_degeneracy, LineDegeneracy, PmDcSketchEntityKind, SketchInventory};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 const FIRST_SIDE: &str = "inventor:pmdc:sketch-entity#segment-7";
@@ -68,24 +68,30 @@ fn endpoints_that_differ_by_rounding_are_one_position() {
             Some([real(x), real(base)])
         }
     };
-    assert!(degenerate_line(line, rounded(4.0)));
-    assert!(crate::sketch::rounded_degenerate_line(line, rounded(4.0)));
-    assert!(degenerate_line(line, rounded(0.0)));
-    assert!(!crate::sketch::rounded_degenerate_line(line, rounded(0.0)));
-    assert!(!crate::sketch::rounded_degenerate_line(line, rounded(8.0)));
+    assert_eq!(
+        line_degeneracy(line, rounded(4.0)),
+        Some(LineDegeneracy::Rounded)
+    );
+    assert_eq!(
+        line_degeneracy(line, rounded(0.0)),
+        Some(LineDegeneracy::Exact)
+    );
+    assert_eq!(line_degeneracy(line, rounded(8.0)), None);
     let note = crate::sketch::rounded_line_loss(2).expect("note");
     assert_eq!(
         note.code.local_code(),
         "sketch.line-endpoints-rounding-assumed"
     );
     assert!(crate::sketch::rounded_line_loss(0).is_none());
-    assert!(!degenerate_line(line, rounded(8.0)));
-    assert!(!degenerate_line(line, |_, reference| {
-        Some([
-            real(if reference == first { 0.0 } else { 1e-300 }),
-            real(0.0),
-        ])
-    }));
+    assert_eq!(
+        line_degeneracy(line, |_, reference| {
+            Some([
+                real(if reference == first { 0.0 } else { 1e-300 }),
+                real(0.0),
+            ])
+        }),
+        None
+    );
 }
 
 #[test]

@@ -158,11 +158,13 @@ fn decodes_metadata_assets_analytic_curves_and_pending_losses() {
         .losses
         .iter()
         .any(|l| SlvsLossCode::CurvePending.matches(l)));
-    assert!(report
+    assert!(!report
         .report()
         .losses
         .iter()
         .any(|l| SlvsLossCode::StylePending.matches(l)));
+    assert_eq!(report.ir().model.appearances.len(), 1);
+    assert_eq!(report.ir().model.presentation_layers.len(), 1);
 
     let validation =
         cadmpeg_check::validate::validate_neutral(report.ir()).expect("validate neutral");

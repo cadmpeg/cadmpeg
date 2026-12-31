@@ -6,7 +6,7 @@
 use cadmpeg_container::compound::CompoundSnapshot;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ParseError, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::assets::{Asset, AssetContent, AssetData, AssetId};
+use cadmpeg_ir::assets::{bmp_preview_asset, Asset, AssetId};
 use cadmpeg_ir::CadIr;
 
 use crate::container::{self, Spare};
@@ -211,21 +211,28 @@ pub(crate) fn project_for(
     Ok(())
 }
 
-pub(crate) fn asset(bytes: &[u8]) -> Result<Asset, CodecError> {
-    Asset::try_new(
+pub(crate) fn bmp_asset(
+    key: cadmpeg_ir::ids::IdentityKey,
+    name: &str,
+    bytes: Vec<u8>,
+) -> Result<Asset, CodecError> {
+    bmp_preview_asset(
         AssetId::compose(
             &cadmpeg_ir::identity_namespace!("ironcad", "document", "asset"),
-            cadmpeg_ir::identity_key!("preview"),
+            key,
         ),
-        Some("document preview".into()),
-        Some("image/bmp".into()),
-        AssetContent::Embedded {
-            data: AssetData::new(bytes.to_vec())
-                .ok_or_else(|| CodecError::Malformed("asset data must not be empty".into()))?,
-        },
-        None,
+        name,
+        bytes,
     )
     .map_err(CodecError::Malformed)
+}
+
+pub(crate) fn asset(bytes: &[u8]) -> Result<Asset, CodecError> {
+    bmp_asset(
+        cadmpeg_ir::identity_key!("preview"),
+        "document preview",
+        bytes.to_vec(),
+    )
 }
 
 #[cfg(test)]

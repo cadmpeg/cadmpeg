@@ -4,7 +4,6 @@ use crate::design::features::Feature;
 use crate::design::sketches::{Sketch, SpatialSketch};
 use crate::loss::F3dLossCode;
 use crate::record_ids::{neutral_sketch_id, neutral_spatial_sketch_id};
-use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
 use cadmpeg_ir::report::loss::LossNote;
@@ -15,13 +14,13 @@ pub(crate) fn exact_scope_placement<'a>(
     scope: &DesignParameterScope,
     placements: &'a [DesignSketchPlacement],
 ) -> Option<&'a DesignSketchPlacement> {
-    let stream = native_stream(&scope.id)?;
-    let mut matching = placements.iter().filter(|placement| {
-        native_stream(&placement.id) == Some(stream)
-            && placement.scope_record_index == Some(scope.record_index)
-    });
-    let placement = matching.next()?;
-    matching.next().is_none().then_some(placement)
+    let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)?;
+    cadmpeg_f3d_native::ids::sole_in_stream(
+        stream,
+        placements,
+        |placement| &placement.id,
+        |placement| placement.scope_record_index == Some(scope.record_index),
+    )
 }
 
 pub(crate) fn bind_sketch_names(

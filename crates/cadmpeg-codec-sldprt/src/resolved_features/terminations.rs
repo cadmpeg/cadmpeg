@@ -1734,9 +1734,9 @@ fn compact_extrusion_dimensioned_traversal_at(payload: &[u8], offset: usize) -> 
     };
     slice(26, 30) == Some(&[0; 4])
         && slice(30, 34) == Some(&[1, 0, 0, 1])
-        && slice(34, 44).is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
+        && slice(34, 44) == Some(&[0; 10])
         && slice(44, 48) == Some(&1u32.to_le_bytes())
-        && slice(48, 68).is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
+        && slice(48, 68) == Some(&[0; 20])
         && offset
             .checked_add(68_usize)
             .and_then(|child| compact_extrusion_dimension_child_at(payload, child))
@@ -1807,9 +1807,9 @@ fn compact_extrusion_traversal_body_from(payload: &[u8], start: usize) -> bool {
     let slice =
         |from: usize, to: usize| payload.get(start.checked_add(from)?..start.checked_add(to)?);
     slice(0, 4) == Some(&[1, 0, 0, 1])
-        && slice(4, 60).is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
+        && slice(4, 60) == Some(&[0; 56])
         && slice(60, 64).is_some_and(|word| word == [0, 0, 1, 0] || word == [1, 0, 0, 0])
-        && slice(64, 70).is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
+        && slice(64, 70) == Some(&[0; 6])
         && start
             .checked_add(70_usize)
             .is_some_and(|follow| compact_extrusion_traversal_follow_on_at(payload, follow))
@@ -1996,9 +1996,13 @@ fn after_end(vote: &Termination, lane_key: &str, end: &WalkedEndSpec) -> bool {
     else {
         return false;
     };
-    let prefix = single_face_reference(lane_key, String::new());
-    let marker = reference.strip_prefix(&prefix);
-    marker.is_some_and(|marker| marker.parse::<usize>().is_ok_and(|at| at >= end.end))
+    scanned_marker(reference, lane_key).is_some_and(|at| at >= end.end)
+}
+
+/// The offset in its lane that a scanned face reference names.
+fn scanned_marker(reference: &str, lane_key: &str) -> Option<usize> {
+    let prefix = single_face_reference(lane_key, "");
+    reference.strip_prefix(&prefix)?.parse().ok()
 }
 
 fn walked_target(vote: &mut Termination, lane_key: &str, end: &WalkedEndSpec) {
@@ -2011,11 +2015,16 @@ fn walked_target(vote: &mut Termination, lane_key: &str, end: &WalkedEndSpec) {
             }),
             Termination::Face {
                 reference: FaceReference::Lane { reference, .. },
+                selection,
                 walked,
                 identity,
                 ..
             },
-        ) if *reference == single_face_reference(lane_key, *marker) => {
+        ) if *reference == single_face_reference(lane_key, *marker)
+            || (selection.is_none()
+                && scanned_marker(reference, lane_key)
+                    .is_some_and(|at| (end.header..*marker).contains(&at))) =>
+        {
             if foreign.is_some() {
                 *identity = format!("{foreign:?}:{list:?}");
             }
