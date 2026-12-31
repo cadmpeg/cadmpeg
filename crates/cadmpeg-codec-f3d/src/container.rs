@@ -1816,7 +1816,9 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                         None
                     }
                     Payload::Stored(bytes) => Some(bytes),
-                    Payload::Expanded(bytes) => Some(target_arena.alloc(bytes)),
+                    Payload::Expanded(bytes) | Payload::ExpandedSolved { bytes, .. } => {
+                        Some(target_arena.alloc(bytes))
+                    }
                     Payload::PooledMemberHistory(full) => {
                         let raw_key = crate::archive_pool::RawBufferKey::new(pool_scope, &name);
                         history_pool.cache_raw_bytes(raw_key, full);
@@ -1944,8 +1946,9 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                         deferred_breps.insert(name.clone(), checkpoint.clone());
                         None
                     }
-                    Payload::Expanded(bytes) => Some(buffers.design.alloc(bytes)),
-                    Payload::ExpandedSolved { bytes, .. } => Some(buffers.design.alloc(bytes)),
+                    Payload::Expanded(bytes) | Payload::ExpandedSolved { bytes, .. } => {
+                        Some(buffers.design.alloc(bytes))
+                    }
                     Payload::PooledMemberHistory(_) | Payload::PooledMemberHistoryResident => None,
                 };
                 Ok(retained(bytes)?)
