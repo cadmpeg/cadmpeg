@@ -234,7 +234,6 @@ fn revolved_sphere_without_edges_keeps_its_volume() {
 #[test]
 fn revolved_sphere_keeps_what_names_its_surface() {
     use cadmpeg_ir::design::dimension::Dimension;
-    use cadmpeg_ir::design::options::NativeOptions;
     use cadmpeg_ir::ids::PmiId;
     use cadmpeg_ir::pmi::{
         PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiQuantity, PmiTarget,

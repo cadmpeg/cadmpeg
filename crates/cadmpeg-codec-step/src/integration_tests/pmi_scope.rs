@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_ir::design::options::NativeOptions;
 use std::collections::BTreeSet;
 
 use cadmpeg_ir::ids::PmiId;

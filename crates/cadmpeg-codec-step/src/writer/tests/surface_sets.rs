@@ -357,7 +357,6 @@ fn a_sheet_of_curve_bounded_surfaces_round_trips_as_one_geometric_set() {
 }
 
 fn profile_on(target: cadmpeg_ir::pmi::PmiTarget) -> cadmpeg_ir::pmi::PmiAnnotation {
-    use cadmpeg_ir::design::options::NativeOptions;
     use cadmpeg_ir::ids::PmiId;
     use cadmpeg_ir::pmi::{
         GeometricToleranceKind, PmiAnnotation, PmiDefinition, PmiMagnitude, PmiQuantity, PmiValue,

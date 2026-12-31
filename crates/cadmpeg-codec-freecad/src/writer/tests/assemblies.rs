@@ -303,6 +303,7 @@ fn a_nested_override_moves_the_part_in_one_use_of_a_subassembly() {
         .push(part_definition(&definition("unit"), Vec::new()));
     place(&mut ir, "low", "top", "unit", translation(0.0, 100.0, 0.0));
     place(&mut ir, "box", "unit", "box", translation(1.0, 2.0, 3.0));
+    place(&mut ir, "pin", "unit", "pin", translation(40.0, 0.0, 0.0));
     let high = place(&mut ir, "high", "top", "unit", translation(0.0, 0.0, 200.0));
     high.overrides.push(NestedOverride {
         transform: Some(translation(-30.0, 0.0, 0.0)),
@@ -319,6 +320,8 @@ fn a_nested_override_moves_the_part_in_one_use_of_a_subassembly() {
         &[
             (cube_at(-30.0, 0.0, 200.0), SHOWN),
             (cube_at(1.0, 102.0, 3.0), SHOWN),
+            (cylinder_at(40.0, 0.0, 200.0), SHOWN),
+            (cylinder_at(40.0, 100.0, 0.0), SHOWN),
         ],
     );
 }
