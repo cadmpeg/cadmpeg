@@ -138,11 +138,10 @@ fn run(body: &[u8], view: &mut View<'_>, previous: Option<f64>) -> Option<(f64, 
         return Some((value, 1));
     }
     let value = match head {
-        0x00..=0x02 => {
-            let base = f64::from_bits(scalar::constant_bits(view.u8()?)?);
-            scalar::replace_constant_tail(base, view, usize::from(head).checked_add(1)?)
-                .filter(|value| value.is_finite())?
-        }
+        0x00..=0x02 => scalar::replaced_constant(head, view, |selector| {
+            scalar::constant_bits(selector).map(f64::from_bits)
+        })
+        .filter(|value| value.is_finite())?,
         0x19..=0x4a => scalar::decode_grouped_ieee_f64(head, view)?,
         0xe4..=0xe7 => {
             let at = view.position().checked_sub(1)?;
@@ -150,16 +149,14 @@ fn run(body: &[u8], view: &mut View<'_>, previous: Option<f64>) -> Option<(f64, 
             view.seek(end)?;
             return Some((previous?, count));
         }
-        _ => leading_bytes(&scalar::dict_head(head)?.to_be_bytes(), view.take(6)?)?,
+        _ => {
+            let at = view.position().checked_sub(1)?;
+            let (value, end) = scalar::ieee7_dict(body, at, scalar::dict_head(head)?)?;
+            view.seek(end)?;
+            value
+        }
     };
     Some((value, 1))
-}
-
-fn leading_bytes(lead: &[u8], tail: &[u8]) -> Option<f64> {
-    let mut image = [0; 8];
-    cadmpeg_core::bytes::overwrite(&mut image, 0, lead).ok()?;
-    cadmpeg_core::bytes::overwrite(&mut image, lead.len(), tail).ok()?;
-    View::f64_be_at(&image, 0)
 }
 
 #[cfg(test)]

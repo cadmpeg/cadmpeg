@@ -334,7 +334,7 @@ fn native_sketch_groups_require_unique_exact_ownership_atomically() {
             (None, None),
             &SketchSources {
                 point_uses: &[&point_use, &point_use],
-                point_groups: &[group],
+                point_groups: std::slice::from_ref(&group),
                 points: &[],
                 payload_scalars: &[],
                 fixed_points: &[],
@@ -348,6 +348,57 @@ fn native_sketch_groups_require_unique_exact_ownership_atomically() {
         assert_eq!(rejected_losses.len(), 1);
         assert_eq!(
             rejected_losses[0].code,
+            crate::loss::NxLossCode::SketchDesignUnprojected.kind()
+        );
+
+        let fixed_a = crate::native::features::FeatureSketchFixedPoint {
+            id: "nx:feature-history:fixed-point#a".to_string(),
+            operation_label: label.id.clone(),
+            named_record: "rec-a".to_string(),
+            name: "Point1".to_string(),
+            fixed_pair: "fp-a".to_string(),
+            values: [
+                cadmpeg_ir::scalar::FiniteReal::new(1.0).unwrap(),
+                cadmpeg_ir::scalar::FiniteReal::new(2.0).unwrap(),
+            ],
+            source_offset: 60,
+        };
+        let fixed_b = crate::native::features::FeatureSketchFixedPoint {
+            id: "nx:feature-history:fixed-point#b".to_string(),
+            operation_label: label.id.clone(),
+            named_record: "rec-b".to_string(),
+            name: "Point2".to_string(),
+            fixed_pair: "fp-b".to_string(),
+            values: [
+                cadmpeg_ir::scalar::FiniteReal::new(3.0).unwrap(),
+                cadmpeg_ir::scalar::FiniteReal::new(4.0).unwrap(),
+            ],
+            source_offset: 70,
+        };
+        let mut fp_annotations = AnnotationBuilder::new();
+        let fp_stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
+        let mut fp_losses = Vec::new();
+        let sketch = attach_sketch_graph(
+            &sketch_id(&label).unwrap(),
+            &label,
+            (None, None),
+            &SketchSources {
+                point_uses: &[&point_use],
+                point_groups: std::slice::from_ref(&group),
+                points: &[],
+                payload_scalars: &[],
+                fixed_points: &[&fixed_a, &fixed_a, &fixed_b],
+                coordinate_pairs: &[],
+            },
+            &mut fp_annotations,
+            &fp_stream,
+            &mut fp_losses,
+        )
+        .expect("duplicate fixed point must not discard valid sibling entities");
+        assert!(sketch.entities.len() >= 2, "{:?}", sketch.entities);
+        assert_eq!(fp_losses.len(), 1);
+        assert_eq!(
+            fp_losses[0].code,
             crate::loss::NxLossCode::SketchDesignUnprojected.kind()
         );
     });

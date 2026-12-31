@@ -3,7 +3,7 @@
 
 use crate::decode::operation::{Effect, Extrude, ExtrudeExtent, Operation, Profile, Travel};
 use crate::plane::PlaneEquation;
-use crate::vecmath::normalize;
+use crate::vecmath::{dot, normalize, sub};
 use cadmpeg_ir::geometry::analytic::CylinderSurface;
 use cadmpeg_ir::scalar::NonZeroLength;
 
@@ -365,7 +365,7 @@ pub(in crate::decode) fn circular_sweep_operation(
     profile: Profile,
     sweep: &CircularSweepGeometry<'_>,
     effect: Effect,
-    solid: Option<bool>,
+    solid: Option<cadmpeg_ir::design::options::BodyForm>,
 ) -> Operation {
     Operation::Extrude(Extrude {
         profile,
@@ -460,11 +460,7 @@ pub(in crate::decode) fn extrusion_span(
     direction: [f64; 3],
     planes: impl IntoIterator<Item = ([f64; 3], [f64; 3])>,
 ) -> Option<ExtrusionSpan> {
-    let direction_length = direction
-        .iter()
-        .map(|value| value * value)
-        .sum::<f64>()
-        .sqrt();
+    let direction_length = dot(direction, direction).sqrt();
     if direction_length <= f64::EPSILON {
         return None;
     }
@@ -474,25 +470,15 @@ pub(in crate::decode) fn extrusion_span(
     let mut smallest_negative: Option<f64> = None;
     let mut largest_negative: Option<f64> = None;
     for (origin, normal) in planes {
-        let normal_length = normal.iter().map(|value| value * value).sum::<f64>().sqrt();
+        let normal_length = dot(normal, normal).sqrt();
         if normal_length <= f64::EPSILON {
             continue;
         }
-        let parallel = normal
-            .iter()
-            .zip(direction)
-            .map(|(left, right)| left * right)
-            .sum::<f64>()
-            .abs();
+        let parallel = dot(normal, direction).abs();
         if (parallel / normal_length - 1.0).abs() > EPS_AXIS_ALIGNMENT {
             continue;
         }
-        let offset = origin
-            .iter()
-            .zip(profile_origin)
-            .zip(direction)
-            .map(|((coordinate, base), axis)| (coordinate - base) * axis)
-            .sum::<f64>();
+        let offset = dot(sub(origin, profile_origin), direction);
         if offset.abs() <= EPS_OFFSET_NONZERO {
             continue;
         }

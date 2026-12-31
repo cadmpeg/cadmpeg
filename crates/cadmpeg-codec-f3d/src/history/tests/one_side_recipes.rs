@@ -5,11 +5,10 @@
 use crate::history::edge_operand_history::bind_edge_operand_history_candidates_with_notes;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::history_records::{
-    AsmDeltaState, AsmEntityVersion, AsmHistoricalCoedge, AsmHistoricalEdge,
-    AsmHistoricalPersistentSubentityTag, AsmHistoricalRelation, AsmHistoricalTopology,
+    AsmDeltaState, AsmEntityVersion, AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalRelation,
+    AsmHistoricalTopology,
 };
 use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
-use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 
 const TREATED: i64 = 31;
@@ -21,15 +20,8 @@ fn topology(edges: &[(i64, &[i64], i64, i64)]) -> AsmHistoricalTopology {
         persistent_subentity_tags: FACES
             .into_iter()
             .zip(["first", "second"])
-            .map(|(entity_ref, token)| AsmHistoricalPersistentSubentityTag {
-                entity_kind: AsmHistoricalEntityKind::Face,
-                entity_ref,
-                selector: 1,
-                token: token.into(),
-                token_integer: 0,
-                discriminator: 0,
-                design_references: vec![23, 50].into(),
-                ordinal: 0,
+            .map(|(entity_ref, token)| {
+                crate::test_support::history::face_name_tag(entity_ref, token, &[23, 50])
             })
             .collect(),
         ..Default::default()

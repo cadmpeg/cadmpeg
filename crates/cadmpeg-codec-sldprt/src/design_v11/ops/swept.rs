@@ -12,12 +12,12 @@ use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::ops::surface::{ImplicitSection, ImplicitSweep};
 use cadmpeg_ir::design::ops::swept::{
-    Guide, Loft, LoftShape, Rib, RibGrowth, Section, SectionForm, SectionShape, SpineLimits, Sweep,
+    Guide, Loft, LoftShape, Rib, RibGrowth, Section, SectionShape, SpineLimits, Sweep,
     SweepControls, SweepOrientation, SweepSection, Twist,
 };
 use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, BooleanOp, NativeOption, NativeOptions, ProfileRef, SolidOutput, Targets,
-    Thickness, ThinWall, WallSide,
+    BodyForm, Boolean, BooleanOp, NativeOption, NativeOptions, SolidOutput, Targets, Thickness,
+    ThinWall, WallSide,
 };
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, NativeOwner, OrderedSelection, PickTarget, Picked, Picks, Selection,
@@ -911,10 +911,6 @@ impl LoftLosses {
     }
 }
 
-fn section(profile: ProfileRef) -> Section {
-    Section::new(SectionForm::Profile(profile))
-}
-
 fn names_a_sketch<O: MemberOrder>(path: &Selection<O>) -> bool {
     let Picks::Named(picks) = &path.picks else {
         return false;
@@ -950,7 +946,7 @@ fn stored_loft(reader: &mut Reader<'_>) -> Option<(Vec<Section>, Vec<Guide>)> {
                 .ok_or_else(|| format!("section record {record} names no sketch of the design")),
             Err(reason) => Err(reason.clone()),
         };
-        sections.push(section(profile.unwrap_or_else(|reason| {
+        sections.push(Section::of(profile.unwrap_or_else(|reason| {
             unread.push(format!("section {section_number}: {reason}"));
             reader.unread_picks("the sections of a loft")
         })));
@@ -1047,7 +1043,7 @@ fn walked_loft(reader: &mut Reader<'_>) -> Option<(Vec<Section>, Vec<Guide>)> {
     }
     let sections = sections.into_iter().map(|picks| {
         let picks = named(picks.into_iter().map(Some))?;
-        Some(section(reader.selection(picks)))
+        Some(Section::of(reader.selection(picks)))
     });
     let sections = sections.collect::<Option<Vec<_>>>()?;
     note_order(reader, &sections);
@@ -1069,7 +1065,7 @@ fn walked_loft(reader: &mut Reader<'_>) -> Option<(Vec<Section>, Vec<Guide>)> {
 pub(super) fn loft(mut reader: Reader<'_>) -> FeatureOperation {
     let read = walked_loft(&mut reader).or_else(|| stored_loft(&mut reader));
     let (sections, guides) = read.unwrap_or_else(|| {
-        let unread = section(reader.unread_picks("the sections of a loft"));
+        let unread = Section::of(reader.unread_picks("the sections of a loft"));
         (vec![unread.clone(), unread], Vec::new())
     });
     if reader.record.input_class.as_deref() == Some("moNetBlend_c") {

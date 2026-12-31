@@ -10,6 +10,7 @@ use cadmpeg_ir::transform::Turn;
 
 use crate::psb;
 use crate::scalar;
+use crate::vecmath;
 
 use super::{
     decode_inline_surface_envelope, named_record_boundary, named_record_length, ExtrusionVariant,
@@ -257,7 +258,7 @@ fn decode_local_system(
 }
 
 fn valid_local_system(m: &[f64; 12]) -> bool {
-    crate::vecmath::local_system_transform(*m)
+    vecmath::local_system_transform(*m)
         .is_some_and(|transform| transform.rigid_mirrored(EPS_FRAME_UNIT) == Some(false))
 }
 
@@ -275,35 +276,29 @@ fn direction_slot_scalar(
 }
 
 fn decode_height(body: &[u8], offset: usize, cache: &scalar::ScalarCache) -> Option<(f64, usize)> {
-    if body.get(offset) == Some(&0x18)
-        && (matches!(
-            body.get(offset.checked_add(1)?).copied(),
+    if let Some(next) = psb::zero_prefix(body, offset, |next| {
+        matches!(
+            body.get(next).copied(),
             Some(psb::token::COMPOUND_CLOSE | 0xf6 | psb::token::ENTITY_REF)
-        ) || body
-            .get(offset.checked_add(1)?)
-            .and_then(|_| {
-                let next = offset.checked_add(1)?;
-                let (_, end) = psb::compact_int(body, next)?;
-                (body.get(end) == Some(&0xe2)
-                    || psb::compact_int(body, end).map(|(kind, _)| kind) == Some(15))
-                .then_some(())
-            })
-            .is_some())
-    {
-        return Some((0.0, offset.checked_add(1)?));
+        ) || psb::compact_int(body, next).is_some_and(|(_, end)| {
+            body.get(end) == Some(&0xe2)
+                || psb::compact_int(body, end).map(|(kind, _)| kind) == Some(15)
+        })
+    }) {
+        return Some((0.0, next));
     }
     coord_or_zero(body, offset, cache)
 }
 
 fn coord_or_zero(body: &[u8], offset: usize, cache: &scalar::ScalarCache) -> Option<(f64, usize)> {
-    if body.get(offset) == Some(&0x18)
-        && (offset.checked_add(1)? == body.len()
+    if let Some(next) = psb::zero_prefix(body, offset, |next| {
+        next == body.len()
             || matches!(
-                body.get(offset.checked_add(1)?),
+                body.get(next),
                 Some(0x18 | 0xe0..=0xe3 | 0xf1 | 0xf2 | 0xf6..=0xf8)
-            ))
-    {
-        return Some((0.0, offset.checked_add(1)?));
+            )
+    }) {
+        return Some((0.0, next));
     }
     crate::reference::arc_z_coordinate(body, offset, cache)
 }
@@ -317,16 +312,16 @@ fn angle_scalar(body: &[u8], offset: usize, cache: &scalar::ScalarCache) -> Opti
     } else if matches!(head, 0x11..=0x16) {
         return scalar::revolution_frames::parameter_literal(body, offset);
     }
-    if head == 0x18
-        && (offset.checked_add(1)? == body.len()
+    if let Some(next) = psb::zero_prefix(body, offset, |next| {
+        next == body.len()
             || matches!(
-                body.get(offset.checked_add(1)?),
+                body.get(next),
                 Some(0x11..=0x16 | 0x18 | 0xe0..=0xe3 | 0xf1 | 0xf2 | 0xf6..=0xf8)
             )
-            || scalar::revolution_frames::parameter_literal(body, offset.checked_add(1)?).is_some()
-            || crate::reference::arc_z_coordinate(body, offset.checked_add(1)?, cache).is_some())
-    {
-        return Some((0.0, offset.checked_add(1)?));
+            || scalar::revolution_frames::parameter_literal(body, next).is_some()
+            || crate::reference::arc_z_coordinate(body, next, cache).is_some()
+    }) {
+        return Some((0.0, next));
     }
     coord_or_zero(body, offset, cache)
 }
@@ -564,18 +559,17 @@ fn consume_optional_trailing_ref(body: &[u8], cursor: usize) -> Option<usize> {
 }
 
 fn transform_point(m: &[f64; 12], p: [f64; 3]) -> Point3 {
+    let [row_x, row_y, row_z, origin] = vecmath::local_system_lanes(*m);
     Point3::new(
-        m[0] * p[0] + m[1] * p[1] + m[2] * p[2] + m[9],
-        m[3] * p[0] + m[4] * p[1] + m[5] * p[2] + m[10],
-        m[6] * p[0] + m[7] * p[1] + m[8] * p[2] + m[11],
+        vecmath::dot(row_x, p) + origin[0],
+        vecmath::dot(row_y, p) + origin[1],
+        vecmath::dot(row_z, p) + origin[2],
     )
 }
 
 fn transform_unit(m: &[f64; 12], v: Vector3) -> Option<UnitVector3> {
-    let world = Vector3::new(
-        m[0] * v.x + m[1] * v.y + m[2] * v.z,
-        m[3] * v.x + m[4] * v.y + m[5] * v.z,
-        m[6] * v.x + m[7] * v.y + m[8] * v.z,
-    );
+    let [row_x, row_y, row_z, _] = vecmath::local_system_lanes(*m);
+    let dot = |row| vecmath::dot(row, v.into());
+    let world = Vector3::new(dot(row_x), dot(row_y), dot(row_z));
     UnitVector3::normalized_with_length(world).map(|(unit, _)| unit)
 }

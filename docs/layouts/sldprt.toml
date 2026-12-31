@@ -21241,7 +21241,7 @@ offset = 12
 type = "u32"
 source = "spec"
 anchor = "The other two words are"
-value = 1
+note = "1, or 0x101 where its second byte is a flag."
 
 [[record.field]]
 name = "zero_run"
