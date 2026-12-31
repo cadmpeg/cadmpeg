@@ -1304,7 +1304,8 @@ mod tests {
                 ir.model.presentation_layers.push(record);
             },
         );
-        let layer_items: &[(&str, &str, fn(&str) -> PresentationItem)] = &[
+        type Case<T> = (&'static str, &'static str, fn(&str) -> T);
+        let layer_items: &[Case<PresentationItem>] = &[
             ("layer.body", "test:model:body#missing", |id| {
                 PresentationItem::Body {
                     body: BodyId::mint(id).unwrap(),
@@ -1418,7 +1419,7 @@ mod tests {
                 native_ref: None,
             });
         };
-        let appearance_targets: &[(&str, &str, fn(&str) -> AppearanceTarget)] = &[
+        let appearance_targets: &[Case<AppearanceTarget>] = &[
             (
                 "appearance.occurrence",
                 "test:model:occurrence#missing",
@@ -1452,7 +1453,7 @@ mod tests {
         }
 
         let attribute = "test:model:attribute#1";
-        let attribute_targets: &[(&str, &str, fn(&str) -> AttributeTarget)] = &[
+        let attribute_targets: &[Case<AttributeTarget>] = &[
             ("attr.shell", "test:model:shell#missing", |id| {
                 AttributeTarget::Shell(ShellId::mint(id).unwrap())
             }),
@@ -1520,7 +1521,7 @@ mod tests {
         }
 
         let pmi = "test:model:pmi#1";
-        let pmi_targets: &[(&str, &str, fn(&str) -> PmiTarget)] = &[
+        let pmi_targets: &[Case<PmiTarget>] = &[
             ("pmi.body", "test:model:body#missing", |id| {
                 PmiTarget::Body {
                     body: BodyId::mint(id).unwrap(),
@@ -1671,9 +1672,10 @@ mod tests {
                     Vec::new(),
                 )
                 .unwrap()
-                .with_texture_assignments(vec![TessellationTextureAssignment::new(
-                    AssetId::mint(id).unwrap(),
-                )])
+                .with_texture_assignments(vec![TessellationTextureAssignment {
+                    triangles: vec![0],
+                    ..TessellationTextureAssignment::new(AssetId::mint(id).unwrap())
+                }])
                 .unwrap();
                 mesh.of = Meshed::Body {
                     body,
