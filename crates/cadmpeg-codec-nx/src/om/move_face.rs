@@ -25,15 +25,15 @@ pub(crate) struct MoveFaceCore(
 fn deserialize_core<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<NativeBytes<Vec<u8>>, D::Error> {
-    super::operation_core::deserialize_validated_bytes(d, |bytes| {
-        super::check_wire(
-            CoreView::parse(bytes),
-            |view| view.byte_len == bytes.len(),
-            "core: invalid complete core",
-            "core: bytes after terminal frame",
-        )
-        .map(|_| ())
-    })
+    let bytes = NativeBytes::<Vec<u8>>::deserialize(d)?;
+    super::check_wire(
+        CoreView::parse(&bytes),
+        |view| view.byte_len == bytes.len(),
+        "core: invalid complete core",
+        "core: bytes after terminal frame",
+    )
+    .map_err(serde::de::Error::custom)?;
+    Ok(bytes)
 }
 
 impl MoveFaceCore {

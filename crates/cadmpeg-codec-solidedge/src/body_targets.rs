@@ -209,7 +209,7 @@ fn creates_body(entry: &Listed) -> bool {
 }
 
 pub(crate) fn can_change_body(listed: &[Listed]) -> bool {
-    listed.iter().any(|entry| effect(entry) != BodyEffect::None)
+    !cadmpeg_core::body_count::no_body_before(listed.iter().map(effect))
 }
 
 fn effect(entry: &Listed) -> BodyEffect {

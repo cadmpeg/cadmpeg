@@ -5,6 +5,7 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 use super::{BinaryValue, LexError, Lexer, Token, TokenKind};
 use crate::part21::strings::{decode, DirectText};
+use crate::unknown::part::Cause;
 
 fn with_service_context<T>(
     bytes: &[u8],
@@ -200,4 +201,66 @@ fn plain_and_control_split_lexemes_read_the_same_values() {
     ] {
         assert_eq!(kinds(plain), kinds(split), "{plain:?} and {split:?}");
     }
+}
+
+#[test]
+fn comment_delimiters_ignore_embedded_control_bytes() {
+    let expected = with_service_context(b"#1=ITEM();", lex).expect("baseline");
+    let expected: Vec<_> = expected.into_iter().map(|token| token.kind).collect();
+    for source in [
+        b"/* note *\n/#1=ITEM();".as_slice(),
+        b"/\n* note */#1=ITEM();",
+        b"/\r\n* note *\r\n/#1=ITEM();",
+    ] {
+        let actual: Vec<_> = with_service_context(source, lex)
+            .expect("control-split comment delimiters")
+            .into_iter()
+            .map(|token| token.kind)
+            .collect();
+        assert_eq!(actual, expected, "{source:?}");
+    }
+}
+
+#[test]
+fn metadata_mode_recovers_closed_malformed_enumeration() {
+    for source in [
+        b".USER-DEFINED.,1".as_slice(),
+        b".USER DEFINED.,1".as_slice(),
+        b".A/B.,1".as_slice(),
+    ] {
+        let tokens = with_service_context(source, |bytes, ctx| {
+            let mut lexer = Lexer::new(bytes, ctx);
+            lexer.set_literal_admission(super::LiteralAdmission::Metadata);
+            let mut tokens = Vec::new();
+            while let Some(token) = lexer.next_token()? {
+                tokens.push(token);
+            }
+            Ok::<_, super::LexError>(tokens)
+        })
+        .expect("metadata enumeration recovery");
+        assert_eq!(
+            tokens.iter().map(|token| &token.kind).collect::<Vec<_>>(),
+            vec![
+                &TokenKind::UninterpretedLiteral(Cause::Unreadable),
+                &TokenKind::Comma,
+                &TokenKind::Integer(1),
+            ],
+            "{source:?}"
+        );
+    }
+}
+
+#[test]
+fn comment_end_handles_long_control_run_without_blowup() {
+    let mut input = b"/*".to_vec();
+    input.resize(2 + 50_000, b'\n');
+    assert_eq!(
+        super::comment_end(&input, 0, input.len(), false),
+        Some(Err(0))
+    );
+    input.extend_from_slice(b"*\n/");
+    assert_eq!(
+        super::comment_end(&input, 0, input.len(), false),
+        Some(Ok(input.len()))
+    );
 }

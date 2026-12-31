@@ -1746,18 +1746,14 @@ pub(crate) fn pattern_payload_transform_lane(
                 decode_value(2)?,
                 decode_value(3)?,
             ];
-            let pad_end = at.checked_add(4)?;
-            (payload.get(*at..pad_end) == Some(&[0x00; 4])).then_some(())?;
-            *at = pad_end;
+            (cadmpeg_core::bytes::take_at(payload, at, 4)? == [0x00; 4]).then_some(())?;
             let scalar = PatternTerminal::read(payload.get(*at..)?)?;
             let terminal = PatternValue {
                 scalar,
                 offset: record.payload_offset().checked_add(*at)?,
             };
             *at = at.checked_add(scalar.raw().len())?;
-            let end = at.checked_add(4)?;
-            (payload.get(*at..end) == Some(&[0x00; 4])).then_some(())?;
-            *at = end;
+            (cadmpeg_core::bytes::take_at(payload, at, 4)? == [0x00; 4]).then_some(())?;
             Some(PatternWideValues { first, terminal })
         })?;
         Some(PatternPayloadTransformLane {

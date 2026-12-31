@@ -70,7 +70,8 @@ pub(super) fn bind(
             if let Some(reason) = unresolved_group_reason(scope, &native, None, resolution) {
                 bound.losses.push(
                     F3dLossCode::FeatureProfileRegionUnresolved
-                        .note(format!("Feature {feature} keeps its profile as {reason}.")),
+                        .note(format!("Feature {feature} keeps its profile as {reason}."))
+                        .about(&feature),
                 );
             }
             continue;

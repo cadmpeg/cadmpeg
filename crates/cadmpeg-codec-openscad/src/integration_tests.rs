@@ -9,9 +9,12 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::AssetContent;
 use cadmpeg_ir::codec::{Codec, Confidence, DecodeOptions};
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ops::shared::{Limit, Span};
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::ops::swept::PrimitiveShape;
-use cadmpeg_ir::design::options::BooleanOp;
+use cadmpeg_ir::design::options::{BooleanOp, SymmetricMeasure};
 use cadmpeg_ir::design::parameter::ParameterValue;
+use cadmpeg_ir::design::selection::PickTarget;
 use cadmpeg_ir::tessellation::Meshed;
 
 use crate::loss::OpenScadLossCode;
@@ -363,7 +366,8 @@ fn decodes_parametric_scad_parameters_native_records_assets_and_losses() {
     let mir_verts = ir.model.tessellations[0].mesh().vertices();
     assert!((mir_verts[1].get().x - (-4.0)).abs() < 1e-12);
 
-    // Native records populated for modules, functions, includes, controls
+    // Native records populated for modules, functions, includes.
+    // Procedural `if`/`for`/`boss` now evaluates cleanly without control fallback records.
     let ns = ir
         .native
         .namespace_any("openscad")
@@ -371,7 +375,27 @@ fn decodes_parametric_scad_parameters_native_records_assets_and_losses() {
     assert_eq!(ns.arenas().get("modules").map(Vec::len), Some(1));
     assert_eq!(ns.arenas().get("functions").map(Vec::len), Some(1));
     assert_eq!(ns.arenas().get("includes").map(Vec::len), Some(2));
-    assert_eq!(ns.arenas().get("controls").map(Vec::len), Some(1));
+    assert!(ns.arenas().get("controls").is_none());
+
+    // The rotate_extrude(angle = 180) with positive-X circle lowers to Sketch + Revolve.
+    assert_eq!(ir.design.sketches.len(), 1);
+    assert!(ir
+        .design
+        .features
+        .iter()
+        .any(|f| { matches!(f.definition.operation, FeatureOperation::Revolve(_)) }));
+
+    // The evaluated `for (i = [0 : 2 : 6]) boss(r = 2, h = 4)` emits 4 cylinders.
+    let boss_cylinders = ir
+        .design
+        .features
+        .iter()
+        .filter(|f| match &f.definition.operation {
+            FeatureOperation::Primitive(p) => matches!(p.shape, PrimitiveShape::Cylinder { .. }),
+            _ => false,
+        })
+        .count();
+    assert!(boss_cylinders >= 4);
 
     // Expected losses reported honestly
     let losses = &result.report().losses;
@@ -381,7 +405,7 @@ fn decodes_parametric_scad_parameters_native_records_assets_and_losses() {
     assert!(losses
         .iter()
         .any(|n| OpenScadLossCode::ExternalUnresolved.matches(n)));
-    assert!(losses
+    assert!(!losses
         .iter()
         .any(|n| OpenScadLossCode::ProceduralUnevaluated.matches(n)));
     assert!(losses
@@ -496,4 +520,356 @@ polyhedron(points = [[0,0,0],[2,0,0],[0,2,0],[0,0,2]], faces = [[0,2,1],[0,1,3],
     assert_neutral_valid(seed_res.ir());
     assert_eq!(seed_res.ir().model.tessellations.len(), 1);
     assert_eq!(seed_res.ir().design.parameters.len(), 2);
+}
+
+fn decode_design(src: &[u8]) -> cadmpeg_ir::codec::DecodeResult {
+    let codec = OpenScadCodec;
+    let options = DecodeOptions {
+        demand: DecodeDepth::Design.into(),
+        policy: DecodePolicy::service(),
+        ..DecodeOptions::default()
+    };
+    codec
+        .decode(&mut Cursor::new(src), &options)
+        .expect("decode")
+}
+
+fn signed_area_from_loop(
+    ir: &cadmpeg_ir::CadIr,
+    sketch: &cadmpeg_ir::design::ops::sketch::Sketch,
+    loop_idx: u32,
+) -> f64 {
+    let cadmpeg_ir::design::ops::sketch::SketchLoop::Boundary(uses) =
+        &sketch.loops[usize::try_from(loop_idx).expect("loop index fits in usize")]
+    else {
+        panic!("expected boundary loop");
+    };
+    let mut sum = 0.0_f64;
+    for b in uses {
+        let ent = ir
+            .design
+            .sketch_entities
+            .iter()
+            .find(|e| e.id == b.entity)
+            .expect("entity");
+        let Some(PlanarCurve::Line { start, end }) = ent.definition.solved_curve() else {
+            panic!("expected line entity");
+        };
+        let s = start.get();
+        let e = end.get();
+        sum += s.u * e.v - e.u * s.v;
+    }
+    sum * 0.5
+}
+
+#[test]
+fn os002_lowers_linear_extrude_profiles_and_2d_transforms() {
+    let src = br"
+linear_extrude(height = 10, center = true) {
+  polygon(
+    points = [
+      [0, 0], [0, 20], [20, 20], [20, 0],
+      [5, 5], [15, 5], [15, 15], [5, 15]
+    ],
+    paths = [[0, 1, 2, 3], [4, 5, 6, 7]]
+  );
+  translate([30, 0]) rotate(45) scale([2, 1]) square([4, 4], center = false);
+  translate([50, 0]) circle(r = 3);
+}
+";
+    let res = decode_design(src);
+    let ir = res.ir();
+    assert_neutral_valid(ir);
+    assert!(
+        !res.report()
+            .losses
+            .iter()
+            .any(|n| OpenScadLossCode::OperationPending.matches(n)),
+        "unexpected pending loss: {:#?}",
+        res.report().losses
+    );
+
+    assert_eq!(ir.design.sketches.len(), 1);
+    let sketch = &ir.design.sketches[0];
+    // 1 polygon outer + 1 polygon hole + 1 square + 1 circle = 4 loops
+    assert_eq!(sketch.loops.len(), 4);
+
+    let ext = ir
+        .design
+        .features
+        .iter()
+        .find_map(|f| match &f.definition.operation {
+            FeatureOperation::Extrude(e) => Some(e),
+            _ => None,
+        })
+        .expect("extrude feature");
+    assert!(matches!(
+        &ext.span,
+        Some(Span::Symmetric {
+            measure: Some(SymmetricMeasure::Total),
+            ..
+        })
+    ));
+    let cadmpeg_ir::design::selection::Picks::Named(members) = &ext.profile.picks else {
+        panic!("expected named picks");
+    };
+    assert_eq!(members.as_slice().len(), 3);
+
+    // Check outer loop is CCW (positive area) and hole loop is CW (negative area).
+    let PickTarget::SketchLoopRegion { outer, holes, .. } = &members.as_slice()[0].target else {
+        panic!("expected SketchLoopRegion");
+    };
+    assert_eq!(holes.len(), 1);
+    assert!(signed_area_from_loop(ir, sketch, *outer) > 0.0);
+    assert!(signed_area_from_loop(ir, sketch, holes[0]) < 0.0);
+}
+
+#[test]
+fn os002_lowers_rotate_extrude_and_rejects_unsupported_2d_cases() {
+    let ok_src = br"
+rotate_extrude() {
+  translate([10, 0]) square([4, 6], center = false);
+}
+rotate_extrude(angle = 180) {
+  translate([12, 2]) circle(d = 4);
+}
+linear_extrude(height = 5) {
+  for (i = [0 : 2]) {
+    translate([i * 10, 0]) circle(r = 2);
+  }
+}
+";
+    let ok_res = decode_design(ok_src);
+    assert_neutral_valid(ok_res.ir());
+    assert!(
+        !ok_res
+            .report()
+            .losses
+            .iter()
+            .any(|n| OpenScadLossCode::OperationPending.matches(n)),
+        "unexpected pending loss: {:#?}",
+        ok_res.report().losses
+    );
+    assert_eq!(ok_res.ir().design.sketches.len(), 3);
+    let revolves: Vec<_> = ok_res
+        .ir()
+        .design
+        .features
+        .iter()
+        .filter_map(|f| match &f.definition.operation {
+            FeatureOperation::Revolve(r) => Some(r),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(revolves.len(), 2);
+    // Full 360° revolve angle check
+    let Some(Span::Between { end, .. }) = &revolves[0].span else {
+        panic!("expected span");
+    };
+    let Limit::Amount(ang0) = end.as_ref() else {
+        panic!("expected amount angle");
+    };
+    assert!((ang0.literal().expect("lit").get() - std::f64::consts::TAU).abs() < 1e-9);
+    // Partial 180° revolve angle check
+    let Some(Span::Between { end: end1, .. }) = &revolves[1].span else {
+        panic!("expected span");
+    };
+    let Limit::Amount(ang1) = end1.as_ref() else {
+        panic!("expected amount angle");
+    };
+    assert!((ang1.literal().expect("lit").get() - std::f64::consts::PI).abs() < 1e-9);
+
+    // Unsupported 2D cases must keep emitting OperationPending honestly.
+    for pending_src in [
+        &br"linear_extrude(height = 10, twist = 45) square([5, 5]);"[..],
+        &br"linear_extrude(height = 10, scale = [2, 1]) square([5, 5]);"[..],
+        &br"linear_extrude(height = 10) { square([5, 5]); translate([2, 2]) square([5, 5]); }"[..],
+        &br"linear_extrude(height = 10) difference() { square(10); circle(2); }"[..],
+        &br"linear_extrude(height = 10) scale([2, 1]) circle(r = 3);"[..],
+        &br"rotate_extrude(angle = 360) translate([-1, 0]) square([4, 4]);"[..],
+    ] {
+        let res = decode_design(pending_src);
+        assert_neutral_valid(res.ir());
+        assert!(
+            res.report()
+                .losses
+                .iter()
+                .any(|n| OpenScadLossCode::OperationPending.matches(n)),
+            "expected OperationPending for {}",
+            String::from_utf8_lossy(pending_src)
+        );
+    }
+}
+
+#[test]
+fn os001_evaluates_procedural_scad_cleanly_and_caps_runaway_recursion() {
+    let src = br"
+$gap = 10;
+
+function fact(n) = n <= 1 ? 1 : n * fact(n - 1);
+function sum_list(xs, i = 0) = i >= len(xs) ? 0 : xs[i] + sum_list(xs, i + 1);
+
+coords = [for (i = [0 : 3]) if (i != 2) each [i * $gap]];
+total = sum_list(coords);
+f4 = fact(4);
+v_cat = concat([1, 2], [3, 4]);
+v_cross = cross([1, 0, 0], [0, 1, 0]);
+
+module row(count = 2, step = $gap) {
+  for (i = [0 : count - 1]) {
+    translate([i * step, 0, 0]) children();
+  }
+}
+
+let (h = f4 / 2) {
+  row(count = 3, $gap = 20) {
+    cylinder(h = h, r = 2);
+  }
+}
+if (total == 40) {
+  cube([v_cross[2], len(v_cat), 5]);
+} else {
+  sphere(r = 99);
+}
+";
+    let res = decode_design(src);
+    let ir = res.ir();
+    assert_neutral_valid(ir);
+    assert!(
+        !res.report()
+            .losses
+            .iter()
+            .any(|n| OpenScadLossCode::ProceduralUnevaluated.matches(n)),
+        "unexpected procedural loss: {:#?}",
+        res.report().losses
+    );
+
+    let find_num = |name: &str| {
+        let p = ir
+            .design
+            .parameters
+            .iter()
+            .find(|p| {
+                p.name
+                    .as_ref()
+                    .map(cadmpeg_core::text::NonBlankString::as_str)
+                    == Some(name)
+            })
+            .expect("param");
+        let Some(ParameterValue::Number(v)) = p.value else {
+            panic!("expected number for {name}");
+        };
+        v.get()
+    };
+    assert!((find_num("total") - 40.0).abs() < 1e-12);
+    assert!((find_num("f4") - 24.0).abs() < 1e-12);
+
+    // 3 cylinders from row() + 1 cube from if (total == 40) = 4 primitives
+    assert_eq!(ir.design.features.len(), 4);
+    let cyl_xs: Vec<f64> = ir
+        .design
+        .features
+        .iter()
+        .filter_map(|f| match &f.definition.operation {
+            FeatureOperation::Primitive(p)
+                if matches!(p.shape, PrimitiveShape::Cylinder { .. }) =>
+            {
+                Some(
+                    p.placement
+                        .as_ref()
+                        .and_then(|c| c.resolved.as_ref())
+                        .map_or(0.0, |fr| fr.origin.get().x),
+                )
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(cyl_xs, vec![0.0, 20.0, 40.0]);
+
+    // Unsupported or capped procedural constructs must emit ProceduralUnevaluated.
+    for uneval_src in [
+        &br"function boom(n) = boom(n + 1); x = boom(0); cube(1);"[..],
+        &br"unknown_module(1, 2); cube(1);"[..],
+        &br"intersection_for(i = [0 : 2]) cube(i + 1);"[..],
+    ] {
+        let bad = decode_design(uneval_src);
+        assert_neutral_valid(bad.ir());
+        assert!(
+            bad.report()
+                .losses
+                .iter()
+                .any(|n| OpenScadLossCode::ProceduralUnevaluated.matches(n)),
+            "expected ProceduralUnevaluated for {}",
+            String::from_utf8_lossy(uneval_src)
+        );
+    }
+}
+
+#[test]
+fn os003_absorbs_exact_nonrigid_transforms_and_flags_shear_or_ellipsoid() {
+    let exact_src = br"
+scale([2, 3, 4]) cube([10, 5, 2], center = true);
+scale([-2, 3, 4]) cube([1, 1, 1]);
+scale([2, 2, 3]) cylinder(h = 10, r1 = 4, r2 = 2);
+scale([3, 3, 3]) sphere(r = 2);
+mirror([1, 0, 0]) cube([10, 20, 30]);
+mirror([1, 1, 0]) cube([10, 20, 30]);
+mirror([0, 0, 1]) cylinder(h = 8, r = 3);
+mirror([0, 1, 0]) sphere(r = 5);
+";
+    let res = decode_design(exact_src);
+    let ir = res.ir();
+    assert_neutral_valid(ir);
+    assert!(
+        !res.report()
+            .losses
+            .iter()
+            .any(|n| OpenScadLossCode::OperationPending.matches(n)),
+        "unexpected pending loss: {:#?}",
+        res.report().losses
+    );
+    assert_eq!(ir.design.features.len(), 8);
+
+    // First feature: centered scaled box -> [20, 15, 8] at [-10, -7.5, -4]
+    let FeatureOperation::Primitive(b0) = &ir.design.features[0].definition.operation else {
+        panic!("expected box");
+    };
+    let PrimitiveShape::Box { size } = &b0.shape else {
+        panic!("expected box shape");
+    };
+    let dims: Vec<f64> = size
+        .iter()
+        .map(|d| d.as_ref().expect("dim").literal().expect("lit").get())
+        .collect();
+    assert!((dims[0] - 20.0).abs() < 1e-12);
+    assert!((dims[1] - 15.0).abs() < 1e-12);
+    assert!((dims[2] - 8.0).abs() < 1e-12);
+    let o0 = b0
+        .placement
+        .as_ref()
+        .and_then(|c| c.resolved.as_ref())
+        .expect("placement")
+        .origin
+        .get();
+    assert!((o0.x - (-10.0)).abs() < 1e-12);
+    assert!((o0.y - (-7.5)).abs() < 1e-12);
+    assert!((o0.z - (-4.0)).abs() < 1e-12);
+
+    // Non-representable non-rigid cases must emit OperationPending honestly.
+    for pending_src in [
+        &br"scale([2, 1, 1]) sphere(r = 5);"[..],
+        &br"scale([2, 3, 1]) cylinder(h = 10, r = 4);"[..],
+        &br"multmatrix([[1, 0.5, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]) cube([4, 4, 4]);"[..],
+    ] {
+        let bad = decode_design(pending_src);
+        assert_neutral_valid(bad.ir());
+        assert!(
+            bad.report()
+                .losses
+                .iter()
+                .any(|n| OpenScadLossCode::OperationPending.matches(n)),
+            "expected OperationPending for {}",
+            String::from_utf8_lossy(pending_src)
+        );
+    }
 }

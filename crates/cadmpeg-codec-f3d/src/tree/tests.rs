@@ -850,3 +850,78 @@ fn owner_records_end_at_the_first_owner_without_a_record() {
         cadmpeg_ir::native::native_record_id("f3d:Design/BulkStream.dat:occurrence#1");
     assert_eq!(owners(&occurrences, None, &["b"]), ("b".into(), false));
 }
+
+#[test]
+fn expand_reports_a_cycle_instead_of_hitting_the_entity_limit() {
+    let definitions = [
+        root(&["f3d:model:occurrence#a"]),
+        component("f3d:model:component#a", &["f3d:model:occurrence#b"]),
+        component("f3d:model:component#b", &["f3d:model:occurrence#a"]),
+    ];
+    let occurrences = [
+        occurrence("f3d:model:occurrence#a", "f3d:model:component#a", 1.0),
+        occurrence("f3d:model:occurrence#b", "f3d:model:component#b", 2.0),
+    ];
+    let error = super::expand(
+        &cadmpeg_core::decode::ResourceLimits::default(),
+        &definitions,
+        &occurrences,
+        &BTreeMap::new(),
+    )
+    .err()
+    .expect("cycle must fail");
+    assert!(
+        error.to_string().contains("cycle"),
+        "expected cycle error, got: {error}"
+    );
+}
+
+#[test]
+fn assemble_reports_loss_when_nested_parent_is_missing() {
+    let mut model = cadmpeg_ir::document::Model::default();
+    let local = super::Projected {
+        definitions: vec![component("f3d:model:component#child", &[])],
+        occurrences: vec![occurrence(
+            "f3d:model:occurrence#child",
+            "f3d:model:component#child",
+            1.0,
+        )],
+        placements: vec![(
+            occurrence_id("f3d:model:occurrence#child"),
+            Some(occurrence_id("f3d:model:occurrence#missing")),
+        )],
+    };
+    let losses = super::assemble(&mut model, local, None);
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::F3dLossCode::LocalOccurrenceOwnerUnbound.kind()),
+        "expected LocalOccurrenceOwnerUnbound loss, got: {losses:?}"
+    );
+    assert_eq!(
+        listed(
+            model
+                .product_definitions
+                .iter()
+                .find(|d| d.is_root())
+                .unwrap()
+        ),
+        ["f3d:model:occurrence#child"]
+    );
+}
+
+#[test]
+fn own_once_reports_loss_when_occurrences_lack_a_root_definition() {
+    let mut ir = CadIr::empty();
+    ir.model.product_definitions = vec![component("f3d:model:component#a", &[])];
+    ir.model.occurrences = vec![occurrence(
+        "f3d:model:occurrence#a",
+        "f3d:model:component#a",
+        1.0,
+    )];
+    let losses = own_once(&mut ir, &BTreeMap::new());
+    assert!(
+        losses.contains(&crate::loss::F3dLossCode::RootInstanceDefinitionUnbound.kind()),
+        "expected RootInstanceDefinitionUnbound loss, got: {losses:?}"
+    );
+}

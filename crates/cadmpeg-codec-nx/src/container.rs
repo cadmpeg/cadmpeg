@@ -1005,11 +1005,11 @@ fn parse_extref_string_table(payload: &[u8]) -> Option<ExtrefStringTable> {
     for _ in 0..count {
         let length = View::u16_le_at(payload, pos).map(usize::from)?;
         let string_offset = pos.checked_add(2)?;
-        let end = string_offset.checked_add(length)?;
-        let raw = payload.get(string_offset..end)?;
+        let mut cursor = string_offset;
+        let raw = cadmpeg_core::bytes::take_at(payload, &mut cursor, length)?;
         let value = std::str::from_utf8(raw).ok()?;
         out.push((string_offset, value.to_owned()));
-        pos = end;
+        pos = cursor;
     }
     Some((marker, out))
 }

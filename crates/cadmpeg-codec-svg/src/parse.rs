@@ -13,8 +13,14 @@ use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::math::portable::Portable;
 use roxmltree::{Document, Node, NodeId};
 
+use crate::css::{
+    DisplayMode, ResolvedAppearance, ResolvedStyle, StyleDiagnostics, Stylesheet, VisibilityMode,
+};
+use crate::loops::classify_and_orient_loops;
+pub(crate) use crate::loops::{make_loop, LoopEdge, LoopRole, LoweredCurve, LoweredLoop};
 use crate::loss::SvgLossCode;
 use crate::path::{parse_path_data, parse_points_list, PathSegment};
+use crate::text::{extract_text, LoweredText};
 use crate::transform::{
     parse_transform_list, transform_conic, Affine2, TransformedConic, MIN_CURVE_EXTENT,
 };
@@ -62,63 +68,44 @@ pub(crate) const MAX_PARSE_WORK: usize = 500_000;
 // resource-cap: MAX_DOCTYPE_BYTES = 1
 const MAX_DOCTYPE_BYTES: usize = 256;
 
-/// One lowered 2D curve in CAD XY millimeters.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum LoweredCurve {
-    Line {
-        start: [f64; 2],
-        end: [f64; 2],
-    },
-    Circle {
-        center: [f64; 2],
-        radius: f64,
-    },
-    Arc {
-        center: [f64; 2],
-        radius: f64,
-        start: f64,
-        end: f64,
-    },
-    Ellipse {
-        center: [f64; 2],
-        major: [f64; 2],
-        radii: [f64; 2],
-        range: Option<[f64; 2]>,
-    },
-    QuadraticBezier {
-        poles: [[f64; 2]; 3],
-    },
-    CubicBezier {
-        poles: [[f64; 2]; 4],
-    },
-}
-
-/// One directed curve reference inside a closed [`LoweredLoop`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct LoopEdge {
-    pub(crate) curve_index: usize,
-    pub(crate) reversed: bool,
-}
-
-/// A closed 2D loop referencing curves within its owning [`SvgGroup`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct LoweredLoop {
-    pub(crate) edges: Vec<LoopEdge>,
-}
-
 /// One SVG group or root container holding its lowered curves, closed loops,
-/// and nested child groups.
-#[derive(Debug, Default, Clone, PartialEq)]
+/// text runs, layer flag, and nested child groups.
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SvgGroup {
     pub(crate) name: Option<String>,
+    pub(crate) is_layer: bool,
+    pub(crate) visible: bool,
     pub(crate) curves: Vec<LoweredCurve>,
+    pub(crate) curve_styles: Vec<ResolvedAppearance>,
     pub(crate) loops: Vec<LoweredLoop>,
+    pub(crate) texts: Vec<LoweredText>,
     pub(crate) children: Vec<SvgGroup>,
+}
+
+impl Default for SvgGroup {
+    fn default() -> Self {
+        Self {
+            name: None,
+            is_layer: false,
+            visible: true,
+            curves: Vec::new(),
+            curve_styles: Vec::new(),
+            loops: Vec::new(),
+            texts: Vec::new(),
+            children: Vec::new(),
+        }
+    }
 }
 
 impl SvgGroup {
     pub(crate) fn is_empty_recursive(&self) -> bool {
-        self.curves.is_empty() && self.children.iter().all(Self::is_empty_recursive)
+        self.curves.is_empty()
+            && self.texts.is_empty()
+            && self.children.iter().all(Self::is_empty_recursive)
+    }
+
+    pub(crate) fn has_layers_recursive(&self) -> bool {
+        self.is_layer || self.children.iter().any(Self::has_layers_recursive)
     }
 
     pub(crate) fn total_curves(&self) -> usize {
@@ -133,6 +120,24 @@ impl SvgGroup {
         let mut total = self.loops.len();
         for child in &self.children {
             total = total.checked_add(child.total_loops()).unwrap_or(total);
+        }
+        total
+    }
+
+    pub(crate) fn total_texts(&self) -> usize {
+        let mut total = self.texts.len();
+        for child in &self.children {
+            total = total.checked_add(child.total_texts()).unwrap_or(total);
+        }
+        total
+    }
+
+    pub(crate) fn total_loop_role(&self, role: LoopRole) -> usize {
+        let mut total = self.loops.iter().filter(|lp| lp.role == role).count();
+        for child in &self.children {
+            total = total
+                .checked_add(child.total_loop_role(role))
+                .unwrap_or(total);
         }
         total
     }
@@ -282,9 +287,15 @@ pub(crate) fn parse_svg(
     let work = WorkBudget::new(MAX_PARSE_WORK);
     let xml_doc = doc.tree();
     let id_map = index_ids(xml_doc, &work, &mut counts);
+    let stylesheet = Stylesheet::from_document(xml_doc, &work);
+    let mut style_diags = stylesheet.diagnostics;
+    let default_style = ResolvedStyle::default();
+    let root_style = stylesheet.resolve(svg_root, &default_style, &mut style_diags);
 
     let mut root_group = SvgGroup {
         name: metadata.title.clone().or_else(|| element_label(svg_root)),
+        visible: root_style.display != DisplayMode::None
+            && root_style.visibility == VisibilityMode::Visible,
         ..SvgGroup::default()
     };
 
@@ -292,17 +303,28 @@ pub(crate) fn parse_svg(
         ctx,
         doc: xml_doc,
         id_map: &id_map,
+        stylesheet: &stylesheet,
+        style_diags: &mut style_diags,
         work: &work,
         counts: &mut counts,
         active_use_ids: Vec::new(),
         total_curves: 0,
     };
 
-    // Check style/event attributes on root `<svg>` itself.
-    walker.inspect_presentation_and_events(svg_root);
+    // Check filter/event attributes on root `<svg>` itself.
+    walker.inspect_filters_and_events(svg_root);
 
     let root_transform = Affine2::FLIP_Y.concat(root_matrix);
-    walker.walk_children(svg_root, root_transform, root_viewport, 0, &mut root_group)?;
+    walker.walk_children(
+        svg_root,
+        root_transform,
+        root_viewport,
+        &root_style,
+        0,
+        &mut root_group,
+    )?;
+
+    fold_style_diagnostics(walker.style_diags, walker.counts);
 
     Ok(ParsedSvg {
         metadata,
@@ -558,10 +580,20 @@ struct DomWalker<'a, 'doc> {
     ctx: &'a DecodeContext<'a>,
     doc: &'a Document<'doc>,
     id_map: &'a BTreeMap<&'a str, NodeId>,
+    stylesheet: &'a Stylesheet,
+    style_diags: &'a mut StyleDiagnostics,
     work: &'a WorkBudget,
     counts: &'a mut LossCounts,
     active_use_ids: Vec<&'a str>,
     total_curves: usize,
+}
+
+struct WalkFrame<'s> {
+    matrix: Affine2,
+    viewport: ViewportSize,
+    style: &'s ResolvedStyle,
+    depth: usize,
+    from_use: bool,
 }
 
 impl<'a, 'doc> DomWalker<'a, 'doc> {
@@ -570,6 +602,7 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
         parent: Node<'a, 'doc>,
         matrix: Affine2,
         viewport: ViewportSize,
+        parent_style: &ResolvedStyle,
         depth: usize,
         group: &mut SvgGroup,
     ) -> Result<(), CodecError> {
@@ -577,7 +610,14 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
             if self.counts.work_capped {
                 break;
             }
-            self.walk_element(child, matrix, viewport, depth, group, false)?;
+            let frame = WalkFrame {
+                matrix,
+                viewport,
+                style: parent_style,
+                depth,
+                from_use: false,
+            };
+            self.walk_element(child, &frame, group)?;
         }
         Ok(())
     }
@@ -585,12 +625,14 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
     fn walk_element(
         &mut self,
         node: Node<'a, 'doc>,
-        parent_matrix: Affine2,
-        viewport: ViewportSize,
-        depth: usize,
+        frame: &WalkFrame<'_>,
         group: &mut SvgGroup,
-        from_use: bool,
     ) -> Result<(), CodecError> {
+        let parent_matrix = frame.matrix;
+        let viewport = frame.viewport;
+        let parent_style = frame.style;
+        let depth = frame.depth;
+        let from_use = frame.from_use;
         if !self.work.charge() || depth >= MAX_DOM_DEPTH {
             self.counts.work_capped = true;
             return Ok(());
@@ -614,9 +656,21 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
             *entry = next;
         }
 
-        self.inspect_presentation_and_events(node);
+        self.inspect_filters_and_events(node);
+        let elem_style = self
+            .stylesheet
+            .resolve(node, parent_style, self.style_diags);
+        let appearance = elem_style.to_appearance();
 
-        if !from_use && is_display_none(node) {
+        if !from_use && elem_style.display == DisplayMode::None {
+            if tag == "g" && is_layer_group(node) {
+                group.children.push(SvgGroup {
+                    name: element_label(node),
+                    is_layer: true,
+                    visible: false,
+                    ..SvgGroup::default()
+                });
+            }
             return Ok(());
         }
 
@@ -637,21 +691,38 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
                     let next_depth = depth.checked_add(1).ok_or_else(|| {
                         CodecError::Malformed("SVG nesting depth overflow".into())
                     })?;
-                    self.walk_children(node, elem_matrix, viewport, next_depth, group)?;
+                    self.walk_children(
+                        node,
+                        elem_matrix,
+                        viewport,
+                        &elem_style,
+                        next_depth,
+                        group,
+                    )?;
                 } else {
                     self.inventory_defs_losses(node);
                 }
             }
             "g" => {
+                let is_layer = is_layer_group(node);
                 let mut child_group = SvgGroup {
                     name: element_label(node),
+                    is_layer,
+                    visible: elem_style.visibility == VisibilityMode::Visible,
                     ..SvgGroup::default()
                 };
                 let next_depth = depth
                     .checked_add(1)
                     .ok_or_else(|| CodecError::Malformed("SVG nesting depth overflow".into()))?;
-                self.walk_children(node, elem_matrix, viewport, next_depth, &mut child_group)?;
-                if !child_group.is_empty_recursive() {
+                self.walk_children(
+                    node,
+                    elem_matrix,
+                    viewport,
+                    &elem_style,
+                    next_depth,
+                    &mut child_group,
+                )?;
+                if !child_group.is_empty_recursive() || child_group.has_layers_recursive() {
                     group.children.push(child_group);
                 }
             }
@@ -659,13 +730,15 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
                 let next_depth = depth
                     .checked_add(1)
                     .ok_or_else(|| CodecError::Malformed("SVG nesting depth overflow".into()))?;
-                self.walk_children(node, elem_matrix, viewport, next_depth, group)?;
+                self.walk_children(node, elem_matrix, viewport, &elem_style, next_depth, group)?;
             }
             "svg" => {
                 let (nested_matrix, nested_viewport) =
                     self.nested_svg_viewport(node, elem_matrix, viewport);
                 let mut child_group = SvgGroup {
                     name: element_label(node),
+                    is_layer: is_layer_group(node),
+                    visible: elem_style.visibility == VisibilityMode::Visible,
                     ..SvgGroup::default()
                 };
                 let next_depth = depth
@@ -675,30 +748,60 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
                     node,
                     nested_matrix,
                     nested_viewport,
+                    &elem_style,
                     next_depth,
                     &mut child_group,
                 )?;
-                if !child_group.is_empty_recursive() {
+                if !child_group.is_empty_recursive() || child_group.has_layers_recursive() {
                     group.children.push(child_group);
                 }
             }
             "use" => {
-                self.expand_use(node, elem_matrix, viewport, depth, group)?;
+                self.expand_use(node, elem_matrix, viewport, &elem_style, depth, group)?;
             }
-            "line" => self.lower_line(node, elem_matrix, viewport, group),
-            "rect" => self.lower_rect(node, elem_matrix, viewport, group),
-            "circle" => self.lower_circle(node, elem_matrix, viewport, group),
-            "ellipse" => self.lower_ellipse(node, elem_matrix, viewport, group),
-            "polyline" => self.lower_poly(node, elem_matrix, false, group),
-            "polygon" => self.lower_poly(node, elem_matrix, true, group),
-            "path" => self.lower_path(node, elem_matrix, group),
-            "style" => {
-                self.counts.style_count = self
-                    .counts
-                    .style_count
-                    .checked_add(1)
-                    .unwrap_or(self.counts.style_count);
-            }
+            "line" => self.lower_line(node, elem_matrix, viewport, appearance, group),
+            "rect" => self.lower_rect(
+                node,
+                elem_matrix,
+                viewport,
+                appearance,
+                elem_style.fill_rule,
+                group,
+            ),
+            "circle" => self.lower_circle(
+                node,
+                elem_matrix,
+                viewport,
+                appearance,
+                elem_style.fill_rule,
+                group,
+            ),
+            "ellipse" => self.lower_ellipse(
+                node,
+                elem_matrix,
+                viewport,
+                appearance,
+                elem_style.fill_rule,
+                group,
+            ),
+            "polyline" => self.lower_poly(
+                node,
+                elem_matrix,
+                false,
+                appearance,
+                elem_style.fill_rule,
+                group,
+            ),
+            "polygon" => self.lower_poly(
+                node,
+                elem_matrix,
+                true,
+                appearance,
+                elem_style.fill_rule,
+                group,
+            ),
+            "path" => self.lower_path(node, elem_matrix, appearance, elem_style.fill_rule, group),
+            "style" => {}
             "linearGradient" | "radialGradient" | "pattern" | "solidColor" | "meshgradient" => {
                 self.counts.paint_server_count = self
                     .counts
@@ -713,7 +816,37 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
                     .checked_add(1)
                     .unwrap_or(self.counts.filter_count);
             }
-            "text" | "textPath" => {
+            "text" => {
+                let extracted = extract_text(
+                    node,
+                    elem_matrix,
+                    viewport,
+                    &elem_style,
+                    self.stylesheet,
+                    self.style_diags,
+                );
+                self.counts.unit_unresolved = self
+                    .counts
+                    .unit_unresolved
+                    .checked_add(extracted.unit_unresolved)
+                    .unwrap_or(self.counts.unit_unresolved);
+                self.counts.attribute_malformed = self
+                    .counts
+                    .attribute_malformed
+                    .checked_add(extracted.attribute_malformed)
+                    .unwrap_or(self.counts.attribute_malformed);
+                if extracted.saw_text_path {
+                    self.counts.text_count = self
+                        .counts
+                        .text_count
+                        .checked_add(1)
+                        .unwrap_or(self.counts.text_count);
+                }
+                if let Some(txt) = extracted.text {
+                    group.texts.push(txt);
+                }
+            }
+            "textPath" => {
                 self.counts.text_count = self
                     .counts
                     .text_count
@@ -753,13 +886,7 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
                 }
             }
             match desc.tag_name().name() {
-                "style" => {
-                    self.counts.style_count = self
-                        .counts
-                        .style_count
-                        .checked_add(1)
-                        .unwrap_or(self.counts.style_count);
-                }
+                "style" => {}
                 "linearGradient" | "radialGradient" | "pattern" | "solidColor" | "meshgradient" => {
                     self.counts.paint_server_count = self
                         .counts
@@ -786,8 +913,7 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
         }
     }
 
-    fn inspect_presentation_and_events(&mut self, node: Node<'a, 'doc>) {
-        let mut saw_style = false;
+    fn inspect_filters_and_events(&mut self, node: Node<'a, 'doc>) {
         let mut saw_event = false;
         let mut saw_filter_ref = false;
         for attr in node.attributes() {
@@ -796,36 +922,10 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
                 saw_event = true;
             } else if matches!(
                 name,
-                "style"
-                    | "class"
-                    | "fill"
-                    | "stroke"
-                    | "stroke-width"
-                    | "stroke-dasharray"
-                    | "stroke-dashoffset"
-                    | "stroke-linecap"
-                    | "stroke-linejoin"
-                    | "opacity"
-                    | "fill-opacity"
-                    | "stroke-opacity"
-                    | "fill-rule"
-                    | "visibility"
-                    | "display"
-            ) {
-                saw_style = true;
-            } else if matches!(
-                name,
                 "filter" | "clip-path" | "mask" | "marker-start" | "marker-mid" | "marker-end"
             ) {
                 saw_filter_ref = true;
             }
-        }
-        if saw_style {
-            self.counts.style_count = self
-                .counts
-                .style_count
-                .checked_add(1)
-                .unwrap_or(self.counts.style_count);
         }
         if saw_filter_ref {
             self.counts.filter_count = self
@@ -913,6 +1013,7 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
         node: Node<'a, 'doc>,
         matrix: Affine2,
         viewport: ViewportSize,
+        use_style: &ResolvedStyle,
         depth: usize,
         group: &mut SvgGroup,
     ) -> Result<(), CodecError> {
@@ -1002,25 +1103,31 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
         let next_depth = depth
             .checked_add(1)
             .ok_or_else(|| CodecError::Malformed("SVG nesting depth overflow".into()))?;
-        let result = self.walk_element(
-            target_node,
-            use_matrix,
-            use_viewport,
-            next_depth,
-            group,
-            true,
-        );
+        let use_frame = WalkFrame {
+            matrix: use_matrix,
+            viewport: use_viewport,
+            style: use_style,
+            depth: next_depth,
+            from_use: true,
+        };
+        let result = self.walk_element(target_node, &use_frame, group);
         self.active_use_ids.pop();
         result
     }
 
-    fn push_curve(&mut self, group: &mut SvgGroup, curve: LoweredCurve) -> Option<usize> {
+    fn push_curve(
+        &mut self,
+        group: &mut SvgGroup,
+        curve: LoweredCurve,
+        appearance: ResolvedAppearance,
+    ) -> Option<usize> {
         if self.total_curves >= MAX_LOWERED_CURVES {
             self.counts.work_capped = true;
             return None;
         }
         let index = group.curves.len();
         group.curves.push(curve);
+        group.curve_styles.push(appearance);
         if let Some(next) = self.total_curves.checked_add(1) {
             self.total_curves = next;
         }
@@ -1032,6 +1139,7 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
         matrix: Affine2,
         p0: [f64; 2],
         p1: [f64; 2],
+        appearance: ResolvedAppearance,
         group: &mut SvgGroup,
     ) -> Option<LoopEdge> {
         let (Some(start), Some(end)) = (matrix.apply_point(p0), matrix.apply_point(p1)) else {
@@ -1051,7 +1159,7 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
                 .unwrap_or(self.counts.geometry_degenerate);
             return None;
         }
-        let idx = self.push_curve(group, LoweredCurve::Line { start, end })?;
+        let idx = self.push_curve(group, LoweredCurve::Line { start, end }, appearance)?;
         Some(LoopEdge {
             curve_index: idx,
             reversed: false,
@@ -1063,13 +1171,15 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
         matrix: Affine2,
         center: [f64; 2],
         radii: [f64; 2],
-        x_rot_rad: f64,
-        arc_angles: Option<(f64, f64)>,
+        arc: (f64, Option<(f64, f64)>),
+        appearance: ResolvedAppearance,
         group: &mut SvgGroup,
     ) -> Option<LoopEdge> {
+        let (x_rot_rad, arc_angles) = arc;
         match transform_conic(matrix, center, radii[0], radii[1], x_rot_rad, arc_angles) {
             TransformedConic::Circle { center, radius } => {
-                let idx = self.push_curve(group, LoweredCurve::Circle { center, radius })?;
+                let idx =
+                    self.push_curve(group, LoweredCurve::Circle { center, radius }, appearance)?;
                 Some(LoopEdge {
                     curve_index: idx,
                     reversed: false,
@@ -1090,6 +1200,7 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
                         start,
                         end,
                     },
+                    appearance,
                 )?;
                 Some(LoopEdge {
                     curve_index: idx,
@@ -1111,6 +1222,7 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
                         radii,
                         range,
                     },
+                    appearance,
                 )?;
                 Some(LoopEdge {
                     curve_index: idx,
@@ -1118,7 +1230,7 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
                 })
             }
             TransformedConic::Line { start, end } => {
-                let idx = self.push_curve(group, LoweredCurve::Line { start, end })?;
+                let idx = self.push_curve(group, LoweredCurve::Line { start, end }, appearance)?;
                 Some(LoopEdge {
                     curve_index: idx,
                     reversed: false,
@@ -1140,6 +1252,7 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
         node: Node<'a, 'doc>,
         matrix: Affine2,
         viewport: ViewportSize,
+        appearance: ResolvedAppearance,
         group: &mut SvgGroup,
     ) {
         let x1 = self.attr_length_or(node, "x1", viewport.width, 0.0);
@@ -1147,7 +1260,7 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
         let x2 = self.attr_length_or(node, "x2", viewport.width, 0.0);
         let y2 = self.attr_length_or(node, "y2", viewport.height, 0.0);
         // discarded-value: open `<line>` does not emit a closed loop
-        let _ = self.emit_line(matrix, [x1, y1], [x2, y2], group);
+        let _ = self.emit_line(matrix, [x1, y1], [x2, y2], appearance, group);
     }
 
     fn lower_rect(
@@ -1155,6 +1268,8 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
         node: Node<'a, 'doc>,
         matrix: Affine2,
         viewport: ViewportSize,
+        appearance: ResolvedAppearance,
+        fill_rule: crate::css::FillRule,
         group: &mut SvgGroup,
     ) {
         let x = self.attr_length_or(node, "x", viewport.width, 0.0);
@@ -1202,14 +1317,16 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
                 (corners[2], corners[3]),
                 (corners[3], corners[0]),
             ] {
-                if let Some(edge) = self.emit_line(matrix, start, end, group) {
+                if let Some(edge) = self.emit_line(matrix, start, end, appearance, group) {
                     loop_edges.push(edge);
                 }
             }
         } else {
             // Top straight edge
             if w - 2.0 * rx > MIN_CURVE_EXTENT {
-                if let Some(edge) = self.emit_line(matrix, [x + rx, y], [x + w - rx, y], group) {
+                if let Some(edge) =
+                    self.emit_line(matrix, [x + rx, y], [x + w - rx, y], appearance, group)
+                {
                     loop_edges.push(edge);
                 }
             }
@@ -1218,17 +1335,21 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
                 matrix,
                 [x + w - rx, y + ry],
                 [rx, ry],
-                0.0,
-                Some((-FRAC_PI_2, FRAC_PI_2)),
+                (0.0, Some((-FRAC_PI_2, FRAC_PI_2))),
+                appearance,
                 group,
             ) {
                 loop_edges.push(edge);
             }
             // Right straight edge
             if h - 2.0 * ry > MIN_CURVE_EXTENT {
-                if let Some(edge) =
-                    self.emit_line(matrix, [x + w, y + ry], [x + w, y + h - ry], group)
-                {
+                if let Some(edge) = self.emit_line(
+                    matrix,
+                    [x + w, y + ry],
+                    [x + w, y + h - ry],
+                    appearance,
+                    group,
+                ) {
                     loop_edges.push(edge);
                 }
             }
@@ -1237,17 +1358,21 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
                 matrix,
                 [x + w - rx, y + h - ry],
                 [rx, ry],
-                0.0,
-                Some((0.0, FRAC_PI_2)),
+                (0.0, Some((0.0, FRAC_PI_2))),
+                appearance,
                 group,
             ) {
                 loop_edges.push(edge);
             }
             // Bottom straight edge
             if w - 2.0 * rx > MIN_CURVE_EXTENT {
-                if let Some(edge) =
-                    self.emit_line(matrix, [x + w - rx, y + h], [x + rx, y + h], group)
-                {
+                if let Some(edge) = self.emit_line(
+                    matrix,
+                    [x + w - rx, y + h],
+                    [x + rx, y + h],
+                    appearance,
+                    group,
+                ) {
                     loop_edges.push(edge);
                 }
             }
@@ -1256,15 +1381,17 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
                 matrix,
                 [x + rx, y + h - ry],
                 [rx, ry],
-                0.0,
-                Some((FRAC_PI_2, FRAC_PI_2)),
+                (0.0, Some((FRAC_PI_2, FRAC_PI_2))),
+                appearance,
                 group,
             ) {
                 loop_edges.push(edge);
             }
             // Left straight edge
             if h - 2.0 * ry > MIN_CURVE_EXTENT {
-                if let Some(edge) = self.emit_line(matrix, [x, y + h - ry], [x, y + ry], group) {
+                if let Some(edge) =
+                    self.emit_line(matrix, [x, y + h - ry], [x, y + ry], appearance, group)
+                {
                     loop_edges.push(edge);
                 }
             }
@@ -1273,8 +1400,8 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
                 matrix,
                 [x + rx, y + ry],
                 [rx, ry],
-                0.0,
-                Some((PI, FRAC_PI_2)),
+                (0.0, Some((PI, FRAC_PI_2))),
+                appearance,
                 group,
             ) {
                 loop_edges.push(edge);
@@ -1282,7 +1409,9 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
         }
 
         if !loop_edges.is_empty() && matrix.is_invertible() {
-            group.loops.push(LoweredLoop { edges: loop_edges });
+            let start = group.loops.len();
+            group.loops.push(make_loop(loop_edges));
+            classify_and_orient_loops(&group.curves, &mut group.loops[start..], fill_rule);
         }
     }
 
@@ -1291,6 +1420,8 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
         node: Node<'a, 'doc>,
         matrix: Affine2,
         viewport: ViewportSize,
+        appearance: ResolvedAppearance,
+        fill_rule: crate::css::FillRule,
         group: &mut SvgGroup,
     ) {
         let cx = self.attr_length_or(node, "cx", viewport.width, 0.0);
@@ -1306,9 +1437,13 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
                 .unwrap_or(self.counts.geometry_degenerate);
             return;
         }
-        if let Some(edge) = self.emit_conic(matrix, [cx, cy], [r, r], 0.0, None, group) {
+        if let Some(edge) =
+            self.emit_conic(matrix, [cx, cy], [r, r], (0.0, None), appearance, group)
+        {
             if matrix.is_invertible() {
-                group.loops.push(LoweredLoop { edges: vec![edge] });
+                let start = group.loops.len();
+                group.loops.push(make_loop(vec![edge]));
+                classify_and_orient_loops(&group.curves, &mut group.loops[start..], fill_rule);
             }
         }
     }
@@ -1318,6 +1453,8 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
         node: Node<'a, 'doc>,
         matrix: Affine2,
         viewport: ViewportSize,
+        appearance: ResolvedAppearance,
+        fill_rule: crate::css::FillRule,
         group: &mut SvgGroup,
     ) {
         let cx = self.attr_length_or(node, "cx", viewport.width, 0.0);
@@ -1336,9 +1473,13 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
                 .unwrap_or(self.counts.geometry_degenerate);
             return;
         }
-        if let Some(edge) = self.emit_conic(matrix, [cx, cy], [rx, ry], 0.0, None, group) {
+        if let Some(edge) =
+            self.emit_conic(matrix, [cx, cy], [rx, ry], (0.0, None), appearance, group)
+        {
             if matrix.is_invertible() {
-                group.loops.push(LoweredLoop { edges: vec![edge] });
+                let start = group.loops.len();
+                group.loops.push(make_loop(vec![edge]));
+                classify_and_orient_loops(&group.curves, &mut group.loops[start..], fill_rule);
             }
         }
     }
@@ -1348,6 +1489,8 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
         node: Node<'a, 'doc>,
         matrix: Affine2,
         closed: bool,
+        appearance: ResolvedAppearance,
+        fill_rule: crate::css::FillRule,
         group: &mut SvgGroup,
     ) {
         let Some(raw) = node.attribute("points") else {
@@ -1369,7 +1512,7 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
         }
         let mut loop_edges = Vec::new();
         for pair in points.windows(2) {
-            if let Some(edge) = self.emit_line(matrix, pair[0], pair[1], group) {
+            if let Some(edge) = self.emit_line(matrix, pair[0], pair[1], appearance, group) {
                 loop_edges.push(edge);
             }
         }
@@ -1377,18 +1520,27 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
             if let (Some(&first), Some(&last)) = (points.first(), points.last()) {
                 let d = (first[0] - last[0]).portable_hypot(first[1] - last[1]);
                 if d > MIN_CURVE_EXTENT {
-                    if let Some(edge) = self.emit_line(matrix, last, first, group) {
+                    if let Some(edge) = self.emit_line(matrix, last, first, appearance, group) {
                         loop_edges.push(edge);
                     }
                 }
             }
             if loop_edges.len() >= 2 && matrix.is_invertible() {
-                group.loops.push(LoweredLoop { edges: loop_edges });
+                let start = group.loops.len();
+                group.loops.push(make_loop(loop_edges));
+                classify_and_orient_loops(&group.curves, &mut group.loops[start..], fill_rule);
             }
         }
     }
 
-    fn lower_path(&mut self, node: Node<'a, 'doc>, matrix: Affine2, group: &mut SvgGroup) {
+    fn lower_path(
+        &mut self,
+        node: Node<'a, 'doc>,
+        matrix: Affine2,
+        appearance: ResolvedAppearance,
+        fill_rule: crate::css::FillRule,
+        group: &mut SvgGroup,
+    ) {
         let Some(raw) = node.attribute("d") else {
             return;
         };
@@ -1404,16 +1556,19 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
             self.counts.work_capped = true;
         }
 
+        let loop_start = group.loops.len();
         for subpath in parsed.subpaths {
             let mut loop_edges = Vec::new();
             for segment in subpath.segments {
                 let edge = match segment {
-                    PathSegment::Line { start, end } => self.emit_line(matrix, start, end, group),
+                    PathSegment::Line { start, end } => {
+                        self.emit_line(matrix, start, end, appearance, group)
+                    }
                     PathSegment::Quadratic { p0, p1, p2 } => {
-                        self.emit_quadratic(matrix, p0, p1, p2, group)
+                        self.emit_quadratic(matrix, p0, p1, p2, appearance, group)
                     }
                     PathSegment::Cubic { p0, p1, p2, p3 } => {
-                        self.emit_cubic(matrix, p0, p1, p2, p3, group)
+                        self.emit_cubic(matrix, [p0, p1, p2, p3], appearance, group)
                     }
                     PathSegment::EllipticalArc {
                         center,
@@ -1426,8 +1581,8 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
                         matrix,
                         center,
                         [rx, ry],
-                        x_axis_rotation_rad,
-                        Some((theta1, delta_theta)),
+                        (x_axis_rotation_rad, Some((theta1, delta_theta))),
+                        appearance,
                         group,
                     ),
                 };
@@ -1436,8 +1591,11 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
                 }
             }
             if subpath.closed && !loop_edges.is_empty() && matrix.is_invertible() {
-                group.loops.push(LoweredLoop { edges: loop_edges });
+                group.loops.push(make_loop(loop_edges));
             }
+        }
+        if group.loops.len() > loop_start {
+            classify_and_orient_loops(&group.curves, &mut group.loops[loop_start..], fill_rule);
         }
     }
 
@@ -1447,6 +1605,7 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
         p0: [f64; 2],
         p1: [f64; 2],
         p2: [f64; 2],
+        appearance: ResolvedAppearance,
         group: &mut SvgGroup,
     ) -> Option<LoopEdge> {
         let (Some(q0), Some(q1), Some(q2)) = (
@@ -1476,6 +1635,7 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
             LoweredCurve::QuadraticBezier {
                 poles: [q0, q1, q2],
             },
+            appearance,
         )?;
         Some(LoopEdge {
             curve_index: idx,
@@ -1486,12 +1646,11 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
     fn emit_cubic(
         &mut self,
         matrix: Affine2,
-        p0: [f64; 2],
-        p1: [f64; 2],
-        p2: [f64; 2],
-        p3: [f64; 2],
+        poles: [[f64; 2]; 4],
+        appearance: ResolvedAppearance,
         group: &mut SvgGroup,
     ) -> Option<LoopEdge> {
+        let [p0, p1, p2, p3] = poles;
         let (Some(q0), Some(q1), Some(q2), Some(q3)) = (
             matrix.apply_point(p0),
             matrix.apply_point(p1),
@@ -1521,6 +1680,7 @@ impl<'a, 'doc> DomWalker<'a, 'doc> {
             LoweredCurve::CubicBezier {
                 poles: [q0, q1, q2, q3],
             },
+            appearance,
         )?;
         Some(LoopEdge {
             curve_index: idx,
@@ -1656,7 +1816,7 @@ pub(crate) fn collect_losses(
     }
     if c.style_count > 0 {
         losses.push(SvgLossCode::StyleNotTransferred.note(format!(
-            "{} CSS `<style>` or presentation styling attribute occurrence(s) not transferred",
+            "{} unprojected CSS `<style>` rule, property, or unrecognized color occurrence(s) not transferred",
             c.style_count
         )));
     }
@@ -1674,7 +1834,7 @@ pub(crate) fn collect_losses(
     }
     if c.text_count > 0 {
         losses.push(SvgLossCode::TextNotTransferred.note(format!(
-            "{} `<text>` or `<textPath>` element(s) not transferred as vector geometry",
+            "{} `<textPath>` element(s) not transferred as vector geometry or sketch text",
             c.text_count
         )));
     }
@@ -1699,6 +1859,31 @@ pub(crate) fn collect_losses(
     losses
 }
 
+fn fold_style_diagnostics(diags: &StyleDiagnostics, counts: &mut LossCounts) {
+    let style_losses = diags
+        .unprojected_props
+        .checked_add(diags.unknown_colors)
+        .and_then(|v| v.checked_add(diags.unsupported_css))
+        .and_then(|v| v.checked_add(usize::from(diags.style_capped)))
+        .unwrap_or(diags.unprojected_props);
+    counts.style_count = counts
+        .style_count
+        .checked_add(style_losses)
+        .unwrap_or(counts.style_count);
+    counts.paint_server_count = counts
+        .paint_server_count
+        .checked_add(diags.paint_servers)
+        .unwrap_or(counts.paint_server_count);
+}
+
+fn is_layer_group(node: Node<'_, '_>) -> bool {
+    node.attribute((INKSCAPE_NS, "groupmode"))
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("layer"))
+        || node.attribute((INKSCAPE_NS, "label")).is_some()
+        || node.attribute("id").is_some()
+        || node.attribute((XML_NS, "id")).is_some()
+}
+
 fn element_label(node: Node<'_, '_>) -> Option<String> {
     node.attribute((INKSCAPE_NS, "label"))
         .or_else(|| node.attribute("id"))
@@ -1706,26 +1891,6 @@ fn element_label(node: Node<'_, '_>) -> Option<String> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
-}
-
-fn is_display_none(node: Node<'_, '_>) -> bool {
-    if node
-        .attribute("display")
-        .is_some_and(|v| v.trim().eq_ignore_ascii_case("none"))
-    {
-        return true;
-    }
-    if let Some(style) = node.attribute("style") {
-        for decl in style.split(';') {
-            if let Some((k, v)) = decl.split_once(':') {
-                if k.trim().eq_ignore_ascii_case("display") && v.trim().eq_ignore_ascii_case("none")
-                {
-                    return true;
-                }
-            }
-        }
-    }
-    false
 }
 
 /// Skips UTF-8 BOM, whitespace, XML declarations/PIs, comments, and DOCTYPE.

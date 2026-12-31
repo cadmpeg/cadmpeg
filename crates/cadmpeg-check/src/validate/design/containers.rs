@@ -24,9 +24,10 @@ pub(super) fn check_containers(index: &DesignRecords<'_>, findings: &mut Vec<Fin
                 *slot = next;
             }
             if !index.member_exists(key) {
-                super::error(
+                super::missing_record(
                     findings,
                     id,
+                    key.id(),
                     cadmpeg_ir::rule!(
                         "design.container-lists-no-record-design",
                         "container lists {key}, which is no record of the design"
@@ -45,9 +46,10 @@ pub(super) fn check_containers(index: &DesignRecords<'_>, findings: &mut Vec<Fin
                 *slot = next;
             }
             if !index.containers.contains_key(root.as_str()) {
-                super::error(
+                super::missing_record(
                     findings,
                     scope.definition.as_str(),
+                    root.as_str(),
                     cadmpeg_ir::rule!(
                         "design.scope-root-no-container-design",
                         "scope root {} is no container of the design",
@@ -198,9 +200,10 @@ fn check_order(container: &Container, findings: &mut Vec<Finding>) {
     let id = id.as_str();
     if let Some(Rollback::Before(member)) = rollback {
         if !members.contains(member) {
-            super::error(
+            super::missing_record(
                 findings,
                 id,
+                MemberKey::of(member).id(),
                 cadmpeg_ir::rule!(
                     "design.rollback-names-no-member-container",
                     "rollback names {}, which is no member of the container",

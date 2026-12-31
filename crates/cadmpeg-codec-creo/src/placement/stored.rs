@@ -10,8 +10,8 @@ use crate::feature::definitions::{
 };
 use crate::loss::CreoLossCode;
 use crate::surface::PlaneLocalSystem;
-use crate::uniqueness::exactly_one;
 use crate::vecmath::{cross, dot, local_system_lanes};
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_ir::report::loss::LossNote;
 
 fn agrees(left: &FeatureSectionTransform, right: &FeatureSectionTransform) -> bool {

@@ -206,25 +206,11 @@ pub(in crate::decode) fn resolved_trim_vertex_coordinates(
         {
             continue;
         }
-        let mut common_point = None;
-        let mut multiple_common_points = false;
-        if let Some(first) = entities.iter().find_map(|id| segments.unique_segment(*id)) {
-            for point_id in first.point_ids() {
-                if entities
-                    .iter()
-                    .filter_map(|id| segments.unique_segment(*id))
-                    .all(|segment| segment.point_ids().contains(&point_id))
-                    && common_point != Some(point_id)
-                {
-                    if common_point.is_some() {
-                        multiple_common_points = true;
-                        break;
-                    }
-                    common_point = Some(point_id);
-                }
-            }
-        }
-        if let Some(point_id) = common_point.filter(|_| !multiple_common_points) {
+        if let Some(point_id) = crate::feature::definitions::unique_common_point(
+            entities
+                .iter()
+                .filter_map(|id| segments.unique_segment(*id)),
+        ) {
             if let Some(coordinate) = points.get(&point_id) {
                 let contradicted = entities.iter().any(|id| {
                     let Some(segment) = segments.unique_segment(*id) else {

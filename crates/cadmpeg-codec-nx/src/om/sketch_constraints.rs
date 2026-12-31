@@ -10,19 +10,21 @@ use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::{DistanceAxis, Operand, Planar, PlanarCurve, SketchRelation};
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::design::sketch_measure::{Residual, Shape};
-use cadmpeg_ir::math::{Point2, Vector3};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, FinitePoint2, Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::Tolerances;
 
 use super::model_objects::{
-    parse_model_line, read_compact_u15, read_list_len, read_model_ref, read_om_scalar,
-    ModelObjectTable, ModelRef,
+    parse_model_line, project_point, read_compact_u15, read_list_len, read_model_ref,
+    read_om_scalar, ModelObjectTable, ModelRef, PLANARITY_FLOOR,
 };
 
 const SKETCH_CONSTRAINTS_MARKER: [u8; 6] = [0xe0, 0x18, 0x01, 0x10, 0x81, 0x01];
 const ENT_LIST_MARKER: [u8; 5] = [0xc4, 0x01, 0x0a, 0x81, 0x01];
 const ENT_ONE_MARKER: [u8; 4] = [0xc4, 0x01, 0x0a, 0x81];
 const OWNER_MARKER: [u8; 5] = [0xe0, 0x38, 0x01, 0x10, 0x81];
+const ENTITY_VERTEX_MARKER: [u8; 4] = [0xcc, 0x01, 0x17, 0x21];
+const VERTEX_OWNER_MARKER: [u8; 5] = [0xe0, 0x2c, 0x01, 0x17, 0x21];
 const DIM_REF_MARKER: [u8; 4] = [0xc4, 0x01, 0x0a, 0x61];
 const CLASS_VERSION_PREFIX: [u8; 3] = [0x04, 0x01, 0xc0];
 const DIM_VALUE_PREFIX: [u8; 5] = [0x00, 0x00, 0x80, 0xd8, 0x01];
@@ -30,7 +32,6 @@ const DIM_ALT_PREFIX_03: [u8; 4] = [0x00, 0x00, 0x03, 0x01];
 const DIM_ALT_PREFIX_65: [u8; 4] = [0x00, 0x00, 0x65, 0x01];
 const DIM_ALT_PREFIX_04_65: [u8; 3] = [0x04, 0x00, 0x65];
 const DIM_OBJ_VALUE_MARKER: [u8; 10] = [0x01, 0x01, 0x00, 0x00, 0x01, 0x01, 0x01, 0x00, 0x00, 0x00];
-const VERTEX_POS_MARKER: [u8; 10] = [0x04, 0x01, 0xc0, 0x40, 0x04, 0x00, 0x80, 0x86, 0x01, 0x00];
 
 const AXIS_ALIGN_TOLERANCE: f64 = 1.0e-4;
 const MIN_REF_LINE_LENGTH: f64 = 1.0e-9;
@@ -365,16 +366,39 @@ fn parse_geo_code(after: &[u8]) -> Option<(u8, u8)> {
     None
 }
 
-fn parse_vertex_pos_2d(bytes: &[u8], length_scale: f64) -> Option<Point2> {
-    let mp = find_bytes(bytes, &VERTEX_POS_MARKER)?;
-    let mut at = mp.checked_add(VERTEX_POS_MARKER.len())?;
-    let u = read_om_scalar(bytes, &mut at)? * length_scale;
-    let v = read_om_scalar(bytes, &mut at)? * length_scale;
-    if u.is_finite() && v.is_finite() {
-        Some(Point2 { u, v })
-    } else {
-        None
+const VERTEX_POS_TAG_MARKER: [u8; 2] = [0x01, 0xc0];
+
+fn parse_vertex_pos_3d(bytes: &[u8], length_scale: f64) -> Option<Point3> {
+    let mut scan = 1_usize;
+    while scan.checked_add(9).is_some_and(|end| end <= bytes.len()) {
+        let rel = find_bytes(bytes.get(scan..)?, &VERTEX_POS_TAG_MARKER)?;
+        let pos = scan.checked_add(rel)?;
+        let prefix = pos.checked_sub(1).and_then(|i| bytes.get(i)).copied();
+        let ver = bytes.get(pos.checked_add(2)?).copied();
+        let lead = bytes.get(pos.checked_add(3)?).copied();
+        let tag = bytes.get(pos.checked_add(4)?).copied();
+        if matches!(prefix, Some(0x03 | 0x04))
+            && matches!(ver, Some(0x40 | 0x43 | 0x45))
+            && matches!(lead, Some(0x00 | 0x04))
+            && tag == Some(0x00)
+        {
+            let mut at = pos.checked_add(5)?;
+            if read_compact_u15(bytes, &mut at).is_some() && bytes.get(at) == Some(&0x01) {
+                let mut v_at = at.checked_add(1)?;
+                let triple = (|| {
+                    let x = read_om_scalar(bytes, &mut v_at)? * length_scale;
+                    let y = read_om_scalar(bytes, &mut v_at)? * length_scale;
+                    let z = read_om_scalar(bytes, &mut v_at)? * length_scale;
+                    (x.is_finite() && y.is_finite() && z.is_finite()).then(|| Point3::new(x, y, z))
+                })();
+                if let Some(point) = triple {
+                    return Some(point);
+                }
+            }
+        }
+        scan = pos.checked_add(1)?;
     }
+    None
 }
 
 fn point_dist_2d(a: Point2, b: Point2) -> f64 {
@@ -542,23 +566,38 @@ fn select_vertex_transform(
     best
 }
 
+struct VertexSpace {
+    origin: Point3,
+    basis: [Vector3; 3],
+    length_scale: f64,
+    tol: f64,
+}
+
 fn resolve_vertices(
     table: &ModelObjectTable<'_>,
     bindings: &[RawVertexBinding],
     ref_entities: &BTreeSet<usize>,
     geom_entities: &BTreeMap<usize, GeomEntityEntry<'_>>,
-    length_scale: f64,
-    tol: f64,
+    space: &VertexSpace,
 ) -> BTreeMap<usize, ResolvedSketchVertex> {
+    let VertexSpace {
+        origin,
+        basis,
+        length_scale,
+        tol,
+    } = *space;
+    let plane_tol = tol.max(PLANARITY_FLOOR);
     let mut vertex_pos = BTreeMap::new();
     for &b in bindings {
         if ref_entities.contains(&b.curve_idx) || b.is_center {
             continue;
         }
-        if let Some((v_bytes, _)) = table.object(b.vertex_idx) {
-            if let Some(pt) = parse_vertex_pos_2d(v_bytes, length_scale) {
-                vertex_pos.entry(b.vertex_idx).or_insert(pt);
-            }
+        if let Some(pt2) = table
+            .object(b.vertex_idx)
+            .and_then(|(v_bytes, _)| parse_vertex_pos_3d(v_bytes, length_scale))
+            .and_then(|pt3| project_point(pt3, origin, basis, plane_tol))
+        {
+            vertex_pos.entry(b.vertex_idx).or_insert(pt2.get());
         }
     }
     let xform = select_vertex_transform(bindings, &vertex_pos, geom_entities, tol);
@@ -645,23 +684,137 @@ fn resolve_vertices(
     resolved
 }
 
+/// Resolves single-vertex `CS2_vertex` objects bidirectionally linked to a
+/// projected `Point` entity (`cc 01 17 21 <vertex>` on the point and
+/// `e0 2c 01 17 21 <point>` on the vertex) without creating a duplicate helper
+/// point entity.
+fn resolve_point_vertices(
+    table: &ModelObjectTable<'_>,
+    ref_entities: &BTreeSet<usize>,
+    geom_entities: &BTreeMap<usize, GeomEntityEntry<'_>>,
+    already_bound: &BTreeMap<usize, ResolvedSketchVertex>,
+) -> BTreeMap<usize, usize> {
+    let mut point_vertices = BTreeMap::new();
+    let mut conflicted = BTreeSet::new();
+    for (&ent_idx, ent) in geom_entities {
+        if ent.kind != GeomEntityKind::Point {
+            continue;
+        }
+        let Some((ent_bytes, _)) = table.object(ent_idx) else {
+            continue;
+        };
+        let Some(ep) = find_bytes(ent_bytes, &ENTITY_VERTEX_MARKER) else {
+            continue;
+        };
+        let Some(mut at) = ep.checked_add(ENTITY_VERTEX_MARKER.len()) else {
+            continue;
+        };
+        // Skip list-form `cc 01 17 21 01 <len> ...` used by curves.
+        if ent_bytes.get(at) == Some(&0x01) {
+            continue;
+        }
+        let Some(ModelRef::Index(vertex_idx)) = read_model_ref(ent_bytes, &mut at, ent_idx) else {
+            continue;
+        };
+        if already_bound.contains_key(&vertex_idx)
+            || geom_entities.contains_key(&vertex_idx)
+            || ref_entities.contains(&vertex_idx)
+        {
+            continue;
+        }
+        let Some((v_bytes, _)) = table.object(vertex_idx) else {
+            continue;
+        };
+        let Some(vp) = find_bytes(v_bytes, &VERTEX_OWNER_MARKER) else {
+            continue;
+        };
+        let Some(mut v_at) = vp.checked_add(VERTEX_OWNER_MARKER.len()) else {
+            continue;
+        };
+        if v_bytes.get(v_at) == Some(&0x01) {
+            continue;
+        }
+        let Some(ModelRef::Index(owner_idx)) = read_model_ref(v_bytes, &mut v_at, vertex_idx)
+        else {
+            continue;
+        };
+        if owner_idx != ent_idx {
+            continue;
+        }
+        if let Some(&prev) = point_vertices.get(&vertex_idx) {
+            if prev != ent_idx {
+                point_vertices.remove(&vertex_idx);
+                conflicted.insert(vertex_idx);
+            }
+        } else if !conflicted.contains(&vertex_idx) {
+            point_vertices.insert(vertex_idx, ent_idx);
+        }
+    }
+    point_vertices
+}
+
 struct DecodeEnv<'a, 'b> {
     table: &'a ModelObjectTable<'b>,
     basis: [Vector3; 3],
     ref_entities: &'a BTreeSet<usize>,
     geom_entities: &'a BTreeMap<usize, GeomEntityEntry<'a>>,
     vertices: &'a BTreeMap<usize, ResolvedSketchVertex>,
+    point_vertices: &'a BTreeMap<usize, usize>,
     vertex_owners: &'a BTreeMap<usize, BTreeSet<usize>>,
     length_scale: f64,
     tolerances: &'a Tolerances,
 }
 
-impl DecodeEnv<'_, '_> {
+impl<'a> DecodeEnv<'a, '_> {
+    fn resolve_point_entity(&self, idx: usize) -> Option<&'a GeomEntityEntry<'a>> {
+        let &ent_idx = self.point_vertices.get(&idx)?;
+        self.geom_entities
+            .get(&ent_idx)
+            .filter(|e| e.kind == GeomEntityKind::Point)
+    }
+
+    fn is_ref_entity_vertex(&self, idx: usize) -> bool {
+        if self.ref_entities.contains(&idx)
+            || self.geom_entities.contains_key(&idx)
+            || self.vertices.contains_key(&idx)
+            || self.point_vertices.contains_key(&idx)
+        {
+            return false;
+        }
+        let Some((v_bytes, _)) = self.table.object(idx) else {
+            return false;
+        };
+        let Some(vp) = find_bytes(v_bytes, &VERTEX_OWNER_MARKER) else {
+            return false;
+        };
+        let Some(mut v_at) = vp.checked_add(VERTEX_OWNER_MARKER.len()) else {
+            return false;
+        };
+        if v_bytes.get(v_at) == Some(&0x01) {
+            return false;
+        }
+        let Some(ModelRef::Index(owner_idx)) = read_model_ref(v_bytes, &mut v_at, idx) else {
+            return false;
+        };
+        if !self.ref_entities.contains(&owner_idx) {
+            return false;
+        }
+        self.vertex_owners
+            .get(&idx)
+            .is_none_or(|owners| owners.iter().all(|o| self.ref_entities.contains(o)))
+    }
+
     fn entity_shape(&self, idx: usize) -> Option<(ResolvedConstraintOperand, Shape)> {
         if let Some(v) = self.vertices.get(&idx) {
             return Some((
                 ResolvedConstraintOperand::Vertex(v.object_id),
                 Shape::of_planar(&PlanarCurve::Point(v.point))?,
+            ));
+        }
+        if let Some(ent) = self.resolve_point_entity(idx) {
+            return Some((
+                ResolvedConstraintOperand::Entity(ent.object_id),
+                Shape::of_planar(ent.curve)?,
             ));
         }
         if let Some(ent) = self.geom_entities.get(&idx) {
@@ -678,6 +831,12 @@ impl DecodeEnv<'_, '_> {
             return Some((
                 ResolvedConstraintOperand::Vertex(v.object_id),
                 Shape::of_planar(&PlanarCurve::Point(v.point))?,
+            ));
+        }
+        if let Some(ent) = self.resolve_point_entity(idx) {
+            return Some((
+                ResolvedConstraintOperand::Entity(ent.object_id),
+                Shape::of_planar(ent.curve)?,
             ));
         }
         if let Some(ent) = self.geom_entities.get(&idx) {
@@ -829,9 +988,13 @@ fn decode_geo_constraint(
             }
         }
         ((0x13, 0x01), [r]) => {
-            if env.ref_entities.contains(r) {
+            if env.ref_entities.contains(r) || env.is_ref_entity_vertex(*r) {
                 ConstraintOutcome::Internal
             } else if let Some(ent) = env.geom_entities.get(r) {
+                ConstraintOutcome::Decoded(ResolvedConstraintKind::Fixed(
+                    ResolvedConstraintOperand::Entity(ent.object_id),
+                ))
+            } else if let Some(ent) = env.resolve_point_entity(*r) {
                 ConstraintOutcome::Decoded(ResolvedConstraintKind::Fixed(
                     ResolvedConstraintOperand::Entity(ent.object_id),
                 ))
@@ -926,15 +1089,20 @@ fn decode_geo_constraint(
 }
 
 fn verify_and_make_distance(
-    op_a: ResolvedConstraintOperand,
-    sa: Shape,
-    op_b: ResolvedConstraintOperand,
-    sb: Shape,
+    a: (ResolvedConstraintOperand, Shape),
+    b: (ResolvedConstraintOperand, Shape),
     along: DistanceDirection,
     value: f64,
+    allow_signed: bool,
     tolerances: &Tolerances,
 ) -> ConstraintOutcome {
-    let Some(length) = NonNegativeLength::new(value) else {
+    let (op_a, sa) = a;
+    let (op_b, sb) = b;
+    if !value.is_finite() {
+        return ConstraintOutcome::Unread;
+    }
+    let unsigned = if allow_signed { value.abs() } else { value };
+    let Some(length) = NonNegativeLength::new(unsigned) else {
         return ConstraintOutcome::Unread;
     };
     let axis = match along {
@@ -1145,6 +1313,7 @@ fn decode_dim_constraint(
         return ConstraintOutcome::Unread;
     };
     let scaled = raw_value * env.length_scale;
+    let allow_signed = !verify_all;
     match (code, refs) {
         ((0x01, 0x08) | (0x08, 0x12), [r]) => {
             let Some(ent) = env
@@ -1215,35 +1384,31 @@ fn decode_dim_constraint(
             })
         }
         ((0x01, 0x16 | 0x01), [a, b]) if a != b && (code.1 == 0x16 || tag0 == Some(0x16)) => {
-            let (Some((op_a, sa)), Some((op_b, sb))) =
-                (env.point_operand(*a), env.point_operand(*b))
-            else {
+            let (Some(pa), Some(pb)) = (env.point_operand(*a), env.point_operand(*b)) else {
                 return ConstraintOutcome::Unread;
             };
             verify_and_make_distance(
-                op_a,
-                sa,
-                op_b,
-                sb,
+                pa,
+                pb,
                 DistanceDirection::Aligned,
                 scaled,
+                allow_signed,
                 env.tolerances,
             )
         }
         ((0x01, 0x17 | 0x01), [a, b]) if a != b && (code.1 == 0x17 || tag0 == Some(0x17)) => {
-            let Some((op_a, sa)) = env.line_operand(*a) else {
+            let Some(pa) = env.line_operand(*a) else {
                 return ConstraintOutcome::Unread;
             };
-            let Some((op_b, sb)) = env.entity_shape(*b) else {
+            let Some(pb) = env.entity_shape(*b) else {
                 return ConstraintOutcome::Unread;
             };
             verify_and_make_distance(
-                op_a,
-                sa,
-                op_b,
-                sb,
+                pa,
+                pb,
                 DistanceDirection::Aligned,
                 scaled,
+                allow_signed,
                 env.tolerances,
             )
         }
@@ -1264,12 +1429,10 @@ fn decode_dim_constraint(
                 | (DistanceDirection::Vertical, Some(RefAxis::Y)) => {}
                 _ => return ConstraintOutcome::Unread,
             }
-            let (Some((op_a, sa)), Some((op_b, sb))) =
-                (env.point_operand(*a), env.point_operand(*b))
-            else {
+            let (Some(pa), Some(pb)) = (env.point_operand(*a), env.point_operand(*b)) else {
                 return ConstraintOutcome::Unread;
             };
-            verify_and_make_distance(op_a, sa, op_b, sb, along, scaled, env.tolerances)
+            verify_and_make_distance(pa, pb, along, scaled, allow_signed, env.tolerances)
         }
         _ => ConstraintOutcome::Unread,
     }
@@ -1302,6 +1465,7 @@ fn note_used_vertices(kind: &ResolvedConstraintKind, used: &mut BTreeSet<u32>) {
 pub(super) struct SketchConstraintInput<'a> {
     pub(super) sketch_index: usize,
     pub(super) sketch_bytes: &'a [u8],
+    pub(super) origin: Point3,
     pub(super) basis: [Vector3; 3],
     pub(super) ref_entities: &'a BTreeSet<usize>,
     pub(super) geom_entities: &'a BTreeMap<usize, GeomEntityEntry<'a>>,
@@ -1317,6 +1481,7 @@ pub(super) fn parse_sketch_constraints(
     let SketchConstraintInput {
         sketch_index,
         sketch_bytes,
+        origin,
         basis,
         ref_entities,
         geom_entities,
@@ -1405,15 +1570,21 @@ pub(super) fn parse_sketch_constraints(
         &raw_bindings,
         ref_entities,
         geom_entities,
-        length_scale,
-        tolerances.linear.get(),
+        &VertexSpace {
+            origin,
+            basis,
+            length_scale,
+            tol: tolerances.linear.get(),
+        },
     );
+    let point_vertices = resolve_point_vertices(table, ref_entities, geom_entities, &vertices);
     let env = DecodeEnv {
         table,
         basis,
         ref_entities,
         geom_entities,
         vertices: &vertices,
+        point_vertices: &point_vertices,
         vertex_owners: &vertex_owners,
         length_scale,
         tolerances,

@@ -1107,12 +1107,7 @@ fn parse_inline_mirror_plane(
         half_dist * n.y,
         half_dist * n.z,
     ))?;
-    let reference = if n.x.abs() < 0.9 {
-        Vector3::new(1.0, 0.0, 0.0)
-    } else {
-        Vector3::new(0.0, 1.0, 0.0)
-    };
-    let x_axis = normal.perpendicular_direction(reference)?;
+    let x_axis = cadmpeg_ir::scalar::reference::ReferenceRule::NX_DATUM.direction(normal);
     let plane = PlaneValue {
         origin,
         normal,

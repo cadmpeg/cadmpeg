@@ -143,7 +143,7 @@ fn tool_faces_loss(operand: &str, faces: &[i64]) -> LossNote {
     F3dLossCode::FeatureFaceRecipeOwnNameAssumed.note(format!(
         "Face operand {operand} selects {} preceding face(s) as the tool of its Split, those that repeat every name of the first prefix operand of its recipe and lie in the plane in which the step cuts a body (DR-878): {slots}.",
         slots.count()
-    ))
+    )).about(operand)
 }
 
 /// Bind the member `operand` of the tool group. The group is at reference zero of

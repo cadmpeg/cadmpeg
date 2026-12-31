@@ -75,12 +75,10 @@ impl Prefix {
         let mut bytes = [0_u8; 8];
         let mut at = 0_usize;
         let mut append = |part: &[u8]| {
-            if let Some((end, dst)) = at
-                .checked_add(part.len())
-                .and_then(|end| Some((end, bytes.get_mut(at..end)?)))
-            {
-                dst.copy_from_slice(part);
-                at = end;
+            if cadmpeg_core::bytes::overwrite(&mut bytes, at, part).is_ok() {
+                if let Some(end) = at.checked_add(part.len()) {
+                    at = end;
+                }
             }
         };
         match self {

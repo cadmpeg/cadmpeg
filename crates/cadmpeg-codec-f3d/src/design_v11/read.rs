@@ -5,6 +5,7 @@
 //! that the operand names, and its witness is the geometry of the entity that
 //! the operand resolves to in the state before the feature.
 
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -231,7 +232,7 @@ pub(super) struct Index<'a> {
     work_points: FastMap<FeatureId, FinitePoint3>,
     history: &'a [Feature],
     records: &'a Records,
-    scope_histories: HashMap<String, String>,
+    scope_histories: ScopeHistories,
 }
 
 /// The order of the features in the containers of a design (cadir-v11.md
@@ -430,11 +431,11 @@ impl<'a> Index<'a> {
     pub(super) fn new(
         records: &'a Records,
         assets: &'a [Asset],
-        scope_histories: Option<&HashMap<String, String>>,
+        scope_histories: Option<&ScopeHistories>,
         geometry: &'a Topology,
         history: &'a [Feature],
     ) -> Self {
-        let empty = HashMap::new();
+        let empty = ScopeHistories::default();
         let scope_histories = scope_histories.unwrap_or(&empty);
         let combine_deletions = records
             .design_parameter_scopes
@@ -451,8 +452,8 @@ impl<'a> Index<'a> {
                     let state_id = scope.history_state_id()?;
                     let previous = records
                         .body_slots
-                        .previous_state(scope, scope_histories.get(&scope.id))?;
-                    if !scope_histories.contains_key(&scope.id) {
+                        .previous_state(scope, scope_histories.of(&scope.id))?;
+                    if scope_histories.of(&scope.id).is_none() {
                         records
                             .body_slots
                             .unique_history_state_pair(&scope.id, state_id, previous)?;
@@ -1381,7 +1382,7 @@ impl<'a> Read<'a> {
     }
 
     fn state_anchor(&self, scope: &DesignParameterScope, state: i64) -> Option<Anchor> {
-        let bound = self.index.scope_histories.get(&scope.id);
+        let bound = self.index.scope_histories.of(&scope.id);
         let committer = self
             .index
             .records
@@ -1390,7 +1391,7 @@ impl<'a> Read<'a> {
             .filter(|other| {
                 other.id != scope.id
                     && other.history_state_id() == Some(state)
-                    && self.index.scope_histories.get(&other.id) == bound
+                    && self.index.scope_histories.of(&other.id) == bound
             })
             .map(crate::record_ids::neutral_feature_id)
             .find(|feature| self.features.contains(feature))?;
@@ -1586,13 +1587,16 @@ impl<'a> Read<'a> {
         let current = scope.history_state_id()?;
         let scope_histories = &self.index.scope_histories;
         let previous = records.previous_state(scope, scope_histories)?;
-        if !scope_histories.contains_key(&scope.id) && records.body_slots.is_populated() {
+        if scope_histories.of(&scope.id).is_none() && records.body_slots.is_populated() {
             records
                 .body_slots
                 .unique_history_state_pair(&scope.id, current, previous)?;
         }
         let (history, state, before) = unique_history_state_pair(
-            histories_of_scope(&scope.id, scope_histories, records.histories_of(&scope.id)),
+            histories_of_scope(
+                scope_histories.of(&scope.id),
+                records.histories_of(&scope.id),
+            ),
             current,
             previous,
         )?;
@@ -1601,7 +1605,9 @@ impl<'a> Read<'a> {
                 crate::history::face_motion::move_face_motion(stored.transform.as_ref())?
             }
             DesignScopePayload::OffsetFaces(Some(stored)) => FaceMotion::Offset {
-                distance: cadmpeg_ir::scalar::Length::new(stored.distance.get() * 10.0)?,
+                distance: cadmpeg_ir::scalar::Length::new(
+                    stored.distance.get() * crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE,
+                )?,
             },
             _ => return None,
         };

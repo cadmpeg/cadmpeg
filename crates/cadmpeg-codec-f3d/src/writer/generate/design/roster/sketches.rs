@@ -36,7 +36,9 @@ pub(super) const OWNER_COLLECTION: u32 = 199;
 /// store the curve's (f3d.md §3.1, "Tracked results of a profile with
 /// circular holes" and "Sketch links of the start cap").
 pub(in crate::writer::generate::design) const CURVE_SECONDARY_IDENTITY: u64 = 0;
-pub(super) const ORIGIN_PLANES: u32 = 29;
+pub(in crate::writer::generate::design) const ORIGIN_POINT: u32 = 25;
+pub(in crate::writer::generate::design) const ORIGIN_AXES: u32 = 26;
+pub(in crate::writer::generate::design) const ORIGIN_PLANES: u32 = 29;
 pub(in crate::writer::generate::design) const FAMILY: &str = "Sketch";
 pub(super) const NULL_GUID: &str = "00000000-0000-0000-0000-000000000000";
 const GENESIS: u64 = 2;
@@ -163,6 +165,12 @@ impl SketchRoster {
             .iter()
             .map(|relation| take(relation_row(relation.kind)))
             .collect::<Result<Vec<_>, _>>()?;
+        let (scope, scope_stamps, scope_companion) =
+            super::swept::allocate_stamped(&mut take, types::SKETCH_SCOPE)?;
+        let (path, path_stamps, path_companion) =
+            super::swept::allocate_stamped(&mut take, types::DIRECT_SELECTION)?;
+        let (placement, placement_stamps, placement_companion) =
+            super::swept::allocate_stamped(&mut take, types::SKETCH_PLACEMENT)?;
         let mut records = SketchRecords {
             container,
             frame,
@@ -170,17 +178,17 @@ impl SketchRoster {
             points,
             curves,
             relations,
-            scope: take(types::SKETCH_SCOPE)?,
-            scope_stamps: take(types::RECORD_TIMESTAMPS)?,
-            scope_companion: take(types::ITEM_TAIL_COMPANION)?,
+            scope,
+            scope_stamps,
+            scope_companion,
             tracked: take(types::TRACKED_RESULTS)?,
-            path: take(types::DIRECT_SELECTION)?,
-            path_stamps: take(types::RECORD_TIMESTAMPS)?,
-            path_companion: take(types::ITEM_TAIL_COMPANION)?,
+            path,
+            path_stamps,
+            path_companion,
             first_identity: take(types::TRACKED_IDENTITY)?,
-            placement: take(types::SKETCH_PLACEMENT)?,
-            placement_stamps: take(types::RECORD_TIMESTAMPS)?,
-            placement_companion: take(types::ITEM_TAIL_COMPANION)?,
+            placement,
+            placement_stamps,
+            placement_companion,
             tracking_flag: take(types::PLACEMENT_TRACKING_FLAG)?,
             transform: take(types::PLACEMENT_TRANSFORM)?,
             target: take(types::CARRIER_LINK)?,
@@ -224,7 +232,6 @@ pub(super) fn write(
         return Err(error.into());
     }
     let classes = Classes::of(ctx)?;
-    let mut identity = FIRST_IDENTITY;
     for (position, (ordinal, (records, planned))) in
         (1u32..).zip(roster.items.iter().zip(sketches)).enumerate()
     {
@@ -236,8 +243,7 @@ pub(super) fn write(
             ordinal,
             rolled_back: position >= ctx.marker,
         };
-        identity = item
-            .write(out, identity)
+        item.write(out, position)
             .map_err(|failure| failure.or_named(|| Culprit::Sketch(planned.sketch.clone())))?;
     }
     let containers = roster
@@ -262,7 +268,7 @@ pub(super) fn write(
         .u32(1)
         .lp_ascii("crv_tag_id_idx")?
         .lp_ascii("IntrinsicMetaTypeuint64")?
-        .u64(identity)
+        .u64(sketch_identity_start(sketches, sketches.len())?)
         .u32(k);
     for container in &containers {
         out.reference(*container);
@@ -280,20 +286,43 @@ pub(super) fn write(
     Ok(())
 }
 
-fn preceding_identities(sketches: &[PlannedSketch<'_>], sketch: usize) -> Result<u64, CodecError> {
-    let overflow = || CodecError::NotImplemented("sketch identity overflow".into());
+fn sketch_identity_overflow() -> CodecError {
+    CodecError::NotImplemented("sketch identity overflow".into())
+}
+
+fn sketch_identity_start(sketches: &[PlannedSketch<'_>], sketch: usize) -> Result<u64, CodecError> {
     sketches
         .get(..sketch)
         .ok_or_else(|| CodecError::malformed(format_args!("sketch item {sketch}")))?
         .iter()
-        .try_fold(0_u64, |sum, item| {
-            let points = u64::try_from(item.points.len()).map_err(|_| overflow())?;
-            let curves = u64::try_from(item.curves.len()).map_err(|_| overflow())?;
-            sum.checked_add(1)
-                .and_then(|next| next.checked_add(points))
-                .and_then(|next| next.checked_add(curves))
-                .ok_or_else(overflow)
+        .try_fold(FIRST_IDENTITY, |identity, item| {
+            identity
+                .checked_add(1)?
+                .checked_add(u64::try_from(item.points.len()).ok()?)?
+                .checked_add(u64::try_from(item.curves.len()).ok()?)
         })
+        .ok_or_else(sketch_identity_overflow)
+}
+
+fn identity_at(origin_identity: u64, offset: usize) -> Result<u64, CodecError> {
+    u64::try_from(offset)
+        .ok()
+        .and_then(|offset| origin_identity.checked_add(1)?.checked_add(offset))
+        .ok_or_else(sketch_identity_overflow)
+}
+
+/// The identity `offset` entities after the origin point of `sketch`.
+fn sketch_entity_identity(
+    sketches: &[PlannedSketch<'_>],
+    sketch: usize,
+    offset: impl FnOnce(&PlannedSketch<'_>) -> Option<usize>,
+) -> Result<u64, CodecError> {
+    let planned = sketches
+        .get(sketch)
+        .ok_or_else(|| CodecError::malformed(format_args!("sketch item {sketch}")))?;
+    let start = sketch_identity_start(sketches, sketch)?;
+    let offset = offset(planned).ok_or_else(sketch_identity_overflow)?;
+    identity_at(start, offset)
 }
 
 pub(in crate::writer::generate::design) fn curve_identity(
@@ -301,19 +330,9 @@ pub(in crate::writer::generate::design) fn curve_identity(
     sketch: usize,
     curve: usize,
 ) -> Result<u64, CodecError> {
-    let overflow = || CodecError::NotImplemented("sketch identity overflow".into());
-    let planned = sketches
-        .get(sketch)
-        .ok_or_else(|| CodecError::malformed(format_args!("sketch item {sketch}")))?;
-    let before = preceding_identities(sketches, sketch)?;
-    let points = u64::try_from(planned.points.len()).map_err(|_| overflow())?;
-    let curve = u64::try_from(curve).map_err(|_| overflow())?;
-    FIRST_IDENTITY
-        .checked_add(before)
-        .and_then(|next| next.checked_add(1))
-        .and_then(|next| next.checked_add(points))
-        .and_then(|next| next.checked_add(curve))
-        .ok_or_else(overflow)
+    sketch_entity_identity(sketches, sketch, |planned| {
+        planned.points.len().checked_add(curve)
+    })
 }
 
 pub(super) fn point_identity(
@@ -321,14 +340,7 @@ pub(super) fn point_identity(
     sketch: usize,
     point: usize,
 ) -> Result<u64, CodecError> {
-    let overflow = || CodecError::NotImplemented("sketch identity overflow".into());
-    let before = preceding_identities(sketches, sketch)?;
-    let point = u64::try_from(point).map_err(|_| overflow())?;
-    FIRST_IDENTITY
-        .checked_add(before)
-        .and_then(|next| next.checked_add(1))
-        .and_then(|next| next.checked_add(point))
-        .ok_or_else(overflow)
+    sketch_entity_identity(sketches, sketch, |_| Some(point))
 }
 
 /// The relation record class: only a tangency with an endpoint branch uses the
@@ -396,20 +408,14 @@ struct Item<'a> {
 }
 
 impl Item<'_> {
-    fn write(&self, out: &mut DesignRecords, mut identity: u64) -> Result<u64, RecordFailure> {
+    fn write(&self, out: &mut DesignRecords, sketch: usize) -> Result<(), RecordFailure> {
         #[cfg(test)]
         if let Some(error) = super::super::requested_record_failure(&self.planned.failure_id()) {
             return Err(error.into());
         }
         self.container(out)?;
         self.frame(out)?;
-        let mut next = || -> Result<u64, CodecError> {
-            let value = identity;
-            identity = identity
-                .checked_add(1)
-                .ok_or_else(|| CodecError::NotImplemented("sketch identity overflow".into()))?;
-            Ok(value)
-        };
+        let origin_identity = sketch_identity_start(self.ctx.sketches, sketch)?;
         let [record, companion] = self.records.origin;
         self.point(
             out,
@@ -417,7 +423,7 @@ impl Item<'_> {
                 record,
                 companion,
                 at: [0.0, 0.0],
-                identity: next()?,
+                identity: origin_identity,
                 origin: true,
             },
             &[],
@@ -434,6 +440,7 @@ impl Item<'_> {
                 }
             }
         }
+        let point_count = self.planned.points.len();
         for (index, (at, [record, companion])) in self
             .planned
             .points
@@ -447,14 +454,23 @@ impl Item<'_> {
                     record: *record,
                     companion: *companion,
                     at: *at,
-                    identity: next()?,
+                    identity: identity_at(origin_identity, index)?,
                     origin: false,
                 },
                 &curves[index],
             )?;
         }
-        for (curve, record) in self.planned.curves.iter().zip(&self.records.curves) {
-            self.curve(out, curve, *record, next()?)?;
+        for (index, (curve, record)) in self
+            .planned
+            .curves
+            .iter()
+            .zip(&self.records.curves)
+            .enumerate()
+        {
+            let offset = point_count
+                .checked_add(index)
+                .ok_or_else(sketch_identity_overflow)?;
+            self.curve(out, curve, *record, identity_at(origin_identity, offset)?)?;
         }
         let ordinals = self.relations(out)?;
         self.scope(out)?;
@@ -462,7 +478,7 @@ impl Item<'_> {
         self.placement(out)?;
         self.dimensions(out, ordinals)
             .map_err(|failure| failure.or_named(|| Culprit::Part(Part::Dimensions)))?;
-        Ok(identity)
+        Ok(())
     }
 
     fn record_of(&self, entity: Entity) -> Result<u32, CodecError> {
@@ -532,7 +548,7 @@ impl Item<'_> {
     fn frame(&self, out: &mut DesignRecords) -> Result<(), CodecError> {
         out.record(&self.classes.frame, self.records.frame)
             .zeros(10);
-        match self.matrix()? {
+        match self.support_frame()?.matrix {
             None => {
                 out.byte(1).byte(0);
             }
@@ -565,29 +581,25 @@ impl Item<'_> {
             .ok_or_else(|| CodecError::malformed(format_args!("construction plane {index}")))
     }
 
-    fn matrix(&self) -> Result<Option<[f64; 16]>, CodecError> {
+    fn support_frame(&self) -> Result<SupportFrame, CodecError> {
         Ok(match self.planned.support {
-            Support::Origin(plane) => matrix(plane),
-            Support::Construction(index) => Some(self.plane(index)?.0.matrix()),
-        })
-    }
-
-    fn entity(&self) -> Result<u64, CodecError> {
-        Ok(match self.planned.support {
-            Support::Origin(plane) => u64::from(ORIGIN_PLANES)
-                .checked_add(u64::from(plane.ordinal()))
-                .ok_or_else(|| CodecError::NotImplemented("origin plane record overflow".into()))?,
-            Support::Construction(index) => u64::from(self.plane(index)?.1.entity),
-        })
-    }
-
-    fn transform(&self) -> Result<[f64; 9], CodecError> {
-        Ok(match self.planned.support {
-            Support::Origin(plane) => transform(plane),
+            Support::Origin(plane) => SupportFrame {
+                matrix: matrix(plane),
+                entity: u64::from(ORIGIN_PLANES)
+                    .checked_add(u64::from(plane.ordinal()))
+                    .ok_or_else(|| {
+                        CodecError::NotImplemented("origin plane record overflow".into())
+                    })?,
+                transform: transform(plane),
+            },
             Support::Construction(index) => {
-                let plane = self.plane(index)?.0;
+                let (plane, records) = self.plane(index)?;
                 let ([u, v, _], o) = (plane.axes(), plane.origin());
-                [o[0], o[1], o[2], u[0], u[1], u[2], v[0], v[1], v[2]]
+                SupportFrame {
+                    matrix: Some(plane.matrix()),
+                    entity: u64::from(records.entity),
+                    transform: [o[0], o[1], o[2], u[0], u[1], u[2], v[0], v[1], v[2]],
+                }
             }
         })
     }
@@ -779,47 +791,15 @@ impl Item<'_> {
             self.classes,
             out,
             &self.path_records(),
-            self.entity()?,
+            self.support_frame()?.entity,
         )
     }
 
     fn placement(&self, out: &mut DesignRecords) -> Result<(), CodecError> {
         let (records, classes) = (self.records, self.classes);
         let stamp = self.ctx.values.stamps.scope;
-        out.record(&classes.placement, records.placement)
-            .zeros(10)
-            .byte(0)
-            .f64(0.0)
-            .f64(0.0)
-            .f64(0.0)
-            .f64(0.0)
-            .byte(0)
-            .byte(1)
-            .zeros(6)
-            .zeros(3);
-        match self.matrix()? {
-            None => {
-                out.byte(1);
-            }
-            Some(matrix) => {
-                out.byte(0);
-                for value in matrix {
-                    out.f64(value);
-                }
-            }
-        }
-        out.f64(0.0)
-            .f64(0.0)
-            .f64(0.0)
-            .u32(0)
-            .byte(0)
-            .u32(0)
-            .byte(0)
-            .byte(0)
-            .u32(2)
-            .byte(0)
-            .u32(0);
-        placement_tail(
+        let frame = self.support_frame()?;
+        write_placement_record(
             out,
             classes,
             &PlacementBase {
@@ -830,6 +810,8 @@ impl Item<'_> {
                 stamps: records.placement_stamps,
                 scope: records.scope,
             },
+            frame.matrix,
+            None,
             &[(records.path, stamp)],
             stamp,
         )?;
@@ -837,11 +819,74 @@ impl Item<'_> {
             classes,
             out,
             &self.path_records(),
-            self.transform()?,
-            self.entity()?,
+            frame.transform,
+            frame.entity,
         );
         Ok(())
     }
+}
+
+struct SupportFrame {
+    matrix: Option<[f64; 16]>,
+    entity: u64,
+    transform: [f64; 9],
+}
+
+pub(super) fn write_placement_record(
+    out: &mut DesignRecords,
+    classes: &Classes,
+    base: &PlacementBase,
+    matrix: Option<[f64; 16]>,
+    extra: Option<(u32, &[u32])>,
+    stamp_entries: &[(u32, u64)],
+    stamp: u64,
+) -> Result<(), CodecError> {
+    out.record(&classes.placement, base.placement)
+        .zeros(10)
+        .byte(0)
+        .f64(0.0)
+        .f64(0.0)
+        .f64(0.0)
+        .f64(0.0)
+        .byte(0)
+        .byte(1);
+    let tail_refs = match extra {
+        Some((extra_ref, tail_refs)) => {
+            out.byte(0).reference(extra_ref).zeros(4);
+            tail_refs
+        }
+        None => {
+            out.zeros(6);
+            &[]
+        }
+    };
+    out.zeros(3);
+    match matrix {
+        None => {
+            out.byte(1);
+        }
+        Some(matrix) => {
+            out.byte(0);
+            for value in matrix {
+                out.f64(value);
+            }
+        }
+    }
+    out.f64(0.0)
+        .f64(0.0)
+        .f64(0.0)
+        .u32(0)
+        .byte(0)
+        .u32(0)
+        .byte(0)
+        .byte(0)
+        .u32(2)
+        .byte(0)
+        .u32(count(tail_refs.len())?);
+    for &reference in tail_refs {
+        out.reference(reference);
+    }
+    placement_tail(out, classes, base, stamp_entries, stamp)
 }
 
 /// The u32 at offset 219 of a `Sketch` item's placement path.
@@ -1139,6 +1184,15 @@ mod tests {
         assert!(
             curve_payload(&line, &points).is_err(),
             "zero-length line must be refused instead of fabricating direction (1, 0)"
+        );
+    }
+
+    #[test]
+    fn point_identity_rejects_out_of_bounds_sketch_index() {
+        let err = point_identity(&[], 0, 0).expect_err("sketch index == len must fail");
+        assert!(
+            matches!(err, CodecError::Malformed(_)),
+            "expected Malformed, got {err:?}"
         );
     }
 }

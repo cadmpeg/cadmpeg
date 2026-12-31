@@ -17,7 +17,7 @@ use crate::legacy::{
 };
 use crate::loss::CreoLossCode;
 use crate::psb::{expect, framing};
-use crate::uniqueness::exactly_one;
+use cadmpeg_core::decode::exactly_one;
 
 const RECORD: &str = "tol_default_ptr";
 const OWNERS: [&str; 2] = ["Solid", "Sld_BasicData"];

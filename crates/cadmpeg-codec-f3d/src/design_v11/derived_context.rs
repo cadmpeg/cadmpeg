@@ -400,16 +400,13 @@ pub(super) fn link_items(
                 source_settings: source_settings.clone(),
             };
             incomplete.insert(feature.id.clone());
-            losses.push(F3dLossCode::FeatureDesignOperandOmitted.note(format!(
-                "feature {}: the design operation does not state {}.",
-                feature.id,
+            losses.push(super::omitted_operands_loss(
+                &feature.id,
                 link.unread
                     .into_iter()
                     .chain(frame)
-                    .chain([UNREAD_ASSOCIATIVITY])
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )));
+                    .chain([UNREAD_ASSOCIATIVITY]),
+            ));
             let no_body = if frame.is_none() {
                 " Its empty Body container is read as a derive without a result body (DR-4509)."
             } else {

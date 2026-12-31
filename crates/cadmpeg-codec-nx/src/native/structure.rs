@@ -808,12 +808,7 @@ fn parse_tagged_string<'a>(bytes: &'a [u8], at: &mut usize, tag: u8) -> Option<(
     Some((offset, std::str::from_utf8(value).ok()?))
 }
 
-fn take<'a>(bytes: &'a [u8], at: &mut usize, len: usize) -> Option<&'a [u8]> {
-    let end = at.checked_add(len)?;
-    let value = bytes.get(*at..end)?;
-    *at = end;
-    Some(value)
-}
+use cadmpeg_core::bytes::take_at as take;
 
 #[cfg(test)]
 mod tests {

@@ -2,6 +2,7 @@
 //! The state before the first item of a history that a stated state holds.
 
 use super::*;
+use crate::design::scope_histories::ScopeHistories;
 
 #[test]
 fn a_walk_charges_the_body_before_the_first_item_as_inferred_in_place_of_unread() {
@@ -70,7 +71,7 @@ pub(super) fn project_scopes(
         DecodeContext::from_root_bytes(&bytes, &arena, &policy).expect("the archive opens");
     let scan = crate::container::scan(&ctx, root).expect("the archive scans");
     let fidelity = SourceFidelity::new(Sha256Digest::digest(b""));
-    let scope_histories = std::collections::HashMap::new();
+    let scope_histories = ScopeHistories::default();
     let history_owners = std::collections::HashMap::new();
     let walk = crate::design_v11::Walk {
         histories: crate::design_v11::states::HistorySource::Member(&scan),
@@ -145,10 +146,15 @@ fn reported(items: &[(&'static str, Option<i64>)]) -> Vec<&'static str> {
             DesignParameterScope::try_empty(&id, DesignFeatureKind::Extrude, record).unwrap();
         scope.unbound_outputs = vec![first.clone()];
         scopes.push(scope);
-        losses.push(F3dLossCode::FeatureOutputBodyUnbound.note(format!(
-            "{} has 1 affected body slot(s) without a unique active body in its BREP namespace.",
-            feature_id(name)
-        )));
+        losses.push(
+            F3dLossCode::FeatureOutputBodyUnbound
+                .note(format!(
+                    "{} has 1 affected body slot(s) without a unique active body in its BREP namespace.",
+                    feature_id(name)
+                ))
+                .about(feature_id(name))
+                .with_tally(1),
+        );
     }
     let reports = losses.clone();
     let (_, outputs) = project_scopes(&mut design, &tails, &smbh, &[2], scopes);
