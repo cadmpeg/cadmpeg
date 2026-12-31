@@ -16,7 +16,6 @@ use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-use cadmpeg_ir::topology::Sense;
 
 use crate::assembly::{Datum, DatumKind, Datums};
 use crate::autograph::Autograph;
