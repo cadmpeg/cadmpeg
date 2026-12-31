@@ -160,3 +160,90 @@ fn a_later_curve_decides_between_two_tracked_curves() {
         bound.assert_assumed("later curves {118}", "{115}");
     }
 }
+
+const OLD_RING: [Stored; 3] = [(P, false, [1, 1]), (Q, false, [1, 1]), (X, true, [1, 1])];
+const HOLE_RADIUS: f64 = 2.0;
+const TRIANGLE: [Segment; 3] = [
+    (Y, (0.0, 0.0), (30.0, 0.0)),
+    (Y2, (0.0, 30.0), (0.0, 0.0)),
+    (Y2 + 1, (0.0, 30.0), (30.0, 0.0)),
+];
+
+/// The Sketch holds the round hole of the pick and lost its three outer sides.
+fn bind_outline(form: Form, later: &[Segment], ring: &[Stored], hole: &[Stored]) -> Bound {
+    let hole_ring = [(false, hole)];
+    let holes = if hole.is_empty() {
+        &[][..]
+    } else {
+        &hole_ring[..]
+    };
+    bind(Case {
+        form,
+        segments: later,
+        arcs: &[
+            (BOTTOM, (8.0, 8.0), HOLE_RADIUS, [0.0, PI]),
+            (TOP, (8.0, 8.0), HOLE_RADIUS, [PI, TAU]),
+        ],
+        loops: &[&[(true, ring)][..], holes].concat(),
+        tracked: Vec::new(),
+        profile: &[],
+        ..Case::default()
+    })
+}
+
+const ROUND_HOLE: [Stored; 2] = [(BOTTOM, true, [1, 1]), (TOP, true, [1, 1])];
+
+#[test]
+fn a_later_loop_takes_the_place_of_a_lost_outline_around_a_hole() {
+    for form in [Form::Nested, Form::CurveSelection] {
+        let bound = bind_outline(form, &TRIANGLE, &OLD_RING, &ROUND_HOLE);
+        let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &bound.profile
+        else {
+            panic!("no regions: {:?}", bound.losses);
+        };
+        let [SketchProfileRegion::Trimmed {
+            outer_boundary,
+            hole_boundaries,
+        }] = regions.as_slice()
+        else {
+            panic!("not one trimmed region");
+        };
+        let mut outline = outer_boundary
+            .iter()
+            .map(|use_| (use_.entity.clone(), use_.reversed))
+            .collect::<Vec<_>>();
+        outline.sort();
+        let expected = [(Y, false), (Y2, false), (Y2 + 1, true)];
+        assert_eq!(outline, bound.curves(&expected));
+        assert_eq!(hole_boundaries.len(), 1);
+        bound.assert_assumed("later curves {304, 305, 306}", "{301, 302, 303}");
+    }
+}
+
+#[test]
+fn a_later_loop_that_does_not_fit_the_lost_outline_takes_no_place() {
+    let [first, second, third] = TRIANGLE;
+    let open = [first, second, (third.0, (0.0, 29.0), (30.0, 0.0))];
+    let branch = [
+        first,
+        second,
+        third,
+        (SECOND + 200, (30.0, 0.0), (40.0, 5.0)),
+    ];
+    let shift = |(id, (a, b), (c, d)): Segment, by: f64| (id, (a + by, b), (c + by, d));
+    let beside = TRIANGLE.map(|side| shift(side, 40.0));
+    let again = TRIANGLE.map(|(id, from, to)| shift((id + 10, from, to), 40.0));
+    let two = [TRIANGLE, again].concat();
+    let square = square([Y, Y2, Y2 + 1, Y2 + 2], (0.0, 0.0), 30.0);
+    let part = [OLD_RING[0], OLD_RING[1], (X, true, [1, 2])];
+    let long = [&OLD_RING[..], &[(X + 20, false, [1, 1])]].concat();
+    for form in [Form::Nested, Form::CurveSelection] {
+        for later in [&open[..], &branch, &beside, &two, &square] {
+            bind_outline(form, later, &OLD_RING, &ROUND_HOLE).assert_native();
+        }
+        for ring in [&part[..], &long] {
+            bind_outline(form, &TRIANGLE, ring, &ROUND_HOLE).assert_native();
+        }
+        bind_outline(form, &TRIANGLE, &OLD_RING, &[]).assert_native();
+    }
+}

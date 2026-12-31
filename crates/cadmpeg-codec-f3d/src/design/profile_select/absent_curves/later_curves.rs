@@ -7,6 +7,9 @@
 //! a higher identity than every named one was drawn after them. The rings state
 //! the area again when each lost curve has one such curve in its place and
 //! every entry still names its piece of the same number of pieces.
+//!
+//! An edit can also draw a complete ring again. The one later loop with as many
+//! curves takes its place beside a ring that the Sketch holds.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
@@ -203,6 +206,9 @@ fn area_with(
     if !region.is_composed() || !one_sided_curves(region, held).is_empty() {
         return Ok(None);
     }
+    if let Some(ring) = lost_ring(region, held) {
+        return with_later_loop(region, ring, later, held, resolution);
+    }
     let work = resolution.profile_work;
     let choices = choices(region, later, held, resolution);
     let count = choices.iter().try_fold(1_usize, |count, (_, choices)| {
@@ -259,6 +265,137 @@ fn area_with(
         }
     }
     Ok(found)
+}
+
+/// The position of the ring of `region` that lost every curve, when each of its
+/// two or more entries names a whole curve and the Sketch holds each curve of
+/// the other rings. `None` without another ring.
+fn lost_ring(region: &StoredRegion, held: &HeldCurves<'_>) -> Option<usize> {
+    let mut found = None;
+    for (ring, stored) in region.first.iter().enumerate() {
+        let entries = &stored.entries;
+        if entries.iter().all(|entry| held.holds(entry.primary_id)) {
+            continue;
+        }
+        let names = entries.iter().map(Entry::identity).collect::<BTreeSet<_>>();
+        let is_lost = names.len() == entries.len()
+            && names.len() >= 2
+            && entries
+                .iter()
+                .all(|entry| entry.piece == [1, 1] && !held.holds(entry.primary_id));
+        if !is_lost || found.replace(ring).is_some() {
+            return None;
+        }
+    }
+    found.filter(|_| region.first.len() >= 2)
+}
+
+/// The area of `region` with the only loop of `later` that has as many curves
+/// as its ring at the position `ring`.
+fn with_later_loop(
+    region: &StoredRegion,
+    ring: usize,
+    later: &[LaterCurve],
+    held: &HeldCurves<'_>,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Result<Option<(SketchProfileRegion, Places)>, CodecError> {
+    let Some(stored) = region.first.get(ring) else {
+        return Ok(None);
+    };
+    let work = resolution.profile_work;
+    let walks = later
+        .len()
+        .checked_mul(later.len())
+        .and_then(|walks| walks.checked_add(resolution.entities.len()));
+    if !work.charge_walks(walks) {
+        return Ok(None);
+    }
+    let mut loops = closed_loops(later, resolution.linear_tolerance)
+        .into_iter()
+        .filter(|walk| walk.len() == stored.entries.len());
+    let (Some(walk), None) = (loops.next(), loops.next()) else {
+        return Ok(None);
+    };
+    for backwards in [false, true] {
+        let chosen = stored
+            .entries
+            .iter()
+            .zip(&walk)
+            .map(|(entry, (curve, against))| {
+                let choice = Choice {
+                    curve: curve.identity,
+                    turned: entry.reversed != (*against != backwards),
+                };
+                (entry.identity(), choice)
+            })
+            .collect::<BTreeMap<_, _>>();
+        let loops = region
+            .first
+            .iter()
+            .map(|stored| with_choices(stored, &chosen))
+            .collect::<Vec<_>>();
+        let Some(rings) = rings(&loops, |entry| held.entity(entry)) else {
+            return Ok(None);
+        };
+        let area = own_rings::region(&rings, held.sketch, resolution, Coincident::Refused)?;
+        if work.skipped() {
+            return Ok(None);
+        }
+        if let Some(area) = area {
+            let places = chosen
+                .into_iter()
+                .map(|(lost, choice)| (lost, BTreeSet::from([choice])))
+                .collect();
+            return Ok(Some((area, places)));
+        }
+    }
+    Ok(None)
+}
+
+/// The loops of `later` in which each end of a curve meets exactly one end of
+/// another curve. Each curve has a flag that states whether the walk along the
+/// loop runs against it.
+fn closed_loops(later: &[LaterCurve], tolerance: f64) -> Vec<Vec<(&LaterCurve, bool)>> {
+    let next = |from: usize, against: bool| {
+        let (start, end) = later.get(from)?.segment.ends();
+        let end = if against { start } else { end };
+        let mut met = later
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| *index != from)
+            .flat_map(|(index, curve)| {
+                let (start, end) = curve.segment.ends();
+                [(index, false, start), (index, true, end)]
+            })
+            .filter(|(_, _, point)| distance(end, *point) <= tolerance);
+        let (index, against, _) = met.next()?;
+        met.next().is_none().then_some((index, against))
+    };
+    let mut seen = BTreeSet::new();
+    let mut loops = Vec::new();
+    for first in 0..later.len() {
+        if !seen.insert(first) {
+            continue;
+        }
+        let mut walk = vec![(first, false)];
+        let mut at = (first, false);
+        while let Some(following) = next(at.0, at.1) {
+            if following == (first, false) {
+                loops.push(
+                    walk.iter()
+                        .filter_map(|(index, against)| Some((later.get(*index)?, *against)))
+                        .collect(),
+                );
+                break;
+            }
+            if !seen.insert(following.0) {
+                break;
+            }
+            walk.push(following);
+            at = following;
+        }
+    }
+    loops
 }
 
 /// Each lost curve of the rings of `region` with the later curves that can
