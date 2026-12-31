@@ -149,7 +149,7 @@ pub(crate) fn run(inputs: &InputCatalog, args: &ReproArgs) -> Result<()> {
         }
     }
     let document = crate::loader::load_artifact(inputs, input_path, &decode_options, forced)?;
-    let mut bundle = cut(&document.ir, &finding, &CutOptions::default())?;
+    let mut bundle = cut(document.ir(), &finding, &CutOptions::default())?;
     let summary = if args.shrink {
         Some(shrink_bundle(&mut bundle, &finding, args.shrink_budget)?)
     } else {
