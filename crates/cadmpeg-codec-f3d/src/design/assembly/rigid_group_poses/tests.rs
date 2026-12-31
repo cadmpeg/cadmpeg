@@ -1024,7 +1024,7 @@ fn a_contained_occurrence_outside_the_shared_frame_carries_its_linked_holder_int
 }
 
 #[test]
-fn a_member_without_a_computable_pose_keeps_its_pose_and_the_group_places_the_others() {
+fn a_member_left_without_a_pose_keeps_it_and_the_loss_names_each_cause() {
     for (held_by_itself, unit) in [(true, 1.0), (false, f64::MAX)] {
         let pose = translate(unit, 0.0, 0.0);
         let (mut ir, scope_id) = linked_group(def_id("holder"), pose);
