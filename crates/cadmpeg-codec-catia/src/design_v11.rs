@@ -20,7 +20,7 @@ use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
 use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::design::units::{Quantity, ValueKind};
+use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::ids::{FaceId, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
@@ -261,7 +261,11 @@ fn bind_constraint_parameters(
             continue;
         };
         let matches = |expected_kind: Quantity, lit: f64| {
-            parameter.kind.as_ref() == Some(&ValueKind::Quantity(expected_kind))
+            cadmpeg_ir::design::parameter::dimension_binding(
+                parameter.kind.as_ref(),
+                expected_kind,
+                false,
+            ) == cadmpeg_ir::design::parameter::DimensionBinding::Parameter
                 && (stored.get() - lit).abs() <= CONSTRAINT_VALUE_REL_TOL * lit.abs().max(1.0)
         };
         let bound = match &mut constraint.relation {
