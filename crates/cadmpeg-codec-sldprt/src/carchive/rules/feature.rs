@@ -1485,10 +1485,12 @@ use crate::layout::flange_edge_data_lead as edge_lead;
 use crate::layout::flange_edge_zeros as edge_zeros;
 use crate::layout::flat_pattern_tail_block as flat_tail;
 use crate::layout::linear_edge_geometry as edge_geometry;
+use crate::layout::mate_operand_head as mate_operand_head_layout;
 use crate::layout::mfc_new_class_header as new_class_header;
 use crate::layout::revolution_end_spec as rev_end;
 use crate::sole::sole;
-use crate::word::{tagword, LONG_TAG_LEN, LONG_TAG_WORD, TAG_LEN};
+use crate::stored::{fixed_tail, mate_operand_counts};
+use crate::word::{short_class_index, tag_at, tagword, CLASS_TAG_BIT, LONG_TAG_LEN, TAG_LEN};
 use axis::axistail;
 use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 use dimension::{
@@ -3487,6 +3489,9 @@ pub(crate) fn mateanalysis(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::None)
 }
 
+/// The four u32 words before the operand head of a mate.
+const MATE_HEAD_WORDS: usize = 16;
+
 /// Whether a mate's head starts at `q`: four u32 (each `0` or `1`), five
 /// flag bytes, an entity count, entity index `0` and an object.
 fn mate_head_at(r: &Reader<'_>, q: usize) -> bool {
@@ -3494,11 +3499,15 @@ fn mate_head_at(r: &Reader<'_>, q: usize) -> bool {
         k.checked_mul(4)
             .and_then(|off| q.checked_add(off))
             .is_some_and(|at| r.pu32(at).is_ok_and(|word| word <= 1))
-    }) && q.checked_add(21).is_some_and(|at| {
-        r.pu32(at)
-            .is_ok_and(|count| (1..=MATE_SELECTIONS).contains(&count))
-    }) && at_pu32_ok(r, q, 25, |index| index == 0)
-        && at_obj(r, q, 29)
+    }) && q
+        .checked_add(MATE_HEAD_WORDS)
+        .and_then(|at| mate_operand_counts(r.b.get(at..)?))
+        .is_some_and(|(_, count)| count <= MATE_SELECTIONS)
+        && at_obj(
+            r,
+            q,
+            const { MATE_HEAD_WORDS + mate_operand_head_layout::LEN },
+        )
 }
 
 /// The zero bytes after a short mate head's flags, when the head opens at
@@ -3793,10 +3802,11 @@ pub(crate) fn parameter(r: &mut Reader<'_>, integer: bool) -> Res<V> {
             }
             let op = r.u16()?;
             ops.push(V::from(op));
-            if op & 0x8000 != 0 && r.zeros(r.p, 4) {
+            if op & CLASS_TAG_BIT != 0 && r.zeros(r.p, 4) {
                 // A class tag: an object written in place whose body is u32 0,
                 // which takes the next index and closes the operand list.
-                if let Some(class) = r.known.get(&u32::from(op & 0x7fff)).cloned() {
+                let class = short_class_index(op).and_then(|index| r.known.get(&u32::from(index)));
+                if let Some(class) = class.cloned() {
                     r.objs.insert(r.counter, class);
                 }
                 r.bump_counter()?;
@@ -3807,20 +3817,24 @@ pub(crate) fn parameter(r: &mut Reader<'_>, integer: bool) -> Res<V> {
     } else {
         let mut ptrs: Vec<Ptr> = Vec::new();
         for _ in 0..cnt {
-            let snapshot = (ptrs.len() >= 2).then(|| r.snapshot());
-            let x = r.ptr(None)?;
-            if ptrs.len() >= 2
-                && x.is_ref()
-                && !x.ref_class().unwrap_or("").ends_with("Handle")
-                && ptrs
-                    .iter()
-                    .all(|o| o.obj_class().is_some_and(|c| c.ends_with("Handle")))
-            {
-                if let Some(snapshot) = snapshot {
-                    r.restore(snapshot);
-                }
-                break;
-            }
+            let x = if ptrs.len() < 2 {
+                r.ptr(None)?
+            } else {
+                // A reference after two handles that is no handle is not an operand.
+                let Some(x) = r.form(|r| {
+                    let x = r.ptr(None)?;
+                    let past = x.is_ref()
+                        && !x.ref_class().unwrap_or("").ends_with("Handle")
+                        && ptrs
+                            .iter()
+                            .all(|o| o.obj_class().is_some_and(|c| c.ends_with("Handle")));
+                    Ok((!past).then_some(x))
+                })?
+                else {
+                    break;
+                };
+                x
+            };
             ptrs.push(x);
         }
         ops = ptrs.into_iter().map(V::from).collect();
@@ -3929,7 +3943,7 @@ pub(crate) fn intparameter(r: &mut Reader<'_>) -> Res<V> {
     parameter(r, true)
 }
 
-const SCALE_BODY_GAP: usize = 8;
+pub(crate) const SCALE_BODY_GAP: usize = 8;
 
 pub(crate) fn scale(r: &mut Reader<'_>) -> Res<V> {
     let n = feature(r, "moScale_c")?;
@@ -3956,12 +3970,16 @@ pub(crate) fn scale(r: &mut Reader<'_>) -> Res<V> {
 /// scale factors, the center word, u16 `0` and the scaled bodies. The factors
 /// and the center are recorded under `name`.
 fn scale_tail(r: &mut Reader<'_>, name: Option<&str>) -> Res<Vec<V>> {
-    r.u32()?;
-    let factors = [r.f64()?, r.f64()?, r.f64()?];
-    let Some(center) = crate::carchive::reader::ScaleCenter::from_word(r.u32()?) else {
-        return Err(bad("scale center word"));
+    let at = r.p;
+    let count_at = at
+        .checked_add(scale_layout::BODY_COUNT)
+        .filter(|&count_at| count_at <= r.len())
+        .ok_or(Stop::End(at))?;
+    let Some(tail) = fixed_tail(r.b, at) else {
+        return Err(bad(format!("scale tail at +{at}")));
     };
-    r.expect_zeros(2, "scale u16 0")?;
+    let (factors, center) = (tail.factors, tail.center);
+    r.p = count_at;
     let bodies = scaled_bodies(r)?;
     if crate::carchive::reader::Scale::is_stated(factors) {
         r.scale_tails.push(crate::carchive::reader::ScaleTail {
@@ -8668,11 +8686,9 @@ pub(crate) fn next_named_object(r: &Reader<'_>, from: usize, reach: usize) -> Re
 /// A u16 back-reference, or the long form (u16 `0x7fff` and a u32) that a
 /// stream past index `0x7ffe` writes; returns the index.
 pub(crate) fn short_or_long_ref(r: &mut Reader<'_>) -> Res<u32> {
-    if r.pu16(r.p)? == LONG_TAG_WORD {
-        r.skip(2);
-        return r.u32();
-    }
-    Ok(u32::from(r.u16()?))
+    let tag = tag_at(r.b, r.p).ok_or(Stop::End(r.p))?;
+    r.p = tag.end;
+    Ok(tag.raw)
 }
 
 pub(crate) fn bodyref(r: &mut Reader<'_>) -> Res<V> {
