@@ -412,11 +412,37 @@ const VERTEX_HOP_SEPARATOR: [u8; 12] = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
 const VERTEX_TRAILER_WORD_MAX: u32 = 3;
 
+/// The word of a vertex reference's trailer that stands only before a version and one point.
+const VERTEX_TRAILER_POINT_WORD: u32 = 4;
+
 /// Whether a vertex reference's 8-byte trailer starts at `at`: eight zero
-/// bytes, or u32 `1` to `3` and u32 `0`.
+/// bytes, or u32 `1` to `3` and u32 `0`; or u32 `4` and u32 `0` before the version, u32 `0` and the
+/// point count `1`.
 fn vertex_trailer_at(r: &Reader<'_>, at: usize) -> bool {
-    r.pu32(at).is_ok_and(|word| word <= VERTEX_TRAILER_WORD_MAX)
-        && at.checked_add(4).is_some_and(|p| r.zeros(p, 4))
+    let zero_word = |delta: usize| at.checked_add(delta).is_some_and(|p| r.zeros(p, 4));
+    let one_point = || {
+        at.checked_add(8)
+            .is_some_and(|p| super::feature::isver(r, p))
+            && zero_word(12)
+            && at.checked_add(16).is_some_and(|p| r.eq(p, &[1, 0, 0, 0]))
+    };
+    r.pu32(at).is_ok_and(|word| {
+        word <= VERTEX_TRAILER_WORD_MAX || (word == VERTEX_TRAILER_POINT_WORD && one_point())
+    }) && zero_word(4)
+}
+
+/// The hop count of the edge reference whose header stands before the vertex reference that is
+/// being read.
+fn edge_hops_around_vertex(r: &Reader<'_>) -> Option<u32> {
+    const COUNT_AT: usize = 8;
+    let [.., (outer, _), (_, vertex)] = r.open.as_slice() else {
+        return None;
+    };
+    if &**outer != "moEdgeRef_c" {
+        return None;
+    }
+    let header = vertex.checked_sub(VERTEX_HEADER)?;
+    r.pu32(header.checked_add(COUNT_AT)?).ok()
 }
 
 pub(crate) fn vertexref(r: &mut Reader<'_>) -> Res<V> {
@@ -433,6 +459,7 @@ pub(crate) fn vertexref(r: &mut Reader<'_>) -> Res<V> {
         r.ptr(None)?;
     }
     let mut own_hops = None;
+    let mut further_hops = 0_u32;
     loop {
         let skip = if r.eq(r.p, &VERTEX_HOP_SEPARATOR)
             && r.p
@@ -455,6 +482,9 @@ pub(crate) fn vertexref(r: &mut Reader<'_>) -> Res<V> {
         own_hops.get_or_insert_with(|| r.snapshot());
         while hop_at(r, r.p) {
             r.ptr(None)?;
+            further_hops = further_hops
+                .checked_add(1)
+                .ok_or_else(|| bad("vertex ref hop count"))?;
         }
     }
     if r.eq(r.p, &LAST_HOP_SEPARATOR)
@@ -465,6 +495,16 @@ pub(crate) fn vertexref(r: &mut Reader<'_>) -> Res<V> {
         r.skip(LAST_HOP_SEPARATOR.len());
     }
     if !vertex_trailer_at(r, r.p) {
+        if before_named_string(r)
+            && r.zeros(r.p, REF_TRAILER_BEFORE_10000)
+            && edge_hops_around_vertex(r) == Some(further_hops)
+        {
+            if let Some(end) = own_hops {
+                // The further hops and the four zero bytes after them are the edge's.
+                r.restore(end);
+                return Ok(V::from(cnt));
+            }
+        }
         return Err(bad(format!("vertex ref trailer at +{}", r.p)));
     }
     if let Some(end) = own_hops.filter(|_| {

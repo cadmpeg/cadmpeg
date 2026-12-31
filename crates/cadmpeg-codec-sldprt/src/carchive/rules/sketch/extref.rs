@@ -664,6 +664,17 @@ fn sketchextref_circle_and_mate(
     Ok(None)
 }
 
+/// Where the name of a silhouette vertex stands when it follows the version at `version` and ten
+/// zero bytes.
+pub(super) fn silhouette_vertex_name(reader: &Reader<'_>, version: usize) -> Option<usize> {
+    let zeros = version.checked_add(4)?;
+    let name = zeros.checked_add(SILHOUETTE_NAME_ZEROS)?;
+    (isver(reader, version)
+        && reader.zeros(zeros, SILHOUETTE_NAME_ZEROS)
+        && reader.eq(name, &STRING_MARKER))
+    .then_some(name)
+}
+
 fn sketchextref_silhouette(
     reader: &mut Reader<'_>,
     entry: &Ptr,
@@ -712,6 +723,17 @@ fn sketchextref_silhouette(
         {
             // Two i32 `-12345` in place of three.
             reader.skip(12);
+            if let Some(name) = silhouette_vertex_name(reader, reader.p) {
+                // The version, ten zero bytes and the name, with no backed-up point.
+                reader.p = name;
+                let nm = V::Str(reader.cstring()?);
+                return Ok(Some(V::List(vec![
+                    V::from(entry.clone()),
+                    V::List(first),
+                    V::None,
+                    nm,
+                ])));
+            }
             version_tail(reader)?;
         } else {
             handle_run(reader)?;

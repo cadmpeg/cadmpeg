@@ -6864,7 +6864,8 @@ pub(crate) fn tempaxis(r: &mut Reader<'_>) -> Res<V> {
         r.u32()?;
         if r.zeros(r.p, 4)
             && off(r.p, 8).is_some_and(|p| r.zeros(p, 4))
-            && off(r.p, 12).is_some_and(|p| r.eq(p, &M12345))
+            && off(r.p, 12)
+                .is_some_and(|p| r.eq(p, &M12345) || super::feature::two_handle_at(r, p))
         {
             // An identifier in the middle of the twelve zero bytes.
             r.skip(4);

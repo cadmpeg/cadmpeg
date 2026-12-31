@@ -1,10 +1,10 @@
 //! A run of zero bytes ends where the next field starts, also where that field's first bytes
 //! are zero.
 
-use super::super::extref::face_box_at;
+use super::super::extref::{face_box_at, silhouette_vertex_name};
 use super::super::{
     cseh_tail, group_curve_end, line_behind, meshvertex, pgmprofile, sketchextref, support,
-    synch_group_box_end, versioned_name_at,
+    synch_group_box_end, tempaxis, versioned_name_at,
 };
 use crate::carchive::reader::{Stop, V};
 use crate::test_support::carchive::read_with_classes;
@@ -247,4 +247,35 @@ fn a_face_support_starts_at_the_first_zero_byte_of_its_block() {
         reader.p = 3;
         assert!(matches!(support(reader, 1), Err(Stop::Bad(_))));
     });
+}
+
+#[test]
+fn a_silhouette_vertex_can_have_a_name_and_no_point() {
+    let name = |fields: &str| {
+        let bytes = field_bytes(fields);
+        read_with_classes(&bytes, HashMap::new(), 2, Some(8000), |reader| {
+            silhouette_vertex_name(reader, 0)
+        })
+    };
+    assert_eq!(name("u32:8000 00*10 ff fe ff 01 61 00"), Some(14));
+    // Twelve zero bytes and i32 `-1` before a point, and another count of zero bytes.
+    assert_eq!(name("u32:8000 00*12 ff*4 00*2 01 80"), None);
+    assert_eq!(name("u32:8000 00*8 ff fe ff 01 61 00"), None);
+}
+
+/// A word can stand among the twelve zero bytes before a run of two i32 `-12345`.
+#[test]
+fn a_temporary_axis_holds_a_word_before_its_handle_run() {
+    let read = |lead: &str| {
+        let bytes = field_bytes(&format!(
+            "00*2 00 00 01 00 00*2 00*4 u32:9 {lead} i32:-12345 i32:-12345 00*4 u32:5000 00*8 \
+             f64:0.5 f64:0 f64:0.25 f64:0 f64:0 f64:0 f64:1 00*7 ff fe ff 01 61 00"
+        ));
+        read_with_classes(&bytes, HashMap::new(), 2, Some(5000), |reader| {
+            tempaxis(reader).map(|_| bytes.len() - reader.p)
+        })
+    };
+    assert_eq!(read("00*12"), Ok(0));
+    assert_eq!(read("00*4 u32:1 00*4"), Ok(0));
+    assert!(matches!(read("u32:1 u32:1 00*4"), Err(Stop::Bad(_))));
 }
