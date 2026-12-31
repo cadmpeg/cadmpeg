@@ -303,7 +303,7 @@ fn revolved_segment<'ir>(
     let admission = EvaluationAdmission::Write(ctx);
     if let SolvedCurveGeometry::Line(_) | SolvedCurveGeometry::Circle(_) = curve {
         let mid = 0.5 * (range[0] + range[1]);
-        if let Some((line, _)) = ParameterLine::on_revolved(&support.form, curve, range, mid) {
+        if let Some((line, _)) = ParameterLine::on_revolved(support.form, curve, range, mid) {
             let surface = &support.surface.geometry;
             if line.follows(admission, &index.model, surface, &geometry, tolerance)? {
                 return Ok(segment(Course::Line(line)));
