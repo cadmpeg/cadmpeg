@@ -958,7 +958,7 @@ fn an_edited_document_without_a_history_is_constructed_with_each_body() {
 /// report names the document, since the digest does not isolate the edited
 /// record (§3.4, Paths items 3 and 4).
 #[test]
-fn an_edited_document_that_construction_does_not_hold_keeps_its_bodies_and_features() {
+fn a_declined_construction_keeps_the_bodies_and_features_and_names_the_dropped_body() {
     let decoded = &*CORE_DESIGN;
     let (_, control) = patched(decoded.ir(), Some(decoded.source_fidelity()));
     assert_eq!(
