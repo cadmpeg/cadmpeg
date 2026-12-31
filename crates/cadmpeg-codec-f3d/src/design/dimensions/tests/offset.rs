@@ -462,7 +462,7 @@ fn spatial_counted_offset_projects_matching_curve_pairs() {
 
     let definition = spatial_counted_offset_dimension_definition(
         ("Linear Dimension-1", Some(0x20), &operands),
-        (&parameter, 3.0, -3.0),
+        (&parameter, -3.0),
         &sketch_id,
         std::slice::from_ref(&sketch),
         &by_record,
@@ -487,7 +487,7 @@ fn spatial_counted_offset_projects_matching_curve_pairs() {
     ));
     assert!(spatial_counted_offset_dimension_definition(
         ("Linear Dimension-1", Some(0), &operands),
-        (&parameter, 3.0, -3.0),
+        (&parameter, -3.0),
         &sketch_id,
         std::slice::from_ref(&sketch),
         &by_record,
@@ -496,7 +496,7 @@ fn spatial_counted_offset_projects_matching_curve_pairs() {
     .is_none());
     assert!(spatial_counted_offset_dimension_definition(
         ("Linear Dimension-1", Some(0x20), &operands),
-        (&parameter, 3.0, -2.0),
+        (&parameter, -2.0),
         &sketch_id,
         std::slice::from_ref(&sketch),
         &by_record,
@@ -515,7 +515,7 @@ fn spatial_counted_offset_projects_matching_curve_pairs() {
     non_permutation[first_return].native_ref = outside_source.native_ref.clone();
     assert!(spatial_counted_offset_dimension_definition(
         ("Linear Dimension-1", Some(0x20), &non_permutation),
-        (&parameter, 3.0, -3.0),
+        (&parameter, -3.0),
         &sketch_id,
         std::slice::from_ref(&sketch),
         &by_record,
@@ -526,7 +526,7 @@ fn spatial_counted_offset_projects_matching_curve_pairs() {
     wrong_operand_kind[0].native_kind = cadmpeg_core::text::NonBlankString::new("point").unwrap();
     assert!(spatial_counted_offset_dimension_definition(
         ("Linear Dimension-1", Some(0x20), &wrong_operand_kind),
-        (&parameter, 3.0, -3.0),
+        (&parameter, -3.0),
         &sketch_id,
         std::slice::from_ref(&sketch),
         &by_record,
@@ -537,7 +537,7 @@ fn spatial_counted_offset_projects_matching_curve_pairs() {
     ambiguous_sketch.profiles.push(sketch.profiles[0].clone());
     assert!(spatial_counted_offset_dimension_definition(
         ("Linear Dimension-1", Some(0x20), &operands),
-        (&parameter, 3.0, -3.0),
+        (&parameter, -3.0),
         &sketch_id,
         std::slice::from_ref(&ambiguous_sketch),
         &by_record,
@@ -940,7 +940,7 @@ fn spatial_counted_offset_accepts_single_curve_pair() {
         ParameterId::mint("synthetic:test:parameter#single-offset").expect("identity grammar");
     assert!(spatial_counted_offset_dimension_definition(
         ("Linear Dimension-1", Some(0x20), &operands),
-        (&parameter, 3.0, 3.0),
+        (&parameter, 3.0),
         &sketch_id,
         std::slice::from_ref(&sketch),
         &by_record,
@@ -1047,7 +1047,7 @@ fn spatial_counted_offset_rejects_mismatched_curve_pair() {
         ParameterId::mint("synthetic:test:parameter#bad-offset").expect("identity grammar");
     assert!(spatial_counted_offset_dimension_definition(
         ("Linear Dimension-1", Some(0x20), &operands),
-        (&parameter, 3.0, 3.0),
+        (&parameter, 3.0),
         &sketch_id,
         std::slice::from_ref(&sketch),
         &by_record,
@@ -1229,7 +1229,7 @@ fn spatial_counted_offset_supports_arc_circle_ellipse_and_nurbs_pairs() {
         ParameterId::mint("synthetic:test:parameter#mixed-offset").expect("identity grammar");
     assert!(spatial_counted_offset_dimension_definition(
         ("Linear Dimension-1", Some(0x20), &operands),
-        (&parameter, 3.0, 3.0),
+        (&parameter, 3.0),
         &sketch_id,
         std::slice::from_ref(&sketch),
         &by_record,

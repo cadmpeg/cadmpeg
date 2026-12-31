@@ -5,7 +5,6 @@
 use super::mesh;
 use super::meta::CachedDesignPrimaryFrame;
 use crate::container::ContainerScan;
-use crate::design::registrations::DATA_MODEL_BASE_TYPE;
 use crate::layout::indexed_design_record_header as header;
 use crate::layout::mesh_operation_group_prefix as group;
 use crate::layout::mesh_operation_scope_prefix as prefix;
@@ -23,6 +22,7 @@ use cadmpeg_f3d_native::records::feature::mesh_tessellation::{
     DesignMeshTessellation, DesignMeshTessellationOperand,
 };
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 pub(crate) fn scope_bytes<'a>(
@@ -1160,7 +1160,7 @@ impl<'a> MeshOperationRecords<'a> {
             ),
             SourceRecord::Body => (
                 mesh::MESH_BODY_TYPE_GUID,
-                DATA_MODEL_BASE_TYPE,
+                DATA_MODEL_BASE_TYPE_GUID,
                 mesh::PARAMESH_MODULE,
                 None,
             ),

@@ -9,11 +9,11 @@
 
 mod frames;
 
-use crate::design::registrations::DATA_MODEL_BASE_TYPE;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 use cadmpeg_f3d_native::bytes::zeros_in;
+use cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID;
 
 use crate::container::ContainerScan;
 #[cfg(test)]
@@ -694,7 +694,7 @@ fn parse_mesh_body_record(
         } else {
             MESH_BODY_TYPE_VERSION
         },
-        DATA_MODEL_BASE_TYPE,
+        DATA_MODEL_BASE_TYPE_GUID,
         PARAMESH_MODULE,
         "mesh-body",
     )?;
@@ -1469,7 +1469,7 @@ fn parse_mesh_scope_record(
             },
             meta,
             crate::design::decode::mesh::MeshRecordType {
-                type_guid: DATA_MODEL_BASE_TYPE,
+                type_guid: DATA_MODEL_BASE_TYPE_GUID,
                 base_type_guid: MESH_SCOPE_BASE_RECORD_BASE_TYPE_GUID,
                 version: MESH_SCOPE_BASE_RECORD_TYPE_VERSION,
                 modules: &[DATA_MODEL_MODULE, COMMON_DATA_MODULE],
@@ -3162,8 +3162,8 @@ mod tests {
     mod validation;
     use super::{
         parse_mesh_texture_table_record, parse_scene_node_record, MeshBody, MeshBodyIndex,
-        COMMON_DATA_MODULE, COMPONENT_GUID, DATA_MODEL_BASE_TYPE, DATA_MODEL_MODULE, FUSION_MODULE,
-        MATRIX_BYTES, MESH_BODY_OWNER_BASE_TYPE_GUID, MESH_BODY_OWNER_TYPE_GUID,
+        COMMON_DATA_MODULE, COMPONENT_GUID, DATA_MODEL_BASE_TYPE_GUID, DATA_MODEL_MODULE,
+        FUSION_MODULE, MATRIX_BYTES, MESH_BODY_OWNER_BASE_TYPE_GUID, MESH_BODY_OWNER_TYPE_GUID,
         MESH_BODY_OWNER_TYPE_VERSION, MESH_BODY_TYPE_GUID, MESH_BODY_TYPE_VERSION,
         MESH_COLLECTION_BASE_BASE_TYPE_GUID, MESH_COLLECTION_BASE_TYPE_GUID,
         MESH_COLLECTION_BASE_TYPE_VERSION, MESH_COLLECTION_OWNER_BASE_TYPE_GUID,
@@ -3710,7 +3710,7 @@ mod tests {
             ),
             design_type(
                 MESH_BODY_TYPE_GUID,
-                Some(DATA_MODEL_BASE_TYPE),
+                Some(DATA_MODEL_BASE_TYPE_GUID),
                 MESH_BODY_TYPE_VERSION,
                 PARAMESH_MODULE,
                 entity_ids(&BODIES),
@@ -3751,7 +3751,7 @@ mod tests {
                 vec![u64::from(SCOPE)],
             ),
             design_type(
-                DATA_MODEL_BASE_TYPE,
+                DATA_MODEL_BASE_TYPE_GUID,
                 Some(MESH_SCOPE_BASE_RECORD_BASE_TYPE_GUID),
                 MESH_SCOPE_BASE_RECORD_TYPE_VERSION,
                 DATA_MODEL_MODULE,

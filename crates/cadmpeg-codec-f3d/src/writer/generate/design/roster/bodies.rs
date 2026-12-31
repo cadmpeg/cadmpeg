@@ -8,8 +8,8 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use crate::design::registrations::DATA_MODEL_BASE_TYPE;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID;
 
 use super::super::frames::{Bind, DesignRecords};
 use super::super::{Culprit, RecordFailure};
@@ -264,7 +264,7 @@ fn node(
     body: u32,
     scope: u32,
 ) -> Result<(), CodecError> {
-    let object = ctx.class(DATA_MODEL_BASE_TYPE)?;
+    let object = ctx.class(DATA_MODEL_BASE_TYPE_GUID)?;
     out.record(&ctx.class_of(record)?, record)
         .zeros(10)
         .lp_utf16(guid)?

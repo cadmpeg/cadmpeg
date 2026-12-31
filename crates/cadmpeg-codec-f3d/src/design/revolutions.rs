@@ -134,16 +134,16 @@ pub(crate) fn state_stored_lines(
         return;
     }
     let datums = EntityScopes::new(scopes);
+    let groups = ScopeGroups::of(groups);
     for revolution in revolutions {
         if revolution.axis.is_some() {
             continue;
         }
         let scope = revolution.scope;
-        let mut held = groups.iter().filter(|group| {
-            native_stream(&group.id) == native_stream(&scope.id)
-                && group.scope_record_index == scope.record_index
-                && group.role() == DesignOperandRole::ROLE_0X21
-        });
+        let mut held = groups
+            .of_scope(scope)
+            .iter()
+            .filter(|group| group.role() == DesignOperandRole::ROLE_0X21);
         let (Some(group), None) = (held.next(), held.next()) else {
             continue;
         };

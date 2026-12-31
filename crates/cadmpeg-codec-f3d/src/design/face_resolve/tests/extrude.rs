@@ -2,7 +2,7 @@
 use super::{face, start_geometry_fixture};
 use crate::design::face_resolve::{
     extrude_start_plane_candidate, extrude_start_plane_geometry_candidates,
-    extrude_target_plane_candidate, retain_face_operand_resolution, ExtrudeFaceResolution,
+    extrude_target_plane_candidates, retain_face_operand_resolution, ExtrudeFaceResolution,
 };
 use crate::design::scope_members::{OperandPlaces, Operands, ScopeGroups};
 use crate::design::sketches::Sketch;
@@ -333,12 +333,12 @@ fn extrude_target_geometry_requires_one_forward_parallel_plane() {
             linear_tolerance: TARGET_LINEAR_TOLERANCE,
             angular_tolerance: TARGET_ANGULAR_TOLERANCE,
         };
-        extrude_target_plane_candidate(&group, &resolution, origin, sweep_direction)
+        extrude_target_plane_candidates(&group, &resolution, origin, sweep_direction)
     };
 
-    assert_eq!(candidate(&[1, 3, 4]), Some(face(1)));
-    assert!(candidate(&[1, 2, 3, 4]).is_none());
-    assert!(candidate(&[3, 4]).is_none());
+    assert_eq!(candidate(&[1, 3, 4]), [face(1)]);
+    assert_eq!(candidate(&[1, 2, 3, 4]), [face(1), face(2)]);
+    assert!(candidate(&[3, 4]).is_empty());
 
     let mut operands = [target_plane_operand(&[1])];
     operands[0].recipe_references = vec![super::reference(3, "selected", 201)];
@@ -351,7 +351,9 @@ fn extrude_target_geometry_requires_one_forward_parallel_plane() {
         linear_tolerance: TARGET_LINEAR_TOLERANCE,
         angular_tolerance: TARGET_ANGULAR_TOLERANCE,
     };
-    assert!(extrude_target_plane_candidate(&group, &resolution, origin, sweep_direction).is_none());
+    assert!(
+        extrude_target_plane_candidates(&group, &resolution, origin, sweep_direction).is_empty()
+    );
 }
 
 fn extrude_root_fixture() -> (DesignParameterScope, [DesignConstructionOperandGroup; 2]) {

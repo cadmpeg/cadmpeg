@@ -11,7 +11,7 @@ use super::face_selections::extrude_selection_state;
 use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
 use crate::design::face_resolve::{
-    extrude_start_plane_candidate, extrude_target_plane_candidate, retain_face_operand_resolution,
+    extrude_start_plane_candidate, extrude_target_plane_candidates, retain_face_operand_resolution,
     selected_limit, ExtrudeFaceResolution,
 };
 use crate::design::sketches::Sketch;
@@ -79,15 +79,14 @@ pub(crate) fn bind(
             let sweep = sketch.frame.normal.get().scale(sign * side);
             let origin = sketch.frame.origin.get();
             let along =
-                |sweep| extrude_target_plane_candidate(group, &inputs.resolution, origin, sweep);
+                |sweep| extrude_target_plane_candidates(group, &inputs.resolution, origin, sweep);
             // The target plane gives the direction of a one-sided travel.
-            let face = along(sweep).or_else(|| {
-                matches!(extrusion.travel.sides, TravelSides::One(_))
-                    .then(|| along(sweep.scale(-1.0)))
-                    .flatten()
-            });
-            if let Some(face) = face {
-                retain_face_operand_resolution(group, inputs.resolution.operands, &face);
+            let mut ahead = along(sweep);
+            if ahead.is_empty() && matches!(extrusion.travel.sides, TravelSides::One(_)) {
+                ahead = along(sweep.scale(-1.0));
+            }
+            if let [face] = ahead.as_slice() {
+                retain_face_operand_resolution(group, inputs.resolution.operands, face);
             }
         }
     }

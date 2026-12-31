@@ -382,22 +382,22 @@ pub(in crate::design_v11) fn state(
         (
             differing.len(),
             "occurrence(s) do not take the suppression that the active configuration row gives the features that create them, and no other configuration states their suppression",
-            differing.join(" "),
+            differing.iter().collect::<crate::loss::named_records::NamedRecords>(),
         ),
         (
             unnamed.len(),
             "configuration cell(s) change the suppression of a feature that does not name each occurrence that it creates; an occurrence that is not named keeps its state of the active configuration",
-            unnamed.join("; "),
+            unnamed.iter().collect::<crate::loss::named_records::NamedRecords>(),
         ),
         (
             dependent.len(),
             "occurrence(s) are stated as present in a configuration whose row changes an earlier item of the same component and has no cell for the item that copies it; that item can take the suppression of the earlier one",
-            dependent.join("; "),
+            dependent.iter().collect::<crate::loss::named_records::NamedRecords>(),
         ),
         (
             alone.len(),
             "suppressed occurrence(s) that no feature names keep that state in each configuration, also where a row computes a feature that the active row suppresses",
-            alone.into_iter().collect::<Vec<_>>().join(" "),
+            alone.into_iter().collect::<crate::loss::named_records::NamedRecords>(),
         ),
     ] {
         if count != 0 {

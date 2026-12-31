@@ -1343,7 +1343,7 @@ fn body_visibility_maps_asm_keys_through_member_nodes() {
             ),
             (
                 cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID,
-                cadmpeg_f3d_native::records::presentation::BROWSER_NODE_BASE_TYPE_GUID,
+                cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID,
                 cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_VERSION,
                 cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION,
                 &[900, 901],

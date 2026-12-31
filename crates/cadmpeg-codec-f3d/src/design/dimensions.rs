@@ -1556,7 +1556,12 @@ fn project_all_dimension_constraints(
                     &secondary_ids,
                     linear_tolerance,
                 )?;
-                let parameter = offset_parameter(&parameter_id, distance.get(), evaluated_mm);
+                let parameter = offset_parameter(
+                    &parameter_id,
+                    distance.get(),
+                    evaluated_mm,
+                    linear_tolerance,
+                );
                 return Some(Definition::Offset {
                     pairs,
                     distance,
@@ -2144,7 +2149,12 @@ fn project_all_dimension_constraints(
         };
         let copied = parameter_id.clone();
         let repeated = repeated_linear_dimension(&linear_candidates, copied);
-        let extension = recipe_extension_point_dimension(&linear_candidates, entities, &sketch);
+        let extension = recipe_extension_point_dimension(
+            &linear_candidates,
+            entities,
+            &sketch,
+            linear_tolerance,
+        );
         let value = effective_value(scope, parameter);
         let radial = owner_scoped_radial_dimension_definition(
             entities,
@@ -2164,22 +2174,13 @@ fn project_all_dimension_constraints(
         );
         let presentation =
             owner_presentation_definition(scope, owner.record_index(), parameter, &parameter_id);
-        let definition = if let Some(presentation) = presentation {
-            presentation
-        } else if let Some(radial) = radial {
-            radial
-        } else if linear_candidates.len() == 1 {
-            let Some(definition) = linear_candidates.into_iter().next() else {
-                continue;
-            };
-            definition
-        } else if let Some(repeated) = repeated {
-            repeated
-        } else if let Some(extension) = extension {
-            extension
-        } else if let Some(concentric) = concentric {
-            concentric
-        } else {
+        let single = match linear_candidates.as_slice() {
+            [only] => Some(only.clone()),
+            _ => None,
+        };
+        let found = radial.or(single).or(repeated).or(extension).or(concentric);
+        let sized = presentation.is_none() && found.is_some();
+        let definition = presentation.or(found).unwrap_or_else(|| {
             let mut operands = Vec::new();
             for record in records {
                 let native_ref = record.id.clone();
@@ -2201,11 +2202,14 @@ fn project_all_dimension_constraints(
                 parameter: Some(parameter_id),
                 operands,
             }
-        };
+        });
         let Some(definition) = definition.consistent() else {
             continue;
         };
         let native_ref = companion.id().to_owned();
+        if sized {
+            found_by_size.insert(constraint_id.as_str().to_owned());
+        }
         constraints.push(dimension_constraint(
             constraint_id,
             sketch,
@@ -2311,6 +2315,7 @@ fn project_all_dimension_constraints(
                     parameter,
                     value,
                     &parameter_id,
+                    linear_tolerance,
                 )
             })
             .or_else(|| {
@@ -3064,6 +3069,7 @@ fn owner_scoped_angular_dimension_definition(
     parameter: &DesignParameter,
     expected: f64,
     parameter_id: &cadmpeg_ir::design::ids::ParameterId,
+    linear_tolerance: f64,
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
 
@@ -3074,7 +3080,7 @@ fn owner_scoped_angular_dimension_definition(
     }
     let [first, second] =
         measure::only_line_pair(&sketch_shapes(entities, sketch).lines, |first, second| {
-            angle_matches(first, second, expected, 0.0)
+            angle_matches(first, second, expected, linear_tolerance)
         })?
         .map(Clone::clone);
     Some(Definition::Angle {
@@ -3519,6 +3525,7 @@ pub(crate) fn bind_offset_dimension_parameters(
     constraints: &mut Vec<crate::design::sketches::SketchConstraint>,
     inputs: &DimensionConstraintInputs<'_>,
     presentation_frames: &[cadmpeg_f3d_native::records::dimensions::DesignDimensionPresentationFrame],
+    linear_tolerance: f64,
 ) {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
 
@@ -3531,11 +3538,10 @@ pub(crate) fn bind_offset_dimension_parameters(
     );
     let mut parameter_values = HashMap::new();
     for (&(scope, _), &parameter) in &by_record {
-        if let Some(literal) = design_length(parameter) {
-            let measured = effective_parameter_value(scope, parameter, &readings) * MM_PER_CM;
+        if design_length(parameter).is_some() {
             parameter_values.insert(
                 crate::record_ids::neutral_parameter_id(parameter),
-                measured.abs().copysign(literal.get()),
+                effective_parameter_value(scope, parameter, &readings) * MM_PER_CM,
             );
         }
     }
@@ -3581,7 +3587,9 @@ pub(crate) fn bind_offset_dimension_parameters(
             if !pairs.iter().any(|pair| &pair.source == entity) {
                 continue;
             }
-            let Some(bound) = offset_parameter(parameter, distance.get(), parameter_value) else {
+            let Some(bound) =
+                offset_parameter(parameter, distance.get(), parameter_value, linear_tolerance)
+            else {
                 continue;
             };
             if candidate.replace((offset_index, bound)).is_some() {
@@ -3744,13 +3752,22 @@ pub(crate) fn project_spatial_dimension_constraints(
             spatial_by_record.insert(*key, entity);
         }
     }
+    let payload_frames = frames_in_payloads(annotation_frames);
+    let parameters_by_record = parameters_by_record(parameters);
+    let readings = frame_readings(&[], &payload_frames, owners, &parameters_by_record);
+    let effective_value = |parameter: &DesignParameter| {
+        native_stream(&parameter.id).map_or_else(
+            || parameter.evaluated_value().get(),
+            |scope| effective_parameter_value(scope, parameter, &readings),
+        )
+    };
     let mut parameter_lengths = HashMap::new();
     let mut parameters_by_id = HashMap::new();
     for parameter in parameters {
-        if let Some(length) = design_length(parameter) {
+        if design_length(parameter).is_some() {
             parameter_lengths.insert(
                 crate::record_ids::neutral_parameter_id(parameter),
-                length.get().abs(),
+                effective_value(parameter) * MM_PER_CM,
             );
         }
         parameters_by_id.insert(
@@ -3779,23 +3796,6 @@ pub(crate) fn project_spatial_dimension_constraints(
             .flat_map(|constraint| constraint_parameters(&constraint.definition))
             .cloned(),
     );
-    let payload_frames = frames_in_payloads(annotation_frames);
-    let parameters_by_record = parameters
-        .iter()
-        .filter_map(|parameter| {
-            Some((
-                (native_stream(&parameter.id)?, parameter.record_index),
-                parameter,
-            ))
-        })
-        .collect::<HashMap<_, _>>();
-    let readings = frame_readings(&[], &payload_frames, owners, &parameters_by_record);
-    let effective_value = |parameter: &DesignParameter| {
-        native_stream(&parameter.id).map_or_else(
-            || parameter.evaluated_value().get(),
-            |scope| effective_parameter_value(scope, parameter, &readings),
-        )
-    };
     let typed_frames = payload_frames
         .iter()
         .filter(|frame| frame.typed_paired_flag().is_some())
@@ -3838,6 +3838,7 @@ pub(crate) fn project_spatial_dimension_constraints(
     }
     let mut source_parameters = HashSet::new();
     let mut projected = Vec::new();
+    let mut found_by_size = BTreeSet::new();
     for constraint in source_constraints {
         let projected_constraint = (|| -> Option<SpatialSketchConstraint> {
             let sketch = spatial_by_planar_id.get(&constraint.sketch)?;
@@ -3863,12 +3864,10 @@ pub(crate) fn project_spatial_dimension_constraints(
                         &spatial_by_record,
                     );
                     let offset = parameter.as_ref().and_then(|parameter_id| {
-                        let expected = *parameter_lengths.get(parameter_id)?;
-                        let parameter = parameters_by_id.get(parameter_id)?;
-                        let signed = design_length(parameter)?.get();
+                        let value = *parameter_lengths.get(parameter_id)?;
                         spatial_counted_offset_dimension_definition(
                             (native_kind.as_str(), native_state, &operands),
-                            (parameter_id, expected, signed),
+                            (parameter_id, value),
                             &sketch,
                             spatial_sketches,
                             &spatial_by_record,
@@ -3876,7 +3875,7 @@ pub(crate) fn project_spatial_dimension_constraints(
                         )
                     });
                     let distance = parameter.as_ref().and_then(|parameter| {
-                        let expected = *parameter_lengths.get(parameter)?;
+                        let expected = parameter_lengths.get(parameter)?.abs();
                         let scope = native_stream(constraint.native_ref.as_deref()?)?;
                         let mut measured = Vec::new();
                         for operand in operands.iter().filter(|operand| {
@@ -3899,7 +3898,7 @@ pub(crate) fn project_spatial_dimension_constraints(
                         )
                     });
                     let radial = parameter.as_ref().and_then(|parameter| {
-                        let expected = *parameter_lengths.get(parameter)?;
+                        let expected = parameter_lengths.get(parameter)?.abs();
                         let scope = native_stream(constraint.native_ref.as_deref()?)?;
                         let mut measured = operands.iter().filter_map(|operand| {
                             operand_field(operand)
@@ -4014,11 +4013,11 @@ pub(crate) fn project_spatial_dimension_constraints(
                             linear_tolerance,
                         )
                     })();
-                    symmetry
-                        .or(offset)
-                        .or(state_zero)
-                        .or(distance)
-                        .or(radial)
+                    let stated = symmetry.or(offset).or(state_zero).or(distance).or(radial);
+                    if stated.is_none() && owner_scoped.is_some() {
+                        found_by_size.insert(constraint.id.as_str().to_owned());
+                    }
+                    stated
                         .or(owner_scoped)
                         .unwrap_or(SpatialSketchConstraintDefinition::Native {
                             native_kind,
@@ -4149,12 +4148,7 @@ pub(crate) fn project_spatial_dimension_constraints(
             let parameter = *parameters_by_record.get(&(scope, owner.parameter_record_index()))?;
             let parameter_id = crate::record_ids::neutral_parameter_id(parameter);
             let driving = stored_driving(parameter, &readings);
-            let expected = readings
-                .get(&(scope, parameter.record_index))
-                .filter(|_| driving == Some(false))
-                .and_then(|reading| reading.measured)
-                .map(f64::abs)
-                .or_else(|| parameter_lengths.get(&parameter_id).copied())?;
+            let expected = parameter_lengths.get(&parameter_id)?.abs();
             let measured = frame
                 .return_members()
                 .iter()
@@ -4206,13 +4200,21 @@ pub(crate) fn project_spatial_dimension_constraints(
         .iter()
         .map(|entity| (entity.id(), &entity.geometry))
         .collect();
-    merge_spatial_typed_frames(
+    let mut spatial = merge_spatial_typed_frames(
         projected,
         read,
         planar,
         &frames_with_foreign_members(inputs),
         |a, b| same_spatial_statement(a, b, &entities, linear_tolerance),
-    )
+    );
+    found_by_size.retain(|id| {
+        spatial
+            .constraints
+            .iter()
+            .any(|constraint| constraint.id.as_str() == id)
+    });
+    spatial.conflicts.found_by_size = found_by_size;
+    spatial
 }
 
 /// The relations of the planar reading that no spatial relation states.
@@ -4726,7 +4728,7 @@ fn spatial_counted_offset_dimension_definition(
         Option<u64>,
         &[crate::design::sketches::SketchNativeOperand],
     ),
-    measurement: (&cadmpeg_ir::design::ids::ParameterId, f64, f64),
+    measurement: (&cadmpeg_ir::design::ids::ParameterId, f64),
     sketch: &cadmpeg_ir::design::ids::SpatialSketchId,
     spatial_sketches: &[crate::design::sketches::SpatialSketch],
     spatial_by_record: &HashMap<(&str, u32), &crate::design::sketches::SpatialSketchEntity>,
@@ -4737,7 +4739,8 @@ fn spatial_counted_offset_dimension_definition(
     use crate::design::sketches::SpatialSketchConstraintDefinition as Definition;
 
     let (native_kind, native_state, operands) = native;
-    let (parameter, distance, signed_parameter) = measurement;
+    let (parameter, value) = measurement;
+    let distance = value.abs();
 
     if !native_kind.starts_with("Linear Dimension")
         || native_state != Some(0x20)
@@ -4746,7 +4749,6 @@ fn spatial_counted_offset_dimension_definition(
     {
         return None;
     }
-    let parameter = offset_parameter(parameter, distance, signed_parameter)?;
     let scope = operands
         .iter()
         .find_map(|operand| native_stream(operand.native_ref.as_deref()?))?;
@@ -4824,19 +4826,14 @@ fn spatial_counted_offset_dimension_definition(
     }
     let mut sources = Vec::new();
     let mut results = Vec::new();
-    let mut used = HashSet::new();
     for operands in returns.chunks_exact(2) {
         let source_record = operands[0].object_index?;
         let result_record = operands[1].object_index?;
         if !matches!(roles.get(&source_record), Some(role) if *role != 0)
             || roles.get(&result_record) != Some(&0)
-            || used.contains(&source_record)
-            || used.contains(&result_record)
         {
             return None;
         }
-        used.insert(source_record);
-        used.insert(result_record);
         let source = *spatial_by_record.get(&(scope, source_record))?;
         let result = *spatial_by_record.get(&(scope, result_record))?;
         if source.sketch != *sketch
@@ -4846,26 +4843,22 @@ fn spatial_counted_offset_dimension_definition(
         {
             return None;
         }
+        sources.push(source);
+        results.push(result);
+    }
+    let measured = one_offset_distance(sources.iter().zip(&results).map(|(source, result)| {
         let measured = crate::design::curve_offset::spatial_curve_offset(
             &source.geometry,
             &result.geometry,
             profile,
             linear_tolerance,
-        )?;
-        if measured <= EPS_DIMENSIONS_SPATIAL_COUNTED_OFFSET_DIMENSION_DEFINITION_E9
-            || !linear_measurement_matches(measured, distance, linear_tolerance)
-        {
-            return None;
-        }
-        sources.push(source.id().clone());
-        results.push(result.id().clone());
-    }
-    if used.len() != loci.len() {
-        return None;
-    }
+        );
+        ([source.id(), result.id()], measured)
+    }))?;
+    let parameter = offset_parameter(parameter, measured, value, linear_tolerance)?;
     Some(Definition::Offset {
-        sources,
-        results,
+        sources: sources.iter().map(|source| source.id().clone()).collect(),
+        results: results.iter().map(|result| result.id().clone()).collect(),
         normal,
         distance: Length::new(distance)?.try_into().ok()?,
         parameter: Some(parameter),
@@ -5288,10 +5281,7 @@ fn annotation_offset_dimension_definition(
     };
 
     let source = projected.get(&(scope, source_record_index))?;
-    // A driven dimension measures a positive size; the parameter keeps the sign.
-    let expected = (value * MM_PER_CM)
-        .abs()
-        .copysign(parameter.evaluated_value().get());
+    let expected = value * MM_PER_CM;
     if !expected.is_finite() {
         return None;
     }
@@ -5305,7 +5295,7 @@ fn annotation_offset_dimension_definition(
 
     let is_offset = |distance: f64| {
         distance.abs() > EPS_DIMENSIONS_ANNOTATION_OFFSET_DIMENSION_DEFINITION_E9
-            && linear_measurement_matches(distance, expected, linear_tolerance)
+            && offset_parameter(parameter_id, distance.abs(), expected, linear_tolerance).is_some()
     };
     let (result, distance) = if let Some(result_record_index) = explicit_result_record_index {
         let result_curve = curve_for_index(result_record_index)?;
@@ -5343,7 +5333,7 @@ fn annotation_offset_dimension_definition(
         }
         result
     };
-    let parameter = offset_parameter(parameter_id, distance.abs(), expected)?;
+    let parameter = offset_parameter(parameter_id, distance.abs(), expected, linear_tolerance)?;
     let CurveOffset { pairs, distance } =
         offset_of_pairs([[*source, *result]], |_, _| Some(distance))?;
     Some(Definition::Offset {
@@ -6372,7 +6362,8 @@ fn recipe_linear_dimension_candidates(
         .map(|(first, second)| ((first.0, first.2), (second.0, second.2)))
         .collect::<Vec<_>>();
     let at_an_end = |position: Point2, ends: [Point2; 2]| {
-        ends.into_iter().any(|end| points_close(position, end, 0.0))
+        ends.into_iter()
+            .any(|end| points_close(position, end, linear_tolerance))
     };
     let mut candidates = Vec::new();
     for (first, second) in measure::unordered_pairs(points.iter().copied()) {
@@ -6389,7 +6380,7 @@ fn recipe_linear_dimension_candidates(
             &[first.0, second.0],
             evaluated_mm,
             parameter.clone(),
-            0.0,
+            linear_tolerance,
             None,
         ) {
             candidates.push(definition);
@@ -6441,6 +6432,7 @@ fn recipe_extension_point_dimension(
     candidates: &[crate::design::sketches::SketchConstraintDefinition],
     entities: &[crate::design::sketches::SketchEntity],
     sketch: &cadmpeg_ir::design::ids::SketchId,
+    linear_tolerance: f64,
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
 
@@ -6456,7 +6448,8 @@ fn recipe_extension_point_dimension(
     };
     let is_any_line_endpoint = |position: Point2| {
         lines().any(|(_, [start, end])| {
-            points_close(position, start, 0.0) || points_close(position, end, 0.0)
+            points_close(position, start, linear_tolerance)
+                || points_close(position, end, linear_tolerance)
         })
     };
     let mut matched = None;
@@ -6496,7 +6489,9 @@ fn recipe_extension_point_dimension(
                     {
                         return false;
                     }
-                    if !points_close(endpoint, start, 0.0) && !points_close(endpoint, end, 0.0) {
+                    if !points_close(endpoint, start, linear_tolerance)
+                        && !points_close(endpoint, end, linear_tolerance)
+                    {
                         return false;
                     }
                     let relative_u = detached.u - start.u;
@@ -6815,6 +6810,7 @@ fn exact_equal_size(entities: &[&crate::design::sketches::SketchEntity]) -> bool
 
 fn exact_centered_entity_relation(
     entities: &[&crate::design::sketches::SketchEntity],
+    linear_tolerance: f64,
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
 
@@ -6834,7 +6830,7 @@ fn exact_centered_entity_relation(
     };
     let (first_center, first_radius) = centered_geometry(first)?;
     let (second_center, second_radius) = centered_geometry(second)?;
-    if !points_close(first_center, second_center, 0.0) {
+    if !points_close(first_center, second_center, linear_tolerance) {
         return None;
     }
     if let (Some(first_radius), Some(second_radius)) = (first_radius, second_radius) {
@@ -6877,7 +6873,7 @@ fn exact_counted_dimension_relation_at_tolerance(
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
 
-    if let Some(definition) = exact_centered_entity_relation(entities) {
+    if let Some(definition) = exact_centered_entity_relation(entities, linear_tolerance) {
         return Some(definition);
     }
     if let Some(definition) = reflected_symmetry_at_tolerance(entities, linear_tolerance) {
@@ -7011,16 +7007,20 @@ fn exact_counted_offset(
     })
 }
 
-/// The binding of an offset to the parameter whose size is its distance. A
-/// parameter with a negative value is negated.
+/// The binding of an offset to the parameter whose size is its distance.
+/// `value` is the value of the parameter, which is the measured value of a
+/// driven dimension; a negative value is negated.
 fn offset_parameter(
     id: &cadmpeg_ir::design::ids::ParameterId,
     distance: f64,
-    stated: f64,
+    value: f64,
+    linear_tolerance: f64,
 ) -> Option<crate::design::sketches::OffsetParameter> {
-    scalar_close(distance, stated.abs()).then(|| crate::design::sketches::OffsetParameter {
-        id: id.clone(),
-        negated: stated.is_sign_negative(),
+    linear_measurement_matches(distance, value, linear_tolerance).then(|| {
+        crate::design::sketches::OffsetParameter {
+            id: id.clone(),
+            negated: value.is_sign_negative(),
+        }
     })
 }
 
@@ -7137,57 +7137,38 @@ fn grouped_offset_pairs<'a>(
     })
 }
 
+/// The symmetry of the carriers of the first two entities in the third, where
+/// the third is the only axis of the three.
 pub(super) fn exact_carrier_symmetry(
     entities: &[&crate::design::sketches::SketchEntity],
+    linear_tolerance: f64,
 ) -> Option<SketchConstraintDefinition> {
-    let [first, second, third] = entities else {
+    let [_, _, third] = entities else {
         return None;
     };
-    if !dimension_entity_ids_distinct(entities) {
-        return None;
-    }
-    let mut candidate = None;
-    for (axis, [first_member, second_member]) in [
-        (*first, [*second, *third]),
-        (*second, [*first, *third]),
-        (*third, [*first, *second]),
-    ] {
-        if reflected_carriers_match(
-            &first_member.geometry,
-            &second_member.geometry,
-            &axis.geometry,
-        ) && candidate.replace(axis).is_some()
-        {
-            return None;
-        }
-    }
-    (candidate?.id() == third.id()).then(|| SketchConstraintDefinition::Symmetric {
-        first: SketchLocus::Entity(first.id().clone()),
-        second: SketchLocus::Entity(second.id().clone()),
-        axis: third.id().clone(),
+    sole_axis_symmetry(entities, |first, second, start, end| {
+        reflected_carriers_match(first, second, start, end, linear_tolerance)
+    })
+    .filter(|definition| {
+        matches!(definition, SketchConstraintDefinition::Symmetric { axis, .. } if axis == third.id())
     })
 }
 
 fn reflected_carriers_match(
     first: &SketchGeometry,
     second: &SketchGeometry,
-    axis: &SketchGeometry,
+    axis_start: &Point2,
+    axis_end: &Point2,
+    linear_tolerance: f64,
 ) -> bool {
-    let SketchGeometry::Curve(PlanarCurve::Line {
-        start: axis_start,
-        end: axis_end,
-    }) = axis
-    else {
-        return false;
-    };
     match (first, second) {
         (
             SketchGeometry::Curve(PlanarCurve::Line { start, end }),
             SketchGeometry::Curve(PlanarCurve::Line { .. }),
         ) => {
             let (Some(start), Some(end), Some(target)) = (
-                reflect_point(start.get(), axis_start.get(), axis_end.get()),
-                reflect_point(end.get(), axis_start.get(), axis_end.get()),
+                reflect_point(start.get(), *axis_start, *axis_end),
+                reflect_point(end.get(), *axis_start, *axis_end),
                 second.straight(),
             ) else {
                 return false;
@@ -7197,7 +7178,7 @@ fn reflected_carriers_match(
             let Some(reflected) = Straight::segment(start, end) else {
                 return false;
             };
-            angle_matches(reflected, target, 0.0, 0.0)
+            angle_matches(reflected, target, 0.0, linear_tolerance)
                 && reflected_ends.into_iter().all(|point| {
                     let offset = target.direction.scale(target.along(point));
                     let projected = Vector3::new(
@@ -7207,7 +7188,7 @@ fn reflected_carriers_match(
                     );
                     let projected = Point2::new(projected.x, projected.y);
                     projected.is_finite()
-                        && points_close(Point2::new(point.x, point.y), projected, 0.0)
+                        && points_close(Point2::new(point.x, point.y), projected, linear_tolerance)
                 })
         }
         (
@@ -7234,9 +7215,10 @@ fn reflected_carriers_match(
                 },
             ),
         ) => {
-            linear_measurement_matches(first_radius.get(), second_radius.get(), 0.0)
-                && reflect_point(first_center.get(), axis_start.get(), axis_end.get())
-                    .is_some_and(|reflected| points_close(reflected, second_center.get(), 0.0))
+            linear_measurement_matches(first_radius.get(), second_radius.get(), linear_tolerance)
+                && reflect_point(first_center.get(), *axis_start, *axis_end).is_some_and(
+                    |reflected| points_close(reflected, second_center.get(), linear_tolerance),
+                )
         }
         _ => false,
     }
@@ -7247,6 +7229,17 @@ fn reflected_carriers_match(
 fn reflected_symmetry_at_tolerance(
     entities: &[&crate::design::sketches::SketchEntity],
     linear_tolerance: f64,
+) -> Option<SketchConstraintDefinition> {
+    sole_axis_symmetry(entities, |first, second, start, end| {
+        reflected_geometry_matches_at_tolerance(first, second, start, end, linear_tolerance)
+    })
+}
+
+/// The symmetry of two of the three entities in the line that is the third,
+/// where `mirrored` tells whether two geometries mirror in an axis.
+fn sole_axis_symmetry(
+    entities: &[&crate::design::sketches::SketchEntity],
+    mirrored: impl Fn(&SketchGeometry, &SketchGeometry, &Point2, &Point2) -> bool,
 ) -> Option<SketchConstraintDefinition> {
     let [first, second, third] = entities else {
         return None;
@@ -7269,12 +7262,11 @@ fn reflected_symmetry_at_tolerance(
             1 => [*first, *third],
             _ => [*first, *second],
         };
-        if reflected_geometry_matches_at_tolerance(
+        if mirrored(
             &others[0].geometry,
             &others[1].geometry,
             axis_start,
             axis_end,
-            linear_tolerance,
         ) && candidate
             .replace(SketchConstraintDefinition::Symmetric {
                 first: SketchLocus::Entity(others[0].id().clone()),

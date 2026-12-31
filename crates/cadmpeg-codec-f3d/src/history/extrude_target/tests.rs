@@ -329,6 +329,38 @@ fn a_target_behind_the_start_plane_is_selected_against_the_stored_reversal() {
 }
 
 #[test]
+fn a_one_sided_travel_with_two_targets_ahead_takes_no_target_behind() {
+    let (mut travel, ..) = fixture();
+    travel.sides = to_face(0.0);
+    let mut before = AsmHistoricalTopology::default();
+    let caps = [(10, 20.0), (11, 30.0), (12, -20.0)].map(|(face, height)| {
+        add_plane(&mut before, face, height);
+        AsmHistoricalPlane {
+            surface: face,
+            origin: Point3::new(0.0, 0.0, height),
+            normal: Vector3::new(0.0, 0.0, 1.0),
+        }
+    });
+    let target = |faces: &[i64]| {
+        target_ahead(
+            &faces.iter().copied().collect(),
+            (
+                (&before, &FacePlanes::new(&before)),
+                &caps.each_ref(),
+                0.0,
+                (LINEAR_TOLERANCE, ANGULAR_TOLERANCE),
+            ),
+            (Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0)),
+            &travel,
+        )
+    };
+
+    assert_eq!(target(&[10, 11, 12]), None);
+    assert_eq!(target(&[10, 12]), Some(10));
+    assert_eq!(target(&[12]), Some(12));
+}
+
+#[test]
 fn a_target_offset_runs_along_the_outward_normal_of_its_face() {
     for (forward, cap) in [(true, 24.0), (false, 16.0)] {
         for up in [1.0, -1.0] {

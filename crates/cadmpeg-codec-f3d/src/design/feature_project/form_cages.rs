@@ -5,7 +5,7 @@
 pub(crate) mod construction;
 
 use crate::container::ContainerScan;
-use crate::design::registrations::{DATA_MODEL_BASE_TYPE, RESULT_OWNER_TYPE, TRACKED_RECORD_TYPE};
+use crate::design::registrations::{RESULT_OWNER_TYPE, TRACKED_RECORD_TYPE};
 use crate::layout::compact_selection_envelope_prefix as selection_prefix;
 use crate::layout::{
     form_class_325_cage_entry, form_class_325_cage_table, form_class_328_cage_group,
@@ -21,6 +21,7 @@ use cadmpeg_f3d_native::ids::{self, native_stream};
 use cadmpeg_f3d_native::records::feature::form_evidence as native;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::identity::located_references_at;
+use cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID;
 
 use crate::loss::F3dLossCode;
 use cadmpeg_ir::ids::{NativeId, SubdId};
@@ -1131,26 +1132,37 @@ impl FormFacts {
                 self.inputs.cardinality_evidence.push(count);
             }
         }
+        let mut listed = FastMap::<_, Vec<_>>::default();
+        for list in &self.inputs.lists {
+            for native in &list.members {
+                listed
+                    .entry(native.ordinal)
+                    .or_default()
+                    .push((&list.source, &native.reference));
+            }
+        }
+        let mut held = self
+            .inputs
+            .position_evidence
+            .iter()
+            .cloned()
+            .collect::<FastSet<_>>();
         for member in members {
             let Some(ordinal) = member.ordinal else {
                 continue;
             };
             let observation = &self.observations[member.observation.0];
-            let sources = self
-                .inputs
-                .lists
-                .iter()
-                .filter(|list| {
-                    list.members.iter().any(|native| {
-                        native.ordinal == ordinal
-                            && observation.paths.iter().any(|path| {
-                                path.references
-                                    .starts_with(list.source.references.as_slice())
-                                    && path.references.contains(&native.reference)
-                            })
+            let sources = listed
+                .get(&ordinal)
+                .into_iter()
+                .flatten()
+                .filter(|(source, reference)| {
+                    observation.paths.iter().any(|path| {
+                        path.references.starts_with(source.references.as_slice())
+                            && path.references.contains(reference)
                     })
                 })
-                .map(|list| Some(list.source.clone()))
+                .map(|(source, _)| Some((*source).clone()))
                 .collect::<Vec<_>>();
             for source in if sources.is_empty() {
                 vec![None]
@@ -1162,7 +1174,7 @@ impl FormFacts {
                     observation: member.observation,
                     ordinal,
                 };
-                if !self.inputs.position_evidence.contains(&evidence) {
+                if held.insert(evidence.clone()) {
                     self.inputs.position_evidence.push(evidence);
                 }
             }
@@ -1696,29 +1708,32 @@ impl FormFacts {
             .map(|(index, target)| FormObservationIndex(compact[target.unwrap_or(index)]))
             .collect::<Vec<_>>();
         let mut positions = Vec::new();
+        let mut seen = FastSet::default();
         for mut evidence in std::mem::take(&mut self.inputs.position_evidence) {
             evidence.observation = mapping[evidence.observation.0];
-            if !positions.contains(&evidence) {
+            if seen.insert(evidence.clone()) {
                 positions.push(evidence);
             }
         }
         self.inputs.position_evidence = positions;
         let mut orders = Vec::new();
+        let mut seen = FastSet::default();
         for mut evidence in std::mem::take(&mut self.inputs.order_evidence) {
             for member in &mut evidence.members {
                 *member = mapping[member.0];
             }
-            if !orders.contains(&evidence) {
+            if seen.insert(evidence.clone()) {
                 orders.push(evidence);
             }
         }
         self.inputs.order_evidence = orders;
         let mut closures = Vec::new();
+        let mut seen = FastSet::default();
         for mut claim in std::mem::take(&mut self.inputs.closure_evidence) {
             for member in &mut claim.members {
                 *member = mapping[member.0];
             }
-            if !closures.contains(&claim) {
+            if seen.insert(claim.clone()) {
                 closures.push(claim);
             }
         }
@@ -3041,7 +3056,7 @@ fn body_membership(
                 &scope.id,
                 &format!(
                     "no Form body record names the scope, its tracking selections declare zero members, and Form body records of other owners name the cage entries {}; read the scope as owning no cage",
-                    foreign_cages.join(", ")
+                    foreign_cages.iter().collect::<crate::loss::named_records::NamedRecords>()
                 ),
             );
             return facts.membership(
@@ -3403,7 +3418,7 @@ impl FormRecordTypes {
                 if FORM_BODY_TYPE_VERSIONS.contains(&version)
                     && design_type.module
                         == cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION
-                    && design_type.has_base(DATA_MODEL_BASE_TYPE)
+                    && design_type.has_base(DATA_MODEL_BASE_TYPE_GUID)
                 {
                     for entity in entities {
                         match u32::try_from(entity) {

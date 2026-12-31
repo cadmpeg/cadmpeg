@@ -1592,22 +1592,24 @@ pub(crate) fn extrude_start_plane_candidate(
     <[_; 1]>::try_from(candidates).ok().map(|[face]| face)
 }
 
-pub(crate) fn extrude_target_plane_candidate(
+pub(crate) fn extrude_target_plane_candidates(
     group: &DesignConstructionOperandGroup,
     resolution: &ExtrudeFaceResolution<'_>,
     sketch_origin: Point3,
     sweep_direction: Vector3,
-) -> Option<cadmpeg_ir::ids::FaceId> {
+) -> Vec<cadmpeg_ir::ids::FaceId> {
     let [cadmpeg_f3d_native::records::identity::Located {
         value: record_index,
         ..
     }] = group.members()
     else {
-        return None;
+        return Vec::new();
     };
-    native_stream(&group.id)?;
     let operands = resolution.places.list(resolution.operands);
-    let operand = operands.sole(group, *record_index)?;
+    let Some(operand) = native_stream(&group.id).and_then(|_| operands.sole(group, *record_index))
+    else {
+        return Vec::new();
+    };
     let direct = face_operand_candidates(operand);
     let referenced: HashSet<_> = operand
         .recipe_references
@@ -1624,11 +1626,12 @@ pub(crate) fn extrude_target_plane_candidate(
             .iter()
             .any(|candidate| !referenced.contains(candidate))
     {
-        return None;
+        return Vec::new();
     }
-    let sweep = UnitVector3::normalized(sweep_direction)?;
-    let mut found = None;
-    let mut ambiguous = false;
+    let Some(sweep) = UnitVector3::normalized(sweep_direction) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
     let mut consider = |candidate: &cadmpeg_ir::ids::FaceId| {
         let Some((index, face)) = resolution
             .faces
@@ -1656,17 +1659,13 @@ pub(crate) fn extrude_target_plane_candidate(
             resolution.angular_tolerance,
         )
         .is_some_and(|(_, distance)| distance > resolution.linear_tolerance);
-        if ahead {
-            if found.is_some_and(|previous| previous != index) {
-                ambiguous = true;
-            } else {
-                found = Some(index);
-            }
+        if ahead && !found.contains(&index) {
+            found.push(index);
         }
     };
     if direct.is_empty() {
         if !has_nested_bounded_face_history_candidates(operand) {
-            return None;
+            return Vec::new();
         }
         for reference in &operand.recipe_references {
             for candidate in reference
@@ -1682,11 +1681,10 @@ pub(crate) fn extrude_target_plane_candidate(
             consider(candidate);
         }
     }
-    if ambiguous {
-        return None;
-    }
-    let index = found?;
-    Some(resolution.faces[index].id.clone())
+    found
+        .into_iter()
+        .map(|index| resolution.faces[index].id.clone())
+        .collect()
 }
 
 pub(crate) fn retain_face_operand_resolution(

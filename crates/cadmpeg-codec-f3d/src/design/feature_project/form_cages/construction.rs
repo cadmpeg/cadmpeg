@@ -33,7 +33,7 @@ pub(crate) struct FormInputs {
     pub(crate) resource_state_evidence: Vec<FormResourceStateEvidence>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Hash)]
 #[doc = "A source claim that places an observation at an ordinal."]
 pub(crate) struct FormPositionEvidence {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -45,7 +45,7 @@ pub(crate) struct FormPositionEvidence {
     pub(crate) ordinal: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Hash)]
 #[doc = "A source or assumed relative order of observations."]
 pub(crate) struct FormOrderEvidence {
     #[doc = "Origin of the order claim."]
@@ -54,7 +54,7 @@ pub(crate) struct FormOrderEvidence {
     pub(crate) members: Vec<FormObservationIndex>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Hash)]
 #[doc = "An earlier complete membership claim retained as evidence."]
 pub(crate) struct FormClosureEvidence {
     #[doc = "Observation indices in the claimed membership."]
@@ -230,7 +230,7 @@ pub(crate) struct FormNativeMember {
     pub(crate) reference: NativeId,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Hash)]
 #[doc = "A nonempty native reference path."]
 pub(crate) struct FormInputPath {
     #[doc = "Native identities in path order."]
@@ -396,7 +396,7 @@ pub(crate) struct FormMember {
     pub(crate) ordinal: Option<u32>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Hash)]
 #[serde(rename_all = "snake_case")]
 #[doc = "Origin of an established order or membership claim."]
 pub(crate) enum FormKnownOrder {
@@ -503,20 +503,20 @@ impl FormConstruction {
                 return Err("invalid native Form list position");
             }
         }
-        for (index, evidence) in inputs.position_evidence.iter().enumerate() {
-            if evidence.observation.0 >= observations.len()
-                || inputs.position_evidence[..index].contains(evidence)
-            {
+        let mut seen = FastSet::default();
+        for evidence in &inputs.position_evidence {
+            if evidence.observation.0 >= observations.len() || !seen.insert(evidence) {
                 return Err("invalid Form position evidence");
             }
         }
-        for (index, evidence) in inputs.order_evidence.iter().enumerate() {
+        let mut seen = FastSet::default();
+        for evidence in &inputs.order_evidence {
             if evidence.members.len() < 2
                 || evidence
                     .members
                     .iter()
                     .any(|member| member.0 >= observations.len())
-                || inputs.order_evidence[..index].contains(evidence)
+                || !seen.insert(evidence)
             {
                 return Err("invalid Form order evidence");
             }

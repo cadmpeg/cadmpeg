@@ -2,12 +2,12 @@
 //! Timeline group records (f3d.md §3.1 "A timeline group has type GUID").
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use crate::design::registrations::DATA_MODEL_BASE_TYPE;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::empty_prologue_end;
+use cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::container::ContainerScan;
@@ -22,7 +22,7 @@ const LABEL_CODE_UNITS: std::ops::RangeInclusive<usize> = 0..=256;
 
 fn trailing_flags(row: &SegmentTypeData) -> Option<usize> {
     let registered =
-        super::meta::has_module_and_base(row, DESIGN_MODULE_FUSION, DATA_MODEL_BASE_TYPE);
+        super::meta::has_module_and_base(row, DESIGN_MODULE_FUSION, DATA_MODEL_BASE_TYPE_GUID);
     match (registered, row.version) {
         (true, 1) => Some(1),
         (true, 2) => Some(2),

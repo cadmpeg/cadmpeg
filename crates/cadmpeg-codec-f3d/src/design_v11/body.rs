@@ -911,8 +911,7 @@ fn project_feature<'s>(
                 severed
                     .iter()
                     .map(u32::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                    .collect::<crate::loss::named_records::NamedRecords>()
             )));
         }
         if !selected.native.is_empty() {

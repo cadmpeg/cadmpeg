@@ -118,7 +118,9 @@ impl Inserted<'_> {
         Some(
             F3dLossCode::FeatureCombineToolExternalFinalStateAssumed.note(format!(
                 "Combine {feature}: the tool bodies are the final bodies {}",
-                bound.join(", ")
+                bound
+                    .iter()
+                    .collect::<crate::loss::named_records::NamedRecords>()
             )),
         )
     }

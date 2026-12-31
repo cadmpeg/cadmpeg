@@ -166,7 +166,7 @@ pub(crate) fn project_sketch_constraints(
                     None => exact_atomic_constraint(kind, &semantic_entities, linear_tolerance)
                         .or_else(|| match kind {
                             SketchConstraintKind::Symmetry => {
-                                exact_carrier_symmetry(&semantic_entities)
+                                exact_carrier_symmetry(&semantic_entities, linear_tolerance)
                             }
                             _ => None,
                         }),

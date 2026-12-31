@@ -1309,7 +1309,7 @@ fn target_ahead(
     travel: &crate::design::extrude_travel::ExtrudeTravel,
 ) -> Option<i64> {
     let along = |sweep| {
-        select_target(
+        passing_targets(
             referenced,
             before,
             caps,
@@ -1319,14 +1319,28 @@ fn target_ahead(
             tolerances,
         )
     };
-    along(sweep).or_else(|| {
-        matches!(travel.sides, TravelSides::One(_))
-            .then(|| along(sweep.scale(-1.0)))
-            .flatten()
-    })
+    let mut ahead = along(sweep);
+    if ahead.is_empty() && matches!(travel.sides, TravelSides::One(_)) {
+        ahead = along(sweep.scale(-1.0));
+    }
+    sole(ahead.into_iter())
 }
 
 fn select_target(
+    referenced: &BTreeSet<i64>,
+    before: (&AsmHistoricalTopology, &FacePlanes<'_>),
+    caps: &[&AsmHistoricalPlane],
+    start: Option<Point3>,
+    sweep: Vector3,
+    offset: f64,
+    tolerances: (f64, f64),
+) -> Option<i64> {
+    sole(passing_targets(referenced, before, caps, start, sweep, offset, tolerances).into_iter())
+}
+
+/// The referenced faces whose plane, moved by `offset`, holds a cap and lies
+/// ahead of `start` along `sweep`.
+fn passing_targets(
     referenced: &BTreeSet<i64>,
     (before, before_planes): (&AsmHistoricalTopology, &FacePlanes<'_>),
     caps: &[&AsmHistoricalPlane],
@@ -1334,14 +1348,14 @@ fn select_target(
     sweep: Vector3,
     offset: f64,
     tolerances: (f64, f64),
-) -> Option<i64> {
+) -> Vec<i64> {
     let (linear, angular) = tolerances;
     let length = sweep.norm();
     if !length.is_finite() || length <= 0.0 {
-        return None;
+        return Vec::new();
     }
     let sweep = sweep.scale(length.recip());
-    let mut matching = referenced.iter().copied().filter(|slot| {
+    let matching = referenced.iter().copied().filter(|slot| {
         let Some(target) = before_planes.plane(*slot) else {
             return false;
         };
@@ -1356,8 +1370,7 @@ fn select_target(
                     && cap.origin.vector_from(end).dot(sweep).abs() <= linear
             })
     });
-    let selected = matching.next()?;
-    matching.next().is_none().then_some(selected)
+    matching.collect()
 }
 
 pub(crate) mod opposed_normal;

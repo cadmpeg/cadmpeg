@@ -6,7 +6,6 @@
 use crate::design::sketches::{
     SketchEntity, SketchGeometry, SketchOffsetPair, SpatialSketchGeometry, SpatialSketchProfile,
 };
-use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::sketch_measure::Shape;
 use cadmpeg_ir::eval::sketch_offset::EndFrames;
@@ -15,7 +14,9 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::segment::sweeps_share_an_angle;
 use cadmpeg_ir::scalar::{Angle, FinitePoint2, FiniteReal, Length, UnitVector2};
 use std::collections::HashSet;
+use std::hash::Hash;
 
+use super::constraints::scalar_close_at;
 use super::dimensions::measure::separation;
 
 /// Shortest offset distance.
@@ -44,31 +45,42 @@ pub(super) fn offset_of_pairs<'a>(
     pairs: impl IntoIterator<Item = [&'a SketchEntity; 2]>,
     measure: impl Fn(&SketchGeometry, &SketchGeometry) -> Option<f64>,
 ) -> Option<CurveOffset> {
-    let mut used: HashSet<&SketchEntityId> = HashSet::new();
     let mut offsets = Vec::new();
-    let mut shared: Option<f64> = None;
-    for [source, result] in pairs {
-        if !used.insert(source.id()) || !used.insert(result.id()) {
-            return None;
-        }
-        let distance = measure(&source.geometry, &result.geometry)?;
-        let magnitude = distance.abs();
-        let shared = *shared.get_or_insert(magnitude);
-        if magnitude <= EPS_OFFSET_DISTANCE
-            || (magnitude - shared).abs() > EPS_ONE_DISTANCE * (1.0 + magnitude.max(shared))
-        {
-            return None;
-        }
+    let distance = one_offset_distance(pairs.into_iter().map(|[source, result]| {
+        let distance = measure(&source.geometry, &result.geometry);
         offsets.push(SketchOffsetPair {
             source: source.id().clone(),
             result: result.id().clone(),
-            source_reversed: distance.is_sign_negative(),
+            source_reversed: distance.is_some_and(f64::is_sign_negative),
         });
-    }
+        ([source.id(), result.id()], distance)
+    }))?;
     Some(CurveOffset {
         pairs: offsets,
-        distance: Length::new(shared?)?,
+        distance: Length::new(distance)?,
     })
+}
+
+/// The one size of the offsets of `pairs`, each the curves of a source and a
+/// result with the measured offset between them. `None` when a curve stands in
+/// two pairs, or when the pairs do not all have one distance.
+pub(super) fn one_offset_distance<'a, I: Eq + Hash + 'a>(
+    pairs: impl IntoIterator<Item = ([&'a I; 2], Option<f64>)>,
+) -> Option<f64> {
+    let mut used = HashSet::new();
+    let mut shared: Option<f64> = None;
+    for ([source, result], distance) in pairs {
+        if !used.insert(source) || !used.insert(result) {
+            return None;
+        }
+        let magnitude = distance?.abs();
+        let shared = *shared.get_or_insert(magnitude);
+        if magnitude <= EPS_OFFSET_DISTANCE || !scalar_close_at(magnitude, shared, EPS_ONE_DISTANCE)
+        {
+            return None;
+        }
+    }
+    shared
 }
 
 /// The distance from the source curve to its left at which the result curve
@@ -180,8 +192,7 @@ pub(super) fn parallel_line_offset(
         source.direction.cross(delta).z
     };
     let (start, end) = (offset(result.through), offset(result.end()?));
-    let scale = 1.0 + start.abs().max(end.abs());
-    ((start - end).abs() <= scale * EPS_PARALLEL_LINE).then_some(start)
+    scalar_close_at(start, end, EPS_PARALLEL_LINE).then_some(start)
 }
 
 /// The positive offset magnitude between two 3D sketch curves that lie in the

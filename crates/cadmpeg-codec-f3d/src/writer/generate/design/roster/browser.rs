@@ -5,7 +5,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use crate::design::registrations::DATA_MODEL_BASE_TYPE;
+use cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID;
 use std::collections::BTreeSet;
 
 use cadmpeg_core::CodecError;
@@ -360,7 +360,7 @@ const ROWS: [(TypeRow, &[u32]); 41] = [
     (
         row(
             "155685E8-D562-4A1A-9302-A80F34CEC3C3",
-            Some(DATA_MODEL_BASE_TYPE),
+            Some(DATA_MODEL_BASE_TYPE_GUID),
             1,
             ADD_IN,
         ),
@@ -368,7 +368,7 @@ const ROWS: [(TypeRow, &[u32]); 41] = [
     ),
     (
         row(
-            DATA_MODEL_BASE_TYPE,
+            DATA_MODEL_BASE_TYPE_GUID,
             Some("98542EB9-A4F2-4137-A808-DBB5B3CD6159"),
             1,
             "DataModel",
@@ -693,7 +693,7 @@ pub(super) fn build() -> Result<OwnedSegment, CodecError> {
     for entry in relationships {
         out.lp_ascii(entry.kind)?.reference(entry.record);
     }
-    out.header(&table.class(DATA_MODEL_BASE_TYPE)?, ROOT)
+    out.header(&table.class(DATA_MODEL_BASE_TYPE_GUID)?, ROOT)
         .zeros(4)
         .lp_ascii(ROOT_KEY)?
         .byte(0);

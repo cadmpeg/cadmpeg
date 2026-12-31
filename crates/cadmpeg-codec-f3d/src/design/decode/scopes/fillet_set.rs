@@ -796,7 +796,7 @@ pub(crate) fn fillet_set_conflict_loss(
         crate::loss::F3dLossCode::FeatureFilletSetConflict.note(format!(
             "{} Fillet scope(s) store set records whose owners differ from the radius groups paired by owner order; the sets are kept, and each radius group takes the parameters of its set, unless a constant set of the scope, other than a short one, names no tangency weight: {}.",
             conflicts.len(),
-            conflicts.join(", ")
+            conflicts.iter().collect::<crate::loss::named_records::NamedRecords>()
         ))
     })
 }

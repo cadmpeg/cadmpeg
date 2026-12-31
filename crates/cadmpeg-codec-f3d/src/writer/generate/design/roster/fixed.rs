@@ -3,8 +3,8 @@
 //! design apart from their indexed headers and references (f3d.md §3.1,
 //! "Fixed records of the roster"), each written from its layout template.
 
-use crate::design::registrations::DATA_MODEL_BASE_TYPE;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID;
 
 use super::super::frames::{Bind, DesignRecords};
 use super::segment::SegmentKind;
@@ -40,7 +40,7 @@ type FixedRecord<'a> = (u32, &'a [u8], &'a [(usize, usize)], &'a [(usize, Bind<'
 pub(super) fn write(ctx: &Context<'_>, out: &mut DesignRecords) -> Result<(), CodecError> {
     let collection = ctx.class(COLLECTION)?;
     let common = ctx.class(COMMON_COLLECTION)?;
-    let object = ctx.class(DATA_MODEL_BASE_TYPE)?;
+    let object = ctx.class(DATA_MODEL_BASE_TYPE_GUID)?;
     let owner = ctx.class(PROPERTY_OWNER)?;
     let item = ctx.class(COMMON_COLLECTION_ITEM)?;
     let aggregate = Bind::Ref(AGGREGATE);

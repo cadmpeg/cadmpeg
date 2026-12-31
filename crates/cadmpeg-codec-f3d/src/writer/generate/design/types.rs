@@ -6,8 +6,9 @@
 //! paired headers name and the base types of the written types: a Base Feature
 //! design's type table lists them with an empty entity-ID run.
 
-use crate::design::registrations::{DATA_MODEL_BASE_TYPE, RESULT_OWNER_TYPE, TRACKED_RECORD_TYPE};
+use crate::design::registrations::{RESULT_OWNER_TYPE, TRACKED_RECORD_TYPE};
 use crate::writer::generate::presentation::TypeRow;
+use cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID;
 
 const DATA_MODEL_ROOT_GUID: &str = "98542EB9-A4F2-4137-A808-DBB5B3CD6159";
 const COLLECTION_BASE_GUID: &str = "834C9DEF-4C39-4587-A08D-A5BD1267B7B4";
@@ -43,7 +44,7 @@ pub(super) const TIMELINE: TypeRow = row(
 );
 pub(super) const TIMELINE_CONTEXT: TypeRow = row(
     "C3423E04-7E85-4B44-8E31-A5FA9C100052",
-    DATA_MODEL_BASE_TYPE,
+    DATA_MODEL_BASE_TYPE_GUID,
     2,
     "Fusion",
 );
@@ -185,16 +186,24 @@ pub(super) const BODY_REFERENCE: TypeRow = row(
     "Body",
 );
 
-pub(super) const DATA_MODEL_OBJECT: TypeRow =
-    row(DATA_MODEL_BASE_TYPE, DATA_MODEL_ROOT_GUID, 1, "DataModel");
+pub(super) const DATA_MODEL_OBJECT: TypeRow = row(
+    DATA_MODEL_BASE_TYPE_GUID,
+    DATA_MODEL_ROOT_GUID,
+    1,
+    "DataModel",
+);
 pub(super) const TRACKING_ENTRY: TypeRow = row(
     "5C069ACB-169F-4555-9792-815B4671DDA0",
-    DATA_MODEL_BASE_TYPE,
+    DATA_MODEL_BASE_TYPE_GUID,
     1,
     "EntityTracking",
 );
-pub(super) const COLLECTION: TypeRow =
-    row(COLLECTION_BASE_GUID, DATA_MODEL_BASE_TYPE, 2, "DataModel");
+pub(super) const COLLECTION: TypeRow = row(
+    COLLECTION_BASE_GUID,
+    DATA_MODEL_BASE_TYPE_GUID,
+    2,
+    "DataModel",
+);
 pub(super) const AGGREGATE: TypeRow = row(
     "42054630-20A0-40E1-B969-CFE9E742F5C9",
     "EAF14CD0-75FD-4770-9C01-ABF1A66C2BCA",
@@ -233,7 +242,12 @@ pub(super) const ANCESTORS: [TypeRow; 7] = [
         0,
         "CommonData",
     ),
-    row(PROPERTY_OWNER_GUID, DATA_MODEL_BASE_TYPE, 0, "CommonData"),
+    row(
+        PROPERTY_OWNER_GUID,
+        DATA_MODEL_BASE_TYPE_GUID,
+        0,
+        "CommonData",
+    ),
     row(
         "E8DCB040-6A0E-4AD1-BCF3-1E1AEDD35EE4",
         "130A0711-4E92-4FCD-AADE-B9C82238BB27",

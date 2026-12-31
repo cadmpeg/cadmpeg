@@ -1,13 +1,13 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::{Cursor, MeshOperationFraming, MeshOperationRecords};
-use crate::design::registrations::DATA_MODEL_BASE_TYPE;
 use crate::layout::mesh_convert_input_prefix as input;
 use crate::layout::mesh_convert_output_prefix as output;
 use crate::layout::mesh_operation_scope_prefix as prefix;
 use cadmpeg_core::decode::{bounded_count, bounded_len, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::zeros_in;
+use cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct MeshConversionScope {
@@ -79,7 +79,7 @@ impl MeshOperationRecords<'_> {
                 index,
                 "conversion output wrapper",
                 "D26351F0-5940-4D23-AA20-2C35475A6D9E",
-                DATA_MODEL_BASE_TYPE,
+                DATA_MODEL_BASE_TYPE_GUID,
                 "Fusion",
                 Some(2),
             )?

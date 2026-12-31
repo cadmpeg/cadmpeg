@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A decoded Fusion design states its timeline in the v11 design layer.
 
-use crate::design::registrations::DATA_MODEL_BASE_TYPE;
 use crate::test_support::push_reference_u64;
+use cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID;
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::refs::Member;
@@ -238,7 +238,13 @@ fn timeline_groups_are_folders_and_no_features() {
         ),
         &[800, 500, 801, 900],
         &[
-            (GROUP, DATA_MODEL_BASE_TYPE, 2, "Fusion", &[800, 801, 802]),
+            (
+                GROUP,
+                DATA_MODEL_BASE_TYPE_GUID,
+                2,
+                "Fusion",
+                &[800, 801, 802],
+            ),
             (GROUND, "", 0, "Fusion", &[900]),
         ],
         &[
@@ -329,7 +335,7 @@ fn a_group_whose_members_are_no_run_has_no_folder() {
         &[800, 500],
         &[(
             "A917FE80-93D6-45AD-B741-93BB1ACA5E61",
-            DATA_MODEL_BASE_TYPE,
+            DATA_MODEL_BASE_TYPE_GUID,
             2,
             "Fusion",
             &[800],

@@ -965,8 +965,8 @@ pub(super) fn charge_placement_bound_joints(
         losses.push(F3dLossCode::AssemblyMemberJointPlacementBound.note(format!(
             "assembly joint {} names an operand of the root of member {definition} through placement {}; placement(s) {} of that member have no corresponding joint",
             joint.id,
-            bound.into_iter().collect::<Vec<_>>().join(", "),
-            missed.join(", ")
+            bound.into_iter().collect::<crate::loss::named_records::NamedRecords>(),
+            missed.iter().collect::<crate::loss::named_records::NamedRecords>()
         )));
     }
     losses
