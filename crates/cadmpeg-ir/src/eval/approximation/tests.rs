@@ -475,18 +475,27 @@ fn a_trim_must_reach_both_vertices_of_its_edge() {
 fn a_trim_must_follow_its_edge_in_the_middle_and_in_order() {
     let arena = DecodeArena::new();
     let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
-    for (degree, knots, uv, label) in [
+    for (degree, knots, uv, label, meets) in [
         (
             2,
             vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
             &[(0.0, 0.0), (5.0, 2.0), (10.0, 0.0)][..],
             "bulge",
+            false,
+        ),
+        (
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            &[(0.0, 0.0), (5.0, 0.004), (10.0, 0.0)][..],
+            "fitted",
+            true,
         ),
         (
             3,
             vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
             &[(0.0, 0.0), (12.0, 0.0), (-2.0, 0.0), (10.0, 0.0)][..],
             "fold",
+            false,
         ),
     ] {
         let mut ir = crate::examples::unit_cube().unwrap();
@@ -511,8 +520,8 @@ fn a_trim_must_follow_its_edge_in_the_middle_and_in_order() {
         let index = ModelIndex::new_model_only(&ir);
         let owner = index.loops(owner.as_str(), StandardIndex).unwrap();
         let face = index.faces(owner.face.as_str(), StandardIndex).unwrap();
-        assert!(
-            !trims_meet_vertices(
+        assert_eq!(
+            trims_meet_vertices(
                 &ir,
                 &index,
                 &[face],
@@ -521,7 +530,8 @@ fn a_trim_must_follow_its_edge_in_the_middle_and_in_order() {
                 &Approximator::new(&ir, &context).evaluation,
                 &mut |u, v| Some(Point3::new(u, v, 0.0)),
             ),
-            "{label} trim should be rejected"
+            meets,
+            "{label}"
         );
     }
 }

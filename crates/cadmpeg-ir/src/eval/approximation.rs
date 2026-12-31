@@ -52,6 +52,10 @@ const SEED_PATCHES: usize = 4;
 const FREE_FORM_BLEND_RESIDUAL: f64 = 1.0e-3;
 const ANALYTIC_BLEND_RESIDUAL: f64 = 1.0e-4;
 const EDGE_DOMAIN_SAMPLES: usize = 16;
+/// How far, in millimetres, a trim may leave its edge or run back along it
+/// between its ends. Stored trims are themselves fits of the edge, so this is
+/// wider than the allowance at the ends.
+const INTERIOR_TRIM_ALLOWANCE: f64 = 1.0e-2;
 const CURVE_PROJECT_STEP_FRACTION: f64 = 1.0e-12;
 
 type Evaluate<'f> = dyn FnMut(f64, f64) -> Option<Point3> + 'f;
@@ -2097,6 +2101,7 @@ fn missed_trims(
                             }
                         };
                         let mut furthest = 0.0_f64;
+                        let interior = allowance.max(INTERIOR_TRIM_ALLOWANCE);
                         let mut check_interior = |point: Point3| -> bool {
                             // Bracket around the closest coarse curve sample and refine on the curve.
                             let (best_idx, init_dist) = curve_samples
@@ -2165,8 +2170,8 @@ fn missed_trims(
                                 };
                             let best_arc = arc_at(best_t);
                             if !best_dist.is_finite()
-                                || best_dist > allowance
-                                || best_arc + allowance < furthest
+                                || best_dist > interior
+                                || best_arc + interior < furthest
                             {
                                 return false;
                             }
