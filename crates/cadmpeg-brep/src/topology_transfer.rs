@@ -1995,7 +1995,7 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
             let shape = self.shape(index)?;
             let kind = match shape.kind() {
                 TextShapeKind::Solid => {
-                    let mut closed = 0;
+                    let mut closed = 0_usize;
                     let mut shells_only = !shape.children.is_empty();
                     for child in &shape.children {
                         if self.shape(child.shape)?.kind() != TextShapeKind::Shell {
@@ -2003,7 +2003,8 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
                             break;
                         }
                         let shell = self.compose(local, self.location(child.location)?)?;
-                        closed += usize::from(self.shell_closed(child.shape, shell)?);
+                        closed = closed
+                            .saturating_add(usize::from(self.shell_closed(child.shape, shell)?));
                     }
                     if shells_only {
                         kind_of_closed_parts(closed, shape.children.len())
