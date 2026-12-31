@@ -8,13 +8,6 @@ use cadmpeg_core::bytes::find_from as find;
 use super::{BoundaryType, SurfaceKind, SurfaceRow};
 use crate::psb;
 
-const FRAME_END_LABELS: [&[u8]; 4] = [
-    b"srf_array\0",
-    b"crv_array\0",
-    b"lo_array\0",
-    b"qlt_array\0",
-];
-
 const ROW_CLOSE: u8 = 0xe3;
 
 const POSITIONAL_HEADER_MAX: usize = 12;
@@ -88,7 +81,7 @@ pub(crate) fn named_row_identifier(
 
 fn label_limit(payload: &[u8], from: usize, span: usize) -> usize {
     let mut limit = payload.len();
-    for label in FRAME_END_LABELS {
+    for label in psb::GEOMETRY_ARRAY_LABELS {
         let window_end = match from
             .checked_add(span)
             .and_then(|end| end.checked_add(label.len()))
@@ -109,7 +102,7 @@ fn label_limit(payload: &[u8], from: usize, span: usize) -> usize {
 
 pub(super) fn frame_label_offsets(payload: &[u8]) -> Vec<usize> {
     let mut offsets = Vec::new();
-    for label in FRAME_END_LABELS {
+    for label in psb::GEOMETRY_ARRAY_LABELS {
         let mut search = 0_usize;
         while let Some(at) = find(payload, label, search) {
             offsets.push(at);

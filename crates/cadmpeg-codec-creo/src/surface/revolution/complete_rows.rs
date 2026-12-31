@@ -49,11 +49,7 @@ fn token(view: &mut View<'_>, previous: Option<f64>) -> Option<(f64, usize)> {
             let (count, _) = psb::repeat_run(view.window(), at, |_, _| None)?;
             return Some((previous?, count));
         }
-        0x00..=0x02 => scalar::replace_constant_tail(
-            constant(view.u8()?)?,
-            view,
-            usize::from(head).checked_add(1_usize)?,
-        )?,
+        0x00..=0x02 => scalar::replaced_constant(head, view, constant)?,
         _ => match constant(head) {
             Some(value) => value,
             None => crate::scalar::frame_scalar(head, view)?,
