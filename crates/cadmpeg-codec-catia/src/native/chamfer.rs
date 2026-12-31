@@ -53,7 +53,7 @@ pub(super) fn consolidated_chamfers(
         point_ids.insert(point.byte_offset, point.id.as_str());
     }
     let mut output = Vec::new();
-    for (index, construction) in constructions.into_iter().enumerate() {
+    for construction in constructions {
         let positions = b2::chamfer::parameter_positions(bytes, records, &construction);
         let mut contacts = Vec::new();
         for position in positions {
@@ -69,7 +69,7 @@ pub(super) fn consolidated_chamfers(
             .checked_sub(construction.pos)
             .ok_or_else(|| CodecError::malformed("consolidated chamfer ends before it starts"))?;
         let value = CatiaConsolidatedChamfer {
-            id: format!("catia:consolidated:chamfer#{index}"),
+            id: super::consolidated_id("chamfer", u64_from_index(construction.pos)),
             byte_offset: u64_from_index(construction.pos),
             byte_len: u64_from_index(byte_len),
             support_surfaces: construction.support_surfaces,

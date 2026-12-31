@@ -158,7 +158,7 @@ pub(super) fn validate_consolidated_edge_runs(
                 && matches!(descriptor.control, 0x02 | 0x0a)
                 && matches!(descriptor.values.len(), 2 | 3)
         });
-        if node.id != format!("catia:consolidated:edge-node#{index}")
+        if node.id != crate::native::consolidated_id("edge-node", node.byte_offset)
             || !uses_valid
             || !definition_valid
             || !analytic_circle_valid
@@ -171,8 +171,8 @@ pub(super) fn validate_consolidated_edge_runs(
             )));
         }
     }
-    for (index, run) in runs.iter().enumerate() {
-        let expected_id = format!("catia:consolidated:edge-run#{index}");
+    for run in runs {
+        let expected_id = crate::native::consolidated_id("edge-run", run.byte_offset);
         let pcurve_offsets = run
             .pcurves
             .each_ref()

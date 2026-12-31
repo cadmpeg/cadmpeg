@@ -219,6 +219,12 @@ use crate::wire::tokens::ordinal_entry;
 
 mod wire_views;
 
+/// The id of a consolidated record: its table and the byte of the file at which
+/// the record starts.
+pub(super) fn consolidated_id(kind: &str, byte_offset: u64) -> String {
+    format!("catia:consolidated:{kind}#{byte_offset:010}")
+}
+
 /// Builds a table, charging one entity for each record before it is stored.
 fn admit_records<T>(
     ctx: &DecodeContext<'_>,
@@ -269,7 +275,7 @@ pub(super) fn collect_consolidated_raw_records<P, T>(
         let frame =
             crate::wire::records::ConsolidatedRawFrame::from_record(record, payload.to_vec())?;
         output.push(build(
-            format!("catia:consolidated:{id_kind}#{}", output.len()),
+            consolidated_id(id_kind, u64_from_index(record.byte_offset())),
             u64_from_index(record.source_index()),
             u64_from_index(record.source_range().start),
             frame.into(),
@@ -320,7 +326,7 @@ pub(super) fn derive_consolidated_records<F, T>(
     (family, class, operation): (ConsolidatedFamily, u8, &'static str),
     record_ok: impl Fn(&ConsolidatedRecord) -> bool,
     parse: impl Fn(&[u8]) -> Option<F>,
-    admit: impl Fn(&DecodeContext<'_>, usize, &ConsolidatedRecord, &[u8], F) -> Result<T, CodecError>,
+    admit: impl Fn(&DecodeContext<'_>, &ConsolidatedRecord, &[u8], F) -> Result<T, CodecError>,
 ) -> Result<Vec<T>, CodecError> {
     admit_records(
         ctx,
@@ -333,10 +339,7 @@ pub(super) fn derive_consolidated_records<F, T>(
                 let payload = bytes.get(record.payload()?)?;
                 Some((record, payload, parse(payload)?))
             })
-            .enumerate()
-            .map(|(ordinal, (record, payload, parsed))| {
-                admit(ctx, ordinal, record, payload, parsed)
-            }),
+            .map(|(record, payload, parsed)| admit(ctx, record, payload, parsed)),
         operation,
     )
 }
@@ -4985,11 +4988,9 @@ fn consolidated_circles(
     records: &[ConsolidatedRecord],
 ) -> Result<Vec<CatiaConsolidatedCircle>, CodecError> {
     let mut circles = Vec::new();
-    for (index, circle) in
-        crate::families::b2::records::b2_circles_from_records(bytes, records).enumerate()
-    {
+    for circle in crate::families::b2::records::b2_circles_from_records(bytes, records) {
         let value = CatiaConsolidatedCircle {
-            id: format!("catia:consolidated:circle#{index:00}"),
+            id: consolidated_id("circle", u64_from_index(circle.pos)),
             byte_offset: u64_from_index(circle.pos),
             layout: circle.layout,
             record_id: circle.record_id,
@@ -5195,9 +5196,9 @@ fn consolidated_class5b5c_records(
         (left.source_index, left.source_offset).cmp(&(right.source_index, right.source_offset))
     });
     let mut output = Vec::new();
-    for (index, record) in control_records.into_iter().enumerate() {
+    for record in control_records.into_iter() {
         let value = CatiaConsolidatedClass5b5cRecord {
-            id: format!("catia:consolidated:class5b5c-record#{index:00}"),
+            id: consolidated_id("class5b5c-record", record.frame.byte_offset),
             frame: record.frame.into(),
             source_index: u64_from_index(record.source_index),
             source_offset: u64_from_index(record.source_offset),
@@ -5215,11 +5216,9 @@ fn consolidated_cones(
     records: &[ConsolidatedRecord],
 ) -> Result<Vec<CatiaConsolidatedCone>, CodecError> {
     let mut cones = Vec::new();
-    for (index, cone) in
-        crate::families::b2::records::b2_cones_from_records(bytes, records).enumerate()
-    {
+    for cone in crate::families::b2::records::b2_cones_from_records(bytes, records) {
         let value = CatiaConsolidatedCone {
-            id: format!("catia:consolidated:cone#{index:00}"),
+            id: consolidated_id("cone", u64_from_index(cone.pos)),
             byte_offset: u64_from_index(cone.pos),
             origin: cone.origin.coordinates().into(),
             direction_x: cone.frame.reference(),
@@ -5244,11 +5243,10 @@ fn consolidated_cylinders(
     records: &[ConsolidatedRecord],
 ) -> Result<Vec<CatiaConsolidatedCylinder>, CodecError> {
     let views = crate::families::b2::records::b2_cylinders_from_records(bytes, records)
-        .enumerate()
-        .map(|(index, cylinder)| {
+        .map(|cylinder| {
             let [u_range, v_range] = cylinder.carrier.bounds;
             CatiaConsolidatedCylinder {
-                id: format!("catia:consolidated:cylinder#{index:00}"),
+                id: consolidated_id("cylinder", u64_from_index(cylinder.pos)),
                 byte_offset: u64_from_index(cylinder.pos),
                 header: cylinder.header,
                 surface: cylinder.carrier.surface,
@@ -5268,13 +5266,13 @@ fn map_consolidated_records<S, T>(
     span: impl Fn(&S) -> (usize, usize),
     build: impl Fn(String, u64, u64, S) -> T,
 ) -> Result<Vec<T>, CodecError> {
-    let built = items.into_iter().enumerate().map(|(index, item)| {
+    let built = items.into_iter().map(|item| {
         let (pos, end) = span(&item);
         let byte_len = end
             .checked_sub(pos)
             .ok_or_else(|| CodecError::malformed("consolidated record ends before it starts"))?;
         Ok(build(
-            format!("catia:consolidated:{kind}#{index:00}"),
+            consolidated_id(kind, u64_from_index(pos)),
             u64_from_index(pos),
             u64_from_index(byte_len),
             item,
@@ -5333,13 +5331,11 @@ fn consolidated_reference_lists(
     records: &[ConsolidatedRecord],
 ) -> Result<Vec<CatiaConsolidatedReferenceList>, CodecError> {
     let mut lists = Vec::new();
-    for (index, list) in
-        crate::families::b2::records::b2_reference_lists_from_records(bytes, records)
-            .into_iter()
-            .enumerate()
+    for list in
+        crate::families::b2::records::b2_reference_lists_from_records(bytes, records).into_iter()
     {
         let value = CatiaConsolidatedReferenceList {
-            id: format!("catia:consolidated:reference-list#{index:00}"),
+            id: consolidated_id("reference-list", u64_from_index(list.pos)),
             byte_offset: u64_from_index(list.pos),
             references: list.references,
         };
@@ -5374,10 +5370,10 @@ fn consolidated_pcurves(
         .collect::<Vec<_>>();
     pcurves.sort_by_key(|(left, _)| left.pos);
     let mut native = Vec::new();
-    for (index, (pcurve, family)) in pcurves.into_iter().enumerate() {
+    for (pcurve, family) in pcurves.into_iter() {
         let (knots, points, first_derivatives, second_derivatives) = pcurve.native_lanes();
         let value = CatiaConsolidatedPcurve {
-            id: format!("catia:consolidated:pcurve#{index:00}"),
+            id: consolidated_id("pcurve", u64_from_index(pcurve.pos)),
             byte_offset: u64_from_index(pcurve.pos),
             family,
             support_id: pcurve.support_id,
@@ -5404,22 +5400,22 @@ fn consolidated_rolling_ball_constructions(
     let views =
         crate::families::b2::records::b2_rolling_ball_constructions_from_records(bytes, records)
             .into_iter()
-            .enumerate()
-            .map(
-                |(index, construction)| CatiaConsolidatedRollingBallConstruction {
-                    id: format!("catia:consolidated:rolling-ball-construction#{index:00}"),
-                    byte_offset: u64_from_index(construction.pos),
-                    source_index: u64_from_index(construction.source_index),
-                    carrier_byte_offset: u64_from_index(construction.carrier_pos),
-                    support_surface_byte_offsets: construction
-                        .support_surface_positions
-                        .map(u64_from_index),
-                    support_pcurve_byte_offsets: construction
-                        .support_pcurve_positions
-                        .map(u64_from_index),
-                    construction_radius: construction.construction_radius,
-                },
-            )
+            .map(|construction| CatiaConsolidatedRollingBallConstruction {
+                id: consolidated_id(
+                    "rolling-ball-construction",
+                    u64_from_index(construction.pos),
+                ),
+                byte_offset: u64_from_index(construction.pos),
+                source_index: u64_from_index(construction.source_index),
+                carrier_byte_offset: u64_from_index(construction.carrier_pos),
+                support_surface_byte_offsets: construction
+                    .support_surface_positions
+                    .map(u64_from_index),
+                support_pcurve_byte_offsets: construction
+                    .support_pcurve_positions
+                    .map(u64_from_index),
+                construction_radius: construction.construction_radius,
+            })
             .map(Ok);
     admit_records(ctx, views, "admit CATIA consolidated record")
 }
@@ -5445,15 +5441,13 @@ fn consolidated_revolutions(
         circle_ids.insert(circle.byte_offset, id);
     }
     let mut revolutions = Vec::new();
-    for (index, revolution) in
-        crate::families::b2::records::b2_revolutions_from_records(bytes, records).enumerate()
-    {
+    for revolution in crate::families::b2::records::b2_revolutions_from_records(bytes, records) {
         let profile_circle = resolved_profiles
             .get(&(u64_from_index(revolution.pos)))
             .and_then(|offset| circle_ids.get(offset))
             .cloned();
         let value = CatiaConsolidatedRevolution {
-            id: format!("catia:consolidated:revolution#{index:00}"),
+            id: consolidated_id("revolution", u64_from_index(revolution.pos)),
             byte_offset: u64_from_index(revolution.pos),
             reference_token: revolution.reference_token,
             profile_reference: revolution.profile_reference,
@@ -5478,11 +5472,9 @@ fn consolidated_line_profiles(
     records: &[ConsolidatedRecord],
 ) -> Result<Vec<CatiaConsolidatedLineProfile>, CodecError> {
     let mut profiles = Vec::new();
-    for (index, line) in
-        crate::families::b2::records::b2_line_profiles_from_records(bytes, records).enumerate()
-    {
+    for line in crate::families::b2::records::b2_line_profiles_from_records(bytes, records) {
         let value = CatiaConsolidatedLineProfile {
-            id: format!("catia:consolidated:line-profile#{index:00}"),
+            id: consolidated_id("line-profile", u64_from_index(line.pos)),
             byte_offset: u64_from_index(line.pos),
             origin: line.origin.coordinates().into(),
             direction: line.direction,
@@ -5500,11 +5492,9 @@ fn consolidated_spheres(
     records: &[ConsolidatedRecord],
 ) -> Result<Vec<CatiaConsolidatedSphere>, CodecError> {
     let mut spheres = Vec::new();
-    for (index, sphere) in
-        crate::families::b2::records::b2_spheres_from_records(bytes, records).enumerate()
-    {
+    for sphere in crate::families::b2::records::b2_spheres_from_records(bytes, records) {
         let value = CatiaConsolidatedSphere {
-            id: format!("catia:consolidated:sphere#{index:00}"),
+            id: consolidated_id("sphere", u64_from_index(sphere.pos)),
             byte_offset: u64_from_index(sphere.pos),
             center: sphere.center.coordinates().into(),
             direction_x: sphere.frame.reference(),
@@ -5526,11 +5516,9 @@ fn consolidated_tori(
     records: &[ConsolidatedRecord],
 ) -> Result<Vec<CatiaConsolidatedTorus>, CodecError> {
     let mut tori = Vec::new();
-    for (index, torus) in
-        crate::families::b2::records::b2_tori_from_records(bytes, records).enumerate()
-    {
+    for torus in crate::families::b2::records::b2_tori_from_records(bytes, records) {
         let value = CatiaConsolidatedTorus {
-            id: format!("catia:consolidated:torus#{index:00}"),
+            id: consolidated_id("torus", u64_from_index(torus.pos)),
             byte_offset: u64_from_index(torus.pos),
             center: torus.center.coordinates().into(),
             direction_x: torus.frame.reference(),

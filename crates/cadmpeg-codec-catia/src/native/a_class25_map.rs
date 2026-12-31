@@ -73,7 +73,7 @@ pub(super) fn derive(
         };
         ctx.charge_entities(1, "admit CATIA consolidated record")?;
         maps.push(CatiaConsolidatedAClass25Map {
-            id: format!("catia:consolidated:a-class25-map#{:00}", maps.len()),
+            id: super::consolidated_id("a-class25-map", u64_from_index(record.byte_offset())),
             source_index: u64_from_index(record.source_index()),
             source_offset: u64_from_index(record.source_range().start),
             frame: ConsolidatedRawFrame::from_record(record, bytes[payload].to_vec())?.into(),

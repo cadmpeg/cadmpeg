@@ -191,7 +191,7 @@ pub(super) fn derive(
             .try_into()
             .map_err(|_| CodecError::malformed("chart requires four source sides"))?;
         let wire = ChartBoundaryWire {
-            id: format!("catia:consolidated:a5-chart#{:00}", result.len()),
+            id: super::consolidated_id("a5-chart", u64_from_index(chart.carrier_pos)),
             source_index: u64_from_index(chart.source_index),
             source_offset: u64_from_index(carrier.source_range().start),
             carrier_byte_offset: u64_from_index(chart.carrier_pos),

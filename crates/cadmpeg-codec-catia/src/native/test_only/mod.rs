@@ -24,6 +24,24 @@ pub(super) fn require_ordered_records<T, K: Ord>(
     )
 }
 
+/// Requires that each record of a consolidated table is named by its byte offset,
+/// is valid in itself, and starts after the record before it.
+pub(super) fn require_consolidated_records<T>(
+    records: &[T],
+    kind: &str,
+    id_and_offset: impl for<'a> Fn(&'a T) -> (&'a str, u64),
+    defective: impl Fn(&T) -> bool,
+    message: impl FnOnce(&str) -> String,
+) -> Result<(), cadmpeg_ir::NativeConvertError> {
+    require_ordered_records_named(
+        records,
+        |_, record| super::consolidated_id(kind, id_and_offset(record).1),
+        &id_and_offset,
+        defective,
+        message,
+    )
+}
+
 /// Requires that each record has its expected id, is valid in itself, and starts
 /// after the record before it.
 pub(super) fn require_ordered_records_named<T, K: Ord>(

@@ -213,7 +213,7 @@ pub(super) fn derive(
             None => None,
         };
         let relation = CatiaConsolidatedDomainRelation {
-            id: format!("catia:consolidated:domain-relation#{:00}", relations.len()),
+            id: super::consolidated_id("domain-relation", u64_from_index(record.byte_offset())),
             source_index: u64_from_index(record.source_index()),
             source_offset: u64_from_index(record.source_range().start),
             adjacent_uses,
