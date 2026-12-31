@@ -26,7 +26,7 @@ fn findings(records: Decoded) -> Vec<String> {
         super::super::edge_operands::validate_edge_operands(
             &ctx,
             &mut findings,
-            &std::collections::HashMap::new(),
+            &crate::design::scope_histories::HistoryDraft::default(),
         )
         .unwrap();
         findings

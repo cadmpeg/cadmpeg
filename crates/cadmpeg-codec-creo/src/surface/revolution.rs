@@ -307,7 +307,8 @@ pub(super) fn named_frame(
     let envelope = envelope(&parameter.body, cache)?;
     (envelope.end == parameter.body.len()).then_some(())?;
     let (_, own) = super::row_spans(row, rows, frames)?;
-    let prototype = crate::uniqueness::exactly_one(super::cylinder_prototypes_in(prototypes, own))?;
+    let prototype =
+        cadmpeg_core::decode::exactly_one(super::cylinder_prototypes_in(prototypes, own))?;
     let field = prototype.field("local_sys")?;
     let body = field.body.strip_prefix(&psb::token::LOCAL_SYSTEM_PREFIX)?;
     let decoded = revolution_frames::cylinder_prefix(body, cache)?;

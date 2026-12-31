@@ -121,7 +121,7 @@ fn the_history_of_the_identities_of_a_scope_is_its_bound_history() {
     let mut scopes = vec![scope(10, 3)];
     let identities = HashMap::from([(STREAM.to_owned(), [(8, 10)].into_iter().collect())]);
     bind(&mut scopes, &identities, &histories);
-    let bindings = crate::history::scope_histories::bind_scope_histories(
+    let bindings = crate::history::scope_histories::read(
         &scopes,
         &[],
         &[],
@@ -130,5 +130,5 @@ fn the_history_of_the_identities_of_a_scope_is_its_bound_history() {
         &[],
         &mut Vec::new(),
     );
-    assert_eq!(bindings[&scopes[0].id], histories[1].id);
+    assert_eq!(bindings.of(&scopes[0].id), Some(histories[1].id.as_str()));
 }

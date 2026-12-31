@@ -360,16 +360,13 @@ pub(in super::super) fn surface_prototype_feature_dependencies(
     let mut dependencies = BTreeMap::new();
     for (prototype, row, _, _) in unique_surface_prototype_associations(scan)? {
         let prototype = prototype.record();
-        let mut fields = prototype
+        let fields = prototype
             .parameters
             .iter()
             .filter(|field| field.name == "parent_feats");
-        let Some(field) = fields.next() else {
+        let Some(field) = cadmpeg_core::decode::exactly_one(fields) else {
             continue;
         };
-        if fields.next().is_some() {
-            continue;
-        }
         let crate::surface::SurfaceNamedValue::CompactIntArray(consumers) = &field.value else {
             continue;
         };

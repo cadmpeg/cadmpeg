@@ -6,6 +6,7 @@
 
 mod projection;
 
+use crate::design::scope_histories::HistoryDraft;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
@@ -117,7 +118,7 @@ pub(crate) struct SourceResolutionInputs<'a> {
     pub(crate) headers: &'a OperandHeaderIndex<'a>,
     pub(crate) recipes: &'a [ConstructionRecipe],
     pub(crate) histories: &'a [AsmHistory],
-    pub(crate) scope_histories: &'a HashMap<String, String>,
+    pub(crate) scope_histories: &'a HistoryDraft,
     pub(crate) sketch_points: &'a [SketchPoint],
     pub(crate) sketch_curves: &'a [SketchCurveIdentity],
     pub(crate) sketch_placements: &'a [DesignSketchPlacement],
@@ -635,7 +636,7 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
             let Some(creator_state) = creator.history_state_id() else {
                 continue;
             };
-            let creator_bound = inputs.scope_histories.get(&creator.id).map(String::as_str);
+            let creator_bound = inputs.scope_histories.of(&creator.id);
             let compact_occurrence_records = if siblings.len() >= 2 {
                 aux_occurrence_records(
                     scan,
@@ -2804,14 +2805,12 @@ mod tests {
                 crate::design::decode::operands::face_sources::indexed_operand_headers(&headers);
             let mut recipes = crate::design::decode::parameters::decode_recipes(scan).unwrap();
             recipes.retain(|recipe| recipe.kind == ConstructionRecipeKind::Edge);
-            let scope_histories: HashMap<String, String> = histories
-                .iter()
-                .map(|history| {
+            let scope_histories =
+                crate::test_support::history::drafted_histories(histories.iter().map(|history| {
                     let body = history.states().iter().any(|state| state.state_id == 5);
                     let record = if body { BODY_SCOPE } else { COPY_SCOPE };
                     (scope_id(record), history.id.clone())
-                })
-                .collect();
+                }));
             let mut derivations = vec![SketchDerivation {
                 id: format!("{stream}:sketch-derivation#100"),
                 record_index: 100,

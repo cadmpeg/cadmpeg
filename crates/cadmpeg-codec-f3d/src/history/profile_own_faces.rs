@@ -2,8 +2,9 @@
 //! Select the faces of an Extrude profile by the names that the recipes of its
 //! members store for them.
 
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_core::decode::insert_unique;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashSet};
 
 use cadmpeg_core::decode::{BudgetExhausted, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
@@ -36,7 +37,7 @@ pub(crate) struct Inputs<'a> {
     pub(crate) operands: &'a mut [DesignFaceOperand],
     pub(crate) own_names: &'a mut Vec<OwnNameFace>,
     pub(crate) histories: &'a [AsmHistory],
-    pub(crate) scope_histories: &'a HashMap<String, String>,
+    pub(crate) scope_histories: &'a ScopeHistories,
     pub(crate) contradicted: &'a HashSet<String>,
     pub(crate) linear_tolerance: f64,
     pub(crate) angular_tolerance: f64,
@@ -79,7 +80,7 @@ pub(crate) fn bind(
         else {
             continue;
         };
-        let histories = histories_of_scope(&scope.id, input.scope_histories, input.histories);
+        let histories = histories_of_scope(input.scope_histories.of(&scope.id), input.histories);
         let Some((history, current, previous)) =
             unique_history_state_pair(histories, state_id, previous_state_id)
         else {

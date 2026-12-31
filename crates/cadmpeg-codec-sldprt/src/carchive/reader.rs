@@ -2326,11 +2326,10 @@ impl<'b> Reader<'b> {
 
     fn take<const N: usize>(&mut self) -> Res<[u8; N]> {
         self.check_depth_stop()?;
-        let end = self.p.checked_add(N).ok_or(Stop::End(self.p))?;
-        let bytes = self.b.get(self.p..end).ok_or(Stop::End(self.p))?;
+        let start = self.p;
+        let bytes = cadmpeg_core::bytes::take_at(self.b, &mut self.p, N).ok_or(Stop::End(start))?;
         let mut out = [0; N];
         out.copy_from_slice(bytes);
-        self.p = end;
         Ok(out)
     }
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::bind_datum_face_history;
+use crate::design::scope_histories::HistoryDraft;
 use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmHistoricalPersistentSubentityTag, AsmHistoricalTopology, AsmHistory,
 };
@@ -165,7 +166,7 @@ fn bind_in_blobs(
         &[timeline(order)],
         &recipes,
         &[history],
-        &std::collections::HashMap::new(),
+        &HistoryDraft::default(),
         named_blobs,
     )
     .unwrap();
@@ -294,7 +295,7 @@ fn a_datum_face_recipe_resolves_in_an_earlier_history_when_another_body_is_more_
             offset: 0,
         }),
     }];
-    let scope_histories = std::collections::HashMap::from([
+    let scope_histories = crate::test_support::history::drafted_histories([
         (scopes[0].id.clone(), first.id.clone()),
         (scopes[1].id.clone(), second.id.clone()),
     ]);

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The fallback face of an Extrude bounded-face operand and its recipe lanes.
 
+use crate::design::scope_histories::HistoryDraft;
 use crate::test_support::history::referencing_history_scope;
 use crate::test_support::operand_group_frame;
-use std::collections::HashMap;
 
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::report::loss::LossNote;
@@ -124,7 +124,7 @@ fn bind(kind: DesignFeatureKind, lanes: &[&[i64]]) -> (Vec<i64>, Vec<LossNote>) 
             &[],
             &[],
             std::slice::from_ref(&history),
-            &HashMap::new(),
+            &HistoryDraft::default(),
         )
     })
     .unwrap();
@@ -171,7 +171,7 @@ fn a_face_recipe_fallback_is_kept() {
             &[],
             &[],
             std::slice::from_ref(&history),
-            &HashMap::new(),
+            &HistoryDraft::default(),
         )
     })
     .unwrap();
@@ -269,7 +269,7 @@ fn bind_start_encoding(
             std::slice::from_ref(&group),
             std::slice::from_ref(&recipe),
             std::slice::from_ref(&history),
-            &HashMap::new(),
+            &HistoryDraft::default(),
         )
     })
     .unwrap();

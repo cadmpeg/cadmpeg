@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{bind, DatumBody, DatumInputName, DatumInputPick, DatumLocus, DatumRecipe};
+use crate::design::scope_histories::HistoryDraft;
 use crate::test_support::history::{
     authored_timeline, delta_state, history, three_faces_at_one_vertex, unlocated_recipe_reference,
 };
@@ -21,7 +22,6 @@ use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface, SphereSurface};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
-use std::collections::HashMap;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 const HISTORY: &str = "f3d:Breps.BlobParts/model.smbh:asm-history#1";
@@ -123,7 +123,7 @@ fn read(
     read_among(
         kind,
         &[(HISTORY, states)],
-        &HashMap::new(),
+        &HistoryDraft::default(),
         &[MODEL_BLOB],
         recipe_name(recipe, tokens, locus),
     )
@@ -147,7 +147,7 @@ fn recipe_name(
 fn read_among(
     kind: DesignFeatureKind,
     histories: &[(&str, Vec<(i64, AsmHistoricalTopology)>)],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
     model_blobs: &[&str],
     name: DatumInputName,
 ) -> Vec<DesignDatumInput> {
@@ -298,7 +298,7 @@ fn the_own_name_of_a_split_face_does_not_count_for_a_piece_beside_another() {
 
 #[test]
 fn a_datum_selects_in_the_history_of_the_feature_before_it() {
-    let bound = HashMap::from([(
+    let bound = crate::test_support::history::drafted_histories([(
         format!("{STREAM}:design-parameter-scope#1"),
         "f3d:own".to_owned(),
     )]);
@@ -306,9 +306,9 @@ fn a_datum_selects_in_the_history_of_the_feature_before_it() {
     let repeated = ("f3d:other", vec![(4, state()), (4, state())]);
     let single = ("f3d:other", vec![(4, state())]);
     for (other, scope_histories, selected) in [
-        (&repeated, HashMap::new(), true),
+        (&repeated, HistoryDraft::default(), true),
         (&single, bound, true),
-        (&single, HashMap::new(), false),
+        (&single, HistoryDraft::default(), false),
     ] {
         let inputs = read_among(
             DesignFeatureKind::CoordinateSystem,
@@ -352,10 +352,9 @@ fn point_limit(bound: Option<&str>, tokens: &[&str], reference: i64) -> DesignDa
             draft.layout_fixture_tail();
         })
         .unwrap();
-    let scope_histories = bound
-        .map(|history| (extrude.id.clone(), history.to_owned()))
-        .into_iter()
-        .collect::<HashMap<_, _>>();
+    let scope_histories = crate::test_support::history::drafted_histories(
+        bound.map(|history| (extrude.id.clone(), history.to_owned())),
+    );
     let mut before = state();
     let mut tags = before.persistent_subentity_tags.to_vec();
     for tag in &mut tags {
@@ -491,7 +490,7 @@ fn body_target(
     read_among(
         DesignFeatureKind::Decal,
         &[(HISTORY, vec![(4, topology)])],
-        &HashMap::new(),
+        &HistoryDraft::default(),
         &[MODEL_BLOB],
         DatumInputName::Body(DatumBody {
             design_references: vec![reference],
@@ -527,7 +526,13 @@ fn a_target_in_a_blob_outside_the_model_stays_unresolved() {
             locus: facing(CORNER, Z, true),
         });
         let histories = [(history.as_str(), vec![(4, faced_state())])];
-        let inputs = read_among(kind, &histories, &HashMap::new(), model_blobs, name);
+        let inputs = read_among(
+            kind,
+            &histories,
+            &HistoryDraft::default(),
+            model_blobs,
+            name,
+        );
         inputs.iter().any(|input| input.entity.is_some())
     };
     let decal = |blob, model_blobs: &[&str]| selects(DesignFeatureKind::Decal, blob, model_blobs);

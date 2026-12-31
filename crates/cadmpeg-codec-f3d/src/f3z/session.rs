@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::design::scope_histories::ScopeHistories;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -88,7 +89,7 @@ pub struct F3zDecodedMember {
 pub(super) struct RootWalk {
     pub(super) skipped_history: bool,
     pub(super) facts: crate::design_v11::records::HistoryFacts,
-    pub(super) scope_histories: std::collections::HashMap<String, String>,
+    pub(super) scope_histories: ScopeHistories,
     pub(super) history_owners:
         std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
     pub(super) removed_occurrences: crate::design::decode::removed_occurrences::RemovalTargets,
@@ -164,9 +165,8 @@ impl F3zDecodedMember {
         for text in facts.body_states.iter().chain(facts.items.texts()) {
             bytes.add(text.len())?;
         }
-        for (scope, history) in &self.walk.scope_histories {
-            bytes.add(scope.len())?;
-            bytes.add(history.len())?;
+        for text in self.walk.scope_histories.texts() {
+            bytes.add(text.len())?;
         }
         for (pair, owner) in &self.walk.history_owners {
             bytes.add(pair.len())?;

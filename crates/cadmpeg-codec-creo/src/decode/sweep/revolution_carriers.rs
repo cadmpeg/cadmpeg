@@ -221,11 +221,15 @@ pub(super) fn native_solid_feature_ids(
         return std::collections::BTreeSet::new();
     }
     let owners = cadmpeg_ir::topology::owners::BodyOwners::strict(&ir.geometry);
+    let visible_faces = crate::decode::source_carriers::visible_face_index(ir);
     crate::identity::uniquely_identified_rows(&scan.surfaces.rows, |row| row.id)
         .into_iter()
         .filter(|row| row.feature_id != 0)
         .filter(|row| {
-            crate::decode::source_carriers::visible_face(ir, row.id)
+            visible_faces
+                .get(&row.id)
+                .copied()
+                .flatten()
                 .and_then(|face| owners.of_face(face))
                 .is_some_and(|id| solid_bodies.contains(id.as_str()))
         })

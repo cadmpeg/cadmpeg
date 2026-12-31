@@ -1,16 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Writes [`cadmpeg_ir::CadIr`] assemblies as `MuJoCo` MJCF models.
+//! Reads and writes [`cadmpeg_ir::CadIr`] assemblies as `MuJoCo` MJCF models.
 //!
 //! [`MjcfCodec`] writes each part that moves as a body with its joints, mass,
-//! and geometry, from the link model of [`cadmpeg_mechanism::robot`]. It reads
-//! the identity and the element counts of a model, and no geometry.
+//! and geometry, from the link model of [`cadmpeg_mechanism::robot`]. Its
+//! reader lowers `<compiler>`, `<option>`, `<default>` classes, `<asset>`
+//! materials and inline meshes, `<worldbody>` body trees, `<inertial>` mass
+//! properties, `<geom>` primitives and inline meshes, `<joint>` / `<freejoint>`
+//! motion joints, `<equality><joint>` linear couplings, and `<actuator>`
+//! drives into neutral CADIR millimetres, kilograms, seconds, and radians.
 //!
 //! <!-- generated: capability mjcf -->
 //! Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#mujoco-mjcf-xml-and-mjcf)).
 //! <!-- /generated: capability mjcf -->
 
+mod decode;
 mod dialect;
+mod ids;
 mod loss;
+mod math;
+mod parse;
 mod writer;
 
 use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth, NativeDemand, View};
@@ -74,7 +82,7 @@ impl CodecBackend for MjcfCodec {
         _token: NativeToken,
         root: View<'_>,
     ) -> Result<Decoded, CodecError> {
-        MODEL.decode(ctx, root, dialect::layers(), pending())
+        decode::decode(ctx, root)
     }
 }
 
@@ -102,3 +110,5 @@ impl EncoderBackend for MjcfCodec {
 
 #[cfg(test)]
 mod integration_tests;
+#[cfg(test)]
+mod reader_tests;

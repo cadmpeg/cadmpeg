@@ -26,6 +26,7 @@ use cadmpeg_ir::scalar::{OrthonormalFrame3, UnitVector3};
 use crate::records::node_type::{
     CIRCLE, CONE, CYLINDER, ELLIPSE, LINE, OFFSET_SURF, PLANE, SPHERE, SPUN_SURF, SWEPT_SURF, TORUS,
 };
+use crate::records::primary::Node;
 
 const EPS_CONE_HALF_ANGLE_IDENTITY: f64 = 1.0e-9;
 
@@ -40,6 +41,53 @@ pub enum Analytic {
     /// negative major radius is the torus at the magnitude of that radius
     /// with its parameter frame reversed.
     Surface(SurfaceGeometry),
+}
+
+/// The neutral geometry of an analytic primary node in base-schema layout.
+#[must_use]
+pub fn analytic_of(node: Node<'_>) -> Option<Analytic> {
+    let mut values = Vec::new();
+    let vectors: &[&str] = match node.kind() {
+        LINE => &["pvec", "direction"],
+        PLANE => &["pvec", "normal", "x_axis"],
+        CIRCLE | ELLIPSE => &["centre", "normal", "x_axis"],
+        CYLINDER | CONE => &["pvec", "axis"],
+        SPHERE => &["centre"],
+        TORUS => &["centre", "axis"],
+        _ => return None,
+    };
+    for name in vectors {
+        values.extend(node.vector(name)?);
+    }
+    match node.kind() {
+        CIRCLE => values.push(node.real("radius")?),
+        ELLIPSE => {
+            values.push(node.real("major_radius")?);
+            values.push(node.real("minor_radius")?);
+        }
+        CYLINDER => {
+            values.push(node.real("radius")?);
+            values.extend(node.vector("x_axis")?);
+        }
+        CONE => {
+            values.push(node.real("radius")?);
+            values.push(node.real("sin_half_angle")?);
+            values.push(node.real("cos_half_angle")?);
+            values.extend(node.vector("x_axis")?);
+        }
+        SPHERE => {
+            values.push(node.real("radius")?);
+            values.extend(node.vector("axis")?);
+            values.extend(node.vector("x_axis")?);
+        }
+        TORUS => {
+            values.push(node.real("major_radius")?);
+            values.push(node.real("minor_radius")?);
+            values.extend(node.vector("x_axis")?);
+        }
+        _ => {}
+    }
+    analytic(node.kind(), &values).ok()
 }
 
 #[must_use]
