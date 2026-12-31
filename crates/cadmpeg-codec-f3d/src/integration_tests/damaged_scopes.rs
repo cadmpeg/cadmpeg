@@ -433,7 +433,8 @@ fn a_shell_with_an_unread_wall_thickness_stays_a_shell() {
     let thickness_offset = |native: &F3dNative| {
         scope(native, "Shell").and_then(|shell| match shell.payload() {
             DesignScopePayload::Shell(Some(operation)) => {
-                serde_json::to_value(operation).unwrap()["thickness_offset"].as_u64()
+                cadmpeg_core::serde_erase::json::to_value(operation).unwrap()["thickness_offset"]
+                    .as_u64()
             }
             _ => None,
         })
