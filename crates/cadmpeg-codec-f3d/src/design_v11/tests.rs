@@ -1482,6 +1482,7 @@ mod derivation_sources;
 mod derived_contexts;
 pub(super) mod joint_origin_parameters;
 mod linked_items;
+mod linked_operation;
 mod member_component;
 mod parameter_only;
 mod paste_states;
@@ -1645,7 +1646,11 @@ fn linked_design_bodies_follow_the_settled_host_scope_span() {
     assert!(ir.design.containers.is_empty());
 }
 
-fn tail_flags(suppression: [bool; 2], no_result: bool, rolled_back: bool) -> DesignScopeTailFlags {
+pub(super) fn tail_flags(
+    suppression: [bool; 2],
+    no_result: bool,
+    rolled_back: bool,
+) -> DesignScopeTailFlags {
     DesignScopeTailFlags {
         suppression,
         unevaluated: false,
