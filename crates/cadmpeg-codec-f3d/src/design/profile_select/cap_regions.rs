@@ -485,12 +485,7 @@ pub(super) fn carrier_pieces_contain(
     for piece in pieces {
         match *piece {
             PlanarSegment::Line { start: a, end: b } => {
-                if above(a.v) != above(b.v) {
-                    let parameter = (ray - a.v) / (b.v - a.v);
-                    if a.u + parameter * (b.u - a.u) > point.u {
-                        inside = !inside;
-                    }
-                }
+                inside ^= ray_crosses(Point2::new(point.u, ray), a, b);
             }
             PlanarSegment::Arc {
                 center,

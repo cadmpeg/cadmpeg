@@ -17,6 +17,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::LoopId;
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::numeric::planar::encloses as ring_encloses;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{Face, FaceBoundary, FaceLoops, Loop, Sense};
 use cadmpeg_ir::CadIr;
@@ -289,17 +290,6 @@ fn on_side(from: Point2, to: Point2, point: Point2) -> bool {
         && (from.v.min(to.v)..=from.v.max(to.v)).contains(&point.v)
 }
 
-fn inside(polygon: &[Point2], point: Point2) -> bool {
-    sides(polygon)
-        .filter(|(from, to)| {
-            (from.v > point.v) != (to.v > point.v)
-                && point.u < (to.u - from.u) * (point.v - from.v) / (to.v - from.v) + from.u
-        })
-        .count()
-        % 2
-        == 1
-}
-
 /// Whether every side of `other` lies in `polygon`, allowing boundary contact.
 fn encloses(polygon: &[Point2], other: &[Point2]) -> bool {
     let mut has_interior = false;
@@ -320,7 +310,7 @@ fn encloses(polygon: &[Point2], other: &[Point2]) -> bool {
             if sides(polygon).any(|(from, to)| on_side(from, to, point)) {
                 continue;
             }
-            if !inside(polygon, point) {
+            if !ring_encloses(polygon.iter().copied(), point) {
                 return false;
             }
             has_interior = true;

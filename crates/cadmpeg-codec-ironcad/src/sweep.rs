@@ -5,6 +5,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::index::records::TopologyRecords;
+use cadmpeg_ir::numeric::planar::encloses;
 use std::collections::HashMap;
 use std::f64::consts::TAU;
 
@@ -447,16 +448,6 @@ impl Outline {
                 .map(|(center, radius)| (center, radius - distance)),
         })
     }
-
-    fn encloses(&self, [x, y]: [f64; 2]) -> bool {
-        let sides = self.polygon.iter().zip(self.polygon.iter().cycle().skip(1));
-        sides
-            .filter(|(a, b)| (a[1] > y) != (b[1] > y))
-            .filter(|(a, b)| x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0])
-            .count()
-            % 2
-            == 1
-    }
 }
 
 impl Swept {
@@ -493,10 +484,9 @@ impl Swept {
         let holes: Vec<bool> = (0..outlines.len())
             .map(|at| {
                 let inside = outlines[at].polygon[0];
-                let around = outlines
-                    .iter()
-                    .enumerate()
-                    .filter(|(other, outline)| *other != at && outline.encloses(inside));
+                let around = outlines.iter().enumerate().filter(|(other, outline)| {
+                    *other != at && encloses(outline.polygon.iter().copied(), inside)
+                });
                 around.count() % 2 == 1
             })
             .collect();
