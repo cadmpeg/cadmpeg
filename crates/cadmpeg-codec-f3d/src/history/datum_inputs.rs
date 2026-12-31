@@ -567,16 +567,15 @@ impl<'a> Surroundings<'a> {
             })
         };
         let normal_to = |point, direction: Vector3| {
-            holds(point)
-                && plane
-                    .and_then(|(_, normal)| {
-                        parallel::directions(
-                            UnitVector3::normalized(normal)?,
-                            UnitVector3::normalized(direction)?,
-                            DATUM_INPUT_LINE_SINE,
-                        )
-                    })
-                    .is_some()
+            plane
+                .and_then(|(origin, normal)| {
+                    parallel::planes(
+                        (origin, UnitVector3::normalized(normal)?),
+                        (point, UnitVector3::normalized(direction)?),
+                        DATUM_INPUT_LINE_SINE,
+                    )
+                })
+                .is_some_and(|(_, distance)| distance.abs() <= EPS_DATUM_INPUT_MM)
         };
         let on_line = |point, direction: Vector3| {
             holds(point)

@@ -543,13 +543,19 @@ fn same_surface(
     let angular = tolerances.angular.get().portable_sin();
     match (witness, surface) {
         (InlineSurface::Cylinder(left), SolvedSurfaceGeometry::Cylinder(right)) => {
-            (left.radius().get() - right.radius().get()).abs() <= linear
-                && parallel::lines(
+            parallel::cylinders(
+                (
                     (left.origin().get(), *left.frame().axis()),
+                    left.radius().get(),
+                ),
+                (
                     (right.origin().get(), *right.frame().axis()),
-                    angular,
-                )
-                .is_some_and(|(_, distance)| distance <= linear)
+                    right.radius().get(),
+                ),
+                linear,
+                angular,
+            )
+            .is_some()
         }
         (InlineSurface::Plane(left), SolvedSurfaceGeometry::Plane(right)) => parallel::planes(
             (left.origin().get(), *left.frame().axis()),

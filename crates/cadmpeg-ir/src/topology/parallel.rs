@@ -56,6 +56,42 @@ pub fn lines(
     ))
 }
 
+/// The sense of `other` against `cylinder` where the two are one cylinder:
+/// their radii differ by at most `linear`, and their axes are one line within
+/// `sine` and `linear`.
+///
+/// A cylinder is the axis line and the radius.
+#[must_use]
+pub fn cylinders(
+    cylinder: ((Point3, UnitVector3), f64),
+    other: ((Point3, UnitVector3), f64),
+    linear: f64,
+    sine: f64,
+) -> Option<Sense> {
+    ((cylinder.1 - other.1).abs() <= linear)
+        .then(|| lines(cylinder.0, other.0, sine))?
+        .and_then(|(sense, distance)| (distance <= linear).then_some(sense))
+}
+
+/// The first of `axes` and their number, where each of the others is parallel
+/// to it within `sine` and passes it within `distance`. `None` also where there
+/// is no axis.
+#[must_use]
+pub fn one_line(
+    axes: impl IntoIterator<Item = (Point3, UnitVector3)>,
+    sine: f64,
+    distance: f64,
+) -> Option<((Point3, UnitVector3), usize)> {
+    let mut axes = axes.into_iter();
+    let first = axes.next()?;
+    let mut count = 1usize;
+    for other in axes {
+        lines(first, other, sine).filter(|(_, apart)| *apart <= distance)?;
+        count = count.checked_add(1)?;
+    }
+    Some((first, count))
+}
+
 /// Canonicalize an axis line by choosing a deterministic direction sign (the
 /// first component exceeding `sign_band` in magnitude is positive) and
 /// projecting `origin` onto the plane perpendicular to `direction`.
@@ -89,18 +125,8 @@ pub fn common_axis_line(
     distance_limit: f64,
     sign_band: f64,
 ) -> Option<(FinitePoint3, UnitVector3)> {
-    let mut axes = axes.into_iter();
-    let (first_origin, first_direction) = axes.next()?;
+    let ((first_origin, first_direction), count) = one_line(axes, angular_sine, distance_limit)?;
     let (origin, direction) = canonical_axis_line(first_origin, first_direction, sign_band)?;
-    let mut count = 1usize;
-    for (point, along) in axes {
-        if !lines((origin.get(), direction), (point, along), angular_sine)
-            .is_some_and(|(_, distance)| distance <= distance_limit)
-        {
-            return None;
-        }
-        count = count.checked_add(1)?;
-    }
     (count >= min_axes).then_some((origin, direction))
 }
 

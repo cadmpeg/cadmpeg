@@ -27,10 +27,12 @@ impl Carrier<'_> {
                 parallel::planes(left.point_normal()?, right.point_normal()?, sine)?
             }
             (Carrier::Cylinder(left), Carrier::Cylinder(right)) => {
-                if !close(right.radius - left.radius) {
-                    return None;
-                }
-                parallel::lines(left.axis_line()?, right.axis_line()?, sine)?
+                return parallel::cylinders(
+                    (left.axis_line()?, left.radius),
+                    (right.axis_line()?, right.radius),
+                    linear,
+                    sine,
+                );
             }
             (Carrier::Cone(left), Carrier::Cone(right)) => {
                 let sense = parallel::directions(

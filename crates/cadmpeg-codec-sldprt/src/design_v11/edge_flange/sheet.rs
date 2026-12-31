@@ -7,13 +7,16 @@ use crate::sole::{same_ends, unanimous_by};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::array::cross;
-use cadmpeg_ir::topology::Face;
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::{parallel, Face};
 
 pub(super) type Vec3 = [f64; 3];
 
 pub(super) const PICK_TOLERANCE: f64 = 1.0e-3;
 const BEND_TOLERANCE: f64 = 1.0e-3;
-const PARALLEL_SLACK: f64 = 1.0e-9;
+/// The sine of the angle whose cosine is `1 - 1e-9`.
+const PARALLEL_SINE: f64 = 4.472_135_953_881_545_5e-5;
 const LEAST_LENGTH: f64 = 1.0e-9;
 
 pub(super) fn sub(a: Vec3, b: Vec3) -> Vec3 {
@@ -213,6 +216,10 @@ pub(super) fn bend_span(
 ) -> Option<BendSpan> {
     let direction = unit(sub(end, start))?;
     let length = dot(sub(end, start), direction);
+    let line = (
+        Point3::from(start),
+        UnitVector3::normalized(Vector3::from(direction))?,
+    );
     let reach = 2.0 * (inner + thickness);
     let spans = |radius: f64| {
         brep.geometry().faces.iter().filter_map(move |face| {
@@ -222,15 +229,13 @@ pub(super) fn bend_span(
             else {
                 return None;
             };
-            let axis = cylinder.frame().axis().as_raw();
-            let axis = [axis.x, axis.y, axis.z];
-            let origin = cylinder.origin().get();
-            let origin = [origin.x, origin.y, origin.z];
-            let across = sub(origin, start);
-            let off = sub(across, scale(direction, dot(across, direction)));
             let bends = (cylinder.radius().get() - radius).abs() <= BEND_TOLERANCE
-                && dot(axis, direction).abs() >= 1.0 - PARALLEL_SLACK
-                && dot(off, off).sqrt() <= reach;
+                && parallel::lines(
+                    line,
+                    (cylinder.origin().get(), *cylinder.frame().axis()),
+                    PARALLEL_SINE,
+                )
+                .is_some_and(|(_, distance)| distance <= reach);
             let (low, high) = bends.then(|| span(brep, face, start, direction))??;
             Some(BendSpan { length, low, high })
         })

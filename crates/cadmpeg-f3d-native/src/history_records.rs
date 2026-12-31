@@ -30,6 +30,14 @@ pub fn same_axis_line_within(
         .is_some_and(|(_, distance)| distance <= linear)
 }
 
+/// The first of `axes` where all of them are [`same_axis_line`] with it.
+pub fn one_axis_line(
+    axes: impl IntoIterator<Item = (Point3, UnitVector3)>,
+) -> Option<(Point3, UnitVector3)> {
+    parallel::one_line(axes, SAME_AXIS_LINE_DIRECTION_SINE, SAME_AXIS_LINE_DISTANCE)
+        .map(|(first, _)| first)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AsmPreamble {
     pub stream_size: i64,

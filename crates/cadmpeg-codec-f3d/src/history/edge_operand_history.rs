@@ -29,7 +29,7 @@ use crate::design::edge_resolve::shared_edge::primary_side_shared_edge;
 use crate::design::scope_histories::HistoryDraft;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
-use cadmpeg_f3d_native::history_records::same_axis_line;
+use cadmpeg_f3d_native::history_records::one_axis_line;
 use cadmpeg_f3d_native::history_records::states::StateLookup;
 use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
@@ -1575,20 +1575,17 @@ pub(super) fn historical_edge_axis<'a>(
     {
         support_surfaces.insert(carrier);
     }
-    let mut axes = topology
-        .surface_axes
-        .iter()
-        .filter(|axis| support_surfaces.contains(&axis.surface))
-        .map(|axis| (axis.origin, axis.direction));
-    let first = axes.next()?;
-    let line = |(origin, direction)| Some((origin, UnitVector3::normalized(direction)?));
-    let first_line = line(first);
-    axes.all(|axis| {
-        first_line
-            .zip(line(axis))
-            .is_some_and(|(first, axis)| same_axis_line(first, axis))
-    })
-    .then_some(first)
+    let axes = || {
+        topology
+            .surface_axes
+            .iter()
+            .filter(|axis| support_surfaces.contains(&axis.surface))
+    };
+    let first = axes().next()?;
+    let lines = axes()
+        .map(|axis| Some((axis.origin, UnitVector3::normalized(axis.direction)?)))
+        .collect::<Option<Vec<_>>>()?;
+    one_axis_line(lines).map(|_| (first.origin, first.direction))
 }
 
 fn surface_extend_edge_slot<'a>(

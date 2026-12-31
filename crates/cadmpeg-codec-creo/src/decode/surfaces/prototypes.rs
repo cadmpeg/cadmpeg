@@ -1136,11 +1136,9 @@ pub(in super::super) fn transfer_legacy_ascii_surface_carriers(
                 profile,
                 u_bounds,
             } if row.kind == crate::surface::SurfaceKind::Revolution => {
-                let Some(nurbs) =
-                    crate::decode::sweep::nurbs::legacy_revolved_spline_nurbs_surface(
-                        ctx, *frame, profile, *u_bounds,
-                    )?
-                else {
+                let Some(nurbs) = crate::decode::sweep::nurbs::legacy_revolved_spline_nurbs_surface(
+                    *frame, profile, *u_bounds,
+                ) else {
                     continue;
                 };
                 SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs))

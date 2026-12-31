@@ -5,7 +5,7 @@
 
 use crate::checked::ExactUnitVector3;
 use cadmpeg_core::decode::{u64_from_index, View};
-use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::UnitVector3;
@@ -142,22 +142,7 @@ impl Extrusion {
             },
             DIRECTRIX_FIT_MM,
         )?;
-        let [lo, hi] = self.bounds[1];
-        let rows = curve
-            .control_points()
-            .iter()
-            .map(|p| {
-                let p = p.get();
-                [lo, hi].map(|t| p.translated(axis, t)).to_vec()
-            })
-            .collect();
-        NurbsSurface::new(
-            NurbsSurfaceAxis::new(curve.degree(), curve.knots().clone(), false),
-            NurbsSurfaceAxis::new(1, vec![lo, lo, hi, hi], false),
-            NurbsPoleGrid::Polynomial { rows },
-            false,
-        )
-        .ok()
+        NurbsSurface::extruded(&curve, axis, self.bounds[1]).ok()
     }
 }
 

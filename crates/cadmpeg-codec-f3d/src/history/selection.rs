@@ -19,7 +19,7 @@ use cadmpeg_f3d_native::history_records::keyed_rows::sole_owners;
 use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
 use cadmpeg_f3d_native::history_records::{
     fast_map::{FastMap, FastSet},
-    same_axis_line,
+    one_axis_line,
     states::{effective_scope_previous_history_state_id, histories_of_scope, scope_state_pair},
     AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTopology, AsmHistory,
     AsmTopologyScope, FamilySlots,
@@ -1149,24 +1149,17 @@ pub(crate) fn bind_circular_pattern_axes(
         let revision = snapshot_edge_identity_revision(*persistent_identity, history);
         let ids = [*persistent_identity].into_iter().chain(revision);
         let identities = HistoricalIdentityIndex::build(std::slice::from_ref(history), ids);
-        let mut axes = historical_pattern_identity_axes(
+        let axes = historical_pattern_identity_axes(
             *persistent_identity,
             revision,
             &identities,
             history,
             input_state_id,
-        )
-        .into_iter();
-        let Some(axis) = axes.next() else {
-            continue;
-        };
-        let axis_line = (axis.origin.get(), axis.direction);
-        if axes.any(|candidate| {
-            !same_axis_line(axis_line, (candidate.origin.get(), candidate.direction))
-        }) {
+        );
+        if one_axis_line(axes.iter().map(|axis| (axis.origin.get(), axis.direction))).is_none() {
             continue;
         }
-        *resolved = Some(axis);
+        *resolved = axes.into_iter().next();
     }
 }
 

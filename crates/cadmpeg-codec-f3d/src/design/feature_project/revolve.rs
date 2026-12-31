@@ -339,17 +339,16 @@ pub(crate) fn face_axis(
                 crate::design::face_resolve::historical_face_operand_candidate_iter(operand)
                     .min_by(|left, right| left.as_str().cmp(right.as_str()))?;
             let first = analytic_axis_for_face(first_face, faces, surfaces)?;
-            crate::design::face_resolve::historical_face_operand_candidate_iter(operand)
-                .map(|face_id| analytic_axis_for_face(face_id, faces, surfaces))
-                .all(|axis| {
-                    axis.is_some_and(|axis| {
-                        cadmpeg_f3d_native::history_records::same_axis_line(
-                            (first.origin.get(), first.direction),
-                            (axis.origin.get(), axis.direction),
-                        )
-                    })
-                })
-                .then_some(first)
+            let others =
+                crate::design::face_resolve::historical_face_operand_candidate_iter(operand)
+                    .map(|face_id| analytic_axis_for_face(face_id, faces, surfaces))
+                    .collect::<Option<Vec<_>>>()?;
+            cadmpeg_f3d_native::history_records::one_axis_line(
+                std::iter::once(&first)
+                    .chain(&others)
+                    .map(|axis| (axis.origin.get(), axis.direction)),
+            )
+            .map(|_| first)
         });
     match (entity_axis, recipe_axis) {
         (Some(entity), Some(recipe))

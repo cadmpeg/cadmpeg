@@ -8,9 +8,10 @@ use super::super::sketch::intersect::{section_point_in_model, section_xyz_in_mod
 use crate::decode::analytic::edges::nurbs_intrinsic_parameter_range;
 use crate::decode::analytic::planes::valid_positive_nurbs_curve;
 use crate::decode::section::SectionGeometry;
-use crate::vecmath::normalize;
+use crate::vecmath::{normalize, unit_direction};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::{
     nurbs::{NurbsCurve, NurbsSurface},
     pcurve::PcurveGeometry,
@@ -23,7 +24,7 @@ const EPS_TABULATED_ENDPOINT_ROUNDING: f64 = 1e-4;
 const EPS_TABULATED_FRAME_EXACT: f64 = 1.0e-9;
 const EPS_PLANAR_COORDINATE: f64 = 1.0e-12;
 const EPS_FILLET_ANGULAR_SWEEP: f64 = 1.0e-9;
-const EPS_FILLET_ARC_WEIGHT: f64 = 1.0e-6;
+const RATIONAL_ARC_ANGLE_STEP: f64 = 0.01;
 
 pub(in super::super) fn extruded_geometry_surface(
     transform: &crate::placement::FeatureSectionTransform,
@@ -472,58 +473,14 @@ pub(in super::super) fn tabulated_extruded_nurbs_surface(
     .ok()
 }
 
-type RationalArcProfile = (Vec<f64>, Vec<(f64, f64, f64)>);
-
-const RATIONAL_ARC_ANGLE_STEP: f64 = 0.01;
-
-fn rational_arc_u_profile(u_bounds: [f64; 2]) -> Option<RationalArcProfile> {
-    let [u0, u1] = u_bounds;
-    let sweep = u1 - u0;
-    if !u0.is_finite() || !u1.is_finite() || sweep <= EPS_FILLET_ANGULAR_SWEEP {
+/// The arc of a swept surface whose native `u` chart is the angle.
+fn angle_chart_arc(u_bounds: [f64; 2]) -> Option<RationalArc> {
+    let sweep = u_bounds[1] - u_bounds[0];
+    if !sweep.is_finite() || sweep <= EPS_FILLET_ANGULAR_SWEEP {
         return None;
     }
-    let segment_count_f64 = (sweep / RATIONAL_ARC_ANGLE_STEP).ceil();
-    if !segment_count_f64.is_finite() || segment_count_f64 > f64::from(u16::MAX) {
-        return None;
-    }
-    let segments_u16 = (1..=u16::MAX).find(|&count| f64::from(count) >= segment_count_f64)?;
-    let segments = usize::from(segments_u16);
-    let delta = sweep / f64::from(segments_u16);
-    let half = 0.5 * delta;
-    let w_mid = half.cos();
-    if !w_mid.is_finite() || w_mid <= EPS_FILLET_ARC_WEIGHT {
-        return None;
-    }
-    let inv_w_mid = 1.0 / w_mid;
-
-    let u_count = segments
-        .checked_mul(2)
-        .and_then(|count| count.checked_add(1))?;
-    let u_knot_count = u_count.checked_add(3)?;
-    let mut u_knots = Vec::with_capacity(u_knot_count);
-    u_knots.extend([u0, u0, u0]);
-    for segment in 1..segments {
-        let segment_f64 = f64::from(u16::try_from(segment).ok()?);
-        let knot = u0 + segment_f64 * delta;
-        u_knots.push(knot);
-        u_knots.push(knot);
-    }
-    u_knots.extend([u1, u1, u1]);
-
-    let mut u_profile = Vec::with_capacity(u_count);
-    for segment in 0..segments {
-        let segment_f64 = f64::from(u16::try_from(segment).ok()?);
-        let start_angle = u0 + segment_f64 * delta;
-        let mid_angle = u0 + (segment_f64 + 0.5) * delta;
-        u_profile.push((1.0, start_angle.cos(), start_angle.sin()));
-        u_profile.push((
-            w_mid,
-            mid_angle.cos() * inv_w_mid,
-            mid_angle.sin() * inv_w_mid,
-        ));
-    }
-    u_profile.push((1.0, u1.cos(), u1.sin()));
-    Some((u_knots, u_profile))
+    RationalArc::circular_within(u_bounds, u_bounds, RATIONAL_ARC_ANGLE_STEP)
+        .filter(|arc| arc.spans() <= u32::from(u16::MAX))
 }
 
 /// Build an exact rational-quadratic-in-`u` by cubic-interpolated-in-`v`
@@ -542,9 +499,14 @@ pub(in crate::decode) fn rolling_ball_fillet_nurbs_surface(
     use cadmpeg_ir::geometry::nurbs::{NurbsSurfaceAxis, NurbsSurfaceLanes};
     use cadmpeg_ir::math::Point3;
 
-    let Some((u_knots, u_profile)) = rational_arc_u_profile(carrier.u_bounds) else {
+    let Some(arc) = angle_chart_arc(carrier.u_bounds) else {
         return Ok(None);
     };
+    let u_knots = arc.knots();
+    let u_profile = arc
+        .poles()
+        .map(|pole| (pole.weight.get(), pole.x, pole.y))
+        .collect::<Vec<_>>();
     let u_count = u_profile.len();
 
     let station_count = carrier.params.len();
@@ -784,53 +746,20 @@ fn transform_frame_point(
         .then(|| Point3::new(world[0], world[1], world[2]))
 }
 
+/// The surface with `u` the angle about the axis of `frame` and `v` the
+/// stored profile.
 pub(in crate::decode) fn legacy_revolved_spline_nurbs_surface(
-    ctx: &DecodeContext<'_>,
     frame: crate::surface::PositionalFrame,
     profile: &crate::legacy_geometry::LegacyHermiteSpline,
     u_bounds: [f64; 2],
-) -> Result<Option<NurbsSurface>, CodecError> {
-    use cadmpeg_ir::geometry::nurbs::{NurbsSurfaceAxis, NurbsSurfaceLanes};
-
-    let Some((u_knots, u_profile)) = rational_arc_u_profile(u_bounds) else {
-        return Ok(None);
-    };
-    let u_count = u_profile.len();
-
-    let Some(stations) = normalized_hermite_knots(profile) else {
-        return Ok(None);
-    };
-    let Some((v_poles, v_knots)) = hermite_bezier_poles_and_knots(profile, &stations) else {
-        return Ok(None);
-    };
-    let v_count = v_poles.len();
-    let mut pole_rows = Vec::with_capacity(u_count);
-    let mut weight_rows = Vec::with_capacity(u_count);
-    for (weight, cos_u, sin_u) in u_profile {
-        let mut row = Vec::with_capacity(v_count);
-        for pole in &v_poles {
-            let local = [
-                pole[0] * cos_u - pole[1] * sin_u,
-                pole[0] * sin_u + pole[1] * cos_u,
-                pole[2],
-            ];
-            let Some(world) = transform_frame_point(frame, local) else {
-                return Ok(None);
-            };
-            row.push(world);
-        }
-        pole_rows.push(row);
-        weight_rows.push(ctx.alloc_filled(v_count, weight, "creo revolved spline weights")?);
-    }
-    let Ok(surface) = NurbsSurface::from_lanes(
-        NurbsSurfaceAxis::new(2, u_knots, false),
-        NurbsSurfaceAxis::new(3, v_knots, false),
-        NurbsSurfaceLanes::new(pole_rows, Some(weight_rows)),
-        false,
-    ) else {
-        return Ok(None);
-    };
-    Ok(Some(surface))
+) -> Option<NurbsSurface> {
+    let turn = angle_chart_arc(u_bounds)?;
+    let curve = legacy_spline_curve(frame, profile)?;
+    let axis = unit_direction(frame.axis())?;
+    let mut surface =
+        NurbsSurface::revolved(&curve, frame.origin().into(), axis, turn, false).ok()?;
+    surface.transpose_parameter_axes();
+    Some(surface)
 }
 
 pub(in crate::decode) fn legacy_tabulated_cylinder_nurbs_surface(
@@ -838,26 +767,22 @@ pub(in crate::decode) fn legacy_tabulated_cylinder_nurbs_surface(
     directrix: &crate::legacy_geometry::LegacyHermiteSpline,
     v_bounds: [f64; 2],
 ) -> Option<NurbsSurface> {
-    use cadmpeg_ir::geometry::nurbs::{NurbsSurfaceAxis, NurbsSurfaceLanes};
-    let [v0, v1] = v_bounds;
-    if !v0.is_finite() || !v1.is_finite() || v1 <= v0 {
-        return None;
-    }
-    let stations = normalized_hermite_knots(directrix)?;
-    let (poles, u_knots) = hermite_bezier_poles_and_knots(directrix, &stations)?;
-    let mut pole_rows = Vec::with_capacity(poles.len());
-    for pole in poles {
-        let start = transform_frame_point(frame, [pole[0], pole[1], pole[2] + v0])?;
-        let end = transform_frame_point(frame, [pole[0], pole[1], pole[2] + v1])?;
-        pole_rows.push(vec![start, end]);
-    }
-    NurbsSurface::from_lanes(
-        NurbsSurfaceAxis::new(3, u_knots, false),
-        NurbsSurfaceAxis::new(1, vec![v0, v0, v1, v1], false),
-        NurbsSurfaceLanes::new(pole_rows, None),
-        false,
-    )
-    .ok()
+    let curve = legacy_spline_curve(frame, directrix)?;
+    NurbsSurface::extruded(&curve, Vector3::from(frame.axis()), v_bounds).ok()
+}
+
+/// The stored profile spline as a cubic curve placed by `frame`.
+fn legacy_spline_curve(
+    frame: crate::surface::PositionalFrame,
+    spline: &crate::legacy_geometry::LegacyHermiteSpline,
+) -> Option<NurbsCurve> {
+    let stations = normalized_hermite_knots(spline)?;
+    let (poles, knots) = hermite_bezier_poles_and_knots(spline, &stations)?;
+    let points = poles
+        .into_iter()
+        .map(|pole| transform_frame_point(frame, pole))
+        .collect::<Option<Vec<_>>>()?;
+    NurbsCurve::from_lanes(3, knots, points, None, false).ok()
 }
 
 pub(in crate::decode) fn legacy_ruled_spline_nurbs_surface(
@@ -1551,16 +1476,12 @@ mod tests {
             tangents: vec![[1.0, 0.0, 1.0], [1.0, 0.0, 1.0]],
             params: vec![0.0, 1.0],
         };
-        let nurbs = crate::decode::with_service_context(|ctx| {
-            super::legacy_revolved_spline_nurbs_surface(
-                ctx,
-                frame,
-                &profile,
-                [0.0, std::f64::consts::PI],
-            )
-        })
-        .expect("revolved spline NURBS")
-        .expect("valid revolved NURBS");
+        let nurbs = super::legacy_revolved_spline_nurbs_surface(
+            frame,
+            &profile,
+            [0.0, std::f64::consts::PI],
+        )
+        .expect("revolved spline NURBS");
         for (u, v, expected) in [
             (0.0, 0.0, [3.0, -2.0, 3.0]),
             (std::f64::consts::FRAC_PI_2, 0.5, [1.0, 0.5, 3.5]),

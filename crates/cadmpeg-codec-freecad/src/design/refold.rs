@@ -9,6 +9,8 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::parallel;
 
 use super::bend_wall::flat::FlatState;
 use super::bend_wall::{holds, StoredShapes};
@@ -180,6 +182,7 @@ fn compare(
     let (flat, flat_vertices) = stored.shape(sheet).ok_or(NO_SHAPE)?;
     let (shape, vertices) = stored.shape(object).ok_or(NO_SHAPE)?;
     let axis = state.start.translated(state.towards, state.radius);
+    let along = UnitVector3::normalized(state.along).ok_or("its bend line has no direction")?;
     let has_cylinder = |radius: f64| {
         stored
             .shape_faces
@@ -190,13 +193,16 @@ fn compare(
                 stored
                     .surface(face)
                     .is_some_and(|surface| match surface.as_ref() {
-                        SolvedSurfaceGeometry::Cylinder(cylinder) => {
-                            let offset = cylinder.origin().get().vector_from(axis);
-                            (cylinder.radius().get() - radius).abs() <= EPS_VERTEX_MM
-                                && cylinder.frame().axis().as_raw().cross(state.along).norm()
-                                    <= EPS_PERPENDICULAR
-                                && offset.cross(state.along).norm() <= EPS_VERTEX_MM
-                        }
+                        SolvedSurfaceGeometry::Cylinder(cylinder) => parallel::cylinders(
+                            ((axis, along), radius),
+                            (
+                                (cylinder.origin().get(), *cylinder.frame().axis()),
+                                cylinder.radius().get(),
+                            ),
+                            EPS_VERTEX_MM,
+                            EPS_PERPENDICULAR,
+                        )
+                        .is_some(),
                         _ => false,
                     })
             })

@@ -5,6 +5,7 @@
 use cadmpeg_ir::geometry::analytic::CylinderSurface;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::topology::parallel;
 
 use super::bend_wall::StoredShapes;
 use crate::native::{COINCIDENT_MM as EPS_VERTEX_MM, PERPENDICULAR_TOLERANCE as EPS_PERPENDICULAR};
@@ -77,10 +78,13 @@ impl<'a> StoredShapes<'a> {
             let Some(candidate) = self.cylinder(candidate) else {
                 continue;
             };
-            let offset = direction.perpendicular_part(candidate.origin().get().vector_from(origin));
             let found = candidate.radius().get();
-            if candidate.frame().axis().as_raw().cross(axis).norm() > EPS_PERPENDICULAR
-                || offset.norm() > EPS_VERTEX_MM
+            if !parallel::lines(
+                (origin, direction),
+                (candidate.origin().get(), *candidate.frame().axis()),
+                EPS_PERPENDICULAR,
+            )
+            .is_some_and(|(_, distance)| distance <= EPS_VERTEX_MM)
                 || (found - radius).abs() <= EPS_VERTEX_MM
             {
                 continue;

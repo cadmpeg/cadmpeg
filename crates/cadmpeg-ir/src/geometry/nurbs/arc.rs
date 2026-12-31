@@ -89,7 +89,15 @@ impl RationalArc {
     #[must_use]
     pub fn circular(angles: [f64; 2], domain: [f64; 2]) -> Option<Self> {
         let turn = ((angles[1] - angles[0]).abs() / std::f64::consts::TAU - 1.0).abs();
-        Self::new(ArcKind::Circular, angles, domain, turn <= TURN_ROUNDING)
+        let closed = turn <= TURN_ROUNDING;
+        Self::new(ArcKind::Circular, angles, domain, closed, CIRCULAR_SPAN)
+    }
+
+    /// [`Self::circular`] on spans of at most `widest`, which is at most a
+    /// quarter turn. Short spans keep the spline parameter near the angle.
+    #[must_use]
+    pub fn circular_within(angles: [f64; 2], domain: [f64; 2], widest: f64) -> Option<Self> {
+        Self::new(ArcKind::Circular, angles, domain, false, widest)
     }
 
     /// The arc `(cosh t, sinh t)` from `parameters[0]` to `parameters[1]` over
@@ -100,19 +108,24 @@ impl RationalArc {
         parameters
             .iter()
             .all(|parameter| parameter.portable_cosh().is_finite())
-            .then(|| Self::new(ArcKind::Hyperbolic, parameters, domain, false))
+            .then(|| {
+                let widest = HYPERBOLIC_SPAN;
+                Self::new(ArcKind::Hyperbolic, parameters, domain, false, widest)
+            })
             .flatten()
     }
 
-    fn new(kind: ArcKind, stated: [f64; 2], domain: [f64; 2], closed: bool) -> Option<Self> {
+    fn new(
+        kind: ArcKind,
+        stated: [f64; 2],
+        domain: [f64; 2],
+        closed: bool,
+        widest: f64,
+    ) -> Option<Self> {
         let width = stated[1] - stated[0];
         if !width.is_finite() || width == 0.0 {
             return None;
         }
-        let widest = match kind {
-            ArcKind::Circular => CIRCULAR_SPAN,
-            ArcKind::Hyperbolic => HYPERBOLIC_SPAN,
-        };
         let spans = truncate_f64_to_u32(
             (width.abs() / widest * (1.0 - SPAN_COUNT_ROUNDING))
                 .ceil()

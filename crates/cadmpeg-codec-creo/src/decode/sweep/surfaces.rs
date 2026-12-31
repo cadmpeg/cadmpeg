@@ -1306,13 +1306,16 @@ fn circle_on_surface(circle: &CircleCurve, surface: &SurfaceGeometry) -> bool {
                 return false;
             };
             let tolerance = tolerance(offset, cylinder.radius().get());
-            parallel::lines(
-                (cylinder.origin().get(), *cylinder.frame().axis()),
-                (circle.center().get(), *circle.frame().axis()),
+            parallel::cylinders(
+                (
+                    (cylinder.origin().get(), *cylinder.frame().axis()),
+                    cylinder.radius().get(),
+                ),
+                ((circle.center().get(), *circle.frame().axis()), radius),
+                tolerance,
                 EPS_SAMPLE_ANGLE,
             )
-            .is_some_and(|(_, distance)| distance <= tolerance)
-                && (radius - cylinder.radius().get()).abs() <= tolerance
+            .is_some()
         }
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)) => {
             if (cone.ratio().get() - 1.0).abs() > EPS_SAMPLE_POINT {

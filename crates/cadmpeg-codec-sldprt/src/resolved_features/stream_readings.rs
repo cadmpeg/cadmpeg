@@ -18,8 +18,8 @@ use cadmpeg_ir::geometry::{Curve, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::segment::counterclockwise_sweep;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, FiniteVector3};
-use cadmpeg_ir::topology::{Edge, Point, Vertex};
+use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, FiniteVector3, UnitVector3};
+use cadmpeg_ir::topology::{parallel, Edge, Point, Sense, Vertex};
 
 use super::datums::parallel_plane_offset;
 use super::sketch_projection::is_profile_stream_sketch;
@@ -226,17 +226,22 @@ fn stream_plane_placement(
         return Err(UnboundReason::PlacementUnresolved);
     };
     let (marker_origin, stream_origin) = (marker_origin.get(), stream_origin.get());
-    let (Some(marker_normal), Some(stream_normal)) =
-        (marker_normal.get().unit(), stream_normal.get().unit())
-    else {
+    let (Some(marker_normal), Some(stream_normal)) = (
+        UnitVector3::normalized(marker_normal.get()),
+        UnitVector3::normalized(stream_normal.get()),
+    ) else {
         return Err(UnboundReason::PlacementUnresolved);
     };
-    if marker_normal.cross(stream_normal).norm() > PARALLEL_SINE {
+    let Some((sense, marker_height)) = parallel::planes(
+        (stream_origin, stream_normal),
+        (marker_origin, marker_normal),
+        PARALLEL_SINE,
+    ) else {
         return Err(UnboundReason::OtherPlane);
-    }
-    let offset = stream_origin.vector_from(marker_origin).dot(stream_normal);
-    let origin = marker_origin.translated(stream_normal, offset);
-    if marker_normal.dot(stream_normal) > 0.0 {
+    };
+    let stream_normal = *stream_normal.as_raw();
+    let origin = marker_origin.translated(stream_normal, -marker_height);
+    if sense == Sense::Forward {
         return FinitePoint3::new(origin)
             .map(|origin| marker.placement.with_origin(origin))
             .ok_or(UnboundReason::PlacementUnresolved);

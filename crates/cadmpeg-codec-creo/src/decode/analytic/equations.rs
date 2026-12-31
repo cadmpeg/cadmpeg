@@ -120,13 +120,13 @@ impl CylinderEquation {
                 .chain([self.radius, other.radius])
                 .map(f64::abs)
                 .fold(1.0, f64::max);
-        (self.radius - other.radius).abs() <= within
-            && parallel::lines(
-                (Point3::from(self.origin), axis),
-                (Point3::from(other.origin), other_axis),
-                EPS_AGREE,
-            )
-            .is_some_and(|(_, distance)| distance <= within)
+        parallel::cylinders(
+            ((Point3::from(self.origin), axis), self.radius),
+            ((Point3::from(other.origin), other_axis), other.radius),
+            within,
+            EPS_AGREE,
+        )
+        .is_some()
     }
 
     pub(in crate::decode) fn section(

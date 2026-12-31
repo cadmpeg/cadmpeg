@@ -22,6 +22,8 @@ use cadmpeg_ir::design::selection::{Members, OrderedSelection, PickTarget, Picke
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::{parallel, Sense};
 use cadmpeg_ir::units::Tolerances;
 
 use super::body::{self, Source};
@@ -371,7 +373,15 @@ fn offset_known_parent(source: &Source<'_>, distance: f64) -> Option<Picked> {
     let frame = work_plane(source.scope, &tolerances)?;
     let origin = frame.origin.get();
     let (linear, angular) = (tolerances.linear.get(), tolerances.angular.get());
-    let frame_normal = Vector3::from(frame.normal);
+    let frame_normal = UnitVector3::normalized(Vector3::from(frame.normal))?;
+    // The signed distance of the frame from a parent plane that it faces.
+    let from_parent = |parent_origin: Point3, parent_normal: Vector3| {
+        let parent = (parent_origin, UnitVector3::normalized(parent_normal)?);
+        match parallel::planes(parent, (origin, frame_normal), angular.portable_sin()) {
+            Some((Sense::Forward, along)) => Some(along),
+            _ => None,
+        }
+    };
     match input_selection {
         DesignWorkPlaneInput::Entity(selection) => {
             if source
@@ -393,9 +403,7 @@ fn offset_known_parent(source: &Source<'_>, distance: f64) -> Option<Picked> {
                 origin.y - parent_origin.y - offset.y,
                 origin.z - parent_origin.z - offset.z,
             );
-            (frame_normal.dot(parent_normal) > 0.0
-                && frame_normal.cross(parent_normal).norm() <= angular.portable_sin()
-                && delta.norm() <= linear)
+            (from_parent(parent_origin, parent_normal).is_some() && delta.norm() <= linear)
                 .then_some(pick)
         }
         DesignWorkPlaneInput::SketchProfile(profile) => {
@@ -418,15 +426,8 @@ fn offset_known_parent(source: &Source<'_>, distance: f64) -> Option<Picked> {
             }
             let parent_origin = sketch_frame.origin.get();
             let parent_normal = Vector3::from(sketch_frame.z_axis);
-            let offset = parent_normal.scale(distance);
-            let delta = Vector3::new(
-                origin.x - parent_origin.x - offset.x,
-                origin.y - parent_origin.y - offset.y,
-                origin.z - parent_origin.z - offset.z,
-            );
-            (frame_normal.dot(parent_normal) > 0.0
-                && frame_normal.cross(parent_normal).norm() <= angular.portable_sin()
-                && delta.dot(parent_normal).abs() <= linear)
+            from_parent(parent_origin, parent_normal)
+                .is_some_and(|along| (along - distance).abs() <= linear)
                 .then(|| {
                     read::named(
                         PickTarget::SketchFrame {
