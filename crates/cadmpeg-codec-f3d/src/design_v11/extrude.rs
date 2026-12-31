@@ -190,7 +190,7 @@ pub(super) fn extrude(
             losses.push(F3dLossCode::FeatureExtrudeSideControlAssumed.note(format!(
                 "Extrude {} assumes that its thin-wall block keeps its place behind the nonzero control fields of the second side (DR-4208).",
                 source.feature
-            )));
+            )).with_entity(source.feature.as_str()));
         }
     }
     unused(prologue, &measures, &faces, source);
@@ -228,7 +228,7 @@ pub(super) fn extrude(
         losses.push(F3dLossCode::FeatureExtrudeToolTaperAssumed.note(format!(
             "feature {}: the taper is read as the taper of an extrusion that adds material (DR-4240).",
             source.feature
-        )));
+        )).with_entity(source.feature.as_str()));
     }
     if sides == Sides::Second && measures.tapers[0].is_some() {
         losses.push(
@@ -255,7 +255,7 @@ pub(super) fn extrude(
         losses.push(F3dLossCode::FeatureExtrudeSameSideShapeAssumed.note(format!(
             "Extrude {} has its two target planes on one side of its start; the taper and the wall of each side are assumed to run from the start to the target of that side (DR-4564).",
             source.feature
-        )));
+        )).with_entity(source.feature.as_str()));
     }
     let targets = targets(prologue.operation(), source);
     let direction = reversed.map(|reversed| travel(&profile, reversed, source.read));
@@ -318,7 +318,7 @@ fn walls_behind_opaque_word(
         Some(walls) if walls.thin && open_distance_word(prologue).is_some() => {
             losses.push(F3dLossCode::FeatureExtrudeOpaqueDistanceWordAssumed.note(format!(
                 "Extrude {feature} assumes that its thin-wall block keeps its place behind the opaque distance word (DR-819)."
-            )));
+            )).with_entity(feature.as_str()));
         }
         Some(_) => {}
         None => losses.push(F3dLossCode::FeatureExtrudeWallBlockUnparsed.note(format!(
@@ -787,7 +787,7 @@ fn extent(
                 losses.push(
                     F3dLossCode::FeatureExtrudeSymmetricMeasureUnstated
                         .note(unstated_measure_message(source.feature))
-                        .about(source.feature),
+                        .with_entity(source.feature.as_str()),
                 );
             }
             let span = Span::symmetric_partial(amount, measure);
@@ -814,10 +814,12 @@ fn extent(
     };
     if let Some(reading) = assumed {
         losses.push(
-            F3dLossCode::FeatureExtrudeTargetDirectionAssumed.note(format!(
-                "Extrude {} travels {reading} (DR-461).",
-                source.feature
-            )),
+            F3dLossCode::FeatureExtrudeTargetDirectionAssumed
+                .note(format!(
+                    "Extrude {} travels {reading} (DR-461).",
+                    source.feature
+                ))
+                .with_entity(source.feature.as_str()),
         );
     }
     Extent {
@@ -884,7 +886,7 @@ fn to_group(
                 Some(_) => losses.push(F3dLossCode::FeatureExtrudeTargetOffsetAssumed.note(format!(
                     "feature {}: the offset of a target of the extent is read along the normal of the target plane, which is not known to be the profile normal (DR-461).",
                     source.feature
-                ))),
+                )).with_entity(source.feature.as_str())),
                 None => keep_offset(side, offset, native_options, source),
             }
         }
@@ -911,7 +913,7 @@ fn to_group(
                     losses.push(F3dLossCode::FeatureExtrudeTargetOffsetAssumed.note(format!(
                         "feature {}: the offset of a target face of the extent is read along the outward normal of the face, and the places of the start and the targets do not settle the direction that its sign is relative to (DR-461).",
                         source.feature
-                    )));
+                    )).with_entity(source.feature.as_str()));
                 }
                 Some(LimitOffset::Distance(distance))
             }
@@ -1044,7 +1046,7 @@ fn origin(
             losses.push(F3dLossCode::FeatureExtrudeStartFaceAbsentAssumed.note(format!(
                 "Extrude {} reads its selected-face start without a start group as the offset profile plane (DR-322).",
                 source.feature
-            )));
+            )).with_entity(source.feature.as_str()));
         }
         return offset.map(ExtrudeOrigin::Offset);
     }
@@ -1061,7 +1063,7 @@ fn origin(
                     Some(_) => losses.push(F3dLossCode::FeatureExtrudeStartOffsetDirectionAssumed.note(format!(
                         "Extrude {} reads its start offset along the normal of the start plane, which is not known to be parallel to the profile normal (DR-1085).",
                         source.feature
-                    ))),
+                    )).with_entity(source.feature.as_str())),
                     None => source.unstated("the start offset"),
                 }
             }
@@ -1072,7 +1074,7 @@ fn origin(
                 losses.push(F3dLossCode::FeatureExtrudeStartPointAssumed.note(format!(
                     "Extrude {} is assumed to start in the plane through the point that its start group selects, parallel to the profile plane (DR-480).",
                     source.feature
-                )));
+                )).with_entity(source.feature.as_str()));
                 return Some(ExtrudeOrigin::Point(point.construction()));
             }
         }
@@ -1086,7 +1088,7 @@ fn origin(
         losses.push(F3dLossCode::FeatureExtrudeStartOffsetDirectionAssumed.note(format!(
             "Extrude {} states its start-face offset as a distance along the travel; its start face is not read as a plane that crosses the travel in the frame of the profile sketch, or its travel direction is not stated (DR-1085).",
             source.feature
-        )));
+        )).with_entity(source.feature.as_str()));
     }
     let [group] = faces.start[..] else {
         return Some(ExtrudeOrigin::Faces {
@@ -1170,7 +1172,7 @@ fn side_controls(
             "Extrude {feature} assumes that {} does not change the stored extent of its side for these side extents in the {} spelling (DR-4208).",
             assumed.join(", "),
             spelling.name()
-        )));
+        )).with_entity(feature.as_str()));
     }
     let mut unread = Vec::new();
     for (key, name, value) in [
@@ -1198,13 +1200,13 @@ fn side_controls(
             "Extrude {feature} assumes that {} does not change the stored extent in the {} spelling (DR-4683).",
             unread.join(", "),
             spelling.name()
-        )));
+        )).with_entity(feature.as_str()));
     }
     if let Some(target) = controls.shape_target {
         losses.push(F3dLossCode::FeatureExtrudeShapeTargetOrdinalAssumed.note(format!(
             "Extrude {feature} reads the value {} at offset {} as a through-all extent; the bytes also spell a shape target at that scope-reference ordinal (DR-4208A).",
             target.scope_reference_ordinal, target.scope_reference_ordinal_offset
-        )));
+        )).with_entity(feature.as_str()));
     }
 }
 
@@ -1221,15 +1223,17 @@ fn assumptions(
     {
         losses.push(F3dLossCode::FeatureExtrudeThroughAllControlsAssumed.note(format!(
             "Extrude {feature} assumes that target option 1 preserves both through-all terminations and the independent side taper angles with these side controls and this reference spelling (DR-1197)."
-        )));
+        )).with_entity(feature.as_str()));
     }
 
     if let Some(edges) = source.read.swept_edges(source.scope) {
         losses.push(
-            F3dLossCode::FeatureExtrudeSurfaceProfileAssumed.note(format!(
-                "Extrude {feature} takes native group {} as its surface profile (DR-328).",
-                edges.id
-            )),
+            F3dLossCode::FeatureExtrudeSurfaceProfileAssumed
+                .note(format!(
+                    "Extrude {feature} takes native group {} as its surface profile (DR-328).",
+                    edges.id
+                ))
+                .with_entity(feature.as_str()),
         );
     }
     if matches!(
@@ -1261,11 +1265,11 @@ fn assumptions(
             | Form::TwoSidedToTargetsOptionTwo,
         ) => losses.push(F3dLossCode::FeatureExtrudeTargetOptionAssumed.note(format!(
             "Extrude {feature} assumes the target option preserves the selected side terminations (DR-117)."
-        ))),
+        )).with_entity(feature.as_str())),
         Some(Form::TwoSidedDistanceToFaceControlOne) => {
             losses.push(F3dLossCode::FeatureExtrudeFaceControlAssumed.note(format!(
                 "Extrude {feature} assumes the second-side control preserves the face termination (DR-329)."
-            )));
+            )).with_entity(feature.as_str()));
         }
         _ => {}
     }
@@ -1273,7 +1277,7 @@ fn assumptions(
         losses.push(F3dLossCode::FeatureExtrudeOpaqueDistanceWordAssumed.note(format!(
             "Extrude {feature} reads the stored blind distance with an unspecified word at offset {} (DR-819).",
             word.byte_offset
-        )));
+        )).with_entity(feature.as_str()));
     }
 }
 

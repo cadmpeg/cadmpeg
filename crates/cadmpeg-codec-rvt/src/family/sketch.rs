@@ -1177,10 +1177,12 @@ fn is_unit_pair(x: Vec3, y: Vec3) -> bool {
 }
 
 fn is_orthonormal(x: Vec3, y: Vec3, z: Vec3) -> bool {
-    is_unit_pair(x, y)
-        && (dot3(z, z) - 1.0).abs() <= FRAME_TOLERANCE
-        && dot3(x, z).abs() <= FRAME_TOLERANCE
-        && dot3(y, z).abs() <= FRAME_TOLERANCE
+    cadmpeg_ir::transform::Transform::from_columns([
+        cadmpeg_ir::math::Vector3::new(x[0], x[1], x[2]),
+        cadmpeg_ir::math::Vector3::new(y[0], y[1], y[2]),
+        cadmpeg_ir::math::Vector3::new(z[0], z[1], z[2]),
+    ])
+    .is_some_and(|frame| frame.rigid_deviation() <= FRAME_TOLERANCE)
 }
 
 #[inline]

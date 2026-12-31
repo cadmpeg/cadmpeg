@@ -489,7 +489,7 @@ const ENERGY: Quantity = Quantity::of(2, 1, 0, -2);
 
 const MICRO: f64 = 1e-6;
 const NANO: f64 = 1e-9;
-const POUND: f64 = 0.453_592_37;
+const POUND: f64 = UnitSymbol::Lb.canonical().0;
 const PSI: f64 = 6_894.757_293_168;
 const ELECTRONVOLT: f64 = 1.602_176_634e-19;
 

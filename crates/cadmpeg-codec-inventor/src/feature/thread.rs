@@ -16,7 +16,7 @@ use crate::record_identity::{Located, RecordPayload};
 pub(crate) const TYPE: [u8; 16] = [
     0x1f, 0x7e, 0x08, 0xa4, 0xd4, 0x11, 0x5f, 0x95, 0x60, 0x00, 0xc6, 0xa4, 0xca, 0xe1, 0xfb, 0xb0,
 ];
-const MILLIMETRES_PER_INCH: f64 = 25.4;
+const MILLIMETRES_PER_INCH: f64 = cadmpeg_ir::design::units::UnitSymbol::In.canonical().0;
 const MINOR_DIAMETER_TOLERANCE: f64 = 1e-9;
 
 pub(crate) const fn definition_version_supported(version: u8) -> bool {

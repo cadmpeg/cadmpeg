@@ -92,6 +92,20 @@ fn a_split_direction_turns_only_with_the_pose_of_its_owner() {
 }
 
 #[test]
+fn an_assumption_names_its_feature_as_its_entity() {
+    let document = split_document(&[301], DesignDirectionFrame::Unread);
+    let feature = document.id();
+    let assumed = F3dLossCode::FeatureDirectionFrameAssumed.kind();
+    let losses = document.stated().losses;
+    let entities = losses
+        .iter()
+        .filter(|loss| loss.code == assumed)
+        .map(|loss| loss.entity.as_deref())
+        .collect::<Vec<_>>();
+    assert_eq!(entities, [Some(feature.as_str())]);
+}
+
+#[test]
 fn a_split_direction_without_locators_has_the_frame_of_the_one_component() {
     use crate::test_support::origin_types::{component_row, origin_design_types};
     let meta_stream = "f3d:Design/MetaStream.dat";

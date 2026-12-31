@@ -1707,9 +1707,7 @@ fn creates<'a>(
         return false;
     };
     match &definition.operation {
-        FeatureOperation::Place(place) => {
-            placed.insert(&place.occurrence) && !super::place::is_cut_paste(place)
-        }
+        FeatureOperation::Place(place) => placed.insert(&place.occurrence) && !place.is_cut_paste(),
         FeatureOperation::PlaceSet(set) => {
             let mut created = true;
             for occurrence in &set.occurrences {
@@ -3072,7 +3070,7 @@ fn placed(
             Some(F3dLossCode::HistoryStateInferred.note(format!(
                 "scope {definition}: the state after feature {} is taken to be state {state} of {}: {why}.",
                 entry.feature, histories[history].blob.stream
-            )))
+            )).with_entity(entry.feature.as_str()))
         })
         .collect()
 }
