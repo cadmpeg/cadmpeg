@@ -343,7 +343,6 @@ pub(crate) fn bind_work_plane_input_selections(
         let mut selections = Vec::new();
         for &header in &member_headers {
             let selection = (|| {
-                use cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInput;
                 let kinds = work_plane_input_kinds(ref_type);
                 if !kinds.contains(&WorkPlaneInputKind::Recipe) {
                     return kinds
@@ -628,7 +627,7 @@ pub(crate) fn registered_path_curve_selection(
 pub(in crate::design::decode) fn work_plane_input(
     kind: WorkPlaneInputKind,
     bytes: &[u8],
-    records: &IndexedRecordOffsets,
+    records: &crate::metastream::IndexedRecordOffsets,
     registrations: &Registrations<'_>,
     header: &DesignRecordHeader,
 ) -> Option<cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInput> {
