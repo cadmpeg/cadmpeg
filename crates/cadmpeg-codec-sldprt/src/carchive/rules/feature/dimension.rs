@@ -9,6 +9,7 @@ use super::{
 use super::{DISPLAY_LEAD_MARKS, DISPLAY_PROBE};
 use crate::carchive::reader::{bad, Ptr, Reader, Res, V};
 use crate::carchive::rules::favhandle::view_block_end;
+use crate::carchive::rules::refdim;
 use crate::framed_string::MARKER as STRING_MARKER;
 use crate::layout::dimension_handle_end_before_5000 as end_before_5000;
 use crate::layout::display_object_lead as display_lead;
@@ -119,11 +120,31 @@ fn spatial_operands(r: &mut Reader<'_>) -> Res<()> {
 }
 
 /// `moRefDimHandle_c`: the dimension handle's prefix and a `moRefDim2E_c` (two entities) or
-/// `moRefDim1E_c` (one entity) object that the handle opens in place.
+/// `moRefDim1E_c` (one entity) object that the handle opens in place. Behind a dimension that
+/// writes its own parameter, the handle holds u16 `0`, a u32 `0` or `1`, u16 `0` and the entity
+/// handles, the strings and the end block of a sketch dimension handle.
 pub(crate) fn refdimhandle(r: &mut Reader<'_>) -> Res<V> {
+    let class = r.last_class();
     dimhandle_prefix(r)?;
     let dimension = r.ptr(Some(&["moRefDim2E_c", "moRefDim1E_c"]))?;
-    Ok(V::from(dimension))
+    if !dimension.value().is_some_and(refdim::has_own_parameter) {
+        return Ok(V::from(dimension));
+    }
+    r.expect_zeros(2, "reference dimension handle u16 0")?;
+    let at = r.p;
+    if r.u32()? > 1 {
+        return Err(bad(format!("reference dimension handle flag at +{at}")));
+    }
+    r.expect_zeros(2, "reference dimension handle second u16 0")?;
+    if !entity_handles_at(r) {
+        return Err(bad(format!(
+            "reference dimension handle entities at +{}",
+            r.p
+        )));
+    }
+    let entities = entity_handles(r)?;
+    let strings = handle_end(r, class.as_deref())?;
+    Ok(list(vec![V::from(dimension), list(entities), strings]))
 }
 
 const DISPLAY_VIEW_REACH: usize = 600;
@@ -175,7 +196,9 @@ pub(crate) fn displaydim(r: &mut Reader<'_>) -> Res<V> {
     let first = r.ptr(None)?;
     let shown = r.handle_value.take().filter(|_| distance);
     r.displayed.push((at, shown));
-    if first.class() == Some("moRefDimHandle_c") {
+    // The handle of a reference dimension with its own parameter holds the entity handles itself.
+    let whole = matches!(first.value(), Some(V::List(_)));
+    if first.class() == Some("moRefDimHandle_c") && !whole {
         r.ptr(None)?;
     }
     r.ptr(None)?;
@@ -449,41 +472,79 @@ pub(crate) fn skdimhandle(r: &mut Reader<'_>) -> Res<V> {
     if c.as_deref() == Some(SPATIAL_DIM_HANDLE) && spatial_form(r) {
         spatial_operands(r)?;
     } else {
-        const SK_DIM_UNIT_LEAD_OBJ: usize = SK_DIM_UNIT_LEAD + 2;
         r.p = r.tag_end(r.p);
         r.skip(SK_DIM_HANDLE_HEAD);
-        let mut units = Vec::new();
-        if r.zeros(r.p, SK_DIM_UNIT_LEAD)
-            && r.p
-                .checked_add(SK_DIM_UNIT_LEAD_OBJ)
-                .is_some_and(|at| objat(r, at))
-        {
-            // A list of entity handles, each after a u16, then u16 `0`, `1` or `2`, three
-            // u16 and zero bytes before the strings.
-            r.skip(SK_DIM_UNIT_LEAD);
-            super::super::with_flag(
-                r,
-                |st| st.sk.handle_units(),
-                |st, v| st.sk.set_handle_units(v),
-                true,
-                |r| {
-                    while r.p.checked_add(2).is_some_and(|at| objat(r, at)) {
-                        let word = r.u16()?;
-                        units.push(V::List(vec![V::from(word), V::from(r.ptr(None)?)]));
-                    }
-                    Ok(())
-                },
-            )?;
-            let flag_at = r.p;
-            if r.u16()? > SK_DIM_UNIT_END_MAX {
-                return Err(bad(format!("dimension handle unit end at +{flag_at}")));
-            }
-            for _ in 0..3 {
-                r.u16()?;
-            }
-            unit_list_tail(r)?;
+        if entity_handles_at(r) {
+            entity_handles(r)?;
         }
     }
+    handle_end(r, c.as_deref())
+}
+
+/// Whether a dimension handle's list of entity handles stands at the reader's position: six zero
+/// bytes, a u16 and an object.
+fn entity_handles_at(r: &Reader<'_>) -> bool {
+    const SK_DIM_UNIT_LEAD_OBJ: usize = SK_DIM_UNIT_LEAD + 2;
+    r.zeros(r.p, SK_DIM_UNIT_LEAD)
+        && r.p
+            .checked_add(SK_DIM_UNIT_LEAD_OBJ)
+            .is_some_and(|at| objat(r, at))
+}
+
+/// A list of entity handles, each after a u16, then u16 `0`, `1` or `2`, three u16 and zero bytes
+/// before the strings.
+fn entity_handles(r: &mut Reader<'_>) -> Res<Vec<V>> {
+    r.skip(SK_DIM_UNIT_LEAD);
+    let units: Res<Vec<V>> = super::super::with_flag(
+        r,
+        |st| st.sk.handle_units(),
+        |st, v| st.sk.set_handle_units(v),
+        true,
+        |r| {
+            let mut units = Vec::new();
+            while r.p.checked_add(2).is_some_and(|at| objat(r, at)) {
+                let word = r.u16()?;
+                units.push(V::List(vec![V::from(word), V::from(r.ptr(None)?)]));
+            }
+            Ok(units)
+        },
+    );
+    let units = units?;
+    let flag_at = r.p;
+    if r.u16()? > SK_DIM_UNIT_END_MAX {
+        return Err(bad(format!("dimension handle unit end at +{flag_at}")));
+    }
+    for _ in 0..3 {
+        r.u16()?;
+    }
+    unit_list_tail(r)?;
+    Ok(units)
+}
+
+/// The zero bytes of an edge's empty handle block in a list of entity handles.
+const EDGE_ENTITY_BLOCK: usize = 62;
+
+/// The first four bytes of that block, which an edge reference below `swVersion` 10000 takes in
+/// with its own trailer.
+const EDGE_ENTITY_BLOCK_READ: usize = 4;
+
+/// The rest of an edge's empty handle block after its reference in a list of entity handles, when
+/// the next entry (a u16 and an object) or the words `1`, `0`, `0`, `0` and a string follow it.
+pub(super) fn edge_entity_tail(r: &Reader<'_>) -> Option<usize> {
+    const END_WORDS: [u8; 8] = [1, 0, 0, 0, 0, 0, 0, 0];
+    let tail = if before_named_string(r) {
+        EDGE_ENTITY_BLOCK - EDGE_ENTITY_BLOCK_READ
+    } else {
+        EDGE_ENTITY_BLOCK
+    };
+    let end = r.p.checked_add(tail).filter(|_| r.zeros(r.p, tail))?;
+    let entry = objat(r, end.checked_add(2)?);
+    let last = r.eq(end, &END_WORDS) && r.eq(end.checked_add(END_WORDS.len())?, &STRING_MARKER);
+    (entry || last).then_some(tail)
+}
+
+/// The four strings and the end block of a sketch dimension handle of `class`.
+fn handle_end(r: &mut Reader<'_>, class: Option<&str>) -> Res<V> {
     if r.eq(r.p, &[1, 0, 0, 0])
         && r.p
             .checked_add(4)
@@ -496,7 +557,7 @@ pub(crate) fn skdimhandle(r: &mut Reader<'_>) -> Res<V> {
     for _ in 0..4 {
         strs.push(V::from(r.cstring()?));
     }
-    if c.as_deref() == Some("moSkDimHandleSpline_c") {
+    if class == Some("moSkDimHandleSpline_c") {
         // A spline's handle: a block of its point indices, then the end
         // marker, u32 `1`, u32 `1`, an f64 and a `CString`.
         let limit =
@@ -514,7 +575,7 @@ pub(crate) fn skdimhandle(r: &mut Reader<'_>) -> Res<V> {
         strs.push(V::from(r.cstring()?));
         return Ok(list(strs));
     }
-    let count = c.as_deref().is_some_and(|c| {
+    let count = class.is_some_and(|c| {
         c == "moSkDimHandleLinearPattCnt_c" || c == "moSkDimHandleCircularPattCnt_c"
     });
     let tail: usize = if count { 282 } else { 310 };

@@ -105,7 +105,10 @@ fn an_identifier_list_of_a_mark_record_can_hold_more_than_64_pairs() {
 /// with its closing bytes left out.
 fn guid_form_end(version: u32, close: &str) -> (Result<usize, Stop>, usize) {
     let mut bytes = Vec::new();
-    push_fields(&mut bytes, "00*12 00*4 00*4 00*4 00*4 u32:0 u32:9 01 80 00*24 00 00");
+    push_fields(
+        &mut bytes,
+        "00*12 00*4 00*4 00*4 00*4 u32:0 u32:9 01 80 00*24 00 00",
+    );
     push_fields(&mut bytes, "u32:1 u32:5");
     bytes.extend(cstring("00000000-0000-0000-0000-000000000000"));
     let head = bytes.len();

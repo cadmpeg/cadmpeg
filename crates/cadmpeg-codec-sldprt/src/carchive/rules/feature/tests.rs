@@ -6,6 +6,7 @@ mod long_strings;
 mod passed_bytes;
 mod plane_geometry;
 mod point_references;
+mod reference_dimension;
 mod shell;
 mod stated_counts;
 mod surface_extension;

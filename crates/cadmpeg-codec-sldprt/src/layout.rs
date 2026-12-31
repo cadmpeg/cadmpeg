@@ -4971,6 +4971,16 @@ pub(crate) mod reference_dimension_prefix {
     pub(crate) const FRAME_FLAG: usize = 28;
 }
 
+/// Byte offsets for the `reference_dimension_prefix_narrow` record.
+///
+/// Spec §Dimension display objects. Record length 27 B.
+pub(crate) mod reference_dimension_prefix_narrow {
+    /// Offset of `zeros` (`bytes[14]`). Spec §Dimension display objects.
+    pub(crate) const ZEROS: usize = 12;
+    /// Offset of `frame_flag` (`u8`). Spec §Dimension display objects.
+    pub(crate) const FRAME_FLAG: usize = 26;
+}
+
 /// Byte offsets for the `spatial_dim_handle_head` record.
 ///
 /// Spec §Dimension display objects. Record length 18 B.

@@ -5821,6 +5821,21 @@ Parsed by:
 | 12 | 16 | `zeros` | `bytes[16]` | little | spec | sixteen zero bytes at +12 (seventeen at 19000) |
 | 28 | 1 | `frame_flag` | `u8` | little | spec | a frame flag at +28 (+29 at 19000) |
 
+## `reference_dimension_prefix_narrow`
+
+Spec §Dimension display objects · layout: byte offsets · size: 27 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/refdim.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `kind` | `u32` | little | spec | u32 `2` at +0 |
+| 4 | 4 | `first` | `u32` | little | spec | two native u32 words at +4 and +8 |
+| 8 | 4 | `second` | `u32` | little | spec | two native u32 words at +4 and +8 |
+| 12 | 14 | `zeros` | `bytes[14]` | little | spec | fourteen zero bytes stand at +12 |
+| 26 | 1 | `frame_flag` | `u8` | little | spec | the frame flag stands at +26 |
+
 ## `reference_dimension_prefix_extra_zero`
 
 Spec §Dimension display objects · layout: byte offsets · size: 30 B

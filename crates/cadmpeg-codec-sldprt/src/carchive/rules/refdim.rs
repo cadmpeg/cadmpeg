@@ -3,10 +3,12 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::super::reader::{bad, Reader, Res, V};
-use super::feature::{f64s, isclass, objat};
-use super::frame::frame_end;
+use super::feature::{before_named_string, f64s, isclass, objat};
+use super::frame::{frame, frame_end};
+use super::with_flag;
 
 use crate::layout::reference_dimension_prefix as ref_dim_prefix;
+use crate::layout::reference_dimension_prefix_narrow as narrow_prefix;
 
 const REF_DIM_LABEL_LEAD: usize = 20;
 
@@ -20,6 +22,32 @@ const REF_DIM_TAIL: usize = 11;
 const REF_DIM_DIRECTION: usize = 24;
 
 const UNIT_TOLERANCE: f64 = 1e-9;
+
+/// The kind word of a reference dimension that writes its parameter in place.
+const OWN_PARAMETER_KIND: u32 = 1;
+
+const OWN_PARAMETER: &[&str] = &["moLengthParameter_c", "moAngleParameter_c"];
+
+/// The zero bytes between the object identifier and the frame flag of a reference dimension in a
+/// file whose `swVersion` is below 10000.
+const REF_DIM_ZEROS_BEFORE_10000: usize = narrow_prefix::FRAME_FLAG - narrow_prefix::ZEROS;
+
+/// The zero bytes after the u32 `1` of a reference dimension that names no plane entity: a null
+/// pointer and u32 `0`.
+const REF_DIM_NO_ENTITY: usize = 6;
+
+const PLANE_ENTITY: &[&str] = &["moDimPlaneEntTag_c"];
+
+/// `moDimPlaneEntTag_c`: u16 `1`, the face of a dimension of one entity, and u32 `0` from
+/// `swVersion` 10000. The face reference takes in those four bytes below 10000.
+pub(crate) fn plane_entity(r: &mut Reader<'_>) -> Res<V> {
+    r.expect_bytes(&1_u16.to_le_bytes(), "plane entity u16 1")?;
+    let face = r.ptr(Some(&["moCompFace_c"]))?;
+    if !before_named_string(r) {
+        r.expect_zeros(4, "plane entity u32 0")?;
+    }
+    Ok(V::from(face))
+}
 
 /// Whether three f64 at `at` form a unit vector.
 fn unit_vector_at(r: &Reader<'_>, at: usize) -> bool {
@@ -39,15 +67,84 @@ fn unit_vector_at(r: &Reader<'_>, at: usize) -> bool {
     crate::axis_tail::unit_direction_within([*x, *y, *z], UNIT_TOLERANCE).is_some()
 }
 
+/// Whether `dimension` is a reference dimension that writes its parameter in place.
+pub(crate) fn has_own_parameter(dimension: &V) -> bool {
+    matches!(dimension.get("parameter"), V::Ptr(_))
+}
+
+/// A flag byte and, when it is `1`, a unit vector (three f64).
+fn flagged_direction(r: &mut Reader<'_>) -> Res<V> {
+    let at = r.p;
+    match r.u8()? {
+        0 => Ok(V::None),
+        1 if unit_vector_at(r, r.p) => Ok(V::List(f64s(r, 3)?)),
+        _ => Err(bad(format!("reference dimension direction at +{at}"))),
+    }
+}
+
+/// The fields of a reference dimension after its kind when it writes its parameter in place: the
+/// parameter up to the zero byte behind its value, a tolerance pointer, a u32 object identifier,
+/// zero bytes, a frame, a zero byte, a direction and a second direction (each a flag byte and,
+/// when that is `1`, three f64), u32 `1`, and a null pointer with u32 `0` or a plane entity with
+/// u32 `1`.
+fn own_parameter(r: &mut Reader<'_>, kind: u32) -> Res<V> {
+    if kind != OWN_PARAMETER_KIND {
+        return Err(bad(format!("reference dimension kind {kind} at +{}", r.p)));
+    }
+    let parameter = with_flag(
+        r,
+        |st| st.part.value_parameter,
+        |st, value| st.part.value_parameter = value,
+        true,
+        |r| r.ptr(Some(OWN_PARAMETER)),
+    )?;
+    let tolerance = r.ptr(Some(&["moDimTolerance_c"]))?;
+    let id = r.u32()?;
+    let zeros = if before_named_string(r) {
+        REF_DIM_ZEROS_BEFORE_10000
+    } else {
+        REF_DIM_FRAME_FLAG
+    };
+    r.expect_zeros(zeros, "reference dimension zero bytes")?;
+    let placement = frame(r, "reference dimension frame")?;
+    r.expect_zeros(1, "reference dimension u8 0")?;
+    let direction = flagged_direction(r)?;
+    let second = flagged_direction(r)?;
+    r.expect_bytes(&1_u32.to_le_bytes(), "reference dimension u32 1")?;
+    let entity = if isclass(r, r.p, PLANE_ENTITY)? {
+        let entity = r.ptr(Some(PLANE_ENTITY))?;
+        r.expect_bytes(&1_u32.to_le_bytes(), "reference dimension entity u32 1")?;
+        V::from(entity)
+    } else {
+        r.expect_zeros(REF_DIM_NO_ENTITY, "reference dimension null entity")?;
+        V::None
+    };
+    Ok(V::map([
+        ("kind", V::from(kind)),
+        ("parameter", V::from(parameter)),
+        ("tolerance", V::from(tolerance)),
+        ("id", V::from(id)),
+        ("frame", V::List(placement)),
+        ("direction", direction),
+        ("second_direction", second),
+        ("entity", entity),
+    ]))
+}
+
 /// `moRefDim2E_c`: a dimension between two references. Three u32 words
 /// (a kind, an identifier, a type; a u16 identifier and a `moDimTolerance_c` can stand in place of
 /// the second), sixteen bytes, a flag byte, twelve f64
 /// (a rotation and a translation) when the flag is `1` or else three f64,
 /// a scale f64, a zero byte, a direction flag byte, three f64 when that
 /// flag is `1`, and eleven bytes. A byte `1` and a second direction (three f64) can stand in
-/// place of the first of those bytes.
+/// place of the first of those bytes. The sixteen bytes are fourteen below `swVersion` 10000. A
+/// dimension of kind `1` writes its parameter in place of the first u16 of the second word
+/// ([`own_parameter`]).
 pub(crate) fn refdim(r: &mut Reader<'_>) -> Res<V> {
     let kind = r.u32()?;
+    if isclass(r, r.p, OWN_PARAMETER)? {
+        return own_parameter(r, kind);
+    }
     let tol_at =
         r.p.checked_add(2)
             .ok_or_else(|| bad("reference dimension tolerance offset"))?;
@@ -136,9 +233,15 @@ pub(crate) fn refdim(r: &mut Reader<'_>) -> Res<V> {
         r.p.checked_add(*len)
             .is_some_and(|end| end == r.len() || objat(r, end))
     };
-    // The frame flag stands after sixteen or seventeen bytes.
+    // The frame flag stands after sixteen or seventeen bytes, or after fourteen below 10000.
     let near = body_len(REF_DIM_FRAME_FLAG);
-    let len = if near.as_ref().is_some_and(ends_at_object)
+    let early = (before_named_string(r) && r.zeros(r.p, REF_DIM_ZEROS_BEFORE_10000))
+        .then(|| body_len(REF_DIM_ZEROS_BEFORE_10000))
+        .flatten()
+        .filter(ends_at_object);
+    let len = if early.is_some() {
+        early
+    } else if near.as_ref().is_some_and(ends_at_object)
         || r.p
             .checked_add(REF_DIM_FRAME_FLAG)
             .is_none_or(|p| !r.zeros(p, 1))

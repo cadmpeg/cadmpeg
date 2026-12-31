@@ -3259,6 +3259,10 @@ pub(crate) fn compedge(r: &mut Reader<'_>) -> Res<V> {
     };
     if r.zeros(r.p, 62) && tagword(w) {
         r.skip(62);
+    } else if r.st.sk.handle_units() && me.as_deref() == Some("moCompEdge_c") {
+        if let Some(tail) = dimension::edge_entity_tail(r) {
+            r.skip(tail);
+        }
     }
     if me.as_deref() == Some("moCompLoop_c")
         && r.eq(r.p, &LOOP_TAIL)
@@ -3697,6 +3701,11 @@ pub(crate) fn parameter(r: &mut Reader<'_>, integer: bool) -> Res<V> {
         V::from(r.f64()?)
     };
     let name = n.get("name").clone();
+    if r.st.part.value_parameter {
+        r.expect_bytes(&[0], "parameter u8 0")?;
+        record(r, entry.as_ref(), &name, &val, value_at, None);
+        return Ok(V::map([("name", name), ("value", val)]));
+    }
     let featdim = r.st.core.featdim.last().copied().unwrap_or(false);
     if featdim {
         let oid = if r.byte(r.p)? == 0 && at_class_ok(r, r.p, 1, &["moDimTolerance_c"]) {
