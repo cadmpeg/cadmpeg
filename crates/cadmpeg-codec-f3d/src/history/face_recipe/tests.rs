@@ -451,7 +451,7 @@ fn a_sketch_source_that_every_name_selects_is_marked() {
 #[test]
 fn a_sketch_source_whose_search_reaches_the_work_limit_is_counted() {
     use crate::history::sketch_derivations::{resolve_face_source, SketchDerivationCaches};
-    let mut topology = twin_tetrahedra();
+    let mut topology = tetrahedron_topology();
     // Faces around vertex 1 until one edge match there passes the work limit.
     for ordinal in 0..3000 {
         let far = 100 + ordinal;
@@ -463,7 +463,6 @@ fn a_sketch_source_whose_search_reaches_the_work_limit_is_counted() {
         add_two_edge_face(&mut topology, 10_000 + ordinal, edges);
     }
     let mut operand = four_face_bounded_operand();
-    name_twins(&mut operand, |ordinal| vec![100 + ordinal]);
     tag_named_faces(&mut topology, &operand);
 
     let source = resolve_face_source(
