@@ -24,6 +24,7 @@ use cadmpeg_ir::{
 };
 
 use crate::ast::{clean_object_name, FbxDocument, FbxNode, FbxProperty};
+use crate::camera::{self, CameraScene, FbxCameraAttr, MAX_FBX_CAMERAS};
 use crate::detect::{self, FbxProbe};
 use crate::layers::{self, FbxMeshLayers, TriangulatedFace};
 use crate::loss::FbxLossCode;
@@ -31,14 +32,17 @@ use crate::materials::{
     self, FbxMaterial, FbxTexture, FbxVideo, MaterialScene, MaterialTextureLink,
     TessMaterialBinding, MAX_FBX_MATERIALS, MAX_FBX_TEXTURES, MAX_FBX_VIDEOS,
 };
+use crate::metadata::{
+    self, find_fbx_property, find_i32_property, find_vec3_property, GlobalSettingsInfo, HeaderInfo,
+};
 use crate::nurbs::{self, FbxNurbsGeometry, NurbsEmitEnv};
+use crate::subdiv::{self, FbxSubDiv};
+use crate::trim_nurbs::{self, FbxTrimBoundary, FbxTrimNurbsSurface};
+use crate::xform;
 use crate::{ascii, binary};
 
-/// Default FBX `UnitScaleFactor` in centimeters (1 FBX unit = 1 cm = 10 mm).
-const DEFAULT_UNIT_SCALE_CM: f64 = 1.0;
-
 /// Centimeters to millimeters conversion factor.
-const CM_TO_MM: f64 = 10.0;
+const CM_TO_MM: f64 = cadmpeg_ir::design::units::UnitSymbol::Cm.canonical().0;
 
 /// Maximum top-level container entries reported by `inspect`.
 // resource-cap: MAX_INSPECT_ENTRIES = 2
@@ -55,35 +59,6 @@ const MAX_SCENE_MODELS: usize = 65_536;
 /// Maximum geometries lowered into CADIR tessellations.
 // resource-cap: MAX_SCENE_GEOMETRIES = 2
 const MAX_SCENE_GEOMETRIES: usize = 65_536;
-
-#[derive(Debug, Default)]
-struct HeaderInfo {
-    header_version: Option<i64>,
-    fbx_version: Option<i64>,
-    creator: Option<String>,
-    creation_time: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy)]
-struct GlobalSettingsInfo {
-    unit_scale_cm: f64,
-    unit_scale_invalid: bool,
-    up_axis: (i32, i32),
-    front_axis: (i32, i32),
-    coord_axis: (i32, i32),
-}
-
-impl Default for GlobalSettingsInfo {
-    fn default() -> Self {
-        Self {
-            unit_scale_cm: DEFAULT_UNIT_SCALE_CM,
-            unit_scale_invalid: false,
-            up_axis: (1, 1),
-            front_axis: (2, 1),
-            coord_axis: (0, 1),
-        }
-    }
-}
 
 struct FbxGeometryMesh {
     fbx_id: i64,
@@ -127,6 +102,10 @@ struct FbxScene {
     globals: GlobalSettingsInfo,
     geometries: Vec<FbxGeometryMesh>,
     nurbs: Vec<FbxNurbsGeometry>,
+    trim_surfaces: Vec<FbxTrimNurbsSurface>,
+    trim_boundaries: Vec<FbxTrimBoundary>,
+    subdivs: Vec<FbxSubDiv>,
+    cameras: Vec<FbxCameraAttr>,
     materials: Vec<FbxMaterial>,
     textures: Vec<FbxTexture>,
     videos: Vec<FbxVideo>,
@@ -158,11 +137,11 @@ pub(crate) fn classify(
     root: View<'_>,
 ) -> Result<DialectLayers, CodecError> {
     let doc = parse_document(ctx, root, true)?;
-    let header = extract_header(&doc);
-    let globals = extract_global_settings(&doc);
+    let header = metadata::extract_header(&doc);
+    let globals = metadata::extract_global_settings(&doc);
     Ok(doc
         .dialect
-        .layers(declared_entries(&doc, &header, &globals)))
+        .layers(metadata::declared_entries(&doc, &header, &globals)))
 }
 
 pub(crate) fn inspect(
@@ -170,9 +149,9 @@ pub(crate) fn inspect(
     root: View<'_>,
 ) -> Result<ContainerSummary, CodecError> {
     let doc = parse_document(ctx, root, true)?;
-    let header = extract_header(&doc);
-    let globals = extract_global_settings(&doc);
-    let declared = declared_entries(&doc, &header, &globals);
+    let header = metadata::extract_header(&doc);
+    let globals = metadata::extract_global_settings(&doc);
+    let declared = metadata::declared_entries(&doc, &header, &globals);
 
     let mut entries = Vec::new();
     for node in doc.nodes.iter().take(MAX_INSPECT_ENTRIES) {
@@ -248,13 +227,22 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         );
     }
 
-    let attributes = build_attributes(&doc, &scene);
-    let declared = declared_entries(&doc, &scene.header, &scene.globals);
+    let attributes = metadata::build_attributes(
+        &doc,
+        &scene.header,
+        &scene.globals,
+        scene.geometries.len(),
+        scene.models.len(),
+    );
+    let declared = metadata::declared_entries(&doc, &scene.header, &scene.globals);
     let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), false));
     let mut ir = CadIr::empty();
 
     let has_model_content = !scene.geometries.is_empty()
         || !scene.nurbs.is_empty()
+        || !scene.trim_surfaces.is_empty()
+        || !scene.subdivs.is_empty()
+        || !scene.cameras.is_empty()
         || !scene.models.is_empty()
         || !scene.materials.is_empty()
         || !scene.textures.is_empty()
@@ -285,266 +273,6 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     })
 }
 
-fn declared_entries(
-    doc: &FbxDocument,
-    header: &HeaderInfo,
-    globals: &GlobalSettingsInfo,
-) -> Vec<(NonBlankString, String)> {
-    let mut out = Vec::new();
-    out.push((
-        cadmpeg_core::nonblank_const!("encoding"),
-        doc.dialect.label().to_owned(),
-    ));
-    if let Some(version) = header
-        .fbx_version
-        .or_else(|| doc.binary_version.map(i64::from))
-    {
-        out.push((
-            cadmpeg_core::nonblank_const!("version"),
-            version.to_string(),
-        ));
-    }
-    if let Some(creator) = &header.creator {
-        if !creator.trim().is_empty() {
-            out.push((cadmpeg_core::nonblank_const!("creator"), creator.clone()));
-        }
-    }
-    out.push((
-        cadmpeg_core::nonblank_const!("unit_scale_cm"),
-        format!("{}", globals.unit_scale_cm),
-    ));
-    out
-}
-
-fn build_attributes(doc: &FbxDocument, scene: &FbxScene) -> BTreeMap<NonBlankString, String> {
-    let mut attrs = BTreeMap::new();
-    attrs.insert(
-        cadmpeg_core::nonblank_const!("fbx.encoding"),
-        doc.dialect.label().to_owned(),
-    );
-    if let Some(ver) = doc.binary_version {
-        attrs.insert(
-            cadmpeg_core::nonblank_const!("fbx.binary_version"),
-            ver.to_string(),
-        );
-    }
-    if let Some(ver) = scene
-        .header
-        .fbx_version
-        .or_else(|| doc.binary_version.map(i64::from))
-    {
-        attrs.insert(
-            cadmpeg_core::nonblank_const!("fbx.version"),
-            ver.to_string(),
-        );
-    }
-    if let Some(hv) = scene.header.header_version {
-        attrs.insert(
-            cadmpeg_core::nonblank_const!("fbx.header_version"),
-            hv.to_string(),
-        );
-    }
-    if let Some(creator) = &scene.header.creator {
-        if !creator.trim().is_empty() {
-            attrs.insert(
-                cadmpeg_core::nonblank_const!("fbx.creator"),
-                creator.clone(),
-            );
-        }
-    }
-    if let Some(ts) = &scene.header.creation_time {
-        attrs.insert(
-            cadmpeg_core::nonblank_const!("fbx.creation_time"),
-            ts.clone(),
-        );
-    }
-    attrs.insert(
-        cadmpeg_core::nonblank_const!("fbx.unit_scale_factor_cm"),
-        format!("{}", scene.globals.unit_scale_cm),
-    );
-    attrs.insert(
-        cadmpeg_core::nonblank_const!("fbx.up_axis"),
-        format_axis(scene.globals.up_axis),
-    );
-    attrs.insert(
-        cadmpeg_core::nonblank_const!("fbx.front_axis"),
-        format_axis(scene.globals.front_axis),
-    );
-    attrs.insert(
-        cadmpeg_core::nonblank_const!("fbx.coord_axis"),
-        format_axis(scene.globals.coord_axis),
-    );
-    attrs.insert(
-        cadmpeg_core::nonblank_const!("fbx.node_count"),
-        doc.total_node_count.to_string(),
-    );
-    attrs.insert(
-        cadmpeg_core::nonblank_const!("fbx.geometry_count"),
-        scene.geometries.len().to_string(),
-    );
-    attrs.insert(
-        cadmpeg_core::nonblank_const!("fbx.model_count"),
-        scene.models.len().to_string(),
-    );
-    let (raw_bytes, array_elements) = accumulate_payload_stats(&doc.nodes);
-    if raw_bytes > 0 {
-        attrs.insert(
-            cadmpeg_core::nonblank_const!("fbx.raw_payload_bytes"),
-            raw_bytes.to_string(),
-        );
-    }
-    if array_elements > 0 {
-        attrs.insert(
-            cadmpeg_core::nonblank_const!("fbx.array_element_count"),
-            array_elements.to_string(),
-        );
-    }
-    attrs
-}
-
-fn accumulate_payload_stats(nodes: &[FbxNode]) -> (u64, u64) {
-    let mut raw_bytes = 0_u64;
-    let mut array_elements = 0_u64;
-    let mut stack: Vec<&FbxNode> = nodes.iter().collect();
-    while let Some(node) = stack.pop() {
-        for prop in &node.properties {
-            if let Some(len) = prop.raw_len() {
-                if let Some(next) = raw_bytes.checked_add(u64_from_index(len)) {
-                    raw_bytes = next;
-                }
-            }
-            if let Some(count) = prop.array_len() {
-                if let Some(next) = array_elements.checked_add(u64_from_index(count)) {
-                    array_elements = next;
-                }
-            }
-        }
-        stack.extend(node.children.iter());
-    }
-    (raw_bytes, array_elements)
-}
-
-fn format_axis((axis, sign): (i32, i32)) -> String {
-    let prefix = if sign < 0 { '-' } else { '+' };
-    let letter = match axis {
-        0 => 'X',
-        1 => 'Y',
-        2 => 'Z',
-        _ => '?',
-    };
-    format!("{prefix}{letter}")
-}
-
-fn extract_header(doc: &FbxDocument) -> HeaderInfo {
-    let mut info = HeaderInfo::default();
-    let Some(hdr) = doc.nodes.iter().find(|n| n.name == "FBXHeaderExtension") else {
-        return info;
-    };
-    if let Some(node) = hdr.child("FBXHeaderVersion") {
-        info.header_version = node.properties.first().and_then(FbxProperty::as_i64);
-    }
-    if let Some(node) = hdr.child("FBXVersion") {
-        info.fbx_version = node.properties.first().and_then(FbxProperty::as_i64);
-    }
-    if let Some(node) = hdr.child("Creator") {
-        info.creator = node
-            .properties
-            .first()
-            .and_then(FbxProperty::as_str)
-            .map(|s| s.trim().to_owned())
-            .filter(|s| !s.is_empty());
-    }
-    if let Some(ts) = hdr.child("CreationTimeStamp") {
-        let field = |name: &str| {
-            ts.child(name)
-                .and_then(|n| n.properties.first())
-                .and_then(FbxProperty::as_i64)
-        };
-        if let (Some(y), Some(mo), Some(d)) = (field("Year"), field("Month"), field("Day")) {
-            let h = field("Hour").unwrap_or(0);
-            let mi = field("Minute").unwrap_or(0);
-            let s = field("Second").unwrap_or(0);
-            info.creation_time = Some(format!("{y:04}-{mo:02}-{d:02}T{h:02}:{mi:02}:{s:02}"));
-        }
-    }
-    info
-}
-
-fn find_fbx_property<'a>(node: &'a FbxNode, target_name: &str) -> Option<&'a [FbxProperty]> {
-    if let Some(p70) = node.child("Properties70") {
-        for p in p70.children_named("P") {
-            if p.properties.first().and_then(FbxProperty::as_str) == Some(target_name)
-                && p.properties.len() > 4
-            {
-                return Some(&p.properties[4..]);
-            }
-        }
-    }
-    if let Some(p60) = node.child("Properties60") {
-        for p in p60.children_named("Property") {
-            if p.properties.first().and_then(FbxProperty::as_str) == Some(target_name)
-                && p.properties.len() > 3
-            {
-                return Some(&p.properties[3..]);
-            }
-        }
-    }
-    None
-}
-
-fn find_vec3_property(node: &FbxNode, target_name: &str) -> Option<[f64; 3]> {
-    let vals = find_fbx_property(node, target_name)?;
-    if vals.len() < 3 {
-        return None;
-    }
-    Some([vals[0].as_f64()?, vals[1].as_f64()?, vals[2].as_f64()?])
-}
-
-fn find_i32_property(node: &FbxNode, target_name: &str) -> Option<i32> {
-    let vals = find_fbx_property(node, target_name)?;
-    vals.first()
-        .and_then(FbxProperty::as_i64)
-        .and_then(|v| i32::try_from(v).ok())
-}
-
-fn find_f64_property(node: &FbxNode, target_name: &str) -> Option<f64> {
-    let vals = find_fbx_property(node, target_name)?;
-    vals.first().and_then(FbxProperty::as_f64)
-}
-
-fn extract_global_settings(doc: &FbxDocument) -> GlobalSettingsInfo {
-    let mut info = GlobalSettingsInfo::default();
-    let Some(gs) = doc.nodes.iter().find(|n| n.name == "GlobalSettings") else {
-        return info;
-    };
-    if let Some(scale) = find_f64_property(gs, "UnitScaleFactor") {
-        if scale.is_finite() && scale > 0.0 {
-            info.unit_scale_cm = scale;
-        } else {
-            info.unit_scale_invalid = true;
-        }
-    }
-    if let Some(axis) = find_i32_property(gs, "UpAxis") {
-        info.up_axis.0 = axis;
-    }
-    if let Some(sign) = find_i32_property(gs, "UpAxisSign") {
-        info.up_axis.1 = sign;
-    }
-    if let Some(axis) = find_i32_property(gs, "FrontAxis") {
-        info.front_axis.0 = axis;
-    }
-    if let Some(sign) = find_i32_property(gs, "FrontAxisSign") {
-        info.front_axis.1 = sign;
-    }
-    if let Some(axis) = find_i32_property(gs, "CoordAxis") {
-        info.coord_axis.0 = axis;
-    }
-    if let Some(sign) = find_i32_property(gs, "CoordAxisSign") {
-        info.coord_axis.1 = sign;
-    }
-    info
-}
-
 fn bump_inventory(counter: &mut usize, delta: usize, scan_capped: &mut bool) {
     match counter.checked_add(delta) {
         Some(next) => *counter = next,
@@ -553,10 +281,14 @@ fn bump_inventory(counter: &mut usize, delta: usize, scan_capped: &mut bool) {
 }
 
 fn extract_scene(doc: &FbxDocument, losses: &mut Vec<LossNote>) -> FbxScene {
-    let header = extract_header(doc);
-    let globals = extract_global_settings(doc);
+    let header = metadata::extract_header(doc);
+    let globals = metadata::extract_global_settings(doc);
     let mut geometries = Vec::new();
     let mut nurbs = Vec::new();
+    let mut trim_surfaces = Vec::new();
+    let mut trim_boundaries = Vec::new();
+    let mut subdivs = Vec::new();
+    let mut cameras = Vec::new();
     let mut materials = Vec::new();
     let mut textures = Vec::new();
     let mut videos = Vec::new();
@@ -615,10 +347,31 @@ fn extract_scene(doc: &FbxDocument, losses: &mut Vec<LossNote>) -> FbxScene {
                         }
                         continue;
                     }
-                    if matches!(
-                        subclass_lower.as_str(),
-                        "nurbs" | "subdiv" | "patch" | "trimnurbssurface" | "boundary"
-                    ) {
+                    if subclass_lower == "trimnurbssurface" {
+                        if trim_surfaces.len() >= MAX_SCENE_GEOMETRIES {
+                            scan_capped = true;
+                            continue;
+                        }
+                        trim_surfaces.push(trim_nurbs::parse_trim_nurbs_surface(obj, fbx_id, name));
+                        continue;
+                    }
+                    if subclass_lower == "boundary" {
+                        if trim_boundaries.len() >= MAX_SCENE_GEOMETRIES {
+                            scan_capped = true;
+                            continue;
+                        }
+                        trim_boundaries.push(trim_nurbs::parse_trim_boundary(fbx_id));
+                        continue;
+                    }
+                    if subclass_lower == "subdiv" {
+                        if subdivs.len() >= MAX_SCENE_GEOMETRIES {
+                            scan_capped = true;
+                            continue;
+                        }
+                        subdivs.push(subdiv::parse_subdiv(obj, fbx_id, name, find_fbx_property));
+                        continue;
+                    }
+                    if matches!(subclass_lower.as_str(), "nurbs" | "patch") {
                         bump_inventory(&mut inventory.nurbs_subd, 1, &mut scan_capped);
                         continue;
                     }
@@ -650,7 +403,7 @@ fn extract_scene(doc: &FbxDocument, losses: &mut Vec<LossNote>) -> FbxScene {
                         v6_name_to_id.insert(raw_name.to_owned(), fbx_id);
                     }
                     let subclass_lower = subclass.to_ascii_lowercase();
-                    if matches!(subclass_lower.as_str(), "light" | "camera") {
+                    if subclass_lower == "light" {
                         bump_inventory(&mut inventory.light_camera, 1, &mut scan_capped);
                         continue;
                     }
@@ -796,17 +549,30 @@ fn extract_scene(doc: &FbxDocument, losses: &mut Vec<LossNote>) -> FbxScene {
                     bump_inventory(&mut inventory.animation, 1, &mut scan_capped);
                 }
                 "NodeAttribute" => {
-                    let subclass = obj
-                        .properties
-                        .get(2)
-                        .and_then(FbxProperty::as_str)
-                        .unwrap_or("")
-                        .to_ascii_lowercase();
-                    if matches!(subclass.as_str(), "light" | "camera") {
+                    let Some((fbx_id, name, subclass)) =
+                        parse_object_header(obj, &mut next_synthetic_id)
+                    else {
+                        scan_capped = true;
+                        continue;
+                    };
+                    let subclass_lower = subclass.to_ascii_lowercase();
+                    if subclass_lower == "camera" {
+                        if cameras.len() >= MAX_FBX_CAMERAS {
+                            scan_capped = true;
+                            bump_inventory(&mut inventory.light_camera, 1, &mut scan_capped);
+                            continue;
+                        }
+                        cameras.push(camera::extract_camera_attr(
+                            obj,
+                            fbx_id,
+                            name,
+                            find_fbx_property,
+                        ));
+                    } else if subclass_lower == "light" {
                         bump_inventory(&mut inventory.light_camera, 1, &mut scan_capped);
-                    } else if matches!(subclass.as_str(), "limbnode" | "limb" | "skeleton") {
+                    } else if matches!(subclass_lower.as_str(), "limbnode" | "limb" | "skeleton") {
                         bump_inventory(&mut inventory.deformer, 1, &mut scan_capped);
-                    } else if subclass.contains("nurbs") {
+                    } else if subclass_lower.contains("nurbs") {
                         bump_inventory(&mut inventory.nurbs_subd, 1, &mut scan_capped);
                     }
                 }
@@ -860,6 +626,10 @@ fn extract_scene(doc: &FbxDocument, losses: &mut Vec<LossNote>) -> FbxScene {
         globals,
         geometries,
         nurbs,
+        trim_surfaces,
+        trim_boundaries,
+        subdivs,
+        cameras,
         materials,
         textures,
         videos,
@@ -989,6 +759,10 @@ fn lower_scene(
     if scene.models.is_empty()
         && scene.geometries.is_empty()
         && scene.nurbs.is_empty()
+        && scene.trim_surfaces.is_empty()
+        && scene.trim_boundaries.is_empty()
+        && scene.subdivs.is_empty()
+        && scene.cameras.is_empty()
         && scene.materials.is_empty()
         && scene.textures.is_empty()
         && scene.videos.is_empty()
@@ -1047,10 +821,29 @@ fn lower_scene(
     if scene.models.is_empty()
         && scene.geometries.is_empty()
         && scene.nurbs.is_empty()
+        && scene.trim_surfaces.is_empty()
+        && scene.trim_boundaries.is_empty()
+        && scene.subdivs.is_empty()
+        && scene.cameras.is_empty()
         && ir.model.appearances.is_empty()
         && ir.model.assets.is_empty()
     {
         return Ok(());
+    }
+
+    // Resolve TrimNurbsSurface assemblies and record consumed standalone NURBS IDs.
+    let trim_resolution = trim_nurbs::resolve_trim_surfaces(
+        &scene.trim_surfaces,
+        &scene.trim_boundaries,
+        &scene.nurbs,
+        &scene.oo_connections,
+        losses,
+    );
+    if trim_resolution.failed_count > 0 && scene.trim_surfaces.is_empty() {
+        losses.push(FbxLossCode::NurbsSubdNotTransferred.note(format!(
+            "FBX scene contains {} unattached Boundary geometry object(s)",
+            trim_resolution.failed_count
+        )));
     }
 
     let root_id = ProductDefinitionId::mint("fbx:model:product#root")
@@ -1067,16 +860,40 @@ fn lower_scene(
     for (idx, geom) in scene.geometries.iter().enumerate() {
         geom_by_id.entry(geom.fbx_id).or_insert(idx);
     }
+    let mut subdiv_by_id: BTreeMap<i64, usize> = BTreeMap::new();
+    for (idx, sd) in scene.subdivs.iter().enumerate() {
+        subdiv_by_id.entry(sd.fbx_id).or_insert(idx);
+    }
     let mut nurbs_by_id: BTreeMap<i64, usize> = BTreeMap::new();
     for (idx, item) in scene.nurbs.iter().enumerate() {
         nurbs_by_id.entry(item.fbx_id()).or_insert(idx);
     }
+    let trim_ids: BTreeSet<i64> = trim_resolution
+        .resolved
+        .iter()
+        .map(|r| r.trim.fbx_id)
+        .collect();
+    let cam_attr_ids: BTreeSet<i64> = scene.cameras.iter().map(|c| c.fbx_id).collect();
+
+    // Map SubDiv -> connected base Mesh geometry IDs and mark consumed meshes.
+    let mut subdiv_base_geom: BTreeMap<i64, i64> = BTreeMap::new();
+    let mut consumed_geom_ids: BTreeSet<i64> = BTreeSet::new();
+    for &(child_id, parent_id) in &scene.oo_connections {
+        if geom_by_id.contains_key(&child_id) && subdiv_by_id.contains_key(&parent_id) {
+            subdiv_base_geom.entry(parent_id).or_insert(child_id);
+            consumed_geom_ids.insert(child_id);
+        }
+    }
 
     // Resolve OO connections:
-    // - Geometry / NURBS -> Model(s)
+    // - Geometry / SubDiv / NURBS / TrimNurbsSurface -> Model(s)
+    // - Camera NodeAttribute -> Camera Model
     // - Model -> Parent Model(s) (or Root = 0)
     let mut geom_to_models: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
+    let mut subdiv_to_models: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
     let mut nurbs_to_models: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
+    let mut trim_to_models: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
+    let mut attr_to_model: BTreeMap<i64, i64> = BTreeMap::new();
     let mut model_parents: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
     let mut model_has_children: BTreeSet<i64> = BTreeSet::new();
     let mut model_has_geom: BTreeSet<i64> = BTreeSet::new();
@@ -1088,12 +905,26 @@ fn lower_scene(
                 owners.push(parent_id);
             }
             model_has_geom.insert(parent_id);
+        } else if subdiv_by_id.contains_key(&child_id) && model_by_id.contains_key(&parent_id) {
+            let owners = subdiv_to_models.entry(child_id).or_default();
+            if !owners.contains(&parent_id) {
+                owners.push(parent_id);
+            }
+            model_has_geom.insert(parent_id);
         } else if nurbs_by_id.contains_key(&child_id) && model_by_id.contains_key(&parent_id) {
             let owners = nurbs_to_models.entry(child_id).or_default();
             if !owners.contains(&parent_id) {
                 owners.push(parent_id);
             }
             model_has_geom.insert(parent_id);
+        } else if trim_ids.contains(&child_id) && model_by_id.contains_key(&parent_id) {
+            let owners = trim_to_models.entry(child_id).or_default();
+            if !owners.contains(&parent_id) {
+                owners.push(parent_id);
+            }
+            model_has_geom.insert(parent_id);
+        } else if cam_attr_ids.contains(&child_id) && model_by_id.contains_key(&parent_id) {
+            attr_to_model.entry(child_id).or_insert(parent_id);
         } else if model_by_id.contains_key(&child_id)
             && (parent_id == 0 || model_by_id.contains_key(&parent_id))
         {
@@ -1107,12 +938,24 @@ fn lower_scene(
         }
     }
 
-    // Create ProductDefinitions for each Model node.
+    // Track pure camera models so they supply transforms without emitting empty parts.
+    let pure_camera_models: BTreeSet<i64> = scene
+        .models
+        .iter()
+        .filter(|m| {
+            m.subclass.eq_ignore_ascii_case("camera")
+                && !model_has_geom.contains(&m.fbx_id)
+                && !model_has_children.contains(&m.fbx_id)
+        })
+        .map(|m| m.fbx_id)
+        .collect();
+
+    // Create ProductDefinitions for each non-camera Model node.
     let mut model_def_ids: BTreeMap<i64, ProductDefinitionId> = BTreeMap::new();
     let mut child_defs: BTreeMap<ProductDefinitionId, ProductDefinition> = BTreeMap::new();
 
     for (idx, model) in scene.models.iter().enumerate() {
-        if model_def_ids.contains_key(&model.fbx_id) {
+        if model_def_ids.contains_key(&model.fbx_id) || pure_camera_models.contains(&model.fbx_id) {
             continue;
         }
         let def_id = ProductDefinitionId::mint(format!("fbx:model:product#model-{idx}"))
@@ -1134,19 +977,47 @@ fn lower_scene(
         child_defs.insert(def_id, def);
     }
 
+    // Record local transform rows for all models (including cameras) for world composition.
+    let mut model_local_rows: BTreeMap<i64, [[f64; 4]; 3]> = BTreeMap::new();
+    let mut model_first_parent: BTreeMap<i64, i64> = BTreeMap::new();
+    let mut model_names: BTreeMap<i64, String> = BTreeMap::new();
+
     // Create Occurrences for Model -> Parent links with cycle protection.
     let mut parent_edges: BTreeSet<(i64, i64)> = BTreeSet::new();
     let mut occ_counter: usize = 0;
 
     for model in &scene.models {
-        let Some(child_def_id) = model_def_ids.get(&model.fbx_id).cloned() else {
-            continue;
-        };
-        let transform = build_model_transform(model, scale_to_mm, losses);
+        model_names.insert(model.fbx_id, model.name.clone());
+        let rows = build_model_transform_rows(model, scale_to_mm, losses);
+        model_local_rows.insert(
+            model.fbx_id,
+            rows.unwrap_or([
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+            ]),
+        );
         let parents = model_parents
             .get(&model.fbx_id)
             .filter(|list| !list.is_empty())
             .map_or_else(|| vec![0_i64], Clone::clone);
+        if let Some(&p) = parents.first() {
+            model_first_parent.insert(model.fbx_id, p);
+        }
+
+        let Some(child_def_id) = model_def_ids.get(&model.fbx_id).cloned() else {
+            continue;
+        };
+        let transform = rows.and_then(|m| match Transform::affine(m) {
+            Some(t) => Some(t),
+            None => {
+                losses.push(FbxLossCode::TransformInvalid.note(format!(
+                    "FBX Model `{}` (id {}) produced a non-finite local transform",
+                    model.name, model.fbx_id
+                )));
+                None
+            }
+        });
 
         for parent_fbx_id in parents {
             let parent_def_id = if parent_fbx_id == 0 {
@@ -1185,8 +1056,12 @@ fn lower_scene(
         }
     }
 
-    // Lower each Geometry mesh into a validated CADIR Tessellation.
+    // Lower each unconsumed Geometry mesh into a validated CADIR Tessellation.
+    let mut next_tess_idx = scene.geometries.len();
     for (geom_idx, geom) in scene.geometries.iter().enumerate() {
+        if consumed_geom_ids.contains(&geom.fbx_id) {
+            continue;
+        }
         let owners = geom_to_models
             .get(&geom.fbx_id)
             .map_or([].as_slice(), Vec::as_slice);
@@ -1264,6 +1139,7 @@ fn lower_scene(
             scale_to_mm,
             geom_offset_rows: baked_geom_offset.as_ref(),
             owner_def_id: &owner_def_id,
+            smooth_normals: false,
         };
         let slot_groups = emit_geometry_tessellation(ctx, geom, &emit_env, ir, losses)?;
         if let Some(tess_id) = slot_groups.0 {
@@ -1278,8 +1154,109 @@ fn lower_scene(
         }
     }
 
-    // Lower each exact NurbsCurve / NurbsSurface into a validated CADIR Body.
+    // Lower each SubDiv mesh via bounded Catmull-Clark subdivision into a smooth Tessellation.
+    for sd in &scene.subdivs {
+        let (base_verts, base_indices, base_layers, base_owners) = if let (Some(v), Some(idx)) =
+            (&sd.inline_vertices, &sd.inline_polygon_vertex_indices)
+        {
+            (
+                v.as_slice(),
+                idx.as_slice(),
+                &sd.inline_layers,
+                [].as_slice(),
+            )
+        } else if let Some(base_geom_id) = subdiv_base_geom.get(&sd.fbx_id) {
+            let Some(&g_idx) = geom_by_id.get(base_geom_id) else {
+                losses.push(FbxLossCode::NurbsSubdNotTransferred.note(format!(
+                    "FBX SubDiv `{}` (id {}) references missing base mesh",
+                    sd.name, sd.fbx_id
+                )));
+                continue;
+            };
+            let base_geom = &scene.geometries[g_idx];
+            let owners = geom_to_models
+                .get(&base_geom.fbx_id)
+                .map_or([].as_slice(), Vec::as_slice);
+            (
+                base_geom.vertices.as_slice(),
+                base_geom.polygon_vertex_indices.as_slice(),
+                &base_geom.layers,
+                owners,
+            )
+        } else {
+            losses.push(FbxLossCode::NurbsSubdNotTransferred.note(format!(
+                "FBX SubDiv `{}` (id {}) has neither inline cage nor connected base mesh",
+                sd.name, sd.fbx_id
+            )));
+            continue;
+        };
+
+        let Some(result) =
+            subdiv::evaluate_subdiv(sd, base_verts, base_indices, base_layers, losses)
+        else {
+            losses.push(FbxLossCode::NurbsSubdNotTransferred.note(format!(
+                "FBX SubDiv `{}` (id {}) failed control cage subdivision",
+                sd.name, sd.fbx_id
+            )));
+            continue;
+        };
+
+        let owners = subdiv_to_models
+            .get(&sd.fbx_id)
+            .map_or(base_owners, Vec::as_slice);
+        let (owner_def_id, baked_geom_offset, bound_materials) = match owners.first() {
+            Some(mid) => (
+                model_def_ids
+                    .get(mid)
+                    .cloned()
+                    .unwrap_or_else(|| root_id.clone()),
+                model_by_id
+                    .get(mid)
+                    .and_then(|&idx| scene.models.get(idx))
+                    .and_then(|m| build_geometric_offset_rows(m, scale_to_mm)),
+                model_materials
+                    .get(mid)
+                    .map_or([].as_slice(), Vec::as_slice),
+            ),
+            None => (root_id.clone(), None, [].as_slice()),
+        };
+
+        let synth_mesh = FbxGeometryMesh {
+            fbx_id: sd.fbx_id,
+            name: sd.name.clone(),
+            vertices: result.vertices,
+            polygon_vertex_indices: result.polygon_vertex_indices,
+            layers: result.layers,
+        };
+        let geom_idx = next_tess_idx;
+        next_tess_idx = next_tess_idx
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("FBX tessellation counter overflowed"))?;
+        let emit_env = MeshEmitEnv {
+            geom_idx,
+            scale_to_mm,
+            geom_offset_rows: baked_geom_offset.as_ref(),
+            owner_def_id: &owner_def_id,
+            smooth_normals: sd.display_levels > 0,
+        };
+        let slot_groups = emit_geometry_tessellation(ctx, &synth_mesh, &emit_env, ir, losses)?;
+        if let Some(tess_id) = slot_groups.0 {
+            let binding = TessMaterialBinding {
+                tess_id: &tess_id,
+                geom_idx,
+                model_material_ids: bound_materials,
+                mat_to_appearance: &mat_to_appearance,
+                slot_to_group_name: slot_groups.1.as_ref(),
+            };
+            materials::bind_materials_to_tessellation(ctx, &binding, ir)?;
+        }
+    }
+
+    // Lower each unconsumed exact NurbsCurve / NurbsSurface into a validated CADIR Body.
     for (nurbs_idx, item) in scene.nurbs.iter().enumerate() {
+        if trim_resolution.consumed_nurbs_ids.contains(&item.fbx_id()) {
+            continue;
+        }
         let owners = nurbs_to_models
             .get(&item.fbx_id())
             .map_or([].as_slice(), Vec::as_slice);
@@ -1357,6 +1334,72 @@ fn lower_scene(
         nurbs::emit_nurbs_body(ctx, item, &nurbs_env, owner_def, ir, losses)?;
     }
 
+    // Lower each resolved TrimNurbsSurface into a trimmed CADIR sheet Body.
+    for (trim_idx, resolved) in trim_resolution.resolved.iter().enumerate() {
+        let owners = trim_to_models
+            .get(&resolved.trim.fbx_id)
+            .map_or([].as_slice(), Vec::as_slice);
+        let (owner_def_id, baked_geom_offset) = match owners.first() {
+            Some(mid) => (
+                model_def_ids
+                    .get(mid)
+                    .cloned()
+                    .unwrap_or_else(|| root_id.clone()),
+                model_by_id
+                    .get(mid)
+                    .and_then(|&idx| scene.models.get(idx))
+                    .and_then(|m| build_geometric_offset_rows(m, scale_to_mm)),
+            ),
+            None => (root_id.clone(), None),
+        };
+        let owner_def = if owner_def_id == root_id {
+            &mut root_def
+        } else if let Some(def) = child_defs.get_mut(&owner_def_id) {
+            def
+        } else {
+            &mut root_def
+        };
+        let env = NurbsEmitEnv {
+            nurbs_idx: trim_idx,
+            scale_to_mm,
+            geom_offset_rows: baked_geom_offset.as_ref(),
+        };
+        trim_nurbs::emit_trim_surface_body(
+            ctx,
+            resolved,
+            &scene.nurbs[resolved.surface_idx],
+            &env,
+            owner_def,
+            ir,
+            losses,
+        )?;
+    }
+
+    // Lower Camera NodeAttributes into CADIR SavedView records with world transforms.
+    if !scene.cameras.is_empty() {
+        let world_rows = camera::compose_world_transforms(&model_local_rows, &model_first_parent);
+        let mut camera_look_at_target: BTreeMap<i64, i64> = BTreeMap::new();
+        for (child_id, parent_id, prop_name) in &scene.op_connections {
+            let prop_lower = prop_name.to_ascii_lowercase();
+            if model_by_id.contains_key(child_id)
+                && model_by_id.contains_key(parent_id)
+                && prop_lower.contains("lookat")
+            {
+                camera_look_at_target.entry(*parent_id).or_insert(*child_id);
+            }
+        }
+        let cam_scene = CameraScene {
+            cameras: &scene.cameras,
+            model_world_rows: &world_rows,
+            model_names: &model_names,
+            attr_to_model: &attr_to_model,
+            camera_look_at_target: &camera_look_at_target,
+            scale_to_mm,
+            root_def_id: &root_id,
+        };
+        camera::lower_cameras(ctx, &cam_scene, ir, losses)?;
+    }
+
     ctx.charge_entities(1, "FBX root product definition")?;
     ir.model.product_definitions.push(root_def);
     for (_, def) in child_defs {
@@ -1374,6 +1417,7 @@ struct MeshEmitEnv<'a> {
     scale_to_mm: f64,
     geom_offset_rows: Option<&'a [[f64; 4]; 3]>,
     owner_def_id: &'a ProductDefinitionId,
+    smooth_normals: bool,
 }
 
 fn emit_geometry_tessellation(
@@ -1460,15 +1504,19 @@ fn emit_geometry_tessellation(
             [m[1][0], m[1][1], m[1][2]],
             [m[2][0], m[2][1], m[2][2]],
         ];
-        inverse3(&lin).map(|inv| transpose3(&inv))
+        xform::inverse3(&lin).map(|inv| xform::transpose3(&inv))
     });
 
-    let mesh = layers::build_tessellation_mesh(
-        vertices,
-        &faces,
-        geom.layers.normal.as_ref(),
-        normal_inv_t.as_ref(),
-    );
+    let mesh = if env.smooth_normals && geom.layers.normal.is_none() {
+        subdiv::build_smooth_tessellation_mesh(vertices, &faces)
+    } else {
+        layers::build_tessellation_mesh(
+            vertices,
+            &faces,
+            geom.layers.normal.as_ref(),
+            normal_inv_t.as_ref(),
+        )
+    };
     let vertex_count = mesh.vertex_count();
 
     let mut tessellation = match Tessellation::from_parts(tess_id.clone(), mesh, Vec::new()) {
@@ -1494,9 +1542,10 @@ fn emit_geometry_tessellation(
         }
     };
 
-    if let Some(layer_uv) = geom.layers.uv0.as_ref() {
-        if let Some(uv0) = layers::build_uv0_coordinates(layer_uv, vertex_count, &faces) {
-            if let Ok(updated) = tessellation.clone().with_texture_coordinates(vec![uv0]) {
+    if !geom.layers.uvs.is_empty() {
+        let uv_sets = layers::build_all_uv_coordinates(&geom.layers.uvs, vertex_count, &faces);
+        if !uv_sets.is_empty() {
+            if let Ok(updated) = tessellation.clone().with_texture_coordinates(uv_sets) {
                 tessellation = updated;
             }
         }
@@ -1617,15 +1666,14 @@ fn would_create_cycle(
     false
 }
 
-/// Builds a CADIR affine [`Transform`] implementing the full Autodesk FBX local
-/// pivot chain:
+/// Builds the affine row matrix implementing the full Autodesk FBX local pivot chain:
 /// `M_local = T * Roff * Rp * Rpre * R * Rpost^-1 * Rp^-1 * Soff * Sp * S * Sp^-1`
 /// scaling translations from FBX units (cm) to millimeters.
-fn build_model_transform(
+fn build_model_transform_rows(
     model: &FbxModelNode,
     scale_to_mm: f64,
     losses: &mut Vec<LossNote>,
-) -> Option<Transform> {
+) -> Option<[[f64; 4]; 3]> {
     let t = model.lcl_translation;
     let r = model.lcl_rotation;
     let s = model.lcl_scaling;
@@ -1649,82 +1697,79 @@ fn build_model_transform(
         return None;
     }
 
-    let t_mat = trans4([t[0] * scale_to_mm, t[1] * scale_to_mm, t[2] * scale_to_mm]);
-    let roff_mat = trans4([
+    let t_mat = xform::trans4([t[0] * scale_to_mm, t[1] * scale_to_mm, t[2] * scale_to_mm]);
+    let roff_mat = xform::trans4([
         roff[0] * scale_to_mm,
         roff[1] * scale_to_mm,
         roff[2] * scale_to_mm,
     ]);
-    let rp_mat = trans4([
+    let rp_mat = xform::trans4([
         rp[0] * scale_to_mm,
         rp[1] * scale_to_mm,
         rp[2] * scale_to_mm,
     ]);
-    let rp_inv = trans4([
+    let rp_inv = xform::trans4([
         -rp[0] * scale_to_mm,
         -rp[1] * scale_to_mm,
         -rp[2] * scale_to_mm,
     ]);
-    let soff_mat = trans4([
+    let soff_mat = xform::trans4([
         soff[0] * scale_to_mm,
         soff[1] * scale_to_mm,
         soff[2] * scale_to_mm,
     ]);
-    let sp_mat = trans4([
+    let sp_mat = xform::trans4([
         sp[0] * scale_to_mm,
         sp[1] * scale_to_mm,
         sp[2] * scale_to_mm,
     ]);
-    let sp_inv = trans4([
+    let sp_inv = xform::trans4([
         -sp[0] * scale_to_mm,
         -sp[1] * scale_to_mm,
         -sp[2] * scale_to_mm,
     ]);
 
-    let mut rot = euler_matrix_deg(r, model.rotation_order, model, losses);
+    let (mut rot, supported) = xform::euler_matrix_deg(r, model.rotation_order);
+    if !supported {
+        losses.push(FbxLossCode::RotationOrderUnsupported.note(format!(
+            "FBX Model `{}` (id {}) uses unsupported RotationOrder {}; falling back to EulerXYZ",
+            model.name, model.fbx_id, model.rotation_order
+        )));
+    }
     if let Some(pre) = model.pre_rotation {
         if pre != [0.0, 0.0, 0.0] {
-            let r_pre = euler_matrix_xyz_deg(pre);
-            rot = mul3(&r_pre, &rot);
+            rot = xform::mul3(&xform::euler_matrix_xyz_deg(pre), &rot);
         }
     }
     if let Some(post) = model.post_rotation {
         if post != [0.0, 0.0, 0.0] {
-            let r_post_inv = transpose3(&euler_matrix_xyz_deg(post));
-            rot = mul3(&rot, &r_post_inv);
+            rot = xform::mul3(&rot, &xform::transpose3(&xform::euler_matrix_xyz_deg(post)));
         }
     }
-    let r_mat = rot4(&rot);
-    let s_mat = scale4(s);
+    let r_mat = xform::rot4(&rot);
+    let s_mat = xform::scale4(s);
 
     // M = T * Roff * Rp * (Rpre * R * Rpost^-1) * Rp^-1 * Soff * Sp * S * Sp^-1
-    let m = mul4(
+    let m = xform::mul4(
         &t_mat,
-        &mul4(
+        &xform::mul4(
             &roff_mat,
-            &mul4(
+            &xform::mul4(
                 &rp_mat,
-                &mul4(
+                &xform::mul4(
                     &r_mat,
-                    &mul4(
+                    &xform::mul4(
                         &rp_inv,
-                        &mul4(&soff_mat, &mul4(&sp_mat, &mul4(&s_mat, &sp_inv))),
+                        &xform::mul4(
+                            &soff_mat,
+                            &xform::mul4(&sp_mat, &xform::mul4(&s_mat, &sp_inv)),
+                        ),
                     ),
                 ),
             ),
         ),
     );
-
-    match Transform::affine(m) {
-        Some(transform) => Some(transform),
-        None => {
-            losses.push(FbxLossCode::TransformInvalid.note(format!(
-                "FBX Model `{}` (id {}) produced a non-finite local transform",
-                model.name, model.fbx_id
-            )));
-            None
-        }
-    }
+    Some(m)
 }
 
 /// Builds the FBX geometric offset affine matrix `M_geom = T_geom * R_geom * S_geom`,
@@ -1737,147 +1782,17 @@ fn build_geometric_offset_rows(model: &FbxModelNode, scale_to_mm: f64) -> Option
     if gt == [0.0, 0.0, 0.0] && gr == [0.0, 0.0, 0.0] && gs == [1.0, 1.0, 1.0] {
         return None;
     }
-    let r = euler_matrix_xyz_deg(gr);
-    let rows = mul4(
-        &trans4([
+    let r = xform::euler_matrix_xyz_deg(gr);
+    let rows = xform::mul4(
+        &xform::trans4([
             gt[0] * scale_to_mm,
             gt[1] * scale_to_mm,
             gt[2] * scale_to_mm,
         ]),
-        &mul4(&rot4(&r), &scale4(gs)),
+        &xform::mul4(&xform::rot4(&r), &xform::scale4(gs)),
     );
     let all_finite = rows.iter().flatten().all(|v| v.is_finite());
     all_finite.then_some(rows)
-}
-
-fn trans4(t: [f64; 3]) -> [[f64; 4]; 3] {
-    [
-        [1.0, 0.0, 0.0, t[0]],
-        [0.0, 1.0, 0.0, t[1]],
-        [0.0, 0.0, 1.0, t[2]],
-    ]
-}
-
-fn rot4(r: &[[f64; 3]; 3]) -> [[f64; 4]; 3] {
-    [
-        [r[0][0], r[0][1], r[0][2], 0.0],
-        [r[1][0], r[1][1], r[1][2], 0.0],
-        [r[2][0], r[2][1], r[2][2], 0.0],
-    ]
-}
-
-fn scale4(s: [f64; 3]) -> [[f64; 4]; 3] {
-    [
-        [s[0], 0.0, 0.0, 0.0],
-        [0.0, s[1], 0.0, 0.0],
-        [0.0, 0.0, s[2], 0.0],
-    ]
-}
-
-fn mul4(a: &[[f64; 4]; 3], b: &[[f64; 4]; 3]) -> [[f64; 4]; 3] {
-    let mut out = [[0.0_f64; 4]; 3];
-    for r in 0..3 {
-        for c in 0..3 {
-            out[r][c] = a[r][0] * b[0][c] + a[r][1] * b[1][c] + a[r][2] * b[2][c];
-        }
-        out[r][3] = a[r][0] * b[0][3] + a[r][1] * b[1][3] + a[r][2] * b[2][3] + a[r][3];
-    }
-    out
-}
-
-fn inverse3(m: &[[f64; 3]; 3]) -> Option<[[f64; 3]; 3]> {
-    let c00 = m[1][1] * m[2][2] - m[1][2] * m[2][1];
-    let c01 = m[1][2] * m[2][0] - m[1][0] * m[2][2];
-    let c02 = m[1][0] * m[2][1] - m[1][1] * m[2][0];
-    let det = m[0][0] * c00 + m[0][1] * c01 + m[0][2] * c02;
-    if !det.is_finite() || det.abs() <= 1e-24 {
-        return None;
-    }
-    let inv_det = 1.0 / det;
-    Some([
-        [
-            c00 * inv_det,
-            (m[0][2] * m[2][1] - m[0][1] * m[2][2]) * inv_det,
-            (m[0][1] * m[1][2] - m[0][2] * m[1][1]) * inv_det,
-        ],
-        [
-            c01 * inv_det,
-            (m[0][0] * m[2][2] - m[0][2] * m[2][0]) * inv_det,
-            (m[0][2] * m[1][0] - m[0][0] * m[1][2]) * inv_det,
-        ],
-        [
-            c02 * inv_det,
-            (m[0][1] * m[2][0] - m[0][0] * m[2][1]) * inv_det,
-            (m[0][0] * m[1][1] - m[0][1] * m[1][0]) * inv_det,
-        ],
-    ])
-}
-
-fn rot_x(deg: f64) -> [[f64; 3]; 3] {
-    let (s, c) = deg.to_radians().sin_cos();
-    [[1.0, 0.0, 0.0], [0.0, c, -s], [0.0, s, c]]
-}
-
-fn rot_y(deg: f64) -> [[f64; 3]; 3] {
-    let (s, c) = deg.to_radians().sin_cos();
-    [[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]]
-}
-
-fn rot_z(deg: f64) -> [[f64; 3]; 3] {
-    let (s, c) = deg.to_radians().sin_cos();
-    [[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]]
-}
-
-fn mul3(a: &[[f64; 3]; 3], b: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
-    let mut out = [[0.0_f64; 3]; 3];
-    for r in 0..3 {
-        for c in 0..3 {
-            out[r][c] = a[r][0] * b[0][c] + a[r][1] * b[1][c] + a[r][2] * b[2][c];
-        }
-    }
-    out
-}
-
-fn transpose3(m: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
-    [
-        [m[0][0], m[1][0], m[2][0]],
-        [m[0][1], m[1][1], m[2][1]],
-        [m[0][2], m[1][2], m[2][2]],
-    ]
-}
-
-fn euler_matrix_xyz_deg(deg: [f64; 3]) -> [[f64; 3]; 3] {
-    let rx = rot_x(deg[0]);
-    let ry = rot_y(deg[1]);
-    let rz = rot_z(deg[2]);
-    mul3(&rz, &mul3(&ry, &rx))
-}
-
-/// Evaluates FBX Euler rotation order `0..=5` (`XYZ`, `XZY`, `YZX`, `YXZ`, `ZXY`, `ZYX`).
-fn euler_matrix_deg(
-    deg: [f64; 3],
-    order: i32,
-    model: &FbxModelNode,
-    losses: &mut Vec<LossNote>,
-) -> [[f64; 3]; 3] {
-    let rx = rot_x(deg[0]);
-    let ry = rot_y(deg[1]);
-    let rz = rot_z(deg[2]);
-    match order {
-        0 => mul3(&rz, &mul3(&ry, &rx)), // EulerXYZ
-        1 => mul3(&ry, &mul3(&rz, &rx)), // EulerXZY
-        2 => mul3(&rx, &mul3(&rz, &ry)), // EulerYZX
-        3 => mul3(&rz, &mul3(&rx, &ry)), // EulerYXZ
-        4 => mul3(&ry, &mul3(&rx, &rz)), // EulerZXY
-        5 => mul3(&rx, &mul3(&ry, &rz)), // EulerZYX
-        other => {
-            losses.push(FbxLossCode::RotationOrderUnsupported.note(format!(
-                "FBX Model `{}` (id {}) uses unsupported RotationOrder {other}; falling back to EulerXYZ",
-                model.name, model.fbx_id
-            )));
-            mul3(&rz, &mul3(&ry, &rx))
-        }
-    }
 }
 
 #[cfg(test)]

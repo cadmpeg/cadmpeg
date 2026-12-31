@@ -807,53 +807,61 @@ fn exact_circular_pattern(
         let Some(slots) = pattern_instances(&patterned, count, &suppressed) else {
             continue;
         };
-        let Some(Some(seed)) = slots.first().copied() else {
-            continue;
-        };
         let per_instance = f64::from(evaluated_count.get());
         let per_gap = per_instance - 1.0;
-        for (step, divisor) in [
-            (CircularStep::PerInstance, per_instance),
-            (CircularStep::PerGap, per_gap),
-        ] {
-            if step == CircularStep::PerGap
-                && (per_gap < 1.0 || scalar_close(per_instance, per_gap))
-            {
+        let found_before = candidates.len();
+        for seed_index in 0..slots.len() {
+            let Some(Some(seed)) = slots.get(seed_index).copied() else {
                 continue;
-            }
-            let mut instances = Vec::new();
-            let mut valid = true;
-            for (index, instance) in slots.iter().copied().enumerate().skip(1) {
-                let instance = instance.unwrap_or_default();
-                let index = f64_from_index(index)?;
-                let rotation = evaluated_angle.get() * index / divisor;
-                if !seed.iter().zip(instance).all(|(source, result)| {
-                    rotated_sketch_geometry_matches(
-                        &source.geometry,
-                        &result.geometry,
-                        center_position,
-                        rotation,
-                        linear_tolerance,
-                    )
-                }) {
-                    valid = false;
-                    break;
+            };
+            for (step, divisor) in [
+                (CircularStep::PerInstance, per_instance),
+                (CircularStep::PerGap, per_gap),
+            ] {
+                if step == CircularStep::PerGap
+                    && (per_gap < 1.0 || scalar_close(per_instance, per_gap))
+                {
+                    continue;
                 }
-                let Some(angle) = cadmpeg_ir::scalar::NonZeroAngle::new(rotation) else {
-                    valid = false;
-                    break;
-                };
-                let entity_ids: Vec<_> =
-                    instance.iter().map(|entity| entity.id().clone()).collect();
-                instances.push(SketchCircularPatternInstance {
-                    angle,
-                    entities: entity_ids,
-                });
+                let mut instances = Vec::new();
+                let mut valid = true;
+                for offset in 1..slots.len() {
+                    let index = seed_index.checked_add(offset)?.checked_rem(slots.len())?;
+                    let instance = slots[index].unwrap_or_default();
+                    let step_index = f64_from_index(offset)?;
+                    let rotation = evaluated_angle.get() * step_index / divisor;
+                    if !seed.iter().zip(instance).all(|(source, result)| {
+                        rotated_sketch_geometry_matches(
+                            &source.geometry,
+                            &result.geometry,
+                            center_position,
+                            rotation,
+                            linear_tolerance,
+                        )
+                    }) {
+                        valid = false;
+                        break;
+                    }
+                    let Some(angle) = cadmpeg_ir::scalar::NonZeroAngle::new(rotation) else {
+                        valid = false;
+                        break;
+                    };
+                    let entity_ids: Vec<_> =
+                        instance.iter().map(|entity| entity.id().clone()).collect();
+                    instances.push(SketchCircularPatternInstance {
+                        angle,
+                        entities: entity_ids,
+                    });
+                }
+                if valid {
+                    let seed_entities: Vec<_> =
+                        seed.iter().map(|entity| entity.id().clone()).collect();
+                    let center = center.id().clone();
+                    candidates.push((center, step, seed_entities, instances));
+                }
             }
-            if valid {
-                let seed_entities: Vec<_> = seed.iter().map(|entity| entity.id().clone()).collect();
-                let center = center.id().clone();
-                candidates.push((center, step, seed_entities, instances));
+            if seed_index == 0 && candidates.len() > found_before {
+                break;
             }
         }
     }
@@ -1002,15 +1010,18 @@ fn fixed_points<'a>(
         Option<&'a crate::design::sketches::SketchEntity>,
     ),
 > {
+    let mut by_native_ref: HashMap<&str, &crate::design::sketches::SketchEntity> = HashMap::new();
+    for entity in entities {
+        if let Some(native_ref) = entity.native_ref.as_deref() {
+            by_native_ref.entry(native_ref).or_insert(entity);
+        }
+    }
     points
         .iter()
         .filter(|point| point.fixed_form())
         .map(move |point| {
-            let entity = native_stream(&point.id).and_then(|_| {
-                entities
-                    .iter()
-                    .find(|entity| entity.native_ref.as_deref() == Some(point.id.as_str()))
-            });
+            let entity = native_stream(&point.id)
+                .and_then(|_| by_native_ref.get(point.id.as_str()).copied());
             (point, entity)
         })
 }
@@ -1059,6 +1070,15 @@ pub(crate) fn spatial_fixed_point_constraints(
                 .map(|member| (stream, member.reference.record_index())),
         );
     }
+    let mut point_entities: HashMap<&str, &crate::design::sketches::SpatialSketchEntity> =
+        HashMap::new();
+    for entity in entities {
+        if matches!(entity.geometry, SpatialSketchGeometry::Point { .. }) {
+            if let Some(native_ref) = entity.native_ref.as_deref() {
+                point_entities.entry(native_ref).or_insert(entity);
+            }
+        }
+    }
     points
         .iter()
         .filter(|point| {
@@ -1073,10 +1093,7 @@ pub(crate) fn spatial_fixed_point_constraints(
                     .is_some_and(|stream| !members.contains(&(stream, point.record_index)))
         })
         .filter_map(|point| {
-            let entity = entities.iter().find(|entity| {
-                entity.native_ref.as_deref() == Some(point.id.as_str())
-                    && matches!(entity.geometry, SpatialSketchGeometry::Point { .. })
-            })?;
+            let entity = point_entities.get(point.id.as_str()).copied()?;
             (!used.contains(entity.id())).then(|| {
                 crate::design::sketches::SpatialSketchConstraint {
                     id: cadmpeg_f3d_native::ids::neutral_sketch_constraint_id(
@@ -1171,24 +1188,18 @@ pub(crate) fn fixed_point_losses(
     }
     let mut losses = Vec::new();
     for (stream, [projected, unprojected, outside]) in counts {
-        if !projected.is_empty() {
-            losses.push(crate::loss::F3dLossCode::SketchFixedPointAssumed.note_records(
+        losses.extend(crate::loss::F3dLossCode::SketchFixedPointAssumed.note_records_if_any(
                 &projected,
                 &format!("sketch point(s) in {stream} have the form that f3d.md §3.1 gives for a fixed point; each projects to a planar sketch entity, or to a point of a spatial sketch that sets no other flag lane, that no relation names, and that no stated relation or dimension uses, is read as a fixed point, and states a Fixed relation."),
             ));
-        }
-        if !unprojected.is_empty() {
-            losses.push(crate::loss::F3dLossCode::SketchFixedPointUnprojected.note_records(
+        losses.extend(crate::loss::F3dLossCode::SketchFixedPointUnprojected.note_records_if_any(
                 &unprojected,
                 &format!("sketch point(s) in {stream} have the form that f3d.md §3.1 gives for a fixed point but project to no planar sketch entity and to no point of a spatial sketch that sets no other flag lane, that no relation names, and that no stated relation or dimension uses; the reader emits no Fixed relation for them."),
             ));
-        }
-        if !outside.is_empty() {
-            losses.push(crate::loss::F3dLossCode::SketchFixedLaneUnassigned.note_records(
+        losses.extend(crate::loss::F3dLossCode::SketchFixedLaneUnassigned.note_records_if_any(
                 &outside,
                 &format!("sketch point(s) in {stream} store `1` in flag lane 3 and `0` in lane 5 without the form that f3d.md §3.1 gives for a fixed point, and a curve that ends at each is not fixed or the point ends no curve; the reader emits no Fixed relation for them, and their native flags keep lane 3."),
             ));
-        }
     }
     losses
 }

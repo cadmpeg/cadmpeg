@@ -14,8 +14,8 @@ use super::selections::{
 };
 use super::{is_class_token, CLASS_MARKER};
 use crate::classification::{native_object_class, FeatureClass, NativeClassKind};
-use crate::framed_string::{text_range, MARKER as STRING_MARKER};
 use crate::history::literals::parse_point3_mm;
+use crate::history::literals::EPS_STORED_DISPLAY;
 use crate::history::literals::{
     parse_dimension_display_length, parse_dimension_display_length_in, valid_direction,
     valid_plane_frame, DisplayNumber,
@@ -28,6 +28,7 @@ use crate::records::{
 };
 use crate::resolved_features::scalars::NamedLane;
 use cadmpeg_core::decode::{unique_index, View};
+use cadmpeg_core::mfc_string::{text_range, MARKER as STRING_MARKER};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 use cadmpeg_ir::geometry::section::plane_plane;
@@ -112,8 +113,15 @@ fn reconcile_reference_plane_frame_with_source(
 const FIXED_PLANE_DATA_CLASSES: [&str; 2] = ["moFixedRefPlnData_c", "moAbsoluteRefPlnData_c"];
 
 fn is_plane_data(class: &FeatureInputClass) -> bool {
-    class.name.ends_with("RefPlnData_c") || class.name.ends_with("RefplaneData_c")
+    names_plane_data(&class.name)
 }
+
+fn names_plane_data(class: &str) -> bool {
+    class.ends_with("RefPlnData_c") || class.ends_with("RefplaneData_c")
+}
+
+/// Reads the plane-data object that the declaration of a class at an offset starts.
+type PlaneDataReader = fn(&[u8], usize, &str) -> Option<PlaneFrame>;
 
 type Readings<'a, T> = BTreeMap<(usize, usize), Vec<Reading<'a, T>>>;
 
@@ -256,17 +264,18 @@ pub(super) fn reference_planes(
                 ));
             }
             let constraint = constraint_midplane_frame(bytes)?;
-            let mut anchored_frames = Vec::new();
-            for class in &lane.classes {
-                let frame = (|| {
+            let anchored = |read: PlaneDataReader| {
+                let own = lane.classes.iter().filter_map(|class| {
                     let offset = usize::try_from(class.offset).ok()?;
-                    (start..end).contains(&offset).then(|| {
-                        constraint_reference_plane_frame(&lane.native_payload, offset, &class.name)
-                    })?
-                })();
-                if let Some(frame) = frame {
-                    anchored_frames.push(frame);
-                }
+                    (start..end)
+                        .contains(&offset)
+                        .then(|| read(&lane.native_payload, offset, &class.name))?
+                });
+                own.collect::<Vec<_>>()
+            };
+            let mut anchored_frames = anchored(constraint_reference_plane_frame);
+            if anchored_frames.is_empty() {
+                anchored_frames = anchored(flagged_reference_plane_frame);
             }
             anchored_frames.sort_by(|left, right| {
                 reference_plane_frame_key(left).cmp(&reference_plane_frame_key(right))
@@ -432,8 +441,7 @@ fn stored_offset_distance(
 fn display_shows(text: &str, distance: Length, unit: Option<UnitSymbol>) -> bool {
     let Some(shown) = DisplayNumber::of(text) else {
         return parse_dimension_display_length(text).is_some_and(|shown| {
-            (shown.get() - distance.get()).abs()
-                <= DISPLAY_LITERAL_TOLERANCE * shown.get().abs().max(1.0)
+            (shown.get() - distance.get()).abs() <= EPS_STORED_DISPLAY * shown.get().abs().max(1.0)
         });
     };
     let units = match unit {
@@ -465,7 +473,11 @@ fn plane_data_head(lane: &FeatureInputLane, start: usize, end: usize) -> Option<
         })
         .collect::<HashSet<_>>();
     (name_end(payload, start)?..end.min(payload.len()))
-        .filter(|at| declared.contains(at) || behind_class_token(payload, *at))
+        .filter(|at| {
+            declared.contains(at)
+                || behind_class_token(payload, *at)
+                || behind_large_class_tag(payload, *at)
+        })
         .find_map(|at| plane_data_head_at(payload, at))
 }
 
@@ -490,7 +502,7 @@ fn tagged_plane_data_frame(
     let at = (name_end(payload, start)?..payload.len()).find(|at| {
         at.checked_sub(PLANE_DATA_TOKEN_ZEROS + 2)
             .is_some_and(|zeros| zeros >= start)
-            && behind_class_token(payload, *at)
+            && (behind_class_token(payload, *at) || behind_large_class_tag(payload, *at))
             && plane_data_head_at(payload, *at).is_some()
     })?;
     let bytes = |len: usize| payload.get(at..at.checked_add(len)?);
@@ -532,6 +544,17 @@ fn behind_class_token(payload: &[u8], at: usize) -> bool {
         .and_then(|zeros| payload.get(zeros..token_at))
         .is_some_and(|zeros| zeros.iter().all(|byte| *byte == 0))
         && View::u16_le_at(payload, token_at).is_some_and(is_class_token)
+}
+
+/// Whether the bytes before `at` are the tag of a class whose index does not fit a class token: u16
+/// `0x7fff` and the index as a u32 with its highest bit set.
+fn behind_large_class_tag(payload: &[u8], at: usize) -> bool {
+    const LARGE_TAG: u16 = 0x7fff;
+    let Some((tag_at, index_at)) = at.checked_sub(6).zip(at.checked_sub(4)) else {
+        return false;
+    };
+    View::u16_le_at(payload, tag_at) == Some(LARGE_TAG)
+        && View::u32_le_at(payload, index_at).is_some_and(|index| index >> 31 == 1)
 }
 
 fn plane_data_head_at(payload: &[u8], at: usize) -> Option<(Point3, Vector3)> {
@@ -1879,8 +1902,8 @@ pub(super) fn reference_axes(
                         let class_len = 6_usize.checked_add(class.name.len())?;
                         offset.checked_sub(start)?.checked_add(class_len)
                     })
-                    .and_then(|body| bytes.get(body..body.checked_add(88)?))
-                    .and_then(explicit_reference_axis_frame)
+                    .and_then(|body| bytes.get(body..body.checked_add(AXIS_FRAME_LEN)?))
+                    .and_then(own_reference_axis_frame)
                 else {
                     continue;
                 };
@@ -2047,73 +2070,87 @@ fn complete_reference_axis_triad(
     Some((missing, (origin, normalize(direction)?)))
 }
 
-fn explicit_reference_axis_frame(payload: &[u8]) -> Option<(Point3, Vector3)> {
+const AXIS_FRAME_LEN: usize = 88;
+
+/// The line at the start of an axis-data object. Its direction is the stored one, which can run from
+/// the second point to the first.
+fn own_reference_axis_frame(bytes: &[u8]) -> Option<(Point3, Vector3)> {
+    explicit_reference_axis_frame(bytes).or_else(|| {
+        let (frame, _) = reference_axis_frame_at(bytes, true)?;
+        Some(frame)
+    })
+}
+
+/// The line that `bytes` start with, and whether its parameters are those of its points along its
+/// direction. With `reversed`, the direction runs from the second point to the first.
+fn reference_axis_frame_at(bytes: &[u8], reversed: bool) -> Option<((Point3, Vector3), bool)> {
     const UNIT_TOLERANCE: f64 = 1e-9;
     const ORIGIN_ZERO_TOLERANCE_MM: f64 = 1e-9;
     const DIRECTION_ZERO_TOLERANCE: f64 = 1e-12;
     const PARAMETER_TOLERANCE: f64 = 1e-9;
 
-    let candidate = |bytes: &[u8]| {
-        let first = stored::vector(bytes, 0)?;
-        let second = stored::vector(bytes, 24)?;
-        let first_parameter = finite_f64(bytes, 48)?;
-        let second_parameter = finite_f64(bytes, 56)?;
-        let stored_direction = stored::vector(bytes, 64)?;
-        let delta = Vector3::new(second.x - first.x, second.y - first.y, second.z - first.z);
-        let delta_length = (delta.x * delta.x + delta.y * delta.y + delta.z * delta.z).sqrt();
-        let direction_values = [stored_direction.x, stored_direction.y, stored_direction.z];
-        let direction_length = (stored_direction.x * stored_direction.x
-            + stored_direction.y * stored_direction.y
-            + stored_direction.z * stored_direction.z)
-            .sqrt();
-        if delta_length <= EPS_REFERENCE_GEOMETRY_EXPLICIT_REFERENCE_AXIS_FRAME_E12
-            || crate::axis_tail::unit_direction_within(direction_values, 2.0 * UNIT_TOLERANCE)
-                .is_none()
-            || [first.x, first.y, first.z, second.x, second.y, second.z]
-                .into_iter()
-                .any(|value| value.abs() > 1.0e6)
-        {
-            return None;
-        }
-        let direction = Vector3::new(
-            stored_direction.x / direction_length,
-            stored_direction.y / direction_length,
-            stored_direction.z / direction_length,
-        );
-        let aligned =
-            (delta.x * direction.x + delta.y * direction.y + delta.z * direction.z) / delta_length;
-        if aligned < 1.0 - UNIT_TOLERANCE {
-            return None;
-        }
-        let parametrized = ((aligned * delta_length) - (second_parameter - first_parameter)).abs()
-            <= PARAMETER_TOLERANCE;
-        let projection = first.x * direction.x + first.y * direction.y + first.z * direction.z;
-        let origin = Point3::new(
-            (first.x - projection * direction.x) * NATIVE_TO_IR,
-            (first.y - projection * direction.y) * NATIVE_TO_IR,
-            (first.z - projection * direction.z) * NATIVE_TO_IR,
-        );
-        let canonical_zero =
-            |value: f64, tolerance: f64| if value.abs() <= tolerance { 0.0 } else { value };
-        Some((
-            (
-                Point3::new(
-                    canonical_zero(origin.x, ORIGIN_ZERO_TOLERANCE_MM),
-                    canonical_zero(origin.y, ORIGIN_ZERO_TOLERANCE_MM),
-                    canonical_zero(origin.z, ORIGIN_ZERO_TOLERANCE_MM),
-                ),
-                Vector3::new(
-                    canonical_zero(direction.x, DIRECTION_ZERO_TOLERANCE),
-                    canonical_zero(direction.y, DIRECTION_ZERO_TOLERANCE),
-                    canonical_zero(direction.z, DIRECTION_ZERO_TOLERANCE),
-                ),
+    let first = stored::vector(bytes, 0)?;
+    let second = stored::vector(bytes, 24)?;
+    let first_parameter = finite_f64(bytes, 48)?;
+    let second_parameter = finite_f64(bytes, 56)?;
+    let stored_direction = stored::vector(bytes, 64)?;
+    let delta = Vector3::new(second.x - first.x, second.y - first.y, second.z - first.z);
+    let delta_length = (delta.x * delta.x + delta.y * delta.y + delta.z * delta.z).sqrt();
+    let direction_values = [stored_direction.x, stored_direction.y, stored_direction.z];
+    let direction_length = (stored_direction.x * stored_direction.x
+        + stored_direction.y * stored_direction.y
+        + stored_direction.z * stored_direction.z)
+        .sqrt();
+    if delta_length <= EPS_REFERENCE_GEOMETRY_EXPLICIT_REFERENCE_AXIS_FRAME_E12
+        || crate::axis_tail::unit_direction_within(direction_values, 2.0 * UNIT_TOLERANCE).is_none()
+        || [first.x, first.y, first.z, second.x, second.y, second.z]
+            .into_iter()
+            .any(|value| value.abs() > 1.0e6)
+    {
+        return None;
+    }
+    let direction = Vector3::new(
+        stored_direction.x / direction_length,
+        stored_direction.y / direction_length,
+        stored_direction.z / direction_length,
+    );
+    let aligned =
+        (delta.x * direction.x + delta.y * direction.y + delta.z * direction.z) / delta_length;
+    let sense = if reversed { -aligned } else { aligned };
+    if sense < 1.0 - UNIT_TOLERANCE {
+        return None;
+    }
+    let parametrized = ((aligned * delta_length) - (second_parameter - first_parameter)).abs()
+        <= PARAMETER_TOLERANCE;
+    let projection = first.x * direction.x + first.y * direction.y + first.z * direction.z;
+    let origin = Point3::new(
+        (first.x - projection * direction.x) * NATIVE_TO_IR,
+        (first.y - projection * direction.y) * NATIVE_TO_IR,
+        (first.z - projection * direction.z) * NATIVE_TO_IR,
+    );
+    let canonical_zero =
+        |value: f64, tolerance: f64| if value.abs() <= tolerance { 0.0 } else { value };
+    Some((
+        (
+            Point3::new(
+                canonical_zero(origin.x, ORIGIN_ZERO_TOLERANCE_MM),
+                canonical_zero(origin.y, ORIGIN_ZERO_TOLERANCE_MM),
+                canonical_zero(origin.z, ORIGIN_ZERO_TOLERANCE_MM),
             ),
-            parametrized,
-        ))
-    };
+            Vector3::new(
+                canonical_zero(direction.x, DIRECTION_ZERO_TOLERANCE),
+                canonical_zero(direction.y, DIRECTION_ZERO_TOLERANCE),
+                canonical_zero(direction.z, DIRECTION_ZERO_TOLERANCE),
+            ),
+        ),
+        parametrized,
+    ))
+}
+
+fn explicit_reference_axis_frame(payload: &[u8]) -> Option<(Point3, Vector3)> {
     let candidates = payload
-        .windows(88)
-        .filter_map(candidate)
+        .windows(AXIS_FRAME_LEN)
+        .filter_map(|bytes| reference_axis_frame_at(bytes, false))
         .collect::<Vec<_>>();
     let preferred = candidates.iter().any(|(_, parametrized)| *parametrized);
     let mut unique = None;
@@ -2214,19 +2251,9 @@ fn plane_intersection_axis_sources(
     const RECORD_LEN: usize = 46;
     let mut sources = [0; 2];
     let mut source_count = 0_usize;
-    let finder = memchr::memmem::Finder::new(TWO_HANDLE_SENTINELS);
-    let mut cursor = 38_usize;
-    while cursor < payload.len() {
-        let Some(rel) = finder.find(&payload[cursor..]) else {
-            break;
-        };
-        let Some(term) = cursor.checked_add(rel) else {
-            break;
-        };
-        let Some(next_cursor) = term.checked_add(1) else {
-            break;
-        };
-        cursor = next_cursor;
+    for term in
+        crate::word::matching_offsets(payload, TWO_HANDLE_SENTINELS, 38..payload.len(), |_| true)
+    {
         let Some(offset) = term.checked_sub(38) else {
             continue;
         };
@@ -2287,20 +2314,10 @@ fn compact_offset_plane_source(payload: &[u8]) -> Option<u32> {
 
 fn structured_offset_plane_sources(payload: &[u8]) -> impl Iterator<Item = u32> + '_ {
     const RECORD_LEN: usize = 140;
-    let finder = memchr::memmem::Finder::new(TWO_HANDLE_SENTINELS);
-    let mut cursor = 132_usize;
     let mut out = Vec::new();
-    while cursor < payload.len() {
-        let Some(rel) = finder.find(&payload[cursor..]) else {
-            break;
-        };
-        let Some(term) = cursor.checked_add(rel) else {
-            break;
-        };
-        let Some(next_cursor) = term.checked_add(1) else {
-            break;
-        };
-        cursor = next_cursor;
+    for term in
+        crate::word::matching_offsets(payload, TWO_HANDLE_SENTINELS, 132..payload.len(), |_| true)
+    {
         let Some(offset) = term.checked_sub(132) else {
             continue;
         };
@@ -2363,20 +2380,10 @@ fn offset_plane_reference_source(
     self_source: Option<u32>,
 ) -> Option<u32> {
     const RECORD_LEN: usize = 46;
-    let finder = memchr::memmem::Finder::new(TWO_HANDLE_SENTINELS);
     let mut typed_sources = Vec::new();
-    let mut cursor = 38_usize;
-    while cursor < payload.len() {
-        let Some(rel) = finder.find(&payload[cursor..]) else {
-            break;
-        };
-        let Some(term) = cursor.checked_add(rel) else {
-            break;
-        };
-        let Some(next_cursor) = term.checked_add(1) else {
-            break;
-        };
-        cursor = next_cursor;
+    for term in
+        crate::word::matching_offsets(payload, TWO_HANDLE_SENTINELS, 38..payload.len(), |_| true)
+    {
         let Some(offset) = term.checked_sub(38) else {
             continue;
         };
@@ -2432,19 +2439,9 @@ fn offset_plane_reference_source(
 
 fn legacy_offset_plane_face_alias(payload: &[u8]) -> Option<(usize, u32, u32)> {
     let mut unique = None;
-    let finder = memchr::memmem::Finder::new(TWO_HANDLE_SENTINELS);
-    let mut cursor = 107_usize;
-    while cursor < payload.len() {
-        let Some(rel) = finder.find(&payload[cursor..]) else {
-            break;
-        };
-        let Some(term) = cursor.checked_add(rel) else {
-            break;
-        };
-        let Some(next_cursor) = term.checked_add(1) else {
-            break;
-        };
-        cursor = next_cursor;
+    for term in
+        crate::word::matching_offsets(payload, TWO_HANDLE_SENTINELS, 107..payload.len(), |_| true)
+    {
         let Some(offset) = term.checked_sub(107) else {
             continue;
         };
@@ -2491,9 +2488,6 @@ const COMPACT_REFERENCE_PLANE_FRAME_LEN: usize = 82;
 const COMPACT_FRAME_PREFILTER_MARGIN: f64 = 1.0e-6;
 const ANGLED_REFERENCE_PLANE_FRAME_LEN: usize = 121;
 const REFERENCE_PLANE_FRAME_TOLERANCE: f64 = 1.0e-9;
-
-/// Relative tolerance within which a length literal shows a stored distance.
-const DISPLAY_LITERAL_TOLERANCE: f64 = 1.0e-9;
 
 const DISPLAY_LENGTH_UNITS: [UnitSymbol; 5] = [
     UnitSymbol::Mm,
@@ -2682,6 +2676,19 @@ fn strong_reference_plane_overlap(payload: &[u8], offset: usize, len: usize) -> 
                 })
                 .is_some()
     })
+}
+
+/// The frame of the plane-data object of any class, in the form that its flag byte states.
+fn flagged_reference_plane_frame(
+    payload: &[u8],
+    class_offset: usize,
+    class_name: &str,
+) -> Option<PlaneFrame> {
+    if !names_plane_data(class_name) {
+        return None;
+    }
+    let body = class_offset.checked_add(6_usize.checked_add(class_name.len())?)?;
+    face_plane_data_frame(payload.get(body..)?)
 }
 
 fn constraint_reference_plane_frame(
@@ -2938,6 +2945,8 @@ fn offset_reference_plane_frame_pair(
     }
 }
 
+/// The plane that the data object of a mid-plane states by its origin and its normal, where the frame
+/// after them is not read.
 fn constraint_midplane_frame(
     payload: &[u8],
 ) -> Result<Option<(Point3, Vector3, Vector3)>, CodecError> {
@@ -2957,27 +2966,14 @@ fn constraint_midplane_frame(
         }
         let body = offset.checked_add(record_len);
         let frame = body.and_then(|body| {
-            slice_at(payload, body, 0, 8)?;
-            let tolerance = finite_f64(payload, body.checked_add(8)?)?;
-            if tolerance.abs() > EPS_REFERENCE_GEOMETRY_CONSTRAINT_MIDPLANE_FRAME_E9 {
-                return None;
-            }
-            let distance = finite_f64(payload, body.checked_add(16)?)?;
-            let normal = stored::vector(payload, body.checked_add(24)?)?;
+            let origin = stored::point(payload, body)?;
+            let normal = stored::vector(payload, body.checked_add(data_head::NORMAL)?)?;
             crate::axis_tail::unit_direction_within(
                 [normal.x, normal.y, normal.z],
                 EPS_REFERENCE_GEOMETRY_CONSTRAINT_MIDPLANE_FRAME_E9,
             )?;
             let u_axis = *UnitVector3::new(normal)?.derived_reference().as_raw();
-            Some((
-                Point3::new(
-                    normal.x * distance * NATIVE_TO_IR,
-                    normal.y * distance * NATIVE_TO_IR,
-                    normal.z * distance * NATIVE_TO_IR,
-                ),
-                normal,
-                u_axis,
-            ))
+            Some((origin, normal, u_axis))
         });
         if let Some(frame) = frame {
             match unique {

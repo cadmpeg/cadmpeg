@@ -246,9 +246,12 @@ fn rejected_later_wire_leaves_all_topology_arenas_unchanged() {
 fn consolidated_line_profile_retains_its_stored_wire_interval() {
     let mut ir = CadIr::empty();
     let bytes = crate::test_support::test_b2::b2_line_profile_stream();
-    let profiles =
-        consolidated_line_profiles(&bytes, &crate::wire::records::consolidated_records(&bytes))
-            .expect("compute the consolidated line profiles");
+    let profiles = consolidated_line_profiles(
+        &bytes,
+        &crate::wire::records::consolidated_records(&bytes),
+        &mut crate::nurbs::LaneRefusals::new(),
+    )
+    .expect("compute the consolidated line profiles");
     let wires = profiles
         .iter()
         .map(|profile| (profile.curve.id.clone(), profile.range, profile.pos))

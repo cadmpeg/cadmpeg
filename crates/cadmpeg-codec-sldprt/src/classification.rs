@@ -14,10 +14,14 @@ pub(crate) enum PrincipalPlane {
 impl PrincipalPlane {
     pub(crate) const ALL: [Self; 3] = [Self::Front, Self::Top, Self::Right];
 
+    /// The source ordinals of the built-in planes, in the order of [`Self::ALL`].
+    pub(crate) const ORDINALS: [u32; 3] = [2, 3, 4];
+
     pub(crate) fn from_ordinal(ordinal: u32) -> Option<Self> {
         Self::ALL
-            .get(usize::try_from(ordinal.checked_sub(2)?).ok()?)
-            .copied()
+            .into_iter()
+            .zip(Self::ORDINALS)
+            .find_map(|(plane, stated)| (stated == ordinal).then_some(plane))
     }
 }
 

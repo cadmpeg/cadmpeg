@@ -478,15 +478,15 @@ fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<XrefTable, CodecError>
             "designs must contain the document entry",
         ));
     }
-    let mut designs = Vec::new();
+    let mut designs: Vec<XrefDesign> = Vec::new();
+    let mut identity_losses = Vec::new();
     for (ordinal, design) in parsed.designs.into_iter().enumerate() {
         let target_file_name = required_text(
             design.target_file_name,
             format_args!("designs[{ordinal}].targetFileName"),
         )?;
         let id = format!("f3d:xref:design#{ordinal}");
-
-        designs.push(XrefDesign {
+        let incoming = XrefDesign {
             id,
             ordinal: ordinal_at(ordinal)?,
             file_version: design.file_version,
@@ -494,7 +494,48 @@ fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<XrefTable, CodecError>
             display_name: design.display_name,
             lineage_urn: design.lineage_urn,
             version_urn: design.version_urn,
-        });
+        };
+        if let Some(existing) = designs
+            .iter_mut()
+            .find(|existing| existing.target_file_name == incoming.target_file_name)
+        {
+            let name = message_name(existing.target_file_name.as_str(), std::iter::empty());
+            if existing.file_version != incoming.file_version {
+                identity_losses.push(F3dLossCode::XrefArchiveIdentityDisagrees.note(format!(
+                    "{name}: conflicting design file_version values {} and {}; keeping the first design row",
+                    existing.file_version, incoming.file_version
+                )));
+            }
+            for (field, stored, other) in [
+                (
+                    "display_name",
+                    &mut existing.display_name,
+                    incoming.display_name,
+                ),
+                (
+                    "lineage_urn",
+                    &mut existing.lineage_urn,
+                    incoming.lineage_urn,
+                ),
+                (
+                    "version_urn",
+                    &mut existing.version_urn,
+                    incoming.version_urn,
+                ),
+            ] {
+                if stored.trim().is_empty() {
+                    if !other.trim().is_empty() {
+                        *stored = other;
+                    }
+                } else if !other.trim().is_empty() && *stored != other {
+                    identity_losses.push(F3dLossCode::XrefArchiveIdentityDisagrees.note(format!(
+                        "{name}: conflicting design {field} values {stored:?} and {other:?}; keeping the first design row"
+                    )));
+                }
+            }
+            continue;
+        }
+        designs.push(incoming);
     }
     let references = match parsed.references {
         ReferencesJson::List(references) if !references.is_empty() => references,
@@ -519,6 +560,7 @@ fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<XrefTable, CodecError>
         designs,
         references: admitted_references,
         derived_references,
+        identity_losses,
         ..Default::default()
     })
 }
@@ -689,6 +731,26 @@ pub(crate) fn design_for<'a>(
         .designs
         .iter()
         .find(|design| design.target_file_name == reference.relative_path)
+}
+
+pub(crate) fn merge_identity_value(
+    stored: &mut Option<cadmpeg_core::text::NonBlankString>,
+    incoming: Option<cadmpeg_core::text::NonBlankString>,
+) -> Result<
+    (),
+    (
+        cadmpeg_core::text::NonBlankString,
+        cadmpeg_core::text::NonBlankString,
+    ),
+> {
+    match (stored.as_ref(), incoming) {
+        (Some(previous), Some(value)) if previous != &value => Err((previous.clone(), value)),
+        (None, value) => {
+            *stored = value;
+            Ok(())
+        }
+        _ => Ok(()),
+    }
 }
 
 pub(crate) fn document_identity(design: &XrefDesign) -> ExternalDocument {
@@ -1310,19 +1372,24 @@ fn component_path_len(body: &[u8]) -> Option<usize> {
     let (_, at) = occurrence_path_members(body)?;
     let placement = at.checked_add(1)?;
     let mut lengths = std::collections::BTreeSet::new();
-    // An identity marker, a marker and a matrix, or a matrix alone.
-    for placement_len in [1, 129, 128] {
-        let tail = placement.checked_add(placement_len)?;
-        for magic in [None, Some(crate::metastream::MODERN_SERIALIZER_MAGIC)] {
-            let Some((len, _)) = placement_tail_end(body, tail, magic, false) else {
+    for magic in [None, Some(crate::metastream::MODERN_SERIALIZER_MAGIC)] {
+        for identity_marker in [true, false] {
+            let Some((_, tail)) = placement_matrix_end(
+                body,
+                placement,
+                identity_marker,
+                decode_matrix::<ComponentPathTransform>,
+            ) else {
                 continue;
             };
-            if body
-                .get(..len)
-                .and_then(component_path_closing_chain)
-                .is_some_and(|chain| chain.closings_name_records)
-            {
-                lengths.insert(len);
+            if let Some((len, _)) = placement_tail_end(body, tail, magic, false) {
+                if body
+                    .get(..len)
+                    .and_then(component_path_closing_chain)
+                    .is_some_and(|chain| chain.closings_name_records)
+                {
+                    lengths.insert(len);
+                }
             }
         }
     }
@@ -1763,18 +1830,10 @@ fn compact_legacy_members<'a>(
     if !first.names_same(&repeated) {
         return None;
     }
-    let identity = *body.get(at)?;
-    at = at.checked_add(1)?;
-    let (transform, transform_offset) = match identity {
-        1 => (None, None),
-        0 => {
-            let matrix = decode_matrix::<XrefPlacementTransform>(body, at)?;
-            let offset = at;
-            at = at.checked_add(128)?;
-            (Some(matrix), Some(offset))
-        }
-        _ => return None,
-    };
+    let (transform, next) =
+        placement_matrix_end(body, at, true, decode_matrix::<XrefPlacementTransform>)?;
+    let transform_offset = transform.is_some().then(|| at.checked_add(1)).flatten();
+    at = next;
     if View::u32_le_at(body, at)? != 0 {
         return None;
     }
@@ -2177,20 +2236,17 @@ fn repeated_target_occurrence_placement_details(
     }
     let role = xref_some!(repeated.link_name()).to_owned();
     let role_offset = xref_some!(reference_role_offset(body, repeated_start));
-    let transform = match *xref_some!(body.get(at)) {
-        1 => {
-            at = xref_some!(at.checked_add(1));
-            None
-        }
-        0 => {
-            at = xref_some!(at.checked_add(1));
-            let offset = at;
-            let matrix = xref_some!(decode_matrix::<XrefPlacementTransform>(body, at));
-            at = xref_some!(at.checked_add(128));
-            Some((offset, matrix))
-        }
-        _ => return Ok(None),
+    let (matrix, next) = xref_some!(placement_matrix_end(
+        body,
+        at,
+        true,
+        decode_matrix::<XrefPlacementTransform>,
+    ));
+    let transform = match matrix {
+        Some(matrix) => Some((xref_some!(at.checked_add(1)), matrix)),
+        None => None,
     };
+    at = next;
     if xref_some!(View::u32_le_at(body, at)) != 0 {
         return Ok(None);
     }
@@ -2535,6 +2591,27 @@ fn component_path_closing(
 
 type MatrixDecoder = fn(&[u8], usize) -> Option<[[f64; 4]; 4]>;
 
+fn placement_matrix_end(
+    body: &[u8],
+    at: usize,
+    identity_marker: bool,
+    decode_matrix: MatrixDecoder,
+) -> Option<(Option<[[f64; 4]; 4]>, usize)> {
+    if identity_marker {
+        match body.get(at) {
+            Some(1) => Some((None, at.checked_add(1)?)),
+            Some(0) => {
+                let matrix = decode_matrix(body, at.checked_add(1)?)?;
+                Some((Some(matrix), at.checked_add(129)?))
+            }
+            _ => None,
+        }
+    } else {
+        let matrix = decode_matrix(body, at)?;
+        Some((Some(matrix), at.checked_add(128)?))
+    }
+}
+
 fn placement_matrix_and_tail_with(
     body: &[u8],
     at: usize,
@@ -2543,27 +2620,11 @@ fn placement_matrix_and_tail_with(
     allow_legacy_closing: bool,
 ) -> Option<ClosedPlacement> {
     for identity_marker in [true, false] {
-        let mut cursor = at;
-        let mut transform = None;
-        if identity_marker {
-            match body.get(cursor) {
-                Some(1) => cursor = cursor.checked_add(1)?,
-                Some(0) => {
-                    let Some(matrix) = decode_matrix(body, cursor.checked_add(1)?) else {
-                        continue;
-                    };
-                    transform = Some(matrix);
-                    cursor = cursor.checked_add(129)?;
-                }
-                _ => continue,
-            }
-        } else {
-            let Some(matrix) = decode_matrix(body, cursor) else {
-                continue;
-            };
-            transform = Some(matrix);
-            cursor = cursor.checked_add(128)?;
-        }
+        let Some((transform, cursor)) =
+            placement_matrix_end(body, at, identity_marker, decode_matrix)
+        else {
+            continue;
+        };
         if let Some(closings_name_records) =
             placement_tail_with(body, cursor, serializer_magic, allow_legacy_closing)
         {
@@ -2603,10 +2664,7 @@ pub(crate) fn component_path_closing_chain(body: &[u8]) -> Option<ClosingOccurre
     })
     .next()?;
     let mut view = View::over_retained(body);
-    view.seek(placement.tail_offset)?;
-    let count = view.u32_le()?;
-    let count = view.counted(u64::from(count), 1)?.get();
-    let start = view.position();
+    let (count, start) = closing_run_count(body, placement.tail_offset, 0)?;
     let mut end = start;
     for _ in 0..count {
         take_reference(body, &mut end)?;
@@ -2661,6 +2719,24 @@ impl ClosingOccurrenceChain<'_> {
                 (target != 0 && admitted).then_some(target)
             })
             .collect()
+    }
+
+    pub(crate) fn to_design_closing_chain(
+        &self,
+    ) -> Option<cadmpeg_f3d_native::records::component_path::DesignComponentPathClosingChain> {
+        use cadmpeg_f3d_native::records::component_path::DesignComponentPathClosingChain as Chain;
+        if self.is_empty() {
+            return None;
+        }
+        if !self.numbers.is_empty() {
+            return Some(Chain::Numbers {
+                numbers: self.numbers.clone(),
+            });
+        }
+        Some(match self.local_records() {
+            Some(records) => Chain::Records { records },
+            None => Chain::Unresolved,
+        })
     }
 
     fn names_contained(&self, placement: u64, target: u64, role: &str) -> bool {
@@ -2913,17 +2989,24 @@ fn take_nonzero_legacy_reference<'a>(
     Some(target)
 }
 
-fn legacy_occurrence_path_members(body: &[u8]) -> Option<(Vec<LegacyPathMember<'_>>, usize)> {
+fn component_path_header(
+    body: &[u8],
+    count_range: std::ops::RangeInclusive<usize>,
+) -> Option<(&str, usize, usize)> {
     let (_, after_tag) = lp_ascii_strict(body, 0, 3..=3)?;
-    let mut at = lp_ascii_strict(body, after_tag.checked_add(8)?, 0..=256)?.1;
+    let (name, mut at) = lp_ascii_strict(body, after_tag.checked_add(8)?, 0..=256)?;
     if body.get(at) != Some(&1) {
         return None;
     }
-    let count = usize::try_from(View::u32_le_at(body, at.checked_add(1)?)?).ok()?;
-    if !(2..=4096).contains(&count) {
-        return None;
-    }
-    at = at.checked_add(5)?;
+    at = at.checked_add(1)?;
+    let count = usize::try_from(View::u32_le_at(body, at)?).ok()?;
+    count_range
+        .contains(&count)
+        .then_some((name, count, at.checked_add(4)?))
+}
+
+fn legacy_occurrence_path_members(body: &[u8]) -> Option<(Vec<LegacyPathMember<'_>>, usize)> {
+    let (_, count, mut at) = component_path_header(body, 2..=4096)?;
     let mut members = Vec::with_capacity(count);
     let mut has_legacy = false;
     for _ in 0..count {
@@ -2940,12 +3023,15 @@ fn legacy_occurrence_path_members(body: &[u8]) -> Option<(Vec<LegacyPathMember<'
     has_legacy.then_some((members, at))
 }
 
-fn closing_local_prefix(body: &[u8], tail_offset: usize) -> Option<Vec<u64>> {
+fn closing_run_count(body: &[u8], tail_offset: usize, min_count: usize) -> Option<(usize, usize)> {
     let count = usize::try_from(View::u32_le_at(body, tail_offset)?).ok()?;
-    if count == 0 || count > 256 {
-        return None;
-    }
-    let mut at = tail_offset.checked_add(4)?;
+    (min_count..=256)
+        .contains(&count)
+        .then_some((count, tail_offset.checked_add(4)?))
+}
+
+fn closing_local_prefix(body: &[u8], tail_offset: usize) -> Option<Vec<u64>> {
+    let (count, mut at) = closing_run_count(body, tail_offset, 1)?;
     let mut locals = Vec::new();
     let mut seen_legacy = false;
     for _ in 0..count {
@@ -3497,6 +3583,9 @@ pub(crate) fn component_path_matches(
                 },
             )
             && carrier.transform == path.transform.map(ComponentPathTransform::rows)
+            && path.closing_chain
+                == component_path_closing_chain(&path.frame_bytes)
+                    .and_then(|chain| chain.to_design_closing_chain())
     })
 }
 
@@ -3591,18 +3680,15 @@ fn legacy_occurrence_placement_details(body: &[u8]) -> Option<LegacyPlacementDet
         ..
     } = legacy_occurrence_prefix(body, false)?;
     target?;
-    let identity_marker = *body.get(at)?;
-    at = at.checked_add(1)?;
-    let transform = match identity_marker {
-        1 => None,
-        0 => {
-            let matrix = decode_matrix::<XrefPlacementTransform>(body, at)?;
-            let offset = at;
-            at = at.checked_add(128)?;
-            Some((offset, matrix))
-        }
-        _ => return None,
+    let (matrix, next) =
+        placement_matrix_end(body, at, true, decode_matrix::<XrefPlacementTransform>)?;
+    let transform = matrix.map(|matrix| (at.checked_add(1), matrix));
+    let transform = match transform {
+        Some((Some(offset), matrix)) => Some((offset, matrix)),
+        Some((None, _)) => return None,
+        None => None,
     };
+    at = next;
     if View::u32_le_at(body, at)? != 0 {
         return None;
     }
@@ -3745,21 +3831,10 @@ struct LegacyOccurrencePrefix {
 }
 
 fn legacy_occurrence_prefix(body: &[u8], insert: bool) -> Option<LegacyOccurrencePrefix> {
-    let (_class_tag, after_tag) = lp_ascii_strict(body, 0, 3..=3)?;
-    let mut at = after_tag.checked_add(8)?;
-    let (name, after_name) = lp_ascii_strict(body, at, 0..=256)?;
+    let (name, _, mut at) = component_path_header(body, 1..=1)?;
     if insert && !name.is_empty() {
         return None;
     }
-    at = after_name;
-    if body.get(at) != Some(&1) {
-        return None;
-    }
-    at = at.checked_add(1)?;
-    if View::u32_le_at(body, at)? != 1 {
-        return None;
-    }
-    at = at.checked_add(4)?;
     let first_target = take_legacy_occurrence_reference(body, &mut at)?;
     if insert && !first_target.type_guid.eq_ignore_ascii_case(COMPONENT_GUID) {
         return None;
@@ -3904,18 +3979,7 @@ fn occurrence_path_elements(body: &[u8]) -> Option<OccurrenceTargetPath> {
 type PathMembers = Vec<(Reference<String, String>, u32)>;
 
 fn occurrence_path_members(body: &[u8]) -> Option<(PathMembers, usize)> {
-    let (_, after_tag) = lp_ascii_strict(body, 0, 3..=3)?;
-    let mut at = after_tag.checked_add(8)?;
-    at = lp_ascii_strict(body, at, 0..=256)?.1;
-    if body.get(at) != Some(&1) {
-        return None;
-    }
-    at = at.checked_add(1)?;
-    let count = View::u32_le_at(body, at).and_then(|count| usize::try_from(count).ok())?;
-    if count == 0 || count > 4096 {
-        return None;
-    }
-    at = at.checked_add(4)?;
+    let (_, count, mut at) = component_path_header(body, 1..=4096)?;
     let mut members = Vec::new();
     for _ in 0..count {
         let element = take_owned_reference(body, &mut at)?;
@@ -3941,15 +4005,11 @@ fn placement_tail_with(
 /// closing references are non-null with a target other than `0`.
 fn placement_tail_end(
     body: &[u8],
-    mut at: usize,
+    at: usize,
     serializer_magic: Option<u32>,
     allow_legacy: bool,
 ) -> Option<(usize, bool)> {
-    let count = usize::try_from(View::u32_le_at(body, at)?).ok()?;
-    if count > 256 {
-        return None;
-    }
-    at = at.checked_add(4)?;
+    let (count, mut at) = closing_run_count(body, at, 0)?;
     for _ in 0..count {
         if allow_legacy && take_nonzero_legacy_reference(body, &mut at).is_some() {
             continue;

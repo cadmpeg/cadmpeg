@@ -3,10 +3,14 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use std::collections::BTreeMap;
+
+use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_ir::math::portable::Portable;
-use roxmltree::Node;
+use roxmltree::{Document, Node, NodeId};
 
 use crate::css::{ResolvedAppearance, ResolvedStyle, StyleDiagnostics, Stylesheet, TextAnchor};
+use crate::textpath::{resolve_text_path, LoweredTextPath, TextPathDiagnostics};
 use crate::transform::{Affine2, MIN_CURVE_EXTENT};
 use crate::units::{
     is_svg_whitespace, parse_length, split_number_prefix, LengthUnit, ViewportSize,
@@ -28,7 +32,7 @@ const DEFAULT_FONT_SIZE_USER: f64 = 16.0;
 /// Minimum non-zero text rotation magnitude in radians.
 const MIN_ANGLE_RAD: f64 = 1e-12;
 
-/// One lowered `<text>` run in CAD XY millimeters.
+/// One lowered `<text>` or `<textPath>` run in CAD XY millimeters.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LoweredText {
     pub(crate) content: String,
@@ -38,25 +42,38 @@ pub(crate) struct LoweredText {
     pub(crate) angle_rad: Option<f64>,
     pub(crate) horizontal: TextAnchor,
     pub(crate) appearance: ResolvedAppearance,
+    pub(crate) text_path: Option<LoweredTextPath>,
 }
 
 /// Outcome of inspecting a `<text>` element.
 #[derive(Debug, Default)]
 pub(crate) struct TextExtraction {
     pub(crate) text: Option<LoweredText>,
-    pub(crate) saw_text_path: bool,
+    pub(crate) text_paths: Vec<LoweredText>,
+    pub(crate) unresolved_text_paths: usize,
+    pub(crate) path_malformed: usize,
+    pub(crate) transform_malformed: usize,
     pub(crate) unit_unresolved: usize,
     pub(crate) attribute_malformed: usize,
+    pub(crate) work_capped: bool,
 }
 
-/// Extracts a `<text>` element and any nested `<tspan>` runs into a [`LoweredText`].
+/// Context needed to resolve `<textPath>` references while extracting `<text>`.
+pub(crate) struct TextResolveContext<'a, 'doc> {
+    pub(crate) doc: &'a Document<'doc>,
+    pub(crate) id_map: &'a BTreeMap<&'a str, NodeId>,
+    pub(crate) stylesheet: &'a Stylesheet,
+    pub(crate) diagnostics: &'a mut StyleDiagnostics,
+    pub(crate) work: &'a WorkBudget,
+}
+
+/// Extracts a `<text>` element and any nested `<tspan>` / `<textPath>` runs.
 pub(crate) fn extract_text(
     node: Node<'_, '_>,
     matrix: Affine2,
     viewport: ViewportSize,
     style: &ResolvedStyle,
-    stylesheet: &Stylesheet,
-    diagnostics: &mut StyleDiagnostics,
+    ctx: &mut TextResolveContext<'_, '_>,
 ) -> TextExtraction {
     let mut out = TextExtraction::default();
 
@@ -87,9 +104,9 @@ pub(crate) fn extract_text(
         font_family: &mut font_family,
         font_size_user: &mut font_size_user,
         text_anchor: &mut text_anchor,
+        matrix,
         viewport,
-        stylesheet,
-        diagnostics,
+        ctx,
         out: &mut out,
     };
 
@@ -108,11 +125,7 @@ pub(crate) fn extract_text(
         return out;
     };
 
-    let height_mm = font_size_user.and_then(|fs_user| {
-        let vec = matrix.apply_vec([0.0, fs_user])?;
-        let mm = vec[0].portable_hypot(vec[1]);
-        (mm.is_finite() && mm > MIN_CURVE_EXTENT).then_some(mm)
-    });
+    let height_mm = font_size_to_mm(font_size_user, matrix);
 
     let (sin_r, cos_r) = rotate_deg.to_radians().portable_sin_cos();
     let angle_rad = matrix.apply_vec([cos_r, sin_r]).and_then(|dir| {
@@ -132,11 +145,20 @@ pub(crate) fn extract_text(
         angle_rad,
         horizontal: text_anchor,
         appearance: style.to_appearance(),
+        text_path: None,
     });
     out
 }
 
-struct TextAccum<'a> {
+fn font_size_to_mm(font_size_user: Option<f64>, matrix: Affine2) -> Option<f64> {
+    font_size_user.and_then(|fs_user| {
+        let vec = matrix.apply_vec([0.0, fs_user])?;
+        let mm = vec[0].portable_hypot(vec[1]);
+        (mm.is_finite() && mm > MIN_CURVE_EXTENT).then_some(mm)
+    })
+}
+
+struct TextAccum<'a, 'doc, 'c> {
     content: &'a mut String,
     x: &'a mut f64,
     y: &'a mut f64,
@@ -147,9 +169,9 @@ struct TextAccum<'a> {
     font_family: &'a mut Option<String>,
     font_size_user: &'a mut Option<f64>,
     text_anchor: &'a mut TextAnchor,
+    matrix: Affine2,
     viewport: ViewportSize,
-    stylesheet: &'a Stylesheet,
-    diagnostics: &'a mut StyleDiagnostics,
+    ctx: &'a mut TextResolveContext<'c, 'doc>,
     out: &'a mut TextExtraction,
 }
 
@@ -158,7 +180,7 @@ fn collect_runs(
     parent_style: &ResolvedStyle,
     parent_font_size: Option<f64>,
     depth: usize,
-    acc: &mut TextAccum<'_>,
+    acc: &mut TextAccum<'_, '_, '_>,
 ) {
     if depth >= MAX_TEXT_DEPTH {
         return;
@@ -175,7 +197,10 @@ fn collect_runs(
         }
         match child.tag_name().name() {
             "tspan" => {
-                let span_style = acc.stylesheet.resolve(child, parent_style, acc.diagnostics);
+                let span_style =
+                    acc.ctx
+                        .stylesheet
+                        .resolve(child, parent_style, acc.ctx.diagnostics);
                 let has_text_yet = !acc.content.trim().is_empty();
                 if !has_text_yet {
                     if let Some(v) = first_length_opt(child, "x", acc.viewport.width, acc.out) {
@@ -219,11 +244,150 @@ fn collect_runs(
                 collect_runs(child, &span_style, child_fs, next_depth, acc);
             }
             "textPath" => {
-                acc.out.saw_text_path = true;
+                let tp_style = acc
+                    .ctx
+                    .stylesheet
+                    .resolve(child, parent_style, acc.ctx.diagnostics);
+                let mut tp_diags = TextPathDiagnostics::default();
+                let resolved = resolve_text_path(
+                    child,
+                    acc.ctx.doc,
+                    acc.ctx.id_map,
+                    acc.matrix,
+                    acc.ctx.work,
+                    &mut tp_diags,
+                );
+                fold_tp_diags(tp_diags, acc.out);
+
+                let Some(lowered_tp) = resolved else {
+                    acc.out.unresolved_text_paths = acc
+                        .out
+                        .unresolved_text_paths
+                        .checked_add(1)
+                        .unwrap_or(acc.out.unresolved_text_paths);
+                    continue;
+                };
+
+                let mut tp_content = String::new();
+                let mut tp_font = tp_style.font_family.clone();
+                let mut tp_fs = resolve_font_size(
+                    tp_style.font_size.as_deref(),
+                    parent_font_size.or(Some(DEFAULT_FONT_SIZE_USER)),
+                    acc.out,
+                );
+                let initial_tp_fs = tp_fs;
+                let mut tp_anchor = tp_style.text_anchor;
+                let next_depth = depth.checked_add(1).unwrap_or(MAX_TEXT_DEPTH);
+                let mut tp_acc = TextPathSpanAccum {
+                    content: &mut tp_content,
+                    font_family: &mut tp_font,
+                    font_size_user: &mut tp_fs,
+                    text_anchor: &mut tp_anchor,
+                    ctx: acc.ctx,
+                    out: acc.out,
+                };
+                collect_text_path_spans(child, &tp_style, initial_tp_fs, next_depth, &mut tp_acc);
+
+                let normalized = collapse_svg_whitespace(&tp_content);
+                if normalized.is_empty() {
+                    continue;
+                }
+                acc.out.text_paths.push(LoweredText {
+                    content: normalized,
+                    anchor: lowered_tp.anchor,
+                    font: tp_font,
+                    height_mm: font_size_to_mm(tp_fs, acc.matrix),
+                    angle_rad: None,
+                    horizontal: tp_anchor,
+                    appearance: tp_style.to_appearance(),
+                    text_path: Some(lowered_tp),
+                });
             }
             "title" | "desc" => {}
             _ => {}
         }
+    }
+}
+
+struct TextPathSpanAccum<'a, 'doc, 'c> {
+    content: &'a mut String,
+    font_family: &'a mut Option<String>,
+    font_size_user: &'a mut Option<f64>,
+    text_anchor: &'a mut TextAnchor,
+    ctx: &'a mut TextResolveContext<'c, 'doc>,
+    out: &'a mut TextExtraction,
+}
+
+fn collect_text_path_spans(
+    parent: Node<'_, '_>,
+    parent_style: &ResolvedStyle,
+    parent_font_size: Option<f64>,
+    depth: usize,
+    acc: &mut TextPathSpanAccum<'_, '_, '_>,
+) {
+    if depth >= MAX_TEXT_DEPTH {
+        return;
+    }
+    for child in parent.children() {
+        if child.is_text() {
+            if let Some(txt) = child.text() {
+                push_capped(acc.content, txt);
+            }
+            continue;
+        }
+        if !child.is_element() {
+            continue;
+        }
+        if child.tag_name().name() == "tspan" {
+            let span_style = acc
+                .ctx
+                .stylesheet
+                .resolve(child, parent_style, acc.ctx.diagnostics);
+            let has_text_yet = !acc.content.trim().is_empty();
+            if !has_text_yet {
+                if acc.font_family.is_none() {
+                    acc.font_family.clone_from(&span_style.font_family);
+                }
+                let span_fs = resolve_font_size(
+                    span_style.font_size.as_deref(),
+                    parent_font_size.or(Some(DEFAULT_FONT_SIZE_USER)),
+                    acc.out,
+                );
+                if acc.font_size_user.is_none() {
+                    *acc.font_size_user = span_fs;
+                }
+                if has_explicit_anchor(child) {
+                    *acc.text_anchor = span_style.text_anchor;
+                }
+            }
+            let child_fs =
+                resolve_font_size(span_style.font_size.as_deref(), parent_font_size, acc.out)
+                    .or(parent_font_size);
+            let next_depth = depth.checked_add(1).unwrap_or(MAX_TEXT_DEPTH);
+            collect_text_path_spans(child, &span_style, child_fs, next_depth, acc);
+        }
+    }
+}
+
+fn fold_tp_diags(diags: TextPathDiagnostics, out: &mut TextExtraction) {
+    out.path_malformed = out
+        .path_malformed
+        .checked_add(diags.path_malformed)
+        .unwrap_or(out.path_malformed);
+    out.transform_malformed = out
+        .transform_malformed
+        .checked_add(diags.transform_malformed)
+        .unwrap_or(out.transform_malformed);
+    out.attribute_malformed = out
+        .attribute_malformed
+        .checked_add(diags.attribute_malformed)
+        .unwrap_or(out.attribute_malformed);
+    out.unit_unresolved = out
+        .unit_unresolved
+        .checked_add(diags.unit_unresolved)
+        .unwrap_or(out.unit_unresolved);
+    if diags.work_capped {
+        out.work_capped = true;
     }
 }
 

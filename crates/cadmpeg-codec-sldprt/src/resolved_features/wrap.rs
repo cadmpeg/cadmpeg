@@ -10,6 +10,7 @@ use crate::layout::{wrap_scalar_compact as compact, wrap_scalar_expanded as expa
 use crate::loss::SldprtLossCode;
 use crate::records::{indexed_features, FeatureHistory, FeatureInputLane};
 use crate::stored::finite_f64;
+use cadmpeg_core::mfc_string::text_range;
 use std::ops::Range;
 
 fn scalar(bytes: &[u8]) -> Option<f64> {
@@ -35,7 +36,7 @@ fn scalar(bytes: &[u8]) -> Option<f64> {
         let token = View::u16_le_at(bytes, reference)?;
         if !is_class_token(token)
             || View::u32_le_at(bytes, count)? != 30
-            || bytes.get(text..text.checked_add(4)?)? != [0xff, 0xfe, 0xff, 0]
+            || !text_range(bytes, text)?.is_empty()
         {
             return None;
         }

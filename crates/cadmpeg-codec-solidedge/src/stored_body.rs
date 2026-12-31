@@ -153,10 +153,9 @@ mod tests {
             return None;
         };
         let name = CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), "body-function").unwrap();
-        match native_options.get(&name) {
-            Some(NativeOption::Text(Dimension::Literal(function))) => Some(function.as_str()),
-            _ => None,
-        }
+        native_options
+            .get(&name)
+            .and_then(NativeOption::literal_text)
     }
 
     fn with_owner<R>(owner_bytes: &[u8], f: impl FnOnce(&Cluster<'_>, &TypeTable) -> R) -> R {

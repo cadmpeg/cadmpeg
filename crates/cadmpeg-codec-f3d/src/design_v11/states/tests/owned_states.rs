@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Items that take a state in several histories.
 
+use crate::design::scope_histories::ScopeHistories;
 use std::collections::HashMap;
 
 use super::super::owned::{Items, Owned};
@@ -206,7 +207,7 @@ fn offer(
     (cost, owed): (u64, Option<u64>),
 ) -> (Vec<Evaluation>, u64) {
     let document = document(vec![component(80, (7, 8), 50, 40)], &[50]);
-    let bindings = HashMap::new();
+    let bindings = ScopeHistories::default();
     let mut policy = DecodePolicy::default();
     policy.limits.max_entities = 64;
     let arena = DecodeArena::new();
@@ -347,11 +348,12 @@ fn a_reading_after_a_contradiction_leaves_the_owned_state_out() {
         vec![component(80, (2, 3), 50, 40), component(81, (7, 9), 50, 41)],
         &[50],
     );
-    let bindings = [Y, Z]
-        .iter()
-        .zip(&records.design_parameter_scopes)
-        .map(|(history, scope)| (scope.id.clone(), history.expect("a history").to_owned()))
-        .collect::<HashMap<_, _>>();
+    let bindings = crate::test_support::history::settled_histories(
+        [Y, Z]
+            .iter()
+            .zip(&records.design_parameter_scopes)
+            .map(|(history, scope)| (scope.id.clone(), history.expect("a history").to_owned())),
+    );
     let mut readings = Vec::new();
     let settled = Items::new(&records, &bindings)
         .settle(|items| {
@@ -452,6 +454,11 @@ fn an_owned_state_lies_in_the_history_that_its_scope_binds() {
         kind(&[created(tail(9, 8, Z))]),
         owned(&[part(2, 9, 7)]),
         "the history of a created component starts at its first state"
+    );
+    assert_eq!(
+        kind(&[mirrored(tail(9, 8, None))]),
+        owned(&[part(2, 9, 8)]),
+        "a state stored in only one history needs no scope binding"
     );
     for unplaced in [
         mirrored(tail(3, 2, None)),
@@ -593,7 +600,7 @@ fn a_mirror_item_owns_the_changed_state_of_each_scope_that_names_it() {
             mirror(74, (2, 2), 50, false),
         ]
     };
-    let bindings = HashMap::new();
+    let bindings = ScopeHistories::default();
     let records = document(scopes(), &[5, 50]);
     assert_eq!(
         states(&Items::new(&records, &bindings), 50),
@@ -625,7 +632,7 @@ fn a_mirror_item_owns_the_state_of_a_scope_whose_body_run_names_it() {
         ],
         &[50],
     );
-    let bindings = HashMap::new();
+    let bindings = ScopeHistories::default();
     let items = Items::new(&records, &bindings);
     assert_eq!(
         states(&items, 50),
@@ -646,7 +653,7 @@ fn a_pcb_item_owns_the_last_state_of_each_component_it_creates() {
         ],
         &[50, 84],
     );
-    let bindings = HashMap::from([
+    let bindings = crate::test_support::history::settled_histories([
         (
             records.design_parameter_scopes[1].id.clone(),
             "z".to_owned(),
@@ -664,7 +671,7 @@ fn a_pcb_item_owns_the_last_state_of_each_component_it_creates() {
     let bound = items.get(STREAM, 50).unwrap();
     assert_eq!(bound[0].tail.history, Some("z"));
     assert_eq!(bound[1].tail.history, Some("y"));
-    let bindings = HashMap::from([
+    let bindings = crate::test_support::history::settled_histories([
         (
             records.design_parameter_scopes[0].id.clone(),
             "x".to_owned(),
@@ -696,7 +703,7 @@ fn an_item_owns_no_state_of_a_scope_that_the_document_links_to_another_item() {
             ],
             &[50, 51, 90],
         );
-        let bindings = HashMap::new();
+        let bindings = ScopeHistories::default();
         let items = Items::new(&records, &bindings);
         (states(&items, 50), states(&items, 51))
     };
@@ -738,7 +745,7 @@ fn linked_out<'d>(design: &'d mut Design, tail: Tail<'static>, suppressed: bool)
         vec![component(80, (2, 3), 10, 40), linked_scope, feature],
         &[10, 11, 12],
     );
-    let bindings = HashMap::new();
+    let bindings = ScopeHistories::default();
     let items = Items::new(&records, &bindings);
     assert_eq!(states(&items, 10), [(Some(3), Some(2), true)]);
     let own = Tail {
@@ -878,7 +885,7 @@ fn a_suppressed_item_takes_no_state_of_the_components_it_creates() {
         .items
         .insert(feature_id("pcb"), (STREAM.to_owned(), 11));
     let records = document(vec![component(80, (7, 9), 11, 40)], &[11]);
-    let bindings = HashMap::from([(
+    let bindings = crate::test_support::history::settled_histories([(
         records.design_parameter_scopes[0].id.clone(),
         "f3d:Breps/BREP.z:asm-history".to_owned(),
     )]);

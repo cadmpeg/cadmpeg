@@ -142,12 +142,9 @@ impl<F: Binary64PairForm, O: Copy> Binary64Pair<F, O> {
 
 impl<F: Binary64PairForm> Binary64Pair<F, u64> {
     pub(crate) fn new(form: F, offset: u64, values: [ShiftedBinary64; 2]) -> Option<Self> {
-        let first = offset.checked_add(cadmpeg_core::decode::u64_from_index(
-            form.discriminator().len(),
-        ))?;
-        let second = first
-            .checked_add(8_u64)?
-            .checked_add(cadmpeg_core::decode::u64_from_index(form.separator_width()))?;
+        let first = crate::om::checked_relocate(offset, form.discriminator().len())?;
+        let second =
+            crate::om::checked_relocate(first.checked_add(8_u64)?, form.separator_width())?;
         second.checked_add(8_u64)?;
         Some(Self {
             form,

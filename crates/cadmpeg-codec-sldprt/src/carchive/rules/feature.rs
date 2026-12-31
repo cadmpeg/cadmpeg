@@ -883,12 +883,15 @@ pub(crate) fn flange_edge(reader: &mut Reader<'_>) -> Res<V> {
     if !reader.ptr(None)?.is_ref() {
         return Err(bad("flange edge: no back-reference"));
     }
+    let edge_at = reader.p;
     reader.ptr(Some(&["moCompEdge_c"]))?;
+    let edge = edge_at..reader.p;
     reader.expect_zeros(edge_zeros::LEN, "flange edge zeros")?;
     let geometry = reader.ptr(Some(&["moLinearEdgeGeom_c"]))?;
     if ver_or(reader, 0) >= FLANGE_EDGE_WORD_VERSION {
         reader.expect_zeros(U32_LEN, "flange edge end word")?;
     }
+    reader.note_flange_edge(edge);
     Ok(V::from(geometry))
 }
 
@@ -1457,7 +1460,6 @@ use super::frame::{frame, frame_end};
 use super::refs::{handle_run, handle_run_end, pmark_close_refs_at, refblock};
 use super::{contact, ctx, sketch};
 use crate::declaration::{declaration_at, schema_one_declarations, Declaration, LONGEST_NAME};
-use crate::framed_string::MARKER as STRING_MARKER;
 use crate::layout::bend_block_trailer as bend_trailer;
 use crate::layout::bend_flange_block_lead as flange_lead;
 use crate::layout::bend_table_axes_end as table_axes_end;
@@ -1487,6 +1489,7 @@ use crate::layout::revolution_end_spec as rev_end;
 use crate::sole::sole;
 use crate::word::{tagword, LONG_TAG_LEN, LONG_TAG_WORD, TAG_LEN};
 use axis::axistail;
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 use dimension::{
     display_object_at, display_object_within, display_within, displays, next_display_object,
     DISPLAY,
@@ -2099,6 +2102,9 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
                 }
                 found
             } {
+                reader.layout_assumptions.push(format!(
+                    "{class}: assume the block tail is the first one found by a byte scan"
+                ));
                 reader.p = at
                     .checked_sub(fixed(class))
                     .ok_or_else(|| bad("block tail offset"))?;
@@ -4044,15 +4050,16 @@ fn selector_with_zero_words(r: &mut Reader<'_>, what: &str) -> Res<(Vec<V>, V)> 
 
 /// The bytes of the body selector at `at`, where it holds an identifier.
 pub(crate) fn body_selector_len(r: &Reader<'_>, at: usize) -> Option<usize> {
-    let count = r
-        .pu32(at)
-        .ok()
-        .filter(|count| (1..=BODY_SELECTOR_IDS).contains(count))?;
-    usize::try_from(count)
-        .ok()?
-        .checked_mul(4)?
-        .checked_add(4)?
-        .checked_add(BODY_SELECTOR_TAIL)
+    let count = r.pu32(at).ok().filter(|count| *count != 0)?;
+    body_id_list_len(count)?.checked_add(BODY_SELECTOR_TAIL)
+}
+
+/// The bytes of a body identifier list: its `u32` count and its identifiers.
+pub(crate) fn body_id_list_len(count: u32) -> Option<usize> {
+    if count > BODY_SELECTOR_IDS {
+        return None;
+    }
+    usize::try_from(count).ok()?.checked_mul(4)?.checked_add(4)
 }
 
 /// A u16 count and that many bodies, with a body selector before a body after
@@ -5105,24 +5112,23 @@ fn sew_keeper_names_at(r: &Reader<'_>, outputs: &[V]) -> Option<(usize, usize)> 
 
 /// Reads the two groups of counted u16 identifier lists that open a surface-identity keeper.
 fn keeper_groups(r: &mut Reader<'_>, what: &str) -> Res<Vec<V>> {
-    let mut groups = Vec::new();
-    for _ in 0..2 {
-        let g = r.u32()?;
-        if g > KEEPER_ENTRIES {
-            return Err(bad(what));
-        }
-        let mut lists = Vec::new();
-        for _ in 0..g {
-            let n = r.u16()?;
-            let mut ids = Vec::new();
-            for _ in 0..n {
-                ids.push(V::from(r.u16()?));
-            }
-            lists.push(V::List(ids));
-        }
-        groups.push(V::List(lists));
-    }
-    Ok(groups)
+    let mut groups = [Vec::new(), Vec::new()];
+    let end = super::idrep::walk_keeper_groups(
+        r,
+        r.p,
+        0..=KEEPER_ENTRIES,
+        0..=u32::from(u16::MAX),
+        |group, span| {
+            let ids = span
+                .step_by(2)
+                .filter_map(|at| r.pu16(at).ok().map(V::from))
+                .collect();
+            groups[group].push(V::List(ids));
+        },
+    )
+    .ok_or_else(|| bad(what))?;
+    r.p = end;
+    Ok(groups.into_iter().map(V::List).collect())
 }
 
 /// `moSewRefSurfIdKeeper_c`: two groups of u16 identifier lists, u16 `0`, a
@@ -6095,7 +6101,7 @@ const FILLET_HEAD_REACH: usize = 256;
 const FILLET_REP_LIMIT: u16 = 64;
 
 pub(crate) fn rep_declared_at(r: &Reader<'_>, at: usize) -> bool {
-    class_ends_with(r, at, &["IdRep_c", "IdRep2_c"])
+    super::refs::hop_at(r, at)
 }
 
 pub(crate) fn fillet(r: &mut Reader<'_>) -> Res<V> {
@@ -7154,7 +7160,7 @@ pub(crate) fn compositebody(reader: &mut Reader<'_>) -> Res<()> {
                 && q.checked_add(2).is_some_and(|q2| {
                     reader
                         .tagged_class_at(q2)
-                        .is_some_and(|c| super::refs::is_id_rep_class(c))
+                        .is_some_and(|c| crate::word::is_id_rep_class(c))
                         && id_rep_body_at(reader, reader.tag_end(q2))
                         || declared_id_rep_body_at(reader, q2)
                 })
@@ -7476,6 +7482,10 @@ const SHELL_LIST_MAX: usize = 400;
 
 const SHELL_LIST_NONZERO_MAX: usize = 8;
 
+/// The reading of the bytes that `shell` frames but does not read (EV-53).
+const SHELL_SELECTION_ASSUMED: &str =
+    "moShell_c: assume the selection data around the thickness states no further thickness (EV-53)";
+
 /// `moShell_c`: the feature, the 58 bytes and the mark record of a fillet (its `suObList` of faces included),
 /// then a block whose fields are open (EV-53) and the thickness, a `moLengthParameter_c` shown as a feature
 /// dimension. The block is framed by the thickness, the next named object.
@@ -7519,6 +7529,8 @@ pub(crate) fn shell(r: &mut Reader<'_>) -> Res<V> {
     r.jump(list)?;
     r.ptr(Some(SUOBLIST))?;
     r.expect_bytes(&[0, 0], "shell list zero")?;
+    r.layout_assumptions
+        .push(SHELL_SELECTION_ASSUMED.to_owned());
     Ok(n)
 }
 
@@ -7962,6 +7974,12 @@ pub(crate) fn owner_objects(r: &mut Reader<'_>) -> Res<V> {
 const LOOP_LINK_EDGES: u16 = 4096;
 const LOOP_LINK_GAP: usize = 128;
 
+/// The place after the zero bytes that follow an edge of a shut-off loop at `at`.
+pub(crate) fn after_loop_edge(r: &Reader<'_>, at: usize) -> Option<usize> {
+    let next = at.checked_add(r.zero_run(at, LOOP_LINK_GAP))?;
+    (!r.zeros(next, 1)).then_some(next)
+}
+
 /// `moldLoopLink_c`: a little-endian u16 count and that many `moCompEdge_c` objects (the loop's
 /// edges), each followed by zero bytes, then a little-endian u32.
 pub(crate) fn loop_link(r: &mut Reader<'_>) -> Res<V> {
@@ -7972,12 +7990,8 @@ pub(crate) fn loop_link(r: &mut Reader<'_>) -> Res<V> {
     let mut edges = Vec::new();
     for _ in 0..n {
         edges.push(V::from(r.ptr(Some(&["moCompEdge_c"]))?));
-        let Some(z) = (0..=LOOP_LINK_GAP)
-            .find(|&z| r.zeros(r.p, z) && r.p.checked_add(z).is_some_and(|p| !r.zeros(p, 1)))
-        else {
-            return Err(bad(format!("loop link edge tail at +{}", r.p)));
-        };
-        r.skip(z);
+        r.p = after_loop_edge(r, r.p)
+            .ok_or_else(|| bad(format!("loop link edge tail at +{}", r.p)))?;
     }
     let word = r.u32()?;
     Ok(V::map([("edges", V::List(edges)), ("word", V::from(word))]))
@@ -9685,12 +9699,18 @@ pub(crate) fn directionspec(r: &mut Reader<'_>) -> Res<V> {
 }
 
 /// `moCompEntGroup_c`: a `moUnitComponent_c`, a u32, a u16 count and that
-/// many objects.
+/// many objects. A multiple-edge member has a tail before the next member.
 pub(crate) fn compentgroup(r: &mut Reader<'_>) -> Res<V> {
     r.obj(Some(UCS))?;
     r.u32()?;
-    let n = r.u16()?;
-    Ok(V::from(ptrs(r, usize::from(n))?))
+    let mut members = Vec::new();
+    for _ in 0..r.u16()? {
+        if let Some(next) = loft::next_group_member(r) {
+            r.jump(next)?;
+        }
+        members.push(r.ptr(None)?);
+    }
+    Ok(V::from(members))
 }
 
 /// `moPosGroupFolder_c`: a named head and feature block, the configuration

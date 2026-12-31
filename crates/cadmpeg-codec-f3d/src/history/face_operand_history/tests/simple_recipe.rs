@@ -11,8 +11,7 @@ use crate::test_support::history::{
     delta_state, face_operand_21, history, tetrahedron_topology, unlocated_recipe_reference,
 };
 use cadmpeg_f3d_native::history_records::{
-    AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalPersistentSubentityTag,
-    AsmHistoricalPlane, AsmHistoricalTopology,
+    AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalPlane, AsmHistoricalTopology,
 };
 use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
 use cadmpeg_f3d_native::records::feature::direct_face::DesignOffsetFacesOperation;
@@ -21,7 +20,6 @@ use cadmpeg_f3d_native::records::feature::scope::{
 };
 use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
-use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossKind;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -38,15 +36,8 @@ where
     P: TryInto<DesignScopePayload>,
     P::Error: std::fmt::Debug,
 {
-    let tag = |face: i64, token: String, reference: i64| AsmHistoricalPersistentSubentityTag {
-        entity_kind: AsmHistoricalEntityKind::Face,
-        entity_ref: face,
-        selector: 1,
-        token: token.into(),
-        token_integer: 0,
-        discriminator: 0,
-        design_references: vec![reference].into(),
-        ordinal: 0,
+    let tag = |face: i64, token: String, reference: i64| {
+        crate::test_support::history::face_name_tag(face, &token, &[reference])
     };
     let mut previous = tetrahedron_topology();
     for face in 100..104 {

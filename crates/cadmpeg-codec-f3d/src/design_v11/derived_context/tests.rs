@@ -309,7 +309,8 @@ fn the_item_of_a_derive_of_components_names_what_its_link_leaves_out() {
                 ],
             ),
             F3dLossCode::FeatureDerivedSourceAssumed
-                .note(format!("feature {}: {assumed}.", item.id)),
+                .note(format!("feature {}: {assumed}.", item.id))
+                .with_entity(item.id.as_str()),
         ]
     );
 }
@@ -519,7 +520,8 @@ fn only_the_native_item_of_a_record_without_a_scope_becomes_a_link() {
                     ],
                 ),
                 F3dLossCode::FeatureDerivedSourceAssumed
-                    .note(format!("feature {feature}: {assumed}.")),
+                    .note(format!("feature {feature}: {assumed}."))
+                    .with_entity(feature.as_str()),
             ]
         })
         .collect::<Vec<_>>();
