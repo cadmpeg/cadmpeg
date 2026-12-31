@@ -429,29 +429,9 @@ impl Edge<'_> {
     }
 
     fn segment(&self) -> Option<PlanarSegment> {
-        match self.curve.geometry {
-            SketchGeometry::Curve(PlanarCurve::Line { .. }) => {
-                let [start, end] = self.ends;
-                Some(PlanarSegment::Line { start, end })
-            }
-            SketchGeometry::Curve(
-                PlanarCurve::Circle { center, radius } | PlanarCurve::Arc { center, radius, .. },
-            ) => {
-                let [low, high] = if self.closed { [0.0, TAU] } else { self.range };
-                let (start_angle, end_angle) = if self.reversed {
-                    (high, low)
-                } else {
-                    (low, high)
-                };
-                Some(PlanarSegment::Arc {
-                    center: center.get(),
-                    radius,
-                    start_angle,
-                    end_angle,
-                })
-            }
-            _ => None,
-        }
+        let range = if self.closed { [0.0, TAU] } else { self.range };
+        let part = curve_part(&self.curve.geometry, range)?;
+        Some(if self.reversed { part.reversed() } else { part })
     }
 
     fn boundary_use(&self) -> Option<SketchProfileBoundaryUse> {
