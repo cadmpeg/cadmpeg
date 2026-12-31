@@ -34,7 +34,6 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::index::records::TopologyRecords;
-use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::solve::{least_squares_step, solve_dense};

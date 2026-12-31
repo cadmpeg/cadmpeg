@@ -343,7 +343,8 @@ fn a_parameterized_tolerant_intersection_takes_its_parameters_from_its_supports_
         TolerantIntersectionConstruction, TolerantIntersectionParameterization,
     };
     use crate::geometry::pcurve::{LinePcurve, PcurveGeometry};
-    use crate::geometry::{ProceduralCurve, ProceduralCurveDefinition};
+    use crate::geometry::procedural_curves::ProceduralCurveDefinition;
+    use crate::geometry::ProceduralCurve;
     use crate::ids::{CurveId, ProceduralCurveId, SurfaceId};
     use crate::math::Point2;
 
