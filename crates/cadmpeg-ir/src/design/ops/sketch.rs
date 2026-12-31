@@ -1658,6 +1658,38 @@ pub struct SketchOffset<S: SketchSpace> {
     pub distance: Dimension<Length>,
 }
 
+impl<S: SketchSpace> SketchOffset<S> {
+    /// The offsets of `pairs`, each with its direction: the pairs of the
+    /// first pair's direction at `distance`, and the others at the negated
+    /// distance. `None` where there is no pair.
+    #[must_use]
+    pub fn by_direction(
+        pairs: impl IntoIterator<Item = (bool, [S::Entity; 2])>,
+        distance: Dimension<Length>,
+    ) -> Option<(Self, Option<Self>)> {
+        let mut pairs = pairs.into_iter();
+        let (first, pair) = pairs.next()?;
+        let mut along = vec![pair];
+        let mut against = Vec::new();
+        for (direction, pair) in pairs {
+            if direction == first {
+                along.push(pair);
+            } else {
+                against.push(pair);
+            }
+        }
+        let against = (!against.is_empty()).then(|| Self {
+            pairs: against,
+            ..Self::new(distance.clone().opposite(Length::negated))
+        });
+        let along = Self {
+            pairs: along,
+            ..Self::new(distance)
+        };
+        Some((along, against))
+    }
+}
+
 /// A polygon: lines held by one relation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]

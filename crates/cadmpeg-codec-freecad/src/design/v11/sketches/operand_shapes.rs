@@ -5,6 +5,7 @@ use cadmpeg_ir::design::ops::sketch::{
     AngleOperands, Operand, Planar, PlanarCurve, SketchRelation,
 };
 use cadmpeg_ir::design::selection::PrincipalEntity;
+use cadmpeg_ir::design::stated_relation::equal_takes;
 
 use super::View;
 
@@ -41,10 +42,11 @@ pub(super) fn fit(view: &View<'_>, relation: &SketchRelation<Planar>) -> bool {
             ..
         } => all(&[a, b], &[Shape::Line]),
         SketchRelation::Radial { of, .. } => view.curve(of).is_none_or(is_circular),
-        SketchRelation::Equal { members } => {
-            let members = members.iter().collect::<Vec<_>>();
-            all(&members, &[Shape::Line]) || all(&members, &[Shape::Circular])
-        }
+        SketchRelation::Equal { members } => equal_takes(
+            members.iter().filter_map(|operand| shape(operand)),
+            |shape| shape == Shape::Line,
+            |shape| shape == Shape::Circular,
+        ),
         _ => true,
     }
 }

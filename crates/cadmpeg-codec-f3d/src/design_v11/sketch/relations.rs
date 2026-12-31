@@ -560,27 +560,27 @@ fn offset(
     negated: bool,
 ) -> Option<Statement<Planar>> {
     let reversed = pairs.first()?.source_reversed;
-    let opposite = distance.clone().opposite(Length::negated);
-    let (distance, opposite) = if reversed == negated {
-        (distance, opposite)
+    let distance = if reversed == negated {
+        distance
     } else {
-        (opposite, distance)
+        distance.opposite(Length::negated)
     };
-    let directed = |source_reversed, distance| {
-        let pairs = pairs
-            .iter()
-            .filter(|pair| pair.source_reversed == source_reversed)
-            .map(|pair| [pair.source.clone(), pair.result.clone()])
-            .collect::<Vec<_>>();
-        (!pairs.is_empty()).then_some(SketchRelation::Offset(SketchOffset {
-            pairs,
-            ..SketchOffset::new(distance)
-        }))
-    };
+    let directed = pairs.iter().map(|pair| {
+        (
+            pair.source_reversed,
+            [pair.source.clone(), pair.result.clone()],
+        )
+    });
+    let (along, against) = SketchOffset::by_direction(directed, distance)?;
     Some(Statement::Relations(
-        directed(reversed, distance)?,
-        directed(!reversed, opposite)
-            .map(|relation| ("/opposite-offset".to_owned(), relation))
+        SketchRelation::Offset(along),
+        against
+            .map(|against| {
+                (
+                    "/opposite-offset".to_owned(),
+                    SketchRelation::Offset(against),
+                )
+            })
             .into_iter()
             .collect(),
     ))

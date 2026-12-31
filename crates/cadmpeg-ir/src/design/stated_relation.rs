@@ -713,13 +713,25 @@ fn ordered<'a, S: SketchSpace>(
     })
 }
 
+/// Whether `Equal` takes `members`: all lines, or all circles and arcs.
+pub fn equal_takes<M>(
+    members: impl Iterator<Item = M> + Clone,
+    line: impl Fn(M) -> bool,
+    circle: impl Fn(M) -> bool,
+) -> bool {
+    members.clone().all(line) || members.into_iter().all(circle)
+}
+
 fn equal<S: SketchSpace>(entities: &[&S::Entity], places: &impl SketchPlaces<S>) -> Option<()> {
-    let all = |takes: fn(EntityClass) -> bool| {
-        entities
-            .iter()
-            .all(|entity| places.class(entity).is_none_or(takes))
+    let takes = |takes: fn(EntityClass) -> bool| {
+        move |entity: &&S::Entity| places.class(entity).is_none_or(takes)
     };
-    (all(EntityClass::suits_line) || all(EntityClass::suits_circle)).then_some(())
+    equal_takes(
+        entities.iter(),
+        takes(EntityClass::suits_line),
+        takes(EntityClass::suits_circle),
+    )
+    .then_some(())
 }
 
 fn coincident<S: SketchSpace + Clone>(

@@ -1042,56 +1042,35 @@ fn project_offset(
     let Some(&first) = distances.first() else {
         return Ok(MemberOutcome::Unread("unexpected record length"));
     };
-    let same_sign = distances
+    if !distances
         .iter()
-        .all(|&d| d.is_finite() && (d - first).abs() <= EPS_OFFSET_MM);
-    if !same_sign {
-        if !distances
-            .iter()
-            .all(|&d| d.is_finite() && (d.abs() - first.abs()).abs() <= EPS_OFFSET_MM)
-        {
-            return Ok(MemberOutcome::Disagrees(
-                "offset pairs have unequal distances",
-            ));
-        }
-        let Some(primary) = Length::new(first) else {
-            return Ok(MemberOutcome::Unread("invalid offset distance"));
-        };
-        let Some(opposite) = Length::new(-first) else {
-            return Ok(MemberOutcome::Unread("invalid offset distance"));
-        };
-        let mut aligned = Vec::new();
-        let mut reversed = Vec::new();
-        for (pair, &dist) in pairs.into_iter().zip(&distances) {
-            if (dist - first).abs() <= EPS_OFFSET_MM {
-                aligned.push(pair);
-            } else {
-                reversed.push(pair);
-            }
-        }
-        for (idx, group, length) in [(0_u32, aligned, primary), (1_u32, reversed, opposite)] {
-            rctx.emit(
-                constraint_id_indexed(rctx.source_profile, object.id, idx),
-                "project Solid Edge sketch offset constraint",
-                SketchRelation::Offset(SketchOffset {
-                    pairs: group,
-                    ..SketchOffset::new(Dimension::Literal(length))
-                }),
-            )?;
-        }
-        return Ok(MemberOutcome::Emitted);
+        .all(|&d| d.is_finite() && (d.abs() - first.abs()).abs() <= EPS_OFFSET_MM)
+    {
+        return Ok(MemberOutcome::Disagrees(
+            "offset pairs have unequal distances",
+        ));
     }
     let Some(length) = Length::new(first) else {
         return Ok(MemberOutcome::Unread("invalid offset distance"));
     };
-    rctx.emit(
-        constraint_id(rctx.source_profile, object.id),
-        "project Solid Edge sketch offset constraint",
-        SketchRelation::Offset(SketchOffset {
-            pairs,
-            ..SketchOffset::new(Dimension::Literal(length))
-        }),
-    )?;
+    let directed = distances
+        .iter()
+        .map(|&distance| (distance - first).abs() > EPS_OFFSET_MM)
+        .zip(pairs);
+    let Some((along, against)) = SketchOffset::by_direction(directed, Dimension::Literal(length))
+    else {
+        return Ok(MemberOutcome::Unread("unexpected record length"));
+    };
+    const OPERATION: &str = "project Solid Edge sketch offset constraint";
+    let id = |index| constraint_id_indexed(rctx.source_profile, object.id, index);
+    let (along_id, against) = match against {
+        Some(against) => (id(0), Some((id(1), against))),
+        None => (constraint_id(rctx.source_profile, object.id), None),
+    };
+    rctx.emit(along_id, OPERATION, SketchRelation::Offset(along))?;
+    if let Some((against_id, against)) = against {
+        rctx.emit(against_id, OPERATION, SketchRelation::Offset(against))?;
+    }
     Ok(MemberOutcome::Emitted)
 }
 

@@ -23,6 +23,7 @@ use cadmpeg_ir::design::ops::sketch::{
 };
 use cadmpeg_ir::design::regions::{ArrangedEntity, EntityRole};
 use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, PrincipalEntity, SketchRegion};
+use cadmpeg_ir::design::stated_relation::equal_takes;
 use cadmpeg_ir::report::check::Finding;
 
 use super::super::names::sketch_layout_coordinates;
@@ -1198,9 +1199,8 @@ fn check_relation<S: Space>(
                 ops.operand(member, findings);
             }
             let shapes: Vec<Shape> = members.iter().filter_map(|m| ops.shape(m)).collect();
-            let lines = shapes.iter().all(|&shape| line(shape));
-            let circles = shapes.iter().all(|shape| shape.circular());
-            if members.len() < 2 || !(lines || circles) {
+            let kind = equal_takes(shapes.iter().copied(), line, |shape| shape.circular());
+            if members.len() < 2 || !kind {
                 ops.refuse(findings, cadmpeg_ir::rule!("design.equal-takes-least-two-members-one", "Equal takes at least two members of one kind class, lines or circular entities"));
             }
         }
