@@ -11,7 +11,8 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::{Codec, DecodeOptions};
 
 use crate::layout::{
-    derived_base_mirror_companion as presentation, derived_base_source_pair_prefix as source_pair,
+    derived_base_mirror_companion as presentation, derived_base_mirror_scope as mirror_scope,
+    derived_base_source_pair_prefix as source_pair,
 };
 use crate::test_support::assembly_fixture::{f3d_without_brep, f3z_archive, XREF_ROLE};
 use crate::test_support::native_fixture::f3d_native;
@@ -176,10 +177,16 @@ fn local(record: u64) -> Vec<u8> {
 }
 
 /// The Mirror with its second scope in the source-pair form, whose result body
-/// only a history holds. The scopes of `ownerless` do not repeat their owner.
+/// only a history holds. The first scope names no component of its own, and its
+/// result is a body of a component that is stored before that of the scope. The
+/// scopes of `ownerless` do not repeat their owner.
 fn with_a_source_pair(ownerless: &[&Scope]) -> CadIr {
     const OWNER: u64 = 704;
     const NO_COMPONENT: u64 = 703;
+    const FIRST_COLLECTION: u64 = 747;
+    const FIRST_RESULT_BODY: u64 = 889;
+    const EARLIER_BODY: u64 = 699;
+    const PAIRED_COLLECTION_REFERENCE: usize = 19;
     const SOURCE_BODY: u64 = 621;
     const PARAMETER_BODY: u64 = 880;
     const RESULT_BODY: u64 = 902;
@@ -206,6 +213,16 @@ fn with_a_source_pair(ownerless: &[&Scope]) -> CadIr {
                     &local(NO_COMPONENT),
                 );
             }
+            replace(
+                FIRST.start + mirror_scope::PAIRED_HEADER + PAIRED_COLLECTION_REFERENCE,
+                &local(FIRST_COLLECTION),
+                &local(NO_COMPONENT),
+            );
+            replace(
+                FIRST.start + mirror_scope::RESULT_BODY_REFERENCE,
+                &local(FIRST_RESULT_BODY),
+                &local(EARLIER_BODY),
+            );
             let one = 1_u32.to_le_bytes();
             let none = 0_u32.to_le_bytes();
             let one_body = |body| [&one[..], &local(body)].concat();
@@ -269,7 +286,7 @@ fn derived_base<'a>(ir: &'a CadIr, scope: &Scope) -> &'a Feature {
 }
 
 #[test]
-fn a_scope_that_names_its_body_keeps_it_beside_a_source_pair_scope_off_the_timeline() {
+fn the_body_that_a_scope_names_gives_its_component_beside_a_source_pair_scope_off_the_timeline() {
     let ir = with_a_source_pair(&[&SECOND]);
     assert_eq!(snapshot_slot(&ir), None);
 
