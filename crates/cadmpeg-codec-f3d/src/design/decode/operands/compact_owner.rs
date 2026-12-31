@@ -313,8 +313,8 @@ mod tests {
                     7,
                 )
             });
-            let mut bindings = std::collections::HashMap::new();
-            crate::history::compact_lineage::bind(
+            let mut draft = crate::design::scope_histories::HistoryDraft::default();
+            let bound = crate::history::compact_lineage::bind(
                 crate::history::compact_lineage::Inputs {
                     scopes: std::slice::from_ref(&scope),
                     groups: std::slice::from_ref(&group),
@@ -325,12 +325,10 @@ mod tests {
                     histories: &histories,
                     primary_brep: None,
                 },
-                &mut bindings,
+                &mut draft,
             );
-            assert_eq!(
-                bindings,
-                std::collections::HashMap::from([(scope.id.clone(), histories[0].id.clone())])
-            );
+            assert_eq!(draft.of(&scope.id), Some(histories[0].id.as_str()));
+            assert_eq!(bound.into_iter().collect::<Vec<_>>(), [scope.id.clone()]);
         });
     }
 

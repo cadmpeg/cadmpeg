@@ -22,23 +22,6 @@ const UNIT_NAMES: [(&str, Quantity, UnitSymbol); 10] = [
     ("Pounds", Quantity::Mass, UnitSymbol::Lb),
 ];
 
-const UNIT_SCALES: [(f64, Quantity, UnitSymbol); 10] = [
-    (0.001, Quantity::Length, UnitSymbol::Mm),
-    (0.01, Quantity::Length, UnitSymbol::Cm),
-    (1.0, Quantity::Length, UnitSymbol::M),
-    (0.0254, Quantity::Length, UnitSymbol::In),
-    (0.3048, Quantity::Length, UnitSymbol::Ft),
-    (
-        std::f64::consts::PI / 180.0,
-        Quantity::Angle,
-        UnitSymbol::Deg,
-    ),
-    (1.0, Quantity::Angle, UnitSymbol::Rad),
-    (1.0, Quantity::Mass, UnitSymbol::Kg),
-    (0.001, Quantity::Mass, UnitSymbol::G),
-    (0.453_592_37, Quantity::Mass, UnitSymbol::Lb),
-];
-
 // Legacy IronCAD writes 7-digit conversion factors such as 0.453592432 kg/lb
 // (~1.37e-7 relative to exact 0.45359237 kg/lb).
 const EPS_SCALE_RELATIVE: f64 = 1.0e-6;
@@ -87,22 +70,17 @@ const LEGACY_HEADER_LEN: usize = 48;
 const LEGACY_ENTRY_COUNT: usize = 4;
 const CM_PER_M: f64 = 100.0;
 
-pub(crate) fn scene_units(payload: &[u8]) -> SceneUnits {
+/// `None` where the stream holds no unit entry.
+pub(crate) fn scene_units(payload: &[u8]) -> Option<SceneUnits> {
     let modern = entries(payload);
     let (entries, length_in_cm) = if !modern.is_empty() {
         (modern, false)
     } else if let Some((version, legacy)) = legacy_entries(payload) {
         (legacy, version == LEGACY_VERSION_CM)
     } else {
-        (Vec::new(), false)
+        return None;
     };
     let mut scene = SceneUnits::default();
-    if entries.is_empty() {
-        scene
-            .unrecognized
-            .push("the stream holds no unit entry; the units are not stated".to_owned());
-        return scene;
-    }
     let mut resolved = [None; 3];
     for ((position, quantity), slot) in SCENE_ENTRIES.into_iter().zip(&mut resolved) {
         let Some(entry) = entries.get(position) else {
@@ -154,14 +132,22 @@ pub(crate) fn scene_units(payload: &[u8]) -> SceneUnits {
         mass,
         ..UnitSystem::new(length)
     });
-    scene
+    Some(scene)
 }
 
 fn unit_of_scale(scale: f64, quantity: Quantity) -> Option<UnitSymbol> {
-    UNIT_SCALES
-        .iter()
-        .find(|(si, of, _)| *of == quantity && (scale - si).abs() <= EPS_SCALE_RELATIVE * si.abs())
-        .map(|(.., symbol)| *symbol)
+    UNIT_NAMES.iter().find_map(|(_, of, symbol)| {
+        if *of != quantity {
+            return None;
+        }
+        let (canonical, _) = symbol.canonical();
+        let si = if quantity == Quantity::Length {
+            canonical / 1_000.0
+        } else {
+            canonical
+        };
+        ((scale - si).abs() <= EPS_SCALE_RELATIVE * si.abs()).then_some(*symbol)
+    })
 }
 
 fn entries(payload: &[u8]) -> Vec<Entry> {
@@ -241,11 +227,10 @@ fn legacy_entries(payload: &[u8]) -> Option<(u32, Vec<Entry>)> {
 /// The text of printable ASCII at `at` after its `u8` length. Moves `at` past it.
 pub(crate) fn ascii_string(payload: &[u8], at: &mut usize) -> Option<String> {
     let length = usize::from(*payload.get(*at)?);
-    let start = at.checked_add(1)?;
-    let end = start.checked_add(length)?;
-    let raw = payload.get(start..end)?;
+    let mut start = at.checked_add(1)?;
+    let raw = cadmpeg_core::bytes::take_at(payload, &mut start, length)?;
     let text = printable_ascii(raw)?;
-    *at = end;
+    *at = start;
     Some(text.to_owned())
 }
 

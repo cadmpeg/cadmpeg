@@ -2,11 +2,11 @@
 
 # Upgrading from CADIR 10 to CADIR 11
 
-cadmpeg reads and writes CADIR version 11 (`"ir_version": "11"`). Releases through `0.6.12` wrote version 10. See [`cadir-v11.md`](cadir-v11.md) for the full wire contract, [`cad-ir.md`](cad-ir.md) for the document overview, and [`cadir-v11-migration.md`](cadir-v11-migration.md) for the Rust type and field-level migration map.
+This guide lists the changes from CADIR version 10 to version 11. Releases through `0.6.12` wrote version 10. cadmpeg now reads and writes version 12: also apply [Upgrading from CADIR 11](cad-ir.md#upgrading-from-cadir-11). See [`cadir-v11.md`](cadir-v11.md) for the full wire contract, [`cad-ir.md`](cad-ir.md) for the document overview, and [`cadir-v11-migration.md`](cadir-v11-migration.md) for the Rust type and field-level migration map.
 
 ## Stored files
 
-cadmpeg reads CADIR version 11 only. Version 10 `.cadir.json` files, command reports, and `<stem>.fidelity.json` sidecars are incompatible, and no migration tool converts them. Re-decode from the original CAD files:
+cadmpeg reads the current CADIR version only. Version 10 `.cadir.json` files, command reports, and `<stem>.fidelity.json` sidecars are incompatible, and no migration tool converts them. Re-decode from the original CAD files:
 
 ```sh
 cadmpeg dump bracket.f3d -o bracket.cadir.json

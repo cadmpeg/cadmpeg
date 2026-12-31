@@ -55,6 +55,18 @@ pub fn utf16le_text(bytes: &[u8], units: usize, trim_nul: bool) -> Result<String
         .ok_or_else(|| CodecError::malformed("invalid UTF-16LE surrogate sequence"))
 }
 
+/// Reads a `u32` code-unit count followed by that many UTF-16LE code units,
+/// rejecting unpaired surrogates and keeping any trailing NUL unit.
+pub fn utf16le_counted(view: &mut View<'_>) -> Result<String, CodecError> {
+    let count = view
+        .u32_le()
+        .ok_or_else(|| CodecError::malformed("truncated UTF-16LE unit count"))?;
+    let (units, bytes) = view
+        .take_counted(u64::from(count), 2)
+        .ok_or_else(|| CodecError::malformed("UTF-16LE unit count exceeds its payload"))?;
+    utf16le_text(bytes, units, false)
+}
+
 /// Decodes `units` UTF-16LE code units, replacing unpaired surrogates with
 /// U+FFFD.
 pub fn utf16le_lossy_text(

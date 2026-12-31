@@ -18,7 +18,7 @@ use cadmpeg_ir::design::construction::FrameAxis as DesignAxis;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::ops::joint::turn_within;
+use cadmpeg_ir::design::ops::joint::{bounds_reversed, turn_within};
 use cadmpeg_ir::design::ops::shared::{
     Alignment, AxisLimits, Bounds, DriveAxis, DriveMode, Joint, JointDrive, JointKind, JointMotion,
 };
@@ -963,11 +963,11 @@ impl Plan {
 }
 
 fn forced_generic(joint: &Joint) -> bool {
-    matches!(
-        joint.native_options.get("usd:jointType"),
-        Some(cadmpeg_ir::design::options::NativeOption::Text(Dimension::Literal(name)))
-            if name.as_str() == "PhysicsJoint"
-    )
+    joint
+        .native_options
+        .get("usd:jointType")
+        .and_then(cadmpeg_ir::design::options::NativeOption::literal_text)
+        == Some("PhysicsJoint")
 }
 
 fn joint_type(joint: &Joint) -> Option<&'static str> {
@@ -1389,7 +1389,8 @@ impl Writer<'_> {
                                     }
                                 }
                                 if !generic {
-                                    if matches!(values, [Some(min), Some(max)] if min > max) {
+                                    if matches!(values, [Some(min), Some(max)] if bounds_reversed(&min, &max))
+                                    {
                                         self.unwritten.joint_properties += 1;
                                         values = [None, None];
                                     }
@@ -1426,7 +1427,8 @@ impl Writer<'_> {
                                     }
                                 }
                                 if !generic {
-                                    if matches!(values, [Some(min), Some(max)] if min > max) {
+                                    if matches!(values, [Some(min), Some(max)] if bounds_reversed(&min, &max))
+                                    {
                                         self.unwritten.joint_properties += 1;
                                         values = [None, None];
                                     }

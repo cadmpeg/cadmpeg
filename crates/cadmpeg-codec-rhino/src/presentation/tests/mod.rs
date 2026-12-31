@@ -1963,3 +1963,37 @@ fn dimstyle_controls_decode_scale_font_and_mask_children() {
     );
     assert!(warnings.is_empty(), "{warnings:?}");
 }
+
+#[test]
+fn light_record_without_attributes_drains_wrapper_crc_warning() {
+    let mut wrapper = crate::test_support::test_dump::class_wrapper(
+        ArchiveVersion::V8,
+        crate::presentation::LIGHT.to_wire(),
+        &[0x10],
+    );
+    // Flip the class-UUID chunk CRC byte (outer 12B + uuid chunk 12B hdr + 16B uuid + 4B crc - 1).
+    wrapper[43] ^= 1;
+    wrapper.extend(crate::test_support::test_dump::short_chunk(
+        ArchiveVersion::V8,
+        crate::presentation::LIGHT_RECORD_END,
+        0,
+    ));
+    let record = crate::records::Record::long(0x2000_8070, 0..wrapper.len(), 0..wrapper.len());
+    let mut losses = Vec::new();
+    let parsed = crate::presentation::parse_light_record_attributes(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &wrapper,
+        &record,
+        ArchiveVersion::V8,
+        None,
+        &mut losses,
+    )
+    .expect("wrapper CRC mismatch should not abort light attributes scan");
+    assert!(parsed.is_none());
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.code == RhinoLossCode::IntegrityFailure.kind()),
+        "expected drained IntegrityFailure warning when attributes are absent: {losses:?}"
+    );
+}

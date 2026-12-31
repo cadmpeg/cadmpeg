@@ -65,7 +65,7 @@ pub(super) fn project(
                         feature.id,
                         unstated.join(", ")
                     ))
-                    .about(&feature.id),
+                    .with_entity(feature.id.as_str()),
             );
         }
     }

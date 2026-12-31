@@ -272,8 +272,14 @@ impl AsciiParser<'_, '_> {
                 | "NormalsIndex"
                 | "UV"
                 | "UVIndex"
+                | "Colors"
+                | "ColorIndex"
                 | "Materials"
                 | "Edges"
+                | "Points"
+                | "KnotVector"
+                | "KnotVectorU"
+                | "KnotVectorV"
         );
 
         let mut scalars: Vec<ScalarValue> = Vec::new();

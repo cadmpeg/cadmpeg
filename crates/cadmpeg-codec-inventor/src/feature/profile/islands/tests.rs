@@ -773,3 +773,34 @@ fn refused_sibling_stays_unsplit_and_reports_loss_while_clean_region_splits() {
         ["feature.profile-split-refused"]
     );
 }
+
+#[test]
+fn near_tangent_line_and_circle_pairs_do_not_cross_properly() {
+    let radius = PositiveLength::new(10.0).expect("radius");
+    let offset = 0.5 * EPS_PROFILE_WIRE_POINT_MM;
+    let ring = LoopCurve::Circle {
+        center: Point2::new(0.0, 0.0),
+        radius,
+    };
+    // Chord length ~sqrt(8 * 10 * 5e-6) = 0.02 >> EPS_PROFILE_WIRE_POINT_MM (1e-5).
+    for y in [radius.get() - offset, radius.get() + offset] {
+        let tangent = LoopCurve::Line {
+            start: Point2::new(-20.0, y),
+            end: Point2::new(20.0, y),
+        };
+        assert!(
+            !curves_cross_properly(tangent, ring),
+            "line at y={y} must be treated as tangent"
+        );
+    }
+    for cx in [2.0 * radius.get() - offset, 2.0 * radius.get() + offset] {
+        let other = LoopCurve::Circle {
+            center: Point2::new(cx, 0.0),
+            radius,
+        };
+        assert!(
+            !curves_cross_properly(ring, other),
+            "circle at cx={cx} must be treated as tangent"
+        );
+    }
+}

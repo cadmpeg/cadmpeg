@@ -270,3 +270,24 @@ fn only_a_document_written_in_place_marks_the_in_place_layout() {
         ]
     );
 }
+
+#[test]
+fn a_reference_header_with_more_than_64_hops_is_admitted() {
+    let mut bytes = archive(&[tagged_reference(44, [2, 0, 5], None)]);
+    let header_offset = bytes
+        .windows(header::MARKER_VALUE.len())
+        .position(|window| window == header::MARKER_VALUE)
+        .expect("reference marker")
+        - header::MARKER;
+    let hop_count = header_offset + header::HOP_COUNT;
+    bytes
+        .get_mut(hop_count..hop_count + 4)
+        .expect("hop count slice")
+        .copy_from_slice(&65u32.to_le_bytes());
+    let references = identity_references(&bytes);
+    assert_eq!(references.len(), 1);
+    assert_eq!(
+        references.first().map(|reference| reference.offset),
+        Some(header_offset)
+    );
+}

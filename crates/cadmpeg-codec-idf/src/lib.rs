@@ -16,6 +16,7 @@
 //! Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#intermediate-data-format-emn-and-emp)).
 //! <!-- /generated: capability idf -->
 
+mod brep;
 mod decode;
 mod dialect;
 mod loss;
@@ -62,6 +63,8 @@ impl CodecBackend for IdfCodec {
     }
 }
 
+#[cfg(test)]
+mod brep_tests;
 #[cfg(test)]
 mod integration_tests;
 #[cfg(test)]

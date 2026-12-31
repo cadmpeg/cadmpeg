@@ -251,10 +251,10 @@ pub(super) fn displayed_shape_payload<'s>(
     let Some(shape_properties) = shapes.shape_properties.get(object_id) else {
         return Ok(None);
     };
-    let [property] = shape_properties.as_slice() else {
-        return Err(CodecError::malformed(format_args!(
-            "object {object_id} has multiple Shape properties"
-        )));
+    let Some(property) =
+        crate::native::sole_named_property(object_id, shape_properties.iter().copied(), "Shape")?
+    else {
+        return Ok(None);
     };
     match shapes
         .payloads
@@ -270,13 +270,13 @@ pub(super) fn displayed_shape_payload<'s>(
     }
 }
 
-pub(super) fn displayed_shape_topology<'s>(
+pub(super) fn displayed_shape_groups<'s>(
     object_id: &str,
     shapes: &ShapeIndex<'s>,
     indexed_name: &str,
-) -> Result<Vec<Vec<&'s str>>, CodecError> {
+) -> Result<BTreeMap<usize, Vec<&'s str>>, CodecError> {
     let Some(payload) = displayed_shape_payload(object_id, shapes)? else {
-        return Ok(Vec::new());
+        return Ok(BTreeMap::new());
     };
     let mut indexed = BTreeMap::<usize, Vec<&str>>::new();
     for occurrence in shapes
@@ -285,20 +285,20 @@ pub(super) fn displayed_shape_topology<'s>(
         .into_iter()
         .flatten()
     {
+        if occurrence.source_index == 0 {
+            return Ok(BTreeMap::new());
+        }
         indexed
             .entry(occurrence.source_index)
             .or_default()
             .push(&occurrence.topology_id);
     }
-    if indexed.keys().copied().ne(1..=indexed.len()) {
-        return Ok(Vec::new());
-    }
-    Ok(indexed.into_values().collect())
+    Ok(indexed)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{displayed_shape_topology, IdIndex, ShapeIndex};
+    use super::{displayed_shape_groups, IdIndex, ShapeIndex};
     use crate::brep::ShapePayloadMeta;
     use crate::native::{PropertyFamily, PropertyRecord};
 
@@ -365,7 +365,7 @@ mod tests {
             occurrence(1, "first-face-other-body"),
         ];
         assert_eq!(
-            displayed_shape_topology(
+            displayed_shape_groups(
                 "object",
                 &ShapeIndex::new(
                     std::slice::from_ref(&property),
@@ -374,19 +374,25 @@ mod tests {
                 ),
                 "Face"
             )
-            .unwrap(),
+            .unwrap()
+            .into_iter()
+            .collect::<Vec<_>>(),
             vec![
-                vec!["first-face", "first-face-other-body"],
-                vec!["second-face"]
+                (1, vec!["first-face", "first-face-other-body"]),
+                (2, vec!["second-face"]),
             ]
         );
-        assert!(displayed_shape_topology(
-            "object",
-            &ShapeIndex::new(&[property], &[payload], &occurrences[..1]),
-            "Face"
-        )
-        .unwrap()
-        .is_empty());
+        assert_eq!(
+            displayed_shape_groups(
+                "object",
+                &ShapeIndex::new(&[property], &[payload], &occurrences[..1]),
+                "Face"
+            )
+            .unwrap()
+            .into_iter()
+            .collect::<Vec<_>>(),
+            vec![(2, vec!["second-face"])]
+        );
     }
 
     #[test]
@@ -396,7 +402,7 @@ mod tests {
 
         let duplicate_property = shape_property("property-2");
         assert!(matches!(
-            displayed_shape_topology(
+            displayed_shape_groups(
                 "object",
                 &ShapeIndex::new(
                     &[property.clone(), duplicate_property],
@@ -413,7 +419,7 @@ mod tests {
             ..payload.clone()
         };
         assert!(matches!(
-            displayed_shape_topology(
+            displayed_shape_groups(
                 "object",
                 &ShapeIndex::new(
                     std::slice::from_ref(&property),

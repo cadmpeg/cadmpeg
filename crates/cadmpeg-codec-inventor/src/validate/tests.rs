@@ -1088,6 +1088,59 @@ fn a_circular_count_word_is_not_a_record_link() -> TestResult {
     Ok(())
 }
 
+#[test]
+fn distinct_native_defects_emit_distinct_rule_names() -> TestResult {
+    let (ctx, token, mut ir) = empty_native_ir("part")?;
+    let unknown = cadmpeg_ir::NativeUnknownRecord::new(cadmpeg_ir::ids::UnknownId::mint(
+        "inventor:asm:unknown#dup",
+    )?);
+    ir.native
+        .own_mut(token)
+        .set_arena(&ctx, "unknowns", &[unknown.clone(), unknown])?;
+    ir.native.own_mut(token).set_arena(
+        &ctx,
+        "body_native_keys",
+        &[cadmpeg_asm::brep::records::BodyNativeKey {
+            source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
+                cadmpeg_asm::asm_format!("inventor"),
+            ),
+            record_index: 1,
+            body: cadmpeg_ir::ids::BodyId::mint("inventor:geometry:body#missing")?,
+            body_ordinal: 0,
+            source_brep: None,
+            asm_body_key: Some(7),
+        }],
+    )?;
+    let findings = super::validate_native(&ctx, token, &ir)?;
+    let rules = findings
+        .iter()
+        .map(|f| f.rule.as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert!(
+        rules.contains("inventor/validate.native-identity"),
+        "expected native-identity finding, got {findings:?}"
+    );
+    assert!(
+        rules.contains("inventor/validate.native-records"),
+        "expected native-records finding, got {findings:?}"
+    );
+
+    let (ctx, token, mut missing) = empty_native_ir("part")?;
+    missing
+        .native
+        .own_mut(token)
+        .arenas_mut()
+        .remove("segment_pairs");
+    let arena_findings = super::validate_native(&ctx, token, &missing)?;
+    assert!(
+        arena_findings
+            .iter()
+            .any(|f| f.rule.as_str() == "inventor/validate.native-arenas"),
+        "expected native-arenas finding, got {arena_findings:?}"
+    );
+    Ok(())
+}
+
 fn empty_native_ir(
     document_kind: &str,
 ) -> TestResult<(
@@ -1167,7 +1220,7 @@ fn validate_native_rejects_dangling_body_native_key() -> TestResult {
 
 #[test]
 fn validate_native_rejects_invalid_am_dc_constraints_and_missing_flanges() -> TestResult {
-    // 1. Malformed JSON fails NativeData::load with inventor/validate.native-records.
+    // 1. Malformed JSON fails NativeData::load with inventor/validate.native-arenas.
     let (ctx, token, mut ir) = empty_native_ir("part")?;
     ir.native.own_mut(token).set_arena(
         &ctx,
@@ -1180,10 +1233,10 @@ fn validate_native_rejects_invalid_am_dc_constraints_and_missing_flanges() -> Te
     let findings = super::validate_native(&ctx, token, &ir)?;
     assert!(
         findings.iter().any(|f| {
-            f.rule.as_str() == "inventor/validate.native-records"
+            f.rule.as_str() == "inventor/validate.native-arenas"
                 && f.message.contains("am_dc_constraints")
         }),
-        "expected native-records finding for invalid am_dc_constraints JSON, got {findings:?}"
+        "expected native-arenas finding for invalid am_dc_constraints JSON, got {findings:?}"
     );
 
     // 2. Well-formed AssemblyConstraintRecord with no matching RSe record hits validate_history_and_am_dc.

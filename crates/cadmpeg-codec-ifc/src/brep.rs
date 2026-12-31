@@ -15,19 +15,20 @@ use cadmpeg_ir::geometry::analytic::{
     SphereSurface, TorusSurface,
 };
 use cadmpeg_ir::geometry::nurbs::{
-    nurbs_domain_knots, KnotVector, NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes,
+    nurbs_domain_knots, NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes,
 };
+use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
-    BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PointId, RegionId, ShellId, SurfaceId,
-    VertexId,
+    BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, RegionId, ShellId,
+    SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{
-    Angle, FinitePoint3, FiniteReal, NonNegativeLength, NonZeroLength, OrthonormalFrame3,
-    ParameterInterval, PositiveLength, PositiveReal,
+    Angle, FinitePoint3, NonNegativeLength, NonZeroLength, OrthonormalFrame3, ParameterInterval,
+    PositiveLength, PositiveReal,
 };
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
@@ -37,7 +38,15 @@ use cadmpeg_ir::topology::{
 use crate::geom_math::{
     axis2_placement_any, cartesian_point_3d, cross, direction_3d, dot, normalize, sub, Vec3,
 };
+use crate::nurbs_eval::{
+    decode_ifc_nurbs_curve, eval_nurbs_curve_3d, eval_nurbs_surface_3d, expand_knots,
+    nurbs_curve_domain, CurveMeta, MAX_NURBS_POLES,
+};
 use crate::parse::{EntityGraph, EntityRecord, IfcValue};
+use crate::pcurves::{
+    build_pcurve_for_coedge, find_explicit_pcurve_for_surface, unwrap_surface_curve_3d,
+    CoedgePcurveInput,
+};
 
 // resource-cap: MAX_BREP_FACES = 2
 const MAX_BREP_FACES: usize = 250_000;
@@ -47,12 +56,6 @@ const MAX_BREP_EDGES: usize = 500_000;
 
 // resource-cap: MAX_BREP_VERTS = 2
 const MAX_BREP_VERTS: usize = 500_000;
-
-// resource-cap: MAX_NURBS_POLES = 2
-const MAX_NURBS_POLES: usize = 100_000;
-
-// resource-cap: MAX_BSPLINE_DEGREE = 1
-const MAX_BSPLINE_DEGREE: usize = 32;
 
 const CLOSE_POINT_TOL: f64 = 1e-6;
 const FULL_TURN_TOL: f64 = 1e-6;
@@ -107,6 +110,9 @@ pub(crate) fn decode_advanced_brep(
     }
 
     let mut stage = BrepStage::new(item.id, graph, length_to_mm, angle_to_rad);
+    let brep_tag = unique_brep_tag(&ir.geometry.bodies, "brep", item.id);
+    stage.tag.clone_from(&brep_tag);
+    stage.region_id = RegionId::mint(format!("ifc:model:region#{brep_tag}")).ok();
     let mut emitted_shell_ids = Vec::with_capacity(shell_ids.len());
     for &sid in &shell_ids {
         match stage.stage_shell(sid) {
@@ -142,9 +148,9 @@ pub(crate) fn decode_advanced_brep(
         }
     }
 
-    let body_id = BodyId::mint(format!("ifc:model:body#brep-{}", item.id))
+    let body_id = BodyId::mint(format!("ifc:model:body#{}", stage.tag))
         .map_err(|e| CodecError::malformed(format_args!("body id: {e}")))?;
-    let region_id = RegionId::mint(format!("ifc:model:region#brep-{}", item.id))
+    let region_id = RegionId::mint(format!("ifc:model:region#{}", stage.tag))
         .map_err(|e| CodecError::malformed(format_args!("region id: {e}")))?;
 
     // Check budget charges once staged (prevents leaving orphan arenas on failure).
@@ -153,6 +159,7 @@ pub(crate) fn decode_advanced_brep(
         .len()
         .checked_add(stage.vertices.len())
         .and_then(|v| v.checked_add(stage.curves.len()))
+        .and_then(|v| v.checked_add(stage.pcurves.len()))
         .and_then(|v| v.checked_add(stage.surfaces.len()))
         .and_then(|v| v.checked_add(stage.edges.len()))
         .and_then(|v| v.checked_add(stage.coedges.len()))
@@ -181,6 +188,7 @@ pub(crate) fn decode_advanced_brep(
     ir.geometry.points.append(&mut stage.points);
     ir.geometry.surfaces.append(&mut stage.surfaces);
     ir.geometry.curves.append(&mut stage.curves);
+    ir.geometry.pcurves.append(&mut stage.pcurves);
 
     Ok(BrepOutcome::Emitted(body_id))
 }
@@ -190,8 +198,36 @@ pub(crate) enum StageErr {
     Invalid(String),
 }
 
+#[derive(Debug, Clone)]
+struct EdgeMeta {
+    edge_id: EdgeId,
+    geom_ifc_id: u64,
+    same_sense: bool,
+    curve_meta: CurveMeta,
+    t_range: Option<[f64; 2]>,
+    p_start: Option<Vec3>,
+    p_end: Option<Vec3>,
+}
+
+fn unique_brep_tag(existing: &[Body], prefix: &str, id: u64) -> String {
+    let base = format!("{prefix}-{id}");
+    let base_body = format!("ifc:model:body#{base}");
+    if existing.iter().all(|b| b.id.as_str() != base_body) {
+        return base;
+    }
+    let mut seq = 1usize;
+    loop {
+        let cand = format!("{base}-r{seq}");
+        let cand_body = format!("ifc:model:body#{cand}");
+        if existing.iter().all(|b| b.id.as_str() != cand_body) {
+            return cand;
+        }
+        seq = seq.checked_add(1).unwrap_or(seq);
+    }
+}
+
 struct BrepStage<'a> {
-    brep_id: u64,
+    tag: String,
     graph: &'a EntityGraph,
     length_to_mm: f64,
     angle_to_rad: f64,
@@ -199,6 +235,7 @@ struct BrepStage<'a> {
     points: Vec<Point>,
     vertices: Vec<Vertex>,
     curves: Vec<Curve>,
+    pcurves: Vec<Pcurve>,
     surfaces: Vec<Surface>,
     edges: Vec<Edge>,
     coedges: Vec<Coedge>,
@@ -207,42 +244,22 @@ struct BrepStage<'a> {
     shells: Vec<Shell>,
     point_by_ifc: BTreeMap<u64, PointId>,
     vertex_by_ifc: BTreeMap<u64, (VertexId, Vec3)>,
-    surface_by_ifc: BTreeMap<u64, SurfaceId>,
+    surface_by_ifc: BTreeMap<u64, (SurfaceId, SolvedSurfaceGeometry)>,
     curve_by_ifc: BTreeMap<u64, (CurveId, CurveMeta)>,
-    edge_by_ifc: BTreeMap<u64, EdgeId>,
+    edge_by_ifc: BTreeMap<u64, EdgeMeta>,
     edge_pos_by_id: BTreeMap<String, usize>,
     next_coedge_seq: usize,
     next_loop_seq: usize,
     next_edge_seq: usize,
-}
-
-#[derive(Debug, Clone)]
-enum CurveMeta {
-    Line {
-        origin: Vec3,
-        unit_dir: Vec3,
-    },
-    Circle {
-        center: Vec3,
-        x_axis: Vec3,
-        y_axis: Vec3,
-        radius: f64,
-    },
-    Ellipse {
-        center: Vec3,
-        x_axis: Vec3,
-        y_axis: Vec3,
-        rx: f64,
-        ry: f64,
-    },
-    Nurbs(NurbsCurve),
+    next_pcurve_seq: usize,
 }
 
 impl<'a> BrepStage<'a> {
     fn new(brep_id: u64, graph: &'a EntityGraph, length_to_mm: f64, angle_to_rad: f64) -> Self {
-        let region_id = RegionId::mint(format!("ifc:model:region#brep-{brep_id}")).ok();
+        let tag = format!("brep-{brep_id}");
+        let region_id = RegionId::mint(format!("ifc:model:region#{tag}")).ok();
         Self {
-            brep_id,
+            tag,
             graph,
             length_to_mm,
             angle_to_rad,
@@ -250,6 +267,7 @@ impl<'a> BrepStage<'a> {
             points: Vec::new(),
             vertices: Vec::new(),
             curves: Vec::new(),
+            pcurves: Vec::new(),
             surfaces: Vec::new(),
             edges: Vec::new(),
             coedges: Vec::new(),
@@ -265,6 +283,7 @@ impl<'a> BrepStage<'a> {
             next_coedge_seq: 0,
             next_loop_seq: 0,
             next_edge_seq: 0,
+            next_pcurve_seq: 0,
         }
     }
 
@@ -283,11 +302,8 @@ impl<'a> BrepStage<'a> {
             .region_id
             .clone()
             .ok_or_else(|| StageErr::Invalid("invalid region id".to_owned()))?;
-        let shell_id = ShellId::mint(format!(
-            "ifc:model:shell#brep-{}-{ifc_shell_id}",
-            self.brep_id
-        ))
-        .map_err(|e| StageErr::Invalid(format!("shell id: {e}")))?;
+        let shell_id = ShellId::mint(format!("ifc:model:shell#{}-{ifc_shell_id}", self.tag))
+            .map_err(|e| StageErr::Invalid(format!("shell id: {e}")))?;
         self.shells.push(Shell::new(shell_id.clone(), region_id));
 
         for fref in face_refs {
@@ -317,13 +333,10 @@ impl<'a> BrepStage<'a> {
             .ref_arg(1)
             .ok_or_else(|| StageErr::Invalid(format!("face #{ifc_face_id} missing FaceSurface")))?;
         let same_sense = face_rec.bool_arg(2).unwrap_or(true);
-        let cadir_surf_id = self.intern_surface(surf_id)?;
+        let (cadir_surf_id, solved_surf) = self.intern_surface(surf_id)?;
 
-        let face_id = FaceId::mint(format!(
-            "ifc:model:face#brep-{}-{ifc_face_id}",
-            self.brep_id
-        ))
-        .map_err(|e| StageErr::Invalid(format!("face id: {e}")))?;
+        let face_id = FaceId::mint(format!("ifc:model:face#{}-{ifc_face_id}", self.tag))
+            .map_err(|e| StageErr::Invalid(format!("face id: {e}")))?;
 
         let mut outer_loop: Option<LoopId> = None;
         let mut inner_loops: Vec<LoopId> = Vec::new();
@@ -346,7 +359,13 @@ impl<'a> BrepStage<'a> {
                 StageErr::Invalid(format!("bound #{ifc_bound_id} missing Bound loop"))
             })?;
             let bound_orientation = bound_rec.bool_arg(1).unwrap_or(true);
-            let cadir_loop_id = self.stage_loop(&face_id, loop_ifc_id, bound_orientation)?;
+            let cadir_loop_id = self.stage_loop(
+                &face_id,
+                surf_id,
+                &solved_surf,
+                loop_ifc_id,
+                bound_orientation,
+            )?;
             if is_outer {
                 if let Some(prev) = outer_loop.replace(cadir_loop_id) {
                     inner_loops.push(prev);
@@ -378,6 +397,8 @@ impl<'a> BrepStage<'a> {
     fn stage_loop(
         &mut self,
         face_id: &FaceId,
+        ifc_surface_id: u64,
+        surface: &SolvedSurfaceGeometry,
         ifc_loop_id: u64,
         bound_orientation: bool,
     ) -> Result<LoopId, StageErr> {
@@ -389,7 +410,7 @@ impl<'a> BrepStage<'a> {
         self.next_loop_seq = seq
             .checked_add(1)
             .ok_or_else(|| StageErr::Invalid("loop counter overflow".to_owned()))?;
-        let loop_id = LoopId::mint(format!("ifc:model:loop#brep-{}-{seq}", self.brep_id))
+        let loop_id = LoopId::mint(format!("ifc:model:loop#{}-{seq}", self.tag))
             .map_err(|e| StageErr::Invalid(format!("loop id: {e}")))?;
 
         match loop_rec.type_name.as_str() {
@@ -447,11 +468,11 @@ impl<'a> BrepStage<'a> {
                             return Err(StageErr::Unsupported(format!("loop edge entity {other}")));
                         }
                     };
-                    let (edge_id, edge_same_sense) = self.intern_edge_curve(edge_curve_ifc_id)?;
+                    let edge_meta = self.intern_edge_curve(edge_curve_ifc_id)?;
                     // Combine bound orientation, oriented-edge orientation, and edge curve sense.
                     // Because `intern_edge_curve` flips `Edge.ends` when `edge_same_sense == false`,
                     // `edge.ends` always runs in the curve parameter direction!
-                    let traverse_forward = (oe_orient == edge_same_sense) == bound_orientation;
+                    let traverse_forward = (oe_orient == edge_meta.same_sense) == bound_orientation;
                     let sense = if traverse_forward {
                         Sense::Forward
                     } else {
@@ -461,16 +482,48 @@ impl<'a> BrepStage<'a> {
                     self.next_coedge_seq = cseq
                         .checked_add(1)
                         .ok_or_else(|| StageErr::Invalid("coedge counter overflow".to_owned()))?;
-                    let cid =
-                        CoedgeId::mint(format!("ifc:model:coedge#brep-{}-{cseq}", self.brep_id))
-                            .map_err(|e| StageErr::Invalid(format!("coedge id: {e}")))?;
-                    self.coedges.push(Coedge::new(
+                    let cid = CoedgeId::mint(format!("ifc:model:coedge#{}-{cseq}", self.tag))
+                        .map_err(|e| StageErr::Invalid(format!("coedge id: {e}")))?;
+                    let mut coedge = Coedge::new(
                         cid.clone(),
                         loop_id.clone(),
-                        edge_id,
+                        edge_meta.edge_id.clone(),
                         cid.clone(),
                         sense,
-                    ));
+                    );
+                    if let Some(t_range) = edge_meta.t_range {
+                        let pseq = self.next_pcurve_seq;
+                        if let Ok(pid) =
+                            PcurveId::mint(format!("ifc:model:pcurve#{}-{pseq}", self.tag))
+                        {
+                            let explicit = find_explicit_pcurve_for_surface(
+                                self.graph,
+                                edge_meta.geom_ifc_id,
+                                ifc_surface_id,
+                            );
+                            if let Some((pcurve, use_)) =
+                                build_pcurve_for_coedge(CoedgePcurveInput {
+                                    pcurve_id: pid,
+                                    graph: self.graph,
+                                    length_to_mm: self.length_to_mm,
+                                    surface,
+                                    meta: &edge_meta.curve_meta,
+                                    t_range,
+                                    p_start: edge_meta.p_start,
+                                    p_end: edge_meta.p_end,
+                                    sense,
+                                    explicit_pcurve_rec: explicit,
+                                })
+                            {
+                                self.next_pcurve_seq = pseq.checked_add(1).ok_or_else(|| {
+                                    StageErr::Invalid("pcurve counter overflow".to_owned())
+                                })?;
+                                self.pcurves.push(pcurve);
+                                coedge.pcurves.push(use_);
+                            }
+                        }
+                    }
+                    self.coedges.push(coedge);
                     coedge_ids.push(cid);
                 }
                 let ring = LoopRing::new(coedge_ids, Vec::new())
@@ -492,7 +545,7 @@ impl<'a> BrepStage<'a> {
         if let Some(existing) = self.point_by_ifc.get(&ifc_pt_id) {
             return Ok((existing.clone(), pos));
         }
-        let pid = PointId::mint(format!("ifc:model:point#brep-{}-{ifc_pt_id}", self.brep_id))
+        let pid = PointId::mint(format!("ifc:model:point#{}-{ifc_pt_id}", self.tag))
             .map_err(|e| StageErr::Invalid(format!("point id: {e}")))?;
         let fp = FinitePoint3::new(Point3::new(pos[0], pos[1], pos[2]))
             .ok_or_else(|| StageErr::Invalid("non-finite point".to_owned()))?;
@@ -522,14 +575,17 @@ impl<'a> BrepStage<'a> {
             StageErr::Invalid(format!("IFCVERTEXPOINT #{ifc_v_id} missing VertexGeometry"))
         })?;
         let (pt_id, pos) = self.intern_point(pt_ifc_id)?;
-        let vid = VertexId::mint(format!("ifc:model:vertex#brep-{}-{ifc_v_id}", self.brep_id))
+        let vid = VertexId::mint(format!("ifc:model:vertex#{}-{ifc_v_id}", self.tag))
             .map_err(|e| StageErr::Invalid(format!("vertex id: {e}")))?;
         self.vertices.push(Vertex::new(vid.clone(), pt_id));
         self.vertex_by_ifc.insert(ifc_v_id, (vid.clone(), pos));
         Ok((vid, pos))
     }
 
-    fn intern_surface(&mut self, ifc_surf_id: u64) -> Result<SurfaceId, StageErr> {
+    fn intern_surface(
+        &mut self,
+        ifc_surf_id: u64,
+    ) -> Result<(SurfaceId, SolvedSurfaceGeometry), StageErr> {
         if let Some(existing) = self.surface_by_ifc.get(&ifc_surf_id) {
             return Ok(existing.clone());
         }
@@ -539,15 +595,15 @@ impl<'a> BrepStage<'a> {
             .ok_or_else(|| StageErr::Invalid(format!("surface #{ifc_surf_id} not found")))?;
         let solved =
             decode_surface_geometry(self.graph, srec, self.length_to_mm, self.angle_to_rad)?;
-        let sid = SurfaceId::mint(format!(
-            "ifc:model:surface#brep-{}-{ifc_surf_id}",
-            self.brep_id
-        ))
-        .map_err(|e| StageErr::Invalid(format!("surface id: {e}")))?;
-        self.surfaces
-            .push(Surface::new(sid.clone(), SurfaceGeometry::Solved(solved)));
-        self.surface_by_ifc.insert(ifc_surf_id, sid.clone());
-        Ok(sid)
+        let sid = SurfaceId::mint(format!("ifc:model:surface#{}-{ifc_surf_id}", self.tag))
+            .map_err(|e| StageErr::Invalid(format!("surface id: {e}")))?;
+        self.surfaces.push(Surface::new(
+            sid.clone(),
+            SurfaceGeometry::Solved(solved.clone()),
+        ));
+        self.surface_by_ifc
+            .insert(ifc_surf_id, (sid.clone(), solved.clone()));
+        Ok((sid, solved))
     }
 
     fn intern_curve(&mut self, ifc_curve_id: u64) -> Result<(CurveId, CurveMeta), StageErr> {
@@ -559,11 +615,8 @@ impl<'a> BrepStage<'a> {
             .get(ifc_curve_id)
             .ok_or_else(|| StageErr::Invalid(format!("curve #{ifc_curve_id} not found")))?;
         let (solved, meta) = decode_curve_geometry(self.graph, crec, self.length_to_mm)?;
-        let cid = CurveId::mint(format!(
-            "ifc:model:curve#brep-{}-{ifc_curve_id}",
-            self.brep_id
-        ))
-        .map_err(|e| StageErr::Invalid(format!("curve id: {e}")))?;
+        let cid = CurveId::mint(format!("ifc:model:curve#{}-{ifc_curve_id}", self.tag))
+            .map_err(|e| StageErr::Invalid(format!("curve id: {e}")))?;
         self.curves
             .push(Curve::new(cid.clone(), CurveGeometry::Solved(solved)));
         self.curve_by_ifc
@@ -571,7 +624,7 @@ impl<'a> BrepStage<'a> {
         Ok((cid, meta))
     }
 
-    fn intern_edge_curve(&mut self, ifc_edge_id: u64) -> Result<(EdgeId, bool), StageErr> {
+    fn intern_edge_curve(&mut self, ifc_edge_id: u64) -> Result<EdgeMeta, StageErr> {
         let erec = self
             .graph
             .get(ifc_edge_id)
@@ -584,7 +637,7 @@ impl<'a> BrepStage<'a> {
         }
         let same_sense = erec.bool_arg(3).unwrap_or(true);
         if let Some(existing) = self.edge_by_ifc.get(&ifc_edge_id) {
-            return Ok((existing.clone(), same_sense));
+            return Ok(existing.clone());
         }
         if self.edges.len() >= MAX_BREP_EDGES {
             return Err(StageErr::Invalid("edge count exceeds cap".to_owned()));
@@ -595,7 +648,8 @@ impl<'a> BrepStage<'a> {
         let geom_ifc = erec.ref_arg(2).ok_or_else(|| {
             StageErr::Invalid(format!("IFCEDGECURVE #{ifc_edge_id} missing EdgeGeometry"))
         })?;
-        let (curve_id, meta) = self.intern_curve(geom_ifc)?;
+        let curve_3d_ifc = unwrap_surface_curve_3d(self.graph, geom_ifc).unwrap_or(geom_ifc);
+        let (curve_id, meta) = self.intern_curve(curve_3d_ifc)?;
 
         let start_opt = match start_ifc {
             Some(id) => Some(self.intern_vertex(id)?),
@@ -624,13 +678,14 @@ impl<'a> BrepStage<'a> {
             }
         };
 
-        let carrier = compute_edge_carrier(curve_id, &meta, p_start, p_end, is_closed_edge);
+        let (carrier, t_range) =
+            compute_edge_carrier(curve_id, &meta, p_start, p_end, is_closed_edge);
 
         let eseq = self.next_edge_seq;
         self.next_edge_seq = eseq
             .checked_add(1)
             .ok_or_else(|| StageErr::Invalid("edge counter overflow".to_owned()))?;
-        let eid = EdgeId::mint(format!("ifc:model:edge#brep-{}-{eseq}", self.brep_id))
+        let eid = EdgeId::mint(format!("ifc:model:edge#{}-{eseq}", self.tag))
             .map_err(|e| StageErr::Invalid(format!("edge id: {e}")))?;
         let pos = self.edges.len();
         self.edge_pos_by_id.insert(eid.as_str().to_owned(), pos);
@@ -638,8 +693,17 @@ impl<'a> BrepStage<'a> {
             ends,
             ..Edge::new(eid.clone(), carrier)
         });
-        self.edge_by_ifc.insert(ifc_edge_id, eid.clone());
-        Ok((eid, same_sense))
+        let emeta = EdgeMeta {
+            edge_id: eid,
+            geom_ifc_id: geom_ifc,
+            same_sense,
+            curve_meta: meta,
+            t_range,
+            p_start,
+            p_end,
+        };
+        self.edge_by_ifc.insert(ifc_edge_id, emeta.clone());
+        Ok(emeta)
     }
 }
 
@@ -649,7 +713,7 @@ fn compute_edge_carrier(
     p_start: Option<Vec3>,
     p_end: Option<Vec3>,
     is_closed: bool,
-) -> EdgeCarrier {
+) -> (EdgeCarrier, Option<[f64; 2]>) {
     match meta {
         CurveMeta::Line { origin, unit_dir } => {
             if let (Some(ps), Some(pe)) = (p_start, p_end) {
@@ -657,11 +721,11 @@ fn compute_edge_carrier(
                 let t1 = dot(sub(pe, *origin), *unit_dir);
                 if t0.is_finite() && t1.is_finite() && t1 >= t0 {
                     if let Ok(interval) = ParameterInterval::new([t0, t1]) {
-                        return EdgeCarrier::Bounded(curve_id, interval);
+                        return (EdgeCarrier::Bounded(curve_id, interval), Some([t0, t1]));
                     }
                 }
             }
-            EdgeCarrier::Curve(curve_id)
+            (EdgeCarrier::Curve(curve_id), None)
         }
         CurveMeta::Circle {
             center,
@@ -671,9 +735,9 @@ fn compute_edge_carrier(
         } => {
             if is_closed {
                 if let Ok(interval) = ParameterInterval::new([0.0, TAU]) {
-                    return EdgeCarrier::Bounded(curve_id, interval);
+                    return (EdgeCarrier::Bounded(curve_id, interval), Some([0.0, TAU]));
                 }
-                return EdgeCarrier::Curve(curve_id);
+                return (EdgeCarrier::Curve(curve_id), Some([0.0, TAU]));
             }
             if let (Some(ps), Some(pe)) = (p_start, p_end) {
                 let angle_of = |p: Vec3| -> f64 {
@@ -690,10 +754,10 @@ fn compute_edge_carrier(
                 }
                 let t1 = t0 + sweep;
                 if let Ok(interval) = ParameterInterval::new([t0, t1]) {
-                    return EdgeCarrier::Bounded(curve_id, interval);
+                    return (EdgeCarrier::Bounded(curve_id, interval), Some([t0, t1]));
                 }
             }
-            EdgeCarrier::Curve(curve_id)
+            (EdgeCarrier::Curve(curve_id), None)
         }
         CurveMeta::Ellipse {
             center,
@@ -704,9 +768,9 @@ fn compute_edge_carrier(
         } => {
             if is_closed {
                 if let Ok(interval) = ParameterInterval::new([0.0, TAU]) {
-                    return EdgeCarrier::Bounded(curve_id, interval);
+                    return (EdgeCarrier::Bounded(curve_id, interval), Some([0.0, TAU]));
                 }
-                return EdgeCarrier::Curve(curve_id);
+                return (EdgeCarrier::Curve(curve_id), Some([0.0, TAU]));
             }
             if let (Some(ps), Some(pe)) = (p_start, p_end) {
                 let angle_of = |p: Vec3| -> f64 {
@@ -723,16 +787,16 @@ fn compute_edge_carrier(
                 }
                 let t1 = t0 + sweep;
                 if let Ok(interval) = ParameterInterval::new([t0, t1]) {
-                    return EdgeCarrier::Bounded(curve_id, interval);
+                    return (EdgeCarrier::Bounded(curve_id, interval), Some([t0, t1]));
                 }
             }
-            EdgeCarrier::Curve(curve_id)
+            (EdgeCarrier::Curve(curve_id), None)
         }
         CurveMeta::Nurbs(curve) => {
             if let Some([d0, d1]) = nurbs_curve_domain(curve) {
                 if is_closed {
                     if let Ok(interval) = ParameterInterval::new([d0, d1]) {
-                        return EdgeCarrier::Bounded(curve_id, interval);
+                        return (EdgeCarrier::Bounded(curve_id, interval), Some([d0, d1]));
                     }
                 } else if let (Some(ps), Some(pe)) = (p_start, p_end) {
                     let eval_dist = |t: f64, target: Vec3| -> f64 {
@@ -744,12 +808,12 @@ fn compute_edge_carrier(
                     if eval_dist(d0, ps) <= CLOSE_POINT_TOL && eval_dist(d1, pe) <= CLOSE_POINT_TOL
                     {
                         if let Ok(interval) = ParameterInterval::new([d0, d1]) {
-                            return EdgeCarrier::Bounded(curve_id, interval);
+                            return (EdgeCarrier::Bounded(curve_id, interval), Some([d0, d1]));
                         }
                     }
                 }
             }
-            EdgeCarrier::Curve(curve_id)
+            (EdgeCarrier::Curve(curve_id), None)
         }
     }
 }
@@ -1093,102 +1157,6 @@ fn decode_curve_geometry(
     }
 }
 
-pub(crate) fn decode_ifc_nurbs_curve(
-    graph: &EntityGraph,
-    rec: &EntityRecord,
-    length_to_mm: f64,
-) -> Result<NurbsCurve, String> {
-    let degree_raw = rec
-        .arg(0)
-        .and_then(IfcValue::as_int)
-        .ok_or_else(|| "missing Degree".to_owned())?;
-    let degree = u32::try_from(degree_raw).map_err(|_| "invalid Degree".to_owned())?;
-    let cp_refs = rec
-        .list_arg(1)
-        .ok_or_else(|| "missing ControlPointsList".to_owned())?;
-    if cp_refs.is_empty() || cp_refs.len() > MAX_NURBS_POLES {
-        return Err("invalid ControlPointsList count".to_owned());
-    }
-    let mut control_points = Vec::with_capacity(cp_refs.len());
-    for entry in cp_refs {
-        let pid = entry
-            .as_ref_id()
-            .ok_or_else(|| "control point is not a reference".to_owned())?;
-        let p = cartesian_point_3d(graph, pid, length_to_mm)
-            .ok_or_else(|| format!("control point #{pid} invalid"))?;
-        control_points.push(Point3::new(p[0], p[1], p[2]));
-    }
-    let expected = control_points
-        .len()
-        .checked_add(usize::try_from(degree).map_err(|_| "degree overflow".to_owned())?)
-        .and_then(|v| v.checked_add(1))
-        .ok_or_else(|| "knot count overflow".to_owned())?;
-    let mults = rec
-        .list_arg(5)
-        .ok_or_else(|| "missing KnotMultiplicities".to_owned())?;
-    let knots_raw = rec.list_arg(6).ok_or_else(|| "missing Knots".to_owned())?;
-    let knots = expand_knots(mults, knots_raw, expected)?;
-    let weights = if rec.type_name == "IFCRATIONALBSPLINECURVEWITHKNOTS" {
-        let w_list = rec
-            .list_arg(8)
-            .ok_or_else(|| "missing WeightsData".to_owned())?;
-        if w_list.len() != control_points.len() {
-            return Err("WeightsData length mismatch".to_owned());
-        }
-        let mut ws = Vec::with_capacity(w_list.len());
-        for wval in w_list {
-            let w = wval
-                .as_number()
-                .filter(|v| v.is_finite() && *v > 0.0)
-                .ok_or_else(|| "invalid NURBS curve weight".to_owned())?;
-            ws.push(w);
-        }
-        Some(ws)
-    } else {
-        None
-    };
-
-    NurbsCurve::from_lanes(degree, knots, control_points, weights, false).map_err(|e| e.to_string())
-}
-
-fn expand_knots(
-    multiplicities: &[IfcValue],
-    distinct: &[IfcValue],
-    expected: usize,
-) -> Result<KnotVector, String> {
-    if multiplicities.len() != distinct.len() {
-        return Err("knot multiplicities and distinct knots length mismatch".to_owned());
-    }
-    let mut knots = Vec::new();
-    for (mult_val, knot_val) in multiplicities.iter().zip(distinct) {
-        let count_raw = mult_val
-            .as_int()
-            .ok_or_else(|| "knot multiplicity is not an integer".to_owned())?;
-        let count =
-            usize::try_from(count_raw).map_err(|_| "invalid knot multiplicity".to_owned())?;
-        let knot = knot_val
-            .as_number()
-            .and_then(FiniteReal::new)
-            .ok_or_else(|| "knot value is not finite".to_owned())?;
-        if count == 0
-            || knots
-                .len()
-                .checked_add(count)
-                .is_none_or(|len| len > expected)
-        {
-            return Err("expanded knot count invalid".to_owned());
-        }
-        knots.extend(std::iter::repeat_with(|| knot.get()).take(count));
-    }
-    if knots.len() != expected {
-        return Err(format!(
-            "expanded knot count {} does not match expected {expected}",
-            knots.len()
-        ));
-    }
-    KnotVector::new(knots).map_err(|e| e.to_string())
-}
-
 /// Evaluates a unit surface normal near 3D point `p` for `IFCSURFACECURVESWEPTAREASOLID`.
 pub(crate) fn reference_surface_normal(surface: &SolvedSurfaceGeometry, p: Vec3) -> Option<Vec3> {
     match surface {
@@ -1314,142 +1282,6 @@ pub(crate) fn reference_surface_normal(surface: &SolvedSurfaceGeometry, p: Vec3)
         }
         _ => None,
     }
-}
-
-fn nurbs_curve_domain(curve: &NurbsCurve) -> Option<[f64; 2]> {
-    nurbs_domain_knots(
-        curve.degree(),
-        curve.knots().as_slice(),
-        curve.pole_rows().count(),
-    )
-}
-
-fn find_knot_span(knots: &[f64], degree: usize, pole_count: usize, t: f64) -> Option<usize> {
-    if pole_count <= degree || knots.len() < pole_count.checked_add(degree)?.checked_add(1)? {
-        return None;
-    }
-    let last = pole_count.checked_sub(1)?;
-    if t >= knots[pole_count] {
-        return Some(last);
-    }
-    if t <= knots[degree] {
-        return Some(degree);
-    }
-    let mut lo = degree;
-    let mut hi = pole_count;
-    while lo.checked_add(1)? < hi {
-        let mid = lo.checked_add(hi)?.checked_div(2)?;
-        if t < knots[mid] {
-            hi = mid;
-        } else {
-            lo = mid;
-        }
-    }
-    Some(lo)
-}
-
-fn bspline_basis(
-    knots: &[f64],
-    degree: usize,
-    span: usize,
-    t: f64,
-) -> Option<[f64; MAX_BSPLINE_DEGREE + 1]> {
-    if degree > MAX_BSPLINE_DEGREE {
-        return None;
-    }
-    let mut basis = [0.0; MAX_BSPLINE_DEGREE + 1];
-    basis[0] = 1.0;
-    let mut left = [0.0; MAX_BSPLINE_DEGREE + 1];
-    let mut right = [0.0; MAX_BSPLINE_DEGREE + 1];
-    for j in 1..=degree {
-        left[j] = t - knots[span.checked_add(1)?.checked_sub(j)?];
-        right[j] = knots[span.checked_add(j)?] - t;
-        let mut saved = 0.0;
-        for r in 0..j {
-            let r_next = r.checked_add(1)?;
-            let denom = right[r_next] + left[j.checked_sub(r)?];
-            let temp = if denom.abs() > 1e-18 {
-                basis[r] / denom
-            } else {
-                0.0
-            };
-            basis[r] = saved + right[r_next] * temp;
-            saved = left[j.checked_sub(r)?] * temp;
-        }
-        basis[j] = saved;
-    }
-    Some(basis)
-}
-
-fn eval_nurbs_curve_3d(curve: &NurbsCurve, t: f64) -> Option<Vec3> {
-    let degree = usize::try_from(curve.degree()).ok()?;
-    let poles = curve.pole_rows();
-    let count = poles.count();
-    let knots = curve.knots().as_slice();
-    let span = find_knot_span(knots, degree, count, t)?;
-    let basis = bspline_basis(knots, degree, span, t)?;
-    let weights = poles.weights();
-    let pole_pts = poles.raw_points();
-    let mut num = [0.0, 0.0, 0.0];
-    let mut den = 0.0;
-    for (j, &nj) in basis.iter().take(degree.checked_add(1)?).enumerate() {
-        let idx = span.checked_sub(degree)?.checked_add(j)?;
-        let pt = pole_pts.get(idx)?;
-        let w = weights
-            .as_ref()
-            .and_then(|ws| ws.get(idx))
-            .copied()
-            .unwrap_or(1.0);
-        let coeff = nj * w;
-        num[0] += coeff * pt.x;
-        num[1] += coeff * pt.y;
-        num[2] += coeff * pt.z;
-        den += coeff;
-    }
-    if !den.is_finite() || den.abs() <= 1e-18 {
-        return None;
-    }
-    let out = [num[0] / den, num[1] / den, num[2] / den];
-    (out[0].is_finite() && out[1].is_finite() && out[2].is_finite()).then_some(out)
-}
-
-fn eval_nurbs_surface_3d(surface: &NurbsSurface, u: f64, v: f64) -> Option<Vec3> {
-    let du = usize::try_from(surface.u_degree()).ok()?;
-    let dv = usize::try_from(surface.v_degree()).ok()?;
-    let grid = surface.pole_grid();
-    let nu = grid.u_count();
-    let nv = grid.v_count();
-    let u_knots = surface.u_knots().as_slice();
-    let v_knots = surface.v_knots().as_slice();
-    let us = find_knot_span(u_knots, du, nu, u)?;
-    let vs = find_knot_span(v_knots, dv, nv, v)?;
-    let bu = bspline_basis(u_knots, du, us, u)?;
-    let bv = bspline_basis(v_knots, dv, vs, v)?;
-    let weights = surface.pole_weights();
-    let mut num = [0.0, 0.0, 0.0];
-    let mut den = 0.0;
-    for (i, &ui) in bu.iter().take(du.checked_add(1)?).enumerate() {
-        let pi = us.checked_sub(du)?.checked_add(i)?;
-        for (j, &vj) in bv.iter().take(dv.checked_add(1)?).enumerate() {
-            let pj = vs.checked_sub(dv)?.checked_add(j)?;
-            let pt = surface.pole(pi, pj)?.get();
-            let w_idx = pi.checked_mul(nv)?.checked_add(pj)?;
-            let w = weights
-                .as_ref()
-                .and_then(|ws| ws.get(w_idx))
-                .map_or(1.0, |r| r.get());
-            let coeff = ui * vj * w;
-            num[0] += coeff * pt.x;
-            num[1] += coeff * pt.y;
-            num[2] += coeff * pt.z;
-            den += coeff;
-        }
-    }
-    if !den.is_finite() || den.abs() <= 1e-18 {
-        return None;
-    }
-    let out = [num[0] / den, num[1] / den, num[2] / den];
-    (out[0].is_finite() && out[1].is_finite() && out[2].is_finite()).then_some(out)
 }
 
 /// Samples a `NurbsCurve` into a 3D polyline for swept directrix evaluation.

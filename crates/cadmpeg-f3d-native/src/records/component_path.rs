@@ -10,6 +10,11 @@ cadmpeg_core::named_optional_field!(
     ComponentPathTransform,
     "transform"
 );
+cadmpeg_core::named_optional_field!(
+    deserialize_closing_chain,
+    DesignComponentPathClosingChain,
+    "closing_chain"
+);
 
 /// A finite affine matrix with an orthonormal linear block. The determinant
 /// is `1` or `-1`; `-1` is a mirrored placement.
@@ -79,6 +84,18 @@ pub struct DesignComponentPathElement {
     pub discriminator: u32,
 }
 
+/// Decoded closing occurrence chain of a component-path carrier record.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DesignComponentPathClosingChain {
+    /// Counted references that all resolve to local component or occurrence records.
+    Records { records: Vec<u64> },
+    /// Occurrence numbers of the form that counts no reference.
+    Numbers { numbers: Vec<u32> },
+    /// Non-empty counted references that do not all resolve locally.
+    Unresolved,
+}
+
 /// A component-path carrier whose elements are all local references.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DesignComponentPath {
@@ -95,6 +112,13 @@ pub struct DesignComponentPath {
         deserialize_with = "deserialize_path_transform"
     )]
     pub transform: Option<ComponentPathTransform>,
+    /// Decoded closing occurrence chain of `frame_bytes`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_closing_chain"
+    )]
+    pub closing_chain: Option<DesignComponentPathClosingChain>,
     /// The complete carrier record, header included.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub frame_bytes: cadmpeg_ir::native::bytes::NativeBytes,

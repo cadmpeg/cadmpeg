@@ -404,24 +404,27 @@ pub(crate) fn omit_unbound_motion_links(
     omitted: &mut std::collections::BTreeSet<cadmpeg_ir::products::JointId>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
-    if omitted.is_empty() {
-        return;
-    }
-    joints.retain(|joint| {
-        if matches!(
-            &joint.form,
-            JointForm::Gears { joints, .. } | JointForm::RackPinion { joints, .. }
-                if joints.iter().any(|target| omitted.contains(target))
-        ) {
-            omitted.insert(joint.id.clone());
-            losses.push(F3dLossCode::AssemblyJointUnprojected.note(format!(
-                "MotionLink joint {} stays native because a coupled joint was omitted",
-                joint.id
-            )));
-            return false;
+    while !omitted.is_empty() {
+        let before = joints.len();
+        joints.retain(|joint| {
+            if matches!(
+                &joint.form,
+                JointForm::Gears { joints, .. } | JointForm::RackPinion { joints, .. }
+                    if joints.iter().any(|target| omitted.contains(target))
+            ) {
+                omitted.insert(joint.id.clone());
+                losses.push(F3dLossCode::AssemblyJointUnprojected.note(format!(
+                    "MotionLink joint {} stays native because a coupled joint was omitted",
+                    joint.id
+                )));
+                return false;
+            }
+            true
+        });
+        if joints.len() == before {
+            break;
         }
-        true
-    });
+    }
 }
 
 pub(crate) fn retain_complete_joint(
@@ -433,14 +436,19 @@ pub(crate) fn retain_complete_joint(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> bool {
     let mut descended = joint.clone();
-    if complete_joint_descent(&mut descended, children, instances) {
+    if descend_occurrence_operands(&mut descended, children, instances, DescentPolicy::Complete) {
         *joint = descended;
         return true;
     }
     let nested_in_insert = stops_inside_insert(joint, inserted);
     if mode == JointRebind::CompleteScopes || nested_in_insert {
         let mut nested = joint.clone();
-        if nest_residual_descent(&mut nested, children, instances) {
+        if descend_occurrence_operands(
+            &mut nested,
+            children,
+            instances,
+            DescentPolicy::ResidualLeaf,
+        ) {
             losses.push(F3dLossCode::AssemblyOperandNestedPathRetained.note(format!(
                 "joint {}: the occurrence path continues inside an unmerged inserted document; the remaining keys stay a nested occurrence path",
                 joint.id
@@ -510,13 +518,17 @@ fn has_qualified_operands(
         })
 }
 
+#[derive(Clone, Copy)]
+enum DescentPolicy {
+    Complete,
+    ResidualLeaf,
+}
+
 fn descend_occurrence_operands(
     joint: &mut ScopeJoint,
+    children: &KeyedOccurrences<'_>,
     instances: &std::collections::BTreeSet<&cadmpeg_ir::ids::OccurrenceId>,
-    descend: impl Fn(
-        &cadmpeg_ir::ids::OccurrenceId,
-        &[String],
-    ) -> Option<(cadmpeg_ir::ids::OccurrenceId, usize)>,
+    policy: DescentPolicy,
 ) -> bool {
     for connector in &mut joint.connectors {
         let operand = &mut connector.operand;
@@ -535,9 +547,17 @@ fn descend_occurrence_operands(
         if !instances.contains(occurrence) || !occurrence_path.is_empty() {
             return false;
         }
-        let Some((selected, consumed)) = descend(occurrence, &operand.subelements) else {
-            return false;
+        let descent = children.descend(occurrence, &operand.subelements);
+        let ok = match policy {
+            DescentPolicy::Complete => descent.consumed == operand.subelements.len(),
+            DescentPolicy::ResidualLeaf => {
+                descent.ambiguous.is_none() && !children.has_children(descent.occurrence)
+            }
         };
+        if !ok {
+            return false;
+        }
+        let (selected, consumed) = (descent.occurrence.clone(), descent.consumed);
         operand.container = OperandContainer::Occurrence {
             occurrence: selected,
             occurrence_path: operand.subelements.split_off(consumed),
@@ -547,25 +567,52 @@ fn descend_occurrence_operands(
     true
 }
 
-fn nest_residual_descent(
-    joint: &mut ScopeJoint,
-    children: &KeyedOccurrences<'_>,
-    instances: &std::collections::BTreeSet<&cadmpeg_ir::ids::OccurrenceId>,
-) -> bool {
-    descend_occurrence_operands(joint, instances, |occurrence, keys| {
-        let descent = children.descend(occurrence, keys);
-        (descent.ambiguous.is_none() && !children.has_children(descent.occurrence))
-            .then(|| (descent.occurrence.clone(), descent.consumed))
-    })
-}
+#[cfg(test)]
+mod tests {
+    use super::omit_unbound_motion_links;
+    use cadmpeg_f3d_native::records::feature::scope_joint::{
+        Connector, JointForm, Operand, ScopeJoint,
+    };
+    use cadmpeg_ir::products::JointId;
+    use cadmpeg_ir::transform::Transform;
+    use std::collections::BTreeSet;
 
-fn complete_joint_descent(
-    joint: &mut ScopeJoint,
-    children: &KeyedOccurrences<'_>,
-    instances: &std::collections::BTreeSet<&cadmpeg_ir::ids::OccurrenceId>,
-) -> bool {
-    descend_occurrence_operands(joint, instances, |occurrence, keys| {
-        let descent = children.descend(occurrence, keys);
-        (descent.consumed == keys.len()).then(|| (descent.occurrence.clone(), descent.consumed))
-    })
+    fn jid(name: &str) -> JointId {
+        JointId::mint(format!("f3d:model:joint#{name}")).unwrap()
+    }
+
+    fn coupling(name: &str, target: JointId) -> ScopeJoint {
+        let conn = Connector {
+            operand: Operand::root("r".into(), Vec::new()),
+            frame: Transform::identity(),
+            member_root: None,
+            origin: None,
+        };
+        ScopeJoint {
+            id: jid(name),
+            scope: "s".into(),
+            form: JointForm::Gears {
+                joints: [jid("anchor"), target],
+                ratio: cadmpeg_ir::scalar::FiniteReal::new(1.0).unwrap(),
+            },
+            connectors: [conn.clone(), conn],
+            sense: None,
+            refused: false,
+        }
+    }
+
+    #[test]
+    fn omit_unbound_motion_links_propagates_to_earlier_coupling() {
+        let c = jid("c");
+        let b = coupling("b", c.clone());
+        let a = coupling("a", b.id.clone());
+        let mut joints = vec![a, b];
+        let mut omitted = BTreeSet::from([c]);
+        let mut losses = Vec::new();
+        omit_unbound_motion_links(&mut joints, &mut omitted, &mut losses);
+        assert!(
+            joints.is_empty(),
+            "earlier coupling a referencing omitted b must also be dropped: {joints:?}"
+        );
+    }
 }
