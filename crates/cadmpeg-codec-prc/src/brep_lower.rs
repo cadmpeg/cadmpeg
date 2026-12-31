@@ -32,6 +32,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::members::NonEmptyMembers;
 use cadmpeg_ir::products::{ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::scalar::{FinitePoint3, OrthonormalFrame3, PositiveLength};
+use cadmpeg_ir::topology::edge_balance::kind_of_closed_parts;
 use cadmpeg_ir::topology::{
     radial_rings, Body, BodyKind, Coedge, Color, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops,
     Loop, LoopBoundary, LoopRing, PcurveUse, Point, Region, Sense, Shell, ShellMember, Vertex,
@@ -711,16 +712,12 @@ fn lower_brep_body(
         default_tol,
     } = *bctx;
     let total_shells: usize = connexes.iter().map(|c| c.shells.len()).sum();
-    let all_closed = total_shells > 0
-        && connexes
-            .iter()
-            .flat_map(|c| c.shells.iter())
-            .all(|s| s.shell_is_closed);
-    let kind = if all_closed {
-        BodyKind::Solid
-    } else {
-        BodyKind::Sheet
-    };
+    let closed_shells = connexes
+        .iter()
+        .flat_map(|c| c.shells.iter())
+        .filter(|s| s.shell_is_closed)
+        .count();
+    let kind = kind_of_closed_parts(closed_shells, total_shells);
     let body_id = BodyId::mint(format!("prc:geometry:body#{prefix}"))
         .map_err(|e| CodecError::malformed(format_args!("prc body id: {e}")))?;
     ctx.charge_entities(1, "PRC B-rep body")?;

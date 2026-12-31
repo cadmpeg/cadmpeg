@@ -21,6 +21,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::ccw_range;
 use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::topology::edge_balance::SenseUses;
 
 use crate::frame::Vec2;
 use crate::sketch::{Curve, Sketch};
@@ -486,7 +487,7 @@ fn joints(sides: &[Side]) -> Result<Vec<[Point3; 2]>, Unproven> {
             }
         }
     }
-    if joints.iter().any(|(_, uses)| *uses != 2) {
+    if joints.iter().any(|(_, uses)| !SenseUses::twice(*uses)) {
         return Err(open());
     }
     Ok(joints.into_iter().map(|(joint, _)| joint).collect())

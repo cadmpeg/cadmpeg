@@ -13,11 +13,15 @@ use cadmpeg_ir::topology::{BodyKind, Sense};
 
 use crate::brep_test_support::{
     build_non_empty_extra_geom, write_box_solid_body, write_compressed_brep_body,
-    write_cone_sheet_body, write_cylinder_solid_body, write_geom_header, write_nurbs_sheet_body,
-    write_single_face_sheet_header, write_single_wire_body, write_sphere_sheet_body,
-    write_topo_context_header, write_torus_sheet_body,
+    write_cone_sheet_body, write_cylinder_solid_body, write_geom_header, write_line_edge_coedge,
+    write_nurbs_sheet_body, write_plane_surface, write_single_face_sheet_header,
+    write_single_wire_body, write_sphere_sheet_body, write_topo_context_header,
+    write_torus_sheet_body,
 };
-use crate::geometry::{parse_geometry_section, PRC_TYPE_TOPO_SHELL};
+use crate::geometry::{
+    parse_geometry_section, PRC_TYPE_TOPO_BREP_DATA, PRC_TYPE_TOPO_CONNEX, PRC_TYPE_TOPO_FACE,
+    PRC_TYPE_TOPO_LOOP, PRC_TYPE_TOPO_SHELL,
+};
 use crate::globals::{
     PRC_TYPE_ASM_FILE_STRUCTURE_GLOBALS, PRC_TYPE_GRAPH_STYLE,
     PRC_TYPE_MISC_CARTESIAN_TRANSFORMATION_3D,
@@ -161,6 +165,62 @@ fn decodes_exact_box_solid_in_standalone_prc_and_3d_pdf_with_zero_losses() {
             assert_ne!(twin.sense, ce.sense, "manifold solid twins oppose sense");
         }
     }
+}
+
+#[test]
+fn a_body_with_a_closed_shell_and_an_open_one_is_general() {
+    let mut gw = BitWriter::new();
+    write_geom_header(&mut gw, &[]);
+    gw.write_u32(1);
+    write_topo_context_header(&mut gw, 1.0e-5, 1.0, 1);
+    gw.write_u32(PRC_TYPE_TOPO_BREP_DATA);
+    gw.write_u32(1); // 1 connex
+    gw.write_u32(PRC_TYPE_TOPO_CONNEX);
+    gw.write_u32(2); // 2 shells
+    for (z, closed) in [(0.0, true), (5.0, false)] {
+        gw.write_u32(PRC_TYPE_TOPO_SHELL);
+        gw.write_bit(closed);
+        gw.write_u32(1); // 1 face
+        gw.write_u32(PRC_TYPE_TOPO_FACE);
+        write_plane_surface(
+            &mut gw,
+            [0.0, 0.0, z],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [-10.0, 10.0, -10.0, 10.0],
+        );
+        gw.write_bit(false); // have_surface_trim_domain
+        gw.write_bit(true); // orientation_surface_with_shell
+        gw.write_optional_u32(Some(0)); // outer_loop_index
+        gw.write_u32(1); // 1 loop
+        gw.write_u32(PRC_TYPE_TOPO_LOOP);
+        gw.write_bit(true); // orientation_with_surface
+        gw.write_u32(4); // 4 coedges
+        let c = [[0.0, 0.0, z], [1.0, 0.0, z], [1.0, 1.0, z], [0.0, 1.0, z]];
+        for i in 0..4 {
+            write_line_edge_coedge(&mut gw, c[i], c[(i + 1) % 4], true);
+        }
+    }
+
+    let prc = build_prc_with_sections(
+        8137,
+        10001,
+        &[],
+        &PrcSections {
+            globals: &empty_globals(),
+            tree: &empty_tree(),
+            tess: &empty_tess(),
+            geom: &gw.finish(),
+            extra: &[],
+            model_file: &model_file("MixedShells", Some(1.0)),
+        },
+    );
+    let outcome = PrcCodec
+        .decode(&mut Cursor::new(&prc), &DecodeOptions::default())
+        .expect("two-shell decode succeeds");
+    let bodies = &outcome.ir().geometry.bodies;
+    assert_eq!(bodies.len(), 1);
+    assert_eq!(bodies[0].kind, BodyKind::General);
 }
 
 #[test]
