@@ -35,6 +35,7 @@ use cadmpeg_ir::scalar::{
 use super::picks;
 use super::sizes::{ANGLE, LENGTH, REAL};
 use super::Reader;
+use crate::carchive::molds::WalkedMold;
 use crate::carchive::reader::WalkedEntity;
 use crate::carchive::surface_words::SurfaceWords;
 use crate::classification::FeatureClass;
@@ -84,13 +85,20 @@ pub(super) fn thicken(mut reader: Reader<'_>) -> FeatureOperation {
             Some(Boolean::NewBody)
         }
     });
+    let stored = reader.context.read.faces(reader.record);
+    let picked = (!stored.is_empty())
+        .then(|| reader.faces(&stored))
+        .flatten();
+    let faces = picked
+        .or_else(|| reader.walked_list())
+        .unwrap_or_else(|| reader.unread_picks("the thickened faces"));
     FeatureOperation::Thicken(Box::new(Thicken {
         thickness: Some(Thickness::OneSide {
             value: reader.size(&LENGTH, PositiveLength::new, "the thickness of a thicken"),
             side,
         }),
         boolean,
-        ..Thicken::new(reader.stored_faces("the thickened faces"))
+        ..Thicken::new(faces)
     }))
 }
 
@@ -429,6 +437,10 @@ fn passing_curves(reader: &mut Reader<'_>) -> Option<SetSelection> {
 }
 
 pub(super) fn patch(mut reader: Reader<'_>) -> FeatureOperation {
+    let context = reader.context;
+    if let Some(WalkedMold::ShutOff(loops)) = context.read.mold(reader.record) {
+        return super::mold::shut_off(&mut reader, loops, UNREAD_OUTPUT);
+    }
     let contacts = reader
         .context
         .read

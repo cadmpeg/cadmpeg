@@ -834,9 +834,16 @@ relations carry `0x02 vv 42 02`, `0x02 vv 43 02`, `0x04 vv 41 06`,
 profile points), and `0x0e vv 20 00` headers. `CLSID_JOffsetCns2d` records whose
 source entries are all `CLSID_JMTopologyProxy` objects carrying one unique
 embedded 2D line, circle, or arc marker under headers `0x02 vv 42 02`,
-`0x02 vv 43 02`, `0x02 vv 47 02`, `0x04 vv 49 02`, or `0x04 vv 41 06` resolve to derived sketch
-entities (`Project` at zero offset or `Offset` at one uniform non-zero signed
-distance) when geometrically confirmed; mixed or conflicting records stay unread. Coordinate-system proxies (`0x06 vv C0 02`, selector `0x40`), slotted
+`0x02 vv 43 02`, `0x02 vv 47 02`, `0x04 vv 49 02`, `0x04 vv 41 06` or one of the
+further headers of section 5.5 resolve to derived sketch
+entities (`Project` at zero offset or `Offset` at one uniform non-zero distance, on
+either side) when geometrically confirmed; mixed or conflicting records stay unread.
+Section 5.5 states the three record lengths, and the `LinkCns` and
+`CLSID_JLinkCns2d` records, which link one projected curve to one sketch curve.
+A sketch curve with other ends than its projected curve states the shared line
+or circle with `sketch.projection-ends-differ`. The embedded marker of an
+elliptical arc or a spline is not known, and the value `4` at offset 26 of a
+30-byte link has no stated meaning. Coordinate-system proxies (`0x06 vv C0 02`, selector `0x40`), slotted
 coordinate-system proxies (`0x02 vv 43 02`, selector `0x1`, header at offset
 `16` or `20` with duplicated source slots near its end
 matching the identifier after the tag), and perpendicular reference-plane
@@ -859,8 +866,6 @@ marker) resolve to `Operand::Model` with a point witness in the sketch plane.
 The neutral IR `Operand::Model` carries
 no endpoint or keypoint selector, and edge monikers carry no structured
 `TopoName`, so other proxy operands in sketch relations stay unread. Relations with a null (`0`) operand
-and conflicting signed directions inside one `CLSID_JOffsetCns2d` (the neutral
-IR `SketchOffset` carries one signed distance along each source's left normal)
 also stay unread. `CLSID_JChamferCns2d` (54 bytes) stores three
 curve identifiers at offsets 8, 12 and 16 and two `f64` distances at offsets 32
 and 40.
