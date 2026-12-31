@@ -1570,8 +1570,9 @@ fn zero_entity_model_curve(
                 FiniteReal::new(*knots.get(degree)?)?,
                 FiniteReal::new(*knots.get(last)?)?,
             ];
-            let lifted = crate::nurbs::note_refusal(
-                nurbs.lift(|uv| plane.point(uv)),
+            let lifted = crate::nurbs::lift_plane_nurbs(
+                plane,
+                nurbs,
                 refusal,
                 format_args!("zero-entity planar edge curve lifted from its pcurve: {record}"),
             )?;

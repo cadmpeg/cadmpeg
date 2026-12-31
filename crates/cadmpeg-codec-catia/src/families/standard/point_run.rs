@@ -41,6 +41,7 @@ use crate::layout::analytic_surface_torus as analytic_torus;
 use crate::layout::fbb_face_row as fbb_row;
 use crate::loss::CatiaLossCode;
 use crate::math::unit_vector;
+use crate::solve::closed_walk;
 use crate::surface_distance::{binary32_spacing, point_box};
 use crate::wire::bytes::parse_count;
 
@@ -470,46 +471,20 @@ fn face_rings(
     let mut rings = Vec::with_capacity(planes.len());
     let mut senses: Vec<Vec<bool>> = vec![Vec::new(); ends.len()];
     for (face, plane) in planes.iter().enumerate() {
-        let mut adjacent: BTreeMap<usize, Vec<(usize, usize)>> = BTreeMap::new();
-        for (edge, faces) in incident.iter().enumerate() {
-            if !faces.contains(&face) {
-                continue;
-            }
-            let (start, end) = ends[edge];
-            adjacent.entry(start).or_default().push((edge, end));
-            adjacent.entry(end).or_default().push((edge, start));
-        }
-        if adjacent.is_empty() || adjacent.values().any(|links| links.len() != 2) {
-            return None;
-        }
-        let start = *adjacent.keys().next()?;
-        let mut choices = adjacent.get(&start)?.clone();
-        choices.sort_by_key(|(edge, _)| *edge);
-        let (mut edge, mut next) = *choices.first()?;
-        let mut previous = start;
-        let mut ring = Vec::new();
-        let mut polygon = vec![*vertices.get(start)?];
-        let mut seen = BTreeSet::new();
-        loop {
-            if !seen.insert(edge) {
-                return None;
-            }
-            ring.push((edge, ends[edge].0 == previous));
-            if next == start {
-                break;
-            }
-            polygon.push(*vertices.get(next)?);
-            let links = adjacent.get(&next)?;
-            let step = links.iter().find(|(candidate, _)| *candidate != edge)?;
-            previous = next;
-            edge = step.0;
-            next = step.1;
-            if seen.len() > adjacent.len() {
-                return None;
-            }
-        }
-        if seen.len() != adjacent.len() {
-            return None;
+        let members = (0..incident.len())
+            .filter(|&edge| incident[edge].contains(&face))
+            .collect::<Vec<_>>();
+        let links = members
+            .iter()
+            .map(|&edge| <[usize; 2]>::from(ends[edge]))
+            .collect::<Vec<_>>();
+        let start = links.iter().flatten().copied().min()?;
+        let mut ring = Vec::with_capacity(links.len());
+        let mut polygon = Vec::with_capacity(links.len());
+        for (link, forward) in closed_walk::simple_cycle_walk(&links, start)? {
+            let [first, second] = links[link];
+            polygon.push(*vertices.get(if forward { first } else { second })?);
+            ring.push((members[link], forward));
         }
         let newell = polygon_normal(&polygon)?;
         let length = distance(newell, [0.0, 0.0, 0.0]);

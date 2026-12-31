@@ -1919,8 +1919,9 @@ impl E5MemberPlanner<'_, '_> {
                 "e5 boundary curve of loop record {} member {index}",
                 loop_.record_id
             );
-            let range = ordered_range(*curve_range);
-            lifted_curve = crate::nurbs::reverse_curve_geometry(curve, range, refusal, &record);
+            let [lower, upper] = ordered_range(*curve_range);
+            lifted_curve =
+                crate::nurbs::curve_from_to(curve.clone(), [upper, lower], refusal, &record);
             if lifted_curve.is_none() {
                 return Ok(None);
             }
@@ -2095,12 +2096,10 @@ fn plan_e5_boundary<'a>(
             };
             if reversed {
                 let record = format!("e5 boundary curve of edge {edge_ref} pcurve {pcurve_ref}");
-                let Some(reversed_curve) = crate::nurbs::reverse_curve_geometry(
-                    &curve,
-                    ordered_range(curve_range),
-                    refusal,
-                    &record,
-                ) else {
+                let [lower, upper] = ordered_range(curve_range);
+                let Some(reversed_curve) =
+                    crate::nurbs::curve_from_to(curve, [upper, lower], refusal, &record)
+                else {
                     continue;
                 };
                 (curve, curve_range) = reversed_curve;
@@ -4254,10 +4253,26 @@ mod route_tests {
         range: [f64; 2],
         ends: [Point3; 2],
     ) -> Option<(CurveGeometry, [f64; 2])> {
+        boundary_curve_on(
+            &fixture_carrier(surface, finite_pair([1.0, 1.0])),
+            native,
+            pcurve,
+            range,
+            ends,
+        )
+    }
+
+    fn boundary_curve_on(
+        carrier: &E5Surface,
+        native: &E5Pcurve,
+        pcurve: &PcurveGeometry,
+        range: [f64; 2],
+        ends: [Point3; 2],
+    ) -> Option<(CurveGeometry, [f64; 2])> {
         crate::test_support::with_service_context(|ctx| {
             e5_boundary_curve(
                 ctx,
-                &fixture_carrier(surface, finite_pair([1.0, 1.0])),
+                carrier,
                 native,
                 pcurve,
                 (range, ends),

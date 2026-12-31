@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::arc_chart::ArcChart;
 use cadmpeg_ir::eval::helix_nurbs::{helix_nurbs, HelixNurbsError};
+use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, TorusSurface};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsError, NurbsSurface, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveNurbs};
@@ -411,7 +412,7 @@ pub(super) fn parameterized_lift(
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Option<CurveGeometry>, cadmpeg_core::CodecError> {
     if matches!(surface, B5Surface::Plane { .. }) {
-        return lifted_curve_geometry(ctx, pcurve, surface);
+        return lifted_curve_geometry(ctx, pcurve, surface, refusal);
     }
     let Some(knots) = pcurve_nurbs_knots(pcurve) else {
         return Ok(None);
@@ -547,24 +548,33 @@ pub(super) fn record_spline(
     ))
 }
 
-fn lifted_spline(pcurve: &B5Pcurve, surface: &B5Surface) -> Option<CurveGeometry> {
-    let nurbs = record_spline(pcurve, |uv| Some(uv.into()))?.ok()?;
-    let nurbs = nurbs
-        .lift(|uv| {
-            analytic_point(surface, [uv.u, uv.v])
-                .map_or(Point3::new(f64::NAN, f64::NAN, f64::NAN), Point3::from)
-        })
-        .ok()?;
-    Some(CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)))
-}
-
 pub(super) fn lifted_curve_geometry(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     pcurve: &B5Pcurve,
     surface: &B5Surface,
+    refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Option<CurveGeometry>, cadmpeg_core::CodecError> {
-    if matches!(surface, B5Surface::Plane { .. }) {
-        return Ok(lifted_spline(pcurve, surface));
+    if let B5Surface::Plane {
+        origin,
+        frame,
+        chart_scale,
+        ..
+    } = surface
+    {
+        let scaled =
+            |[u, v]: [f64; 2]| Some(Point2::new(u * chart_scale.get(), v * chart_scale.get()));
+        return Ok(record_spline(pcurve, scaled)
+            .and_then(Result::ok)
+            .and_then(|nurbs| {
+                crate::nurbs::lift_plane_nurbs(
+                    &PlaneSurface::new(*origin, *frame),
+                    &nurbs,
+                    refusal,
+                    "b5 planar edge curve lifted from its pcurve",
+                )
+            })
+            .map(SolvedCurveGeometry::Nurbs)
+            .map(CurveGeometry::Solved));
     }
     if let B5Surface::Nurbs(surface) = surface {
         return Ok(nurbs_isocurve(ctx, pcurve, surface, &ArcChart::default())?

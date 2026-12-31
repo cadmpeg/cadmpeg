@@ -860,7 +860,7 @@ fn build_plan(
                 }) {
                     supports.push((loop_.surface, pcurve_id, support_range));
                 }
-                let lifted = match lifted_curve_geometry(ctx, pcurve, surface) {
+                let lifted = match lifted_curve_geometry(ctx, pcurve, surface, refusal) {
                     Ok(lifted) => lifted,
                     Err(error) => return Some(Err(error)),
                 };

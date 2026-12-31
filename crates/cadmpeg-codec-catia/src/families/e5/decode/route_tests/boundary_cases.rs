@@ -138,20 +138,13 @@ fn e5_plane_circle_boundary_lifts_to_world_circle_carrier() {
                 })
     );
 
-    let (curve, range) = crate::test_support::with_service_context(|ctx| {
-        e5_boundary_curve(
-            ctx,
-            &fixture_carrier(&surface, finite_pair([-1.0, -1.0])),
-            &native,
-            &pcurve,
-            (
-                [0.0, std::f64::consts::FRAC_PI_2],
-                [Point3::new(-5.0, -3.0, 3.0), Point3::new(-3.0, -5.0, 3.0)],
-            ),
-            &mut crate::nurbs::LaneRefusals::new(),
-        )
-    })
-    .expect("build the E5 boundary curve")
+    let (curve, range) = boundary_curve_on(
+        &fixture_carrier(&surface, finite_pair([-1.0, -1.0])),
+        &native,
+        &pcurve,
+        [0.0, std::f64::consts::FRAC_PI_2],
+        [Point3::new(-5.0, -3.0, 3.0), Point3::new(-3.0, -5.0, 3.0)],
+    )
     .expect("reflected plane boundary circle");
     assert_eq!(range, [0.0, std::f64::consts::FRAC_PI_2]);
     assert!(

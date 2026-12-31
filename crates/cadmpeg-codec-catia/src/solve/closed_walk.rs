@@ -14,6 +14,20 @@ pub(crate) fn closes<T: Copy + PartialEq>(links: &[[T; 2]]) -> bool {
 /// Whether the edges, in any order, form one closed loop of at least three
 /// edges with no edge that returns to its own node.
 pub(crate) fn is_simple_cycle<T: Copy + PartialEq>(edges: &[[T; 2]]) -> bool {
+    edges
+        .first()
+        .is_some_and(|&[start, _]| simple_cycle_walk(edges, start).is_some())
+}
+
+/// The walk from `start` around the one closed loop that the edges form, in
+/// any stored order: each edge and whether it runs forward. The walk leaves
+/// `start` along the first stored edge that holds it. `None` when the edges
+/// are not one such loop of at least three edges with no edge that returns to
+/// its own node.
+pub(crate) fn simple_cycle_walk<T: Copy + PartialEq>(
+    edges: &[[T; 2]],
+    start: T,
+) -> Option<Vec<(usize, bool)>> {
     let twice = |node: T| {
         edges
             .iter()
@@ -23,25 +37,24 @@ pub(crate) fn is_simple_cycle<T: Copy + PartialEq>(edges: &[[T; 2]]) -> bool {
             == 2
     };
     if edges.len() < 3 || !edges.iter().all(|&[a, b]| a != b && twice(a) && twice(b)) {
-        return false;
+        return None;
     }
-    let [start, mut at] = edges[0];
-    let mut last = 0;
-    for _ in 1..edges.len() {
-        if at == start {
-            return false;
+    let mut walk = Vec::with_capacity(edges.len());
+    let mut at = start;
+    let mut last = None;
+    while walk.len() < edges.len() {
+        if !walk.is_empty() && at == start {
+            return None;
         }
-        let Some((index, &[a, b])) = edges
+        let (index, &[a, b]) = edges
             .iter()
             .enumerate()
-            .find(|&(index, edge)| index != last && edge.contains(&at))
-        else {
-            return false;
-        };
+            .find(|&(index, edge)| Some(index) != last && edge.contains(&at))?;
+        walk.push((index, a == at));
         at = if a == at { b } else { a };
-        last = index;
+        last = Some(index);
     }
-    at == start
+    (at == start).then_some(walk)
 }
 
 /// The direction of each link along the closed walk. A link that returns to
