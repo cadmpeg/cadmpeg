@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::design::stated_relation::CurvePoint;
 use std::collections::BTreeSet;
 use std::f64::consts::FRAC_PI_2;
 
@@ -162,7 +163,7 @@ fn further_agreement(kind: PairKind, a: &PlanarCurve, b: &PlanarCurve) -> Option
 
 /// A tangent of a curve at one of its ends, of any length and sense.
 fn end_direction(curve: &PlanarCurve, end: PointKind) -> Option<(f64, f64)> {
-    let last = end == PointKind::End;
+    let last = end == PointKind::Curve(CurvePoint::End);
     let between = |from: Point2, to: Point2| (to.u - from.u, to.v - from.v);
     match curve {
         PlanarCurve::Line { start, end } => Some(between(start.get(), end.get())),
@@ -733,8 +734,8 @@ fn tangent_error(curve: &PlanarCurve, arc: &PlanarCurve) -> Result<f64, &'static
                 let (ka, _) =
                     shared_end_pair(arc, curve).ok_or("fillet arc does not meet ellipse end")?;
                 match ka {
-                    PointKind::Start => arc_ends[0],
-                    PointKind::End => arc_ends[1],
+                    PointKind::Curve(CurvePoint::Start) => arc_ends[0],
+                    PointKind::Curve(CurvePoint::End) => arc_ends[1],
                     _ => return Err("fillet arc does not meet ellipse end"),
                 }
             } else {
@@ -779,10 +780,30 @@ fn shared_ends(ca: &PlanarCurve, cb: &PlanarCurve) -> Vec<(PointKind, PointKind)
         return Vec::new();
     };
     [
-        (a0, PointKind::Start, b0, PointKind::Start),
-        (a0, PointKind::Start, b1, PointKind::End),
-        (a1, PointKind::End, b0, PointKind::Start),
-        (a1, PointKind::End, b1, PointKind::End),
+        (
+            a0,
+            PointKind::Curve(CurvePoint::Start),
+            b0,
+            PointKind::Curve(CurvePoint::Start),
+        ),
+        (
+            a0,
+            PointKind::Curve(CurvePoint::Start),
+            b1,
+            PointKind::Curve(CurvePoint::End),
+        ),
+        (
+            a1,
+            PointKind::Curve(CurvePoint::End),
+            b0,
+            PointKind::Curve(CurvePoint::Start),
+        ),
+        (
+            a1,
+            PointKind::Curve(CurvePoint::End),
+            b1,
+            PointKind::Curve(CurvePoint::End),
+        ),
     ]
     .into_iter()
     .filter(|(pa, _, pb, _)| (pa.0 - pb.0).hypot(pa.1 - pb.1) <= EPS_DIST_MM)

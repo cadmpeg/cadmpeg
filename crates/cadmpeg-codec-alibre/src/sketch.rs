@@ -2,16 +2,10 @@
 //! The planar sketch of a feature: curves, points, and constraints in the
 //! sketch frame (`alibre.md` §4.3).
 
+use cadmpeg_ir::design::stated_relation::CurvePoint;
 use std::collections::BTreeMap;
 
 use crate::frame::{Frame, Vec2};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PointRole {
-    Start,
-    End,
-    Center,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Curve {
@@ -47,7 +41,7 @@ pub(crate) struct Primitive {
 pub(crate) struct SketchPoint {
     pub(crate) record: u32,
     pub(crate) position: Vec2,
-    pub(crate) owner: Option<(u32, PointRole)>,
+    pub(crate) owner: Option<(u32, CurvePoint)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

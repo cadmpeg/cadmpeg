@@ -3,6 +3,8 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::design::stated_relation::ascending;
+use cadmpeg_ir::design::stated_relation::CurvePoint;
 use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::View;
@@ -473,10 +475,10 @@ fn project_linear(
         let (du, dv) = (b.u - a.u, b.v - a.v);
         let fits = |measured: f64| (measured - v_mm).abs() <= EPS_DIM_MM;
         let by_extent = dim.form.older && v_mm > EPS_DIM_MM;
-        let (axis, swap) = match dim.orientation & DIM_AXIS_MASK {
-            _ if fits(du.hypot(dv)) => (DistanceAxis::Aligned, false),
-            DIM_AXIS_HORIZ if by_extent && fits(du.abs()) => (DistanceAxis::Horizontal, du < 0.0),
-            DIM_AXIS_VERT if by_extent && fits(dv.abs()) => (DistanceAxis::Vertical, dv < 0.0),
+        let (axis, along) = match dim.orientation & DIM_AXIS_MASK {
+            _ if fits(du.hypot(dv)) => (DistanceAxis::Aligned, [0.0; 2]),
+            DIM_AXIS_HORIZ if by_extent && fits(du.abs()) => (DistanceAxis::Horizontal, [a.u, b.u]),
+            DIM_AXIS_VERT if by_extent && fits(dv.abs()) => (DistanceAxis::Vertical, [a.v, b.v]),
             _ => {
                 return Ok(MemberOutcome::Disagrees(
                     "stored length disagrees with line length",
@@ -484,20 +486,22 @@ fn project_linear(
             }
         };
         let (Some(p0), Some(p1)) = (
-            rctx.keypoints
-                .plan_canonical(rctx.sketch, op0.entity, PointKind::Start),
-            rctx.keypoints
-                .plan_canonical(rctx.sketch, op0.entity, PointKind::End),
+            rctx.keypoints.plan_canonical(
+                rctx.sketch,
+                op0.entity,
+                PointKind::Curve(CurvePoint::Start),
+            ),
+            rctx.keypoints.plan_canonical(
+                rctx.sketch,
+                op0.entity,
+                PointKind::Curve(CurvePoint::End),
+            ),
         ) else {
             return Ok(MemberOutcome::Unread("unsupported operand type"));
         };
         let start_id = rctx.keypoints.realize(rctx.ctx, p0, rctx.out)?;
         let end_id = rctx.keypoints.realize(rctx.ctx, p1, rctx.out)?;
-        let (a_id, b_id) = if swap {
-            (end_id, start_id)
-        } else {
-            (start_id, end_id)
-        };
+        let [a_id, b_id] = ascending([start_id, end_id], along);
         rctx.emit(
             constraint_id(rctx.source_profile, member),
             "project Solid Edge sketch linear dimension",
@@ -699,7 +703,7 @@ fn project_linear(
     let m_dist = (dist - v_mm).abs() <= EPS_DIM_MM;
     let m_dx = (dx.abs() - v_mm).abs() <= EPS_DIM_MM;
     let m_dy = (dy.abs() - v_mm).abs() <= EPS_DIM_MM;
-    let (axis, swap) = match dim.orientation & DIM_AXIS_MASK {
+    let (axis, along) = match dim.orientation & DIM_AXIS_MASK {
         DIM_AXIS_HORIZ => {
             if !m_dx {
                 return Ok(MemberOutcome::Disagrees(

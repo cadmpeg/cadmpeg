@@ -7,6 +7,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::text::NamedCount;
+use cadmpeg_ir::design::stated_relation::CurvePoint;
 use cadmpeg_ir::math::array::cross;
 use std::collections::BTreeMap;
 
@@ -20,9 +21,7 @@ use crate::frame::{self, Frame, Vec2, Vec3};
 use crate::loss::AlibreLossCode;
 use crate::part21::{Instance, Part21, Value};
 use crate::properties::unique_profile_pair;
-use crate::sketch::{
-    Constraint, Curve, PointRole, Primitive, Sketch, SketchAxis, SketchPoint, Support,
-};
+use crate::sketch::{Constraint, Curve, Primitive, Sketch, SketchAxis, SketchPoint, Support};
 use crate::units::{display_units, DisplayUnits, ParameterKind, CM_TO_MM};
 
 const ARC_TOLERANCE: f64 = 1.0e-6;
@@ -875,26 +874,26 @@ impl<'a> Reader<'a> {
                     geometry.name.as_str(),
                     dependent.arg(1).and_then(Value::as_int),
                 ) {
-                    ("LINE", Some(0)) => Some((primitive.id, PointRole::Start)),
-                    ("LINE", Some(1)) => Some((primitive.id, PointRole::End)),
-                    ("CIRCLE", Some(0)) => Some((primitive.id, PointRole::Center)),
+                    ("LINE", Some(0)) => Some((primitive.id, CurvePoint::Start)),
+                    ("LINE", Some(1)) => Some((primitive.id, CurvePoint::End)),
+                    ("CIRCLE", Some(0)) => Some((primitive.id, CurvePoint::Center)),
                     ("", Some(0)) if geometry.is_complex() => {
-                        Some((primitive.id, PointRole::Center))
+                        Some((primitive.id, CurvePoint::Center))
                     }
                     ("", Some(2)) if geometry.is_complex() => Some((
                         primitive.id,
                         if arc_reversed {
-                            PointRole::End
+                            CurvePoint::End
                         } else {
-                            PointRole::Start
+                            CurvePoint::Start
                         },
                     )),
                     ("", Some(3)) if geometry.is_complex() => Some((
                         primitive.id,
                         if arc_reversed {
-                            PointRole::Start
+                            CurvePoint::Start
                         } else {
-                            PointRole::End
+                            CurvePoint::End
                         },
                     )),
                     _ => None,

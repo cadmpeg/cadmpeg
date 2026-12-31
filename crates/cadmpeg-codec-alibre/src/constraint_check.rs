@@ -3,10 +3,11 @@
 //! (`alibre.md` §4.3).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::design::stated_relation::CurvePoint;
 use std::collections::BTreeMap;
 
 use crate::frame::Vec2;
-use crate::sketch::{Constraint, Curve, PointRole, Primitive, SketchAxis, SketchPoint};
+use crate::sketch::{Constraint, Curve, Primitive, SketchAxis, SketchPoint};
 
 const HOLDS_WITHIN_MM: f64 = 1e-5;
 
@@ -62,19 +63,22 @@ impl<'a> Geometry<'a> {
             return Some("the point of the pair is not read");
         };
         let stated = match kind {
-            2 => role == PointRole::Center,
-            6 => matches!(role, PointRole::Start | PointRole::End),
+            2 => role == CurvePoint::Center,
+            6 => matches!(role, CurvePoint::Start | CurvePoint::End),
             _ => false,
         };
         if !stated {
             return Some("the pair kind does not agree with the role of the point on its curve");
         }
         let place = match (self.curves.get(&owner), role) {
-            (Some(Curve::Line { start, .. } | Curve::Arc { start, .. }), PointRole::Start) => start,
-            (Some(Curve::Line { end, .. } | Curve::Arc { end, .. }), PointRole::End) => end,
-            (Some(Curve::Circle { center, .. } | Curve::Arc { center, .. }), PointRole::Center) => {
-                center
+            (Some(Curve::Line { start, .. } | Curve::Arc { start, .. }), CurvePoint::Start) => {
+                start
             }
+            (Some(Curve::Line { end, .. } | Curve::Arc { end, .. }), CurvePoint::End) => end,
+            (
+                Some(Curve::Circle { center, .. } | Curve::Arc { center, .. }),
+                CurvePoint::Center,
+            ) => center,
             _ => return Some("the pair names no curve that is read"),
         };
         (!meet(point.position, *place))

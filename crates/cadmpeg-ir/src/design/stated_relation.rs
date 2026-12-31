@@ -839,11 +839,17 @@ fn ordered<'a, S: SketchSpace>(
         DistanceAxis::Aligned | DistanceAxis::Along(_) => return Some([first, second]),
     };
     let (from, to) = (places.position(first)?, places.position(second)?);
-    Some(if to[axis] >= from[axis] {
+    Some(ascending([first, second], [from[axis], to[axis]]))
+}
+
+/// `pair` in the order of a signed distance: from the smaller coordinate to
+/// the larger one. Equal coordinates keep the order.
+pub fn ascending<T>([first, second]: [T; 2], [from, to]: [f64; 2]) -> [T; 2] {
+    if to >= from {
         [first, second]
     } else {
         [second, first]
-    })
+    }
 }
 
 fn equal<S: SketchSpace>(entities: &[&S::Entity], places: &impl SketchPlaces<S>) -> Option<()> {

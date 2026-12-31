@@ -3,6 +3,7 @@
 //! one ordered timeline, one feature for each state, sketches, and parameters.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::design::stated_relation::CurvePoint;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -76,7 +77,7 @@ use crate::parameters::design_parameter;
 use crate::part21::Value;
 use crate::radius_law::{self, Radius, Stored};
 use crate::selections::Selections;
-use crate::sketch::{Constraint, Curve, PointRole, Sketch as HistorySketch, SketchAxis, Support};
+use crate::sketch::{Constraint, Curve, Sketch as HistorySketch, SketchAxis, Support};
 use crate::stored_body::{faces_of, Unproven};
 use crate::sweep_shape::{self, SweepShape};
 use crate::units::ParameterKind;
@@ -720,11 +721,7 @@ impl Projection<'_> {
             let roles = match point.owner {
                 Some((owner, role)) => vec![EntityRole {
                     of: mint("sketch-entity", owner)?,
-                    role: match role {
-                        PointRole::Start => DefiningRole::Start,
-                        PointRole::End => DefiningRole::End,
-                        PointRole::Center => DefiningRole::Center,
-                    },
+                    role: role.role(),
                 }],
                 None => Vec::new(),
             };

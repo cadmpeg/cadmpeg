@@ -8,6 +8,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::design::stated_relation::CurvePoint;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -140,27 +141,24 @@ pub(super) struct SketchContext {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum PointKind {
-    Start,
-    End,
-    Center,
+    /// A point that a curve has.
+    Curve(CurvePoint),
     Midpoint,
 }
 
 impl PointKind {
     fn tag(self) -> IdentityKey {
         match self {
-            Self::Start => cadmpeg_ir::identity_key!("start"),
-            Self::End => cadmpeg_ir::identity_key!("end"),
-            Self::Center => cadmpeg_ir::identity_key!("center"),
+            Self::Curve(CurvePoint::Start) => cadmpeg_ir::identity_key!("start"),
+            Self::Curve(CurvePoint::End) => cadmpeg_ir::identity_key!("end"),
+            Self::Curve(CurvePoint::Center) => cadmpeg_ir::identity_key!("center"),
             Self::Midpoint => cadmpeg_ir::identity_key!("midpoint"),
         }
     }
 
     fn role(self) -> Option<DefiningRole> {
         match self {
-            Self::Start => Some(DefiningRole::Start),
-            Self::End => Some(DefiningRole::End),
-            Self::Center => Some(DefiningRole::Center),
+            Self::Curve(point) => Some(point.role()),
             Self::Midpoint => None,
         }
     }
@@ -221,11 +219,11 @@ impl Keypoints {
         }
         let cw = sketch.cw_arcs.contains(&member);
         let kind = match selector {
-            SEL_START if cw => PointKind::End,
-            SEL_START => PointKind::Start,
-            SEL_END if cw => PointKind::Start,
-            SEL_END => PointKind::End,
-            SEL_CENTER => PointKind::Center,
+            SEL_START if cw => PointKind::Curve(CurvePoint::End),
+            SEL_START => PointKind::Curve(CurvePoint::Start),
+            SEL_END if cw => PointKind::Curve(CurvePoint::Start),
+            SEL_END => PointKind::Curve(CurvePoint::End),
+            SEL_CENTER => PointKind::Curve(CurvePoint::Center),
             SEL_MIDPOINT => PointKind::Midpoint,
             _ => return None,
         };
@@ -330,9 +328,11 @@ impl Keypoints {
 
 pub(super) fn point_position(curve: &PlanarCurve, kind: PointKind) -> Option<(f64, f64)> {
     match kind {
-        PointKind::Start => curve_ends(curve).ok().flatten().map(|[start, _]| start),
-        PointKind::End => curve_ends(curve).ok().flatten().map(|[_, end]| end),
-        PointKind::Center => curve.center().map(|center| (center.u, center.v)),
+        PointKind::Curve(CurvePoint::Start) => {
+            curve_ends(curve).ok().flatten().map(|[start, _]| start)
+        }
+        PointKind::Curve(CurvePoint::End) => curve_ends(curve).ok().flatten().map(|[_, end]| end),
+        PointKind::Curve(CurvePoint::Center) => curve.center().map(|center| (center.u, center.v)),
         PointKind::Midpoint => match curve {
             PlanarCurve::Line { start, end } => {
                 let (a, b) = (start.get(), end.get());
