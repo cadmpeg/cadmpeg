@@ -95,7 +95,22 @@ pub(crate) fn extract_streams_in_section(
             return Ok(direct);
         }
         if let Some(error) = damaged {
-            return Err(error);
+            // Only framed wrappers are looked for beside a damaged extent. The
+            // extent is never read as a stream and stays listed as unread, up
+            // to the first wrapper that reads inside it.
+            let mut framed = framed_wrappers(payload, ctx, true)?;
+            if framed.streams.is_empty() {
+                return Err(error);
+            }
+            framed.unread_extents = direct.unread_extents;
+            for span in &mut framed.unread_extents {
+                for stream in &framed.streams {
+                    if span.contains(&stream.offset) {
+                        span.end = stream.offset;
+                    }
+                }
+            }
+            return Ok(framed);
         }
         if memchr::memmem::find(payload, &WRAPPED_PAYLOAD_MAGIC).is_none() {
             return Ok(direct);
@@ -138,34 +153,12 @@ fn extract_streams_with_offsets_mode(
     if !out.is_empty() {
         return Ok(ExtractedStreams::complete(out));
     }
-    let mut has_magic = false;
-    let mut unread = Vec::new();
-    for magic_at in memchr::memmem::find_iter(payload, &WRAPPED_PAYLOAD_MAGIC) {
-        has_magic = true;
-        let stream = if magic_at == 0 {
-            single_wrapped_stream(payload, magic_at, ctx)?
-        } else {
-            chained_wrapped_stream(payload, magic_at, ctx)?
-        };
-        match stream {
-            Wrapped::Stream(stream) => {
-                if !dedup || !stream_payload_present(&out, &stream.payload) {
-                    out.push(stream);
-                }
-            }
-            Wrapped::Cut {
-                stream,
-                unread: span,
-            } => {
-                if !dedup || !stream_payload_present(&out, &stream.payload) {
-                    out.push(stream);
-                }
-                unread.push(span);
-            }
-            Wrapped::Unread(span) => unread.push(span),
-            Wrapped::None => {}
-        }
-    }
+    let has_magic = memchr::memmem::find(payload, &WRAPPED_PAYLOAD_MAGIC).is_some();
+    let ExtractedStreams {
+        streams: mut out,
+        mut unread,
+        ..
+    } = framed_wrappers(payload, ctx, dedup)?;
     if !has_magic {
         return Ok(ExtractedStreams::complete(out));
     }
@@ -260,6 +253,46 @@ fn extract_streams_with_offsets_mode(
         probe_capped,
         unread,
         unread_extents: Vec::new(),
+    })
+}
+
+/// The streams of the framed ZLB wrappers in `payload`, in the order of their
+/// magic, and the frames that do not read.
+fn framed_wrappers(
+    payload: &[u8],
+    ctx: &DecodeContext<'_>,
+    dedup: bool,
+) -> Result<ExtractedStreams, CodecError> {
+    let mut out = Vec::new();
+    let mut unread = Vec::new();
+    for magic_at in memchr::memmem::find_iter(payload, &WRAPPED_PAYLOAD_MAGIC) {
+        let stream = if magic_at == 0 {
+            single_wrapped_stream(payload, magic_at, ctx)?
+        } else {
+            chained_wrapped_stream(payload, magic_at, ctx)?
+        };
+        match stream {
+            Wrapped::Stream(stream) => {
+                if !dedup || !stream_payload_present(&out, &stream.payload) {
+                    out.push(stream);
+                }
+            }
+            Wrapped::Cut {
+                stream,
+                unread: span,
+            } => {
+                if !dedup || !stream_payload_present(&out, &stream.payload) {
+                    out.push(stream);
+                }
+                unread.push(span);
+            }
+            Wrapped::Unread(span) => unread.push(span),
+            Wrapped::None => {}
+        }
+    }
+    Ok(ExtractedStreams {
+        unread,
+        ..ExtractedStreams::complete(out)
     })
 }
 
