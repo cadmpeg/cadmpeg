@@ -104,9 +104,11 @@ fn root(decoded: &DecodeResult) -> &ProductDefinition {
 }
 
 fn path(occurrences: &[&str]) -> OccurrencePath {
-    let steps = occurrences.iter().map(|id| PathStep::new(StepRef::Occurrence(
+    let steps = occurrences.iter().map(|id| {
+        PathStep::new(StepRef::Occurrence(
             OccurrenceId::mint(format!("sldprt:assembly:occurrence#{id}")).expect("an identity"),
-        )));
+        ))
+    });
     OccurrencePath(steps.collect())
 }
 
