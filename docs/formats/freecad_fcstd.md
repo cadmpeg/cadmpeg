@@ -1575,7 +1575,7 @@ A `PathArray` without `ArrayType` is a `PatternLayout::Path` `ComponentPattern` 
 is absent or false, `Count` is at
 least 2, and `StartOffset` and `EndOffset` are nonnegative lengths leaving a positive span
 `length − StartOffset − EndOffset`. The sketch's `Placement` (identity when absent with no
-`AttachmentSupport`) rotates the segment vector into the array frame. Each copy must agree with
+attachment support link, `AttachmentSupport` or legacy `Support`) rotates the segment vector into the array frame. Each copy must agree with
 copy 0 translated by `i · (span / (Count − 1))` along that direction within the same position and
 axis tolerances. The layout names the path sketch, `Spacing::Span` with `Count` and the net span,
 and `InstanceOrientation::Fixed`. Any other `PathArray` keeps its placed copies and emits

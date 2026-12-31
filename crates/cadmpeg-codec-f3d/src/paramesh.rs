@@ -64,13 +64,9 @@ const GROUP_GUID: u64 = 2;
 const STREAM_ELEMENT_CODE: u64 = 1;
 const STREAM_VALUES: u64 = 2;
 const STREAM_INDEX: u64 = 3;
-const ELEMENT_PAIR: u64 = 2;
 const ELEMENT_PAIR_CODE: u32 = 2;
-const ELEMENT_QUAD: u64 = 4;
 const ELEMENT_QUAD_CODE: u32 = 4;
-const ELEMENT_PACKED_DIRECTION: u64 = 5;
 const ELEMENT_PACKED_DIRECTION_CODE: u32 = 5;
-const ELEMENT_TRIANGLE_DELTA: u64 = 7;
 const ELEMENT_TRIANGLE_DELTA_CODE: u32 = 7;
 const ROLE_QUADS: u32 = 3;
 const PACKED_DIRECTION_BYTES: u32 = 8;
@@ -164,35 +160,23 @@ pub(crate) enum MeshElements {
 }
 
 impl MeshElements {
-    fn item_size(&self) -> Option<u32> {
+    fn format_spec(&self) -> (u32, Option<u32>) {
         match self {
             Self::Float {
                 width: FloatWidth::Pair,
                 ..
-            } => Some(8),
+            } => (ELEMENT_PAIR_CODE, Some(8)),
             Self::Float {
                 width: FloatWidth::Quad,
                 ..
-            } => Some(16),
-            Self::PackedDirection { .. } => Some(PACKED_DIRECTION_BYTES),
-            Self::TriangleDelta(_) | Self::QuadNumbers { .. } => Some(4),
-            Self::Opaque { .. } => None,
-        }
-    }
-
-    fn code(&self) -> u32 {
-        match self {
-            Self::Float {
-                width: FloatWidth::Pair,
-                ..
-            } => ELEMENT_PAIR_CODE,
-            Self::Float {
-                width: FloatWidth::Quad,
-                ..
-            } => ELEMENT_QUAD_CODE,
-            Self::PackedDirection { .. } => ELEMENT_PACKED_DIRECTION_CODE,
-            Self::TriangleDelta(_) | Self::QuadNumbers { .. } => ELEMENT_TRIANGLE_DELTA_CODE,
-            Self::Opaque { code, .. } => *code,
+            } => (ELEMENT_QUAD_CODE, Some(16)),
+            Self::PackedDirection { .. } => {
+                (ELEMENT_PACKED_DIRECTION_CODE, Some(PACKED_DIRECTION_BYTES))
+            }
+            Self::TriangleDelta(_) | Self::QuadNumbers { .. } => {
+                (ELEMENT_TRIANGLE_DELTA_CODE, Some(4))
+            }
+            Self::Opaque { code, .. } => (*code, None),
         }
     }
 
@@ -215,11 +199,11 @@ pub(crate) struct MeshTriangleGroup {
 
 impl MeshAttribute {
     pub(crate) fn item_size(&self) -> Option<u32> {
-        self.elements.item_size()
+        self.elements.format_spec().1
     }
 
     pub(crate) fn element_code(&self) -> u32 {
-        self.elements.code()
+        self.elements.format_spec().0
     }
 
     pub(crate) fn values(&self) -> &[u8] {
@@ -400,11 +384,6 @@ impl UniqueFaceGroups {
         let mut keys = HashSet::new();
         let mut guids = HashSet::new();
         for (key, guid) in &groups {
-            if !cadmpeg_core::text::is_guid_hyphenated(guid) {
-                return Err(CodecError::malformed(
-                    "paramesh face-group identity is not a GUID",
-                ));
-            }
             let mut canonical = [0; 36];
             for (target, source) in canonical.iter_mut().zip(guid.bytes()) {
                 *target = source.to_ascii_lowercase();
@@ -487,26 +466,76 @@ struct MeshRegistry {
     attribute_name_stream: Option<String>,
 }
 
-fn guid(bytes: &[u8], context: &str) -> Result<String, CodecError> {
-    let value = std::str::from_utf8(bytes)
-        .map_err(|_| CodecError::malformed(format_args!("paramesh {context} is not ASCII")))?;
-    if !cadmpeg_core::text::is_guid_hyphenated(value) {
+fn checked_str(
+    bytes: &[u8],
+    context: &str,
+    encoding: &str,
+    valid: impl FnOnce(&str) -> bool,
+    reason: &str,
+) -> Result<String, CodecError> {
+    let value = proto_str_as(bytes, context, encoding)?;
+    if !valid(value) {
         return Err(CodecError::malformed(format_args!(
-            "paramesh {context} is not a GUID"
+            "paramesh {context} {reason}"
         )));
     }
     Ok(value.to_owned())
 }
 
+fn guid(bytes: &[u8], context: &str) -> Result<String, CodecError> {
+    checked_str(
+        bytes,
+        context,
+        "ASCII",
+        cadmpeg_core::text::is_guid_hyphenated,
+        "is not a GUID",
+    )
+}
+
 fn utf8(bytes: &[u8], context: &str) -> Result<String, CodecError> {
-    let value = std::str::from_utf8(bytes)
-        .map_err(|_| CodecError::malformed(format_args!("paramesh {context} is not UTF-8")))?;
-    if value.is_empty() {
+    checked_str(bytes, context, "UTF-8", |s| !s.is_empty(), "is empty")
+}
+
+fn set_once<T>(
+    slot: &mut Option<T>,
+    value: T,
+    record: &str,
+    field: &str,
+) -> Result<(), CodecError> {
+    if slot.replace(value).is_some() {
         return Err(CodecError::malformed(format_args!(
-            "paramesh {context} is empty"
+            "paramesh {record} repeats its {field}"
         )));
     }
-    Ok(value.to_owned())
+    Ok(())
+}
+
+fn proto_u32(value: u64, field: &str) -> Result<u32, CodecError> {
+    u32::try_from(value)
+        .map_err(|_| CodecError::malformed(format_args!("paramesh {field} is out of range")))
+}
+
+fn proto_str_as<'a>(bytes: &'a [u8], field: &str, encoding: &str) -> Result<&'a str, CodecError> {
+    std::str::from_utf8(bytes)
+        .map_err(|_| CodecError::malformed(format_args!("paramesh {field} is not {encoding}")))
+}
+
+fn proto_str<'a>(bytes: &'a [u8], field: &str) -> Result<&'a str, CodecError> {
+    proto_str_as(bytes, field, "UTF-8")
+}
+
+fn require_field<T>(slot: Option<T>, record: &str, field: &str) -> Result<T, CodecError> {
+    slot.ok_or_else(|| CodecError::malformed(format_args!("paramesh {record} has no {field}")))
+}
+
+fn wrong_wire(record: &str) -> CodecError {
+    CodecError::malformed(format_args!(
+        "paramesh {record} field has the wrong wire type"
+    ))
+}
+
+fn undefined_field(record: &str) -> CodecError {
+    CodecError::malformed(format_args!("paramesh {record} has an undefined field"))
 }
 
 fn channel_streams(entry: &[u8]) -> Result<ChannelStreams<'_>, CodecError> {
@@ -516,49 +545,25 @@ fn channel_streams(entry: &[u8]) -> Result<ChannelStreams<'_>, CodecError> {
     for (field, value) in protobuf_fields(entry)? {
         match (field, value) {
             (STREAM_ELEMENT_CODE, ProtobufValue::Varint(code)) => {
-                if element_code.replace(code).is_some() {
-                    return Err(CodecError::malformed(
-                        "paramesh channel repeats its element code",
-                    ));
-                }
+                set_once(&mut element_code, code, "channel", "element code")?;
             }
             (STREAM_VALUES, ProtobufValue::Bytes(name)) => {
-                let name = std::str::from_utf8(name).map_err(|_| {
-                    CodecError::malformed("paramesh channel value-stream name is not UTF-8")
-                })?;
-                if values.replace(name).is_some() {
-                    return Err(CodecError::malformed(
-                        "paramesh channel repeats its value-stream name",
-                    ));
-                }
+                let name = proto_str(name, "channel value-stream name")?;
+                set_once(&mut values, name, "channel", "value-stream name")?;
             }
             (STREAM_INDEX, ProtobufValue::Bytes(name)) => {
-                let name = std::str::from_utf8(name).map_err(|_| {
-                    CodecError::malformed("paramesh channel index-stream name is not UTF-8")
-                })?;
-                if index.replace(name).is_some() {
-                    return Err(CodecError::malformed(
-                        "paramesh channel repeats its index-stream name",
-                    ));
-                }
+                let name = proto_str(name, "channel index-stream name")?;
+                set_once(&mut index, name, "channel", "index-stream name")?;
             }
             (STREAM_ELEMENT_CODE | STREAM_VALUES | STREAM_INDEX, _) => {
-                return Err(CodecError::malformed(
-                    "paramesh channel stream field has the wrong wire type",
-                ));
+                return Err(wrong_wire("channel stream"));
             }
-            _ => {
-                return Err(CodecError::malformed(
-                    "paramesh channel stream has an undefined field",
-                ))
-            }
+            _ => return Err(undefined_field("channel stream")),
         }
     }
     Ok(ChannelStreams {
-        element_code: element_code
-            .ok_or_else(|| CodecError::malformed("paramesh channel has no element code"))?,
-        values: values
-            .ok_or_else(|| CodecError::malformed("paramesh channel has no value-stream name"))?,
+        element_code: require_field(element_code, "channel", "element code")?,
+        values: require_field(values, "channel", "value-stream name")?,
         index,
     })
 }
@@ -569,38 +574,28 @@ fn channel_group(entry: &[u8]) -> Result<(u32, String), CodecError> {
     for (field, value) in protobuf_fields(entry)? {
         match (field, value) {
             (GROUP_KEY, ProtobufValue::Varint(value)) => {
-                let value = u32::try_from(value).map_err(|_| {
-                    CodecError::malformed("paramesh face-group key is out of range")
-                })?;
-                if key.replace(value).is_some() {
-                    return Err(CodecError::malformed(
-                        "paramesh face-group entry repeats its key",
-                    ));
-                }
+                set_once(
+                    &mut key,
+                    proto_u32(value, "face-group key")?,
+                    "face-group entry",
+                    "key",
+                )?;
             }
             (GROUP_GUID, ProtobufValue::Bytes(value)) => {
-                let value = guid(value, "face-group identity")?;
-                if group_guid.replace(value).is_some() {
-                    return Err(CodecError::malformed(
-                        "paramesh face-group entry repeats its GUID",
-                    ));
-                }
+                set_once(
+                    &mut group_guid,
+                    guid(value, "face-group identity")?,
+                    "face-group entry",
+                    "GUID",
+                )?;
             }
-            (GROUP_KEY | GROUP_GUID, _) => {
-                return Err(CodecError::malformed(
-                    "paramesh face-group field has the wrong wire type",
-                ));
-            }
-            _ => {
-                return Err(CodecError::malformed(
-                    "paramesh face-group entry has an undefined field",
-                ))
-            }
+            (GROUP_KEY | GROUP_GUID, _) => return Err(wrong_wire("face-group")),
+            _ => return Err(undefined_field("face-group entry")),
         }
     }
     Ok((
-        key.ok_or_else(|| CodecError::malformed("paramesh face-group entry has no key"))?,
-        group_guid.ok_or_else(|| CodecError::malformed("paramesh face-group entry has no GUID"))?,
+        require_field(key, "face-group entry", "key")?,
+        require_field(group_guid, "face-group entry", "GUID")?,
     ))
 }
 
@@ -608,61 +603,53 @@ fn registry_channel(
     entry: &[u8],
     domain: MeshAttributeDomain,
 ) -> Result<RegisteredChannel<'_>, CodecError> {
-    let mut role = 0u32;
-    let mut has_role = false;
+    let mut role = None;
     let mut resource_guid = None;
     let mut streams = None;
     let mut groups: Vec<(u32, String)> = Vec::new();
     for (field, value) in protobuf_fields(entry)? {
         match (field, value) {
             (CHANNEL_ROLE, ProtobufValue::Varint(value)) => {
-                if has_role {
-                    return Err(CodecError::malformed("paramesh channel repeats its role"));
-                }
-                has_role = true;
-                role = u32::try_from(value)
-                    .map_err(|_| CodecError::malformed("paramesh channel role is out of range"))?;
+                set_once(
+                    &mut role,
+                    proto_u32(value, "channel role")?,
+                    "channel",
+                    "role",
+                )?;
             }
             (CHANNEL_RESOURCE, ProtobufValue::Bytes(value)) => {
-                let value = guid(value, "channel resource identity")?;
-                if resource_guid.replace(value).is_some() {
-                    return Err(CodecError::malformed(
-                        "paramesh channel repeats its resource GUID",
-                    ));
-                }
+                set_once(
+                    &mut resource_guid,
+                    guid(value, "channel resource identity")?,
+                    "channel",
+                    "resource GUID",
+                )?;
             }
             (CHANNEL_STREAMS, ProtobufValue::Bytes(nested)) => {
-                if streams.replace(channel_streams(nested)?).is_some() {
-                    return Err(CodecError::malformed(
-                        "paramesh channel repeats its stream entry",
-                    ));
-                }
+                set_once(
+                    &mut streams,
+                    channel_streams(nested)?,
+                    "channel",
+                    "stream entry",
+                )?;
             }
             (CHANNEL_GROUP, ProtobufValue::Bytes(nested)) => {
-                let group = channel_group(nested)?;
-                groups.push(group);
+                groups.push(channel_group(nested)?);
             }
             (CHANNEL_ROLE | CHANNEL_RESOURCE | CHANNEL_STREAMS | CHANNEL_GROUP, _) => {
-                return Err(CodecError::malformed(
-                    "paramesh channel field has the wrong wire type",
-                ));
+                return Err(wrong_wire("channel"));
             }
-            _ => {
-                return Err(CodecError::malformed(
-                    "paramesh channel has an undefined field",
-                ))
-            }
+            _ => return Err(undefined_field("channel")),
         }
     }
-    let streams =
-        streams.ok_or_else(|| CodecError::malformed("paramesh channel has no stream entry"))?;
+    let streams = require_field(streams, "channel", "stream entry")?;
     let domain = match (domain, streams.index) {
         (MeshAttributeDomain::Vertex, Some(_)) => MeshAttributeDomain::Corner,
         (domain, _) => domain,
     };
     Ok(RegisteredChannel {
         streams,
-        role,
+        role: role.unwrap_or(0),
         domain,
         resource_guid,
         groups: UniqueFaceGroups::new(groups)?,
@@ -675,38 +662,33 @@ fn registry_property(entry: &[u8]) -> Result<(String, RegistryProperty), CodecEr
     for (field, field_value) in protobuf_fields(entry)? {
         match (field, field_value) {
             (PROPERTY_KEY, ProtobufValue::Bytes(bytes)) => {
-                let bytes = utf8(bytes, "property key")?;
-                if key.replace(bytes).is_some() {
-                    return Err(CodecError::malformed("paramesh property repeats its key"));
-                }
+                set_once(&mut key, utf8(bytes, "property key")?, "property", "key")?;
             }
             (PROPERTY_TEXT, ProtobufValue::Bytes(bytes)) => {
-                let bytes = utf8(bytes, "property text")?;
-                if value.replace(RegistryProperty::Text(bytes)).is_some() {
-                    return Err(CodecError::malformed("paramesh property repeats its value"));
-                }
+                set_once(
+                    &mut value,
+                    RegistryProperty::Text(utf8(bytes, "property text")?),
+                    "property",
+                    "value",
+                )?;
             }
             (PROPERTY_STREAM, ProtobufValue::Bytes(bytes)) => {
-                let bytes = utf8(bytes, "property stream name")?;
-                if value.replace(RegistryProperty::Stream(bytes)).is_some() {
-                    return Err(CodecError::malformed("paramesh property repeats its value"));
-                }
+                set_once(
+                    &mut value,
+                    RegistryProperty::Stream(utf8(bytes, "property stream name")?),
+                    "property",
+                    "value",
+                )?;
             }
             (PROPERTY_KEY | PROPERTY_TEXT | PROPERTY_STREAM, _) => {
-                return Err(CodecError::malformed(
-                    "paramesh property field has the wrong wire type",
-                ));
+                return Err(wrong_wire("property"));
             }
-            _ => {
-                return Err(CodecError::malformed(
-                    "paramesh property has an undefined field",
-                ))
-            }
+            _ => return Err(undefined_field("property")),
         }
     }
     Ok((
-        key.ok_or_else(|| CodecError::malformed("paramesh property has no key"))?,
-        value.ok_or_else(|| CodecError::malformed("paramesh property has no value"))?,
+        require_field(key, "property", "key")?,
+        require_field(value, "property", "value")?,
     ))
 }
 
@@ -729,41 +711,35 @@ fn mesh_registry(message: &[u8]) -> Result<MeshRegistry, CodecError> {
                 properties.insert(key, value);
             }
             (REGISTRY_FACE_GROUP_COUNT, ProtobufValue::Varint(value)) => {
-                let value = u32::try_from(value).map_err(|_| {
-                    CodecError::malformed("paramesh face-group count is out of range")
-                })?;
-                if face_group_count.replace(value).is_some() {
-                    return Err(CodecError::malformed(
-                        "paramesh registry repeats its face-group count",
-                    ));
-                }
+                set_once(
+                    &mut face_group_count,
+                    proto_u32(value, "face-group count")?,
+                    "registry",
+                    "face-group count",
+                )?;
             }
             (REGISTRY_MESH_UUID, ProtobufValue::Bytes(value)) => {
                 let value = guid(value, "mesh UUID")?;
                 let value = DesignMeshUuid::try_from(value).map_err(|_| {
                     CodecError::malformed("paramesh mesh UUID is not a lowercase version-4 UUID")
                 })?;
-                if mesh_uuid.replace(value).is_some() {
-                    return Err(CodecError::malformed(
-                        "paramesh registry repeats its mesh UUID",
-                    ));
-                }
+                set_once(&mut mesh_uuid, value, "registry", "mesh UUID")?;
             }
             (REGISTRY_VERTICES, ProtobufValue::Bytes(value)) => {
-                let value = utf8(value, "vertex-stream name")?;
-                if vertex_stream.replace(value).is_some() {
-                    return Err(CodecError::malformed(
-                        "paramesh registry repeats its vertex-stream name",
-                    ));
-                }
+                set_once(
+                    &mut vertex_stream,
+                    utf8(value, "vertex-stream name")?,
+                    "registry",
+                    "vertex-stream name",
+                )?;
             }
             (REGISTRY_TRIANGLES, ProtobufValue::Bytes(value)) => {
-                let value = utf8(value, "triangle-stream name")?;
-                if triangle_stream.replace(value).is_some() {
-                    return Err(CodecError::malformed(
-                        "paramesh registry repeats its triangle-stream name",
-                    ));
-                }
+                set_once(
+                    &mut triangle_stream,
+                    utf8(value, "triangle-stream name")?,
+                    "registry",
+                    "triangle-stream name",
+                )?;
             }
             (
                 REGISTRY_PROPERTY
@@ -772,16 +748,8 @@ fn mesh_registry(message: &[u8]) -> Result<MeshRegistry, CodecError> {
                 | REGISTRY_VERTICES
                 | REGISTRY_TRIANGLES,
                 _,
-            ) => {
-                return Err(CodecError::malformed(
-                    "paramesh registry field has the wrong wire type",
-                ))
-            }
-            _ => {
-                return Err(CodecError::malformed(
-                    "paramesh registry has an undefined field",
-                ))
-            }
+            ) => return Err(wrong_wire("registry")),
+            _ => return Err(undefined_field("registry")),
         }
     }
 
@@ -809,119 +777,49 @@ fn mesh_registry(message: &[u8]) -> Result<MeshRegistry, CodecError> {
     };
     Ok(MeshRegistry {
         fusion_uuid,
-        mesh_uuid: mesh_uuid
-            .ok_or_else(|| CodecError::malformed("paramesh registry has no mesh UUID"))?,
-        face_group_count: face_group_count
-            .ok_or_else(|| CodecError::malformed("paramesh registry has no face-group count"))?,
-        vertex_stream: vertex_stream
-            .ok_or_else(|| CodecError::malformed("paramesh registry has no vertex-stream name"))?,
-        triangle_stream: triangle_stream.ok_or_else(|| {
-            CodecError::malformed("paramesh registry has no triangle-stream name")
-        })?,
+        mesh_uuid: require_field(mesh_uuid, "registry", "mesh UUID")?,
+        face_group_count: require_field(face_group_count, "registry", "face-group count")?,
+        vertex_stream: require_field(vertex_stream, "registry", "vertex-stream name")?,
+        triangle_stream: require_field(triangle_stream, "registry", "triangle-stream name")?,
         attribute_name_stream,
     })
 }
 
+// paramesh reads MessagePack through cadmpeg_container::msgpack::decode (which
+// enforces depth and item budgets); wider map/key/array headers are accepted
+// as long as lengths stay within the format's bounds and values are restricted
+// to uint (name tables) or uint, bool, and 2..=4-element uint arrays (descriptors).
 fn message_pack_name_table(bytes: &[u8]) -> Result<UniqueStreamNames, CodecError> {
-    fn take_integer(bytes: &[u8], at: &mut usize) -> Result<u64, CodecError> {
-        let tag = *bytes
-            .get(*at)
-            .ok_or_else(|| CodecError::malformed("paramesh name table is truncated"))?;
-        *at = at
-            .checked_add(1)
-            .ok_or_else(|| CodecError::malformed("paramesh name table offset overflows"))?;
-        let (width, value) = match tag {
-            0x00..=0x7f => return Ok(u64::from(tag)),
-            0xcc => (1, 0),
-            0xcd => (2, 0),
-            0xce => (4, 0),
-            0xcf => (8, 0),
-            _ => {
-                return Err(CodecError::malformed(
-                    "paramesh name table holds a non-integer stream id",
-                ))
-            }
-        };
-        let raw = cadmpeg_core::bytes::take_at(bytes, at, width)
-            .ok_or_else(|| CodecError::malformed("paramesh name table is truncated"))?;
-        // MessagePack integers are big-endian.
-        Ok(raw
-            .iter()
-            .fold(value, |total, byte| (total << 8) | u64::from(*byte)))
-    }
-
-    fn take_string(bytes: &[u8], at: &mut usize) -> Result<String, CodecError> {
-        let tag = *bytes
-            .get(*at)
-            .ok_or_else(|| CodecError::malformed("paramesh name table is truncated"))?;
-        *at = at
-            .checked_add(1)
-            .ok_or_else(|| CodecError::malformed("paramesh name table offset overflows"))?;
-        let count = match tag {
-            0xa0..=0xbf => usize::from(tag & 0x1f),
-            0xd9 => {
-                let count =
-                    usize::from(*bytes.get(*at).ok_or_else(|| {
-                        CodecError::malformed("paramesh name table is truncated")
-                    })?);
-                *at = at
-                    .checked_add(1)
-                    .ok_or_else(|| CodecError::malformed("paramesh name table offset overflows"))?;
-                count
-            }
-            _ => {
-                return Err(CodecError::malformed(
-                    "paramesh name table holds a non-string key",
-                ))
-            }
-        };
-        let raw = cadmpeg_core::bytes::take_at(bytes, at, count)
-            .ok_or_else(|| CodecError::malformed("paramesh name table is truncated"))?;
-        let value = std::str::from_utf8(raw)
-            .map_err(|_| CodecError::malformed("paramesh stream name is not UTF-8"))?;
-        Ok(value.to_owned())
-    }
-
-    let mut at = 0_usize;
-    let tag = *bytes
-        .get(at)
-        .ok_or_else(|| CodecError::malformed("paramesh name table is empty"))?;
-    at = at
-        .checked_add(1)
-        .ok_or_else(|| CodecError::malformed("paramesh name table offset overflows"))?;
-    let count = match tag {
-        0x80..=0x8f => usize::from(tag & 0x0f),
-        0xde => {
-            let count = usize::from(
-                View::u16_be_at(bytes, at)
-                    .ok_or_else(|| CodecError::malformed("paramesh name table is truncated"))?,
-            );
-            at = at
-                .checked_add(2)
-                .ok_or_else(|| CodecError::malformed("paramesh name table offset overflows"))?;
-            count
-        }
-        _ => {
-            return Err(CodecError::malformed(
-                "paramesh name table is not a MessagePack map",
-            ))
-        }
+    let cadmpeg_container::msgpack::MsgPackValue::Map(pairs) =
+        cadmpeg_container::msgpack::decode(bytes)?
+    else {
+        return Err(CodecError::malformed(
+            "paramesh name table is not a MessagePack map",
+        ));
     };
-    let mut entries = Vec::new();
-    for _ in 0..count {
-        let name = take_string(bytes, &mut at)?;
-        if name.is_empty() {
+    if pairs.len() > usize::from(u16::MAX) {
+        return Err(CodecError::malformed(
+            "paramesh name table is not a MessagePack map",
+        ));
+    }
+    let mut entries = Vec::with_capacity(pairs.len());
+    for (key, value) in pairs {
+        let cadmpeg_container::msgpack::MsgPackValue::Str(name) = key else {
             return Err(CodecError::malformed(
-                "paramesh name table has an empty stream name",
+                "paramesh name table key is not a string",
+            ));
+        };
+        if name.is_empty() || name.len() > usize::from(u8::MAX) {
+            return Err(CodecError::malformed(
+                "paramesh name table has an empty or oversized stream name",
             ));
         }
-        let id = take_integer(bytes, &mut at)?;
+        let cadmpeg_container::msgpack::MsgPackValue::Uint(id) = value else {
+            return Err(CodecError::malformed(
+                "paramesh name table holds a non-integer stream id",
+            ));
+        };
         entries.push((name, id));
-    }
-    if at != bytes.len() {
-        return Err(CodecError::malformed(
-            "paramesh name table has trailing bytes",
-        ));
     }
     UniqueStreamNames::new(entries)
 }
@@ -943,107 +841,60 @@ enum StreamDescriptorValue {
 }
 
 fn stream_descriptor(bytes: &[u8]) -> Result<Vec<(String, StreamDescriptorValue)>, CodecError> {
-    fn value(
-        bytes: &[u8],
-        at: &mut usize,
-        allow_array: bool,
-    ) -> Result<StreamDescriptorValue, CodecError> {
-        let tag = *bytes
-            .get(*at)
-            .ok_or_else(|| CodecError::malformed("paramesh stream descriptor is truncated"))?;
-        *at = at
-            .checked_add(1)
-            .ok_or_else(|| CodecError::malformed("paramesh stream descriptor offset overflows"))?;
-        let width = match tag {
-            0x00..=0x7f => return Ok(StreamDescriptorValue::Integer(u64::from(tag))),
-            0xc2 => return Ok(StreamDescriptorValue::Boolean(false)),
-            0xc3 => return Ok(StreamDescriptorValue::Boolean(true)),
-            0x92..=0x94 if allow_array => {
+    use cadmpeg_container::msgpack::MsgPackValue;
+    let MsgPackValue::Map(pairs) = cadmpeg_container::msgpack::decode(bytes)? else {
+        return Err(CodecError::malformed(
+            "paramesh stream descriptor is not a MessagePack map",
+        ));
+    };
+    if pairs.len() > 15 {
+        return Err(CodecError::malformed(
+            "paramesh stream descriptor is not a MessagePack fixmap",
+        ));
+    }
+    let mut entries = Vec::with_capacity(pairs.len());
+    for (key, value) in pairs {
+        let MsgPackValue::Str(key) = key else {
+            return Err(CodecError::malformed(
+                "paramesh stream descriptor key is not a string",
+            ));
+        };
+        if key.len() > 31 {
+            return Err(CodecError::malformed(
+                "paramesh stream descriptor key exceeds fixstr length",
+            ));
+        }
+        if entries.iter().any(|(existing, _)| existing == &key) {
+            return Err(CodecError::malformed(
+                "paramesh stream descriptor repeats a key",
+            ));
+        }
+        let descriptor_value = match value {
+            MsgPackValue::Uint(number) => StreamDescriptorValue::Integer(number),
+            MsgPackValue::Bool(flag) => StreamDescriptorValue::Boolean(flag),
+            MsgPackValue::Array(items) if (2..=4).contains(&items.len()) => {
                 let mut values = [0; 4];
-                let count =
-                    usize::from(tag.checked_sub(0x90).ok_or_else(|| {
-                        CodecError::malformed("paramesh split stream size invalid")
-                    })?);
-                for slot in &mut values[..count] {
-                    let StreamDescriptorValue::Integer(number) = value(bytes, at, false)? else {
+                for (slot, item) in values.iter_mut().zip(&items) {
+                    let MsgPackValue::Uint(number) = item else {
                         return Err(CodecError::malformed(
                             "paramesh split stream size is not an integer",
                         ));
                     };
-                    *slot = number;
+                    *slot = *number;
                 }
-                return Ok(match count {
+                match items.len() {
                     2 => StreamDescriptorValue::Array2([values[0], values[1]]),
                     3 => StreamDescriptorValue::Array3([values[0], values[1], values[2]]),
                     _ => StreamDescriptorValue::Array4(values),
-                });
+                }
             }
-            0xcc => 1,
-            0xcd => 2,
-            0xce => 4,
-            0xcf => 8,
             _ => {
                 return Err(CodecError::malformed(
                     "paramesh stream descriptor value is not a supported scalar",
                 ))
             }
         };
-        let raw = cadmpeg_core::bytes::take_at(bytes, at, width)
-            .ok_or_else(|| CodecError::malformed("paramesh stream descriptor is truncated"))?;
-        Ok(StreamDescriptorValue::Integer(
-            raw.iter()
-                .fold(0, |value, byte| (value << 8) | u64::from(*byte)),
-        ))
-    }
-
-    let mut at = 0_usize;
-    let tag = *bytes
-        .get(at)
-        .ok_or_else(|| CodecError::malformed("paramesh stream descriptor is empty"))?;
-    at = at
-        .checked_add(1)
-        .ok_or_else(|| CodecError::malformed("paramesh stream descriptor offset overflows"))?;
-    let count = match tag {
-        0x80..=0x8f => usize::from(tag & 0x0f),
-        _ => {
-            return Err(CodecError::malformed(
-                "paramesh stream descriptor is not a MessagePack map",
-            ))
-        }
-    };
-    let mut entries = Vec::new();
-    for _ in 0..count {
-        let tag = *bytes
-            .get(at)
-            .ok_or_else(|| CodecError::malformed("paramesh stream descriptor is truncated"))?;
-        at = at
-            .checked_add(1)
-            .ok_or_else(|| CodecError::malformed("paramesh stream descriptor offset overflows"))?;
-        let key_count = match tag {
-            0xa0..=0xbf => usize::from(tag & 0x1f),
-            _ => {
-                return Err(CodecError::malformed(
-                    "paramesh stream descriptor key is not a string",
-                ))
-            }
-        };
-        let raw = cadmpeg_core::bytes::take_at(bytes, &mut at, key_count)
-            .ok_or_else(|| CodecError::malformed("paramesh stream descriptor is truncated"))?;
-        let key = std::str::from_utf8(raw)
-            .map_err(|_| CodecError::malformed("paramesh stream descriptor key is not UTF-8"))?
-            .to_owned();
-        if entries.iter().any(|(existing, _)| existing == &key) {
-            return Err(CodecError::malformed(
-                "paramesh stream descriptor repeats a key",
-            ));
-        }
-        let descriptor_value = value(bytes, &mut at, true)?;
         entries.push((key, descriptor_value));
-    }
-    if at != bytes.len() {
-        return Err(CodecError::malformed(
-            "paramesh stream descriptor has trailing bytes",
-        ));
     }
     Ok(entries)
 }
@@ -1803,11 +1654,12 @@ fn registry_feature_edges(
                 "paramesh feature-edge declaration is not a message",
             ));
         };
-        if declaration.replace(entry).is_some() {
-            return Err(CodecError::malformed(
-                "paramesh registry repeats its feature-edge declaration",
-            ));
-        }
+        set_once(
+            &mut declaration,
+            entry,
+            "registry",
+            "feature-edge declaration",
+        )?;
     }
     let Some(entry) = declaration else {
         return Ok(Vec::new());
@@ -1820,17 +1672,15 @@ fn registry_feature_edges(
                 "paramesh feature-edge declaration has an undefined field",
             ));
         };
-        let name = std::str::from_utf8(name)
-            .map_err(|_| CodecError::malformed("paramesh feature-edge stream name is not UTF-8"))?;
-        if stream_name.replace(name).is_some() {
-            return Err(CodecError::malformed(
-                "paramesh feature-edge declaration repeats its stream name",
-            ));
-        }
+        let name = proto_str(name, "feature-edge stream name")?;
+        set_once(
+            &mut stream_name,
+            name,
+            "feature-edge declaration",
+            "stream name",
+        )?;
     }
-    let stream_name = stream_name.ok_or_else(|| {
-        CodecError::malformed("paramesh feature-edge declaration has no stream name")
-    })?;
+    let stream_name = require_field(stream_name, "feature-edge declaration", "stream name")?;
     let stream = name_table
         .iter()
         .position(|(name, _)| name == stream_name)
@@ -2152,13 +2002,13 @@ fn registry_attributes(
         let stream = named(registration.streams.values).ok_or_else(|| {
             CodecError::malformed("paramesh channel declares an absent value stream")
         })?;
-        match registration.streams.element_code {
-            ELEMENT_PAIR => require_layout(stream, StreamLayout::Float2)?,
-            ELEMENT_QUAD => require_layout(stream, StreamLayout::Float4)?,
-            ELEMENT_PACKED_DIRECTION => {
+        match u32::try_from(registration.streams.element_code).ok() {
+            Some(ELEMENT_PAIR_CODE) => require_layout(stream, StreamLayout::Float2)?,
+            Some(ELEMENT_QUAD_CODE) => require_layout(stream, StreamLayout::Float4)?,
+            Some(ELEMENT_PACKED_DIRECTION_CODE) => {
                 require_layout(stream, StreamLayout::PackedDirection)?;
             }
-            ELEMENT_TRIANGLE_DELTA => {
+            Some(ELEMENT_TRIANGLE_DELTA_CODE) => {
                 if declared_domain != MeshAttributeDomain::Triangle {
                     return Err(CodecError::malformed(
                         "paramesh delta-coded triangle elements use a non-triangle channel",
@@ -2191,15 +2041,17 @@ fn registry_attributes(
             });
         if registered_name.is_some_and(|name| !match name.kind {
             AttributeNameKind::Color => {
-                registration.role == 4 && registration.streams.element_code == ELEMENT_QUAD
+                registration.role == 4
+                    && registration.streams.element_code == u64::from(ELEMENT_QUAD_CODE)
             }
             AttributeNameKind::Group => {
                 registration.domain == MeshAttributeDomain::Triangle
                     && registration.role == 1
-                    && registration.streams.element_code == ELEMENT_TRIANGLE_DELTA
+                    && registration.streams.element_code == u64::from(ELEMENT_TRIANGLE_DELTA_CODE)
             }
             AttributeNameKind::TextureCoordinate => {
-                registration.role == 3 && registration.streams.element_code == ELEMENT_PAIR
+                registration.role == 3
+                    && registration.streams.element_code == u64::from(ELEMENT_PAIR_CODE)
             }
         }) {
             return Err(CodecError::malformed(
@@ -2212,28 +2064,28 @@ fn registry_attributes(
             resource_guid: registration.resource_guid,
             authored_name,
             groups: registration.groups,
-            elements: match registration.streams.element_code {
-                ELEMENT_PAIR => MeshElements::Float {
+            elements: match u32::try_from(registration.streams.element_code).ok() {
+                Some(ELEMENT_PAIR_CODE) => MeshElements::Float {
                     width: FloatWidth::Pair,
                     values: stream.bytes.clone(),
                 },
-                ELEMENT_QUAD => MeshElements::Float {
+                Some(ELEMENT_QUAD_CODE) => MeshElements::Float {
                     width: FloatWidth::Quad,
                     values: stream.bytes.clone(),
                 },
-                ELEMENT_PACKED_DIRECTION => MeshElements::PackedDirection {
+                Some(ELEMENT_PACKED_DIRECTION_CODE) => MeshElements::PackedDirection {
                     values: stream.bytes.clone(),
                 },
-                ELEMENT_TRIANGLE_DELTA if registration.role == ROLE_QUADS => {
+                Some(ELEMENT_TRIANGLE_DELTA_CODE) if registration.role == ROLE_QUADS => {
                     MeshElements::QuadNumbers {
                         values: stream.bytes.clone(),
                     }
                 }
-                ELEMENT_TRIANGLE_DELTA => {
+                Some(ELEMENT_TRIANGLE_DELTA_CODE) => {
                     MeshElements::TriangleDelta(TriangleDeltaStream::new(stream.bytes.clone())?)
                 }
-                code => MeshElements::Opaque {
-                    code: u32::try_from(code).map_err(|_| {
+                _ => MeshElements::Opaque {
+                    code: u32::try_from(registration.streams.element_code).map_err(|_| {
                         CodecError::malformed(
                             "paramesh channel declares an out-of-range element code",
                         )
@@ -2409,12 +2261,12 @@ mod tests {
         require_version_2_descriptor, stream_descriptor, MeshAttributeAddressing,
         MeshAttributeDomain, MeshContainer, MeshElements, MeshStream, CHANNEL_GROUP,
         CHANNEL_RESOURCE, CHANNEL_ROLE, CHANNEL_STREAMS, CHUNK_NAME_TABLE, CHUNK_STREAM,
-        ELEMENT_PACKED_DIRECTION, ELEMENT_TRIANGLE_DELTA, FEATURE_EDGE_STREAM, GROUP_GUID,
-        GROUP_KEY, LZMA_ENCODING_TAG, LZMA_ENCODING_TAG_SIXTEEN, LZMA_PROPERTIES, MAGIC,
-        PROPERTY_KEY, PROPERTY_STREAM, PROPERTY_TEXT, RAW_STREAM_MODE, REGISTRY_FACE_GROUP_COUNT,
-        REGISTRY_FEATURE_EDGES, REGISTRY_MESH_UUID, REGISTRY_PROPERTY, REGISTRY_TRIANGLES,
-        REGISTRY_TRIANGLE_CHANNEL, REGISTRY_VERTEX_CHANNEL, REGISTRY_VERTICES, STREAM_ELEMENT_CODE,
-        STREAM_INDEX, STREAM_VALUES, VERSION,
+        ELEMENT_PACKED_DIRECTION_CODE, ELEMENT_TRIANGLE_DELTA_CODE, FEATURE_EDGE_STREAM,
+        GROUP_GUID, GROUP_KEY, LZMA_ENCODING_TAG, LZMA_ENCODING_TAG_SIXTEEN, LZMA_PROPERTIES,
+        MAGIC, PROPERTY_KEY, PROPERTY_STREAM, PROPERTY_TEXT, RAW_STREAM_MODE,
+        REGISTRY_FACE_GROUP_COUNT, REGISTRY_FEATURE_EDGES, REGISTRY_MESH_UUID, REGISTRY_PROPERTY,
+        REGISTRY_TRIANGLES, REGISTRY_TRIANGLE_CHANNEL, REGISTRY_VERTEX_CHANNEL, REGISTRY_VERTICES,
+        STREAM_ELEMENT_CODE, STREAM_INDEX, STREAM_VALUES, VERSION,
     };
     use cadmpeg_core::CodecError;
     fn decode_mesh_container(bytes: &[u8]) -> Result<MeshContainer, CodecError> {
@@ -2617,7 +2469,7 @@ mod tests {
     }
 
     fn face_group_channel_entry(values: &str, groups: &[(u32, &str)]) -> Vec<u8> {
-        let mut streams = varint_field(STREAM_ELEMENT_CODE, ELEMENT_TRIANGLE_DELTA);
+        let mut streams = varint_field(STREAM_ELEMENT_CODE, u64::from(ELEMENT_TRIANGLE_DELTA_CODE));
         streams.extend(bytes_field(STREAM_VALUES, values.as_bytes()));
         let mut entry = bytes_field(CHANNEL_STREAMS, &streams);
         for (key, group_guid) in groups {
@@ -2842,7 +2694,7 @@ mod tests {
         let registry = channel_entry(
             REGISTRY_VERTEX_CHANNEL,
             Some(0),
-            ELEMENT_PACKED_DIRECTION,
+            u64::from(ELEMENT_PACKED_DIRECTION_CODE),
             "r0",
             Some("r0i"),
         );
@@ -2877,7 +2729,7 @@ mod tests {
         let registry = channel_entry(
             REGISTRY_VERTEX_CHANNEL,
             Some(0),
-            ELEMENT_PACKED_DIRECTION,
+            u64::from(ELEMENT_PACKED_DIRECTION_CODE),
             "r0",
             None,
         );
@@ -2903,7 +2755,7 @@ mod tests {
         let registry = channel_entry(
             REGISTRY_TRIANGLE_CHANNEL,
             Some(0),
-            ELEMENT_PACKED_DIRECTION,
+            u64::from(ELEMENT_PACKED_DIRECTION_CODE),
             "r0",
             None,
         );
@@ -3032,7 +2884,7 @@ mod tests {
             REGISTRY_TRIANGLE_CHANNEL,
             3,
             RESOURCE,
-            ELEMENT_TRIANGLE_DELTA,
+            u64::from(ELEMENT_TRIANGLE_DELTA_CODE),
             "r0",
         );
         let numbers = [0i32, -2, -1]
@@ -3078,7 +2930,7 @@ mod tests {
             REGISTRY_TRIANGLE_CHANNEL,
             1,
             RESOURCE,
-            ELEMENT_TRIANGLE_DELTA,
+            u64::from(ELEMENT_TRIANGLE_DELTA_CODE),
             "r0",
         );
         registry.extend(stream_property("attname.amt.autodesk", "names"));
@@ -3352,7 +3204,7 @@ mod tests {
         let registry = channel_entry(
             REGISTRY_VERTEX_CHANNEL,
             Some(0),
-            ELEMENT_PACKED_DIRECTION,
+            u64::from(ELEMENT_PACKED_DIRECTION_CODE),
             "n",
             None,
         );

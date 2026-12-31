@@ -294,6 +294,8 @@ pub(crate) enum InventorLossCode {
     MaterialDistanceUnitUntyped,
     MaterialTextureUnresolved,
     MaterialTransparencyInvalid,
+    MaterialDensityUnitUnrecognized,
+    MaterialCatalogConflict,
     AppearanceFaceOverrideUnresolved,
     AppearanceAdditionalStyleNative,
     UfrxTableMalformed,
@@ -753,6 +755,8 @@ impl InventorLossCode {
             Self::MaterialDistanceUnitUntyped => "material.distance-unit-untyped",
             Self::MaterialTextureUnresolved => "material.texture-unresolved",
             Self::MaterialTransparencyInvalid => "material.transparency-invalid",
+            Self::MaterialDensityUnitUnrecognized => "material.density-unit-unrecognized",
+            Self::MaterialCatalogConflict => "material.catalog-conflict",
             Self::AppearanceFaceOverrideUnresolved => "appearance.face-override-unresolved",
             Self::AppearanceAdditionalStyleNative => "appearance.additional-style-native",
             Self::UfrxTableMalformed => "ufrx.table-malformed",
@@ -1138,6 +1142,8 @@ impl InventorLossCode {
             | Self::MaterialDistanceUnitUntyped
             | Self::MaterialTextureUnresolved
             | Self::MaterialTransparencyInvalid
+            | Self::MaterialDensityUnitUnrecognized
+            | Self::MaterialCatalogConflict
             | Self::AppearanceAdditionalStyleNative
             | Self::AppearanceFaceOverrideUnresolved => LossTaxonomy::MaterialNotTransferred,
             Self::AssemblyComponentExternal
@@ -1469,6 +1475,8 @@ mod tests {
                 "material.distance-unit-untyped",
                 "material.texture-unresolved",
                 "material.transparency-invalid",
+                "material.density-unit-unrecognized",
+                "material.catalog-conflict",
                 "appearance.face-override-unresolved",
                 "appearance.additional-style-native",
                 "ufrx.table-malformed",

@@ -98,7 +98,7 @@ pub(crate) fn bind_sketch_text_extrude_profiles(
                         "Feature {owner}: {} sketch-text extrude profile(s) were skipped.",
                         candidate.picks.len(),
                     ))
-                    .about(&owner),
+                    .with_entity(owner.as_str()),
             );
         }
     }

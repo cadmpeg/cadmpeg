@@ -310,10 +310,7 @@ fn model_slots(
 pub(crate) fn unit_length_name(data: &[u8]) -> Option<String> {
     let offset = unique_label(data, STRINGS)?;
     let count_offset = offset.checked_add(STRINGS.len())?;
-    if data.get(count_offset) != Some(&0xf8) {
-        return None;
-    }
-    let (count, mut cursor) = crate::psb::compact_int(data, count_offset.checked_add(1)?)?;
+    let (count, mut cursor) = crate::psb::array_count_at(data, count_offset)?;
     let count = usize::try_from(count).ok()?;
     let mut names = Vec::new();
     for _ in 0..count {

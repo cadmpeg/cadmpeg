@@ -43,7 +43,7 @@ impl<O: CheckedOffset> DatumIndexLane<O> {
         super::compact::positioned_compact_stream(
             self.indices.as_slice(),
             self.indices_offset,
-            |atom| atom.byte_len(),
+            |atom| usize::from(atom.byte_len()),
             |atom, offset| LocatedCompactIndex {
                 atom: *atom,
                 offset,

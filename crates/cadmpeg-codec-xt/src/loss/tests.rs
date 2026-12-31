@@ -34,6 +34,7 @@ fn code_strings_are_pinned() {
             "source.kernel-dialect-unverified",
             "source.text-stream-stopped",
             "source.bare-stream-unframed",
+            "source.user-fields-not-transferred",
             "source.non-transmit-guise",
             "kernel.text-reading-assumed",
             "metadata.attribute-unresolved",

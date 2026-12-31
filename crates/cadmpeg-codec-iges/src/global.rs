@@ -6,6 +6,7 @@ use crate::card::{counted_string, CardScan, CardWidth, CountedStringFault, Secti
 use crate::loss::IgesLossCode;
 use crate::version::{DialectRecovery, UnverifiedDialectRecovery, VersionFlag};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
 
@@ -858,27 +859,27 @@ fn date_value_is_valid(bytes: &[u8], accepts_four_digit_date: bool) -> bool {
 fn delegated_unit_factor_mm(name: &str) -> Option<f64> {
     match name.as_bytes() {
         b"A" => Some(0.000_000_1),
-        b"in" => Some(25.4),
-        b"ft" => Some(304.8),
-        b"mi" => Some(1_609_344.0),
+        b"in" => Some(UnitSymbol::In.canonical().0),
+        b"ft" => Some(UnitSymbol::Ft.canonical().0),
+        b"mi" => Some(UnitSymbol::Mi.canonical().0),
         b"mil" => Some(0.0254),
         b"uin" => Some(0.000_025_4),
-        b"yd" => Some(914.4),
+        b"yd" => Some(UnitSymbol::Yd.canonical().0),
         b"nmi" => Some(1_852_000.0),
         b"dam" => Some(10_000.0),
         b"hm" => Some(100_000.0),
-        b"km" => Some(1_000_000.0),
+        b"km" => Some(UnitSymbol::Km.canonical().0),
         b"Mm" => Some(1_000_000_000.0),
         b"Gm" => Some(1_000_000_000_000.0),
         b"Tm" => Some(1_000_000_000_000_000.0),
         b"Pm" => Some(1_000_000_000_000_000_000.0),
         b"Em" => Some(1_000_000_000_000_000_000_000.0),
-        b"m" => Some(1_000.0),
+        b"m" => Some(UnitSymbol::M.canonical().0),
         b"dm" => Some(100.0),
-        b"cm" => Some(10.0),
-        b"mm" => Some(1.0),
-        b"um" => Some(0.001),
-        b"nm" => Some(0.000_001),
+        b"cm" => Some(UnitSymbol::Cm.canonical().0),
+        b"mm" => Some(UnitSymbol::Mm.canonical().0),
+        b"um" => Some(UnitSymbol::Um.canonical().0),
+        b"nm" => Some(UnitSymbol::Nm.canonical().0),
         b"pm" => Some(0.000_000_001),
         b"fm" => Some(0.000_000_000_001),
         b"am" => Some(0.000_000_000_000_001),
@@ -898,15 +899,15 @@ pub(crate) fn drawing_unit_factor_mm(flag: i64, name: &[u8]) -> Option<f64> {
 
 const fn enumerated_unit_factor_mm(flag: i64) -> Option<f64> {
     match flag {
-        1 => Some(25.4),
-        2 => Some(1.0),
-        4 => Some(304.8),
-        5 => Some(1_609_344.0),
-        6 => Some(1_000.0),
-        7 => Some(1_000_000.0),
+        1 => Some(UnitSymbol::In.canonical().0),
+        2 => Some(UnitSymbol::Mm.canonical().0),
+        4 => Some(UnitSymbol::Ft.canonical().0),
+        5 => Some(UnitSymbol::Mi.canonical().0),
+        6 => Some(UnitSymbol::M.canonical().0),
+        7 => Some(UnitSymbol::Km.canonical().0),
         8 => Some(0.0254),
-        9 => Some(0.001),
-        10 => Some(10.0),
+        9 => Some(UnitSymbol::Um.canonical().0),
+        10 => Some(UnitSymbol::Cm.canonical().0),
         11 => Some(0.000_025_4),
         _ => None,
     }

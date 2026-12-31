@@ -7,7 +7,9 @@
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
-    if let Ok(neutral) = cadmpeg_parasolid::native::to_neutral(data) {
-        drop(cadmpeg_parasolid::records::PrimaryRecords::read(&neutral));
+    if let Ok(stream) = cadmpeg_parasolid::native::read(data) {
+        drop(cadmpeg_parasolid::records::PrimaryRecords::read(
+            &stream.binary,
+        ));
     }
 });

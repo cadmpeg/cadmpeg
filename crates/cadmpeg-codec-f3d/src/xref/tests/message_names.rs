@@ -100,3 +100,81 @@ fn lineage_resolution_keeps_the_name_of_a_path() {
     );
     assert!(!message.contains("invented-account"), "{message}");
 }
+
+#[test]
+fn lineage_resolution_reports_conflicting_identity_and_fills_absent() {
+    let redirected = "D:/invented-account/a/part.f3d";
+    let key = ExternalDocument {
+        document_id: cadmpeg_core::text::NonBlankString::new("urn:lineage"),
+        version: cadmpeg_core::text::NonBlankString::new("urn:version-ref"),
+        ..ExternalDocument::default()
+    };
+    let members = LineageMembers::new(
+        &BTreeMap::from([("part.f3d".to_owned(), key.clone())]),
+        ["part.f3d"].into_iter(),
+        |_| true,
+    );
+    let conflicting = ExternalDocument {
+        document_id: cadmpeg_core::text::NonBlankString::new("urn:lineage"),
+        version: cadmpeg_core::text::NonBlankString::new("urn:version-member"),
+        ..ExternalDocument::default()
+    };
+    let mut table = XrefTable {
+        references: vec![reference(0, redirected)],
+        documents: BTreeMap::from([
+            (redirected.to_owned(), key.clone()),
+            ("part.f3d".to_owned(), conflicting),
+        ]),
+        ..XrefTable::default()
+    };
+
+    crate::xref::lineage::resolve(&mut table, &members);
+
+    assert_eq!(
+        table.documents["part.f3d"]
+            .version
+            .as_ref()
+            .unwrap()
+            .as_str(),
+        "urn:version-member"
+    );
+    assert!(
+        table
+            .identity_losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::F3dLossCode::XrefArchiveIdentityDisagrees.kind()),
+        "expected XrefArchiveIdentityDisagrees, got: {:?}",
+        table.identity_losses
+    );
+
+    let missing_version = ExternalDocument {
+        document_id: cadmpeg_core::text::NonBlankString::new("urn:lineage"),
+        version: None,
+        ..ExternalDocument::default()
+    };
+    let mut filling = XrefTable {
+        references: vec![reference(0, redirected)],
+        documents: BTreeMap::from([
+            (redirected.to_owned(), key),
+            ("part.f3d".to_owned(), missing_version),
+        ]),
+        ..XrefTable::default()
+    };
+    crate::xref::lineage::resolve(&mut filling, &members);
+    assert_eq!(
+        filling.documents["part.f3d"]
+            .version
+            .as_ref()
+            .unwrap()
+            .as_str(),
+        "urn:version-ref"
+    );
+    assert!(
+        filling
+            .identity_losses
+            .iter()
+            .all(|loss| loss.code != crate::loss::F3dLossCode::XrefArchiveIdentityDisagrees.kind()),
+        "absent version must not report a conflict: {:?}",
+        filling.identity_losses
+    );
+}
