@@ -44,6 +44,7 @@ mod canonical;
 pub use cages::{cage_bodies, cage_bodies_clause, remove_cage_bodies, without_cage_bodies};
 mod carried;
 mod coverage;
+mod current;
 mod encode_set;
 #[doc(hidden)]
 pub mod kept_source;
@@ -167,6 +168,11 @@ pub trait EncoderBackend {
     /// plans each from the part of the document that output holds.
     const DEFINITION_PER_FILE: bool = false;
 
+    /// Whether the writer writes the configurations, or patches a source that
+    /// holds them. [`Encoder::plan`] gives any other writer a document whose
+    /// stored values are those of the current state (§3.4, §5.11).
+    const KEEPS_CONFIGURATIONS: bool = Self::REUSES_SOURCE;
+
     /// The domain this backend's targets come from.
     type Target: TargetDomain;
 
@@ -275,6 +281,10 @@ impl<E: EncoderBackend> Encoder for E {
     }
 
     fn output_definitions(&self, ir: &CadIr) -> Vec<Option<ProductDefinitionId>> {
+        let current = current::for_writer::<E>(ir, ResourceLimits::desktop())
+            .ok()
+            .flatten();
+        let ir = current.as_ref().map_or(ir, |current| &*current.ir);
         output_definitions(ir, E::DEFINITION_PER_FILE)
             .into_iter()
             .map(|definition| definition.map(|definition| definition.id.clone()))
@@ -282,7 +292,14 @@ impl<E: EncoderBackend> Encoder for E {
     }
 
     fn plan(&self, input: EncodeInput<'_>) -> Result<ExportPlan, EncodeError> {
-        run_export_plan::<E, ()>(input, false, |session, unchecked, outputs| {
+        let current =
+            current::for_writer::<E>(input.ir, input.limits).map_err(EncodeError::from_backend)?;
+        let shown = EncodeInput {
+            ir: current.as_ref().map_or(input.ir, |current| &*current.ir),
+            ..input
+        };
+        let caller = (input.ir, current.as_ref());
+        run_export_plan::<E, ()>(shown, caller, false, |session, unchecked, outputs| {
             let planned = if let [_] = outputs.as_slice() {
                 plan_output(self, session, unchecked).map(
                     |(report, coverage, payload, companions, annotations)| {
@@ -302,8 +319,11 @@ impl<E: EncoderBackend> Encoder for E {
     }
 }
 
+/// `caller` holds the document of the caller, and the one in `input` where it
+/// is made from it.
 fn run_export_plan<'a, E: EncoderBackend, Extra>(
     input: EncodeInput<'a>,
+    (caller, current): (&CadIr, Option<&current::CurrentDocument<'_>>),
     single_output: bool,
     build: impl FnOnce(
         &DecodeContext<'_>,
@@ -348,8 +368,11 @@ fn run_export_plan<'a, E: EncoderBackend, Extra>(
         annotations,
         annotations_unchanged,
     };
+    if let Some(current) = current {
+        current.restate::<E>(caller, &mut plan.report);
+    }
     if let Some(validation) = input.validation {
-        plan.charge_carried_errors(input.ir, validation);
+        plan.charge_carried_errors(caller, validation);
     }
     match input.strictness.first_refused(&plan.report.losses, false) {
         None => Ok((plan, extra)),
@@ -2037,26 +2060,31 @@ impl CadirEncoder {
         &self,
         input: EncodeInput<'a>,
     ) -> Result<CadirStreamPlan<'a>, EncodeError> {
-        run_export_plan::<Self, StreamIr<'a>>(input, true, |session, unchecked, outputs| {
-            <Self as EncoderBackend>::TARGET
-                .resolve(unchecked.ir, unchecked.target, Self::FORMAT)
-                .map_err(EncodeError::from_backend)?;
-            let (body, ir) =
-                plan_cadir_core(session, unchecked, true).map_err(EncodeError::from_backend)?;
-            let (report, coverage, payload, _, annotations) =
-                finish_plan_output::<Self>(unchecked, &(), body);
-            let census = report.census.clone();
-            Ok((
-                (
-                    report,
-                    coverage,
-                    outputs,
-                    vec![(payload, census)],
-                    annotations,
-                ),
-                ir,
-            ))
-        })
+        run_export_plan::<Self, StreamIr<'a>>(
+            input,
+            (input.ir, None),
+            true,
+            |session, unchecked, outputs| {
+                <Self as EncoderBackend>::TARGET
+                    .resolve(unchecked.ir, unchecked.target, Self::FORMAT)
+                    .map_err(EncodeError::from_backend)?;
+                let (body, ir) =
+                    plan_cadir_core(session, unchecked, true).map_err(EncodeError::from_backend)?;
+                let (report, coverage, payload, _, annotations) =
+                    finish_plan_output::<Self>(unchecked, &(), body);
+                let census = report.census.clone();
+                Ok((
+                    (
+                        report,
+                        coverage,
+                        outputs,
+                        vec![(payload, census)],
+                        annotations,
+                    ),
+                    ir,
+                ))
+            },
+        )
         .map(|(plan, ir)| CadirStreamPlan { ir, plan })
     }
 }
@@ -2250,6 +2278,7 @@ impl EncoderBackend for CadirEncoder {
     const DEMAND: DecodeDemand = DecodeDemand::everything();
     const REUSES_SOURCE: bool = false;
     const EDIT_SUPPORT: EditSupport = EditSupport::VerifiedHistory;
+    const KEEPS_CONFIGURATIONS: bool = true;
 
     const HOLDS_PHYSICS: bool = true;
     const USES_SPOOL: bool = true;

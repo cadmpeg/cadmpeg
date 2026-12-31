@@ -4,15 +4,30 @@
 
 use std::collections::BTreeMap;
 
+use cadmpeg_ir::codec::write::target::TargetRequest;
+use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::queries::{CurrentProducts, Placement, Shows};
+use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::topology::owners::EntityOwners;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::product_state::{documents, occurrence, shown};
 
-use crate::test_support::exchange::{decode_source, written_step};
-use crate::StepSchema;
+use crate::test_support::exchange::decode_source;
+use crate::StepCodec;
+
+/// The file and the report of the encode: a direct call of the backend writes
+/// the document as it is stored.
+fn written(ir: &CadIr, target: &str) -> (String, ExportReport) {
+    let plan = StepCodec::default()
+        .plan(EncodeInput::new(ir, None).with_target(TargetRequest::Explicit(target)))
+        .expect("plans");
+    let report = plan.report().clone();
+    let mut out = Vec::new();
+    plan.write_to(&mut out).expect("writes");
+    (String::from_utf8(out).expect("utf8"), report)
+}
 
 /// The bodies that `products` shows at stated places.
 fn placed(products: &CurrentProducts<'_>) -> Vec<(BodyId, Transform)> {
@@ -82,14 +97,14 @@ fn boxes(ir: &CadIr, placed: Vec<(BodyId, Transform)>) -> Vec<[[f64; 3]; 2]> {
 #[test]
 fn a_written_file_shows_the_current_product() {
     for stated in documents() {
-        for schema in [StepSchema::Ap214, StepSchema::Ap242Edition3] {
-            let (step, report) = written_step(&stated.ir, schema);
+        for target in ["step:ap214", "step:ap242-e3"] {
+            let (step, report) = written(&stated.ir, target);
             let decoded = decode_source(&step);
             let ir = decoded.ir();
             assert_eq!(
                 boxes(ir, placed(&ir.current_products())),
                 boxes(&stated.ir, shown(&stated.current)),
-                "{} {schema:?} {:#?}",
+                "{} {target} {:#?}",
                 stated.name,
                 report.losses
             );
@@ -103,7 +118,7 @@ fn a_placement_the_document_does_not_state_is_reported() {
         .into_iter()
         .find(|stated| stated.name == "an unstated placement")
         .expect("the document");
-    let (_, report) = written_step(&stated.ir, StepSchema::Ap242Edition3);
+    let (_, report) = written(&stated.ir, "step:ap242-e3");
     assert_eq!(
         (report.losses.iter())
             .filter(|loss| loss.code.to_string() == "export/value.unwritable")
@@ -111,4 +126,20 @@ fn a_placement_the_document_does_not_state_is_reported() {
             .count(),
         1
     );
+}
+
+/// Neither a loss nor its message names a record that the encode made.
+#[test]
+fn each_loss_names_a_record_of_the_caller() {
+    for stated in documents() {
+        let (_, report) = written(&stated.ir, "step:ap242-e3");
+        for loss in &report.losses {
+            assert!(
+                !loss.message.contains("-instance")
+                    && !(loss.entity.as_ref()).is_some_and(|id| id.contains("-instance")),
+                "{} {loss:?}",
+                stated.name
+            );
+        }
+    }
 }

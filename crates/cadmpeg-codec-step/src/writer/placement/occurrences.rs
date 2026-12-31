@@ -29,7 +29,6 @@ use cadmpeg_ir::presentation::PresentationItem;
 use cadmpeg_ir::products::{InstanceBodies, Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::queries::body_reach::BodyIndex;
 use cadmpeg_ir::queries::carrier_use::{reach_bodies, BodyPart};
-use cadmpeg_ir::queries::Placement;
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteVector3;
@@ -138,22 +137,6 @@ pub(super) fn placed_occurrences<'ir>(
     if !has_non_rigid_similarity {
         return Ok((Cow::Borrowed(ir), Vec::new()));
     }
-    // A definition takes the scale of an occurrence into its geometry only
-    // where every instance shows the placement that the occurrence stores.
-    let products = ir.current_products();
-    let moved: HashSet<_> = products
-        .definitions
-        .iter()
-        .flat_map(|entry| &entry.occurrences)
-        .filter(|held| {
-            held.placement
-                != held
-                    .record
-                    .transform
-                    .map_or(Placement::Unstated, Placement::At)
-        })
-        .map(|held| &held.record.id)
-        .collect();
 
     let mut owned = ir.clone();
     let orig_defs: BTreeMap<ProductDefinitionId, ProductDefinition> = ir
@@ -198,10 +181,7 @@ pub(super) fn placed_occurrences<'ir>(
     // Map of original top-level occurrence id -> (new prototype variant id, new rigid transform).
     let mut top_rewrites: HashMap<OccurrenceId, (ProductDefinitionId, Transform)> = HashMap::new();
     for occ in &ir.model.occurrences {
-        if occ.suppressed == Some(true)
-            || moved.contains(&occ.id)
-            || occ.overrides.iter().any(|ov| ov.transform.is_some())
-        {
+        if occ.suppressed == Some(true) || occ.overrides.iter().any(|ov| ov.transform.is_some()) {
             continue;
         }
         let Some(transform) = occ.transform else {

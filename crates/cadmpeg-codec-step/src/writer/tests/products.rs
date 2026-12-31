@@ -598,6 +598,24 @@ fn written_body_translations(
     (report, translations)
 }
 
+/// How many records the encode wrapper lists in the loss that says `what`.
+fn listed(report: &cadmpeg_ir::report::export::ExportReport, what: &str) -> usize {
+    (report.losses.iter())
+        .filter(|loss| loss.message.contains(what))
+        .filter_map(|loss| {
+            loss.message
+                .split_once(" (")?
+                .1
+                .split_once(')')?
+                .0
+                .parse::<usize>()
+                .ok()
+        })
+        .sum()
+}
+
+const SPLIT: &str = "writes a definition of its own for each of these instances";
+
 fn losses(report: &cadmpeg_ir::report::export::ExportReport, code: StepLossCode) -> usize {
     report
         .losses
@@ -628,7 +646,7 @@ fn writer_places_instance_bodies_in_a_definition_of_their_own() {
     }
     let (report, translations) = written_body_translations(&ir);
     assert_eq!(translations, [[1.0, 22.0, 3.0]]);
-    assert_eq!(losses(&report, StepLossCode::InstanceDefinitionSplit), 2);
+    assert_eq!(listed(&report, SPLIT), 2);
     assert_eq!(
         losses(&report, StepLossCode::BodyWithoutProductRepresentation),
         0
@@ -651,7 +669,7 @@ fn writer_places_a_nested_override_in_a_definition_of_its_own() {
         ));
     let (report, translations) = written_body_translations(&ir);
     assert_eq!(translations, [[5.0, 20.0, 0.0], [11.0, 2.0, 3.0]]);
-    assert_eq!(losses(&report, StepLossCode::InstanceDefinitionSplit), 1);
+    assert_eq!(listed(&report, SPLIT), 1);
     assert_eq!(losses(&report, StepLossCode::OccurrenceMetadataOmitted), 0);
 }
 
@@ -1116,7 +1134,7 @@ fn writer_does_not_leave_a_once_placed_prototype_beside_its_split_instance() {
     let ir = with_instance_bodies(ir, vec![body]);
     let (report, translations) = written_body_translations(&ir);
     assert_eq!(translations, [[11.0, 2.0, 3.0]]);
-    assert_eq!(losses(&report, StepLossCode::InstanceDefinitionSplit), 0);
+    assert_eq!(losses(&report, StepLossCode::InstanceDefinitionSplit), 2);
     assert_eq!(
         losses(&report, StepLossCode::InstancePrototypeBodiesOmitted),
         0
@@ -1134,10 +1152,7 @@ fn writer_does_not_leave_a_once_placed_prototype_beside_its_split_instance() {
 fn writer_charges_the_body_of_a_prototype_no_instance_shows() {
     let ir = with_instance_bodies(single_use_subassembly(), Vec::new());
     let (_, report, decoded) = written_and_decoded(&ir, StepSchema::Ap242Edition3);
-    assert_eq!(
-        losses(&report, StepLossCode::InstancePrototypeBodiesOmitted),
-        1
-    );
+    assert_eq!(listed(&report, "leaves out these bodies"), 1);
     assert_eq!(
         losses(&report, StepLossCode::BodyWithoutProductRepresentation),
         0
@@ -1171,7 +1186,7 @@ fn writer_does_not_leave_a_once_placed_prototype_beside_its_nested_override() {
         ));
     let (report, translations) = written_body_translations(&ir);
     assert_eq!(translations, [[15.0, 0.0, 0.0]]);
-    assert_eq!(losses(&report, StepLossCode::InstanceDefinitionSplit), 0);
+    assert_eq!(listed(&report, SPLIT), 0);
     assert_eq!(
         losses(&report, StepLossCode::InstancePrototypeBodiesOmitted),
         0

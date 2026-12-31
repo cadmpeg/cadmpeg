@@ -3,8 +3,8 @@
 //! from many instances of a small one.
 //!
 //! `product_state INPUT.cadir.json SHAPE COUNT MODE`. `SHAPE` is `flat`,
-//! `states` or `deep`; `MODE` is `load`, `path`, `stored`, `paths`, `current`
-//! or `encode`.
+//! `states` or `deep`; `MODE` is `load`, `path`, `stored`, `paths`, `current`,
+//! `encode` or `clone`, which copies the input as it is.
 
 use std::hint::black_box;
 use std::time::Instant;
@@ -214,11 +214,18 @@ fn main() -> Result<(), Failure> {
     let [input, shape, count, mode] = arguments.as_slice() else {
         return Err("usage: product_state INPUT.cadir.json SHAPE COUNT MODE".into());
     };
-    let ir = grown(
-        CadIr::from_json(&std::fs::read_to_string(input)?)?,
-        shape,
-        count.parse()?,
-    )?;
+    let ir = CadIr::from_json(&std::fs::read_to_string(input)?)?;
+    if mode == "clone" {
+        timed("clone of the geometry", || {
+            Ok(black_box(ir.geometry.clone()))
+        })?;
+        timed("clone of the document", || Ok(black_box(ir.clone())))?;
+        timed("encode", || {
+            Ok(StepCodec::default().plan(EncodeInput::new(&ir, None))?)
+        })?;
+        return Ok(());
+    }
+    let ir = grown(ir, shape, count.parse()?)?;
     println!(
         "input\t{shape} {count}\t{} definitions\t{} occurrences",
         ir.model.product_definitions.len(),

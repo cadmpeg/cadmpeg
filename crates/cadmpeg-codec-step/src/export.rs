@@ -501,7 +501,7 @@ fn write_step_outcome_core(
     let cage_bodies = cadmpeg_ir::codec::write::cage_bodies(ir);
     let cageless = cadmpeg_ir::codec::write::without_cage_bodies(ir);
     let ir = cageless.as_ref().unwrap_or(ir);
-    let ir = std::borrow::Cow::Borrowed(ir);
+    let (ir, dangling) = without_dangling_occurrences(ir);
     let mut redrawn = redrawn_pcurves(
         cadmpeg_ir::eval::admission::EvaluationAdmission::Write(context),
         &ir,
@@ -580,6 +580,7 @@ fn write_step_outcome_core(
     b.preserve_source_product_ids = opts.preserve_source_product_ids;
     b.region_shells = &opts.region_shells;
     b.cage_bodies = cage_bodies;
+    b.losses.extend(dangling);
     b.losses
         .extend(undrawn.map(|message| StepLossCode::PcurveCarrierUnwritable.note(message)));
     b.build_with_workers(run.workers);
@@ -630,6 +631,41 @@ fn write_step_outcome_core(
     writeln!(w, "ENDSEC;")?;
     writeln!(w, "END-ISO-10303-21;")?;
     Ok((outcome, refs))
+}
+
+fn without_dangling_occurrences(ir: &CadIr) -> (std::borrow::Cow<'_, CadIr>, Option<LossNote>) {
+    let definitions = ir
+        .model
+        .product_definitions
+        .iter()
+        .map(|product| &product.id)
+        .collect::<BTreeSet<_>>();
+    let dangling = ir
+        .model
+        .occurrences
+        .iter()
+        .filter(|occurrence| !definitions.contains(&occurrence.prototype))
+        .map(|occurrence| occurrence.id.clone())
+        .collect::<BTreeSet<_>>();
+    let Some(note) = told(
+        StepLossCode::OccurrenceNoLocalProduct,
+        "occurrence(s)",
+        "were not written to STEP; the document does not hold their prototype",
+        &dangling,
+    ) else {
+        return (std::borrow::Cow::Borrowed(ir), None);
+    };
+    let mut written = ir.clone();
+    written
+        .model
+        .occurrences
+        .retain(|occurrence| !dangling.contains(&occurrence.id));
+    for definition in &mut written.model.product_definitions {
+        definition
+            .occurrences
+            .retain(|occurrence| !dangling.contains(occurrence));
+    }
+    (std::borrow::Cow::Owned(written), Some(note))
 }
 
 fn step_triangle_index(index: u32) -> u64 {
@@ -3269,25 +3305,6 @@ impl<'a> Builder<'a> {
                 format!("instance path '{path}' names no occurrence of the document; its bodies and placement were not applied"),
             );
         }
-        for (path, error) in &graph.unknown {
-            self.loss(
-                StepLossCode::InstancePathUnresolved,
-                format!("the state of instance '{path}' is not known, and its base values were written: {error}"),
-            );
-        }
-        self.losses.extend(
-            cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
-                "STEP",
-                "writes occurrences without a stated placement with no placement",
-                graph.unstated.iter().map(OccurrenceId::as_str),
-            ),
-        );
-        self.losses.extend(told(
-            StepLossCode::OccurrenceNoLocalProduct,
-            "occurrence(s)",
-            "were not written to STEP; the document does not hold their prototype",
-            &graph.unheld,
-        ));
         if let Some(loss) = cadmpeg_ir::codec::write::ListedExportLoss::DependencyCycleBroken.note(
             "STEP",
             "breaks cyclic product-definition occurrence references",
@@ -3300,7 +3317,7 @@ impl<'a> Builder<'a> {
                 self.loss(
                     StepLossCode::InstancePrototypeBodiesOmitted,
                     format!(
-                        "no instance of definition '{definition}' in the current state shows {} of its body record(s), which were not written in a product",
+                        "definition '{definition}' is placed only by instances that show bodies of their own; its {} body record(s) were not written in a product",
                         bodies.len()
                     ),
                 );
@@ -3392,6 +3409,7 @@ impl<'a> Builder<'a> {
         }
         let mut representation_placements = HashMap::<ProductDefinitionId, Vec<Ref>>::new();
         let mut occurrence_placements = HashMap::<OccurrenceId, OccurrencePlacement>::new();
+        let mut unplaced_occurrences = Vec::<OccurrenceId>::new();
         for occurrence in &occurrences {
             let Some(parent_product) = owners
                 .get(&occurrence.id)
@@ -3406,6 +3424,9 @@ impl<'a> Builder<'a> {
             let Some(&from) = product_origins.get(child_product) else {
                 continue;
             };
+            if occurrence.transform.is_none() {
+                unplaced_occurrences.push(occurrence.id.clone());
+            }
             let Some(transform) = occurrence.transform else {
                 continue;
             };
@@ -3569,6 +3590,13 @@ impl<'a> Builder<'a> {
                 .get(&occurrence.id)
                 .map_or(0, |(_, position)| *position)
         });
+        if let Some(loss) = cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+            "STEP",
+            "writes occurrences without a stated placement with no placement",
+            unplaced_occurrences.iter().map(OccurrenceId::as_str),
+        ) {
+            self.losses.push(loss);
+        }
         let mut child_counts = HashMap::<ProductDefinitionId, usize>::new();
         for product in &products {
             if product.kind == Some(cadmpeg_ir::products::ProductDefinitionKind::Assembly)
