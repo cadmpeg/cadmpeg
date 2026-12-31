@@ -38,6 +38,12 @@ pub(in crate::families) fn read_owner_numeric_bounds(
     })
 }
 
+/// Whether an owner with this many references holds pairs followed by one
+/// support: an odd count of five or more.
+pub(crate) fn is_paired_count(references: usize) -> bool {
+    references >= 5 && !references.is_multiple_of(2)
+}
+
 impl CountedOwnerTail {
     pub(crate) fn new(bytes: Vec<u8>) -> Option<Self> {
         (!bytes.is_empty()).then_some(Self(bytes.into()))
@@ -47,7 +53,7 @@ impl CountedOwnerTail {
     }
 
     pub(crate) fn numeric_bounds(&self, reference_count: usize) -> Option<CountedOwnerBounds> {
-        if reference_count < 5 || reference_count.is_multiple_of(2) {
+        if !is_paired_count(reference_count) {
             return None;
         }
         let bytes = self.as_slice();

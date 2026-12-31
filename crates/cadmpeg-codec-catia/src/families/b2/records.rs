@@ -391,6 +391,13 @@ pub(crate) struct B2CountedOwner {
     pub(crate) tail: super::counted_owner_tail::CountedOwnerTail,
 }
 
+impl B2CountedOwner {
+    /// Whether the references are pairs followed by one support.
+    pub(crate) fn is_paired(&self) -> bool {
+        super::counted_owner_tail::is_paired_count(self.references.len())
+    }
+}
+
 /// Reference dialect used by a nine-reference class-`0x62` owner packet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum B2OwnerReferenceEncoding {

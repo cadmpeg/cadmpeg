@@ -883,8 +883,7 @@ pub(crate) fn consolidated_owned_edge_nodes_from_records(
         let Some(first_child) = owner_index.checked_add(1) else {
             continue;
         };
-        let paired = relation.owner.references.len() >= 5
-            && !relation.owner.references.len().is_multiple_of(2);
+        let paired = relation.owner.is_paired();
         for (slot, (allocation_ordinal, encoding)) in relation
             .owner
             .references
@@ -1160,7 +1159,7 @@ fn counted_owner_endpoint_cycles(
     let mut cycles = Vec::new();
     for relation in b2_adjacent_face_counted_owners_from_records(data, records) {
         let owner = &relation.owner;
-        if owner.references.len() < 5 || owner.references.len().is_multiple_of(2) {
+        if !owner.is_paired() {
             continue;
         }
         let Some(owner_index) = places.in_source(owner.source_index, owner.pos) else {

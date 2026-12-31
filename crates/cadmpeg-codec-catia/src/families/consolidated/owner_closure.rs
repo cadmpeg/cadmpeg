@@ -115,7 +115,7 @@ impl OwnerClosureIndex {
                     complete = false;
                     break;
                 };
-                if owner.references.len() < 5 || owner.references.len().is_multiple_of(2) {
+                if !owner.is_paired() {
                     complete = false;
                     break;
                 }
