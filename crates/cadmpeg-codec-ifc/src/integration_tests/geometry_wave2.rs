@@ -689,7 +689,8 @@ fn decode_hidden_corner_slab() -> cadmpeg_ir::CadIr {
         #25=IFCINDEXEDPOLYCURVE(#24,(IFCLINEINDEX((1,2,3,4,1))),$);\n\
         #26=IFCARBITRARYPROFILEDEFWITHVOIDS(.AREA.,'Holed',#21,(#23,#25));\n\
         #27=IFCEXTRUDEDAREASOLID(#26,$,#11,100.);\n\
-        #28=IFCSHAPEREPRESENTATION(#9,'Body','SweptSolid',(#27));\n\
+        #31=IFCEXTRUDEDAREASOLIDTAPERED(#26,$,#11,100.,#26);\n\
+        #28=IFCSHAPEREPRESENTATION(#9,'Body','SweptSolid',(#31));\n\
         #29=IFCPRODUCTDEFINITIONSHAPE($,$,(#28));\n\
         #30=IFCSLAB('s1',$,'Swept',$,$,$,#29,$);\n\
         #40=IFCCARTESIANPOINT((0.,0.,1.));\n\

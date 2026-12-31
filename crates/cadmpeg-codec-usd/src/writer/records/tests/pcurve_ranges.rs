@@ -418,8 +418,19 @@ fn a_pcurve_past_the_evaluation_nesting_limit_ends_the_write() {
     }
     surface.geometry = SurfaceGeometry::Solved(placed);
 
-    let written = crate::UsdCodec
-        .plan(EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("usda-1.0")));
+    // The writer's own threads have 8 MiB of stack; a test thread has less
+    // than a debug build needs for 256 placements.
+    let written = std::thread::Builder::new()
+        .stack_size(32 << 20)
+        .spawn(move || {
+            let input = EncodeInput::new(&ir, None);
+            crate::UsdCodec
+                .plan(input.with_target(TargetRequest::Explicit("usda-1.0")))
+                .map(|_| ())
+        })
+        .expect("a thread")
+        .join()
+        .expect("the write returns");
     let Err(EncodeError::ResourceLimit(limit)) = written else {
         panic!("the limit ends the write");
     };
