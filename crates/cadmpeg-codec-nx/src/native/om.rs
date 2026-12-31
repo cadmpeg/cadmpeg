@@ -220,7 +220,7 @@ pub(super) fn om_record_areas(
 ) -> Result<Vec<OmRecordArea>, cadmpeg_core::CodecError> {
     let mut areas = Vec::new();
     for link in &index.links {
-        let Some((_, section)) = index.sections.get(&link.location.section_offset()) else {
+        let Some((_, section, entry_offset)) = resolve_section_entry(index, link) else {
             continue;
         };
         let Some(header) = section.record_area_header() else {
@@ -230,13 +230,6 @@ pub(super) fn om_record_areas(
             continue;
         };
         let bytes = area.bytes;
-        let Some(entry_offset) = link
-            .location
-            .section_offset()
-            .checked_sub(cadmpeg_core::decode::u64_from_index(section.offset))
-        else {
-            continue;
-        };
         let source_offset = entry_offset
             .checked_add(cadmpeg_core::decode::u64_from_index(header.offset))
             .ok_or_else(|| CodecError::malformed("NX OM record area source offset overflows"))?;
