@@ -4,11 +4,11 @@
 use super::reader::{Reader, WalkedEntity, GROUP_CLASS};
 use super::references::WRAPPER_SUFFIX;
 
-const CONTACT_CLASS: &str = "moWireContact_c";
-const SYNCH_CLASS: &str = "moLoftSynchRef_c";
+pub(super) const CONTACT_CLASS: &str = "moWireContact_c";
+pub(super) const SYNCH_CLASS: &str = "moLoftSynchRef_c";
 const CURVE_REFERENCE_CLASS: &str = "moGeneralCurveRef_w";
-const FACE_REFERENCE_CLASS: &str = "moSingleFaceRef_w";
-const DIRECTION_CLASS: &str = "moDirectionSpec_c";
+pub(super) const FACE_REFERENCE_CLASS: &str = "moSingleFaceRef_w";
+pub(super) const DIRECTION_CLASS: &str = "moDirectionSpec_c";
 /// The u32 `1`, the u16 count `0` of references, the u32 `0` and the byte `1` before the vector of
 /// a direction that names no reference.
 const VECTOR_HEAD: [u8; 11] = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
