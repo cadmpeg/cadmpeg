@@ -689,16 +689,20 @@ fn assert_alternate_states_unread(tip: SphereTip, reason: &str) {
 
 #[test]
 fn another_configuration_names_its_copy_face() {
+    use cadmpeg_ir::design::evaluation::StateBase;
+
     let result = part_with_earlier_sphere(SphereTip::AlternateCopyFace);
-    let [evaluation] = result.ir().design.evaluations.as_slice() else {
-        panic!(
-            "one evaluation: {:#?} {:#?}",
-            result.ir().design.evaluations,
-            result.report().losses
-        );
-    };
+    // The state of the other configuration, before the states replayed from it.
+    let whole = result
+        .ir()
+        .design
+        .evaluations
+        .iter()
+        .filter_map(|evaluation| evaluation.content.as_ref())
+        .find(|content| content.base == StateBase::Empty)
+        .unwrap_or_else(|| panic!("no configuration state: {:#?}", result.report().losses));
     let copy = crate::design_v11::names::native(&COPY_FACE);
-    let names = &evaluation.content.as_ref().unwrap().delta.names;
+    let names = &whole.delta.names;
     assert!(
         names
             .values()
