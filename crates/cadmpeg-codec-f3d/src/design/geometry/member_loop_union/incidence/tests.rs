@@ -109,7 +109,7 @@ fn tangent_circle_incidence(fields: [u32; 2]) -> bool {
         ),
     ];
     let circle = entities[0].id().clone();
-    let boundary = [[0.0, PI], [PI, TAU]].map(|range| SketchProfileBoundaryUse {
+    let boundary = [[0.0, PI], [PI, TAU]].map(|range| TrimmedBoundaryUse {
         entity: circle.clone(),
         parameter_range: cadmpeg_ir::scalar::DirectedParameterRange::new(range).unwrap(),
         reversed: false,

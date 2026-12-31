@@ -6,7 +6,7 @@ use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, Trave
 use crate::design::geometry::{AtomicSketchRegion, ProfileGeometryWork};
 use crate::design::profile_select::ring_names::RingNames;
 use crate::design::profile_select::ScopedExtrudeProfileResolution;
-use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
+use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
 use crate::design::test_support::empty_sketch;
 use crate::test_support::extrusion::{distance, travel};
@@ -19,6 +19,7 @@ use cadmpeg_f3d_native::history_records::{
 };
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::regions::TrimmedBoundaryUse;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::DirectedParameterRange;
 use std::collections::BTreeSet;
@@ -231,7 +232,7 @@ fn picked_between(
     )
 }
 
-fn names(boundary: &[SketchProfileBoundaryUse]) -> BTreeSet<String> {
+fn names(boundary: &[TrimmedBoundaryUse]) -> BTreeSet<String> {
     boundary
         .iter()
         .map(|use_| {
@@ -1388,7 +1389,7 @@ fn picks_beside_a_wall_on_the_shared_edge(opposite: bool) -> bool {
             sketch().id,
             SketchGeometry::line(start, end).unwrap(),
         );
-        let use_ = SketchProfileBoundaryUse {
+        let use_ = TrimmedBoundaryUse {
             entity: entity.id().clone(),
             parameter_range: DirectedParameterRange::new([0.0, 1.0]).unwrap(),
             reversed: false,
@@ -1399,8 +1400,8 @@ fn picks_beside_a_wall_on_the_shared_edge(opposite: bool) -> bool {
     let shared = side(first[1], first[2]);
     let left = [(0, 1), (2, 3), (3, 0)].map(|(from, to)| side(first[from], first[to]));
     let right = [(0, 1), (1, 2), (2, 3)].map(|(from, to)| side(second[from], second[to]));
-    let region = |sides: [SketchProfileBoundaryUse; 3], reversed, ring: [Point2; 4]| {
-        let shared = SketchProfileBoundaryUse {
+    let region = |sides: [TrimmedBoundaryUse; 3], reversed, ring: [Point2; 4]| {
+        let shared = TrimmedBoundaryUse {
             reversed,
             ..shared.clone()
         };

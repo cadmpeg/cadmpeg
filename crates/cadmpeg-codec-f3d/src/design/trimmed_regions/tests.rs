@@ -23,15 +23,15 @@ fn sketch() -> SketchId {
     SketchId::mint("f3d:model:sketch#1").unwrap()
 }
 
-fn usage(name: &str, range: [f64; 2]) -> SketchProfileBoundaryUse {
-    SketchProfileBoundaryUse {
+fn usage(name: &str, range: [f64; 2]) -> TrimmedBoundaryUse {
+    TrimmedBoundaryUse {
         entity: id(name),
         parameter_range: DirectedParameterRange::new(range).unwrap(),
         reversed: false,
     }
 }
 
-const NO_HOLES: &[Vec<SketchProfileBoundaryUse>] = &[];
+const NO_HOLES: &[Vec<TrimmedBoundaryUse>] = &[];
 
 fn square(gap: f64) -> Vec<SketchEntity> {
     vec![
@@ -43,10 +43,10 @@ fn square(gap: f64) -> Vec<SketchEntity> {
     ]
 }
 
-fn left_half() -> Vec<SketchProfileBoundaryUse> {
+fn left_half() -> Vec<TrimmedBoundaryUse> {
     vec![
         usage("bottom", [0.0, 0.5]),
-        SketchProfileBoundaryUse {
+        TrimmedBoundaryUse {
             reversed: true,
             ..usage("cut", [0.0, 1.0])
         },

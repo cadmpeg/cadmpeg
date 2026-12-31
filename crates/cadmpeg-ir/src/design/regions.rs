@@ -11,6 +11,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
+use std::hash::{Hash, Hasher};
 use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 
 use crate::design::ids::{SketchEntityId, SketchId};
@@ -29,6 +30,7 @@ use crate::numeric::planar::{
     boxes_overlap, circle_intersections, circle_touch, ellipse, line_circle_intersections,
     line_circle_touch, line_crossing,
 };
+use crate::scalar::DirectedParameterRange;
 use crate::scalar::FinitePoint2;
 use crate::scalar::PositiveLength;
 
@@ -161,6 +163,82 @@ pub struct TrimmedUse<'a> {
     pub interval: [f64; 2],
     /// Whether the ring runs the interval against the entity's direction.
     pub reversed: bool,
+}
+
+/// An owned [`TrimmedUse`] that a codec reads for a profile ring.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TrimmedBoundaryUse {
+    /// The entity.
+    pub entity: SketchEntityId,
+    /// The piece of the entity, descending along an arc that runs clockwise.
+    pub parameter_range: DirectedParameterRange,
+    /// Whether the ring runs against the direction of the range.
+    pub reversed: bool,
+}
+
+// DirectedParameterRange admits only finite endpoints; signed zeros compare equal.
+impl Eq for TrimmedBoundaryUse {}
+
+impl TrimmedBoundaryUse {
+    /// The use of the piece `range` of `entity`. `None` for a range that
+    /// [`DirectedParameterRange`] refuses.
+    #[must_use]
+    pub fn try_new(entity: SketchEntityId, range: [f64; 2], reversed: bool) -> Option<Self> {
+        Some(Self {
+            entity,
+            parameter_range: DirectedParameterRange::new(range).ok()?,
+            reversed,
+        })
+    }
+
+    /// The entity and the bits of the range.
+    #[must_use]
+    pub fn interval_key(&self) -> (&SketchEntityId, [u64; 2]) {
+        (
+            &self.entity,
+            self.parameter_range
+                .endpoints()
+                .map(|x| if x == 0.0 { 0 } else { x.to_bits() }),
+        )
+    }
+
+    /// The piece of the curve, the same for both directions of a use.
+    #[must_use]
+    pub fn sorted_interval_key(&self) -> (&SketchEntityId, [u64; 2]) {
+        let (entity, [start, end]) = self.interval_key();
+        let descends = self.descends();
+        (entity, if descends { [end, start] } else { [start, end] })
+    }
+
+    /// Whether the range descends.
+    #[must_use]
+    pub fn descends(&self) -> bool {
+        let [start, end] = self.parameter_range.endpoints();
+        end < start
+    }
+
+    /// Whether the use runs against the ascending parameter.
+    #[must_use]
+    pub fn runs_backward(&self) -> bool {
+        self.reversed != self.descends()
+    }
+}
+
+impl Hash for TrimmedBoundaryUse {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.interval_key().hash(state);
+        self.reversed.hash(state);
+    }
+}
+
+impl<'a> From<&'a TrimmedBoundaryUse> for TrimmedUse<'a> {
+    fn from(usage: &'a TrimmedBoundaryUse) -> Self {
+        Self {
+            entity: &usage.entity,
+            interval: usage.parameter_range.endpoints(),
+            reversed: usage.runs_backward(),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]

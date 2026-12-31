@@ -6,12 +6,13 @@ use super::{
     DesignSketchProfileOperand,
 };
 use crate::design::geometry::whole_curve_range;
-use crate::design::profiles::{SketchProfileBoundaryUse, SketchProfileRegion};
+use crate::design::profiles::SketchProfileRegion;
 use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
 use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
 use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileRegion;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::regions::TrimmedBoundaryUse;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::DirectedParameterRange;
 use std::collections::BTreeSet;
@@ -121,7 +122,7 @@ fn ring_curves<'a>(
 /// The directed uses of `curves` that close one ring. A closed curve is a
 /// ring by itself and no part of another ring. The ends of other curves meet
 /// in pairs.
-fn closed_ring(curves: &[&SketchEntity], tolerance: f64) -> Option<Vec<SketchProfileBoundaryUse>> {
+fn closed_ring(curves: &[&SketchEntity], tolerance: f64) -> Option<Vec<TrimmedBoundaryUse>> {
     if let [only] = curves {
         if only.geometry.curve()?.closes() {
             return Some(vec![whole_use(only, false)?]);
@@ -171,8 +172,8 @@ fn closed_ring(curves: &[&SketchEntity], tolerance: f64) -> Option<Vec<SketchPro
     near(start, reached).then_some(ring)
 }
 
-fn whole_use(curve: &SketchEntity, reversed: bool) -> Option<SketchProfileBoundaryUse> {
-    Some(SketchProfileBoundaryUse {
+fn whole_use(curve: &SketchEntity, reversed: bool) -> Option<TrimmedBoundaryUse> {
+    Some(TrimmedBoundaryUse {
         entity: curve.id().clone(),
         parameter_range: DirectedParameterRange::new(whole_curve_range(&curve.geometry)?).ok()?,
         reversed,

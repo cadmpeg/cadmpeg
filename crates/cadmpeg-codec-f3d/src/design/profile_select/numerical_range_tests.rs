@@ -24,9 +24,10 @@ fn circles_inward_of_a_body_fill_every_ring_out_to_the_first_circle_past_it() {
 
 #[test]
 fn concentric_ring_regions_emit_disjoint_annuli_with_hole_boundaries() {
-    use crate::design::profiles::{SketchProfileBoundaryUse, SketchProfileRegion};
+    use crate::design::profiles::SketchProfileRegion;
     use crate::design::sketches::SketchEntityUse;
     use cadmpeg_ir::design::ids::SketchEntityId;
+    use cadmpeg_ir::design::regions::TrimmedBoundaryUse;
     use cadmpeg_ir::math::Point2;
     use cadmpeg_ir::scalar::DirectedParameterRange;
 
@@ -58,7 +59,7 @@ fn concentric_ring_regions_emit_disjoint_annuli_with_hole_boundaries() {
         },
     ];
 
-    let full = |use_: &SketchEntityUse, reversed: bool| SketchProfileBoundaryUse {
+    let full = |use_: &SketchEntityUse, reversed: bool| TrimmedBoundaryUse {
         entity: use_.entity.clone(),
         parameter_range: DirectedParameterRange::new([0.0, std::f64::consts::TAU]).unwrap(),
         reversed,

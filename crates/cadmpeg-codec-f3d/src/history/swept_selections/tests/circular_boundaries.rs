@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::design::profiles::SketchProfileBoundaryUse;
+use cadmpeg_ir::design::regions::TrimmedBoundaryUse;
 use cadmpeg_ir::scalar::DirectedParameterRange;
 use std::f64::consts::{PI, TAU};
 
-fn usage(name: usize, range: [f64; 2], reversed: bool) -> SketchProfileBoundaryUse {
-    SketchProfileBoundaryUse {
+fn usage(name: usize, range: [f64; 2], reversed: bool) -> TrimmedBoundaryUse {
+    TrimmedBoundaryUse {
         entity: curve(name),
         parameter_range: DirectedParameterRange::new(range).unwrap(),
         reversed,

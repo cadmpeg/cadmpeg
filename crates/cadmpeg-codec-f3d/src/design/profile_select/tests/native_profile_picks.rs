@@ -303,7 +303,7 @@ fn rings(profile: &PlanarProfileRef, sketch: &SketchId) -> (Vec<u64>, Vec<Vec<u6
     else {
         panic!("expected one trimmed region, got {regions:?}")
     };
-    let primary = |boundary: &[crate::design::profiles::SketchProfileBoundaryUse]| {
+    let primary = |boundary: &[cadmpeg_ir::design::regions::TrimmedBoundaryUse]| {
         let mut ids = boundary
             .iter()
             .map(|usage| {

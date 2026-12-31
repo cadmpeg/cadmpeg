@@ -359,7 +359,7 @@ fn a_circle_fragment_ends_at_the_end_of_the_line_that_touches_it() {
             line("bottom", (side, -2.0), (0.0, -2.0)),
             circle("round", (0.0, 0.0), 2.0),
         ];
-        let usage = |index: usize, range: [f64; 2], reversed: bool| SketchProfileBoundaryUse {
+        let usage = |index: usize, range: [f64; 2], reversed: bool| TrimmedBoundaryUse {
             entity: entities[index].id().clone(),
             parameter_range: DirectedParameterRange::new(range).unwrap(),
             reversed,

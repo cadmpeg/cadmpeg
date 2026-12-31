@@ -1260,8 +1260,8 @@ fn arrangement_focus_keeps_only_curves_with_connected_boxes() {
 fn forward_boundary_use(
     entity: SketchEntityId,
     parameter_range: [f64; 2],
-) -> crate::design::profiles::SketchProfileBoundaryUse {
-    crate::design::profiles::SketchProfileBoundaryUse {
+) -> cadmpeg_ir::design::regions::TrimmedBoundaryUse {
+    cadmpeg_ir::design::regions::TrimmedBoundaryUse {
         entity,
         parameter_range: cadmpeg_ir::scalar::DirectedParameterRange::new(parameter_range).unwrap(),
         reversed: false,

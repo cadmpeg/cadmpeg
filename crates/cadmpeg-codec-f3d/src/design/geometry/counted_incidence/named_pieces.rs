@@ -12,18 +12,17 @@ use crate::design::geometry::{
     collinear_line_segments, curve_part, line_or_arc_point, point_distance, sketch_geometry_point,
     ProfileBoundary, ProfileGeometryWork, FULL_CIRCLE_SPAN_TOLERANCE,
 };
-use crate::design::profiles::SketchProfileBoundaryUse;
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeometry};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::regions::chains::{chains, Chain};
+use cadmpeg_ir::design::regions::TrimmedBoundaryUse;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::numeric::planar::boxes_overlap;
 use cadmpeg_ir::numeric::planar::segment::{loop_winding, PlanarSegment};
-use cadmpeg_ir::scalar::DirectedParameterRange;
 use std::f64::consts::TAU;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -57,8 +56,8 @@ const AS_TOUCHED: CutOrders = &[
 ];
 
 pub(in crate::design) struct RegionLoops {
-    pub(in crate::design) outer: Vec<SketchProfileBoundaryUse>,
-    pub(in crate::design) holes: Vec<Vec<SketchProfileBoundaryUse>>,
+    pub(in crate::design) outer: Vec<TrimmedBoundaryUse>,
+    pub(in crate::design) holes: Vec<Vec<TrimmedBoundaryUse>>,
     pub(in crate::design) coincident: bool,
 }
 
@@ -434,12 +433,8 @@ impl Edge<'_> {
         Some(if self.reversed { part.reversed() } else { part })
     }
 
-    fn boundary_use(&self) -> Option<SketchProfileBoundaryUse> {
-        Some(SketchProfileBoundaryUse {
-            entity: self.curve.id().clone(),
-            parameter_range: DirectedParameterRange::new(self.range).ok()?,
-            reversed: self.reversed,
-        })
+    fn boundary_use(&self) -> Option<TrimmedBoundaryUse> {
+        TrimmedBoundaryUse::try_new(self.curve.id().clone(), self.range, self.reversed)
     }
 }
 

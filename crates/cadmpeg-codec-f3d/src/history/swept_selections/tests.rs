@@ -281,11 +281,11 @@ fn a_selected_loop_is_a_region_where_the_sketch_has_no_further_curve() {
 
 #[test]
 fn a_complete_split_circle_is_a_hole_but_an_incomplete_one_is_not() {
-    use crate::design::profiles::SketchProfileBoundaryUse;
+    use cadmpeg_ir::design::regions::TrimmedBoundaryUse;
     use cadmpeg_ir::scalar::DirectedParameterRange;
     use std::f64::consts::{PI, TAU};
 
-    let usage = |name, range, reversed| SketchProfileBoundaryUse {
+    let usage = |name, range, reversed| TrimmedBoundaryUse {
         entity: curve(name),
         parameter_range: DirectedParameterRange::new(range).unwrap(),
         reversed,
@@ -427,7 +427,7 @@ fn review_sole_square_accepts_document_join_gap() {
 
 #[test]
 fn trimmed_nurbs_region_resolves_via_fallback() {
-    use crate::design::profiles::SketchProfileBoundaryUse;
+    use cadmpeg_ir::design::regions::TrimmedBoundaryUse;
     use cadmpeg_ir::design::selection::BoundaryUse;
     use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
     use cadmpeg_ir::scalar::DirectedParameterRange;
@@ -466,18 +466,18 @@ fn trimmed_nurbs_region_resolves_via_fallback() {
     .unwrap();
     let region = SketchProfileRegion::trimmed(
         vec![
-            SketchProfileBoundaryUse {
+            TrimmedBoundaryUse {
                 entity: curve(0),
                 parameter_range: DirectedParameterRange::new([0.0, 1.0]).unwrap(),
                 reversed: false,
             },
-            SketchProfileBoundaryUse {
+            TrimmedBoundaryUse {
                 entity: curve(1),
                 parameter_range: DirectedParameterRange::new([1.0 / 6.0, 5.0 / 6.0]).unwrap(),
                 reversed: true,
             },
         ],
-        vec![vec![SketchProfileBoundaryUse {
+        vec![vec![TrimmedBoundaryUse {
             entity: curve(2),
             parameter_range: DirectedParameterRange::new([0.0, std::f64::consts::TAU]).unwrap(),
             reversed: false,

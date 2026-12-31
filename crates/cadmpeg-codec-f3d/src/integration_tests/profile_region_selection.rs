@@ -5,11 +5,10 @@ use crate::design::scope_histories::ScopeHistories;
 use crate::design::scope_members::Operands;
 use cadmpeg_core::serde_erase::json;
 
-use crate::design::profiles::{
-    NonEmpty, PlanarProfileRef, ProfileRef, SketchProfileBoundaryUse, SketchProfileRegion,
-};
+use crate::design::profiles::{NonEmpty, PlanarProfileRef, ProfileRef, SketchProfileRegion};
 use cadmpeg_core::json;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::regions::TrimmedBoundaryUse;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 use crate::design::geometry::ProfileGeometryWork;
@@ -207,8 +206,8 @@ fn one_trimmed_region<'a>(
     profile: &'a ProfileRef,
     expected: &str,
 ) -> (
-    &'a NonEmpty<SketchProfileBoundaryUse>,
-    &'a [NonEmpty<SketchProfileBoundaryUse>],
+    &'a NonEmpty<TrimmedBoundaryUse>,
+    &'a [NonEmpty<TrimmedBoundaryUse>],
 ) {
     let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = profile else {
         panic!("{expected}: {profile:?}");

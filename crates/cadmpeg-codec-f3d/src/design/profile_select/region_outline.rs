@@ -5,20 +5,19 @@
 
 use crate::design::geometry::arrangement_regions_matching_member_rings;
 use crate::design::geometry::profile_notes::ProfileNotes;
-use crate::design::profiles::{SketchProfileBoundaryUse, SketchProfileRegion};
+use crate::design::profiles::SketchProfileRegion;
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeometry};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveLoop;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::regions::TrimmedBoundaryUse;
 use cadmpeg_ir::scalar::DirectedParameterRange;
 use std::collections::HashSet;
 use std::f64::consts::TAU;
 
-pub(super) fn outline_uses(
-    regions: &[SketchProfileRegion],
-) -> Option<Vec<&SketchProfileBoundaryUse>> {
+pub(super) fn outline_uses(regions: &[SketchProfileRegion]) -> Option<Vec<&TrimmedBoundaryUse>> {
     if regions
         .iter()
         .any(|region| matches!(region, SketchProfileRegion::Loops { .. }))
@@ -66,7 +65,7 @@ pub(super) fn boundaries_agree(
 fn outline(
     regions: &[SketchProfileRegion],
     entities: &[SketchEntity],
-) -> Option<Vec<SketchProfileBoundaryUse>> {
+) -> Option<Vec<TrimmedBoundaryUse>> {
     let periodic_ids: HashSet<&SketchEntityId> = entities
         .iter()
         .filter(|entity| {
@@ -77,11 +76,11 @@ fn outline(
         })
         .map(SketchEntity::id)
         .collect();
-    let bounds = |use_: &SketchProfileBoundaryUse| {
+    let bounds = |use_: &TrimmedBoundaryUse| {
         let [start, end] = use_.parameter_range.endpoints();
         (start.min(end), start.max(end), end < start)
     };
-    let mut uses: Vec<SketchProfileBoundaryUse> = outline_uses(regions)?
+    let mut uses: Vec<TrimmedBoundaryUse> = outline_uses(regions)?
         .into_iter()
         .map(|use_| {
             let mut use_ = use_.clone();
@@ -103,7 +102,7 @@ fn outline(
             .then((a.reversed, descends_a).cmp(&(b.reversed, descends_b)))
             .then(low_a.total_cmp(&low_b))
     });
-    let mut joined: Vec<SketchProfileBoundaryUse> = Vec::new();
+    let mut joined: Vec<TrimmedBoundaryUse> = Vec::new();
     for use_ in uses {
         let (next_low, next_high, descends) = bounds(&use_);
         if next_low == next_high {

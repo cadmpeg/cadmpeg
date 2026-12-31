@@ -13,7 +13,7 @@ use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, UnitVector2};
 
 use super::*;
 use crate::design::profile_select::EntitySelectionPathResolution;
-use crate::design::profiles::{SketchProfileBoundaryUse, SketchProfileRegion};
+use crate::design::profiles::SketchProfileRegion;
 use crate::design::sketches::{Sketch, SketchGeometry};
 use crate::test_support::extrusion::{group, profile_group};
 use crate::test_support::region_selection::{fixture_with_pieces, line, sketch_placement};
@@ -25,6 +25,7 @@ use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOpera
 use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 use cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionOperandDraft;
 use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
+use cadmpeg_ir::design::regions::TrimmedBoundaryUse;
 
 fn scope(operation: DesignExtrudeOperation, angle: PositiveAngle) -> DesignParameterScope {
     DesignParameterScope::try_empty(
@@ -164,7 +165,7 @@ fn oriented_by(
     let order: Vec<_> = (0..curves.len()).collect();
     let (sketch, entities, identities, _) = fixture_with_pieces(geometry, &[&order], &[]);
     let parts = entities.iter().zip(curves).map(|(entity, (_, part))| {
-        Some(SketchProfileBoundaryUse {
+        Some(TrimmedBoundaryUse {
             entity: entity.id().clone(),
             parameter_range: DirectedParameterRange::new((*part)?).unwrap(),
             reversed: false,

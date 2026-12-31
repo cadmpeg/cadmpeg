@@ -46,7 +46,7 @@ fn the_rings_of_a_region_are_its_outer_ring_then_its_holes() {
     let missing = SketchProfileRegion::loops(1, vec![9]).unwrap();
     assert!(missing.rings(&sketch).is_none());
 
-    let use_ = |name: &str| SketchProfileBoundaryUse {
+    let use_ = |name: &str| TrimmedBoundaryUse {
         entity: curve(name),
         parameter_range: DirectedParameterRange::new([0.0, 1.0]).unwrap(),
         reversed: false,

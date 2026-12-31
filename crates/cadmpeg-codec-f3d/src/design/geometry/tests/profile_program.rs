@@ -228,8 +228,8 @@ fn single_region(
     entities: &[SketchEntity],
     rings: &[Vec<(&SketchEntity, bool)>],
 ) -> (
-    Vec<crate::design::profiles::SketchProfileBoundaryUse>,
-    Vec<Vec<crate::design::profiles::SketchProfileBoundaryUse>>,
+    Vec<cadmpeg_ir::design::regions::TrimmedBoundaryUse>,
+    Vec<Vec<cadmpeg_ir::design::regions::TrimmedBoundaryUse>>,
 ) {
     let regions = member_regions(sketch, entities, rings).expect("one region");
     let [SketchProfileRegion::Trimmed {
@@ -248,9 +248,7 @@ fn single_region(
     )
 }
 
-fn ring_entities(
-    ring: &[crate::design::profiles::SketchProfileBoundaryUse],
-) -> Vec<SketchEntityId> {
+fn ring_entities(ring: &[cadmpeg_ir::design::regions::TrimmedBoundaryUse]) -> Vec<SketchEntityId> {
     let mut entities = ring
         .iter()
         .map(|use_| use_.entity.clone())

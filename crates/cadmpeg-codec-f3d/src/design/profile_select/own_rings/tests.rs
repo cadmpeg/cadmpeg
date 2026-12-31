@@ -3,9 +3,10 @@
 use super::sole_region;
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::tests::resolution_rules::circle_entity;
-use crate::design::profiles::{SketchProfileBoundaryUse, SketchProfileRegion};
+use crate::design::profiles::SketchProfileRegion;
 use crate::design::test_support::empty_sketch;
 use cadmpeg_ir::design::ids::SketchId;
+use cadmpeg_ir::design::regions::TrimmedBoundaryUse;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::DirectedParameterRange;
 use std::f64::consts::{PI, TAU};
@@ -16,7 +17,7 @@ fn whole(pieces: &[([f64; 2], bool)]) -> Option<[f64; 2]> {
     let circle = circle_entity(&sketch.id, "circle", Point2::new(0.0, 0.0), 2.0);
     let ring: Vec<_> = pieces
         .iter()
-        .map(|(range, reversed)| SketchProfileBoundaryUse {
+        .map(|(range, reversed)| TrimmedBoundaryUse {
             entity: circle.id().clone(),
             parameter_range: DirectedParameterRange::new(*range).unwrap(),
             reversed: *reversed,

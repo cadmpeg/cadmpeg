@@ -860,7 +860,7 @@ fn whole_profile_regions_keep_outer_and_hole_members() {
 #[test]
 fn unread_trimmed_profile_keeps_other_extrusion_operands_and_loss() {
     let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("inventor:design:sketch#synthetic");
-    let boundary = maps::BoundaryPiece {
+    let boundary = cadmpeg_ir::design::regions::TrimmedBoundaryUse {
         entity: mint::<cadmpeg_ir::design::ids::SketchEntityId>("inventor:design:entity#synthetic"),
         parameter_range: cadmpeg_ir::scalar::DirectedParameterRange::new([0.25, 0.75])
             .expect("interval"),
@@ -1071,7 +1071,7 @@ fn zero_control_sweep_states_zero_twist_and_zero_taper() {
 #[test]
 fn recorded_loft_keeps_unread_slot_for_unreadable_section() {
     let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("inventor:design:sketch#synthetic");
-    let boundary = maps::BoundaryPiece {
+    let boundary = cadmpeg_ir::design::regions::TrimmedBoundaryUse {
         entity: mint::<cadmpeg_ir::design::ids::SketchEntityId>("inventor:design:entity#synthetic"),
         parameter_range: cadmpeg_ir::scalar::DirectedParameterRange::new([0.25, 0.75])
             .expect("interval"),

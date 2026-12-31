@@ -20,13 +20,13 @@ use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::segment::{self, loop_winding, PlanarSegment};
-use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::owners::BodyOwners;
 use cadmpeg_ir::topology::EdgeCarrier;
 
-use super::maps::{BoundaryPiece, ProfileRead, RegionRead};
+use super::maps::{ProfileRead, RegionRead};
 use super::{PmDcEntityStyleLink, PmDcKernelEntityLink};
+use cadmpeg_ir::design::regions::TrimmedBoundaryUse;
 
 mod islands;
 mod membership;
@@ -1285,12 +1285,8 @@ impl<'a> Piece<'a> {
         }
     }
 
-    fn read_piece(&self) -> Option<BoundaryPiece> {
-        Some(BoundaryPiece {
-            entity: self.entity.id.clone(),
-            parameter_range: DirectedParameterRange::new(self.range).ok()?,
-            reversed: self.reversed,
-        })
+    fn read_piece(&self) -> Option<TrimmedBoundaryUse> {
+        TrimmedBoundaryUse::try_new(self.entity.id.clone(), self.range, self.reversed)
     }
 
     fn point_at(&self, parameter: f64) -> Point2 {

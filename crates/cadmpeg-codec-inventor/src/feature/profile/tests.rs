@@ -3,11 +3,12 @@ use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::ids::mint;
 use std::collections::HashMap;
 
-use crate::feature::maps::{BoundaryPiece, ProfileRead, RegionRead};
+use crate::feature::maps::{ProfileRead, RegionRead};
 use crate::sketch::read::{CurveUse, PlaneFrame, ReadCurve, ReadEntity, ReadSketch};
 use cadmpeg_ir::attributes::AttributeValue;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::regions::TrimmedBoundaryUse;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::FinitePoint2;
@@ -807,7 +808,7 @@ fn a_ring_along_parts_of_curves_is_a_trimmed_region() {
         )
         .expect("resolved profile");
     let regions = regions_of(profile);
-    let boundary_use = |ordinal: u32, range: [f64; 2]| BoundaryPiece {
+    let boundary_use = |ordinal: u32, range: [f64; 2]| TrimmedBoundaryUse {
         entity: SketchEntityId::mint(format!("inventor:design:sketch-entity#segment-{ordinal}"))
             .expect("entity id"),
         parameter_range: DirectedParameterRange::new(range).expect("range"),
@@ -827,8 +828,8 @@ fn a_ring_along_parts_of_curves_is_a_trimmed_region() {
     );
 }
 
-fn boundary_use(ordinal: u32, range: [f64; 2], reversed: bool) -> BoundaryPiece {
-    BoundaryPiece {
+fn boundary_use(ordinal: u32, range: [f64; 2], reversed: bool) -> TrimmedBoundaryUse {
+    TrimmedBoundaryUse {
         entity: SketchEntityId::mint(format!("inventor:design:sketch-entity#segment-{ordinal}"))
             .expect("entity id"),
         parameter_range: DirectedParameterRange::new(range).expect("range"),
@@ -840,7 +841,7 @@ fn trimmed_boundary(
     sketch: &ReadSketch,
     entities: &[ReadEntity],
     edges: Vec<ProfileEdge>,
-) -> Vec<BoundaryPiece> {
+) -> Vec<TrimmedBoundaryUse> {
     let bodies = [ProfileBody {
         segment_token: cadmpeg_ir::identity_key!("segment"),
         record_ordinal: BODY_ORDINAL,

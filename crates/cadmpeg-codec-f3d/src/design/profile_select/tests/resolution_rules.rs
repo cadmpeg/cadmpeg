@@ -10,9 +10,7 @@ use crate::design::profile_select::{
     transition_inserted_profile_selection, transition_profile_selection, ExtrudeProfileResolution,
     ResolvedProfileSelection,
 };
-use crate::design::profiles::{
-    PlanarProfileRef, ProfileRef, SketchProfileBoundaryUse, SketchProfileRegion,
-};
+use crate::design::profiles::{PlanarProfileRef, ProfileRef, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
 use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCylinder, AsmHistoricalEdge,
@@ -24,6 +22,7 @@ use cadmpeg_f3d_native::records::topology::extrude_selection::{
     DesignExtrudeSelectionGroup, DesignExtrudeSelectionGroupWire, DesignExtrudeSelectionMember,
 };
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::regions::TrimmedBoundaryUse;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 pub(in crate::design::profile_select) fn extrude_group(
@@ -1384,7 +1383,7 @@ fn a_profile_of_sketch_curves_is_no_face_of_the_state_before() {
         panic!("one part: {regions:?}");
     };
     assert!(hole_boundaries.is_empty());
-    let bounds = |use_: &SketchProfileBoundaryUse, id| {
+    let bounds = |use_: &TrimmedBoundaryUse, id| {
         use_.entity == super::neutral_sketch_curve_id(&sketch_id, id, 0)
     };
     for (id, _) in left_part {

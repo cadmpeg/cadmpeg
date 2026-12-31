@@ -6,9 +6,8 @@
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
-use cadmpeg_ir::design::regions::TrimmedUse;
+use cadmpeg_ir::design::regions::TrimmedBoundaryUse;
 use cadmpeg_ir::ids::BodyId;
-use cadmpeg_ir::scalar::DirectedParameterRange;
 
 use super::ProjectionIndex;
 
@@ -159,31 +158,14 @@ fn form_wrappers(form: &BodyForm, group: Option<&str>) -> Option<(Vec<String>, S
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct BoundaryPiece {
-    pub(crate) entity: SketchEntityId,
-    pub(crate) parameter_range: DirectedParameterRange,
-    pub(crate) reversed: bool,
-}
-
-impl<'a> From<&'a BoundaryPiece> for TrimmedUse<'a> {
-    fn from(piece: &'a BoundaryPiece) -> Self {
-        Self {
-            entity: &piece.entity,
-            interval: piece.parameter_range.endpoints(),
-            reversed: piece.reversed,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum RegionRead {
     Loops {
         outer: Vec<SketchEntityId>,
         holes: Vec<Vec<SketchEntityId>>,
     },
     Trimmed {
-        outer: Vec<BoundaryPiece>,
-        holes: Vec<Vec<BoundaryPiece>>,
+        outer: Vec<TrimmedBoundaryUse>,
+        holes: Vec<Vec<TrimmedBoundaryUse>>,
     },
 }
 

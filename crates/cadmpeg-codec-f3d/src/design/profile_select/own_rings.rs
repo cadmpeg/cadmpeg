@@ -12,7 +12,7 @@ use super::{
 use crate::design::geometry::counted_incidence::named_pieces;
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::geometry::ProfileGeometryWork;
-use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
+use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::design::sketch_curves::CurveName;
 use crate::design::sketches::{Sketch, SketchEntity};
 use cadmpeg_core::CodecError;
@@ -24,6 +24,7 @@ use cadmpeg_f3d_native::records::topology::sketch_profile::{
     DesignSketchProfileOperand, DesignSketchProfileRegion,
 };
 use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::design::regions::TrimmedBoundaryUse;
 use cadmpeg_ir::scalar::DirectedParameterRange;
 use std::collections::{BTreeSet, HashSet};
 use std::ops::Deref;
@@ -456,8 +457,8 @@ pub(super) fn sole_region(
 }
 
 fn trimmed_region<'a>(
-    outer: &[SketchProfileBoundaryUse],
-    holes: impl Iterator<Item = &'a [SketchProfileBoundaryUse]>,
+    outer: &[TrimmedBoundaryUse],
+    holes: impl Iterator<Item = &'a [TrimmedBoundaryUse]>,
     sketch: &Sketch,
     entities: &[SketchEntity],
     tolerance: f64,
@@ -471,7 +472,7 @@ fn trimmed_region<'a>(
 
 /// The one use of the pieces of a ring that follow each other along one curve.
 /// `None` when pieces of one curve leave a gap, overlap or change direction.
-fn whole_curve(ring: &[SketchProfileBoundaryUse]) -> Option<Vec<SketchProfileBoundaryUse>> {
+fn whole_curve(ring: &[TrimmedBoundaryUse]) -> Option<Vec<TrimmedBoundaryUse>> {
     let first = ring.first()?;
     if ring.len() == 1 || ring.iter().any(|use_| use_.entity != first.entity) {
         return Some(ring.to_vec());
@@ -497,7 +498,7 @@ fn whole_curve(ring: &[SketchProfileBoundaryUse]) -> Option<Vec<SketchProfileBou
     } else {
         [low, high]
     };
-    Some(vec![SketchProfileBoundaryUse {
+    Some(vec![TrimmedBoundaryUse {
         parameter_range: DirectedParameterRange::new(ends).ok()?,
         ..first.clone()
     }])

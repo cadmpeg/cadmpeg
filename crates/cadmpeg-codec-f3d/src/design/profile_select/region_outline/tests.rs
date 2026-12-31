@@ -4,15 +4,15 @@ use super::*;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::scalar::DirectedParameterRange;
 
-fn edge(id: &str, range: [f64; 2], reversed: bool) -> SketchProfileBoundaryUse {
-    SketchProfileBoundaryUse {
+fn edge(id: &str, range: [f64; 2], reversed: bool) -> TrimmedBoundaryUse {
+    TrimmedBoundaryUse {
         entity: SketchEntityId::mint(format!("synthetic:test:edge#{id}")).unwrap(),
         parameter_range: DirectedParameterRange::new(range).unwrap(),
         reversed,
     }
 }
 
-fn region(edges: Vec<SketchProfileBoundaryUse>) -> SketchProfileRegion {
+fn region(edges: Vec<TrimmedBoundaryUse>) -> SketchProfileRegion {
     SketchProfileRegion::trimmed(edges, Vec::new()).unwrap()
 }
 

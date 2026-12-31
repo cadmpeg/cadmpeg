@@ -2,15 +2,14 @@
 
 use crate::design::extrusions::Extrusion;
 use crate::design::profile_select::unprofiled_curve_losses;
-use crate::design::profiles::{
-    PlanarProfileRef, ProfileRef, SketchProfileBoundaryUse, SketchProfileRegion,
-};
+use crate::design::profiles::{PlanarProfileRef, ProfileRef, SketchProfileRegion};
 use crate::design::sketches::{SketchEntity, SketchGeometry};
 use crate::design::test_support::empty_sketch;
 use crate::loss::F3dLossCode;
 use crate::test_support::extrusion::new_body;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::regions::TrimmedBoundaryUse;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::DirectedParameterRange;
 
@@ -22,8 +21,8 @@ fn line(sketch: &SketchId, id: &str) -> SketchEntity {
     )
 }
 
-fn boundary(entity: &SketchEntityId) -> SketchProfileBoundaryUse {
-    SketchProfileBoundaryUse {
+fn boundary(entity: &SketchEntityId) -> TrimmedBoundaryUse {
+    TrimmedBoundaryUse {
         entity: entity.clone(),
         parameter_range: DirectedParameterRange::new([0.0, 1.0]).unwrap(),
         reversed: false,
@@ -33,7 +32,7 @@ fn boundary(entity: &SketchEntityId) -> SketchProfileBoundaryUse {
 fn extrude_of_regions<'a>(
     scope: &'a DesignParameterScope,
     sketch: &SketchId,
-    outer: Vec<SketchProfileBoundaryUse>,
+    outer: Vec<TrimmedBoundaryUse>,
 ) -> Extrusion<'a> {
     let region = SketchProfileRegion::trimmed(outer, vec![]).unwrap();
     let profile = PlanarProfileRef::sketch_regions(sketch.clone(), vec![region]).unwrap();

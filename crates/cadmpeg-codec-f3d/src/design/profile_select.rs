@@ -4834,11 +4834,12 @@ pub(super) fn concentric_ring_regions(
     indices: &[u32],
     innermost_hole: Option<&ConcentricCircle<'_>>,
 ) -> Option<Vec<crate::design::profiles::SketchProfileRegion>> {
-    use crate::design::profiles::{SketchProfileBoundaryUse, SketchProfileRegion};
+    use crate::design::profiles::SketchProfileRegion;
+    use cadmpeg_ir::design::regions::TrimmedBoundaryUse;
     use cadmpeg_ir::scalar::DirectedParameterRange;
 
     let circle_use = |circle: &ConcentricCircle<'_>, reversed: bool| {
-        Some(SketchProfileBoundaryUse {
+        Some(TrimmedBoundaryUse {
             entity: circle.use_.entity.clone(),
             parameter_range: DirectedParameterRange::new([0.0, std::f64::consts::TAU]).ok()?,
             reversed,

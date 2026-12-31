@@ -11,9 +11,9 @@ use super::{
     PlaneSides, Sampled, Step,
 };
 use crate::design::geometry::{analytic_segment_intersections, ProfileGeometryWork};
-use crate::design::profiles::SketchProfileBoundaryUse;
 use crate::design::sketches::{Sketch, SketchEntity};
 use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
+use cadmpeg_ir::design::regions::TrimmedBoundaryUse;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 
@@ -248,7 +248,7 @@ fn loses_within(
 /// A piece of the boundary of a region.
 struct RegionPiece<'s> {
     region: usize,
-    usage: &'s SketchProfileBoundaryUse,
+    usage: &'s TrimmedBoundaryUse,
     /// `None` for a curve that is no line and no arc.
     piece: Option<PlanarSegment>,
 }

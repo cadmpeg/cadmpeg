@@ -6,10 +6,11 @@ use super::super::super::ScopedExtrudeProfileResolution;
 use super::super::stored_entry_losses;
 use super::{divided_rectangle, select_candidates, xy_sketch, TOLERANCE};
 use crate::design::geometry::ProfileGeometryWork;
-use crate::design::profiles::{SketchProfileBoundaryUse, SketchProfileRegion};
+use crate::design::profiles::SketchProfileRegion;
 use crate::design::sketches::{SketchEntity, SketchGeometry};
 use crate::loss::F3dLossCode;
 use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::design::regions::TrimmedBoundaryUse;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::Length;
@@ -30,8 +31,8 @@ fn circle(name: &str, radius: f64) -> SketchEntity {
     )
 }
 
-fn full_turn(entity: &SketchEntity, reversed: bool) -> SketchProfileBoundaryUse {
-    SketchProfileBoundaryUse {
+fn full_turn(entity: &SketchEntity, reversed: bool) -> TrimmedBoundaryUse {
+    TrimmedBoundaryUse {
         entity: entity.id().clone(),
         parameter_range: DirectedParameterRange::new([0.0, TAU]).unwrap(),
         reversed,

@@ -2,22 +2,22 @@
 
 use super::*;
 use crate::design::geometry::ProfileGeometryWork;
-use crate::design::profiles::SketchProfileBoundaryUse;
 use crate::design::sketches::SketchGeometry;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::regions::TrimmedBoundaryUse;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::DirectedParameterRange;
 use std::f64::consts::PI;
 
-fn edge(id: &str, range: [f64; 2], reversed: bool) -> SketchProfileBoundaryUse {
-    SketchProfileBoundaryUse {
+fn edge(id: &str, range: [f64; 2], reversed: bool) -> TrimmedBoundaryUse {
+    TrimmedBoundaryUse {
         entity: SketchEntityId::mint(format!("synthetic:test:edge#{id}")).unwrap(),
         parameter_range: DirectedParameterRange::new(range).unwrap(),
         reversed,
     }
 }
 
-fn region(edges: Vec<SketchProfileBoundaryUse>) -> SketchProfileRegion {
+fn region(edges: Vec<TrimmedBoundaryUse>) -> SketchProfileRegion {
     SketchProfileRegion::trimmed(edges, Vec::new()).unwrap()
 }
 

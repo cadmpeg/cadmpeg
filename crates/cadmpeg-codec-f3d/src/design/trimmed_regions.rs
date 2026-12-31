@@ -2,11 +2,11 @@
 //! Neutral regions of the trimmed boundaries that the profile binders find.
 
 use super::geometry::whole_curve_range;
-use super::profiles::SketchProfileBoundaryUse;
 use super::sketches::{SketchEntity, SketchGeometry};
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::regions::Arrangements;
+use cadmpeg_ir::design::regions::TrimmedBoundaryUse;
 use cadmpeg_ir::design::selection::{BoundaryUse, SketchRegion};
 use std::ops::Deref;
 
@@ -39,11 +39,11 @@ impl TrimmedRegions {
         &self,
         entities: &[SketchEntity],
         sketch: &SketchId,
-        outer: &[SketchProfileBoundaryUse],
+        outer: &[TrimmedBoundaryUse],
         holes: &[H],
     ) -> Option<SketchRegion>
     where
-        H: Deref<Target = [SketchProfileBoundaryUse]>,
+        H: Deref<Target = [TrimmedBoundaryUse]>,
     {
         [Some(&self.neutral), self.coarse.as_ref()]
             .into_iter()
@@ -61,14 +61,14 @@ impl TrimmedRegions {
 fn whole_ellipse_region<H>(
     entities: &[SketchEntity],
     sketch: &SketchId,
-    outer: &[SketchProfileBoundaryUse],
+    outer: &[TrimmedBoundaryUse],
     holes: &[H],
 ) -> Option<SketchRegion>
 where
-    H: Deref<Target = [SketchProfileBoundaryUse]>,
+    H: Deref<Target = [TrimmedBoundaryUse]>,
 {
     let mut names_ellipse = false;
-    let mut whole_ring = |ring: &[SketchProfileBoundaryUse]| {
+    let mut whole_ring = |ring: &[TrimmedBoundaryUse]| {
         ring.iter()
             .map(|usage| {
                 let entity = entities

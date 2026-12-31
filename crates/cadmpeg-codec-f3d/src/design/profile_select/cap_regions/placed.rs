@@ -26,8 +26,9 @@ use super::{
 use crate::design::extrude_travel::ExtrudeTravel;
 use crate::design::geometry::{signed_polygon_area, ProfileGeometryWork};
 use crate::design::profile_select::ScopedExtrudeProfileResolution;
-use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
+use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::design::sketches::Sketch;
+use cadmpeg_ir::design::regions::TrimmedBoundaryUse;
 
 struct Curve<'a> {
     id: &'a SketchEntityId,
@@ -241,7 +242,7 @@ fn uses_along(
     named: &HashSet<SketchEntityId>,
     tolerance: f64,
     work: &ProfileGeometryWork,
-) -> Option<Vec<SketchProfileBoundaryUse>> {
+) -> Option<Vec<TrimmedBoundaryUse>> {
     let length = edge.length();
     if length <= tolerance || !work.charge_walks(Some(curves.len())) {
         return None;
@@ -269,7 +270,7 @@ fn uses_along(
             })?;
         let to = run.span[1].min(length);
         let [first, last] = [at.max(run.span[0]), to].map(|along| run.parameter(along));
-        uses.push(SketchProfileBoundaryUse {
+        uses.push(TrimmedBoundaryUse {
             entity: run.id.clone(),
             parameter_range: DirectedParameterRange::new([first.min(last), first.max(last)])
                 .ok()?,

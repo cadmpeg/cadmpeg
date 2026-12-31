@@ -640,7 +640,7 @@ fn one_region_curves(regions: &[SketchProfileRegion]) -> (Vec<String>, Vec<Vec<S
     else {
         panic!("one trimmed region");
     };
-    let curves = |uses: &[crate::design::profiles::SketchProfileBoundaryUse]| {
+    let curves = |uses: &[cadmpeg_ir::design::regions::TrimmedBoundaryUse]| {
         let mut curves = uses
             .iter()
             .map(|use_| use_.entity.as_str().to_owned())

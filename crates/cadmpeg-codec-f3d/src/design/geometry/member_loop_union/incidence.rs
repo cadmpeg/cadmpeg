@@ -10,9 +10,9 @@ use super::super::{
     ArrangementCurveKind, CodecError, DecodeContext, Point2, ProfileGeometryWork,
 };
 use crate::design::geometry::profile_notes::ProfileNotes;
-use crate::design::profiles::SketchProfileBoundaryUse;
 use crate::design::sketches::{SketchEntity, SketchEntityUse, SketchGeometry};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::regions::TrimmedBoundaryUse;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::numeric::planar::same_circle;
 use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
@@ -34,7 +34,7 @@ pub(super) enum BoundaryMatch {
 pub(super) fn validate(
     entities: &[SketchEntity],
     members: &[(SketchEntityUse, [u32; 2])],
-    boundary: &[SketchProfileBoundaryUse],
+    boundary: &[TrimmedBoundaryUse],
     tolerance: f64,
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,

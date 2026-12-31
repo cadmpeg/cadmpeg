@@ -4,7 +4,7 @@
 use super::ring_before_cap::{line, SketchPoint};
 use super::*;
 use crate::design::extrude_travel::TravelSides;
-use crate::design::profiles::{PlanarProfileRef, ProfileRef, SketchProfileBoundaryUse};
+use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::loss::F3dLossCode;
 use crate::test_support::extrusion::distance;
 use crate::test_support::history::{linked_state, plane_faces, PlaneFace};
@@ -13,6 +13,7 @@ use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignOccurrenceP
 use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
+use cadmpeg_ir::design::regions::TrimmedBoundaryUse;
 
 type Segment = (u64, SketchPoint, SketchPoint);
 
@@ -168,7 +169,7 @@ fn bind_with(work: &ProfileGeometryWork, case: Case) -> Bound {
     }
 }
 
-fn names(uses: &[SketchProfileBoundaryUse]) -> Vec<String> {
+fn names(uses: &[TrimmedBoundaryUse]) -> Vec<String> {
     let mut names = uses
         .iter()
         .map(|use_| use_.entity.as_str().to_owned())
@@ -189,7 +190,7 @@ fn curve_names(ids: &[u64]) -> Vec<String> {
 
 /// Twice the area that the uses enclose, positive when they run
 /// counterclockwise.
-fn doubled_area(uses: &[SketchProfileBoundaryUse], segments: &[Segment]) -> f64 {
+fn doubled_area(uses: &[TrimmedBoundaryUse], segments: &[Segment]) -> f64 {
     let sketch = neutral_sketch_id(&placement());
     let starts = uses
         .iter()

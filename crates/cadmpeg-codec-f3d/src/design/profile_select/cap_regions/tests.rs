@@ -5,9 +5,9 @@ use crate::design::test_support::empty_sketch;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use std::f64::consts::TAU;
 
-use crate::design::profiles::SketchProfileBoundaryUse;
 use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::regions::TrimmedBoundaryUse;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::encloses;
 use cadmpeg_ir::scalar::{DirectedParameterRange, Length, PositiveLength};
@@ -443,8 +443,8 @@ fn circle(id: &str, center: (f64, f64), radius: f64) -> SketchEntity {
     )
 }
 
-fn boundary_use(entity: &SketchEntity, range: [f64; 2]) -> SketchProfileBoundaryUse {
-    SketchProfileBoundaryUse {
+fn boundary_use(entity: &SketchEntity, range: [f64; 2]) -> TrimmedBoundaryUse {
+    TrimmedBoundaryUse {
         entity: entity.id().clone(),
         parameter_range: DirectedParameterRange::new(range).unwrap(),
         reversed: false,
@@ -1326,7 +1326,7 @@ fn halves_agree_with_the_square(range: [f64; 2], opposite: bool) -> bool {
         line("left", (0.0, 1.0), (0.0, 0.0)),
         line("middle", (0.5, 0.0), (0.5, 1.0)),
     ];
-    let use_ = |index: usize, range, reversed| SketchProfileBoundaryUse {
+    let use_ = |index: usize, range, reversed| TrimmedBoundaryUse {
         reversed,
         ..boundary_use(&entities[index], range)
     };
@@ -1816,12 +1816,12 @@ fn adjacent_arc_regions_with_one_ulp_range_difference_cancel_their_shared_piece(
     );
     let mut right = region(&[shared, chord], &[[0.0, shifted_end], [0.0, 1.0]]);
     right.boundary[0].reversed = true;
-    left.boundary[0] = SketchProfileBoundaryUse {
+    left.boundary[0] = TrimmedBoundaryUse {
         entity: entities[0].id().clone(),
         parameter_range: DirectedParameterRange::new([0.0, std::f64::consts::FRAC_PI_2]).unwrap(),
         reversed: false,
     };
-    right.boundary[0] = SketchProfileBoundaryUse {
+    right.boundary[0] = TrimmedBoundaryUse {
         entity: entities[0].id().clone(),
         parameter_range: DirectedParameterRange::new([0.0, shifted_end]).unwrap(),
         reversed: true,

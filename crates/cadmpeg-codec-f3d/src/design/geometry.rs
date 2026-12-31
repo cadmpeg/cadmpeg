@@ -718,12 +718,12 @@ impl ProfileGeometryWork {
         &self,
         sketch: &crate::design::sketches::Sketch,
         entities: &[crate::design::sketches::SketchEntity],
-        outer: &[crate::design::profiles::SketchProfileBoundaryUse],
+        outer: &[cadmpeg_ir::design::regions::TrimmedBoundaryUse],
         holes: &[H],
         tolerance: f64,
     ) -> Option<cadmpeg_ir::design::selection::SketchRegion>
     where
-        H: std::ops::Deref<Target = [crate::design::profiles::SketchProfileBoundaryUse]>,
+        H: std::ops::Deref<Target = [cadmpeg_ir::design::regions::TrimmedBoundaryUse]>,
     {
         let shared = self.shared_arrangements.borrow().clone();
         let shared = shared
@@ -1224,7 +1224,7 @@ impl ProfileGeometryWork {
 #[derive(Clone)]
 struct SketchArrangementEdge {
     nodes: [usize; 2],
-    boundary: crate::design::profiles::SketchProfileBoundaryUse,
+    boundary: cadmpeg_ir::design::regions::TrimmedBoundaryUse,
     entity: usize,
     polyline: Vec<Point2>,
     coincident: Vec<crate::design::sketches::SketchEntityUse>,
@@ -1285,7 +1285,7 @@ impl ArrangementFragment {
 
 #[derive(Clone)]
 struct ArrangementRing {
-    boundary: Vec<crate::design::profiles::SketchProfileBoundaryUse>,
+    boundary: Vec<cadmpeg_ir::design::regions::TrimmedBoundaryUse>,
     fragments: Vec<ArrangementFragment>,
 }
 
@@ -2979,11 +2979,11 @@ fn sketch_arrangement_faces(
 
 #[derive(Clone)]
 pub(super) struct AtomicSketchRegion {
-    pub(super) boundary: Vec<crate::design::profiles::SketchProfileBoundaryUse>,
+    pub(super) boundary: Vec<cadmpeg_ir::design::regions::TrimmedBoundaryUse>,
     pub(super) polyline: Vec<Point2>,
     /// The outlines directly inside, each in hole direction. `None` when one
     /// is not read.
-    pub(super) holes: Option<Vec<Vec<crate::design::profiles::SketchProfileBoundaryUse>>>,
+    pub(super) holes: Option<Vec<Vec<cadmpeg_ir::design::regions::TrimmedBoundaryUse>>>,
     pub(super) island_absence_assumed: bool,
 }
 
@@ -3680,11 +3680,11 @@ fn sketch_arrangement_faces_with_nodes(
     mut nodes: PointGrid<Point2, 2>,
     mode: ArrangementMode,
 ) -> Result<Option<Vec<SketchArrangementFace>>, CodecError> {
-    use crate::design::profiles::SketchProfileBoundaryUse;
+    use cadmpeg_ir::design::regions::TrimmedBoundaryUse;
 
     let intersection_count = nodes.points().len();
     let mut endpoint_nodes = Vec::new();
-    let mut pending = Vec::<(SketchProfileBoundaryUse, usize)>::new();
+    let mut pending = Vec::<(TrimmedBoundaryUse, usize)>::new();
     let mut circles = Vec::new();
     let mut closed_nurbs = Vec::new();
     let mut candidate_uses = Vec::new();
@@ -3755,7 +3755,7 @@ fn sketch_arrangement_faces_with_nodes(
         }
         let id = entity.id().clone();
         pending.push((
-            SketchProfileBoundaryUse {
+            TrimmedBoundaryUse {
                 entity: id,
                 parameter_range: geometric!(
                     cadmpeg_ir::scalar::DirectedParameterRange::new(range).ok()
@@ -3804,7 +3804,7 @@ fn sketch_arrangement_faces_with_nodes(
             let range = [start, end];
             let id = use_.entity.clone();
             pending.push((
-                SketchProfileBoundaryUse {
+                TrimmedBoundaryUse {
                     entity: id,
                     parameter_range: geometric!(cadmpeg_ir::scalar::DirectedParameterRange::new(
                         range
@@ -3870,7 +3870,7 @@ fn sketch_arrangement_faces_with_nodes(
                 ctx,
             )?);
             split_pending.push((
-                SketchProfileBoundaryUse {
+                TrimmedBoundaryUse {
                     entity: id,
                     parameter_range,
                     reversed: boundary.reversed,
@@ -5638,7 +5638,7 @@ pub(super) fn sketch_geometry_point(
 
 fn point_on_profile_boundary_use(
     point: Point2,
-    use_: &crate::design::profiles::SketchProfileBoundaryUse,
+    use_: &cadmpeg_ir::design::regions::TrimmedBoundaryUse,
     entity: &crate::design::sketches::SketchEntity,
     tolerance: f64,
 ) -> bool {
@@ -5655,7 +5655,7 @@ fn point_on_profile_boundary_use(
 }
 
 fn boundary_use_entity<'a>(
-    use_: &crate::design::profiles::SketchProfileBoundaryUse,
+    use_: &cadmpeg_ir::design::regions::TrimmedBoundaryUse,
     entities: &'a [crate::design::sketches::SketchEntity],
     work: Option<&ProfileGeometryWork>,
 ) -> Option<&'a crate::design::sketches::SketchEntity> {
@@ -5668,7 +5668,7 @@ fn boundary_use_entity<'a>(
 /// `count + 1` points of a boundary use in the direction of its parameter.
 /// `work` holds the index of `entities`.
 pub(super) fn boundary_use_samples(
-    use_: &crate::design::profiles::SketchProfileBoundaryUse,
+    use_: &cadmpeg_ir::design::regions::TrimmedBoundaryUse,
     entities: &[crate::design::sketches::SketchEntity],
     work: Option<&ProfileGeometryWork>,
     count: u32,
@@ -5691,7 +5691,7 @@ pub(super) fn boundary_use_samples(
 /// The line or arc of a boundary use in the direction of its parameter.
 /// `work` holds the index of `entities`.
 pub(super) fn boundary_use_carrier(
-    use_: &crate::design::profiles::SketchProfileBoundaryUse,
+    use_: &cadmpeg_ir::design::regions::TrimmedBoundaryUse,
     entities: &[crate::design::sketches::SketchEntity],
     work: Option<&ProfileGeometryWork>,
 ) -> Option<PlanarSegment> {
@@ -5701,7 +5701,7 @@ pub(super) fn boundary_use_carrier(
 
 pub(super) fn curve_overlaps_boundary_use(
     curve: &crate::design::sketches::SketchEntity,
-    use_: &crate::design::profiles::SketchProfileBoundaryUse,
+    use_: &cadmpeg_ir::design::regions::TrimmedBoundaryUse,
     entities: &[crate::design::sketches::SketchEntity],
     tolerance: f64,
     work: Option<&ProfileGeometryWork>,

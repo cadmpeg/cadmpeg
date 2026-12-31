@@ -7,9 +7,8 @@ use std::ops::{Deref, DerefMut};
 
 use cadmpeg_f3d_native::records::feature::swept_selection::DesignSpatialProfilePiece;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
-use cadmpeg_ir::design::regions::TrimmedUse;
+use cadmpeg_ir::design::regions::TrimmedBoundaryUse;
 use cadmpeg_ir::ids::FaceId;
-use cadmpeg_ir::scalar::DirectedParameterRange;
 
 use crate::design::sketches::{Sketch, SketchEntityUse};
 
@@ -78,71 +77,14 @@ impl<'a, T> IntoIterator for &'a NonEmpty<T> {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct SketchProfileBoundaryUse {
-    pub(crate) entity: SketchEntityId,
-    pub(crate) parameter_range: DirectedParameterRange,
-    pub(crate) reversed: bool,
-}
-
-// DirectedParameterRange admits only finite endpoints; signed zeros compare equal.
-impl Eq for SketchProfileBoundaryUse {}
-
-impl SketchProfileBoundaryUse {
-    pub(crate) fn interval_key(&self) -> (&SketchEntityId, [u64; 2]) {
-        (
-            &self.entity,
-            self.parameter_range
-                .endpoints()
-                .map(|x| if x == 0.0 { 0 } else { x.to_bits() }),
-        )
-    }
-
-    /// The piece of the curve, the same for both directions of a use.
-    pub(crate) fn sorted_interval_key(&self) -> (&SketchEntityId, [u64; 2]) {
-        let (entity, [start, end]) = self.interval_key();
-        let descends = self.descends();
-        (entity, if descends { [end, start] } else { [start, end] })
-    }
-
-    pub(crate) fn descends(&self) -> bool {
-        let [start, end] = self.parameter_range.endpoints();
-        end < start
-    }
-
-    /// Whether the use runs against the ascending parameter. The parameters
-    /// descend along an arc that runs clockwise.
-    pub(crate) fn runs_backward(&self) -> bool {
-        self.reversed != self.descends()
-    }
-}
-
-impl Hash for SketchProfileBoundaryUse {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.interval_key().hash(state);
-        self.reversed.hash(state);
-    }
-}
-
-impl<'a> From<&'a SketchProfileBoundaryUse> for TrimmedUse<'a> {
-    fn from(usage: &'a SketchProfileBoundaryUse) -> Self {
-        let [start, end] = usage.parameter_range.endpoints();
-        Self {
-            entity: &usage.entity,
-            interval: [start, end],
-            reversed: usage.runs_backward(),
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum SketchProfileRegion {
     Loops {
         loops: SketchProfileLoops,
     },
     Trimmed {
-        outer_boundary: NonEmpty<SketchProfileBoundaryUse>,
-        hole_boundaries: Vec<NonEmpty<SketchProfileBoundaryUse>>,
+        outer_boundary: NonEmpty<TrimmedBoundaryUse>,
+        hole_boundaries: Vec<NonEmpty<TrimmedBoundaryUse>>,
     },
 }
 
@@ -191,7 +133,7 @@ impl SketchProfileLoops {
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum RegionRing<'a> {
     Loop(&'a [SketchEntityUse]),
-    Trimmed(&'a [SketchProfileBoundaryUse]),
+    Trimmed(&'a [TrimmedBoundaryUse]),
 }
 
 impl<'a> RegionRing<'a> {
@@ -214,8 +156,8 @@ impl SketchProfileRegion {
     }
 
     pub(crate) fn trimmed(
-        outer: Vec<SketchProfileBoundaryUse>,
-        holes: Vec<Vec<SketchProfileBoundaryUse>>,
+        outer: Vec<TrimmedBoundaryUse>,
+        holes: Vec<Vec<TrimmedBoundaryUse>>,
     ) -> Result<Self, &'static str> {
         Ok(Self::Trimmed {
             outer_boundary: outer.try_into()?,
@@ -256,7 +198,7 @@ impl SketchProfileRegion {
         Some(rings.map(|ring| ring.curves().collect()))
     }
 
-    pub(crate) fn trimmed_uses(&self) -> impl Iterator<Item = &SketchProfileBoundaryUse> {
+    pub(crate) fn trimmed_uses(&self) -> impl Iterator<Item = &TrimmedBoundaryUse> {
         let (outer, holes) = match self {
             Self::Trimmed {
                 outer_boundary,
