@@ -298,6 +298,28 @@ fn two_sections_of_one_component_are_left_out() {
 }
 
 #[test]
+fn a_component_that_names_a_section_in_another_form_is_left_out() {
+    let sections = [(FIRST, partition(&triangle_body()))];
+    for elements in [
+        vec![element("Pin-4@Default", &[FIRST, "Config-0_Other"])],
+        vec![
+            element("Pin-4@Default", &[FIRST]),
+            element("Pin-4@Default", &["Config-0_Other"]),
+        ],
+    ] {
+        assert_left_out(&decode(&two_pins(&elements), &sections));
+    }
+    // The other instance is not concerned.
+    let elements = [
+        element("Pin-4@Default", &[FIRST]),
+        element("Pin-7@Default", &["Config-0_Other"]),
+    ];
+    let decoded = decode(&two_pins(&elements), &sections);
+    assert_eq!(stated(&decoded), [(path(&["4"]), body_ids(&decoded))]);
+    assert_eq!(body_ids(&decoded).len(), 1);
+}
+
+#[test]
 fn sections_that_share_a_name_are_left_out_where_their_contents_differ() {
     let tree = two_pins(&[element("Pin-4@Default", &[FIRST])]);
     let same = decode(
@@ -463,4 +485,16 @@ fn the_manifest_tells_which_configuration_is_active() {
     ));
     // Without the manifest, the list names two configurations.
     assert_left_out(&decode(&tree, &sections));
+}
+
+#[test]
+fn a_mate_list_does_not_tell_which_configuration_the_components_name() {
+    let tree = two_pins(&[element("Pin-4@Default", &[OTHER_CONFIGURATION])]);
+    let decoded = decode_beside(
+        &tree,
+        &[(OTHER_CONFIGURATION, partition(&triangle_body()))],
+        &[("Contents/Config-0-MatesList", b"moMateGroup_c".to_vec())],
+    );
+    assert_eq!(stated(&decoded), [(path(&["4"]), body_ids(&decoded))]);
+    assert_eq!(body_ids(&decoded).len(), 1);
 }

@@ -27,6 +27,8 @@ pub(super) struct UserComponent {
     /// path does not read.
     path: Option<InstancePath>,
     sections: BTreeSet<ComponentBodyKey>,
+    /// Whether the component names a section in a form that is not read.
+    names_unread: bool,
 }
 
 /// A placed part that shows the bodies of one section.
@@ -51,17 +53,22 @@ pub(super) fn user_components(
     let mut components = Vec::new();
     for element in elements {
         ctx.charge_entities(1, "read SolidWorks component body reference")?;
-        let sections = element
-            .attribute("swBodyStreamNames")
-            .and_then(bracketed)
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(component_body_key)
-            .collect::<BTreeSet<_>>();
-        if !sections.is_empty() {
+        let names = bracketed(element.attribute("swBodyStreamNames").unwrap_or_default());
+        let mut names_unread = names.is_none();
+        let mut sections = BTreeSet::new();
+        for name in names.unwrap_or_default() {
+            match component_body_key(name) {
+                Some(key) => {
+                    sections.insert(key);
+                }
+                None => names_unread = true,
+            }
+        }
+        if names_unread || !sections.is_empty() {
             components.push(UserComponent {
                 path: element.attribute("swReference").and_then(instance_path),
                 sections,
+                names_unread,
             });
         }
     }
@@ -203,12 +210,16 @@ impl<'a> Sections<'a> {
         let instances = Instances::of(projection);
         let mut claims = BTreeMap::<ComponentBodyKey, Vec<Option<Vec<usize>>>>::new();
         let mut held = BTreeMap::<Vec<usize>, BTreeSet<ComponentBodyKey>>::new();
+        let mut unread = BTreeSet::<Vec<usize>>::new();
         for component in &components {
             let steps = component
                 .path
                 .as_deref()
                 .and_then(|path| instances.resolve(path))
                 .filter(|steps| places_part(projection, steps));
+            if component.names_unread {
+                unread.extend(steps.clone());
+            }
             for key in &component.sections {
                 if active != Some(key.configuration) {
                     continue;
@@ -247,7 +258,10 @@ impl<'a> Sections<'a> {
             match claims.remove(&key).as_deref() {
                 None | Some([]) => count(&mut unjoined.undecided, sections),
                 Some([None]) => count(&mut unjoined.unresolved, sections),
-                Some([Some(steps)]) if held.get(steps).is_some_and(|keys| keys.len() == 1) => {
+                Some([Some(steps)])
+                    if !unread.contains(steps)
+                        && held.get(steps).is_some_and(|keys| keys.len() == 1) =>
+                {
                     joined.insert(steps.clone(), stored.site);
                 }
                 Some(_) => count(&mut unjoined.shared, sections),

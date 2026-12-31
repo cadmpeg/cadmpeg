@@ -5224,7 +5224,7 @@ The bodies of a section are in the coordinates of the part. `swBodyXform` repeat
 The decoder follows the instance names of `swReference` from the root model, one instance name for each step, and does not compare the names after `@`. The bodies of the section are `instance_bodies` of the root definition at that path (CADIR §8.1), and are not in `bodies` of a definition. The decoder joins a section only when all of these conditions hold:
 
 - `<n>` is the active configuration. When the document does not state the active configuration (§3.3), it is the one configuration of the stored sections that the list names.
-- One element names the section, and it is the only section of that configuration that the elements of the component name. A section that is left out for another reason counts too, and so does one that the document does not hold, so that a component does not show a part of its changed solids.
+- One element names the section, and it is the only section of that configuration that the elements of the component name. A section that is left out for another reason counts too, and so do one that the document does not hold and a name that has another form, so that a component does not show a part of its changed solids.
 - Each step of the path leads to one placed instance, and the last one places a part. A component whose document is a `.sldasm` file is not a part, also where the component tree does not list its components.
 - No other section has the same name and other contents.
 - The section gives a body.

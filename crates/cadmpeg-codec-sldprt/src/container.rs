@@ -1890,7 +1890,7 @@ pub(crate) fn select_active_parasolid_site<'a>(
 }
 
 fn is_admissible_body_section(name: &str) -> bool {
-    is_admissible_body_section_for(name, false)
+    is_admissible_body_section_for(name, false) && component_body_section(name).is_none()
 }
 
 pub(crate) fn is_admissible_body_section_for(name: &str, allow_deltas: bool) -> bool {
@@ -1899,7 +1899,6 @@ pub(crate) fn is_admissible_body_section_for(name: &str, allow_deltas: bool) -> 
         && !contains_ascii_case_insensitive(name, "resolvedfeatures")
         && !is_stock_bodies_section(name)
         && virtual_component_key(name).is_none()
-        && component_body_section(name).is_none()
 }
 
 #[derive(Clone, Copy)]

@@ -281,7 +281,6 @@ impl AssemblyProjection {
         };
         let assembly = self.definitions.remove(index);
         root.occurrences.extend(assembly.occurrences);
-        root.instance_bodies.extend(assembly.instance_bodies);
         if root.source_name.is_none() {
             root.source_name = assembly.source_name;
         }
@@ -289,7 +288,6 @@ impl AssemblyProjection {
             .definitions
             .iter()
             .flat_map(|definition| &definition.bodies)
-            .chain(root.instance_bodies.iter().flat_map(|shown| &shown.bodies))
             .collect::<BTreeSet<_>>();
         root.bodies.retain(|body| !held.contains(body));
     }
@@ -776,10 +774,7 @@ pub(crate) fn read(
     projection.flexible_parts = flexible_parts;
     projection.carries_parasolid = carries_parasolid;
     projection.keeps_design = keeps_design;
-    changed_sections.resolve(
-        active.and_then(|index| usize::try_from(index).ok()),
-        &mut projection,
-    );
+    changed_sections.resolve(active_configuration_index(scan), &mut projection);
     if ctx.wants(Product::ModelingHistory) {
         let listed = listed_mirrors(ctx, keywords, &mut projection.losses)?;
         projection.state_listed_mirrors(
