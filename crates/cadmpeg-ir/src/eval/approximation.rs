@@ -1010,7 +1010,6 @@ fn fit_surface(
         point.map(crate::scalar::FinitePoint3::get)
     };
     let missed_trims = missed_trims(
-        ir,
         index,
         edges,
         faces.get(owner),
@@ -1918,7 +1917,6 @@ fn keep_refusal<T, R>(
 /// The (face, pcurve) of each stated trim on `faces` that misses its edge.
 /// `None` where a face cannot be read, or where a trim misses and none meets.
 fn missed_trims(
-    ir: &CadIr,
     index: &ModelIndex<'_>,
     edges: &CurveEdges<'_>,
     faces: &[&Face],
@@ -1934,6 +1932,7 @@ fn missed_trims(
             && uv.v >= ranges[1][0] - slack[1]
             && uv.v <= ranges[1][1] + slack[1]
     };
+    let ir = index.ir();
     let vertex = |id: &str| {
         let vertex = index.vertices(id, StandardIndex)?;
         let point = index.points(vertex.point.as_str(), StandardIndex)?;

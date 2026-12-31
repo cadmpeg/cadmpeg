@@ -253,7 +253,7 @@ fn check_mirror(
         ) else {
             continue;
         };
-        if !within.agree(*transform, placement) {
+        if !within.agree(transform, placement) {
             warning(
                 findings,
                 holder,

@@ -36,7 +36,6 @@ fn trims_meet_vertices(
     evaluate: &mut Evaluate<'_>,
 ) -> bool {
     missed_trims(
-        ir,
         index,
         &CurveEdges {
             edges: &ir.geometry.edges,
