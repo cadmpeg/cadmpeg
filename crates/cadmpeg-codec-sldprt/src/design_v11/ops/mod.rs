@@ -481,9 +481,10 @@ impl Out {
         ));
         notes.extend(SldprtLossCode::DesignSweepLawAssumed.notes_about(
             &self.sweep_laws,
-            "the options of the sweep refer to no curve but the path, and no field that states the \
-             law of the section is known; the section is taken to follow the path without a twist, \
-             as in each sweep whose solid shows its law",
+            "the options of the sweep refer to no curve but the path and do not have the form that \
+             holds a twist, and no other field that states the law of the section is known; the \
+             section is taken to follow the path without a twist, as in each sweep whose solid \
+             shows its law",
         ));
         notes.extend(SldprtLossCode::FeatureSweepMergeAssumed.notes_about(
             &self.sweep_merges,

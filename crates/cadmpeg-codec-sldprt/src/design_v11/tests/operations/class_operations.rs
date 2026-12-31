@@ -752,7 +752,11 @@ fn the_options_of_a_sweep_state_its_wall_its_circle_and_its_law() {
             name: "Sweep1".to_owned(),
             section: None,
             path,
-            options: options.map(|(diameter_m, thin)| WalkedSweepOptions { thin, diameter_m }),
+            options: options.map(|(diameter_m, thin)| WalkedSweepOptions {
+                thin,
+                diameter_m,
+                ..WalkedSweepOptions::default()
+            }),
             curve,
         };
         walk_of(&mut exact, &native.feature_input_lanes[0].id).sweeps = vec![sweep];
