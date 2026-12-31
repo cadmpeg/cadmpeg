@@ -23,7 +23,7 @@ use cadmpeg_ir::eval::{
 };
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::index::ModelIndex;
-use cadmpeg_ir::math::interpolate;
+use cadmpeg_ir::scalar::interpolate;
 use cadmpeg_ir::topology::{BodyKind, Coedge, Edge, PcurveUse};
 use cadmpeg_ir::CadIr;
 use cadmpeg_lower::use_intervals::finite_domain;
