@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::nested_override::NestedOverride;
-use cadmpeg_ir::design::selection::{OccurrencePath, PathStep};
+use cadmpeg_ir::design::selection::OccurrencePath;
 
 use crate::declaration::declaration_at;
 use crate::framed_string::read_framed_string;
@@ -495,14 +495,12 @@ impl NestedVisibility {
             if own == visible {
                 continue;
             }
-            let path = OccurrencePath(
-                steps
-                    .iter()
-                    .skip(1)
-                    .filter_map(|step| projection.occurrences.get(*step))
-                    .map(|occurrence| PathStep::from(occurrence.id.clone()))
-                    .collect(),
-            );
+            let path = steps
+                .iter()
+                .skip(1)
+                .filter_map(|step| projection.occurrences.get(*step))
+                .map(|occurrence| occurrence.id.clone())
+                .collect::<OccurrencePath>();
             if let Some(outer) = projection.occurrences.get_mut(*first) {
                 outer.overrides.push(NestedOverride {
                     visible: Some(visible),

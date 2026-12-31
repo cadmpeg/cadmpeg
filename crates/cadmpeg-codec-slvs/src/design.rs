@@ -256,7 +256,7 @@ pub(crate) fn lower_design(
             }
             GROUP_EXTRUDE => {
                 if let Some(sketch_id) = group.op_a.and_then(|op| group_to_sketch.get(&op)) {
-                    let profile = pick_sketch(sketch_id.clone())?;
+                    let profile = pick_sketch(sketch_id.clone());
                     let op = Extrude::new(profile, SolidOutput::new());
                     ir.design.features.push(Feature {
                         name: group.name.clone(),
@@ -289,7 +289,7 @@ pub(crate) fn lower_design(
             }
             GROUP_LATHE => {
                 if let Some(sketch_id) = group.op_a.and_then(|op| group_to_sketch.get(&op)) {
-                    let profile = pick_sketch(sketch_id.clone())?;
+                    let profile = pick_sketch(sketch_id.clone());
                     let op = Revolve::new(profile, SolidOutput::new());
                     ir.design.features.push(Feature {
                         name: group.name.clone(),
@@ -548,9 +548,9 @@ fn bump(value: usize, label: &str) -> Result<usize, CodecError> {
         .ok_or_else(|| CodecError::Malformed(format!("{label} overflow")))
 }
 
-fn pick_sketch<O: MemberOrder>(sketch: SketchId) -> Result<Selection<O>, CodecError> {
+fn pick_sketch<O: MemberOrder>(sketch: SketchId) -> Selection<O> {
     let members = Members::one(Picked::new(PickTarget::Sketch(sketch)));
-    Ok(Selection::new(Anchor::Input, Picks::Named(members)))
+    Selection::new(Anchor::Input, Picks::Named(members))
 }
 
 fn resolve_workplane_frame(parsed: &ParsedSlvs, wp_handle: u32) -> Option<FrameBasis> {

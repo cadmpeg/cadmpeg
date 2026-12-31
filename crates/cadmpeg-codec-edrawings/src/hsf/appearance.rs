@@ -615,7 +615,7 @@ impl<'a> AppearanceContext<'a> {
                 .filter(|(rgb, tr)| rgb.is_some() || tr.is_some());
             if display_state.is_none()
                 && node_app.is_none_or(|a| !a.has_override_input())
-                && node_xml.is_none_or(|x| *x == Default::default())
+                && node_xml.is_none_or(|x| *x == XmlMaterial::default())
             {
                 continue;
             }

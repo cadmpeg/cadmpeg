@@ -49,7 +49,7 @@ fn assert_at(poses: &StatePoses, position: usize, expected: &[(&[&str], f64)]) {
     let found = poses.at(position);
     assert_eq!(found.len(), expected.len(), "after {position}: {found:?}");
     for (names, x) in expected {
-        let pose = found[&path(&instance(names))];
+        let pose = found[&instance(names).into_iter().collect()];
         assert!(agree(pose, shifted(*x)), "{names:?} after {position}");
     }
 }

@@ -635,13 +635,13 @@ fn axis(
 }
 
 fn datum_pick(record: &str) -> Option<InputReference> {
-    pick(
+    Some(pick(
         PickTarget::Datum {
             feature: neutral_feature_id(record).ok()?,
             part: None,
         },
         None,
-    )
+    ))
 }
 
 /// The `Native` pick of a legacy face alias, named by its type identity and
@@ -655,20 +655,19 @@ fn face_pick(face: Option<&PlaneFace>) -> InputReference {
                 value: NativeNameValue::Integers(vec![i64::from(identity), i64::from(owner)]),
             }),
         ),
-        Some(PlaneFace::Components(_)) | None => None,
+        Some(PlaneFace::Components(_)) | None => unread(),
     }
-    .unwrap_or_else(unread)
 }
 
-fn pick(target: PickTarget, native: Option<NativeName>) -> Option<InputReference> {
+fn pick(target: PickTarget, native: Option<NativeName>) -> InputReference {
     let pick = Picked {
         native,
         ..Picked::new(target)
     };
-    Some(InputReference::Picks(Selection::new(
+    InputReference::Picks(Selection::new(
         Anchor::Input,
         Picks::Named(Members::one(pick)),
-    )))
+    ))
 }
 
 fn unread() -> InputReference {

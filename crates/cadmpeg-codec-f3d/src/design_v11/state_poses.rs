@@ -24,7 +24,7 @@ use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::{EvaluationId, FeatureId};
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
-use cadmpeg_ir::design::selection::{OccurrencePath, PathStep};
+use cadmpeg_ir::design::selection::OccurrencePath;
 use cadmpeg_ir::design::state_chain::ArenaChains;
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::report::loss::LossNote;
@@ -400,7 +400,7 @@ impl StatePoses {
                         .compose(world)
                         .ok()?,
                 };
-                (!agree(local, track.stored)).then(|| (path(instance), local))
+                (!agree(local, track.stored)).then(|| (instance.iter().cloned().collect(), local))
             })
             .collect()
     }
@@ -450,15 +450,6 @@ impl StatePoses {
             stated.insert(evaluation.id.clone(), poses);
         }
     }
-}
-
-fn path(instance: &[OccurrenceId]) -> OccurrencePath {
-    OccurrencePath(
-        instance
-            .iter()
-            .map(|occurrence| PathStep::from(occurrence.clone()))
-            .collect(),
-    )
 }
 
 /// Whether an item of `operation` moves occurrences and gives no body or
