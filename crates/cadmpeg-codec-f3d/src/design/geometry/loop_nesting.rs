@@ -71,11 +71,10 @@ pub(in crate::design) fn atomic_loop_regions(
         let related = (0..boundaries.len())
             .filter(|candidate| *candidate == outer || nesting.contains(outer, *candidate))
             .collect::<Vec<_>>();
+        holes.sort_unstable();
         let faces = nesting.faces(outer, &holes).collect::<Vec<_>>();
-        let atomic_region = matches!(faces[..], [(face, inside)] if face == outer && {
-            holes.sort_unstable();
-            holes == inside
-        });
+        let atomic_region =
+            matches!(faces[..], [(face, inside)] if face == outer && holes == inside);
         if atomic_region {
             push_distinct(&mut atomic, region.clone());
             continue;
