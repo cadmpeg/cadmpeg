@@ -91,8 +91,11 @@ fn a_line_with_a_free_end_does_not_open_the_loop_it_hangs_on() {
     ];
 
     for profiles in [
-        super::closed_marker_profiles(&entities),
-        closed_marker_profiles_allowing_shared_endpoints(&entities),
+        super::closed_marker_profiles(&entities, &std::collections::HashMap::new()),
+        closed_marker_profiles_allowing_shared_endpoints(
+            &entities,
+            &std::collections::HashMap::new(),
+        ),
     ] {
         assert_eq!(profiles.len(), 1);
         assert_eq!(profiles[0].len(), 4);
