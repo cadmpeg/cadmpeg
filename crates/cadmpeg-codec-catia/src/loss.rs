@@ -38,7 +38,7 @@ pub(crate) enum CatiaLossCode {
     MetadataPreviewUnreadable,
     /// The outer directory lists more than one stream descriptor for the same name.
     SourceOuterStreamAmbiguous,
-    /// Conflicting `CATPropertySets` summary records leave no governing summary.
+    /// `CATPropertySets` summary records disagree; the first stated value stays.
     SourceSummaryAmbiguous,
     /// Multiple `CATStorageProperty` identity blocks disagree on the document name.
     SourceDocumentNameAmbiguous,

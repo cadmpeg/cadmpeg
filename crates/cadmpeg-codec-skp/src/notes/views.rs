@@ -114,7 +114,7 @@ fn build_view_from_camera(
             .push(SkpLossCode::CameraInvalid.note(format!("{context}: degenerate camera vectors")));
         return (view, has_native_lens);
     }
-    if !up_norm.is_finite() || (up_norm - 1.0).abs() > UP_UNIT_TOL {
+    if !up.is_unit_within(UP_UNIT_TOL) {
         losses.push(SkpLossCode::CameraInvalid.note(format!(
             "{context}: camera up vector length {up_norm:.6} deviates from unit length"
         )));

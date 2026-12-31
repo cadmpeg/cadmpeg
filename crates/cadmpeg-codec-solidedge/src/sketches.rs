@@ -44,6 +44,7 @@ use crate::loss::SolidEdgeLossCode;
 use crate::proxy::PROXY_CLASS;
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::slots::unit_axes;
+use crate::units::positive_mm;
 use crate::units::MM_PER_M;
 
 pub(crate) mod arc_record;
@@ -610,7 +611,7 @@ fn line(bytes: &[u8]) -> Option<PlanarCurve> {
 fn circle(bytes: &[u8]) -> Option<PlanarCurve> {
     Some(PlanarCurve::Circle {
         center: point(bytes, circle_2d::CENTER_X)?,
-        radius: PositiveLength::new(View::f64_le_at(bytes, circle_2d::RADIUS)? * MM_PER_M)?,
+        radius: positive_mm(View::f64_le_at(bytes, circle_2d::RADIUS)?, "circle radius").ok()?,
     })
 }
 
@@ -648,7 +649,7 @@ fn arc(bytes: &[u8]) -> Option<PlanarCurve> {
     })?;
     Some(PlanarCurve::Arc {
         center: point(bytes, layout.center_x)?,
-        radius: PositiveLength::new(View::f64_le_at(bytes, layout.radius)? * MM_PER_M)?,
+        radius: positive_mm(View::f64_le_at(bytes, layout.radius)?, "arc radius").ok()?,
         start,
         end,
     })
@@ -1623,7 +1624,11 @@ fn emit_sketch_group(
                 member: member_id,
                 pattern: profile.pattern_sources.is_some(),
                 curve,
-                construction: profile.construction.contains(&member_id).then_some(true),
+                construction: if profile.construction.contains(&member_id) {
+                    Some(true)
+                } else {
+                    curve_flags(cluster, types, member_id).map(|_| false)
+                },
                 centerline: profile.centerline.contains(&member_id).then_some(true),
             });
         }
@@ -2018,8 +2023,14 @@ pub(crate) fn project(
                 .filter(|(_, (id, _))| construction_ids.contains(id))
                 .map(|(member, _)| *member)
                 .collect();
+            let points = curves
+                .keys()
+                .copied()
+                .filter(|&id| cluster.object_of_class(types, id, POINT_2D_CLASS).is_some())
+                .collect();
             relations::SketchContext {
                 construction,
+                points,
                 profile: pending.primary_profile,
                 user_object: pending.user_object,
                 sketch: pending.sketch,

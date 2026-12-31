@@ -237,7 +237,7 @@ pub(crate) struct SolvedChartBatchItem {
 }
 
 /// Solves [`shared_chart_parameters`] across a batch of charts, fanning out
-/// independent charts across `workers` when the budget has headroom and
+/// independent charts across the workers of `budget` when the budget has headroom and
 /// committing results, traces, work charges, and shared cache entries in
 /// caller order so single-threaded and parallel execution match bit-for-bit.
 ///
@@ -251,8 +251,8 @@ pub(crate) fn solve_shared_chart_batch<'a, T: Sync>(
     items: &'a [T],
     supports_and_chart: impl Fn(&'a T) -> Option<([&'a SurfaceId; 2], &'a PointChart)> + Sync,
     budget: &GeometryWorkBudget<'_>,
-    workers: usize,
 ) -> Result<Vec<SolvedChartBatchItem>, ResourceLimit> {
+    let workers = budget.workers();
     let mut results = Vec::new();
     let shared_projections = crate::xt::carrier::geometry_work::projections::Projections::current();
     let start_serial = if workers > 1 && items.len() >= 8 && !budget.exhausted() {
@@ -301,18 +301,16 @@ pub(crate) fn solve_shared_chart_batch<'a, T: Sync>(
                     .cache_key
                     .as_ref()
                     .is_some_and(|key| inserted_keys.contains(key));
-            if duplicate_in_batch
-                || budget.exhausted()
-                || required_remaining > budget.remaining()
-                || work_used > budget.remaining()
-            {
+            if duplicate_in_batch {
                 break;
             }
-            let Some((solved, trace)) = ctx.commit_fork_with_trace(fork) else {
+            let Some((solved, trace)) =
+                budget.commit_charged(required_remaining, work_used, || {
+                    ctx.commit_fork_with_trace(fork)
+                })
+            else {
                 break;
             };
-            let charged = budget.charge_by(work_used);
-            debug_assert!(charged);
             if !solved.from_cache {
                 if let (Some(solves), Some(key)) = (solves, solved.cache_key) {
                     solves.store_point_chart(ctx, key, solved.parameters.clone(), trace);

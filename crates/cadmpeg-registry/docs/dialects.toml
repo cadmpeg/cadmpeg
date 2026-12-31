@@ -1355,14 +1355,15 @@ witness = "spec:docs/formats/creo_view_pvz.md sections 3.1 and 3.14"
 
 [[dialect]]
 # Mandatory `unknown` row (B4). A package whose one `.pvs` member declares no
-# known signature or XML version is admitted on the residual path: decode charges
-# `pvz/source.dialect-unverified` and reads the member with the binary or XML
-# grammar that its leading bytes select.
+# known signature or XML version charges `pvz/source.dialect-unverified` and is
+# read with the binary or XML grammar that its leading bytes select: unverified
+# with the 0305 grammar for another four-digit declaration, and on the residual
+# path otherwise.
 id = "pvz:unknown"
 unknown_kind = "recovered-residual"
 title = "Creo View package with an unrecognized structure-member signature"
 discriminants = { pvs_signature = "any other leading ten bytes", pvs_xml_version = "absent or any other value" }
-witness = "code:crates/cadmpeg-codec-pvz/src/dialect.rs:49"
+witness = "code:crates/cadmpeg-codec-pvz/src/dialect.rs:68"
 
 # --------------------------------------------------------------------------
 # eDrawings .eprt, .easm, and .edrw packages
