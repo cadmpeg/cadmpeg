@@ -48,11 +48,12 @@ const CLOSING_ZEROS: usize = 12;
 const UNIFORM_FACTOR_MIN: f64 = 1e-4;
 const UNIFORM_FACTOR_MAX: f64 = 1e5;
 
-struct Tail {
+/// The fixed part of a `moScale_c` tail, from its lead word.
+pub(crate) struct Tail {
     at: usize,
     lead: u32,
-    factors: [f64; 3],
-    center: ScaleCenter,
+    pub(crate) factors: [f64; 3],
+    pub(crate) center: ScaleCenter,
     bodies: u16,
 }
 
@@ -103,7 +104,8 @@ pub(crate) fn final_scale(
             .checked_add(4)?
             .checked_add(count.checked_mul(4)?)?;
         let start = payload.len().checked_sub(length)?;
-        let tail = parse_tail(payload, start.checked_sub(layout::FACTORS)?)?;
+        let tail = fixed_tail(payload, start.checked_sub(layout::FACTORS)?)
+            .filter(|tail| Scale::is_stated(tail.factors))?;
         let ids = View::u32_le_at(payload, tail.at.checked_add(layout::LEN)?);
         if tail.bodies != 0 || ids != u32::try_from(count).ok() {
             return None;
@@ -115,11 +117,6 @@ pub(crate) fn final_scale(
         })
     });
     sole(fits)
-}
-
-/// The three factors at `at`.
-fn stored_factors(payload: &[u8], at: usize) -> Option<[f64; 3]> {
-    triple(payload, at).filter(|factors| Scale::is_stated(*factors))
 }
 
 pub(crate) fn lane_scales(
@@ -396,15 +393,18 @@ fn uniform_scale(factors: [f64; 3]) -> bool {
     x == y && y == z && (UNIFORM_FACTOR_MIN..=UNIFORM_FACTOR_MAX).contains(&x)
 }
 
-fn parse_tail(payload: &[u8], at: usize) -> Option<Tail> {
+/// The fixed part at `at`, when it has a center word and a zero u16. Its caller tests the lead
+/// word and the factors.
+pub(crate) fn fixed_tail(payload: &[u8], at: usize) -> Option<Tail> {
     if at.checked_add(layout::LEN)? > payload.len() {
         return None;
     }
     let lead = View::u32_le_at(payload, at)?;
-    if lead > 1 {
-        return None;
-    }
-    let factors = stored_factors(payload, at.checked_add(layout::FACTORS)?)?;
+    let factor = |index: usize| {
+        let offset = layout::FACTORS.checked_add(index.checked_mul(8)?)?;
+        View::f64_le_at(payload, at.checked_add(offset)?)
+    };
+    let factors = [factor(0)?, factor(1)?, factor(2)?];
     let center =
         ScaleCenter::from_word(View::u32_le_at(payload, at.checked_add(layout::CENTER)?)?)?;
     if View::u16_le_at(payload, at.checked_add(layout::ZERO)?)? != 0 {
@@ -417,6 +417,10 @@ fn parse_tail(payload: &[u8], at: usize) -> Option<Tail> {
         center,
         bodies: View::u16_le_at(payload, at.checked_add(layout::BODY_COUNT)?)?,
     })
+}
+
+fn parse_tail(payload: &[u8], at: usize) -> Option<Tail> {
+    fixed_tail(payload, at).filter(|tail| tail.lead <= 1 && Scale::is_stated(tail.factors))
 }
 
 fn accept_bodies(

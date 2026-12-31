@@ -9,27 +9,23 @@ use super::feature::{
 use crate::framed_string::text_range;
 use crate::layout::identity_reference_header as header;
 use crate::layout::three_sentinel_box_block as sentinel_box;
+use crate::resolved_features::selections::marker_header;
 use crate::word::LONG_TAG_WORD;
 
 /// The zero bytes that end the entries of a reference in a file whose `swVersion` is below 10000.
 const REF_TRAILER_BEFORE_10000: usize = 4;
 
 pub(super) fn identity_reference_at(r: &Reader<'_>, at: usize) -> bool {
-    let (Some(form), Some(zero_word), Some(hop_count), Some(marker), Some(zero_tail)) = (
+    let (Some(form), Some(zero_word), Some(marker)) = (
         at.checked_add(header::FORM),
         at.checked_add(header::ZERO_WORD),
-        at.checked_add(header::HOP_COUNT),
         at.checked_add(header::MARKER),
-        at.checked_add(header::ZERO_TAIL),
     ) else {
         return false;
     };
     r.pu32(form).ok() == Some(header::FORM_VALUE)
         && r.pu32(zero_word).ok() == Some(header::ZERO_WORD_VALUE)
-        && r.pu32(hop_count)
-            .is_ok_and(|count| count <= crate::word::REFERENCE_HOP_LIMIT)
-        && r.eq(marker, &header::MARKER_VALUE)
-        && r.pu16(zero_tail).ok() == Some(header::ZERO_TAIL_VALUE)
+        && marker_header(r.b, marker).is_some_and(|count| count <= crate::word::REFERENCE_HOP_LIMIT)
 }
 
 use crate::word::is_id_rep_class;

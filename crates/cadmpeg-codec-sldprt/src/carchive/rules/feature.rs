@@ -1488,8 +1488,10 @@ use crate::layout::linear_edge_geometry as edge_geometry;
 use crate::layout::mate_operand_head as mate_operand_head_layout;
 use crate::layout::mfc_new_class_header as new_class_header;
 use crate::layout::revolution_end_spec as rev_end;
+use crate::layout::scale_tail as scale_layout;
+use crate::resolved_features::scale_tail::fixed_tail;
 use crate::sole::sole;
-use crate::stored::mate_operand_head;
+use crate::stored::mate_operand_counts;
 use crate::word::{tagword, CLASS_TAG_BIT, LONG_TAG_LEN, LONG_TAG_WORD, TAG_LEN};
 use axis::axistail;
 use dimension::{
@@ -3490,7 +3492,7 @@ fn mate_head_at(r: &Reader<'_>, q: usize) -> bool {
             .is_some_and(|at| r.pu32(at).is_ok_and(|word| word <= 1))
     }) && q
         .checked_add(MATE_HEAD_WORDS)
-        .and_then(|at| mate_operand_head(r.b.get(at..)?))
+        .and_then(|at| mate_operand_counts(r.b.get(at..)?))
         .is_some_and(|(_, count)| count <= MATE_SELECTIONS)
         && at_obj(
             r,
@@ -3958,12 +3960,16 @@ pub(crate) fn scale(r: &mut Reader<'_>) -> Res<V> {
 /// scale factors, the center word, u16 `0` and the scaled bodies. The factors
 /// and the center are recorded under `name`.
 fn scale_tail(r: &mut Reader<'_>, name: Option<&str>) -> Res<Vec<V>> {
-    r.u32()?;
-    let factors = [r.f64()?, r.f64()?, r.f64()?];
-    let Some(center) = crate::carchive::reader::ScaleCenter::from_word(r.u32()?) else {
-        return Err(bad("scale center word"));
+    let at = r.p;
+    let count_at = at
+        .checked_add(scale_layout::BODY_COUNT)
+        .filter(|&count_at| count_at <= r.len())
+        .ok_or(Stop::End(at))?;
+    let Some(tail) = fixed_tail(r.b, at) else {
+        return Err(bad(format!("scale tail at +{at}")));
     };
-    r.expect_zeros(2, "scale u16 0")?;
+    let (factors, center) = (tail.factors, tail.center);
+    r.p = count_at;
     let bodies = scaled_bodies(r)?;
     if crate::carchive::reader::Scale::is_stated(factors) {
         r.scale_tails.push(crate::carchive::reader::ScaleTail {

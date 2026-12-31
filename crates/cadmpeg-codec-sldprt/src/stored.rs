@@ -42,8 +42,17 @@ pub(crate) fn mate_operand_head(bytes: &[u8]) -> Option<(u16, u32)> {
     let head = bytes.get(..layout::LEN)?;
     if *head.get(layout::FLAG)? > 1
         || head.get(layout::ZERO_PAIR..layout::COUNT)? != layout::ZERO_PAIR_VALUE
-        || View::u32_le_at(head, layout::ZERO)? != layout::ZERO_VALUE
     {
+        return None;
+    }
+    mate_operand_counts(head)
+}
+
+/// The alignment and entity count of a mate operand head, without the test of its flag bytes: a
+/// zero u32 follows a non-zero count.
+pub(crate) fn mate_operand_counts(bytes: &[u8]) -> Option<(u16, u32)> {
+    let head = bytes.get(..layout::LEN)?;
+    if View::u32_le_at(head, layout::ZERO)? != layout::ZERO_VALUE {
         return None;
     }
     let count = View::u32_le_at(head, layout::COUNT).filter(|count| *count != 0)?;
