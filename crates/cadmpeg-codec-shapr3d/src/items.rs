@@ -18,7 +18,7 @@ use cadmpeg_ir::ExternalDocument;
 use serde_json::Value as JsonValue;
 
 use crate::loss::Shapr3dLossCode;
-use crate::material::{MaterialColor, MaterialTable};
+use crate::material::{MaterialColor, MaterialRow, MaterialTable};
 use crate::names::{
     is_identity_mat4, mat4_meters_to_transform, CallTable, HistoryNameTable, ReplayResult,
     IDENTITY_MAT4,
@@ -255,7 +255,7 @@ fn read_history_metadata(
             };
             if let Some((body_id, face_id)) = names.unwrap_import_face_name(anchor_target) {
                 match materials.get(mat_id) {
-                    Some(Some(mat)) => {
+                    Some(MaterialRow::Read(mat)) => {
                         if mat.color == MaterialColor::DefinitionRequired {
                             checked_inc(&mut items.unresolved_material_definitions)?;
                         }
@@ -263,7 +263,7 @@ fn read_history_metadata(
                             .imported_face_colors
                             .insert((body_id, face_id), mat.color);
                     }
-                    Some(None) => {}
+                    Some(MaterialRow::Undecoded) => {}
                     None => checked_inc(&mut items.missing_face_materials)?,
                 }
             } else {
@@ -322,13 +322,13 @@ fn read_history_metadata(
                 if let Some((_, mat_id)) = meta_rows.material {
                     item.material_instance_id = Some(mat_id);
                     match materials.get(mat_id) {
-                        Some(Some(mat)) => {
+                        Some(MaterialRow::Read(mat)) => {
                             if mat.color == MaterialColor::DefinitionRequired {
                                 checked_inc(&mut items.unresolved_material_definitions)?;
                             }
                             item.color = Some(mat.color);
                         }
-                        Some(None) => {}
+                        Some(MaterialRow::Undecoded) => {}
                         None => checked_inc(&mut items.missing_body_materials)?,
                     }
                 }
@@ -1311,7 +1311,10 @@ mod tests {
         let db = SqliteDb::open(root, &ctx).unwrap();
         let materials = MaterialTable::load(&db).unwrap();
 
-        assert!(matches!(materials.get(7), Some(None)));
+        assert!(matches!(
+            materials.get(7),
+            Some(crate::material::MaterialRow::Undecoded)
+        ));
         assert!(materials.get(8).is_none());
         assert_eq!(materials.unparsed_instances(), 1);
         ctx.finish_session().unwrap();

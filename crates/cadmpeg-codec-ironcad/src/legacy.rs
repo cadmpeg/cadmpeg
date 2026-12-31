@@ -556,12 +556,11 @@ fn brep_records<'a>(
     let mut records = Vec::new();
     let mut unread = Vec::new();
     // The zero tail of the stream holds no record.
-    let end_of_records = bytes
+    let last_nonzero = bytes
         .get(..limit)
-        .and_then(|head| head.iter().rposition(|byte| *byte != 0))
-        .map_or(0, |last| last + 1);
+        .and_then(|head| head.iter().rposition(|byte| *byte != 0));
     let mut pos = 0usize;
-    while pos < end_of_records {
+    while last_nonzero.is_some_and(|last| pos <= last) {
         let Some(rest) = bytes.get(pos..limit) else {
             break;
         };

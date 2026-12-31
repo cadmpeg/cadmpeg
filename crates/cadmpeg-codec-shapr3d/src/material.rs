@@ -41,6 +41,13 @@ pub(crate) struct MaterialInstance {
     pub(crate) color: MaterialColor,
 }
 
+/// The `MaterialInstances` row that an identifier names.
+pub(crate) enum MaterialRow<'a> {
+    Read(&'a MaterialInstance),
+    /// The row is there and cannot be decoded.
+    Undecoded,
+}
+
 /// Decoded `MaterialInstances` and `MaterialDefinitions` tables.
 #[derive(Debug, Default)]
 pub(crate) struct MaterialTable {
@@ -112,10 +119,12 @@ impl MaterialTable {
         Ok(table)
     }
 
-    /// `None` when no row has the identifier; `Some(None)` when its row cannot
-    /// be decoded.
-    pub(crate) fn get(&self, instance_id: i64) -> Option<Option<&MaterialInstance>> {
-        self.instances.get(&instance_id).map(Option::as_ref)
+    /// `None` when no row has the identifier.
+    pub(crate) fn get(&self, instance_id: i64) -> Option<MaterialRow<'_>> {
+        self.instances.get(&instance_id).map(|row| {
+            row.as_ref()
+                .map_or(MaterialRow::Undecoded, MaterialRow::Read)
+        })
     }
 
     pub(crate) fn unparsed_instances(&self) -> usize {
