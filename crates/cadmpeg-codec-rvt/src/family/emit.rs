@@ -1889,9 +1889,8 @@ fn curve2_to_cadir(c: &Curve2) -> Option<PlanarCurve> {
         } => {
             let ctr = point2_ft_to_finite(*center)?;
             let axes = EllipseAxes {
-                angle: 0.0,
-                radii: [*x_len, *y_len],
                 range: (!is_full_ellipse).then_some([*start, *end]),
+                ..EllipseAxes::new(0.0, [*x_len, *y_len])
             };
             let major = axes.major_direction(UnitVector2::new([x_axis[0], x_axis[1]])?);
             let axes = axes.major_first();

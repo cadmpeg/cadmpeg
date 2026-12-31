@@ -723,7 +723,8 @@ fn fit_clamped_cubic_bspline(params: &[f64], samples: &[Point3]) -> Option<Nurbs
 
 fn eval_basis_row(knots: &[f64], n: usize, degree: usize, u: f64) -> Option<Vec<f64>> {
     let u = u.clamp(*knots.get(degree)?, *knots.get(n)?);
-    let mut row = vec![0.0; n];
+    let mut row = Vec::with_capacity(n);
+    row.resize(n, 0.0_f64);
     SpanBasis::at(knots, n, u)?.write_to(&mut row)?;
     Some(row)
 }

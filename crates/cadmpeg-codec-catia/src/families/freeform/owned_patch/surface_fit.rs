@@ -307,7 +307,11 @@ fn basis(knots: &[f64], degree: usize, count: usize, t: f64) -> Option<(usize, V
         return None;
     }
     let order = degree.checked_add(1)?;
-    let [mut values, mut slopes] = [vec![0.0; order], vec![0.0; order]];
+    let [mut values, mut slopes] = [(); 2].map(|()| {
+        let mut row = Vec::with_capacity(order);
+        row.resize(order, 0.0_f64);
+        row
+    });
     let span = fill_bspline_basis_with_partials::<true>(
         knots,
         degree,

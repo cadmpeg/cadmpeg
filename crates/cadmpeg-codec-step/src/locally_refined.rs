@@ -1075,7 +1075,8 @@ fn eval_bspline_basis_vector(degree: usize, knots: &[f64], n: usize, u: f64) -> 
     if !u.is_finite() || u < knots[degree] || u > knots[n] {
         return None;
     }
-    let mut row = vec![0.0; n];
+    let mut row = Vec::with_capacity(n);
+    row.resize(n, 0.0_f64);
     SpanBasis::at(knots, n, u)?.write_to(&mut row)?;
     Some(row)
 }

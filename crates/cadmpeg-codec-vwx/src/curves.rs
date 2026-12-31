@@ -706,9 +706,8 @@ fn ellipse_on(
     range: Option<[f64; 2]>,
 ) -> Curve2d {
     let axes = EllipseAxes {
-        angle: 0.0,
-        radii,
         range,
+        ..EllipseAxes::new(0.0, radii)
     };
     let major = if axes.is_minor_first() {
         frame.y_axis
