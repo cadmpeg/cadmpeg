@@ -605,6 +605,8 @@ pub(crate) fn hem_chain(r: &mut Reader<'_>) -> Res<V> {
     if count == u32::from(u16::MAX) {
         count = r.u32()?;
     }
+    // As in every object list, the lists inside this one are no cut list's bodies.
+    r.st.sk.set_body_list(false);
     let mut elements = r.list_storage(count, HEM_EDGE_LEN, "read SLDPRT hem edge chain")?;
     let mut edges = Vec::new();
     for item in &mut elements {
@@ -620,7 +622,7 @@ pub(crate) fn hem_chain(r: &mut Reader<'_>) -> Res<V> {
 #[cfg(test)]
 mod tests {
     use super::{flatpattern, hem_chain};
-    use crate::carchive::reader::WalkedEntity;
+    use crate::carchive::reader::{Stop, WalkedEntity};
     use crate::layout::identity_reference_header::MARKER_VALUE;
     use crate::sheet_classes::HEM_EDGE_CLASS;
     use crate::test_support::carchive::{
@@ -762,5 +764,34 @@ mod tests {
             &[hem_element([3, 0]), repeated],
             vec![Some(hem_edge([3, 0])), Some(hem_edge([3, 0]))],
         );
+    }
+
+    #[test]
+    fn a_hem_chain_reads_its_long_count() {
+        let mut bytes = Vec::new();
+        push_fields(&mut bytes, "u16:0xffff u32:1");
+        bytes.extend(hem_element([3, 0]));
+        read_with(&bytes, Some(17000), |reader| {
+            hem_chain(reader).expect("the counted edge chain");
+            assert_eq!(reader.hem_chains, [(0, vec![Some(hem_edge([3, 0]))])]);
+            assert_eq!(reader.p, bytes.len());
+        });
+    }
+
+    #[test]
+    fn a_hem_chain_that_counts_more_elements_than_its_bytes_hold_is_refused() {
+        read_with(&[3, 0, 0, 0], Some(17000), |reader| {
+            assert!(matches!(hem_chain(reader), Err(Stop::End(2))));
+            assert!(reader.hem_chains.is_empty());
+        });
+    }
+
+    #[test]
+    fn a_hem_chain_is_no_list_of_the_bodies_of_a_cut_list() {
+        read_with(&[0, 0], Some(17000), |reader| {
+            reader.st.sk.set_body_list(true);
+            hem_chain(reader).expect("an empty chain");
+            assert!(!reader.st.sk.body_list());
+        });
     }
 }
