@@ -275,7 +275,7 @@ impl FeatureConstructionNamedTarget {
             .payload_offset
             .checked_add(12)
             .and_then(|offset| offset.checked_add(ref_len))
-            .and_then(|offset| offset.checked_add(u64_from_index(self.value.as_str().len())))
+            .and_then(|offset| crate::om::checked_relocate(offset, self.value.as_str().len()))
             .ok_or_else(|| {
                 NativeConvertError::InvalidCollection(
                     "named-target envelope must fit its construction payload".into(),
@@ -353,6 +353,7 @@ pub(in crate::native) fn feature_construction_named_targets(
     construction_payload_frames(
         container,
         &owners,
+        "NX named-target ordinal exceeds its local bound",
         |(_, _, _, blocks)| blocks.iter().copied(),
         |bytes| {
             crate::om::named_target::named_targets(bytes)
@@ -369,7 +370,7 @@ pub(in crate::native) fn feature_construction_named_targets(
                 .collect()
         },
         |(id, operation_label, owner, _),
-         ordinal,
+         (ordinal, ordinal_u32),
          (offset, reference_offset, name_offset, reference, value),
          joined| {
             let positions = [offset, reference_offset, name_offset].map(u64_from_index);
@@ -390,12 +391,7 @@ pub(in crate::native) fn feature_construction_named_targets(
                 id: super::format_feature_child_id(id, "-named-target-", ordinal),
                 operation_label: (*operation_label).to_owned(),
                 owner,
-                ordinal: u32::try_from(ordinal).map_err(|_| {
-                    CodecError::malformed(format_args!(
-                        "{} exceeds its local bound",
-                        "NX named-target ordinal"
-                    ))
-                })?,
+                ordinal: ordinal_u32,
                 value: PrintableString::new(value).map_err(CodecError::malformed)?,
                 data_block: unique_offset_data_block_id(&indexed, reference.value()),
                 reference,
