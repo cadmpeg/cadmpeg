@@ -5,11 +5,12 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::geometry::nurbs::{
     KnotVector, NurbsCurve, NurbsPoleGrid, NurbsPoles, NurbsSurface, NurbsSurfaceAxis,
 };
@@ -76,7 +77,6 @@ pub(crate) struct BrepLoweringSummary {
     pub(crate) sheet_bodies: usize,
     pub(crate) pending_surfaces: usize,
     pub(crate) pending_curves: usize,
-    pub(crate) transferred_any: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -259,7 +259,6 @@ struct EdgeBuildMeta {
 
 struct VertexCluster {
     positions: Vec<[f64; 3]>,
-    parent: Vec<usize>,
     vertex_ids: Vec<Option<VertexId>>,
     tol: f64,
 }
@@ -268,33 +267,21 @@ impl VertexCluster {
     fn new(tol: f64) -> Self {
         Self {
             positions: Vec::new(),
-            parent: Vec::new(),
             vertex_ids: Vec::new(),
             tol,
         }
     }
 
-    fn find(&mut self, mut x: usize) -> usize {
-        while self.parent[x] != x {
-            let p = self.parent[x];
-            self.parent[x] = self.parent[p];
-            x = p;
-        }
-        x
-    }
-
     fn intern(&mut self, pos: [f64; 3], ir: &mut CadIr) -> Result<VertexId, CodecError> {
         for i in 0..self.positions.len() {
             if dist3(self.positions[i], pos) <= self.tol {
-                let root = self.find(i);
-                if let Some(vid) = self.vertex_ids[root].clone() {
+                if let Some(vid) = self.vertex_ids[i].clone() {
                     return Ok(vid);
                 }
             }
         }
         let idx = self.positions.len();
         self.positions.push(pos);
-        self.parent.push(idx);
         let point_id = PointId::mint(format!("slvs:geometry:point#v{idx:06x}"))
             .map_err(|e| CodecError::Malformed(format!("invalid point id: {e}")))?;
         let vertex_id = VertexId::mint(format!("slvs:geometry:vertex#v{idx:06x}"))
@@ -338,7 +325,6 @@ pub(crate) fn lower_cached_brep(
                         summary.lowered_curves.checked_add(1).ok_or_else(|| {
                             CodecError::Malformed("curve counter overflow".to_owned())
                         })?;
-                    summary.transferred_any = true;
                 } else {
                     summary.pending_curves =
                         summary.pending_curves.checked_add(1).ok_or_else(|| {
@@ -646,7 +632,6 @@ pub(crate) fn lower_cached_brep(
             .trimmed_faces
             .checked_add(1)
             .ok_or_else(|| CodecError::Malformed("face counter overflow".to_owned()))?;
-        summary.transferred_any = true;
     }
 
     // Link radial_next rings on shared edges.
@@ -668,7 +653,7 @@ pub(crate) fn lower_cached_brep(
             let (f1, ref c1) = em.coedges[0];
             let (f2, ref c2) = em.coedges[1];
             if f1 != f2 {
-                uf_union(&mut face_parent, f1, f2);
+                disjoint_set::union(&mut face_parent, f1, f2);
                 adj.entry(f1)
                     .or_default()
                     .push((f2, c1.clone(), c2.clone()));
@@ -681,7 +666,7 @@ pub(crate) fn lower_cached_brep(
 
     let mut components: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for idx in 0..face_metas.len() {
-        let root = uf_find(&mut face_parent, idx);
+        let root = disjoint_set::root(&mut face_parent, idx);
         components.entry(root).or_default().push(idx);
     }
 
@@ -716,36 +701,27 @@ pub(crate) fn lower_cached_brep(
             .map(|c| (c.id.clone(), c.sense))
             .collect();
 
-        let mut flip_state: BTreeMap<usize, bool> = BTreeMap::new();
-        let mut queue = VecDeque::new();
-        flip_state.insert(canon_idx, false);
-        queue.push_back(canon_idx);
-        let mut orientable = true;
-        while let Some(u) = queue.pop_front() {
-            let u_flip = flip_state[&u];
-            if let Some(neighbors) = adj.get(&u) {
-                for (v, cu, cv) in neighbors {
-                    let (Some(&su), Some(&sv)) = (coedge_sense.get(cu), coedge_sense.get(cv))
-                    else {
-                        orientable = false;
-                        continue;
-                    };
-                    let want_v_flip = if su == sv { !u_flip } else { u_flip };
-                    if let Some(&existing) = flip_state.get(v) {
-                        if existing != want_v_flip {
-                            orientable = false;
-                        }
-                    } else {
-                        flip_state.insert(*v, want_v_flip);
-                        queue.push_back(*v);
-                    }
-                }
-            }
-        }
+        let mut unstated = false;
+        let pairs: Vec<(usize, usize, bool)> = member_indices
+            .iter()
+            .enumerate()
+            .flat_map(|(local, u)| adj.get(u).into_iter().flatten().map(move |n| (local, n)))
+            .filter_map(|(local, (v, cu, cv))| {
+                let other = member_indices.binary_search(v).ok()?;
+                let (Some(su), Some(sv)) = (coedge_sense.get(cu), coedge_sense.get(cv)) else {
+                    unstated = true;
+                    return None;
+                };
+                let along = |sense: &Sense| *sense == Sense::Forward;
+                disjoint_set::opposed_pair([(local, along(su)), (other, along(sv))])
+            })
+            .collect();
+        let flips = disjoint_set::flips(&vec![None; member_indices.len()], pairs);
+        let orientable = !unstated && flips.conflicts.is_empty();
 
         let mut is_solid = false;
         if orientable {
-            for (&f_idx, &should_flip) in &flip_state {
+            for (&f_idx, &should_flip) in member_indices.iter().zip(&flips.flipped) {
                 if should_flip {
                     flip_face_orientation(ir, &face_metas[f_idx].face_id);
                 }
@@ -1726,23 +1702,6 @@ fn point_to_segment_dist_uv(pt: [f64; 2], seg_start: [f64; 2], seg_end: [f64; 2]
     };
     let proj = [seg_start[0] + param * dx, seg_start[1] + param * dy];
     uv_dist(pt, proj)
-}
-
-fn uf_find(parent: &mut [usize], mut x: usize) -> usize {
-    while parent[x] != x {
-        let p = parent[x];
-        parent[x] = parent[p];
-        x = p;
-    }
-    x
-}
-
-fn uf_union(parent: &mut [usize], a: usize, b: usize) {
-    let ra = uf_find(parent, a);
-    let rb = uf_find(parent, b);
-    if ra != rb {
-        parent[rb] = ra;
-    }
 }
 
 fn uv_dist(a: [f64; 2], b: [f64; 2]) -> f64 {

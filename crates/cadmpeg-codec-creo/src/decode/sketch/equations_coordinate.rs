@@ -8,18 +8,18 @@ use crate::feature::definitions::VariableType;
 use crate::linear_system::{uniquely_solved_variables, LinearRow, RowReduction};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::scalar::PositiveLength;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::feature_history::dimensions::feature_dimension_table_complete;
 use super::equations_scalar::{
-    active_rows, complete_equation_inputs, equation_scalar_value, next_connected_component,
-    variable_row_at, SectionScalarVariable,
+    active_rows, complete_equation_inputs, equation_scalar_value, variable_row_at,
+    SectionScalarVariable,
 };
 use super::skamp::SectionPointSource;
 use cadmpeg_ir::numeric::polynomial::Coefficient;
 
-const EPS_DIMENSION_BINDING: f64 = 1.0e-9;
 const EPS_DISTANCE_AGREEMENT: f64 = 1.0e-9;
 const EPS_SOLUTION_AGREEMENT: f64 = 1.0e-9;
 
@@ -90,11 +90,11 @@ pub(in crate::decode) fn section_equation_function_six_distance_rows(
                 return None;
             };
             let (Some(first_u), Some(first_v), Some(second_u), Some(second_v), Some(radius)) = (
-                variable_row_at(variables, *first_u),
-                variable_row_at(variables, *first_v),
-                variable_row_at(variables, *second_u),
-                variable_row_at(variables, *second_v),
-                variable_row_at(variables, *radius),
+                variable_row_at(&variables.rows, *first_u),
+                variable_row_at(&variables.rows, *first_v),
+                variable_row_at(&variables.rows, *second_u),
+                variable_row_at(&variables.rows, *second_v),
+                variable_row_at(&variables.rows, *radius),
             ) else {
                 return None;
             };
@@ -236,9 +236,9 @@ pub(in crate::decode) fn section_equation_unsigned_coordinate_distance_rows(
             let [first, second, dimension] = equation.arguments.as_slice() else {
                 return None;
             };
-            let first = variable_row_at(variables, *first)?;
-            let second = variable_row_at(variables, *second)?;
-            let dimension = variable_row_at(variables, *dimension)?;
+            let first = variable_row_at(&variables.rows, *first)?;
+            let second = variable_row_at(&variables.rows, *second)?;
+            let dimension = variable_row_at(&variables.rows, *dimension)?;
             if first.variable_type != second.variable_type
                 || !matches!(first.variable_type, VariableType::U | VariableType::V)
                 || dimension.variable_type != VariableType::Dimension
@@ -294,8 +294,8 @@ pub(in crate::decode) fn section_equation_radius_dimensions(
             let [first, second] = equation.arguments.as_slice() else {
                 return None;
             };
-            let first = variable_row_at(variables, *first)?;
-            let second = variable_row_at(variables, *second)?;
+            let first = variable_row_at(&variables.rows, *first)?;
+            let second = variable_row_at(&variables.rows, *second)?;
             let (radius, scalar) = match (first.variable_type, second.variable_type) {
                 (VariableType::Radius, VariableType::Dimension) => (first, second),
                 (VariableType::Dimension, VariableType::Radius) => (second, first),
@@ -308,9 +308,7 @@ pub(in crate::decode) fn section_equation_radius_dimensions(
                 || radius_value.is_some_and(|value| {
                     !value.is_finite()
                         || value <= 0.0
-                        || (value - dimension_value).abs()
-                            > EPS_DIMENSION_BINDING
-                                * value.abs().max(dimension_value.abs()).max(1.0)
+                        || !approximately_equal(value, dimension_value)
                 })
             {
                 return None;
@@ -384,17 +382,15 @@ pub(in crate::decode) fn section_equation_point_on_line_constraint_rows(
             else {
                 return None;
             };
-            let target_u = variables.rows.get(usize::try_from(*target_u).ok()?)?;
-            let target_v = variables.rows.get(usize::try_from(*target_v).ok()?)?;
-            let first_u = variables.rows.get(usize::try_from(*first_u).ok()?)?;
-            let first_v = variables.rows.get(usize::try_from(*first_v).ok()?)?;
-            let second_u = variables.rows.get(usize::try_from(*second_u).ok()?)?;
-            let second_v = variables.rows.get(usize::try_from(*second_v).ok()?)?;
-            let line_parameter = variables
-                .rows
-                .get(usize::try_from(*line_parameter).ok()?)?;
-            let first_zero = variables.rows.get(usize::try_from(*first_zero).ok()?)?;
-            let second_zero = variables.rows.get(usize::try_from(*second_zero).ok()?)?;
+            let target_u = variable_row_at(&variables.rows, Some(*target_u))?;
+            let target_v = variable_row_at(&variables.rows, Some(*target_v))?;
+            let first_u = variable_row_at(&variables.rows, Some(*first_u))?;
+            let first_v = variable_row_at(&variables.rows, Some(*first_v))?;
+            let second_u = variable_row_at(&variables.rows, Some(*second_u))?;
+            let second_v = variable_row_at(&variables.rows, Some(*second_v))?;
+            let line_parameter = variable_row_at(&variables.rows, Some(*line_parameter))?;
+            let first_zero = variable_row_at(&variables.rows, Some(*first_zero))?;
+            let second_zero = variable_row_at(&variables.rows, Some(*second_zero))?;
             if target_u.variable_type != VariableType::U
                 || target_v.variable_type != VariableType::V
                 || first_u.variable_type != VariableType::U
@@ -468,7 +464,7 @@ pub(in crate::decode) fn section_equation_equal_length_constraint_rows(
         .filter(|equation| equation.function_id == 33 && equation.arguments.len() == 9)
         .filter_map(|equation| {
             let rows: [Option<&crate::feature::definitions::FeatureVariableRow>; 9] =
-                std::array::from_fn(|index| variable_row_at(variables, equation.arguments[index]));
+                std::array::from_fn(|index| variable_row_at(&variables.rows, equation.arguments[index]));
             let [
                 Some(first_u),
                 Some(first_v),
@@ -605,14 +601,6 @@ fn admitted_coordinate_variables(
     (variables, indices)
 }
 
-fn section_remaining_variables(count: usize) -> BTreeSet<usize> {
-    let mut remaining = BTreeSet::new();
-    for index in 0..count {
-        remaining.insert(index);
-    }
-    remaining
-}
-
 fn insert_solved_coordinate(
     solved: &mut BTreeMap<SectionCoordinateVariable, f64>,
     variable: SectionCoordinateVariable,
@@ -646,44 +634,23 @@ pub(in crate::decode) fn solve_unsigned_dimension_coordinates(
                     }),
             ),
     );
-    let mut adjacency = ctx.alloc_filled(
-        variables.len(),
-        BTreeSet::new(),
-        "creo section equation adjacency",
-    )?;
-    let connect =
-        |members: &[usize], adjacency: &mut [BTreeSet<usize>]| -> Result<(), CodecError> {
-            for &first in members {
-                for &second in members {
-                    if second != first {
-                        adjacency[first].insert(second);
-                    }
-                }
-            }
-            Ok(())
-        };
-    for equation in equations {
-        let mut members = Vec::new();
-        for variable in equation.terms.keys() {
-            if let Some(&index) = indices.get(variable) {
-                members.push(index);
-            }
-        }
-        connect(&members, &mut adjacency)?;
-    }
-    for &(first, second, coordinate, _) in distances {
-        let members = [
-            indices[&(first, coordinate)],
-            indices[&(second, coordinate)],
-        ];
-        connect(&members, &mut adjacency)?;
-    }
-
-    let mut remaining = section_remaining_variables(variables.len());
+    let uses = equations
+        .iter()
+        .enumerate()
+        .flat_map(|(equation, row)| {
+            row.terms
+                .keys()
+                .filter_map(|variable| indices.get(variable))
+                .map(move |&index| (index, (false, equation)))
+        })
+        .chain(distances.iter().enumerate().flat_map(
+            |(distance, &(first, second, coordinate, _))| {
+                [first, second].map(|point| (indices[&(point, coordinate)], (true, distance)))
+            },
+        ));
     let mut resolved = BTreeMap::new();
-    while let Some(component) = next_connected_component(&mut remaining, |variable| {
-        adjacency[*variable].iter().copied()
-    }) {
+    for component in disjoint_set::groups(&disjoint_set::labels(variables.len(), uses)) {
+        let component = component.into_iter().collect::<BTreeSet<_>>();
         let mut component_distances = Vec::new();
         for &(first, second, coordinate, magnitude) in distances {
             if component.contains(&indices[&(first, coordinate)])
@@ -813,8 +780,7 @@ pub(in crate::decode) fn solve_unsigned_dimension_coordinates(
                 else {
                     return true;
                 };
-                let scale = lhs.abs().max(equation.rhs.abs()).max(1.0);
-                (lhs - equation.rhs).abs() <= EPS_SOLUTION_AGREEMENT * scale
+                approximately_equal(lhs, equation.rhs)
             }) && component_distances.iter().all(
                 |&(first, second, coordinate, magnitude)| {
                     let Some(first) = values[local_columns[&(first, coordinate)]] else {
@@ -823,6 +789,8 @@ pub(in crate::decode) fn solve_unsigned_dimension_coordinates(
                     let Some(second) = values[local_columns[&(second, coordinate)]] else {
                         return false;
                     };
+                    // Rounding in the difference grows with the coordinates, so
+                    // they set the scale here and not the distance alone.
                     let scale = first.abs().max(second.abs()).max(magnitude).max(1.0);
                     ((second - first).abs() - magnitude).abs() <= EPS_DISTANCE_AGREEMENT * scale
                 },
@@ -831,10 +799,9 @@ pub(in crate::decode) fn solve_unsigned_dimension_coordinates(
                 if have_solution {
                     for (agreed, candidate) in agreement.iter_mut().zip(&values) {
                         if let Some(first) = *agreed {
-                            if !candidate.is_some_and(|candidate| {
-                                (candidate - first).abs()
-                                    <= EPS_DISTANCE_AGREEMENT * first.abs().max(1.0)
-                            }) {
+                            if !candidate
+                                .is_some_and(|candidate| approximately_equal(candidate, first))
+                            {
                                 *agreed = None;
                             }
                         }
@@ -1006,45 +973,30 @@ pub(in crate::decode) fn solve_section_coordinate_equations(
             .iter()
             .flat_map(|equation| equation.terms.keys().copied()),
     );
-    let mut adjacency = ctx.alloc_filled(
-        variables.len(),
-        BTreeSet::new(),
-        "creo section coordinate adjacency",
-    )?;
     let mut variable_equations = ctx.alloc_filled(
         variables.len(),
         BTreeSet::new(),
         "creo section coordinate equation membership",
     )?;
     for (equation_index, equation) in equations.iter().enumerate() {
-        let mut members = Vec::new();
         for variable in equation.terms.keys() {
             if let Some(&index) = indices.get(variable) {
-                members.push(index);
+                variable_equations[index].insert(equation_index);
             }
-        }
-        for &first in &members {
-            for &second in &members {
-                if second != first {
-                    adjacency[first].insert(second);
-                }
-            }
-            variable_equations[first].insert(equation_index);
         }
     }
     let mut solved = BTreeMap::<SectionCoordinateVariable, f64>::new();
-    let mut remaining = section_remaining_variables(variables.len());
-    while let Some(component) = next_connected_component(&mut remaining, |variable| {
-        adjacency[*variable].iter().copied()
-    }) {
-        let mut columns = Vec::new();
-        columns.extend(component.iter().copied());
+    let uses = variable_equations
+        .iter()
+        .enumerate()
+        .flat_map(|(variable, rows)| rows.iter().map(move |&row| (variable, row)));
+    for columns in disjoint_set::groups(&disjoint_set::labels(variables.len(), uses)) {
         let mut local_columns = BTreeMap::new();
         for (local, global) in columns.iter().enumerate() {
             local_columns.insert(*global, local);
         }
         let mut component_equations = BTreeSet::new();
-        for variable in &component {
+        for variable in &columns {
             for &equation_index in &variable_equations[*variable] {
                 component_equations.insert(equation_index);
             }

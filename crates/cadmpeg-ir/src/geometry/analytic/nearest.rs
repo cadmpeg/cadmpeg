@@ -61,6 +61,18 @@ impl SolvedSurfaceGeometry {
                     .basis()
                     .signed_distance(inverse.apply_point(point)?.get())
             }
+            Self::Transformed(placed) => {
+                let (scale, positive_det) = placed.transform().similarity_scale()?;
+                if !positive_det {
+                    return None;
+                }
+                let inverse = placed.transform().try_inverse_affine().ok()?;
+                let distance = placed
+                    .basis()
+                    .signed_distance(inverse.apply_point(point)?.get())?
+                    * scale;
+                distance.is_finite().then_some(distance)
+            }
             _ => RevolvedForm::of(self)?.signed_distance(point),
         }
     }

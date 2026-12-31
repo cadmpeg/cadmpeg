@@ -96,6 +96,40 @@ where
     T::deserialize(deserializer).map_err(|error| serde::de::Error::custom(named(field, &error)))
 }
 
+/// Deserialize `Raw` and admit it with `admit`, whose refusal is the refusal.
+///
+/// # Errors
+///
+/// Returns `Raw`'s refusal, or the one `admit` states.
+pub fn deserialize_admitted<'de, D, Raw, T, R>(
+    deserializer: D,
+    admit: impl FnOnce(Raw) -> Result<T, R>,
+) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    Raw: Deserialize<'de>,
+    R: std::fmt::Display,
+{
+    admit_read(deserializer, Raw::deserialize, admit)
+}
+
+/// [`deserialize_admitted`] for a raw form that `read` reads.
+///
+/// # Errors
+///
+/// Returns `read`'s refusal, or the one `admit` states.
+pub fn admit_read<'de, D, Raw, T, R>(
+    deserializer: D,
+    read: impl FnOnce(D) -> Result<Raw, D::Error>,
+    admit: impl FnOnce(Raw) -> Result<T, R>,
+) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    R: std::fmt::Display,
+{
+    admit(read(deserializer)?).map_err(serde::de::Error::custom)
+}
+
 /// Deserialize `Raw`, admit it with `admit`, and refuse with `message` when rejected.
 ///
 /// # Errors
@@ -110,7 +144,7 @@ where
     D: serde::Deserializer<'de>,
     Raw: Deserialize<'de>,
 {
-    admit(Raw::deserialize(deserializer)?).ok_or_else(|| serde::de::Error::custom(message))
+    deserialize_admitted(deserializer, |raw| admit(raw).ok_or(message))
 }
 
 /// Define a concrete `deserialize_with` function that forwards to

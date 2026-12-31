@@ -161,11 +161,7 @@ cadmpeg_core::named_optional_field!(deserialize_parent, LayerId, "parent");
 /// document does not hold, and a parent cycle is the set of layers on it.
 #[must_use]
 pub fn hidden_layers(layers: &[PresentationLayer]) -> HashSet<&LayerId> {
-    let by_id: HashMap<&LayerId, &PresentationLayer> = layers
-        .iter()
-        .rev()
-        .map(|layer| (&layer.id, layer))
-        .collect();
+    let by_id = crate::identity_hash::first_by(layers, |layer| &layer.id, |_, layer| layer);
     let mut known: HashMap<&LayerId, bool> = HashMap::new();
     for layer in layers {
         let mut chain: Vec<&PresentationLayer> = Vec::new();

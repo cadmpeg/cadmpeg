@@ -80,18 +80,22 @@ impl<'de> Deserialize<'de> for StateTaggedValue {
             value: u32,
             raw_value: NativeBytes<Vec<u8>>,
         }
-        let wire = Wire::deserialize(deserializer)?;
-        let value = super::check_wire(
-            Self::read_at(&wire.raw_value, 0).filter(|v| v.raw().len() == wire.raw_value.len()),
-            |v| v.marker() == wire.value_marker,
-            "raw_value: invalid tagged integer token",
-            "value_marker: disagrees with raw_value",
+        cadmpeg_core::absent_key::deserialize_admitted(
+            deserializer,
+            |wire: Wire| -> Result<Self, String> {
+                let value = super::check_wire(
+                    Self::read_at(&wire.raw_value, 0)
+                        .filter(|v| v.raw().len() == wire.raw_value.len()),
+                    |v| v.marker() == wire.value_marker,
+                    "raw_value: invalid tagged integer token",
+                    "value_marker: disagrees with raw_value",
+                )?;
+                if value.value() != wire.value {
+                    return Err("value: disagrees with raw_value".into());
+                }
+                Ok(value)
+            },
         )
-        .map_err(serde::de::Error::custom)?;
-        if value.value() != wire.value {
-            return Err(serde::de::Error::custom("value: disagrees with raw_value"));
-        }
-        Ok(value)
     }
 }
 
