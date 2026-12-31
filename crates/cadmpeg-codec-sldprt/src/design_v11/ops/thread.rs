@@ -20,7 +20,7 @@ use super::super::read::selections::Stored;
 use super::hole::UNREAD_THREAD;
 use super::sizes::{ANGLE, LENGTH};
 use super::Reader;
-use crate::carchive::reader::{WalkedThread, WalkedThreadEnd};
+use crate::carchive::reader::{WalkedThread, WalkedThreadEnd, WalkedThreadMethod};
 use crate::resolved_features::helix::{axial_sweep, pole_lines};
 use crate::resolved_features::profiles::ExactProfiles;
 use crate::sole::unanimous;
@@ -74,6 +74,18 @@ pub(super) fn modeled_thread(mut reader: Reader<'_>) -> FeatureOperation {
             cadmpeg_ir::codec_name!("sldprt:thread_size"),
             NativeOption::Text(Dimension::Literal(size)),
         );
+    }
+    match walked.and_then(|walked| walked.method) {
+        Some(method) => {
+            native_options.insert(
+                cadmpeg_ir::codec_name!("sldprt:thread_method"),
+                NativeOption::text(match method {
+                    WalkedThreadMethod::Cut => "cut",
+                    WalkedThreadMethod::Add => "add",
+                }),
+            );
+        }
+        None => reader.unread("the method of a modeled thread"),
     }
     FeatureOperation::Thread(Box::new(Thread {
         start: Some(start),

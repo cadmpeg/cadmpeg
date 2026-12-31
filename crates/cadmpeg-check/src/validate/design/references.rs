@@ -6,53 +6,48 @@ use std::collections::HashSet;
 
 use crate::validate::OwnerFindings;
 use cadmpeg_ir::design::walk::{Named, Reference};
+use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::queries::design::DesignRecords;
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::schema::ArenaRecord;
 
-pub(super) struct Resolver<'a, 'v> {
+pub(super) struct Resolver<'a, 'v, 'idx> {
     records: &'v DesignRecords<'a>,
-    appearances: HashSet<&'a str>,
-    assets: HashSet<&'a str>,
-    materials: HashSet<&'a str>,
+    ids: &'v ModelIndex<'idx>,
     motion_studies: HashSet<&'a str>,
     programs: HashSet<&'a str>,
     rules: HashSet<&'a str>,
     spreadsheets: HashSet<&'a str>,
-    tessellations: HashSet<&'a str>,
 }
 
 fn ids<T: ArenaRecord>(records: &[T]) -> HashSet<&str> {
     records.iter().map(ArenaRecord::record_identity).collect()
 }
 
-impl<'a, 'v> Resolver<'a, 'v> {
-    pub(super) fn new(records: &'v DesignRecords<'a>) -> Self {
-        let (design, model) = (&records.ir.design, &records.ir.model);
+impl<'a, 'v, 'idx> Resolver<'a, 'v, 'idx> {
+    pub(super) fn new(records: &'v DesignRecords<'a>, model_ids: &'v ModelIndex<'idx>) -> Self {
+        let design = &records.ir.design;
         Self {
             records,
-            appearances: ids(&model.appearances),
-            assets: ids(&model.assets),
-            materials: ids(&model.physical_materials),
+            ids: model_ids,
             motion_studies: ids(&design.motion_studies),
             programs: ids(&design.programs),
             rules: ids(&design.sheet_metal_rules),
             spreadsheets: ids(&design.spreadsheets),
-            tessellations: ids(&model.tessellations),
         }
     }
 
     fn holds(&self, Reference { kind, id }: Reference<'_>) -> bool {
         let records = self.records;
         match kind {
-            Named::Appearance => self.appearances.contains(id),
+            Named::Appearance => self.ids.appearances(id, StandardIndex).is_some(),
             Named::Arrangement => records.arrangements.contains_key(id),
-            Named::Asset => self.assets.contains(id),
+            Named::Asset => self.ids.assets(id, StandardIndex).is_some(),
             Named::Configuration => records.configurations.contains_key(id),
             Named::Container => records.containers.contains_key(id),
             Named::Definition => records.definitions.contains_key(id),
             Named::Feature => records.features.contains_key(id),
-            Named::Material => self.materials.contains(id),
+            Named::Material => self.ids.physical_materials(id, StandardIndex).is_some(),
             Named::MotionStudy => self.motion_studies.contains(id),
             Named::Occurrence => records.occurrences.contains_key(id),
             Named::Parameter => records.parameters.contains_key(id),
@@ -62,7 +57,7 @@ impl<'a, 'v> Resolver<'a, 'v> {
             Named::Sketch => records.sketches.contains_key(id),
             Named::SpatialSketch => records.spatial_sketches.contains_key(id),
             Named::Spreadsheet => self.spreadsheets.contains(id),
-            Named::Tessellation => self.tessellations.contains(id),
+            Named::Tessellation => self.ids.tessellations(id, StandardIndex).is_some(),
         }
     }
 

@@ -801,8 +801,10 @@ relations use the proxy operands that section 5.5 does not read, and how are
 `CLSID_JEllipse2d`, `CLSID_JChamferCns2d`, `CLSID_JSlotCns2d`,
 `CLSID_JPattern2d` and `CLSID_JPatternCns2d` structured? In the shorter
 relation records, which point of a spline, an elliptical arc or a
-`CLSID_JPoint2d` does a point number name, and what does the value `4` of an
-orientation record state?
+`CLSID_JPoint2d` does a point number name, which point does it name on the
+embedded arc or circle of a topology proxy, can a proxy own the point of a
+shorter point-on-curve record, and what does the value `4` of an orientation
+record state?
 
 **Known.** Section 5.5 defines selector bits `0x1`, `0x2`, `0x4` and `0x20` for
 `CLSID_JKeyPoint2d` (46 bytes), `CLSID_JPointOn2d` (34 bytes),
@@ -819,7 +821,10 @@ centered curves; selector `0x6` stays unread). Section 5.5 also
 states the older named constraint classes at the current record lengths and the
 shorter records of older saves, with the point numbers of lines, arcs, circles
 and holes. A shorter record with another point number, or with a point number on
-a spline, an elliptical arc or a `CLSID_JPoint2d`, stays unread. An 18-byte
+a spline, an elliptical arc or a `CLSID_JPoint2d`, stays unread. A point number on
+the embedded line of a topology proxy has the meaning that it has on a sketch
+line. A point number on an embedded arc or circle, and a proxy as the owner of the
+point, are assumptions that charge `sketch.projected-operand-assumed`. An 18-byte
 orientation record stores `0` or `4` at offset 14 and a 38-byte record can store
 `4` at offset 18; the decoder does not use the value. A 46-byte alignment record
 has six bytes at offset 24 without a known field. Selector bit `0x200` occurs on
@@ -879,7 +884,8 @@ operands stay unread: a proxy with an embedded spline; a proxy without exactly
 one embedded marker; an embedded curve as the arc of `CLSID_JFilletCns2d`; a
 reference plane in `CLSID_JEqual2d` or as a mirrored operand; and a relation without a
 sketch curve. Relations
-with a null (`0`) operand also stay unread. A shorter relation record with a proxy operand stays unread. `CLSID_JChamferCns2d` (54 bytes) stores three
+with a null (`0`) operand also stay unread. A shorter relation record uses the
+embedded curve of a proxy operand by the same rules. `CLSID_JChamferCns2d` (54 bytes) stores three
 curve identifiers at offsets 8, 12 and 16 and two `f64` distances at offsets 32
 and 40.
 
@@ -901,7 +907,8 @@ witness of its pick.
 ### DR-5922. Fifth byte of a topology proxy tag in older saves
 
 **Question.** What does the fifth byte of a topology proxy tag state in older
-saves, and from which save version does it belong to the tag?
+saves, and from which save version does it belong to the tag? Which moniker nodes
+and which source slots does a proxy with a variant byte below `0x80` have?
 
 **Known.** The tag of a `CLSID_JMTopologyProxy` is `C8`, a kind byte, a variant
 byte and two more bytes (§5.5, §7.6). Newer saves store one fifth byte for each
@@ -910,6 +917,11 @@ tag, except that `C8 04 vv 49` has `02` or `00`. Older saves store `FF` after
 `C8 04 vv 48`, and `01` after `C8 04 vv 49`. These proxies hold one embedded 2D
 curve in sketch coordinates in the same form as the newer ones. The decoder
 reads the curve with `sketch.proxy-tag-assumed`. It does not read the byte.
+Older saves also store the variant byte `00` with the kinds `04` and `0B`, and `01`
+with the kind `02`. The embedded curve has the same form there, and the decoder
+reads it with the same loss code. It does not read the nodes and the source slots
+of these variants, so a plane or a coordinate system stays unresolved, and a
+dimension to such a proxy stays unread.
 
 **Need.** Save one sketch with a point on a projected model edge, on a reference
 plane and on a curve of another sketch in an older version, and save it again in

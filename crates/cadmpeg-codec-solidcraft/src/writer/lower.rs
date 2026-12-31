@@ -711,9 +711,7 @@ pub(super) fn lower(ir: &CadIr) -> Result<LoweredDesign, CodecError> {
                 })?
                 .unwrap_or(false)
         };
-        if let Some(Dimension::Parameter(parameter) | Dimension::Negated(parameter)) =
-            &feature.suppressed
-        {
+        if let Some((parameter, _)) = feature.suppressed.as_ref().and_then(Dimension::binding) {
             lineage
                 .losses
                 .get_mut()
