@@ -109,7 +109,6 @@ fn positional_owner(payload: &[u8], start: usize, boundary: usize) -> Option<Sur
 
 pub(crate) fn quilt_geometry_roots(payload: &[u8]) -> Vec<u32> {
     const LABEL: &[u8] = b"qlt_array\0";
-    const NEXT_LABELS: [&[u8]; 4] = [LABEL, b"srf_array\0", b"crv_array\0", b"lo_array\0"];
     let mut roots = Vec::new();
     let mut search = 0;
     while let Some(label) = cadmpeg_core::bytes::find_from(payload, LABEL, search) {
@@ -117,12 +116,12 @@ pub(crate) fn quilt_geometry_roots(payload: &[u8]) -> Vec<u32> {
             break;
         };
         search = region_start;
-        let mut region_end = payload.len();
-        for next in NEXT_LABELS {
-            if let Some(at) = cadmpeg_core::bytes::find_from(payload, next, region_start) {
-                region_end = region_end.min(at);
-            }
-        }
+        let region_end = crate::psb::first_label_in(
+            payload,
+            &crate::psb::GEOMETRY_ARRAY_LABELS,
+            region_start,
+            payload.len(),
+        );
         let region = &payload[region_start..region_end];
         let mut cursor = 0;
         while let Some(start) = cadmpeg_core::bytes::find_from(region, b"quilt_id\0", cursor) {
