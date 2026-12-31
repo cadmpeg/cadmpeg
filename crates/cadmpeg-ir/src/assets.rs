@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Embedded and externally referenced document resources.
 
-#[cfg(feature = "schema")]
 use cadmpeg_core::absent_key::admit_read;
+#[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
