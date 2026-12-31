@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{kinds, Construction, InputReference, PlaneValue};
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::feature::{BesideOperation, Feature, FeatureOperation, FuzzyTolerance};
 use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::names::{NameKind, TopoName};
 use cadmpeg_ir::design::ops::body::{Pattern, PatternSeeds};
@@ -20,7 +20,8 @@ use cadmpeg_ir::design::ops::swept::{
     Extrude, ExtrudeDirection, ExtrudeOption, ExtrudeOrigin, Revolve,
 };
 use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, BooleanOp, SolidOutput, SymmetricMeasure, Targets,
+    BodyForm, Boolean, BooleanOp, LoopNesting, NativeOption, NativeOptions, SolidOutput,
+    SymmetricMeasure, Targets,
 };
 use cadmpeg_ir::design::parameter::ParameterOwner;
 use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picks, PrincipalEntity};
@@ -39,6 +40,34 @@ const OBJECT_Z: i64 = 18;
 const TWO_ANGLES: i64 = 4;
 /// The cosine error of two directions that are parallel.
 const PARALLEL: f64 = 1e-9;
+
+const INDEPENDENT_LOOPS: &str =
+    "a profile whose loops are regions of their own has no PartDesign form";
+
+/// The settings that `operation` keeps under the names of its source.
+fn settings(operation: &FeatureOperation) -> [&NativeOptions; 2] {
+    static NONE: NativeOptions = NativeOptions::new();
+    match operation {
+        FeatureOperation::Extrude(extrude) => [&extrude.native_options, &extrude.source_settings],
+        FeatureOperation::Revolve(revolve) => [&revolve.native_options, &revolve.source_settings],
+        FeatureOperation::Hole(hole) => [&hole.native_options, &hole.source_settings],
+        FeatureOperation::Fillet(fillet) => [&fillet.native_options, &fillet.source_settings],
+        FeatureOperation::Chamfer(chamfer) => [&chamfer.native_options, &chamfer.source_settings],
+        FeatureOperation::Pattern(pattern) => [&pattern.native_options, &pattern.source_settings],
+        _ => [&NONE, &NONE],
+    }
+}
+
+/// Whether a written object has the setting without stating it.
+fn is_default(key: &str, option: &NativeOption) -> bool {
+    matches!(
+        (key, option),
+        (
+            "fcstd:InnerWireTaper" | "fcstd:FuseOrder",
+            NativeOption::Integer(Dimension::Literal(0))
+        )
+    )
+}
 
 /// The `PartDesign::Hole` `BaseProfileType` bit of a center source.
 fn profile_bit(source: CenterSource) -> i64 {
@@ -344,7 +373,100 @@ impl History {
         out.held.insert(feature.id.as_str().to_owned());
         self.solids.insert(feature.id.clone(), name.clone());
         self.owners.insert(feature.id.clone(), body);
+        Self::cleanup(out, feature, &name)?;
         Ok(name)
+    }
+
+    /// The treatment of its result that `feature` states, on the object `name`.
+    fn cleanup(out: &mut Out<'_>, feature: &Feature, name: &str) -> Result<(), CodecError> {
+        if let Some(refine) = feature.definition.refine {
+            out.boolean(name, "Refine", refine)?;
+        }
+        let tolerance = match &feature.definition.fuzzy_tolerance {
+            None => return Ok(()),
+            Some(FuzzyTolerance::KernelDefault) => Some(0.0),
+            Some(FuzzyTolerance::Automatic) => Some(-1.0),
+            Some(FuzzyTolerance::Explicit(tolerance)) => {
+                let bound = Self::bind(out, tolerance);
+                if bound
+                    .as_ref()
+                    .is_none_or(|bound| bound.expression.is_some())
+                {
+                    Self::partly(out, feature, "the parameter of its Boolean tolerance");
+                }
+                bound.map(|bound| bound.value)
+            }
+        };
+        match tolerance {
+            Some(tolerance) => out.float(
+                name,
+                "FuzzyTolerance",
+                "App::PropertyFloatConstraint",
+                tolerance,
+            ),
+            None => Ok(()),
+        }
+    }
+
+    /// The rule by which the loops of a profile make faces, on the object
+    /// `name`.
+    fn loops(
+        out: &mut Out<'_>,
+        feature: &Feature,
+        name: &str,
+        loops: Option<LoopNesting>,
+    ) -> Result<(), CodecError> {
+        if loops == Some(LoopNesting::EveryLevel) {
+            Self::partly(out, feature, "the regions inside the holes of its profile");
+        }
+        let alternate = matches!(loops, None | Some(LoopNesting::Alternate));
+        out.boolean(name, "AllowMultiFace", alternate)
+    }
+
+    fn partly(out: &mut Out<'_>, feature: &Feature, part: &str) {
+        out.loss(
+            FreecadLossCode::WriterFeatureNotTransferred,
+            format!(
+                "FCStd export writes feature {} ({}) without {part}",
+                feature.id,
+                label(feature)
+            ),
+        );
+    }
+
+    /// Reports what the written `feature` states beside the operands of its
+    /// operation and its object does not hold.
+    fn report_beside(out: &mut Out<'_>, feature: &Feature) {
+        for beside in feature.beside_operation(&feature.definition) {
+            match beside {
+                BesideOperation::Unstated => out.loss(
+                    FreecadLossCode::WriterDesignReadingAssumed,
+                    format!(
+                        "FCStd export writes feature {} ({}) from the operands that are read; the \
+                         source has others",
+                        feature.id,
+                        label(feature)
+                    ),
+                ),
+                BesideOperation::Placement => Self::partly(out, feature, "its placement"),
+                BesideOperation::DrivenBy => {
+                    Self::partly(out, feature, "its link to the feature that drives it");
+                }
+                BesideOperation::Assembly => Self::partly(out, feature, "its assembly context"),
+                // `cleanup` writes them.
+                BesideOperation::Refine(_) | BesideOperation::FuzzyTolerance(_) => {}
+            }
+        }
+        let settings = settings(&feature.definition.operation)
+            .into_iter()
+            .flatten()
+            .filter(|(key, option)| !is_default(key.as_str(), option))
+            .map(|(key, _)| key.as_str())
+            .collect::<BTreeSet<_>>();
+        if !settings.is_empty() {
+            let settings = settings.into_iter().collect::<Vec<_>>().join(", ");
+            Self::partly(out, feature, &format!("its settings {settings}"));
+        }
     }
 
     fn omit(out: &mut Out<'_>, feature: &Feature, reason: &str) {
@@ -367,10 +489,37 @@ impl History {
         out: &mut Out<'_>,
         feature: &Feature,
     ) -> Result<(), CodecError> {
-        if literal_bool(feature.suppressed.as_ref()) {
-            Self::omit(out, feature, "the feature is suppressed");
+        match &feature.suppressed {
+            None | Some(Dimension::Literal(false)) => {}
+            Some(Dimension::Literal(true)) => {
+                Self::omit(out, feature, "the feature is suppressed");
+                return Ok(());
+            }
+            Some(Dimension::Parameter(_) | Dimension::Negated(_)) => {
+                Self::omit(out, feature, "a parameter states whether it is suppressed");
+                return Ok(());
+            }
+        }
+        let shapes = !matches!(
+            feature.definition.operation,
+            FeatureOperation::Sketch(_) | FeatureOperation::Datum(_)
+        );
+        if shapes && feature.placement.is_some() {
+            Self::omit(
+                out,
+                feature,
+                "a feature of a body has no placement of its result",
+            );
             return Ok(());
         }
+        self.operation(out, feature)?;
+        if out.held.contains(feature.id.as_str()) {
+            Self::report_beside(out, feature);
+        }
+        Ok(())
+    }
+
+    fn operation(&mut self, out: &mut Out<'_>, feature: &Feature) -> Result<(), CodecError> {
         match &feature.definition.operation {
             FeatureOperation::Sketch(id) => {
                 self.pending.push((id.clone(), label(feature)));
@@ -503,6 +652,10 @@ impl History {
         });
         if let Some(reason) = option {
             Self::omit(out, feature, reason);
+            return Ok(());
+        }
+        if extrude.loops == Some(LoopNesting::Independent) {
+            Self::omit(out, feature, INDEPENDENT_LOOPS);
             return Ok(());
         }
         let Some(sketch_id) = profile_sketch(&extrude.profile) else {
@@ -686,6 +839,7 @@ impl History {
             },
         )?;
         out.link_sub(&name, "Profile", &sketch, &[])?;
+        Self::loops(out, feature, &name, extrude.loops)?;
         out.enumeration(&name, "SideType", side)?;
         out.enumeration(&name, "Type", first.0)?;
         if let Some(length) = &first.1 {
@@ -729,6 +883,10 @@ impl History {
                 feature,
                 "a fitted profile has no Revolution or Groove form",
             );
+            return Ok(());
+        }
+        if revolve.loops == Some(LoopNesting::Independent) {
+            Self::omit(out, feature, INDEPENDENT_LOOPS);
             return Ok(());
         }
         let Some(sketch_id) = profile_sketch(&revolve.profile) else {
@@ -842,6 +1000,7 @@ impl History {
             },
         )?;
         out.link_sub(&name, "Profile", &sketch_name, &[])?;
+        Self::loops(out, feature, &name, revolve.loops)?;
         out.link_sub(&name, "ReferenceAxis", &reference.0, &reference.1)?;
         out.enumeration(&name, "Type", if angle2.is_some() { TWO_ANGLES } else { 0 })?;
         out.boolean(&name, "Midplane", midplane)?;
@@ -1292,6 +1451,7 @@ impl History {
             "App::PropertyQuantityConstraint",
             &size,
         )?;
+        Self::cleanup(out, feature, &name)?;
         out.boolean(&name, "Suppressed", true)?;
         out.string(
             &name,

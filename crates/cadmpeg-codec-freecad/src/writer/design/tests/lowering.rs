@@ -11,7 +11,7 @@ use cadmpeg_ir::design::construction::{
     PlaneValue, Relation, Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::feature::{Driver, Feature, FeatureOperation, FuzzyTolerance};
 use cadmpeg_ir::design::ops::body::{Pattern, PatternInstances, PatternSeeds};
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::ops::dressup::{
@@ -24,7 +24,8 @@ use cadmpeg_ir::design::ops::sketch::{
 };
 use cadmpeg_ir::design::ops::swept::{ExtrudeDraft, Revolve};
 use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, BooleanOp, SolidOutput, SymmetricMeasure, Targets, Thickness, ThinWall,
+    BodyForm, Boolean, BooleanOp, LoopNesting, NativeOption, SolidOutput, SymmetricMeasure,
+    Targets, Thickness, ThinWall,
 };
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
@@ -34,6 +35,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, InteriorAngle, Length, PositiveLength, SlopeAngle};
 use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use cadmpeg_test_support::design::{
     construction, cube, entity_id, extrude, feature_id, frame, picked, point, polygon,
@@ -483,6 +485,134 @@ fn a_hole_reports_each_part_that_it_leaves_out() {
             "{losses:#?}"
         );
     }
+}
+
+// What a feature states beside its operands.
+
+fn feature<'a>(ir: &'a mut CadIr, key: &str) -> &'a mut Feature {
+    let id = feature_id(key);
+    (ir.design.features.iter_mut())
+        .find(|feature| feature.id == id)
+        .expect("the feature is there")
+}
+
+fn reports_part(losses: &[LossNote], part: &str) -> bool {
+    let code = FreecadLossCode::WriterFeatureNotTransferred.note("").code;
+    (losses.iter()).any(|loss| loss.code == code && loss.message.contains(part))
+}
+
+#[test]
+fn the_loops_of_a_profile_state_whether_it_has_several_faces() {
+    let quarter = || Span::Between {
+        start: Box::new(Limit::AtOrigin),
+        end: Box::new(Limit::Amount(angle(QUARTER))),
+    };
+    for (loops, written, reported) in [
+        (None, "true", false),
+        (Some(LoopNesting::Alternate), "true", false),
+        (Some(LoopNesting::OneLevel), "false", false),
+        (Some(LoopNesting::EveryLevel), "false", true),
+    ] {
+        let mut pad = plate();
+        extrude(&mut pad, "pad").loops = loops;
+        let mut revolution = turned(Boolean::NewBody, quarter());
+        let operation = &mut feature(&mut revolution, "turn").definition.operation;
+        let FeatureOperation::Revolve(revolve) = operation else {
+            panic!("the feature is a revolution");
+        };
+        revolve.loops = loops;
+        for (ir, type_name) in [
+            (pad, "PartDesign::Pad"),
+            (revolution, "PartDesign::Revolution"),
+        ] {
+            let (text, losses) = document(&ir);
+            let stated = property(&text, type_name, "AllowMultiFace", "value");
+            assert_eq!(stated.as_deref(), Some(written), "{type_name} {loops:?}");
+            assert_eq!(reports_part(&losses, "inside the holes"), reported);
+        }
+    }
+    let mut independent = plate();
+    extrude(&mut independent, "pad").loops = Some(LoopNesting::Independent);
+    assert_left_out(&independent, "PartDesign::Pad");
+}
+
+#[test]
+fn a_feature_keeps_the_treatment_of_its_result() {
+    let explicit = PositiveLength::new(0.25).expect("a tolerance");
+    for (tolerance, written) in [
+        (None, None),
+        (Some(FuzzyTolerance::KernelDefault), Some("0")),
+        (Some(FuzzyTolerance::Automatic), Some("-1")),
+        (
+            Some(FuzzyTolerance::Explicit(Dimension::Literal(explicit))),
+            Some("0.25"),
+        ),
+    ] {
+        let mut ir = plate();
+        let definition = &mut feature(&mut ir, "pad").definition;
+        definition.refine = Some(false);
+        definition.fuzzy_tolerance = tolerance.clone();
+        let (text, _) = document(&ir);
+        let stated = |name: &str| property(&text, "PartDesign::Pad", name, "value");
+        assert_eq!(stated("Refine").as_deref(), Some("false"));
+        assert_eq!(stated("FuzzyTolerance").as_deref(), written);
+        let read = read_back(&ir);
+        let pad = (read.design.features.iter())
+            .find(|feature| matches!(feature.definition.operation, FeatureOperation::Extrude(_)))
+            .expect("the pad reads back");
+        assert_eq!(pad.definition.refine, Some(false));
+        assert_eq!(pad.definition.fuzzy_tolerance, tolerance);
+    }
+    let (text, _) = document(&plate());
+    assert_eq!(property(&text, "PartDesign::Pad", "Refine", "value"), None);
+}
+
+#[test]
+fn a_placed_or_conditional_feature_is_left_out() {
+    let mut placed = plate();
+    feature(&mut placed, "pad").placement =
+        Some(Box::new(construction::<kinds::Frame>(Vec::new(), None)));
+    assert_left_out(&placed, "PartDesign::Pad");
+
+    let mut conditional = plate();
+    let shown: Dimension<Length> = push_length(&mut conditional, "pad", "shown", 1.0);
+    let Dimension::Parameter(id) = shown else {
+        panic!("the dimension reads a parameter");
+    };
+    feature(&mut conditional, "pad").suppressed = Some(Dimension::Parameter(id));
+    assert_left_out(&conditional, "PartDesign::Pad");
+}
+
+#[test]
+fn a_written_feature_reports_what_its_object_does_not_hold() {
+    let mut ir = plate();
+    let pad = feature(&mut ir, "pad");
+    pad.unstated = Some(Unstated::Members);
+    pad.driven_by = Some(Driver::Feature(feature_id("other")));
+    let pad = extrude(&mut ir, "pad");
+    let integer = |value| NativeOption::Integer(Dimension::Literal(value));
+    pad.native_options
+        .insert(cadmpeg_ir::codec_name!("fcstd:InnerWireTaper"), integer(1));
+    pad.source_settings
+        .insert(cadmpeg_ir::codec_name!("sldprt:Merge"), integer(2));
+    let (text, losses) = document(&ir);
+    assert!(holds(&text, "PartDesign::Pad"));
+    assert!(reports(
+        &losses,
+        FreecadLossCode::WriterDesignReadingAssumed
+    ));
+    assert!(reports_part(&losses, "the feature that drives it"));
+    assert!(reports_part(
+        &losses,
+        "its settings fcstd:InnerWireTaper, sldprt:Merge"
+    ));
+
+    let mut ir = plate();
+    extrude(&mut ir, "pad")
+        .native_options
+        .insert(cadmpeg_ir::codec_name!("fcstd:InnerWireTaper"), integer(0));
+    let (_, losses) = document(&ir);
+    assert!(!reports_part(&losses, "its settings"), "{losses:#?}");
 }
 
 // Extrusions.
