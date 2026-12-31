@@ -629,3 +629,31 @@ fn a_dimension_without_operands_reports_that_its_operands_were_found_by_size() {
         [F3dLossCode::DimensionOperandsFoundBySize.kind()]
     );
 }
+
+#[test]
+fn a_recipe_group_dimension_reports_that_its_operands_were_found_by_size() {
+    let (read, losses) = read_sketches(
+        &[horizontal(1, 0.0, 5.0), horizontal(2, 2.0, 5.0)],
+        &[],
+        &[],
+        &[recipe()],
+    );
+    assert!(
+        matches!(
+            read.constraints.as_slice(),
+            [SketchConstraint {
+                definition: Definition::Distance { .. },
+                ..
+            }]
+        ),
+        "{:#?}",
+        read.constraints
+    );
+    assert_eq!(
+        losses
+            .iter()
+            .map(|loss| loss.code.clone())
+            .collect::<Vec<_>>(),
+        [F3dLossCode::DimensionOperandsFoundBySize.kind()]
+    );
+}

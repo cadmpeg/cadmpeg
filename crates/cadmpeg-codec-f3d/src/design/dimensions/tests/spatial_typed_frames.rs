@@ -632,3 +632,16 @@ fn spatial_fallback_preserves_frame_driven_state() {
     );
     assert_eq!(constraint.driving, Some(false));
 }
+
+#[test]
+fn a_spatial_dimension_without_operands_reports_that_they_were_found_by_size() {
+    let (relation, conflicts) = square().project(&[]);
+    assert!(
+        !matches!(relation.definition, Definition::Native { .. }),
+        "{relation:#?}"
+    );
+    assert_eq!(
+        conflicts.found_by_size,
+        [relation.id.to_string()].into_iter().collect()
+    );
+}

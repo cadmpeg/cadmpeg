@@ -59,6 +59,44 @@ fn spatial_profile_closed_loop_and_circle_keep_order() {
 }
 
 #[test]
+fn ends_that_a_chain_of_near_ends_joins_close_a_spatial_profile() {
+    let (sketch, _) = fixture();
+    let line = |key: &str, from: [f64; 2], to: [f64; 2]| {
+        SpatialSketchEntity::new(
+            SpatialSketchEntityId::mint(format!("synthetic:test:spatial-profile#{key}")).unwrap(),
+            sketch.clone(),
+            SpatialSketchGeometry::line(
+                Point3::new(from[0], from[1], 0.0),
+                Point3::new(to[0], to[1], 0.0),
+            )
+            .unwrap(),
+        )
+    };
+    // The corner of the first and the third line is wider than the tolerance;
+    // the ends of the short line lie between their ends.
+    let gap = EPS_PROFILE_CLOSE;
+    let entities = [
+        line("a", [0.0, 0.0], [2.0, 0.0]),
+        line("b", [2.0, 0.0], [0.0, 2.0]),
+        line("c", [0.0, 2.0], [1.8 * gap, 0.0]),
+        line("d", [0.6 * gap, 0.0], [1.2 * gap, 0.0]),
+    ];
+    let entities: Vec<_> = entities.iter().collect();
+    let profiles = crate::test_support::with_decode_context(|decode_ctx| {
+        closed_spatial_sketch_profiles(
+            decode_ctx,
+            &entities,
+            EPS_PROFILE_CLOSE,
+            &WorkBudget::new(SPATIAL_PROFILE_SEARCH_WORK),
+        )
+    })
+    .unwrap()
+    .expect("the search stays within its cap");
+    assert_eq!(profiles.len(), 1);
+    assert_eq!(profiles[0].boundary.len(), 3);
+}
+
+#[test]
 fn spatial_profile_search_skips_the_sketch_when_its_cap_runs_out() {
     let (_, entities) = fixture();
     let entities: Vec<_> = entities.iter().collect();

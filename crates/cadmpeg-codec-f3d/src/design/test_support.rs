@@ -176,6 +176,21 @@ pub(crate) fn millimetre_parameter(
     name: &str,
     evaluated_value: f64,
 ) -> cadmpeg_f3d_native::records::parameters::DesignParameter {
+    dimension_parameter(
+        (source_ordinal, source_kind),
+        expression,
+        name,
+        (evaluated_value, "mm"),
+    )
+}
+
+/// [`millimetre_parameter`] with a stated unit.
+pub(crate) fn dimension_parameter(
+    (source_ordinal, source_kind): (u32, &str),
+    expression: &str,
+    name: &str,
+    (evaluated_value, unit): (f64, &str),
+) -> cadmpeg_f3d_native::records::parameters::DesignParameter {
     use cadmpeg_f3d_native::records::identity::{Located, RecordedValue};
     use cadmpeg_f3d_native::records::parameters::{
         DesignParameter, DesignParameterDiscriminator, DesignParameterDraft, DesignParameterSource,
@@ -203,7 +218,7 @@ pub(crate) fn millimetre_parameter(
         expression_offset: 40,
         source_kind_offset: 60,
         unit: Some(RecordedValue {
-            value: "mm".into(),
+            value: unit.into(),
             offset: 70,
         }),
         name: name.into(),

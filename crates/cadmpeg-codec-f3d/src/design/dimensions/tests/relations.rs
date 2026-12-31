@@ -1302,38 +1302,12 @@ fn counted_group(
         )
         .unwrap(),
     };
-    let parameter = cadmpeg_f3d_native::records::parameters::DesignParameter::try_from(
-        cadmpeg_f3d_native::records::parameters::DesignParameterDraft {
-            id: format!("{stream}:design-parameter#20"),
-            byte_offset: 0,
-            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("305".to_owned())
-                .unwrap(),
-            record_index: 20,
-            source_ordinal: 4,
-            source: cadmpeg_f3d_native::records::parameters::DesignParameterSource::new(
-                source_kind.into(),
-                Some(21),
-                Some(cadmpeg_f3d_native::records::identity::Located {
-                    value: cadmpeg_f3d_native::records::parameters::DesignParameterDiscriminator::Code0,
-                    offset: 22,
-                }),
-            )
-            .unwrap(),
-            expression: format!("{value} {unit}"),
-            expression_offset: 40,
-            source_kind_offset: 60,
-
-            unit: Some(cadmpeg_f3d_native::records::identity::RecordedValue {
-                value: unit.into(),
-                offset: 70,
-            }),
-            name: "d4".into(),
-            name_offset: 80,
-            evaluated_value: value,
-            evaluated_value_offset: 90,
-        },
-    )
-    .unwrap();
+    let parameter = crate::design::test_support::dimension_parameter(
+        (4, source_kind),
+        &format!("{value} {unit}"),
+        "d4",
+        (value, unit),
+    );
     let owner = cadmpeg_f3d_native::records::parameters::DesignParameterOwner::try_from(
         cadmpeg_f3d_native::records::parameters::DesignParameterOwnerWire {
             id: format!("{stream}:design-parameter-owner#21"),
