@@ -89,7 +89,7 @@ impl ItemTails<'_> {
             Some(TYPED_OCCURRENCE_PATH_VERSION),
             types,
         )?;
-        parse_path_keys(path, true).map(|(keys, _)| keys)
+        parse_path_keys(path).map(|(keys, _)| keys)
     }
 
     fn record(&self, index: u64) -> Option<&[u8]> {

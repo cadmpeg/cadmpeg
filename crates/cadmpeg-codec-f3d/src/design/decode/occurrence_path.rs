@@ -6,6 +6,7 @@
 use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::bytes::take_reference;
 use cadmpeg_f3d_native::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
+use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::mesh::{DesignOccurrenceKey, DesignRelaxedGuidText};
 
 use super::scopes::shared_frames::zero_run_end;
@@ -74,37 +75,42 @@ pub(super) fn parse_root_path(
     Some((root_key, first, second))
 }
 
-/// The counted occurrence keys of a `96CBEA21` path frame, outermost first,
-/// and the offset after the last key.
-pub(super) fn parse_key_run(path: &[u8]) -> Option<(Vec<DesignOccurrenceKey>, usize)> {
-    let count_at = zero_run_end(path, header::LEN, PATH_ZEROS)?;
-    let count = usize::try_from(View::u32_le_at(path, count_at)?).ok()?;
+/// `count` occurrence keys that follow one another from `at`, and the offset
+/// after the last key.
+pub(super) fn occurrence_keys(
+    path: &[u8],
+    mut at: usize,
+    count: usize,
+) -> Option<(Vec<Located<DesignOccurrenceKey>>, usize)> {
     if !(1..=OCCURRENCE_KEY_LIMIT).contains(&count) {
         return None;
     }
-    let mut at = count_at.checked_add(4)?;
     let mut keys = Vec::with_capacity(count);
     for _ in 0..count {
-        let (key, after) = occurrence_key_text(path, at)?;
-        keys.push(key);
+        let (value, after) = occurrence_key_text(path, at)?;
+        let offset = u64::try_from(at.checked_add(4)?).ok()?;
+        keys.push(Located { value, offset });
         at = after;
     }
     Some((keys, at))
 }
 
+/// The counted occurrence keys of a `96CBEA21` path frame, outermost first,
+/// and the offset after the last key.
+pub(super) fn parse_key_run(path: &[u8]) -> Option<(Vec<DesignOccurrenceKey>, usize)> {
+    let count_at = zero_run_end(path, header::LEN, PATH_ZEROS)?;
+    let count = usize::try_from(View::u32_le_at(path, count_at)?).ok()?;
+    let (keys, at) = occurrence_keys(path, count_at.checked_add(4)?, count)?;
+    Some((keys.into_iter().map(|key| key.value).collect(), at))
+}
+
 /// The keys of a `96CBEA21` path frame that continues with an identity GUID
-/// pair, and the second GUID of the pair. The marker `2` closes the pair; a
-/// frame can end before it unless `require_marker_two` is set.
+/// pair closed by the marker `2`, and the second GUID of the pair.
 pub(super) fn parse_path_keys(
     path: &[u8],
-    require_marker_two: bool,
 ) -> Option<(Vec<DesignOccurrenceKey>, DesignRelaxedGuidText)> {
     let (keys, at) = parse_key_run(path)?;
     let (_, after_first) = fixed_relaxed_guid_text(path, at)?;
     let (context, after_second) = fixed_relaxed_guid_text(path, after_first)?;
-    match View::u32_le_at(path, after_second) {
-        Some(2) => Some((keys, context)),
-        None if !require_marker_two && after_second == path.len() => Some((keys, context)),
-        _ => None,
-    }
+    (View::u32_le_at(path, after_second)? == 2).then_some((keys, context))
 }

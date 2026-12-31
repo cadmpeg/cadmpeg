@@ -660,7 +660,8 @@ fn exact_assembly_operand_path_envelope(
         && stream_types
             .get(u64::from(wrapper_record_index))
             .is_some_and(|(guid, version)| {
-                version == 1 && guid.eq_ignore_ascii_case(PATH_WRAPPER_TYPE_GUID)
+                version == crate::design::decode::occurrence_path::PATH_WRAPPER_VERSION
+                    && guid.eq_ignore_ascii_case(PATH_WRAPPER_TYPE_GUID)
             });
     if variable_reference && wrapper_class_tag != "397"
         || bytes.get(
@@ -708,7 +709,9 @@ fn exact_assembly_operand_path_envelope(
             && !stream_types
                 .get(u64::from(record_index))
                 .is_some_and(|(guid, version)| {
-                    guid.eq_ignore_ascii_case(TYPED_OCCURRENCE_PATH_TYPE_GUID) && version == 4
+                    guid.eq_ignore_ascii_case(TYPED_OCCURRENCE_PATH_TYPE_GUID)
+                        && version
+                            == crate::design::decode::occurrence_path::TYPED_OCCURRENCE_PATH_VERSION
                 })
         {
             return None;
@@ -831,22 +834,12 @@ fn exact_assembly_operand_path(
                     });
                 }
             } else {
-                if !(1..=64).contains(&count) {
-                    return None;
-                }
-
-                let mut position = after_tag.checked_add(18)?;
-                for _ in 0..count {
-                    let (guid, after_guid) = crate::design::decode::text::occurrence_key_text(
-                        bytes.get(..limit)?,
-                        position,
-                    )?;
-                    occurrence_guids.push(Located {
-                        value: guid,
-                        offset: u64::try_from(position.checked_add(4)?).ok()?,
-                    });
-                    position = after_guid;
-                }
+                let (keys, mut position) = crate::design::decode::occurrence_path::occurrence_keys(
+                    bytes.get(..limit)?,
+                    after_tag.checked_add(18)?,
+                    count,
+                )?;
+                occurrence_guids.extend(keys);
                 if position == limit {
                     if !matches!(class_tag, "329" | "330") {
                         return None;
@@ -898,23 +891,13 @@ fn exact_assembly_operand_path(
                         position = position.checked_add(8)?;
                         for _ in 0..lists {
                             let keys = usize::try_from(View::u32_le_at(bytes, position)?).ok()?;
-                            if !(1..=64).contains(&keys) {
-                                return None;
-                            }
-                            position = position.checked_add(4)?;
-                            let mut list = Vec::new();
-                            for _ in 0..keys {
-                                let (key, after_key) =
-                                    crate::design::decode::text::occurrence_key_text(
-                                        bytes.get(..limit)?,
-                                        position,
-                                    )?;
-                                list.push(Located {
-                                    value: key,
-                                    offset: u64::try_from(position.checked_add(4)?).ok()?,
-                                });
-                                position = after_key;
-                            }
+                            let (list, after) =
+                                crate::design::decode::occurrence_path::occurrence_keys(
+                                    bytes.get(..limit)?,
+                                    position.checked_add(4)?,
+                                    keys,
+                                )?;
+                            position = after;
                             occurrence_lists.push(list);
                         }
                         if !zeros_in(bytes, position..limit) {
