@@ -33,12 +33,29 @@ const MAX_CSS_NESTING_DEPTH: usize = 16;
 // resource-cap: MAX_STYLE_ATTR_BYTES = 1
 const MAX_STYLE_ATTR_BYTES: usize = 8_192;
 
-/// Maximum CSS classes matched on one simple selector.
+/// Maximum CSS classes matched on one compound selector.
 // resource-cap: MAX_SELECTOR_CLASSES = 1
 const MAX_SELECTOR_CLASSES: usize = 16;
 
+/// Maximum attribute selectors matched on one compound selector.
+// resource-cap: MAX_SELECTOR_ATTRS = 1
+const MAX_SELECTOR_ATTRS: usize = 16;
+
+/// Maximum compound selectors chained in one complex selector.
+// resource-cap: MAX_SELECTOR_DEPTH = 1
+const MAX_SELECTOR_DEPTH: usize = 32;
+
+/// Maximum ancestor elements walked while matching a descendant combinator.
+// resource-cap: MAX_SELECTOR_ANCESTORS = 1
+const MAX_SELECTOR_ANCESTORS: usize = 128;
+
+/// Maximum backtracking steps allowed when matching one complex selector.
+// resource-cap: MAX_SELECTOR_MATCH_STEPS = 1
+const MAX_SELECTOR_MATCH_STEPS: usize = 256;
+
 /// W3C SVG namespace URI.
 const SVG_NS: &str = "http://www.w3.org/2000/svg";
+const XML_NS: &str = "http://www.w3.org/XML/1998/namespace";
 
 /// 8-bit RGBA color value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -191,29 +208,82 @@ impl ResolvedStyle {
     }
 }
 
-/// CSS selector specificity `(id_count, class_count, tag_count)`.
+/// CSS selector specificity `(id_count, class_and_attr_count, tag_count)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Specificity(usize, usize, usize);
 
-/// One simple CSS selector supporting tag, `.class`, `#id`, compound forms, and `*`.
+/// Combinator linking a compound selector to its ancestor compound selector.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Combinator {
+    None,
+    Descendant,
+    Child,
+}
+
+/// Attribute match operator supported in `[attr...]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct SimpleSelector {
+enum AttrMatcher {
+    Exists,
+    Equals(String),
+    Includes(String),
+}
+
+/// One CSS attribute selector (`[attr]`, `[attr="val"]`, `[attr~="val"]`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct AttrSelector {
+    name: String,
+    matcher: AttrMatcher,
+}
+
+impl AttrSelector {
+    fn matches(&self, node: Node<'_, '_>) -> bool {
+        let actual = if self.name == "xml:id" {
+            node.attribute((XML_NS, "id"))
+        } else {
+            node.attribute(self.name.as_str())
+        };
+        match &self.matcher {
+            AttrMatcher::Exists => actual.is_some(),
+            AttrMatcher::Equals(expected) => actual == Some(expected.as_str()),
+            AttrMatcher::Includes(word) => {
+                if word.is_empty() || word.chars().any(is_svg_whitespace) {
+                    return false;
+                }
+                actual.is_some_and(|val| val.split(is_svg_whitespace).any(|tok| tok == word))
+            }
+        }
+    }
+}
+
+/// One compound CSS selector supporting tag, `*`, `.class`, `#id`, and `[attr...]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CompoundSelector {
     tag: Option<String>,
     id: Option<String>,
     classes: Vec<String>,
+    attrs: Vec<AttrSelector>,
     universal: bool,
 }
 
-impl SimpleSelector {
+impl CompoundSelector {
     fn specificity(&self) -> Specificity {
         let id_count = usize::from(self.id.is_some());
-        let class_count = self.classes.len();
+        let class_attr_count = self
+            .classes
+            .len()
+            .checked_add(self.attrs.len())
+            .unwrap_or(self.classes.len());
         let tag_count = usize::from(self.tag.is_some());
-        Specificity(id_count, class_count, tag_count)
+        Specificity(id_count, class_attr_count, tag_count)
     }
 
     fn matches(&self, node: Node<'_, '_>) -> bool {
-        if !self.universal && self.tag.is_none() && self.id.is_none() && self.classes.is_empty() {
+        if !self.universal
+            && self.tag.is_none()
+            && self.id.is_none()
+            && self.classes.is_empty()
+            && self.attrs.is_empty()
+        {
             return false;
         }
         if let Some(tag) = &self.tag {
@@ -224,7 +294,7 @@ impl SimpleSelector {
         if let Some(id) = &self.id {
             let node_id = node
                 .attribute("id")
-                .or_else(|| node.attribute(("http://www.w3.org/XML/1998/namespace", "id")))
+                .or_else(|| node.attribute((XML_NS, "id")))
                 .map(str::trim);
             if node_id != Some(id.as_str()) {
                 return false;
@@ -241,7 +311,90 @@ impl SimpleSelector {
                 }
             }
         }
+        for attr in &self.attrs {
+            if !attr.matches(node) {
+                return false;
+            }
+        }
         true
+    }
+}
+
+/// Complex CSS selector supporting descendant (`A B`) and direct-child (`A > B`)
+/// combinators over [`CompoundSelector`] parts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ComplexSelector {
+    parts: Vec<(Combinator, CompoundSelector)>,
+}
+
+impl ComplexSelector {
+    fn specificity(&self) -> Specificity {
+        let mut ids = 0usize;
+        let mut classes_attrs = 0usize;
+        let mut tags = 0usize;
+        for (_, part) in &self.parts {
+            let s = part.specificity();
+            ids = ids.checked_add(s.0).unwrap_or(ids);
+            classes_attrs = classes_attrs.checked_add(s.1).unwrap_or(classes_attrs);
+            tags = tags.checked_add(s.2).unwrap_or(tags);
+        }
+        Specificity(ids, classes_attrs, tags)
+    }
+
+    fn matches(&self, node: Node<'_, '_>) -> bool {
+        let Some(last_idx) = self.parts.len().checked_sub(1) else {
+            return false;
+        };
+        let mut steps = 0usize;
+        match_complex_from(&self.parts, last_idx, node, &mut steps)
+    }
+}
+
+fn match_complex_from(
+    parts: &[(Combinator, CompoundSelector)],
+    idx: usize,
+    node: Node<'_, '_>,
+    steps: &mut usize,
+) -> bool {
+    if *steps >= MAX_SELECTOR_MATCH_STEPS {
+        return false;
+    }
+    *steps = steps.checked_add(1).unwrap_or(*steps);
+    let Some((combinator, compound)) = parts.get(idx) else {
+        return false;
+    };
+    if !compound.matches(node) {
+        return false;
+    }
+    if idx == 0 {
+        return true;
+    }
+    let Some(prev_idx) = idx.checked_sub(1) else {
+        return false;
+    };
+    match combinator {
+        Combinator::Child => {
+            let Some(parent) = node.parent_element() else {
+                return false;
+            };
+            match_complex_from(parts, prev_idx, parent, steps)
+        }
+        Combinator::Descendant => {
+            let mut walked = 0usize;
+            let mut cursor = node.parent_element();
+            while let Some(ancestor) = cursor {
+                if walked >= MAX_SELECTOR_ANCESTORS || *steps >= MAX_SELECTOR_MATCH_STEPS {
+                    return false;
+                }
+                walked = walked.checked_add(1).unwrap_or(walked);
+                if match_complex_from(parts, prev_idx, ancestor, steps) {
+                    return true;
+                }
+                cursor = ancestor.parent_element();
+            }
+            false
+        }
+        Combinator::None => false,
     }
 }
 
@@ -254,7 +407,7 @@ struct Declaration {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct CssRule {
-    selector: SimpleSelector,
+    selector: ComplexSelector,
     specificity: Specificity,
     source_order: usize,
     declarations: Vec<Declaration>,
@@ -407,13 +560,13 @@ impl Stylesheet {
             }
 
             let mut sel_count = 0usize;
-            for part in selector_str.split(',') {
+            for part in split_selector_list(selector_str) {
                 if sel_count >= MAX_CSS_SELECTORS_PER_RULE || self.rules.len() >= MAX_CSS_RULES {
                     self.diagnostics.style_capped = true;
                     break;
                 }
                 sel_count = sel_count.checked_add(1).unwrap_or(sel_count);
-                let Some(selector) = parse_simple_selector(part) else {
+                let Some(selector) = parse_complex_selector(part) else {
                     self.bump_unsupported();
                     continue;
                 };
@@ -706,7 +859,8 @@ fn parse_opacity(raw: &str) -> Option<f64> {
 }
 
 /// Parses numeric CSS colors (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`,
-/// `rgb(...)`, `rgba(...)`), paint keywords (`none`, `transparent`,
+/// `rgb(...)`, `rgba(...)`, `hsl(...)`, `hsla(...)`, including CSS Color 4
+/// space-separated `/ alpha` syntax), paint keywords (`none`, `transparent`,
 /// `currentColor`, `url(...)`), and the compact core set of basic color names.
 pub(crate) fn parse_css_color(raw: &str) -> Paint {
     let s = raw.trim();
@@ -740,6 +894,12 @@ pub(crate) fn parse_css_color(raw: &str) -> Paint {
     }
     if let Some(inner) = strip_ci_func(s, "rgba") {
         return parse_rgb_func(inner, true).map_or(Paint::Unknown, Paint::Color);
+    }
+    if let Some(inner) = strip_ci_func(s, "hsl") {
+        return parse_hsl_func(inner, false).map_or(Paint::Unknown, Paint::Color);
+    }
+    if let Some(inner) = strip_ci_func(s, "hsla") {
+        return parse_hsl_func(inner, true).map_or(Paint::Unknown, Paint::Color);
     }
     parse_basic_color_name(s).map_or(Paint::Unknown, Paint::Color)
 }
@@ -861,6 +1021,95 @@ fn parse_rgb_channel(tok: &str) -> Option<u8> {
         n
     };
     Some(clamp_to_u8(val))
+}
+
+fn parse_hsl_func(inner: &str, require_or_allow_alpha: bool) -> Option<Rgba> {
+    // Support both legacy comma syntax `hsl(120, 100%, 50%)` / `hsla(120, 100%, 50%, 0.5)`
+    // and CSS Color 4 space syntax `hsl(120deg 100% 50% / 50%)`.
+    let (hsl_part, alpha_part) = if let Some((left, right)) = inner.split_once('/') {
+        (left.trim(), Some(right.trim()))
+    } else {
+        (inner.trim(), None)
+    };
+
+    let channels: Vec<&str> = if hsl_part.contains(',') {
+        hsl_part.split(',').map(str::trim).collect()
+    } else {
+        hsl_part
+            .split(is_svg_whitespace)
+            .filter(|t| !t.is_empty())
+            .collect()
+    };
+
+    let (h_tok, s_tok, l_tok, a_tok) = match (channels.as_slice(), alpha_part) {
+        ([h, s, l], a) => (*h, *s, *l, a),
+        ([h, s, l, a], None) if require_or_allow_alpha || hsl_part.contains(',') => {
+            (*h, *s, *l, Some(*a))
+        }
+        _ => return None,
+    };
+
+    let h = parse_hue_degrees(h_tok)?;
+    let s = parse_hsl_percent(s_tok)?;
+    let l = parse_hsl_percent(l_tok)?;
+    let a = match a_tok {
+        Some(tok) => {
+            let f = parse_opacity(tok)?;
+            clamp_to_u8(f * 255.0)
+        }
+        None => 255,
+    };
+    Some(hsl_to_rgba(h, s, l, a))
+}
+
+fn parse_hue_degrees(tok: &str) -> Option<f64> {
+    let t = tok.trim();
+    let lower = t.to_ascii_lowercase();
+    let deg = if let Some(num) = lower.strip_suffix("deg") {
+        num.trim().parse::<f64>().ok()?
+    } else if let Some(num) = lower.strip_suffix("grad") {
+        num.trim().parse::<f64>().ok()? * 0.9
+    } else if let Some(num) = lower.strip_suffix("rad") {
+        num.trim().parse::<f64>().ok()?.to_degrees()
+    } else if let Some(num) = lower.strip_suffix("turn") {
+        num.trim().parse::<f64>().ok()? * 360.0
+    } else {
+        t.parse::<f64>().ok()?
+    };
+    deg.is_finite().then(|| f64::rem_euclid(deg, 360.0))
+}
+
+fn parse_hsl_percent(tok: &str) -> Option<f64> {
+    let trimmed = tok.trim();
+    let num_str = trimmed.strip_suffix('%').unwrap_or(trimmed).trim();
+    let pct: f64 = num_str.parse().ok()?;
+    pct.is_finite().then_some((pct / 100.0).clamp(0.0, 1.0))
+}
+
+fn hsl_to_rgba(h_deg: f64, sat: f64, light: f64, alpha: u8) -> Rgba {
+    let chroma = (1.0 - (2.0 * light - 1.0).abs()) * sat;
+    let h_prime = f64::rem_euclid(h_deg, 360.0) / 60.0;
+    let mid_component = chroma * (1.0 - (f64::rem_euclid(h_prime, 2.0) - 1.0).abs());
+    let offset = light - 0.5 * chroma;
+    let (r1, g1, b1) = if h_prime < 1.0 {
+        (chroma, mid_component, 0.0)
+    } else if h_prime < 2.0 {
+        (mid_component, chroma, 0.0)
+    } else if h_prime < 3.0 {
+        (0.0, chroma, mid_component)
+    } else if h_prime < 4.0 {
+        (0.0, mid_component, chroma)
+    } else if h_prime < 5.0 {
+        (mid_component, 0.0, chroma)
+    } else {
+        (chroma, 0.0, mid_component)
+    };
+    Rgba {
+        r: clamp_to_u8((r1 + offset) * 255.0),
+        g: clamp_to_u8((g1 + offset) * 255.0),
+        b: clamp_to_u8((b1 + offset) * 255.0),
+        a: alpha,
+    }
 }
 
 fn clamp_to_u8(val: f64) -> u8 {
@@ -1032,77 +1281,306 @@ fn skip_at_rule(bytes: &[u8], start: usize, diagnostics: &mut StyleDiagnostics) 
     bytes.len()
 }
 
-fn parse_simple_selector(raw: &str) -> Option<SimpleSelector> {
+fn split_selector_list(raw: &str) -> Vec<&str> {
+    let bytes = raw.as_bytes();
+    let mut parts = Vec::new();
+    let mut start = 0usize;
+    let mut bracket_depth = 0usize;
+    let mut quote: Option<u8> = None;
+    let mut escaped = false;
+    let mut i = 0usize;
+    while let Some(&b) = bytes.get(i) {
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == q {
+                quote = None;
+            }
+        } else {
+            match b {
+                b'"' | b'\'' => quote = Some(b),
+                b'[' => {
+                    bracket_depth = bracket_depth.checked_add(1).unwrap_or(bracket_depth);
+                }
+                b']' if bracket_depth > 0 => {
+                    if let Some(next_depth) = bracket_depth.checked_sub(1) {
+                        bracket_depth = next_depth;
+                    }
+                }
+                b',' if bracket_depth == 0 => {
+                    if let Some(slice) = raw.get(start..i) {
+                        parts.push(slice);
+                    }
+                    start = i.checked_add(1).unwrap_or(bytes.len());
+                }
+                _ => {}
+            }
+        }
+        i = match i.checked_add(1) {
+            Some(next) => next,
+            None => break,
+        };
+    }
+    if let Some(tail) = raw.get(start..) {
+        parts.push(tail);
+    }
+    parts
+}
+
+fn parse_complex_selector(raw: &str) -> Option<ComplexSelector> {
     let s = raw.trim();
     if s.is_empty() {
         return None;
     }
-    // Reject combinators, pseudo-classes/elements, and attribute selectors honestly.
-    if s.chars().any(|ch| {
-        matches!(
-            ch,
-            ' ' | '\t' | '\n' | '\r' | '>' | '+' | '~' | ':' | '[' | ']'
-        )
-    }) {
-        return None;
-    }
-
-    let mut sel = SimpleSelector {
-        tag: None,
-        id: None,
-        classes: Vec::new(),
-        universal: false,
-    };
 
     let bytes = s.as_bytes();
     let mut i = 0usize;
+    let mut parts: Vec<(Combinator, CompoundSelector)> = Vec::new();
+    let mut pending_comb = Combinator::None;
+
     while i < bytes.len() {
-        match bytes.get(i) {
-            Some(&b'*') if i == 0 => {
+        let mut saw_ws = false;
+        while let Some(&b) = bytes.get(i) {
+            if b.is_ascii_whitespace() {
+                saw_ws = true;
+                i = i.checked_add(1)?;
+            } else {
+                break;
+            }
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        if bytes.get(i) == Some(&b'>') {
+            if parts.is_empty() || pending_comb == Combinator::Child {
+                return None;
+            }
+            pending_comb = Combinator::Child;
+            i = i.checked_add(1)?;
+            while let Some(&b) = bytes.get(i) {
+                if b.is_ascii_whitespace() {
+                    i = i.checked_add(1)?;
+                } else {
+                    break;
+                }
+            }
+            if i >= bytes.len() || bytes.get(i) == Some(&b'>') {
+                return None;
+            }
+        } else if !parts.is_empty() && saw_ws && pending_comb == Combinator::None {
+            pending_comb = Combinator::Descendant;
+        }
+
+        if parts.len() >= MAX_SELECTOR_DEPTH {
+            return None;
+        }
+
+        let (compound, next_i) = parse_compound_selector(s, i)?;
+        let comb = if parts.is_empty() {
+            Combinator::None
+        } else {
+            pending_comb
+        };
+        parts.push((comb, compound));
+        pending_comb = Combinator::None;
+        i = next_i;
+    }
+
+    if parts.is_empty() || pending_comb != Combinator::None {
+        return None;
+    }
+    Some(ComplexSelector { parts })
+}
+
+fn parse_compound_selector(s: &str, start: usize) -> Option<(CompoundSelector, usize)> {
+    let bytes = s.as_bytes();
+    let mut i = start;
+    let mut sel = CompoundSelector {
+        tag: None,
+        id: None,
+        classes: Vec::new(),
+        attrs: Vec::new(),
+        universal: false,
+    };
+    let mut saw_any = false;
+
+    while let Some(&b) = bytes.get(i) {
+        if b.is_ascii_whitespace() || b == b'>' {
+            break;
+        }
+        match b {
+            b'+' | b'~' | b':' | b']' => return None,
+            b'*' if !saw_any => {
                 sel.universal = true;
+                saw_any = true;
                 i = i.checked_add(1)?;
             }
-            Some(&b'#') => {
-                let start = i.checked_add(1)?;
-                let end = scan_ident_end(s, start);
-                let ident = s.get(start..end)?;
+            b'#' => {
+                let id_start = i.checked_add(1)?;
+                let id_end = scan_ident_end(s, id_start);
+                let ident = s.get(id_start..id_end)?;
                 if ident.is_empty() {
                     return None;
                 }
                 sel.id = Some(ident.to_owned());
-                i = end;
+                saw_any = true;
+                i = id_end;
             }
-            Some(&b'.') => {
-                let start = i.checked_add(1)?;
-                let end = scan_ident_end(s, start);
-                let ident = s.get(start..end)?;
+            b'.' => {
+                let cls_start = i.checked_add(1)?;
+                let cls_end = scan_ident_end(s, cls_start);
+                let ident = s.get(cls_start..cls_end)?;
                 if ident.is_empty() || sel.classes.len() >= MAX_SELECTOR_CLASSES {
                     return None;
                 }
                 sel.classes.push(ident.to_owned());
-                i = end;
+                saw_any = true;
+                i = cls_end;
             }
-            Some(_) if i == 0 => {
-                let end = scan_ident_end(s, 0);
-                let ident = s.get(0..end)?;
+            b'[' => {
+                if sel.attrs.len() >= MAX_SELECTOR_ATTRS {
+                    return None;
+                }
+                let (attr, next_i) = parse_attr_selector(s, i)?;
+                sel.attrs.push(attr);
+                saw_any = true;
+                i = next_i;
+            }
+            _ if !saw_any => {
+                let tag_end = scan_ident_end(s, i);
+                let ident = s.get(i..tag_end)?;
                 if ident.is_empty() {
                     return None;
                 }
                 sel.tag = Some(ident.to_owned());
-                i = end;
+                saw_any = true;
+                i = tag_end;
             }
             _ => return None,
         }
     }
 
-    Some(sel)
+    saw_any.then_some((sel, i))
+}
+
+fn parse_attr_selector(s: &str, open_idx: usize) -> Option<(AttrSelector, usize)> {
+    let bytes = s.as_bytes();
+    let mut i = open_idx.checked_add(1)?;
+    i = skip_ws(bytes, i);
+    let name_start = i;
+    while let Some(&b) = bytes.get(i) {
+        if b.is_ascii_whitespace() || matches!(b, b']' | b'=' | b'~' | b'|' | b'^' | b'$' | b'*') {
+            break;
+        }
+        i = i.checked_add(1)?;
+    }
+    let name = s.get(name_start..i)?.trim();
+    if name.is_empty() {
+        return None;
+    }
+    i = skip_ws(bytes, i);
+    match bytes.get(i) {
+        Some(&b']') => {
+            let next = i.checked_add(1)?;
+            Some((
+                AttrSelector {
+                    name: name.to_owned(),
+                    matcher: AttrMatcher::Exists,
+                },
+                next,
+            ))
+        }
+        Some(&b'=') => {
+            i = i.checked_add(1)?;
+            let (val, after_val) = parse_attr_value(s, i)?;
+            let close = skip_ws(bytes, after_val);
+            if bytes.get(close) != Some(&b']') {
+                return None;
+            }
+            Some((
+                AttrSelector {
+                    name: name.to_owned(),
+                    matcher: AttrMatcher::Equals(val),
+                },
+                close.checked_add(1)?,
+            ))
+        }
+        Some(&b'~') => {
+            let eq_idx = i.checked_add(1)?;
+            if bytes.get(eq_idx) != Some(&b'=') {
+                return None;
+            }
+            i = eq_idx.checked_add(1)?;
+            let (val, after_val) = parse_attr_value(s, i)?;
+            let close = skip_ws(bytes, after_val);
+            if bytes.get(close) != Some(&b']') {
+                return None;
+            }
+            Some((
+                AttrSelector {
+                    name: name.to_owned(),
+                    matcher: AttrMatcher::Includes(val),
+                },
+                close.checked_add(1)?,
+            ))
+        }
+        _ => None,
+    }
+}
+
+fn parse_attr_value(s: &str, start: usize) -> Option<(String, usize)> {
+    let bytes = s.as_bytes();
+    let mut i = skip_ws(bytes, start);
+    match bytes.get(i) {
+        Some(&q @ (b'"' | b'\'')) => {
+            i = i.checked_add(1)?;
+            let mut val = String::new();
+            while let Some(&b) = bytes.get(i) {
+                if b == b'\\' {
+                    let esc_idx = i.checked_add(1)?;
+                    let rest = s.get(esc_idx..)?;
+                    let ch = rest.chars().next()?;
+                    val.push(ch);
+                    i = esc_idx.checked_add(ch.len_utf8())?;
+                    continue;
+                }
+                if b == q {
+                    return Some((val, i.checked_add(1)?));
+                }
+                let rest = s.get(i..)?;
+                let ch = rest.chars().next()?;
+                val.push(ch);
+                i = i.checked_add(ch.len_utf8())?;
+            }
+            None
+        }
+        Some(_) => {
+            let val_start = i;
+            while let Some(&b) = bytes.get(i) {
+                if b.is_ascii_whitespace() || b == b']' {
+                    break;
+                }
+                i = i.checked_add(1)?;
+            }
+            let val = s.get(val_start..i)?;
+            (!val.is_empty()).then(|| (val.to_owned(), i))
+        }
+        None => None,
+    }
 }
 
 fn scan_ident_end(s: &str, start: usize) -> usize {
     let bytes = s.as_bytes();
     let mut i = start;
     while let Some(&b) = bytes.get(i) {
-        if b == b'.' || b == b'#' || b == b'*' {
+        if b.is_ascii_whitespace()
+            || matches!(
+                b,
+                b'.' | b'#' | b'*' | b'[' | b']' | b'>' | b'+' | b'~' | b':'
+            )
+        {
             break;
         }
         i = match i.checked_add(1) {

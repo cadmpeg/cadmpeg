@@ -4,7 +4,7 @@
 //! parameters they bind.
 
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::brep::Topology;
@@ -14,7 +14,7 @@ use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId, SketchId}
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId};
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::parameter::DimensionDisplay;
-use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
+use cadmpeg_ir::design::selection::{PickTarget, Picked, Picks, PrincipalEntity};
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::products::ProductDefinition;
@@ -60,6 +60,7 @@ pub(super) struct Typed<'a> {
     pub(super) named: Vec<(FeatureId, FeatureId)>,
     pub(super) inferred: Vec<(FeatureId, &'static str)>,
     pub(super) corner_breaks: break_corner::Stated,
+    pub(super) flange_edges: BTreeMap<FeatureId, Vec<Picked>>,
     pub(super) external: Vec<ProductDefinition>,
 }
 
@@ -317,6 +318,7 @@ pub(super) fn project<'a>(
         .map(|(parameter, quantity)| (parameter, ValueKind::Quantity(quantity)));
     operations.bound.extend(walls);
     let corner_breaks = ops::break_corners(&timeline.features, &context, &mut operations);
+    let flange_edges = ops::flange_edges(&timeline.features, &context, &mut operations);
     let mut rows = ops::outside::rows(
         &timeline.features,
         &context,
@@ -531,6 +533,7 @@ pub(super) fn project<'a>(
         named,
         inferred: operations.inferred,
         corner_breaks,
+        flange_edges,
         external: external.into_values().collect(),
     })
 }
