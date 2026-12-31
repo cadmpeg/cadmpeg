@@ -33,10 +33,12 @@ use crate::slots::unit_axis;
 
 mod dimensions;
 mod geometric;
+mod hole_diameters;
 mod operands;
 mod origin_proxy;
 mod projected;
 
+pub(crate) use hole_diameters::HoleDiameter;
 use operands::{Form, PointPair};
 
 const POINT_ON_CLASS: &str = "CLSID_JPointOn2d";
@@ -88,6 +90,8 @@ pub(super) enum MemberOutcome {
     Emitted,
     Unread(&'static str),
     Disagrees(&'static str),
+    /// A diameter that the hole step of the profile can state (§5.5).
+    HoleDiameter(HoleDiameter),
 }
 
 pub(super) struct RelationCtx<'a, 'c> {
@@ -399,6 +403,7 @@ pub(super) fn project(
         projections_with_other_ends: BTreeSet::new(),
         assumed_proxy_tags: 0,
         assumed_projected_operands: 0,
+        hole_diameters: Vec::new(),
     };
     for sketch in sketches {
         for &member_id in &sketch.extra_unread {
@@ -452,6 +457,7 @@ pub(super) fn project(
                 MemberOutcome::Emitted => {}
                 MemberOutcome::Unread(reason) => add_count(&mut out.unread, class, reason)?,
                 MemberOutcome::Disagrees(reason) => add_count(&mut out.disagrees, class, reason)?,
+                MemberOutcome::HoleDiameter(dimension) => out.hole_diameters.push(dimension),
             }
         }
         for _ in unused_proxies {
@@ -487,6 +493,7 @@ pub(super) struct ProjectedRelations {
     pub(super) derived: BTreeMap<SketchEntityId, Derivation>,
     pub(super) unread: BTreeMap<(String, &'static str), usize>,
     pub(super) disagrees: BTreeMap<(String, &'static str), usize>,
+    pub(super) hole_diameters: Vec<HoleDiameter>,
 }
 
 fn add_count(
