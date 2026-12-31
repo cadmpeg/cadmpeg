@@ -55,14 +55,11 @@ pub(crate) fn index_by_stream_record<'a, T>(
     items: &'a [T],
     key: impl Fn(&'a T) -> (&'a str, u32),
 ) -> FastMap<(&'a str, u32), &'a T> {
-    let mut index = FastMap::default();
-    for item in items {
+    cadmpeg_core::decode::unique_entries(items.iter().filter_map(|item| {
         let (id, record_index) = key(item);
-        if let Some(stream) = cadmpeg_f3d_native::ids::native_stream(id) {
-            index.insert((stream, record_index), item);
-        }
-    }
-    index
+        let stream = cadmpeg_f3d_native::ids::native_stream(id)?;
+        Some(((stream, record_index), item))
+    }))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

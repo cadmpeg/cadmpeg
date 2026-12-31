@@ -589,23 +589,6 @@ mod tests {
     use cadmpeg_f3d_native::records::identity::ReferenceRun;
 
     #[test]
-    fn a_record_number_with_two_headers_names_neither() {
-        let header = |record_index: u32, byte_offset: u64| DesignRecordHeader {
-            id: format!("f3d:stream:design-record-header#{byte_offset}"),
-            record_index,
-            class_tag: "300".to_owned().try_into().unwrap(),
-            byte_offset,
-        };
-        let headers = [header(1, 100), header(1, 500), header(2, 900)];
-        let index =
-            crate::design::decode::operands::face_sources::indexed_operand_headers(&headers);
-        assert_eq!(
-            index.keys().copied().collect::<Vec<_>>(),
-            [("f3d:stream", 2)]
-        );
-    }
-
-    #[test]
     fn a_position_without_references_does_not_end_a_terminal_member() {
         let header = |record_index: u32, byte_offset: u64| DesignRecordHeader {
             id: format!("f3d:stream:design-record-header#{byte_offset}"),

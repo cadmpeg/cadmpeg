@@ -2,6 +2,7 @@
 //! Body recipe operands and frames.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use super::face_sources::indexed_operand_headers;
 use crate::container::ContainerScan;
 use crate::design::decode::body_recipe_table;
 use crate::design::decode::dimension_frames::RecipeTags;
@@ -46,10 +47,7 @@ pub(crate) fn decode_body_recipe_operands(
     headers: &[DesignRecordHeader],
     recipes: &[ConstructionRecipe],
 ) -> Result<Vec<DesignBodyRecipeOperand>, CodecError> {
-    let headers_by_identity =
-        cadmpeg_core::decode::unique_index(headers.iter().filter_map(|header| {
-            Some(((native_stream(&header.id)?, header.record_index), header))
-        }));
+    let headers_by_identity = indexed_operand_headers(headers);
     let mut body_recipes_by_stream = HashMap::<_, Vec<&ConstructionRecipe>>::new();
     for recipe in recipes
         .iter()
@@ -101,7 +99,7 @@ pub(crate) fn decode_body_recipe_operands(
             let Ok(ordinal) = u32::try_from(ordinal) else {
                 continue;
             };
-            let Some(Some(header)) = headers_by_identity.get(&(stream, record_index)) else {
+            let Some(header) = headers_by_identity.get(&(stream, record_index)) else {
                 continue;
             };
             let mut frame = BodyRecipeFrame::Standard;
@@ -185,7 +183,7 @@ pub(crate) fn decode_body_recipe_operands(
             {
                 continue;
             }
-            let Some(Some(header)) = headers_by_identity.get(&(stream, *record_index)) else {
+            let Some(header) = headers_by_identity.get(&(stream, *record_index)) else {
                 continue;
             };
             let Some(recipe) = unique_body_recipe_with_index(
