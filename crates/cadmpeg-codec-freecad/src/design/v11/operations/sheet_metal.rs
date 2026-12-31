@@ -190,8 +190,7 @@ fn bend(
         radius: read.radius.get(),
         neutral_factor: read.neutral_factor.get(),
     })?;
-    let line = Members::new(vec![pick(PickTarget::SketchEntity(line.id.clone()), None)])
-        .map_err(|_| "its bend line is not selected")?;
+    let line = Members::one(pick(PickTarget::SketchEntity(line.id.clone()), None));
     let kind = SheetMetalKind::Bend {
         line: Selection::new(stating.anchor.clone(), Picks::Named(line)),
         angle: Some(stating.dimension("angle", Angle::from(read.angle), read.angle.get())),
@@ -234,8 +233,7 @@ fn refold(
     let [(line, PlanarCurve::Line { .. })] = curves.as_slice() else {
         return Err("its bend line sketch does not hold exactly one line");
     };
-    let line = Members::new(vec![pick(PickTarget::SketchEntity(line.id.clone()), None)])
-        .map_err(|_| "its bend line is not selected")?;
+    let line = Members::one(pick(PickTarget::SketchEntity(line.id.clone()), None));
     let mut dropped = vec!["bend line", "bend angle", "bend radius"];
     let mut native_options = BTreeMap::from([
         (

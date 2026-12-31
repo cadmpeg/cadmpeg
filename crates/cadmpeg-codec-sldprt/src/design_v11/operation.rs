@@ -100,7 +100,7 @@ fn on<K: ConstructionKind>(pick: Picked) -> Construction<K> {
         }),
         reference: Some(InputReference::Picks(Selection::new(
             Anchor::Input,
-            Members::new(vec![pick]).map_or(Picks::Unread, Picks::Named),
+            Picks::Named(Members::one(pick)),
         ))),
         ..ConstructionInput::new()
     };

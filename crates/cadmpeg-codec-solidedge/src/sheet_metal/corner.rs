@@ -52,12 +52,7 @@ fn corner_edges(
     let found = edges.len();
     let [first, second] = <[_; 2]>::try_from(edges)
         .map_err(|_| format!("the corner selection names {found} edges and not two"))?;
-    let one = |edge| {
-        Members::new(vec![edge])
-            .map(|edge| Selection::new(Anchor::Input, Picks::Named(edge)))
-            .map_err(str::to_owned)
-    };
-    Ok([one(first)?, one(second)?])
+    Ok([first, second].map(|edge| Selection::one(Anchor::Input, edge)))
 }
 
 struct Seam {

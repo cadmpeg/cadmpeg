@@ -260,13 +260,10 @@ pub fn dependency_cut_ir(mut source: Value, decode: impl FnOnce(&Value) -> CadIr
         op: BooleanOp::Cut,
         targets: Some(Targets::Selected(Selection::new(
             Anchor::Input,
-            Picks::Named(
-                Members::new(vec![Picked {
-                    resolved: Some(vec![EntityRef::Body(body)]),
-                    ..Picked::new(PickTarget::Native { within: None })
-                }])
-                .unwrap(),
-            ),
+            Picks::Named(Members::one(Picked {
+                resolved: Some(vec![EntityRef::Body(body)]),
+                ..Picked::new(PickTarget::Native { within: None })
+            })),
         ))),
     });
     ir.design.evaluations = vec![Evaluation {

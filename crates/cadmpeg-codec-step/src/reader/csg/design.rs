@@ -367,7 +367,7 @@ fn typed_operation(item: &Item, csg: &CsgData) -> Option<FeatureOperation> {
 }
 
 fn single<O: MemberOrder>(at: Anchor, pick: Picked) -> Selection<O> {
-    let picks = Members::new(vec![pick]).map_or(Picks::Unread, Picks::Named);
+    let picks = Picks::Named(Members::one(pick));
     Selection::new(at, picks)
 }
 

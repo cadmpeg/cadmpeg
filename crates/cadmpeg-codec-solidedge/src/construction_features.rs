@@ -488,10 +488,7 @@ fn faces_of_feature(
         }),
         ..Picked::new(PickTarget::FeatureResult(feature_id(feature)))
     };
-    let selection = Selection::new(
-        Anchor::Input,
-        Picks::Named(Members::new(vec![pick]).map_err(|_| "the face set selection is invalid")?),
-    );
+    let selection = Selection::new(Anchor::Input, Picks::Named(Members::one(pick)));
     Ok((feature, selection))
 }
 

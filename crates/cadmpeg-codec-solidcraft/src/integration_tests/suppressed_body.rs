@@ -39,7 +39,9 @@ pub(super) fn suppressed_body_remove() -> Vec<u8> {
     let producer = decoded.ir().design.features[1].id.clone();
     let bodies = Selection::new(
         Anchor::Input,
-        Picks::Named(Members::new(vec![Picked::new(PickTarget::FeatureResult(producer))]).unwrap()),
+        Picks::Named(Members::one(Picked::new(PickTarget::FeatureResult(
+            producer,
+        )))),
     );
     {
         let mut ir = decoded.ir_mut();

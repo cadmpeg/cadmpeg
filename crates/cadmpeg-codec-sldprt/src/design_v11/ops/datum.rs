@@ -681,7 +681,7 @@ fn pick(target: PickTarget, native: Option<NativeName>) -> Option<InputReference
     };
     Some(InputReference::Picks(Selection::new(
         Anchor::Input,
-        Picks::Named(Members::new(vec![pick]).ok()?),
+        Picks::Named(Members::one(pick)),
     )))
 }
 

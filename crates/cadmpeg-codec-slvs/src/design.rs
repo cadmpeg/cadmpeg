@@ -549,8 +549,7 @@ fn bump(value: usize, label: &str) -> Result<usize, CodecError> {
 }
 
 fn pick_sketch<O: MemberOrder>(sketch: SketchId) -> Result<Selection<O>, CodecError> {
-    let members = Members::new(vec![Picked::new(PickTarget::Sketch(sketch))])
-        .map_err(|_| CodecError::Malformed("duplicate sketch pick".to_owned()))?;
+    let members = Members::one(Picked::new(PickTarget::Sketch(sketch)));
     Ok(Selection::new(Anchor::Input, Picks::Named(members)))
 }
 

@@ -133,7 +133,7 @@ pub(super) fn thickness(
     let bodies = match (read.class, selection.links.as_slice()) {
         (ThicknessClass::Part, [Some(link)]) => stating
             .target(link)
-            .and_then(|target| Members::new(vec![pick(target, None)]).ok())
+            .map(|target| Members::one(pick(target, None)))
             .map(|picks| stating.selection(Some(picks), selection)),
         _ => None,
     };
@@ -347,7 +347,7 @@ fn all_edges<O: MemberOrder>(base: &ReadSelection, stating: &Stating<'_>) -> Opt
             SelectionRule::Of {
                 kind: NameKind::Edge,
             },
-            Members::new(vec![seed]).unwrap_or_default(),
+            Members::one(seed),
         )],
         excluded: Vec::new(),
         resolved: None,

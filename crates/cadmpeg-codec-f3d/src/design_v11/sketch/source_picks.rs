@@ -233,23 +233,21 @@ impl<'a> SourcePicks<'a> {
             if let Some(target) = &source.datum {
                 pick.target = target.clone();
             }
-            if let Ok(held) = Members::new(vec![pick]) {
-                *members = held;
-                let field = if source.datum.is_some() {
-                    stated.datums.insert(source.derivation);
-                    "target"
-                } else if source.assumed && source.context.is_some() {
-                    stated.components.insert(source.derivation);
-                    "context"
-                } else {
-                    continue;
-                };
-                marks.push(Mark {
-                    owner: MarkOwner::SketchEntity((&entity.id).into()),
-                    field: format!("{DERIVATION_PICKS}.0.{field}"),
-                    exactness: Exactness::Inferred,
-                });
-            }
+            *members = Members::one(pick);
+            let field = if source.datum.is_some() {
+                stated.datums.insert(source.derivation);
+                "target"
+            } else if source.assumed && source.context.is_some() {
+                stated.components.insert(source.derivation);
+                "context"
+            } else {
+                continue;
+            };
+            marks.push(Mark {
+                owner: MarkOwner::SketchEntity((&entity.id).into()),
+                field: format!("{DERIVATION_PICKS}.0.{field}"),
+                exactness: Exactness::Inferred,
+            });
         }
     }
 }

@@ -645,12 +645,9 @@ fn insert_bend(
     }
     let line = Selection::new(
         Anchor::Input,
-        Picks::Named(
-            Members::new(vec![Picked::new(PickTarget::SketchEntity(
-                line_entity.id.clone(),
-            ))])
-            .map_err(|_| "the bend line selection is invalid".to_owned())?,
-        ),
+        Picks::Named(Members::one(Picked::new(PickTarget::SketchEntity(
+            line_entity.id.clone(),
+        )))),
     );
     Ok((
         FeatureOperation::SheetMetal(Box::new(SheetMetal {

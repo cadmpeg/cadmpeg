@@ -55,7 +55,7 @@ pub(super) fn state(
                 } else {
                     pick(target, None)
                 };
-                bodies.picks = Picks::Named(Members::new(vec![whole]).ok()?);
+                bodies.picks = Picks::Named(Members::one(whole));
             }
             let seeds = PatternSeeds::Bodies {
                 bodies,
@@ -88,9 +88,10 @@ pub(super) fn state(
         ReadLayout::Path(path) => PatternLayout::Path {
             path: Selection::new(
                 Anchor::Current,
-                Picks::Named(
-                    Members::new(vec![pick(PickTarget::Sketch(path.path.clone()), None)]).ok()?,
-                ),
+                Picks::Named(Members::one(pick(
+                    PickTarget::Sketch(path.path.clone()),
+                    None,
+                ))),
             ),
             run: PatternRun::new(
                 Spacing::Span {

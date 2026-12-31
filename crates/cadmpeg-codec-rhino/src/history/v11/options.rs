@@ -203,8 +203,7 @@ impl<'c, 'd> Options<'c, 'd> {
     }
 
     pub(super) fn carrier(&mut self, key: &str, carrier: &str) -> Result<(), CodecError> {
-        let picks =
-            Members::new(vec![pick(carrier.to_owned(), None)?]).map_err(CodecError::malformed)?;
+        let picks = Members::one(pick(carrier.to_owned(), None)?);
         self.set(
             key,
             NativeOption::Selection(Selection::new(Anchor::Current, Picks::Named(picks))),

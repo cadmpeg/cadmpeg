@@ -99,7 +99,7 @@ fn build(
                 SelectionRule::Of {
                     kind: NameKind::Body,
                 },
-                Members::new(vec![fixed.clone()]).map_err(|_| "the fixed face has no pick")?,
+                Members::one(fixed.clone()),
             )],
             excluded: Vec::new(),
             resolved: None,
@@ -108,7 +108,7 @@ fn build(
     };
     let fixed = SetSelection {
         at: Anchor::Input,
-        picks: Picks::Named(Members::new(vec![fixed]).map_err(|_| "the fixed face has no pick")?),
+        picks: Picks::Named(Members::one(fixed)),
         native: None,
     };
     let thickness = PositiveLength::new(stated.thickness * NATIVE_TO_IR)

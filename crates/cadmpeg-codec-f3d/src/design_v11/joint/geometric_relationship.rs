@@ -487,7 +487,7 @@ fn connector(
     };
     Some(JointConnector::Entity(Selection::new(
         Anchor::Current,
-        Picks::Named(Members::new(vec![pick]).ok()?),
+        Picks::Named(Members::one(pick)),
     )))
 }
 

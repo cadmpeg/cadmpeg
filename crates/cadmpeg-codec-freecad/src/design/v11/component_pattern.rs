@@ -224,10 +224,7 @@ fn operation(
         ComponentPattern {
             instances,
             ..ComponentPattern::new(
-                Selection::new(
-                    Anchor::Current,
-                    Picks::Named(Members::new(vec![seed]).ok()?),
-                ),
+                Selection::new(Anchor::Current, Picks::Named(Members::one(seed))),
                 stating.layout(&pattern.layout)?,
             )
         },
@@ -267,10 +264,7 @@ impl Stating<'_> {
                 return Some(PatternLayout::Path {
                     path: Selection::new(
                         Anchor::Current,
-                        Picks::Named(
-                            Members::new(vec![Picked::new(PickTarget::Sketch(path_sketch))])
-                                .ok()?,
-                        ),
+                        Picks::Named(Members::one(Picked::new(PickTarget::Sketch(path_sketch)))),
                     ),
                     run: PatternRun::new(
                         Spacing::Span {

@@ -243,7 +243,7 @@ fn corner_seam(
     let edge = |pick: Picked| -> Projected<cadmpeg_ir::design::selection::SetSelection> {
         selections::set(OrderedSelection {
             at: selection.at.clone(),
-            picks: Picks::Named(Members::new(vec![pick])?),
+            picks: Picks::Named(Members::one(pick)),
             native: selection.native.clone(),
         })
     };

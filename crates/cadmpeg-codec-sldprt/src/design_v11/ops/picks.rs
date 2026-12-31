@@ -656,7 +656,7 @@ impl<'a> Reader<'a> {
     pub(super) fn picked<O: MemberOrder>(target: PickTarget) -> Selection<O> {
         Selection::new(
             Anchor::Input,
-            Members::new(vec![Picked::new(target)]).map_or(Picks::Unread, Picks::Named),
+            Picks::Named(Members::one(Picked::new(target))),
         )
     }
 

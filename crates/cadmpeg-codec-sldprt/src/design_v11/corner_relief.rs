@@ -87,7 +87,7 @@ fn bend(features: &[Feature], at: usize, bend: &str) -> Option<SetSelection> {
     let picked = super::ops::picks::text(bend, Some(NativeOwner::Feature(maker.id.clone())))?;
     Some(SetSelection {
         at: Anchor::Input,
-        picks: Picks::Named(Members::new(vec![picked]).ok()?),
+        picks: Picks::Named(Members::one(picked)),
         native: None,
     })
 }

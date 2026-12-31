@@ -104,7 +104,7 @@ pub(crate) fn project(
             }
             let partial = center.is_none() || factors.iter().any(Option::is_none) || body.is_none();
             let picks = if let Some(key) = key {
-                Members::new(vec![Picked {
+                Picks::Named(Members::one(Picked {
                     native: Some(cadmpeg_ir::design::names::NativeName {
                         codec: cadmpeg_ir::codec_id!("solidedge"),
                         value: cadmpeg_ir::design::names::NativeNameValue::Integers(vec![
@@ -112,8 +112,7 @@ pub(crate) fn project(
                         ]),
                     }),
                     ..Picked::new(PickTarget::Native { within: None })
-                }])
-                .map_or(Picks::Unread, Picks::Named)
+                }))
             } else {
                 Picks::Unread
             };

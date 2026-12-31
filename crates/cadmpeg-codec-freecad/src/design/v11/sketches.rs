@@ -2496,8 +2496,7 @@ fn model_operand(at: &Anchor, text: &str) -> Operand<Planar> {
     let pick = crate::facts::native_pick(None, text);
     Operand::Model(Box::new(Selection::new(
         at.clone(),
-        pick.and_then(|pick| Members::new(vec![pick]).ok())
-            .map_or(Picks::Unread, Picks::Named),
+        pick.map_or(Picks::Unread, |pick| Picks::Named(Members::one(pick))),
     )))
 }
 

@@ -368,7 +368,7 @@ pub fn resolved_length(ir: &CadIr, amount: &Dimension<Length>) -> f64 {
 pub fn picked<O: MemberOrder>(target: PickTarget) -> Selection<O> {
     Selection::new(
         Anchor::Input,
-        Picks::Named(Members::new(vec![Picked::new(target)]).expect("one pick")),
+        Picks::Named(Members::one(Picked::new(target))),
     )
 }
 

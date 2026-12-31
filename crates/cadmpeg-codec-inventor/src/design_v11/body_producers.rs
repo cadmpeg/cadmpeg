@@ -228,8 +228,7 @@ fn resolve_selection<O: MemberOrder>(
                 let mut pick = super::operations::selections::named(names[0].as_str(), None)
                     .map_err(CodecError::malformed)?;
                 pick.target = PickTarget::FeatureResult(feature);
-                selection.picks =
-                    Picks::Named(Members::new(vec![pick]).map_err(CodecError::malformed)?);
+                selection.picks = Picks::Named(Members::one(pick));
             }
         }
     }

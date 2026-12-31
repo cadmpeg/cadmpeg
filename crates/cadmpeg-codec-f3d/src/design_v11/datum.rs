@@ -1375,9 +1375,7 @@ fn name_sketch_point(input: &mut ConstructionInput, source: &Source<'_>) {
             target,
             ..pick.clone()
         };
-        if let Ok(named) = Members::new(vec![named]) {
-            *members = named;
-        }
+        *members = Members::one(named);
     }
 }
 

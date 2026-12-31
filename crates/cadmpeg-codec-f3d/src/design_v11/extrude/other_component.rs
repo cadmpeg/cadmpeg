@@ -66,14 +66,11 @@ pub(super) fn state(
     let [pick] = members.as_slice() else {
         return;
     };
-    let Ok(members) = Members::new(vec![Picked {
+    target.picks = Picks::Named(Members::one(Picked {
         context,
         witness: Some(limit.face.witness.clone()),
         ..pick.clone()
-    }]) else {
-        return;
-    };
-    target.picks = Picks::Named(members);
+    }));
     if limit.by_own_name {
         source.assume(
             F3dLossCode::FeatureFaceRecipeOwnNameAssumed,

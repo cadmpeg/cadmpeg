@@ -459,10 +459,7 @@ pub(crate) fn key_point_limit(
             }),
             reference: Some(InputReference::Picks(Selection::new(
                 Anchor::Input,
-                Picks::Named(
-                    Members::new(vec![pick])
-                        .map_err(|_| "the limiting vertex selection is invalid")?,
-                ),
+                Picks::Named(Members::one(pick)),
             ))),
             ..ConstructionInput::new()
         }],
@@ -639,13 +636,7 @@ fn between_planes(
         let (pick, note) = end_pick(object, &face, run.keys);
         (
             Limit::ToGeometry {
-                target: Selection::new(
-                    Anchor::Input,
-                    Picks::Named(
-                        Members::new(vec![pick])
-                            .map_err(|_| "the end face selection is invalid")?,
-                    ),
-                ),
+                target: Selection::new(Anchor::Input, Picks::Named(Members::one(pick))),
                 offset: None,
                 extend: None,
                 far: None,

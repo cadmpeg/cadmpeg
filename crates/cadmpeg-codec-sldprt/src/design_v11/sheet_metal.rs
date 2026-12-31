@@ -521,7 +521,7 @@ pub(super) fn fix_faces(
         let picked = named(feature).and_then(|list| {
             let mut picked = Picked::new(PickTarget::Entity(names.face(&list, folded)?));
             picked.native = Some(super::names::native(&list));
-            Members::new(vec![picked]).ok()
+            Some(Members::one(picked))
         });
         let Some(picked) = picked else {
             losses.push(SldprtLossCode::DesignFlatPatternFixedUnread.note(format!(

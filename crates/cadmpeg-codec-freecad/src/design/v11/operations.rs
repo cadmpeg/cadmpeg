@@ -191,7 +191,7 @@ fn picked(
 ) -> Selection<cadmpeg_ir::design::selection::Ordered> {
     Selection::new(
         anchor.clone(),
-        Picks::Named(Members::new(vec![pick(target, None)]).unwrap_or_default()),
+        Picks::Named(Members::one(pick(target, None))),
     )
 }
 
@@ -552,9 +552,8 @@ impl Stating<'_> {
                 let mut selection = picked(PickTarget::FeatureResult(id.clone()), &at);
                 if self.is_unheld(&at, id) {
                     let named = self.name_of(id);
-                    selection.picks = named.map_or(Picks::Unread, |pick| {
-                        Picks::Named(Members::new(vec![pick]).unwrap_or_default())
-                    });
+                    selection.picks =
+                        named.map_or(Picks::Unread, |pick| Picks::Named(Members::one(pick)));
                 }
                 (selection, false)
             }
@@ -926,8 +925,7 @@ impl Stating<'_> {
             };
             if let Some(target) = target {
                 let native = only.native.clone();
-                selection.picks =
-                    Picks::Named(Members::new(vec![pick(target, native)]).unwrap_or_default());
+                selection.picks = Picks::Named(Members::one(pick(target, native)));
             }
         }
         Construction::new(vec![ConstructionInput::coincident(selection)], resolved)

@@ -876,7 +876,7 @@ impl StoredOperand<'_> {
         };
         Operand::Model(Box::new(Selection::new(
             at.clone(),
-            Members::new(vec![pick]).map_or(Picks::Unread, Picks::Named),
+            Picks::Named(Members::one(pick)),
         )))
     }
 

@@ -51,10 +51,7 @@ fn operation(
     let result = occurrence(&mirror.object, "instance")?;
     owners.get(&result)?;
     let seed = joints::pick(container_path(&mirror.source, root, owners)?, String::new());
-    let seeds = Selection::new(
-        Anchor::Current,
-        Picks::Named(Members::new(vec![seed]).ok()?),
-    );
+    let seeds = Selection::new(Anchor::Current, Picks::Named(Members::one(seed)));
     Some(FeatureOperation::MirrorComponents(Box::new(
         MirrorComponents {
             results: vec![MirrorResult::new(result)],

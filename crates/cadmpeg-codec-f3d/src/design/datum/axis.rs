@@ -107,11 +107,10 @@ fn native_input(
         ..Picked::new(PickTarget::Native { within: None })
     };
     Some(ConstructionInput {
-        reference: Some(InputReference::Picks(OrderedSelection {
-            at: Anchor::Input,
-            picks: Picks::Named(Members::new(vec![pick]).ok()?),
-            native: None,
-        })),
+        reference: Some(InputReference::Picks(OrderedSelection::one(
+            Anchor::Input,
+            pick,
+        ))),
         ..ConstructionInput::new()
     })
 }
