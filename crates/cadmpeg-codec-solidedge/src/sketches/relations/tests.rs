@@ -52,6 +52,11 @@ const CLASSES: &[&str] = &[
     "KeyPoint Constraint",
     "Horizontal Constraint",
     "Vertical Constraint",
+    "OnElement Constraint",
+    "AlignHorizontal Constraint",
+    "AlignVertical Constraint",
+    "Perpendicular Constraint",
+    "CLSID_JBspCurve2d",
     "Name Manager object",
     "Double Value Object",
     "Assoc subsystem Standard Relation implementation",
@@ -939,7 +944,7 @@ fn symmetric_constraint_rejects_complementary_arcs_and_mismatched_ellipses() {
 }
 
 #[test]
-fn older_named_constraint_classes_decode_at_current_lengths_only() {
+fn older_named_constraint_classes_decode_at_current_and_shorter_lengths() {
     let mut horiz = vec![0_u8; 38 - 8];
     put_u32(&mut horiz, 8, 200);
     put_f64(&mut horiz, 22, 1.0);
@@ -969,12 +974,9 @@ fn older_named_constraint_classes_decode_at_current_lengths_only() {
     );
     let result = decode(doc);
     assert_checks(&result);
-    assert_eq!(result.ir().design.sketch_constraints.len(), 3);
+    assert_eq!(result.ir().design.sketch_constraints.len(), 4);
     assert!(!messages(&result, "feature.legacy-operands-assumed").is_empty());
-    assert_eq!(
-        messages(&result, "sketch.relations-unread"),
-        vec!["1 profile member(s) of class CLSID_JVert2d are not read: unexpected record length"]
-    );
+    assert!(messages(&result, "sketch.relations-unread").is_empty());
 }
 
 #[test]
@@ -1079,6 +1081,7 @@ fn ref_plane_proxy_projects_collinear_point_on_tangent_and_linear_dim() {
     );
 }
 
+mod shorter_records;
 mod sketch_dimensions;
 
 #[test]

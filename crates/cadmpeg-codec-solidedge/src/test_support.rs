@@ -688,7 +688,7 @@ fn curve_body(values: &[f64], size: usize) -> Vec<u8> {
     body
 }
 
-fn spline_body(poles: &[[f64; 2]], knots: &[(u32, f64)]) -> Vec<u8> {
+pub(crate) fn spline_body(poles: &[[f64; 2]], knots: &[(u32, f64)]) -> Vec<u8> {
     use crate::layout::{bsp_curve_2d, object_frame};
 
     let mut body = vec![0_u8; bsp_curve_2d::POLE_COUNT - object_frame::LEN];
@@ -1951,5 +1951,7 @@ pub(crate) fn messages(result: &cadmpeg_ir::codec::DecodeResult, code: &str) -> 
 pub(crate) mod bodies;
 
 pub(crate) mod pattern_tables;
+
+pub(crate) mod shorter_relations;
 
 pub(crate) mod sketch_items;
