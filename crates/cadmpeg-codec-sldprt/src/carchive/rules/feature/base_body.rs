@@ -2,7 +2,7 @@
 //! `moAtom_c` records its head lists.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use crate::framed_string::MARKER as STRING_MARKER;
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::View;

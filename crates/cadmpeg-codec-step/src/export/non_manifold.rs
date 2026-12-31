@@ -38,14 +38,8 @@ fn radial_order<'a>(coedges: &[&'a Coedge]) -> Option<Vec<&'a Coedge>> {
         .map(|coedge| (&coedge.id, *coedge))
         .collect::<HashMap<_, _>>();
     let first = *coedges.first()?;
-    let mut ring = vec![first];
-    let mut current = first;
-    while ring.len() < coedges.len() {
-        current = by_id.get(&current.radial_next).copied()?;
-        if current.id == first.id {
-            return None;
-        }
-        ring.push(current);
-    }
-    (current.radial_next == first.id).then_some(ring)
+    let ids = cadmpeg_ir::topology::radial_rings::ring(&first.id, coedges.len(), |id| {
+        Some(&by_id.get(id)?.radial_next)
+    })?;
+    ids.into_iter().map(|id| by_id.get(id).copied()).collect()
 }

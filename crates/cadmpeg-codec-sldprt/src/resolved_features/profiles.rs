@@ -4468,13 +4468,9 @@ pub(crate) fn project_sketch_block_profiles(
                 if !super::component_paths::is_profile_feature_object(native_profile) {
                     continue;
                 }
-                let explicit_children = native_profile
-                    .properties
-                    .get("DissectableChildren")
-                    .map(|value| dissectable_child_sources(value));
-                if explicit_children.as_ref().is_some_and(Option::is_none) {
+                let Ok(explicit_children) = dissectable_child_sources(native_profile) else {
                     continue;
-                }
+                };
                 let Some(after_profile) = profile_position.checked_add(1) else {
                     continue;
                 };
@@ -4507,7 +4503,7 @@ pub(crate) fn project_sketch_block_profiles(
                 } else {
                     None
                 };
-                let Some(children) = explicit_children.flatten().or(inferred_children) else {
+                let Some(children) = explicit_children.or(inferred_children) else {
                     continue;
                 };
                 let Some(profile_index) = node_positions.first(native_profile.id.as_str()) else {
@@ -4675,16 +4671,26 @@ pub(crate) fn project_sketch_block_profiles(
     Ok(())
 }
 
-fn dissectable_child_sources(value: &str) -> Option<HashSet<u32>> {
+/// A `DissectableChildren` list with an entry that is no source, is zero or
+/// repeats.
+pub(super) struct UnreadChildList;
+
+/// The sources that the `DissectableChildren` list of `feature` states. `None`
+/// where the feature states no list.
+pub(super) fn dissectable_child_sources(
+    feature: &crate::records::Feature,
+) -> Result<Option<HashSet<u32>>, UnreadChildList> {
+    let Some(entries) = feature.dissectable_children() else {
+        return Ok(None);
+    };
     let mut values = HashSet::new();
-    for part in value.split(',') {
-        let Ok(source) = part.trim().parse::<u32>() else {
-            return None;
-        };
-        values.insert(source);
+    for entry in entries {
+        match entry.parse::<u32>() {
+            Ok(source) if source != 0 && values.insert(source) => {}
+            _ => return Err(UnreadChildList),
+        }
     }
-    (!values.is_empty() && !values.contains(&0) && values.len() == value.split(',').count())
-        .then_some(values)
+    Ok(Some(values))
 }
 
 fn is_sketch_block_object(feature: &crate::records::Feature) -> bool {

@@ -1713,3 +1713,23 @@ fn duplicate_pmi_guid_distinguishes_reference_only_and_dedups_third_copy() {
         "third copy equal to second must not emit a second conflict loss: {losses:?}"
     );
 }
+
+#[test]
+fn a_stored_length_matches_its_bare_display_at_the_stored_display_tolerance() {
+    let parameter = Parameter {
+        id: mint::<ParameterId>("synthetic:test:id#bare-display"),
+        owner: None,
+        ordinal: 0,
+        name: "D1".into(),
+        expression: "25.4".into(),
+        display: None,
+        value: Some(ParameterValue::Length(
+            Length::new(25.4 * (1.0 + 5.0e-10)).expect("length"),
+        )),
+        dependencies: Vec::new(),
+        properties: BTreeMap::new(),
+        pmi: None,
+        native_ref: None,
+    };
+    assert!(super::typed_from_bare_display(&parameter));
+}

@@ -39,7 +39,8 @@ pub(super) fn append(
 ) -> Result<(), CodecError> {
     let payload = section.payload();
     for offset in memchr::memmem::find_iter(payload, TOKEN) {
-        let Some(values) = values(payload, offset) else {
+        let declared = super::declares_class(payload, offset, TOKEN);
+        let Some(values) = values(payload, offset).filter(|_| declared) else {
             continue;
         };
         out.push(super::attribute(
