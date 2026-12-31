@@ -854,7 +854,7 @@ that gate.
 - Feature-local pre-rollback, post-rollback, and post-regeneration outlines
   retain each of their six exact scalar bodies independently of numeric decode.
 - Bare `Body`, `Körper`, and `Surface` operation states without a recipe,
-  schema row, or feature reference name transfer as solid-body and surface-body
+  schema row, or operation-selecting reference name transfer as solid-body and surface-body
   model-tree nodes. Recipe-, schema-, and reference-backed records retain their
   modeling-operation precedence.
 - Every decoded section-dimension row transfers as a definition-scoped design
@@ -902,6 +902,12 @@ that gate.
   line.
 - `line3d` and `arc_z` rows use their next validated row or list-block end as
   the complete body bound; no fixed byte window truncates candidate geometry.
+- `MdlRefInfo` reference lists name the step of every feature that they list. A
+  step keeps the name of its operation state when it has one, and stays unnamed
+  when the reference names of its feature disagree, with
+  `creo/feature.reference-names-differ`. A list that breaks off before its stored
+  count emits `creo/reference.list-incomplete`. A section step without a feature
+  identifier stays unnamed.
 - Positional `MdlRefInfo` conics require exactly one complete twelve-slot
   local-system prefix immediately before the trailing compound record;
   incomplete or competing frame boundaries remain unresolved.
