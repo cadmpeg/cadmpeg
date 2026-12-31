@@ -58,8 +58,10 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     ));
     ir.finalize();
 
-    let geometry_transferred = lower_summary.solid_bodies > 0 || lower_summary.wire_bodies > 0;
-    let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), geometry_transferred));
+    let mut body = DecodeBody::new(DecodeTransfer::at(
+        ctx.depth(),
+        ir.has_transferred_geometry(),
+    ));
     body.losses = losses;
 
     Ok(Decoded {

@@ -409,29 +409,117 @@ fn hole_extent_choices_stay_with_their_owner_and_require_agreement() {
 }
 
 #[test]
-fn preceding_features_establish_body_treats_native_and_stored_as_unknown() {
+fn only_reference_geometry_and_unplaced_records_make_no_body_before_a_sweep() {
     use super::super::super::feature_record::FeatureRecord;
     use super::preceding_features_establish_body;
+    use crate::decode::operation::{Effect, Extrude, Profile, Revolve, Travel};
     use cadmpeg_ir::design::ids::FeatureId;
+    use cadmpeg_ir::design::options::BodyForm;
 
-    let record = |id, operation| {
-        FeatureRecord::new(
-            FeatureId::mint(format!("creo:design:feature#{id}")).expect("feature id"),
+    let record = |class: Option<u32>, operation| FeatureRecord {
+        class: class.map(SchemaClass::from),
+        ..FeatureRecord::new(
+            FeatureId::mint("creo:model:feature#1").expect("feature id"),
             operation,
         )
     };
-    assert!(!preceding_features_establish_body(&[record(
-        1,
-        Operation::DatumPlane(None)
-    )]));
-    assert!(preceding_features_establish_body(&[record(
-        2,
-        Operation::Native {
-            kind: "unknown".to_owned()
+    let native = || Operation::Native {
+        kind: "unknown".to_owned(),
+    };
+    for class in [923, 926, 931, 949, 979] {
+        assert!(
+            !preceding_features_establish_body(&[record(Some(class), native())]),
+            "class {class}"
+        );
+    }
+    for class in [None, Some(917), Some(932), Some(942)] {
+        assert!(
+            preceding_features_establish_body(&[
+                record(Some(949), native()),
+                record(class, native())
+            ]),
+            "class {class:?}"
+        );
+    }
+    for operation in [
+        Operation::ClassStep(super::super::class_steps::ClassStep::Import {
+            bodies: Vec::new(),
+            made: vec![6],
+        }),
+        Operation::Thicken(crate::decode::operation::Thicken {
+            faces: crate::decode::operation::Faces::Unread,
+            offset: None,
+        }),
+        Operation::Wall {
+            profile: Profile::Unread,
+            thickness: None,
+        },
+    ] {
+        assert!(preceding_features_establish_body(&[record(
+            None, operation
+        )]));
+    }
+    let extrude = |effect, solid| {
+        Operation::Extrude(Extrude {
+            profile: Profile::Unread,
+            travel: Travel::Unread,
+            extent: None,
+            measured_from_section: false,
+            effect,
+            solid,
+        })
+    };
+    let sweeps = |effect| {
+        [
+            extrude(effect, None),
+            Operation::Revolve(Revolve {
+                profile: Profile::Unread,
+                axis: None,
+                angle: None,
+                effect,
+                solid: None,
+            }),
+        ]
+    };
+    for (class, effect, expected) in [
+        (None, Effect::Unread, true),
+        (Some(917), Effect::Unread, true),
+        (Some(916), Effect::Unread, false),
+        (Some(916), Effect::Cut, false),
+        (Some(917), Effect::NewBody, true),
+    ] {
+        for sweep in sweeps(effect) {
+            assert_eq!(
+                preceding_features_establish_body(&[record(class, sweep)]),
+                expected,
+                "class {class:?} {effect:?}"
+            );
         }
+    }
+    assert!(!preceding_features_establish_body(&[record(
+        Some(942),
+        extrude(Effect::Unread, None)
     )]));
-    assert!(preceding_features_establish_body(&[record(
-        3,
-        Operation::StoredGeometry
-    )]));
+    for (effect, solid, expected) in [
+        (Effect::Unread, None, true),
+        (Effect::NewBody, Some(BodyForm::Sheet), false),
+        (Effect::NewBody, Some(BodyForm::Solid), true),
+    ] {
+        let sheet = FeatureRecord {
+            outputs: vec![
+                cadmpeg_ir::ids::BodyId::mint("creo:feature:extrusion#1:body").expect("body id"),
+            ],
+            ..record(Some(942), extrude(effect, solid.clone()))
+        };
+        assert_eq!(
+            preceding_features_establish_body(&[sheet]),
+            expected,
+            "class 942 {effect:?} {solid:?}"
+        );
+    }
+    for operation in [Operation::DatumPlane(None), Operation::StoredGeometry] {
+        assert!(!preceding_features_establish_body(&[record(
+            None, operation
+        )]));
+    }
 }

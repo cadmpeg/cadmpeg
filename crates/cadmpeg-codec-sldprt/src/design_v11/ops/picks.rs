@@ -97,6 +97,15 @@ impl<'a> Reader<'a> {
             .then_some((record, feature))
     }
 
+    /// The earlier sketch that the feature `source` repeats.
+    fn repeats(&self, source: u32) -> Option<(&'a records::Feature, &'a FeatureId)> {
+        let read = self.context.read;
+        self.preceding(
+            read.repeated(read.record_of_source(source)?)?
+                .source_value()?,
+        )
+    }
+
     pub(super) fn entity(&self, entity: &WalkedEntity) -> Option<Picked> {
         let (name, native_lists) = match entity {
             WalkedEntity::Datum(source) => {
@@ -130,7 +139,8 @@ impl<'a> Reader<'a> {
             WalkedEntity::Face(list) => return self.named_face(list),
             WalkedEntity::SketchPoint { .. } => return None,
             WalkedEntity::Curve(source) => {
-                let (record, feature) = self.preceding(*source)?;
+                let (record, feature) =
+                    self.preceding(*source).or_else(|| self.repeats(*source))?;
                 if let Some(sketch) = self.sketch_of(&record.id) {
                     return Some(Picked::new(PickTarget::Sketch(sketch)));
                 }
@@ -341,7 +351,8 @@ impl<'a> Reader<'a> {
                 Some(picks.collect::<Option<Vec<_>>>()?.concat())
             }
             WalkedEntity::Contour(contour) => {
-                self.preceding(contour.sketch)?;
+                let source = contour.sketch;
+                self.preceding(source).or_else(|| self.repeats(source))?;
                 let read = self.context.read;
                 let (sketch, curves) = read.contour(self.record, contour)?;
                 self.chain_picks(sketch, curves)

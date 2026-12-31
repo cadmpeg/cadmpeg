@@ -5,11 +5,12 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::eval::decode::{nurbs_curve_point_at, nurbs_surface_point};
 use cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs};
@@ -22,8 +23,8 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{DirectedParameterRange, FinitePoint3};
-use cadmpeg_ir::topology::shell_volume::ShellVolume;
+use cadmpeg_ir::scalar::{DirectedParameterRange, FinitePoint3, PositiveLength, PositiveReal};
+use cadmpeg_ir::topology::shell_volume::{mean_and_spread, ShellVolume};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
     LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex,
@@ -756,35 +757,6 @@ pub(crate) fn try_lower_trimmed_face(
     }))
 }
 
-struct UnionFind {
-    parent: Vec<usize>,
-}
-
-impl UnionFind {
-    fn new(len: usize) -> Self {
-        Self {
-            parent: (0..len).collect(),
-        }
-    }
-
-    fn find(&mut self, mut x: usize) -> usize {
-        while self.parent[x] != x {
-            let p = self.parent[x];
-            self.parent[x] = self.parent[p];
-            x = p;
-        }
-        x
-    }
-
-    fn union(&mut self, keep: usize, merge: usize) {
-        let rk = self.find(keep);
-        let rm = self.find(merge);
-        if rk != rm {
-            self.parent[rm] = rk;
-        }
-    }
-}
-
 fn find_matching_coedge(
     face: &TrimmedFaceInfo,
     cons_name: &str,
@@ -980,7 +952,7 @@ pub(crate) fn stitch_top_records(
 
     let mut used_coedges: BTreeSet<(usize, usize)> = BTreeSet::new();
     let mut stitched: Vec<TopStitchOutcome> = Vec::new();
-    let mut face_uf = UnionFind::new(trimmed_faces.len());
+    let mut face_parents: Vec<usize> = (0..trimmed_faces.len()).collect();
 
     // Build edge lookup index for fast endpoint checks.
     let edge_ends_map: BTreeMap<EdgeId, EdgeEnds> = ir
@@ -1105,7 +1077,7 @@ pub(crate) fn stitch_top_records(
 
         used_coedges.insert((f1_idx, c1_idx));
         used_coedges.insert((f2_idx, c2_idx));
-        face_uf.union(f1_idx, f2_idx);
+        disjoint_set::union(&mut face_parents, f1_idx, f2_idx);
         stitched.push(TopStitchOutcome {
             pair_ref: (f1_idx, c1_idx, f2_idx, c2_idx),
             reverse_second,
@@ -1127,19 +1099,58 @@ pub(crate) fn stitch_top_records(
         .enumerate()
         .map(|(i, v)| (v.id.clone(), i))
         .collect();
-    let mut vtx_uf = UnionFind::new(ir.geometry.vertices.len());
+    let mut vtx_parents: Vec<usize> = (0..ir.geometry.vertices.len()).collect();
     for outcome in &stitched {
         for (keep, drop) in &outcome.vertex_merges {
             if let (Some(&ki), Some(&di)) = (vtx_idx_by_id.get(keep), vtx_idx_by_id.get(drop)) {
-                vtx_uf.union(ki, di);
+                disjoint_set::union(&mut vtx_parents, ki, di);
             }
         }
     }
     let mut vtx_canon: BTreeMap<VertexId, VertexId> = BTreeMap::new();
     for (i, v) in ir.geometry.vertices.iter().enumerate() {
-        let root = vtx_uf.find(i);
+        let root = disjoint_set::root(&mut vtx_parents, i);
         if root != i {
             vtx_canon.insert(v.id.clone(), ir.geometry.vertices[root].id.clone());
+        }
+    }
+
+    // A joined vertex lies at the mean of the corners that it joins, and
+    // states the distance to the farthest one where that exceeds the
+    // tolerance of the document.
+    let point_slots: BTreeMap<&PointId, usize> = ir
+        .geometry
+        .points
+        .iter()
+        .enumerate()
+        .map(|(slot, point)| (&point.id, slot))
+        .collect();
+    let mut corners: BTreeMap<usize, Vec<Point3>> = BTreeMap::new();
+    let mut vertex_slots: BTreeMap<usize, usize> = BTreeMap::new();
+    for (i, vertex) in ir.geometry.vertices.iter().enumerate() {
+        let root = disjoint_set::root(&mut vtx_parents, i);
+        if let Some(&slot) = point_slots.get(&vertex.point) {
+            corners
+                .entry(root)
+                .or_default()
+                .push(ir.geometry.points[slot].position().get());
+            if root == i {
+                vertex_slots.insert(root, slot);
+            }
+        }
+    }
+    drop(point_slots);
+    for (root, joined) in corners.into_iter().filter(|(_, joined)| joined.len() > 1) {
+        let Some((mean, spread)) = mean_and_spread(&joined) else {
+            continue;
+        };
+        if let (Some(&slot), Some(mean)) = (vertex_slots.get(&root), FinitePoint3::new(mean)) {
+            let point = &mut ir.geometry.points[slot];
+            *point = Point::new(point.id.clone(), mean, None);
+        }
+        if spread > ir.tolerances.linear.get() {
+            ir.geometry.vertices[root].tolerance =
+                PositiveReal::new(spread).map(PositiveLength::from_assigned_positive_real);
         }
     }
 
@@ -1225,7 +1236,7 @@ pub(crate) fn stitch_top_records(
     // Group connected stitched faces into components.
     let mut components: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for i in 0..trimmed_faces.len() {
-        let root = face_uf.find(i);
+        let root = disjoint_set::root(&mut face_parents, i);
         components.entry(root).or_default().push(i);
     }
 
@@ -1277,37 +1288,26 @@ pub(crate) fn stitch_top_records(
             .map(|c| (c.id.clone(), c.sense))
             .collect();
 
-        let mut flip_state: BTreeMap<usize, bool> = BTreeMap::new();
-        let mut queue = VecDeque::new();
-        flip_state.insert(canon_idx, false);
-        queue.push_back(canon_idx);
-        let mut orientable = true;
-
-        while let Some(u) = queue.pop_front() {
-            let u_flip = flip_state[&u];
-            if let Some(neighbors) = adj.get(&u) {
-                for (v, cu, cv) in neighbors {
-                    let (Some(&su), Some(&sv)) = (coedge_sense.get(cu), coedge_sense.get(cv))
-                    else {
-                        orientable = false;
-                        continue;
-                    };
-                    // Opposite senses on the shared edge are consistent.
-                    let want_v_flip = if su == sv { !u_flip } else { u_flip };
-                    if let Some(&existing) = flip_state.get(v) {
-                        if existing != want_v_flip {
-                            orientable = false;
-                        }
-                    } else {
-                        flip_state.insert(*v, want_v_flip);
-                        queue.push_back(*v);
-                    }
-                }
-            }
-        }
+        let mut unstated = false;
+        let pairs: Vec<(usize, usize, bool)> = member_indices
+            .iter()
+            .enumerate()
+            .flat_map(|(local, u)| adj.get(u).into_iter().flatten().map(move |n| (local, n)))
+            .filter_map(|(local, (v, cu, cv))| {
+                let other = member_indices.binary_search(v).ok()?;
+                let (Some(su), Some(sv)) = (coedge_sense.get(cu), coedge_sense.get(cv)) else {
+                    unstated = true;
+                    return None;
+                };
+                let along = |sense: &Sense| *sense == Sense::Forward;
+                disjoint_set::opposed_pair([(local, along(su)), (other, along(sv))])
+            })
+            .collect();
+        let flips = disjoint_set::flips(&vec![None; member_indices.len()], pairs);
+        let orientable = !unstated && flips.conflicts.is_empty();
 
         if orientable {
-            for (&f_idx, &should_flip) in &flip_state {
+            for (&f_idx, &should_flip) in member_indices.iter().zip(&flips.flipped) {
                 if should_flip {
                     flip_face_orientation(ir, &trimmed_faces[f_idx].face_id);
                 }

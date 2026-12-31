@@ -3,6 +3,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::axis::SectionAxis;
+use super::equations_coordinate::approximately_equal;
 use crate::vecmath::points_agree_within;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -142,8 +143,7 @@ pub(in crate::decode) fn resolved_section_reference_line_geometry(
         else {
             return None;
         };
-        let scale = first.abs().max(second.abs()).max(1.0);
-        ((first - second).abs() <= EPS_PARAMETER_AGREEMENT * scale)
+        approximately_equal(first, second)
             .then(|| section_axis_aligned_reference_line(fixed_coordinate, first))
             .flatten()
     })()
@@ -607,8 +607,7 @@ pub(in crate::decode) fn saved_section_entity_geometry(
                         let (Some(first), Some(second)) = (first, second) else {
                             return false;
                         };
-                        let scale = first.abs().max(second.abs()).max(1.0);
-                        (first - second).abs() <= EPS_PARAMETER_AGREEMENT * scale
+                        approximately_equal(first, second)
                     });
             let bounds = match conic.parameters {
                 [Some(start), Some(end)]

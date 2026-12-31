@@ -820,7 +820,7 @@ fn a_solver_setting_of_a_joint_reads_the_design() {
 }
 
 #[test]
-fn model_wire_writes_every_model_arena() {
+fn an_empty_model_wire_omits_only_the_added_arena() {
     let value = json::to_value(super::Model::default()).unwrap();
     let written: std::collections::BTreeSet<&str> = value
         .as_object()
@@ -830,10 +830,31 @@ fn model_wire_writes_every_model_arena() {
         .collect();
     let expected: std::collections::BTreeSet<&str> = super::ArenaName::ALL
         .iter()
-        .filter(|arena| arena.home() == super::ArenaHome::Model)
+        .filter(|arena| arena.home() == super::ArenaHome::Model && arena.key() != "saved_views")
         .map(|arena| arena.key())
         .collect();
     assert_eq!(written, expected);
+}
+
+#[test]
+fn the_arenas_added_to_version_11_are_omitted_while_empty() {
+    let omitted: Vec<&str> = ArenaName::ALL
+        .iter()
+        .filter(|arena| arena.omitted_while_empty())
+        .map(|arena| arena.as_str())
+        .collect();
+    assert_eq!(
+        omitted,
+        [
+            "saved_views",
+            "design.welds",
+            "design.cable_routes",
+            "design.motion_studies",
+            "design.motion_traces",
+            "design.contact_sets",
+            "design.configuration_rules",
+        ]
+    );
 }
 
 #[test]
@@ -967,4 +988,33 @@ fn occurrence_references_include_arrangement_feature_override_definitions() {
         })
         .unwrap();
     assert_eq!(seen, vec![occurrence.as_str().to_owned()]);
+}
+
+#[test]
+fn a_mesh_that_is_geometry_counts_where_a_display_mesh_does_not() {
+    use crate::ids::{ProductDefinitionId, TessellationId};
+    use crate::tessellation::{Meshed, Tessellation, TessellationMesh};
+
+    let definition = || ProductDefinitionId::mint("test:model:definition#0").expect("identity");
+    let with_mesh = |of| {
+        let mut ir = CadIr::empty();
+        let mesh = TessellationMesh::List {
+            vertices: vec![
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(1.0, 0.0, 0.0),
+                Point3::new(0.0, 1.0, 0.0),
+            ],
+            triangles: vec![[0, 1, 2]],
+        };
+        let id = TessellationId::mint("test:model:tessellation#0").expect("identity");
+        let tessellation = Tessellation::new(id, mesh, Vec::new()).expect("mesh");
+        ir.model.tessellations.push(tessellation.with_of(of));
+        ir
+    };
+    let display = with_mesh(Meshed::Display {
+        definition: definition(),
+    });
+    assert!(!display.has_geometry_besides_display_meshes());
+    let owned = with_mesh(Meshed::definition(definition()));
+    assert!(owned.has_geometry_besides_display_meshes());
 }
