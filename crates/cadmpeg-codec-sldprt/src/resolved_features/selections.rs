@@ -1634,14 +1634,15 @@ pub(crate) fn marker_count(payload: &[u8], marker: usize) -> Option<u32> {
     if payload.get(marker..end)? != MARKER_VALUE {
         return None;
     }
-    View::u32_le_at(payload, marker.checked_sub(vector::COMPONENT_MARKER)?)
+    let start = marker.checked_sub(vector::COMPONENT_MARKER)?;
+    View::u32_le_at(payload, start.checked_add(vector::CELL_COUNT)?)
 }
 
 /// [`marker_count`] for a header whose marker has a zero u16 after it, as a component vector
 /// and an identity reference header write it.
 pub(crate) fn marker_header(payload: &[u8], marker: usize) -> Option<u32> {
-    let tail = marker.checked_add(MARKER_VALUE.len())?;
-    if View::u16_le_at(payload, tail)? != 0 {
+    let start = marker.checked_sub(vector::COMPONENT_MARKER)?;
+    if View::u16_le_at(payload, start.checked_add(vector::MARKER_TAIL)?)? != 0 {
         return None;
     }
     marker_count(payload, marker)

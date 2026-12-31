@@ -9,9 +9,7 @@
 
 use super::references::WRAPPER_SUFFIX;
 use super::surface_words::CLOSED_CLASSES;
-use crate::word::{
-    self, short_class_index, tag_at, word_at, Word, CLASS_TAG_BIT, LONG_TAG_WORD, TAG_LEN,
-};
+use crate::word::{self, short_class_index, tag_at, word_at, Word, LONG_TAG_WORD, TAG_LEN};
 use cadmpeg_core::text::lower_hex;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;

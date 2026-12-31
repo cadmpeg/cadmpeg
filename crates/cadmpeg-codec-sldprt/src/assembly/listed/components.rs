@@ -10,7 +10,7 @@ use cadmpeg_ir::transform::Transform;
 
 use super::classes::{Classes, Kind, Opener};
 use super::text::{has, tag, tag_before, text, Tag};
-use crate::carchive::rules::frame::{scale_at, stored_frame};
+use crate::carchive::rules::frame::{fields_at, stored_frame};
 use crate::framed_string::MARKER;
 use crate::layout::listed_component_box as stored_box;
 use crate::layout::listed_component_box_absent as box_absent;
@@ -361,9 +361,8 @@ fn placed(
 /// A stored frame whose translation is in metres. Only a frame of scale `1` places the
 /// component.
 fn placement(payload: &[u8], at: usize) -> Option<(Option<Transform>, usize)> {
-    let scale = scale_at(payload, at)?;
-    View::f64_le_at(payload, scale)?;
-    let end = scale.checked_add(8)?;
+    let fields = fields_at(payload, at)?;
+    View::f64_le_at(payload, fields.scale)?;
     let placed = stored_frame(payload, at).and_then(|frame| {
         let identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
         let rotation = frame.rotation.unwrap_or(identity);
@@ -376,5 +375,5 @@ fn placement(payload: &[u8], at: usize) -> Option<(Option<Transform>, usize)> {
         }
         Transform::affine(rows)?.component_placement(EPS_PLACEMENT_SIMILARITY)
     });
-    Some((placed, end))
+    Some((placed, fields.end))
 }

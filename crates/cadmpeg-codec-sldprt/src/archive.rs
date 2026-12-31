@@ -64,8 +64,6 @@ const RECONCILED_CONFIGURATION_COUNT: CoverageKey =
 const CLASS_DECLARATION_COUNT: CoverageKey =
     CoverageKey::new("object_stream_class_declaration_count");
 
-/// The tag that opens a class declaration (§2.2).
-const NEW_CLASS_TAG: [u8; 2] = [0xff, 0xff];
 pub(crate) const COMPOUND_OPENING_LEN: usize = 2;
 const SCHEMA_LIMIT: u16 = 0x0200;
 const OPENING_LEN: usize = 6;
