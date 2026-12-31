@@ -19,8 +19,8 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::{FeatureId, SheetMetalRuleId};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::sheet_metal::{
-    AngleRange, BendAllowance, BendEquations, BendQuantity, BendSpec, BendTableAngle, NormalSide,
-    Relief, SheetMetal, SheetMetalKind, SheetMetalRule,
+    k_factor_in_sheet, AngleRange, BendAllowance, BendEquations, BendQuantity, BendSpec,
+    BendTableAngle, NormalSide, Relief, SheetMetal, SheetMetalKind, SheetMetalRule,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::units::{Unit, UnitSymbol};
@@ -214,6 +214,7 @@ fn option_key(name: &str) -> Option<CodecName> {
 fn allowance(method: f64, value: f64) -> Option<BendAllowance> {
     if is(method, METHOD_NEUTRAL_FACTOR) {
         return FiniteReal::new(value)
+            .filter(|factor| k_factor_in_sheet(factor.get()))
             .map(|factor| BendAllowance::KFactor(Dimension::Literal(factor)));
     }
     let length = Node::stored(value * MM_PER_M, UnitSymbol::Mm.into())?;
@@ -749,3 +750,14 @@ pub(crate) mod unfold;
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+#[cfg(test)]
+mod allowance_tests {
+    use super::{allowance, METHOD_NEUTRAL_FACTOR};
+
+    #[test]
+    fn a_neutral_factor_outside_the_sheet_gives_no_allowance() {
+        assert!(allowance(METHOD_NEUTRAL_FACTOR, 0.44).is_some());
+        assert!(allowance(METHOD_NEUTRAL_FACTOR, 1.5).is_none());
+    }
+}
