@@ -545,3 +545,27 @@ fn duplicate_entity_ids_name_no_design_owner() {
         .expect("the same owner");
     assert_eq!(object.owner_record, None);
 }
+
+#[test]
+fn a_duplicate_entity_id_names_no_entity_of_a_relation() {
+    let (_, native) = decode_and_load(standard_catpart_with_nested_design_objects());
+    let mut entities = native.entity_records.clone();
+    let graph = entities[0].object_graph.clone();
+    let id = entities[0].entity_id;
+    entities[1].object_graph = graph.clone();
+    entities[1].entity_id = id;
+    let (_, by_identity) = super::super::semantic_entity_indices(&entities);
+    let classes = super::super::entity_class_index(std::iter::empty());
+    let reference = crate::test_support::with_service_context(|ctx| {
+        super::super::CatiaEntityReferenceIndex {
+            entities: &by_identity,
+            classes: &classes,
+        }
+        .reference(ctx, &graph, id)
+    })
+    .expect("reference");
+    assert_eq!(
+        reference,
+        super::super::CatiaEntityReference::numbered(id, None, None)
+    );
+}

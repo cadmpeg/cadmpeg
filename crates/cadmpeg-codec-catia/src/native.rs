@@ -3831,8 +3831,9 @@ fn formula_relation(
 }
 
 type CatiaRelationExpressionIndex = HashMap<String, (String, Option<CatiaRelationTypeSignature>)>;
-type CatiaEntityByGraphIdentityIndex = HashMap<(String, u32), String>;
-type CatiaEntityClassByGraphIdentityIndex = HashMap<(String, u32), String>;
+/// An identity that two records of one graph state maps to `None`.
+type CatiaEntityByGraphIdentityIndex = HashMap<(String, u32), Option<String>>;
+type CatiaEntityClassByGraphIdentityIndex = HashMap<(String, u32), Option<String>>;
 
 struct CatiaEntityReferenceIndex<'a> {
     entities: &'a CatiaEntityByGraphIdentityIndex,
@@ -3847,7 +3848,7 @@ impl CatiaEntityReferenceIndex<'_> {
         entity_id: u32,
     ) -> Result<CatiaEntityReference, CodecError> {
         let key = (graph_id.to_owned(), entity_id);
-        let Some(entity) = self.entities.get(&key) else {
+        let Some(entity) = self.entities.get(&key).and_then(Option::as_ref) else {
             return Ok(CatiaEntityReference::numbered(entity_id, None, None));
         };
         Ok(CatiaEntityReference::numbered(
@@ -3855,6 +3856,7 @@ impl CatiaEntityReferenceIndex<'_> {
             Some(entity.to_owned()),
             self.classes
                 .get(&key)
+                .and_then(Option::as_ref)
                 .map(|name| ctx.retain_text(name, CLASS_TEXT_OPERATION))
                 .transpose()?,
         ))
@@ -3864,16 +3866,10 @@ impl CatiaEntityReferenceIndex<'_> {
 fn entity_class_index<'a>(
     records: impl IntoIterator<Item = &'a CatiaObjectRecord>,
 ) -> CatiaEntityClassByGraphIdentityIndex {
-    let mut classes = HashMap::new();
-    for record in records {
-        let (Some(entity_id), Some(class_name)) = (record.entity_id(), record.class_name()) else {
-            continue;
-        };
-        let graph = record.parent.clone();
-        let class_name = class_name.to_owned();
-        classes.insert((graph, entity_id), class_name);
-    }
-    classes
+    cadmpeg_core::decode::unique_index(records.into_iter().filter_map(|record| {
+        let identity = (record.parent.clone(), record.entity_id()?);
+        Some((identity, record.class_name()?.to_owned()))
+    }))
 }
 
 fn semantic_entity_indices(
@@ -3892,15 +3888,13 @@ fn semantic_entity_indices(
             ))
         })
         .collect();
-    let entities_by_graph_identity = entities
-        .iter()
-        .map(|entity| {
+    let entities_by_graph_identity =
+        cadmpeg_core::decode::unique_index(entities.iter().map(|entity| {
             (
                 (entity.object_graph.clone(), entity.entity_id),
                 entity.id.clone(),
             )
-        })
-        .collect();
+        }));
     (relation_expressions, entities_by_graph_identity)
 }
 
