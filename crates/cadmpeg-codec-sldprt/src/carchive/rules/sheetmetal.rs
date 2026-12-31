@@ -256,7 +256,7 @@ pub(crate) fn flatpattern(r: &mut Reader<'_>) -> Res<V> {
 }
 
 /// Reads the two fixed faces of the flat pattern `pattern`, u16 `0` between them, and keeps the
-/// list of the one face that both name.
+/// list of the face, where both name one.
 fn fixed_faces(r: &mut Reader<'_>, pattern: &V) -> Res<[Ptr; 2]> {
     let first_at = r.p;
     let first = r.ptr(Some(&["moCompFace_c"]))?;
@@ -265,10 +265,14 @@ fn fixed_faces(r: &mut Reader<'_>, pattern: &V) -> Res<[Ptr; 2]> {
     let second_at = r.p;
     let second = r.ptr(Some(&["moCompFace_c"]))?;
     let again = r.entity_in(second_at..r.p);
-    if let (V::Str(name), Some(WalkedEntity::Face(list))) = (pattern.get("name"), &named) {
-        if again.is_none() || again == named {
-            r.flat_faces.push((name.clone(), list.clone()));
-        }
+    if let V::Str(name) = pattern.get("name") {
+        let list = match &named {
+            Some(WalkedEntity::Face(list)) if again.is_none() || again == named => {
+                Some(list.clone())
+            }
+            _ => None,
+        };
+        r.flat_faces.push((name.clone(), list));
     }
     Ok([first, second])
 }

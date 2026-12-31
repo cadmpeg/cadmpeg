@@ -1003,6 +1003,8 @@ impl Walk<'_, '_> {
             loci.curves.insert(index, entity_id.clone());
             loci.classes
                 .insert(entity_id.clone(), EntityClass::from(&geometry));
+            loci.bounded
+                .insert(entity_id.clone(), geometry.is_bounded());
             typed.insert(curve_id.to_owned());
             self.ir.design.sketch_entities.push(entity_record(
                 entity_id,

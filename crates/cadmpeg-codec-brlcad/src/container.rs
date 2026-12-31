@@ -155,6 +155,13 @@ fn summary_v5(parsed: &ParsedV5, losses: Vec<LossNote>) -> ContainerSummary {
                 attrs.insert("comb_matrices".to_owned(), comb.matrices.len().to_string());
                 attrs.insert("comb_unions".to_owned(), comb.union_op_count.to_string());
             }
+            V5ObjectPayload::CsgPrimitive(prim) => {
+                attrs.insert("csg_primitive".to_owned(), prim.label().to_owned());
+            }
+            V5ObjectPayload::Pnts(pc) => {
+                attrs.insert("pnts_count".to_owned(), pc.positions.len().to_string());
+                attrs.insert("pnts_type".to_owned(), pc.point_type.to_string());
+            }
             V5ObjectPayload::Unparsed => {}
         }
         let entry_name = if obj.name.is_empty() {

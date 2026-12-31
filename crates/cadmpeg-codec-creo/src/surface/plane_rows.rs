@@ -163,9 +163,8 @@ fn lattice(head: u8, view: &mut View<'_>) -> Option<f64> {
 
 fn leading_bytes(lead: &[u8], tail: &[u8]) -> Option<f64> {
     let mut image = [0; 8];
-    let (head, rest) = image.split_at_mut_checked(lead.len())?;
-    head.copy_from_slice(lead);
-    rest.get_mut(..tail.len())?.copy_from_slice(tail);
+    cadmpeg_core::bytes::overwrite(&mut image, 0, lead).ok()?;
+    cadmpeg_core::bytes::overwrite(&mut image, lead.len(), tail).ok()?;
     View::f64_be_at(&image, 0)
 }
 
