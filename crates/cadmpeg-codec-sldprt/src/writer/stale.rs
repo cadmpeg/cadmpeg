@@ -194,11 +194,14 @@ fn marked(
     if edits.is_empty() {
         return Some((payload.to_vec(), marked));
     }
-    edits.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));
-    let mut output = text.to_owned();
-    for (range, replacement) in edits {
-        output.replace_range(range, &replacement);
-    }
+    let mut splices = edits
+        .into_iter()
+        .map(|(range, replacement)| cadmpeg_core::bytes::Splice {
+            range,
+            with: std::borrow::Cow::Owned(replacement.into_bytes()),
+        })
+        .collect::<Vec<_>>();
+    let output = cadmpeg_core::bytes::splice_str(text, &mut splices).ok()?;
     Some((crate::container::xml_bytes(payload, &output), marked))
 }
 

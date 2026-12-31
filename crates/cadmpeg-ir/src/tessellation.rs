@@ -108,8 +108,11 @@ impl<'de, V: Deserialize<'de>> Deserialize<'de> for Strip<V> {
     where
         D: serde::Deserializer<'de>,
     {
-        Self::new(Vec::<V>::deserialize(deserializer)?)
-            .ok_or_else(|| serde::de::Error::custom("tessellation strip spans no triangle"))
+        cadmpeg_core::absent_key::deserialize_validated(
+            deserializer,
+            Self::new,
+            "tessellation strip spans no triangle",
+        )
     }
 }
 
@@ -214,8 +217,11 @@ impl<'de, V: Deserialize<'de>> Deserialize<'de> for Strips<V> {
     where
         D: serde::Deserializer<'de>,
     {
-        Self::new(Vec::<Strip<V>>::deserialize(deserializer)?)
-            .ok_or_else(|| serde::de::Error::custom("tessellation strip set is empty"))
+        cadmpeg_core::absent_key::deserialize_validated(
+            deserializer,
+            Self::new,
+            "tessellation strip set is empty",
+        )
     }
 }
 

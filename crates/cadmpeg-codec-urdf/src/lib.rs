@@ -96,7 +96,7 @@ impl EncoderBackend for UrdfCodec {
         input: EncodeInput<'_>,
         _target: ResolvedWrite<'_>,
     ) -> Result<ExportBody, CodecError> {
-        writer::plan(ctx, input.ir, input.stem)
+        writer::plan(ctx, input.ir(), input.stem)
     }
 }
 

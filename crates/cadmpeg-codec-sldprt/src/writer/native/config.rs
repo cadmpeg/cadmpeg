@@ -258,9 +258,11 @@ fn patch_section_lengths(bytes: &mut [u8], first: usize, second: usize) -> Resul
     let first_length = length(first, second)?;
     let second_length = length(second, bytes.len())?;
     for (at, value) in [(first, first_length), (second, second_length)] {
-        if let Some(slot) = at.checked_add(4).and_then(|end| bytes.get_mut(at..end)) {
-            slot.copy_from_slice(&value.to_le_bytes());
-        }
+        cadmpeg_core::bytes::overwrite(bytes, at, &value.to_le_bytes()).map_err(|_| {
+            CodecError::malformed(
+                "SLDPRT native skeleton: a moPart_c section length lies outside its stream",
+            )
+        })?;
     }
     Ok(())
 }
