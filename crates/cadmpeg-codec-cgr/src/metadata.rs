@@ -4,6 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::bytes::find;
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::decode::{bounded_len, index_from_u32, View};
 
 /// Little-endian byte-order marker opening a `CATPropertySets` stream.
@@ -415,9 +416,8 @@ pub(crate) fn parse_preview(bytes: &[u8]) -> Option<PreviewInfo> {
         if length < 2 {
             return None;
         }
-        let payload = at.checked_add(2)?;
-        let end = at.checked_add(length)?;
-        let segment = body.get(payload..end)?;
+        // The length counts its own two bytes.
+        let segment = take_at(body, &mut at, length)?.get(2..)?;
         if matches!(marker, 0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf) {
             let height = View::u16_be_at(segment, 1)?;
             let width = View::u16_be_at(segment, 3)?;
@@ -429,7 +429,6 @@ pub(crate) fn parse_preview(bytes: &[u8]) -> Option<PreviewInfo> {
         } else if marker == 0xda {
             in_entropy = true;
         }
-        at = end;
     }
     None
 }

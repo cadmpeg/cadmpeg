@@ -1,5 +1,6 @@
 //! Trim packets: the byte reader, checked handle partitions, and primitive expansion.
 
+use cadmpeg_core::bytes::take_at;
 use std::sync::{Arc, OnceLock};
 
 use cadmpeg_core::decode::{View, WorkBudget};
@@ -314,8 +315,7 @@ pub(super) fn trim_record(
             lengths
         }
         TrimLengthLane::PackedTwoStrip => {
-            let packed = bytes.get(position..position + 2)?;
-            position += 2;
+            let packed = take_at(bytes, &mut position, 2)?;
             let lengths = vec![usize::from(packed[0]), usize::from(packed[1])];
             if lengths.iter().sum::<usize>() != layout.handle_count {
                 return None;

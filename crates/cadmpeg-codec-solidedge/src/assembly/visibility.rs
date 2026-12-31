@@ -6,6 +6,7 @@
 //! objects of the referenced document and state none of them.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -57,8 +58,8 @@ impl Reader<'_> {
             if [self.word()?, self.word()?] != PLACEMENT_HEAD {
                 return None;
             }
-            self.at = start.checked_add(visibility_placement::LEN)?;
-            self.bytes.get(start..self.at)?;
+            self.at = start;
+            take_at(self.bytes, &mut self.at, visibility_placement::LEN)?;
         }
         Some(())
     }

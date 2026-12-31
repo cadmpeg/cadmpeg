@@ -871,3 +871,44 @@ fn a_cached_tool_dimension_outside_its_range_is_a_warning() {
 
     assert!(missed.is_empty(), "{missed:#?}");
 }
+
+#[test]
+fn process_number_accepts_integer_cache_positive_and_negated() {
+    use cadmpeg_ir::design::parameter::ParameterValue;
+
+    let mut ir = document();
+    ir.process.parameters[0].value = Some(ParameterValue::Integer(-5));
+    let dimension = Dimension::Parameter(ParamRef::Process(id("parameter", "depth")));
+    if let Some(depth) = ir.process.operations[1]
+        .cycle
+        .as_mut()
+        .and_then(|cycle| cycle.depth.as_mut())
+    {
+        depth.break_through = Some(dimension);
+    }
+    assert_eq!(
+        rule_counts(&ir, "process.literal-cycle-depth-break-through-negative"),
+        (0, 1),
+        "positive binding to negative integer cache must warn"
+    );
+
+    // Negated binding to a positive integer cache yields a negative value and warns.
+    let mut neg_ir = document();
+    neg_ir.process.parameters[0].value = Some(ParameterValue::Integer(5));
+    let neg_dim = Dimension::Negated(ParamRef::Process(id("parameter", "depth")));
+    if let Some(depth) = neg_ir.process.operations[1]
+        .cycle
+        .as_mut()
+        .and_then(|cycle| cycle.depth.as_mut())
+    {
+        depth.break_through = Some(neg_dim);
+    }
+    assert_eq!(
+        rule_counts(
+            &neg_ir,
+            "process.literal-cycle-depth-break-through-negative"
+        ),
+        (0, 1),
+        "negated binding to positive integer cache must warn"
+    );
+}
