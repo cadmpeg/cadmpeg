@@ -609,7 +609,7 @@ impl<'a> Inputs<'a> {
 pub(super) fn reading_site<'a>(
     component: Option<&'a ProductDefinitionId>,
     owner: &'a ProductDefinitionId,
-    reaches: impl Fn(&ProductDefinitionId) -> bool,
+    reaches: impl Fn(&'a ProductDefinitionId) -> bool,
 ) -> (&'a ProductDefinitionId, Option<&'a ProductDefinitionId>) {
     match component.filter(|component| *component != owner) {
         Some(component) if !reaches(component) && reaches(owner) => (owner, Some(component)),
