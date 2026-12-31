@@ -5,6 +5,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::math::portable::Portable;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use cadmpeg_core::convert::truncate_f64_to_i64;
@@ -1049,7 +1050,7 @@ fn make_extrude_side_surface(
 
 fn sweep_point(axis_x: f64, p: [f64; 2], angle_rad: f64) -> Point3 {
     let dx = p[0] - axis_x;
-    let (s, c) = angle_rad.sin_cos();
+    let (s, c) = angle_rad.portable_sin_cos();
     Point3::new(axis_x + dx * s, p[1], dx * c)
 }
 
@@ -1061,7 +1062,7 @@ fn sweep_frame(side_sign: f64) -> (Vector3, Vector3, Vector3) {
 }
 
 fn sweep_radial(angle_rad: f64, e_u: Vector3, e_v: Vector3) -> Vector3 {
-    let (s, c) = angle_rad.sin_cos();
+    let (s, c) = angle_rad.portable_sin_cos();
     Vector3::new(
         c * e_u.x + s * e_v.x,
         c * e_u.y + s * e_v.y,
@@ -1070,7 +1071,7 @@ fn sweep_radial(angle_rad: f64, e_u: Vector3, e_v: Vector3) -> Vector3 {
 }
 
 fn sweep_theta_dir(angle_rad: f64, e_u: Vector3, e_v: Vector3) -> Vector3 {
-    let (s, c) = angle_rad.sin_cos();
+    let (s, c) = angle_rad.portable_sin_cos();
     Vector3::new(
         -s * e_u.x + c * e_v.x,
         -s * e_u.y + c * e_v.y,
@@ -1632,9 +1633,9 @@ fn make_sweep_surface(
             // Intrinsic outward normal of cone at (mid_a, height/2):
             let s_eu = c_axis.cross(r_hat);
             let n_intr = s_eu.cross(Vector3::new(
-                half_angle.tan() * r_hat.x + c_axis.x,
-                half_angle.tan() * r_hat.y + c_axis.y,
-                half_angle.tan() * r_hat.z + c_axis.z,
+                half_angle.portable_tan() * r_hat.x + c_axis.x,
+                half_angle.portable_tan() * r_hat.y + c_axis.y,
+                half_angle.portable_tan() * r_hat.z + c_axis.z,
             ));
             let sense = if n_intr.dot(want_n) >= 0.0 {
                 Sense::Forward
@@ -1677,7 +1678,7 @@ fn make_sweep_surface(
         } => {
             let rho_c = side_sign * (center[0] - axis_x);
             let mid_t = 0.5 * (start_rad + end_rad);
-            let (st, ct) = mid_t.sin_cos();
+            let (st, ct) = mid_t.portable_sin_cos();
             let dir = if seg.reversed { -1.0 } else { 1.0 };
             let want_n = desired_normal(dir * side_sign * (-st), dir * ct);
             let p_mid_dir = Vector3::new(
@@ -1741,7 +1742,7 @@ fn make_sweep_surface(
             )
             .map_err(|e| format!("{e:?}"))?;
             let t_mid = 0.5 * (angles[0] + angles[1]);
-            let (st, ct) = t_mid.sin_cos();
+            let (st, ct) = t_mid.portable_sin_cos();
             let dir = if seg.reversed { -1.0 } else { 1.0 };
             let dx_p = -radii[0] * major[0] * st + radii[1] * minor[0] * ct;
             let dy_p = -radii[0] * major[1] * st + radii[1] * minor[1] * ct;
@@ -2097,7 +2098,8 @@ fn signed_area_seg(seg: OrientedSeg) -> f64 {
             end_rad: t1,
         } => {
             let dt = t1 - t0;
-            0.5 * (r * r * dt + cx * r * (t1.sin() - t0.sin()) - cy * r * (t1.cos() - t0.cos()))
+            0.5 * (r * r * dt + cx * r * (t1.portable_sin() - t0.portable_sin())
+                - cy * r * (t1.portable_cos() - t0.portable_cos()))
         }
         Curve2d::Ellipse {
             center: [cx, cy],
@@ -2109,8 +2111,10 @@ fn signed_area_seg(seg: OrientedSeg) -> f64 {
             Some([t0, t1]) => {
                 let dt = t1 - t0;
                 let (vx, vy) = (-uy, ux);
-                let dx = a * ux * (t1.cos() - t0.cos()) + b * vx * (t1.sin() - t0.sin());
-                let dy = a * uy * (t1.cos() - t0.cos()) + b * vy * (t1.sin() - t0.sin());
+                let dx = a * ux * (t1.portable_cos() - t0.portable_cos())
+                    + b * vx * (t1.portable_sin() - t0.portable_sin());
+                let dy = a * uy * (t1.portable_cos() - t0.portable_cos())
+                    + b * vy * (t1.portable_sin() - t0.portable_sin());
                 0.5 * (a * b * dt + cx * dy - cy * dx)
             }
         },
@@ -2638,7 +2642,7 @@ fn curve_endpoints(curve: Curve2d) -> Option<([f64; 2], [f64; 2])> {
 }
 
 fn ellipse_pt2(center: [f64; 2], major: [f64; 2], radii: [f64; 2], t: f64) -> [f64; 2] {
-    let (s, c) = t.sin_cos();
+    let (s, c) = t.portable_sin_cos();
     let minor = [-major[1], major[0]];
     [
         center[0] + radii[0] * c * major[0] + radii[1] * s * minor[0],

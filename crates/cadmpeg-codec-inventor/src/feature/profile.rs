@@ -762,7 +762,7 @@ impl<'a> ProfileIndex<'a> {
         {
             self.loop_regions(sketch, &rings, marks, material, incomplete)
         } else {
-            trimmed_regions(sketch, &rings, marks)
+            trimmed_regions(sketch, &rings, marks, material.then_some(self))
         }
     }
 
@@ -1071,6 +1071,7 @@ fn trimmed_regions(
     sketch: &ReadSketch,
     rings: &[Vec<Piece<'_>>],
     marks: Option<&[RingMark]>,
+    material: Option<&ProfileIndex<'_>>,
 ) -> Option<ProfileRead> {
     let geometry = rings
         .iter()
@@ -1079,6 +1080,14 @@ fn trimmed_regions(
     let nesting = ring_nesting(&geometry)?;
     let inner = marks.map(|marks| inner_rings(&nesting, marks));
     let nested = nest_rings(&nesting, inner.as_deref())?;
+    if let Some(index) = material {
+        let used = rings
+            .iter()
+            .flatten()
+            .map(|piece| &piece.entity.id)
+            .collect();
+        index.refuse_covering_pieces(sketch, &geometry, &used, &nested)?;
+    }
     let pieces = |ring: &[Piece<'_>]| {
         ring.iter()
             .map(Piece::read_piece)

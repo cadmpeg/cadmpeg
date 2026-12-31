@@ -8,7 +8,7 @@ use std::f64::consts::TAU;
 
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::numeric::planar::segment::{loop_winding, PlanarSegment};
+use cadmpeg_ir::numeric::planar::segment::{loop_winding, on_circle, PlanarSegment};
 use cadmpeg_ir::scalar::{PositiveLength, UnitVector3};
 use cadmpeg_ir::transform::Turn;
 
@@ -773,8 +773,8 @@ struct Circle {
 
 impl Circle {
     fn point(&self, angle: f64) -> Point3 {
-        self.frame
-            .point(self.radius * angle.cos(), self.radius * angle.sin(), 0.0)
+        let at = on_circle(Point2::new(0.0, 0.0), self.radius, angle);
+        self.frame.point(at.u, at.v, 0.0)
     }
 
     /// The arc from parameter `from` turning by `turn`, negative clockwise.

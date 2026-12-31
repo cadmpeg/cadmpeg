@@ -219,7 +219,8 @@ impl Curve2d {
                 end_rad: t1,
             } => {
                 let dt = t1 - t0;
-                0.5 * (r * r * dt + cx * r * (t1.sin() - t0.sin()) - cy * r * (t1.cos() - t0.cos()))
+                0.5 * (r * r * dt + cx * r * (t1.portable_sin() - t0.portable_sin())
+                    - cy * r * (t1.portable_cos() - t0.portable_cos()))
             }
             Self::Ellipse {
                 center: [cx, cy],
@@ -231,8 +232,10 @@ impl Curve2d {
                 Some([t0, t1]) => {
                     let dt = t1 - t0;
                     let (vx, vy) = (-uy, ux);
-                    let dx = a * ux * (t1.cos() - t0.cos()) + b * vx * (t1.sin() - t0.sin());
-                    let dy = a * uy * (t1.cos() - t0.cos()) + b * vy * (t1.sin() - t0.sin());
+                    let dx = a * ux * (t1.portable_cos() - t0.portable_cos())
+                        + b * vx * (t1.portable_sin() - t0.portable_sin());
+                    let dy = a * uy * (t1.portable_cos() - t0.portable_cos())
+                        + b * vy * (t1.portable_sin() - t0.portable_sin());
                     0.5 * (a * b * dt + cx * dy - cy * dx)
                 }
             },
@@ -1411,8 +1414,8 @@ pub(crate) fn circle_pt(center: [f64; 2], radius: f64, angle: f64) -> [f64; 2] {
 
 fn ellipse_pt(center: [f64; 2], major: [f64; 2], radii: [f64; 2], t: f64) -> [f64; 2] {
     let perp = [-major[1], major[0]];
-    let c = radii[0] * t.cos();
-    let s = radii[1] * t.sin();
+    let c = radii[0] * t.portable_cos();
+    let s = radii[1] * t.portable_sin();
     [
         center[0] + c * major[0] + s * perp[0],
         center[1] + c * major[1] + s * perp[1],

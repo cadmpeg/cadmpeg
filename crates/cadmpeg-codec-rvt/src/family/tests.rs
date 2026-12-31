@@ -934,3 +934,27 @@ fn a_loose_line_at_a_corner_keeps_the_profile_loop() {
     assert_eq!(loops.len(), 1);
     assert_eq!(loops[0].members.len(), 4);
 }
+
+#[test]
+fn an_outline_with_a_gap_is_not_left_out_of_the_profile() {
+    let line = |from, to| Curve2::Line { from, to };
+    let curves = vec![
+        line([0.0, 0.0], [4.0, 0.0]),
+        line([4.0, 0.0], [4.0, 4.0]),
+        line([4.0, 4.0], [0.0, 4.0]),
+        line([0.0, 4.0], [0.0, 1.0]),
+        Curve2::Arc {
+            center: [2.0, 2.0],
+            x_axis: [1.0, 0.0],
+            y_axis: [0.0, 1.0],
+            radius: 1.0,
+            start: 0.0,
+            end: std::f64::consts::TAU,
+            is_full_circle: true,
+        },
+    ];
+    let Err(reason) = assemble_profile_loops(&curves) else {
+        panic!("the outline with a gap must not give a profile");
+    };
+    assert_eq!(reason, "sketch loop failed to close");
+}

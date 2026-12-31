@@ -16,6 +16,7 @@ use cadmpeg_ir::drawings::{
     SheetSize, View, ViewDerivation,
 };
 use cadmpeg_ir::ids::PmiId;
+use cadmpeg_ir::numeric::planar::product_corners;
 use cadmpeg_ir::pmi::{
     MeasuredIn, Placement, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind,
     PmiQuantity, PmiTarget, PmiValue, Presentation, PresentationForm, TextStyle,
@@ -317,7 +318,7 @@ fn compute_sheet_sizes(
         };
         let (w_mm, h_mm) = if let Some(trf) = trf_opt {
             let rows = trf.affine_rows();
-            let corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+            let corners = product_corners([x0, x1], [y0, y1]).map(<[f64; 2]>::from);
             let mut tx0 = f64::INFINITY;
             let mut ty0 = f64::INFINITY;
             let mut tx1 = f64::NEG_INFINITY;

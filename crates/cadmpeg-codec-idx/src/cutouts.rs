@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::math::portable::Portable;
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface, LineCurve, PlaneSurface};
@@ -410,7 +411,7 @@ pub(crate) fn signed_loop_area(segs: &[Seg2d]) -> f64 {
             radius, ccw, sweep, ..
         } = *seg
         {
-            let seg_area = 0.5 * radius * radius * (sweep - sweep.sin());
+            let seg_area = 0.5 * radius * radius * (sweep - sweep.portable_sin());
             if ccw {
                 sum += seg_area;
             } else {
@@ -1477,7 +1478,7 @@ impl SolidBuilder<'_> {
                         } => {
                             let a_start = Seg2d::start_angle(center, start);
                             let a_min = if ccw { a_start } else { a_start - sweep };
-                            let (sin_a, cos_a) = a_min.sin_cos();
+                            let (sin_a, cos_a) = a_min.portable_sin_cos();
                             let ref_dir = [cos_a, sin_a];
                             let (v_b_s, v_b_e, v_t_s, v_t_e) = if ccw {
                                 (&v_bot[i], &v_bot[next], &v_top[i], &v_top[next])

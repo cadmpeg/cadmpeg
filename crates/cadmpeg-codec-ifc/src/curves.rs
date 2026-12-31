@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::numeric::planar::segment::on_circle;
 use std::f64::consts::TAU;
@@ -941,8 +942,8 @@ fn decode_trimmed_curve_3d(
                     / cadmpeg_core::convert::f64_from_i64(i64::try_from(steps).unwrap_or(1))
                         .unwrap_or(1.0);
                 let a = a1 + sweep * frac;
-                let lx = rx * a.cos();
-                let ly = ry * a.sin();
+                let lx = rx * a.portable_cos();
+                let ly = ry * a.portable_sin();
                 pts.push([
                     origin[0] + lx * x_ax[0] + ly * y_ax[0],
                     origin[1] + lx * x_ax[1] + ly * y_ax[1],
@@ -1075,7 +1076,7 @@ fn sample_ellipse_2d(rx: f64, ry: f64) -> Vec<Vec2> {
     let mut pts = Vec::with_capacity(count);
     for i in 0..CIRCLE_SEGMENTS {
         let angle = TAU * f64::from(i) / f64::from(CIRCLE_SEGMENTS);
-        pts.push([rx * angle.cos(), ry * angle.sin()]);
+        pts.push([rx * angle.portable_cos(), ry * angle.portable_sin()]);
     }
     pts
 }

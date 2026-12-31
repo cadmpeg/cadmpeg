@@ -24,7 +24,7 @@ use crate::math::period::whole_periods;
 use crate::math::portable::Portable;
 use crate::math::Point2;
 use crate::numeric::planar::segment::{
-    self, arc_doubled_area, counterclockwise_sweep, line_doubled_area,
+    self, arc_doubled_area, counterclockwise_sweep, elliptical_arc_doubled_area, line_doubled_area,
 };
 use crate::numeric::planar::{
     boxes_overlap, circle_intersections, circle_touch, ellipse, line_circle_intersections,
@@ -742,7 +742,6 @@ impl Curve {
     }
 
     fn doubled_area(&self, from: f64, to: f64, about: Point2) -> f64 {
-        let offset = |at: Point2| Point2::new(at.u - about.u, at.v - about.v);
         match *self {
             Self::Line { .. } => line_doubled_area(self.point_at(from), self.point_at(to), about),
             Self::Arc { center, radius, .. } | Self::Circle { center, radius } => {
@@ -759,13 +758,11 @@ impl Curve {
                 major,
                 radii: [a, b],
             } => {
-                let center = offset(center);
                 let origin = Point2::new(0.0, 0.0);
                 let start = ellipse_point(origin, major, [a, b], from);
                 let end = ellipse_point(origin, major, [a, b], to);
-                let du = end.u - start.u;
-                let dv = end.v - start.v;
-                a * b * (to - from) + (center.u * dv - center.v * du)
+                let chord = [end.u - start.u, end.v - start.v];
+                elliptical_arc_doubled_area(center, [a, b], to - from, chord, about)
             }
             Self::Spline(ref spans) => spans.doubled_area(from, to, about),
         }

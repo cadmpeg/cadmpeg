@@ -43,6 +43,7 @@ mod unread_cut;
 
 use crate::design::geometry::profile_notes::ProfileNotes;
 use cadmpeg_ir::design::regions::TrimmedBoundaryUse;
+use cadmpeg_ir::math::portable::Portable;
 use std::collections::{BTreeSet, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -524,12 +525,14 @@ pub(super) fn carrier_pieces_contain(
                     slice.sort_by(f64::total_cmp);
                 }
                 for interval in cuts[..len].windows(2) {
-                    let a = center.v + radius * interval[0].sin();
-                    let b = center.v + radius * interval[1].sin();
+                    let a = center.v + radius * interval[0].portable_sin();
+                    let b = center.v + radius * interval[1].portable_sin();
                     if above(a) != above(b) {
                         let y = (ray - center.v) / radius;
                         let x = radius * (1.0 - y * y).max(0.0).sqrt();
-                        let sign = f64::midpoint(interval[0], interval[1]).cos().signum();
+                        let sign = f64::midpoint(interval[0], interval[1])
+                            .portable_cos()
+                            .signum();
                         if center.u + sign * x > point.u {
                             inside = !inside;
                         }
@@ -2301,7 +2304,7 @@ fn edge_piece_with_endpoints(
                         }
                     }
                     let height = from.vector_from(cone.apex).dot(cone_axis);
-                    let radius = (height * cone.half_angle.tan()).abs();
+                    let radius = (height * cone.half_angle.portable_tan()).abs();
                     Some((center, radius))
                 }),
         );

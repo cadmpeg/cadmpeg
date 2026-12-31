@@ -28,6 +28,7 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::product_corners;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FinitePoint3, ParameterInterval};
 use cadmpeg_ir::topology::{
@@ -2762,7 +2763,9 @@ fn map_wipeout(
     let mut ring: Vec<[f64; 2]> = if e.clip_boundary_type == 1 && e.clip_verts.len() == 2 {
         let a = e.clip_verts[0];
         let b = e.clip_verts[1];
-        vec![[a[0], a[1]], [b[0], a[1]], [b[0], b[1]], [a[0], b[1]]]
+        product_corners([a[0], b[0]], [a[1], b[1]])
+            .map(<[f64; 2]>::from)
+            .to_vec()
     } else if e.clip_verts.len() >= 2 {
         e.clip_verts.clone()
     } else {

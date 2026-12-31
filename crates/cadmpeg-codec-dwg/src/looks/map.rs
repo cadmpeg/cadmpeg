@@ -22,6 +22,7 @@ use cadmpeg_ir::ids::{AppearanceId, BodyId, IdentityKey, ProductDefinitionId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::members::NonEmptyMembers;
 use cadmpeg_ir::native::{push_json_str, NativeRecord, NativeToken};
+use cadmpeg_ir::numeric::planar::product_corners;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteReal};
 use cadmpeg_ir::tessellation::Meshed;
@@ -401,7 +402,9 @@ fn expand_clip_2d(verts: &[[f64; 2]], is_rect: bool) -> Vec<[f64; 2]> {
     if is_rect && verts.len() == 2 {
         let [x0, y0] = verts[0];
         let [x1, y1] = verts[1];
-        vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+        product_corners([x0, x1], [y0, y1])
+            .map(<[f64; 2]>::from)
+            .to_vec()
     } else {
         verts.to_vec()
     }

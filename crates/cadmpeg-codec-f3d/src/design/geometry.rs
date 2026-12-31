@@ -6,6 +6,7 @@
 use crate::design::sketches::{neutral_curve, SketchEntityUse, SketchGeometry};
 use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_usize};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::math::portable::Portable;
 
 use crate::design::trimmed_regions::TrimmedRegions;
 use crate::loss::named_records::NamedRecords;
@@ -24,14 +25,14 @@ use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::numeric::planar::segment::{
-    chord_distance, chords_meet, directed_angle_parameter, loop_winding, on_circle,
-    point_chord_distance, PlanarSegment,
+    chord_distance, chords_meet, directed_angle_parameter, elliptical_arc_doubled_area,
+    loop_winding, on_circle, point_chord_distance, PlanarSegment,
 };
 use cadmpeg_ir::numeric::planar::{
     boxes_overlap, encloses, joined_bounds, merged_bounds, point_in_box, points_bounds, same_circle,
 };
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::Angle;
+use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::hash_map::Entry;
@@ -5355,7 +5356,7 @@ fn interior_crossing_nodes(
             if [a, b]
                 .iter()
                 .any(|departure| !matches!(departure.bend, Some(Bend::Curvature(_))))
-                || (a.angle - b.angle).sin().abs() <= ARRANGEMENT_TANGENT_TOLERANCE
+                || (a.angle - b.angle).portable_sin().abs() <= ARRANGEMENT_TANGENT_TOLERANCE
             {
                 return None;
             }
@@ -5605,9 +5606,9 @@ fn use_doubled_area(
         curve @ PlanarCurve::Ellipse { center, radii, .. } => {
             let start = curve.conic_point(from)?.get();
             let end = curve.conic_point(to)?.get();
-            let center = center.get();
-            (center.u - about.u) * (end.v - start.v) - (center.v - about.v) * (end.u - start.u)
-                + radii[0].get() * radii[1].get() * (to - from)
+            let radii = radii.map(PositiveLength::get);
+            let chord = [end.u - start.u, end.v - start.v];
+            elliptical_arc_doubled_area(center.get(), radii, to - from, chord, about)
         }
         _ => curve_part(geometry, [from, to])?.doubled_area(about),
     };
@@ -6915,7 +6916,7 @@ fn half_edge_departure(
             };
             let turn = if counterclockwise { 1.0 } else { -1.0 };
             Departure {
-                angle: (turn * at.cos()).atan2(-turn * at.sin()),
+                angle: (turn * at.portable_cos()).atan2(-turn * at.portable_sin()),
                 end: far,
                 bend: Some(Bend::Curvature(turn / radius.get())),
             }
@@ -7028,34 +7029,16 @@ fn branched_line_profiles(
             let edge = current / 2;
             let [stored_start, stored_end] = edges[edge].1;
             let reversed = !current.is_multiple_of(2);
-            let (from, to) = if reversed {
-                (stored_end, stored_start)
-            } else {
-                (stored_start, stored_end)
-            };
+            let from = if reversed { stored_end } else { stored_start };
             let about = *about.get_or_insert(from);
-            twice_area += match &edges[edge].0.geometry {
-                SketchGeometry::Curve(PlanarCurve::Ellipse {
-                    center,
-                    radii: [along, across],
-                    range: Some([start, end]),
-                    ..
-                }) => {
-                    let swept = end.get() - start.get();
-                    let swept = if reversed { -swept } else { swept };
-                    along.get() * across.get() * swept + (center.u - about.u) * (to.v - from.v)
-                        - (center.v - about.v) * (to.u - from.u)
-                }
-                geometry => match geometry.whole_segment() {
-                    Some(segment) if reversed => -segment.doubled_area(about),
-                    Some(segment) => segment.doubled_area(about),
-                    None => PlanarSegment::Line {
-                        start: from,
-                        end: to,
-                    }
-                    .doubled_area(about),
-                },
+            let geometry = &edges[edge].0.geometry;
+            let Some(area) = whole_curve_range(geometry)
+                .and_then(|range| use_doubled_area(geometry, None, range, reversed, about))
+            else {
+                profile.clear();
+                break;
             };
+            twice_area += area;
             let id = edges[edge].0.id().clone();
             profile.push(SketchEntityUse {
                 entity: id,

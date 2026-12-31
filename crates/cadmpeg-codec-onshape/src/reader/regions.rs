@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::math::portable::Portable;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(test)]
@@ -1304,7 +1305,7 @@ fn conic_enters(
         if (pair[1] - pair[0]) * reach <= roundoff {
             return false;
         }
-        let (s, c) = (from + f64::midpoint(pair[0], pair[1])).sin_cos();
+        let (s, c) = (from + f64::midpoint(pair[0], pair[1])).portable_sin_cos();
         let middle = [
             conic.center[0] + c * cosine[0] + s * sine[0],
             conic.center[1] + c * cosine[1] + s * sine[1],
@@ -1730,8 +1731,8 @@ fn conic_interval(
         let project_ellipse = |point: [f64; 2]| -> Mapping<(f64, f64)> {
             let dx = point[0] - cx;
             let dy = point[1] - cy;
-            let norm_u = (angle.cos() * dx + angle.sin() * dy) / major;
-            let norm_v = (-angle.sin() * dx + angle.cos() * dy) / minor;
+            let norm_u = (angle.portable_cos() * dx + angle.portable_sin() * dy) / major;
+            let norm_v = (-angle.portable_sin() * dx + angle.portable_cos() * dy) / minor;
             let residual = (norm_u * norm_u + norm_v * norm_v - 1.0).abs();
             if !residual.is_finite()
                 || residual > ROUNDOFF * (1.0 + coord_extent / major.min(minor))
@@ -1984,8 +1985,10 @@ impl Edge {
                 let [from, to] = bounds.unwrap_or([0.0, std::f64::consts::TAU]);
                 let at = |t: f64| {
                     [
-                        cx + major * angle.cos() * t.cos() - minor * angle.sin() * t.sin(),
-                        cy + major * angle.sin() * t.cos() + minor * angle.cos() * t.sin(),
+                        cx + major * angle.portable_cos() * t.portable_cos()
+                            - minor * angle.portable_sin() * t.portable_sin(),
+                        cy + major * angle.portable_sin() * t.portable_cos()
+                            + minor * angle.portable_cos() * t.portable_sin(),
                     ]
                 };
                 let a = at(from);
@@ -1999,7 +2002,7 @@ impl Edge {
                     Some(Conic {
                         center: [cx, cy],
                         radii: [major, minor],
-                        axis: [angle.cos(), angle.sin()],
+                        axis: [angle.portable_cos(), angle.portable_sin()],
                     }),
                 )
             }
@@ -2080,8 +2083,8 @@ impl Edge {
         let (a, b) = conic.vectors();
         let at = |t: f64| {
             [
-                conic.center[0] + a[0] * t.cos() + b[0] * t.sin(),
-                conic.center[1] + a[1] * t.cos() + b[1] * t.sin(),
+                conic.center[0] + a[0] * t.portable_cos() + b[0] * t.portable_sin(),
+                conic.center[1] + a[1] * t.portable_cos() + b[1] * t.portable_sin(),
             ]
         };
         let (orig_from, orig_to) = (self.range[0], self.range[1]);
@@ -2232,7 +2235,7 @@ impl Edge {
 
     fn chart(&self) -> [f64; 2] {
         let [from, to] = self.range;
-        let start = from.sin().atan2(from.cos());
+        let start = from.portable_sin().atan2(from.portable_cos());
         [start, start + (to - from)]
     }
 
@@ -2249,8 +2252,8 @@ impl Edge {
         let middle = (from + to) * 0.5;
         let [a, b] = conic.radii;
         let [c, s] = conic.axis;
-        let normal_x = middle.cos() / a;
-        let normal_y = middle.sin() / b;
+        let normal_x = middle.portable_cos() / a;
+        let normal_y = middle.portable_sin() / b;
         Some([c * normal_x - s * normal_y, s * normal_x + c * normal_y])
     }
 }
@@ -2267,8 +2270,8 @@ fn trig_bounds(c: f64, s: f64, [from, to]: [f64; 2]) -> [f64; 2] {
     if !(span > 0.0 && span < std::f64::consts::TAU) {
         return [-amplitude, amplitude];
     }
-    let a = c * from.cos() + s * from.sin();
-    let b = c * to.cos() + s * to.sin();
+    let a = c * from.portable_cos() + s * from.portable_sin();
+    let b = c * to.portable_cos() + s * to.portable_sin();
     if !a.is_finite() || !b.is_finite() {
         return [f64::NEG_INFINITY, f64::INFINITY];
     }
@@ -2537,7 +2540,7 @@ fn conic_contact(round: Conic, other: Conic) -> Option<[f64; 2]> {
         .chain(other.radii);
     let slack = parameter_slack(extent, round.radii[0].min(round.radii[1]));
     let touches = |angle: &f64| {
-        let (sin, cos) = angle.sin_cos();
+        let (sin, cos) = angle.portable_sin_cos();
         let from_center = (c[0] + u[0] * cos + v[0] * sin).hypot(c[1] + u[1] * cos + v[1] * sin);
         (from_center - 1.0).abs() <= slack
     };
@@ -2545,7 +2548,7 @@ fn conic_contact(round: Conic, other: Conic) -> Option<[f64; 2]> {
     let [angle] = angles.as_slice() else {
         return None;
     };
-    let (sin, cos) = angle.sin_cos();
+    let (sin, cos) = angle.portable_sin_cos();
     Some([
         other.center[0] + cosine[0] * cos + sine[0] * sin,
         other.center[1] + cosine[1] * cos + sine[1] * sin,
@@ -2662,8 +2665,12 @@ fn carrier_intersections(first: &Edge, second: &Edge) -> Mapping<Vec<[f64; 2]>> 
             }
             let at = |angle: f64| {
                 [
-                    source.center[0] + cosine[0] * angle.cos() + sine[0] * angle.sin(),
-                    source.center[1] + cosine[1] * angle.cos() + sine[1] * angle.sin(),
+                    source.center[0]
+                        + cosine[0] * angle.portable_cos()
+                        + sine[0] * angle.portable_sin(),
+                    source.center[1]
+                        + cosine[1] * angle.portable_cos()
+                        + sine[1] * angle.portable_sin(),
                 ]
             };
             // tan(theta/2) omits theta=pi. The leading coefficient is the value of
@@ -2934,8 +2941,8 @@ impl Ring {
                 let (a, b) = conic.vectors();
                 let tangent = |t: f64| {
                     [
-                        -a[0] * t.sin() + b[0] * t.cos(),
-                        -a[1] * t.sin() + b[1] * t.cos(),
+                        -a[0] * t.portable_sin() + b[0] * t.portable_cos(),
+                        -a[1] * t.portable_sin() + b[1] * t.portable_cos(),
                     ]
                 };
                 let [from, to] = edge.range;
@@ -3015,12 +3022,12 @@ impl Ring {
                 let ya = if *lo == from {
                     start_y
                 } else {
-                    cy + ay * lo.cos() + by * lo.sin()
+                    cy + ay * lo.portable_cos() + by * lo.portable_sin()
                 };
                 let yb = if *hi == to {
                     end_y
                 } else {
-                    cy + ay * hi.cos() + by * hi.sin()
+                    cy + ay * hi.portable_cos() + by * hi.portable_sin()
                 };
                 let (da, db) = ray_heights(point_y, ya, yb);
                 if (da > 0.0) == (db > 0.0) || da == 0.0 && *lo != from || db == 0.0 && *hi != to {
@@ -3032,7 +3039,7 @@ impl Ring {
                 } else {
                     phase + level.acos()
                 };
-                if cx + ax * parameter.cos() + bx * parameter.sin() > point_x {
+                if cx + ax * parameter.portable_cos() + bx * parameter.portable_sin() > point_x {
                     inside = !inside;
                 }
             }

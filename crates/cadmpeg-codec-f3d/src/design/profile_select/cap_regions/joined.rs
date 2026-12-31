@@ -26,6 +26,7 @@ use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::product_corners;
 use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 use cadmpeg_ir::topology::BodyKind;
 
@@ -104,12 +105,8 @@ fn rectangle(cap: &Cap, end: f64, tolerance: f64) -> Option<(Box3, Vec<PlanarSeg
     {
         return None;
     }
-    let corners = [
-        Point2::new(low[0], low[1]),
-        Point2::new(high[0], low[1]),
-        Point2::new(high[0], high[1]),
-        Point2::new(low[0], high[1]),
-    ];
+    let corners =
+        product_corners([low[0], high[0]], [low[1], high[1]]).map(|(u, v)| Point2::new(u, v));
     let sides = vec![
         PlanarSegment::Line {
             start: corners[0],

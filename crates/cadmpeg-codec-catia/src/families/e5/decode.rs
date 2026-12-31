@@ -4,6 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{u64_from_index, WorkBudget};
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::numeric::planar::segment::on_circle;
 
 use super::conics::{great_circle, plane_conic, E5Arc};
@@ -1341,9 +1342,9 @@ fn e5_native_uv_endpoints(
             ..
         } => {
             let [first, second] = radii.map(cadmpeg_ir::scalar::PositiveReal::get);
-            let (turn_sine, turn_cosine) = rotation.get().sin_cos();
+            let (turn_sine, turn_cosine) = rotation.get().portable_sin_cos();
             Ok(finite(range.map(|parameter| {
-                let (sine, cosine) = (parameter / first.hypot(second)).sin_cos();
+                let (sine, cosine) = (parameter / first.hypot(second)).portable_sin_cos();
                 let along = [first * cosine, second * sine];
                 [
                     center[0].get() + along[0] * turn_cosine - along[1] * turn_sine,

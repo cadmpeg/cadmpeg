@@ -17,6 +17,7 @@ use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfile
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::regions::chains::{chains, Chain};
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::numeric::planar::segment::point_chord_distance;
 use cadmpeg_ir::numeric::planar::{encloses, merged_bounds, point_in_box, same_circle};
 
@@ -3789,7 +3790,8 @@ fn axes_parallel(direction: Vector3, normal: Vector3, angular_tolerance: f64) ->
     let Some(norm) = cadmpeg_ir::scalar::UnitVector3::normalized(normal) else {
         return false;
     };
-    cadmpeg_ir::topology::parallel::directions(dir, norm, angular_tolerance.sin()).is_some()
+    cadmpeg_ir::topology::parallel::directions(dir, norm, angular_tolerance.portable_sin())
+        .is_some()
 }
 
 #[derive(Clone, Copy)]

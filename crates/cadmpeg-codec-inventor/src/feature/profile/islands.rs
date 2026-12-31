@@ -15,6 +15,7 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 use std::f64::consts::{PI, TAU};
 
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::design::regions::{ArrangedEntity, EntityRole};
@@ -377,6 +378,56 @@ impl ProfileIndex<'_> {
         Some(RegionSplit::Split(mapped))
     }
 
+    /// Counts a refused split where material that takes only part of a curve
+    /// may cover a loop of the sketch that runs along none of its curves.
+    pub(super) fn refuse_covering_pieces(
+        &self,
+        sketch: &ReadSketch,
+        rings: &[Vec<LoopCurve>],
+        used: &HashSet<&SketchEntityId>,
+        nested: &[(usize, Vec<usize>)],
+    ) -> Option<()> {
+        let rings = rings
+            .iter()
+            .map(|ring| {
+                ring.iter()
+                    .copied()
+                    .map(SplitCurve::Basic)
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        let loops = sketch
+            .profiles
+            .iter()
+            .filter(|profile| !profile.iter().any(|use_| used.contains(&use_.entity)))
+            .map(|profile| self.split_ring(profile))
+            .collect::<Vec<_>>();
+        let covered = nested.iter().any(|(outer, holes)| {
+            let holes = holes
+                .iter()
+                .map(|hole| rings[*hole].as_slice())
+                .collect::<Vec<_>>();
+            loops
+                .iter()
+                .any(|loop_| may_cover(Some(&rings[*outer]), &holes, loop_.as_deref()))
+        });
+        if covered {
+            self.split_refused_hits
+                .set(self.split_refused_hits.get().checked_add(1)?);
+        }
+        Some(())
+    }
+
+    fn split_ring(&self, profile: &[CurveUse]) -> Option<Vec<SplitCurve>> {
+        profile
+            .iter()
+            .map(|use_| {
+                let entity = self.by_id.get(use_.entity.as_str())?;
+                SplitCurve::of_entity(entity, use_.reversed)
+            })
+            .collect()
+    }
+
     pub(super) fn material_faces(
         &self,
         sketch: &ReadSketch,
@@ -394,34 +445,23 @@ impl ProfileIndex<'_> {
         }
         let rings = table
             .iter()
-            .map(|profile| {
-                profile
-                    .iter()
-                    .map(|use_| {
-                        let entity = self.by_id.get(use_.entity.as_str())?;
-                        SplitCurve::of_entity(entity, use_.reversed)
-                    })
-                    .collect::<Option<Vec<_>>>()
-            })
+            .map(|profile| self.split_ring(profile))
             .collect::<Vec<_>>();
         if rings.iter().any(Option::is_none) {
             // A loop that cannot be placed cannot be shown to lie outside the material.
             let covers_unselected = nested.iter().any(|(outer, holes)| {
+                let holes = holes
+                    .iter()
+                    .filter_map(|hole| rings[selected[*hole]].as_deref())
+                    .collect::<Vec<_>>();
                 (0..rings.len())
                     .filter(|index| !selected_loops.contains(index))
                     .any(|index| {
-                        let (Some(outer), Some(ring)) = (&rings[selected[*outer]], &rings[index])
-                        else {
-                            return true;
-                        };
-                        clear_points(outer, ring).any(|point| {
-                            split_encloses(outer, point)
-                                && !holes.iter().any(|hole| {
-                                    rings[selected[*hole]]
-                                        .as_ref()
-                                        .is_some_and(|hole| split_encloses(hole, point))
-                                })
-                        })
+                        may_cover(
+                            rings[selected[*outer]].as_deref(),
+                            &holes,
+                            rings[index].as_deref(),
+                        )
                     })
             });
             if covers_unselected {
@@ -467,6 +507,21 @@ impl ProfileIndex<'_> {
         }
         split.then_some(regions)
     }
+}
+
+/// Whether the material inside `outer` and outside `holes` may cover `ring`. A
+/// curve that cannot be placed cannot be shown to lie outside it.
+fn may_cover(
+    outer: Option<&[SplitCurve]>,
+    holes: &[&[SplitCurve]],
+    ring: Option<&[SplitCurve]>,
+) -> bool {
+    let (Some(outer), Some(ring)) = (outer, ring) else {
+        return true;
+    };
+    clear_points(outer, ring).any(|point| {
+        split_encloses(outer, point) && !holes.iter().any(|hole| split_encloses(*hole, point))
+    })
 }
 
 /// Points of `ring` that no curve of `outer` passes through.

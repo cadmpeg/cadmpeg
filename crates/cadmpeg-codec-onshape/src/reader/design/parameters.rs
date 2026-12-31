@@ -21,7 +21,7 @@ use cadmpeg_ir::design::expr_eval::parameter_expression_matches;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{
-    DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
+    listed_positions, DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
 use cadmpeg_ir::design::units::Unit;
 use cadmpeg_ir::ids::ProductDefinitionId;
@@ -38,9 +38,7 @@ pub(super) fn project(
         .filter_map(|source| assignment(source, parameters))
         .collect();
     let (variables, barriers) = variables(sources, parameters, &assignments);
-    let position = positions(sources);
-    let mut texts = Vec::new();
-    let projected = parameters
+    let listed = parameters
         .iter()
         .chain(
             sources
@@ -49,6 +47,19 @@ pub(super) fn project(
                 .flat_map(|source| &source.parameters),
         )
         .chain(&assignments)
+        .collect::<Vec<_>>();
+    // Each scope has one list. In the ownerless scope that is the variable
+    // table, and the order of the `assignVariable` features only where the
+    // table is empty.
+    let place = places(sources);
+    let positions = listed_positions(
+        listed
+            .iter()
+            .map(|parameter| (&parameter.owner, (), &parameter.id, place(parameter))),
+    );
+    let mut texts = Vec::new();
+    let projected = listed
+        .into_iter()
         .map(|parameter| {
             let feature = parameter.row.timeline;
             let resolve = |name: &str| {
@@ -63,7 +74,8 @@ pub(super) fn project(
                 }
                 *binding
             };
-            let projected = project_one(parameter, position(parameter), scope, &resolve);
+            let position = positions.get(&parameter.id).copied();
+            let projected = project_one(parameter, position, scope, &resolve);
             if matches!(
                 projected.definition,
                 ParameterDefinition::Expression(Expression::Source { .. })
@@ -80,7 +92,7 @@ fn assigned(parameter: &Parameter) -> bool {
     parameter.owner.is_none() && parameter.row.timeline.is_some()
 }
 
-fn positions<'a>(sources: &'a Sources<'_>) -> impl Fn(&Parameter) -> Option<usize> + 'a {
+fn places<'a>(sources: &'a Sources<'_>) -> impl Fn(&Parameter) -> Option<usize> + 'a {
     let assigned_once = cadmpeg_core::decode::unique_keys(
         sources
             .features

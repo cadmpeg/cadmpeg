@@ -2,7 +2,7 @@
 //! Family sketches, curves, planes, reference planes, dimensions, labels,
 //! alignments, and closed-loop assembly.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::f64::consts::{PI, TAU};
 
 use cadmpeg_ir::design::regions::chains;
@@ -1064,7 +1064,29 @@ pub(super) fn assemble_profile_loops(curves: &[Curve2]) -> Result<Vec<ClosedLoop
     if !found.branched.is_empty() {
         return Err("sketch loop is branching".to_owned());
     }
-    if found.closed.is_empty() {
+    // A spur on a loop is left out. Loose curves that touch no loop are an
+    // outline that does not close.
+    let mut reached = found
+        .closed
+        .iter()
+        .flatten()
+        .flat_map(|link| joints[link.curve])
+        .collect::<HashSet<_>>();
+    let mut loose = found.loose;
+    loop {
+        let count = loose.len();
+        loose.retain(|&curve| {
+            let touches = joints[curve].iter().any(|joint| reached.contains(joint));
+            if touches {
+                reached.extend(joints[curve]);
+            }
+            !touches
+        });
+        if loose.len() == count {
+            break;
+        }
+    }
+    if found.closed.is_empty() || !loose.is_empty() {
         return Err("sketch loop failed to close".to_owned());
     }
     let mut loops = Vec::new();

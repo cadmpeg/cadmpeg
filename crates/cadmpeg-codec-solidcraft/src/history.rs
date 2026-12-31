@@ -69,7 +69,8 @@ use cadmpeg_ir::design::ops::swept::{
 };
 use cadmpeg_ir::design::options::{BooleanOp, NativeOptions, SymmetricMeasure};
 use cadmpeg_ir::design::parameter::{
-    DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
+    listed_positions, name_is_free, DesignParameter, ParameterDefinition, ParameterOwner,
+    ParameterValue,
 };
 use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
 use cadmpeg_ir::design::regions::linear_form::LinearForm;
@@ -95,6 +96,14 @@ use sketch::{Frame, V3};
 
 fn malformed(error: impl std::fmt::Display) -> CodecError {
     CodecError::malformed(format_args!("solidcraft history record: {error}"))
+}
+
+/// The lists whose parameters one feature can own.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ParameterList {
+    Records,
+    Formulas,
+    Dimensions,
 }
 
 #[derive(Default)]
@@ -1316,9 +1325,13 @@ impl Walk<'_, '_> {
             .ok_or_else(|| malformed("solidcraft parameter record count overflow"))?;
         self.ctx
             .charge_entities(parameter_records, "solidcraft parameters")?;
-        let mut positions: BTreeMap<Option<String>, u32> = BTreeMap::new();
-        let mut position = |owner: Option<String>| -> Result<u32, CodecError> {
-            let next = positions.entry(owner).or_insert(0);
+        let first = self.ir.design.parameters.len();
+        // The owner and the list of each parameter, in the order of the pushes.
+        let mut held = Vec::new();
+        let mut counts: BTreeMap<Option<String>, u32> = BTreeMap::new();
+        let mut position = |owner: Option<String>, list| -> Result<u32, CodecError> {
+            held.push((owner.clone(), list));
+            let next = counts.entry(owner).or_insert(0);
             let current = *next;
             *next = current
                 .checked_add(1)
@@ -1374,7 +1387,10 @@ impl Walk<'_, '_> {
             self.ir.design.parameters.push(DesignParameter {
                 owner: owner
                     .map(|feature| ParameterOwner::Feature(make::feature_id(&feature.to_string()))),
-                position: Some(position(owner.map(|owner| owner.to_string()))?),
+                position: Some(position(
+                    owner.map(|owner| owner.to_string()),
+                    ParameterList::Records,
+                )?),
                 name: make::text(name),
                 kind: if integer.is_some() {
                     Some(ValueKind::Integer)
@@ -1424,7 +1440,7 @@ impl Walk<'_, '_> {
             let count = formula.count.then(|| bind::whole_count(formula.value));
             self.ir.design.parameters.push(DesignParameter {
                 owner: Some(ParameterOwner::Feature(make::feature_id(&feature))),
-                position: Some(position(Some(feature))?),
+                position: Some(position(Some(feature), ParameterList::Formulas)?),
                 name: make::text(&formula.name()),
                 kind: Some(if formula.count {
                     ValueKind::Integer
@@ -1466,17 +1482,29 @@ impl Walk<'_, '_> {
                     None => source_expression(&parameter.value.to_string(), &BTreeSet::new()),
                 })
             };
+            let owner = make::feature_id(&feature.to_string());
+            let name = make::text(&parameter.name)
+                .filter(|name| name_is_free(name, &owner, &self.ir.design.parameters));
             self.ir.design.parameters.push(DesignParameter {
-                owner: Some(ParameterOwner::Feature(make::feature_id(
-                    &feature.to_string(),
-                ))),
-                position: Some(position(Some(feature.to_string()))?),
-                name: make::text(&parameter.name),
+                owner: Some(ParameterOwner::Feature(owner)),
+                position: Some(position(
+                    Some(feature.to_string()),
+                    ParameterList::Dimensions,
+                )?),
+                name,
                 kind: Some(value_kind(kind)),
                 unit: Some(unit),
                 value: FiniteReal::new(parameter.value).map(ParameterValue::Number),
                 ..DesignParameter::new(parameter.id, definition.clone(), stated)
             });
+        }
+        let minted = &mut self.ir.design.parameters[first..];
+        let positions =
+            listed_positions(minted.iter().zip(held).map(|(parameter, (owner, list))| {
+                (owner, list, parameter.id.clone(), parameter.position)
+            }));
+        for parameter in minted {
+            parameter.position = positions.get(&parameter.id).copied();
         }
         Ok(())
     }

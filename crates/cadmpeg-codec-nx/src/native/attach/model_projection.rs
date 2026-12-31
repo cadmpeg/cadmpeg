@@ -99,7 +99,7 @@ impl ModelProjection {
                 continue;
             };
             let Some(section_file_offset) =
-                crate::om::checked_relocate(entry_offset, section.offset)
+                crate::native::segments::om_section_offset(&entry, &section)
             else {
                 continue;
             };

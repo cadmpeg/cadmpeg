@@ -251,8 +251,6 @@ impl Segment {
         })
     }
 
-    /// The point at the share `t` of the segment and the unit normal to the
-    /// right of the direction there.
     fn planar(&self) -> Option<PlanarSegment> {
         let point = |[u, v]: [f64; 2]| Point2::new(u, v);
         let Some(arc) = self.arc() else {
@@ -269,6 +267,8 @@ impl Segment {
         })
     }
 
+    /// The point at the share `t` of the segment and the unit normal to the
+    /// right of the direction there.
     fn at(&self, t: f64) -> ([f64; 2], [f64; 2]) {
         if let Some(arc) = self.arc() {
             let angle = arc.turn.mul_add(t, arc.start);

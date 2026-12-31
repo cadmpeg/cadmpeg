@@ -233,23 +233,7 @@ pub(crate) fn loop_segments(curves: &[LoweredCurve], lp: &LoweredLoop) -> Vec<Pl
         if edge.reversed {
             segments[from..].reverse();
             for segment in &mut segments[from..] {
-                *segment = match *segment {
-                    PlanarSegment::Line { start, end } => PlanarSegment::Line {
-                        start: end,
-                        end: start,
-                    },
-                    PlanarSegment::Arc {
-                        center,
-                        radius,
-                        start_angle,
-                        end_angle,
-                    } => PlanarSegment::Arc {
-                        center,
-                        radius,
-                        start_angle: end_angle,
-                        end_angle: start_angle,
-                    },
-                };
+                *segment = segment.reversed();
             }
         }
     }

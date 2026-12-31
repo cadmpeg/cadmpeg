@@ -1622,3 +1622,47 @@ fn a_point_of_a_circle_is_the_same_on_every_platform() {
         );
     }
 }
+
+#[test]
+fn trimmed_material_over_an_unselected_circle_is_a_reported_refusal() {
+    let (sketch, mut entities) = square_with_hole();
+    entities.push(entity(
+        16,
+        PlanarCurve::Line {
+            start: point(10.0, 0.0),
+            end: point(10.0, 20.0),
+        },
+    ));
+    let bodies = [ProfileBody {
+        segment_token: cadmpeg_ir::identity_key!("segment"),
+        record_ordinal: BODY_ORDINAL,
+        wires: vec![ProfileWire {
+            key: 9,
+            edges: vec![
+                edge(1, (0.0, 0.0), (10.0, 0.0)),
+                edge(6, (10.0, 0.0), (10.0, 20.0)),
+                edge(3, (10.0, 20.0), (0.0, 20.0)),
+                edge(4, (0.0, 20.0), (0.0, 0.0)),
+            ],
+        }],
+    }];
+    let links = [kernel_link(20, 9)];
+    let index = index(&bodies, &links, &entities);
+    index
+        .select(
+            "segment",
+            SKETCH_ORDINAL,
+            &sketch,
+            &[20],
+            super::ProfileMode::Material,
+        )
+        .expect("resolved profile");
+    assert_eq!(
+        index
+            .split_losses()
+            .iter()
+            .map(|loss| loss.code.local_code())
+            .collect::<Vec<_>>(),
+        ["feature.profile-split-refused"]
+    );
+}
