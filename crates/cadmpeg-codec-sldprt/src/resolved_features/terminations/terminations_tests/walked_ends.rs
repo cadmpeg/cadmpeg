@@ -9,6 +9,7 @@ use crate::resolved_features::terminations::{
     walked_target, FaceCondition, FaceReference, SecondEnd, Termination, WalkedFace,
 };
 use crate::test_support::carchive::walk_of;
+use cadmpeg_test_support::bytes::push_fields;
 
 const KIND_AT: usize = 60;
 
@@ -197,6 +198,57 @@ fn two_walked_directions_take_their_references_in_order() {
         };
         assert_eq!(stated, second, "codes {kind} and {code}");
     }
+}
+
+/// A handle block that ends with i32 `-1` gives no position; one without it does.
+#[test]
+fn a_first_vertex_does_not_take_the_position_of_the_second() {
+    const RUN: &str = "i32:-12345 i32:-12345 i32:-12345 00*4 u32:17000 00*12";
+    let vertex = |at: usize| {
+        Some(WalkedEndTarget::Vertex {
+            at,
+            entity: None,
+            foreign: None,
+        })
+    };
+    let (histories, mut lane, _) = extrusion(0, 3, 0, &[]);
+    let mut payload = lane.native_payload.to_vec();
+    for (at, fields) in [
+        (KIND_AT + 4, "u32:3".to_owned()),
+        (110, format!("{RUN} ff*4 f64:0.5 f64:0.25 f64:0.125")),
+        (190, format!("{RUN} f64:1.5 f64:1.25 f64:1.125")),
+    ] {
+        let mut bytes = Vec::new();
+        push_fields(&mut bytes, &fields);
+        payload[at..at + bytes.len()].copy_from_slice(&bytes);
+    }
+    lane.native_payload = payload.into();
+    let mut exact = ExactProfiles::default();
+    walk_of(&mut exact, &lane.id).end_specs = vec![WalkedEndSpec {
+        header: KIND_AT - 16,
+        kind_at: KIND_AT,
+        end: 300,
+        target: None,
+        marks: [0; 3],
+        references: Some(vec![vertex(100), vertex(180)]),
+        direction: None,
+    }];
+    let spec = extrusion_end_specs(
+        &histories,
+        std::slice::from_ref(&lane),
+        &WalkedStartTags::of(&exact),
+        None,
+    )
+    .remove("extrusion")
+    .expect("the extrusion's end spec");
+    assert!(matches!(
+        spec.termination,
+        Some(Termination::ToVertex { point: None, .. })
+    ));
+    let Some(SecondEnd::Read(Termination::ToVertex { point, .. })) = spec.second else {
+        panic!("a second vertex")
+    };
+    assert_eq!(point, Some([1.5, 1.25, 1.125]));
 }
 
 #[test]
