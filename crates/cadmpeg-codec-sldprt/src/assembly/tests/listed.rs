@@ -1585,3 +1585,23 @@ fn many_declared_classes_do_not_slow_each_entry_down() {
         .iter()
         .any(|code| code == "assembly.placement-unresolved"));
 }
+
+#[test]
+fn keywords_copies_that_differ_are_reported() {
+    let mut sections = assembly(&[PIN], &[at("Pin-1", 0.0, SHOWN)]).sections();
+    let listing = |name: &str| {
+        format!(r#"<Keywords><Feature id="25" Name="{name}" Type="MirrorComponent"/></Keywords>"#)
+            .into_bytes()
+    };
+    sections.push((
+        "swXmlContents/KeyWords".to_owned(),
+        listing("MirrorComponent1"),
+    ));
+    let one = codes(&project(&sections));
+    sections.push((
+        "swXmlContents/KeyWords".to_owned(),
+        listing("MirrorComponent2"),
+    ));
+    let two = project(&sections);
+    assert_eq!(codes(&two).len(), one.len() + 1, "{:?}", two.losses());
+}

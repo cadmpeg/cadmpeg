@@ -14,7 +14,7 @@ use crate::layout::split_surface_prefix as prefix;
 use crate::layout::split_surface_wide_prefix as wide;
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureHistory, FeatureInputLane};
-use crate::word::{class_tag_at, CLASS_TAG_BIT, LONG_CLASS_TAG_BIT, LONG_TAG_WORD};
+use crate::word::{class_tag_at, tag_at, TagWord};
 use cadmpeg_core::mfc_string::text_range;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -41,17 +41,6 @@ impl<'a> From<SurfacePrefix<'a>> for PrefixValues<'a> {
             class: value.class,
             identity_words: value.identity_words,
         }
-    }
-}
-
-fn reference_tag(bytes: &[u8], at: usize, token: u16) -> Option<(u32, usize, bool)> {
-    let short_end = at.checked_add(std::mem::size_of::<u16>())?;
-    if token == LONG_TAG_WORD {
-        let value = View::u32_le_at(bytes, short_end)?;
-        let end = short_end.checked_add(std::mem::size_of::<u32>())?;
-        Some((value, end, value & LONG_CLASS_TAG_BIT != 0))
-    } else {
-        Some((u32::from(token), short_end, token & CLASS_TAG_BIT != 0))
     }
 }
 
@@ -85,26 +74,21 @@ fn identity_words(
     let Some(fr) = View::u16_le_at(bytes, fr_at) else {
         return Some(words);
     };
-    let Some((fr_value, _, _)) = reference_tag(bytes, fr_at, fr) else {
+    let Some(fr_tag) = tag_at(bytes, fr_at) else {
         return Some(words);
     };
-    words.push(fr_value);
+    words.push(fr_tag.raw);
     let Some(producer_at) = class_body(bytes, fr_at, fr, "moFR_c") else {
         return Some(words);
     };
-    let Some(producer) = View::u16_le_at(bytes, producer_at) else {
+    let Some(producer_tag) = tag_at(bytes, producer_at) else {
         return Some(words);
     };
-    let Some((producer_value, after_producer, is_object)) =
-        reference_tag(bytes, producer_at, producer)
-    else {
-        return Some(words);
-    };
-    words.push(producer_value);
-    if is_object {
+    words.push(producer_tag.raw);
+    if producer_tag.class {
         return Some(words);
     }
-    let producer_body = bytes.get(after_producer..)?;
+    let producer_body = bytes.get(producer_tag.end..)?;
     for offset in [
         identity::FEATURE_ID,
         identity::STAMP,
@@ -178,7 +162,7 @@ fn read_prefix<'a>(
         let Some(raw_token) = View::u16_le_at(bytes, reference) else {
             continue;
         };
-        let Some((token, _, _)) = reference_tag(bytes, reference, raw_token) else {
+        let Some(TagWord { raw: token, .. }) = tag_at(bytes, reference) else {
             continue;
         };
         let class = class_at(reference);
