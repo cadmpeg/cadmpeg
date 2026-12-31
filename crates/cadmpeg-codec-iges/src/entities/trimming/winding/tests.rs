@@ -779,6 +779,48 @@ fn a_model_loop_winds_about_the_normal_of_an_open_spline_support() {
 }
 
 #[test]
+fn a_model_loop_winds_on_a_placed_support_as_on_its_carrier() {
+    let carriers = [
+        bilinear_patch(false, false),
+        SolvedSurfaceGeometry::Plane(
+            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .expect("plane"),
+        ),
+    ];
+    let square = [
+        [0.5, 0.25],
+        [2.5, 0.25],
+        [2.5, 0.75],
+        [0.5, 0.75],
+        [0.5, 0.25],
+    ];
+    // A translation, and a mirror in x. The mirror reverses the loop and the
+    // normal of the placed surface together.
+    for side in [1.0, -1.0] {
+        let placement = cadmpeg_ir::transform::Transform::affine([
+            [side, 0.0, 0.0, 1.0],
+            [0.0, 1.0, 0.0, 2.0],
+            [0.0, 0.0, 1.0, 3.0],
+        ])
+        .expect("placement");
+        let corners = square.map(|[x, y]| Point3::new(side * x + 1.0, y + 2.0, 3.0));
+        for carrier in &carriers {
+            let placed =
+                PlacedSurface::try_new(Box::new(carrier.clone()), placement).expect("placed");
+            let placed = SolvedSurfaceGeometry::Transformed(placed);
+            assert_eq!(
+                loop_winding(&corners, Sense::Forward, true, &placed),
+                BoundaryWinding::Kept
+            );
+        }
+    }
+}
+
+#[test]
 fn a_model_loop_apart_from_its_support_winds_while_its_area_is_plain() {
     let up = bilinear_patch(false, false);
     // The first loop is 2.06 across, so the fit bound is near 0.0041.
