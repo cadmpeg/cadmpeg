@@ -4,8 +4,7 @@
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use super::{
-    format_feature_history_id, try_visit_feature_history_operation_records,
-    unique_offset_data_block_id, DatumPlaneBlockLane, OperationStores,
+    collect_operation_records, unique_offset_data_block_id, DatumPlaneBlockLane, OperationStores,
 };
 use crate::container::Container;
 use crate::om::compact::CompactIndexAtom;
@@ -14,7 +13,7 @@ use crate::om::datum_plane_header::{
 };
 use crate::om::reference_index::PayloadIndexToken;
 use serde::{
-    ser::{SerializeSeq, SerializeStruct},
+    ser::{SerializeMap, SerializeSeq},
     Deserialize, Serialize,
 };
 
@@ -66,19 +65,19 @@ pub(in crate::native) fn feature_datum_plane_headers(
     stores: &OperationStores<'_>,
 ) -> Result<Vec<FeatureDatumPlaneHeader>, cadmpeg_core::CodecError> {
     let indexed = container.indexed_om_sections();
-    let mut headers = Vec::new();
-    try_visit_feature_history_operation_records(
+    collect_operation_records(
         container,
-        |_section, section_key, entry_offset, operation_ordinal, record| {
+        "datum-plane-header",
+        |_section, record, entry_offset, _, (id, operation_label)| {
             let Some(header) =
                 datum_plane_header::datum_plane_payload_header(record.payload_view())
             else {
-                return Ok(());
+                return Ok(None);
             };
-            let Some(source_offset) = entry_offset.checked_add(
-                cadmpeg_core::decode::u64_from_index(record.payload_offset()),
-            ) else {
-                return Ok(());
+            let Some(source_offset) =
+                crate::om::checked_relocate(entry_offset, record.payload_offset())
+            else {
+                return Ok(None);
             };
             let parsed =
                 datum_plane_header::datum_plane_descriptor_reference_branch(record.payload_view())
@@ -90,14 +89,12 @@ pub(in crate::native) fn feature_datum_plane_headers(
             let branch = match parsed {
                 Some(frame) => {
                     let Some(frame) = frame.relocate(entry_offset) else {
-                        return Ok(());
+                        return Ok(None);
                     };
                     Some(frame)
                 }
                 None => None,
             };
-            let operation_label =
-                format_feature_history_id("operation-label", section_key, operation_ordinal, None);
             let branch = branch.map(|branch| {
                 let resolved = stores.unique(&operation_label).and_then(|input_prefix| {
                     branch.resolve(|index| {
@@ -108,15 +105,8 @@ pub(in crate::native) fn feature_datum_plane_headers(
                 });
                 resolved.map_or_else(|| Construction::Unresolved(branch), Construction::Resolved)
             });
-            let id = format_feature_history_id(
-                "datum-plane-header",
-                section_key,
-                operation_ordinal,
-                None,
-            );
             ctx.charge_entities(1, "NX datum-plane header")?;
-
-            headers.push(FeatureDatumPlaneHeader {
+            Ok(Some(FeatureDatumPlaneHeader {
                 id,
                 operation_label,
                 control: header.control,
@@ -125,11 +115,9 @@ pub(in crate::native) fn feature_datum_plane_headers(
                     branch_tag: header.branch_tag,
                     source_offset,
                 }),
-            });
-            Ok(())
+            }))
         },
-    )?;
-    Ok(headers)
+    )
 }
 
 #[derive(Deserialize)]
@@ -274,21 +262,24 @@ impl Serialize for FeatureDatumPlaneHeader {
             };
         let descriptor_columns = [descriptor];
         let has_objects = objects.iter().any(Option::is_some);
-        let mut fields = serializer.serialize_struct("HeaderWire", 14)?;
-        fields.serialize_field("id", &self.id)?;
-        fields.serialize_field("operation_label", &self.operation_label)?;
-        fields.serialize_field("control", &self.control)?;
-        fields.serialize_field("declared_count", &declared_count)?;
-        fields.serialize_field("branch_tag", &branch_tag)?;
+        let mut fields = serializer.serialize_map(None)?;
+        super::borrowed_wires::serialize_feature_header(
+            &mut fields,
+            &self.id,
+            &self.operation_label,
+        )?;
+        fields.serialize_entry("control", &self.control)?;
+        fields.serialize_entry("declared_count", &declared_count)?;
+        fields.serialize_entry("branch_tag", &branch_tag)?;
         if descriptor.is_some() {
-            fields.serialize_field(
+            fields.serialize_entry(
                 "descriptor_indices",
                 &ColumnList {
                     columns: &descriptor_columns,
                     field: ColumnField::Value,
                 },
             )?;
-            fields.serialize_field(
+            fields.serialize_entry(
                 "raw_descriptor_indices",
                 &ColumnList {
                     columns: &descriptor_columns,
@@ -297,14 +288,14 @@ impl Serialize for FeatureDatumPlaneHeader {
             )?;
         }
         if has_objects {
-            fields.serialize_field(
+            fields.serialize_entry(
                 "object_indices",
                 &ColumnList {
                     columns: &objects,
                     field: ColumnField::Value,
                 },
             )?;
-            fields.serialize_field(
+            fields.serialize_entry(
                 "raw_object_indices",
                 &ColumnList {
                     columns: &objects,
@@ -313,7 +304,7 @@ impl Serialize for FeatureDatumPlaneHeader {
             )?;
         }
         if descriptor.is_some_and(|column| column.block.is_some()) {
-            fields.serialize_field(
+            fields.serialize_entry(
                 "descriptor_data_blocks",
                 &ColumnList {
                     columns: &descriptor_columns,
@@ -326,7 +317,7 @@ impl Serialize for FeatureDatumPlaneHeader {
             .flatten()
             .any(|column| column.block.is_some())
         {
-            fields.serialize_field(
+            fields.serialize_entry(
                 "object_data_blocks",
                 &ColumnList {
                     columns: &objects,
@@ -335,7 +326,7 @@ impl Serialize for FeatureDatumPlaneHeader {
             )?;
         }
         if descriptor.is_some() {
-            fields.serialize_field(
+            fields.serialize_entry(
                 "descriptor_source_offsets",
                 &ColumnList {
                     columns: &descriptor_columns,
@@ -344,7 +335,7 @@ impl Serialize for FeatureDatumPlaneHeader {
             )?;
         }
         if has_objects {
-            fields.serialize_field(
+            fields.serialize_entry(
                 "object_source_offsets",
                 &ColumnList {
                     columns: &objects,
@@ -352,7 +343,7 @@ impl Serialize for FeatureDatumPlaneHeader {
                 },
             )?;
         }
-        fields.serialize_field("source_offset", &source_offset)?;
+        fields.serialize_entry("source_offset", &source_offset)?;
         fields.end()
     }
 }

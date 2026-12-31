@@ -268,10 +268,7 @@ fn remove_records(meta: &MetaStream) -> BTreeSet<u64> {
 /// The records that the type-table rows of `meta` with the type `guid`
 /// register.
 fn registered<'a>(meta: &'a MetaStream, guid: &'a str) -> impl Iterator<Item = u64> + 'a {
-    meta.types
-        .iter()
-        .filter(move |row| row.is_type(guid))
-        .flat_map(|row| row.entities.values().copied())
+    meta.entities_for_guid(guid)
 }
 
 /// What the timelines tell of the items after a rolled-back item.

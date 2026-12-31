@@ -143,8 +143,7 @@ impl<'de, F: PairForm> serde::Deserialize<'de> for PairPosition<F> {
 }
 impl<F: PairForm> PairPosition<F> {
     pub(crate) fn new(form: F, offset: u64) -> Option<Self> {
-        let first =
-            offset.checked_add(cadmpeg_core::decode::u64_from_index(form.prefix().len()))?;
+        let first = crate::om::checked_relocate(offset, form.prefix().len())?;
         let second = first.checked_add(form.second_delta())?;
         Some(Self {
             form,
@@ -162,11 +161,12 @@ impl<F: PairForm> PairPosition<F> {
             .copied()
             .find(|form| form.prefix() == discriminator)
             .ok_or("discriminator: unsupported scalar-pair framing")?;
-        let position =
-            Self::new(form, offset).ok_or("payload_offset: scalar-pair offsets overflow")?;
-        if position.value_offsets() != values {
-            return Err("value_payload_offsets: differ from scalar-pair framing".into());
-        }
+        let position = super::check_wire(
+            Self::new(form, offset),
+            |p| p.value_offsets() == values,
+            "payload_offset: scalar-pair offsets overflow",
+            "value_payload_offsets: differ from scalar-pair framing",
+        )?;
         Ok(position)
     }
     pub(crate) fn form(self) -> F {

@@ -92,72 +92,50 @@ pub(crate) struct Unstated {
 impl Unstated {
     pub(crate) fn losses(&self) -> Vec<LossNote> {
         let mut losses = Vec::new();
-        if !self.bodies.is_empty() {
-            losses.push(F3dLossCode::OccurrenceAppearanceAssumed.note_records(
+        losses.extend(F3dLossCode::OccurrenceAppearanceAssumed.note_records_if_any(
                 &self.bodies,
                 "body or bodies inside an occurrence with an appearance keep their own; that their records state an appearance set on the body is assumed (DR-4246).",
             ));
-        }
-        if !self.unclear.is_empty() {
-            losses.push(F3dLossCode::OccurrenceAppearanceAssumed.note_records(
+        losses.extend(F3dLossCode::OccurrenceAppearanceAssumed.note_records_if_any(
                 &self.unclear,
                 "body or bodies take the appearance of an occurrence in place of one of the physical-material library; that this is the appearance of their material, and none is set on them, is assumed (DR-4246).",
             ));
-        }
-        if !self.undecoded.is_empty() {
-            losses.push(F3dLossCode::OccurrenceAppearanceAssumed.note_records(
+        losses.extend(F3dLossCode::OccurrenceAppearanceAssumed.note_records_if_any(
                 &self.undecoded,
                 "body or bodies of a snapshot body map take the appearance of an occurrence in place of their own, which no decoded appearance gives; that the occurrence appearance holds is assumed (DR-4351).",
             ));
-        }
-        if !self.paths.is_empty() {
-            losses.push(F3dLossCode::OccurrenceAppearanceAssumed.note_records(
+        losses.extend(F3dLossCode::OccurrenceAppearanceAssumed.note_records_if_any(
                 &self.paths,
                 "appearance(s) are bound to the occurrence path of a record that also lists other occurrences; that the path alone counts is assumed (DR-4246).",
             ));
-        }
-        if !self.versions.is_empty() {
-            losses.push(F3dLossCode::OccurrenceAppearanceAssumed.note_records(
+        losses.extend(F3dLossCode::OccurrenceAppearanceAssumed.note_records_if_any(
                 &self.versions,
                 &format!("appearance(s) are bound from a record of a type version other than {TYPE_VERSION}; that it has the members of that version is assumed (DR-4246)."),
             ));
-        }
-        if !self.root_bodies.is_empty() {
-            losses.push(F3dLossCode::OccurrenceAppearanceAssumed.note_records(
+        losses.extend(F3dLossCode::OccurrenceAppearanceAssumed.note_records_if_any(
                 &self.root_bodies,
                 "body or bodies directly in the root component take the appearance set on that component; that it applies to them as it does to the bodies of its occurrences is assumed (DR-4246).",
             ));
-        }
-        if !self.root_hidden.is_empty() {
-            losses.push(F3dLossCode::OccurrenceAppearanceAssumed.note_records(
+        losses.extend(F3dLossCode::OccurrenceAppearanceAssumed.note_records_if_any(
                 &self.root_hidden,
                 "body or bodies show an appearance set on an occurrence or on the body in place of the one set on the root component; that the nearer one holds is assumed (DR-4246).",
             ));
-        }
-        if !self.materials.is_empty() {
-            losses.push(F3dLossCode::OccurrenceAppearanceAssumed.note_records(
+        losses.extend(F3dLossCode::OccurrenceAppearanceAssumed.note_records_if_any(
                 &self.materials,
                 "record(s) of a component or an occurrence name the appearance of a material; that they set no appearance is assumed (DR-4246).",
             ));
-        }
-        if !self.tokens.is_empty() {
-            losses.push(F3dLossCode::VisualTokenAssumed.note_records(
+        losses.extend(F3dLossCode::VisualTokenAssumed.note_records_if_any(
                 &self.tokens,
                 "appearance(s) set on a component or an occurrence have a visual token that several decoded appearances have, and are the one with the letter case of the token, or the first of several that show the same; that the design means it is assumed (DR-4246A).",
             ));
-        }
-        if !self.several.is_empty() {
-            losses.push(F3dLossCode::OccurrenceAppearanceNative.note_records(
+        losses.extend(F3dLossCode::OccurrenceAppearanceNative.note_records_if_any(
                 &self.several,
                 "appearance(s) set on a component or an occurrence are not stated, because several decoded appearances that differ have the visual token (DR-4246A); the records remain in the source image.",
             ));
-        }
-        if !self.native.is_empty() {
-            losses.push(F3dLossCode::OccurrenceAppearanceNative.note_records(
+        losses.extend(F3dLossCode::OccurrenceAppearanceNative.note_records_if_any(
                 &self.native,
                 "appearance(s) set on a component or an occurrence are not stated, in whole or for some of the bodies inside; the records remain in the source image.",
             ));
-        }
         losses
     }
 }
@@ -223,11 +201,9 @@ pub(super) fn read_stream(
     }
     let records_of = |guid: &str, version: Option<u32>| {
         metadata
-            .types
-            .iter()
-            .filter(|row| row.is_type(guid))
-            .filter(|row| version.is_none_or(|version| row.version == version))
-            .flat_map(|row| row.entities.values().copied())
+            .entities_matching(|row| {
+                row.is_type(guid) && version.is_none_or(|version| row.version == version)
+            })
             .collect::<HashSet<u64>>()
     };
     let mut occurrences = records_of(

@@ -61,14 +61,14 @@ impl EnlargeEnvelope {
         if take_at(bytes, &mut at, SCALAR_PREFIX.len())? != SCALAR_PREFIX {
             return None;
         }
-        let mut scalars = [PayloadScalarAtom::Zero; 4];
-        for scalar in &mut scalars {
-            *scalar = PayloadScalarAtom::read(bytes.get(at..)?)?;
-            if scalar.encoding() == PayloadScalarEncoding::Binary32 {
-                return None;
-            }
-            at = at.checked_add(scalar.raw().len())?;
-        }
+        let scalars: [PayloadScalarAtom; 4] =
+            super::read_fixed_array(bytes, &mut at, |bytes, offset| {
+                let scalar = PayloadScalarAtom::read(bytes.get(offset..)?)?;
+                if scalar.encoding() == PayloadScalarEncoding::Binary32 {
+                    return None;
+                }
+                Some((scalar, scalar.raw().len()))
+            })?;
         if take_at(bytes, &mut at, REFERENCE_PREFIX.len())? != REFERENCE_PREFIX {
             return None;
         }

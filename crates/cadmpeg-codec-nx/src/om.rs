@@ -802,6 +802,24 @@ pub(crate) struct Swp104PayloadLeadingBranch {
 }
 
 impl Swp104PayloadLeadingBranch {
+    pub(crate) fn frame_layout(
+        leading_zero: bool,
+        state_len: usize,
+        member_widths: impl IntoIterator<Item = usize>,
+        successor_width: usize,
+    ) -> Option<(u64, u64, u64)> {
+        let members_pos = 40_u64.checked_add(u64::from(leading_zero))?;
+        let members_len = member_widths
+            .into_iter()
+            .try_fold(0_u64, crate::om::checked_relocate)?;
+        let successor_pos =
+            crate::om::checked_relocate(members_pos.checked_add(members_len)?, state_len)?
+                .checked_add(3)?;
+        let byte_len =
+            crate::om::checked_relocate(successor_pos, successor_width)?.checked_add(1)?;
+        Some((members_pos, successor_pos, byte_len))
+    }
+
     pub(crate) fn consecutive_column_indices(
         indices: impl IntoIterator<Item = reference_index::PayloadIndexToken>,
     ) -> bool {
@@ -1600,27 +1618,26 @@ pub(crate) fn hole_package_construction_group_lane(
                         return None;
                     }
                     let mut at = start.checked_add(12)?;
-                    let references = std::array::from_fn::<_, 4, _>(|ordinal| {
-                        if ordinal == 2 {
-                            if record.payload().get(at) != Some(&branch.get())
-                                || record.payload().get(at.checked_add(1)?..at.checked_add(5)?)
-                                    != Some(&ZEROES)
-                            {
-                                return None;
-                            }
-                            at = at.checked_add(5)?;
-                        }
-                        let reference_offset = at;
-                        let (object_index, width) =
-                            payload_object_index(record.payload().get(at..)?)?;
-                        at = at.checked_add(width)?;
-                        Some(PayloadObjectReference {
-                            offset: record.payload_offset().checked_add(reference_offset)?,
-                            token: object_index,
-                        })
-                    });
-                    let [a, b, c, d] = references;
-                    let references = [a?, b?, c?, d?];
+                    let read_ref = |bytes: &[u8], offset: usize| {
+                        let (object_index, width) = payload_object_index(bytes.get(offset..)?)?;
+                        Some((
+                            PayloadObjectReference {
+                                offset: record.payload_offset().checked_add(offset)?,
+                                token: object_index,
+                            },
+                            width,
+                        ))
+                    };
+                    let [a, b] = read_fixed_array(record.payload(), &mut at, read_ref)?;
+                    if record.payload().get(at) != Some(&branch.get())
+                        || record.payload().get(at.checked_add(1)?..at.checked_add(5)?)
+                            != Some(&ZEROES)
+                    {
+                        return None;
+                    }
+                    at = at.checked_add(5)?;
+                    let [c, d] = read_fixed_array(record.payload(), &mut at, read_ref)?;
+                    let references = [a, b, c, d];
                     if record.payload().get(at..at.checked_add(SUFFIX.len())?) != Some(&SUFFIX) {
                         return None;
                     }
@@ -2032,15 +2049,13 @@ pub(crate) fn swp104_payload_leading_branch(
     ) {
         return None;
     }
-    let member_bytes = members
-        .as_slice()
-        .iter()
-        .try_fold(0_usize, |total, token| total.checked_add(token.raw().len()))?;
-    let byte_len = 44_usize
-        .checked_add(usize::from(leading_zero))?
-        .checked_add(member_bytes)?
-        .checked_add(state_lane.byte_len())?
-        .checked_add(successor.raw().len())?;
+    let (_, _, byte_len) = Swp104PayloadLeadingBranch::frame_layout(
+        leading_zero,
+        state_lane.byte_len(),
+        members.as_slice().iter().map(|token| token.raw().len()),
+        successor.raw().len(),
+    )?;
+    let byte_len = usize::try_from(byte_len).ok()?;
     Some(Swp104PayloadLeadingBranch {
         parameter_class_index,
         scalars,

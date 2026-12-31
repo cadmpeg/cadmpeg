@@ -1188,24 +1188,18 @@ pub(crate) fn fixed_point_losses(
     }
     let mut losses = Vec::new();
     for (stream, [projected, unprojected, outside]) in counts {
-        if !projected.is_empty() {
-            losses.push(crate::loss::F3dLossCode::SketchFixedPointAssumed.note_records(
+        losses.extend(crate::loss::F3dLossCode::SketchFixedPointAssumed.note_records_if_any(
                 &projected,
                 &format!("sketch point(s) in {stream} have the form that f3d.md §3.1 gives for a fixed point; each projects to a planar sketch entity, or to a point of a spatial sketch that sets no other flag lane, that no relation names, and that no stated relation or dimension uses, is read as a fixed point, and states a Fixed relation."),
             ));
-        }
-        if !unprojected.is_empty() {
-            losses.push(crate::loss::F3dLossCode::SketchFixedPointUnprojected.note_records(
+        losses.extend(crate::loss::F3dLossCode::SketchFixedPointUnprojected.note_records_if_any(
                 &unprojected,
                 &format!("sketch point(s) in {stream} have the form that f3d.md §3.1 gives for a fixed point but project to no planar sketch entity and to no point of a spatial sketch that sets no other flag lane, that no relation names, and that no stated relation or dimension uses; the reader emits no Fixed relation for them."),
             ));
-        }
-        if !outside.is_empty() {
-            losses.push(crate::loss::F3dLossCode::SketchFixedLaneUnassigned.note_records(
+        losses.extend(crate::loss::F3dLossCode::SketchFixedLaneUnassigned.note_records_if_any(
                 &outside,
                 &format!("sketch point(s) in {stream} store `1` in flag lane 3 and `0` in lane 5 without the form that f3d.md §3.1 gives for a fixed point, and a curve that ends at each is not fixed or the point ends no curve; the reader emits no Fixed relation for them, and their native flags keep lane 3."),
             ));
-        }
     }
     losses
 }

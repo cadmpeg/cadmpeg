@@ -148,7 +148,7 @@ impl<B> DatumPlaneBranch<B> {
             .checked_add(second_len)?
             .checked_add(suffix.0.len())?
             .checked_add(suffix.1.len())?;
-        10_u64.checked_add(cadmpeg_core::decode::u64_from_index(length))
+        crate::om::checked_relocate(10_u64, length)
     }
 }
 
@@ -174,9 +174,10 @@ impl<B> DatumPlaneFrame<B> {
                 objects: [first, _],
             } => (first.0.raw().len(), form.separator().len()),
         };
-        let second_offset = first_offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(first_len))?
-            .checked_add(cadmpeg_core::decode::u64_from_index(separator_len))?;
+        let second_offset = crate::om::checked_relocate(
+            crate::om::checked_relocate(first_offset, first_len)?,
+            separator_len,
+        )?;
         Some(Self {
             origin,
             first_offset,

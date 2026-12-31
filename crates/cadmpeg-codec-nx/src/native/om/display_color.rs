@@ -44,9 +44,8 @@ impl DisplayColorFrame {
         color_index: PaletteIndex,
     ) -> Option<Self> {
         let color_len = u64::from(color_index.display_byte_len());
-        let prefix_len = color_len.checked_add(cadmpeg_core::decode::u64_from_index(
-            crate::om::column_row::ROW_SUFFIX.len(),
-        ))?;
+        let prefix_len =
+            crate::om::checked_relocate(color_len, crate::om::column_row::ROW_SUFFIX.len())?;
         encoding.offset().checked_sub(prefix_len)?;
         let offset = encoding.offset().checked_sub(color_len)?;
         Some(Self {
@@ -122,11 +121,11 @@ pub(in crate::native) fn rm_display_color_assignments(
         };
         let record_area_offset = record_area.offset;
         let record_area = record_area.bytes;
-        let source_base = entry
-            .file_span()
-            .map_or(0, |(offset, _)| offset)
-            .checked_add(cadmpeg_core::decode::u64_from_index(record_area_offset))
-            .ok_or_else(|| CodecError::malformed("NX display color source base overflows"))?;
+        let source_base = crate::om::checked_relocate(
+            entry.file_span().map_or(0, |(offset, _)| offset),
+            record_area_offset,
+        )
+        .ok_or_else(|| CodecError::malformed("NX display color source base overflows"))?;
         let linked = scan::linked_rows(record_area).into_iter().map(|row| {
             let at = (row.offset(), row.target_index().atom.value());
             let row = row.into_absolute(source_base);

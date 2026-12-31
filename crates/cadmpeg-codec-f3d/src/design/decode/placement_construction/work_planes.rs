@@ -386,12 +386,10 @@ impl UnreadPlanes {
                 "plane record(s) name no WorkPlane feature scope; their stored display name(s) are not bound.",
             ),
         ] {
-            if !records.is_empty() {
-                losses.push(
-                    crate::loss::F3dLossCode::WorkPlaneDisplayNameUndecoded
-                        .note_records(&records, message),
-                );
-            }
+            losses.extend(
+                crate::loss::F3dLossCode::WorkPlaneDisplayNameUndecoded
+                    .note_records_if_any(&records, message),
+            );
         }
         losses
     }

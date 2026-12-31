@@ -26,11 +26,13 @@ fn deserialize_core<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<NativeBytes<Vec<u8>>, D::Error> {
     cadmpeg_core::absent_key::deserialize_admitted(d, |bytes: NativeBytes<Vec<u8>>| {
-        let view = CoreView::parse(&bytes).ok_or("core: invalid complete core")?;
-        if view.byte_len != bytes.len() {
-            return Err("core: bytes after terminal frame");
-        }
-        Ok(bytes)
+        super::check_wire(
+            CoreView::parse(&bytes),
+            |view| view.byte_len == bytes.len(),
+            "core: invalid complete core",
+            "core: bytes after terminal frame",
+        )?;
+        Ok::<_, &str>(bytes)
     })
 }
 

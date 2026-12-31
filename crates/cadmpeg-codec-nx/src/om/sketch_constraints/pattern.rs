@@ -15,8 +15,9 @@ use cadmpeg_ir::units::Tolerances;
 use super::super::model_objects::{read_list_len, read_model_ref, read_om_scalar, ModelRef};
 use super::mirror::{MIRROR_PREFIX_65, MIRROR_PREFIX_80D8};
 use super::{
-    parse_version_tail, point_dist_2d, ConstraintOutcome, DecodeEnv, ResolvedConstraintKind,
-    ResolvedConstraintOperand, ResolvedPatternInstance, ResolvedPatternLayout,
+    parse_constraint_head, point_dist_2d, ConstraintHead, ConstraintOutcome, DecodeEnv,
+    ResolvedConstraintKind, ResolvedConstraintOperand, ResolvedPatternInstance,
+    ResolvedPatternLayout,
 };
 
 pub(super) const AUX_2801_MARKER: [u8; 7] = [0x28, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00];
@@ -64,7 +65,7 @@ pub(super) fn parse_pattern_constraint_record(
     object_id: u32,
     source_offset: u64,
 ) -> Option<PatternConstraintRecord> {
-    let (is_dim, _, after) = parse_version_tail(bytes, self_idx)?;
+    let ConstraintHead { is_dim, after, .. } = parse_constraint_head(bytes, self_idx)?;
     if is_dim {
         return None;
     }
@@ -132,7 +133,7 @@ pub(super) fn parse_pattern_constraint_record(
 /// Recognizes an auxiliary `(0x28, 0x01)` pitch-parameter record paired with
 /// a `(0x27, 0x2a)` pattern record in the same sketch.
 pub(super) fn parse_aux_pattern_pitch(bytes: &[u8], self_idx: usize) -> Option<f64> {
-    let (is_dim, _, after) = parse_version_tail(bytes, self_idx)?;
+    let ConstraintHead { is_dim, after, .. } = parse_constraint_head(bytes, self_idx)?;
     if is_dim {
         return None;
     }

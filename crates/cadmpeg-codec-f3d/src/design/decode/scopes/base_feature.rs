@@ -902,7 +902,9 @@ fn parse_timeline_body_owner(
 ) -> Option<(u32, TimelineBodyOwner)> {
     let offsets = records.offsets(record);
     let start = *offsets.first()?;
-    let end = offsets.iter().copied().find(|offset| *offset > start);
+    let end = start
+        .checked_add(1)
+        .and_then(|after| records.first_at_or_after(after, record));
     let bytes = match end {
         Some(end) => bytes.get(..end)?,
         None => bytes,

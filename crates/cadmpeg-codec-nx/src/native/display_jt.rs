@@ -1776,7 +1776,7 @@ pub(super) fn display_jt_indices(
                     return fail(unread, "invalid index row header offset");
                 }
                 let Some(row_source_offset) =
-                    source_offset.checked_add(cadmpeg_core::decode::u64_from_index(row_offset))
+                    crate::om::checked_relocate(source_offset, row_offset)
                 else {
                     return fail(unread, "index row source offset overflow");
                 };
@@ -1938,7 +1938,7 @@ pub(super) fn display_jt_documents(
             continue;
         };
         let Some(document_source_offset) =
-            stream_source_offset.checked_add(cadmpeg_core::decode::u64_from_index(document_start))
+            crate::om::checked_relocate(stream_source_offset, document_start)
         else {
             unread.note(&document_id, "document source offset overflow");
             continue;
@@ -1976,7 +1976,7 @@ pub(super) fn display_jt_documents(
                 continue 'docs;
             }
             let Some(entry_source_offset) =
-                document_source_offset.checked_add(cadmpeg_core::decode::u64_from_index(offset))
+                crate::om::checked_relocate(document_source_offset, offset)
             else {
                 unread.note(&document_id, "TOC entry source offset overflow");
                 continue 'docs;
@@ -2185,13 +2185,10 @@ pub(super) fn display_jt_shape_lod_elements(
                 unread.note(&segment.document, "unexpected shape LOD base type");
                 continue 'segments;
             }
-            let Some(source_offset) =
-                segment
-                    .source_offset
-                    .checked_add(24_u64)
-                    .and_then(|offset| {
-                        offset.checked_add(cadmpeg_core::decode::u64_from_index(element.offset))
-                    })
+            let Some(source_offset) = segment
+                .source_offset
+                .checked_add(24_u64)
+                .and_then(|offset| crate::om::checked_relocate(offset, element.offset))
             else {
                 unread.note(&segment.document, "shape LOD element offset overflow");
                 continue 'segments;

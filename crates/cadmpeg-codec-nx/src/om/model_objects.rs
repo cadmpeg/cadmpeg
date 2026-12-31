@@ -74,8 +74,7 @@ pub(crate) fn scan_om_sections(payload: &[u8], payload_file_offset: u64) -> Vec<
     super::section_envelopes(payload)
         .into_iter()
         .filter_map(|(start, end)| {
-            let file_offset =
-                payload_file_offset.checked_add(cadmpeg_core::decode::u64_from_index(start))?;
+            let file_offset = super::checked_relocate(payload_file_offset, start)?;
             Some(OmSectionSpan {
                 file_offset,
                 bytes: &payload[start..end],

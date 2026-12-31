@@ -19,9 +19,7 @@ pub(super) struct RegistryReferenceDeclaration {
 
 impl RegistryReferenceDeclaration {
     pub(super) fn validate(&self, class: &ClassDefinition) -> Result<(), String> {
-        let end = self
-            .source_offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(self.name.len()))
+        let end = crate::om::checked_relocate(self.source_offset, self.name.len())
             .and_then(|end| end.checked_add(2));
         if self.name.len() > 254
             || !self.name.starts_with("UGS::")
@@ -82,16 +80,14 @@ pub(super) fn join_references(
                 else {
                     continue;
                 };
-                let source_offset = class
-                    .definition
-                    .section_offset
-                    .checked_add(cadmpeg_core::decode::u64_from_index(reference.offset))
-                    .ok_or_else(|| {
-                        CodecError::malformed(format_args!(
-                            "{} exceeds its local bound",
-                            "nx registry reference source offset"
-                        ))
-                    })?;
+                let source_offset =
+                    crate::om::checked_relocate(class.definition.section_offset, reference.offset)
+                        .ok_or_else(|| {
+                            CodecError::malformed(format_args!(
+                                "{} exceeds its local bound",
+                                "nx registry reference source offset"
+                            ))
+                        })?;
                 class.registry_reference_declaration = Some(RegistryReferenceDeclaration {
                     name: (reference.name).to_owned(),
                     code: reference.code,
