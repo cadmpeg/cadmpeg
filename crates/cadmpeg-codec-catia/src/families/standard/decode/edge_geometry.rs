@@ -1499,6 +1499,9 @@ fn draw_on_surface(
 pub(super) struct NativeSurfaceIndex {
     by_id: HashMap<SurfaceId, usize>,
     by_source: HashMap<String, Option<usize>>,
+    /// The stored surface that stands for a source without one of its own,
+    /// because it has its geometry.
+    reused: HashMap<String, SurfaceId>,
 }
 
 impl NativeSurfaceIndex {
@@ -1506,6 +1509,7 @@ impl NativeSurfaceIndex {
         let mut index = Self {
             by_id: HashMap::with_capacity(surfaces.len()),
             by_source: HashMap::new(),
+            reused: HashMap::new(),
         };
         for (slot, surface) in surfaces.iter().enumerate() {
             index.record(slot, surface);
@@ -1554,6 +1558,9 @@ pub(super) fn ensure_native_edge_support_surface(
             }
         }
         None => {
+            if let Some(reused) = native_surfaces.reused.get(source.object_id.as_str()) {
+                return Ok(reused.clone());
+            }
             if let crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(geometry) =
                 carrier
             {
@@ -1564,7 +1571,11 @@ pub(super) fn ensure_native_edge_support_surface(
                     .filter(|surface| surface.geometry == *geometry)
                     .map(|surface| &surface.id);
                 if let (Some(only), None) = (matches.next(), matches.next()) {
-                    return Ok(only.clone());
+                    let only = only.clone();
+                    native_surfaces
+                        .reused
+                        .insert(source.object_id.as_str().to_owned(), only.clone());
+                    return Ok(only);
                 }
             }
         }
