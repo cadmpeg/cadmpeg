@@ -645,7 +645,7 @@ pub(crate) fn curve_side(geometry: Option<&PlanarCurve>, reversed: bool) -> Opti
 }
 
 pub(crate) fn is_full_turn(angle: f64) -> bool {
-    (angle.abs() - TAU).abs() <= FULL_TURN_ROUNDING
+    cadmpeg_ir::scalar::is_full_turn(angle, FULL_TURN_ROUNDING)
 }
 
 /// `angle`, in radians, with a full turn made exact.

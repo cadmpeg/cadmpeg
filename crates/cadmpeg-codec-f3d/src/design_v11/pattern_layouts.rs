@@ -670,7 +670,7 @@ fn face_axis(surface: &InlineSurface) -> Option<AxisValue> {
 }
 
 fn full_turn(stored: &DesignCircularPatternConstruction) -> bool {
-    (stored.angle.abs().get() - std::f64::consts::TAU).abs() <= FULL_CIRCLE_SPAN_TOLERANCE
+    cadmpeg_ir::scalar::is_full_turn(stored.angle.abs().get(), FULL_CIRCLE_SPAN_TOLERANCE)
 }
 
 fn against_travel(stored: &DesignCircularPatternConstruction) -> bool {

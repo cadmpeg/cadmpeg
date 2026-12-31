@@ -2,6 +2,7 @@
 //! Conversion of Revit `Geometry` B-rep records into exact CADIR solid/sheet
 //! topology, surfaces, 3D line carriers, and parameter-space pcurves.
 
+use cadmpeg_ir::tessellation::fan_indices;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_ir::geometry::analytic::LineCurve;
@@ -571,14 +572,12 @@ pub(crate) fn emit_geometry_solid(
                     }
                     None => false,
                 };
-                let p0 = poly[0];
-                for k in 1..poly.len() - 1 {
-                    let v = if flip_tri {
-                        signed_tet_vol(p0, poly[k + 1], poly[k])
+                for [a, b, c] in fan_indices(poly.iter().copied()) {
+                    vol += if flip_tri {
+                        signed_tet_vol(a, c, b)
                     } else {
-                        signed_tet_vol(p0, poly[k], poly[k + 1])
+                        signed_tet_vol(a, b, c)
                     };
-                    vol += v;
                 }
             }
         }

@@ -22,8 +22,8 @@ use cadmpeg_ir::point_cloud::PointCloud;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteReal, FiniteVector3};
 use cadmpeg_ir::tessellation::{
-    Meshed, ShadedTriangle, ShadedVertex, Strip, Strips, Tessellation, TessellationMesh,
-    TessellationTriangleGroup,
+    fan_indices, strip_indices, Meshed, ShadedTriangle, ShadedVertex, Strip, StripSwap, Strips,
+    Tessellation, TessellationMesh, TessellationTriangleGroup,
 };
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::{CadIr, ExternalDocument};
@@ -732,23 +732,12 @@ fn build_triangle_list_mesh(
             } => {
                 for (si, strip) in strips.iter().enumerate() {
                     let nstrip = normal_strips.as_ref().and_then(|v| v.get(si));
-                    let Some(run_tris) = strip.len().checked_sub(2) else {
+                    if strip.len() < 3 {
                         return Err(CodecError::Malformed(
                             "PRC strip spans fewer than 3 vertices".into(),
                         ));
-                    };
-                    for k in 0..run_tris {
-                        let k1 = k.checked_add(1).ok_or_else(|| {
-                            CodecError::Malformed("PRC strip index overflow".into())
-                        })?;
-                        let k2 = k.checked_add(2).ok_or_else(|| {
-                            CodecError::Malformed("PRC strip index overflow".into())
-                        })?;
-                        let (a, b, c) = if k.is_multiple_of(2) {
-                            (k, k1, k2)
-                        } else {
-                            (k, k2, k1)
-                        };
+                    }
+                    for [a, b, c] in strip_indices(0..strip.len(), StripSwap::Trailing) {
                         let corners = [strip[a], strip[b], strip[c]];
                         ensure_corners_in_range(corners, coord_len)?;
                         if use_corner_normals {
@@ -775,19 +764,13 @@ fn build_triangle_list_mesh(
             PrcFacePrimitive::Fans { fans, normal_fans } => {
                 for (fi, fan) in fans.iter().enumerate() {
                     let nfan = normal_fans.as_ref().and_then(|v| v.get(fi));
-                    let Some(run_tris) = fan.len().checked_sub(2) else {
+                    if fan.len() < 3 {
                         return Err(CodecError::Malformed(
                             "PRC fan spans fewer than 3 vertices".into(),
                         ));
-                    };
-                    for k in 0..run_tris {
-                        let b = k.checked_add(1).ok_or_else(|| {
-                            CodecError::Malformed("PRC fan index overflow".into())
-                        })?;
-                        let c = k.checked_add(2).ok_or_else(|| {
-                            CodecError::Malformed("PRC fan index overflow".into())
-                        })?;
-                        let corners = [fan[0], fan[b], fan[c]];
+                    }
+                    for [hub, b, c] in fan_indices(0..fan.len()) {
+                        let corners = [fan[hub], fan[b], fan[c]];
                         ensure_corners_in_range(corners, coord_len)?;
                         if use_corner_normals {
                             let nf = nfan.ok_or_else(|| {
@@ -796,7 +779,7 @@ fn build_triangle_list_mesh(
                             shaded_tris.push(ShadedTriangle {
                                 corners,
                                 normals: [
-                                    lookup_normal(normals, nf[0])?,
+                                    lookup_normal(normals, nf[hub])?,
                                     lookup_normal(normals, nf[b])?,
                                     lookup_normal(normals, nf[c])?,
                                 ],

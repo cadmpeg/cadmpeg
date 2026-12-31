@@ -509,8 +509,10 @@ fn referenced_angle_revolve_construction(
     )?;
     // Direction kind 1 is read for a full turn, whose swept solid is the same in each direction (DR-657).
     if bytes.get(at(referenced_revolve::DIRECTION_KIND)?) == Some(&1)
-        && (angle.evaluated_value().get().abs() - std::f64::consts::TAU).abs()
-            > crate::design::geometry::FULL_CIRCLE_SPAN_TOLERANCE
+        && !cadmpeg_ir::scalar::is_full_turn(
+            angle.evaluated_value().get(),
+            crate::design::geometry::FULL_CIRCLE_SPAN_TOLERANCE,
+        )
     {
         return None;
     }

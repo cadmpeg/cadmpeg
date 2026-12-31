@@ -279,7 +279,7 @@ fn lower_revolution(
         return Ok(());
     };
     let sweep = sweep_rad.unwrap_or(TAU).clamp(-TAU, TAU);
-    let full = (sweep.abs() - TAU).abs() < 1e-4;
+    let full = cadmpeg_ir::scalar::is_full_turn(sweep, 1e-4);
     let segs = rounded_segment_count(
         (sweep.abs() / TAU) * usize_to_f64(DEFAULT_REV_SEGMENTS),
         3,
@@ -964,7 +964,7 @@ fn sample_profile(
             let ry = (env.length_mm)(*secondary_uor);
             let ax = (env.vec_to_local)(col(*frame, 0));
             let ay = (env.vec_to_local)(col(*frame, 1));
-            let full = (sweep_rad.abs() - TAU).abs() < 1e-4;
+            let full = cadmpeg_ir::scalar::is_full_turn(sweep_rad, 1e-4);
             let sample_count = rounded_segment_count(
                 (sweep_rad.abs() / TAU) * usize_to_f64(arc_segs),
                 4,
