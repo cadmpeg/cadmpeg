@@ -47,7 +47,6 @@ use cadmpeg_ir::topology::Point;
 use cadmpeg_ir::transform::{Transform, Transform2};
 use cadmpeg_ir::unknown::part::Cause;
 
-use crate::geometry::knot_domain;
 use crate::ids;
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
@@ -5300,7 +5299,12 @@ fn trimmed_pcurve_parameterization(
     sense: bool,
 ) -> ([f64; 2], bool) {
     let ([start, end], sense) = kept_pcurve_trim(geometry, [start, end], sense);
-    directed_parameter_range(pcurve_periodic_domain(geometry), start, end, sense)
+    directed_parameter_range(
+        geometry.periodic_domain().map(|domain| domain.endpoints()),
+        start,
+        end,
+        sense,
+    )
 }
 
 fn kept_pcurve_trim(basis: &PcurveGeometry, trim: [f64; 2], sense: bool) -> ([f64; 2], bool) {
@@ -5316,26 +5320,6 @@ fn kept_pcurve_trim(basis: &PcurveGeometry, trim: [f64; 2], sense: bool) -> ([f6
             }
         }
         _ => (trim, sense),
-    }
-}
-
-fn pcurve_periodic_domain(geometry: &PcurveGeometry) -> Option<[f64; 2]> {
-    match geometry {
-        PcurveGeometry::Circle(_) | PcurveGeometry::Ellipse(_) | PcurveGeometry::Harmonic(_) => {
-            Some([0.0, std::f64::consts::TAU])
-        }
-        PcurveGeometry::Nurbs { nurbs } if nurbs.periodic() => {
-            knot_domain(nurbs.degree(), nurbs.knots(), nurbs.pole_rows().count())
-        }
-        PcurveGeometry::PolarNurbs { nurbs } if nurbs.periodic() => {
-            knot_domain(nurbs.degree(), nurbs.knots(), nurbs.pole_rows().count())
-        }
-        PcurveGeometry::Offset(offset_pcurve) => {
-            let basis = offset_pcurve.basis();
-            pcurve_periodic_domain(basis)
-        }
-        PcurveGeometry::Transformed(placed) => pcurve_periodic_domain(placed.basis()),
-        _ => None,
     }
 }
 

@@ -157,7 +157,7 @@ pub(super) fn check_parameter_domains(
                     .parameter_domain(ctx)?
                     .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints);
                 match domain {
-                    Some(domain) if periodic_pcurve_domain(ctx, geometry)?.is_some() => {
+                    Some(domain) if geometry.periodic_domain().is_some() => {
                         valid &= periodic_pcurve_range_in_domain(start, end, domain);
                     }
                     Some([lower, upper]) => {
@@ -186,31 +186,6 @@ pub(super) fn check_parameter_domains(
         }
     }
     Ok(())
-}
-
-fn periodic_pcurve_domain(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    geometry: &PcurveGeometry,
-) -> Result<
-    Option<cadmpeg_ir::scalar::IncreasingParameterInterval>,
-    cadmpeg_core::decode::ResourceLimit,
-> {
-    let _depth = ctx.enter_nested_limit("pcurve periodic domain nesting")?;
-    Ok(match geometry {
-        PcurveGeometry::Nurbs { nurbs } if nurbs.periodic() => geometry.parameter_domain(ctx)?,
-        PcurveGeometry::PolarNurbs { nurbs } if nurbs.periodic() => {
-            geometry.parameter_domain(ctx)?
-        }
-        PcurveGeometry::Transformed(placed) => periodic_pcurve_domain(ctx, placed.basis())?,
-        PcurveGeometry::Offset(offset) => periodic_pcurve_domain(ctx, offset.basis())?,
-        PcurveGeometry::Trimmed(trimmed)
-            if trimmed.parameter_range().endpoints()[0]
-                == trimmed.parameter_range().endpoints()[1] =>
-        {
-            periodic_pcurve_domain(ctx, trimmed.basis())?
-        }
-        _ => None,
-    })
 }
 
 fn within_one_period(

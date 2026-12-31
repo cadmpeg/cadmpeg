@@ -12,7 +12,6 @@ use super::offset::{
 };
 use crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use crate::xt::emitted::replay_solves::ReplaySolves;
-#[cfg(any(test, feature = "test-support"))]
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::canal::{canal_parameters, section_turn};
 use cadmpeg_ir::eval::edge_range::parameter_in_closed_turn;
@@ -29,6 +28,8 @@ use cadmpeg_ir::eval::EvaluationFailure;
 use cadmpeg_ir::geometry::nurbs::bezier::{
     bernstein_product, homogeneous_spans, positive_controls, HomogeneousBezierSpan,
 };
+#[cfg(any(test, feature = "test-support"))]
+use cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain;
 use cadmpeg_ir::geometry::{
     blends::BlendCrossSection, blends::BlendRadiusLaw, nurbs::NurbsCurve, pcurve::PcurveGeometry,
     procedural_curves::ProceduralCurveDefinition, procedural_surfaces::ProceduralSurfaceDefinition,
@@ -3308,11 +3309,9 @@ fn pcurve_domain(pcurve: &PcurveGeometry) -> Option<([f64; 2], bool)> {
     let PcurveGeometry::Nurbs { nurbs } = pcurve else {
         return None;
     };
-    let degree = usize::try_from(nurbs.degree()).ok()?;
-    let count = nurbs.pole_rows().count();
-    let domain = [*nurbs.knots().get(degree)?, *nurbs.knots().get(count)?];
-    (domain[0].is_finite() && domain[1].is_finite() && domain[0] < domain[1])
-        .then_some((domain, nurbs.periodic()))
+    let domain =
+        nurbs_pcurve_parameter_domain(nurbs.degree(), nurbs.knots(), nurbs.pole_rows().count())?;
+    Some((domain.endpoints(), nurbs.periodic()))
 }
 
 fn closest_pcurve_parameter_from_coarse_grid(

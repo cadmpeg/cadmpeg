@@ -2073,6 +2073,46 @@ impl PcurveGeometry {
         self.parameter_domain_step(None, 0)
     }
 
+    /// The interval of one period, for a curve that repeats. A placement, an
+    /// offset and a trim that states no range keep the period of their basis.
+    #[must_use]
+    pub fn periodic_domain(&self) -> Option<crate::scalar::IncreasingParameterInterval> {
+        let mut geometry = self;
+        loop {
+            geometry = match geometry {
+                Self::Circle(_) | Self::Ellipse(_) | Self::Harmonic(_) => {
+                    return crate::scalar::IncreasingParameterInterval::new([
+                        0.0,
+                        std::f64::consts::TAU,
+                    ]);
+                }
+                Self::Nurbs { nurbs } if nurbs.periodic() => {
+                    return crate::geometry::nurbs::nurbs_pcurve_parameter_domain(
+                        nurbs.degree(),
+                        nurbs.knots(),
+                        nurbs.pole_rows().count(),
+                    );
+                }
+                Self::PolarNurbs { nurbs } if nurbs.periodic() => {
+                    return crate::geometry::nurbs::nurbs_pcurve_parameter_domain(
+                        nurbs.degree(),
+                        nurbs.knots(),
+                        nurbs.pole_rows().count(),
+                    );
+                }
+                Self::Transformed(placed) => placed.basis(),
+                Self::Offset(offset) => offset.basis(),
+                Self::Trimmed(trimmed)
+                    if trimmed.parameter_range().endpoints()[0]
+                        == trimmed.parameter_range().endpoints()[1] =>
+                {
+                    trimmed.basis()
+                }
+                _ => return None,
+            };
+        }
+    }
+
     fn parameter_domain_step(
         &self,
         ctx: Option<&DecodeContext<'_>>,
