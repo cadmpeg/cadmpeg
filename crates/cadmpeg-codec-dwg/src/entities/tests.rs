@@ -924,7 +924,7 @@ fn self_crossing_mesh_faces_are_not_reported_as_bad_indices() {
     .unwrap();
     assert!(losses
         .iter()
-        .any(|loss| loss.message == "2 polygon(s) have triangles outside their outline"));
+        .any(|loss| DwgLossCode::MeshFaceCutApproximated.matches(loss)));
     assert!(!losses
         .iter()
         .any(|loss| loss.message.contains("named no vertex")));

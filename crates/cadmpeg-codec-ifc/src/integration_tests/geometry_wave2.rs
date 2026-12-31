@@ -670,7 +670,7 @@ fn a_self_crossing_polygonal_face_keeps_its_triangles_and_is_reported() {
     assert_eq!(ir.model.tessellations.len(), 1);
     assert!(losses
         .iter()
-        .any(|loss| loss.message == "1 polygon(s) have triangles outside their outline"));
+        .any(|loss| IfcLossCode::GeometryInvalid.matches(loss)));
 }
 
 /// A square of side 20 with two holes, clipped from below at `z = 1`. From

@@ -1782,11 +1782,7 @@ fn a_self_crossing_display_facet_keeps_its_triangles_and_is_reported() {
         panic!("expected ShadedList mesh");
     };
     assert_eq!(triangles.len(), 2);
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message == "1 polygon(s) have triangles outside their outline"));
+    assert_eq!(count(&result, IronCadLossCode::FaceCutApproximated), 1);
 }
 
 #[test]
