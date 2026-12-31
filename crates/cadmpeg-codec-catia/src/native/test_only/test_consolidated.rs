@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::require_ordered_records;
+use super::{require_consolidated_records, require_ordered_records_named};
 use crate::checked::UnitFrame3;
 use crate::families::b2::records::{B2PlaneCarrierLayout, B2PlaneCarrierPayload};
 use crate::native::chamfer::{CatiaConsolidatedChamfer, CatiaObjectChamfer};
@@ -31,9 +31,9 @@ fn cross_departs(first: [f64; 3], second: [f64; 3], axis: [f64; 3], tolerance: f
 pub(super) fn validate_consolidated_class5b5c_records(
     records: &[CatiaConsolidatedClass5b5cRecord],
 ) -> Result<(), cadmpeg_ir::NativeConvertError> {
-    require_ordered_records(
+    require_ordered_records_named(
         records,
-        "consolidated:class5b5c-record",
+        |_, record| crate::native::consolidated_id("class5b5c-record", record.frame.pos),
         |record| (&record.id, (record.source_index, record.source_offset)),
         |_| false,
         |id| format!("consolidated class-0x5b/0x5c record `{id}` is structurally invalid"),
@@ -48,9 +48,9 @@ pub(super) fn validate_consolidated_chamfers(
         .iter()
         .map(|point| (point.id.as_str(), point))
         .collect::<HashMap<_, _>>();
-    require_ordered_records(
+    require_consolidated_records(
         rows,
-        "consolidated:chamfer",
+        "chamfer",
         |row| (&row.id, row.byte_offset),
         |row| {
             let mut next = row.byte_offset.checked_add(row.byte_len);
@@ -90,9 +90,9 @@ pub(super) fn validate_consolidated_chamfers(
 pub(super) fn validate_object_chamfers(
     rows: &[CatiaObjectChamfer],
 ) -> Result<(), cadmpeg_ir::NativeConvertError> {
-    require_ordered_records(
+    require_ordered_records_named(
         rows,
-        "object:chamfer",
+        |_, row| crate::native::offset_id("object:chamfer", row.byte_offset),
         |row| (&row.id, row.byte_offset),
         |row| {
             let payload_len = 23
@@ -110,9 +110,9 @@ pub(super) fn validate_object_chamfers(
 pub(super) fn validate_consolidated_pcurves(
     pcurves: &[CatiaConsolidatedPcurve],
 ) -> Result<(), cadmpeg_ir::NativeConvertError> {
-    require_ordered_records(
+    require_consolidated_records(
         pcurves,
-        "consolidated:pcurve",
+        "pcurve",
         |pcurve| (&pcurve.id, pcurve.byte_offset),
         |pcurve| {
             let count = pcurve.knots.len();
@@ -131,9 +131,9 @@ pub(super) fn validate_consolidated_pcurves(
 pub(super) fn validate_consolidated_circles(
     circles: &[CatiaConsolidatedCircle],
 ) -> Result<(), cadmpeg_ir::NativeConvertError> {
-    require_ordered_records(
+    require_consolidated_records(
         circles,
-        "consolidated:circle",
+        "circle",
         |circle| (&circle.id, circle.byte_offset),
         |circle| {
             let compact_len =
@@ -151,9 +151,9 @@ pub(super) fn validate_consolidated_circles(
 pub(super) fn validate_consolidated_cones(
     cones: &[CatiaConsolidatedCone],
 ) -> Result<(), cadmpeg_ir::NativeConvertError> {
-    require_ordered_records(
+    require_consolidated_records(
         cones,
-        "consolidated:cone",
+        "cone",
         |cone| (&cone.id, cone.byte_offset),
         |cone| !cone.is_valid(),
         |id| format!("consolidated cone `{id}` is structurally invalid"),
@@ -163,9 +163,9 @@ pub(super) fn validate_consolidated_cones(
 pub(super) fn validate_consolidated_cylinders(
     cylinders: &[CatiaConsolidatedCylinder],
 ) -> Result<(), cadmpeg_ir::NativeConvertError> {
-    require_ordered_records(
+    require_consolidated_records(
         cylinders,
-        "consolidated:cylinder",
+        "cylinder",
         |cylinder| (&cylinder.id, cylinder.byte_offset),
         |_| false,
         |id| format!("consolidated cylinder `{id}` is structurally invalid"),
@@ -175,9 +175,9 @@ pub(super) fn validate_consolidated_cylinders(
 pub(super) fn validate_consolidated_parameter_points(
     points: &[CatiaConsolidatedParameterPoint],
 ) -> Result<(), cadmpeg_ir::NativeConvertError> {
-    require_ordered_records(
+    require_consolidated_records(
         points,
-        "consolidated:parameter-point",
+        "parameter-point",
         |point| (&point.id, point.byte_offset),
         |point| {
             let frame_overhead = point
@@ -192,45 +192,38 @@ pub(super) fn validate_consolidated_parameter_points(
 pub(super) fn validate_consolidated_plane_carriers(
     carriers: &[CatiaConsolidatedPlaneCarrier],
 ) -> Result<(), cadmpeg_ir::NativeConvertError> {
-    for (index, carrier) in carriers.iter().enumerate() {
-        let (scalar_count, payload_valid) = match &carrier.payload {
-            B2PlaneCarrierPayload::Plane { layout, .. } => {
-                (layout.scalar_count(), carrier.payload.valid_plane())
-            }
-            B2PlaneCarrierPayload::ScalarLane { selector, values } => (
-                values.len(),
-                !values.is_empty() && B2PlaneCarrierLayout::try_from(*selector).is_err(),
-            ),
-        };
-        let header_limit = 1u32 << (8 * u8::from(carrier.width));
-        let scalar_count = u64::try_from(scalar_count).map_err(|_| {
-            cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
-                "consolidated plane carrier `{}` has too many scalars",
-                carrier.id
-            ))
-        })?;
-        let expected_len = 4 + u64::from(u8::from(carrier.width)) + 2 + 8 * scalar_count;
-        if carrier.id != format!("catia:consolidated:plane-carrier#{index}")
-            || carrier.header_token >= header_limit
-            || carrier.byte_len != expected_len
-            || !payload_valid
-            || index > 0 && carriers[index - 1].byte_offset >= carrier.byte_offset
-        {
-            return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
-                "consolidated plane carrier `{}` is structurally invalid",
-                carrier.id
-            )));
-        }
-    }
-    Ok(())
+    require_consolidated_records(
+        carriers,
+        "plane-carrier",
+        |carrier| (&carrier.id, carrier.byte_offset),
+        |carrier| {
+            let (scalar_count, payload_valid) = match &carrier.payload {
+                B2PlaneCarrierPayload::Plane { layout, .. } => {
+                    (layout.scalar_count(), carrier.payload.valid_plane())
+                }
+                B2PlaneCarrierPayload::ScalarLane { selector, values } => (
+                    values.len(),
+                    !values.is_empty() && B2PlaneCarrierLayout::try_from(*selector).is_err(),
+                ),
+            };
+            let header_limit = 1u32 << (8 * u8::from(carrier.width));
+            let expected_len = u64::try_from(scalar_count)
+                .ok()
+                .map(|count| 4 + u64::from(u8::from(carrier.width)) + 2 + 8 * count);
+            carrier.header_token >= header_limit
+                || expected_len != Some(carrier.byte_len)
+                || !payload_valid
+        },
+        |id| format!("consolidated plane carrier `{id}` is structurally invalid"),
+    )
 }
 
 pub(super) fn validate_consolidated_reference_lists(
     lists: &[CatiaConsolidatedReferenceList],
 ) -> Result<(), cadmpeg_ir::NativeConvertError> {
-    require_ordered_records(
+    require_consolidated_records(
         lists,
-        "consolidated:reference-list",
+        "reference-list",
         |list| (&list.id, list.byte_offset),
         |list| list.references.is_empty(),
         |id| format!("consolidated reference list `{id}` is structurally invalid"),
@@ -241,9 +234,9 @@ pub(super) fn validate_consolidated_revolutions(
     revolutions: &[CatiaConsolidatedRevolution],
     circles: &[CatiaConsolidatedCircle],
 ) -> Result<(), cadmpeg_ir::NativeConvertError> {
-    require_ordered_records(
+    require_consolidated_records(
         revolutions,
-        "consolidated:revolution",
+        "revolution",
         |revolution| (&revolution.id, revolution.byte_offset),
         |revolution| {
             let mut profile_candidates = circles.iter().filter(|circle| {
@@ -274,9 +267,9 @@ pub(super) fn validate_consolidated_revolutions(
 pub(super) fn validate_consolidated_line_profiles(
     lines: &[CatiaConsolidatedLineProfile],
 ) -> Result<(), cadmpeg_ir::NativeConvertError> {
-    require_ordered_records(
+    require_consolidated_records(
         lines,
-        "consolidated:line-profile",
+        "line-profile",
         |line| (&line.id, line.byte_offset),
         |_| false,
         |id| format!("consolidated line profile `{id}` is structurally invalid"),
@@ -286,9 +279,9 @@ pub(super) fn validate_consolidated_line_profiles(
 pub(super) fn validate_consolidated_spheres(
     spheres: &[CatiaConsolidatedSphere],
 ) -> Result<(), cadmpeg_ir::NativeConvertError> {
-    require_ordered_records(
+    require_consolidated_records(
         spheres,
-        "consolidated:sphere",
+        "sphere",
         |sphere| (&sphere.id, sphere.byte_offset),
         |sphere| {
             UnitFrame3::right_handed(sphere.axis, sphere.direction_x, sphere.direction_y).is_none()
@@ -304,9 +297,9 @@ pub(super) fn validate_consolidated_spheres(
 pub(super) fn validate_consolidated_tori(
     tori: &[CatiaConsolidatedTorus],
 ) -> Result<(), cadmpeg_ir::NativeConvertError> {
-    require_ordered_records(
+    require_consolidated_records(
         tori,
-        "consolidated:torus",
+        "torus",
         |torus| (&torus.id, torus.byte_offset),
         |torus| {
             UnitFrame3::either_handed(torus.axis, torus.direction_x, torus.direction_y).is_none()
@@ -336,7 +329,7 @@ mod tests {
     #[test]
     fn validate_consolidated_tori_accepts_left_handed_frame() {
         let torus = CatiaConsolidatedTorus {
-            id: "catia:consolidated:torus#0".to_owned(),
+            id: crate::native::consolidated_id("torus", 0),
             byte_offset: 0,
             center: FinitePoint3::from_coordinates(
                 FiniteReal::ZERO,

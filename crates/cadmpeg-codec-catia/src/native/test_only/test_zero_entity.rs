@@ -292,7 +292,7 @@ pub(super) fn validate_zero_entity_support_runs(
                         && support.model_midpoint.is_some() == has_pcurve
                         && model_endpoints_valid
                 });
-        if run.id != format!("catia:zero-entity:support-run#{index}")
+        if run.id != crate::native::offset_id("zero-entity:support-run", run.carrier_byte_offset)
             || !supports_valid
             || !face_roster_valid
             || !loop_roster_valid
@@ -423,7 +423,8 @@ pub(super) fn validate_zero_entity_ownership_roots(
 ) -> Result<(), cadmpeg_ir::NativeConvertError> {
     let bound_face_count = support_runs.iter().filter(|run| run.face.is_some()).count();
     let valid = roots.iter().enumerate().all(|(index, root)| {
-        root.id == format!("catia:zero-entity:ownership-root#{index}")
+        root.id
+            == crate::native::offset_id("zero-entity:ownership-root", root.face_roster_byte_offset)
             && root.face_slots.len() == bound_face_count
             && root
                 .face_slots
@@ -473,7 +474,7 @@ pub(super) fn validate_zero_entity_topology_records(
     records: &[CatiaZeroEntityRecord],
 ) -> Result<(), cadmpeg_ir::NativeConvertError> {
     let edge_strides_valid = edge_strides.iter().enumerate().all(|(index, record)| {
-        record.id == format!("catia:zero-entity:edge-stride#{index}")
+        record.id == crate::native::offset_id("zero-entity:edge-stride", record.byte_offset)
             && record.record_ordinal != 0
             && !record.allocations.contains(&0)
             && record.allocations[0].checked_sub(1) == Some(record.allocations[3])
@@ -486,7 +487,8 @@ pub(super) fn validate_zero_entity_topology_records(
                     && edge_strides[index - 1].record_ordinal < record.record_ordinal)
     });
     let pairs_valid = oriented_use_pairs.iter().enumerate().all(|(index, pair)| {
-        pair.id == format!("catia:zero-entity:oriented-use-pair#{index}")
+        pair.id
+            == crate::native::offset_id("zero-entity:oriented-use-pair", pair.header_byte_offset)
             && pair.header_record_ordinal != 0
             && zero_entity_record(records, pair.header_record_ordinal).is_some_and(|source| {
                 source.byte_offset == pair.header_byte_offset && source.tag == [0x25, 0x69]
@@ -519,7 +521,7 @@ pub(super) fn validate_zero_entity_topology_records(
             [0x05, 0x15] => 4,
             _ => return false,
         };
-        record.id == format!("catia:zero-entity:vertex-incidence#{index}")
+        record.id == crate::native::offset_id("zero-entity:vertex-incidence", record.byte_offset)
             && record.record_ordinal != 0
             && !record.allocations.contains(&0)
             && zero_entity_record(records, record.record_ordinal).is_some_and(|source| {

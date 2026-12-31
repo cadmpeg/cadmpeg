@@ -5,6 +5,7 @@ use super::compact::CompactIndexAtom;
 use super::operation_record::OperationPayload;
 use super::reference_index::{CanonicalFeatureReferenceToken, PayloadIndexToken};
 use super::state_tagged_value::StateTaggedValue;
+use cadmpeg_core::bytes::take_front;
 
 /// The largest value of the small counts and kinds of a state frame.
 const SMALL_MAX: u8 = 0x0f;
@@ -50,8 +51,7 @@ struct Tokens<'a>(&'a [u8]);
 
 impl Tokens<'_> {
     fn skip(&mut self, len: usize) -> Option<()> {
-        self.0 = self.0.get(len..)?;
-        Some(())
+        take_front(&mut self.0, len).map(|_| ())
     }
 
     fn literal(&mut self, bytes: &[u8]) -> Option<()> {

@@ -381,6 +381,13 @@ class AbsentKeyCensusTests(unittest.TestCase):
         self.assertEqual(status, 1, output)
         self.assertIn("InnerWire.inner_key", output)
         self.assertIn("read_inner reads this key for Outer.value", output)
+        admitted = stated.replace(
+            "    let wire = InnerWire::deserialize(d)?;\n    Ok(wire.inner_key)\n",
+            "    deserialize_admitted(d, |wire: InnerWire| Ok::<_, &str>(wire.inner_key))\n",
+        )
+        status, output = self.run_absent_key_main({"wire.rs": admitted})
+        self.assertEqual(status, 1, output)
+        self.assertIn("read_inner reads this key for Outer.value", output)
 
     def test_an_optional_key_under_default_is_read_without_a_writer_hint(
         self,
