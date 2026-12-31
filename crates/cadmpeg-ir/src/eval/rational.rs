@@ -4,8 +4,7 @@ use super::admission::EvaluationRefusal;
 use super::decode;
 use crate::geometry::nurbs::{NurbsPoleGrid, WeightedPole3};
 use crate::scalar::sum::{
-    scaled_finite, separable_product_sum, EftSum, ExactSignedSum, LaneProductSums, LaneSum,
-    ScaledValue,
+    scaled_finite, separable_product_sum, ExactSignedSum, LaneProductSums, LaneSum, ScaledValue,
 };
 use crate::scalar::FinitePoint3;
 use crate::scalar::FiniteReal;
@@ -597,25 +596,6 @@ impl LanePass {
                 shared.map(|s| (u, v, s))
             });
             *value = settle_lane(lane, sep, || {
-                if separable.is_some() {
-                    let mut eft = EftSum::<32>::new();
-                    let mut ok = true;
-                    for (basis, weight, point) in terms.clone() {
-                        if basis[1] != 1.0 || weight != 1.0 {
-                            ok = false;
-                            break;
-                        }
-                        if !eft.add_product2(basis[0], [point.x, point.y, point.z, 1.0][axis]) {
-                            ok = false;
-                            break;
-                        }
-                    }
-                    if ok {
-                        if let LaneSum::Settled(value) = eft.finish_lane() {
-                            return value;
-                        }
-                    }
-                }
                 let mut sum = ExactSignedSum::default();
                 for (basis, weight, point) in terms.clone() {
                     sum.add_factors([
@@ -661,35 +641,6 @@ fn exact_pole_sum<P: Copy, const N: usize>(
     v_values: &[f64],
     factors: impl Fn(f64, f64, P) -> [f64; N],
 ) -> Option<ScaledValue> {
-    if N == 2 || N == 3 {
-        let mut eft = EftSum::<32>::new();
-        let mut ok = true;
-        'outer: for (row, &u_value) in rows_slice.iter().zip(u_values) {
-            if u_value == 0.0 {
-                continue;
-            }
-            for (&pole, &v_value) in row[columns.clone()].iter().zip(v_values) {
-                if v_value == 0.0 {
-                    continue;
-                }
-                let f = factors(u_value, v_value, pole);
-                let pushed = if N == 2 {
-                    eft.add_product2(f[0], f[1])
-                } else {
-                    eft.add_product3(f[0], f[1], f[2])
-                };
-                if !pushed {
-                    ok = false;
-                    break 'outer;
-                }
-            }
-        }
-        if ok {
-            if let LaneSum::Settled(value) = eft.finish_lane() {
-                return value;
-            }
-        }
-    }
     let mut sum = ExactSignedSum::default();
     for (row, &u_value) in rows_slice.iter().zip(u_values) {
         if u_value == 0.0 {

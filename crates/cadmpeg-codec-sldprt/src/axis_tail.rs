@@ -90,11 +90,17 @@ impl AxisTail {
 
 /// `direction`, where its three numbers are finite and of unit length.
 pub(crate) fn unit_direction_values(direction: [f64; 3]) -> Option<[f64; 3]> {
+    unit_direction_within(direction, EPS_UNIT_DIRECTION)
+}
+
+/// `direction`, where its three numbers are finite and their squared length
+/// lies within `tolerance` of one.
+pub(crate) fn unit_direction_within(direction: [f64; 3], tolerance: f64) -> Option<[f64; 3]> {
     if !direction.iter().all(|value| value.is_finite()) {
         return None;
     }
     let square: f64 = direction.iter().map(|value| value * value).sum();
-    ((square - 1.0).abs() <= EPS_UNIT_DIRECTION).then_some(direction)
+    ((square - 1.0).abs() <= tolerance).then_some(direction)
 }
 
 /// The three numbers at `at`, where they are a direction of unit length.

@@ -11,28 +11,23 @@ pub fn projection_step(tangent: Vector3, residual: Vector3) -> Option<FiniteReal
     if !tangent.is_finite() || !residual.is_finite() {
         return None;
     }
-    let mut num_eft = crate::scalar::sum::EftSum::<6>::new();
-    let mut den_eft = crate::scalar::sum::EftSum::<6>::new();
-    let fast_ok = num_eft.add_product2(tangent.x, residual.x)
-        && num_eft.add_product2(tangent.y, residual.y)
-        && num_eft.add_product2(tangent.z, residual.z)
-        && den_eft.add_product2(tangent.x, tangent.x)
-        && den_eft.add_product2(tangent.y, tangent.y)
-        && den_eft.add_product2(tangent.z, tangent.z);
-    if fast_ok {
-        if let (Some(num), Some(den)) = (num_eft.finish_finite(), den_eft.finish_finite()) {
-            let den_val = den.get();
-            if den_val == 0.0 {
-                return None;
-            }
-            let num_val = num.get();
-            if num_val == 0.0 {
-                return Some(FiniteReal::ZERO);
-            }
-            let quotient = num_val / den_val;
-            if quotient.is_normal() {
-                return FiniteReal::new(quotient);
-            }
+    let tan = [tangent.x, tangent.y, tangent.z];
+    let res = [residual.x, residual.y, residual.z];
+    if let (Some(num), Some(den)) = (
+        crate::scalar::sum::dot3_eft_exact(tan, res),
+        crate::scalar::sum::dot3_eft_exact(tan, tan),
+    ) {
+        let den_val = den.get();
+        if den_val == 0.0 {
+            return None;
+        }
+        let num_val = num.get();
+        if num_val == 0.0 {
+            return Some(FiniteReal::ZERO);
+        }
+        let quotient = num_val / den_val;
+        if quotient.is_normal() {
+            return FiniteReal::new(quotient);
         }
     }
     let mut numerator = crate::scalar::sum::ExactSignedSum::default();

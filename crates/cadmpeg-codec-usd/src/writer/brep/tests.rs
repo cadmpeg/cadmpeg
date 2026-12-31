@@ -119,7 +119,7 @@ fn cylinder_mesh_options_include_cylinder_radius() {
     let region_id = ir.geometry.regions[0].id.clone();
     ir.geometry.regions.retain(|r| r.id == region_id);
     let index = ModelIndex::build(&ir);
-    let options = super::mesh_options(&index, &body);
+    let options = cadmpeg_tessellate::display_options(&index, &body.id);
     assert!(
         options.chord > 1.0,
         "expected chord reflecting cylinder radius 1000, got {}",
@@ -195,7 +195,7 @@ fn uncached_axis_revolution_mesh_options_include_profile_radius() {
     let region_id = ir.geometry.regions[0].id.clone();
     ir.geometry.regions.retain(|r| r.id == region_id);
     let index = ModelIndex::build(&ir);
-    let options = super::mesh_options(&index, &body);
+    let options = cadmpeg_tessellate::display_options(&index, &body.id);
     assert!(
         options.chord > 1.0,
         "expected chord reflecting revolution radius 1000, got {}",

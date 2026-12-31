@@ -34,9 +34,21 @@ directly to neutral CADIR B-rep solids or triangle meshes?
 **Known.** `IFCTRIANGULATEDFACESET`, `IFCPOLYGONALFACESET` (including
 `IFCINDEXEDPOLYGONALFACEWITHVOIDS` and `PnIndex`), `IFCFACETEDBREP`,
 `IFCFACETEDBREPWITHVOIDS` (outer and inward-facing inner void shells),
+`IFCADVANCEDBREP` and `IFCADVANCEDBREPWITHVOIDS` (exact CADIR B-rep `Body`
+topology over `IFCPLANE`, `IFCCYLINDRICALSURFACE`, `IFCCONICALSURFACE`,
+`IFCSPHERICALSURFACE`, `IFCTOROIDALSURFACE`, `IFCBSPLINESURFACEWITHKNOTS`,
+`IFCRATIONALBSPLINESURFACEWITHKNOTS` with `IFCEDGELOOP` and `IFCVERTEXLOOP`
+bounds, `IFCLINE`/`IFCCIRCLE`/`IFCELLIPSE`/B-spline edge curves, explicit
+`IFCPCURVE` carriers when present, and procedural 2D `Pcurve` generation with
+periodic UV seam unwrapping and Gauss-Newton NURBS projection),
+`IFCCSGSOLID` and `IFCCSGPRIMITIVE3D` (`IFCBLOCK`, `IFCRECTANGULARPYRAMID`,
+`IFCRIGHTCIRCULARCYLINDER`, `IFCRIGHTCIRCULARCONE`, and `IFCSPHERE` lowered to
+exact analytic `BodyKind::Solid` B-reps with `Position` transforms and unit
+scaling),
 `IFCSHELLBASEDSURFACEMODEL`, `IFCFACEBASEDSURFACEMODEL` (`IFCCLOSEDSHELL`,
-`IFCOPENSHELL`, `IFCCONNECTEDFACESET`), `IFCEXTRUDEDAREASOLID` and
-`IFCREVOLVEDAREASOLID` (with `IFCRECTANGLEPROFILEDEF`,
+`IFCOPENSHELL`, `IFCCONNECTEDFACESET`), `IFCEXTRUDEDAREASOLID`,
+`IFCEXTRUDEDAREASOLIDTAPERED`, `IFCREVOLVEDAREASOLID`, and
+`IFCREVOLVEDAREASOLIDTAPERED` (with `IFCRECTANGLEPROFILEDEF`,
 `IFCRECTANGLEHOLLOWPROFILEDEF`, `IFCCIRCLEPROFILEDEF`,
 `IFCCIRCLEHOLLOWPROFILEDEF`, `IFCELLIPSEPROFILEDEF`, `IFCISHAPEPROFILEDEF`,
 `IFCLSHAPEPROFILEDEF`, `IFCTSHAPEPROFILEDEF`, `IFCUSHAPEPROFILEDEF`,
@@ -45,16 +57,19 @@ directly to neutral CADIR B-rep solids or triangle meshes?
 line and `IFCARCINDEX` circular-arc segments, `IFCCOMPOSITECURVE`,
 `IFCTRIMMEDCURVE`, `IFCCIRCLE`, and `IFCELLIPSE`), `IFCSWEPTDISKSOLID` (solid
 and hollow circular cross sections with `StartParam`/`EndParam` trimming and
-Bishop frames), `IFCBOOLEANCLIPPINGRESULT` (`DIFFERENCE` chains against planar
-`IFCHALFSPACESOLID` operands with reconstructed planar caps), and
-`IFCMAPPEDITEM` (reusing shared `IFCREPRESENTATIONMAP` definitions) now decode
-across `IFC2X3`, `IFC4`, and `IFC4X3`. Unsupported items emit
+Bishop frames), `IFCFIXEDREFERENCESWEPTAREASOLID`,
+`IFCSURFACECURVESWEPTAREASOLID` (analytic and B-spline reference surfaces),
+`IFCBOOLEANRESULT` and `IFCBOOLEANCLIPPINGRESULT` (`DIFFERENCE` and
+`INTERSECTION` against planar `IFCHALFSPACESOLID` and
+`IFCPOLYGONALBOUNDEDHALFSPACE` operands, exact `DIFFERENCE`/`INTERSECTION`/
+`UNION` over convex planar solids, and disjoint `UNION`), and `IFCMAPPEDITEM`
+(reusing shared `IFCREPRESENTATIONMAP` definitions) now decode across
+`IFC2X3`, `IFC4`, and `IFC4X3`. Unsupported items emit
 `ifc/geometry.unsupported`.
 
-**Need.** Add lowering for `IFCBOOLEANRESULT` / non-`DIFFERENCE` clipping
-operators, `IFCPOLYGONALBOUNDEDHALFSPACE`, non-planar half-space base surfaces,
-`IFCADVANCEDBREP`, `IFCSURFACECURVESWEPTAREASOLID`, and optional exact analytic
-B-rep emission for planar/cylindrical extrusions.
+**Need.** Add lowering for non-planar half-space base surfaces, general
+non-convex curved boolean combinations, incompatible-topology tapered sweeps,
+and optional exact analytic B-rep emission for planar/cylindrical extrusions.
 
 ### IF-5399B. Property sets, quantities, materials, and surface styles
 
@@ -72,14 +87,20 @@ per-quantity `Unit` overrides, `IFCRELDEFINESBYPROPERTIES`,
 `IFCRELASSOCIATESMATERIAL` (`IFCMATERIAL`, `IFCMATERIALLAYERSET`,
 `IFCMATERIALLAYERSETUSAGE`, `IFCMATERIALCONSTITUENTSET`, `IFCMATERIALLIST`,
 `IFCMATERIALPROFILE`, `IFCMATERIALPROFILESET`, `IFCMATERIALPROFILESETUSAGE`),
-and `IFCSTYLEDITEM` (`IFCPRESENTATIONSTYLEASSIGNMENT`, `IFCSURFACESTYLE`,
+`IFCMATERIALPROPERTIES` (`MassDensity`/`Density`, `YoungModulus`,
+`PoissonRatio`, `ShearModulus`, `ThermalConductivity`, and
+`SpecificHeatCapacity`/`SpecificHeat` into deduplicated `PhysicalMaterial` and
+`MassProperties` records with unit normalization), and `IFCSTYLEDITEM`
+(`IFCPRESENTATIONSTYLEASSIGNMENT`, `IFCSURFACESTYLE`,
 `IFCSURFACESTYLERENDERING`, `IFCSURFACESTYLESHADING`, `IFCCOLOURRGB`,
 `Transparency`, including `IFCMATERIALDEFINITIONREPRESENTATION` material
 styles with instance-over-type-over-material precedence) now decode to CADIR
-`SourceAttribute`, `Appearance`, and `AppearanceBinding` records.
+`SourceAttribute`, `PhysicalMaterial`, `MassProperties`, `Appearance`, and
+`AppearanceBinding` records.
 
-**Need.** Decide how physical material properties (for example density into
-`PhysicalMaterial`) and `IFCPROPERTYREFERENCEVALUE` should project into CADIR.
+**Need.** Decide how legacy IFC 2x3 specialized material property subtypes,
+orthotropic elastic constants, and `IFCPROPERTYREFERENCEVALUE` should project
+into CADIR.
 
 ### IF-5399C. `ifcXML` alternate encoding grammar
 

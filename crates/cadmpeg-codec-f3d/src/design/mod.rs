@@ -31,6 +31,7 @@ pub(crate) mod profiles;
 pub(crate) mod registrations;
 mod relation_kinds;
 pub(crate) mod revolutions;
+pub(crate) mod scope_histories;
 pub(crate) mod scope_members;
 pub(crate) mod sketch_curves;
 pub(crate) mod sketch_names;

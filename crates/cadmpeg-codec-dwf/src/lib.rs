@@ -5,9 +5,11 @@
 //! [`DwfCodec`] detects legacy `(DWF V00.xx)` streams, `DWF` v6 ZIP packages
 //! (with or without the 12-byte `(DWF V06.xx)` header prefix), and `DWFx`
 //! ECMA-376 OPC/XPS ZIP packages; classifies archive entries; extracts
-//! `manifest.xml`, section `descriptor.xml`, and OPC metadata; probes embedded
-//! `.w2d` and `.w3d` (`;; HSF V...`) headers; and reports explicit pending
-//! losses for W2D, W3D, XPS, object-definition, and thumbnail payloads.
+//! `manifest.xml`, section `descriptor.xml`, and OPC metadata; decodes Whip!
+//! ASCII/`ZLIB` `W2D` streams, `DWFx` XPS `FixedPage` paths and glyphs,
+//! `objectDefinition.xml`/`content.xml` hierarchies and attributes, PNG/JPEG
+//! thumbnails, and uncompressed HOOPS Stream Format `.w3d` shells; and reports
+//! explicit pending losses for unsupported or compressed payloads.
 //!
 //! <!-- generated: capability dwf -->
 //! Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#autodesk-dwf-dwf-and-dwfx)).
@@ -17,8 +19,13 @@ mod container;
 mod decode;
 mod dialect;
 mod loss;
+mod object_data;
+mod planar;
 mod stream;
+mod w2d;
+mod w3d;
 mod xml;
+mod xps;
 
 use cadmpeg_core::decode::{DecodeContext, View, WholeInput};
 use cadmpeg_core::CodecError;
@@ -80,3 +87,5 @@ impl CodecBackend for DwfCodec {
 mod integration_tests;
 #[cfg(test)]
 mod test_support;
+#[cfg(test)]
+mod wave1_tests;

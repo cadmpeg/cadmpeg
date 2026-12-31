@@ -14,7 +14,7 @@ use std::hash::BuildHasher;
 /// Distance in millimetres within which a face holds a point, beside the
 /// rounding of the stored point.
 const CENTER_POINT_TOLERANCE: f64 = 1.0e-6;
-const MILLIMETRES_PER_CENTIMETRE: f64 = 10.0;
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as MILLIMETRES_PER_CENTIMETRE;
 
 /// Selects the one deleted face that the center point of a full-round member
 /// gives, where the recipe of the member resolves to no face or to several, else
@@ -66,7 +66,7 @@ pub(super) fn bind_full_round_center(
         crate::loss::F3dLossCode::FeatureFilletFullRoundCenterPointAssumed.note(format!(
             "Face operand {} selects preceding face {face}, the one face that the full round deletes and that its stored center point gives.",
             operand.id
-        )),
+        )).about(&operand.id),
     )
 }
 

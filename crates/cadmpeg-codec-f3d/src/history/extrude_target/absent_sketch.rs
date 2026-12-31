@@ -10,7 +10,8 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::collections::{BTreeSet, HashMap};
+use crate::design::scope_histories::ScopeHistories;
+use std::collections::BTreeSet;
 use std::f64::consts::TAU;
 use std::sync::Arc;
 
@@ -54,7 +55,7 @@ const EPS_FULL_TURN: f64 = 1.0e-9;
 
 pub(crate) struct Inputs<'a> {
     pub(crate) histories: &'a [AsmHistory],
-    pub(crate) scope_histories: &'a HashMap<String, String>,
+    pub(crate) scope_histories: &'a ScopeHistories,
     pub(crate) linear_tolerance: f64,
     pub(crate) angular_tolerance: f64,
 }
@@ -202,17 +203,13 @@ impl CapProfile {
     /// Whether `loss` says that the profile stays native, because its Sketch
     /// is absent.
     pub(crate) fn settles(&self, loss: &LossNote) -> bool {
-        let follows = if loss.code == F3dLossCode::FeatureExtrudeProfileSketchAbsent.kind() {
-            ":"
-        } else if loss.code == F3dLossCode::FeatureProfileRegionUnresolved.kind() {
-            " keeps its profile as a native pick:"
-        } else {
-            return false;
-        };
-        loss.message
-            .strip_prefix("Feature ")
-            .and_then(|rest| rest.strip_prefix(self.feature.as_str()))
-            .is_some_and(|rest| rest.starts_with(follows))
+        [
+            F3dLossCode::FeatureExtrudeProfileSketchAbsent,
+            F3dLossCode::FeatureProfileRegionUnresolved,
+        ]
+        .iter()
+        .any(|code| loss.code == code.kind())
+            && loss.is_about(&self.feature)
     }
 
     pub(crate) fn losses(&self) -> impl Iterator<Item = LossNote> {
@@ -292,7 +289,8 @@ fn same_pick(left: &SketchlessProfile, right: &SketchlessProfile) -> bool {
 
 impl Inputs<'_> {
     fn step(&self, scope: &DesignParameterScope) -> Option<Step> {
-        let state = extrude_selection_state(scope, self.scope_histories, self.histories)?;
+        let state =
+            extrude_selection_state(scope, self.scope_histories.of(&scope.id), self.histories)?;
         let history = &self.histories[state.history];
         let current = &history.states()[state.state];
         let previous = &history.states()[state.previous];

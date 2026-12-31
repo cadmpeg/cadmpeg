@@ -83,7 +83,7 @@ fn leaf(geometry: &SolvedCurveGeometry) -> Measure<(&SolvedCurveGeometry, Placem
 }
 
 fn solved_kind(geometry: &SolvedCurveGeometry) -> CurveKind {
-    match geometry {
+    match geometry.unplaced() {
         SolvedCurveGeometry::Line(_) => CurveKind::Line,
         SolvedCurveGeometry::Circle(_) => CurveKind::Circle,
         SolvedCurveGeometry::Ellipse(_) => CurveKind::Ellipse,
@@ -93,8 +93,9 @@ fn solved_kind(geometry: &SolvedCurveGeometry) -> CurveKind {
         SolvedCurveGeometry::Composite { .. } => CurveKind::Composite,
         SolvedCurveGeometry::Nurbs(_) => CurveKind::Nurbs,
         SolvedCurveGeometry::Polyline(_) => CurveKind::Polyline,
-        SolvedCurveGeometry::Transformed(placed) => solved_kind(placed.basis()),
-        SolvedCurveGeometry::Unknown { .. } => CurveKind::Unknown,
+        SolvedCurveGeometry::Transformed(_) | SolvedCurveGeometry::Unknown { .. } => {
+            CurveKind::Unknown
+        }
     }
 }
 
@@ -328,13 +329,13 @@ impl<'ir> CurveChart<'ir> {
         else {
             return None;
         };
-        if nurbs.periodic() || !matches!(nurbs.degree(), 1..=3) {
+        if nurbs.periodic() {
             return None;
         }
-        let degree = usize::try_from(nurbs.degree()).ok()?;
+        let degree = crate::canonical::column::cubic_degree(nurbs.degree())?;
         let knots = nurbs.knots();
-        let low = *knots.get(degree)?;
-        let high = *knots.get(nurbs.pole_count())?;
+        let (low, high) =
+            crate::canonical::column::knots_domain(knots, degree, nurbs.pole_count())?;
         let mut run = 0;
         let mut previous = None;
         for knot in knots {

@@ -404,7 +404,7 @@ fn compact_transition_fallback_is_scoped_to_each_operand_group() {
         &[],
         std::slice::from_ref(&scope),
         std::slice::from_ref(&history),
-        &HashMap::from([(scope.id.clone(), history.id.clone())]),
+        &crate::test_support::history::drafted_histories([(scope.id.clone(), history.id.clone())]),
         &HashSet::new(),
     );
 
@@ -436,7 +436,7 @@ fn compact_transition_fallback_is_scoped_to_each_operand_group() {
         &[],
         std::slice::from_ref(&scope),
         std::slice::from_ref(&history),
-        &HashMap::from([(scope.id.clone(), history.id.clone())]),
+        &crate::test_support::history::drafted_histories([(scope.id.clone(), history.id.clone())]),
         &HashSet::new(),
     );
     assert_eq!(lineage_operand.resolved_edge_slot, Some(17));
@@ -446,7 +446,7 @@ fn compact_transition_fallback_is_scoped_to_each_operand_group() {
         &[],
         std::slice::from_ref(&scope),
         std::slice::from_ref(&history),
-        &HashMap::from([(scope.id.clone(), history.id.clone())]),
+        &crate::test_support::history::drafted_histories([(scope.id.clone(), history.id.clone())]),
         &HashSet::from([scope.id.clone()]),
     );
     assert!(lineage_operand.transition_edge_candidates.is_empty());
@@ -1447,7 +1447,10 @@ fn edge_identity_history_ignores_nested_record_and_group_identity_collisions() {
         &[group_identity],
         &[scope],
         std::slice::from_ref(&history),
-        &HashMap::from([("f3d:test:scope".into(), history.id.clone())]),
+        &crate::test_support::history::drafted_histories([(
+            "f3d:test:scope".into(),
+            history.id.clone(),
+        )]),
         &HashSet::new(),
     );
     assert!(operands[0].historical.is_none());

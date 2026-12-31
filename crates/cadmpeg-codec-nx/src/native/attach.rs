@@ -2297,17 +2297,33 @@ fn attach_feature_operations(
                         }
                         continue;
                     };
-                    if let SketchConstraintKind::Coincident(a, b)
-                    | SketchConstraintKind::Distance { a, b, .. }
-                    | SketchConstraintKind::Angle { a, b, .. } = &kind
-                    {
-                        for op in [a, b] {
-                            if let crate::native::operation::SketchConstraintOperand::Entity(id) =
-                                op
-                            {
-                                used_vertex_ids.insert(id.clone());
+                    match &kind {
+                        SketchConstraintKind::Coincident(a, b)
+                        | SketchConstraintKind::Distance { a, b, .. }
+                        | SketchConstraintKind::Angle { a, b, .. } => {
+                            for op in [a, b] {
+                                if let crate::native::operation::SketchConstraintOperand::Entity(
+                                    id,
+                                ) = op
+                                {
+                                    used_vertex_ids.insert(id.clone());
+                                }
                             }
                         }
+                        SketchConstraintKind::EqualDistance { first, second } => {
+                            for op in first.iter().chain(second.iter()) {
+                                if let crate::native::operation::SketchConstraintOperand::Entity(
+                                    id,
+                                ) = op
+                                {
+                                    used_vertex_ids.insert(id.clone());
+                                }
+                            }
+                        }
+                        SketchConstraintKind::Fixed(id) => {
+                            used_vertex_ids.insert(id.clone());
+                        }
+                        _ => {}
                     }
                     annotations.note(
                         &constraint_id,
@@ -3265,10 +3281,14 @@ fn stream_prefix(ordinal: u32, body_marker: bool) -> Result<([u8; 20], usize), C
     let prefix_len = suffix_start
         .checked_add(suffix.len())
         .ok_or_else(|| CodecError::malformed("NX stream prefix length overflow"))?;
-    let dst = prefix
-        .get_mut(suffix_start..prefix_len)
-        .ok_or_else(|| CodecError::malformed("NX stream prefix suffix out of bounds"))?;
-    dst.copy_from_slice(suffix);
+    cadmpeg_core::bytes::overwrite(&mut prefix, suffix_start, suffix).map_err(
+        |error| match error {
+            cadmpeg_core::bytes::RangeError::Truncated => {
+                CodecError::malformed("NX stream prefix suffix out of bounds")
+            }
+            _ => CodecError::malformed("NX stream prefix length overflow"),
+        },
+    )?;
     Ok((prefix, prefix_len))
 }
 

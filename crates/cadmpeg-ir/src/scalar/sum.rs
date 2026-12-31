@@ -1339,6 +1339,7 @@ impl<const CAP: usize> EftSum<CAP> {
 
     #[inline]
     pub(crate) fn finish_finite(&self) -> Option<FiniteReal> {
+        const { assert!(CAP <= 64) };
         if self.len == 0 {
             return Some(FiniteReal::ZERO);
         }
@@ -1350,19 +1351,29 @@ impl<const CAP: usize> EftSum<CAP> {
         if self.len == 1 {
             return FiniteReal::new(hi);
         }
-        let hi_abs = hi.abs();
-        if hi_abs < EFT_SAFE_LOW {
-            return None;
-        }
+        let mut tail_sum = 0.0_f64;
         let mut tail_abs = 0.0_f64;
         for &term in &self.exp[..last] {
+            tail_sum += term;
             tail_abs += term.abs();
         }
-        // Strictly below 0.125 * EPS * |hi| so even summation error over
-        // CAP <= 64 tail terms stays strictly inside the 0.25 * ulp(hi)
-        // lower-midpoint distance at powers of two.
-        if tail_abs.is_finite() && tail_abs < hi_abs * (f64::EPSILON * 0.125) {
-            FiniteReal::new(hi)
+        let (rounded, rem) = two_sum(hi, tail_sum);
+        if !tail_sum.is_finite()
+            || !tail_abs.is_finite()
+            || !rounded.is_finite()
+            || !rem.is_finite()
+        {
+            return None;
+        }
+        let rounded_abs = rounded.abs();
+        if !rounded.is_normal() || rounded_abs < EFT_SAFE_LOW {
+            return None;
+        }
+        // Strictly below 0.24 * EPS * |rounded|, well inside the 0.25 * ulp
+        // lower-midpoint distance at powers of two after folding `tail_sum`.
+        let tail_err = tail_abs * (128.0 * f64::EPSILON);
+        if tail_err.is_finite() && (rem.abs() + tail_err) < rounded_abs * (0.24 * f64::EPSILON) {
+            FiniteReal::new(rounded)
         } else {
             None
         }
@@ -1374,6 +1385,85 @@ impl<const CAP: usize> EftSum<CAP> {
             Some(value) => LaneSum::Settled(scaled_finite(value.get())),
             None => LaneSum::Replay,
         }
+    }
+}
+
+/// Register-only error-free 3-lane dot product returning the exact IEEE
+/// rounded binary64 value when every product stays in the normal range and
+/// the residual error after folding the error sum stays strictly inside the
+/// `0.25 * ulp` lower-midpoint distance at powers of two.
+#[inline]
+pub(crate) fn dot3_eft_exact(left: [f64; 3], right: [f64; 3]) -> Option<FiniteReal> {
+    let [a0, a1, a2] = left;
+    let [b0, b1, b2] = right;
+    if !(a0.is_finite()
+        && a1.is_finite()
+        && a2.is_finite()
+        && b0.is_finite()
+        && b1.is_finite()
+        && b2.is_finite())
+    {
+        return None;
+    }
+    let p0 = a0 * b0;
+    let p1 = a1 * b1;
+    let p2 = a2 * b2;
+    let ap0 = p0.abs();
+    let ap1 = p1.abs();
+    let ap2 = p2.abs();
+    let ok0 = a0 == 0.0 || b0 == 0.0 || (EFT_SAFE_LOW..=EFT_SAFE_HIGH).contains(&ap0);
+    let ok1 = a1 == 0.0 || b1 == 0.0 || (EFT_SAFE_LOW..=EFT_SAFE_HIGH).contains(&ap1);
+    let ok2 = a2 == 0.0 || b2 == 0.0 || (EFT_SAFE_LOW..=EFT_SAFE_HIGH).contains(&ap2);
+    if !(ok0 && ok1 && ok2) {
+        return None;
+    }
+    let e0 = if a0 == 0.0 || b0 == 0.0 {
+        0.0
+    } else {
+        two_prod_err(a0, b0, p0, ap0)
+    };
+    let e1 = if a1 == 0.0 || b1 == 0.0 {
+        0.0
+    } else {
+        two_prod_err(a1, b1, p1, ap1)
+    };
+    let e2 = if a2 == 0.0 || b2 == 0.0 {
+        0.0
+    } else {
+        two_prod_err(a2, b2, p2, ap2)
+    };
+    let (s1, t1) = two_sum(p0, p1);
+    let (s2, t2) = two_sum(s1, p2);
+    if !(s1.is_finite()
+        && s2.is_finite()
+        && s2.abs() <= EFT_SAFE_HIGH
+        && (t1 == 0.0 || t1.is_normal())
+        && (t2 == 0.0 || t2.is_normal())
+        && (e0 == 0.0 || e0.is_normal())
+        && (e1 == 0.0 || e1.is_normal())
+        && (e2 == 0.0 || e2.is_normal()))
+    {
+        return None;
+    }
+    let err_sum = ((e0 + e1) + e2) + (t1 + t2);
+    let (hi, rem) = two_sum(s2, err_sum);
+    if !hi.is_finite() || !err_sum.is_finite() || !rem.is_finite() {
+        return None;
+    }
+    if hi == 0.0 {
+        return (err_sum == 0.0 && e0 == 0.0 && e1 == 0.0 && e2 == 0.0 && t1 == 0.0 && t2 == 0.0)
+            .then_some(FiniteReal::ZERO);
+    }
+    let hi_abs = hi.abs();
+    if !hi.is_normal() || hi_abs < EFT_SAFE_LOW {
+        return None;
+    }
+    let err_mag = ((e0.abs() + e1.abs()) + e2.abs()) + (t1.abs() + t2.abs());
+    let err_bound = err_mag * (16.0 * f64::EPSILON);
+    if err_bound.is_finite() && (rem.abs() + err_bound) < hi_abs * (0.24 * f64::EPSILON) {
+        FiniteReal::new(hi)
+    } else {
+        None
     }
 }
 
@@ -1794,5 +1884,41 @@ mod eft_tests {
             s1.finite_sum().map(|v| v.get().to_bits()),
             s2.finite_sum().map(|v| v.get().to_bits())
         );
+    }
+
+    #[test]
+    fn dot3_eft_exact_matches_exact_signed_sum_bit_for_bit() {
+        let cases: &[([f64; 3], [f64; 3])] = &[
+            ([0.0, 0.0, 0.0], [1.0, 2.0, 3.0]),
+            ([0.3, 0.4, 0.5], [0.3, 0.4, 0.5]),
+            ([0.6, 0.8, 0.0], [-0.8, 0.6, 0.0]),
+            ([1.0, 1.0e-16, -1.0], [1.0, 1.0, 1.0]),
+            ([0.1, 0.2, 0.3], [0.7, -0.5, 0.9]),
+            (
+                [1.0 + f64::EPSILON * 0.5, 1.0, 0.0],
+                [1.0, f64::EPSILON * 0.5, 0.0],
+            ),
+            ([1.0e-200, 0.0, 0.0], [1.0e-120, 0.0, 0.0]),
+            ([1.0e200, 0.0, 0.0], [1.0e200, 0.0, 0.0]),
+            (
+                [1.0, 0.0, 0.0],
+                [1.0, f64::EPSILON * 0.25, f64::EPSILON * 0.25],
+            ),
+            ([1.0, 0.0, 0.0], [1.0, -f64::EPSILON * 0.25, 0.0]),
+        ];
+        for &(left, right) in cases {
+            if let Some(got) = super::dot3_eft_exact(left, right) {
+                let mut exact = ExactSignedSum::default();
+                for (a, b) in left.into_iter().zip(right) {
+                    exact.add_product(a, b);
+                }
+                let want = exact.finite_sum().unwrap();
+                assert_eq!(
+                    got.get().to_bits(),
+                    want.get().to_bits(),
+                    "{left:?} . {right:?}"
+                );
+            }
+        }
     }
 }

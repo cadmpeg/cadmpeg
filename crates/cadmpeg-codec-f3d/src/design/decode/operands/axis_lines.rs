@@ -27,7 +27,7 @@ use crate::metastream::IndexedRecordOffsets;
 
 const SELECTION_TYPE: (&str, u32) = ("5A1BF548-241F-46FD-9FB5-E4B05126EB9D", 1);
 const CARRIER_TYPE: (&str, u32) = ("50AEE8B4-9456-4DD7-847D-6F6C909BBB9D", 0);
-const MM_PER_CM: f64 = 10.0;
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as MM_PER_CM;
 /// Bytes of one row-major 4 x 4 f64 matrix.
 const MATRIX_LEN: usize = 16 * size_of::<f64>();
 

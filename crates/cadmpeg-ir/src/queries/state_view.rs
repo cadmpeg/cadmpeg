@@ -9,7 +9,7 @@ use cadmpeg_core::decode::{ResourceLimit, ResourceLimits};
 use super::EditError;
 use crate::brep::Topology;
 use crate::design::container::Container;
-use crate::design::evaluation::{CurrentState, Evaluation, EvaluationStatus};
+use crate::design::evaluation::{CurrentState, Evaluation};
 use crate::design::ids::{ConfigurationId, ContainerId, EvaluationId};
 use crate::design::names::NameEntry;
 use crate::design::refs::{EntityRef, Evaluated, Member, Position};
@@ -23,7 +23,9 @@ use crate::transform::Transform;
 use crate::CadIr;
 
 mod chains;
-pub use chains::{StateBodies, StateChain, StateChains};
+pub use chains::{
+    evaluation_holds, is_usable_chain, is_usable_root, StateBodies, StateChain, StateChains,
+};
 mod resolver;
 pub(super) use resolver::apply_chain;
 pub use resolver::{EvaluationResolver, ResolverStats, RetainedTopologyStats};
@@ -389,11 +391,7 @@ impl CadIr {
         limits: &ResourceLimits,
     ) -> Result<UsableState<'_>, ResourceLimit> {
         let evaluations = &self.design.evaluations;
-        let holds = |evaluation: &Evaluation| {
-            evaluation.scope == *scope
-                && evaluation.configuration.as_ref() == configuration
-                && evaluation.status == EvaluationStatus::Current
-        };
+        let holds = |evaluation: &Evaluation| evaluation_holds(scope, configuration, evaluation);
         let mut chains = None;
         let mut first_error = None;
         for position in positions {
@@ -416,14 +414,9 @@ impl CadIr {
                     continue;
                 }
             };
-            let current = chain.root.is_none_or(|current| {
-                current.status == EvaluationStatus::Current
-                    && self.design.scopes.iter().any(|held| {
-                        held.definition == *scope
-                            && held.active_configuration.as_ref() == configuration
-                    })
-            });
-            if !current || !chain.evaluations.iter().copied().all(holds) {
+            if !is_usable_chain(scope, configuration, &chain, |current| {
+                is_usable_root(&self.design, scope, configuration, current)
+            }) {
                 continue;
             }
             let evaluation = &evaluations[index];

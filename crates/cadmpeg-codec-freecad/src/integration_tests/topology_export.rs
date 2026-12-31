@@ -146,8 +146,8 @@ fn topology_export_round_trips_two_bodies_assembly_and_colors() {
         .model
         .occurrences
         .iter()
-        .find(|item| item.id.as_str() == "fcstd:model:occurrence#Occurrence0:instance")
-        .expect("the written App::Link occurrence");
+        .find(|item| item.id.as_str() == "fcstd:model:occurrence#Product0:container")
+        .expect("the written App::Part of the prototype");
     for (actual, expected) in instance
         .transform
         .unwrap()
@@ -236,17 +236,20 @@ fn an_occurrence_that_mirrors_is_left_out_of_the_export_with_a_loss() {
     let decoded = FcstdCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
-    let written = |index: usize| {
-        let id = format!("fcstd:model:occurrence#Occurrence{index}:instance");
-        decoded
-            .ir()
-            .model
-            .occurrences
-            .iter()
-            .any(|occurrence| occurrence.id.as_str() == id)
-    };
-    assert!(!written(0));
-    assert!(written(1));
+    let placed = decoded
+        .ir()
+        .model
+        .occurrences
+        .iter()
+        .filter(|occurrence| occurrence.prototype.as_str().contains("#Product0:"))
+        .map(|occurrence| occurrence.transform)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        placed,
+        [Some(cadmpeg_test_support::assembly::translation(
+            25.0, 0.0, 0.0
+        ))]
+    );
 }
 
 #[test]

@@ -1583,9 +1583,12 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                     wedge.feet[1].as_ref()?.foot(wedge.members[1], current)?,
                 ],
             };
-            let ways = [na.dot(a.vector_from(point)), nb.dot(b.vector_from(point))];
+            let ways = [
+                na.dot(a.vector_from(current)),
+                nb.dot(b.vector_from(current)),
+            ];
             let way = NormalPair::new([na, nb]).least_step(ways, MIN_EDGE_TRANSVERSALITY)?;
-            let next = point.translated(way, 1.0);
+            let next = current.translated(way, 1.0);
             if !(next.x.is_finite() && next.y.is_finite() && next.z.is_finite()) {
                 return None;
             }

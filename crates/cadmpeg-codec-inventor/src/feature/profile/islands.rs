@@ -17,6 +17,7 @@ use std::f64::consts::{PI, TAU};
 
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::regions::nesting::Nesting;
+use cadmpeg_ir::design::regions::{ArrangedEntity, EntityRole};
 use cadmpeg_ir::geometry::nurbs::crossings::{PlanarSpans, MAX_PAIR_EVALS};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::numeric::planar::segment::loop_winding;
@@ -335,10 +336,11 @@ impl ProfileIndex<'_> {
                 || split_encloses(outer_ring, curve.middle())
         };
         let outside = self.by_id.values().any(|entity| {
+            let mut arranged = ArrangedEntity::from(*entity);
+            arranged.point = entity.is_point();
+            arranged.non_curve = self.non_curves.contains(entity.id.as_str());
             entity.sketch == context.sketch.id
-                && !entity.is_construction()
-                && !entity.is_point()
-                && !self.non_curves.contains(entity.id.as_str())
+                && arranged.role() == EntityRole::Curve
                 && !context.used.contains(&entity.id)
                 && affects(SplitCurve::of_entity(entity, false))
         }) || context

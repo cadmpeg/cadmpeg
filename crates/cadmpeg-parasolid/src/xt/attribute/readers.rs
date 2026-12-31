@@ -704,25 +704,25 @@ fn definition_prefix_at(
         let mut tail_at = identifier_at.checked_add(if first < 0 { 4 } else { 2 })?;
         let valid_type_id = View::u32_be_at(bytes, tail_at).is_some_and(|id| id != 0);
         tail_at = tail_at.checked_add(4)?;
-        let actions_end = tail_at.checked_add(8)?;
-        let valid_actions = bytes.get(tail_at..actions_end).is_some_and(|actions| {
-            actions
-                .iter()
-                .all(|byte| AttributeAction::try_from(*byte).is_ok())
-        });
-        tail_at = actions_end;
-        let valid_names = read_xmt(bytes, &mut tail_at).is_some();
-        return (valid_type_id && valid_actions && valid_names).then_some(Err(xmt));
+        let valid_actions =
+            cadmpeg_core::bytes::take_at(bytes, &mut tail_at, 8).is_some_and(|actions| {
+                actions
+                    .iter()
+                    .all(|byte| AttributeAction::try_from(*byte).is_ok())
+            });
+        let valid_names = valid_actions && read_xmt(bytes, &mut tail_at).is_some();
+        return (valid_type_id && valid_names).then_some(Err(xmt));
     };
     let mut prefix = || -> Option<DefinitionPrefix> {
         let type_id = NonZeroU32::new(View::u32_be_at(bytes, at)?)?;
         at = at.checked_add(4)?;
         let mut action_codes = [AttributeAction::Code0; 8];
-        let actions_end = at.checked_add(8)?;
-        for (action, byte) in action_codes.iter_mut().zip(bytes.get(at..actions_end)?) {
+        for (action, byte) in action_codes
+            .iter_mut()
+            .zip(cadmpeg_core::bytes::take_at(bytes, &mut at, 8)?)
+        {
             *action = AttributeAction::try_from(*byte).ok()?;
         }
-        at = actions_end;
         let field_names_xmt = XmtTarget::from_wire(read_xmt(bytes, &mut at)?);
         Some(DefinitionPrefix {
             offset,
