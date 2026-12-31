@@ -51,6 +51,7 @@ impl TryFrom<AClass25MapWire> for CatiaConsolidatedAClass25Map {
 }
 
 pub(super) fn derive(
+    ctx: &DecodeContext<'_>,
     bytes: &[u8],
     records: &[ConsolidatedRecord],
 ) -> Result<Vec<CatiaConsolidatedAClass25Map>, CodecError> {
@@ -69,6 +70,7 @@ pub(super) fn derive(
         let Some(data) = class25::parse(&bytes[payload.clone()]) else {
             continue;
         };
+        ctx.charge_entities(1, "admit CATIA consolidated record")?;
         maps.push(CatiaConsolidatedAClass25Map {
             id: format!("catia:consolidated:a-class25-map#{:00}", maps.len()),
             source_index: u64_from_index(record.source_index()),

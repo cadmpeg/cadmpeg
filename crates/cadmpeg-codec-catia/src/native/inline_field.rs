@@ -152,10 +152,11 @@ fn incidence(
 }
 
 pub(crate) fn derive(
+    ctx: &DecodeContext<'_>,
     graphs: &[CatiaObjectGraph],
     entities: &[CatiaEntityRecord],
     catalogs: &[CatiaCatalog],
-) -> Vec<CatiaInlineField> {
+) -> Result<Vec<CatiaInlineField>, CodecError> {
     let mut fields = Vec::new();
     for graph in graphs {
         let mut candidates = graph
@@ -226,6 +227,7 @@ pub(crate) fn derive(
                     path: schema_path(entity, catalog, outer, field),
                 },
             };
+            ctx.charge_entities(1, "admit CATIA native record")?;
             fields.push(CatiaInlineField {
                 id: format!("catia:outer:inline-field#{:010}", record.byte_offset),
                 byte_offset: record.byte_offset,
@@ -237,7 +239,7 @@ pub(crate) fn derive(
             });
         }
     }
-    fields
+    Ok(fields)
 }
 
 #[cfg(test)]

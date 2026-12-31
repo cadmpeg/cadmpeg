@@ -38,6 +38,7 @@ pub(crate) struct CatiaObjectChamfer {
 }
 
 pub(super) fn consolidated_chamfers(
+    ctx: &DecodeContext<'_>,
     bytes: &[u8],
     records: &[ConsolidatedRecord],
     parameter_points: &[CatiaConsolidatedParameterPoint],
@@ -75,12 +76,16 @@ pub(super) fn consolidated_chamfers(
             parameters: construction.parameters,
             parameter_points: contacts,
         };
+        ctx.charge_entities(1, "admit CATIA consolidated record")?;
         output.push(value);
     }
     Ok(output)
 }
 
-pub(super) fn object_chamfers(bytes: &[u8]) -> Result<Vec<CatiaObjectChamfer>, CodecError> {
+pub(super) fn object_chamfers(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+) -> Result<Vec<CatiaObjectChamfer>, CodecError> {
     let mut output = Vec::new();
     for (index, construction) in b5::chamfer::records(bytes).into_iter().enumerate() {
         let byte_len = construction
@@ -95,6 +100,7 @@ pub(super) fn object_chamfers(bytes: &[u8]) -> Result<Vec<CatiaObjectChamfer>, C
             references: construction.references,
             parameters: construction.parameters,
         };
+        ctx.charge_entities(1, "admit CATIA consolidated record")?;
         output.push(value);
     }
     Ok(output)
@@ -121,7 +127,7 @@ mod tests {
         ];
         bytes.extend_from_slice(&7_u32.to_le_bytes());
         bytes.extend_from_slice(&payload);
-        let rows = with_service_context(|_ctx| object_chamfers(&bytes))
+        let rows = with_service_context(|_ctx| object_chamfers(ctx, &bytes)?)
             .expect("valid bounded chamfer scan");
         assert_eq!(rows.len(), 1);
         assert_eq!(
@@ -144,7 +150,7 @@ mod tests {
         assert!(json::from_value::<CatiaObjectChamfer>(invalid).is_err());
         let at = bytes.len() - 22;
         bytes[at + 2] = 3;
-        assert!(with_service_context(|_ctx| object_chamfers(&bytes))
+        assert!(with_service_context(|_ctx| object_chamfers(ctx, &bytes)?)
             .expect("valid bounded chamfer scan")
             .is_empty());
     }
@@ -162,7 +168,7 @@ mod tests {
         let mut wrapped = vec![0xb5, 0x03, 0x42, u8::try_from(inner.len()).expect("len")];
         wrapped.extend_from_slice(&9_u32.to_le_bytes());
         wrapped.extend_from_slice(&inner);
-        assert!(with_service_context(|_ctx| object_chamfers(&wrapped))
+        assert!(with_service_context(|_ctx| object_chamfers(ctx, &wrapped)?)
             .expect("valid bounded chamfer scan")
             .is_empty());
     }

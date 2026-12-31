@@ -219,18 +219,7 @@ use crate::wire::tokens::ordinal_entry;
 
 mod wire_views;
 
-/// Charges one entity for each record of tables that a scan has built.
-fn admit_tables(
-    ctx: &DecodeContext<'_>,
-    lengths: &[usize],
-    operation: &'static str,
-) -> Result<(), CodecError> {
-    for length in lengths {
-        ctx.charge_entities(u64_from_index(*length), operation)?;
-    }
-    Ok(())
-}
-
+/// Builds a table, charging one entity for each record before it is stored.
 fn admit_records<T>(
     ctx: &DecodeContext<'_>,
     records: impl Iterator<Item = Result<T, CodecError>>,
@@ -3342,6 +3331,7 @@ fn design_objects(
                 relations,
                 parallel_reference_table,
             };
+            ctx.charge_entities(1, "admit CATIA native record")?;
             objects.push(object);
         }
     }
@@ -4990,9 +4980,10 @@ fn store_projection(
 }
 
 fn consolidated_circles(
+    ctx: &DecodeContext<'_>,
     bytes: &[u8],
     records: &[ConsolidatedRecord],
-) -> Vec<CatiaConsolidatedCircle> {
+) -> Result<Vec<CatiaConsolidatedCircle>, CodecError> {
     let mut circles = Vec::new();
     for (index, circle) in
         crate::families::b2::records::b2_circles_from_records(bytes, records).enumerate()
@@ -5008,9 +4999,10 @@ fn consolidated_circles(
             range: circle.range,
             chart_shift: circle.chart_shift,
         };
+        ctx.charge_entities(1, "admit CATIA consolidated record")?;
         circles.push(value);
     }
-    circles
+    Ok(circles)
 }
 
 fn legacy_value(value: Scalar<'_>) -> Option<CatiaLegacyValue> {
@@ -5108,6 +5100,7 @@ fn legacy_typed_values(run: usize, record: &DesignRecord<'_>) -> Vec<CatiaLegacy
 }
 
 fn legacy_entity_runs(
+    ctx: &DecodeContext<'_>,
     stored_runs: &[StoredRun<'_>],
     container: impl Fn(&StoredRun<'_>) -> Option<CatiaOuterContainerBinding>,
 ) -> Result<Vec<CatiaLegacyEntityRun>, CodecError> {
@@ -5122,6 +5115,7 @@ fn legacy_entity_runs(
             .into_iter()
             .flat_map(|design| &design.records)
         {
+            ctx.charge_entities(1, "admit CATIA native record")?;
             fields.extend(
                 record
                     .fields
@@ -5173,6 +5167,7 @@ fn legacy_entity_runs(
             .catalog_offset
             .checked_sub(byte_offset)
             .ok_or_else(|| CodecError::malformed("legacy entity run ends before it starts"))?;
+        ctx.charge_entities(1, "admit CATIA native record")?;
         converted.push(CatiaLegacyEntityRun {
             id: format!("catia:legacy:entity-run#{index:08}"),
             byte_offset: u64_from_index(byte_offset),
@@ -5190,6 +5185,7 @@ fn legacy_entity_runs(
 }
 
 fn consolidated_class5b5c_records(
+    ctx: &DecodeContext<'_>,
     bytes: &[u8],
     records: &[ConsolidatedRecord],
 ) -> Result<Vec<CatiaConsolidatedClass5b5cRecord>, CodecError> {
@@ -5207,12 +5203,17 @@ fn consolidated_class5b5c_records(
             source_offset: u64_from_index(record.source_offset),
             class: record.class,
         };
+        ctx.charge_entities(1, "admit CATIA consolidated record")?;
         output.push(value);
     }
     Ok(output)
 }
 
-fn consolidated_cones(bytes: &[u8], records: &[ConsolidatedRecord]) -> Vec<CatiaConsolidatedCone> {
+fn consolidated_cones(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    records: &[ConsolidatedRecord],
+) -> Result<Vec<CatiaConsolidatedCone>, CodecError> {
     let mut cones = Vec::new();
     for (index, cone) in
         crate::families::b2::records::b2_cones_from_records(bytes, records).enumerate()
@@ -5231,16 +5232,18 @@ fn consolidated_cones(bytes: &[u8], records: &[ConsolidatedRecord]) -> Vec<Catia
             angular_scale: cone.angular_scale,
             angular_domain: cone.angular_domain,
         };
+        ctx.charge_entities(1, "admit CATIA consolidated record")?;
         cones.push(value);
     }
-    cones
+    Ok(cones)
 }
 
 fn consolidated_cylinders(
+    ctx: &DecodeContext<'_>,
     bytes: &[u8],
     records: &[ConsolidatedRecord],
-) -> Vec<CatiaConsolidatedCylinder> {
-    crate::families::b2::records::b2_cylinders_from_records(bytes, records)
+) -> Result<Vec<CatiaConsolidatedCylinder>, CodecError> {
+    let views = crate::families::b2::records::b2_cylinders_from_records(bytes, records)
         .enumerate()
         .map(|(index, cylinder)| {
             let [u_range, v_range] = cylinder.carrier.bounds;
@@ -5254,39 +5257,40 @@ fn consolidated_cylinders(
                 angular_factor: cylinder.carrier.chart.factor[0],
             }
         })
-        .collect()
+        .map(Ok);
+    admit_records(ctx, views, "admit CATIA consolidated record")
 }
 
 fn map_consolidated_records<S, T>(
+    ctx: &DecodeContext<'_>,
     kind: &str,
     items: impl IntoIterator<Item = S>,
     span: impl Fn(&S) -> (usize, usize),
     build: impl Fn(String, u64, u64, S) -> T,
 ) -> Result<Vec<T>, CodecError> {
-    items
-        .into_iter()
-        .enumerate()
-        .map(|(index, item)| {
-            let (pos, end) = span(&item);
-            let byte_len = end.checked_sub(pos).ok_or_else(|| {
-                CodecError::malformed("consolidated record ends before it starts")
-            })?;
-            Ok(build(
-                format!("catia:consolidated:{kind}#{index:00}"),
-                u64_from_index(pos),
-                u64_from_index(byte_len),
-                item,
-            ))
-        })
-        .collect()
+    let built = items.into_iter().enumerate().map(|(index, item)| {
+        let (pos, end) = span(&item);
+        let byte_len = end
+            .checked_sub(pos)
+            .ok_or_else(|| CodecError::malformed("consolidated record ends before it starts"))?;
+        Ok(build(
+            format!("catia:consolidated:{kind}#{index:00}"),
+            u64_from_index(pos),
+            u64_from_index(byte_len),
+            item,
+        ))
+    });
+    admit_records(ctx, built, "admit CATIA consolidated record")
 }
 
 fn consolidated_parameter_points(
+    ctx: &DecodeContext<'_>,
     bytes: &[u8],
     records: &[ConsolidatedRecord],
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Vec<CatiaConsolidatedParameterPoint>, CodecError> {
     map_consolidated_records(
+        ctx,
         "parameter-point",
         crate::families::b2::records::b2_parameter_points_with_refusals(bytes, records, refusal),
         |point| (point.pos, point.end),
@@ -5302,10 +5306,12 @@ fn consolidated_parameter_points(
 }
 
 fn consolidated_plane_carriers(
+    ctx: &DecodeContext<'_>,
     bytes: &[u8],
     records: &[ConsolidatedRecord],
 ) -> Result<Vec<CatiaConsolidatedPlaneCarrier>, CodecError> {
     map_consolidated_records(
+        ctx,
         "plane-carrier",
         crate::families::b2::records::b2_plane_carriers_from_records(bytes, records),
         |carrier| (carrier.pos, carrier.end),
@@ -5322,9 +5328,10 @@ fn consolidated_plane_carriers(
 }
 
 fn consolidated_reference_lists(
+    ctx: &DecodeContext<'_>,
     bytes: &[u8],
     records: &[ConsolidatedRecord],
-) -> Vec<CatiaConsolidatedReferenceList> {
+) -> Result<Vec<CatiaConsolidatedReferenceList>, CodecError> {
     let mut lists = Vec::new();
     for (index, list) in
         crate::families::b2::records::b2_reference_lists_from_records(bytes, records)
@@ -5336,15 +5343,17 @@ fn consolidated_reference_lists(
             byte_offset: u64_from_index(list.pos),
             references: list.references,
         };
+        ctx.charge_entities(1, "admit CATIA consolidated record")?;
         lists.push(value);
     }
-    lists
+    Ok(lists)
 }
 
 fn consolidated_pcurves(
+    ctx: &DecodeContext<'_>,
     bytes: &[u8],
     records: &[ConsolidatedRecord],
-) -> Vec<CatiaConsolidatedPcurve> {
+) -> Result<Vec<CatiaConsolidatedPcurve>, CodecError> {
     let a = crate::wire::records::family_pcurves_from_records(
         bytes,
         records,
@@ -5381,41 +5390,46 @@ fn consolidated_pcurves(
             range: pcurve.range,
             tail: (pcurve.tail).into(),
         };
+        ctx.charge_entities(1, "admit CATIA consolidated record")?;
         native.push(value);
     }
-    native
+    Ok(native)
 }
 
 fn consolidated_rolling_ball_constructions(
+    ctx: &DecodeContext<'_>,
     bytes: &[u8],
     records: &[ConsolidatedRecord],
-) -> Vec<CatiaConsolidatedRollingBallConstruction> {
-    crate::families::b2::records::b2_rolling_ball_constructions_from_records(bytes, records)
-        .into_iter()
-        .enumerate()
-        .map(
-            |(index, construction)| CatiaConsolidatedRollingBallConstruction {
-                id: format!("catia:consolidated:rolling-ball-construction#{index:00}"),
-                byte_offset: u64_from_index(construction.pos),
-                source_index: u64_from_index(construction.source_index),
-                carrier_byte_offset: u64_from_index(construction.carrier_pos),
-                support_surface_byte_offsets: construction
-                    .support_surface_positions
-                    .map(u64_from_index),
-                support_pcurve_byte_offsets: construction
-                    .support_pcurve_positions
-                    .map(u64_from_index),
-                construction_radius: construction.construction_radius,
-            },
-        )
-        .collect()
+) -> Result<Vec<CatiaConsolidatedRollingBallConstruction>, CodecError> {
+    let views =
+        crate::families::b2::records::b2_rolling_ball_constructions_from_records(bytes, records)
+            .into_iter()
+            .enumerate()
+            .map(
+                |(index, construction)| CatiaConsolidatedRollingBallConstruction {
+                    id: format!("catia:consolidated:rolling-ball-construction#{index:00}"),
+                    byte_offset: u64_from_index(construction.pos),
+                    source_index: u64_from_index(construction.source_index),
+                    carrier_byte_offset: u64_from_index(construction.carrier_pos),
+                    support_surface_byte_offsets: construction
+                        .support_surface_positions
+                        .map(u64_from_index),
+                    support_pcurve_byte_offsets: construction
+                        .support_pcurve_positions
+                        .map(u64_from_index),
+                    construction_radius: construction.construction_radius,
+                },
+            )
+            .map(Ok);
+    admit_records(ctx, views, "admit CATIA consolidated record")
 }
 
 fn consolidated_revolutions(
+    ctx: &DecodeContext<'_>,
     bytes: &[u8],
     records: &[ConsolidatedRecord],
     circles: &[CatiaConsolidatedCircle],
-) -> Vec<CatiaConsolidatedRevolution> {
+) -> Result<Vec<CatiaConsolidatedRevolution>, CodecError> {
     let mut resolved_profiles = HashMap::new();
     for resolved in
         crate::families::b2::records::b2_resolved_revolutions_from_records(bytes, records)
@@ -5452,15 +5466,17 @@ fn consolidated_revolutions(
             profile_circle,
             angular_scale: revolution.angular_scale,
         };
+        ctx.charge_entities(1, "admit CATIA consolidated record")?;
         revolutions.push(value);
     }
-    revolutions
+    Ok(revolutions)
 }
 
 fn consolidated_line_profiles(
+    ctx: &DecodeContext<'_>,
     bytes: &[u8],
     records: &[ConsolidatedRecord],
-) -> Vec<CatiaConsolidatedLineProfile> {
+) -> Result<Vec<CatiaConsolidatedLineProfile>, CodecError> {
     let mut profiles = Vec::new();
     for (index, line) in
         crate::families::b2::records::b2_line_profiles_from_records(bytes, records).enumerate()
@@ -5472,15 +5488,17 @@ fn consolidated_line_profiles(
             direction: line.direction,
             range: line.range,
         };
+        ctx.charge_entities(1, "admit CATIA consolidated record")?;
         profiles.push(value);
     }
-    profiles
+    Ok(profiles)
 }
 
 fn consolidated_spheres(
+    ctx: &DecodeContext<'_>,
     bytes: &[u8],
     records: &[ConsolidatedRecord],
-) -> Vec<CatiaConsolidatedSphere> {
+) -> Result<Vec<CatiaConsolidatedSphere>, CodecError> {
     let mut spheres = Vec::new();
     for (index, sphere) in
         crate::families::b2::records::b2_spheres_from_records(bytes, records).enumerate()
@@ -5496,12 +5514,17 @@ fn consolidated_spheres(
             azimuth_range: sphere.azimuth_range,
             latitude_range: sphere.latitude_range,
         };
+        ctx.charge_entities(1, "admit CATIA consolidated record")?;
         spheres.push(value);
     }
-    spheres
+    Ok(spheres)
 }
 
-fn consolidated_tori(bytes: &[u8], records: &[ConsolidatedRecord]) -> Vec<CatiaConsolidatedTorus> {
+fn consolidated_tori(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    records: &[ConsolidatedRecord],
+) -> Result<Vec<CatiaConsolidatedTorus>, CodecError> {
     let mut tori = Vec::new();
     for (index, torus) in
         crate::families::b2::records::b2_tori_from_records(bytes, records).enumerate()
@@ -5522,15 +5545,17 @@ fn consolidated_tori(bytes: &[u8], records: &[ConsolidatedRecord]) -> Vec<CatiaC
             major_scale: torus.major_scale,
             minor_scale: torus.minor_scale,
         };
+        ctx.charge_entities(1, "admit CATIA consolidated record")?;
         tori.push(value);
     }
-    tori
+    Ok(tori)
 }
 
 fn zero_entity_support_runs(
+    ctx: &DecodeContext<'_>,
     runs: Vec<crate::families::zero_entity::records::ZeroEntitySupportRun>,
     records: &[CatiaZeroEntityRecord],
-) -> Vec<CatiaZeroEntitySupportRun> {
+) -> Result<Vec<CatiaZeroEntitySupportRun>, CodecError> {
     let mut output = Vec::new();
 
     for (index, run) in runs.into_iter().enumerate() {
@@ -5608,6 +5633,7 @@ fn zero_entity_support_runs(
                 model_endpoints: support.model_endpoints,
             });
         }
+        ctx.charge_entities(1, "admit CATIA outer record")?;
         output.push(CatiaZeroEntitySupportRun {
             id: format!("catia:zero-entity:support-run#{index}"),
             carrier_byte_offset: u64_from_index(run.carrier_pos),
@@ -5616,18 +5642,20 @@ fn zero_entity_support_runs(
             supports,
         });
     }
-    output
+    Ok(output)
 }
 
 fn zero_entity_edge_strides(
+    ctx: &DecodeContext<'_>,
     bytes: &[u8],
     framed: &[ZeroEntityRecord],
-) -> Vec<CatiaZeroEntityEdgeStride> {
+) -> Result<Vec<CatiaZeroEntityEdgeStride>, CodecError> {
     let records =
         crate::families::zero_entity::records::zero_entity_edge_strides_from_records(bytes, framed);
     let mut output = Vec::new();
 
     for (index, record) in records.into_iter().enumerate() {
+        ctx.charge_entities(1, "admit CATIA outer record")?;
         output.push(CatiaZeroEntityEdgeStride {
             id: format!("catia:zero-entity:edge-stride#{index}"),
             byte_offset: u64_from_index(record.pos),
@@ -5635,13 +5663,14 @@ fn zero_entity_edge_strides(
             allocations: record.allocations,
         });
     }
-    output
+    Ok(output)
 }
 
 fn zero_entity_oriented_use_pairs(
+    ctx: &DecodeContext<'_>,
     bytes: &[u8],
     framed: &[ZeroEntityRecord],
-) -> Vec<CatiaZeroEntityOrientedUsePair> {
+) -> Result<Vec<CatiaZeroEntityOrientedUsePair>, CodecError> {
     use crate::families::zero_entity::records::ZeroEntityUseSlot;
 
     let pairs = crate::families::zero_entity::records::zero_entity_oriented_use_pairs_from_records(
@@ -5650,6 +5679,7 @@ fn zero_entity_oriented_use_pairs(
     let mut output = Vec::new();
 
     for (index, pair) in pairs.into_iter().enumerate() {
+        ctx.charge_entities(1, "admit CATIA outer record")?;
         output.push(CatiaZeroEntityOrientedUsePair {
             id: format!("catia:zero-entity:oriented-use-pair#{index}"),
             header_byte_offset: u64_from_index(pair.header_pos),
@@ -5667,10 +5697,11 @@ fn zero_entity_oriented_use_pairs(
             }),
         });
     }
-    output
+    Ok(output)
 }
 
 fn zero_entity_ownership_roots(
+    ctx: &DecodeContext<'_>,
     bytes: &[u8],
     framed: &[ZeroEntityRecord],
 ) -> Result<Vec<CatiaZeroEntityOwnershipRoot>, CodecError> {
@@ -5682,6 +5713,7 @@ fn zero_entity_ownership_roots(
     for (index, root) in roots.into_iter().enumerate() {
         let shell_record_ordinal = root.shell_record_ordinal()?;
         let body_record_ordinal = root.body_record_ordinal()?;
+        ctx.charge_entities(1, "admit CATIA outer record")?;
         output.push(CatiaZeroEntityOwnershipRoot {
             id: format!("catia:zero-entity:ownership-root#{index}"),
             face_roster_byte_offset: u64_from_index(root.face_roster_pos),
@@ -5697,10 +5729,11 @@ fn zero_entity_ownership_roots(
 }
 
 fn zero_entity_vertex_incidences(
+    ctx: &DecodeContext<'_>,
     bytes: &[u8],
     framed: &[ZeroEntityRecord],
     records: &[CatiaZeroEntityRecord],
-) -> Vec<CatiaZeroEntityVertexIncidence> {
+) -> Result<Vec<CatiaZeroEntityVertexIncidence>, CodecError> {
     let incidences =
         crate::families::zero_entity::records::zero_entity_vertex_incidences_from_records(
             bytes, framed,
@@ -5710,6 +5743,7 @@ fn zero_entity_vertex_incidences(
     for (index, record) in incidences.into_iter().enumerate() {
         let vertex_record =
             zero_entity_vertex_owner(records, record.record_ordinal).map(|owner| owner.id.clone());
+        ctx.charge_entities(1, "admit CATIA outer record")?;
         output.push(CatiaZeroEntityVertexIncidence {
             id: format!("catia:zero-entity:vertex-incidence#{index}"),
             byte_offset: u64_from_index(record.pos),
@@ -5719,15 +5753,19 @@ fn zero_entity_vertex_incidences(
             vertex_record,
         });
     }
-    output
+    Ok(output)
 }
 
-fn zero_entity_records(framed: &[ZeroEntityRecord]) -> Vec<CatiaZeroEntityRecord> {
+fn zero_entity_records(
+    ctx: &DecodeContext<'_>,
+    framed: &[ZeroEntityRecord],
+) -> Result<Vec<CatiaZeroEntityRecord>, CodecError> {
     let records =
         crate::families::zero_entity::records::zero_entity_record_inventory_from_records(framed);
     let mut output = Vec::new();
 
     for record in records {
+        ctx.charge_entities(1, "admit CATIA outer record")?;
         output.push(CatiaZeroEntityRecord {
             id: format!("catia:zero-entity:record#{}", record.record_ordinal),
             byte_offset: u64_from_index(record.pos),
@@ -5736,7 +5774,7 @@ fn zero_entity_records(framed: &[ZeroEntityRecord]) -> Vec<CatiaZeroEntityRecord
             record_ordinal: record.record_ordinal,
         });
     }
-    output
+    Ok(output)
 }
 
 impl CatiaNative {
@@ -5827,7 +5865,7 @@ impl CatiaNative {
             None => Vec::new(),
         };
         let parsed_finjpl = container::finjpl_segments(&container::BodyExtent::whole(bytes));
-        let storage_property_members = storage_property::parse(bytes, &parsed_finjpl)?;
+        let storage_property_members = storage_property::parse(ctx, bytes, &parsed_finjpl)?;
         let parsed_alias_rows = object_graph::surface_aliases(bytes, &parsed_finjpl);
         let mut finjpl_segments = Vec::new();
         for (index, segment) in parsed_finjpl.into_iter().enumerate() {
@@ -5843,6 +5881,7 @@ impl CatiaNative {
                 .end
                 .checked_sub(segment.range.start)
                 .ok_or_else(|| CodecError::malformed("FINJPL segment ends before it starts"))?;
+            ctx.charge_entities(1, "admit CATIA outer record")?;
             finjpl_segments.push(CatiaFinjplSegment {
                 id,
                 byte_offset: u64_from_index(segment.range.start),
@@ -5853,11 +5892,15 @@ impl CatiaNative {
                 data: (data).into(),
             });
         }
-        let mut alias_rows = parsed_alias_rows
-            .into_iter()
-            .map(CatiaAliasRow::from_source)
-            .collect::<Vec<_>>();
-        let legacy_entity_runs = legacy_entity_runs(legacy, |run| {
+        let mut alias_rows = admit_records(
+            ctx,
+            parsed_alias_rows
+                .into_iter()
+                .map(CatiaAliasRow::from_source)
+                .map(Ok),
+            "admit CATIA outer record",
+        )?;
+        let legacy_entity_runs = legacy_entity_runs(ctx, legacy, |run| {
             let declaration =
                 run.container(outer_directory.as_ref()?, &outer_container_declarations)?;
             Some(CatiaOuterContainerBinding::from_source(declaration))
@@ -5974,7 +6017,7 @@ impl CatiaNative {
                 &mut relation_dependencies,
             )?;
         }
-        let inline_fields = inline_field::derive(&object_graphs, &entity_records, &catalogs);
+        let inline_fields = inline_field::derive(ctx, &object_graphs, &entity_records, &catalogs)?;
         refusal.push_bounded(
             crate::nurbs::BoundedScanKind::RelationDependencies,
             relation_dependencies.bounded_relations,
@@ -6068,45 +6111,53 @@ impl CatiaNative {
             };
             let object_graph = graphs_by_end.get(&u64_from_index(block.pos)).copied();
             let value = CatiaValueBlock::from_parts(block, catalog, object_graph);
+            ctx.charge_entities(1, "admit CATIA native record")?;
             value_blocks.push(value);
         }
         refusal.push_value_block_catalogs_unread(blocks_without_catalog);
-        let preview_images = preview_views(bytes, outer_directory.as_ref());
-        let external_references = external_reference_views(&finjpl_segments);
-        let consolidated_circles = consolidated_circles(bytes, consolidated_records);
-        let consolidated_a5_charts = a5_chart::derive(bytes, consolidated_records)?;
+        let preview_images = preview_views(ctx, bytes, outer_directory.as_ref())?;
+        let external_references = external_reference_views(ctx, &finjpl_segments)?;
+        let consolidated_circles = consolidated_circles(ctx, bytes, consolidated_records)?;
+        let consolidated_a5_charts = a5_chart::derive(ctx, bytes, consolidated_records)?;
         let consolidated_class61_records = class61::records(bytes, consolidated_records)?;
         let consolidated_class5b5c_records =
-            consolidated_class5b5c_records(bytes, consolidated_records)?;
+            consolidated_class5b5c_records(ctx, bytes, consolidated_records)?;
         let consolidated_parameter_points =
-            consolidated_parameter_points(bytes, consolidated_records, refusal)?;
-        let consolidated_chamfers =
-            consolidated_chamfers(bytes, consolidated_records, &consolidated_parameter_points)?;
-        let object_chamfers = object_chamfers(bytes)?;
-        let consolidated_cones = consolidated_cones(bytes, consolidated_records);
-        let consolidated_cylinders = consolidated_cylinders(bytes, consolidated_records);
+            consolidated_parameter_points(ctx, bytes, consolidated_records, refusal)?;
+        let consolidated_chamfers = consolidated_chamfers(
+            ctx,
+            bytes,
+            consolidated_records,
+            &consolidated_parameter_points,
+        )?;
+        let object_chamfers = object_chamfers(ctx, bytes)?;
+        let consolidated_cones = consolidated_cones(ctx, bytes, consolidated_records)?;
+        let consolidated_cylinders = consolidated_cylinders(ctx, bytes, consolidated_records)?;
         let consolidated_class60_records = class60::records(bytes, consolidated_records)?;
-        let consolidated_line_profiles = consolidated_line_profiles(bytes, consolidated_records);
+        let consolidated_line_profiles =
+            consolidated_line_profiles(ctx, bytes, consolidated_records)?;
         let compact_endpoints =
             crate::families::consolidated::records::consolidated_compact_edge_endpoints_from_records(
                 bytes,
                 consolidated_records,
             );
         let mut consolidated_owner_packets =
-            consolidated_owner_packets(bytes, consolidated_records, &compact_endpoints)?;
+            consolidated_owner_packets(ctx, bytes, consolidated_records, &compact_endpoints)?;
         resolve_owner_chart_support_aliases(&mut consolidated_owner_packets, &alias_rows);
-        let consolidated_pcurves = consolidated_pcurves(bytes, consolidated_records);
-        let consolidated_plane_carriers = consolidated_plane_carriers(bytes, consolidated_records)?;
+        let consolidated_pcurves = consolidated_pcurves(ctx, bytes, consolidated_records)?;
+        let consolidated_plane_carriers =
+            consolidated_plane_carriers(ctx, bytes, consolidated_records)?;
         let consolidated_reference_lists =
-            consolidated_reference_lists(bytes, consolidated_records);
+            consolidated_reference_lists(ctx, bytes, consolidated_records)?;
         let consolidated_revolutions =
-            consolidated_revolutions(bytes, consolidated_records, &consolidated_circles);
+            consolidated_revolutions(ctx, bytes, consolidated_records, &consolidated_circles)?;
         let consolidated_rolling_ball_constructions =
-            consolidated_rolling_ball_constructions(bytes, consolidated_records);
-        let consolidated_spheres = consolidated_spheres(bytes, consolidated_records);
-        let consolidated_tori = consolidated_tori(bytes, consolidated_records);
-        let consolidated_domain_relations = domain_relation::derive(bytes, consolidated_records)?;
-        let consolidated_a_class25_maps = a_class25_map::derive(bytes, consolidated_records)?;
+            consolidated_rolling_ball_constructions(ctx, bytes, consolidated_records)?;
+        let consolidated_spheres = consolidated_spheres(ctx, bytes, consolidated_records)?;
+        let consolidated_tori = consolidated_tori(ctx, bytes, consolidated_records)?;
+        let consolidated_domain_relations =
+            domain_relation::derive(ctx, bytes, consolidated_records)?;
+        let consolidated_a_class25_maps = a_class25_map::derive(ctx, bytes, consolidated_records)?;
         let zero_entity_range = container::outer_preamble_range(bytes).unwrap_or_else(|| {
             if bytes.starts_with(container::OUTER_MAGIC) {
                 0..0
@@ -6119,12 +6170,13 @@ impl CatiaNative {
                 bytes,
                 zero_entity_range,
             );
-        let zero_entity_records = zero_entity_records(&framed_zero_entity_records);
-        let zero_entity_edge_strides = zero_entity_edge_strides(bytes, &framed_zero_entity_records);
+        let zero_entity_records = zero_entity_records(ctx, &framed_zero_entity_records)?;
+        let zero_entity_edge_strides =
+            zero_entity_edge_strides(ctx, bytes, &framed_zero_entity_records)?;
         let zero_entity_oriented_use_pairs =
-            zero_entity_oriented_use_pairs(bytes, &framed_zero_entity_records);
+            zero_entity_oriented_use_pairs(ctx, bytes, &framed_zero_entity_records)?;
         let zero_entity_ownership_roots =
-            zero_entity_ownership_roots(bytes, &framed_zero_entity_records)?;
+            zero_entity_ownership_roots(ctx, bytes, &framed_zero_entity_records)?;
         let parsed_zero_entity_support_runs =
             crate::families::zero_entity::records::zero_entity_support_runs_from_records(
                 ctx,
@@ -6133,6 +6185,7 @@ impl CatiaNative {
                 refusal,
             )?;
         let zero_entity_allocation_edges = zero_entity_allocation::derive(
+            ctx,
             crate::families::zero_entity::allocation::parse(
                 bytes,
                 &framed_zero_entity_records,
@@ -6141,10 +6194,15 @@ impl CatiaNative {
             &zero_entity_records,
         )?;
         let zero_entity_support_runs =
-            zero_entity_support_runs(parsed_zero_entity_support_runs, &zero_entity_records);
-        let zero_entity_vertex_incidences =
-            zero_entity_vertex_incidences(bytes, &framed_zero_entity_records, &zero_entity_records);
+            zero_entity_support_runs(ctx, parsed_zero_entity_support_runs, &zero_entity_records)?;
+        let zero_entity_vertex_incidences = zero_entity_vertex_incidences(
+            ctx,
+            bytes,
+            &framed_zero_entity_records,
+            &zero_entity_records,
+        )?;
         let consolidated_edge_nodes = consolidated_edge_nodes(
+            ctx,
             bytes,
             consolidated_records,
             &compact_endpoints,
@@ -6160,7 +6218,7 @@ impl CatiaNative {
             refusal,
         )?;
         let consolidated_vertex_identities =
-            consolidated_vertex_identities(&consolidated_edge_nodes);
+            consolidated_vertex_identities(ctx, &consolidated_edge_nodes)?;
         let e5_curve_supports = e5_curve_support::derive(ctx, bytes)?;
         let e5_edges = e5_edge::derive(ctx, bytes)?;
         let e5_nurbs_limit_programs = e5_nurbs_limits::derive(ctx, bytes)?;
@@ -6169,55 +6227,6 @@ impl CatiaNative {
             four_reference_edge::derive(ctx, bytes, consolidated_records)?;
         let consolidated_rolling_ball_continuations =
             rolling_ball_continuation::derive(ctx, bytes, consolidated_records)?;
-        admit_tables(
-            ctx,
-            &[
-                consolidated_a5_charts.len(),
-                consolidated_a_class25_maps.len(),
-                consolidated_chamfers.len(),
-                consolidated_circles.len(),
-                consolidated_class5b5c_records.len(),
-                consolidated_class60_records.len(),
-                consolidated_class61_records.len(),
-                consolidated_cones.len(),
-                consolidated_cylinders.len(),
-                consolidated_domain_relations.len(),
-                consolidated_edge_nodes.len(),
-                consolidated_edge_runs.len(),
-                consolidated_four_reference_edges.len(),
-                consolidated_line_profiles.len(),
-                consolidated_owner_packets.len(),
-                consolidated_parameter_points.len(),
-                consolidated_pcurves.len(),
-                consolidated_plane_carriers.len(),
-                consolidated_reference_lists.len(),
-                consolidated_revolutions.len(),
-                consolidated_rolling_ball_constructions.len(),
-                consolidated_rolling_ball_continuations.len(),
-                consolidated_spheres.len(),
-                consolidated_tori.len(),
-                consolidated_vertex_identities.len(),
-                object_chamfers.len(),
-            ],
-            "admit CATIA consolidated record",
-        )?;
-        admit_tables(
-            ctx,
-            &[
-                alias_rows.len(),
-                external_references.len(),
-                finjpl_segments.len(),
-                preview_images.len(),
-                zero_entity_allocation_edges.len(),
-                zero_entity_edge_strides.len(),
-                zero_entity_oriented_use_pairs.len(),
-                zero_entity_ownership_roots.len(),
-                zero_entity_records.len(),
-                zero_entity_support_runs.len(),
-                zero_entity_vertex_incidences.len(),
-            ],
-            "admit CATIA outer record",
-        )?;
         Ok(Self {
             sampled_parameter_maps: Vec::new(),
             alias_rows,

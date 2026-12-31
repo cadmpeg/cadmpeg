@@ -134,6 +134,7 @@ pub(super) fn derive(
                                 payload: (payload).to_vec().into(),
                                 data: map,
                             };
+                            ctx.charge_entities(1, "admit CATIA native record")?;
                             output.push(record);
                         }
                     }

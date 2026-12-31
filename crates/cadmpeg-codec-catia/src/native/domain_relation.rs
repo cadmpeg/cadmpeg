@@ -177,6 +177,7 @@ fn class25_adjacent_uses(
 }
 
 pub(super) fn derive(
+    ctx: &DecodeContext<'_>,
     bytes: &[u8],
     records: &[ConsolidatedRecord],
 ) -> Result<Vec<CatiaConsolidatedDomainRelation>, CodecError> {
@@ -217,6 +218,7 @@ pub(super) fn derive(
             adjacent_uses,
             definition,
         };
+        ctx.charge_entities(1, "admit CATIA consolidated record")?;
         relations.push(relation);
     }
     Ok(relations)

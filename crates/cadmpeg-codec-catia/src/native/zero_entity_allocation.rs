@@ -44,6 +44,7 @@ fn record_id(records: &[CatiaZeroEntityRecord], ordinal: u32) -> Result<String, 
 }
 
 pub(crate) fn derive(
+    ctx: &DecodeContext<'_>,
     topology: Option<AllocationTopology>,
     records: &[CatiaZeroEntityRecord],
 ) -> Result<Vec<CatiaZeroEntityAllocationEdge>, CodecError> {
@@ -62,6 +63,7 @@ pub(crate) fn derive(
             })
         });
         let uses = [first?, second?];
+        ctx.charge_entities(1, "admit CATIA outer record")?;
         output.push(CatiaZeroEntityAllocationEdge {
             id: format!("catia:zero-entity:allocation-edge#{}", edge.record_ordinal),
             edge_record: record_id(records, edge.record_ordinal)?,

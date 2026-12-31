@@ -486,8 +486,10 @@ fn duplicate_entity_ids_leave_storage_and_payload_references_unresolved() {
     let graph = graphs.pop().expect("one object graph");
     let duplicate_id = entity_records[2].entity_id;
     entity_records[1].entity_id = duplicate_id;
-    let (projected, _) =
-        crate::native::projection::native_object_graph(graph, entity_records, None, None);
+    let (projected, _) = crate::test_support::with_service_context(|ctx| {
+        crate::native::projection::native_object_graph(ctx, graph, entity_records, None, None)
+    })
+    .expect("native graph");
     let source = &projected.records[0];
     assert_eq!(
         source.storage.as_ref().and_then(|s| s.record.as_deref()),

@@ -30,6 +30,7 @@ use super::{
 };
 
 pub(crate) fn consolidated_owner_packets(
+    ctx: &DecodeContext<'_>,
     bytes: &[u8],
     records: &[ConsolidatedRecord],
     compact_endpoints: &[ConsolidatedCompactEdgeEndpoints],
@@ -227,6 +228,7 @@ pub(crate) fn consolidated_owner_packets(
                 super::owner_frames::face_node(bytes, record, node)
             })
             .transpose()?;
+        ctx.charge_entities(1, "admit CATIA consolidated record")?;
         output.push(CatiaConsolidatedOwnerPacket {
             id: format!("catia:consolidated:owner-packet#{pos:010}"),
             source_offset: u64_from_index(record.source_range().start),
@@ -327,6 +329,7 @@ pub(crate) fn consolidated_edge_runs(
                 .and_then(|resolved| resolved.endpoint_loci.as_ref())
                 .map(|points| points.map(|point| point_coordinates(&point))),
         };
+        ctx.charge_entities(1, "admit CATIA consolidated record")?;
         output.push(value);
     }
     refusal.push_edge_runs_unread(unread);
@@ -334,6 +337,7 @@ pub(crate) fn consolidated_edge_runs(
 }
 
 pub(crate) fn consolidated_edge_nodes(
+    ctx: &DecodeContext<'_>,
     bytes: &[u8],
     records: &[ConsolidatedRecord],
     bindings: &[ConsolidatedCompactEdgeEndpoints],
@@ -427,6 +431,7 @@ pub(crate) fn consolidated_edge_nodes(
             Some((uses, definition)) => (Some(uses), definition),
             None => (None, None),
         };
+        ctx.charge_entities(1, "admit CATIA consolidated record")?;
         output.push(CatiaConsolidatedEdgeNode {
             id: format!("catia:consolidated:edge-node#{index:01}"),
             byte_offset: u64_from_index(node.pos),
@@ -596,10 +601,11 @@ pub(crate) fn containing_finjpl_segment(
 }
 
 pub(crate) fn preview_views(
+    ctx: &DecodeContext<'_>,
     data: &[u8],
     outer: Option<&container::InnerDir>,
-) -> Vec<CatiaPreviewImage> {
-    container::preview_image_in_outer(data, outer)
+) -> Result<Vec<CatiaPreviewImage>, CodecError> {
+    let views = container::preview_image_in_outer(data, outer)
         .map(|preview| CatiaPreviewImage {
             id: "catia:outer:preview#0".to_owned(),
             byte_offset: preview.file_offset,
@@ -609,12 +615,14 @@ pub(crate) fn preview_views(
             components: preview.components,
         })
         .into_iter()
-        .collect()
+        .map(Ok);
+    super::admit_records(ctx, views, "admit CATIA outer record")
 }
 
 pub(crate) fn external_reference_views(
+    ctx: &DecodeContext<'_>,
     segments: &[CatiaFinjplSegment],
-) -> Vec<CatiaExternalReference> {
+) -> Result<Vec<CatiaExternalReference>, CodecError> {
     let mut views = Vec::new();
     for segment in segments {
         for reference in container::external_references(&segment.data) {
@@ -626,6 +634,7 @@ pub(crate) fn external_reference_views(
             };
             let id = format!("catia:outer:external-reference#{}", views.len());
             let segment_id = segment.id.clone();
+            ctx.charge_entities(1, "admit CATIA outer record")?;
             views.push(CatiaExternalReference {
                 id,
                 byte_offset,
@@ -634,7 +643,7 @@ pub(crate) fn external_reference_views(
             });
         }
     }
-    views
+    Ok(views)
 }
 
 pub(crate) fn resolve_alias_surface_tags(rows: &mut [CatiaAliasRow]) {
@@ -834,11 +843,13 @@ impl CatiaCatalog {
 }
 
 pub(crate) fn native_object_graph(
+    ctx: &DecodeContext<'_>,
     graph: object_graph::ObjectGraph,
     entity_records: Vec<entity_table::EntityRecord>,
     finjpl_segment: Option<String>,
     outer_container: Option<CatiaOuterContainerBinding>,
-) -> (CatiaObjectGraph, Vec<CatiaEntityRecord>) {
+) -> Result<(CatiaObjectGraph, Vec<CatiaEntityRecord>), CodecError> {
+    ctx.charge_entities(1, "admit CATIA native record")?;
     let id = format!("catia:outer:object-graph#{:010}", graph.pos);
     let mut records = Vec::new();
     for (ordinal, record) in graph.records.into_iter().enumerate() {
@@ -872,6 +883,7 @@ pub(crate) fn native_object_graph(
             payload: record.payload().clone(),
             references: Vec::new(),
         };
+        ctx.charge_entities(1, "admit CATIA native record")?;
         records.push(row);
     }
     for record in &mut records {
@@ -942,7 +954,7 @@ pub(crate) fn native_object_graph(
         };
         entities.push(row);
     }
-    (
+    Ok((
         CatiaObjectGraph {
             id,
             byte_offset: u64_from_index(graph.pos),
@@ -955,7 +967,7 @@ pub(crate) fn native_object_graph(
             records,
         },
         entities,
-    )
+    ))
 }
 
 impl CatiaOuterContainerBinding {

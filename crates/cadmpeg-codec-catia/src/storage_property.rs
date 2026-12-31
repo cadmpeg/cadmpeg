@@ -147,6 +147,7 @@ pub(crate) fn is_member(data: &[u8], marker: usize, segments: &[FinjplSegment]) 
 }
 
 pub(crate) fn parse(
+    ctx: &DecodeContext<'_>,
     data: &[u8],
     segments: &[FinjplSegment],
 ) -> Result<Vec<CatiaStoragePropertyMember>, CodecError> {
@@ -213,6 +214,7 @@ pub(crate) fn parse(
                 .transpose()?;
             let id = format!("catia:outer:storage-member#{marker:010}");
             let segment_id = format!("catia:outer:finjpl#{index}");
+            ctx.charge_entities(1, "admit CATIA native record")?;
             members.push(CatiaStoragePropertyMember {
                 id,
                 byte_offset: u64_from_index(marker),

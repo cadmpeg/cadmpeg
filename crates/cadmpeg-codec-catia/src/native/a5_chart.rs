@@ -133,6 +133,7 @@ impl TryFrom<ChartBoundaryWire> for CatiaConsolidatedA5Chart {
 }
 
 pub(super) fn derive(
+    ctx: &DecodeContext<'_>,
     bytes: &[u8],
     records: &[ConsolidatedRecord],
 ) -> Result<Vec<CatiaConsolidatedA5Chart>, CodecError> {
@@ -196,6 +197,7 @@ pub(super) fn derive(
             carrier_source_len: u64_from_index(carrier.source_range().len()),
             sides,
         };
+        ctx.charge_entities(1, "admit CATIA consolidated record")?;
         result.push(CatiaConsolidatedA5Chart::try_from(wire).map_err(CodecError::malformed)?);
     }
     Ok(result)
