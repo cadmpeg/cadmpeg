@@ -15,6 +15,7 @@
 //! length comes from [`FixedLayout::chart`].
 
 use crate::precision::MM_PER_METRE;
+use crate::records::instance::HVEC_BYTES;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::bytes::find_iter;
@@ -124,7 +125,7 @@ impl ChartPointLayout {
     pub const fn row_width(self) -> usize {
         match self {
             Self::Xyz3 => 24,
-            Self::Ext11 => 88,
+            Self::Ext11 => HVEC_BYTES,
         }
     }
 }

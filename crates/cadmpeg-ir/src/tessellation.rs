@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Source tessellation retained alongside exact boundary representation.
 
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
+
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
@@ -313,10 +316,12 @@ pub fn fan_indices<T: Copy>(corners: impl IntoIterator<Item = T>) -> impl Iterat
 }
 
 /// The rows of a vertex table that a cut mesh names, each with its number in
-/// the cut table.
+/// the cut table. It holds the used rows only, so its cost does not grow with
+/// the table.
 #[derive(Debug, Clone, Default)]
 pub struct UsedVertices {
-    numbers: Vec<Option<u32>>,
+    table_rows: usize,
+    numbers: BTreeMap<usize, u32>,
     rows: Vec<usize>,
 }
 
@@ -325,9 +330,10 @@ impl UsedVertices {
     /// the rows in the order of first use.
     #[must_use]
     pub fn new(table_rows: usize) -> Self {
-        let mut used = Self::default();
-        used.reset(table_rows);
-        used
+        Self {
+            table_rows,
+            ..Self::default()
+        }
     }
 
     /// The rows that `corners` name, numbered in table order. `None` when a
@@ -337,41 +343,47 @@ impl UsedVertices {
         table_rows: usize,
         corners: impl IntoIterator<Item = usize>,
     ) -> Option<Self> {
-        let mut used = Self::new(table_rows);
+        let mut named = BTreeSet::new();
         for corner in corners {
-            *used.numbers.get_mut(corner)? = Some(0);
-        }
-        for (row, number) in used.numbers.iter_mut().enumerate() {
-            if number.is_some() {
-                *number = Some(u32::try_from(used.rows.len()).ok()?);
-                used.rows.push(row);
+            if corner >= table_rows {
+                return None;
             }
+            named.insert(corner);
+        }
+        let mut used = Self::new(table_rows);
+        for row in named {
+            used.number(row)?;
         }
         Some(used)
     }
 
     /// Start again with a table of `table_rows` rows.
     pub fn reset(&mut self, table_rows: usize) {
+        self.table_rows = table_rows;
         self.numbers.clear();
-        self.numbers.resize(table_rows, None);
         self.rows.clear();
     }
 
     /// The number of `row`; the first use gives it the next one. `None` when
     /// the row is outside the table or no `u32` can number it.
     pub fn number(&mut self, row: usize) -> Option<u32> {
-        let number = self.numbers.get_mut(row)?;
-        if number.is_none() {
-            *number = Some(u32::try_from(self.rows.len()).ok()?);
-            self.rows.push(row);
+        if row >= self.table_rows {
+            return None;
         }
-        *number
+        match self.numbers.entry(row) {
+            Entry::Occupied(known) => Some(*known.get()),
+            Entry::Vacant(first) => {
+                let number = u32::try_from(self.rows.len()).ok()?;
+                self.rows.push(row);
+                Some(*first.insert(number))
+            }
+        }
     }
 
     /// The number of `row`, if the row is used.
     #[must_use]
     pub fn get(&self, row: usize) -> Option<u32> {
-        *self.numbers.get(row)?
+        self.numbers.get(&row).copied()
     }
 
     /// The corners of one triangle in the cut table.

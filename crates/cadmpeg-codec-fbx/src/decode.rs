@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::tessellation::fan_indices;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::container::{ContainerEntry, ContainerRole, EntryStorage, VerbatimLabel};
@@ -1610,15 +1611,14 @@ fn triangulate_polygon_vertex_indices(
             if ring_invalid || ring.len() < 3 {
                 bump_inventory(&mut invalid_polys, 1, &mut capped);
             } else {
-                let (v0, c0) = ring[0];
-                for pair in ring[1..].windows(2) {
+                for [(v0, c0), (v1, c1), (v2, c2)] in fan_indices(ring.iter().copied()) {
                     if faces.len() >= MAX_TRIANGLES_PER_MESH {
                         capped = true;
                         break;
                     }
                     faces.push(TriangulatedFace {
-                        vertices: [v0, pair[0].0, pair[1].0],
-                        corners: [c0, pair[0].1, pair[1].1],
+                        vertices: [v0, v1, v2],
+                        corners: [c0, c1, c2],
                         polygon: poly_idx,
                     });
                 }

@@ -9,6 +9,7 @@ use super::SolvedSurfaceGeometry;
 use crate::geometry::nurbs::nurbs_domain_knots;
 use crate::math::period::{nearest_lift, whole_periods};
 use crate::math::Point2;
+use crate::scalar::is_full_turn;
 
 impl NurbsSurface {
     /// The knot domain of each parameter that the surface states as periodic.
@@ -267,7 +268,7 @@ pub fn sphere_pole_cap(
     slack: f64,
 ) -> Option<[f64; 2]> {
     let [u, v] = travel;
-    if (u.abs() - TAU).abs() > slack || v.abs() > slack {
+    if !is_full_turn(u, slack) || v.abs() > slack {
         return None;
     }
     let pole = if (u > 0.0) == same_sense {

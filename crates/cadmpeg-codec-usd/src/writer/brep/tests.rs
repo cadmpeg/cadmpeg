@@ -79,6 +79,34 @@ fn placed_cylinder_mesh_options_include_cylinder_radius() {
     assert_radius_reaches_the_chord(SolvedSurfaceGeometry::Transformed(placed));
 }
 
+#[test]
+fn placed_cone_mesh_options_include_the_radius_at_the_face() {
+    use cadmpeg_ir::geometry::analytic::ConeSurface;
+    use cadmpeg_ir::geometry::{PlacedSurface, SolvedSurfaceGeometry};
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    // The apex lies 1000 below the face after the placement, so only the
+    // heights of the face give the cone its width.
+    let cone = ConeSurface::try_new(
+        Point3::new(0.0, 0.0, -500.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        0.0,
+        1.0,
+        std::f64::consts::FRAC_PI_4,
+    )
+    .unwrap();
+    let placement = cadmpeg_ir::transform::Transform::affine([
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, -500.0],
+    ])
+    .unwrap();
+    let placed =
+        PlacedSurface::try_new(Box::new(SolvedSurfaceGeometry::Cone(cone)), placement).unwrap();
+    assert_radius_reaches_the_chord(SolvedSurfaceGeometry::Transformed(placed));
+}
+
 /// A cylinder of radius 1000.
 fn wide_cylinder() -> cadmpeg_ir::geometry::SolvedSurfaceGeometry {
     use cadmpeg_ir::geometry::analytic::CylinderSurface;

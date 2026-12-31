@@ -2015,28 +2015,20 @@ fn retain_standard_population_model(ir: &mut CadIr, extra_retained: &HashSet<Str
     );
 }
 
-fn merge_population_losses(
-    merged: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-    losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+/// The form of a loss of one later population in the merged decode: `None` for
+/// a loss of the whole file, which the first population states.
+pub(in crate::families::standard) fn population_loss(
+    mut loss: cadmpeg_ir::report::loss::LossNote,
     scope: &str,
-    renamed: impl Fn(&str) -> String,
-) -> Result<(), CodecError> {
-    for mut loss in losses {
-        if cadmpeg_ir::unknown::part::gives_up(&loss.code)
-            || cadmpeg_ir::unknown::part::needs(&loss).is_some()
-        {
-            cadmpeg_ir::unknown::part::rescope_give_up(&mut loss, |id| Ok(renamed(id)))?;
-        } else if STANDARD_FILE_LOSSES
-            .iter()
-            .any(|code| loss.code == code.kind())
-        {
-            continue;
-        } else {
-            loss.message = format!("{scope}: {}", loss.message);
-        }
-        merged.push(loss);
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    if STANDARD_FILE_LOSSES
+        .iter()
+        .any(|code| loss.code == code.kind())
+    {
+        return None;
     }
-    Ok(())
+    loss.message = format!("{scope}: {}", loss.message);
+    Some(loss)
 }
 
 fn rescope_standard_id(text: &str, scope: &str) -> String {
@@ -2123,20 +2115,19 @@ fn merge_standard_population_outputs(
             )]);
             continue;
         };
-        if let Err(error) = mapped.and_then(|()| merged.annotations.append(output.annotations)) {
+        let joined = match mapped {
+            Ok(()) => crate::families::join(ctx, merged, &mut output, &renamed, |loss| {
+                population_loss(loss, &scope)
+            })?,
+            Err(error) => Err(error),
+        };
+        if let Err(error) = joined {
             refusal.push_annotation_collision(&error);
             refusal.extend([CatiaLossCode::TopologyFbbRowsWithheld.note(
                 "A standard population hit an annotation collision during merge and was withheld while other decoded populations were retained.",
             )]);
             continue;
         }
-        merged.ir.geometry.append(output.ir.geometry);
-        merged.ir.model.append(output.ir.model);
-        merged.admitted_model_entities = merged
-            .admitted_model_entities
-            .checked_add(output.admitted_model_entities)
-            .ok_or_else(|| CodecError::malformed("admitted model entity count overflows usize"))?;
-        merged.face_families.extend(output.face_families);
         attached_topology_count = attached_topology_count
             .checked_add(
                 output
@@ -2166,16 +2157,6 @@ fn merge_standard_population_outputs(
                 cadmpeg_core::decode::DecodeDepth::Design,
                 true,
             );
-        }
-        merge_population_losses(
-            &mut merged.report.losses,
-            output.report.losses,
-            &scope,
-            renamed,
-        )?;
-        for mut part in output.given_up {
-            part.rename_released(ctx, renamed)?;
-            merged.given_up.push(part);
         }
         shared_provenance_index = next_shared_index;
     }

@@ -70,7 +70,7 @@ mod physx;
 
 use physics::chain::Chains;
 
-const MILLIMETRES_PER_METRE: f64 = 1000.0;
+const MILLIMETRES_PER_METRE: f64 = cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get();
 /// `metersPerUnit` when a layer does not state it (spec §10.1).
 const DEFAULT_METERS_PER_UNIT: f64 = 0.01;
 const RETAIN_NAME: &str = "usd_prim_name";

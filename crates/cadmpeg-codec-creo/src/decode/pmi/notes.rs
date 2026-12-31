@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Note and symbol annotations joined through their typed owners.
 
+use cadmpeg_core::decode::insert_unique;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -205,18 +206,12 @@ pub(super) fn transfer(
     for (section, table) in &tables {
         for element in table.iter().flatten() {
             let owner = (element.owner, element.owner_type);
-            elements
-                .entry(owner)
-                .and_modify(|held| *held = None)
-                .or_insert(Some((*section, *element)));
+            insert_unique(&mut elements, owner, (*section, *element));
             if matches!(element.annotation_type, Some(0x44 | 0x4c)) {
                 owners.insert(owner);
             }
             if let (Some(0x44), Some(slot)) = (element.annotation_type, element.annotation) {
-                note_owners
-                    .entry(slot)
-                    .and_modify(|held| *held = None)
-                    .or_insert(Some(owner));
+                insert_unique(&mut note_owners, slot, owner);
             }
         }
     }

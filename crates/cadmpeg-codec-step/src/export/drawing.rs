@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Drawing sets, sheets and views.
 
+use cadmpeg_core::collections::insert_consistent_option;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_check::validate::PmiContexts;
@@ -219,14 +220,7 @@ impl<'a> Plan<'a> {
     }
 
     fn frame(&mut self, id: &'a str, frame: Option<Frame<'a>>) {
-        self.frames
-            .entry(id)
-            .and_modify(|known| {
-                if *known != frame {
-                    *known = None;
-                }
-            })
-            .or_insert(frame);
+        insert_consistent_option(&mut self.frames, id, frame);
     }
 
     fn flatten(

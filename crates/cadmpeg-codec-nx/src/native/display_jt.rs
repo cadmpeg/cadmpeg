@@ -4294,7 +4294,7 @@ fn resolve_display_jt_node_paths(
     Ok(Some(results))
 }
 
-const MM_PER_METRE: f64 = 1000.0;
+const MM_PER_METRE: f64 = cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get();
 
 fn jt_point([x, y, z]: [FiniteBinary32; 3]) -> Option<FinitePoint3> {
     let millimetres = |metres: FiniteBinary32| f64::from(metres.get()) * MM_PER_METRE;

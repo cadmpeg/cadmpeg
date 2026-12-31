@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::decode::insert_unique;
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -344,10 +345,7 @@ pub(crate) fn legacy_part(
         if shape.record.is_some() {
             if let Some(&anchor) = sources.get(&shape.id) {
                 if !has_record(anchor) {
-                    owners
-                        .entry(anchor)
-                        .and_modify(|owner| *owner = None)
-                        .or_insert(Some(shape.id));
+                    insert_unique(&mut owners, anchor, shape.id);
                 }
             }
         }

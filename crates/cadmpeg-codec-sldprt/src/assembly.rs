@@ -19,6 +19,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::collections::insert_consistent;
+use cadmpeg_core::decode::insert_unique;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth, Product};
@@ -334,10 +335,7 @@ fn type_mirrors(
             continue;
         }
         if let Some(name) = feature.name.clone() {
-            features
-                .entry(name)
-                .and_modify(|feature| *feature = None)
-                .or_insert(Some(feature));
+            insert_unique(&mut features, name, feature);
         }
     }
     let mut names = BTreeMap::<Option<String>, usize>::new();

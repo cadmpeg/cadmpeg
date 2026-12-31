@@ -6,6 +6,7 @@ type HashMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::identity_hash::
 type HashSet<T> = std::collections::HashSet<T, cadmpeg_ir::identity_hash::FastBuildHasher>;
 
 use super::super::evaluate::finite;
+use cadmpeg_core::collections::insert_consistent_option;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::decode;
@@ -3558,12 +3559,7 @@ fn coedge_pcurves_on_caches(
             .and_then(|index| eval_results.get(index))
             .cloned()
             .flatten();
-        let outcome = outcomes
-            .entry(pcurve_id)
-            .or_insert_with(|| restated.clone());
-        if *outcome != restated {
-            *outcome = None;
-        }
+        insert_consistent_option(&mut outcomes, pcurve_id, restated);
     }
     Ok(CoedgePcurveMoves {
         coedges,

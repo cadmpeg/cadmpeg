@@ -2,6 +2,7 @@
 //! Geometric targets selected by typed tolerance placements.
 
 use cadmpeg_core::collections::insert_consistent;
+use cadmpeg_core::decode::insert_unique;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -140,10 +141,7 @@ pub(super) fn tolerance_targets(
         }
         let mut owner_by_slot = BTreeMap::new();
         for (owner, slot) in matching() {
-            owner_by_slot
-                .entry(slot)
-                .and_modify(|held| *held = None)
-                .or_insert(Some(owner));
+            insert_unique(&mut owner_by_slot, slot, owner);
         }
         resolve_stacked(&owner_by_slot, &stacked, &mut targets);
     }

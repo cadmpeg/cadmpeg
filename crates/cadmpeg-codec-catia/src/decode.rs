@@ -113,32 +113,12 @@ fn merge_standard_with_wire(
         Ok(target)
     })?
     .map_err(CodecError::malformed)?;
-    for loss in &mut fallback.report.losses {
-        cadmpeg_ir::unknown::part::rescope_give_up(loss, |id| {
-            Ok(ids.get(id).map_or_else(|| id.to_owned(), String::clone))
-        })?;
-    }
-    standard.ir.geometry.append(fallback.ir.geometry);
-    standard.ir.model.append(fallback.ir.model);
-    standard
-        .annotations
-        .append(fallback.annotations)
+    let renamed = |id: &str| ids.get(id).cloned().unwrap_or_else(|| id.to_owned());
+    families::join(ctx, &mut standard, &mut fallback, &renamed, Some)?
         .map_err(CodecError::malformed)?;
-    standard.report.losses.extend(fallback.report.losses);
     standard.report.notes.extend(fallback.report.notes);
-
     standard.report.transfer = fallback.report.transfer;
     standard.unknowns.extend(fallback.unknowns);
-    for mut part in fallback.given_up {
-        part.rename_released(ctx, |id| {
-            ids.get(id).cloned().unwrap_or_else(|| id.to_owned())
-        })?;
-        standard.given_up.push(part);
-    }
-    standard.admitted_model_entities = standard
-        .admitted_model_entities
-        .checked_add(fallback.admitted_model_entities)
-        .ok_or_else(|| CodecError::malformed("admitted model entity count overflow"))?;
     if vertices > 0 || points > 0 {
         standard.report.losses.push(
             CatiaLossCode::TopologyStandardPointsUnlinked

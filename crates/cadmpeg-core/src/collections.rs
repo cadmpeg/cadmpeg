@@ -11,18 +11,26 @@ use crate::decode::UniqueTable;
 /// Keeps `value` for `key` while each insert for the key states an equal
 /// option. Any differing value (including `None` against `Some`, or `Some`
 /// against `None`) leaves the key with `None`.
-pub fn insert_consistent_option<K: Eq + Hash, V: PartialEq, S: BuildHasher>(
-    map: &mut HashMap<K, Option<V>, S>,
+pub fn insert_consistent_option<K, V: PartialEq>(
+    table: &mut impl UniqueTable<K, V>,
     key: K,
     value: Option<V>,
 ) {
-    map.entry(key)
-        .and_modify(|held| {
-            if *held != value {
-                *held = None;
-            }
-        })
-        .or_insert(value);
+    insert_agreeing_option(table, key, value, PartialEq::eq);
+}
+
+/// [`insert_agreeing`] of a value that a source can leave unstated. An
+/// unstated value agrees with none, so it leaves the key with `None`.
+pub fn insert_agreeing_option<K, V>(
+    table: &mut impl UniqueTable<K, V>,
+    key: K,
+    value: Option<V>,
+    agrees: impl FnOnce(&V, &V) -> bool,
+) {
+    match value {
+        Some(value) => insert_agreeing(table, key, value, agrees),
+        None => table.insert_unique_with(key, || None),
+    }
 }
 
 /// Keeps the first value of `key` while each later value agrees with it. A

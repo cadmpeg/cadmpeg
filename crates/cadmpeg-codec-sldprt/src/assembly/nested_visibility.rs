@@ -7,6 +7,7 @@
 //! decoded assembly makes for a component further down.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::decode::insert_unique;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -573,10 +574,7 @@ impl<'a> Instances<'a> {
             if let (Some(owner), Some(name)) =
                 (owners.get(occurrence.id.as_str()), &occurrence.name)
             {
-                named
-                    .entry((*owner, name.as_str()))
-                    .and_modify(|index| *index = None)
-                    .or_insert(Some(index));
+                insert_unique(&mut named, (*owner, name.as_str()), index);
             }
         }
         Self {

@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::stored::NATIVE_TO_IR;
 use std::collections::{BTreeSet, HashSet};
 use std::f64::consts::TAU;
 
@@ -98,12 +99,12 @@ fn fills(
         }) else {
             return false;
         };
-        if (origin + f64::midpoint(low, high) - 1000.0 * center).abs() > EPS_BOX_MM {
+        if (origin + f64::midpoint(low, high) - NATIVE_TO_IR * center).abs() > EPS_BOX_MM {
             return false;
         }
         diagonal += (high - low).powi(2);
     }
-    (diagonal.sqrt() - 1000.0 * around.diagonal).abs() <= EPS_BOX_MM
+    (diagonal.sqrt() - NATIVE_TO_IR * around.diagonal).abs() <= EPS_BOX_MM
 }
 
 /// The least and the greatest coordinate of `run` along `direction`.

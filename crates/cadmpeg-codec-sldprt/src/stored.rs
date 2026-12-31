@@ -6,7 +6,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FinitePoint3;
 
 /// The millimetres in a stored metre.
-pub(crate) const NATIVE_TO_IR: f64 = 1000.0;
+pub(crate) const NATIVE_TO_IR: f64 = cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get();
 /// The factor from the millimetres of the model to stored metres.
 pub(crate) const IR_TO_NATIVE: f64 = 0.001;
 

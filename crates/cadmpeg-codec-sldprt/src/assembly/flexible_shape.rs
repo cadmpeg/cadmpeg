@@ -8,6 +8,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::collections::insert_consistent;
+use cadmpeg_core::decode::insert_unique;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{index_from_u32, DecodeContext, View, WorkBudget};
@@ -232,10 +233,7 @@ impl<'a> Sections<'a> {
                 continue;
             };
             if keys.contains(key) {
-                blocks
-                    .entry(*key)
-                    .and_modify(|first| *first = None)
-                    .or_insert(Some(at));
+                insert_unique(&mut blocks, *key, at);
             }
         }
         blocks

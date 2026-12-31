@@ -279,8 +279,10 @@ pub(crate) fn decode_revolved_area_solid_tapered(
             let dy = a[1] - b[1];
             dx * dx + dy * dy <= PROFILE_MATCH_SQ_2D
         });
-    let is_full_closed = signed_angle.abs() >= TAU - FULL_REVOLVE_TOL_RAD && profiles_equal;
-    let total_angle = if signed_angle.abs() >= TAU - FULL_REVOLVE_TOL_RAD {
+    // A stored angle past one turn closes too.
+    let is_full = signed_angle.abs() >= TAU - FULL_REVOLVE_TOL_RAD;
+    let is_full_closed = is_full && profiles_equal;
+    let total_angle = if is_full {
         if signed_angle >= 0.0 {
             TAU
         } else {

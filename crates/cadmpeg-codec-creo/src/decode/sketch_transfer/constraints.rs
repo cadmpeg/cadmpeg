@@ -2,6 +2,7 @@
 //! Section constraint reconciliation, incidence, and dimension emission.
 
 use crate::decode::sketch::axis::SectionAxis;
+use cadmpeg_core::collections::insert_consistent;
 
 use crate::decode::sketch::equations_scalar::SectionScalarVariable;
 use crate::feature::definitions::SolverSubtable;
@@ -646,14 +647,7 @@ fn section_equation_radius_dimension_parameters(
     for (equation, parameter, value) in admitted_radius_dimensions(definition, sketch)? {
         let candidate = (parameter, value);
         for variable in [equation.radius_variable, equation.scalar] {
-            if let Some(slot) = dimension_parameters.get_mut(&variable) {
-                if slot.as_ref() != Some(&candidate) {
-                    *slot = None;
-                }
-            } else {
-                let copied_parameter = candidate.0.clone();
-                dimension_parameters.insert(variable, Some((copied_parameter, candidate.1)));
-            }
+            insert_consistent(&mut dimension_parameters, variable, candidate.clone());
         }
     }
     Ok(dimension_parameters)

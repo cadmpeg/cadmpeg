@@ -25,6 +25,7 @@ use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::is_full_turn;
 use cadmpeg_ir::scalar::{Angle, FinitePoint2, FinitePoint3, PositiveLength, UnitVector3};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::{CadIr, ExternalDocument};
@@ -543,7 +544,10 @@ impl LowerState<'_, '_> {
             //   point 0: (cx, cy, 0)
             //   point 1: (px, py, +/-360)
             if count == 2
-                && (pts[1].included_angle_deg.abs() - 360.0).abs() <= FULL_CIRCLE_ANGLE_TOL_DEG
+                && is_full_turn(
+                    pts[1].included_angle_deg.to_radians(),
+                    FULL_CIRCLE_ANGLE_TOL_DEG.to_radians(),
+                )
             {
                 let cx = pts[0].x * scale;
                 let cy = pts[0].y * scale;

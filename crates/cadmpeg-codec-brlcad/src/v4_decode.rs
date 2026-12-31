@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::tessellation::fan_indices;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View, WorkBudget};
@@ -455,20 +456,9 @@ fn parse_v4_polysolid(g: &[u8], root: &mut View<'_>, budget: &WorkBudget) -> Opt
         if !ok || ring.len() < 3 {
             continue;
         }
-        let a = ring[0];
-        let Some(limit) = ring.len().checked_sub(1) else {
-            continue;
-        };
-        for i in 1..limit {
-            let b = ring[i];
-            let Some(c_idx) = i.checked_add(1) else {
-                break;
-            };
-            let c = ring[c_idx];
-            if a != b && b != c && a != c {
-                faces.push([a, b, c]);
-            }
-        }
+        faces.extend(
+            fan_indices(ring.iter().copied()).filter(|&[a, b, c]| a != b && b != c && a != c),
+        );
     }
 
     if vertices.is_empty() || faces.is_empty() {

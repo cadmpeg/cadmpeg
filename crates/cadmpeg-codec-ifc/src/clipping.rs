@@ -113,10 +113,10 @@ pub(crate) fn clip_mesh_by_half_space(
         if poly.len() < 3 {
             continue;
         }
-        let i0 = intern(poly[0], &mut out_verts)?;
-        for pair in poly[1..].windows(2) {
-            let i1 = intern(pair[0], &mut out_verts)?;
-            let i2 = intern(pair[1], &mut out_verts)?;
+        for [a, b, c] in fan_indices(poly.iter().copied()) {
+            let i0 = intern(a, &mut out_verts)?;
+            let i1 = intern(b, &mut out_verts)?;
+            let i2 = intern(c, &mut out_verts)?;
             if i0 != i1 && i1 != i2 && i2 != i0 {
                 out_tris.push([i0, i1, i2]);
             }

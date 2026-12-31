@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::tessellation::fan_indices;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
@@ -2021,8 +2022,7 @@ impl Lowerer<'_> {
                 continue;
             }
             // Fan triangulation of face polygon [v0, v1, ..., v_{k-1}].
-            let v0 = face_idx[0];
-            for pair in face_idx[1..].windows(2) {
+            for [a, b, c] in fan_indices(face_idx.iter().copied()) {
                 if self
                     .counts
                     .total_triangles
@@ -2032,11 +2032,7 @@ impl Lowerer<'_> {
                     self.counts.capped = true;
                     break;
                 }
-                let tri = if flip_winding {
-                    [v0, pair[1], pair[0]]
-                } else {
-                    [v0, pair[0], pair[1]]
-                };
+                let tri = if flip_winding { [a, c, b] } else { [a, b, c] };
                 if tri[0] != tri[1] && tri[1] != tri[2] && tri[2] != tri[0] {
                     triangles.push(tri);
                 }

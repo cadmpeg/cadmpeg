@@ -10,6 +10,7 @@ use crate::layout::component_edge_type_signature as signature;
 use crate::records::is_dissected_profile_feature;
 use crate::records::{FeatureInputComponentPathEntry, FeatureInputEdgeSelection, FeatureInputLane};
 use crate::sole::unanimous;
+use cadmpeg_core::collections::insert_consistent_option;
 use cadmpeg_core::decode::View;
 use std::collections::{HashMap, HashSet};
 
@@ -421,14 +422,7 @@ pub(crate) fn sketch_block_hosts<'a>(
                     == NativeClassKind::SketchBlockInstance
             }) {
                 let host = hosts.get(instance.id.as_str()).copied();
-                votes
-                    .entry(instance.id.as_str())
-                    .and_modify(|previous| {
-                        if *previous != host {
-                            *previous = None;
-                        }
-                    })
-                    .or_insert(host);
+                insert_consistent_option(&mut votes, instance.id.as_str(), host);
             }
         }
     }

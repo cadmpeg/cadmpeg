@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::tessellation::fan_indices;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -57,11 +58,9 @@ fn signed_polyhedron_volume(verts: &[[f64; 3]], faces: &[PlanarFaceInput]) -> f6
         if face.ring.len() < 3 {
             continue;
         }
-        let Some(&p0) = verts.get(face.ring[0]) else {
-            continue;
-        };
-        for pair in face.ring[1..].windows(2) {
-            let (Some(&p1), Some(&p2)) = (verts.get(pair[0]), verts.get(pair[1])) else {
+        for [a, b, c] in fan_indices(face.ring.iter().copied()) {
+            let (Some(&p0), Some(&p1), Some(&p2)) = (verts.get(a), verts.get(b), verts.get(c))
+            else {
                 continue;
             };
             sum += v_dot(p0, v_cross(p1, p2));

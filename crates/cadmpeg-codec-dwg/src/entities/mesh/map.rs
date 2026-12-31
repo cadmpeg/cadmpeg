@@ -411,8 +411,7 @@ fn map_polyline_pface(
                 visible_edges.push([a, b]);
             }
         }
-        for pair in ring[1..].windows(2) {
-            let (t0, t1, t2) = (ring[0].0, pair[0].0, pair[1].0);
+        for [t0, t1, t2] in fan_indices(ring.iter().map(|corner| corner.0)) {
             if t0 != t1 && t1 != t2 && t2 != t0 {
                 tris.push([t0, t1, t2]);
             }
