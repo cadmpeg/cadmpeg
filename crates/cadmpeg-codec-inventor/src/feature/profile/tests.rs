@@ -1604,3 +1604,20 @@ fn malformed_profile_body_records_token_ordinal_and_detail() {
     );
     assert!(decoded.bounded[0].message.contains(":0:"));
 }
+
+#[test]
+fn a_point_of_a_circle_is_the_same_on_every_platform() {
+    let center = Point2::new(3.0, -7.0);
+    let circle = LoopCurve::Circle {
+        center,
+        radius: PositiveLength::new(1.5).unwrap(),
+    };
+    for step in 0..4096 {
+        let angle = f64::from(step) * 0.01;
+        assert_eq!(
+            super::polar_point(circle, angle),
+            cadmpeg_ir::numeric::planar::segment::on_circle(center, 1.5, angle),
+            "{angle}"
+        );
+    }
+}
