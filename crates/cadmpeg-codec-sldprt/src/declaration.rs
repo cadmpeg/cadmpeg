@@ -27,6 +27,10 @@ impl Declaration<'_> {
             .checked_add(header::LEN)
             .and_then(|start| start.checked_add(self.name.len()))
     }
+
+    pub(crate) fn is_distinct(&self) -> bool {
+        self.name.len() >= 3
+    }
 }
 
 pub(crate) fn declaration_at(bytes: &[u8], at: usize) -> Option<Declaration<'_>> {

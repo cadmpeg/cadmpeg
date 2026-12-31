@@ -673,10 +673,28 @@ fn feature_assignments_skips_inactive_configuration_visual_states() {
 fn conflicting_statements_of_a_higher_layer_leave_the_face_without_a_colour() {
     let face = vec![vec![("moFromSktEntSurfIdRep_c", 36, 1)]];
     let feature_conflict = [(36, 10, [255, 0, 0]), (36, 10, [0, 255, 0])];
-    assert_eq!(
-        display_colors(display_fixture([128; 3], &face, &[], &feature_conflict)),
-        Vec::<[u8; 3]>::new()
-    );
+    let source = display_fixture([128; 3], &face, &[], &feature_conflict);
+    let scan = crate::test_support::container::scan(&source);
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &source,
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+    )
+    .unwrap();
+    let (section, faces) = scan
+        .sections()
+        .filter_map(|section| {
+            let faces = crate::tessellation::section_display_faces(&ctx, section).unwrap();
+            (!faces.is_empty()).then_some((section, faces))
+        })
+        .next()
+        .unwrap();
+    let features = super::feature_assignments(&ctx, &scan, &[]).unwrap();
+    let eligible = [crate::brep::feature_source::FeatureSourceId::try_from(36_u32).unwrap()].into();
+    let resolved =
+        super::resolve_display_appearances(&ctx, &features, section, &faces, &eligible).unwrap();
+    assert!(resolved.by_face.is_empty());
     let face_conflict = [(0, [0, 0, 255]), (0, [255, 0, 255])];
     assert_eq!(
         display_colors(display_fixture([128; 3], &face, &face_conflict, &[])),

@@ -91,7 +91,7 @@ fn starts_with(bytes: &[u8], at: usize, mark: &[u8]) -> bool {
 
 /// The class that a declaration at `at` names, and the offset after it.
 fn declaration(bytes: &[u8], at: usize) -> Option<(&[u8], usize)> {
-    let found = declaration_at(bytes, at)?;
+    let found = declaration_at(bytes, at).filter(|found| found.is_distinct())?;
     Some((found.name.as_bytes(), found.body()?))
 }
 

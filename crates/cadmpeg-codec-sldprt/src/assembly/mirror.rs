@@ -146,7 +146,7 @@ fn plane_at(bytes: &[u8], at: usize) -> Option<PlaneValue> {
     let frame = stored_frame(bytes, at.checked_add(stored_plane::FLAG)?)?;
     let columns = frame.rotation.map_or(
         [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
-        |rows| [0, 1, 2].map(|column| [rows[column], rows[column + 3], rows[column + 6]]),
+        |[a, b, c, d, e, f, g, h, i]| [[a, d, g], [b, e, h], [c, f, i]],
     );
     let translation = frame.translation;
     let orthonormal =

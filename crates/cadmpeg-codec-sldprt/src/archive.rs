@@ -1216,7 +1216,8 @@ pub(crate) fn first_map_index(payload: &[u8]) -> u32 {
 }
 
 fn class_declarations(payload: &[u8]) -> impl Iterator<Item = Declaration<'_>> {
-    declarations(payload).filter(|declaration| declaration.schema < SCHEMA_LIMIT)
+    declarations(payload)
+        .filter(|declaration| declaration.schema < SCHEMA_LIMIT && declaration.is_distinct())
 }
 
 fn opening(payload: &[u8], body: usize) -> &[u8] {

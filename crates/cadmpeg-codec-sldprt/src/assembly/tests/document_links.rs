@@ -97,7 +97,7 @@ fn two_instances_of_one_subassembly_share_one_link_and_one_loss() {
     assert_eq!(
         losses_of(&projection, SldprtLossCode::AssemblyDocumentLinkNative),
         [
-            "1 component or sub-assembly definition(s) keep their document path and configuration only in \
+            "1 sub-assembly definition(s) keep their document path and configuration only in \
           native.sldprt/assembly_links; neutral storage holds each as an embedded definition: \
           `sldprt:assembly:model#5`."
         ]

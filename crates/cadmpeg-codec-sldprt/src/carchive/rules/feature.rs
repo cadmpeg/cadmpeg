@@ -669,7 +669,8 @@ fn declaration_ending(reader: &Reader<'_>, end: usize) -> Option<usize> {
     (1..=LONGEST_NAME).find_map(|len| {
         let start = len.checked_add(new_class_header::LEN)?;
         let found = declaration_at(reader.b, end.checked_sub(start)?)?;
-        (found.schema <= 1 && found.body() == Some(end)).then_some(found.offset)
+        (found.schema <= 1 && found.is_distinct() && found.body() == Some(end))
+            .then_some(found.offset)
     })
 }
 
@@ -2525,7 +2526,7 @@ pub(crate) fn objat(r: &Reader<'_>, q: usize) -> bool {
     let Ok(w) = r.pu16(q) else {
         return false;
     };
-    let declared = |found: Declaration<'_>| found.schema <= 1;
+    let declared = |found: Declaration<'_>| found.schema <= 1 && found.is_distinct();
     (w == 0xffff && declaration_at(r.b, q).is_some_and(declared)) || r.tagged_class_at(q).is_some()
 }
 
@@ -6905,7 +6906,7 @@ pub(crate) fn localpattern(reader: &mut Reader<'_>) -> Res<V> {
     if reader.eq(reader.p, &[1, 0, 0, 0, 1, 0, 0, 1])
         && at_eq(reader, reader.p, 8, &STRING_MARKER)
         && schema_one_declarations(&reader.b[reader.p..])
-            .next()
+            .find(Declaration::is_distinct)
             .is_none()
     {
         // The pattern is the stream's last object: its trailing fields (u32 `1`, bytes `1 0 0 1`,

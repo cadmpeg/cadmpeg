@@ -2403,8 +2403,9 @@ impl<'b> Reader<'b> {
         while at.checked_add(TAG_LEN).is_some_and(|end| end <= to) {
             let word = View::u16_le_at(bytes, at).ok_or(Stop::End(at))?;
             if word == NEW_CLASS_WORD {
-                let declaration = declaration_at(bytes, at)
-                    .filter(|found| found.body().is_some_and(|end| end <= to));
+                let declaration = declaration_at(bytes, at).filter(|found| {
+                    found.is_distinct() && found.body().is_some_and(|end| end <= to)
+                });
                 if let Some(declaration) = declaration {
                     let end = declaration
                         .body()
@@ -2478,7 +2479,9 @@ impl<'b> Reader<'b> {
         match word_at(self.b, after_tag) {
             Word::Small | Word::Data if ends_stored_value(self.b, after_tag_byte) => false,
             Word::End => false,
-            Word::Declaration => declaration_at(self.b, after_tag).is_some(),
+            Word::Declaration => {
+                declaration_at(self.b, after_tag).is_some_and(|found| found.is_distinct())
+            }
             Word::String => true,
             Word::Tag => self.known.contains_key(&u32::from(next & !CLASS_TAG_BIT)),
             Word::Small | Word::Data if next != 0 && class.ends_with(REFERENCE_CLASS_SUFFIX) => {
