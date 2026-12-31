@@ -1,18 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::HashMap;
-
 use super::withdraw;
-use crate::design::decode::operands::limit_places::{LimitPlace, LimitPlaces};
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::loss::F3dLossCode;
 use crate::test_support::extrusion::new_body;
 use crate::test_support::history::{bounded_face_member, history_scope, operand_group_wire};
 use crate::test_support::lost_reference_records::lost_selection;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignOccurrencePlace;
 use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
-use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -27,30 +22,10 @@ const FOUND: u32 = 7400;
 const BESIDE: u32 = 7500;
 const USE_CACHE: &str = "ENTITY_REFERENCE_LOST_USE_CACHE";
 
-fn places() -> HashMap<String, LimitPlaces> {
-    let context = "11111111-1111-1111-1111-111111111111";
-    let place = || LimitPlace {
-        context: context.to_owned().try_into().unwrap(),
-        place: DesignOccurrencePlace {
-            keys: vec![context.to_owned().try_into().unwrap()],
-            placement: SketchPlacementMatrix::IDENTITY,
-        },
-    };
-    HashMap::from([(
-        GROUP.to_owned(),
-        LimitPlaces {
-            own: place(),
-            target: place(),
-            confirmed: None,
-        },
-    )])
-}
-
 struct Withdrawn {
     profile: ProfileRef,
     inferred: bool,
     slots: Vec<Vec<i64>>,
-    places: usize,
     losses: Vec<LossNote>,
 }
 
@@ -94,13 +69,11 @@ fn withdrawn_under(
     let mut extrusion = new_body(&scope, ProfileRef::Planar(profile));
     extrusion.inferred = true;
     let mut losses = losses(root, &operands[0].id);
-    let mut places = places();
     withdraw(
         std::slice::from_mut(&mut extrusion),
         &mut operands,
         &groups,
         &lost_selection(STREAM, CACHED, marker),
-        &mut places,
         &mut losses,
     );
     Withdrawn {
@@ -111,7 +84,6 @@ fn withdrawn_under(
             .take(members.len())
             .map(|operand| operand.resolved_face_slots)
             .collect(),
-        places: places.len(),
         losses,
     }
 }
@@ -155,7 +127,6 @@ fn a_profile_member_that_uses_cached_geometry_selects_no_face() {
         assert_eq!(left.profile, planar(native(GROUP)));
         assert!(!left.inferred);
         assert_eq!(left.slots, [Vec::<i64>::new()]);
-        assert_eq!(left.places, 0);
         assert_eq!(left.losses, losses(GROUP, &member(CACHED))[2..]);
     }
 }
@@ -176,7 +147,6 @@ fn a_profile_that_the_transition_gives_stays() {
     let left = withdrawn(USE_CACHE, &members, faces(&[7, 8], &[GROUP]));
     assert_eq!(left.profile, planar(faces(&[7, 8], &[GROUP])));
     assert!(left.inferred);
-    assert_eq!(left.places, 0);
     assert_eq!(left.losses, losses(GROUP, &member(CACHED)));
 }
 
@@ -222,7 +192,6 @@ fn a_member_without_cached_geometry_keeps_its_face() {
         assert_eq!(left.profile, planar(faces(&[7], &[GROUP])), "{marker}");
         assert!(left.inferred);
         assert_eq!(left.slots, [vec![7]]);
-        assert_eq!(left.places, 1);
         assert_eq!(left.losses, losses(GROUP, &member(record)));
     }
 }

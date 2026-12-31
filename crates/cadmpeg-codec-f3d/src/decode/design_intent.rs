@@ -1979,7 +1979,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
             parameters: &prereqs.design_parameters,
         },
     )?;
-    let mut group_places = crate::design::decode::operands::limit_places::read(
+    let group_places = crate::design::decode::operands::limit_places::read(
         scan,
         &design.design_parameter_scopes,
         &design.design_construction_operand_groups,
@@ -2165,7 +2165,6 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         &mut design.design_face_operands,
         &design.design_construction_operand_groups,
         &lost,
-        &mut group_places.recipe_profiles,
         &mut losses,
     );
     crate::design::profile_select::absent_curves::bind_absent_profile_curves(

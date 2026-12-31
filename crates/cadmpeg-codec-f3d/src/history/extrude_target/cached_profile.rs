@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Withdraw the profile faces of Extrudes that use the geometry that the design
-//! cached for a lost face ([spec §9](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d/09-face-edits-and-sheet-metal.md)).
+//! Withdraw the faces that Extrude profiles take from their own history by the
+//! recipe of a lost face whose geometry the design cached ([spec §9](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d/09-face-edits-and-sheet-metal.md)).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::in_group;
 use super::other_component::clear;
-use crate::design::decode::operands::limit_places::{selects_profile, LimitPlaces};
+use crate::design::decode::operands::limit_places::selects_profile;
 use crate::design::decode::operands::lost_references::LostReferences;
 use crate::design::extrusions::Extrusion;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
@@ -20,14 +20,13 @@ use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 /// Take the face from each profile member whose selection uses cached geometry.
 /// The profile of its Extrude becomes native, and the losses about the withdrawn
 /// faces go. A profile that the end caps or the deleted faces of the transition
-/// give stays, where its cached members hold no face of their own. The group of
-/// each cached member leaves `places`.
+/// give stays, where its cached members hold no face of their own. A face of
+/// another component binds after this pass.
 pub(crate) fn withdraw(
     extrusions: &mut [Extrusion<'_>],
     operands: &mut [DesignFaceOperand],
     groups: &[DesignConstructionOperandGroup],
     lost: &LostReferences,
-    places: &mut HashMap<String, LimitPlaces>,
     losses: &mut Vec<LossNote>,
 ) {
     if lost.is_empty() {
@@ -46,7 +45,6 @@ pub(crate) fn withdraw(
             .iter_mut()
             .filter(|operand| in_group(operand, group) && is_cached(operand))
         {
-            places.remove(&group.id);
             if holds_face(operand) {
                 clear(operand);
                 withdrawn.insert(operand.id.clone());
