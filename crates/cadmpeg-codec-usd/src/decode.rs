@@ -50,8 +50,8 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
     let mut given_up: Vec<GivenUpPart> = source.given_up.into_iter().collect();
     if !ctx.container_only() {
         let mut layers = crate::layers::load(ctx, layer, source.package.take())?;
-        let transferred = crate::model::build(ctx, &layers, &metrics, &mut ir, &mut body)?;
-        body.transfer = DecodeTransfer::at(ctx.depth(), transferred);
+        crate::model::build(ctx, &layers, &metrics, &mut ir, &mut body)?;
+        body.transfer = DecodeTransfer::at(ctx.depth(), ir.has_transferred_geometry());
         given_up.append(&mut layers.given_up);
     }
     let mut source_fidelity = SourceFidelity::for_root(root);

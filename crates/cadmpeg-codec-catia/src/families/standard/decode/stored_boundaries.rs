@@ -19,7 +19,7 @@ use cadmpeg_ir::topology::BodyKind;
 use super::point_table::{unordered, BoundTable, PointBits, SpineRows, StoredPositions};
 use crate::families::standard::topology::StandardTopology;
 use crate::visualization_table::VisualizationTables;
-use cadmpeg_ir::disjoint_set;
+use cadmpeg_ir::disjoint_set::{self, opposed_pair};
 
 // resource-cap: MAX_CLOSING_STEPS_PER_ITEM = 4
 const MAX_CLOSING_STEPS_PER_ITEM: usize = 64;
@@ -378,8 +378,13 @@ impl RowUses {
                     if let Some(needs) = open.needs_direction() {
                         queue.remove(&(needs, other));
                     }
-                    if let Some(forward) = self.only_direction(row) {
-                        if open.direct(place, !forward).is_none() {
+                    // The open use is taken as running backward, and flips
+                    // where the pair asks it.
+                    let pair = self
+                        .only_direction(row)
+                        .and_then(|forward| opposed_pair([((), forward), ((), false)]));
+                    if let Some(((), (), flip)) = pair {
+                        if open.direct(place, flip).is_none() {
                             return;
                         }
                     }

@@ -3,6 +3,7 @@ use crate::test_support::test_archive::{
     archive_entries, assert_valid_document, decode_entries, decode_shape,
 };
 use crate::FcstdCodec;
+use cadmpeg_ir::display::DisplayIndex;
 use cadmpeg_ir::geometry::{pcurve::PcurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{LoopBoundary, Sense};
@@ -344,7 +345,9 @@ Co 1001000 +2 0 *
         Some(4.0)
     );
     assert_eq!(result.ir().geometry.bodies[0].visible, Some(false));
-    let color = result.ir().geometry.bodies[0].color.expect("shape color");
+    let color = DisplayIndex::of(result.ir())
+        .color(&result.ir().geometry.bodies[0].id)
+        .expect("shape color");
     assert!((color.r() - f64::from(0x33_u8) / 255.0).abs() < EPS_COLOR_COMPONENT);
     assert!((color.g() - f64::from(0x66_u8) / 255.0).abs() < EPS_COLOR_COMPONENT);
     assert!((color.b() - f64::from(0x99_u8) / 255.0).abs() < EPS_COLOR_COMPONENT);

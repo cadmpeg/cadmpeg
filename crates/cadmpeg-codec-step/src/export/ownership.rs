@@ -23,8 +23,8 @@ impl<'a> ConstructionOnly<'a> {
         ir: &'a CadIr,
         ctx: &DecodeContext<'_>,
         resolve: impl Fn(&str) -> Option<&'a str>,
-        curve_owners: &cadmpeg_ir::brep::ProceduralOwners<'a, cadmpeg_ir::ids::CurveId>,
-        surface_owners: &cadmpeg_ir::brep::ProceduralOwners<'a, cadmpeg_ir::ids::SurfaceId>,
+        curve_owners: &cadmpeg_ir::brep::ProceduralOwners<'a, &'a cadmpeg_ir::ids::CurveId>,
+        surface_owners: &cadmpeg_ir::brep::ProceduralOwners<'a, &'a cadmpeg_ir::ids::SurfaceId>,
     ) -> Result<Self, CodecError> {
         let mut named_elsewhere = FastSet::default();
         let mut name = |id: &str| {

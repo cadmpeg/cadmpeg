@@ -175,3 +175,15 @@ fn unsupported_mesh_major_gives_up_object_record_without_secondary_losses() {
             || loss.code == crate::loss::RhinoLossCode::ObjectDecodeDiagnostic.kind()
     }));
 }
+
+#[test]
+fn a_cage_kept_only_as_a_native_record_is_not_transferred_geometry() {
+    let scan = scan_with_objects(&[object_record_with_payload(
+        ArchiveVersion::V5,
+        0x2000_0000,
+        crate::cage::CLASS.to_wire(),
+        &crate::test_support::cage_payload(),
+    )]);
+    let result = crate::decode::decode_for_test(&scan);
+    assert!(!result.report().geometry_transferred());
+}

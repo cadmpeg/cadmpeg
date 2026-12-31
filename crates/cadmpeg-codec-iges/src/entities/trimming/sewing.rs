@@ -26,7 +26,7 @@ use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
 use cadmpeg_ir::topology::reversal::reverse_uses;
-use cadmpeg_ir::topology::shell_volume::{mean_chart_point, ShellVolume};
+use cadmpeg_ir::topology::shell_volume::{mean_and_spread, mean_chart_point, ShellVolume};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, Loop, LoopBoundary, LoopRing,
     PcurveUse, Point, Region, Sense, Shell, Vertex,
@@ -1233,21 +1233,13 @@ fn match_and_merge_edges(
                 max_tol = max_tol.max(tol.get());
             }
         }
-        let inv = 1.0 / count_to_f64(positions.len())?;
-        let centroid = Point3::new(
-            positions.iter().map(|p| p.x).sum::<f64>() * inv,
-            positions.iter().map(|p| p.y).sum::<f64>() * inv,
-            positions.iter().map(|p| p.z).sum::<f64>() * inv,
-        );
-        let max_dev = positions
-            .iter()
-            .map(|p| p.distance(centroid))
-            .fold(0.0_f64, f64::max);
+        let placed = mean_and_spread(&positions);
+        let max_dev = placed.map_or(0.0, |(_, spread)| spread);
         let final_tol = max_tol.max(max_dev + EPS_TOLERANCE_MARGIN_MM);
 
         let canonical_vid = v_ids[members[0]].clone();
         let canonical_pid = ws.vertices[&canonical_vid].point.clone();
-        if let Some(finite_centroid) = FinitePoint3::new(centroid) {
+        if let Some(finite_centroid) = placed.and_then(|(mean, _)| FinitePoint3::new(mean)) {
             if let Some(pt) = ws.points.get_mut(&canonical_pid) {
                 *pt = Point::new(canonical_pid.clone(), finite_centroid, None);
             }
@@ -1635,11 +1627,10 @@ fn orient_component(
         .map(|(place, &face)| (face, place))
         .collect();
     let pairs = coedges_by_edge.values().filter_map(|uses| {
-        let [(first, first_use), (second, second_use)] = uses.as_slice() else {
-            return None;
-        };
-        let apart = ws.coedges[first_use].sense == ws.coedges[second_use].sense;
-        Some((place[first], place[second], apart))
+        disjoint_set::opposed_pair(
+            uses.iter()
+                .map(|(face, coedge)| (place[face], ws.coedges[coedge].sense == Sense::Reversed)),
+        )
     });
     let flips = disjoint_set::flips(&vec![None; component.len()], pairs);
     for (&face, flipped) in component.iter().zip(flips.flipped) {

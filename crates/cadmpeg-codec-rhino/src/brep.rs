@@ -16,6 +16,7 @@ use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::scalar::{NonNegativeReal, PositiveReal};
+use cadmpeg_ir::topology::shell_volume::mean_and_spread;
 
 use crate::chunks::{
     chunk_at, finish_anonymous_chunk, finish_anonymous_direct_chunk, ArchiveVersion, BoundedReader,
@@ -960,69 +961,24 @@ pub(crate) struct LegacyEdgeCurve {
 
 struct LegacyVertex {
     vertex: RawBrepVertex,
-    point_sum: [f64; 3],
-    point_scale: [f64; 3],
-    point_count: usize,
+    points: Vec<cadmpeg_ir::math::Point3>,
 }
 
 impl LegacyVertex {
+    /// The mean of the joined endpoints. `None` without an endpoint.
     fn mean_point(&self) -> Option<[f64; 3]> {
-        let mut point = [0.0; 3];
-        for (axis, coordinate) in point.iter_mut().enumerate() {
-            *coordinate =
-                scaled_mean(self.point_sum[axis], self.point_count)? * self.point_scale[axis];
-        }
-        Some(point)
+        mean_and_spread(&self.points).map(|(mean, _)| [mean.x, mean.y, mean.z])
     }
 
-    fn into_vertex(mut self) -> Option<RawBrepVertex> {
-        let point = if self.point_count == 0 {
-            [f64::NAN; 3]
-        } else {
-            self.mean_point()?
-        };
+    fn into_vertex(mut self) -> RawBrepVertex {
+        let point = self.mean_point().unwrap_or([f64::NAN; 3]);
         self.vertex.point = CoordinateLane::Derived(point);
-        Some(self.vertex)
+        self.vertex
     }
 
-    fn add_point(&mut self, point: [f64; 3]) {
-        for (axis, value) in point.into_iter().enumerate() {
-            let scale = self.point_scale[axis].max(value.abs());
-            if scale > 0.0 {
-                self.point_sum[axis] =
-                    self.point_sum[axis] * (self.point_scale[axis] / scale) + value / scale;
-                self.point_scale[axis] = scale;
-            }
-        }
-        if let Some(next) = self.point_count.checked_add(1) {
-            self.point_count = next;
-        }
+    fn add_point(&mut self, [x, y, z]: [f64; 3]) {
+        self.points.push(cadmpeg_ir::math::Point3::new(x, y, z));
     }
-}
-
-/// Answer the mean of the endpoint coordinates `add_point` divided by the
-/// largest magnitude among them.
-///
-/// Every scaled coordinate lies in `[-1, 1]`, so the exact mean does too.
-/// `add_point` rounds twice per endpoint, once rescaling the running sum and
-/// once adding the new coordinate, and the division here rounds once more, so
-/// the computed mean can leave the interval by `2 * count * f64::EPSILON` and
-/// no more. Only that excess is mapped onto the interval end. A mean beyond it
-/// does not come from that rounding: the scaled sum no longer states the
-/// endpoints that were read, and it is refused. A non-finite coordinate
-/// carries through to the point, where the Brep validator owns it.
-fn scaled_mean(sum: f64, count: usize) -> Option<f64> {
-    let mean = sum / cadmpeg_core::convert::f64_from_index(count)?;
-    if mean.abs() > 1.0 + 2.0 * cadmpeg_core::convert::f64_from_index(count)? * f64::EPSILON {
-        return None;
-    }
-    if mean < -1.0 {
-        return Some(-1.0);
-    }
-    if mean > 1.0 {
-        return Some(1.0);
-    }
-    Some(mean)
 }
 
 fn parse_legacy_major2(
@@ -1498,9 +1454,7 @@ pub(crate) fn legacy_topology(
                         tolerance: 0.0,
                         source_range: 0..0,
                     },
-                    point_sum: [0.0; 3],
-                    point_scale: [0.0; 3],
-                    point_count: 0,
+                    points: Vec::new(),
                 });
                 position_in_array
             }
@@ -1524,9 +1478,6 @@ pub(crate) fn legacy_topology(
         }
     }
     for (index, vertex) in vertices.iter().enumerate() {
-        if vertex.point_count == 0 {
-            continue;
-        }
         let Some(point) = vertex.mean_point() else {
             continue;
         };
@@ -1598,16 +1549,10 @@ pub(crate) fn legacy_topology(
             source_range: 0..0,
         });
     }
-    let mut normalized_vertices = Vec::new();
-    for vertex in vertices {
-        normalized_vertices.push(vertex.into_vertex().ok_or_else(|| {
-            error(
-                offset,
-                "legacy Brep vertex mean left the scaled endpoint range",
-            )
-        })?);
-    }
-    let mut vertices = normalized_vertices;
+    let mut vertices = vertices
+        .into_iter()
+        .map(LegacyVertex::into_vertex)
+        .collect::<Vec<_>>();
     for (trim_index, trim) in trims.iter_mut().enumerate() {
         trim.vertices = [
             i32::try_from(endpoint_vertices[legacy_trim_endpoint(trim_index, 0, offset)?])
@@ -1819,9 +1764,7 @@ fn legacy_vertex(
             tolerance: 0.0,
             source_range: 0..0,
         },
-        point_sum: [0.0; 3],
-        point_scale: [0.0; 3],
-        point_count: 0,
+        points: Vec::new(),
     });
     Ok(index)
 }
@@ -2920,15 +2863,6 @@ fn read_anonymous<T>(
 #[cfg(test)]
 mod tests {
     #[test]
-    fn numerical_followup_legacy_vertex_mean_refuses_a_broken_scaled_sum() {
-        assert_eq!(super::scaled_mean(3.0, 3), Some(1.0));
-        assert_eq!(super::scaled_mean(-3.0, 3), Some(-1.0));
-        assert_eq!(super::scaled_mean(1.5, 3), Some(0.5));
-        assert_eq!(super::scaled_mean(3.0 + 5.0 * f64::EPSILON, 3), Some(1.0));
-        assert_eq!(super::scaled_mean(3.3, 3), None);
-    }
-
-    #[test]
     fn numerical_followup_legacy_vertex_mean_stays_finite() {
         for endpoints in [[1e308, 1e308], [-1e308, 1e308]] {
             let mut vertices = Vec::new();
@@ -2942,7 +2876,7 @@ mod tests {
             for x in endpoints {
                 vertices[0].add_point([x, 0., 0.]);
             }
-            let vertex = vertices.pop().unwrap().into_vertex().unwrap();
+            let vertex = vertices.pop().unwrap().into_vertex();
             assert_eq!(
                 vertex.point.get(),
                 [(endpoints[0] / 2.0 + endpoints[1] / 2.0), 0., 0.]

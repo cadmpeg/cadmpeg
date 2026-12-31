@@ -2,9 +2,8 @@
 //! Connected wire carriers, using vertex identities rather than coordinates.
 
 use crate::writer::{refs, Emitter, Ref};
-use cadmpeg_ir::disjoint_set::root;
+use cadmpeg_ir::disjoint_set::{groups, labels};
 use cadmpeg_ir::topology::Edge;
-use std::collections::HashMap;
 
 /// Writes one wireframe model of the edges of `wires`, with a set for each
 /// connected part of each wire. `None` where no wire has an edge.
@@ -19,39 +18,14 @@ pub(super) fn wireframe_model(emitter: &mut Emitter, wires: &[Vec<(Ref, &Edge)>]
 }
 
 fn connected_components(edges: &[(Ref, &Edge)]) -> Vec<Vec<Ref>> {
-    let mut parents = (0..edges.len()).collect::<Vec<_>>();
-    let mut ranks = vec![0u8; edges.len()];
-    let mut vertices = HashMap::new();
-    for (index, (_, edge)) in edges.iter().enumerate() {
-        for vertex in edge.vertices() {
-            if let Some(&previous) = vertices.get(vertex) {
-                let left = root(&mut parents, index);
-                let right = root(&mut parents, previous);
-                if left != right {
-                    match ranks[left].cmp(&ranks[right]) {
-                        std::cmp::Ordering::Less => parents[left] = right,
-                        std::cmp::Ordering::Greater => parents[right] = left,
-                        std::cmp::Ordering::Equal => {
-                            parents[right] = left;
-                            ranks[left] += 1;
-                        }
-                    }
-                }
-            } else {
-                vertices.insert(vertex, index);
-            }
-        }
-    }
-    let mut groups = HashMap::new();
-    let mut components = Vec::<Vec<Ref>>::new();
-    for (index, (emitted, _)) in edges.iter().enumerate() {
-        let group = *groups.entry(root(&mut parents, index)).or_insert_with(|| {
-            components.push(Vec::new());
-            components.len() - 1
-        });
-        components[group].push(*emitted);
-    }
-    components
+    let uses = edges
+        .iter()
+        .enumerate()
+        .flat_map(|(index, (_, edge))| edge.vertices().map(move |at| (index, at)));
+    groups(&labels(edges.len(), uses))
+        .into_iter()
+        .map(|part| part.into_iter().map(|index| edges[index].0).collect())
+        .collect()
 }
 
 #[cfg(test)]
