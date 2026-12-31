@@ -8,7 +8,7 @@ use crate::hsf::structure::Structure;
 use crate::hsf::tree::{ClaimedSide, SegmentTree};
 use crate::loss::EdrawingsLossCode;
 use crate::test_support::assembly_package;
-use crate::test_support::hsf::{translation, Stream};
+use crate::test_support::hsf::{quad_strip, translation, Stream};
 use crate::EdrawingsCodec;
 use cadmpeg_check::validate::validate_neutral;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -72,7 +72,8 @@ fn collect_tree_and_structure<'a>(
 }
 
 /// Two active instances of one body, which `first` and a translation place.
-/// The body of the inactive configuration states two `a_perim` slots.
+/// The body of the inactive configuration states one face and two `a_perim`
+/// slots.
 fn shared_body_assembly(first: [f32; 3]) -> Vec<u8> {
     let mut s = Stream::new();
     s.header(0).user_option("model_units=25.4");
@@ -95,6 +96,8 @@ fn shared_body_assembly(first: [f32; 3]) -> Vec<u8> {
         .slot()
         .open("a_perim")
         .close()
+        .slot()
+        .shell_placeholder()
         .slot()
         .close()
         .close()
@@ -146,6 +149,16 @@ fn shared_body_assembly(first: [f32; 3]) -> Vec<u8> {
             [0.0, 0.0, 0.0],
         ],
     );
+    s.shell(
+        2,
+        &[
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ],
+        &[quad_strip()],
+    );
     s.separator().trailer_and_end();
     s.into_bytes()
 }
@@ -161,7 +174,14 @@ fn an_instance_with_a_non_finite_matrix_takes_no_a_perim_from_the_others() {
         .unwrap();
 
     // The finite instance takes the three curves of the two slots.
-    assert_eq!(result.ir().geometry.curves.len(), 3);
+    let layer = result
+        .ir()
+        .model
+        .presentation_layers
+        .iter()
+        .find(|layer| layer.name == "a_perim")
+        .expect("a_perim layer");
+    assert_eq!(layer.items.len(), 3);
     assert!(
         result.report().losses.iter().any(|loss| {
             loss.code == EdrawingsLossCode::StructurePlacementInvalid.kind()
