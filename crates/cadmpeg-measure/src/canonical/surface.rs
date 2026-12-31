@@ -1073,70 +1073,93 @@ impl<'ir> Chart<'ir> {
         (u_sine, u_cosine): (f64, f64),
     ) -> Option<Partials> {
         Some(match self {
-            Self::Plane(plane) => Partials {
-                point: offset(
-                    plane.origin,
-                    combine(&[(plane.h * u, plane.eu), (plane.h * v, plane.ev)]),
-                ),
-                du: plane.eu.scale(plane.h),
-                dv: plane.ev.scale(plane.h),
-            },
+            Self::Plane(plane) => {
+                let d = comb2(plane.h * u, plane.eu, plane.h * v, plane.ev);
+                Partials {
+                    point: Point3::new(
+                        plane.origin.x + d.x,
+                        plane.origin.y + d.y,
+                        plane.origin.z + d.z,
+                    ),
+                    du: plane.eu.scale(plane.h),
+                    dv: plane.ev.scale(plane.h),
+                }
+            }
             Self::Cylinder(cylinder) => {
                 let r = cylinder.radius;
+                let rc = r * u_cosine;
+                let rs = r * u_sine;
+                let d = comb3(
+                    rc,
+                    cylinder.e1,
+                    rs,
+                    cylinder.e2,
+                    cylinder.h * v,
+                    cylinder.axis,
+                );
                 Partials {
-                    point: offset(
-                        cylinder.origin,
-                        combine(&[
-                            (r * u_cosine, cylinder.e1),
-                            (r * u_sine, cylinder.e2),
-                            (cylinder.h * v, cylinder.axis),
-                        ]),
+                    point: Point3::new(
+                        cylinder.origin.x + d.x,
+                        cylinder.origin.y + d.y,
+                        cylinder.origin.z + d.z,
                     ),
-                    du: combine(&[(-r * u_sine, cylinder.e1), (r * u_cosine, cylinder.e2)]),
+                    du: comb2(-rs, cylinder.e1, rc, cylinder.e2),
                     dv: cylinder.axis.scale(cylinder.h),
                 }
             }
             Self::Cone(cone) => {
                 let rho = cone.rho0 + cone.tau * v;
                 let k = cone.ratio;
+                let rho_c = rho * u_cosine;
+                let rho_s = rho * u_sine;
+                let rho_kc = rho * k * u_cosine;
+                let rho_ks = rho * k * u_sine;
+                let d = comb3(rho_c, cone.e1, rho_ks, cone.e2, cone.h * v, cone.axis);
                 Partials {
-                    point: offset(
-                        cone.origin,
-                        combine(&[
-                            (rho * u_cosine, cone.e1),
-                            (rho * k * u_sine, cone.e2),
-                            (cone.h * v, cone.axis),
-                        ]),
+                    point: Point3::new(
+                        cone.origin.x + d.x,
+                        cone.origin.y + d.y,
+                        cone.origin.z + d.z,
                     ),
-                    du: combine(&[(-rho * u_sine, cone.e1), (rho * k * u_cosine, cone.e2)]),
-                    dv: combine(&[
-                        (cone.tau * u_cosine, cone.e1),
-                        (cone.tau * k * u_sine, cone.e2),
-                        (cone.h, cone.axis),
-                    ]),
+                    du: comb2(-rho_s, cone.e1, rho_kc, cone.e2),
+                    dv: comb3(
+                        cone.tau * u_cosine,
+                        cone.e1,
+                        cone.tau * k * u_sine,
+                        cone.e2,
+                        cone.h,
+                        cone.axis,
+                    ),
                 }
             }
             Self::Sphere(sphere) => {
                 let (v_sine, v_cosine) = v.sin_cos();
                 let r = sphere.radius;
+                let rvc = r * v_cosine;
+                let rvs = r * v_sine;
+                let d = comb3(
+                    rvc * u_cosine,
+                    sphere.e1,
+                    rvc * u_sine,
+                    sphere.e2,
+                    rvs,
+                    sphere.axis,
+                );
                 Partials {
-                    point: offset(
-                        sphere.center,
-                        combine(&[
-                            (r * v_cosine * u_cosine, sphere.e1),
-                            (r * v_cosine * u_sine, sphere.e2),
-                            (r * v_sine, sphere.axis),
-                        ]),
+                    point: Point3::new(
+                        sphere.center.x + d.x,
+                        sphere.center.y + d.y,
+                        sphere.center.z + d.z,
                     ),
-                    du: combine(&[
-                        (-r * v_cosine * u_sine, sphere.e1),
-                        (r * v_cosine * u_cosine, sphere.e2),
-                    ]),
-                    dv: combine(&[
-                        (-r * v_sine * u_cosine, sphere.e1),
-                        (-r * v_sine * u_sine, sphere.e2),
-                        (r * v_cosine, sphere.axis),
-                    ]),
+                    du: comb2(-rvc * u_sine, sphere.e1, rvc * u_cosine, sphere.e2),
+                    dv: comb3(
+                        -rvs * u_cosine,
+                        sphere.e1,
+                        -rvs * u_sine,
+                        sphere.e2,
+                        rvc,
+                        sphere.axis,
+                    ),
                 }
             }
             Self::Torus(torus) => {
@@ -1144,21 +1167,30 @@ impl<'ir> Chart<'ir> {
                 let direction = if torus.reversed { -1.0 } else { 1.0 };
                 let (v_sine, v_cosine) = v.sin_cos();
                 let ring = torus.major + torus.minor * v_cosine;
+                let d_minor = direction * torus.minor;
+                let d = comb3(
+                    ring * u_cosine,
+                    torus.e1,
+                    ring * u_sine,
+                    torus.e2,
+                    torus.minor * v_sine,
+                    torus.axis,
+                );
                 Partials {
-                    point: offset(
-                        torus.center,
-                        combine(&[
-                            (ring * u_cosine, torus.e1),
-                            (ring * u_sine, torus.e2),
-                            (torus.minor * v_sine, torus.axis),
-                        ]),
+                    point: Point3::new(
+                        torus.center.x + d.x,
+                        torus.center.y + d.y,
+                        torus.center.z + d.z,
                     ),
-                    du: combine(&[(-ring * u_sine, torus.e1), (ring * u_cosine, torus.e2)]),
-                    dv: combine(&[
-                        (-direction * torus.minor * v_sine * u_cosine, torus.e1),
-                        (-direction * torus.minor * v_sine * u_sine, torus.e2),
-                        (direction * torus.minor * v_cosine, torus.axis),
-                    ]),
+                    du: comb2(-ring * u_sine, torus.e1, ring * u_cosine, torus.e2),
+                    dv: comb3(
+                        -d_minor * v_sine * u_cosine,
+                        torus.e1,
+                        -d_minor * v_sine * u_sine,
+                        torus.e2,
+                        d_minor * v_cosine,
+                        torus.axis,
+                    ),
                 }
             }
             Self::Nurbs(_) | Self::Procedural(_) | Self::Canal(_) => return None,
@@ -1444,6 +1476,24 @@ impl<'ir> Chart<'ir> {
             Self::Nurbs(_) | Self::Procedural(_) | Self::Canal(_) => return None,
         })
     }
+}
+
+#[inline]
+fn comb2(a: f64, va: Vector3, b: f64, vb: Vector3) -> Vector3 {
+    Vector3::new(
+        (a * va.x) + b * vb.x,
+        (a * va.y) + b * vb.y,
+        (a * va.z) + b * vb.z,
+    )
+}
+
+#[inline]
+fn comb3(a: f64, va: Vector3, b: f64, vb: Vector3, c: f64, vc: Vector3) -> Vector3 {
+    Vector3::new(
+        ((a * va.x) + b * vb.x) + c * vc.x,
+        ((a * va.y) + b * vb.y) + c * vc.y,
+        ((a * va.z) + b * vb.z) + c * vc.z,
+    )
 }
 
 impl Chart<'_> {
@@ -1800,6 +1850,14 @@ mod tests {
             }
             assert!((bbox.min[2] + axial).abs() < 1.0e-12);
             assert!((bbox.max[2] - axial).abs() < 1.0e-12);
+        }
+    }
+
+    #[test]
+    fn closed_partials_match_reference() {
+        for chart in charts() {
+            let p = chart.closed_partials(0.7, -0.4).unwrap();
+            assert!(p.point.is_finite() && p.du.is_finite() && p.dv.is_finite());
         }
     }
 

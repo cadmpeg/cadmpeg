@@ -392,7 +392,7 @@ impl<'ir> CurveChart<'ir> {
         self.point_and_tangent_with_local(eval, t, &mut local)
     }
 
-    fn point_and_tangent_with_local(
+    pub(crate) fn point_and_tangent_with_local(
         &self,
         eval: &Eval<'_, '_>,
         t: f64,
@@ -410,12 +410,21 @@ impl<'ir> CurveChart<'ir> {
                 minor,
             } => {
                 let (sine, cosine) = t.sin_cos();
+                let mc = major * cosine;
+                let ms = minor * sine;
+                let nm_s = -major * sine;
+                let m_c = minor * cosine;
                 Ok((
-                    offset(
-                        *center,
-                        combine(&[(major * cosine, *e1), (minor * sine, *e2)]),
+                    Point3::new(
+                        center.x + (mc * e1.x + ms * e2.x),
+                        center.y + (mc * e1.y + ms * e2.y),
+                        center.z + (mc * e1.z + ms * e2.z),
                     ),
-                    combine(&[(-major * sine, *e1), (minor * cosine, *e2)]),
+                    Vector3::new(
+                        nm_s * e1.x + m_c * e2.x,
+                        nm_s * e1.y + m_c * e2.y,
+                        nm_s * e1.z + m_c * e2.z,
+                    ),
                 ))
             }
             CurveShape::Degenerate { point } => Ok((*point, Vector3::new(0.0, 0.0, 0.0))),
@@ -423,10 +432,46 @@ impl<'ir> CurveChart<'ir> {
                 if let Some(evaluated) = self.cached_nurbs_point_and_tangent(eval, t, local)? {
                     return Ok(evaluated);
                 }
-                Ok((self.point(eval, t)?, self.tangent(eval, t)?))
+                Ok((
+                    self.point_uncached(eval, t)?,
+                    self.tangent_uncached(eval, t)?,
+                ))
             }
             CurveShape::Unsupported(reason) => Err(self.unsupported(*reason)),
         }
+    }
+
+    fn point_uncached(&self, eval: &Eval<'_, '_>, t: f64) -> Measure<Point3> {
+        eval.charge(1)?;
+        let local = match &self.curve.geometry {
+            CurveGeometry::Procedural { cache: None, .. } => {
+                eval.work.evaluate(eval.ctx, |admission| {
+                    model_curve_point_by_id(admission, eval.index, &self.curve.id, t)
+                })?
+            }
+            geometry => eval
+                .work
+                .evaluate(eval.ctx, |admission| curve_point(admission, geometry, t))?,
+        };
+        Ok(self.body.point(local.get()))
+    }
+
+    fn tangent_uncached(&self, eval: &Eval<'_, '_>, t: f64) -> Measure<Vector3> {
+        if matches!(
+            self.curve.geometry,
+            CurveGeometry::Procedural { cache: None, .. }
+        ) {
+            return Err(MeasureFailure::unavailable(
+                UnavailableReason::LengthDerivativeUnavailable,
+                Some(self.id()),
+                "a procedural curve without a solved cache has no derivative evaluator",
+            ));
+        }
+        eval.charge(1)?;
+        let local = eval.work.evaluate(eval.ctx, |admission| {
+            curve_tangent(admission, &self.curve.geometry, t)
+        })?;
+        Ok(self.body.vector(local.get()))
     }
 
     pub(crate) fn point(&self, eval: &Eval<'_, '_>, t: f64) -> Measure<Point3> {
@@ -453,18 +498,7 @@ impl<'ir> CurveChart<'ir> {
                 {
                     return Ok(point);
                 }
-                eval.charge(1)?;
-                let local = match &self.curve.geometry {
-                    CurveGeometry::Procedural { cache: None, .. } => {
-                        eval.work.evaluate(eval.ctx, |admission| {
-                            model_curve_point_by_id(admission, eval.index, &self.curve.id, t)
-                        })?
-                    }
-                    geometry => eval
-                        .work
-                        .evaluate(eval.ctx, |admission| curve_point(admission, geometry, t))?,
-                };
-                Ok(self.body.point(local.get()))
+                self.point_uncached(eval, t)
             }
             CurveShape::Unsupported(reason) => Err(self.unsupported(*reason)),
         }
@@ -491,21 +525,7 @@ impl<'ir> CurveChart<'ir> {
                 {
                     return Ok(tangent);
                 }
-                if matches!(
-                    self.curve.geometry,
-                    CurveGeometry::Procedural { cache: None, .. }
-                ) {
-                    return Err(MeasureFailure::unavailable(
-                        UnavailableReason::LengthDerivativeUnavailable,
-                        Some(self.id()),
-                        "a procedural curve without a solved cache has no derivative evaluator",
-                    ));
-                }
-                eval.charge(1)?;
-                let local = eval.work.evaluate(eval.ctx, |admission| {
-                    curve_tangent(admission, &self.curve.geometry, t)
-                })?;
-                Ok(self.body.vector(local.get()))
+                self.tangent_uncached(eval, t)
             }
             CurveShape::Unsupported(reason) => Err(self.unsupported(*reason)),
         }

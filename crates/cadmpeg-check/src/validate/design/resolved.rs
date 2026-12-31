@@ -57,11 +57,17 @@ pub(super) fn check_resolved_states<'a>(
         return Ok(());
     }
     let evaluations = &ir.design.evaluations;
-    let deltas = evaluations
+    let delta_list: Vec<_> = evaluations
         .iter()
-        .filter_map(|evaluation| evaluation.content.as_ref().map(|content| &content.delta));
-    let graph = Resolver::graph_for_deltas(ctx, index, Some(ids), deltas)?;
+        .filter_map(|evaluation| evaluation.content.as_ref().map(|content| &content.delta))
+        .collect();
+    let mut graph = Resolver::graph_for_deltas(ctx, index, Some(ids), delta_list.iter().copied())?;
+    graph.pre_resolve_removed(&delta_list)?;
     let resolver = Resolver::with_extent(index, &graph, extent);
+    let unproduced_ids: Vec<(u32, &'a BodyId)> = unproduced
+        .iter()
+        .filter_map(|&body| Some((resolver.graph.record_id(body.as_str())?, body)))
+        .collect();
     if has_names && !unproduced.is_empty() {
         let extent = resolver.geometry_extent(unproduced.iter().copied(), true)?;
         for (entity, entry) in &extent.names {
@@ -144,7 +150,7 @@ pub(super) fn check_resolved_states<'a>(
                             index,
                             forest: &forest,
                             children: &children,
-                            unproduced: &unproduced,
+                            unproduced: &unproduced_ids,
                         }
                         .walk(state, roots, true, checks)
                     },
@@ -223,7 +229,7 @@ pub(super) fn check_resolved_states<'a>(
                             index,
                             forest: &forest,
                             children: &children,
-                            unproduced: &unproduced,
+                            unproduced: &unproduced_ids,
                         }
                         .walk(
                             state.clone(),
@@ -262,7 +268,7 @@ pub(super) fn check_resolved_states<'a>(
                 index,
                 forest: &forest,
                 children: &children,
-                unproduced: &unproduced,
+                unproduced: &unproduced_ids,
             }
             .walk(state, &roots[committed..], true, checks)
         })?;
@@ -280,7 +286,7 @@ struct WalkBottom<'ir, 'g, 'b> {
     index: &'b DesignRecords<'ir>,
     forest: &'b Forest<'g>,
     children: &'b [Vec<usize>],
-    unproduced: &'b BTreeSet<&'ir BodyId>,
+    unproduced: &'b [(u32, &'ir BodyId)],
 }
 
 type BottomWalkItem = (usize, Vec<Finding>, Vec<Finding>);
@@ -364,7 +370,7 @@ fn apply_and_check<'a>(
     state: &mut State<'a>,
     delta: &'a cadmpeg_ir::design::evaluation::StateDelta,
     (rule_slot, id, root, caches): (usize, &'a str, Option<&str>, bool),
-    (unproduced, moved): (&BTreeSet<&BodyId>, &BTreeSet<&str>),
+    (unproduced, moved): (&[(u32, &BodyId)], &BTreeSet<&str>),
     checks: &mut state_topology::Checks<'_, '_, '_, 'a>,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
@@ -375,8 +381,8 @@ fn apply_and_check<'a>(
             shared_id(findings, id, shared, previous, arena);
         }),
     )?;
-    for body in unproduced {
-        if state.holds(Arena::Body, body.as_str()) {
+    for &(body_id, body) in unproduced {
+        if state.holds_id(Arena::Body, body_id) {
             super::error(
                 findings,
                 id,
@@ -562,11 +568,31 @@ fn check_entries(
 }
 
 fn check_closure(state: &State<'_>, evaluation: &str, findings: &mut Vec<Finding>) {
-    for (id, target) in &state.open {
+    if state.open.is_empty() {
+        return;
+    }
+    if state.open.len() == 1 {
+        if let Some((&id, target)) = state.open.iter().next() {
+            let name = state.open_name(id);
+            super::error(
+                findings,
+                evaluation,
+                cadmpeg_ir::rule!("design.record-resolved-state-references-state-does", "record {name} of the resolved state references {target}, which the state does not hold"),
+            );
+        }
+        return;
+    }
+    let mut open: Vec<(&str, &str)> = state
+        .open
+        .iter()
+        .map(|(&id, target)| (state.open_name(id), target.as_str()))
+        .collect();
+    open.sort_unstable_by_key(|&(name, _)| name);
+    for (name, target) in open {
         super::error(
             findings,
             evaluation,
-            cadmpeg_ir::rule!("design.record-resolved-state-references-state-does", "record {id} of the resolved state references {target}, which the state does not hold"),
+            cadmpeg_ir::rule!("design.record-resolved-state-references-state-does", "record {name} of the resolved state references {target}, which the state does not hold"),
         );
     }
 }
@@ -635,7 +661,7 @@ pub(in crate::validate) fn check_process_states<'a>(
     if states.iter().all(|state| state.content.is_none()) {
         return Ok(());
     }
-    let deltas = ir
+    let delta_list: Vec<_> = ir
         .design
         .evaluations
         .iter()
@@ -644,15 +670,17 @@ pub(in crate::validate) fn check_process_states<'a>(
             states
                 .iter()
                 .filter_map(|state| state.content.as_ref().map(|content| &content.delta)),
-        );
-    let graph = Resolver::graph_for_deltas(ctx, index, Some(ids), deltas)?;
+        )
+        .collect();
+    let mut graph = Resolver::graph_for_deltas(ctx, index, Some(ids), delta_list.iter().copied())?;
+    graph.pre_resolve_removed(&delta_list)?;
     let resolver = Resolver::with_extent(index, &graph, extent);
     let moved = index.moved_occurrences();
     let rules = StateRules::new(ctx, ids.native_view());
     let forest = Forest::of_process_states(&ir.design.evaluations, states, &scope);
     let offset = ir.design.evaluations.len();
     let mut ruled: Vec<Vec<Finding>> = vec![Vec::new(); states.len()];
-    let unproduced = BTreeSet::new();
+    let unproduced: &[(u32, &BodyId)] = &[];
     let found = rules.run(workers, &mut ruled, |checks| {
         let mut found: Vec<Vec<Finding>> = vec![Vec::new(); states.len()];
         forest.walk(
@@ -681,7 +709,7 @@ pub(in crate::validate) fn check_process_states<'a>(
                         scope(process),
                         process.status == EvaluationStatus::Current,
                     ),
-                    (&unproduced, moved),
+                    (unproduced, moved),
                     checks,
                     &mut found[rel],
                 )

@@ -11,6 +11,25 @@ pub fn projection_step(tangent: Vector3, residual: Vector3) -> Option<FiniteReal
     if !tangent.is_finite() || !residual.is_finite() {
         return None;
     }
+    let tan = [tangent.x, tangent.y, tangent.z];
+    let res = [residual.x, residual.y, residual.z];
+    if let (Some(num), Some(den)) = (
+        crate::scalar::sum::dot3_eft_exact(tan, res),
+        crate::scalar::sum::dot3_eft_exact(tan, tan),
+    ) {
+        let den_val = den.get();
+        if den_val == 0.0 {
+            return None;
+        }
+        let num_val = num.get();
+        if num_val == 0.0 {
+            return Some(FiniteReal::ZERO);
+        }
+        let quotient = num_val / den_val;
+        if quotient.is_normal() {
+            return FiniteReal::new(quotient);
+        }
+    }
     let mut numerator = crate::scalar::sum::ExactSignedSum::default();
     let mut denominator = crate::scalar::sum::ExactSignedSum::default();
     for (t, r) in [
@@ -150,6 +169,40 @@ impl LeastSquares2x3 {
             dv_squared,
             determinant,
         } = self;
+        let u_den_f64 = determinant * du_scale;
+        let v_den_f64 = determinant * dv_scale;
+        let min_normal = 2.0 * f64::MIN_POSITIVE;
+        if u_den_f64.is_finite()
+            && v_den_f64.is_finite()
+            && u_den_f64.abs() >= min_normal
+            && v_den_f64.abs() >= min_normal
+        {
+            let mut u_eft = crate::scalar::sum::EftSum::<24>::new();
+            let mut v_eft = crate::scalar::sum::EftSum::<24>::new();
+            let ok = u_eft.add_product3(dv_squared, du.x, residual.x)
+                && u_eft.add_product3(-mixed, dv.x, residual.x)
+                && u_eft.add_product3(dv_squared, du.y, residual.y)
+                && u_eft.add_product3(-mixed, dv.y, residual.y)
+                && u_eft.add_product3(dv_squared, du.z, residual.z)
+                && u_eft.add_product3(-mixed, dv.z, residual.z)
+                && v_eft.add_product3(du_squared, dv.x, residual.x)
+                && v_eft.add_product3(-mixed, du.x, residual.x)
+                && v_eft.add_product3(du_squared, dv.y, residual.y)
+                && v_eft.add_product3(-mixed, du.y, residual.y)
+                && v_eft.add_product3(du_squared, dv.z, residual.z)
+                && v_eft.add_product3(-mixed, du.z, residual.z);
+            if ok {
+                if let (Some(u_num), Some(v_num)) = (u_eft.finish_finite(), v_eft.finish_finite()) {
+                    let u_val = u_num.get();
+                    let v_val = v_num.get();
+                    let u_q = if u_val == 0.0 { 0.0 } else { u_val / u_den_f64 };
+                    let v_q = if v_val == 0.0 { 0.0 } else { v_val / v_den_f64 };
+                    if (u_val == 0.0 || u_q.is_normal()) && (v_val == 0.0 || v_q.is_normal()) {
+                        return Some((FiniteReal::new(u_q)?, FiniteReal::new(v_q)?));
+                    }
+                }
+            }
+        }
         let mut u_numerator = crate::scalar::sum::ExactSignedSum::default();
         let mut v_numerator = crate::scalar::sum::ExactSignedSum::default();
         for (u, v, r) in [
@@ -780,5 +833,83 @@ mod tests {
         assert_eq!(solve(vec![vec![1.0], vec![1.0]], one(), 0.0), None);
         let uneven = vec![vec![1.0], vec![1.0, 2.0]];
         assert_eq!(solve(diagonal(1.0), uneven, 0.0), None);
+    }
+
+    #[test]
+    fn projection_step_and_solve_exact_eft_match_exact_signed_sum_bit_for_bit() {
+        let cases = [
+            (Vector3::new(1.0, 2.0, -3.0), Vector3::new(4.0, -5.0, 6.0)),
+            (Vector3::new(0.6, 0.8, 0.0), Vector3::new(-0.8, 0.6, 0.0)),
+            (
+                Vector3::new(1.0, 1.0, 1.0e-15),
+                Vector3::new(1.0, -1.0, 1.0),
+            ),
+            (
+                Vector3::new(1.0e-200, 0.0, 0.0),
+                Vector3::new(0.25, 0.0, 0.0),
+            ),
+            (
+                Vector3::new(1.0e200, 0.0, 0.0),
+                Vector3::new(0.25, 0.0, 0.0),
+            ),
+            (Vector3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 2.0, 3.0)),
+            (Vector3::new(1.0, 2.0, 3.0), Vector3::new(0.0, 0.0, 0.0)),
+        ];
+        for (tangent, residual) in cases {
+            let mut num = crate::scalar::sum::ExactSignedSum::default();
+            let mut den = crate::scalar::sum::ExactSignedSum::default();
+            for (t, r) in [
+                (tangent.x, residual.x),
+                (tangent.y, residual.y),
+                (tangent.z, residual.z),
+            ] {
+                num.add_product(t, r);
+                den.add_product(t, t);
+            }
+            let expected = den.finish().and_then(|d| {
+                num.finish()
+                    .map_or(Some(FiniteReal::ZERO), |n| n.quotient(d).ok())
+            });
+            let got = super::projection_step(tangent, residual);
+            assert_eq!(
+                got.map(|v| v.get().to_bits()),
+                expected.map(|v| v.get().to_bits()),
+                "{tangent:?}, {residual:?}"
+            );
+        }
+        let du = super::FiniteVector3::new(Vector3::new(0.6, 0.8, 0.0)).unwrap();
+        let dv = super::FiniteVector3::new(Vector3::new(-0.8, 0.6, 0.0)).unwrap();
+        let solver = super::LeastSquares2x3::new(du, dv).unwrap();
+        let res = Vector3::new(0.3, -0.4, 2.0);
+        let mut u_num = crate::scalar::sum::ExactSignedSum::default();
+        let mut v_num = crate::scalar::sum::ExactSignedSum::default();
+        for (u, v, r) in [
+            (solver.du.x, solver.dv.x, res.x),
+            (solver.du.y, solver.dv.y, res.y),
+            (solver.du.z, solver.dv.z, res.z),
+        ] {
+            u_num.add_factors([solver.dv_squared, u, r]);
+            u_num.add_factors([-solver.mixed, v, r]);
+            v_num.add_factors([solver.du_squared, v, r]);
+            v_num.add_factors([-solver.mixed, u, r]);
+        }
+        let mut u_den = crate::scalar::sum::ExactSignedSum::default();
+        u_den.add_product(solver.determinant, solver.du_scale);
+        let mut v_den = crate::scalar::sum::ExactSignedSum::default();
+        v_den.add_product(solver.determinant, solver.dv_scale);
+        let (ud, vd) = (u_den.finish().unwrap(), v_den.finish().unwrap());
+        let expected_u = u_num
+            .finish()
+            .map_or(FiniteReal::ZERO, |val| val.quotient(ud).unwrap());
+        let expected_v = v_num
+            .finish()
+            .map_or(FiniteReal::ZERO, |val| val.quotient(vd).unwrap());
+        let exact = solver
+            .solve_exact(res)
+            .map(|(u, v)| (u.get().to_bits(), v.get().to_bits()));
+        assert_eq!(
+            exact,
+            Some((expected_u.get().to_bits(), expected_v.get().to_bits()))
+        );
     }
 }

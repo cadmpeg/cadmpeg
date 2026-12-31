@@ -42,6 +42,9 @@ pub struct RefGraph<'a> {
     referrer_ends: Vec<u32>,
     referrers: Vec<u32>,
     leaves: Vec<bool>,
+    removed_map: HashMap<usize, (u32, u32), FastBuildHasher>,
+    removed_ids: Vec<u32>,
+    removed_arenas: Vec<super::super::Arena>,
 }
 
 struct Block {
@@ -244,7 +247,102 @@ impl<'a> RefGraph<'a> {
             referrer_ends,
             referrers,
             leaves,
+            removed_map: HashMap::default(),
+            removed_ids: Vec::new(),
+            removed_arenas: Vec::new(),
         })
+    }
+
+    pub fn pre_resolve_removed(
+        &mut self,
+        deltas: &[&'a crate::design::evaluation::StateDelta],
+    ) -> Result<(), CodecError> {
+        use super::super::Arena;
+        if deltas.is_empty() {
+            self.removed_map.clear();
+            self.removed_ids.clear();
+            self.removed_arenas.clear();
+            return Ok(());
+        }
+        let workers = cadmpeg_core::parallelism();
+        let resolve_chunk = |chunk: &[&'a crate::design::evaluation::StateDelta]| {
+            let mut entries = Vec::with_capacity(chunk.len());
+            let mut ids = Vec::new();
+            let mut arenas = Vec::new();
+            for &delta in chunk {
+                let start = index_u32(ids.len())?;
+                for record in &delta.removed {
+                    let (arena, id) = Arena::of_record(record);
+                    let hash = hash_str(id);
+                    if let Some(&id_idx) = self.index[index_shard(hash)].get_with_hash(id, hash) {
+                        ids.push(id_idx);
+                        arenas.push(arena);
+                    }
+                }
+                let end = index_u32(ids.len())?;
+                entries.push((std::ptr::from_ref(delta).addr(), start, end));
+            }
+            Ok::<_, CodecError>((entries, ids, arenas))
+        };
+        let chunks: Vec<_> = if workers > 1 && deltas.len() >= 256 {
+            let chunk_count = workers.min(deltas.len().div_ceil(32)).max(1);
+            let chunk_len = ceil_div(deltas.len(), chunk_count)
+                .ok_or_else(|| CodecError::malformed("removed chunk length overflow"))?;
+            let slices: Vec<&[&'a crate::design::evaluation::StateDelta]> =
+                deltas.chunks(chunk_len).collect();
+            let results = Schedule::at_once(workers).map_owned(slices, resolve_chunk);
+            let mut out = Vec::with_capacity(results.len());
+            for result in results {
+                out.push(result?);
+            }
+            out
+        } else {
+            vec![resolve_chunk(deltas)?]
+        };
+        let total_entries: usize = chunks
+            .iter()
+            .try_fold(0_usize, |acc, (entries, _, _)| {
+                acc.checked_add(entries.len())
+            })
+            .ok_or_else(|| CodecError::malformed("removed entry count overflow"))?;
+        let total_ids: usize = chunks
+            .iter()
+            .try_fold(0_usize, |acc, (_, ids, _)| acc.checked_add(ids.len()))
+            .ok_or_else(|| CodecError::malformed("removed id count overflow"))?;
+        let mut removed_map: HashMap<usize, (u32, u32), FastBuildHasher> =
+            HashMap::with_capacity_and_hasher(total_entries, FastBuildHasher::default());
+        let mut removed_ids = Vec::with_capacity(total_ids);
+        let mut removed_arenas = Vec::with_capacity(total_ids);
+        for (entries, ids, arenas) in chunks {
+            let offset = index_u32(removed_ids.len())?;
+            for (addr, start, end) in entries {
+                let s = start
+                    .checked_add(offset)
+                    .ok_or_else(|| CodecError::malformed("removed offset overflow"))?;
+                let e = end
+                    .checked_add(offset)
+                    .ok_or_else(|| CodecError::malformed("removed offset overflow"))?;
+                removed_map.entry(addr).or_insert((s, e));
+            }
+            removed_ids.extend_from_slice(&ids);
+            removed_arenas.extend_from_slice(&arenas);
+        }
+        self.removed_map = removed_map;
+        self.removed_ids = removed_ids;
+        self.removed_arenas = removed_arenas;
+        Ok(())
+    }
+
+    pub(in crate::queries::states) fn removed_entries(
+        &self,
+        delta: &crate::design::evaluation::StateDelta,
+    ) -> Option<(&[u32], &[super::super::Arena])> {
+        let &(start, end) = self.removed_map.get(&std::ptr::from_ref(delta).addr())?;
+        let range = index_from_u32(start)..index_from_u32(end);
+        Some((
+            &self.removed_ids[range.clone()],
+            &self.removed_arenas[range],
+        ))
     }
 
     pub fn record_count(&self) -> usize {
@@ -257,6 +355,10 @@ impl<'a> RefGraph<'a> {
             total = sum;
         }
         total
+    }
+
+    pub fn record_id(&self, id: &str) -> Option<u32> {
+        self.id(id)
     }
 
     pub(in crate::queries::states) fn id(&self, id: &str) -> Option<u32> {
@@ -833,5 +935,55 @@ mod tests {
             (count, targets, referrers)
         };
         assert_eq!(cadmpeg_core::parallelism::serially(run), run());
+    }
+
+    #[test]
+    fn pre_resolve_removed_matches_serial_and_parallel_and_skips_unknown_ids() {
+        use crate::design::evaluation::StateDelta;
+        use crate::design::refs::RecordRef;
+        let mut topo = Topology::default();
+        for idx in 0..320_usize {
+            let id = format!("test:brep/rem/brep:point#{idx:04}");
+            topo.points
+                .push(make_point(&id, f64::from(u32::try_from(idx).unwrap())));
+        }
+        let deltas: Vec<StateDelta> = (0..320_usize)
+            .map(|idx| StateDelta {
+                removed: vec![
+                    RecordRef::Point(
+                        PointId::mint(format!("test:brep/rem/brep:point#{idx:04}")).unwrap(),
+                    ),
+                    RecordRef::Point(
+                        PointId::mint(format!("test:brep/rem/brep:point#missing-{idx}")).unwrap(),
+                    ),
+                ],
+                ..StateDelta::default()
+            })
+            .collect();
+        let refs: Vec<&StateDelta> = deltas.iter().collect();
+        let run = || {
+            let arena = DecodeArena::new();
+            let (ctx, _) =
+                DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
+            let mut graph = RefGraph::new(&ctx, std::iter::once(&topo), None).unwrap();
+            graph.pre_resolve_removed(&refs).unwrap();
+            refs.iter()
+                .map(|d| {
+                    let (ids, arenas) = graph.removed_entries(d).unwrap();
+                    assert_eq!(ids.len(), 1);
+                    assert_eq!(arenas.len(), 1);
+                    (
+                        ids[0],
+                        arenas[0],
+                        graph.record_name(ids[0]).unwrap().to_owned(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let serial = cadmpeg_core::parallelism::serially(run);
+        let parallel = run();
+        assert_eq!(serial, parallel);
+        assert_eq!(serial[0].2, "test:brep/rem/brep:point#0000");
+        assert_eq!(serial[319].2, "test:brep/rem/brep:point#0319");
     }
 }

@@ -143,8 +143,25 @@ impl<'ir> MeasureSession<'_, 'ir> {
     ) -> Result<(Vec<Finding>, Vec<BodyMeasures>), ResourceLimit> {
         let owners = &self.owners;
         let geometry = &self.input.ir.geometry;
-        let (mut findings, mut unchecked) = self.ring_findings(pass);
-        let placements = &self.body_placements()?;
+        let (mut findings, mut unchecked, placements) = if cadmpeg_core::parallelism() > 1
+            && geometry.bodies.len() >= 16
+        {
+            let place_cell = std::sync::OnceLock::new();
+            let place_task = || {
+                place_cell.get_or_init(|| self.body_placements());
+            };
+            let (findings, unchecked) =
+                cadmpeg_core::parallelism::join_pool(1, &place_task, || self.ring_findings(pass));
+            let placements = place_cell
+                .into_inner()
+                .unwrap_or_else(|| self.body_placements())?;
+            (findings, unchecked, placements)
+        } else {
+            let (findings, unchecked) = self.ring_findings(pass);
+            let placements = self.body_placements()?;
+            (findings, unchecked, placements)
+        };
+        let placements = &placements;
 
         let stage = |pass| Stage {
             measurer: self,
@@ -553,28 +570,66 @@ impl<'ir> Stage<'_, 'ir> {
     fn closed(
         &self,
         edges: &FastMap<&'ir str, EdgeGeometry<'ir>>,
-        member: impl Fn(&str) -> bool,
+        member: impl Fn(&str) -> bool + Sync,
     ) -> BTreeSet<&'ir str> {
         let owners = &self.measurer.owners;
         let bodies = &self.measurer.input.ir.geometry.bodies;
+        let workers = cadmpeg_core::parallelism();
+        let is_closed = |body: &cadmpeg_ir::topology::Body| {
+            member(body.id.as_str())
+                && body_shells_open(owners, edges, body)
+                    .is_some_and(|(shells, open)| !shells.is_empty() && open.is_empty())
+        };
+        if workers <= 1 || bodies.len() < 64 {
+            return bodies
+                .iter()
+                .filter(|body| is_closed(body))
+                .map(|body| body.id.as_str())
+                .collect();
+        }
+        let flags = cadmpeg_core::parallelism::Schedule::at_once(workers)
+            .map(bodies.len(), |i| is_closed(&bodies[i]));
         bodies
             .iter()
-            .filter(|body| {
-                member(body.id.as_str())
-                    && body_shells_open(owners, edges, body)
-                        .is_some_and(|(shells, open)| !shells.is_empty() && open.is_empty())
-            })
-            .map(|body| body.id.as_str())
+            .zip(flags)
+            .filter_map(|(body, closed)| closed.then_some(body.id.as_str()))
             .collect()
     }
 
     fn origins(&self, measured: &mut Measured<'ir>, bodies: &BTreeSet<&'ir str>) {
         let Measured { edges, origins, .. } = measured;
-        for &body in bodies {
-            origins.entry(body).or_insert_with(|| {
+        let workers = cadmpeg_core::parallelism();
+        if workers <= 1 || bodies.len() < 8 {
+            for &body in bodies {
+                origins.entry(body).or_insert_with(|| {
+                    let placement = placement_in(self.placements, Some(body));
+                    self.measurer.flux_origin(body, edges, &placement)
+                });
+            }
+            return;
+        }
+        let missing: Vec<&'ir str> = bodies
+            .iter()
+            .copied()
+            .filter(|body| !origins.contains_key(body))
+            .collect();
+        if missing.len() < 8 {
+            for body in missing {
+                let placement = placement_in(self.placements, Some(body));
+                origins.insert(body, self.measurer.flux_origin(body, edges, &placement));
+            }
+            return;
+        }
+        let computed = cadmpeg_core::parallelism::Schedule::at_once(workers).map_owned(
+            missing.clone(),
+            |body| {
                 let placement = placement_in(self.placements, Some(body));
                 self.measurer.flux_origin(body, edges, &placement)
-            });
+            },
+        );
+        origins.reserve(missing.len());
+        for (body, origin) in missing.into_iter().zip(computed) {
+            origins.insert(body, origin);
         }
     }
 
@@ -663,18 +718,16 @@ impl<'ir> Stage<'_, 'ir> {
     ) -> Result<(), ResourceLimit> {
         let owners = &self.measurer.owners;
         let bodies = measured.bodies(self.measurer, self.placements);
-        let mut detailed: BTreeMap<&'ir str, FaceNeeds> = BTreeMap::new();
-        for &id in &measured.closed {
+        let closed_ids: Vec<&'ir str> = measured.closed.iter().copied().collect();
+        let workers = cadmpeg_core::parallelism();
+        let classify_body = |id: &'ir str| {
             if measured.finished(owners, id)
                 && owners
                     .body(id)
                     .and_then(|body| bodies.volume_conflict(body))
                     .is_some_and(|conflict| conflict.reason == UnavailableReason::VolumeClosureFlux)
             {
-                for face in owners.body_faces(id) {
-                    detailed.entry(face).or_insert(FaceNeeds::ClosureFlux);
-                }
-                continue;
+                return Some(FaceNeeds::ClosureFlux);
             }
             let unconfirmed: BTreeSet<&ShellId> = owners
                 .body_faces(id)
@@ -686,13 +739,31 @@ impl<'ir> Stage<'_, 'ir> {
                 })
                 .filter_map(|face| Some(&owners.face(face)?.shell))
                 .collect();
-            if unconfirmed
+            unconfirmed
                 .into_iter()
                 .any(|shell| can_settle_by_sign(owners, &measured.faces, shell))
-            {
-                for face in owners.body_faces(id) {
-                    detailed.insert(face, FaceNeeds::Report);
+                .then_some(FaceNeeds::Report)
+        };
+        let body_needs: Vec<Option<FaceNeeds>> = if workers > 1 && closed_ids.len() >= 16 {
+            cadmpeg_core::parallelism::Schedule::at_once(workers)
+                .map(closed_ids.len(), |i| classify_body(closed_ids[i]))
+        } else {
+            closed_ids.iter().map(|&id| classify_body(id)).collect()
+        };
+        let mut detailed: BTreeMap<&'ir str, FaceNeeds> = BTreeMap::new();
+        for (id, needs) in closed_ids.into_iter().zip(body_needs) {
+            match needs {
+                Some(FaceNeeds::ClosureFlux) => {
+                    for face in owners.body_faces(id) {
+                        detailed.entry(face).or_insert(FaceNeeds::ClosureFlux);
+                    }
                 }
+                Some(FaceNeeds::Report) => {
+                    for face in owners.body_faces(id) {
+                        detailed.insert(face, FaceNeeds::Report);
+                    }
+                }
+                Some(_) | None => {}
             }
         }
         let detailed: Vec<(&'ir Face, FaceNeeds)> = detailed

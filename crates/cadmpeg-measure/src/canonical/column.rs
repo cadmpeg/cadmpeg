@@ -1626,49 +1626,42 @@ impl SpanPower {
         } else {
             match degree {
                 1 => {
-                    let (c0, c1) = (ctrl_slice[0], ctrl_slice[1]);
+                    let c1 = ctrl_slice[1];
                     let (a0, a1) = (across_slice[0], across_slice[1]);
-                    let (d0, d1) = (
-                        [c0[0] - rx, c0[1] - ry, c0[2] - rz],
-                        [c1[0] - rx, c1[1] - ry, c1[2] - rz],
-                    );
+                    let d1 = [c1[0] - rx, c1[1] - ry, c1[2] - rz];
                     let (b0, b1) = (basis[0], basis[1]);
                     for lane in 0..3 {
-                        point[0][lane] = b0[0] * d0[lane] + b1[0] * d1[lane];
-                        point[1][lane] = b0[1] * d0[lane] + b1[1] * d1[lane];
+                        point[0][lane] = b1[0] * d1[lane];
+                        point[1][lane] = b1[1] * d1[lane];
                         partial[0][lane] = b0[0] * a0[lane] + b1[0] * a1[lane];
                         partial[1][lane] = b0[1] * a0[lane] + b1[1] * a1[lane];
                     }
                 }
                 2 => {
-                    let (c0, c1, c2) = (ctrl_slice[0], ctrl_slice[1], ctrl_slice[2]);
+                    let (c1, c2) = (ctrl_slice[1], ctrl_slice[2]);
                     let (a0, a1, a2) = (across_slice[0], across_slice[1], across_slice[2]);
-                    let (d0, d1, d2) = (
-                        [c0[0] - rx, c0[1] - ry, c0[2] - rz],
+                    let (d1, d2) = (
                         [c1[0] - rx, c1[1] - ry, c1[2] - rz],
                         [c2[0] - rx, c2[1] - ry, c2[2] - rz],
                     );
                     let (b0, b1, b2) = (basis[0], basis[1], basis[2]);
                     for power in 0..3 {
                         for lane in 0..3 {
-                            point[power][lane] = (b0[power] * d0[lane] + b1[power] * d1[lane])
-                                + b2[power] * d2[lane];
+                            point[power][lane] = b1[power] * d1[lane] + b2[power] * d2[lane];
                             partial[power][lane] = (b0[power] * a0[lane] + b1[power] * a1[lane])
                                 + b2[power] * a2[lane];
                         }
                     }
                 }
                 3 => {
-                    let (c0, c1, c2, c3) =
-                        (ctrl_slice[0], ctrl_slice[1], ctrl_slice[2], ctrl_slice[3]);
+                    let (c1, c2, c3) = (ctrl_slice[1], ctrl_slice[2], ctrl_slice[3]);
                     let (a0, a1, a2, a3) = (
                         across_slice[0],
                         across_slice[1],
                         across_slice[2],
                         across_slice[3],
                     );
-                    let (d0, d1, d2, d3) = (
-                        [c0[0] - rx, c0[1] - ry, c0[2] - rz],
+                    let (d1, d2, d3) = (
                         [c1[0] - rx, c1[1] - ry, c1[2] - rz],
                         [c2[0] - rx, c2[1] - ry, c2[2] - rz],
                         [c3[0] - rx, c3[1] - ry, c3[2] - rz],
@@ -1676,8 +1669,7 @@ impl SpanPower {
                     let (b0, b1, b2, b3) = (basis[0], basis[1], basis[2], basis[3]);
                     for power in 0..4 {
                         for lane in 0..3 {
-                            point[power][lane] = ((b0[power] * d0[lane] + b1[power] * d1[lane])
-                                + b2[power] * d2[lane])
+                            point[power][lane] = (b1[power] * d1[lane] + b2[power] * d2[lane])
                                 + b3[power] * d3[lane];
                             partial[power][lane] = ((b0[power] * a0[lane] + b1[power] * a1[lane])
                                 + b2[power] * a2[lane])
@@ -6361,7 +6353,8 @@ impl CurveSpanPower {
     }
 }
 
-pub(crate) const CURVE_SPAN_CACHE_LIMIT: usize = 64;
+pub(crate) const CURVE_SPAN_CACHE_LIMIT: usize = 512;
+const UNINDEXED_DIRECT_SLOTS: usize = 64;
 
 /// Compact inline power cache for a single-span degree-1 polynomial NURBS
 /// curve, avoiding heap allocation and `OnceLock` overhead.
@@ -6518,7 +6511,23 @@ pub(crate) enum CurveSpanCache {
         slots: Box<[std::sync::OnceLock<Box<CurveSpanPower>>]>,
         last_span: std::sync::atomic::AtomicUsize,
     },
-    Unindexed,
+    Unindexed {
+        slots: Box<[std::sync::OnceLock<Box<CurveSpanPower>>]>,
+        last_span: std::sync::atomic::AtomicUsize,
+    },
+}
+
+fn clone_span_slots(
+    slots: &[std::sync::OnceLock<Box<CurveSpanPower>>],
+) -> Box<[std::sync::OnceLock<Box<CurveSpanPower>>]> {
+    slots
+        .iter()
+        .map(|cell| match cell.get() {
+            Some(power) => std::sync::OnceLock::from(power.clone()),
+            None => std::sync::OnceLock::new(),
+        })
+        .collect::<Vec<_>>()
+        .into_boxed_slice()
 }
 
 impl Clone for CurveSpanCache {
@@ -6530,23 +6539,18 @@ impl Clone for CurveSpanCache {
                 Some(power) => Self::Single(std::sync::OnceLock::from(power.clone())),
                 None => Self::Single(std::sync::OnceLock::new()),
             },
-            Self::Table { slots, last_span } => {
-                let cloned = slots
-                    .iter()
-                    .map(|cell| match cell.get() {
-                        Some(power) => std::sync::OnceLock::from(power.clone()),
-                        None => std::sync::OnceLock::new(),
-                    })
-                    .collect::<Vec<_>>()
-                    .into_boxed_slice();
-                Self::Table {
-                    slots: cloned,
-                    last_span: std::sync::atomic::AtomicUsize::new(
-                        last_span.load(std::sync::atomic::Ordering::Relaxed),
-                    ),
-                }
-            }
-            Self::Unindexed => Self::Unindexed,
+            Self::Table { slots, last_span } => Self::Table {
+                slots: clone_span_slots(slots),
+                last_span: std::sync::atomic::AtomicUsize::new(
+                    last_span.load(std::sync::atomic::Ordering::Relaxed),
+                ),
+            },
+            Self::Unindexed { slots, last_span } => Self::Unindexed {
+                slots: clone_span_slots(slots),
+                last_span: std::sync::atomic::AtomicUsize::new(
+                    last_span.load(std::sync::atomic::Ordering::Relaxed),
+                ),
+            },
         }
     }
 }
@@ -6580,7 +6584,16 @@ impl CurveSpanCache {
                     last_span: std::sync::atomic::AtomicUsize::new(degree),
                 }
             }
-            _ => Self::Unindexed,
+            _ => {
+                let slots = (0..UNINDEXED_DIRECT_SLOTS)
+                    .map(|_| std::sync::OnceLock::new())
+                    .collect::<Vec<_>>()
+                    .into_boxed_slice();
+                Self::Unindexed {
+                    slots,
+                    last_span: std::sync::atomic::AtomicUsize::new(degree),
+                }
+            }
         }
     }
 
@@ -6630,13 +6643,18 @@ impl CurveSpanCache {
                 last_span.store(span_idx, std::sync::atomic::Ordering::Relaxed);
                 Some(f(power))
             }
-            Self::Unindexed => {
-                if local
-                    .as_ref()
-                    .is_none_or(|power| power.header.span != span_idx)
-                {
-                    *local = Some(Self::build_span(curve, span_idx));
+            Self::Unindexed { slots, last_span } => {
+                if let Some(power) = local.as_ref().filter(|power| power.header.span == span_idx) {
+                    last_span.store(span_idx, std::sync::atomic::Ordering::Relaxed);
+                    return Some(f(power));
                 }
+                let slot = &slots[span_idx & (UNINDEXED_DIRECT_SLOTS - 1)];
+                let cached = slot.get_or_init(|| Self::init_span_boxed(curve, span_idx));
+                last_span.store(span_idx, std::sync::atomic::Ordering::Relaxed);
+                if cached.header.span == span_idx {
+                    return Some(f(cached));
+                }
+                *local = Some(Self::build_span(curve, span_idx));
                 local.as_ref().map(f)
             }
         }
@@ -6828,11 +6846,50 @@ pub(crate) fn nurbs_curve_point_and_tangent_cached(
                             .map(|val| (val, power.header.degree))
                     })
                 }
-                CurveSpanCache::Unindexed if local.as_ref().is_some_and(|p| p.contains(t_eval)) => {
-                    local
-                        .as_ref()
-                        .filter(|p| p.header.usable)
-                        .and_then(|p| p.sample_local(t_eval).map(|val| (val, p.header.degree)))
+                CurveSpanCache::Unindexed { slots, last_span } => {
+                    if let Some(power) = local.as_ref().filter(|p| p.contains(t_eval)) {
+                        power
+                            .header
+                            .usable
+                            .then(|| power.sample_local(t_eval))
+                            .flatten()
+                            .map(|val| (val, power.header.degree))
+                    } else {
+                        let hinted = last_span.load(std::sync::atomic::Ordering::Relaxed);
+                        let span_idx = if degree <= hinted
+                            && hinted < count
+                            && knots[hinted] <= t_eval
+                            && (t_eval < knots[hinted + 1]
+                                || (hinted + 1 == count
+                                    && knots[hinted] < knots[hinted + 1]
+                                    && t_eval == knots[hinted + 1]))
+                        {
+                            Some(hinted)
+                        } else {
+                            let found = span(knots, degree, count, t_eval);
+                            if let Some(idx) = found {
+                                last_span.store(idx, std::sync::atomic::Ordering::Relaxed);
+                            }
+                            found
+                        };
+                        span_idx.and_then(|idx| {
+                            let slot = &slots[idx & (UNINDEXED_DIRECT_SLOTS - 1)];
+                            let cached =
+                                slot.get_or_init(|| CurveSpanCache::init_span_boxed(curve, idx));
+                            if cached.header.span == idx {
+                                return cached
+                                    .header
+                                    .usable
+                                    .then(|| cached.sample_local(t_eval))
+                                    .flatten()
+                                    .map(|val| (val, cached.header.degree));
+                            }
+                            *local = Some(CurveSpanCache::build_span(curve, idx));
+                            local.as_ref().filter(|p| p.header.usable).and_then(|p| {
+                                p.sample_local(t_eval).map(|val| (val, p.header.degree))
+                            })
+                        })
+                    }
                 }
                 _ => span(knots, degree, count, t_eval)
                     .and_then(|span_idx| {
@@ -10054,3 +10111,53 @@ mod batch_curve_tests {
 
 #[cfg(test)]
 mod second_partials_tests;
+
+#[cfg(test)]
+mod span_cache_and_basis_tests {
+    use super::{CurveSpanCache, CURVE_SPAN_CACHE_LIMIT};
+    use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::scalar::FinitePoint3;
+
+    #[test]
+    fn curve_span_cache_limit_512_and_unindexed_direct_cache_work() {
+        assert_eq!(CURVE_SPAN_CACHE_LIMIT, 512);
+        let make_curve = |spans: usize| {
+            let n = spans + 3;
+            let points: Vec<FinitePoint3> = (0..n)
+                .map(|i| {
+                    let x = f64::from(u32::try_from(i).unwrap());
+                    FinitePoint3::new(Point3::new(x, (x * 0.1).sin(), 0.0)).unwrap()
+                })
+                .collect();
+            let mut knots = vec![0.0; 4];
+            for i in 1..spans {
+                knots.push(
+                    f64::from(u32::try_from(i).unwrap()) / f64::from(u32::try_from(spans).unwrap()),
+                );
+            }
+            knots.extend([1.0; 4]);
+            NurbsCurve::new(3, knots, NurbsPoles3::Polynomial { points }, false).unwrap()
+        };
+        let table_curve = make_curve(128);
+        assert!(matches!(
+            CurveSpanCache::for_nurbs(&table_curve),
+            CurveSpanCache::Table { .. }
+        ));
+        let big_curve = make_curve(520);
+        let cache = CurveSpanCache::for_nurbs(&big_curve);
+        assert!(matches!(cache, CurveSpanCache::Unindexed { .. }));
+        let mut local = None;
+        let first = cache.with_span(&big_curve, 3, 10, &mut local, |p| p.header.span);
+        assert_eq!(first, Some(10));
+        let mut fresh_local = None;
+        let second = cache.with_span(&big_curve, 3, 10, &mut fresh_local, |p| p.header.span);
+        assert_eq!(second, Some(10));
+        assert!(fresh_local.is_none());
+        let third = cache.with_span(&big_curve, 3, 74, &mut fresh_local, |p| p.header.span);
+        assert_eq!(third, Some(74));
+        assert_eq!(fresh_local.as_ref().map(|p| p.header.span), Some(74));
+        let cloned = cache.clone();
+        assert!(matches!(cloned, CurveSpanCache::Unindexed { .. }));
+    }
+}
