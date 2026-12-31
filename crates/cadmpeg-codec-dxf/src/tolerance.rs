@@ -142,7 +142,7 @@ pub(crate) fn lower_tolerance(
                     existing.clone()
                 } else {
                     let id = alloc_pmi_id(sink.next_pmi)?;
-                    let mut ann = PmiAnnotation::new(
+                    let ann = PmiAnnotation::new(
                         id.clone(),
                         vec![PmiTarget::Product {
                             product: input.def_id.clone(),
@@ -171,7 +171,7 @@ pub(crate) fn lower_tolerance(
             None
         } else {
             let ds_id = alloc_pmi_id(sink.next_pmi)?;
-            let mut ds_ann = PmiAnnotation::new(
+            let ds_ann = PmiAnnotation::new(
                 ds_id.clone(),
                 vec![PmiTarget::Product {
                     product: input.def_id.clone(),
@@ -245,7 +245,7 @@ pub(crate) fn lower_tolerance(
             semantic_ids,
         );
         pres.form = Some(PresentationForm::Symbol);
-        let mut pres_ann = PmiAnnotation::new(
+        let pres_ann = PmiAnnotation::new(
             pres_id.clone(),
             vec![PmiTarget::Product {
                 product: input.def_id.clone(),

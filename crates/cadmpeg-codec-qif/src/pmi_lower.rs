@@ -19,7 +19,7 @@ use cadmpeg_ir::pmi::{
     PmiDimensionKind, PmiMagnitude, PmiQuantity, PmiTarget, PmiValue,
 };
 use cadmpeg_ir::references::InstanceTarget;
-use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
+use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::CadIr;
 use roxmltree::Node;
 

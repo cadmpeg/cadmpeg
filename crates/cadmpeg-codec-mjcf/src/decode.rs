@@ -888,7 +888,7 @@ impl<'m, 'i, 'l> Lowerer<'m, 'i, 'l> {
     }
 
     fn build_joint_spec(
-        &self,
+        &mut self,
         j: &MjcfJoint,
     ) -> (JointMotion, DriveAxis, Vec<AxisLimits>, Vec<JointDrive>) {
         let mut limits = Vec::new();

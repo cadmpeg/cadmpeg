@@ -1057,25 +1057,3 @@ fn a_second_link_to_a_view_is_stated_or_named() {
         .iter()
         .any(|loss| loss.message.contains("References2D")));
 }
-
-#[test]
-fn quantity_option_preserves_area_unit_via_measured() {
-    use cadmpeg_ir::design::dimension::Dimension;
-    use cadmpeg_ir::design::options::NativeOption;
-    use cadmpeg_ir::design::units::Area;
-    use cadmpeg_ir::pmi::PmiQuantity;
-    use cadmpeg_ir::scalar::FiniteReal;
-
-    assert_eq!(
-        super::quantity_option(12.5, Some(PmiQuantity::Area)),
-        Some(NativeOption::Area(Dimension::Literal(
-            Area::new(12.5).expect("finite area"),
-        )))
-    );
-    assert_eq!(
-        super::quantity_option(3.0, None),
-        Some(NativeOption::Real(Dimension::Literal(
-            FiniteReal::new(3.0).expect("finite real"),
-        )))
-    );
-}

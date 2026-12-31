@@ -1699,9 +1699,9 @@ impl Lowerer<'_> {
             );
         }
         if let Some(stated) = kept_tolerance {
-            dim_ann
-                .native_options
-                .extend(stated.options(&cadmpeg_ir::codec_id!(dialect::registry_ids::FORMAT)));
+            dim_ann.native_options.extend(
+                stated.options(&cadmpeg_ir::codec_id!(crate::dialect::registry_ids::FORMAT)),
+            );
         }
         wave3_lower::record_dimstyle_settings(&mut dim_ann.source_settings, &applied);
         self.ctx.charge_entities(1, "DXF dimension annotation")?;
@@ -2789,7 +2789,7 @@ impl Lowerer<'_> {
             .ok_or_else(|| CodecError::Malformed("DXF PMI id overflow".to_owned()))?;
         let pid = PmiId::mint(format!("dxf:model:pmi#{idx}"))
             .map_err(|e| CodecError::Malformed(format!("invalid pmi id: {e}")))?;
-        let mut ann = PmiAnnotation::new(
+        let ann = PmiAnnotation::new(
             pid.clone(),
             vec![PmiTarget::Product {
                 product: def_id.clone(),

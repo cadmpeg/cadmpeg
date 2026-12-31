@@ -6,7 +6,6 @@
 
 use cadmpeg_ir::pmi::stated::StatedTolerance;
 use cadmpeg_ir::pmi::{PmiQuantity, PmiValue};
-use cadmpeg_ir::scalar::FiniteReal;
 
 use crate::stream::GroupValue;
 

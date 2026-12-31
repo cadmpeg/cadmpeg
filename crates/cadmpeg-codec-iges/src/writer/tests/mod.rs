@@ -1394,7 +1394,7 @@ fn field_20_covers_the_lists_of_transformed_point_entities() {
 fn a_lone_conic_and_a_lone_spline_bound_the_global_coordinate() {
     let ellipse = || {
         cadmpeg_ir::geometry::SolvedCurveGeometry::Ellipse(
-            cadmpeg_ir::geometry::EllipseCurve::try_new(
+            cadmpeg_ir::geometry::analytic::EllipseCurve::try_new(
                 Point3::new(900.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
                 Vector3::new(1.0, 0.0, 0.0),
@@ -1406,7 +1406,7 @@ fn a_lone_conic_and_a_lone_spline_bound_the_global_coordinate() {
     };
     let spline = || {
         cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(
-            cadmpeg_ir::geometry::NurbsCurve::from_lanes(
+            cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
                 1,
                 vec![0.0, 0.0, 1.0, 1.0],
                 vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1000.0, 1.0, 0.0)],
