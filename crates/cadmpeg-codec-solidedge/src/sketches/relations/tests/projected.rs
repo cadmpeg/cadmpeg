@@ -458,11 +458,15 @@ fn a_listed_proxy_is_no_unread_relation_when_a_relation_uses_it() {
     }
 }
 
-/// A proxy of the reference plane 410 that holds `line` in the sketch.
-fn plane_proxy(line: [f64; 4]) -> Vec<u8> {
+/// The fifth tag byte of a reference plane proxy in newer saves.
+const PLANE_BYTE: u8 = 0x00;
+
+/// A proxy of the reference plane 410 with the fifth tag byte `last` that holds
+/// `line` in the sketch.
+fn plane_proxy(last: u8, line: [f64; 4]) -> Vec<u8> {
     let mut proxy = vec![0_u8; 673];
     proxy[8..12].copy_from_slice(&0x8000_0025_u32.to_le_bytes());
-    proxy[20..25].copy_from_slice(&[0xC8, 0x04, 0x93, 0x48, 0x00]);
+    proxy[20..25].copy_from_slice(&[0xC8, 0x04, 0x93, 0x48, last]);
     let marker_end = 100 + G2D_LINE_MARKER.len();
     proxy[100..marker_end].copy_from_slice(&G2D_LINE_MARKER);
     for (index, value) in line.into_iter().enumerate() {
@@ -478,16 +482,21 @@ fn plane_proxy(line: [f64; 4]) -> Vec<u8> {
 }
 
 /// A relation of a sketch line of 6 mm on the x axis to the plane y = 0, whose
-/// proxy holds `line`.
-fn related_to_plane(line: [f64; 4], class: &'static str, body: Vec<u8>) -> DecodeResult {
+/// proxy holds `line`. The curve 201 is another sketch line.
+fn related_to_plane(
+    (last, line): (u8, [f64; 4]),
+    class: &'static str,
+    body: Vec<u8>,
+) -> DecodeResult {
     let mut plane = [0_u8; 100];
     plane[37 + 8..37 + 16].copy_from_slice(&(-1.0_f64).to_le_bytes());
     decode(build_doc(
-        &[200, RELATION],
+        &[200, 201, RELATION],
         vec![
             (200, LINE, line_body(0.003, 0.0, 0.009, 0.0)),
+            (201, LINE, line_body(0.001, 0.002, 0.009, 0.002)),
             (RELATION, class, body),
-            (PROXY_ID, PROXY, plane_proxy(line)),
+            (PROXY_ID, PROXY, plane_proxy(last, line)),
             (410, "ReferencePlaneObject", plane[8..].to_vec()),
         ],
     ))
@@ -495,9 +504,31 @@ fn related_to_plane(line: [f64; 4], class: &'static str, body: Vec<u8>) -> Decod
 
 #[test]
 fn the_drawn_length_of_a_reference_plane_is_no_operand_of_an_equal_relation() {
-    let body = pair_body(200, PROXY_ID);
-    let result = related_to_plane([-0.003, 0.0, 0.003, 0.0], EQUAL, body);
-    assert_eq!(reading(&result), Reading::Unread);
+    for last in [PLANE_BYTE, 0x01, 0x02, 0x03] {
+        for line in [
+            [-0.003, 0.0, 0.003, 0.0],
+            [-0.003, 0.004, 0.003, 0.004],
+            [0.0, 0.0, 0.0, 0.006],
+        ] {
+            let body = pair_body(200, PROXY_ID);
+            let result = related_to_plane((last, line), EQUAL, body);
+            assert_eq!(reading(&result), Reading::Unread, "{last} {line:?}");
+            assert_eq!(assumed_uses(&result), 0, "{last} {line:?}");
+        }
+    }
+}
+
+#[test]
+fn a_reference_plane_is_no_mirror_image_of_a_sketch_line() {
+    for last in [PLANE_BYTE, 0x01, 0x02, 0x03] {
+        for (first, second) in [(201, PROXY_ID), (PROXY_ID, 201)] {
+            let body = symmetric_body(200, first, second, 0x0);
+            let line = [0.001, -0.002, 0.009, -0.002];
+            let result = related_to_plane((last, line), "CLSID_JSymmetric2d", body);
+            assert_eq!(reading(&result), Reading::Unread, "{last} {first}");
+            assert_eq!(assumed_uses(&result), 0, "{last} {first}");
+        }
+    }
 }
 
 #[test]
@@ -506,7 +537,7 @@ fn a_reference_plane_that_holds_the_projected_line_is_the_operand() {
     let point_on = || ("CLSID_JPointOn2d", point_on_body(200, PROXY_ID, 0x1));
 
     for (class, body) in [parallel(), point_on()] {
-        let result = related_to_plane([-0.05, 0.0, 0.05, 0.0], class, body);
+        let result = related_to_plane((PLANE_BYTE, [-0.05, 0.0, 0.05, 0.0]), class, body);
         assert_eq!(reading(&result), Reading::Stated);
         assert!(matches!(
             relation(&result),
@@ -522,7 +553,7 @@ fn a_reference_plane_that_holds_the_projected_line_is_the_operand() {
 
     // The projected line is off the plane, so the plane is not its operand.
     let (class, body) = parallel();
-    let result = related_to_plane([-0.05, 0.004, 0.05, 0.004], class, body);
+    let result = related_to_plane((PLANE_BYTE, [-0.05, 0.004, 0.05, 0.004]), class, body);
     assert_eq!(reading(&result), Reading::Stated);
     let SketchRelation::Parallel { b, .. } = relation(&result) else {
         panic!("expected parallel");

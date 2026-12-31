@@ -1737,7 +1737,8 @@ These uses of the embedded curve are an assumption (DR-4523):
   a point of its embedded curve that lies on the sketch curve at offset 12.
 - `CLSID_JIntersect2d`: one or both intersecting curves are embedded curves. The
   keypoint lies on both curves.
-- `CLSID_JSymmetric2d`: one or both mirrored curves are embedded curves.
+- `CLSID_JSymmetric2d`: one or both mirrored curves are embedded curves. A
+  relation that has a reference plane as a mirrored curve stays unread.
 - `CLSID_JFilletCns2d`: the fillet arc is a sketch curve, and one or both curves
   that it links are embedded curves. The tangent relation to an embedded curve
   states no contact point.
@@ -1745,8 +1746,10 @@ These uses of the embedded curve are an assumption (DR-4523):
 The decoder states such a relation only when the saved geometry has it, and
 charges `sketch.projected-operand-assumed`.
 
-The relation states a proxy of a reference plane as that plane when the
-embedded line lies on it. It states another proxy as `Operand::Model` with a
+A proxy with the tag `C8 04 vv 48` is of a reference plane, with each fifth byte
+of the table, also when the plane does not resolve or the embedded line is not
+on it. The relation states the proxy as that plane when the plane resolves and
+the embedded line lies on it. It states another proxy as `Operand::Model` with a
 native pick that carries the curve as a 3D witness. A relation that the saved
 geometry does not have is counted in `sketch.relation-disagrees`. A proxy
 without an embedded marker, with more than one, with a marker of another class

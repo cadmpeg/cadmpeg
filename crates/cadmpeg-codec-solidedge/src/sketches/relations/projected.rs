@@ -59,6 +59,9 @@ const OLDER_TAGS: [ProxyHeader; 7] = [
     [0x0B, 0x07, 0xFF],
 ];
 
+/// The kind and fourth byte in each tag of a reference plane.
+const PLANE_TAG: [u8; 2] = [0x04, 0x48];
+
 /// Where the bytes start that the markers of all embedded curve classes share.
 const MARKER_FAMILY: usize = 6;
 
@@ -66,6 +69,8 @@ const MARKER_FAMILY: usize = 6;
 struct Embedded {
     curve: ProjectedCurve2d,
     older_tag: bool,
+    /// Whether the tag is that of a reference plane.
+    plane: bool,
 }
 
 /// A projected curve and the operand that states it.
@@ -73,8 +78,8 @@ struct Projected {
     curve: PlanarCurve,
     operand: Operand<Planar>,
     older_tag: bool,
-    /// Whether the operand is a reference plane. The ends of its line then have
-    /// no meaning.
+    /// Whether the proxy is of a reference plane, also when the plane does not
+    /// resolve. The ends of its line then have no meaning.
     plane: bool,
 }
 
@@ -100,6 +105,7 @@ fn embedded(rctx: &RelationCtx<'_, '_>, proxy: u32) -> Option<Embedded> {
     Some(Embedded {
         curve: origin_proxy::embedded_curve_2d(bytes)?,
         older_tag,
+        plane: tag.starts_with(&PLANE_TAG),
     })
 }
 
@@ -132,12 +138,17 @@ fn plane_operand(
 /// The curve of the topology proxy `proxy` and the operand that states it: the
 /// reference plane it names, or a native selection with the curve as witness.
 fn resolve(rctx: &RelationCtx<'_, '_>, proxy: u32) -> Option<Projected> {
-    let Embedded { curve, older_tag } = embedded(rctx, proxy)?;
+    let Embedded {
+        curve,
+        older_tag,
+        plane,
+    } = embedded(rctx, proxy)?;
     let projected = origin_proxy::curve_operand(&rctx.sketch.frame, curve)?;
-    let plane = plane_operand(rctx, proxy, &projected.curve);
+    let operand = plane_operand(rctx, proxy, &projected.curve)
+        .unwrap_or_else(|| Operand::Model(Box::new(projected.source)));
     Some(Projected {
-        plane: plane.is_some(),
-        operand: plane.unwrap_or_else(|| Operand::Model(Box::new(projected.source))),
+        plane,
+        operand,
         curve: projected.curve,
         older_tag,
     })
