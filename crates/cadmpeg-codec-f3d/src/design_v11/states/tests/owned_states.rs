@@ -455,6 +455,11 @@ fn an_owned_state_lies_in_the_history_that_its_scope_binds() {
         owned(&[part(2, 9, 7)]),
         "the history of a created component starts at its first state"
     );
+    assert_eq!(
+        kind(&[mirrored(tail(9, 8, None))]),
+        owned(&[part(2, 9, 8)]),
+        "a state stored in only one history needs no scope binding"
+    );
     for unplaced in [
         mirrored(tail(3, 2, None)),
         mirrored(tail(5, 2, X)),
