@@ -1414,7 +1414,7 @@ fn project_all_dimension_constraints(
                     SketchGeometry::Curve(PlanarCurve::Line { .. })
                 )
             })
-            && line_angle_matches_at_tolerance(
+            && line_angle_matches(
                 &entities[0].geometry,
                 &entities[1].geometry,
                 evaluated_value,

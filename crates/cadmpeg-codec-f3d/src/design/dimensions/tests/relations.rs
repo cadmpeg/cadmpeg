@@ -1550,7 +1550,8 @@ fn parallel_group_binds_one_common_axis_angle() {
                 &[&first, &second],
                 &candidate,
                 candidate.evaluated_value().get(),
-                &parameter_id
+                &parameter_id,
+                0.0
             )
             .is_some(),
             admitted,
@@ -1563,8 +1564,7 @@ fn parallel_group_binds_one_common_axis_angle() {
             &[&first, &second],
             &parameter,
             parameter.evaluated_value().get(),
-            &parameter_id
-        ),
+            &parameter_id, 0.0),
         Some(SketchConstraintDefinition::AngleToAxis {
             entity,
             axis: SketchAxis::Horizontal,
@@ -1576,7 +1576,8 @@ fn parallel_group_binds_one_common_axis_angle() {
             &[&first, &mismatch],
             &parameter,
             parameter.evaluated_value().get(),
-            &parameter_id
+            &parameter_id,
+            0.0
         )
         .is_none()
     );
@@ -1585,7 +1586,8 @@ fn parallel_group_binds_one_common_axis_angle() {
             &[&first, &crossed],
             &parameter,
             parameter.evaluated_value().get(),
-            &parameter_id
+            &parameter_id,
+            0.0
         )
         .is_none()
     );
