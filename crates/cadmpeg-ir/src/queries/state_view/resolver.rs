@@ -284,18 +284,18 @@ fn composed_arena<T: ArenaRecord + PartialEq + Clone>(
         .iter()
         .map(|record| (record.record_identity(), None))
         .collect();
-    *hashed += incoming.len();
-    let mut out = Vec::with_capacity(base.len() + incoming.len());
+    bump_count(hashed, incoming.len());
+    let mut out = Vec::with_capacity(base.len().saturating_add(incoming.len()));
     for record in base {
         let id = record.record_identity();
         if !removed.is_empty() {
-            *hashed += 1;
+            bump_count(hashed, 1_usize);
             if removed.contains(id) {
                 continue;
             }
         }
         if !slots.is_empty() {
-            *hashed += 1;
+            bump_count(hashed, 1_usize);
             // Of several records under one identity the last one is replaced.
             if let Some(slot) = slots.get_mut(id) {
                 *slot = Some(out.len());
@@ -353,7 +353,7 @@ macro_rules! shared_topology_impl {
         fn composed_topology(base: &Topology, delta: &StateDelta, hashed: &mut usize) -> Topology {
             let removed: HashSet<&str, FastBuildHasher> =
                 delta.removed.iter().map(RecordRef::id).collect();
-            *hashed += delta.removed.len();
+            bump_count(hashed, delta.removed.len());
             Topology {
                 $($field: composed_arena(
                     &base.$field,
@@ -498,7 +498,7 @@ fn composed_state(parent: &ResolvedState, delta: &StateDelta, stats: &mut Resolv
         apply_map(&mut out, delta);
         out
     }
-    stats.applied_deltas += 1;
+    bump_count(&mut stats.applied_deltas, 1_usize);
     State {
         records: composed_topology(parent.records(), delta, &mut stats.hashed_identities),
         names: mapped(&parent.state.names, &delta.names),
