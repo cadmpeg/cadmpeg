@@ -16,6 +16,7 @@ use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::geometry::analytic::{ConeSurface, PlaneSurface, TorusSurface};
 use cadmpeg_ir::geometry::lofts::LoftMemberForm;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+use cadmpeg_ir::geometry::revolved::apex_height;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
@@ -663,7 +664,10 @@ fn on_cone_about(cone: &ConeSurface, pivot: Point3, axis: Vector3, ends: [Point3
     let on_cone = ends
         .iter()
         .all(|end| point_on_cone(cone, origin, unit_axis, slope, *end).is_some());
-    let apex = origin.translated(unit_axis, -cone.radius().get() / slope);
+    let Some(height) = apex_height(cone.radius().get(), slope) else {
+        return false;
+    };
+    let apex = origin.translated(unit_axis, height);
     let along = ends[1].vector_from(ends[0]);
     on_cone && along.norm() > 0.0 && distance_to_line(apex, ends[0], along) <= EPS_SWEEP_APEX_MM
 }

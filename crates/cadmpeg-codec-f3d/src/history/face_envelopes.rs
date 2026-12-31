@@ -6,6 +6,7 @@
 use cadmpeg_asm::brep::AsmBrep;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::history_records::AsmHistoricalEnvelope;
+use cadmpeg_ir::geometry::revolved::apex_height;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FinitePoint3;
@@ -228,14 +229,14 @@ fn cone_envelope(
     cone: &cadmpeg_ir::geometry::analytic::ConeSurface,
 ) -> Option<AsmHistoricalEnvelope> {
     let slope = cone.half_angle().get().tan();
-    if slope == 0.0 || !slope.is_finite() {
+    if !slope.is_finite() {
         return None;
     }
     let axis = *cone.frame().axis().as_raw();
     let apex = cone
         .origin()
         .get()
-        .translated(axis, -cone.radius().get() / slope);
+        .translated(axis, apex_height(cone.radius().get(), slope)?);
     let [u, v] = cone.frame().axis().derived_basis().map(Vector3::from);
     let excludes_apex = [u, v].into_iter().any(|radial| {
         let values: Vec<_> = [bounds.low.x, bounds.high.x]

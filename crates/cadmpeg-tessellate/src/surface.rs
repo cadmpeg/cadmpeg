@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::geometry::revolved::apex_height;
 use cadmpeg_ir::math::portable::Portable;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -167,8 +168,8 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
             Some(SolvedSurfaceGeometry::Cone(cone)) => {
                 carrier.size = cone.radius().get().max(1.0);
                 let slope = cone.half_angle().get().portable_tan();
-                if slope != 0.0 && slope.is_finite() {
-                    carrier.apex = Some(-cone.radius().get() / slope);
+                if slope.is_finite() {
+                    carrier.apex = apex_height(cone.radius().get(), slope);
                 }
             }
             Some(SolvedSurfaceGeometry::Sphere(sphere)) => {

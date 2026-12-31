@@ -12,6 +12,7 @@ use cadmpeg_ir::eval::{
     nurbs_surface_parameter_and_point_near_point, surface_partials, SurfacePartials,
 };
 use cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain;
+use cadmpeg_ir::geometry::revolved::apex_height;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
@@ -223,12 +224,14 @@ fn domain_about(surface: &SolvedSurfaceGeometry, place: Point2) -> [[f64; 2]; 2]
             [u, v].map(|domain| domain.map_or(all, IncreasingParameterInterval::endpoints))
         }
         SolvedSurfaceGeometry::Cone(cone) => {
-            let apex = -cone.radius().get() / cone.half_angle().get().tan();
-            if place.v < apex {
-                [all, [f64::NEG_INFINITY, apex]]
-            } else {
-                [all, [apex, f64::INFINITY]]
-            }
+            let slope = cone.half_angle().get().tan();
+            apex_height(cone.radius().get(), slope).map_or([all, all], |apex| {
+                if place.v < apex {
+                    [all, [f64::NEG_INFINITY, apex]]
+                } else {
+                    [all, [apex, f64::INFINITY]]
+                }
+            })
         }
         _ => [all, all],
     }

@@ -14,6 +14,7 @@ mod weighted_plane;
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::{u64_from_index, WorkBudget};
 use cadmpeg_core::text::NamedCount;
+use cadmpeg_ir::geometry::revolved::apex_height;
 
 use cadmpeg_ir::brep::wire_body::WireBodyIds;
 use cadmpeg_ir::codec::DecodeBody;
@@ -4324,11 +4325,14 @@ fn same_locus_solved_shift(
             if left.ratio() == right.ratio() && left.half_angle() == right.half_angle() =>
         {
             let tangent = left.half_angle().get().tan();
-            (tangent.is_finite() && tangent != 0.0).then_some(())?;
+            tangent.is_finite().then_some(())?;
             (
                 [left.origin(), right.origin()],
                 [left.frame(), right.frame()],
-                Some(left.radius().get() / tangent - right.radius().get() / tangent),
+                Some(
+                    apex_height(right.radius().get(), tangent)?
+                        - apex_height(left.radius().get(), tangent)?,
+                ),
             )
         }
         _ => return None,

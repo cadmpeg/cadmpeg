@@ -12,6 +12,7 @@ use cadmpeg_f3d_native::records::feature::scope::{
     DesignParameterScope, DesignScopePayload, DesignScopePayloadMut,
 };
 use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
+use cadmpeg_ir::geometry::revolved::apex_height;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::UnitVector3;
@@ -246,10 +247,10 @@ fn outline(surface: &HistoricalFaceSurface, direction: Vector3) -> Outline {
         {
             let axis = Vector3::from(*cone.frame().axis());
             let slope = cone.half_angle().get().tan();
-            let apex = cone
-                .origin()
-                .get()
-                .translated(axis, -cone.radius().get() / slope);
+            let Some(height) = apex_height(cone.radius().get(), slope) else {
+                return Outline::Unread;
+            };
+            let apex = cone.origin().get().translated(axis, height);
             if !apex.is_finite() {
                 return Outline::Unread;
             }

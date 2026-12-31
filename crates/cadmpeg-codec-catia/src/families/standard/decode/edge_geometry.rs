@@ -10,6 +10,7 @@ use cadmpeg_ir::eval::arc_chart::ArcChart;
 use cadmpeg_ir::eval::carrier_ends::edge_curve_misses;
 use cadmpeg_ir::eval::edge_range::{arc_runs_forward, conic_angle_within};
 use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, TorusSurface};
+use cadmpeg_ir::geometry::revolved::apex_height;
 use cadmpeg_ir::geometry::section::{
     equal_cylinders, plane_cone, plane_cylinder, plane_plane, plane_sphere, CylinderSection,
     CylinderSectionLimits,
@@ -544,10 +545,10 @@ fn support_section(
         [Cylinder(cylinder), Cylinder(_)] if one_face => line(*cylinder.frame().axis().as_raw()),
         [Cone(cone), Cone(_)] if one_face => {
             let tangent = cone.half_angle().get().tan();
-            if !tangent.is_finite() || tangent == 0.0 {
+            if !tangent.is_finite() {
                 return None;
             }
-            let along = -cone.radius().get() / tangent;
+            let along = apex_height(cone.radius().get(), tangent)?;
             let apex = cone
                 .origin()
                 .get()
@@ -2142,7 +2143,7 @@ fn end_parameters(surface: &SurfaceGeometry, ends: [Point3; 2]) -> Option<[Point
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)) = surface else {
             return None;
         };
-        let height = -cone.radius().get() / cone.half_angle().get().tan();
+        let height = apex_height(cone.radius().get(), cone.half_angle().get().tan())?;
         let axis = *cone.frame().axis().as_raw();
         let apex = cone.origin().get().translated(axis, height);
         let farther = ends[0].distance(apex).max(ends[1].distance(apex));

@@ -6,6 +6,7 @@
 //! whose surface has no record, and an edge whose curve has no record, are
 //! counted and the B-rep is written with `brep:valid = false`.
 
+use cadmpeg_ir::geometry::revolved::apex_height;
 use cadmpeg_ir::math::array::cross;
 use cadmpeg_ir::math::portable::Portable;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1830,7 +1831,10 @@ fn singular_points(surface: &AnalyticSurface) -> Vec<[f64; 3]> {
     let Frame { position, axis, .. } = surface.frame;
     let along = |distance: f64| [0, 1, 2].map(|k| distance.mul_add(axis[k], position[k]));
     match (surface.kind, surface.params.as_slice()) {
-        (SurfaceKind::Cone, [radius, angle, ..]) => vec![along(-radius / angle.portable_tan())],
+        (SurfaceKind::Cone, [radius, angle, ..]) => apex_height(*radius, angle.portable_tan())
+            .map(along)
+            .into_iter()
+            .collect(),
         (SurfaceKind::Sphere, [radius, ..]) => vec![along(*radius), along(-radius)],
         _ => Vec::new(),
     }

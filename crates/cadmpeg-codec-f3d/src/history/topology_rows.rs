@@ -13,6 +13,7 @@ use cadmpeg_f3d_native::history_records::{
 };
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
+use cadmpeg_ir::geometry::revolved::apex_height;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::UnitVector3;
@@ -280,7 +281,7 @@ pub(super) fn historical_topology(
             }
             let origin = cone_surface.origin().get();
             let axis = *cone_surface.frame().axis().as_raw();
-            let reach = -cone_surface.radius().get() / slope;
+            let reach = apex_height(cone_surface.radius().get(), slope)?;
             Some(cadmpeg_f3d_native::history_records::AsmHistoricalCone {
                 surface: stable_ref(surface.id.as_str())?,
                 apex: Point3::new(

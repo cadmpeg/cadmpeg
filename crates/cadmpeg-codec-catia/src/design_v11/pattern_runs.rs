@@ -7,6 +7,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::geometry::revolved::apex_height;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_ir::brep::Topology;
@@ -446,7 +447,7 @@ fn offsets(from: &SolvedSurfaceGeometry, to: &SolvedSurfaceGeometry) -> Vec<(Vec
         let apex = cone
             .origin()
             .get()
-            .translated(axis, -cone.radius().get() / slope);
+            .translated(axis, apex_height(cone.radius().get(), slope)?);
         let (axis, half_angle) = if slope < 0.0 {
             (axis.scale(-1.0), -cone.half_angle().get())
         } else {

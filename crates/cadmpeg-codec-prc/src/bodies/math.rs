@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Affine transform, frame, and parameterization helpers for PRC body lowering.
 
+use cadmpeg_ir::geometry::revolved::apex_height;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::transform::{Transform, Transform2};
 
@@ -187,11 +188,10 @@ pub(crate) fn implicit_uv_map(uv_param: Option<UvParam>) -> Affine2 {
 /// has radius zero at its origin.
 #[must_use]
 pub(crate) fn cone_origin_shift(radius: f64, semi_angle: f64) -> f64 {
-    if radius < 0.0 && semi_angle.tan().abs() > MIN_CONE_SLOPE {
-        -radius / semi_angle.tan()
-    } else {
-        0.0
-    }
+    let slope = semi_angle.tan();
+    apex_height(radius, slope)
+        .filter(|_| radius < 0.0 && slope.abs() > MIN_CONE_SLOPE)
+        .unwrap_or(0.0)
 }
 
 /// The map from a surface's declared PRC parameters to the parameters of its

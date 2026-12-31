@@ -3,6 +3,7 @@
 
 use crate::vecmath::{add, cross, normalize, scale, sub};
 use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve};
+use cadmpeg_ir::geometry::revolved::apex_height;
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
@@ -448,11 +449,13 @@ pub(super) fn apex_plane_cone_generators(
     {
         return FixedCandidates::default();
     }
-    let apex: [f64; 3] =
-        std::array::from_fn(|index| cone.origin()[index] - cone.radius() / slope * axis[index]);
+    let Some(height) = apex_height(cone.radius(), slope) else {
+        return FixedCandidates::default();
+    };
+    let apex: [f64; 3] = std::array::from_fn(|index| cone.origin()[index] + height * axis[index]);
     let plane_offset = std::array::from_fn(|index| apex[index] - plane.origin[index]);
     let plane_distance = dot(normal, plane_offset);
-    let scale = cone.radius().max((cone.radius() / slope).abs());
+    let scale = cone.radius().max(height.abs());
     let roundoff = normal
         .into_iter()
         .zip(plane_offset)
