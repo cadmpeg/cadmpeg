@@ -947,9 +947,7 @@ impl Reader<'_, '_> {
                 }
                 targets.extend(elements.into_iter().map(|name| PmiTarget::ViewElement {
                     view: view.clone(),
-                    element: Some(ViewElementRef::Native(crate::facts::native_name_from(
-                        cadmpeg_ir::design::names::NativeNameValue::Text(name),
-                    ))),
+                    element: Some(ViewElementRef::Native(crate::facts::native_text_name(name))),
                 }));
             }
         }

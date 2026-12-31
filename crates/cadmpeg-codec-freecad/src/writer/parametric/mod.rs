@@ -302,12 +302,7 @@ fn write(
         let tip = members
             .last()
             .ok_or_else(|| unsupported("empty PartDesign body"))?;
-        builder.add_property(
-            &body,
-            "Tip",
-            "App::PropertyLink",
-            vec![FcstdPropertyValue::attribute("Link", "value", tip)],
-        )?;
+        builder.add_scalar_property(&body, "Tip", "App::PropertyLink", "value", tip)?;
         label(&mut builder, &body, &body)?;
     }
     let mut coverage = omitted_coverage();

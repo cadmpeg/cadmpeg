@@ -63,7 +63,7 @@ pub(super) fn read(
 ) -> Result<Option<ReadRevolve>, CodecError> {
     let stored_class = if kind == "Part::Revolution" {
         match crate::native::property(properties, "FaceMakerClass") {
-            Some(property) => super::string_property_value(ctx, property)?,
+            Some(property) => super::string_property_value(property),
             None => None,
         }
     } else {
@@ -89,7 +89,7 @@ pub(super) fn read(
     };
     let mode = required!(super::enumeration_selector(properties, "Type", 0));
     let midplane = if kind.starts_with("PartDesign::") {
-        let midplane = required!(super::bool_selector(ctx, properties, "Midplane", false)?);
+        let midplane = required!(super::bool_selector(properties, "Midplane", false));
         if mode != 0 && midplane {
             return Ok(None);
         }
@@ -99,7 +99,7 @@ pub(super) fn read(
     };
     let extent = if kind == "Part::Revolution" {
         let angle = required!(read_angle("Angle")?);
-        if required!(super::bool_selector(ctx, properties, "Symmetric", false)?) {
+        if required!(super::bool_selector(properties, "Symmetric", false)) {
             ReadExtent::Symmetric(ReadTermination::Blind(angle))
         } else {
             ReadExtent::OneSided(ReadTermination::Blind(angle))
@@ -143,7 +143,7 @@ pub(super) fn read(
     }
     let stored = (origin.get(), direction);
     let reversed = kind.starts_with("PartDesign::")
-        && required!(super::bool_selector(ctx, properties, "Reversed", false)?);
+        && required!(super::bool_selector(properties, "Reversed", false));
     if reversed {
         direction = direction.reversed();
     }
@@ -192,11 +192,11 @@ pub(super) fn read(
         None
     };
     let solid = if kind == "Part::Revolution" {
-        required!(super::bool_selector(ctx, properties, "Solid", false)?)
+        required!(super::bool_selector(properties, "Solid", false))
     } else {
         true
     };
-    let allow_multi = required!(allow_multi(ctx, kind, properties)?);
+    let allow_multi = required!(allow_multi(kind, properties)?);
     let boolean = ReadBoolean::of(kind, links.starts());
     Ok(Some(ReadRevolve {
         profile,

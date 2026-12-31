@@ -385,15 +385,12 @@ impl SketchPlan {
                     )],
                 )],
             )?
-            .add_property(
+            .add_scalar_property(
                 name,
                 "MapMode",
                 "App::PropertyEnumeration",
-                vec![FcstdPropertyValue::attribute(
-                    "Integer",
-                    "value",
-                    crate::attachment::FLAT_FACE.0.to_string(),
-                )],
+                "value",
+                crate::attachment::FLAT_FACE.0.to_string(),
             )?;
         placement(builder, name, "AttachmentOffset", self.offset)?;
         placement(builder, name, "Placement", self.placement)?;

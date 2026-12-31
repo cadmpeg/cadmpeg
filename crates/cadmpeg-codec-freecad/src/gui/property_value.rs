@@ -654,7 +654,7 @@ fn validate_gui_part_shape(
 ) -> Result<(), CodecError> {
     let mut roots = property.children().filter(roxmltree::Node::is_element);
     let first = roots.next();
-    if first.is_none_or(|root| root.has_tag_name("Part"))
+    if first.is_none_or(|root| root.has_tag_name(crate::property_type::PART_SHAPE_TAG))
         && roots.all(|root| root.has_tag_name("ElementMap"))
     {
         return Ok(());

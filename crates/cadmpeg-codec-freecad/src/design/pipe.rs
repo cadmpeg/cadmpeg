@@ -4,7 +4,6 @@
 //! In the design statement one section is a sweep, and several sections are a
 //! loft along the path.
 
-use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::UnitVector3;
 
@@ -63,7 +62,6 @@ pub(crate) struct ReadPipe {
 }
 
 pub(super) fn read(
-    ctx: &DecodeContext<'_>,
     kind: &str,
     owner: &str,
     properties: &[&PropertyRecord],
@@ -85,35 +83,28 @@ pub(super) fn read(
     let solid = if part_design {
         true
     } else {
-        required!(super::bool_selector(ctx, properties, "Solid", true)?)
+        required!(super::bool_selector(properties, "Solid", true))
     };
     let path_tangent = if part_design {
-        required!(super::bool_selector(
-            ctx,
-            properties,
-            "SpineTangent",
-            false
-        )?)
+        required!(super::bool_selector(properties, "SpineTangent", false))
     } else {
         false
     };
     let auxiliary_spine_tangent = if part_design {
         required!(super::bool_selector(
-            ctx,
             properties,
             "AuxiliarySpineTangent",
             false
-        )?)
+        ))
     } else {
         false
     };
     let auxiliary_curvilinear = if part_design {
         required!(super::bool_selector(
-            ctx,
             properties,
             "AuxiliaryCurvilinear",
             true
-        )?)
+        ))
     } else {
         true
     };
@@ -137,7 +128,7 @@ pub(super) fn read(
     let orientation = if kind == "Part::Sweep" {
         if crate::native::property(properties, "Frenet").is_some() {
             Some(
-                if required!(super::bool_selector(ctx, properties, "Frenet", true)?) {
+                if required!(super::bool_selector(properties, "Frenet", true)) {
                     ReadOrientation::Frenet
                 } else {
                     ReadOrientation::CorrectedFrenet
@@ -187,15 +178,14 @@ pub(super) fn read(
     };
     let linearize = if !part_design && crate::native::property(properties, "Linearize").is_some() {
         Some(required!(super::bool_selector(
-            ctx,
             properties,
             "Linearize",
             false
-        )?))
+        )))
     } else {
         None
     };
-    let allow_multi = required!(allow_multi(ctx, kind, properties)?);
+    let allow_multi = required!(allow_multi(kind, properties)?);
     let boolean = solid.then(|| ReadBoolean::of(kind, links.starts()));
     let unused_sections =
         (part_design && transformation != ReadTransformation::MultiSection && sections.len() > 1)

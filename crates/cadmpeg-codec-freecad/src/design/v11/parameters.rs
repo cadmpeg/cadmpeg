@@ -35,7 +35,7 @@ use crate::design::stored::StoredParameter;
 use crate::facts::StoredValue;
 use crate::loss::FreecadLossCode;
 use crate::native::{ObjectRecord, PropertyRecord};
-use crate::property_type::{link_form, LinkForm};
+use crate::property_type::{is_single_sub_link, link_form, LinkForm};
 
 const CONSTRAINT_LIST: &str = "Sketcher::PropertyConstraintList";
 
@@ -481,13 +481,8 @@ pub(crate) fn property_python(type_name: &str, sub: &[String]) -> Python {
             Some("Placement"),
             ["Rotation", "Axis", "x" | "y" | "z"] | ["Rotation", "Yaw" | "Pitch" | "Roll"],
         ) => Python::Float,
-        (
-            Some(
-                "LinkSub" | "LinkSubChild" | "LinkSubGlobal" | "LinkSubHidden" | "XLinkSub"
-                | "XLinkSubHidden" | "Color" | "IntegerSet",
-            ),
-            [],
-        ) => Python::Refused,
+        (_, []) if is_single_sub_link(type_name) => Python::Refused,
+        (Some("Color" | "IntegerSet"), []) => Python::Refused,
         (Some("PythonObject"), []) => Python::Opaque,
         _ => Python::Object,
     }

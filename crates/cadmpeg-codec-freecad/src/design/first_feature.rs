@@ -8,7 +8,6 @@ use super::{
 use crate::native::{body_membership_property, property};
 use crate::native::{LinkTarget, ObjectRecord, PropertyRecord};
 use crate::type_names::is_primitive;
-use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use std::collections::HashMap;
 
@@ -42,7 +41,6 @@ fn base_is_empty(properties: &[&PropertyRecord], empty: impl Fn(&LinkTarget) -> 
 }
 
 pub(super) fn starting_members<'a>(
-    ctx: &DecodeContext<'_>,
     objects: &'a [ObjectRecord],
     properties_by_owner: &'a HashMap<&'a str, Vec<&'a PropertyRecord>>,
 ) -> Result<HashMap<&'a str, bool>, CodecError> {
@@ -74,7 +72,7 @@ pub(super) fn starting_members<'a>(
                     base.document().is_none() && base.object() == before
                 });
             starts_body.insert(member, starts);
-            empty = starts && bool_property(ctx, own, "Suppressed")? == Some(true);
+            empty = starts && bool_property(own, "Suppressed") == Some(true);
             before = Some(member);
         }
     }

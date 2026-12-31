@@ -315,9 +315,11 @@ pub(crate) fn codec_name(name: &str) -> Option<CodecName> {
 }
 
 pub(crate) fn native_name(value: impl Into<String>) -> Option<NativeName> {
-    Some(native_name_from(NativeNameValue::Text(
-        NonBlankString::new(value.into())?,
-    )))
+    Some(native_text_name(NonBlankString::new(value.into())?))
+}
+
+pub(crate) fn native_text_name(text: NonBlankString) -> NativeName {
+    NativeName::text(cadmpeg_ir::codec_id!("fcstd"), text)
 }
 
 /// A `FreeCAD` name whose value is already parsed (text, or an integer index).
@@ -370,7 +372,15 @@ pub(crate) fn vector_value(value: &ValueRecord) -> Option<FiniteVector<3>> {
 
 /// The vector of a property whose value is one `PropertyVector` element.
 pub(crate) fn sole_vector(property: &PropertyRecord) -> Option<FiniteVector<3>> {
-    vector_value(property.sole_value("PropertyVector")?)
+    Some(sole_vector_element(property)?.1)
+}
+
+/// [`sole_vector`] with the element that states it.
+pub(crate) fn sole_vector_element(
+    property: &PropertyRecord,
+) -> Option<(&ValueRecord, FiniteVector<3>)> {
+    let element = property.sole_value(crate::property_type::VECTOR_TAG)?;
+    Some((element, vector_value(element)?))
 }
 
 pub(crate) fn axis_text<'a>(

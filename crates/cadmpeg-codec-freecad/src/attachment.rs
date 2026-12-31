@@ -103,9 +103,9 @@ fn takes_attachment<'a>(
     type_name: &str,
     get: &impl Fn(&str) -> Option<&'a PropertyRecord>,
 ) -> bool {
-    get("MapMode").is_some()
-        || crate::type_names::is_sketch(type_name)
+    crate::type_names::is_sketch(type_name)
         || get(SUPPORT_NAMES[0]).is_some()
+        || effective_map_mode_value(get).is_some()
 }
 
 /// The `MapMode` restored from `MapMode` and any non-dynamic

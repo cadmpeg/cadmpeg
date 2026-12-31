@@ -58,8 +58,7 @@ pub(super) fn component<'a>(
                 "App::PropertyVectorDistance" | "App::PropertyPosition" | "App::PropertyVector"
             ) =>
         {
-            let element = source.sole_value("PropertyVector")?;
-            crate::facts::vector_value(element)?;
+            let (element, _) = crate::facts::sole_vector_element(source)?;
             let text = crate::facts::axis_text(element, axis, ["valueX", "valueY", "valueZ"])?;
             let number = crate::native::parse_finite(text)?;
             let value = match source.type_name.as_str() {

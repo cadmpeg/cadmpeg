@@ -1887,7 +1887,8 @@ impl Attached<'_> {
 }
 
 pub(super) fn is_attached(scope: &Scope<'_>, object: &str) -> bool {
-    attachment_mode(scope, object).is_some() && !support_links(scope.source, object).is_empty()
+    attachment_mode(scope, object).is_some()
+        && support_property(scope.source, object).is_some_and(crate::native::has_link)
 }
 
 fn attachment_mode(scope: &Scope<'_>, object: &str) -> Option<&'static str> {

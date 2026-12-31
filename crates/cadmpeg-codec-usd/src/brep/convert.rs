@@ -1907,9 +1907,10 @@ fn derived_guide(
             } else {
                 continue;
             };
-            let other = project(surface, point, across)?;
-            if gap(other)? + tolerance < gap(foot)? {
-                foot = other;
+            if let Some(other) = project(surface, point, across) {
+                if gap(other)? + tolerance < gap(foot)? {
+                    foot = other;
+                }
             }
         }
         Some(foot)

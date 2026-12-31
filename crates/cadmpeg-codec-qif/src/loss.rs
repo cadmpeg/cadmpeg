@@ -33,6 +33,7 @@ pub(crate) enum QifLossCode {
     SchemaDependencyUnresolved,
     SignatureNotVerified,
     SharedQpidConflict,
+    TextCharactersOmitted,
 }
 }
 
@@ -116,6 +117,10 @@ impl QifLossCode {
             Self::SharedQpidConflict => (
                 "document.shared-qpid-conflict",
                 LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::TextCharactersOmitted => (
+                "text.characters-omitted",
+                LossTaxonomy::AttributesNotTransferred,
             ),
         }
     }
@@ -206,6 +211,10 @@ mod tests {
             (
                 QifLossCode::SharedQpidConflict,
                 "document.shared-qpid-conflict",
+            ),
+            (
+                QifLossCode::TextCharactersOmitted,
+                "text.characters-omitted",
             ),
         ];
         assert_eq!(QifLossCode::ALL.len(), expected.len());

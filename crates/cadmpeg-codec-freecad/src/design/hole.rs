@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A hole as its properties store it.
 
-use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::UnitVector3;
@@ -103,7 +102,6 @@ pub(crate) struct ReadHole {
 }
 
 pub(super) fn read(
-    ctx: &DecodeContext<'_>,
     owner: &str,
     properties: &[&PropertyRecord],
     links: &Links<'_>,
@@ -115,12 +113,11 @@ pub(super) fn read(
         return Ok(None);
     }
     let filter_bits = required!(unsigned_selector(
-        ctx,
         properties,
         "BaseProfileType",
         &["App::PropertyInteger"],
         6
-    )?);
+    ));
     let centers = ReadCenters {
         points: filter_bits & 1 != 0,
         circles: filter_bits & 2 != 0,
@@ -147,20 +144,20 @@ pub(super) fn read(
         0 => ReadBottom::Flat,
         1 => ReadBottom::Angled {
             angle: required!(angle(properties, "DrillPointAngle")),
-            to_tip: required!(bool_selector(ctx, properties, "DrillForDepth", false)?),
+            to_tip: required!(bool_selector(properties, "DrillForDepth", false)),
         },
         _ => return Ok(None),
     };
-    let taper = if required!(bool_selector(ctx, properties, "Tapered", false)?) {
+    let taper = if required!(bool_selector(properties, "Tapered", false)) {
         Some(required!(angle(properties, "TaperedAngle")))
     } else {
         None
     };
     let thread = match required!(enumeration_selector(properties, "ThreadType", 0)) {
         0 => None,
-        kind => Some(required!(read_thread(ctx, properties, kind)?)),
+        kind => Some(required!(read_thread(properties, kind)?)),
     };
-    let reversed = required!(bool_selector(ctx, properties, "Reversed", false)?);
+    let reversed = required!(bool_selector(properties, "Reversed", false));
     let direction = frame_axis_reference(properties, "Profile", references)?.map(|(_, normal)| {
         if reversed {
             normal
@@ -168,7 +165,7 @@ pub(super) fn read(
             normal.reversed()
         }
     });
-    let allow_multi = required!(allow_multi(ctx, "PartDesign::Hole", properties)?);
+    let allow_multi = required!(allow_multi("PartDesign::Hole", properties)?);
     if !cut.exceeds(diameter) {
         return Ok(None);
     }
@@ -188,12 +185,11 @@ pub(super) fn read(
 }
 
 fn read_thread(
-    ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     kind: u64,
 ) -> Result<Option<ReadThread>, CodecError> {
     let designation = enumeration_label(properties, "ThreadSize").map(str::to_owned);
-    let threaded = required!(bool_selector(ctx, properties, "Threaded", false)?);
+    let threaded = required!(bool_selector(properties, "Threaded", false));
     let fit = if threaded {
         ReadFit::Threaded {
             class: enumeration_label(properties, "ThreadClass").map(str::to_owned),
@@ -214,8 +210,8 @@ fn read_thread(
         standard: required!(NonBlankString::new(required!(thread_standard(kind)))),
         designation,
         fit,
-        modeled: required!(bool_selector(ctx, properties, modeled, false)?),
-        cosmetic: required!(bool_selector(ctx, properties, "CosmeticThread", false)?),
+        modeled: required!(bool_selector(properties, modeled, false)),
+        cosmetic: required!(bool_selector(properties, "CosmeticThread", false)),
         left_handed: match required!(enumeration_selector(properties, "ThreadDirection", 0)) {
             0 => false,
             1 => true,
@@ -227,12 +223,7 @@ fn read_thread(
             2 => ReadThreadDepth::Standard,
             _ => return Ok(None),
         },
-        clearance: if required!(bool_selector(
-            ctx,
-            properties,
-            "UseCustomThreadClearance",
-            false
-        )?) {
+        clearance: if required!(bool_selector(properties, "UseCustomThreadClearance", false)) {
             Some(Length::from_assigned_real(required!(scalar_named(
                 properties,
                 "CustomThreadClearance",

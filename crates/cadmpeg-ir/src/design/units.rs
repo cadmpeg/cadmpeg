@@ -429,3 +429,54 @@ pub const MM_PER_CSS_PX: f64 = UnitSymbol::In.canonical().0 / 96.0;
 pub const MM_PER_POINT: f64 = UnitSymbol::In.canonical().0 / 72.0;
 /// Millimetres per typographic pica, 1/6 inch.
 pub const MM_PER_PICA: f64 = UnitSymbol::In.canonical().0 / 6.0;
+
+/// An absolute length unit of CSS and SVG, named by its suffix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CssLengthUnit {
+    /// The reference pixel.
+    Px,
+    /// Millimetres.
+    Mm,
+    /// Centimetres.
+    Cm,
+    /// Inches.
+    In,
+    /// Points.
+    Pt,
+    /// Picas.
+    Pc,
+    /// Quarter-millimetres.
+    Q,
+}
+
+impl CssLengthUnit {
+    /// The unit that `suffix` names, in any case.
+    #[must_use]
+    pub fn from_suffix(suffix: &str) -> Option<Self> {
+        [
+            ("px", Self::Px),
+            ("mm", Self::Mm),
+            ("cm", Self::Cm),
+            ("in", Self::In),
+            ("pt", Self::Pt),
+            ("pc", Self::Pc),
+            ("q", Self::Q),
+        ]
+        .into_iter()
+        .find_map(|(name, unit)| suffix.eq_ignore_ascii_case(name).then_some(unit))
+    }
+
+    /// Millimetres per unit.
+    #[must_use]
+    pub const fn mm(self) -> f64 {
+        match self {
+            Self::Px => MM_PER_CSS_PX,
+            Self::Mm => 1.0,
+            Self::Cm => UnitSymbol::Cm.canonical().0,
+            Self::In => UnitSymbol::In.canonical().0,
+            Self::Pt => MM_PER_POINT,
+            Self::Pc => MM_PER_PICA,
+            Self::Q => 0.25,
+        }
+    }
+}

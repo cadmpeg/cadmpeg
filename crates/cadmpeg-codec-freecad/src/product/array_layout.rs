@@ -301,11 +301,9 @@ fn single_sketch_line(
         return Err("PathObject Geometry is not a Part::PropertyGeometryList".into());
     }
     let xml = ctx.parse_xml(geometry.xml.text(), "FreeCAD XML tree")?;
-    let mut containers = xml
-        .tree()
-        .root_element()
-        .children()
-        .filter(|node| node.is_element() && node.has_tag_name("GeometryList"));
+    let mut containers = xml.tree().root_element().children().filter(|node| {
+        node.is_element() && node.has_tag_name(crate::property_type::GEOMETRY_LIST_TAG)
+    });
     let Some(container) = containers.next() else {
         return Err("PathObject Geometry has no GeometryList".into());
     };
@@ -313,7 +311,7 @@ fn single_sketch_line(
         || xml
             .tree()
             .descendants()
-            .filter(|node| node.has_tag_name("GeometryList"))
+            .filter(|node| node.has_tag_name(crate::property_type::GEOMETRY_LIST_TAG))
             .count()
             != 1
     {

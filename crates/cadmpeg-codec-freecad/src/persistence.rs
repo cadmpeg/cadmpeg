@@ -206,26 +206,31 @@ pub(crate) fn extract_property_values(
             raw_xml: source_xml(xml, value).to_owned(),
         });
     }
-    let matches_side_entry = |name: &str| match type_name {
-        Some(type_name) => names_side_entry(type_name, name),
-        None => matches!(name, "file" | "File"),
-    };
     let mut side_entries = Vec::new();
     if include_root_side_entries {
         for attribute in node.attributes() {
-            if matches_side_entry(attribute.name()) && !attribute.value().is_empty() {
+            if matches_side_entry(type_name, attribute.name()) && !attribute.value().is_empty() {
                 side_entries.push(attribute.value().to_owned());
             }
         }
     }
     for value in &values {
         for (name, entry_name) in &value.attributes {
-            if matches_side_entry(name) && !entry_name.is_empty() {
+            if matches_side_entry(type_name, name) && !entry_name.is_empty() {
                 side_entries.push(entry_name.to_owned());
             }
         }
     }
     Ok((values, side_entries))
+}
+
+/// Whether `attribute` of an element of a property of the type `type_name`
+/// names a side entry. An element outside a property has no type.
+pub(crate) fn matches_side_entry(type_name: Option<&str>, attribute: &str) -> bool {
+    match type_name {
+        Some(type_name) => names_side_entry(type_name, attribute),
+        None => matches!(attribute, "file" | "File"),
+    }
 }
 
 pub(crate) fn names_side_entry(type_name: &str, attribute: &str) -> bool {
@@ -682,6 +687,16 @@ fn parse_properties(
         } else {
             (Vec::new(), Vec::new())
         };
+        if name == "Label"
+            && type_name == "App::PropertyString"
+            && values.iter().filter(|value| value.tag == "String").count() > 1
+        {
+            losses.push(
+                crate::loss::FreecadLossCode::PersistencePropertyRepeated.note(format!(
+                    "property {owner}/{name} stores more than one String element; the first is kept"
+                )),
+            );
+        }
         output.push(PropertyRecord {
             id: crate::native::native_child_id("property", owner, &name),
             owner: owner.to_owned(),

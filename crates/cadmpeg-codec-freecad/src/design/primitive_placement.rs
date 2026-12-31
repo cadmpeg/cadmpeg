@@ -17,7 +17,7 @@ pub(crate) fn resolve(
         .get(object.id().as_str())
         .map_or(&[][..], Vec::as_slice);
     match crate::attachment::effective_map_mode_value(|name| property(owned, name)) {
-        Some(Ok(mode)) if mode.0 <= 5 => {}
+        Some(Ok(mode)) if mode.0 <= crate::attachment::FLAT_FACE.0 => {}
         Some(_) => return None,
         None if attachment_support(&object.type_name, |name| property(owned, name))
             .is_some_and(|chosen| names_support(&chosen)) =>

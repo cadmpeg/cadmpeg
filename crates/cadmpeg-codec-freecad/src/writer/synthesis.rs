@@ -63,12 +63,7 @@ pub(super) fn label(
     object: &str,
     text: &str,
 ) -> Result<(), CodecError> {
-    builder.add_property(
-        object,
-        "Label",
-        "App::PropertyString",
-        vec![FcstdPropertyValue::attribute("String", "value", text)],
-    )?;
+    builder.add_scalar_property(object, "Label", "App::PropertyString", "value", text)?;
     Ok(())
 }
 
@@ -113,12 +108,7 @@ pub(super) fn origin(
     builder
         .add_object(&origin, "App::Origin")?
         .add_dependency(owner, &origin)?
-        .add_property(
-            owner,
-            "Origin",
-            "App::PropertyLink",
-            vec![FcstdPropertyValue::attribute("Link", "value", &origin)],
-        )?;
+        .add_scalar_property(owner, "Origin", "App::PropertyLink", "value", &origin)?;
     let x = [1.0, 0.0, 0.0, 0.0];
     let y = [0.0, 1.0, 0.0, 0.0];
     let z = [0.0, 0.0, 1.0, 0.0];
@@ -136,12 +126,7 @@ pub(super) fn origin(
         builder
             .add_object(&name, kind)?
             .add_dependency(&origin, &name)?
-            .add_property(
-                &name,
-                "Role",
-                "App::PropertyString",
-                vec![FcstdPropertyValue::attribute("String", "value", role)],
-            )?;
+            .add_scalar_property(&name, "Role", "App::PropertyString", "value", role)?;
         let frame = Transform::affine(rows)
             .ok_or_else(|| CodecError::Malformed("invalid origin frame".into()))?;
         placement(builder, &name, "Placement", frame)?;
@@ -530,11 +515,12 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
             name,
             occurrence.name.as_deref().unwrap_or(name),
         )?;
-        builder.add_property(
+        builder.add_scalar_property(
             name,
             "LinkedObject",
             "App::PropertyXLink",
-            vec![FcstdPropertyValue::attribute("XLink", "name", prototype)],
+            "name",
+            prototype,
         )?;
         if let Some(transform) = occurrence.transform {
             for property in ["Placement", "LinkPlacement"] {

@@ -16,7 +16,7 @@ use cadmpeg_ir::scalar::UnitVector3;
 
 use super::parameters::{LengthValue, Parameters};
 use super::{expressions, local_settings, unsupported};
-use crate::builder::{FcstdDocumentBuilder, FcstdPropertyValue};
+use crate::builder::FcstdDocumentBuilder;
 use crate::writer::synthesis::value;
 
 /// The index of the `PartDesign` Body that holds the stored geometry.
@@ -240,19 +240,21 @@ impl Sweep {
                 )],
             )?;
         if let Some(base) = base {
-            builder.add_dependency(name, base)?.add_property(
+            builder.add_dependency(name, base)?.add_scalar_property(
                 name,
                 "BaseFeature",
                 "App::PropertyLink",
-                vec![FcstdPropertyValue::attribute("Link", "value", base)],
+                "value",
+                base,
             )?;
         }
         for property in ["Type", "SideType"] {
-            builder.add_property(
+            builder.add_scalar_property(
                 name,
                 property,
                 "App::PropertyEnumeration",
-                vec![FcstdPropertyValue::attribute("Integer", "value", "0")],
+                "value",
+                "0",
             )?;
         }
         for (property, flag) in [
@@ -263,26 +265,20 @@ impl Sweep {
             ("AllowMultiFace", self.allow_multi_face),
             ("Refine", refine.unwrap_or(true)),
         ] {
-            builder.add_property(
+            builder.add_scalar_property(
                 name,
                 property,
                 "App::PropertyBool",
-                vec![FcstdPropertyValue::attribute(
-                    "Bool",
-                    "value",
-                    flag.to_string(),
-                )],
+                "value",
+                flag.to_string(),
             )?;
         }
-        builder.add_property(
+        builder.add_scalar_property(
             name,
             "Length",
             "App::PropertyLength",
-            vec![FcstdPropertyValue::attribute(
-                "Float",
-                "value",
-                self.length.mm.to_string(),
-            )],
+            "value",
+            self.length.mm.to_string(),
         )?;
         if let Some(expression) = &self.length.expression {
             expressions(builder, name, &[("Length".into(), expression.clone())])?;

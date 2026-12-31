@@ -6,7 +6,7 @@ use std::fmt;
 
 use roxmltree::Node;
 
-use crate::native::{stored_property, PropertyRecord, ValueRecord};
+use crate::native::{stored_index, stored_property, PropertyRecord, ValueRecord};
 
 /// The selection of a property that [`check`] admitted.
 #[derive(Clone, Copy)]
@@ -122,11 +122,6 @@ impl fmt::Display for EnumerationFault {
             }
         })
     }
-}
-
-/// The index of the selected entry that the value text `raw` stores.
-pub(crate) fn stored_index(raw: &str) -> Option<i64> {
-    raw.parse().ok()
 }
 
 /// The grammar of the value of an enumeration property, and its index in range.

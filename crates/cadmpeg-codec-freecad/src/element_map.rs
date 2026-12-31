@@ -547,7 +547,7 @@ fn validate_string_hasher_node(
                 .checked_add(1)
                 .ok_or_else(|| CodecError::Malformed("StringHasher count overflow".into()))?;
         }
-        if child.has_tag_name("Part") {
+        if child.has_tag_name(crate::property_type::PART_SHAPE_TAG) {
             part_index = Some(index);
             part_count = part_count
                 .checked_add(1)
@@ -613,7 +613,7 @@ fn direct_element_map<'a, 'input>(
         .filter(roxmltree::Node::is_element)
         .enumerate()
     {
-        if node.has_tag_name("Part") {
+        if node.has_tag_name(crate::property_type::PART_SHAPE_TAG) {
             part = Some((index, node));
             part_count = part_count
                 .checked_add(1)

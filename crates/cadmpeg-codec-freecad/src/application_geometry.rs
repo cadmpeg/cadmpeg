@@ -286,7 +286,7 @@ fn point_transform(
     let Some(text) = document
         .root_element()
         .children()
-        .find(|node| node.is_element() && node.has_tag_name("Points"))
+        .find(|node| node.is_element() && node.has_tag_name(expected_tag))
         .and_then(|node| node.attribute("mtrx"))
     else {
         return Ok(identity());

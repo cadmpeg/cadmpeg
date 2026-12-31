@@ -3,28 +3,18 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use cadmpeg_ir::design::units::{MM_PER_CSS_PX, MM_PER_PICA, MM_PER_POINT};
+use cadmpeg_ir::design::units::{CssLengthUnit, MM_PER_CSS_PX};
 
 /// Millimeters per international inch.
 pub(crate) const MM_PER_INCH: f64 = cadmpeg_ir::design::units::UnitSymbol::In.canonical().0;
 /// W3C CSS reference pixels per inch (96 DPI).
 pub(crate) const CSS_DPI: f64 = 96.0;
-/// Millimeters per centimeter.
-pub(crate) const MM_PER_CM: f64 = cadmpeg_ir::design::units::UnitSymbol::Cm.canonical().0;
-/// Millimeters per CSS quarter-millimeter (`Q`).
-pub(crate) const MM_PER_Q: f64 = 0.25;
 
 /// Recognized W3C SVG / CSS length unit suffixes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LengthUnit {
     User,
-    Px,
-    Mm,
-    Cm,
-    In,
-    Pt,
-    Pc,
-    Q,
+    Absolute(CssLengthUnit),
     Percent,
     Unsupported,
 }
@@ -33,13 +23,8 @@ impl LengthUnit {
     /// Millimeters per unit for absolute physical units and user/pixel units.
     pub(crate) const fn mm_factor(self) -> Option<f64> {
         match self {
-            Self::User | Self::Px => Some(MM_PER_CSS_PX),
-            Self::Mm => Some(1.0),
-            Self::Cm => Some(MM_PER_CM),
-            Self::In => Some(MM_PER_INCH),
-            Self::Pt => Some(MM_PER_POINT),
-            Self::Pc => Some(MM_PER_PICA),
-            Self::Q => Some(MM_PER_Q),
+            Self::User => Some(MM_PER_CSS_PX),
+            Self::Absolute(unit) => Some(unit.mm()),
             Self::Percent | Self::Unsupported => None,
         }
     }
@@ -47,35 +32,34 @@ impl LengthUnit {
     /// User units (CSS pixels at 96 DPI) per unit for absolute units.
     pub(crate) const fn user_units_factor(self) -> Option<f64> {
         match self {
-            Self::User | Self::Px => Some(1.0),
-            Self::Mm => Some(CSS_DPI / MM_PER_INCH),
-            Self::Cm => Some(CSS_DPI * MM_PER_CM / MM_PER_INCH),
-            Self::In => Some(CSS_DPI),
-            Self::Pt => Some(CSS_DPI / 72.0),
-            Self::Pc => Some(CSS_DPI / 6.0),
-            Self::Q => Some(CSS_DPI * MM_PER_Q / MM_PER_INCH),
+            Self::User | Self::Absolute(CssLengthUnit::Px) => Some(1.0),
+            Self::Absolute(CssLengthUnit::Mm) => Some(CSS_DPI / MM_PER_INCH),
+            Self::Absolute(CssLengthUnit::Cm) => {
+                Some(CSS_DPI * CssLengthUnit::Cm.mm() / MM_PER_INCH)
+            }
+            Self::Absolute(CssLengthUnit::In) => Some(CSS_DPI),
+            Self::Absolute(CssLengthUnit::Pt) => Some(CSS_DPI / 72.0),
+            Self::Absolute(CssLengthUnit::Pc) => Some(CSS_DPI / 6.0),
+            Self::Absolute(CssLengthUnit::Q) => Some(CSS_DPI * CssLengthUnit::Q.mm() / MM_PER_INCH),
             Self::Percent | Self::Unsupported => None,
         }
     }
 
     /// Whether this unit names a real physical length rather than `px`/unitless.
     pub(crate) const fn is_physical(self) -> bool {
-        matches!(
-            self,
-            Self::Mm | Self::Cm | Self::In | Self::Pt | Self::Pc | Self::Q
-        )
+        matches!(self, Self::Absolute(unit) if !matches!(unit, CssLengthUnit::Px))
     }
 
     pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::User => "user",
-            Self::Px => "px",
-            Self::Mm => "mm",
-            Self::Cm => "cm",
-            Self::In => "in",
-            Self::Pt => "pt",
-            Self::Pc => "pc",
-            Self::Q => "q",
+            Self::Absolute(CssLengthUnit::Px) => "px",
+            Self::Absolute(CssLengthUnit::Mm) => "mm",
+            Self::Absolute(CssLengthUnit::Cm) => "cm",
+            Self::Absolute(CssLengthUnit::In) => "in",
+            Self::Absolute(CssLengthUnit::Pt) => "pt",
+            Self::Absolute(CssLengthUnit::Pc) => "pc",
+            Self::Absolute(CssLengthUnit::Q) => "q",
             Self::Percent => "%",
             Self::Unsupported => "relative",
         }
@@ -149,20 +133,8 @@ pub(crate) fn parse_length(raw: &str) -> Option<LengthValue> {
     let suffix = rest.trim();
     let unit = if suffix.is_empty() {
         LengthUnit::User
-    } else if suffix.eq_ignore_ascii_case("px") {
-        LengthUnit::Px
-    } else if suffix.eq_ignore_ascii_case("mm") {
-        LengthUnit::Mm
-    } else if suffix.eq_ignore_ascii_case("cm") {
-        LengthUnit::Cm
-    } else if suffix.eq_ignore_ascii_case("in") {
-        LengthUnit::In
-    } else if suffix.eq_ignore_ascii_case("pt") {
-        LengthUnit::Pt
-    } else if suffix.eq_ignore_ascii_case("pc") {
-        LengthUnit::Pc
-    } else if suffix.eq_ignore_ascii_case("q") {
-        LengthUnit::Q
+    } else if let Some(unit) = CssLengthUnit::from_suffix(suffix) {
+        LengthUnit::Absolute(unit)
     } else if suffix == "%" {
         LengthUnit::Percent
     } else if suffix.eq_ignore_ascii_case("em")
@@ -367,21 +339,33 @@ mod tests {
         PreserveAspectRatio, MM_PER_INCH,
     };
 
-    use cadmpeg_ir::design::units::{MM_PER_CSS_PX, MM_PER_PICA, MM_PER_POINT};
+    use cadmpeg_ir::design::units::{CssLengthUnit, MM_PER_CSS_PX, MM_PER_PICA, MM_PER_POINT};
 
     const EPS: f64 = 1e-12;
 
     #[test]
     fn converts_all_physical_svg_units_to_millimeters() {
         let cases = [
-            ("10mm", 10.0, LengthUnit::Mm),
-            ("2.5cm", 25.0, LengthUnit::Cm),
-            ("1in", MM_PER_INCH, LengthUnit::In),
-            ("72pt", 72.0 * MM_PER_POINT, LengthUnit::Pt),
-            ("6pc", 6.0 * MM_PER_PICA, LengthUnit::Pc),
-            ("96px", 96.0 * MM_PER_CSS_PX, LengthUnit::Px),
+            ("10mm", 10.0, LengthUnit::Absolute(CssLengthUnit::Mm)),
+            ("2.5cm", 25.0, LengthUnit::Absolute(CssLengthUnit::Cm)),
+            ("1in", MM_PER_INCH, LengthUnit::Absolute(CssLengthUnit::In)),
+            (
+                "72pt",
+                72.0 * MM_PER_POINT,
+                LengthUnit::Absolute(CssLengthUnit::Pt),
+            ),
+            (
+                "6pc",
+                6.0 * MM_PER_PICA,
+                LengthUnit::Absolute(CssLengthUnit::Pc),
+            ),
+            (
+                "96px",
+                96.0 * MM_PER_CSS_PX,
+                LengthUnit::Absolute(CssLengthUnit::Px),
+            ),
             ("96", 96.0 * MM_PER_CSS_PX, LengthUnit::User),
-            ("4Q", 1.0, LengthUnit::Q),
+            ("4Q", 1.0, LengthUnit::Absolute(CssLengthUnit::Q)),
         ];
         for (raw, expected_mm, expected_unit) in cases {
             let parsed = parse_length(raw).expect("valid length");

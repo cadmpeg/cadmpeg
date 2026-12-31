@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Curve objects as their properties store them.
 
-use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::UnitVector3;
@@ -39,7 +38,6 @@ pub(crate) enum ReadCurve {
 }
 
 pub(super) fn read(
-    ctx: &DecodeContext<'_>,
     kind: &str,
     properties: &[&PropertyRecord],
     entries: &std::collections::HashMap<&str, &[u8]>,
@@ -84,10 +82,8 @@ pub(super) fn read(
             angles: [required!(angle("Angle1")?), required!(angle("Angle2")?)],
         },
         "Part::Polygon" => ReadCurve::Polyline {
-            points: required!(super::vector_list_property(
-                ctx, properties, "Nodes", entries
-            )?),
-            closed: super::bool_property(ctx, properties, "Close")?,
+            points: required!(super::vector_list_property(properties, "Nodes", entries)),
+            closed: super::bool_property(properties, "Close"),
         },
         "Part::RegularPolygon" => ReadCurve::RegularPolygon {
             sides: required!(u32::try_from(required!(super::integer_property(
@@ -132,7 +128,6 @@ pub(crate) struct ReadHelix {
 }
 
 pub(super) fn read_helix(
-    ctx: &DecodeContext<'_>,
     kind: &str,
     properties: &[&PropertyRecord],
 ) -> Result<Option<ReadHelix>, CodecError> {
@@ -143,12 +138,11 @@ pub(super) fn read_helix(
     let radius = required!(length("Radius")?);
     let segment = match crate::native::property(properties, "SegmentLength") {
         Some(_) => Some(required!(super::finite_float_selector(
-            ctx,
             properties,
             "SegmentLength",
             "App::PropertyQuantityConstraint",
             FiniteReal::ZERO,
-        )?
+        )
         .and_then(|turns| NonNegativeReal::new(turns.get())))),
         None => None,
     };
@@ -205,7 +199,6 @@ pub(crate) struct ReadSection {
 }
 
 pub(super) fn read_section(
-    ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     links: &Links<'_>,
 ) -> Result<Option<ReadSection>, CodecError> {
@@ -213,7 +206,7 @@ pub(super) fn read_section(
     Ok(Some(ReadSection {
         base: required!(operand("Base")),
         tool: required!(operand("Tool")),
-        approximate: super::bool_property(ctx, properties, "Approximation")?,
+        approximate: super::bool_property(properties, "Approximation"),
     }))
 }
 
@@ -238,10 +231,12 @@ pub(super) fn read_projection(
     properties: &[&PropertyRecord],
     links: &Links<'_>,
 ) -> Result<Option<ReadProjection>, CodecError> {
-    let sources = required!(crate::native::property(properties, "Projection"));
-    if sources.links().is_empty() {
-        return Ok(None);
-    }
+    let sources = required!(super::combine::read_selection(
+        properties,
+        links,
+        "Projection",
+        1..
+    ));
     let support = required!(super::combine::read_selection(
         properties,
         links,
@@ -269,7 +264,7 @@ pub(super) fn read_projection(
     let direction = required!(super::vector_property(properties, "Direction")
         .and_then(|value| UnitVector3::normalized(value.get())));
     Ok(Some(ReadProjection {
-        sources: links.selection(sources),
+        sources,
         support,
         direction,
         mode,

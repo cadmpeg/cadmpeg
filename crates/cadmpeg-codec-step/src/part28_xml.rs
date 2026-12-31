@@ -12,6 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
+use cadmpeg_core::xml::{escaped_xml, remove_omission_marks, XmlPlace};
 use cadmpeg_ir::document::CadIr;
 use roxmltree::{Document, Node, ParsingOptions};
 
@@ -644,6 +645,11 @@ fn write_population_xml(
         }
     }
     out.push_str("  </uos>\n</iso_10303_28>\n");
+    if remove_omission_marks(&mut out) {
+        return Err(Part28XmlError::Codec {
+            message: "a text holds characters that XML 1.0 has no form for".to_owned(),
+        });
+    }
     Ok(out.into_bytes())
 }
 
@@ -1087,30 +1093,11 @@ fn write_text_el(
 }
 
 fn xml_escape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            _ => out.push(ch),
-        }
-    }
-    out
+    escaped_xml(s, XmlPlace::Content)
 }
 
 fn xml_escape_attr(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            _ => out.push(ch),
-        }
-    }
-    out
+    escaped_xml(s, XmlPlace::Attribute)
 }
 
 #[cfg(test)]

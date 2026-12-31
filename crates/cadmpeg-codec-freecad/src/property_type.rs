@@ -3,6 +3,22 @@
 
 use crate::native::PropertyFamily;
 
+/// The elements that hold the value of a property, as [`property_type`] gives
+/// them, for a reader that states the type or takes the element of any type.
+pub(crate) const BOOL_TAG: &str = "Bool";
+pub(crate) const INTEGER_TAG: &str = "Integer";
+pub(crate) const FLOAT_TAG: &str = "Float";
+pub(crate) const STRING_TAG: &str = "String";
+pub(crate) const VECTOR_TAG: &str = "PropertyVector";
+pub(crate) const VECTOR_LIST_TAG: &str = "VectorList";
+pub(crate) const FLOAT_LIST_TAG: &str = "FloatList";
+pub(crate) const PLACEMENT_TAG: &str = "PropertyPlacement";
+pub(crate) const PLACEMENT_LIST_TAG: &str = "PlacementList";
+pub(crate) const GEOMETRY_LIST_TAG: &str = "GeometryList";
+pub(crate) const CONSTRAINT_LIST_TAG: &str = "ConstraintList";
+/// The element of a `Part::PropertyPartShape`, which other elements may follow.
+pub(crate) const PART_SHAPE_TAG: &str = "Part";
+
 /// The form of the links that a link property stores.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LinkForm {
@@ -75,12 +91,12 @@ pub(crate) fn property_type(type_name: &str) -> Option<PropertyType> {
         });
     }
     let (family, root) = match type_name {
-        "App::PropertyBool" => (Family::Scalar, "Bool"),
+        "App::PropertyBool" => (Family::Scalar, BOOL_TAG),
         "App::PropertyInteger" | "App::PropertyIntegerConstraint" | "App::PropertyPercent" => {
-            (Family::Scalar, "Integer")
+            (Family::Scalar, INTEGER_TAG)
         }
-        "App::PropertyFloat" | "App::PropertyFloatConstraint" => (Family::Scalar, "Float"),
-        "App::PropertyEnumeration" => (Family::Enumeration, "Integer"),
+        "App::PropertyFloat" | "App::PropertyFloatConstraint" => (Family::Scalar, FLOAT_TAG),
+        "App::PropertyEnumeration" => (Family::Enumeration, INTEGER_TAG),
         "App::PropertyAcceleration"
         | "App::PropertyAngle"
         | "App::PropertyArea"
@@ -91,7 +107,7 @@ pub(crate) fn property_type(type_name: &str) -> Option<PropertyType> {
         | "App::PropertyQuantity"
         | "App::PropertyQuantityConstraint"
         | "App::PropertySpeed"
-        | "App::PropertyVolume" => (Family::Quantity, "Float"),
+        | "App::PropertyVolume" => (Family::Quantity, FLOAT_TAG),
         "App::PropertyAmountOfSubstance"
         | "App::PropertyCompressiveStrength"
         | "App::PropertyCurrentDensity"
@@ -142,24 +158,24 @@ pub(crate) fn property_type(type_name: &str) -> Option<PropertyType> {
         | "App::PropertyVolumetricThermalExpansionCoefficient"
         | "App::PropertyWork"
         | "App::PropertyYieldStrength"
-        | "App::PropertyYoungsModulus" => (Family::Unknown, "Float"),
-        "App::PropertyString" => (Family::String, "String"),
+        | "App::PropertyYoungsModulus" => (Family::Unknown, FLOAT_TAG),
+        "App::PropertyString" => (Family::String, STRING_TAG),
         "App::PropertyPath" => (Family::String, "Path"),
         "App::PropertyUUID" => (Family::String, "Uuid"),
-        "App::PropertyFont" | "App::PropertyPersistentObject" => (Family::Unknown, "String"),
-        "App::PropertyFile" => (Family::File, "String"),
+        "App::PropertyFont" | "App::PropertyPersistentObject" => (Family::Unknown, STRING_TAG),
+        "App::PropertyFile" => (Family::File, STRING_TAG),
         "App::PropertyFileIncluded" => (Family::File, "FileIncluded"),
-        "App::PropertyVector" => (Family::Vector, "PropertyVector"),
+        "App::PropertyVector" => (Family::Vector, VECTOR_TAG),
         "App::PropertyVectorDistance" | "App::PropertyPosition" | "App::PropertyDirection" => {
-            (Family::Unknown, "PropertyVector")
+            (Family::Unknown, VECTOR_TAG)
         }
-        "App::PropertyVectorList" => (Family::Vector, "VectorList"),
+        "App::PropertyVectorList" => (Family::Vector, VECTOR_LIST_TAG),
         "App::PropertyMatrix" => (Family::Matrix, "PropertyMatrix"),
-        "App::PropertyPlacement" => (Family::Placement, "PropertyPlacement"),
-        "App::PropertyPlacementList" => (Family::Placement, "PlacementList"),
+        "App::PropertyPlacement" => (Family::Placement, PLACEMENT_TAG),
+        "App::PropertyPlacementList" => (Family::Placement, PLACEMENT_LIST_TAG),
         "App::PropertyRotation" => (Family::Unknown, "PropertyRotation"),
         "App::PropertyBoolList" => (Family::List, "BoolList"),
-        "App::PropertyFloatList" => (Family::List, "FloatList"),
+        "App::PropertyFloatList" => (Family::List, FLOAT_LIST_TAG),
         "App::PropertyIntegerList" => (Family::List, "IntegerList"),
         "App::PropertyIntegerSet" => (Family::List, "IntegerSet"),
         "App::PropertyStringList" => (Family::List, "StringList"),
@@ -171,11 +187,11 @@ pub(crate) fn property_type(type_name: &str) -> Option<PropertyType> {
             (Family::Unknown, "PropertyMaterial")
         }
         "App::PropertyMaterialList" => (Family::Unknown, "MaterialList"),
-        "Part::PropertyGeometryList" => (Family::Geometry, "GeometryList"),
+        "Part::PropertyGeometryList" => (Family::Geometry, GEOMETRY_LIST_TAG),
         "Mesh::PropertyMeshKernel" => (Family::Geometry, "Mesh"),
         "Points::PropertyPointKernel" => (Family::Geometry, "Points"),
         "Part::PropertyTopoShapeList" => (Family::List, "ShapeList"),
-        "Sketcher::PropertyConstraintList" => (Family::List, "ConstraintList"),
+        "Sketcher::PropertyConstraintList" => (Family::List, CONSTRAINT_LIST_TAG),
         "Part::PropertyFilletEdges" => (Family::Unknown, "FilletEdges"),
         _ => {
             let family = match type_name {
@@ -216,4 +232,13 @@ pub(crate) fn is_xlink_type(type_name: &str) -> bool {
         link_form(type_name),
         Some(LinkForm::XLink | LinkForm::XLinkSubList)
     )
+}
+
+/// Whether the value of a property of the type is one link to subelements.
+pub(crate) fn is_single_sub_link(type_name: &str) -> bool {
+    matches!(link_form(type_name), Some(LinkForm::LinkSub))
+        || matches!(
+            type_name,
+            "App::PropertyXLinkSub" | "App::PropertyXLinkSubHidden"
+        )
 }

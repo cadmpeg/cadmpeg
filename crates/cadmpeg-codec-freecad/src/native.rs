@@ -1016,6 +1016,11 @@ impl LinkArray {
     }
 }
 
+/// The index of the selected enumeration entry that the value text `raw` stores.
+pub(crate) fn stored_index(raw: &str) -> Option<i64> {
+    raw.parse().ok()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CopyOnChangePolicy {
     raw: String,
@@ -1024,9 +1029,8 @@ pub(crate) struct CopyOnChangePolicy {
 
 impl CopyOnChangePolicy {
     pub(crate) fn from_raw(raw: String) -> Result<Self, String> {
-        let index = raw
-            .parse::<i64>()
-            .map_err(|_| "copy-on-change policy must be a signed integer".to_owned())?;
+        let index = stored_index(&raw)
+            .ok_or_else(|| "copy-on-change policy must be a signed integer".to_owned())?;
         Ok(Self { raw, index })
     }
 
@@ -2285,7 +2289,10 @@ impl PropertyRecord {
         if self.name != "Label" || self.type_name != "App::PropertyString" {
             return None;
         }
-        self.unrepeated("String")?
+        // `persistence` reports the strings after the first.
+        self.values()
+            .iter()
+            .find(|value| value.tag == "String")?
             .attributes
             .get("value")
             .map(String::as_str)

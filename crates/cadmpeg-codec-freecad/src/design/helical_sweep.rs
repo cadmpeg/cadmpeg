@@ -48,7 +48,7 @@ pub(super) fn read(
     references: DesignReferenceGraph<'_>,
 ) -> Result<Option<ReadHelicalSweep>, CodecError> {
     let scalar = |name: &str| Ok::<_, CodecError>(super::scalar_named(properties, name));
-    let flag = |name: &str| super::bool_selector(ctx, properties, name, false);
+    let flag = |name: &str| super::bool_selector(properties, name, false);
     let mode = match required!(super::enumeration_selector(properties, "Mode", 0)) {
         0 => ReadHelixMode::PitchHeightAngle,
         1 => ReadHelixMode::PitchTurnsAngle,
@@ -103,25 +103,24 @@ pub(super) fn read(
     let growth = Length::from_assigned_real(required!(scalar("Growth")?));
     let turns = required!(PositiveReal::from_finite(required!(scalar("Turns")?)));
     let angle = required!(Angle::new(required!(scalar("Angle")?).get().to_radians()));
-    let left_handed = required!(flag("LeftHanded")?);
-    let reversed = required!(flag("Reversed")?);
+    let left_handed = required!(flag("LeftHanded"));
+    let reversed = required!(flag("Reversed"));
     if height.get() == 0.0 && growth.get() == 0.0 {
         return Ok(None);
     }
     let tolerance = match crate::native::property(properties, "Tolerance") {
         Some(_) => Some(required!(PositiveReal::from_finite(required!(
             super::finite_float_selector(
-                ctx,
                 properties,
                 "Tolerance",
                 "App::PropertyFloatConstraint",
                 FiniteReal::ZERO,
-            )?
+            )
         )))),
         None => None,
     };
-    let allow_multi = required!(allow_multi(ctx, kind, properties)?);
-    let boolean = if kind.ends_with("SubtractiveHelix") && required!(flag("Outside")?) {
+    let allow_multi = required!(allow_multi(kind, properties)?);
+    let boolean = if kind.ends_with("SubtractiveHelix") && required!(flag("Outside")) {
         ReadBoolean::Intersect
     } else {
         ReadBoolean::of(kind, links.starts())

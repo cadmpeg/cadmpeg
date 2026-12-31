@@ -443,7 +443,12 @@ fn profile(fields: &mut Fields<'_, '_>, technology: &mut Technology) {
             .iter()
             .flatten()
             .flat_map(crate::native::LinkTarget::subelements)
-            .any(|sub| crate::native::element_index(sub, "Edge").is_some())
+            .any(|sub| {
+                // A `?` marks an element that the object no longer has.
+                let element = sub.rsplit('.').next().unwrap_or(sub);
+                let element = element.strip_prefix('?').unwrap_or(element);
+                crate::native::element_index(element, "Edge").is_some()
+            })
     });
     let offset = fields.flag("UseComp");
     let side = match (

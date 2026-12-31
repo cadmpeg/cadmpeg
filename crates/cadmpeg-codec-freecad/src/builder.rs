@@ -168,6 +168,25 @@ impl FcstdDocumentBuilder {
         Ok(self)
     }
 
+    /// Add a property whose value is one element with one attribute. The
+    /// property type names the element.
+    pub(crate) fn add_scalar_property(
+        &mut self,
+        object: &str,
+        name: impl Into<String>,
+        type_name: &str,
+        attribute: &str,
+        value: impl Into<String>,
+    ) -> Result<&mut Self, CodecError> {
+        let tag = crate::property_type::property_type(type_name)
+            .and_then(|known| known.root)
+            .ok_or_else(|| {
+                CodecError::malformed(format_args!("{type_name} has no value element"))
+            })?;
+        let values = vec![FcstdPropertyValue::attribute(tag, attribute, value)];
+        self.add_property(object, name, type_name, values)
+    }
+
     /// Add a named payload; typed references determine its restoration order.
     pub fn add_side_entry(
         &mut self,
@@ -300,14 +319,14 @@ impl FcstdDocumentBuilder {
                     .skip(1)
                     .find(|ancestor| ancestor.has_tag_name("Property"))
                     .and_then(|property| property.attribute("type"));
+                // The reader takes no side entry from a property element itself.
+                if node.has_tag_name("Property") && node.has_attribute("type") {
+                    continue;
+                }
                 for attribute in node.attributes() {
-                    let names_entry = match type_name {
-                        Some(type_name) => {
-                            crate::persistence::names_side_entry(type_name, attribute.name())
-                        }
-                        None => matches!(attribute.name(), "file" | "File"),
-                    };
-                    if names_entry && !attribute.value().is_empty() {
+                    if crate::persistence::matches_side_entry(type_name, attribute.name())
+                        && !attribute.value().is_empty()
+                    {
                         requests.push(attribute.value());
                     }
                 }

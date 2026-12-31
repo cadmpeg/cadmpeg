@@ -564,7 +564,10 @@ fn stored_transform(scope: &Scope<'_>, object: &str, name: &str) -> Option<Trans
 }
 
 fn stored_float(property: &PropertyRecord) -> Option<FiniteReal> {
-    let value = property.sole_value("Float")?.attributes.get("value")?;
+    let value = property
+        .sole_value(crate::property_type::FLOAT_TAG)?
+        .attributes
+        .get("value")?;
     value.parse().ok().and_then(FiniteReal::new)
 }
 

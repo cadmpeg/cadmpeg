@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::brep::Topology;
@@ -50,19 +49,17 @@ pub(super) fn is_clone(object: &ObjectRecord, properties: &[&PropertyRecord]) ->
 }
 
 pub(super) fn read(
-    ctx: &DecodeContext<'_>,
     owned: &[&PropertyRecord],
     links: &Links<'_>,
     properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
 ) -> Result<ReadClone, CodecError> {
     Ok(ReadClone {
-        parameters: super::native_parameters(ctx, owned)?,
-        copy: read_copy(ctx, owned, links, properties_by_owner)?,
+        parameters: super::native_parameters(owned),
+        copy: read_copy(owned, links, properties_by_owner)?,
     })
 }
 
 fn read_copy(
-    ctx: &DecodeContext<'_>,
     owned: &[&PropertyRecord],
     links: &Links<'_>,
     properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
@@ -81,7 +78,7 @@ fn read_copy(
         }
     }
     for name in ["Fuse", "ForceCompound"] {
-        if bool_selector(ctx, owned, name, false)? != Some(false) {
+        if bool_selector(owned, name, false) != Some(false) {
             return Ok(Err(FUSED));
         }
     }

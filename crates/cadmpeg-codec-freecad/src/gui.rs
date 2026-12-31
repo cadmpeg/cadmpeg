@@ -497,7 +497,7 @@ fn transfer_schema_one(
         if let Some(style) = values
             .get("DrawStyle")
             .and_then(|value| value.attribute("value"))
-            .filter(|style| crate::enumeration::stored_index(style) != Some(0))
+            .filter(|style| crate::native::stored_index(style) != Some(0))
         {
             push_gui_appearance_loss(
                 &mut losses,

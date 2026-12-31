@@ -4,7 +4,6 @@
 
 use std::collections::HashMap;
 
-use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
@@ -414,7 +413,6 @@ impl ReadMultiFace {
 }
 
 pub(super) fn allow_multi(
-    ctx: &DecodeContext<'_>,
     kind: &str,
     properties: &[&PropertyRecord],
 ) -> Result<Option<ReadMultiFace>, CodecError> {
@@ -424,9 +422,7 @@ pub(super) fn allow_multi(
     } else if crate::native::property(properties, name).is_none() {
         ReadMultiFace::Absent
     } else {
-        ReadMultiFace::Stored(required!(super::bool_selector(
-            ctx, properties, name, false
-        )?))
+        ReadMultiFace::Stored(required!(super::bool_selector(properties, name, false)))
     }))
 }
 
