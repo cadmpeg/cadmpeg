@@ -1325,3 +1325,29 @@ fn a_spatial_elliptical_arc_is_its_ellipse_and_a_curve_without_one_states_its_ki
         arc.id.as_str()
     ));
 }
+
+#[test]
+fn a_driven_parameter_keeps_a_name_that_only_another_owner_holds() {
+    let (model, incidence) = spatial_length(Some(false));
+    let mut held = cadmpeg_ir::design::parameter::DesignParameter::driven(
+        bind("elsewhere"),
+        ROOT.clone(),
+        FeatureId::mint("f3d:design:feature#elsewhere").unwrap(),
+        cadmpeg_ir::design::units::Quantity::LENGTH,
+        None,
+    );
+    held.name = cadmpeg_core::text::NonBlankString::new("gap".to_owned());
+    let mut features = [unresolved_sketch(OWNER)];
+    let mut out = super::Sketches::default();
+    super::project(
+        &scope_with(&model, &incidence, &BTreeSet::new(), &[&held]),
+        &mut features,
+        &mut out,
+        &mut Vec::new(),
+    )
+    .expect("the session admits the evaluation");
+    let [minted] = out.parameters.as_slice() else {
+        panic!("one parameter: {:#?}", out.parameters);
+    };
+    assert_eq!(minted.name.as_deref(), Some("gap"));
+}

@@ -192,6 +192,20 @@ pub fn listed_positions<O: Ord, L: PartialEq, K: Ord, P: Ord + Copy>(
         .collect()
 }
 
+/// Whether a parameter that is minted for the feature `owner` can take `name`,
+/// given the parameters `held` in its scope: names are unique among the
+/// parameters of one scope with one owner (CADIR §5.12).
+pub fn name_is_free<'a>(
+    name: &str,
+    owner: &FeatureId,
+    held: impl IntoIterator<Item = &'a DesignParameter>,
+) -> bool {
+    held.into_iter().all(|parameter| {
+        !matches!(&parameter.owner, Some(ParameterOwner::Feature(other)) if other == owner)
+            || parameter.name.as_deref() != Some(name)
+    })
+}
+
 /// Outcome of binding a sketch dimension to a parameter of a required quantity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DimensionBinding {

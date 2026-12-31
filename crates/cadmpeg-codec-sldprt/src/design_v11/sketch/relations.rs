@@ -15,7 +15,7 @@ use cadmpeg_ir::design::ops::sketch::{
     SketchPatternLayout, SketchRelation,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::parameter::DesignParameter;
+use cadmpeg_ir::design::parameter::{name_is_free, DesignParameter};
 use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::design::stated_relation::{
     CurvePoint, EntityClass, Place, SketchPlaces, StatedRelation, Statement, StoredOperand,
@@ -35,7 +35,6 @@ pub(super) type Binding = (ParameterId, Quantity, Option<DesignParameter>);
 pub(super) struct Minted {
     pub(super) parameters: Vec<DesignParameter>,
     kinds: HashMap<ParameterId, ValueKind>,
-    names: HashSet<NonBlankString>,
 }
 
 impl Minted {
@@ -61,7 +60,6 @@ impl Minted {
         if let Some(kind) = &parameter.kind {
             self.kinds.insert(parameter.id.clone(), kind.clone());
         }
-        self.names.extend(parameter.name.clone());
         self.parameters.push(parameter);
     }
 }
@@ -215,7 +213,8 @@ pub(super) fn binding(
     let name = source
         .and_then(|source| NonBlankString::new(source.name.clone()))
         .filter(|name| {
-            context.entries.owned(owner, name.as_str()).is_none() && !minted.names.contains(name)
+            context.entries.owned(owner, name.as_str()).is_none()
+                && name_is_free(name, owner, &minted.parameters)
         });
     let made = crate::design_v11::driven::parameter(
         parameter,

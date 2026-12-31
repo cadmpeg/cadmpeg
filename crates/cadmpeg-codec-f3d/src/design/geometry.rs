@@ -4114,6 +4114,7 @@ fn sketch_arrangement_faces_with_nodes(
         }
     }
     let mut visited = ctx.alloc_filled(edges.len(), [false; 2], "f3d arrangement edge visits")?;
+    let mut spans = FastMap::<usize, Option<PlanarSpans>>::default();
     let mut faces = Vec::new();
     let mut face_components = Vec::new();
     let mut outer_walks = Vec::new();
@@ -4254,8 +4255,17 @@ fn sketch_arrangement_faces_with_nodes(
             let own = component[edges[edge_index].nodes[0]];
             let mut doubled = 0.0;
             for (use_, entity) in ring.boundary.iter().zip(&boundary_entities) {
+                let geometry = &entities[*entity].geometry;
+                let spline = match geometry.curve() {
+                    Some(PlanarCurve::Nurbs(curve)) => spans
+                        .entry(*entity)
+                        .or_insert_with(|| PlanarSpans::build(curve))
+                        .as_ref(),
+                    _ => None,
+                };
                 doubled += geometric!(use_doubled_area(
-                    &entities[*entity].geometry,
+                    geometry,
+                    spline,
                     use_.parameter_range.endpoints(),
                     use_.reversed,
                     polyline[0],
@@ -5487,12 +5497,13 @@ pub(super) fn curve_part(geometry: &SketchGeometry, [from, to]: [f64; 2]) -> Opt
 /// line, a circle or a spline between two of its parameters.
 fn use_doubled_area(
     geometry: &SketchGeometry,
+    spline: Option<&PlanarSpans>,
     [from, to]: [f64; 2],
     reversed: bool,
     about: Point2,
 ) -> Option<f64> {
     let doubled = match geometry.curve()? {
-        PlanarCurve::Nurbs(curve) => PlanarSpans::build(curve)?.doubled_area(from, to, about),
+        PlanarCurve::Nurbs(_) => spline?.doubled_area(from, to, about),
         _ => curve_part(geometry, [from, to])?.doubled_area(about),
     };
     Some(if reversed { -doubled } else { doubled })

@@ -80,8 +80,8 @@ use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral, Node};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::parameter::{
-    listed_positions, DesignParameter, DimensionDisplay, ParameterDefinition, ParameterOwner,
-    ParameterValue,
+    listed_positions, name_is_free, DesignParameter, DimensionDisplay, ParameterDefinition,
+    ParameterOwner, ParameterValue,
 };
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use cadmpeg_ir::ids::ProductDefinitionId;
@@ -2134,12 +2134,8 @@ pub(super) fn references_unbound(
             unbound.push(format!("{} = {}", parameter.id, parameter.expression));
             continue;
         };
-        let owned = ParameterOwner::Feature(owner.clone());
-        let name = NonBlankString::new(parameter.name.clone()).filter(|name| {
-            stated.iter().all(|other| {
-                other.owner.as_ref() != Some(&owned) || other.name.as_ref() != Some(name)
-            })
-        });
+        let name = NonBlankString::new(parameter.name.clone())
+            .filter(|name| name_is_free(name, owner, stated.iter()));
         let mut driven =
             super::driven::parameter(&parameter.id, Some(parameter), quantity, scope, owner, name);
         driven.display = parameter

@@ -292,9 +292,8 @@ impl ProfileIndex<'_> {
             .filter(|ring| {
                 *ring != outer_idx
                     && !hole_idxs.contains(ring)
-                    && context.curves[*ring]
-                        .iter()
-                        .any(|curve| split_encloses(outer_ring, curve.middle()))
+                    && clear_points(outer_ring, &context.curves[*ring])
+                        .any(|point| split_encloses(outer_ring, point))
             })
             .collect::<Vec<_>>();
         let free = (0..count)
@@ -333,7 +332,8 @@ impl ProfileIndex<'_> {
             local_indices
                 .iter()
                 .any(|index| loops_meet(std::slice::from_ref(&curve), &context.curves[*index]))
-                || split_encloses(outer_ring, curve.middle())
+                || clear_points(outer_ring, std::slice::from_ref(&curve))
+                    .any(|point| split_encloses(outer_ring, point))
         };
         let outside = self.by_id.values().any(|entity| {
             let mut arranged = ArrangedEntity::from(*entity);
@@ -412,15 +412,24 @@ impl ProfileIndex<'_> {
             })
             .collect::<Vec<_>>();
         if rings.iter().any(Option::is_none) {
-            let covers_unselected = selected.iter().any(|outer| {
-                rings[*outer].as_deref().is_some_and(|outer| {
-                    rings.iter().enumerate().any(|(index, ring)| {
-                        !selected_loops.contains(&index)
-                            && ring.as_deref().is_some_and(|ring| {
-                                clear_points(outer, ring).any(|point| split_encloses(outer, point))
-                            })
+            // A loop that cannot be placed cannot be shown to lie outside the material.
+            let covers_unselected = nested.iter().any(|(outer, holes)| {
+                (0..rings.len())
+                    .filter(|index| !selected_loops.contains(index))
+                    .any(|index| {
+                        let (Some(outer), Some(ring)) = (&rings[selected[*outer]], &rings[index])
+                        else {
+                            return true;
+                        };
+                        clear_points(outer, ring).any(|point| {
+                            split_encloses(outer, point)
+                                && !holes.iter().any(|hole| {
+                                    rings[selected[*hole]]
+                                        .as_ref()
+                                        .is_some_and(|hole| split_encloses(hole, point))
+                                })
+                        })
                     })
-                })
             });
             if covers_unselected {
                 self.split_refused_hits

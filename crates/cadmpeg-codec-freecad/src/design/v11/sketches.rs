@@ -984,7 +984,9 @@ fn relation(view: &View<'_>, stored: &StoredConstraint, at: &Anchor) -> Stated {
     let kind = crate::design::constraint_kind_name(stored);
     let mut values = Vec::new();
     match value {
-        Some((quantity, parameter)) => values.push(bound_scalar(quantity, parameter)),
+        Some((quantity, parameter)) => {
+            values.extend(ScalarDimension::bound(parameter.clone(), quantity));
+        }
         None if matches!(stored.code, Some(5 | 10)) => {
             values.extend(at_point.map(|angle| ScalarDimension::Angle(Dimension::Literal(angle))));
         }
@@ -1018,14 +1020,6 @@ fn relation(view: &View<'_>, stored: &StoredConstraint, at: &Anchor) -> Stated {
         unplaced: stored.operands.iter().any(|operand| view.unplaced(operand)),
         angle_at_point: None,
         ends: None,
-    }
-}
-
-fn bound_scalar(quantity: Quantity, parameter: &ParameterId) -> ScalarDimension {
-    match quantity {
-        Quantity::ANGLE => ScalarDimension::Angle(Dimension::Parameter(parameter.clone())),
-        Quantity::REAL => ScalarDimension::Ratio(Dimension::Parameter(parameter.clone())),
-        _ => ScalarDimension::Length(Dimension::Parameter(parameter.clone())),
     }
 }
 

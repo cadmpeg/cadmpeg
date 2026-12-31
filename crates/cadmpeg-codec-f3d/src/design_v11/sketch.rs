@@ -45,7 +45,7 @@ use cadmpeg_ir::design::ops::sketch::{
     SpatialSketch,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::parameter::DesignParameter;
+use cadmpeg_ir::design::parameter::{name_is_free, DesignParameter};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
 use cadmpeg_ir::design::stated_relation::{StatedRelation, Statement};
@@ -1241,12 +1241,8 @@ fn mint(
     let name = stored
         .and_then(|stored| NonBlankString::new(stored.name.clone()))
         .filter(|name| {
-            scope
-                .parameters
-                .iter()
-                .copied()
-                .chain(&out.parameters)
-                .all(|known| known.name.as_ref() != Some(name))
+            let held = scope.parameters.iter().copied().chain(&out.parameters);
+            name_is_free(name, owner, held)
         });
     let value = scope.records.stored_value(parameter, quantity);
     out.parameters.push(DesignParameter {
