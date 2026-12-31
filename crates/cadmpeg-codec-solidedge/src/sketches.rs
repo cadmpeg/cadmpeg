@@ -2070,6 +2070,21 @@ pub(crate) fn project(
             projected.projections_with_other_ends.len()
         )));
     }
+    if projected.assumed_proxy_tags > 0 {
+        losses.push(SolidEdgeLossCode::SketchProxyTagAssumed.note(format!(
+            "{} sketch relations use the curve of a topology proxy that has the tag of an older \
+             save",
+            projected.assumed_proxy_tags
+        )));
+    }
+    if projected.assumed_projected_operands > 0 {
+        losses.push(
+            SolidEdgeLossCode::SketchProjectedOperandAssumed.note(format!(
+                "{} sketch relations use the curve of a topology proxy where that use is assumed",
+                projected.assumed_projected_operands
+            )),
+        );
+    }
     for ((class, reason), count) in projected.unread {
         losses.push(SolidEdgeLossCode::SketchRelationsUnread.note(format!(
             "{count} profile member(s) of class {class} are not read: {reason}"

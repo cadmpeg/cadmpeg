@@ -38,7 +38,7 @@ mod point_clouds;
 mod presentation;
 pub(crate) mod process;
 mod products;
-mod referential_integrity;
+pub(crate) mod referential_integrity;
 mod tolerances;
 mod topology;
 mod views;
@@ -78,6 +78,12 @@ impl OwnerFindings {
     }
 
     fn names(&mut self, findings: &[Finding], owner: &str, target: &str) -> bool {
+        self.add_new(findings);
+        self.holds(owner, target)
+    }
+
+    /// Takes in the findings added to `findings` since the last call.
+    fn add_new(&mut self, findings: &[Finding]) {
         for finding in findings.iter().skip(self.seen) {
             if finding.check != self.check {
                 continue;
@@ -90,6 +96,9 @@ impl OwnerFindings {
             }
         }
         self.seen = findings.len();
+    }
+
+    fn holds(&self, owner: &str, target: &str) -> bool {
         self.missing
             .get(owner)
             .is_some_and(|missing| missing.contains(target))
@@ -583,7 +592,12 @@ fn check_families(pass: &Pass<'_>, findings: &[Finding]) {
     );
 }
 
-const STATE_READERS: &[&str] = &["geometry_payloads", "referential_integrity", "products"];
+const STATE_READERS: &[&str] = &[
+    "geometry_payloads",
+    "referential_integrity",
+    "products",
+    "topology",
+];
 
 fn warm_shared(
     workers: usize,
@@ -624,17 +638,11 @@ fn validate_model_findings_with_index<'ir>(
     warm_shared(cadmpeg_core::parallelism(), ids, scope, || {
         states();
     });
-    let doc_records = std::sync::OnceLock::new();
     let appearance_findings = std::sync::OnceLock::new();
     let get_appearance_findings = || -> &Vec<Finding> {
         appearance_findings.get_or_init(|| {
             let mut found = Vec::new();
-            appearance_attributes::check_appearance_attributes_with(
-                ir,
-                ids,
-                &doc_records,
-                &mut found,
-            );
+            appearance_attributes::check_appearance_attributes_with(ir, ids, &mut found);
             found
         })
     };
@@ -647,8 +655,8 @@ fn validate_model_findings_with_index<'ir>(
         Pass::plain(&["topology"], |findings| {
             check_tolerances(ir, findings);
         }),
-        Pass::new(&["topology"], |ctx, findings| {
-            topology::check_references_with(ctx, ir, ids, &doc_records, findings)
+        Pass::plain(&["topology"], |findings| {
+            topology::check_non_entity_references(ir, ids, findings);
         })
         .first(),
         Pass::plain(&["topology"], |findings| {
@@ -659,7 +667,7 @@ fn validate_model_findings_with_index<'ir>(
         })
         .first(),
         Pass::plain(&["pmi"], |findings| {
-            check_pmi(ids, &design_records, findings);
+            check_pmi(ids, findings);
         }),
         Pass::new(TOPOLOGY_FAMILIES, |ctx, findings| {
             let defaults = cadmpeg_core::parallelism::Schedule::default();
@@ -712,7 +720,7 @@ fn validate_model_findings_with_index<'ir>(
         Pass::plain(&["drawings"], |findings| {
             drawings::check_drawings(ids, findings);
         }),
-        Pass::new(&["referential_integrity"], |ctx, findings| {
+        Pass::new(&["referential_integrity", "topology"], |ctx, findings| {
             referential_integrity::check_typed_references_sync_with(
                 ctx,
                 ir,

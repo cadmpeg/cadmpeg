@@ -22,6 +22,84 @@ use crate::scalar::FinitePoint3;
 use crate::scalar::{NonNegativeLength, NonZeroLength, PositiveLength, PositiveReal};
 use crate::transform::Transform;
 
+/// The physical unit of a curve or surface chart parameter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParameterUnit {
+    /// Scales with the length unit.
+    Length,
+    /// Scales with the angle unit.
+    Angle,
+    /// Dimensionless parameter.
+    Unitless,
+}
+
+impl ParameterUnit {
+    /// Returns the scale factor for this parameter unit.
+    #[must_use]
+    pub const fn scale(self, length_scale: f64, angle_scale: f64) -> f64 {
+        match self {
+            Self::Length => length_scale,
+            Self::Angle => angle_scale,
+            Self::Unitless => 1.0,
+        }
+    }
+
+    /// Returns the positive scale factor for this parameter unit.
+    #[must_use]
+    pub const fn scale_positive(
+        self,
+        length_scale: PositiveReal,
+        angle_scale: PositiveReal,
+    ) -> PositiveReal {
+        match self {
+            Self::Length => length_scale,
+            Self::Angle => angle_scale,
+            Self::Unitless => PositiveReal::ONE,
+        }
+    }
+
+    /// Parameter unit of a solved curve carrier. `None` for wrappers or
+    /// compounds whose unit depends on their inner geometry.
+    #[must_use]
+    pub const fn of_solved_curve(geometry: &SolvedCurveGeometry) -> Option<Self> {
+        match geometry {
+            SolvedCurveGeometry::Line(_) => Some(Self::Length),
+            SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => Some(Self::Angle),
+            SolvedCurveGeometry::Parabola(_)
+            | SolvedCurveGeometry::Hyperbola(_)
+            | SolvedCurveGeometry::Nurbs(_)
+            | SolvedCurveGeometry::Polyline(_) => Some(Self::Unitless),
+            SolvedCurveGeometry::Transformed(_)
+            | SolvedCurveGeometry::Degenerate(_)
+            | SolvedCurveGeometry::Composite { .. }
+            | SolvedCurveGeometry::Unknown { .. } => None,
+        }
+    }
+
+    /// Parameter unit of a pcurve carrier, or `None` for a wrapper whose unit
+    /// comes from its basis curve.
+    #[must_use]
+    pub const fn of_pcurve(geometry: &super::pcurve::PcurveGeometry) -> Option<Self> {
+        use super::pcurve::PcurveGeometry;
+        match geometry {
+            PcurveGeometry::Circle(_)
+            | PcurveGeometry::Ellipse(_)
+            | PcurveGeometry::Harmonic(_)
+            | PcurveGeometry::SphericalGreatCircle(_) => Some(Self::Angle),
+            PcurveGeometry::Offset(_)
+            | PcurveGeometry::Transformed(_)
+            | PcurveGeometry::Trimmed(_) => None,
+            PcurveGeometry::Line(_)
+            | PcurveGeometry::Parabola(_)
+            | PcurveGeometry::Hyperbola(_)
+            | PcurveGeometry::Hyperbolic(_)
+            | PcurveGeometry::PolarHarmonic(_)
+            | PcurveGeometry::Nurbs { .. }
+            | PcurveGeometry::PolarNurbs { .. } => Some(Self::Unitless),
+        }
+    }
+}
+
 /// A unit scaling that a solved carrier refuses.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ScaleRefusal {

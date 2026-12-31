@@ -13,7 +13,7 @@ const DISTANCE_ITERATIONS: u32 = 44;
 const NEVER_ENOUGH: f64 = -1.0;
 const REMOVAL_CHECKS: usize = 8;
 
-type SeedSamples<const N: usize> = ([f64; 2], f64, Vec<(f64, [f64; N])>, bool);
+type SeedSamples<const N: usize> = ([f64; 2], Vec<(f64, [f64; N])>, bool);
 
 const SEED_BLOCK_SIZE: usize = 16;
 
@@ -47,7 +47,6 @@ impl<const N: usize> SeedBlock<N> {
 pub(crate) struct OwnedSeeds<const N: usize> {
     curve: Nurbs<N>,
     domain: [f64; 2],
-    step: f64,
     ts: Vec<f64>,
     coords: Vec<[f64; N]>,
     blocks: Vec<SeedBlock<N>>,
@@ -64,7 +63,6 @@ impl<const N: usize> OwnedSeeds<N> {
         let limit_sq_lo = limit_bounds.map(|(_, lo_sq, _)| lo_sq);
         let Some(bracket) = bracket_owned(
             self.domain,
-            self.step,
             &self.ts,
             &self.coords,
             &self.blocks,
@@ -130,21 +128,31 @@ fn build_seed_blocks<const N: usize>(coords: &[[f64; N]]) -> Vec<SeedBlock<N>> {
     blocks
 }
 
+fn sample_bracket<F: Fn(usize) -> f64>(
+    domain: [f64; 2],
+    len: usize,
+    best_idx: usize,
+    at: F,
+) -> [f64; 2] {
+    let Some(last) = len.checked_sub(1) else {
+        return domain;
+    };
+    let left = best_idx.checked_sub(1).map_or_else(|| at(0), &at);
+    let right = at(best_idx.checked_add(1).map_or(last, |next| next.min(last)));
+    [left, right]
+}
+
 fn bracket_owned<const N: usize>(
     domain: [f64; 2],
-    step: f64,
     ts: &[f64],
     coords: &[[f64; N]],
     blocks: &[SeedBlock<N>],
     target: [f64; N],
     limit_sq_lo: Option<f64>,
 ) -> Option<((f64, f64), [f64; 2])> {
-    let [low, high] = domain;
+    let [low, _] = domain;
     if coords.is_empty() {
-        return Some((
-            (low, f64::INFINITY),
-            [(low - step).max(low), (low + step).min(high)],
-        ));
+        return Some(((low, f64::INFINITY), domain));
     }
     let mut best_idx = 0_usize;
     let mut best_sq = squared_distance(coords[0], target);
@@ -204,14 +212,13 @@ fn bracket_owned<const N: usize>(
     let best_t = ts[best_idx];
     Some((
         (best_t, best_sq),
-        [(best_t - step).max(low), (best_t + step).min(high)],
+        sample_bracket(domain, ts.len(), best_idx, |i| ts[i]),
     ))
 }
 
 pub(crate) struct Seeds<'c, const N: usize> {
     curve: &'c Nurbs<N>,
     domain: [f64; 2],
-    step: f64,
     points: Vec<(f64, [f64; N])>,
 }
 
@@ -221,19 +228,21 @@ fn within_squared(least_sq: f64, limit: f64, limit_sq_lo: f64, limit_sq_hi: f64)
 
 fn bracket_points<const N: usize>(
     domain: [f64; 2],
-    step: f64,
     points: &[(f64, [f64; N])],
     target: [f64; N],
 ) -> ((f64, f64), [f64; 2]) {
-    let [low, high] = domain;
-    let mut best = (low, f64::INFINITY);
+    let [low, _] = domain;
+    let mut best = (0_usize, low, f64::INFINITY);
     for (at, (t, point)) in points.iter().enumerate() {
         let value = squared_distance(*point, target);
-        if at == 0 || value < best.1 {
-            best = (*t, value);
+        if at == 0 || value < best.2 {
+            best = (at, *t, value);
         }
     }
-    (best, [(best.0 - step).max(low), (best.0 + step).min(high)])
+    (
+        (best.1, best.2),
+        sample_bracket(domain, points.len(), best.0, |i| points[i].0),
+    )
 }
 
 fn nearest_from_bracket_curve<const N: usize>(
@@ -417,13 +426,12 @@ impl<'c, const N: usize> SpanPointCache<'c, N> {
 fn within_points<const N: usize>(
     curve: &Nurbs<N>,
     domain: [f64; 2],
-    step: f64,
     points: &[(f64, [f64; N])],
     infallible: bool,
     target: [f64; N],
     limit: f64,
 ) -> bool {
-    let bracket = bracket_points(domain, step, points, target);
+    let bracket = bracket_points(domain, points, target);
     let ((_, least), _) = bracket;
     let mut enough = NEVER_ENOUGH;
     if infallible && limit >= 0.0 {
@@ -439,7 +447,7 @@ fn within_points<const N: usize>(
 
 impl<const N: usize> Seeds<'_, N> {
     fn bracket(&self, target: [f64; N]) -> ((f64, f64), [f64; 2]) {
-        bracket_points(self.domain, self.step, &self.points, target)
+        bracket_points(self.domain, &self.points, target)
     }
 
     #[cfg(test)]
@@ -447,7 +455,6 @@ impl<const N: usize> Seeds<'_, N> {
         within_points(
             self.curve,
             self.domain,
-            self.step,
             &self.points,
             self.curve.infallible_points(),
             target,
@@ -455,7 +462,7 @@ impl<const N: usize> Seeds<'_, N> {
         )
     }
 
-    pub(crate) fn nearest(&self, target: [f64; N]) -> Option<f64> {
+    pub(crate) fn nearest_with_distance(&self, target: [f64; N]) -> Option<(f64, f64)> {
         nearest_from_bracket_curve(
             self.curve,
             target,
@@ -463,7 +470,12 @@ impl<const N: usize> Seeds<'_, N> {
             NEAREST_ITERATIONS,
             0.0,
         )
-        .map(|least| least.parameter)
+        .map(|least| (least.parameter, least.value))
+    }
+
+    pub(crate) fn nearest(&self, target: [f64; N]) -> Option<f64> {
+        self.nearest_with_distance(target)
+            .map(|(parameter, _)| parameter)
     }
 
     #[cfg(test)]
@@ -647,6 +659,19 @@ fn remove_knot(
     Some(removed)
 }
 
+pub(crate) fn reverse_spline<const N: usize>(
+    points: &[[f64; N]],
+    weights: &[f64],
+    knots: &[f64],
+) -> (Vec<[f64; N]>, Vec<f64>, Vec<f64>) {
+    let ends = [knots.first(), knots.last()].map(|knot| knot.copied().unwrap_or(0.0));
+    (
+        points.iter().rev().copied().collect(),
+        weights.iter().rev().copied().collect(),
+        cadmpeg_ir::scalar::reflected_knots(knots, ends),
+    )
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Nurbs<const N: usize> {
     pub(crate) degree: usize,
@@ -673,12 +698,15 @@ impl<const N: usize> Nurbs<N> {
     }
 
     pub(crate) fn reversed(&self) -> Option<Self> {
-        let [first, last] = [*self.knots.first()?, *self.knots.last()?];
+        if self.knots.is_empty() {
+            return None;
+        }
+        let (points, weights, knots) = reverse_spline(&self.points, &self.weights, &self.knots);
         Some(Self {
             degree: self.degree,
-            knots: cadmpeg_ir::scalar::reflected_knots(&self.knots, [first, last]),
-            points: self.points.iter().rev().copied().collect(),
-            weights: self.weights.iter().rev().copied().collect(),
+            knots,
+            points,
+            weights,
         })
     }
 
@@ -769,8 +797,12 @@ impl<const N: usize> Nurbs<N> {
         let count = spans.checked_mul(REMOVAL_CHECKS)?;
         let count_value = cadmpeg_core::convert::f64_from_index(count)?;
         for index in 0..=count {
-            let t =
-                low + (high - low) * cadmpeg_core::convert::f64_from_index(index)? / count_value;
+            let t = cadmpeg_ir::scalar::interpolate(
+                low,
+                high,
+                cadmpeg_core::convert::f64_from_index(index)? / count_value,
+            )?
+            .get();
             let (a, b) = (self.point_at(t)?, reduced.point_at(t)?);
             let gap = a
                 .iter()
@@ -818,18 +850,21 @@ impl<const N: usize> Nurbs<N> {
         self.seeds()?.nearest(target)
     }
 
+    pub(crate) fn nearest_with_distance(&self, target: [f64; N]) -> Option<(f64, f64)> {
+        self.seeds()?.nearest_with_distance(target)
+    }
+
     pub(crate) fn seeds(&self) -> Option<Seeds<'_, N>> {
-        let (domain, step, points, _) = self.seed_samples()?;
+        let (domain, points, _) = self.seed_samples()?;
         Some(Seeds {
             curve: self,
             domain,
-            step,
             points,
         })
     }
 
     pub(crate) fn into_owned_seeds(self) -> Option<OwnedSeeds<N>> {
-        let (domain, step, points, infallible) = self.seed_samples()?;
+        let (domain, points, infallible) = self.seed_samples()?;
         let mut ts = Vec::with_capacity(points.len());
         let mut coords = Vec::with_capacity(points.len());
         for (t, coord) in points {
@@ -840,7 +875,6 @@ impl<const N: usize> Nurbs<N> {
         Some(OwnedSeeds {
             curve: self,
             domain,
-            step,
             ts,
             coords,
             blocks,
@@ -853,14 +887,14 @@ impl<const N: usize> Nurbs<N> {
         let samples = 4_usize
             .checked_mul(self.points.len().checked_add(1)?)?
             .checked_mul(self.degree.checked_add(1)?)?;
-        let step = (high - low) / cadmpeg_core::convert::f64_from_index(samples)?;
+        let samples_f = cadmpeg_core::convert::f64_from_index(samples)?;
         let mut points = Vec::with_capacity(samples.checked_add(1)?);
-        points.push((low, self.point_at(low)?));
-        for sample in 1..=samples {
-            let t = low + step * cadmpeg_core::convert::f64_from_index(sample)?;
+        for sample in 0..=samples {
+            let fraction = cadmpeg_core::convert::f64_from_index(sample)? / samples_f;
+            let t = cadmpeg_ir::scalar::interpolate(low, high, fraction)?.get();
             points.push((t, self.point_at(t)?));
         }
-        Some(([low, high], step, points, self.infallible_points()))
+        Some(([low, high], points, self.infallible_points()))
     }
 
     /// A conservative proof that de Boor evaluation cannot lack a weight or
@@ -882,12 +916,6 @@ impl<const N: usize> Nurbs<N> {
             || !self.knots.iter().all(|knot| knot.is_finite())
             || !self.knots.windows(2).all(|pair| pair[0] <= pair[1])
         {
-            return false;
-        }
-        let (Some(&last), Some(&first)) = (self.knots.last(), self.knots.first()) else {
-            return false;
-        };
-        if !(last - first).is_finite() {
             return false;
         }
         self.weights

@@ -185,15 +185,7 @@ fn edge_parameter_range_rejects_reversed_nonperiodic_interval() {
 
 #[test]
 fn a_closed_edge_spans_one_period_of_a_periodic_carrier() {
-    let circle = SolvedCurveGeometry::Circle(
-        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            1.0,
-        )
-        .expect("finite circle"),
-    );
+    let circle = cadmpeg_test_support::model::xy_circle(1.0);
     let tau = std::f64::consts::TAU;
     let range = edge_parameter_range(circle.period(), [1.0, 1.0], true).expect("one period");
     assert!((range[0] - 1.0).abs() < 1.0e-12 && (range[1] - (1.0 + tau)).abs() < 1.0e-12);
@@ -240,15 +232,7 @@ fn edge_parameter_range_normalizes_periodic_interval_in_constant_time() {
 
 #[test]
 fn periodic_edge_range_reduces_finite_endpoints_separately_when_difference_overflows() {
-    let circle = SolvedCurveGeometry::Circle(
-        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            1.0,
-        )
-        .expect("finite circle"),
-    );
+    let circle = cadmpeg_test_support::model::xy_circle(1.0);
     let range = edge_parameter_range(circle.period(), [-f64::MAX, f64::MAX], false)
         .expect("finite cyclic sweep");
     assert!(range[0].is_finite() && range[1].is_finite());

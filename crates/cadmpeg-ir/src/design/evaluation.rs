@@ -182,6 +182,23 @@ pub struct StateDelta {
     pub poses: BTreeMap<OccurrencePath, Option<Transform>>,
 }
 
+impl StateDelta {
+    /// The bodies of the base that the state does not hold.
+    #[doc(hidden)]
+    pub fn removed_bodies(&self) -> impl Iterator<Item = &BodyId> {
+        removed_bodies(&self.removed)
+    }
+}
+
+/// The bodies that `removed` names.
+#[doc(hidden)]
+pub fn removed_bodies(removed: &[RecordRef]) -> impl Iterator<Item = &BodyId> {
+    removed.iter().filter_map(|record| match record {
+        RecordRef::Body(body) => Some(body),
+        _ => None,
+    })
+}
+
 /// A state held in full: its records and its name table.
 #[derive(Debug, Clone, Default, PartialEq, cadmpeg_derive::New)]
 pub struct HeldState {

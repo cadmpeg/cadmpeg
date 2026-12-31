@@ -13,7 +13,6 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use cadmpeg_ir::disjoint_set;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -27,6 +26,7 @@ use cadmpeg_ir::design::options::{
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::regions::chains;
 use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picked, Selection, SetSelection};
+use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::EdgeCarrier;
 
@@ -120,26 +120,7 @@ struct Linked {
 }
 
 fn link(points: &[Point3], curves: &[[usize; 2]], tolerance: f64) -> Linked {
-    let mut parent: Vec<usize> = (0..points.len()).collect();
-    let mut order: Vec<usize> = (0..points.len()).collect();
-    order.sort_unstable_by(|&a, &b| points[a].x.total_cmp(&points[b].x));
-    let reach = tolerance * (1.0 + 8.0 * f64::EPSILON);
-    for (at, &first) in order.iter().enumerate() {
-        let Some(rest) = at.checked_add(1_usize).and_then(|start| order.get(start..)) else {
-            continue;
-        };
-        for &second in rest {
-            if points[second].x - points[first].x > reach {
-                break;
-            }
-            if points[first].vector_from(points[second]).norm() <= tolerance {
-                disjoint_set::union(&mut parent, second, first);
-            }
-        }
-    }
-    let node: Vec<usize> = (0..points.len())
-        .map(|at| disjoint_set::root(&mut parent, at))
-        .collect();
+    let node = PointGrid::<_, 3>::of(tolerance, points.iter().copied()).joints();
     let ends: Vec<[usize; 2]> = curves.iter().map(|ends| ends.map(|at| node[at])).collect();
     let mut degree = vec![0_usize; points.len()];
     for &at in ends.iter().flatten() {
