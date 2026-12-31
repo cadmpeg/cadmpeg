@@ -85,6 +85,7 @@ pub(super) fn feature(
     usage.account(&[
         "bodyType",
         "domain",
+        "oppositeDirection",
         "entities",
         "surfaceEntities",
         "surfaceOperationType",

@@ -1653,7 +1653,7 @@ fn a_split_by_a_settled_plane_has_no_assumed_surface_side() {
             Vec::new(),
         );
         let split = operation(result.ir(), USER);
-        assert_eq!(split["mode"]["method"], "intersect");
+        assert_eq!(split["mode"]["method"]["kind"], "intersect");
         assert_eq!(split["mode"]["kept"]["kind"], "side");
         assert_eq!(split["mode"]["kept"]["value"]["side"]["kind"], "literal");
         assert_eq!(
