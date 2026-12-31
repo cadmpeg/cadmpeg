@@ -494,6 +494,9 @@ fn a_negative_pattern_extent_is_written_as_the_other_direction() {
     let Spacing::Pitch { count, .. } = &directions[0].spacing else {
         panic!("pitch")
     };
+    directions[0].direction = Some(SketchPatternDirection::Angle(Dimension::Literal(
+        Angle::new(PI).unwrap(),
+    )));
     directions[0].spacing = Spacing::Span {
         count: count.clone(),
         span: Some(Dimension::Literal(Length::new(-24.0).unwrap())),

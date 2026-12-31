@@ -413,6 +413,7 @@ mod tests {
 
     #[test]
     fn every_level_refuses_one_region_of_a_sketch() {
+        use cadmpeg_ir::design::ops::sketch::PlanarCurve;
         let (_, mut ir, lineage, mut rev) = lowered_revolve();
         let sketch = ir.design.sketches[0].id.clone();
         let edges = ir
@@ -420,7 +421,13 @@ mod tests {
             .sketch_entities
             .iter()
             .filter(|entity| entity.sketch == sketch)
-            .filter(|entity| entity.construction != Some(true))
+            .filter(|entity| {
+                entity.construction != Some(true)
+                    && !matches!(
+                        entity.definition.solved_curve(),
+                        Some(PlanarCurve::Point(_))
+                    )
+            })
             .map(|entity| BoundaryUse::whole(entity.id.clone()))
             .collect();
         ir.design.sketches[0].loops.clear();
