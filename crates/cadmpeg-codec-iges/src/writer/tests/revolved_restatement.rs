@@ -1937,6 +1937,12 @@ fn a_restated_support_gives_its_new_curves_ids_that_no_curve_has() {
         cone_sector(5.0),
         torus_patch([5.0, 5.0]),
         cut_cylinder_sector(5.0, false),
+        cut_cylinder_sector(5.0, true),
+        sphere_lune_with_pole_uses(1.0),
+        sphere_lune_with_pole_uses(5.0),
+        sector_under_helix(&["bottom", "start", "end", "cut"], 0.0),
+        sector_under_helix(&["bottom", "start", "end", "cut"], 1.0),
+        sector_under_helix(&[], 1.0),
     ] {
         let (stated, _) = crate::writer::exact::state_pcurves(&ctx, &ir, |_| true)
             .expect("the curves are stated");

@@ -157,12 +157,23 @@ fn a_curve_on_a_sum_surface_keeps_the_parameter_of_its_edge() {
             .iter()
             .find(|pcurve| pcurve.id == used.pcurve)
             .expect("the parameter curve");
+        // The written curve has its own domain over the range of its edge.
         let [start, end] = edge.param_range().expect("an edge range").get();
+        let PcurveGeometry::Nurbs { nurbs } = &pcurve.geometry else {
+            panic!("a spline parameter curve");
+        };
+        let knots = nurbs.knots().as_slice();
+        let [from, until] = [knots[0], knots[knots.len() - 1]];
         for step in 0..=16 {
-            let parameter = (end - start).mul_add(f64::from(step) / 16.0, start);
-            let uv = pcurve_uv(Standard, &pcurve.geometry, parameter)
-                .expect("a pcurve point")
-                .get();
+            let share = f64::from(step) / 16.0;
+            let parameter = (end - start).mul_add(share, start);
+            let uv = pcurve_uv(
+                Standard,
+                &pcurve.geometry,
+                (until - from).mul_add(share, from),
+            )
+            .expect("a pcurve point")
+            .get();
             let on_surface = surface_point(Standard, surface, uv.u, uv.v)
                 .expect("a surface point")
                 .get();
@@ -170,12 +181,7 @@ fn a_curve_on_a_sum_surface_keeps_the_parameter_of_its_edge() {
                 .expect("a curve point")
                 .get();
             let gap = on_surface.distance(on_edge);
-            assert!(
-                gap < 1.0e-6,
-                "{gap} mm at {parameter} on {}: {uv:?} gives {on_surface:?}, the edge {on_edge:?}, {:?}",
-                coedge.id,
-                pcurve.geometry
-            );
+            assert!(gap < 1.0e-6, "{gap} mm at {parameter} on {}", coedge.id);
         }
         checked += 1;
     }

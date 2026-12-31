@@ -305,7 +305,7 @@ fn a_material_or_hidden_name_that_finds_no_body_is_reported() {
         };
         assert!(
             super::unread_content::marks(&result, record)
-                .contains(&cadmpeg_ir::unknown::ArenaClass::Model),
+                .contains(&cadmpeg_core::decode::ArenaClass::Model),
             "{section}"
         );
     }

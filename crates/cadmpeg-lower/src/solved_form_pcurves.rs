@@ -397,6 +397,7 @@ pub fn redrawn_pcurves(
             construction.definition(),
             ProceduralSurfaceDefinition::Revolution(_)
                 | ProceduralSurfaceDefinition::Extrusion(_)
+                | ProceduralSurfaceDefinition::Sum(_)
                 | ProceduralSurfaceDefinition::Subset(_)
         )
     };
