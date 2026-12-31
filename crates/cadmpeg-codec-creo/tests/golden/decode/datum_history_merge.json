@@ -745,6 +745,18 @@
         "code": {
           "kind": "namespaced",
           "value": {
+            "code": "feature.datum-definition-unread",
+            "kind": "feature_history_retained",
+            "namespace": "creo"
+          }
+        },
+        "message": "creo:model:feature#4: FeatDefsDtm has no unique read plane definition",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
             "code": "feature.blend-edges-unresolved",
             "kind": "feature_history_retained",
             "namespace": "creo"

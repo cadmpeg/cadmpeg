@@ -13,10 +13,13 @@ use cadmpeg_ir::design::construction::{kinds, Construction};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::names::InstanceIndex;
+use cadmpeg_ir::design::ops::shared::Spacing;
 use cadmpeg_ir::design::ops::sketch::{
     AngleOperands, DefiningRole, DistanceAxis, EntityDefinition, EntityForm, EntityRole, Operand,
-    Planar, RadialMeasure, Sketch, SketchConstraint, SketchEntity, SketchOrigin, SketchPlane,
-    SketchRelation, SketchSolve,
+    Planar, RadialMeasure, Sketch, SketchConstraint, SketchEntity, SketchOffset, SketchOrigin,
+    SketchPattern, SketchPatternAxis, SketchPatternDirection, SketchPatternInstance,
+    SketchPatternLayout, SketchPlane, SketchRelation, SketchSolve,
 };
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::native::native_record_id;
@@ -24,7 +27,8 @@ use cadmpeg_ir::scalar::Length;
 
 use super::operation::{resolved_construction, taken_frame};
 use crate::native::operation::{
-    SketchConstraintKind, SketchConstraintOperand, SketchEntityContent, SketchRecord,
+    SketchConstraintKind, SketchConstraintOperand, SketchEntityContent, SketchPatternLayoutRecord,
+    SketchRecord,
 };
 use crate::om::sketch_constraints::{DistanceDirection, SketchVertexRole};
 
@@ -40,6 +44,7 @@ fn plane(record: &SketchRecord) -> Construction<kinds::Frame> {
 fn operand(op: &SketchConstraintOperand) -> Operand<Planar> {
     match op {
         SketchConstraintOperand::Entity(id) => Operand::Entity(id.clone()),
+        SketchConstraintOperand::FrameOrigin => Operand::Frame(PrincipalEntity::Origin),
         SketchConstraintOperand::FrameXAxis => Operand::Frame(PrincipalEntity::XAxis),
         SketchConstraintOperand::FrameYAxis => Operand::Frame(PrincipalEntity::YAxis),
     }
@@ -181,6 +186,59 @@ pub(super) fn state(owner: &FeatureId, record: &SketchRecord) -> Result<StatedSk
                     sector: None,
                     value: Dimension::Literal(*value),
                 },
+                SketchConstraintKind::Offset { pairs, distance } => {
+                    SketchRelation::Offset(SketchOffset {
+                        pairs: pairs.clone(),
+                        ..SketchOffset::new(Dimension::Literal(*distance))
+                    })
+                }
+                SketchConstraintKind::Pattern {
+                    seeds,
+                    layout,
+                    instances,
+                } => {
+                    let layout = match layout {
+                        SketchPatternLayoutRecord::Linear {
+                            angle,
+                            pitch,
+                            count,
+                        } => SketchPatternLayout::Linear {
+                            directions: vec![SketchPatternAxis {
+                                direction: Some(SketchPatternDirection::Angle(Dimension::Literal(
+                                    *angle,
+                                ))),
+                                ..SketchPatternAxis::new(Spacing::Pitch {
+                                    count: Some(Dimension::Literal(*count)),
+                                    pitch: Some(Dimension::Literal(Length::from(*pitch))),
+                                })
+                            }],
+                        },
+                        SketchPatternLayoutRecord::Circular {
+                            center,
+                            pitch,
+                            count,
+                        } => SketchPatternLayout::Circular {
+                            center: operand(center),
+                            spacing: Spacing::Pitch {
+                                count: Some(Dimension::Literal(*count)),
+                                pitch: Some(Dimension::Literal(*pitch)),
+                            },
+                            sides: None,
+                        },
+                    };
+                    SketchRelation::Pattern(Box::new(SketchPattern {
+                        seeds: seeds.clone(),
+                        instances: instances
+                            .iter()
+                            .map(|inst| SketchPatternInstance {
+                                entities: inst.entities.clone(),
+                                suppressed: None,
+                                ..SketchPatternInstance::new(InstanceIndex(vec![inst.index]))
+                            })
+                            .collect(),
+                        ..SketchPattern::new(layout)
+                    }))
+                }
             };
             SketchConstraint::<Planar>::new(constraint.id.clone(), record.id.clone(), relation)
         })
