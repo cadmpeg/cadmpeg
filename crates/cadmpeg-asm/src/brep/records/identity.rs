@@ -3,6 +3,7 @@
 
 use crate::ids::IdFormat;
 use cadmpeg_ir::ids::Identity;
+use cadmpeg_ir::schema::rewrite::typed::ReferenceKind;
 use std::sync::Arc;
 
 #[derive(Debug, Clone)]
@@ -130,9 +131,12 @@ impl NativeRecordNamespace {
         &self,
         kind: &str,
         record_index: u32,
-        visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>,
+        visitor: &mut dyn FnMut(&str, ReferenceKind) -> Result<(), cadmpeg_core::CodecError>,
     ) -> Result<(), cadmpeg_core::CodecError> {
-        visitor(&self.serialized_id(kind, record_index).to_string())
+        visitor(
+            &self.serialized_id(kind, record_index).to_string(),
+            ReferenceKind::Any,
+        )
     }
 
     pub(super) fn from_wire(id: &str, record_index: u32, kind: &str) -> Result<Self, String> {

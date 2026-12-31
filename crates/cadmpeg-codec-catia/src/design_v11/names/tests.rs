@@ -6,7 +6,7 @@ use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::design::container::{Container, OrderedKind};
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::ids::ContainerId;
-use cadmpeg_ir::design::refs::Member;
+use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::selection::PickTarget;
 use cadmpeg_test_support::EditableDecodeResult;
 use serde_json::Value;

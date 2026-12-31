@@ -19,8 +19,8 @@ use cadmpeg_ir::design::names::{
     CodecName, GenerationRole, Generator, InstanceIndex, NameEntry, NameKind, NameTable,
     NativeName, NativeNameValue, TopoName,
 };
-use cadmpeg_ir::design::refs::{EntityRef, Position};
-use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, PrincipalEntity, Selection};
+use cadmpeg_ir::design::refs::EntityRef;
+use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;

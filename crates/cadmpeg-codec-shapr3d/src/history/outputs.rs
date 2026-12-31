@@ -6,8 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::names::{NameEntry, NameTable, TopoName};
-use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
+use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::CadIr;
 
@@ -228,7 +227,8 @@ mod tests {
         replay_instances, CallCreated, CallForked, CallKey, CallKind, CallRecord, CallTable,
         CallTouched, HistoryNameTable, PlacementOp, TouchState,
     };
-    use cadmpeg_ir::design::names::{GenerationRole, NameKind};
+    use cadmpeg_ir::design::names::{GenerationRole, NameEntry, NameKind, TopoName};
+    use cadmpeg_ir::design::refs::EntityRef;
     use cadmpeg_ir::identity_component;
     use cadmpeg_ir::ids::IdentityNamespace;
 

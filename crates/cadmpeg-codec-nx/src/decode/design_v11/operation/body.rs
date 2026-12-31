@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Design operations on bodies.
 
-use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::body::{Combine, DeleteBodies, Extract};
 use cadmpeg_ir::design::ops::shared::ToolDisposition;
