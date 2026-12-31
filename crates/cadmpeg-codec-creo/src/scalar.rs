@@ -8,6 +8,7 @@ pub(crate) mod sweep;
 
 pub(crate) mod revolution_frames;
 
+use cadmpeg_core::bytes::take_at;
 use std::collections::{BTreeMap, HashSet};
 
 use cadmpeg_core::bytes::{assemble_f32_be, assemble_f64_be};
@@ -2339,9 +2340,8 @@ fn decode_reflected_xy_cylinder_local_system(
         decode_positional_cylinder_support_coordinate(body, cursor.checked_add(1)?, 3, cache)?;
     let (stored_first_x, cursor) =
         decode_positional_cylinder_support_coordinate(body, cursor, 4, cache)?;
-    let marker_end = cursor.checked_add(3)?;
-    (body.get(cursor..marker_end) == Some(&[0x18, 0xe5, 0x0f])).then_some(())?;
-    let mut cursor = marker_end;
+    let mut cursor = cursor;
+    (take_at(body, &mut cursor, 3)? == [0x18, 0xe5, 0x0f]).then_some(())?;
 
     let scale = unit_support_scale(first_x, first_y, &[stored_first_y, stored_first_x])?;
     ((stored_first_y - first_y).abs() <= EPS_SUPPORT_FRAME_AGREEMENT * scale).then_some(())?;

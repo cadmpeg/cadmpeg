@@ -1971,16 +1971,18 @@ impl<'de> Deserialize<'de> for NurbsSurface {
     where
         D: serde::Deserializer<'de>,
     {
-        let wire = NurbsSurfaceWire::deserialize(deserializer)?;
-        let mut surface = NurbsSurface::new(
-            NurbsSurfaceAxis::new(wire.u_degree, wire.u_knots, wire.u_periodic),
-            NurbsSurfaceAxis::new(wire.v_degree, wire.v_knots, wire.v_periodic),
-            wire.poles,
-            wire.normal_reversed,
-        )
-        .map_err(serde::de::Error::custom)?;
-        surface.set_cache_fit_tolerance(wire.cache_fit_tolerance);
-        Ok(surface)
+        cadmpeg_core::absent_key::deserialize_admitted(deserializer, |wire: NurbsSurfaceWire| {
+            NurbsSurface::new(
+                NurbsSurfaceAxis::new(wire.u_degree, wire.u_knots, wire.u_periodic),
+                NurbsSurfaceAxis::new(wire.v_degree, wire.v_knots, wire.v_periodic),
+                wire.poles,
+                wire.normal_reversed,
+            )
+            .map(|mut surface| {
+                surface.set_cache_fit_tolerance(wire.cache_fit_tolerance);
+                surface
+            })
+        })
     }
 }
 
@@ -2175,10 +2177,9 @@ impl JsonSchema for NurbsCurve {
 
 impl<'de> Deserialize<'de> for NurbsCurve {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let wire = SplineWire::<Point3>::deserialize(deserializer)?;
-        SplineCurve::new(wire.degree, wire.knots, wire.poles, wire.periodic)
-            .map(Self)
-            .map_err(serde::de::Error::custom)
+        cadmpeg_core::absent_key::deserialize_admitted(deserializer, |wire: SplineWire<Point3>| {
+            SplineCurve::new(wire.degree, wire.knots, wire.poles, wire.periodic).map(Self)
+        })
     }
 }
 
