@@ -976,8 +976,13 @@ mod admission;
 
 #[test]
 fn consolidated_tables_are_charged_one_record_at_a_time() {
-    let (limit, operations, native) =
-        crate::test_support::entity_refusals(&a5_native_edge_run_stream(6, 139, 142));
+    let mut stream = a5_native_edge_run_stream(6, 139, 142);
+    // One record of each raw class, 0x60 and 0x61.
+    stream.extend_from_slice(&[0xb2, 0x03, 0x60, 5, 0x49, 0x84, 0x03, 0x07, 0x0b, 0x0f]);
+    stream.extend_from_slice(&[0xb2, 0x03, 0x61, 4, 0x05, 0x81, 0x03, 0x13, 0x03]);
+    let (limit, operations, native) = crate::test_support::entity_refusals(&stream);
+    assert_eq!(native.consolidated_class60_records.len(), 1);
+    assert_eq!(native.consolidated_class61_records.len(), 1);
     let records = [
         native.consolidated_a5_charts.len(),
         native.consolidated_a_class25_maps.len(),
