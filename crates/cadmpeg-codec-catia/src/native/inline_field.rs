@@ -134,9 +134,9 @@ fn schema_path(
 
 fn incidence(
     source: FieldReference,
-    records: &HashMap<u32, &CatiaObjectRecord>,
+    records: &HashMap<u32, Option<&CatiaObjectRecord>>,
 ) -> InlineIncidence {
-    let target = records.get(&source.identity);
+    let target = records.get(&source.identity).copied().flatten();
     let reference = CatiaEntityReference::numbered(
         source.identity,
         target
@@ -170,21 +170,23 @@ pub(crate) fn derive(
         if candidates.peek().is_none() {
             continue;
         }
-        let entity_by_identity = (entities
-            .iter()
-            .filter(|e| e.object_graph == graph.id)
-            .map(|e| (e.entity_id, e)))
-        .collect::<std::collections::HashMap<_, _>>();
-        let records = (graph
-            .records
-            .iter()
-            .filter_map(|r| Some((r.entity_id()?, r))))
-        .collect::<std::collections::HashMap<_, _>>();
+        let entity_by_identity = cadmpeg_core::decode::unique_index(
+            entities
+                .iter()
+                .filter(|e| e.object_graph == graph.id)
+                .map(|e| (e.entity_id, e)),
+        );
+        let records = cadmpeg_core::decode::unique_index(
+            graph
+                .records
+                .iter()
+                .filter_map(|r| Some((r.entity_id()?, r))),
+        );
         let catalog = catalogs_by_graph.get(graph.id.as_str()).copied();
         for (record, parsed) in candidates {
             let Some(entity) = record
                 .entity_id()
-                .and_then(|id| entity_by_identity.get(&id))
+                .and_then(|id| entity_by_identity.get(&id).copied().flatten())
             else {
                 continue;
             };
@@ -192,7 +194,11 @@ pub(crate) fn derive(
             {
                 continue;
             }
-            if let Some(anchor) = records.get(&parsed.anchor_field.identity) {
+            if let Some(anchor) = records
+                .get(&parsed.anchor_field.identity)
+                .copied()
+                .flatten()
+            {
                 if !matches!(anchor.lead, 0x12 | 0x52) || anchor.design_object.is_none() {
                     continue;
                 }
@@ -200,9 +206,13 @@ pub(crate) fn derive(
                     continue;
                 }
             }
-            if let Some(value) = parsed.value_field.and_then(|v| records.get(&v.identity)) {
-                let Some(value_entity) =
-                    value.entity_id().and_then(|id| entity_by_identity.get(&id))
+            if let Some(value) = parsed
+                .value_field
+                .and_then(|v| records.get(&v.identity).copied().flatten())
+            {
+                let Some(value_entity) = value
+                    .entity_id()
+                    .and_then(|id| entity_by_identity.get(&id).copied().flatten())
                 else {
                     continue;
                 };

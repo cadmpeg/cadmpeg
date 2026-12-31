@@ -224,3 +224,26 @@ fn compact_inline_field_resolves_owner_class_storage_anchor() {
     .expect("inline fields within budget");
     assert!(fields.is_empty());
 }
+
+#[test]
+fn an_inline_field_binds_no_anchor_through_a_duplicate_entity_id() {
+    let native = crate::native::CatiaNative::decode(&fixture(2, &[0xfe], 0x0c84));
+    let mut graphs = native.object_graphs.clone();
+    let bound = crate::test_support::with_service_context(|ctx| {
+        derive(ctx, &graphs, &native.entity_records, &native.catalogs)
+    })
+    .expect("inline fields within budget");
+    let anchor = bound[0].anchor_field.reference.entity_id();
+    let duplicate = graphs[0]
+        .records
+        .iter()
+        .find(|record| record.entity_id() == Some(anchor))
+        .expect("the anchor record")
+        .clone();
+    graphs[0].records.push(duplicate);
+    let fields = crate::test_support::with_service_context(|ctx| {
+        derive(ctx, &graphs, &native.entity_records, &native.catalogs)
+    })
+    .expect("inline fields within budget");
+    assert!(fields[0].anchor_field.reference.entity().is_none());
+}
