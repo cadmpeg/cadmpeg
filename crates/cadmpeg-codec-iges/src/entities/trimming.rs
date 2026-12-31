@@ -1979,7 +1979,6 @@ impl ArcShiftSearch<'_, '_, '_, '_> {
         const MODEL_SAMPLES: u32 = 256;
         const EXTRA_KNOT_SAMPLES: usize = 512;
         const PCURVE_SPAN_SAMPLES: usize = 128;
-        const INV_PHI: f64 = 0.618_033_988_749_894_9;
         const REFINE_STEPS: u32 = 24;
 
         let index = self.shared_ctx.carrier_index;
@@ -2138,33 +2137,25 @@ impl ArcShiftSearch<'_, '_, '_, '_> {
                             CodecError::malformed("curve polyline range out of bounds")
                         })?;
                         for pair in slice.windows(2) {
-                            let mut lo = pair[0].0;
-                            let mut hi = pair[1].0;
-                            let mut m1 = hi - (hi - lo) * INV_PHI;
-                            let mut m2 = lo + (hi - lo) * INV_PHI;
-                            let mut d1 = eval_dist(pt, m1)?;
-                            let mut d2 = eval_dist(pt, m2)?;
-                            best_vertex = best_vertex.min(d1).min(d2);
-                            for _ in 0..REFINE_STEPS {
-                                if best_vertex <= tolerance {
-                                    break;
-                                }
-                                if d1 < d2 {
-                                    hi = m2;
-                                    m2 = m1;
-                                    d2 = d1;
-                                    m1 = hi - (hi - lo) * INV_PHI;
-                                    d1 = eval_dist(pt, m1)?;
-                                    best_vertex = best_vertex.min(d1);
-                                } else {
-                                    lo = m1;
-                                    m1 = m2;
-                                    d1 = d2;
-                                    m2 = lo + (hi - lo) * INV_PHI;
-                                    d2 = eval_dist(pt, m2)?;
-                                    best_vertex = best_vertex.min(d2);
-                                }
+                            let lo = pair[0].0;
+                            let hi = pair[1].0;
+                            let mid = lo.midpoint(hi);
+                            let mid_d = eval_dist(pt, mid)?;
+                            best_vertex = best_vertex.min(mid_d);
+                            if best_vertex <= tolerance {
+                                break;
                             }
+                            let best = cadmpeg_ir::numeric::minimum::narrowed(
+                                [lo, hi],
+                                cadmpeg_ir::numeric::minimum::Minimum {
+                                    parameter: mid,
+                                    value: mid_d,
+                                },
+                                REFINE_STEPS,
+                                tolerance,
+                                |t| eval_dist(pt, t),
+                            )?;
+                            best_vertex = best_vertex.min(best.value);
                             if best_vertex <= tolerance {
                                 break;
                             }

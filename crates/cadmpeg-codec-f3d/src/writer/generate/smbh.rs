@@ -40,7 +40,7 @@ use super::{
     ownership::{first_positions, partial_owner, source_less_wire_count, OwnerLinks},
     pcurve_domains::{PcurveDomain, PcurveDomains},
     pcurve_supports::PcurveSupports,
-    preconditions::validate_source_less_body_kinds,
+    preconditions::{validate_source_less_body_kinds, whole_faces_of_sheets},
     records::{native_tolerant_coedge_extension, tolerant_coedge_range},
 };
 use crate::writer::primitives::{native_bool, native_edge_range, normalized_face_sense_to_native};
@@ -808,8 +808,12 @@ fn encode_body_records(
             "source-less F3D generation requires owned face topology".into(),
         ));
     }
-    validate_source_less_body_kinds(geometry, |face| {
+    let double_sided = |face: &cadmpeg_ir::ids::FaceId| {
         (topology.face_sidedness.get(face.as_str())).is_some_and(|side| side.containment.is_some())
+    };
+    let sheet_faces = whole_faces_of_sheets(geometry, double_sided);
+    validate_source_less_body_kinds(geometry, |face| {
+        double_sided(face) || sheet_faces.contains(face)
     })?;
 
     let plan = NativeRecordPlan::for_model(geometry, native)?;
@@ -945,7 +949,7 @@ fn encode_body_records(
             native_face_sense(face, &geometry.surfaces[surface_position].geometry)
                 == Sense::Reversed,
         ));
-        native_face_sidedness(&mut records, topology, face);
+        native_face_sidedness(&mut records, topology, face, sheet_faces.contains(&face.id));
         records.push(0x11);
     }
 
@@ -1425,11 +1429,13 @@ fn native_face_sidedness(
     records: &mut Vec<u8>,
     topology: &NativeGenerationIndex<'_>,
     face: &cadmpeg_ir::topology::Face,
+    whole_sheet: bool,
 ) {
     let containment = topology
         .face_sidedness
         .get(face.id.as_str())
-        .and_then(|metadata| metadata.containment);
+        .and_then(|metadata| metadata.containment)
+        .or(whole_sheet.then_some(cadmpeg_asm::brep::records::FaceContainment::Out));
     records.push(native_bool(containment.is_some()));
     if let Some(containment) = containment {
         records.push(match containment {

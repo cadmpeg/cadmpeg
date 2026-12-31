@@ -269,7 +269,6 @@ fn samples() -> Vec<(&'static str, Value)> {
                 }],
                 "form_evidence": {
                     "direct_references": ["f3d:Design/BulkStream.dat:ref#1"],
-                    "reference_runs": [["f3d:Design/BulkStream.dat:ref#2"]],
                     "lists": [{"source": ["f3d:Design/BulkStream.dat:ref#3"], "members": [{"reference": "f3d:Design/BulkStream.dat:ref#4"}]}],
                     "positions": [{"source": ["f3d:Design/BulkStream.dat:ref#5"]}],
                     "resources": [{"source": "f3d:Design/BulkStream.dat:ref#6"}],

@@ -258,17 +258,9 @@ fn emit_planar_convex_solid(
 // ---------------------------------------------------------------------------
 
 fn deduplicate_vertices(raw: &[[f64; 3]], tol: f64) -> (Vec<[f64; 3]>, Vec<usize>) {
-    let mut unique: Vec<[f64; 3]> = Vec::new();
-    let mut remap = Vec::with_capacity(raw.len());
-    for &p in raw {
-        if let Some(existing) = unique.iter().position(|&q| v_dist(p, q) <= tol) {
-            remap.push(existing);
-        } else {
-            remap.push(unique.len());
-            unique.push(p);
-        }
-    }
-    (unique, remap)
+    let mut grid = cadmpeg_ir::math::point_grid::PointGrid::<[f64; 3], 3>::new(tol);
+    let remap = raw.iter().map(|&p| grid.weld(p)).collect();
+    (grid.into_points(), remap)
 }
 
 fn collapse_ring(raw: &[usize]) -> Vec<usize> {
@@ -550,20 +542,12 @@ pub(crate) fn lower_arbn(
 
     // Deduplicate vertices across all surviving faces.
     let merge_tol = ARBN_MERGE_REL_TOL * max_d;
-    let mut uniq_verts: Vec<[f64; 3]> = Vec::new();
+    let mut grid = cadmpeg_ir::math::point_grid::PointGrid::<[f64; 3], 3>::new(merge_tol);
     let mut faces = Vec::with_capacity(poly.len());
     for face in &poly {
         let mut raw_ring = Vec::with_capacity(face.verts.len());
         for &p in &face.verts {
-            let idx =
-                if let Some(found) = uniq_verts.iter().position(|&q| v_dist(p, q) <= merge_tol) {
-                    found
-                } else {
-                    let idx = uniq_verts.len();
-                    uniq_verts.push(p);
-                    idx
-                };
-            raw_ring.push(idx);
+            raw_ring.push(grid.weld(p));
         }
         let ring = collapse_ring(&raw_ring);
         if ring.len() >= 3 {
@@ -573,6 +557,7 @@ pub(crate) fn lower_arbn(
             });
         }
     }
+    let uniq_verts = grid.into_points();
 
     emit_planar_convex_solid(ctx, obj_idx, name, color, &uniq_verts, faces, ir)
 }

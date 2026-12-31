@@ -169,7 +169,7 @@ pub(super) fn load_cadir_bytes(
             reject_non_cadir(&bytes, path, view).map_err(ApplicationError::from)?;
             Ok(bytes)
         }
-        QueryInput::Native(document) => canonical_json(&document.ir),
+        QueryInput::Native(document) => canonical_json(document.ir()),
     }
 }
 
@@ -210,7 +210,7 @@ pub(super) fn refuse_native(
 #[cfg(test)]
 mod tests {
     use super::{is_json_artifact, load_query_input, QueryDecodeArgs, QueryInput};
-    use crate::application::document::LoadedDocument;
+    use crate::application::document::{Content, LoadedDocument};
     use crate::query::{detect, probe_rows, Artifact, CadirProbe};
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::ids::Identity;
@@ -281,7 +281,8 @@ mod tests {
             panic!("a serialized document is CADIR");
         };
         let probed = probe_rows(&probe);
-        let counted = probe_rows(&CadirProbe::of(&LoadedDocument::neutral(ir, 0)).unwrap());
+        let counted =
+            probe_rows(&CadirProbe::of(&LoadedDocument::new(Content::Neutral(ir), 0)).unwrap());
         assert_eq!(probed, counted);
         assert_eq!(design_entities(&probed), design_entities(&counted));
         assert_eq!(

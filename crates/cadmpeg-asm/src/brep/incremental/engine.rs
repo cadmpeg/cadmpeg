@@ -19,7 +19,7 @@ use cadmpeg_ir::geometry::{pcurve::Pcurve, Curve, ProceduralCurve, ProceduralSur
 use cadmpeg_ir::ids::{CurveId, EdgeId, FaceId, LoopId, PointId, RegionId, SurfaceId, VertexId};
 use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::topology::edge_balance::body_kind;
+use cadmpeg_ir::topology::edge_balance::{body_kind, closes_over_points};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceBoundary, Loop, Point, Region, Sense,
     Shell, ShellMember, Unstated, Vertex,
@@ -891,14 +891,19 @@ impl BodyKindAcc {
         Ok(())
     }
 
+    /// The kind of the body. `points_close` states whether each face that has a
+    /// loop closes over points; it is asked only where no edge use counts.
     #[inline]
-    fn kind(&self) -> BodyKind {
-        let closes = if self.active_edges > 0 {
-            self.unbalanced_edges == 0
-        } else {
-            self.open_face_count == 0
-        };
-        body_kind(self.face_count > 0, self.wire_member_shells > 0, closes)
+    fn kind(&self, points_close: impl FnOnce() -> bool) -> BodyKind {
+        let (faces, wires) = (self.face_count > 0, self.wire_member_shells > 0);
+        let closes = faces
+            && !wires
+            && if self.active_edges > 0 {
+                self.unbalanced_edges == 0
+            } else {
+                self.open_face_count == 0 || points_close()
+            };
+        body_kind(faces, wires, closes)
     }
 }
 
@@ -2791,6 +2796,9 @@ impl AsmIncrementalEngine {
             if old_face_opt != new_face_opt {
                 self.rebind_loop_coedges_body(lp_slot, &mut dirty_bodies_for_kind)?;
             }
+            for face_slot in [old_face_opt, new_face_opt].into_iter().flatten() {
+                dirty_bodies_for_kind.extend(self.body_of_face_emitted(face_slot));
+            }
         }
 
         for (f_slot, res) in s3a.faces {
@@ -3151,11 +3159,7 @@ impl AsmIncrementalEngine {
         for body_slot in into_sorted_vec(dirty_bodies_for_kind) {
             if let Some(body_unit) = self.state.body_units.get(body_slot).cloned() {
                 if let Some((b_key, base_body)) = &body_unit.emitted {
-                    let kind = self
-                        .state
-                        .body_kind_acc
-                        .get(body_slot)
-                        .map_or(BodyKind::Wire, BodyKindAcc::kind);
+                    let kind = self.body_kind(body_slot);
                     let mut updated = (**base_body).clone();
                     updated.kind = kind;
                     pending.bodies.push((*b_key, Some(Arc::new(updated))));
@@ -4196,6 +4200,9 @@ impl AsmIncrementalEngine {
             if old_face_opt != new_face_opt {
                 self.rebind_loop_coedges_body(lp_slot, &mut dirty_bodies_for_kind)?;
             }
+            for face_slot in [old_face_opt, new_face_opt].into_iter().flatten() {
+                dirty_bodies_for_kind.extend(self.body_of_face_emitted(face_slot));
+            }
             // Invalidate pcurves on coedges of this loop for Subphase 4a!
             if let Some(coedges) = self.state.graph.loop_coedges_rev.get(lp_slot) {
                 for ce in coedges.iter() {
@@ -4807,11 +4814,7 @@ impl AsmIncrementalEngine {
         for body_slot in into_sorted_vec(dirty_bodies_for_kind) {
             if let Some(body_unit) = self.state.body_units.get(body_slot).cloned() {
                 if let Some((b_key, base_body)) = &body_unit.emitted {
-                    let kind = self
-                        .state
-                        .body_kind_acc
-                        .get(body_slot)
-                        .map_or(BodyKind::Wire, BodyKindAcc::kind);
+                    let kind = self.body_kind(body_slot);
                     let mut updated = (**base_body).clone();
                     updated.kind = kind;
                     AsmPagedArenas::set(
@@ -4950,6 +4953,54 @@ impl AsmIncrementalEngine {
         lp_unit.emitted.as_ref()?;
         let face_slot = lp_unit.face_slot?;
         self.body_of_face_emitted(face_slot)
+    }
+
+    fn body_kind(&self, body_slot: i64) -> BodyKind {
+        self.state
+            .body_kind_acc
+            .get(body_slot)
+            .map_or(BodyKind::Wire, |acc| {
+                acc.kind(|| self.open_faces_close_over_points(body_slot))
+            })
+    }
+
+    /// Whether each face of the body that has a loop is a whole sphere or torus
+    /// whose loops run only over edges that collapse to points.
+    fn open_faces_close_over_points(&self, body_slot: i64) -> bool {
+        let state = &self.state;
+        (state.body_emitted_regions.get(body_slot).into_iter())
+            .flat_map(SmallRevSet::iter)
+            .filter_map(|region| state.region_emitted_shells.get(region))
+            .flat_map(SmallRevSet::iter)
+            .filter_map(|shell| state.shell_emitted_faces.get(shell))
+            .flat_map(SmallRevSet::iter)
+            .filter(|face| state.face_body_contrib.get(*face) == Some(&(body_slot, true)))
+            .all(|face| self.face_closes_over_points(face))
+    }
+
+    fn face_closes_over_points(&self, face_slot: i64) -> bool {
+        let state = &self.state;
+        let stated = (state.face_units.get(face_slot))
+            .and_then(|unit| unit.emitted.as_ref())
+            .is_some_and(|(_, face)| !face.loops.is_partial());
+        let closed_surface = (state.graph.ref_at_slot(face_slot, 7))
+            .and_then(|surface| state.surface_units.get(surface))
+            .and_then(|unit| unit.primary_surface.as_ref())
+            .is_some_and(|surface| closes_over_points(&surface.geometry));
+        let is_point = |loop_slot: i64, coedge_slot: i64| {
+            state.coedge_units.get(coedge_slot).is_some_and(|unit| {
+                unit.raw_coedge.is_some()
+                    && unit.owner_loop_slot == Some(loop_slot)
+                    && (unit.edge_slot).is_some_and(|edge| state.collapsed_edges.contains(edge))
+            })
+        };
+        stated
+            && closed_surface
+            && (state.graph.face_loop_chain(face_slot).into_iter()).all(|loop_slot| {
+                (state.loop_units.get(loop_slot)).is_some_and(|unit| unit.emitted.is_some())
+                    && (state.graph.ring_coedges(loop_slot).into_iter())
+                        .all(|coedge_slot| is_point(loop_slot, coedge_slot))
+            })
     }
 
     fn update_body_acc(

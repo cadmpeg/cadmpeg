@@ -1424,8 +1424,8 @@ impl Graph {
         }
     }
 
-    /// Mark the bytes inside complete numeric attribute records (types 81, 82
-    /// and 83) that end at a record boundary (`parasolid.md` §4.1). Their
+    /// Mark the bytes inside complete numeric attribute records (types 81, 82,
+    /// 83 and 88) that end at a record boundary (`parasolid.md` §4.1). Their
     /// references, counts and values can read as node tags, and a tag match
     /// there can otherwise take the bytes of the node that follows or
     /// duplicate a real node's identity.
@@ -1436,7 +1436,7 @@ impl Graph {
     ) -> Vec<bool> {
         let mut interior: Vec<_> = stream.iter().map(|_| false).collect();
         for pos in 0..stream.len() {
-            if stream[pos] != 0 || !matches!(stream.get(pos + 1), Some(0x51..=0x53)) {
+            if stream[pos] != 0 || !matches!(stream.get(pos + 1), Some(0x51..=0x53 | 0x58)) {
                 continue;
             }
             let is_node_index = pos.checked_sub(2).is_some_and(|start| {

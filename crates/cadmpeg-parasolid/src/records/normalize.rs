@@ -1131,7 +1131,7 @@ fn write_default(
     let count = n_elements.max(1);
     for _ in 0..count {
         match data_type {
-            DataType::Pointer => write_pointer(out, NULL_XMT)?,
+            DataType::Pointer | DataType::Tag => write_pointer(out, NULL_XMT)?,
             DataType::Integer => out.extend_from_slice(&0_u32.to_be_bytes()),
             DataType::Real => out.extend_from_slice(&NULL_REAL_BYTES),
             DataType::Byte | DataType::Logical | DataType::Char => out.push(0),

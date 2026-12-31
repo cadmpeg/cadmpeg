@@ -498,15 +498,23 @@ impl<'a> Looks<'a> {
             }
         }
         self.physical(ir)?;
-        let materials: BTreeMap<_, _> = ir
+        let mut materials: BTreeMap<_, _> = ir
             .model
             .physical_materials
             .iter()
-            .filter_map(|material| Some((material.name.as_deref()?, &material.id)))
+            .filter_map(|material| Some((material.name.clone()?, material.id.clone())))
             .collect();
         for (body, name) in &self.assigned {
-            let Some(&material) = materials.get(name.as_str()) else {
-                continue;
+            let material = if let Some(existing) = materials.get(name.as_str()) {
+                existing.clone()
+            } else {
+                let record = json!({"id": id("material", name), "name": name});
+                let created: PhysicalMaterial =
+                    cadmpeg_core::serde_erase::json::from_value(record).map_err(malformed)?;
+                let mat_id = created.id.clone();
+                ir.model.physical_materials.push(created);
+                materials.insert(name.clone(), mat_id.clone());
+                mat_id
             };
             ctx.charge_entities(1, "solidcraft body material")?;
             let id = MassPropertiesId::compose(
@@ -515,7 +523,7 @@ impl<'a> Looks<'a> {
             );
             let target = PhysicsTarget::Body { body: body.clone() };
             ir.model.mass_properties.push(MassProperties {
-                material: Some(material.clone()),
+                material: Some(material),
                 ..MassProperties::new(id, target.into())
             });
         }
@@ -534,5 +542,35 @@ impl<'a> Looks<'a> {
                 .push(cadmpeg_core::serde_erase::json::from_value(binding).map_err(malformed)?);
         }
         Ok(self.losses())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Looks;
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use cadmpeg_ir::annotations::AnnotationBuilder;
+    use cadmpeg_ir::CadIr;
+
+    #[test]
+    fn assigned_builtin_material_emits_physical_material_and_mass_link() {
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).expect("ctx");
+        let mut ir = CadIr::empty();
+        let body_id = cadmpeg_ir::ids::BodyId::mint("solidcraft:model:body#0").expect("body id");
+        let mut looks = Looks::new(None);
+        looks.assigned.push((body_id.clone(), "Steel".to_owned()));
+        let mut annotations = AnnotationBuilder::new();
+        looks
+            .finish(&ctx, &mut ir, &mut annotations)
+            .expect("finish");
+        ctx.finish_session().expect("done");
+        assert_eq!(ir.model.physical_materials.len(), 1);
+        let mat = &ir.model.physical_materials[0];
+        assert_eq!(mat.name.as_deref(), Some("Steel"));
+        assert!(mat.density.is_none());
+        assert_eq!(ir.model.mass_properties.len(), 1);
+        assert_eq!(ir.model.mass_properties[0].material.as_ref(), Some(&mat.id));
     }
 }
