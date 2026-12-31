@@ -77,7 +77,7 @@ pub(crate) fn decode_body(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
     given_up: &mut Vec<GivenUpPart>,
-) -> Result<Result<bool, (Cause, CodecError)>, CodecError> {
+) -> Result<Result<(), (Cause, CodecError)>, CodecError> {
     let ModelInput {
         body,
         materials_xml,
@@ -194,5 +194,5 @@ pub(crate) fn decode_body(
         )));
     }
     ir.finalize();
-    Ok(Ok(transferred))
+    Ok(Ok(()))
 }

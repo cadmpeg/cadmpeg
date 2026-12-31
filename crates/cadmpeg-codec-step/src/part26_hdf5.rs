@@ -12,6 +12,8 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at_checked;
+use cadmpeg_core::bytes::RangeError;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::View;
@@ -1711,22 +1713,16 @@ impl<'a> ByteCursor<'a> {
     }
 
     fn read_slice(&mut self, len: usize, entity_id: u64) -> Result<&'a [u8], Part26Hdf5Error> {
-        let end = self
-            .pos
-            .checked_add(len)
-            .ok_or_else(|| Part26Hdf5Error::InvalidValue {
+        take_at_checked(self.bytes, &mut self.pos, len).map_err(|error| {
+            Part26Hdf5Error::InvalidValue {
                 entity_id,
-                detail: "cursor overflow".to_owned(),
-            })?;
-        let s = self
-            .bytes
-            .get(self.pos..end)
-            .ok_or_else(|| Part26Hdf5Error::InvalidValue {
-                entity_id,
-                detail: "unexpected EOF reading slice".to_owned(),
-            })?;
-        self.pos = end;
-        Ok(s)
+                detail: match error {
+                    RangeError::Truncated => "unexpected EOF reading slice",
+                    RangeError::Overflow | RangeError::AddressSpace => "cursor overflow",
+                }
+                .to_owned(),
+            }
+        })
     }
 
     fn read_len_bytes(&mut self, entity_id: u64) -> Result<Vec<u8>, Part26Hdf5Error> {

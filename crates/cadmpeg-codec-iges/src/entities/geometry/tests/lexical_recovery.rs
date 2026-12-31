@@ -131,3 +131,15 @@ fn unusable_metadata_use_flag_does_not_report_a_geometry_drop() {
         "Entity Use Flag 06 is outside"
     ));
 }
+
+#[test]
+fn a_file_that_states_only_a_color_transfers_no_geometry() {
+    let result = decode(crate::test_support::test_owned::owned_test_file(&[
+        OwnedTestEntity::new(314, 0, "COLOR", "00000200", "314,100,0,0;"),
+    ]));
+    assert_eq!(
+        reported_count(result.report(), IgesLossCode::EntityNotProjected),
+        0
+    );
+    assert!(!result.report().geometry_transferred());
+}

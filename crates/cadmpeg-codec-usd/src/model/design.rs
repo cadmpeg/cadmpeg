@@ -1007,7 +1007,6 @@ impl Builder<'_, '_, '_, '_> {
             let outcome = outcome.and_then(|record| record.add(self.ir, &mut pass.open));
             match outcome {
                 Ok(()) => {
-                    self.transferred = true;
                     named.extend(names);
                     for name in stated {
                         if !reading.held.is_taken(name) {

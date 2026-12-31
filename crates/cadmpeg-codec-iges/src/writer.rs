@@ -16,6 +16,7 @@ use crate::entities::surfaces::surface_boundary_is_closed;
 use crate::entities::{affine_parameter_map, directrix_file_interval};
 use crate::ids::DirectoryId;
 use crate::loss::IgesLossCode;
+use cadmpeg_core::bytes::{splice, Splice};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
@@ -5009,7 +5010,7 @@ fn with_references(
     parameter_body: &[u8],
     mut written: impl FnMut(usize) -> Result<String, CodecError>,
 ) -> Result<Vec<u8>, CodecError> {
-    let mut replaced = Vec::new();
+    let mut references = Vec::new();
     let mut index = 0;
     while index < parameter_body.len() {
         if index == 0 || parameter_body[index - 1] == b',' {
@@ -5031,7 +5032,6 @@ fn with_references(
                     .ok_or_else(|| {
                         CodecError::Malformed("IGES Hollerith payload is incomplete".into())
                     })?;
-                replaced.extend_from_slice(&parameter_body[index..payload_end]);
                 index = payload_end;
                 continue;
             }
@@ -5054,14 +5054,17 @@ fn with_references(
                         "IGES entity contains an invalid pointer reference".into(),
                     )
                 })?;
-            replaced.extend_from_slice(written(target)?.as_bytes());
+            references.push(Splice {
+                range: index..end + 1,
+                with: written(target)?.into_bytes().into(),
+            });
             index = end + 1;
         } else {
-            replaced.push(parameter_body[index]);
             index += 1;
         }
     }
-    Ok(replaced)
+    splice(parameter_body, &mut references)
+        .map_err(|_| CodecError::Malformed("IGES pointer references overlap".into()))
 }
 
 fn resolve_entity_references(entities: &mut [Entity]) -> Result<(), CodecError> {
@@ -7755,9 +7758,12 @@ fn default_range(geometry: &SolvedCurveGeometry) -> Result<FiniteVector<2>, Code
             .ok_or_else(|| CodecError::Malformed("IGES curve parameter range is invalid".into()))
     };
     match geometry {
-        SolvedCurveGeometry::Circle(_) => checked([0.0, TAU]),
-        SolvedCurveGeometry::Ellipse(_) => checked([0.0, TAU]),
-        SolvedCurveGeometry::Nurbs(nurbs) => nurbs_domain(nurbs).map(FiniteVector::from),
+        SolvedCurveGeometry::Circle(_)
+        | SolvedCurveGeometry::Ellipse(_)
+        | SolvedCurveGeometry::Nurbs(_) => geometry
+            .closed_traversal_range()
+            .ok_or_else(|| CodecError::Malformed("IGES curve parameter range is invalid".into()))
+            .and_then(|domain| checked(domain.endpoints())),
         SolvedCurveGeometry::Polyline(polyline) => {
             let last = polyline.point_count() - 1;
             let ends = [0, last].map(|index| polyline.parameter_at(index));

@@ -100,6 +100,8 @@ struct Case<'a> {
     cap: Option<(f64, f64)>,
     group: bool,
     twin: bool,
+    /// A curve whose record has no geometry that is read.
+    unread: Option<u64>,
 }
 
 impl Default for Case<'_> {
@@ -118,6 +120,7 @@ impl Default for Case<'_> {
             cap: None,
             group: false,
             twin: false,
+            unread: None,
         }
     }
 }
@@ -261,6 +264,9 @@ fn bind_with_work(work: &ProfileGeometryWork, case: Case<'_>) -> Bound {
             )
             .unwrap(),
         ));
+    }
+    if let Some(id) = case.unread {
+        curves.push(stream_sketch_curve(61, id, secondary(id)));
     }
     if case.twin {
         curves.push(stream_sketch_curve(60, LEFT, TWIN));

@@ -6,6 +6,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_front;
 use cadmpeg_core::json;
 use serde_json::{Map, Value};
 
@@ -810,12 +811,10 @@ fn runs<'v, T>(items: &'v [T], counts: &[i64], name: &str) -> Result<Vec<&'v [T]
     let runs = counts
         .iter()
         .map(|count| {
-            let (run, after) = usize::try_from(*count)
+            usize::try_from(*count)
                 .ok()
-                .and_then(|count| rest.split_at_checked(count))
-                .ok_or_else(|| format!("{PREFIX}{name} does not match its counts"))?;
-            rest = after;
-            Ok(run)
+                .and_then(|count| take_front(&mut rest, count))
+                .ok_or_else(|| format!("{PREFIX}{name} does not match its counts"))
         })
         .collect::<Result<_, String>>()?;
     if rest.is_empty() {

@@ -396,14 +396,15 @@ struct DialectLayersWire {
 
 impl<'de> Deserialize<'de> for DialectLayers {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let wire = DialectLayersWire::deserialize(deserializer)?;
-        let mut layers = Self::of(wire.primary);
-        for layer in wire.extra {
-            layers
-                .insert(layer)
-                .map_err(|rejected| <D::Error as serde::de::Error>::custom(rejected.to_string()))?;
-        }
-        Ok(layers)
+        crate::absent_key::deserialize_admitted(deserializer, |wire: DialectLayersWire| {
+            let mut layers = Self::of(wire.primary);
+            for layer in wire.extra {
+                layers
+                    .insert(layer)
+                    .map_err(|rejected| rejected.to_string())?;
+            }
+            Ok::<_, String>(layers)
+        })
     }
 }
 

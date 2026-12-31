@@ -17,6 +17,7 @@ use std::ops::ControlFlow;
 use crate::ids::neutral_history_id;
 use crate::native::entity_record::CatiaEntityRecord;
 use crate::native::feature_tree::compact_entries;
+use crate::native::named_records::graph_catalogs;
 use crate::native::named_records::{NamedRecord, NamedRecords};
 use crate::native::paired_records::PairedRecords;
 use crate::native::{
@@ -293,17 +294,13 @@ fn admit_compact_features(
     pairs: &PairedRecords<'_, '_>,
     transfer: &mut DesignFeatureTransfer,
 ) -> Result<(), CodecError> {
-    let catalogs = native
-        .catalogs
-        .iter()
-        .map(|catalog| (catalog.id.as_str(), catalog))
-        .collect::<HashMap<_, _>>();
+    let catalogs = graph_catalogs(&native.catalogs, &native.object_graphs);
     let graphs = native
         .object_graphs
         .iter()
         .filter(|graph| graph_scope.contains(graph.id.as_str()))
         .filter_map(|graph| {
-            let catalog = catalogs.get(graph.catalog.as_deref()?)?;
+            let catalog = catalogs.get(graph.id.as_str())?;
             Some((graph.id.as_str(), (graph, *catalog)))
         })
         .collect::<HashMap<_, _>>();

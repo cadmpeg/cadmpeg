@@ -167,6 +167,9 @@ pub(super) fn transfer_closed_face_topology(
         for (index, curve) in ir.geometry.curves.iter().enumerate() {
             curves.entry(curve.id.as_str().to_owned()).or_insert(index);
         }
+        // Stored curves that have no orientation on their coedge.
+        let mut withdrawn = Vec::new();
+        let mut unreversed = 0_usize;
         let mut constructions = HashMap::new();
         for (index, construction) in ir.geometry.procedural_curves.iter().enumerate() {
             constructions
@@ -266,7 +269,16 @@ pub(super) fn transfer_closed_face_topology(
             }
         }
 
+        // One vertex owner for both uses is a closed edge.
+        let closed_supports = allocation_topology
+            .edges
+            .iter()
+            .filter(|edge| edge.uses[0].vertex_record_ordinal == edge.uses[1].vertex_record_ordinal)
+            .flat_map(|edge| edge.uses.map(|side| side.support_record_ordinal))
+            .collect::<HashSet<_>>();
+
         for occurrence in &mut occurrences {
+            let closed = closed_supports.contains(&occurrence.support_record_ordinal);
             let curve_index = *curves.get(occurrence.curve.as_str())?;
             let curve_geometry = &ir.geometry.curves[curve_index].geometry;
             let source_range = occurrence
@@ -303,10 +315,26 @@ pub(super) fn transfer_closed_face_topology(
                 }
                 CurveGeometry::Solved(_) => None,
             };
-            let direct_orientation = if construction.is_some() {
-                let runs_backwards = occurrence
-                    .model_parameters
-                    .is_some_and(|[start, end]| end < start);
+            let runs_backwards = occurrence
+                .model_parameters
+                .is_some_and(|[start, end]| end < start);
+            let direct_orientation = if closed {
+                // The ends of a closed curve meet in both orders, so the stored
+                // parameters state its direction.
+                let order = match curve_orientation(
+                    admission.context(),
+                    curve_geometry,
+                    source_range?,
+                    occurrence.raw_endpoints.map(FinitePoint3::get),
+                ) {
+                    Ok(order) => order,
+                    Err(error) => return Some(Err(error)),
+                };
+                if order != Some(EndOrder::Either) {
+                    return None;
+                }
+                source_range.map(|range| (range, runs_backwards))
+            } else if construction.is_some() {
                 source_range.map(|range| (range, runs_backwards))
             } else {
                 match source_range {
@@ -316,7 +344,9 @@ pub(super) fn transfer_closed_face_topology(
                         range,
                         occurrence.raw_endpoints.map(FinitePoint3::get),
                     ) {
-                        Ok(orientation) => orientation.map(|reversed| (range, reversed)),
+                        Ok(order) => order
+                            .and_then(EndOrder::sense)
+                            .map(|sense| (range, sense == Sense::Reversed)),
                         Err(error) => return Some(Err(error)),
                     },
                     None => None,
@@ -336,8 +366,9 @@ pub(super) fn transfer_closed_face_topology(
                         refusal,
                     );
                     if reversed_range.is_none() {
-                        if construction.is_some() {
-                            return None;
+                        unreversed = unreversed.checked_add(1)?;
+                        if let Some(index) = construction {
+                            withdrawn.push(ir.geometry.procedural_curves[index].id.clone());
                         }
                         ir.geometry.curves[curve_index].geometry =
                             CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None });
@@ -361,7 +392,12 @@ pub(super) fn transfer_closed_face_topology(
                         .map(|pcurve| pcurve.parameter_range)
                 })?;
                 let curve = &mut ir.geometry.curves[curve_index];
-                if construction.is_none() {
+                let stated = !matches!(
+                    curve.geometry,
+                    CurveGeometry::Solved(SolvedCurveGeometry::Unknown { .. })
+                );
+                if construction.is_none() && stated {
+                    unreversed = unreversed.checked_add(1)?;
                     curve.geometry =
                         CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None });
                 }
@@ -399,9 +435,6 @@ pub(super) fn transfer_closed_face_topology(
         let mut vertex_points = HashMap::<u32, Vec<FinitePoint3>>::new();
         for (edge_index, edge) in allocation_edges.iter().enumerate() {
             let vertices = edge.uses.map(|side| side.vertex_record_ordinal);
-            if vertices[0] == vertices[1] {
-                return None;
-            }
             for side in edge.uses {
                 let occurrence =
                     &occurrences[*occurrence_by_support.get(&side.support_record_ordinal)?];
@@ -797,7 +830,23 @@ pub(super) fn transfer_closed_face_topology(
                         [*occurrence_by_support.get(&edge.uses[0].support_record_ordinal)?];
                     let first_oriented_vertices = &occurrence_vertex_pairs
                         [*occurrence_by_support.get(&edge.uses[0].support_record_ordinal)?];
-                    let sense = if oriented_vertices == first_oriented_vertices {
+                    let sense = if edge.uses[0].vertex_record_ordinal
+                        == edge.uses[1].vertex_record_ordinal
+                    {
+                        // One vertex states no direction; the tangents there do.
+                        let [first, other] = [first_occurrence, occurrence].map(|occurrence| {
+                            let curve = occurrence.oriented_curve.as_ref()?;
+                            let index = *curves.get(curve.id.as_str())?;
+                            Some((
+                                &ir.geometry.curves[index].geometry,
+                                curve.placed.then_some(curve.parameter_range)?,
+                            ))
+                        });
+                        match closed_use_sense(admission.context(), first?, other?) {
+                            Ok(sense) => sense?,
+                            Err(error) => return Some(Err(error)),
+                        }
+                    } else if oriented_vertices == first_oriented_vertices {
                         Sense::Forward
                     } else if oriented_vertices[0] == first_oriented_vertices[1]
                         && oriented_vertices[1] == first_oriented_vertices[0]
@@ -950,6 +999,14 @@ pub(super) fn transfer_closed_face_topology(
         }
         let shell = Shell::new(shell_id, region_id);
         ir.geometry.shells.push(shell);
+        for construction in &withdrawn {
+            annotations.remove_entity(construction.as_str());
+        }
+        ir.geometry
+            .procedural_curves
+            .retain(|curve| !withdrawn.contains(&curve.id));
+        refusal.push_edge_curves_unreversed(unreversed);
+        refusal.push_zero_entity_closed_edges_assumed(closed_supports.len() / 2);
 
         Some(Ok(ZeroEntityTopologyCounts {
             bodies: 1,
@@ -1023,7 +1080,7 @@ fn curve_orientation(
     geometry: &CurveGeometry,
     parameter_range: [f64; 2],
     endpoints: [Point3; 2],
-) -> Result<Option<bool>, cadmpeg_core::CodecError> {
+) -> Result<Option<EndOrder>, cadmpeg_core::CodecError> {
     let Some(start) =
         cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
             cadmpeg_ir::eval::decode::curve_point(ctx, geometry, parameter_range[0]),
@@ -1037,10 +1094,42 @@ fn curve_orientation(
     else {
         return Ok(None);
     };
-    Ok(EndMisses::new([start.get(), end.get()], endpoints)
-        .within(MODEL_POINT_TOLERANCE.get())
-        .and_then(EndOrder::sense)
-        .map(|sense| sense == Sense::Reversed))
+    Ok(EndMisses::new([start.get(), end.get()], endpoints).within(MODEL_POINT_TOLERANCE.get()))
+}
+
+/// The sense of a use of a closed edge: whether its curve leaves the vertex along
+/// the curve of the first use or against it.
+fn closed_use_sense(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    first: (&CurveGeometry, [f64; 2]),
+    other: (&CurveGeometry, [f64; 2]),
+) -> Result<Option<Sense>, cadmpeg_core::CodecError> {
+    // A step this far into the range stays on the side of the vertex.
+    const STEP: f64 = 1.0 / 1024.0;
+    let mut directions = [None, None];
+    for (direction, (geometry, [start, end])) in directions.iter_mut().zip([first, other]) {
+        let mut points = [None, None];
+        for (point, parameter) in points.iter_mut().zip([start, start + (end - start) * STEP]) {
+            *point = cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+                cadmpeg_ir::eval::decode::curve_point(ctx, geometry, parameter),
+            )?)?;
+        }
+        if let [Some(vertex), Some(next)] = points {
+            *direction = Some(next.get().vector_from(vertex.get()));
+        }
+    }
+    let [Some(first), Some(other)] = directions else {
+        return Ok(None);
+    };
+    let along =
+        cadmpeg_ir::math::array::dot([first.x, first.y, first.z], [other.x, other.y, other.z]);
+    Ok(if along > 0.0 {
+        Some(Sense::Forward)
+    } else if along < 0.0 {
+        Some(Sense::Reversed)
+    } else {
+        None
+    })
 }
 
 fn increasing_range(parameters: [f64; 2]) -> Option<[f64; 2]> {
@@ -1236,6 +1325,128 @@ mod tests {
                 })
                 .to_vec(),
         }
+    }
+
+    /// A face bounded by one circle that starts and ends at `end`.
+    fn disk_run(
+        face_ordinal: u32,
+        support_ordinal: u32,
+        end: Point3,
+        reversed: bool,
+    ) -> ZeroEntitySupportRun {
+        let start = Point3::new(1.0, 0.0, 0.0);
+        let mut disk = run(face_ordinal, support_ordinal, TRIANGLE, reversed);
+        let mut support = support(support_ordinal, start, Point3::new(0.0, 1.0, 0.0));
+        support.model_curve = Some(crate::test_support::test_geometry::circle_curve(
+            Point3::new(0.0, 0.0, 0.0),
+            cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+            cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+        ));
+        support.model_parameters = Some(crate::test_support::test_b5::finite_pair([
+            0.0,
+            std::f64::consts::TAU,
+        ]));
+        support.model_endpoints = Some([start, end].map(finite));
+        disk.supports = vec![support];
+        let loop_record = &mut disk
+            .face
+            .as_mut()
+            .expect("fixture face")
+            .loops
+            .as_mut()
+            .expect("fixture loops")[0];
+        loop_record.members =
+            crate::families::zero_entity::records::ZeroEntityLoopMembers::try_new(
+                7,
+                1,
+                std::num::NonZeroUsize::MIN,
+            )
+            .expect("admitted loop member run");
+        loop_record.edge_stride_distances = vec![1];
+        loop_record.support_record_ordinals = vec![support_ordinal];
+        loop_record.forward_senses = vec![!reversed];
+        loop_record.oriented_model_endpoints = vec![[start, end].map(finite)];
+        disk
+    }
+
+    fn one_vertex_allocation(runs: &[ZeroEntitySupportRun]) -> super::AllocationTopology {
+        use super::super::allocation::{
+            AllocationEdge, AllocationTopology, AllocationUse, AllocationVertex,
+        };
+        let uses = [0, 1].map(|side| AllocationUse {
+            use_pos: 500 + side,
+            use_record_ordinal: 50 + u32::try_from(side).expect("two side uses"),
+            support_record_ordinal: runs[side].supports[0].record_ordinal,
+            face_record_ordinal: runs[side]
+                .face
+                .as_ref()
+                .expect("fixture face")
+                .record_ordinal,
+            incidence_record_ordinal: 69,
+            vertex_record_ordinal: 70,
+        });
+        AllocationTopology {
+            edges: vec![AllocationEdge {
+                pos: 300,
+                record_ordinal: 30,
+                header_record_ordinal: 40,
+                uses,
+            }],
+            vertices: vec![AllocationVertex {
+                record_ordinal: 70,
+                pos: 700,
+            }],
+        }
+    }
+
+    #[test]
+    fn one_vertex_owner_for_both_uses_of_a_circle_is_a_closed_edge() {
+        let vertex = Point3::new(1.0, 0.0, 0.0);
+        let runs = vec![
+            disk_run(10, 1, vertex, false),
+            disk_run(11, 4, vertex, true),
+        ];
+        let mut ir = with_support_curves(&runs);
+        let mut refusal = crate::nurbs::LaneRefusals::new();
+        let counts =
+            transfer_reporting(&mut ir, &runs, &one_vertex_allocation(&runs), &mut refusal)
+                .expect("the closed edge transfers");
+        assert!(refusal.take_notes().into_iter().any(|note| {
+            note.code.local_code() == "topology.zero-entity-closed-edge-assumed"
+                && note.count == Some(1)
+        }));
+        assert_eq!((counts.edges, counts.vertices, counts.coedges), (1, 1, 2));
+        assert!(ir.geometry.edges[0].param_range().is_some());
+        let senses: Vec<_> = ir
+            .geometry
+            .coedges
+            .iter()
+            .map(|coedge| coedge.sense)
+            .collect();
+        assert_eq!(
+            senses,
+            [
+                cadmpeg_ir::topology::Sense::Forward,
+                cadmpeg_ir::topology::Sense::Reversed
+            ]
+        );
+    }
+
+    #[test]
+    fn one_vertex_owner_for_a_curve_whose_ends_do_not_meet_is_refused() {
+        let elsewhere = Point3::new(0.0, 1.0, 0.0);
+        let runs = vec![
+            disk_run(10, 1, elsewhere, false),
+            disk_run(11, 4, elsewhere, true),
+        ];
+        let mut ir = with_support_curves(&runs);
+        let source = ir.clone();
+        assert_eq!(
+            transfer(&mut ir, &runs, &one_vertex_allocation(&runs)),
+            None
+        );
+        assert_eq!(ir.geometry, source.geometry);
     }
 
     #[test]
@@ -1511,6 +1722,15 @@ mod tests {
         runs: &[ZeroEntitySupportRun],
         allocation: &super::AllocationTopology,
     ) -> Option<super::ZeroEntityTopologyCounts> {
+        transfer_reporting(ir, runs, allocation, &mut crate::nurbs::LaneRefusals::new())
+    }
+
+    fn transfer_reporting(
+        ir: &mut CadIr,
+        runs: &[ZeroEntitySupportRun],
+        allocation: &super::AllocationTopology,
+        refusal: &mut crate::nurbs::LaneRefusals,
+    ) -> Option<super::ZeroEntityTopologyCounts> {
         let curve_ids = runs
             .iter()
             .flat_map(|run| &run.supports)
@@ -1539,7 +1759,7 @@ mod tests {
                             support_curve_ids: &curve_ids,
                             ownership_root: None,
                         },
-                        &mut crate::nurbs::LaneRefusals::new(),
+                        refusal,
                     )
                 },
             )
@@ -1660,7 +1880,7 @@ mod tests {
     }
 
     #[test]
-    fn a_construction_that_cannot_be_reversed_refuses_the_transfer() {
+    fn a_construction_that_cannot_be_reversed_leaves_that_curve_unknown() {
         use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixFrame};
         let turn = [0.0, std::f64::consts::TAU];
         let construction = cadmpeg_ir::ids::ProceduralCurveId::mint("catia:test:construction#5")
@@ -1687,9 +1907,18 @@ mod tests {
             construction,
             ProceduralCurveDefinition::Helix(helix),
         ));
-        let source = ir.clone();
-        assert_eq!(transfer(&mut ir, &runs, &allocation(&runs)), None);
-        assert_eq!(ir.geometry, source.geometry);
+        assert!(transfer(&mut ir, &runs, &allocation(&runs)).is_some());
+        assert_eq!(ir.geometry.faces.len(), 2);
+        let stated = ir
+            .geometry
+            .curves
+            .iter()
+            .find(|curve| curve.id == test_curve_id(5))
+            .expect("the curve of the support");
+        assert_eq!(
+            stated.geometry,
+            CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None })
+        );
     }
 
     #[test]
@@ -1720,7 +1949,16 @@ mod tests {
                 Some(crate::test_support::test_b5::finite_pair([0.0, 2.0]));
             let ordinal = runs[run].supports[support].record_ordinal;
             let mut ir = with_support_curves(&runs);
-            transfer(&mut ir, &runs, &allocation(&runs)).expect("topology remains transferable");
+            let mut refusal = crate::nurbs::LaneRefusals::new();
+            transfer_reporting(&mut ir, &runs, &allocation(&runs), &mut refusal)
+                .expect("topology remains transferable");
+            let reported: Vec<_> = refusal
+                .take_notes()
+                .into_iter()
+                .filter(|note| note.code.local_code() == "geometry.edge-curve-not-transferred")
+                .map(|note| note.count)
+                .collect();
+            assert_eq!(reported, [Some(1)]);
 
             let curve = ir
                 .geometry

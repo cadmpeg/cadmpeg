@@ -887,7 +887,7 @@ fn scan_with_inventory_binds_direct_and_value_block_catalogs() {
         "b",
     ]));
 
-    let mut catalogs = crate::catalog::parse(&stream).catalogs;
+    let mut catalogs = crate::catalog::parse(&stream, &[]).catalogs;
     let mut dup = catalogs[0].clone();
     dup.entries.push(crate::catalog::CatalogEntry {
         ordinal: 5,

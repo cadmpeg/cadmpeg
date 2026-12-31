@@ -2,6 +2,7 @@
 //! `FeatDefs` / DEPDB feature definitions and owner binding.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
@@ -56,6 +57,8 @@ pub(crate) enum FeatureParameterFrameKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FeatureParameterFrameOwner {
     PlacementRecord,
+    /// The type-20 row of the transform array of a placement record.
+    CopyTransform,
     SectionLocation,
     Other,
 }
@@ -5134,13 +5137,10 @@ fn saved_line_block(
                 references.push(reference);
                 cursor = next;
             } else if payload.get(cursor) == Some(&0xeb) {
-                let Some(attr_start) = cursor.checked_add(1) else {
+                let Some(mut attr_end) = cursor.checked_add(1) else {
                     break;
                 };
-                let Some(attr_end) = cursor.checked_add(6) else {
-                    break;
-                };
-                let Some(bytes) = payload.get(attr_start..attr_end) else {
+                let Some(bytes) = take_at(payload, &mut attr_end, 5) else {
                     break;
                 };
                 let mut attribute = [0; 5];
@@ -5218,13 +5218,10 @@ fn saved_line_block(
                 continue;
             }
             if payload.get(cursor) == Some(&0xeb) {
-                let Some(attr_start) = cursor.checked_add(1) else {
+                let Some(mut attr_end) = cursor.checked_add(1) else {
                     break;
                 };
-                let Some(attr_end) = cursor.checked_add(6) else {
-                    break;
-                };
-                let Some(bytes) = payload.get(attr_start..attr_end) else {
+                let Some(bytes) = take_at(payload, &mut attr_end, 5) else {
                     break;
                 };
                 let mut attribute = [0; 5];
@@ -6246,8 +6243,33 @@ fn section_location_values(
     match scalar::decode_compact_plane_rotation(body, cache) {
         Some(Ok(_)) => compact_section_location_frame(body, cache),
         Some(Err(_)) => None,
-        None => scalar::decode_feature_local_system_slots(body, cache),
+        None => one_location_frame(
+            scalar::decode_feature_local_system_slots(body, cache),
+            scalar::decode_rigid_frame_prefix(body)
+                .filter(|frame| !frame.mirrored && frame.length == body.len())
+                .map(|frame| frame.lanes),
+        ),
     }
+}
+
+/// The section-location frame of a body that the twelve-slot language reads as
+/// `triples` and the frame-slot lattice reads as the rotation `rotation`.
+///
+/// Two complete frames that differ state no frame.
+fn one_location_frame(
+    triples: Option<cadmpeg_ir::scalar::FiniteVector<12>>,
+    rotation: Option<cadmpeg_ir::scalar::FiniteVector<12>>,
+) -> Option<cadmpeg_ir::scalar::FiniteVector<12>> {
+    let (Some(first), Some(second)) = (triples, rotation) else {
+        return triples.or(rotation);
+    };
+    let complete = scalar::rotation_plane_axes(first.as_raw()).is_some();
+    let agreed = crate::vecmath::points_agree_within(
+        first.get(),
+        second.get(),
+        scalar::EPS_SUPPORT_FRAME_AGREEMENT,
+    );
+    (!complete || agreed).then_some(second)
 }
 
 fn definitions_in_ranges(
@@ -6304,6 +6326,11 @@ fn definitions_in_ranges(
         };
         previous_start = start;
         let named_copy = section_frames::named_copy(payload, start, end, &cache);
+        let unread_copy = named_copy
+            .as_ref()
+            .filter(|copy| copy.transform.is_none())
+            .map(|copy| copy.array);
+        let copy_transform = named_copy.and_then(|copy| copy.transform);
         let mut parameter_frames = Vec::new();
         for &(needle, kind) in &[
             (
@@ -6323,7 +6350,7 @@ fn definitions_in_ranges(
                 let body_end =
                     psb::next_named_record_header(payload, body_start, end).unwrap_or(end);
                 let body = payload[body_start..body_end].to_vec();
-                let owner = if named_copy.is_some() && kind == FeatureParameterFrameKind::Transform
+                let owner = if unread_copy.is_some() && kind == FeatureParameterFrameKind::Transform
                 {
                     FeatureParameterFrameOwner::PlacementRecord
                 } else {
@@ -6333,6 +6360,10 @@ fn definitions_in_ranges(
                     && owner == FeatureParameterFrameOwner::SectionLocation
                 {
                     section_location_values(&body, &cache)
+                } else if copy_transform.is_some()
+                    && owner == FeatureParameterFrameOwner::PlacementRecord
+                {
+                    section_frames::placement_values(&body, &cache)
                 } else if kind == FeatureParameterFrameKind::LocalSystem {
                     compact_section_location_frame(&body, &cache)
                         .or_else(|| scalar::decode_feature_local_system_slots(&body, &cache))
@@ -6349,7 +6380,7 @@ fn definitions_in_ranges(
                 from = body_start;
             }
         }
-        if let Some(array) = named_copy.filter(|_| {
+        if let Some(array) = unread_copy.filter(|_| {
             parameter_frames
                 .iter()
                 .all(|frame| frame.kind != FeatureParameterFrameKind::Transform)
@@ -6363,6 +6394,7 @@ fn definitions_in_ranges(
                 offset: array,
             });
         }
+        parameter_frames.extend(copy_transform);
         let labelled_location = parameter_frames
             .iter()
             .any(|frame| frame.owner == FeatureParameterFrameOwner::SectionLocation);
@@ -6372,9 +6404,10 @@ fn definitions_in_ranges(
         let own_placement = labelled_location
             || find_bytes(payload, NAMELESS_PLACEMENT_HEADER, start, end).is_some()
             || find_bytes(payload, b"\x07S2D", start, end).is_some();
-        if let Some((frame, copied)) = &enclosing_placement {
-            if *copied || !own_placement {
-                parameter_frames.push(frame.clone());
+        if let Some(placement) = &enclosing_placement {
+            if placement.copy.is_some() || !own_placement {
+                parameter_frames.push(placement.frame.clone());
+                parameter_frames.extend(placement.copy.clone());
             }
         }
         parameter_frames
