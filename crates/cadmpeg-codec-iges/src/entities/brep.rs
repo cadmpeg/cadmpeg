@@ -381,6 +381,13 @@ fn resolve_pcurve(
     }))
 }
 
+/// A face or a point of a body, with what names its source entry.
+type FaceRecord = (FaceId, u32);
+type PointRecord = (PointId, crate::ids::Stem);
+/// The vertex or edge of each place in a source list.
+type ListedVertices = BTreeMap<(u32, usize), VertexId>;
+type ListedEdges = BTreeMap<(u32, usize), EdgeId>;
+
 /// What a face, or one of its loops, adds to a body, so that one that fails
 /// leaves nothing behind.
 struct Attempt {
@@ -397,7 +404,7 @@ struct Attempt {
 impl Attempt {
     fn begin(
         candidate: &mut ModelDraft,
-        (faces, points): (&[(FaceId, u32)], &[(PointId, crate::ids::Stem)]),
+        (faces, points): (&[FaceRecord], &[PointRecord]),
         vertex_gaps: &VertexGaps,
     ) -> Self {
         let geometry = candidate.geometry_mut();
@@ -435,14 +442,8 @@ impl Attempt {
     fn undo(
         self,
         candidate: &mut ModelDraft,
-        (faces, points): (
-            &mut Vec<(FaceId, u32)>,
-            &mut Vec<(PointId, crate::ids::Stem)>,
-        ),
-        (vertex_ids, edge_ids): (
-            &mut BTreeMap<(u32, usize), VertexId>,
-            &mut BTreeMap<(u32, usize), EdgeId>,
-        ),
+        (faces, points): (&mut Vec<FaceRecord>, &mut Vec<PointRecord>),
+        (vertex_ids, edge_ids): (&mut ListedVertices, &mut ListedEdges),
         (consumed, added_curves): (&mut BTreeSet<u32>, &mut BTreeSet<String>),
         radial: &mut BTreeMap<(u32, u32, usize), Vec<Sense>>,
         vertex_gaps: &mut VertexGaps,
