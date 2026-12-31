@@ -1006,6 +1006,29 @@ fn a_line_pcurve_without_a_range_recovers_the_edge_curve_on_a_spline_face() {
 }
 
 #[test]
+fn a_stored_pcurve_range_that_misses_the_vertices_does_not_stop_the_edge_recovery() {
+    use cadmpeg_ir::geometry::pcurve::PcurveGeneralForm;
+
+    let mut ir = unit_cube().unwrap();
+    let old_curve = ir.geometry.edges[0].curve().unwrap().clone();
+    ir.geometry.edges[0].carrier = EdgeCarrier::Free;
+    ir.geometry.curves.retain(|curve| curve.id != old_curve);
+    let coedge = coedges_for_first_edge(&ir)[0];
+    attach_pcurve(&mut ir, coedge, false, 0.0);
+    ir.geometry.coedges[coedge].pcurves[0].parameter_range = None;
+    ir.geometry.pcurves.last_mut().unwrap().metadata = PcurveMetadata::General {
+        form: PcurveGeneralForm::try_new(None, Some([2.0, 3.0]), None).unwrap(),
+    };
+
+    let recovered = recover(&ir);
+    let document = &recovered.document.geometry;
+    assert!(document.edges[0].curve().is_some());
+    let range = document.coedges[coedge].pcurves[0].parameter_range.unwrap();
+    let [first, last] = range.endpoints();
+    assert!(first.abs() < 1.0e-9 && (last - 1.0).abs() < 1.0e-9);
+}
+
+#[test]
 fn a_tolerant_edge_with_an_unknown_curve_is_recovered_from_its_pcurve() {
     let mut ir = unit_cube().unwrap();
     let curve = ir.geometry.edges[0].curve().unwrap().clone();
