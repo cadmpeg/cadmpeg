@@ -829,6 +829,76 @@ pub(crate) fn profile_entry_kind_losses(
     })
 }
 
+/// The head that a typed and a compact profile selection share.
+struct ProfileSelectionHead {
+    /// Whether the reference to the identity record stores its type.
+    typed: bool,
+    asset_guid: String,
+    owner_text: String,
+    owner_text_at: usize,
+}
+
+/// The head of the selection that `header` opens: ten zero bytes, a reference
+/// to the third record after it, the word one, the asset GUID and the owner
+/// text.
+fn profile_selection_head(
+    bytes: &[u8],
+    header: &DesignRecordHeader,
+) -> Option<ProfileSelectionHead> {
+    let start = usize::try_from(header.byte_offset).ok()?;
+    let reference_at = start.checked_add(typed_selection::IDENTITY_REFERENCE)?;
+    let mut after_reference = reference_at;
+    let (target, inline_type) = take_reference(bytes, &mut after_reference)?.local()?;
+    let typed = inline_type.is_some();
+    let (constant_one, asset_at) = if typed {
+        (typed_selection::CONSTANT_ONE, typed_selection::LEN)
+    } else {
+        (
+            compact_profile_selection::CONSTANT_ONE,
+            compact_profile_selection::LEN,
+        )
+    };
+    let constant_one_at = start.checked_add(constant_one)?;
+    if bytes.get(start.checked_add(typed_selection::ZERO_RUN_10)?..reference_at)
+        != Some(&[0; 10][..])
+        || target != u64::from(header.record_index.checked_add(3)?)
+        || after_reference != constant_one_at
+        || View::u32_le_at(bytes, constant_one_at) != Some(1)
+    {
+        return None;
+    }
+    let (asset_guid, after_asset) = lp_utf16_bounded(bytes, start.checked_add(asset_at)?, 36..=36)?;
+    let (owner_text, _) = lp_utf16_bounded(bytes, after_asset, 1..=36)?;
+    Some(ProfileSelectionHead {
+        typed,
+        asset_guid,
+        owner_text,
+        owner_text_at: after_asset.checked_add(4)?,
+    })
+}
+
+/// Whether `text` is the decimal owner text of a selection.
+fn is_owner_number(text: &str) -> bool {
+    text.len() <= 20 && text.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// Where the reference of the chain record `chain_index` starts, when the
+/// record stores 14 zero bytes and then `expected`.
+fn chain_reference_at(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    chain_index: u32,
+    [zero_run, marker, reference]: [usize; 3],
+    expected: [u8; 6],
+) -> Option<usize> {
+    let &chain_at = records.offsets(chain_index).first()?;
+    let marker_at = chain_at.checked_add(marker)?;
+    let reference_at = chain_at.checked_add(reference)?;
+    (bytes.get(chain_at.checked_add(zero_run)?..marker_at) == Some(&[0; 14][..])
+        && bytes.get(marker_at..reference_at) == Some(&expected[..]))
+    .then_some(reference_at)
+}
+
 pub(super) fn parse_profile_curve_selection_prefix(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
@@ -841,52 +911,36 @@ pub(super) fn parse_profile_curve_selection_prefix(
     usize,
     &'static [u32],
 )> {
-    let Ok(start) = usize::try_from(header.byte_offset) else {
-        return None;
-    };
     let record_index = header.record_index;
     let (Some(scope_index), Some(identity_index)) =
         (record_index.checked_add(1), record_index.checked_add(3))
     else {
         return None;
     };
-    let mut after_reference = start.checked_add(compact_profile_selection::IDENTITY_REFERENCE)?;
-    let reference = take_reference(bytes, &mut after_reference)?;
-    let (target, inline_type) = reference.local()?;
-    let typed = inline_type.is_some();
-    let (
-        selection_zero,
-        selection_reference,
-        constant_one,
-        asset_at,
-        chain_zero,
-        chain_marker,
-        sketch_reference,
-        identity_zero,
-        selection_back_reference,
-        group_count,
-    ) = if typed {
+    let ProfileSelectionHead {
+        typed,
+        asset_guid: _,
+        owner_text,
+        owner_text_at,
+    } = profile_selection_head(bytes, header).filter(|head| is_owner_number(&head.owner_text))?;
+    let (chain, identity_zero, selection_back_reference, group_count) = if typed {
         (
-            typed_selection::ZERO_RUN_10,
-            typed_selection::IDENTITY_REFERENCE,
-            typed_selection::CONSTANT_ONE,
-            typed_selection::LEN,
-            typed_chain::ZERO_RUN_14,
-            typed_chain::CHAIN_MARKER,
-            typed_chain::SKETCH_SCOPE_REFERENCE,
+            [
+                typed_chain::ZERO_RUN_14,
+                typed_chain::CHAIN_MARKER,
+                typed_chain::SKETCH_SCOPE_REFERENCE,
+            ],
             typed_identity::ZERO_RUN_10,
             typed_identity::SELECTION_REFERENCE,
             typed_identity::REGION_GROUP_COUNT,
         )
     } else {
         (
-            compact_profile_selection::ZERO_RUN_10,
-            compact_profile_selection::IDENTITY_REFERENCE,
-            compact_profile_selection::CONSTANT_ONE,
-            compact_profile_selection::LEN,
-            compact_profile_chain::ZERO_RUN_14,
-            compact_profile_chain::CHAIN_MARKER,
-            compact_profile_chain::SKETCH_SCOPE_REFERENCE,
+            [
+                compact_profile_chain::ZERO_RUN_14,
+                compact_profile_chain::CHAIN_MARKER,
+                compact_profile_chain::SKETCH_SCOPE_REFERENCE,
+            ],
             compact_profile_identity::ZERO_RUN_10,
             compact_profile_identity::SELECTION_REFERENCE,
             compact_profile_identity::REGION_GROUP_COUNT,
@@ -898,28 +952,13 @@ pub(super) fn parse_profile_curve_selection_prefix(
         let (target, inline_type) = reference.local()?;
         (inline_type.is_some() == typed).then_some((u32::try_from(target).ok()?, end))
     };
-    let constant_one_at = start.checked_add(constant_one)?;
-    if bytes.get(start.checked_add(selection_zero)?..start.checked_add(selection_reference)?)
-        != Some(&[0; 10][..])
-        || target != u64::from(identity_index)
-        || after_reference != constant_one_at
-        || View::u32_le_at(bytes, constant_one_at) != Some(1)
-    {
-        return None;
-    }
-    let (_, after_asset) = lp_utf16_bounded(bytes, start.checked_add(asset_at)?, 36..=36)?;
-    let (owner_text, _) = lp_utf16_bounded(bytes, after_asset, 1..=20)?;
-    if !owner_text.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    let &scope_at = records.offsets(scope_index).first()?;
-    let chain_marker_at = scope_at.checked_add(chain_marker)?;
-    let sketch_reference_at = scope_at.checked_add(sketch_reference)?;
-    if bytes.get(scope_at.checked_add(chain_zero)?..chain_marker_at) != Some(&[0; 14][..])
-        || bytes.get(chain_marker_at..sketch_reference_at) != Some(&TYPED_PROFILE_CHAIN_MARKER[..])
-    {
-        return None;
-    }
+    let sketch_reference_at = chain_reference_at(
+        bytes,
+        records,
+        scope_index,
+        chain,
+        TYPED_PROFILE_CHAIN_MARKER,
+    )?;
     let (sketch_scope_record_index, _) = reference_target(sketch_reference_at)?;
     let scope_sketch_containers = match records.offsets(sketch_scope_record_index).first() {
         Some(&at) if typed => typed_sketch_container_references(bytes, at),
@@ -962,9 +1001,7 @@ pub(super) fn parse_profile_curve_selection_prefix(
             group_member_ordinal,
             record_index,
             byte_offset: header.byte_offset,
-            owner_text_offset: cadmpeg_core::decode::u64_from_index(
-                after_asset.checked_add(4_usize)?,
-            ),
+            owner_text_offset: cadmpeg_core::decode::u64_from_index(owner_text_at),
             owner_text,
             sketch_scope_record_index,
             sketch_scope_offset: cadmpeg_core::decode::u64_from_index(
@@ -1183,66 +1220,33 @@ fn sketchless_profile_selection(
 ) -> Option<(String, String)> {
     use crate::layout::compact_reference_sketchless_profile_chain_record as compact_chain;
     use crate::layout::typed_reference_sketchless_profile_chain_record as typed_chain;
-    let start = usize::try_from(header.byte_offset).ok()?;
-    let record_index = header.record_index;
-    let chain_index = record_index.checked_add(1)?;
-    let identity_index = record_index.checked_add(3)?;
-    let local_target = |at: usize| {
-        let mut end = at;
-        let reference = take_reference(bytes, &mut end)?;
-        let (target, inline_type) = reference.local()?;
-        Some((target, inline_type.is_some(), end))
-    };
-    let (target, typed, after_reference) =
-        local_target(start.checked_add(typed_selection::IDENTITY_REFERENCE)?)?;
-    let (constant_one, asset_at, zero_run, marker, selection_reference) = if typed {
-        (
-            typed_selection::CONSTANT_ONE,
-            typed_selection::LEN,
+    let head = profile_selection_head(bytes, header).filter(|head| {
+        is_owner_number(&head.owner_text)
+            || cadmpeg_core::text::is_guid_hyphenated(&head.owner_text)
+    })?;
+    let chain = if head.typed {
+        [
             typed_chain::ZERO_RUN_14,
             typed_chain::CHAIN_MARKER,
             typed_chain::SELECTION_REFERENCE,
-        )
+        ]
     } else {
-        (
-            compact_profile_selection::CONSTANT_ONE,
-            compact_profile_selection::LEN,
+        [
             compact_chain::ZERO_RUN_14,
             compact_chain::CHAIN_MARKER,
             compact_chain::SELECTION_REFERENCE,
-        )
+        ]
     };
-    let constant_one_at = start.checked_add(constant_one)?;
-    if bytes.get(
-        start.checked_add(typed_selection::ZERO_RUN_10)?
-            ..start.checked_add(typed_selection::IDENTITY_REFERENCE)?,
-    ) != Some(&[0; 10][..])
-        || target != u64::from(identity_index)
-        || after_reference != constant_one_at
-        || View::u32_le_at(bytes, constant_one_at) != Some(1)
-    {
-        return None;
-    }
-    let (asset_guid, after_asset) = lp_utf16_bounded(bytes, start.checked_add(asset_at)?, 36..=36)?;
-    let (owner_text, _) = lp_utf16_bounded(bytes, after_asset, 1..=36)?;
-    if !(owner_text.len() <= 20 && owner_text.bytes().all(|byte| byte.is_ascii_digit())
-        || cadmpeg_core::text::is_guid_hyphenated(&owner_text))
-    {
-        return None;
-    }
-    let &chain_at = records.offsets(chain_index).first()?;
-    let chain_marker_at = chain_at.checked_add(marker)?;
-    let chain_selection_at = chain_at.checked_add(selection_reference)?;
-    let chain_reference = local_target(chain_selection_at)?;
-    if bytes.get(chain_at.checked_add(zero_run)?..chain_marker_at) != Some(&[0; 14][..])
-        || bytes.get(chain_marker_at..chain_selection_at)
-            != Some(&SKETCHLESS_PROFILE_CHAIN_MARKER[..])
-        || chain_reference.0 != u64::from(record_index)
-        || chain_reference.1 != typed
-    {
-        return None;
-    }
-    Some((asset_guid, owner_text))
+    let mut end = chain_reference_at(
+        bytes,
+        records,
+        header.record_index.checked_add(1)?,
+        chain,
+        SKETCHLESS_PROFILE_CHAIN_MARKER,
+    )?;
+    let (target, inline_type) = take_reference(bytes, &mut end)?.local()?;
+    (target == u64::from(header.record_index) && inline_type.is_some() == head.typed)
+        .then_some((head.asset_guid, head.owner_text))
 }
 
 /// The selection of an Extrude whose sole profile member names no Sketch, or
