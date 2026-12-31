@@ -447,13 +447,13 @@ fn a_sketch_source_that_every_name_selects_is_marked() {
 fn a_sketch_source_whose_search_reaches_the_work_limit_is_counted() {
     use crate::history::sketch_derivations::{resolve_face_source, SketchDerivationCaches};
     let mut topology = twin_tetrahedra();
-    // Faces around vertex 1 until one edge match there passes the work limit.
-    for ordinal in 0..3000 {
+    // Faces around every corner until one edge match passes the work limit.
+    for ordinal in 0..6000 {
         let far = 100 + ordinal;
         let edges = [1000 + 2 * ordinal, 1001 + 2 * ordinal];
         topology.vertices.push(far);
         for edge in edges {
-            add_edge(&mut topology, edge, [1, far]);
+            add_edge(&mut topology, edge, [1 + ordinal % 4, far]);
         }
         add_two_edge_face(&mut topology, 10_000 + ordinal, edges);
     }

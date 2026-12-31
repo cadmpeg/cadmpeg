@@ -156,19 +156,20 @@ mod tests {
         unordered.id = "f3d:Other/BulkStream.dat:design-parameter-scope#60".into();
         let mut duplicate = unordered.clone();
         duplicate.id = "f3d:Other/BulkStream.dat:design-parameter-scope#61".into();
-        let scopes = [
+        let scopes = vec![
             linked(40, Some(LINK)),
             linked(41, Some(LINK)),
+            linked(42, Some(LINK)),
             unordered,
             duplicate,
         ];
 
-        let unplaced = super::unplaced_linked_scopes(&scopes[..], &[timeline(&[40])]);
+        let unplaced = super::unplaced_linked_scopes(&scopes, &[timeline(&[40, 41])]);
 
         assert_eq!(
             unplaced,
             [super::UnplacedLinkedScope {
-                scope_id: scopes[1].id.clone(),
+                scope_id: scopes[2].id.clone(),
                 link: LINK.to_owned(),
                 shared: true,
             }]
