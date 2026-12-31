@@ -29,6 +29,7 @@ pub(crate) enum U3dLossCode {
     UnsupportedBlock,
     PmiSemanticsUnavailable,
     OccurrenceAssociationUnresolved,
+    MaterialValueClamped,
 }
 }
 
@@ -96,6 +97,10 @@ impl U3dLossCode {
             Self::PmiSemanticsUnavailable => {
                 ("pmi.semantics-unavailable", LossTaxonomy::PmiOmitted)
             }
+            Self::MaterialValueClamped => (
+                "material.value-clamped",
+                LossTaxonomy::MaterialNotTransferred,
+            ),
             Self::OccurrenceAssociationUnresolved => (
                 "association.occurrence-unresolved",
                 LossTaxonomy::SourceAssociationOmitted,

@@ -283,9 +283,8 @@ fn derive_pbr_summary(entry: &mut AppearanceAssetEntry) {
             let schema = entry.base_schema.as_deref().unwrap_or(&entry.root_schema);
             schema.to_ascii_lowercase().contains("metal").then_some(1.0)
         });
-    entry.roughness = get_float(&["surface_roughness", "opaque_roughness"]).or_else(|| {
-        get_float(&["generic_glossiness", "opaque_glossiness"]).map(|g| (1.0 - g).clamp(0.0, 1.0))
-    });
+    entry.roughness = get_float(&["surface_roughness", "opaque_roughness"])
+        .or_else(|| get_float(&["generic_glossiness", "opaque_glossiness"]).map(|g| 1.0 - g));
     entry.transparency = get_float(&["generic_transparency", "glazing_transmittance"]);
     entry.ior = get_float(&["generic_refraction_index", "transparent_ior", "opaque_f0"]);
     entry.bump_amount = get_float(&["generic_bump_amount", "bump_amount"]);

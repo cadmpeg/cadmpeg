@@ -67,6 +67,7 @@ pub(crate) fn emit_looks_ir(
     let mut asset_records = Vec::with_capacity(model.appearance_assets.len());
 
     let mut external_texture_refs = 0_usize;
+    let mut clamped_materials = Vec::new();
 
     for mat in model.materials.values() {
         let app_id = ids::appearance_id(DocKey::Main, mat.id);
@@ -74,6 +75,12 @@ pub(crate) fn emit_looks_ir(
         app.name.clone_from(&mat.name);
         app.category.clone_from(&mat.material_class);
         app.schema = Some("RevitMaterial".to_owned());
+
+        let mut out_of_range = false;
+        let mut unit = |value: f64| {
+            out_of_range |= !(0.0..=1.0).contains(&value);
+            value.clamp(0.0, 1.0)
+        };
 
         let asset = mat
             .appearance_asset_id
@@ -89,21 +96,16 @@ pub(crate) fn emit_looks_ir(
                 let alpha = mat
                     .transparency
                     .or(a.transparency)
-                    .map_or(1.0, |t| (1.0 - t.clamp(0.0, 1.0)).clamp(0.0, 1.0));
-                if let Some(color) = Color::new(
-                    r.clamp(0.0, 1.0),
-                    g.clamp(0.0, 1.0),
-                    b.clamp(0.0, 1.0),
-                    alpha,
-                ) {
+                    .map_or(1.0, |t| 1.0 - unit(t));
+                if let Some(color) = Color::new(unit(r), unit(g), unit(b), alpha) {
                     app.base_color = Some(color);
                 }
             }
             if let Some(rough) = a.roughness {
-                push_prop(&mut app, "roughness", rough.clamp(0.0, 1.0));
+                push_prop(&mut app, "roughness", unit(rough));
             }
             if let Some(metal) = a.metallic {
-                push_prop(&mut app, "metallic", metal.clamp(0.0, 1.0));
+                push_prop(&mut app, "metallic", unit(metal));
             }
             if let Some(ior) = a.ior {
                 push_prop(&mut app, "ior", ior);
@@ -157,20 +159,14 @@ pub(crate) fn emit_looks_ir(
         // Fall back to graphic shading color when no appearance color exists.
         if app.base_color.is_none() {
             if let Some([r, g, b]) = mat.color_rgb {
-                let alpha = mat
-                    .transparency
-                    .map_or(1.0, |t| (1.0 - t.clamp(0.0, 1.0)).clamp(0.0, 1.0));
+                let alpha = mat.transparency.map_or(1.0, |t| 1.0 - unit(t));
                 let base = Color::from_rgba8(r, g, b, 255);
                 app.base_color = Some(base.with_alpha(alpha).unwrap_or(base));
             }
         }
         if let Some(t) = mat.transparency.filter(|v| v.is_finite()) {
             push_prop(&mut app, "rvt.transparency", t);
-            push_prop(
-                &mut app,
-                "opacity",
-                (1.0 - t.clamp(0.0, 1.0)).clamp(0.0, 1.0),
-            );
+            push_prop(&mut app, "opacity", 1.0 - unit(t));
         }
         if let Some(sh) = mat.shininess.filter(|v| v.is_finite()) {
             push_prop(&mut app, "rvt.shininess", sh);
@@ -182,6 +178,9 @@ pub(crate) fn emit_looks_ir(
             push_prop(&mut app, "rvt.glow", 1.0);
         }
 
+        if out_of_range {
+            clamped_materials.push(mat.id);
+        }
         ir.model.appearances.push(app);
 
         if let Some(pm) = build_physical_material(model, mat) {
@@ -191,6 +190,13 @@ pub(crate) fn emit_looks_ir(
         if let Some(nr) = encode_material_native(ctx, model, mat, losses)? {
             mat_records.push(nr);
         }
+    }
+
+    if !clamped_materials.is_empty() {
+        losses.push(RvtLossCode::MaterialValueClamped.note(format!(
+            "{} material(s) state a colour or surface value outside 0 to 1; the value is moved to the range.",
+            clamped_materials.len()
+        )));
     }
 
     if external_texture_refs > 0 {

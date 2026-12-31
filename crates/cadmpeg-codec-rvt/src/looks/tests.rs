@@ -401,3 +401,35 @@ fn decodes_material_elem_from_raw_record_bytes_and_reports_unfinished_native_rec
         .iter()
         .any(|n| RvtLossCode::MaterialUnreadable.matches(n)));
 }
+
+#[test]
+fn a_surface_value_outside_the_unit_range_is_reported() {
+    let arena = DecodeArena::new();
+    let ctx = test_ctx(&arena);
+    let mut ir = CadIr::empty();
+    let mut model = RvtModel::default();
+    model.appearance_assets.insert(
+        900,
+        AppearanceAssetEntry {
+            id: 900,
+            root_schema: "GenericSchema".to_owned(),
+            roughness: Some(2.0),
+            ..AppearanceAssetEntry::default()
+        },
+    );
+    model.materials.insert(
+        700,
+        MaterialEntry {
+            id: 700,
+            appearance_asset_id: Some(900),
+            ..MaterialEntry::default()
+        },
+    );
+
+    let mut losses = Vec::new();
+    emit_looks_ir(&ctx, &model, &mut ir, &mut losses).expect("emit looks");
+
+    assert!(losses
+        .iter()
+        .any(|note| RvtLossCode::MaterialValueClamped.matches(note)));
+}

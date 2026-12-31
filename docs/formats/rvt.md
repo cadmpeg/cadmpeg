@@ -400,6 +400,8 @@ Fields `-1140414`, `-1140410`, and `-1140321` hold wood-grade defaults carried o
 
 `AppearanceAssetElem` holds an `AppearanceAsset` with `m_Name` and `m_Asset`. Each asset stores `m_sName` (schema or preset name) and `m_aAProperties` pointing to `AProperty*` objects (`m_sName`, `m_value`, `m_aConnected`, and length unit `m_unitTypeId` from Revit 2021 onward or `m_unit` integer code earlier: `1` cm, `2` mm, `3` ft, `6` in). Connected `UnifiedBitmapSchema` and `BumpMapSchema` nodes reference external image files through `|`-delimited paths in `unifiedbitmap_Bitmap` or `bumpmap_Bitmap`, with transform properties `RealWorldScaleX/Y`, `RealWorldOffsetX/Y`, `WAngle` (degrees), and `URepeat/VRepeat` under `texture_` (or legacy `unifiedbitmap_`) prefixes.
 
+The decoder moves a colour, transparency, roughness, or metallic value outside 0 to 1 to the range and reports `rvt/material.value-clamped`.
+
 ### 12.4 Material resolution precedence
 
 Revit resolves the effective material of a face or solid in order:
