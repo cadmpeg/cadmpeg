@@ -1089,13 +1089,15 @@ fn compound_stream(
     } = match split_stream_payload(content) {
         Ok(parts) => parts,
         Err(span) => {
-            given_up.push(give_up_wrapped_member(
-                ctx,
-                &bytes,
-                &span,
-                &stream,
-                Some(path),
-            )?);
+            let part = Part::at(
+                "sldprt",
+                WRAPPED_MEMBER_PART,
+                u64_from_index(span.start),
+                &bytes[span],
+                SECTION_HOLDS,
+            );
+            let fault = WRAPPED_FRAMES_UNREAD;
+            given_up.push(give_up_span(ctx, part, &stream, Some(path), fault)?);
             return Ok(compound_stream_record(
                 stream,
                 directory_id,

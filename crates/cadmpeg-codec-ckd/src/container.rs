@@ -6,7 +6,7 @@
 
 use cadmpeg_container::compound::MAGIC as CFB_MAGIC;
 use cadmpeg_container::compound::{
-    CompoundClassId, CompoundEntry, CompoundPrefixProbe, CompoundSnapshot, CompoundStreamEntry,
+    CompoundClassId, CompoundEntry, CompoundPrefixProbe, CompoundSnapshot,
 };
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;

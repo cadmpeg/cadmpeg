@@ -363,11 +363,11 @@ fn frames_zip64_streaming_descriptor_and_local_extra() {
     assert!(scan
         .ledger
         .iter()
-        .any(|span| span.role.as_str() == "local-extra" && span.span.end() > span.span.start()));
+        .any(|span| span.role.label() == "local-extra" && span.span.end() > span.span.start()));
     let descriptor = scan
         .ledger
         .iter()
-        .find(|span| span.role.as_str() == "data-descriptor")
+        .find(|span| span.role.label() == "data-descriptor")
         .expect("ZIP64 descriptor");
     assert_eq!(descriptor.span.end() - descriptor.span.start(), 24);
 }
@@ -510,7 +510,7 @@ fn inspects_and_closes_physical_ledger() {
         "end-record",
     ] {
         assert!(
-            ledger.iter().any(|span| span.role.as_str() == role),
+            ledger.iter().any(|span| span.role.label() == role),
             "missing {role}"
         );
     }

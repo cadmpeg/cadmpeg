@@ -6,9 +6,7 @@
 use cadmpeg_container::has_extension;
 use std::collections::BTreeMap;
 
-use cadmpeg_container::compound::{
-    CompoundEntry, CompoundPrefixProbe, CompoundSnapshot, CompoundStreamEntry,
-};
+use cadmpeg_container::compound::{CompoundEntry, CompoundPrefixProbe, CompoundSnapshot};
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
