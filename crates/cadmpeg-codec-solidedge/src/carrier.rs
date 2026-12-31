@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_parasolid::geometry::nurbs;
 use cadmpeg_parasolid::geometry::{analytic_of, Analytic};
+use cadmpeg_parasolid::records::node_type as kind;
 use cadmpeg_parasolid::records::primary::Node;
 
 pub(crate) type Nodes<'a> = BTreeMap<u32, Node<'a>>;
