@@ -83,6 +83,7 @@ impl ProfileSources<'_> {
         let sketch = self.sketches.iter().find(|sketch| sketch.id == *id)?;
         let normal = sketch.frame.normal.get().unit()?;
         let scope = extrusion.scope;
+        let stream = native_stream(&scope.id);
         let group = sole(
             groups
                 .of_scope(scope)

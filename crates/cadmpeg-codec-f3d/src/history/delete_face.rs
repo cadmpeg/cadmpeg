@@ -124,7 +124,7 @@ fn face_group<'a>(
     scope_groups: &ScopeGroups<'a>,
 ) -> Option<&'a DesignConstructionOperandGroup> {
     cadmpeg_f3d_native::ids::native_stream(&scope.id)?;
-    let group = *sole(scope_groups.of_scope(scope))?;
+    let group = sole(scope_groups.of_scope(scope).iter().copied())?;
     (group.scope_reference_ordinal == 0 && group.role() == DesignOperandRole::ROLE_0X10)
         .then_some(group)
 }
