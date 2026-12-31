@@ -54,22 +54,31 @@ fn surface_length_params(kind: SurfaceKind) -> &'static [usize] {
     }
 }
 
-fn divide_point<const N: usize>(point: &mut [f64; N], divisor: f64) {
-    for value in point.iter_mut() {
-        *value /= divisor;
-    }
+/// Divides `value`, and says whether a finite value stays finite.
+fn divide(value: &mut f64, divisor: f64) -> bool {
+    let finite = value.is_finite();
+    *value /= divisor;
+    value.is_finite() || !finite
 }
 
-fn divide_axes(point: &mut [f64; 2], lengths: [bool; 2], divisor: f64) {
-    for (value, length) in point.iter_mut().zip(lengths) {
-        if length {
-            *value /= divisor;
-        }
-    }
+fn divide_point(point: &mut [f64], divisor: f64) -> bool {
+    point
+        .iter_mut()
+        .fold(true, |held, value| divide(value, divisor) && held)
+}
+
+fn divide_axes(point: &mut [f64; 2], lengths: [bool; 2], divisor: f64) -> bool {
+    point
+        .iter_mut()
+        .zip(lengths)
+        .filter(|(_, length)| *length)
+        .fold(true, |held, (value, _)| divide(value, divisor) && held)
 }
 
 impl Brep {
-    pub(crate) fn divided(&self, divisor: f64) -> Self {
+    /// The records in units of `divisor`.
+    pub(crate) fn divided(&self, divisor: f64) -> Result<Self, &'static str> {
+        let mut held = true;
         let mut out = self.clone();
         let mut surfaces: BTreeMap<Reference, Reference> = BTreeMap::new();
         for face in &self.faces {
@@ -86,62 +95,59 @@ impl Brep {
             }
         }
         for vertex in &mut out.vertices {
-            divide_point(vertex, divisor);
+            held &= divide_point(vertex, divisor);
         }
         for edge in &mut out.edges {
             if edge
                 .curve
                 .is_some_and(|curve| curve_param_unit(self, curve) == ParameterUnit::Length)
             {
-                divide_point(&mut edge.range, divisor);
+                held &= divide_point(&mut edge.range, divisor);
             }
             if let Some(tolerance) = &mut edge.tolerance {
-                *tolerance /= divisor;
+                held &= divide(tolerance, divisor);
             }
         }
         for surface in &mut out.analytic_surfaces {
-            divide_point(&mut surface.frame.position, divisor);
+            held &= divide_point(&mut surface.frame.position, divisor);
             for index in surface_length_params(surface.kind) {
                 if let Some(param) = surface.params.get_mut(*index) {
-                    *param /= divisor;
+                    held &= divide(param, divisor);
                 }
             }
         }
         for surface in &mut out.nurbs_surfaces {
             for point in &mut surface.points {
-                divide_point(point, divisor);
+                held &= divide_point(point, divisor);
             }
         }
         for curve in &mut out.analytic_curves {
-            divide_point(&mut curve.frame.position, divisor);
-            for param in &mut curve.params {
-                *param /= divisor;
-            }
+            held &= divide_point(&mut curve.frame.position, divisor);
+            held &= divide_point(&mut curve.params, divisor);
         }
         for curve in &mut out.nurbs_curves {
             for point in &mut curve.points {
-                divide_point(point, divisor);
+                held &= divide_point(point, divisor);
             }
         }
         for (index, pcurve) in out.analytic_pcurves.iter_mut().enumerate() {
             let lengths = surfaces
                 .get(&(Catalog::Analytic, index))
                 .map_or([false, false], |surface| chart_lengths(self, *surface));
-            divide_axes(&mut pcurve.position, lengths, divisor);
-            for param in &mut pcurve.params {
-                *param /= divisor;
-            }
+            held &= divide_axes(&mut pcurve.position, lengths, divisor);
+            held &= divide_point(&mut pcurve.params, divisor);
         }
         for (index, pcurve) in out.nurbs_pcurves.iter_mut().enumerate() {
             let lengths = surfaces
                 .get(&(Catalog::Nurbs, index))
                 .map_or([false, false], |surface| chart_lengths(self, *surface));
             for point in &mut pcurve.points {
-                divide_axes(point, lengths, divisor);
+                held &= divide_axes(point, lengths, divisor);
             }
         }
-        out.tolerance /= divisor;
-        out
+        held &= divide(&mut out.tolerance, divisor);
+        held.then_some(out)
+            .ok_or("a value in the export unit is past the range of a number")
     }
 }
 

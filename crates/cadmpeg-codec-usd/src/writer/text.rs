@@ -1172,7 +1172,12 @@ fn non_finite(value: f64) -> &'static str {
     }
 }
 
+/// The literal of `value`, or, where it is not finite, the mark that leaves the
+/// attribute out and records it.
 pub(super) fn real(value: f64) -> String {
+    if !value.is_finite() {
+        return PAST_RANGE_VALUE.to_owned();
+    }
     let mut out = String::new();
     push_real(&mut out, value);
     out
@@ -1292,7 +1297,7 @@ pub(super) fn api_schemas<S: AsRef<str>>(names: &[S]) -> String {
 }
 
 pub(super) fn past_binary32(value: f64) -> bool {
-    value.is_finite() && !crate::text::value::round_f32(value).is_finite()
+    !crate::text::value::round_f32(value).is_finite()
 }
 
 fn binary32(value: f64, past_range: &str) -> String {

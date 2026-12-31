@@ -267,7 +267,7 @@ impl<'ir> Prepared<'ir> {
     }
 
     fn convert_exported(units: f64, exported: &records::Exported) -> Result<Conversion, String> {
-        let records = exported.brep.divided(units);
+        let records = exported.brep.divided(units)?;
         let nurbs = nurbs_only(&records)?;
         Ok(Conversion { records, nurbs })
     }

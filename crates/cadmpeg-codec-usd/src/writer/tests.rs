@@ -1880,3 +1880,29 @@ fn each_of_two_top_definitions_stands_in_the_scene() {
         "{text}"
     );
 }
+
+#[test]
+fn a_point_that_the_export_unit_scales_past_a_number_is_left_out_with_its_prim() {
+    let mut ir = decode(&format!(
+        "#usda 1.0\n(\n    metersPerUnit = 1e-9\n)\ndef Mesh \"Far\"\n{{\n        {MESH}\n}}\n"
+    ))
+    .ir()
+    .clone();
+    ir.model.tessellations[0]
+        .edit_vertices(|point| {
+            point.x = 1e305;
+            Ok(())
+        })
+        .expect("edit vertices");
+    let (text, report) = encode(&ir);
+    assert!(!text.contains("inf,"), "{text}");
+    assert!(!text.contains("def Mesh"), "{text}");
+    assert!(
+        report
+            .losses
+            .iter()
+            .any(|loss| loss.code.to_string() == "export/value.unwritable"),
+        "{:?}",
+        report.losses
+    );
+}

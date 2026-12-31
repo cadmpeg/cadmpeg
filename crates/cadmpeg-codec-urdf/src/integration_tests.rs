@@ -76,3 +76,21 @@ fn a_model_names_the_mesh_files_that_the_plan_writes() {
     assert_eq!(attribute(&decoded, "urdf.link_elements"), Some("1"));
     assert_eq!(attribute(&decoded, "urdf.visual_elements"), Some("2"));
 }
+
+#[test]
+fn a_value_that_the_document_units_do_not_hold_is_charged() {
+    let decoded = decode(
+        br#"<robot name="r"><link name="a"><inertial><origin xyz="1e306 0 0"/><mass value="1"/>
+        <inertia ixx="1e303" ixy="0" ixz="0" iyy="1" iyz="0" izz="1"/></inertial></link></robot>"#,
+    )
+    .expect("decode");
+    let charged = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code.local_code() == "attribute.invalid")
+        .count();
+    assert_eq!(charged, 2);
+    let properties = &decoded.ir().model.mass_properties[0];
+    assert!(properties.center_of_mass.is_none() && properties.inertia.is_none());
+}

@@ -530,11 +530,11 @@ impl<'m, 'i, 'l> Lowerer<'m, 'i, 'l> {
         inertial: UrdfInertial,
     ) -> Result<(), CodecError> {
         let mass = inertial.mass.and_then(PositiveReal::new);
-        let com = FinitePoint3::new(Point3::new(
-            inertial.center.pos[0] * MM_PER_M,
-            inertial.center.pos[1] * MM_PER_M,
-            inertial.center.pos[2] * MM_PER_M,
-        ));
+        let com = held(
+            self.losses,
+            point_mm(inertial.center.pos),
+            format_args!("the centre of mass of link `{label}`"),
+        );
         let inertia = match inertial.moments {
             Some(m) => {
                 let converted = [
@@ -542,8 +542,16 @@ impl<'m, 'i, 'l> Lowerer<'m, 'i, 'l> {
                     NonNegativeReal::new(m[1] * KG_MM2_PER_KG_M2),
                     NonNegativeReal::new(m[2] * KG_MM2_PER_KG_M2),
                 ];
-                match converted {
-                    [Some(i0), Some(i1), Some(i2)] => {
+                let converted = match converted {
+                    [Some(i0), Some(i1), Some(i2)] => Some([i0, i1, i2]),
+                    _ => None,
+                };
+                match held(
+                    self.losses,
+                    converted,
+                    format_args!("the inertia of link `{label}`"),
+                ) {
+                    Some(moments) => {
                         let q = inertial.center.quat;
                         let is_identity = (q[0] - 1.0).abs() < IDENTITY_QUAT_TOL
                             && q[1].abs() < IDENTITY_QUAT_TOL
@@ -559,10 +567,10 @@ impl<'m, 'i, 'l> Lowerer<'m, 'i, 'l> {
                         };
                         Some(PrincipalInertia {
                             axes,
-                            ..PrincipalInertia::new([i0, i1, i2])
+                            ..PrincipalInertia::new(moments)
                         })
                     }
-                    _ => None,
+                    None => None,
                 }
             }
             None => None,
@@ -664,24 +672,25 @@ impl<'m, 'i, 'l> Lowerer<'m, 'i, 'l> {
         match &collision.geometry {
             UrdfGeometry::Box { size } => {
                 let placement = pose_to_transform_mm(&collision.origin)?;
-                if let [Some(sx), Some(sy), Some(sz)] =
-                    size.map(|s| PositiveReal::new(s * MM_PER_M))
-                {
+                let [x, y, z] = size.map(|s| PositiveReal::new(s * MM_PER_M));
+                if let Some(size) = held(
+                    self.losses,
+                    x.zip(y).zip(z).map(|((x, y), z)| [x, y, z]),
+                    format_args!("the size of collision `{label}`"),
+                ) {
                     self.ir.model.colliders.push(Collider::new(
                         ids::collider(geom_idx, &label),
                         target.into(),
-                        ColliderShape::Cuboid {
-                            placement,
-                            size: [sx, sy, sz],
-                        },
+                        ColliderShape::Cuboid { placement, size },
                         true,
                     ));
                 }
             }
             UrdfGeometry::Sphere { radius } => {
-                if let (Some(center), Some(r)) = (
-                    point_mm(collision.origin.pos),
-                    PositiveReal::new(*radius * MM_PER_M),
+                if let Some((center, r)) = held(
+                    self.losses,
+                    point_mm(collision.origin.pos).zip(PositiveReal::new(*radius * MM_PER_M)),
+                    format_args!("the sphere of collision `{label}`"),
                 ) {
                     self.ir.model.colliders.push(Collider::new(
                         ids::collider(geom_idx, &label),
@@ -801,7 +810,7 @@ impl<'m, 'i, 'l> Lowerer<'m, 'i, 'l> {
             }
         };
 
-        let (motion, drive_axis, limits, drives) = build_joint_spec(j);
+        let (motion, drive_axis, limits, drives) = build_joint_spec(j, self.losses);
         let mut joint = Joint::new(
             [
                 connector(parent_occ, pose_to_transform_mm(&f_parent_pose)?),
@@ -924,6 +933,7 @@ impl<'m, 'i, 'l> Lowerer<'m, 'i, 'l> {
 
 fn build_joint_spec(
     j: &UrdfJoint,
+    losses: &mut Vec<LossNote>,
 ) -> (
     JointMotion,
     Option<DriveAxis>,
@@ -963,11 +973,13 @@ fn build_joint_spec(
         UrdfJointKind::Prismatic => {
             if let Some(lim) = j.limit {
                 if let (Some(lo), Some(hi)) = (lim.lower, lim.upper) {
-                    if let Some(bounds) =
+                    if let Some(bounds) = held(
+                        losses,
                         Bounds::literal(Length::new(lo * MM_PER_M), Length::new(hi * MM_PER_M))
                             .ok()
-                            .flatten()
-                    {
+                            .flatten(),
+                        format_args!("the limits of joint `{}`", j.name),
+                    ) {
                         limits.push(AxisLimits::Translation {
                             axis: FrameAxis::Z,
                             limits: Some(bounds),
@@ -995,7 +1007,11 @@ fn build_joint_spec(
         if dyn_params.damping > 0.0 {
             // Exact inverse of cadmpeg-mechanism/src/robot/joint.rs `Drive::of`.
             let scale = if is_rotation { KG_MM2_PER_KG_M2 } else { 1.0 };
-            if let Some(damping) = NonNegativeReal::new(dyn_params.damping * scale) {
+            if let Some(damping) = held(
+                losses,
+                NonNegativeReal::new(dyn_params.damping * scale),
+                format_args!("the damping of joint `{}`", j.name),
+            ) {
                 drives.push(JointDrive {
                     target_position: FiniteReal::new(0.0),
                     target_velocity: FiniteReal::new(0.0),
@@ -1056,6 +1072,21 @@ fn point_mm(p: [f64; 3]) -> Option<FinitePoint3> {
         p[1] * MM_PER_M,
         p[2] * MM_PER_M,
     ))
+}
+
+/// `value`, made in the document units from a stated value. A value that the
+/// units do not hold is not transferred and is charged.
+fn held<T>(
+    losses: &mut Vec<LossNote>,
+    value: Option<T>,
+    what: std::fmt::Arguments<'_>,
+) -> Option<T> {
+    if value.is_none() {
+        losses.push(UrdfLossCode::InvalidAttribute.note(format!(
+            "{what} has no value in the document units and is not transferred"
+        )));
+    }
+    value
 }
 
 fn color_from_rgba(rgba: [f64; 4]) -> Option<Color> {

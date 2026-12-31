@@ -67,7 +67,7 @@ fn cylinder() -> Brep {
 #[test]
 fn lengths_divide_and_angles_keep_their_values() {
     let original = cylinder();
-    let scaled = original.divided(2.0);
+    let scaled = original.divided(2.0).expect("finite");
     assert_eq!(
         scaled.analytic_surfaces[0].params[0],
         original.analytic_surfaces[0].params[0] * 0.5

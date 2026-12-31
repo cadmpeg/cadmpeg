@@ -312,7 +312,11 @@ impl<'m, 'i, 'l> Lowerer<'m, 'i, 'l> {
         let mag_m = math::vec_norm(g);
         let dir =
             math::vec_normalize(g).and_then(|u| UnitVector3::new(Vector3::new(u[0], u[1], u[2])));
-        let mag_mm = NonNegativeReal::new(mag_m * MM_PER_M);
+        let mag_mm = held(
+            self.losses,
+            NonNegativeReal::new(mag_m * MM_PER_M),
+            format_args!("the magnitude of the gravity"),
+        );
         self.ir.model.physics_scenes.push(PhysicsScene {
             name: self.model.name.clone().filter(|n| !n.trim().is_empty()),
             gravity_direction: dir,
@@ -377,18 +381,26 @@ impl<'m, 'i, 'l> Lowerer<'m, 'i, 'l> {
         inertial: MjcfInertial,
     ) -> Result<(), CodecError> {
         let mass = PositiveReal::new(inertial.mass);
-        let com = FinitePoint3::new(Point3::new(
-            inertial.center.pos[0] * MM_PER_M,
-            inertial.center.pos[1] * MM_PER_M,
-            inertial.center.pos[2] * MM_PER_M,
-        ));
+        let com = held(
+            self.losses,
+            point_mm(inertial.center.pos),
+            format_args!("the centre of mass of body `{label}`"),
+        );
         let moments = [
             NonNegativeReal::new(inertial.moments[0] * KG_MM2_PER_KG_M2),
             NonNegativeReal::new(inertial.moments[1] * KG_MM2_PER_KG_M2),
             NonNegativeReal::new(inertial.moments[2] * KG_MM2_PER_KG_M2),
         ];
-        let inertia = match moments {
-            [Some(i0), Some(i1), Some(i2)] => {
+        let moments = match moments {
+            [Some(i0), Some(i1), Some(i2)] => Some([i0, i1, i2]),
+            _ => None,
+        };
+        let inertia = match held(
+            self.losses,
+            moments,
+            format_args!("the inertia of body `{label}`"),
+        ) {
+            Some(moments) => {
                 let q = inertial.center.quat;
                 let is_identity = (q[0] - 1.0).abs() < IDENTITY_QUAT_TOL
                     && q[1].abs() < IDENTITY_QUAT_TOL
@@ -404,10 +416,10 @@ impl<'m, 'i, 'l> Lowerer<'m, 'i, 'l> {
                 };
                 Some(PrincipalInertia {
                     axes,
-                    ..PrincipalInertia::new([i0, i1, i2])
+                    ..PrincipalInertia::new(moments)
                 })
             }
-            _ => None,
+            None => None,
         };
         let mut mp = MassProperties::new(
             ids::mass_properties(idx, label),
@@ -468,28 +480,29 @@ impl<'m, 'i, 'l> Lowerer<'m, 'i, 'l> {
         match &geom.shape {
             MjcfGeomShape::Box { half_extents } => {
                 let placement = pose_to_transform_mm(&geom.pose)?;
-                if let [Some(sx), Some(sy), Some(sz)] =
-                    half_extents.map(|h| PositiveReal::new(h * 2.0 * MM_PER_M))
-                {
+                let [x, y, z] = half_extents.map(|h| PositiveReal::new(h * 2.0 * MM_PER_M));
+                if let Some(size) = held(
+                    self.losses,
+                    x.zip(y).zip(z).map(|((x, y), z)| [x, y, z]),
+                    format_args!("the size of geom `{label}`"),
+                ) {
                     let col_id = ids::collider(geom_idx, &label);
                     self.ir.model.colliders.push(Collider {
                         material: material_id,
                         ..Collider::new(
                             col_id,
                             target.into(),
-                            ColliderShape::Cuboid {
-                                placement,
-                                size: [sx, sy, sz],
-                            },
+                            ColliderShape::Cuboid { placement, size },
                             enabled,
                         )
                     });
                 }
             }
             MjcfGeomShape::Sphere { radius } => {
-                if let (Some(center), Some(r)) = (
-                    point_mm(geom.pose.pos),
-                    PositiveReal::new(*radius * MM_PER_M),
+                if let Some((center, r)) = held(
+                    self.losses,
+                    point_mm(geom.pose.pos).zip(PositiveReal::new(*radius * MM_PER_M)),
+                    format_args!("the sphere of geom `{label}`"),
                 ) {
                     let col_id = ids::collider(geom_idx, &label);
                     self.ir.model.colliders.push(Collider {
@@ -517,10 +530,12 @@ impl<'m, 'i, 'l> Lowerer<'m, 'i, 'l> {
                         )
                     }
                 };
-                if let (Some(start), Some(end), Some(r)) = (
-                    point_mm(p1),
-                    point_mm(p2),
-                    PositiveReal::new(*radius * MM_PER_M),
+                if let Some(((start, end), r)) = held(
+                    self.losses,
+                    point_mm(p1)
+                        .zip(point_mm(p2))
+                        .zip(PositiveReal::new(*radius * MM_PER_M)),
+                    format_args!("the capsule of geom `{label}`"),
                 ) {
                     if start.get() != end.get() {
                         let col_id = ids::collider(geom_idx, &label);
@@ -914,13 +929,23 @@ impl<'m, 'i, 'l> Lowerer<'m, 'i, 'l> {
                     j.range.and_then(|[lo, hi]| {
                         let min = Length::new(lo * MM_PER_M);
                         let max = Length::new(hi * MM_PER_M);
-                        Bounds::literal(min, max).ok().flatten()
+                        held(
+                            self.losses,
+                            Bounds::literal(min, max).ok().flatten(),
+                            format_args!("the limits of a slide joint"),
+                        )
                     })
                 } else {
                     None
                 };
                 let rest = (j.ref_val != 0.0)
-                    .then(|| Length::new(j.ref_val * MM_PER_M).map(Dimension::Literal))
+                    .then(|| {
+                        held(
+                            self.losses,
+                            Length::new(j.ref_val * MM_PER_M).map(Dimension::Literal),
+                            format_args!("the reference position of a slide joint"),
+                        )
+                    })
                     .flatten();
                 if bounds.is_some() || rest.is_some() {
                     limits.push(AxisLimits::Translation {
@@ -937,7 +962,7 @@ impl<'m, 'i, 'l> Lowerer<'m, 'i, 'l> {
         if let Some(name) = &j.name {
             if let Some(acts) = self.actuators_by_joint.get(name) {
                 for act in acts {
-                    drives.push(actuator_to_drive(act, drive_axis, is_hinge));
+                    drives.push(actuator_to_drive(act, drive_axis, is_hinge, self.losses));
                 }
             }
         }
@@ -1213,7 +1238,12 @@ fn populate_joint_native_options(options: &mut NativeOptions, j: &MjcfJoint) {
     }
 }
 
-fn actuator_to_drive(act: &MjcfActuator, axis: DriveAxis, is_hinge: bool) -> JointDrive {
+fn actuator_to_drive(
+    act: &MjcfActuator,
+    axis: DriveAxis,
+    is_hinge: bool,
+    losses: &mut Vec<LossNote>,
+) -> JointDrive {
     let (stiffness_mj, damping_mj, target_pos_mj, target_vel_mj) = match act.kind {
         MjcfActuatorKind::General => {
             if act.biastype == "affine" {
@@ -1268,11 +1298,34 @@ fn actuator_to_drive(act: &MjcfActuator, axis: DriveAxis, is_hinge: bool) -> Joi
         (MM_PER_M, 1.0, MM_PER_M)
     };
 
-    let stiffness = NonNegativeReal::new(stiffness_mj * resp_scale);
-    let damping = NonNegativeReal::new(damping_mj * resp_scale);
-    let target_position = FiniteReal::new(target_pos_mj * pos_scale);
-    let target_velocity = FiniteReal::new(target_vel_mj * pos_scale);
-    let max_force = limit_mj.and_then(|v| NonNegativeReal::new(v * force_scale));
+    let what = |field| format!("the {field} of an actuator of a joint");
+    let stiffness = held(
+        losses,
+        NonNegativeReal::new(stiffness_mj * resp_scale),
+        format_args!("{}", what("stiffness")),
+    );
+    let damping = held(
+        losses,
+        NonNegativeReal::new(damping_mj * resp_scale),
+        format_args!("{}", what("damping")),
+    );
+    let target_position = held(
+        losses,
+        FiniteReal::new(target_pos_mj * pos_scale),
+        format_args!("{}", what("target position")),
+    );
+    let target_velocity = held(
+        losses,
+        FiniteReal::new(target_vel_mj * pos_scale),
+        format_args!("{}", what("target velocity")),
+    );
+    let max_force = limit_mj.and_then(|v| {
+        held(
+            losses,
+            NonNegativeReal::new(v * force_scale),
+            format_args!("{}", what("force limit")),
+        )
+    });
 
     JointDrive {
         target_position,
@@ -1301,6 +1354,21 @@ fn point_mm(p: [f64; 3]) -> Option<FinitePoint3> {
         p[1] * MM_PER_M,
         p[2] * MM_PER_M,
     ))
+}
+
+/// `value`, made in the document units from a stated value. A value that the
+/// units do not hold is not transferred and is charged.
+fn held<T>(
+    losses: &mut Vec<LossNote>,
+    value: Option<T>,
+    what: std::fmt::Arguments<'_>,
+) -> Option<T> {
+    if value.is_none() {
+        losses.push(MjcfLossCode::InvalidAttribute.note(format!(
+            "{what} has no value in the document units and is not transferred"
+        )));
+    }
+    value
 }
 
 fn color_from_rgba(rgba: [f64; 4]) -> Option<Color> {

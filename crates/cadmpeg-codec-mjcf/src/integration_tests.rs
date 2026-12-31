@@ -79,3 +79,20 @@ fn a_document_without_physics_becomes_a_model_that_falls() {
         assert_eq!(attribute(&decoded, key), Some(value), "{key}");
     }
 }
+
+#[test]
+fn a_value_that_the_document_units_do_not_hold_is_charged() {
+    let decoded = decode(
+        br#"<mujoco><option gravity="0 0 -1e306"/><worldbody><body name="a">
+        <inertial pos="1e306 0 0" mass="1" diaginertia="1e303 1e303 1e303"/>
+        </body></worldbody></mujoco>"#,
+    )
+    .expect("decode");
+    let charged = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code.local_code() == "attribute.invalid")
+        .count();
+    assert_eq!(charged, 3);
+}

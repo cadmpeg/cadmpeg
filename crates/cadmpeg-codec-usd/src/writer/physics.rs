@@ -62,18 +62,24 @@ impl Velocity {
     /// The velocity in the coordinates that `above` places its own in.
     fn placed(self, above: Transform) -> Self {
         let turned = |[x, y, z]: [f64; 3], scale: f64| {
-            let vector = above.apply_vector(Vector3::new(x, y, z))?.get();
-            Some([vector.x, vector.y, vector.z].map(|value| value / scale))
+            // A turned velocity past the range stays stated, so that the
+            // writer leaves the attribute out and records it.
+            above
+                .apply_vector(Vector3::new(x, y, z))
+                .map_or([f64::INFINITY; 3], |vector| {
+                    let vector = vector.get();
+                    [vector.x, vector.y, vector.z].map(|value| value / scale)
+                })
         };
         let scale = above
             .similarity(f64::INFINITY)
             .map(|above| above.scale.get());
         Self {
-            linear: self.linear.and_then(|linear| turned(linear, 1.0)),
+            linear: self.linear.map(|linear| turned(linear, 1.0)),
             angular: self
                 .angular
                 .zip(scale)
-                .and_then(|(angular, scale)| turned(angular, scale)),
+                .map(|(angular, scale)| turned(angular, scale)),
         }
     }
 
@@ -402,9 +408,15 @@ impl Plan {
                         None
                     }
                 }),
-                angular: body.angular_velocity.map(|velocity| {
+                angular: body.angular_velocity.and_then(|velocity| {
                     let velocity = velocity.get();
-                    [velocity.x, velocity.y, velocity.z].map(f64::to_degrees)
+                    let degrees = [velocity.x, velocity.y, velocity.z].map(f64::to_degrees);
+                    if degrees.iter().all(|value| value.is_finite()) {
+                        Some(degrees)
+                    } else {
+                        unwritten_properties += 1;
+                        None
+                    }
                 }),
             };
             if velocity.linear.is_some() || velocity.angular.is_some() {
