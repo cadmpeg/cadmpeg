@@ -10,6 +10,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::descriptors::ForcedInput;
+use cadmpeg_container::compound::CompoundPrefixProbe;
 use cadmpeg_core::decode::{DecodeContext, View, WholeInput};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, Confidence};
@@ -391,12 +392,23 @@ impl InputCatalog {
             }
             Some(ForcedInput::Cadir) => Ok(ResolvedSource::Cadir),
             None => {
-                self.detect(ctx, prefix)?
-                    .resolved_or(Ok(if is_cadir_prefix(prefix.window()) {
-                        ResolvedSource::Cadir
-                    } else {
-                        ResolvedSource::Unrecognized
-                    }))
+                let detected = self.detect(ctx, prefix)?;
+                // A codec answers no for a compound file that does not read, so
+                // the reason comes from the probe.
+                if matches!(detected, DetectionOutcome::None) {
+                    if let CompoundPrefixProbe::Malformed(reason) =
+                        CompoundPrefixProbe::inspect(ctx, prefix)?
+                    {
+                        return Err(
+                            CodecError::malformed(format_args!("compound file: {reason}")).into(),
+                        );
+                    }
+                }
+                detected.resolved_or(Ok(if is_cadir_prefix(prefix.window()) {
+                    ResolvedSource::Cadir
+                } else {
+                    ResolvedSource::Unrecognized
+                }))
             }
         }
     }
