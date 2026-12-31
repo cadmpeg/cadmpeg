@@ -602,7 +602,7 @@ fn read_operation(
         kind if is_body(kind) => {
             body::read(id, owned, links.feature_ids, parent_map).map(Read::Body)
         }
-        kind if is_datum(kind) => datum::read(ctx, kind, owned)?.map(Read::Datum),
+        kind if is_datum(kind) => datum::read(kind, owned).map(Read::Datum),
         kind if is_stored_geometry_feature(kind) => Some(Read::Stored),
         "PartDesign::FeatureBase" => {
             body::read_base(owned, links.feature_ids).map(Read::FeatureBase)
@@ -616,9 +616,7 @@ fn read_operation(
             curve::read(ctx, kind, owned, entries)?.map(Read::Curve)
         }
         kind if is_parametric_helix(kind) => curve::read_helix(ctx, kind, owned)?.map(Read::Helix),
-        kind if is_primitive(kind) => {
-            primitive::read(ctx, kind, owned, links)?.map(Read::Primitive)
-        }
+        kind if is_primitive(kind) => primitive::read(kind, owned, links).map(Read::Primitive),
         kind if is_boolean(kind) => combine::read(kind, owned, links)?.map(Read::Combine),
         kind if is_loft(kind) => loft::read(ctx, kind, id, owned, links)?.map(Read::Loft),
         kind if is_sweep(kind) => pipe::read(ctx, kind, id, owned, links)?.map(Read::Pipe),

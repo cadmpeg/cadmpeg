@@ -364,7 +364,15 @@ fn pad(
     } = &carried;
     let legacy_two_lengths = legacy_two_lengths(properties);
     let side = required!(side_type(ctx, properties)?);
-    let read_side = |number| pad_side(ctx, kind, properties, links, number, legacy_two_lengths);
+    let read_side = |number| {
+        Ok::<_, CodecError>(pad_side(
+            kind,
+            properties,
+            links,
+            number,
+            legacy_two_lengths,
+        ))
+    };
     let extent = match side {
         0 => ReadExtent::OneSided(required!(read_side(1)?)),
         1 => ReadExtent::TwoSided {
@@ -493,31 +501,24 @@ fn finish(
 }
 
 fn pad_side(
-    ctx: &DecodeContext<'_>,
     kind: &str,
     properties: &[&PropertyRecord],
     links: &Links<'_>,
     side: u8,
     legacy_two_lengths: bool,
-) -> Result<Option<ReadSide>, CodecError> {
-    let termination = required!(termination(
-        kind,
-        properties,
-        links,
-        side,
-        legacy_two_lengths
-    ));
+) -> Option<ReadSide> {
+    let termination = termination(kind, properties, links, side, legacy_two_lengths)?;
     let names = if side == 1 { PAD_FIRST } else { PAD_SECOND };
     let angle = match (taper_angle(properties, names.taper), &termination) {
-        (None, ReadTermination::Blind(_) | ReadTermination::ThroughAll) => return Ok(None),
+        (None, ReadTermination::Blind(_) | ReadTermination::ThroughAll) => return None,
         (angle, ReadTermination::Blind(_) | ReadTermination::ThroughAll) => angle,
         (_, _) => None,
     };
-    Ok(Some(ReadSide {
+    Some(ReadSide {
         names,
         termination,
         draft: angle.and_then(draft),
-    }))
+    })
 }
 
 fn termination(

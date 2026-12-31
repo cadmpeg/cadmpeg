@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Datums as their properties store them.
 
-use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
 
@@ -28,30 +26,24 @@ pub(crate) struct ReadDatum {
     pub(super) resize_mode: Option<u64>,
 }
 
-pub(super) fn read(
-    ctx: &DecodeContext<'_>,
-    kind: &str,
-    properties: &[&PropertyRecord],
-) -> Result<Option<ReadDatum>, CodecError> {
-    let (origin, z_axis, x_axis, y_axis) = required!(super::placement_frame(properties));
+pub(super) fn read(kind: &str, properties: &[&PropertyRecord]) -> Option<ReadDatum> {
+    let (origin, z_axis, x_axis, y_axis) = super::placement_frame(properties)?;
     let element = match kind {
         "PartDesign::Plane" => ReadElement::Plane,
         "PartDesign::Line" => ReadElement::Line,
         "PartDesign::Point" => ReadElement::Point,
         "PartDesign::CoordinateSystem" => ReadElement::Frame,
-        _ => return Ok(None),
+        _ => return None,
     };
-    let length = |name: &str| -> Result<_, CodecError> {
-        Ok(super::scalar_named(properties, name).map(Length::from_assigned_real))
-    };
-    Ok(Some(ReadDatum {
+    let length = |name: &str| super::scalar_named(properties, name).map(Length::from_assigned_real);
+    Some(ReadDatum {
         element,
         origin,
         x_axis,
         y_axis,
         z_axis,
-        length: length("Length")?,
-        width: length("Width")?,
+        length: length("Length"),
+        width: length("Width"),
         resize_mode: super::integer_property(properties, "ResizeMode"),
-    }))
+    })
 }
