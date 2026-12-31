@@ -314,6 +314,238 @@ fn trailer_lane(object_id: u32, trailer: &[u8]) -> (FeatureInputLane, FeatureInp
     (lane, name)
 }
 
+#[test]
+fn revolution_operation_of_rejects_disagreeing_non_join_lane() {
+    fn names(
+        lanes: &[FeatureInputLane],
+    ) -> Vec<(
+        &FeatureInputLane,
+        crate::resolved_features::scalars::FeatureObjectNames<'_>,
+    )> {
+        lanes
+            .iter()
+            .map(|lane| {
+                (
+                    lane,
+                    crate::resolved_features::scalars::FeatureObjectNames::new(&lane.names),
+                )
+            })
+            .collect()
+    }
+    let lane_with_code = |id: &str, code: u32| {
+        let mut payload = vec![0; 40];
+        payload[6..10].copy_from_slice(&code.to_le_bytes());
+        payload[18..20].copy_from_slice(&0x8001u16.to_le_bytes());
+        let name = FeatureInputName {
+            id: format!("{id}-name"),
+            parent: id.into(),
+            ordinal: 0,
+            offset: 20,
+            value: "Revolve1".into(),
+            object_id: ObjectId::from_value(7),
+        };
+        FeatureInputLane {
+            id: id.into(),
+            configuration: None,
+            native_payload: payload.into(),
+            classes: Vec::new(),
+            names: vec![name],
+            scalars: Vec::new(),
+            relation_bindings: Vec::new(),
+            relation_instances: Vec::new(),
+            body_selections: Vec::new(),
+            edge_selections: Vec::new(),
+            surface_selections: Vec::new(),
+            generated_surface_identities: Vec::new(),
+            references: Vec::new(),
+            sketch_entities: Vec::new(),
+        }
+    };
+    let record = Feature {
+        id: "rev".into(),
+        parent: "history".into(),
+        xml_tag: "Revolution".into(),
+        tree_parent: None,
+        source_id: FeatureSource::from_value(7),
+        ordinal: 0,
+        name: "Revolve1".into(),
+        kind: "Revolution".into(),
+        input_class: Some("moRevolution_c".into()),
+        suppressed: false,
+        parameters: BTreeMap::new(),
+        dimension_properties: BTreeMap::new(),
+        properties: BTreeMap::new(),
+        text: None,
+        content: Vec::new(),
+    };
+    let join = lane_with_code("join", 6);
+    let other = lane_with_code("other", 9);
+    assert_eq!(
+        super::revolution_operation_of(&record, &names(std::slice::from_ref(&join)), Some(8)),
+        Some(Stated::Join)
+    );
+    assert_eq!(
+        super::revolution_operation_of(&record, &names(&[join, other]), Some(8)),
+        None
+    );
+}
+
+#[test]
+fn lane_operation_rejects_disagreeing_unmapped_lane() {
+    fn names(
+        lanes: &[FeatureInputLane],
+    ) -> Vec<(
+        &FeatureInputLane,
+        crate::resolved_features::scalars::FeatureObjectNames<'_>,
+    )> {
+        lanes
+            .iter()
+            .map(|lane| {
+                (
+                    lane,
+                    crate::resolved_features::scalars::FeatureObjectNames::new(&lane.names),
+                )
+            })
+            .collect()
+    }
+    let lane_with_code = |id: &str, code: u32| {
+        let mut payload = vec![0; 40];
+        payload[6..10].copy_from_slice(&code.to_le_bytes());
+        payload[18..20].copy_from_slice(&0x8001u16.to_le_bytes());
+        let name = FeatureInputName {
+            id: format!("{id}-name"),
+            parent: id.into(),
+            ordinal: 0,
+            offset: 20,
+            value: "Cut1".into(),
+            object_id: ObjectId::from_value(7),
+        };
+        FeatureInputLane {
+            id: id.into(),
+            configuration: Some(id.into()),
+            native_payload: payload.into(),
+            classes: Vec::new(),
+            names: vec![name],
+            scalars: Vec::new(),
+            relation_bindings: Vec::new(),
+            relation_instances: Vec::new(),
+            body_selections: Vec::new(),
+            edge_selections: Vec::new(),
+            surface_selections: Vec::new(),
+            generated_surface_identities: Vec::new(),
+            references: Vec::new(),
+            sketch_entities: Vec::new(),
+        }
+    };
+    let record = Feature {
+        id: "cut".into(),
+        parent: "history".into(),
+        xml_tag: "Cut".into(),
+        tree_parent: None,
+        source_id: FeatureSource::from_value(7),
+        ordinal: 0,
+        name: "Cut1".into(),
+        kind: "Cut".into(),
+        input_class: Some("moCut_c".into()),
+        suppressed: false,
+        parameters: BTreeMap::new(),
+        dimension_properties: BTreeMap::new(),
+        properties: BTreeMap::new(),
+        text: None,
+        content: Vec::new(),
+    };
+    let cut = lane_with_code("cut", 11);
+    let unmapped = lane_with_code("unmapped", 6);
+    assert_eq!(
+        super::lane_operation(&record, &names(std::slice::from_ref(&cut)), Some(8), false),
+        Some((Stated::Cut, false))
+    );
+    assert_eq!(
+        super::lane_operation(&record, &names(&[cut, unmapped]), Some(8), false),
+        None
+    );
+}
+
+#[test]
+fn extrusion_form_11_cut_rejects_unreadable_lane() {
+    fn names(
+        lanes: &[FeatureInputLane],
+    ) -> Vec<(
+        &FeatureInputLane,
+        crate::resolved_features::scalars::FeatureObjectNames<'_>,
+    )> {
+        lanes
+            .iter()
+            .map(|lane| {
+                (
+                    lane,
+                    crate::resolved_features::scalars::FeatureObjectNames::new(&lane.names),
+                )
+            })
+            .collect()
+    }
+    let lane = |id: &str, code: u32, unreadable_token: bool| {
+        let mut payload = vec![0; 40];
+        payload[6..10].copy_from_slice(&code.to_le_bytes());
+        if !unreadable_token {
+            payload[18..20].copy_from_slice(&0x8001u16.to_le_bytes());
+        }
+        let name = FeatureInputName {
+            id: format!("{id}-name"),
+            parent: id.into(),
+            ordinal: 0,
+            offset: 20,
+            value: "Ice1".into(),
+            object_id: ObjectId::from_value(7),
+        };
+        FeatureInputLane {
+            id: id.into(),
+            configuration: Some(id.into()),
+            native_payload: payload.into(),
+            classes: Vec::new(),
+            names: vec![name],
+            scalars: Vec::new(),
+            relation_bindings: Vec::new(),
+            relation_instances: Vec::new(),
+            body_selections: Vec::new(),
+            edge_selections: Vec::new(),
+            surface_selections: Vec::new(),
+            generated_surface_identities: Vec::new(),
+            references: Vec::new(),
+            sketch_entities: Vec::new(),
+        }
+    };
+    let record = Feature {
+        id: "ice".into(),
+        parent: "history".into(),
+        xml_tag: "Extrusion".into(),
+        tree_parent: None,
+        source_id: FeatureSource::from_value(7),
+        ordinal: 0,
+        name: "Ice1".into(),
+        kind: "Extrusion".into(),
+        input_class: Some("moICE_c".into()),
+        suppressed: false,
+        parameters: BTreeMap::new(),
+        dimension_properties: BTreeMap::new(),
+        properties: BTreeMap::new(),
+        text: None,
+        content: Vec::new(),
+    };
+    let good = lane("good", 11, false);
+    let unreadable = lane("bad", 11, true);
+    assert!(super::extrusion_form_11_cut(
+        &record,
+        &names(std::slice::from_ref(&good)),
+        Some(8)
+    ));
+    assert!(!super::extrusion_form_11_cut(
+        &record,
+        &names(&[good, unreadable]),
+        Some(8)
+    ));
+}
+
 mod sweep_consensus;
 
 mod inline_continuations;

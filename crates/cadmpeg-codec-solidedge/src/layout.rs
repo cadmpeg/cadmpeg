@@ -391,6 +391,28 @@ pub(crate) mod arc_2d {
     pub(crate) const FLAGS: usize = 51;
 }
 
+/// Byte offsets for the `arc_2d_long` record.
+///
+/// Spec §5.2. Record length 63 B.
+pub(crate) mod arc_2d_long {
+    /// Record length in bytes. Spec §5.2.
+    pub(crate) const LEN: usize = 63;
+    /// Offset of `center_x` (`f64`, little-endian). Spec §5.2.
+    pub(crate) const CENTER_X: usize = 10;
+    /// Offset of `radius` (`f64`, little-endian). Spec §5.2.
+    pub(crate) const RADIUS: usize = 26;
+    /// Offset of `unidentified` (`f64`, little-endian). Spec §5.2.
+    pub(crate) const UNIDENTIFIED: usize = 34;
+    /// Offset of `direction` (`u8`). Spec §5.2.
+    pub(crate) const DIRECTION: usize = 42;
+    /// Offset of `start_angle` (`f64`, little-endian). Spec §5.2.
+    pub(crate) const START_ANGLE: usize = 43;
+    /// Offset of `end_angle` (`f64`, little-endian). Spec §5.2.
+    pub(crate) const END_ANGLE: usize = 51;
+    /// Offset of `flags` (`u32`, little-endian). Spec §5.2.
+    pub(crate) const FLAGS: usize = 59;
+}
+
 /// Byte offsets for the `point_2d` record.
 ///
 /// Spec §5.2. Record length 30 B.
@@ -515,6 +537,120 @@ pub(crate) mod pair_relation_2d {
     pub(crate) const SECOND: usize = 12;
 }
 
+/// Byte offsets for the `numbered_points_2d` record.
+///
+/// Spec §5.5. Record length 26 B.
+pub(crate) mod numbered_points_2d {
+    /// Record length in bytes. Spec §5.5.
+    pub(crate) const LEN: usize = 26;
+    /// Offset of `first` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const FIRST: usize = 8;
+    /// Offset of `second` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const SECOND: usize = 12;
+    /// Offset of `first_number` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const FIRST_NUMBER: usize = 16;
+    /// Offset of `second_number` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const SECOND_NUMBER: usize = 20;
+    /// Offset of `tail` (`bytes[2]`). Spec §5.5.
+    pub(crate) const TAIL: usize = 24;
+}
+
+/// Byte offsets for the `numbered_points_2d_padded` record.
+///
+/// Spec §5.5. Record length 30 B.
+pub(crate) mod numbered_points_2d_padded {
+    /// Record length in bytes. Spec §5.5.
+    pub(crate) const LEN: usize = 30;
+}
+
+/// Byte offsets for the `numbered_align_2d` record.
+///
+/// Spec §5.5. Record length 46 B.
+pub(crate) mod numbered_align_2d {
+    /// Record length in bytes. Spec §5.5.
+    pub(crate) const LEN: usize = 46;
+    /// Offset of `first` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const FIRST: usize = 8;
+    /// Offset of `second` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const SECOND: usize = 12;
+    /// Offset of `first_number` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const FIRST_NUMBER: usize = 16;
+    /// Offset of `second_number` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const SECOND_NUMBER: usize = 20;
+    /// Offset of `first_number_repeat` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const FIRST_NUMBER_REPEAT: usize = 30;
+    /// Offset of `first_selector` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const FIRST_SELECTOR: usize = 34;
+    /// Offset of `second_number_repeat` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const SECOND_NUMBER_REPEAT: usize = 38;
+    /// Offset of `second_selector` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const SECOND_SELECTOR: usize = 42;
+}
+
+/// Byte offsets for the `numbered_point_on_2d` record.
+///
+/// Spec §5.5. Record length 22 B.
+pub(crate) mod numbered_point_on_2d {
+    /// Record length in bytes. Spec §5.5.
+    pub(crate) const LEN: usize = 22;
+    /// Offset of `point_owner` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const POINT_OWNER: usize = 8;
+    /// Offset of `curve` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const CURVE: usize = 12;
+    /// Offset of `point_number` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const POINT_NUMBER: usize = 16;
+    /// Offset of `tail` (`bytes[2]`). Spec §5.5.
+    pub(crate) const TAIL: usize = 20;
+}
+
+/// Byte offsets for the `numbered_point_on_2d_padded` record.
+///
+/// Spec §5.5. Record length 26 B.
+pub(crate) mod numbered_point_on_2d_padded {
+    /// Record length in bytes. Spec §5.5.
+    pub(crate) const LEN: usize = 26;
+}
+
+/// Byte offsets for the `plain_orientation_2d` record.
+///
+/// Spec §5.5. Record length 14 B.
+pub(crate) mod plain_orientation_2d {
+    /// Record length in bytes. Spec §5.5.
+    pub(crate) const LEN: usize = 14;
+    /// Offset of `entity` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const ENTITY: usize = 8;
+    /// Offset of `tail` (`bytes[2]`). Spec §5.5.
+    pub(crate) const TAIL: usize = 12;
+}
+
+/// Byte offsets for the `plain_orientation_2d_marked` record.
+///
+/// Spec §5.5. Record length 18 B.
+pub(crate) mod plain_orientation_2d_marked {
+    /// Record length in bytes. Spec §5.5.
+    pub(crate) const LEN: usize = 18;
+    /// Offset of `entity` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const ENTITY: usize = 8;
+    /// Offset of `zeros` (`bytes[2]`). Spec §5.5.
+    pub(crate) const ZEROS: usize = 12;
+    /// Offset of `mark` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const MARK: usize = 14;
+}
+
+/// Byte offsets for the `plain_pair_2d` record.
+///
+/// Spec §5.5. Record length 18 B.
+pub(crate) mod plain_pair_2d {
+    /// Record length in bytes. Spec §5.5.
+    pub(crate) const LEN: usize = 18;
+    /// Offset of `first` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const FIRST: usize = 8;
+    /// Offset of `second` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const SECOND: usize = 12;
+    /// Offset of `tail` (`bytes[2]`). Spec §5.5.
+    pub(crate) const TAIL: usize = 16;
+}
+
 /// Byte offsets for the `fix_2d` record.
 ///
 /// Spec §5.5. Record length 30 B.
@@ -523,8 +659,16 @@ pub(crate) mod fix_2d {
     pub(crate) const LEN: usize = 30;
     /// Offset of `entity` (`u32`, little-endian). Spec §5.5.
     pub(crate) const ENTITY: usize = 8;
-    /// Offset of `tail` (`bytes[18]`). Spec §5.5.
-    pub(crate) const TAIL: usize = 12;
+    /// Offset of `point` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const POINT: usize = 12;
+    /// Offset of `zero` (`bytes[6]`). Spec §5.5.
+    pub(crate) const ZERO: usize = 16;
+    /// Stated value of `zero` (`bytes[6]`). Spec §5.5.
+    pub(crate) const ZERO_VALUE: [u8; 6] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+    /// Offset of `point_repeat` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const POINT_REPEAT: usize = 22;
+    /// Offset of `selector` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const SELECTOR: usize = 26;
 }
 
 /// Byte offsets for the `symmetric_2d` record.
@@ -559,10 +703,14 @@ pub(crate) mod fillet_cns_2d {
 
 /// Byte offsets for the `offset_cns_2d` record.
 ///
-/// Spec §5.5. Record length 12 B.
+/// Spec §5.5. Record length 36 B.
 pub(crate) mod offset_cns_2d {
     /// Offset of `count` (`u32`, little-endian). Spec §5.5.
     pub(crate) const COUNT: usize = 8;
+    /// Offset of `distance` (`f64`, little-endian). Spec §5.5.
+    pub(crate) const DISTANCE: usize = 12;
+    /// Offset of `source_kind` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const SOURCE_KIND: usize = 32;
 }
 
 /// Byte offsets for the `offset_cns_2d_entry` record.
@@ -571,6 +719,32 @@ pub(crate) mod offset_cns_2d {
 pub(crate) mod offset_cns_2d_entry {
     /// Record length in bytes. Spec §5.5.
     pub(crate) const LEN: usize = 12;
+}
+
+/// Byte offsets for the `link_cns_2d` record.
+///
+/// Spec §5.5. Record length 26 B.
+pub(crate) mod link_cns_2d {
+    /// Record length in bytes. Spec §5.5.
+    pub(crate) const LEN: usize = 26;
+    /// Offset of `source` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const SOURCE: usize = 8;
+    /// Offset of `result` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const RESULT: usize = 12;
+    /// Offset of `curve_kind` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const CURVE_KIND: usize = 16;
+    /// Offset of `zeros` (`bytes[6]`). Spec §5.5.
+    pub(crate) const ZEROS: usize = 20;
+}
+
+/// Byte offsets for the `link_cns_2d_long` record.
+///
+/// Spec §5.5. Record length 30 B.
+pub(crate) mod link_cns_2d_long {
+    /// Record length in bytes. Spec §5.5.
+    pub(crate) const LEN: usize = 30;
+    /// Offset of `last_word` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const LAST_WORD: usize = 26;
 }
 
 /// Byte offsets for the `sketch_dim_header` record.
@@ -609,6 +783,8 @@ pub(crate) mod sketch_dim_legacy_counts {
     pub(crate) const SHORT: usize = 88;
     /// Offset of `compact` (`u32`, little-endian). Spec §5.5.
     pub(crate) const COMPACT: usize = 92;
+    /// Offset of `reduced` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const REDUCED: usize = 100;
     /// Offset of `standard` (`u32`, little-endian). Spec §5.5.
     pub(crate) const STANDARD: usize = 112;
 }
@@ -629,6 +805,8 @@ pub(crate) mod sketch_dim_legacy_operand {
 pub(crate) mod sketch_dim_compact_operand {
     /// Record length in bytes. Spec §5.5.
     pub(crate) const LEN: usize = 30;
+    /// Offset of `selector` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const SELECTOR: usize = 26;
 }
 
 /// Byte offsets for the `sketch_dim_short_operand` record.

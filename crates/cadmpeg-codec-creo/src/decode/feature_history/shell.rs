@@ -19,7 +19,7 @@ use crate::decode::analytic::pcurves::NamedSurfaces;
 use crate::decode::operation::{Faces, ThickenSide};
 use crate::decode::source_carriers::SourceUnitCarriers;
 use crate::plane::PlaneEquation;
-use crate::uniqueness::exactly_one;
+use cadmpeg_core::decode::exactly_one;
 
 const EPS_SHELL_DIMENSION_AGREEMENT: f64 = 1.0e-9;
 

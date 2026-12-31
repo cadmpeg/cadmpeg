@@ -532,8 +532,11 @@ macro_rules! declare_topology {
                 SortedTopology { $($field: sorted_model_value!(self, $field),)* }
             }
 
-            pub(crate) fn identities(&self) -> Vec<&str> {
-                crate::queries::entities::identities(self).collect()
+            /// The identity of each record, arena by arena.
+            #[doc(hidden)]
+            pub fn identities(&self) -> impl Iterator<Item = &str> {
+                std::iter::empty()
+                    $(.chain(self.$field.iter().map(crate::schema::ArenaRecord::record_identity)))*
             }
 
             #[doc(hidden)]

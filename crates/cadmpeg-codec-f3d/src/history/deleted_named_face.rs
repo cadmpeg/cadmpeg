@@ -60,8 +60,18 @@ pub(super) fn select(
 }
 
 pub(super) fn work_exceeded(operand: &DesignFaceOperand) -> LossNote {
-    F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
-        "Operand {} exhausted MAX_FACE_RECIPE_MATCH_WORK while comparing the faces that repeat the names of its first prefix operand; its source recipe is retained.",
-        operand.id
-    ))
+    search_exhausted(
+        &operand.id,
+        "comparing the faces that repeat the names of its first prefix operand",
+    )
+}
+
+/// The loss of `operand`, whose recipe gives no face because the search for it
+/// ran out of work `while_doing`.
+pub(super) fn search_exhausted(operand: &str, while_doing: &str) -> LossNote {
+    F3dLossCode::FaceRecipeMatchWorkExceeded
+        .note(format!(
+            "Operand {operand} exhausted MAX_FACE_RECIPE_MATCH_WORK while {while_doing}; its source recipe is retained."
+        ))
+        .about(operand)
 }

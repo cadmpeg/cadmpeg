@@ -33,7 +33,7 @@ use cadmpeg_ir::SourceProvenance;
 use crate::brep::ShapePayloadMeta;
 use crate::loss::FreecadLossCode;
 use crate::native::{
-    parse_bool, GuiDocumentRecord, GuiPropertyRecord, GuiViewProviderRecord, ObjectRecord,
+    property_bool_word, GuiDocumentRecord, GuiPropertyRecord, GuiViewProviderRecord, ObjectRecord,
     PropertyRecord,
 };
 use cadmpeg_brep::topology_transfer::TopologyOccurrence;
@@ -399,7 +399,7 @@ fn transfer_schema_one(
         let visibility = values
             .get("Visibility")
             .and_then(|value| value.attribute("value"))
-            .and_then(parse_bool);
+            .and_then(property_bool_word);
         let transparency = values
             .get("Transparency")
             .and_then(|value| value.attribute("value"))

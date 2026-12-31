@@ -98,6 +98,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_ir::topology_arenas;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::BuildHasher;
@@ -1005,11 +1006,7 @@ pub(crate) fn prepare_projection_with_workers_and_ids(
     })
 }
 
-pub(crate) fn owns_states(
-    records: &Records,
-    histories: &HashMap<String, String>,
-    scope: &Scope,
-) -> bool {
+pub(crate) fn owns_states(records: &Records, histories: &ScopeHistories, scope: &Scope) -> bool {
     !owned::Items::new(records, histories)
         .within(&scope.items)
         .is_empty()
@@ -1636,7 +1633,6 @@ fn role(operation: &FeatureOperation) -> Role {
             Some(
                 "NewComponent"
                 | "Paste"
-                | "CopyPaste"
                 | "CutPaste"
                 | "BodyToComponent"
                 | "Position"
@@ -8260,7 +8256,7 @@ pub(super) trait TopologyIdView<'a> {
 
 impl<'a> TopologyIdView<'a> for &'a Topology {
     fn for_each_id(self, f: impl FnMut(&'a str)) {
-        cadmpeg_ir::queries::entities::identities(self).for_each(f);
+        self.identities().for_each(f);
     }
 }
 

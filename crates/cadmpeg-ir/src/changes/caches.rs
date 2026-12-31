@@ -218,10 +218,7 @@ impl CadIr {
         entries: &ParameterOverrides,
     ) -> Option<Value> {
         let record = records.parameter(parameter)?;
-        let path = OccurrencePath(vec![PathStep {
-            occurrence: StepRef::Occurrence(occurrence.clone()),
-            configuration: None,
-        }]);
+        let path = OccurrencePath(vec![PathStep::new(StepRef::Occurrence(occurrence.clone()))]);
         let cache = self
             .reached_cache(records, record, &path, Some(entries), Some(scope))
             .ok()??;

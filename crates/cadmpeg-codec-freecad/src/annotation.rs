@@ -103,7 +103,7 @@ pub(crate) fn optional_scalar_property(
     type_names: &[&str],
 ) -> Option<FiniteReal> {
     let property = typed_property(properties, name, type_names)?;
-    FiniteReal::new(attribute(property, "Float")?.parse().ok()?)
+    FiniteReal::new(crate::native::parse_finite(attribute(property, "Float")?)?)
 }
 
 fn texts(

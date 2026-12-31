@@ -13,6 +13,7 @@ use cadmpeg_ir::design::weld::{
     WeldKind, WeldOperand, WeldPenetration, WeldPreparation, WeldProcedure, WeldRoot, WeldRun,
     WeldSide, WeldSize, WeldSymbol,
 };
+use cadmpeg_ir::physics::KG_PER_M3_TO_KG_PER_MM3;
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{Angle, Fraction, NonNegativeLength, PositiveLength, PositiveReal};
 use serde_json::{Map, Value};
@@ -36,7 +37,6 @@ const DISPLAY: &[&str] = &[
     "bead_colour",
     "spots_grouped",
 ];
-const KG_PER_MM3_PER_KG_PER_M3: f64 = 1.0e-9;
 
 fn width(value: f64) -> Option<NonNegativeLength> {
     NonNegativeLength::new(value)
@@ -129,7 +129,7 @@ fn procedure(fields: &mut Fields<'_>, left: &mut Map<String, Value>) -> WeldProc
     procedure.specification = fields.text("wps");
     procedure.filler = fields.text("filler");
     procedure.density = fields.number("density", |density| {
-        PositiveReal::new(density * KG_PER_MM3_PER_KG_PER_M3)
+        PositiveReal::new(density * KG_PER_M3_TO_KG_PER_MM3)
     });
     if let Some(stated) = fields.get("treatment") {
         let treatment = &mut Fields::of(stated);

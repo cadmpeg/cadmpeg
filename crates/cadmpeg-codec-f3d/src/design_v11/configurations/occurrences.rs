@@ -257,7 +257,6 @@ fn open(operation: &FeatureOperation) -> bool {
         ),
         FeatureOperation::Native { kind, .. } => [
             "f3d:NewComponent",
-            "f3d:CopyPaste",
             "f3d:BodyToComponent",
             "f3d:B0EEF272-DF39-419E-905C-38FDB5032817",
         ]

@@ -307,7 +307,7 @@ pub(crate) fn parse(persistence: &Persistence) -> Result<Option<FamilyTable>, &'
         return Ok(None);
     }
     let index = &Index::build(persistence);
-    let mut roots = persistence
+    let roots = persistence
         .objects
         .iter()
         .filter(stored)
@@ -317,10 +317,7 @@ pub(crate) fn parse(persistence: &Persistence) -> Result<Option<FamilyTable>, &'
                 .contains(&parent.name.as_str())
                 .then_some((object, parent))
         });
-    let (root, root_parent) = roots.next().ok_or(ROOT)?;
-    if roots.next().is_some() {
-        return Err(ROOT);
-    }
+    let (root, root_parent) = cadmpeg_core::decode::exactly_one(roots).ok_or(ROOT)?;
     if !is_arrow(root) {
         return Ok(None);
     }

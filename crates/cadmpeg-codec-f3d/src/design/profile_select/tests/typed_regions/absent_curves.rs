@@ -10,6 +10,7 @@ use crate::design::profile_select::{
     SketchCurveSelectionResolution,
 };
 use crate::design::profiles::{PlanarProfileRef, ProfileRef, SketchProfileBoundaryUse};
+use crate::design::scope_histories::ScopeHistories;
 use crate::design::scope_members::Operands;
 use crate::loss::F3dLossCode;
 use cadmpeg_core::json;
@@ -470,7 +471,7 @@ fn bind_with_work(work: &ProfileGeometryWork, case: Case<'_>) -> Bound {
                     spatial_sketches: &[],
                     spatial_entities: &[],
                     histories: &histories,
-                    scope_histories: &HashMap::new(),
+                    scope_histories: &ScopeHistories::default(),
                     linear_tolerance: 1.0e-7,
                     angular_tolerance: 1.0e-9,
                     profile_work: work,

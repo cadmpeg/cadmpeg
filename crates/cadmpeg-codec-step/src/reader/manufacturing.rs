@@ -1360,11 +1360,12 @@ fn unit_label_and_factor(record: &RawRecord) -> (String, f64) {
         let prefix = si.parameters.first().and_then(ValueExt::enumeration);
         let unit = si.parameters.get(1).and_then(ValueExt::enumeration);
         if unit == Some("METRE") {
+            use cadmpeg_ir::design::units::UnitSymbol::{Cm, Mm, Um, M};
             return match prefix {
-                Some("MILLI") => ("mm".to_owned(), 1.0),
-                Some("MICRO") => ("um".to_owned(), 0.001),
-                Some("CENTI") => ("cm".to_owned(), 10.0),
-                None => ("m".to_owned(), 1000.0),
+                Some("MILLI") => ("mm".to_owned(), Mm.canonical().0),
+                Some("MICRO") => ("um".to_owned(), Um.canonical().0),
+                Some("CENTI") => ("cm".to_owned(), Cm.canonical().0),
+                None => ("m".to_owned(), M.canonical().0),
                 Some(other) => (format!("{other}_{}", "METRE"), 1.0),
             };
         }

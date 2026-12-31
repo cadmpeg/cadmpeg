@@ -2278,12 +2278,12 @@ pub(crate) fn attach_history_container_owners(
         let owner = match components.get(stream) {
             Some(stream_components) => {
                 let root_match = stream_components.roots.get(&component_id).or_else(|| {
-                    let mut matches = stream_components
-                        .roots
-                        .values()
-                        .filter(|root| root.root_entity == component_id);
-                    let first = matches.next()?;
-                    matches.next().is_none().then_some(first)
+                    cadmpeg_f3d_native::records::feature::scope_layout::sole(
+                        stream_components
+                            .roots
+                            .values()
+                            .filter(|root| root.root_entity == component_id),
+                    )
                 });
                 match root_match {
                     Some(root) => {

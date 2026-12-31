@@ -342,14 +342,18 @@ fn run_export_plan<'a, E: EncoderBackend, Extra>(
         report,
         payloads,
         censuses,
-        format: E::FORMAT,
-        coverage,
+        carried_errors: Vec::new(),
         outputs,
         annotations,
         annotations_unchanged,
     };
     if let Some(validation) = input.validation {
-        plan.charge_carried_errors(input.ir, validation);
+        for (finding, kind) in carried::carried(input.ir, validation, &coverage, E::FORMAT) {
+            plan.report
+                .losses
+                .push(carried::invalid_record(finding, kind));
+            plan.carried_errors.push(finding.clone());
+        }
     }
     match input.strictness.first_refused(&plan.report.losses, false) {
         None => Ok((plan, extra)),
@@ -830,12 +834,8 @@ fn plan_encode_set<E: EncoderBackend>(
                 encoder,
                 ctx,
                 EncodeInput {
-                    ir: &document,
                     fidelity,
-                    spool: None,
-                    rendering: None,
-                    unedited: false,
-                    ..input
+                    ..input.derived(&document)
                 },
             )?;
             holdings.add(position, &document, released);
@@ -1273,10 +1273,8 @@ static PERMISSIVE: Strictness = Strictness::new(false);
 #[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 pub struct EncodeInput<'a> {
-    /// Neutral document to export.
-    pub ir: &'a CadIr,
-    /// Decode-time fidelity state, when available.
-    pub fidelity: Option<&'a SourceFidelity>,
+    ir: &'a CadIr,
+    fidelity: Option<&'a SourceFidelity>,
     /// The target the caller asks for. The default names no target.
     pub target: TargetRequest<'a>,
     /// The caller's names of the outputs (§3.4, Encode sets).
@@ -1298,13 +1296,11 @@ pub struct EncodeInput<'a> {
     /// without their state). Every other writer ignores it.
     pub missing_states: MissingStateForm,
     /// The report entries on which the caller refuses the write (§3.4,
-    /// Refusals). The default refuses none. A code that only
-    /// [`Self::validation`] gives the report refuses nothing without it.
+    /// Refusals). The default refuses none. A code that only the errors of a
+    /// checked document give the report refuses nothing for a plain one
+    /// ([`Self::checked`]).
     pub strictness: &'a Strictness,
-    /// The caller's validation of the document. The sealed wrapper charges
-    /// `export:record.invalid` for each of its Errors that the output carries
-    /// (§3.4, Refusals), and charges none where it is `None`.
-    pub validation: Option<&'a ValidationReport>,
+    validation: Option<&'a ValidationReport>,
     /// The caller's spool of the CADIR writer's payload: the writer writes
     /// the payload there, and the plan does not hold it. Every other writer,
     /// and an encode set, ignores it.
@@ -1319,6 +1315,18 @@ pub struct EncodeInput<'a> {
     pub unedited: bool,
     borrowed_annotations: bool,
     bounds_clean: bool,
+}
+
+/// A document and the report of the check that ran on it, in one value.
+///
+/// The composed check of `cadmpeg-registry` makes the one that an application
+/// exports.
+pub trait CheckedDocument {
+    /// The document the check ran on.
+    fn input(&self) -> EncodeInput<'_>;
+
+    /// What the check found in the document of [`Self::input`].
+    fn report(&self) -> &ValidationReport;
 }
 
 /// The form a writer gives features whose states the target needs and the
@@ -1356,6 +1364,59 @@ impl<'a> EncodeInput<'a> {
             borrowed_annotations: false,
             bounds_clean: false,
         }
+    }
+
+    /// Borrows a document that a check ran on, for one export. The sealed
+    /// wrapper charges `export:record.invalid` for each Error of the check
+    /// that the output carries (§3.4, Refusals).
+    ///
+    /// The document cannot change afterwards:
+    ///
+    /// ```compile_fail,E0616
+    /// use cadmpeg_ir::codec::write::{CheckedDocument, EncodeInput};
+    /// fn replaced<'a>(checked: &'a dyn CheckedDocument, other: &'a cadmpeg_ir::CadIr) {
+    ///     let mut input = EncodeInput::checked(checked);
+    ///     input.ir = other;
+    /// }
+    /// ```
+    #[must_use]
+    pub fn checked(document: &'a dyn CheckedDocument) -> Self {
+        Self {
+            validation: Some(document.report()),
+            ..document.input()
+        }
+    }
+
+    /// The input with the document `ir`, made from [`Self::ir`], in its
+    /// place. It keeps the settings of the export and the fidelity. It keeps
+    /// nothing that a decode, a caller or a check stated of the first document,
+    /// nor the storage of the first document's payload.
+    #[must_use]
+    pub fn derived<'b>(self, ir: &'b CadIr) -> EncodeInput<'b>
+    where
+        'a: 'b,
+    {
+        EncodeInput {
+            ir,
+            validation: None,
+            spool: None,
+            rendering: None,
+            unedited: false,
+            bounds_clean: false,
+            ..self
+        }
+    }
+
+    /// The neutral document to export.
+    #[must_use]
+    pub const fn ir(&self) -> &'a CadIr {
+        self.ir
+    }
+
+    /// The decode-time fidelity state, when available.
+    #[must_use]
+    pub const fn fidelity(&self) -> Option<&'a SourceFidelity> {
+        self.fidelity
     }
 
     /// Whether the document's source states `format`.
@@ -1421,13 +1482,6 @@ impl<'a> EncodeInput<'a> {
     #[must_use]
     pub const fn with_strictness(mut self, strictness: &'a Strictness) -> Self {
         self.strictness = strictness;
-        self
-    }
-
-    /// Attaches the caller's validation of the document.
-    #[must_use]
-    pub const fn with_validation(mut self, validation: &'a ValidationReport) -> Self {
-        self.validation = Some(validation);
         self
     }
 
@@ -1775,9 +1829,8 @@ enum Payload {
 /// [`Self::write_to`] also supports non-file sinks.
 #[derive(Debug)]
 pub struct ExportPlan {
-    format: FormatId,
-    coverage: ArenaCoverage,
     report: ExportReport,
+    carried_errors: Vec<Finding>,
     payloads: Vec<Payload>,
     censuses: Vec<EntityCensus>,
     outputs: Vec<PlannedOutput>,
@@ -1838,33 +1891,20 @@ impl ExportPlan {
         self.annotations_unchanged
     }
 
-    /// The error findings of `report` that name something this payload may carry.
+    /// The Errors of the document's check ([`EncodeInput::checked`]) that name
+    /// something this payload may carry; the report charges
+    /// `export:record.invalid` for each.
     ///
-    /// `ir` is the document this plan was built from. Only findings at or above
-    /// `Severity::Error` are considered. Findings with no resolved entity are
+    /// Findings with no resolved entity are
     /// carried because they cannot be shown to be outside the output. A located
     /// finding is carried if any entity or related id location is carried. Model
     /// locations follow the plan's arena coverage. Native locations are carried
     /// by complete coverage, by the CADIR encoder, which writes every native
     /// namespace, or by their own format's encoder; any other backend reads
     /// no native namespace other than its own format's.
-    pub fn carried_errors<'r>(&self, ir: &CadIr, report: &'r ValidationReport) -> Vec<&'r Finding> {
-        carried::carried(ir, report, &self.coverage, self.format)
-            .into_iter()
-            .map(|(finding, _)| finding)
-            .collect()
-    }
-
-    /// Charges `export:record.invalid` for each of [`Self::carried_errors`]:
-    /// with the kind of the record's arena where the finding names one, and
-    /// naming the rule otherwise (§3.4, Refusals).
-    fn charge_carried_errors(&mut self, ir: &CadIr, report: &ValidationReport) {
-        self.report.losses.extend(carried::invalid_records(
-            ir,
-            report,
-            &self.coverage,
-            self.format,
-        ));
+    #[must_use]
+    pub fn carried_errors(&self) -> &[Finding] {
+        &self.carried_errors
     }
 
     /// Writes the payload of a plan with one output and returns the

@@ -54,7 +54,6 @@ use cadmpeg_ir::ids::{
     VertexId,
 };
 use cadmpeg_ir::native::native_record_id;
-use cadmpeg_ir::queries::entities::identities;
 use cadmpeg_ir::queries::{EditError, ExtentIndex};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
@@ -919,7 +918,7 @@ fn drain<'a>(geometry: &mut Topology, keys: &HashSet<&'a str>) -> HashMap<&'a st
 }
 
 pub(crate) fn record_ids(topology: &Topology) -> RecordIds<'_> {
-    identities(topology).collect()
+    topology.identities().collect()
 }
 
 /// A record of an arena of a `Topology`.

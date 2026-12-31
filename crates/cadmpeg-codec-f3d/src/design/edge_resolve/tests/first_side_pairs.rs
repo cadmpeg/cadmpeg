@@ -3,6 +3,7 @@
 
 use super::{group, recipe_edge_operand};
 use crate::design::edge_resolve::EdgeTreatmentInputs;
+use crate::design::scope_histories::ScopeHistories;
 use crate::design::scope_members::Operands;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::records::identity::Located;
@@ -105,7 +106,7 @@ fn bind_state_group(
         &crate::design::edge_resolve::group_edges::BindInputs {
             scopes: &[],
             histories: &[],
-            scope_histories: &std::collections::HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             selected: &selected,
             operands,
             identities,

@@ -54,20 +54,8 @@ pub(crate) fn record_refs(topology: &Topology) -> Vec<RecordRef> {
     found
 }
 
-/// The identity of each record of `topology`, arena by arena.
-#[doc(hidden)]
-pub fn identities(topology: &Topology) -> impl Iterator<Item = &str> {
-    macro_rules! chain {
-        ($($field:ident $arm:ident),*) => {
-            std::iter::empty()
-                $(.chain(topology.$field.iter().map(ArenaRecord::record_identity)))*
-        };
-    }
-    topology_arenas!(chain)
-}
-
 pub fn ids(topology: &Topology) -> BTreeSet<String> {
-    identities(topology).map(str::to_owned).collect()
+    topology.identities().map(str::to_owned).collect()
 }
 
 pub(crate) fn select(topology: &Topology, keep: &BTreeSet<String>) -> Topology {

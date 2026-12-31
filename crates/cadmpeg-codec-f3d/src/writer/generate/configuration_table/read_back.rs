@@ -223,7 +223,14 @@ impl<'a> Destination<'a> {
         }
         if self.rows.is_empty() {
             read_written(archive, policy, |ctx, root| {
-                let scan = crate::container::scan_configurations(ctx, root)?;
+                let scan = crate::container::scan_with(
+                    ctx,
+                    root,
+                    crate::container::ScanOptions::new(
+                        crate::container::ScanScope::Configurations,
+                        1,
+                    ),
+                )?;
                 let decoded = crate::design::configurations::decode_configurations(
                     ctx,
                     &scan,
@@ -648,7 +655,7 @@ impl<'a> Destination<'a> {
         }
         losses.extend(ListedExportLoss::ValueUnwritable.note(
             "F3D",
-            "reads these configuration values differently in CADIR v11",
+            "reads these configuration values differently in CADIR",
             missing,
         ));
     }

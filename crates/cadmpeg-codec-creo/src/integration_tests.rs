@@ -7,6 +7,7 @@ mod appearance;
 mod blend_edges;
 mod construction_planes;
 mod cylinder_rows;
+mod datum_steps;
 mod general_tolerance;
 mod hole_places;
 mod metadata;
@@ -106,6 +107,7 @@ fn nist_ctc_01_brep_agrees_with_its_step_twin() {
     nist_ctc_01_disjoint_planar_regions_keep_their_bores(&result);
     nist_ctc_01_closed_solid_volume_accounts_for_native_blind_cut(&result);
     pmi::nist_ctc_01_transfers_geometric_tolerance_types_and_magnitudes(result.ir());
+    datum_steps::nist_ctc_01_lists_every_datum_row(result.ir());
     nist_ctc_01_definition_states_its_general_tolerance(result.ir());
 }
 

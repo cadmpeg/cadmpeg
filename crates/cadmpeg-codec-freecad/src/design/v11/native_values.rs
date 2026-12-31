@@ -15,10 +15,10 @@ use cadmpeg_ir::scalar::FiniteVector3;
 use cadmpeg_ir::transform::Transform;
 
 use super::{Document, Source};
-use crate::attachment::SUPPORT_NAMES;
 use crate::design::feature::ReadFeature;
 use crate::facts::{codec_name, option};
 use crate::loss::FreecadLossCode;
+use crate::native::SUPPORT_NAMES;
 use crate::native::{PropertyBody, PropertyRecord};
 use crate::placement::placement_matrix_unreported;
 
@@ -213,14 +213,13 @@ fn vector_list_option(
 ) -> Option<NativeOption> {
     if property.type_name != "App::PropertyVectorList"
         || property.sole_value("VectorList").is_none()
+        || property.side_entries().is_empty()
     {
         return None;
     }
-    let [entry] = property.side_entries() else {
-        return None;
-    };
-    let view = entries.get(entry).copied()?;
-    let vectors = crate::real_list::read::<3>(view).ok()?;
+    let vectors =
+        crate::real_list::read_property_list::<3>(property, |entry| entries.get(entry).copied())
+            .ok()?;
     let items = vectors
         .into_iter()
         .map(|vector| {
