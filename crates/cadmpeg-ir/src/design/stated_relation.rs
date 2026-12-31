@@ -586,7 +586,7 @@ where
                 let line = places.class(of).is_some_and(EntityClass::suits_line);
                 let ends = [CurvePoint::Start, CurvePoint::End].map(|end| (*of, Some(end)));
                 let ends = line.then(|| operands(ends, places)).flatten();
-                curve_length(of, ends, DistanceAxis::Aligned, value)
+                curve_length(*of, ends, DistanceAxis::Aligned, value)
             }
             Self::Concentric(pair) => {
                 let [a, b] = classed(*pair, places, EntityClass::suits_concentric)?;
