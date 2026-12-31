@@ -103,20 +103,23 @@ impl<'c, 'd> NativeObject<'c, 'd> {
         })
     }
 
-    pub(crate) fn cage(self, cage: &Cage) -> Result<PendingNative, CodecError> {
+    pub(crate) fn cage(
+        object: NativeObject<'_, '_>,
+        cage: &Cage,
+    ) -> Result<PendingNative, CodecError> {
         let id = FeatureId::compose(
             &cadmpeg_ir::identity_namespace!("rhino", "cage", "feature"),
-            self.key.clone(),
+            object.key.clone(),
         );
-        let mut options = self.options();
+        let mut options = object.options();
         let stated = cage_options(&mut options, "", cage, |point| match point {
-            [x, y, z] => self
+            [x, y, z] => object
                 .placed(FinitePoint3::from_coordinates(*x, *y, *z))
                 .map(|point| Some(NativeOption::Point(point))),
-            _ if self.placement.is_some() => Ok(None),
+            _ if object.placement.is_some() => Ok(None),
             coordinates => Ok(Some(coordinate_list(coordinates))),
         })?;
-        self.state(
+        object.state(
             id,
             "nurbs_cage",
             options,
@@ -125,12 +128,15 @@ impl<'c, 'd> NativeObject<'c, 'd> {
         )
     }
 
-    pub(crate) fn morph(self, morph: &Morph) -> Result<PendingNative, CodecError> {
+    pub(crate) fn morph(
+        object: NativeObject<'_, '_>,
+        morph: &Morph,
+    ) -> Result<PendingNative, CodecError> {
         let id = FeatureId::compose(
             &cadmpeg_ir::identity_namespace!("rhino", "morph", "feature"),
-            self.key.clone(),
+            object.key.clone(),
         );
-        let mut options = self.options();
+        let mut options = object.options();
         options.text(
             "variant",
             match &morph.control {
@@ -143,7 +149,7 @@ impl<'c, 'd> NativeObject<'c, 'd> {
             options.bool("quick_preview", settings.quick_preview)?;
             options.bool("preserve_structure", settings.preserve_structure)?;
         }
-        if self.placement.is_none() {
+        if object.placement.is_none() {
             morph_positions(&mut options, morph)?;
         }
         let mut picks = BTreeMap::new();
@@ -156,8 +162,8 @@ impl<'c, 'd> NativeObject<'c, 'd> {
         if !captives.is_empty() {
             picks.insert(codec_name("captives")?, captives);
         }
-        let unstated = self.placement.map(|_| Unstated::Members);
-        self.state(id, "morph_control", options, picks, unstated)
+        let unstated = object.placement.map(|_| Unstated::Members);
+        object.state(id, "morph_control", options, picks, unstated)
     }
 
     pub(crate) fn hatch(
