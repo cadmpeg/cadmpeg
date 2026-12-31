@@ -139,7 +139,10 @@ fn the_guid_form_of_a_mark_record_closes_with_ten_zero_bytes_below_7000() {
 fn a_mark_record_refuses_another_run_of_zero_bytes_after_its_guid() {
     for (version, close) in [(6_000, "00*9 01 00 00 01 80"), (7_000, "00*10 01 80")] {
         let (end, _) = guid_form_end(version, close);
-        assert!(matches!(end, Err(Stop::Bad(_))), "{version}: {close}: {end:?}");
+        assert!(
+            matches!(end, Err(Stop::Bad(_))),
+            "{version}: {close}: {end:?}"
+        );
     }
 }
 

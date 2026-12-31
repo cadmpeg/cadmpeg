@@ -182,7 +182,10 @@ fn the_value_of_a_reference_dimension_is_no_displayed_length() {
     });
 
     let mut bytes = Vec::new();
-    push_fields(&mut bytes, "06 80 00*151 u32:0 00*105 ff fe ff 00 00*132 07 80");
+    push_fields(
+        &mut bytes,
+        "06 80 00*151 u32:0 00*105 ff fe ff 00 00*132 07 80",
+    );
     bytes.extend(held);
     push_fields(&mut bytes, "00 00");
     let mut known = classes();
