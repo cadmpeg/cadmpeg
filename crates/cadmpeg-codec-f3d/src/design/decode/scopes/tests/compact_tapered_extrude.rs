@@ -26,7 +26,8 @@ const DISTANCE: u32 = 42;
 const START: u32 = 43;
 const TAPER: u32 = 44;
 const MEMBERS: [u32; 5] = [OFFSET, DISTANCE, START, TAPER, 45];
-const SYMMETRIC: u32 = 3;
+const ONE_SIDED: [u32; 2] = [1, 0];
+const SYMMETRIC: [u32; 2] = [3, 1];
 const TARGET_OPTION: u32 = 77;
 /// The bytes from the first side extent to the reference count, without a
 /// side-two taper reference.
@@ -39,7 +40,8 @@ struct Frame {
     length: usize,
 }
 
-fn frame(direction: u32, measurement: u32, taper: u32) -> Frame {
+/// A frame of `direction` whose second-side word is `second_side`.
+fn frame([direction, second_side]: [u32; 2], measurement: u32, taper: Option<u32>) -> Frame {
     let mut bytes = vec![0; compact::OPERATION + fields::LEN];
     write_indexed_header(&mut bytes, *b"340", 90);
     let mut put = |at: usize, value: &[u8]| bytes[at..at + value.len()].copy_from_slice(value);
@@ -71,9 +73,12 @@ fn frame(direction: u32, measurement: u32, taper: u32) -> Frame {
     bytes.extend(1_u32.to_le_bytes());
     bytes.resize(first_side + extent_pair::TARGET_OPTION, 0);
     bytes.extend(TARGET_OPTION.to_le_bytes());
-    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend(second_side.to_le_bytes());
     bytes.extend([0; 6]);
-    push_marked_reference(&mut bytes, taper);
+    match taper {
+        Some(record) => push_marked_reference(&mut bytes, record),
+        None => bytes.push(0),
+    }
     bytes.push(0);
     bytes.extend(measurement.to_le_bytes());
     let reference_count = first_side + TAIL + MARKED_REFERENCE_LEN - 1;
@@ -127,7 +132,7 @@ fn the_extent_of_a_symmetric_form_with_a_second_taper_follows_its_slots() {
         (1, DesignExtrudeMeasurement::WholeTravel),
         (2, DesignExtrudeMeasurement::EachSide),
     ] {
-        let frame = frame(SYMMETRIC, word, TAPER);
+        let frame = frame(SYMMETRIC, word, Some(TAPER));
         let prologue = read(&frame).expect("a symmetric prologue");
         assert_eq!(
             prologue.extent(),
@@ -143,17 +148,39 @@ fn the_extent_of_a_symmetric_form_with_a_second_taper_follows_its_slots() {
         assert_eq!(tail.measurement, measurement);
         assert_eq!(tail.target_option, TARGET_OPTION);
         assert!(frame_stores(&scope(&frame, prologue), prologue));
+        let mut moved = prologue;
+        let DesignExtrudePrologue::LegacyShifted {
+            distance_tail: Some(tail),
+            ..
+        } = &mut moved
+        else {
+            panic!("a legacy distance tail");
+        };
+        tail.measurement_offset -= 10;
+        assert!(!frame_stores(&scope(&frame, moved), moved));
     }
 }
 
 #[test]
-fn a_form_without_a_symmetric_tail_behind_its_slots_stays_unread() {
-    let other_direction = frame(1, 0, TAPER);
-    let no_measurement = frame(SYMMETRIC, 0, TAPER);
-    let foreign_taper = frame(SYMMETRIC, 2, 99);
-    let mut moved_count = frame(SYMMETRIC, 2, TAPER);
+fn an_unknown_measurement_word_leaves_the_extent_without_a_distance_tail() {
+    let frame = frame(SYMMETRIC, 9, Some(TAPER));
+    let prologue = read(&frame).expect("a symmetric prologue");
+    assert_eq!(
+        prologue.extent(),
+        Some(DesignExtrudeExtent::SymmetricDistance)
+    );
+    assert_eq!(prologue.distance_tail(), None);
+    assert!(frame_stores(&scope(&frame, prologue), prologue));
+}
+
+#[test]
+fn a_form_without_a_second_taper_behind_symmetric_extents_stays_unread() {
+    let other_direction = frame(ONE_SIDED, 0, Some(TAPER));
+    let no_taper = frame(SYMMETRIC, 2, None);
+    let foreign_taper = frame(SYMMETRIC, 2, Some(99));
+    let mut moved_count = frame(SYMMETRIC, 2, Some(TAPER));
     moved_count.reference_count += 10;
-    for refused in [other_direction, no_measurement, foreign_taper, moved_count] {
+    for refused in [other_direction, no_taper, foreign_taper, moved_count] {
         assert_eq!(read(&refused), None);
     }
 }

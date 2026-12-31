@@ -10,7 +10,7 @@
 use cadmpeg_core::decode::u64_from_index;
 
 use super::legacy_tail::distance_tail_admitted;
-use super::side_controls::SYMMETRIC;
+use super::side_controls::{MARKED_LAST_WORDS, SYMMETRIC};
 use super::{reference_aware, Check};
 use crate::design::decode::scopes::prologue_fields::{u32_pair_at, Fields};
 use crate::design::decode::scopes::shared_frames::MARKED_REFERENCE_LEN;
@@ -631,6 +631,7 @@ pub(crate) fn frame_stores(
     if !distance_tail_admitted(prologue, scope.reference_count_offset()) {
         return false;
     }
+    let measurement = prologue.distance_tail().map(|tail| tail.measurement_offset);
     if let DesignExtrudePrologue::LegacyShifted { distance_tail, .. } = &mut prologue {
         *distance_tail = None;
     }
@@ -656,14 +657,16 @@ pub(crate) fn frame_stores(
     });
     let compact = [false, true].into_iter().map(|second_taper| {
         let fields = fields(compact::OPERATION)?;
-        if second_taper && fields.direction_face_extend_values[0] != SYMMETRIC {
-            return None;
+        let side_extents = compact_side_extents(start, frame.reference_count, second_taper)?;
+        if second_taper {
+            let word = side_extents[0].checked_add(MARKED_LAST_WORDS[1])?;
+            if fields.direction_face_extend_values[0] != SYMMETRIC
+                || measurement.is_some_and(|offset| offset != u64_from_index(word))
+            {
+                return None;
+            }
         }
-        compact_distance(
-            fields,
-            compact_side_extents(start, frame.reference_count, second_taper)?,
-            prologue.side_extent_discriminators()?,
-        )
+        compact_distance(fields, side_extents, prologue.side_extent_discriminators()?)
     });
     fixed
         .chain(early)

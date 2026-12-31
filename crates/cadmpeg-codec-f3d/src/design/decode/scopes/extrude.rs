@@ -416,14 +416,12 @@ fn exact_compact_tapered_extrude_prologue(
     {
         return None;
     }
+    let taper = side_extents[0].checked_add(side_controls::SECOND_FIELDS_END)?;
+    if !reference_members.contains(&marked_record_reference(bytes, taper)?) {
+        return None;
+    }
     let codes = u32_pair_at(bytes, side_extents)?;
-    let prologue = legacy_tail::with_distance_tail(
-        frame_layouts::compact_distance(fields, side_extents, codes)?,
-        bytes,
-        reference_count_at,
-        reference_members,
-    );
-    prologue.distance_tail().map(|_| prologue)
+    frame_layouts::compact_distance(fields, side_extents, codes)
 }
 
 /// Whether zero bytes and a unit profile normal follow the operation fields.

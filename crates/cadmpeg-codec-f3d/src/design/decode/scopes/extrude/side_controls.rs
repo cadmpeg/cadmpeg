@@ -25,7 +25,8 @@ const THEN_DISTANCE_TARGET_OPTION: u32 = 1;
 const THROUGH_ALL_PREFIX: u16 = 1;
 const SECOND_PREFIX: usize = tapered_all::ZERO_RUN_2 - tapered_all::SECOND_SIDE_EXTENT;
 const SECOND_CONTROL: usize = tapered_all::SECOND_CONTROL - tapered_all::SECOND_SIDE_EXTENT;
-const SECOND_FIELDS_END: usize = extent_pair::SECOND_SIDE_EXTENT + SECOND_CONTROL + 4;
+/// The side-two taper slot, from the first side extent.
+pub(super) const SECOND_FIELDS_END: usize = extent_pair::SECOND_SIDE_EXTENT + SECOND_CONTROL + 4;
 
 pub(super) const MARKED_LAST_WORDS: [usize; 2] = [
     SECOND_FIELDS_END + 2,
