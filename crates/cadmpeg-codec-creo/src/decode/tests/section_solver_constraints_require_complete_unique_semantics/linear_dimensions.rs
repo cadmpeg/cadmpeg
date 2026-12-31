@@ -6,6 +6,20 @@ use crate::decode::with_service_context;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_test_support::ids::mint;
 
+/// The operand vector that selects section `u`, and the one that selects `v`.
+const U: [Option<u32>; 4] = [Some(0); 4];
+const V: [Option<u32>; 4] = [Some(1), Some(1), Some(0), Some(1)];
+
+fn state_axis(
+    definition: &mut crate::feature::definitions::FeatureDefinition,
+    axis: [Option<u32>; 4],
+) {
+    definition.relations.as_mut().expect("relations").rows[0]
+        .operand_vectors
+        .as_mut()
+        .expect("operand vectors")[1] = axis;
+}
+
 #[test]
 fn unequal_axis_distances_reject_contradicting_parameter_bindings() {
     use crate::decode::sketch_transfer::constraints::section_dimension_constraints_with_losses;
@@ -38,6 +52,7 @@ fn unequal_axis_distances_reject_contradicting_parameter_bindings() {
                 .edit_ordinary(|rows| {
                     rows[0].vertical_horizontal = Some(u32::from(horizontal));
                 });
+            state_axis(&mut definition, if horizontal { U } else { V });
             definition.dimensions.as_mut().expect("dimensions").rows[0].value =
                 DimensionValue::Resolved(if contradicts {
                     if horizontal {
@@ -78,6 +93,65 @@ fn unequal_axis_distances_reject_contradicting_parameter_bindings() {
                     SectionRelationKind::VerticalDistance { .. }
                 ));
             }
+        }
+    }
+}
+
+#[test]
+fn a_distance_has_the_axis_that_its_relation_states() {
+    use crate::decode::sketch_transfer::constraints::section_dimension_constraints_with_losses;
+    use crate::feature::definitions::{DimensionValue, FeatureSectionPoint};
+
+    // The ends share `v`, so the ends and a selector of a horizontal line
+    // would both select `u`.
+    for selector in [None, Some(1)] {
+        for (axis, value, holds) in [(V, 0.0, true), (V, 7.0, false), (U, 7.0, true)] {
+            let mut definition = super::fixtures::distance_definition(&base_definition());
+            crate::feature::definitions::test_support::replace_points(
+                definition.variables.as_mut().expect("variables"),
+                [(1, 0.0), (2, 7.0)]
+                    .map(|(point_id, u)| FeatureSectionPoint {
+                        point_id,
+                        u: Some(u),
+                        v: Some(3.0),
+                    })
+                    .to_vec(),
+            );
+            definition
+                .segments
+                .as_mut()
+                .expect("segments")
+                .rows
+                .edit_ordinary(|rows| rows[0].vertical_horizontal = selector);
+            state_axis(&mut definition, axis);
+            definition.dimensions.as_mut().expect("dimensions").rows[0].value =
+                DimensionValue::Resolved(value);
+            let mut losses = Vec::new();
+            let constraints = with_service_context(|ctx| {
+                section_dimension_constraints_with_losses(
+                    ctx,
+                    &definition,
+                    &mint::<SketchId>("creo:model:sketch#917"),
+                    &mut losses,
+                )
+            })
+            .expect("constraints");
+            let [(constraint, ..)] = <[_; 1]>::try_from(constraints).expect("one relation");
+            let expected = match &constraint.kind {
+                SectionRelationKind::VerticalDistance { .. } => holds && axis == V,
+                SectionRelationKind::HorizontalDistance { .. } => holds && axis == U,
+                SectionRelationKind::Native { parameter, .. } => !holds && parameter.is_none(),
+                _ => false,
+            };
+            assert!(expected, "{value}: {:?}", constraint.kind);
+            let codes = losses.iter().map(|loss| &loss.code).collect::<Vec<_>>();
+            assert_eq!(
+                codes,
+                vec![
+                    &crate::loss::CreoLossCode::SectionDimensionBindingContradiction.kind();
+                    usize::from(!holds)
+                ]
+            );
         }
     }
 }
@@ -320,11 +394,7 @@ fn signed_relation(
     relation.sign = sign;
     relation.dimension_id = Some(0);
     // The ends share `v`, so that an equality selects `v` and a distance `u`.
-    let axis = if sign == 0 {
-        [Some(1), Some(1), Some(0), Some(1)]
-    } else {
-        [Some(0); 4]
-    };
+    let axis = if sign == 0 { V } else { U };
     relation.operand_vectors = vectors.then_some([
         [Some(1), Some(2), None, Some(1)],
         axis,

@@ -21,7 +21,7 @@ use super::equations_scalar::next_connected_component;
 use super::radii::section_relation_length_dimension;
 use super::skamp::section_line_fixed_coordinate;
 use crate::decode::sketch_transfer::constraints::{
-    relation_incidences, section_linear_distance_vectors,
+    relation_incidences, section_difference_axis, section_linear_distance_vectors,
 };
 use crate::feature::definitions::{
     FeatureDefinition, FeatureRelation, FeatureSegment, FeatureSegmentKind, ReferencePlanes,
@@ -97,11 +97,7 @@ fn stated_difference(
     if first == second {
         return None;
     }
-    let axis = match selectors {
-        [Some(0), Some(0), Some(0), Some(0)] => SectionAxis::U,
-        [Some(1), Some(1), Some(0), Some(1)] => SectionAxis::V,
-        _ => return None,
-    };
+    let axis = section_difference_axis(selectors)?;
     let undimensioned = relation.sign == 0
         && relation.dimension_id.is_none()
         && coefficients == [Some(15), Some(16), Some(15), Some(24)];

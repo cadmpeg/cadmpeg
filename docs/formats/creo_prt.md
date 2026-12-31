@@ -4903,7 +4903,7 @@ stated below, it stays native without a dimensional parameter. Of the relations
 that state a distance, a nonempty incidence without
 exactly two resolved loci remains an entity-level distance. A non-linear or
 schema-defined selected dimension does not define a neutral distance. The more
-specific operand-vector and `verhor` forms below refine that distance to
+specific operand-vector form below refines that distance to
 horizontal or vertical endpoint loci; incomplete operand vectors do not discard
 the incidence-backed distance.
 A linear endpoint binding is rejected when its resolved parameter value differs
@@ -4981,27 +4981,20 @@ from it.
 A type-zero relation with sign one or `f6`, vectors
 `a=[first_point,second_point,null,1]`, `b=[0,0,0,0]` or `b=[1,1,0,1]`, and
 `c=[15,16,15,1]` is a segment-aligned linear dimension.
-Its dimension selector is a zero-based index into `dimtab_ptr`. `verhor=1`
-selects the section `u` difference and `verhor=0` selects the section `v`
-difference. The sign has the meaning above.
+Its dimension selector is a zero-based index into `dimtab_ptr`. The vector `b`
+and the sign have the meaning above. The axis does not come from the `verhor`
+of a line that joins the two points: where such a line has one, it agrees.
 Only a linear selected dimension contributes this section-coordinate equation;
 an angular or schema-defined dimension does not supply a length ordinate.
 The two point identifiers denote endpoint or center loci owned by unique
 `segtab` entities. An arc or circle center is a valid locus when its carrier
-external identifier is unique. A segment spanning the pair is not required
-when each point has an incident unique entity and the two solved points agree
-on exactly one coordinate. When a point key has more than one incident unique
-carrier, its locus is ambiguous and the affected relation remains native.
-Equal `u` selects a vertical distance and equal
-`v` selects a horizontal distance. The selected `dimtab_ptr` row is the
-driving parameter independently of whether both point coordinates are
-evaluated.
-A spanning segment's unique orientation component otherwise selects the neutral
-distance axis.
-A directly stored `verhor` selector and an orientation established through
-type-one, type-two, type-five, or type-seven incidences have the same effect;
-conflicting or unresolved orientation does not select an axis-specific neutral
-constraint.
+external identifier is unique. A segment spanning the pair is not required.
+When a point key has more than one incident unique
+carrier, its locus is ambiguous and the relation has no axis-specific neutral
+constraint. Section `u` gives a horizontal distance and section `v` gives a
+vertical distance. The selected `dimtab_ptr` row is the driving parameter
+independently of whether both point coordinates are evaluated. When both are,
+the test of a rejected binding above uses the difference on the stated axis.
 
 A type-one relation whose selected dimension is angular and whose first
 operand vector is `a=[first_entity,second_entity,null,1]` measures the angle

@@ -25,10 +25,9 @@ use super::equations_scalar::{
 };
 use super::geometry::{saved_section_circle_values, saved_section_segment_point_coordinates};
 use super::skamp::{
-    section_line_entity_fixed_coordinate_with_unique_rows, section_line_fixed_coordinate,
-    section_skamp_axis_symmetry, section_skamp_incidence_point, section_skamp_point_entity_id,
-    section_skamp_point_on_line, section_skamp_point_symmetry, section_skamp_saved_point_on_line,
-    SectionPointSource, SectionSymmetryAxis,
+    section_line_fixed_coordinate, section_skamp_axis_symmetry, section_skamp_incidence_point,
+    section_skamp_point_entity_id, section_skamp_point_on_line, section_skamp_point_symmetry,
+    section_skamp_saved_point_on_line, SectionPointSource, SectionSymmetryAxis,
 };
 use super::stated_coordinates::{
     append_line_evidence, complete_from_inactive_relations, stated_differences,
@@ -38,7 +37,6 @@ use crate::decode::sketch_transfer::loci::{
     section_skamp_line_midpoint_sources, section_skamp_same_coordinate_sources,
 };
 
-const EPS_SECTION_COORDINATE: f64 = 1.0e-9;
 const EPS_POINT_ON_LINE_COEFFICIENT: f64 = 1.0e-12;
 
 fn push_coordinate_equation(
@@ -48,7 +46,7 @@ fn push_coordinate_equation(
     equations.push(equation);
 }
 
-pub(in crate::decode) fn saved_section_coordinate_witnesses(
+fn saved_section_coordinate_witnesses(
     definition: &crate::feature::definitions::FeatureDefinition,
     ambiguous_point_ids: &BTreeSet<u32>,
 ) -> Vec<(u32, [f64; 2])> {
@@ -697,126 +695,6 @@ pub(in crate::decode) fn resolved_section_coordinates_with_losses(
     )
 }
 
-pub(in crate::decode) fn section_linear_distance_coordinate(
-    definition: &crate::feature::definitions::FeatureDefinition,
-    segments: &[&crate::feature::definitions::FeatureSegment],
-    point_ids: [u32; 2],
-    coordinates: &BTreeMap<u32, [Option<f64>; 2]>,
-    saved_segment_points: &[(u32, [f64; 2])],
-    ambiguous_point_ids: &BTreeSet<u32>,
-) -> Option<SectionAxis> {
-    let [first, second] = point_ids;
-
-    let mut matching_segments = segments.iter().copied().filter(|segment| {
-        segment.point_ids() == [first, second] || segment.point_ids() == [second, first]
-    });
-    let unique_segment = matching_segments.next();
-    let duplicate_segment = matching_segments.next().is_some();
-    let point_coordinate = |point_id: u32, coordinate: SectionAxis| -> Result<Option<f64>, ()> {
-        if ambiguous_point_ids.contains(&point_id) {
-            return Err(());
-        }
-        let values = || {
-            coordinates
-                .get(&point_id)
-                .and_then(|point| point[coordinate.index()])
-                .into_iter()
-                .chain(
-                    saved_segment_points
-                        .iter()
-                        .filter(move |(saved_point_id, _)| *saved_point_id == point_id)
-                        .map(move |(_, point)| point[coordinate.index()]),
-                )
-        };
-        let mut first = None;
-        let mut scale = 1.0_f64;
-        for value in values() {
-            value.is_finite().then_some(()).ok_or(())?;
-            if first.is_none() {
-                first = Some(value);
-            }
-            scale = scale.max(value.abs());
-        }
-        let Some(first) = first else {
-            return Ok(None);
-        };
-        values()
-            .all(|value| (value - first).abs() <= EPS_SECTION_COORDINATE * scale)
-            .then_some(Some(first))
-            .ok_or(())
-    };
-    if let Some(segment) = unique_segment.filter(|_| !duplicate_segment) {
-        if let Some(fixed_coordinate) =
-            section_line_entity_fixed_coordinate_with_unique_rows(definition, segment.external_id)
-        {
-            let Ok(first_coordinate) = point_coordinate(first, fixed_coordinate) else {
-                return None;
-            };
-            let Ok(second_coordinate) = point_coordinate(second, fixed_coordinate) else {
-                return None;
-            };
-            if let (Some(first), Some(second)) = (first_coordinate, second_coordinate) {
-                let scale = first.abs().max(second.abs()).max(1.0);
-                if (first - second).abs() > EPS_SECTION_COORDINATE * scale {
-                    return None;
-                }
-            }
-            return Some(fixed_coordinate.other());
-        }
-    }
-    if duplicate_segment {
-        return None;
-    }
-    (|| {
-        let table = definition.segments.as_ref()?;
-        let has_unique_incident_entity = |point_id| {
-            table.rows.ordinary().any(|segment| {
-                segment.point_ids().contains(&point_id)
-                    && table.rows.get(segment.external_id).is_some()
-            }) || table.rows.points().any(|segment| {
-                segment.point_id == point_id && table.rows.get(segment.external_id).is_some()
-            }) || table.rows.ordinary().any(|segment| {
-                matches!(
-                    segment.kind,
-                    crate::feature::definitions::FeatureSegmentKind::Arc(_)
-                ) && segment.center_id == Some(point_id)
-                    && table.rows.get(segment.external_id).is_some()
-            }) || table.rows.circles().any(|segment| {
-                segment.center_id == point_id && table.rows.get(segment.external_id).is_some()
-            }) || (matches!(point_id, 0 | 1)
-                && table
-                    .rows
-                    .centered_lines()
-                    .any(|segment| table.rows.get(segment.external_id).is_some()))
-                || table.rows.reference_lines().any(|segment| {
-                    segment.point_ids.contains(&Some(point_id))
-                        && table.rows.get(segment.external_id).is_some()
-                })
-                || table.rows.bounded_curves().any(|segment| {
-                    segment.point_ids.contains(&point_id)
-                        && table.rows.get(segment.external_id).is_some()
-                })
-        };
-        has_unique_incident_entity(first).then_some(())?;
-        has_unique_incident_entity(second).then_some(())?;
-        let equal_coordinate = |coordinate: SectionAxis| -> Option<bool> {
-            let first = point_coordinate(first, coordinate).ok().flatten()?;
-            let second = point_coordinate(second, coordinate).ok().flatten()?;
-            let scale = first.abs().max(second.abs()).max(1.0);
-            Some((first - second).abs() <= EPS_SECTION_COORDINATE * scale)
-        };
-        let equal_u = equal_coordinate(SectionAxis::U);
-        let equal_v = equal_coordinate(SectionAxis::V);
-        if equal_u == Some(true) && equal_v != Some(true) {
-            return Some(SectionAxis::V);
-        }
-        if equal_v == Some(true) && equal_u != Some(true) {
-            return Some(SectionAxis::U);
-        }
-        None
-    })()
-}
-
 pub(in crate::decode) fn resolved_section_points_from_coordinates(
     coordinates: &BTreeMap<u32, [Option<f64>; 2]>,
 ) -> BTreeMap<u32, [f64; 2]> {
@@ -839,20 +717,17 @@ pub(in crate::decode) fn resolved_section_points(
 mod tests {
     use crate::test_support::blank_definition;
     use crate::test_support::variable_row;
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::BTreeMap;
 
     use super::super::equations_scalar::resolved_section_scalar_values;
     use super::resolved_section_points;
-    use super::{
-        append_point_on_line_equations, section_linear_distance_coordinate, SectionAxis,
-        SectionCoordinateEquation,
-    };
+    use super::{append_point_on_line_equations, SectionAxis, SectionCoordinateEquation};
     use crate::feature::definitions::FeatureSolverTableHeader;
     use crate::feature::definitions::FeatureVariableTable;
     use crate::feature::definitions::{
-        FeatureCircleSegment, FeatureDefinition, FeatureDimension, FeatureDimensionTable,
-        FeaturePointSegment, FeatureRelation, FeatureRelationTable, FeatureSectionPoint,
-        FeatureSegment, FeatureSegmentKind, FeatureSegmentTable, FeatureSkamp, FeatureSkampItem,
+        FeatureDefinition, FeatureDimension, FeatureDimensionTable, FeaturePointSegment,
+        FeatureRelation, FeatureRelationTable, FeatureSectionPoint, FeatureSegment,
+        FeatureSegmentKind, FeatureSegmentTable, FeatureSkamp, FeatureSkampItem,
     };
 
     #[test]
@@ -1063,141 +938,6 @@ mod tests {
             ))
             .expect("test section solve")
             .contains_key(&2)
-        );
-    }
-
-    #[test]
-    fn incomplete_unique_spanning_line_selector_supplies_distance_axis() {
-        let mut definition = incomplete_segment_definition();
-        definition
-            .segments
-            .as_mut()
-            .expect("segments")
-            .rows
-            .edit_ordinary(|rows| rows[0].vertical_horizontal = Some(0));
-        let segments = definition
-            .segments
-            .as_ref()
-            .expect("segments")
-            .rows
-            .ordinary()
-            .collect::<Vec<_>>();
-        assert_eq!(
-            section_linear_distance_coordinate(
-                &definition,
-                &segments,
-                [1, 2],
-                &std::collections::BTreeMap::new(),
-                &[],
-                &std::collections::BTreeSet::new(),
-            ),
-            Some(crate::decode::sketch::axis::SectionAxis::V)
-        );
-
-        let mut duplicate = definition;
-        let duplicate_row = duplicate
-            .segments
-            .as_ref()
-            .expect("segments")
-            .rows
-            .ordinary()
-            .cloned()
-            .collect::<Vec<_>>()[0]
-            .clone();
-        duplicate.segments.as_mut().expect("segments").rows.insert(
-            crate::feature::segment_rows::SegmentRow::Ordinary(FeatureSegment {
-                offset: 2,
-                ..duplicate_row
-            }),
-        );
-        let duplicate_segments = duplicate
-            .segments
-            .as_ref()
-            .expect("segments")
-            .rows
-            .ordinary()
-            .collect::<Vec<_>>();
-        assert_eq!(
-            section_linear_distance_coordinate(
-                &duplicate,
-                &duplicate_segments,
-                [1, 2],
-                &std::collections::BTreeMap::new(),
-                &[],
-                &std::collections::BTreeSet::new(),
-            ),
-            None
-        );
-    }
-
-    #[test]
-    fn unique_arc_center_supplies_distance_axis() {
-        let mut definition = incomplete_segment_definition();
-        {
-            let table = definition.segments.as_mut().expect("segments");
-            let mut arc = table.rows.ordinary().cloned().collect::<Vec<_>>()[0].clone();
-            arc.kind = FeatureSegmentKind::Arc([10, 11]);
-            arc.center_id = Some(3);
-            arc.external_id = 7;
-            arc.vertical_horizontal = None;
-            let mut line = table.rows.ordinary().cloned().collect::<Vec<_>>()[0].clone();
-            line.kind = FeatureSegmentKind::Line([4, 5]);
-            line.center_id = None;
-            line.external_id = 8;
-            line.vertical_horizontal = None;
-            table.rows.edit_ordinary(|rows| *rows = vec![arc, line]);
-            table.rows.edit_circles(Vec::clear);
-            table.rows.edit_points(Vec::clear);
-            table.rows.edit_centered_lines(Vec::clear);
-            table.rows.edit_reference_lines(Vec::clear);
-            table.rows.edit_bounded_curves(Vec::clear);
-            table.rows.edit_conics(Vec::clear);
-            table.rows.edit_opaque(Vec::clear);
-        }
-        let table = definition.segments.as_ref().expect("segments");
-        let segments = table.rows.ordinary().collect::<Vec<_>>();
-        let coordinates =
-            BTreeMap::from([(3, [Some(1.0), Some(4.0)]), (4, [Some(1.0), Some(9.0)])]);
-
-        assert_eq!(
-            section_linear_distance_coordinate(
-                &definition,
-                &segments,
-                [3, 4],
-                &coordinates,
-                &[],
-                &BTreeSet::new(),
-            ),
-            Some(crate::decode::sketch::axis::SectionAxis::V)
-        );
-
-        let mut circle_definition = definition;
-        {
-            let table = circle_definition.segments.as_mut().expect("segments");
-            let line = table.rows.ordinary().cloned().collect::<Vec<_>>()[1].clone();
-            table.rows.edit_ordinary(|rows| *rows = vec![line]);
-            table.rows.edit_circles(|rows| {
-                *rows = vec![FeatureCircleSegment {
-                    construction: false,
-                    center_id: 3,
-                    radius_ref: 0,
-                    external_id: 9,
-                    offset: 2,
-                }];
-            });
-        }
-        let table = circle_definition.segments.as_ref().expect("segments");
-        let segments = table.rows.ordinary().collect::<Vec<_>>();
-        assert_eq!(
-            section_linear_distance_coordinate(
-                &circle_definition,
-                &segments,
-                [3, 4],
-                &coordinates,
-                &[],
-                &BTreeSet::new(),
-            ),
-            Some(crate::decode::sketch::axis::SectionAxis::V)
         );
     }
 

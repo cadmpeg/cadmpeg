@@ -13,9 +13,6 @@ use super::super::feature_history::dimensions::{
 };
 #[cfg(test)]
 use super::super::sketch::coordinates::resolved_section_coordinates;
-use super::super::sketch::coordinates::{
-    saved_section_coordinate_witnesses, section_linear_distance_coordinate,
-};
 use super::super::sketch::equations_coordinate::{
     approximately_equal, section_equation_function_six_distance_rows,
     section_equation_point_on_line_constraint_rows, section_equation_radius_dimensions,
@@ -1481,8 +1478,6 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
 
     let known_entities = section_entity_external_ids(definition);
     let ambiguous_point_ids = complete_ambiguous_point_ids(definition);
-    let saved_coordinate_witnesses =
-        saved_section_coordinate_witnesses(definition, &ambiguous_point_ids);
     let incidences = relation_incidences(definition);
     let mut constraints = Vec::new();
     for (relation_index, relation) in relations.rows.iter().enumerate() {
@@ -1648,14 +1643,11 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
                     if let Some(vectors) = relation.operand_vectors {
                         if section_linear_distance_vectors(vectors) {
                             if let [Some(first_id), Some(second_id), _, _] = vectors[0] {
-                                let coordinate = section_linear_distance_coordinate(
-                                    definition,
-                                    &segments,
-                                    [first_id, second_id],
-                                    resolved_coordinates,
-                                    &saved_coordinate_witnesses,
-                                    &ambiguous_point_ids,
-                                );
+                                let coordinate = section_difference_axis(vectors[1]).filter(|_| {
+                                    ![first_id, second_id]
+                                        .iter()
+                                        .any(|point| ambiguous_point_ids.contains(point))
+                                });
                                 let measured = cadmpeg_core::decode::exactly_one(
                                     segments.iter().filter(|segment| {
                                         segment.point_ids() == [first_id, second_id]
@@ -1854,12 +1846,20 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
     Ok(constraints)
 }
 
+/// The axis on which a type-zero relation states the difference of two points.
+pub(in super::super) fn section_difference_axis(
+    selectors: [Option<u32>; 4],
+) -> Option<SectionAxis> {
+    match selectors {
+        [Some(0), Some(0), Some(0), Some(0)] => Some(SectionAxis::U),
+        [Some(1), Some(1), Some(0), Some(1)] => Some(SectionAxis::V),
+        _ => None,
+    }
+}
+
 pub(in super::super) fn section_linear_distance_vectors(vectors: [[Option<u32>; 4]; 3]) -> bool {
     vectors[0][2..] == [None, Some(1)]
-        && matches!(
-            vectors[1],
-            [Some(0), Some(0), Some(0), Some(0)] | [Some(1), Some(1), Some(0), Some(1)]
-        )
+        && section_difference_axis(vectors[1]).is_some()
         && vectors[2] == [Some(15), Some(16), Some(15), Some(1)]
 }
 
