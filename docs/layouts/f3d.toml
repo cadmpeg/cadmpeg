@@ -23455,7 +23455,7 @@ kind = "byte"
 section = "3.1"
 anchor = "A standard-prefix Thread scope with the construction marker `01 01 00 00 00` is a third wire form"
 size = 42
-note = "Offsets are relative to the first byte after the third LP-UTF16 string. This tail keeps the standard one-group reference table, the compact scalar lanes, and the counted face-group trailer."
+note = "Offsets are relative to the first byte after the third LP-UTF16 string. This tail keeps the standard reference table, the compact scalar lanes, and the counted face-group trailer."
 
 [[record.field]]
 name = "construction_marker"
