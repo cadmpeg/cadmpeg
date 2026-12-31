@@ -28,7 +28,7 @@ fn measured(length: f64) -> Extrude {
         extent: Some(ExtrudeExtent::OneSided(depth(length))),
         measured_from_section: false,
         effect: Effect::Join,
-        solid: Some(true),
+        solid: Some(cadmpeg_ir::design::options::BodyForm::Solid),
     }
 }
 

@@ -21,7 +21,7 @@ NAME = "loss-codes"
 ORDER = 85
 
 LOSS = re.compile(r"^crates/[^/]+/src/loss\.rs$")
-VARIANT = re.compile(r"^\s{4}([A-Z][A-Za-z0-9]+)\s*(?:[,({]|$)")
+VARIANT = re.compile(r"^\s{4}([A-Z][A-Za-z0-9]+)\s*(?:[,({]|=>|$)")
 TEST_ATTRIBUTE = re.compile(r"#\[\s*(?:cfg\s*\(\s*test\s*\)|test)\s*\]")
 ATTRIBUTE = re.compile(r"\s*#\[[^\]]*\]")
 RAW_STRING = re.compile(r'b?r(#*)"')
@@ -128,7 +128,8 @@ def added_variants(context, path: str) -> list[str]:
 
 def names_of(source: str, variant: str) -> list[str]:
     """The variant, and the end of the string literal that states its code."""
-    arm = re.search(rf'::{variant}\b[^"=]*=>\s*\{{?\s*"([^"]+")', source)
+    arm = re.search(
+        rf'(?:::|^\s{{4}}){variant}\b[^"=]*=>\s*[{{(]?\s*"([^"]+")', source, re.M)
     return [variant, arm.group(1)] if arm else [variant]
 
 

@@ -29,7 +29,7 @@ fn surface_offsets(
     tokens: &[PayloadIndexToken; 14],
 ) -> Option<[u64; 14]> {
     let mut at = origin.checked_add(5)?;
-    let trailing = origin.checked_add(cadmpeg_core::decode::u64_from_index(trailing_start))?;
+    let trailing = super::checked_relocate(origin, trailing_start)?;
     let mut offsets = [0_u64; 14];
     for (slot, (dst, token)) in offsets.iter_mut().zip(tokens.iter()).enumerate() {
         if slot == 3 {
@@ -38,7 +38,7 @@ fn surface_offsets(
             at = trailing;
         }
         *dst = at;
-        at = at.checked_add(cadmpeg_core::decode::u64_from_index(token.raw().len()))?;
+        at = super::checked_relocate(at, token.raw().len())?;
     }
     Some(offsets)
 }
@@ -51,21 +51,21 @@ fn thru_curve_offsets(origin: u64, tokens: &[PayloadIndexToken; 9]) -> Option<[u
             at = at.checked_add(11)?;
         }
         *dst = at;
-        at = at.checked_add(cadmpeg_core::decode::u64_from_index(token.raw().len()))?;
+        at = super::checked_relocate(at, token.raw().len())?;
     }
     Some(offsets)
 }
 
 impl SurfaceFeaturePayloadReferenceField {
     pub(crate) fn relocate(mut self, base: u64) -> Option<Self> {
-        let origin = relocate_token_field(self.origin, base, 17, &self.tokens[..11])?;
-        let trailing =
-            origin.checked_add(cadmpeg_core::decode::u64_from_index(self.trailing_start))?;
+        let origin =
+            relocate_token_field(self.origin, base, 17, self.tokens[..11].iter().map(Some))?;
+        let trailing = super::checked_relocate(origin, self.trailing_start)?;
         relocate_token_field(
             trailing,
             0,
             cadmpeg_core::decode::u64_from_index(TRAILING_SUFFIX.len()),
-            &self.tokens[11..],
+            self.tokens[11..].iter().map(Some),
         )?;
         self.offsets = surface_offsets(origin, self.trailing_start, &self.tokens)?;
         self.origin = origin;
@@ -103,7 +103,7 @@ impl ThruCurvePayloadReferenceField {
         .sum()
     }
     pub(crate) fn relocate(mut self, base: u64) -> Option<Self> {
-        let origin = relocate_token_field(self.origin, base, 23, &self.tokens)?;
+        let origin = relocate_token_field(self.origin, base, 23, self.tokens.iter().map(Some))?;
         self.offsets = thru_curve_offsets(origin, &self.tokens)?;
         self.origin = origin;
         Some(self)

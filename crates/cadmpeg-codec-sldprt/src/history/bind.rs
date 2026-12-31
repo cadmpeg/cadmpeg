@@ -113,12 +113,9 @@ fn parents<'a>(child: &'a str, histories: &'a [FeatureHistory]) -> impl Iterator
     let source = own.find(|feature| feature.id == child);
     let source = source.and_then(crate::records::Feature::source_value);
     let holding = features.filter(move |feature| {
-        let children = feature.properties.get("DissectableChildren");
-        let mut children = children
-            .into_iter()
-            .flat_map(|children| children.split(','));
+        let mut children = feature.dissectable_children().into_iter().flatten();
         source.is_some_and(|source| {
-            children.any(|child| child.trim().parse().is_ok_and(|child: u32| source == child))
+            children.any(|child| child.parse().is_ok_and(|child: u32| source == child))
         })
     });
     holding.map(|feature| feature.id.as_str())

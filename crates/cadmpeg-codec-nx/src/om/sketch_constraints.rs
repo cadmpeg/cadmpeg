@@ -300,53 +300,60 @@ fn ref_line_axis(
     }
 }
 
-fn parse_entity_refs(bytes: &[u8], self_idx: usize) -> Option<Vec<usize>> {
-    if let Some(ep) = find_bytes(bytes, &ENT_LIST_MARKER) {
-        let mut at = ep.checked_add(ENT_LIST_MARKER.len())?;
-        let count = read_list_len(bytes, &mut at)?;
-        let mut refs = Vec::with_capacity(count);
-        for _ in 0..count {
-            match read_model_ref(bytes, &mut at, self_idx)? {
-                ModelRef::Index(idx) => refs.push(idx),
-                ModelRef::Null => return None,
-            }
-        }
-        return Some(refs);
-    }
-    if let Some(ep) = find_bytes(bytes, &ENT_ONE_MARKER) {
-        let mut at = ep.checked_add(ENT_ONE_MARKER.len())?;
-        return match read_model_ref(bytes, &mut at, self_idx)? {
-            ModelRef::Index(idx) => Some(vec![idx]),
-            ModelRef::Null => None,
-        };
-    }
-    None
+enum EntityRefs {
+    Named(Vec<usize>),
+    WithNull,
+    Absent,
 }
 
-fn skip_entity_refs_at(bytes: &[u8], at: &mut usize, self_idx: usize) -> Option<()> {
-    if let Some(rest) = bytes.get(*at..) {
-        if rest.starts_with(&ENT_LIST_MARKER) {
-            let mut cur = at.checked_add(ENT_LIST_MARKER.len())?;
-            let count = read_list_len(bytes, &mut cur)?;
-            for _ in 0..count {
-                read_model_ref(bytes, &mut cur, self_idx)?;
-            }
-            *at = cur;
-        } else if rest.starts_with(&ENT_ONE_MARKER) {
-            let mut cur = at.checked_add(ENT_ONE_MARKER.len())?;
-            read_model_ref(bytes, &mut cur, self_idx)?;
-            *at = cur;
+/// Reads the entity refs that start at `at` and moves `at` past them.
+fn read_entity_refs_at(bytes: &[u8], at: &mut usize, self_idx: usize) -> Option<EntityRefs> {
+    let rest = bytes.get(*at..)?;
+    let mut cur;
+    let count;
+    if rest.starts_with(&ENT_LIST_MARKER) {
+        cur = at.checked_add(ENT_LIST_MARKER.len())?;
+        count = read_list_len(bytes, &mut cur)?;
+    } else if rest.starts_with(&ENT_ONE_MARKER) {
+        cur = at.checked_add(ENT_ONE_MARKER.len())?;
+        count = 1;
+    } else {
+        return Some(EntityRefs::Absent);
+    }
+    let mut refs = Vec::with_capacity(count);
+    let mut with_null = false;
+    for _ in 0..count {
+        match read_model_ref(bytes, &mut cur, self_idx)? {
+            ModelRef::Index(idx) => refs.push(idx),
+            ModelRef::Null => with_null = true,
         }
     }
-    Some(())
+    *at = cur;
+    Some(if with_null {
+        EntityRefs::WithNull
+    } else {
+        EntityRefs::Named(refs)
+    })
 }
 
-fn parse_version_tail(bytes: &[u8], self_idx: usize) -> Option<(bool, Option<usize>, &[u8])> {
+struct ConstraintHead<'a> {
+    /// `None` when the record states no entity refs, or one that names no object.
+    refs: Option<Vec<usize>>,
+    is_dim: bool,
+    dim_ref_idx: Option<usize>,
+    after: &'a [u8],
+}
+
+fn parse_constraint_head(bytes: &[u8], self_idx: usize) -> Option<ConstraintHead<'_>> {
     let op = find_bytes(bytes, &OWNER_MARKER)?;
     let mut at = op.checked_add(OWNER_MARKER.len())?;
     let _owner = read_model_ref(bytes, &mut at, self_idx)?;
-    // Some versions place the entity-ref lane immediately after the owner ref.
-    skip_entity_refs_at(bytes, &mut at, self_idx)?;
+    // Entity refs sit either immediately after the owner ref or before OWNER_MARKER.
+    let refs = match read_entity_refs_at(bytes, &mut at, self_idx)? {
+        EntityRefs::Named(refs) => Some(refs),
+        EntityRefs::WithNull => None,
+        EntityRefs::Absent => leading_entity_refs(bytes.get(..op)?, self_idx),
+    };
     let (is_dim, dim_ref_idx) = if bytes.get(at..)?.starts_with(&DIM_REF_MARKER) {
         at = at.checked_add(DIM_REF_MARKER.len())?;
         let dim_ref = match read_model_ref(bytes, &mut at, self_idx)? {
@@ -371,7 +378,21 @@ fn parse_version_tail(bytes: &[u8], self_idx: usize) -> Option<(bool, Option<usi
         return None;
     }
     let after = bytes.get(at.checked_add(ver_offset)?.checked_add(1)?..)?;
-    Some((is_dim, dim_ref_idx, after))
+    Some(ConstraintHead {
+        refs,
+        is_dim,
+        dim_ref_idx,
+        after,
+    })
+}
+
+fn leading_entity_refs(before_owner: &[u8], self_idx: usize) -> Option<Vec<usize>> {
+    let mut at = find_bytes(before_owner, &ENT_LIST_MARKER)
+        .or_else(|| find_bytes(before_owner, &ENT_ONE_MARKER))?;
+    match read_entity_refs_at(before_owner, &mut at, self_idx)? {
+        EntityRefs::Named(refs) => Some(refs),
+        EntityRefs::WithNull | EntityRefs::Absent => None,
+    }
 }
 
 fn parse_geo_code(after: &[u8]) -> Option<(u8, u8)> {
@@ -1263,7 +1284,13 @@ fn is_empty_fixed_record(bytes: &[u8], self_idx: usize) -> bool {
     {
         return false;
     }
-    let Some((false, None, after)) = parse_version_tail(bytes, self_idx) else {
+    let Some(ConstraintHead {
+        is_dim: false,
+        dim_ref_idx: None,
+        after,
+        ..
+    }) = parse_constraint_head(bytes, self_idx)
+    else {
         return false;
     };
     parse_geo_code(after) == Some((0x13, 0x01))
@@ -1335,10 +1362,13 @@ pub(super) fn parse_sketch_constraints(
             inc(&mut parsed.unread_count);
             continue;
         };
-        if let (Some(refs), Some((is_dim, dim_ref_idx, after))) = (
-            parse_entity_refs(bytes, target),
-            parse_version_tail(bytes, target),
-        ) {
+        if let Some(ConstraintHead {
+            refs: Some(refs),
+            is_dim,
+            dim_ref_idx,
+            after,
+        }) = parse_constraint_head(bytes, target)
+        {
             if !is_dim {
                 if let Some(code @ (0x0a | 0x07, 0x01)) = parse_geo_code(after) {
                     if let [curve_idx, vertex_idx] = refs.as_slice() {

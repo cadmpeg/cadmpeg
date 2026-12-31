@@ -963,11 +963,11 @@ impl Plan {
 }
 
 fn forced_generic(joint: &Joint) -> bool {
-    matches!(
-        joint.native_options.get("usd:jointType"),
-        Some(cadmpeg_ir::design::options::NativeOption::Text(Dimension::Literal(name)))
-            if name.as_str() == "PhysicsJoint"
-    )
+    joint
+        .native_options
+        .get("usd:jointType")
+        .and_then(cadmpeg_ir::design::options::NativeOption::literal_text)
+        == Some("PhysicsJoint")
 }
 
 fn joint_type(joint: &Joint) -> Option<&'static str> {
@@ -1103,7 +1103,7 @@ fn finite_floats<const N: usize>(values: [f64; N]) -> Option<String> {
         .then(|| floats(&values.map(normalize_zero)))
 }
 
-impl Writer<'_, '_> {
+impl Writer<'_> {
     fn emit_joint_float(&mut self, line_prefix: &str, value: f64) {
         match finite_float(value) {
             Some(text) => self.out.line(&format!("{line_prefix}{text}")),

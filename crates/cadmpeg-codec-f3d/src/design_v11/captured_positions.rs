@@ -85,7 +85,7 @@ pub(super) fn state(
                         feature.id,
                         captured.omitted(&stated)
                     ))
-                    .about(&feature.id),
+                    .with_entity(feature.id.as_str()),
             );
         }
         if let FeatureOperation::Native { native_options, .. }

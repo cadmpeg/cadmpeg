@@ -2649,7 +2649,7 @@ Then come edge and face objects (`moCompEdge_c`, `moCompFace_c`), an edge preced
 
 In files of `swVersion` 6000 to 9000, the `moCompEdge_c` of each of the *K* entries is followed by 58 zero bytes in place of its 62-byte tail, and the second u32 of an entry, its flag, is `0` or `1`. The end block of files of `swVersion` 7000 to 9000 is 35 bytes: u32 `6`, u16 `0`, five little-endian u32 (the first `0x5230`), five zero bytes, a byte `0` or `1` and three zero bytes; the third to fifth u32 are `0x5b2d`, `0x58b7` and `0x59d1`. An object, or zero bytes up to the end of the stream, follows the end block. In files of `swVersion` 6000 the end block is its first 26 bytes, and the next object follows them. A file of `swVersion` 5000 can write the same 58 zero bytes and the same 26 bytes; the next entry or the end block after the 58 bytes shows this form. Below `swVersion` 6000 a fillet can write, in place of its end block, five zero bytes, a little-endian u32 twice and twenty-nine zero bytes before the next object ([fillet_zero_block_before_6000](../layouts/sldprt.md#fillet_zero_block_before_6000)); the two u32 are equal and at most `0xffff`, and what they count is open item EV-12. The decoder states the u32 it reads at that end in the loss of the end. Up to 64 zero bytes can stand before the 26-byte head of a fillet's end block, and the next object, or the zero bytes that end the stream, follows the head. In files of `swVersion` 16000 and later, a fillet that ends its stream can write 22 zero bytes, the last bytes of the stream, in place of its end block. The meaning of the end block's u32 values is open item EV-12.
 
-A `moShell_c` feature (parts of `swVersion` 10000) writes a feature and 58 bytes, and then a `moPMarkRecord_c` in its id-range form. The record there has no hop count, no reference count and no six zero bytes after its 30 zero bytes: its `suObList` of the faces follows them at once (open item EV-53). Then come a block of selection data and the thickness, a `moLengthParameter_c` written in place after a u32 `1` and shown as a feature dimension. After the thickness come an object reference, further selection data, a second placement block, zero bytes, a second `suObList` and u16 `0`. The second placement block has a long form and a short form. Both start with four `CString` values. The long form stores 234 or 262 native bytes, a `CString`, 40 native bytes and a `CString`. The short form stores a native byte block, two `CString` values, 12 native bytes and a `CString`. The string boundaries select the short form. The decoder frames the selection data by the thickness, the first named object behind the record, and by the second placement block, the first `CString` behind the thickness (open item EV-53). A shell can also write its face list after its mark record; the objects of the block, the thickness dimension among them, then follow in turn, up to the next named object.
+A `moShell_c` feature (parts of `swVersion` 10000) writes a feature and 58 bytes, and then a `moPMarkRecord_c` in its id-range form. The record there has no hop count, no reference count and no six zero bytes after its 30 zero bytes: its `suObList` of the faces follows them at once (open item EV-53). Then come a block of selection data and the thickness, a `moLengthParameter_c` written in place after a u32 `1` and shown as a feature dimension. After the thickness come an object reference, further selection data, a second placement block, zero bytes, a second `suObList` and u16 `0`. The second placement block has a long form and a short form. Both start with four `CString` values. The long form stores 234 or 262 native bytes, a `CString`, 40 native bytes and a `CString`. The short form stores a native byte block, two `CString` values, 12 native bytes and a `CString`. The string boundaries select the short form. The decoder frames the selection data by the thickness, the first named object behind the record, and by the second placement block, the first `CString` behind the thickness (open item EV-53). The decoder takes the framed bytes to state no further thickness and reports that assumption. A shell can also write its face list after its mark record; the objects of the block, the thickness dimension among them, then follow in turn, up to the next named object.
 
 The decoder first removes the edge vectors of a blend whose first two references bound an edge on a face of the blend: these are result references (§2). Then, when the blend holds an operand vector outside its `moPMarkRecord_c` records, the edge references inside the records are the records' own references. They can name edges that the blend does not select, and they are not operands of the blend. The edges that a fillet then blends are the `moCompEdge_c` objects of its first `suObList` and of its `edgeRadiusObject_c` objects, which lie outside the records; a chamfer's edge list lies after its record in the same way. When every remaining edge vector of a fillet or chamfer lies inside its mark records, the edge references of the records are the edges that the feature blends. The `moCompEdge_c` objects of a chamfer's edge list can hold no edge vector. The edge of the chamfer's end block then holds the one edge vector outside its mark records, and that vector repeats an edge reference of the records. The mark records of a chamfer can hold the same edge references more than once. The edge references of the mark records of a chamfer name every edge that the chamfer blends and can name further edges of its input state that it does not blend. No field of the record tells those references apart (open item DI-132). When the one edge vector of a chamfer outside its mark records repeats an edge reference of the records, and the references of the records name two or more edges by their hops and their paths, the decoder takes the edge references of the records, each edge once, as the edges that the chamfer blends and charges `feature.chamfer-record-edges-assumed` for the references it cannot tell apart. When a fillet of `swVersion` 6000 to 9000 is read through its end after one or more radius entries, or through its short end block, and the archive walk stops inside a later `Chamfer_c`, that chamfer's read is unconfirmed. Its `moPMarkRecord_c` remains a mark of the rollback position, and the edge vectors the lane holds for the chamfer stay operands. The decoder charges `feature.chamfer-stopped-operands-kept` because the walk stopped inside the chamfer.
 
@@ -2862,7 +2862,7 @@ A `moSurfExtTrimmedEdgeIdRep_c` is an identity hop. A `moExtensionSurfIdRep_c` i
 
 A fill surface's `moCurveContact_c` writes a little-endian u16 count and that many `moCurveContactData_c` objects, (a contact can instead write, after its curve reference, values with f64 `1` in their first 32 bytes up to the next object, at most 128 bytes, with no eight `ff` bytes before the byte after that f64) each an object pointer to its curve reference (a `moGeneralCurveRef_w`), a byte, two i32 `-1`, eight zero bytes and a little-endian u32. A curve reference on an edge can be followed, before the byte, by zero bytes and f64 `1`. A line reference (`moLineRef_w`) is followed by zero bytes and its axis tail; such a contact can end with the byte, an optional zero byte and a little-endian u32 before the next object.
 
-A `moCompMultiEdge_c` writes a `moUnitComponent_c`, a little-endian u32 count and that many `moCompEdge_c` objects. An empty `moOrderedFaceArray_c` writes u32 `0` and eighteen zero bytes. A `moCenterEdgeRefPointData_c` writes the edge's circle reference (a `moCircleRef_w`) and u32 `0`. A `moPlanarFaceGeom_c` writes a point and its normal as six f64; two such objects can stand one after the other. A reference point's type is followed by six zero bytes, in place of ten, when its data object comes next.
+A `moCompMultiEdge_c` writes a `moUnitComponent_c`, a little-endian u32 count and that many `moCompEdge_c` objects. A `moCompEntGroup_c` writes a `moUnitComponent_c`, a little-endian u32, a little-endian u16 count and that many component objects or `*Ref_w` objects. Where another member follows a `moCompMultiEdge_c` of the group, 142 bytes stand between them: 66 zero bytes, the five bytes `02 00 00 00 02` and 71 zero bytes. An empty `moOrderedFaceArray_c` writes u32 `0` and eighteen zero bytes. A `moCenterEdgeRefPointData_c` writes the edge's circle reference (a `moCircleRef_w`) and u32 `0`. A `moPlanarFaceGeom_c` writes a point and its normal as six f64; two such objects can stand one after the other. A reference point's type is followed by six zero bytes, in place of ten, when its data object comes next.
 
 A `moPntSurfRefPlnData_c` has the fields of a plane's data up to its box, then the u32 type, zero bytes, a `moSingleFaceRef_w` with its selection tail and the point reference. A bounding box's 18-byte tail ends with a little-endian u16 count of the bodies that follow. A `moCompRefCurve_c` has the layout of `moCompRefAxis_c`; its geometry can run up to 400 bytes. After a handle block with three i32 `-12345` and i32 `-1`, it can instead write eight zero bytes, f64 `1`, a flag byte and eight `ff` bytes; its owner's values follow. A curve contact's value block can hold its f64 `1` up to 40 bytes from its start.
 
@@ -2965,21 +2965,32 @@ first name marker that holds their object identifier. Only a
 between the profile and the flange. A base flange with a
 `moTemplateSheetMetal_c` object before it, after its profile, starts the sheet
 and uses the thickness of that template. A base flange with no such object
-follows a flange that started the sheet. A `moSheetMetal_c` after a template
+follows a flange that started the sheet. It adds a flat wall of the same
+thickness to the existing sheet, so the decoder states it as a `Wall` with the
+one sheet-metal rule of the design and charges
+`design.sheet-wall-attachment-assumed`. Where the decoder cannot
+compare a curve of the sketch with the stored profile loops, for its kind or
+for its unknown position, the wall picks the whole sketch with
+`design.sheet-wall-profile-unchecked`. A `moSheetMetal_c` after a template
 can hold `D7`, a thickness. Where its Keywords record lists `D7`, the body's
 sheet has the thickness of the `D7` scalar in metres, which can differ from the
 thickness of the template's cells. Where its Keywords record lists no `D7`, the
-`D7` scalar is not the sheet's thickness. The stream does not tie a
-`moSheetMetal_c` to the base flange that starts its body (open item DR-1261),
-so the decoder keeps every base flange of the template of its source kind with
-`design.sheet-wall-unread` where one `moSheetMetal_c` that is not suppressed
-lists `D7` with a scalar other than the template's thickness. A template or a
+`D7` scalar is not the sheet's thickness. Where one feature of the history
+makes a sheet (a base flange that is not attached to an existing sheet, or a
+conversion of a solid; a suppressed feature makes none) and one
+`moSheetMetal_c` lists `D7`, the sheet is the body of that feature, and the
+wall has the thickness `D7`. In other parts, the stream does not tie a `moSheetMetal_c` to the base
+flange that starts its body (open item DR-1261), so the decoder keeps every
+base flange of the template of its source kind with `design.sheet-wall-unread`
+where one `moSheetMetal_c` that is not suppressed lists `D7` with a scalar
+other than the template's thickness. A template or a
 body whose value is not read marks nothing.
 
 The closing block of a base flange tail is 55 bytes: four little-endian u32
 words, five zero bytes, an f64, a u16 `0`, an f64 and sixteen zero bytes. The
 first two words are flags with the value `0` or `1`. The other two words are
-`1`. The closing block is the last block of the object. The second flag selects
+`1`, or the last word is `0x101`: its second byte is a flag of open role
+(open item EV-23). The closing block is the last block of the object. The second flag selects
 the side of a one-sided thickness against the oriented normal of the profile:
 `1` places the thickness along the normal and `0` places it against the normal.
 Where the second flag is `1`, the first flag is `0` or `1`, and one
@@ -2990,8 +3001,11 @@ different sides for one flange, the flange has no side and keeps the profile and
 the template on which the streams agree.
 The decoder types a flange of the pair `1`, `1` from its second flag alone and
 charges the loss `design.sheet-wall-first-flag-unread` for it, because the
-first flag, which a flange of two thicknesses may set, is unread; the pairs
-`0`, `1` and `0`, `0` carry no such loss.
+first flag, which a flange of two thicknesses may set, is unread. A flange
+whose last word is `0x101` has the same loss. The pairs `0`, `1` and `0`, `0`
+with a last word `1` carry no such loss. A base flange of an open profile has
+no closing block of this form: it states a depth `D2`, and a second depth `D3`,
+and stays native with `design.sheet-wall-unread` (open item EV-23).
 
 A Convert to Sheet Metal (`moSolidToSheetMetal_c`) writes its bend features
 (`moOneBend_c`) after it, and its parameters in a `moCompSheetmetalFeat_c`

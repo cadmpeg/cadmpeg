@@ -155,7 +155,7 @@ impl SetRule {
     }
 }
 
-fn disputed(group: &str, reason: &str) -> LossNote {
+pub(crate) fn disputed(group: &str, reason: &str) -> LossNote {
     F3dLossCode::FeatureExtrudeProfileFaceSetDisputed
         .note(format!(
             "Extrude profile group {group} stays native: {reason}."

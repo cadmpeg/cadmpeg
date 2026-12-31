@@ -17,6 +17,7 @@ use cadmpeg_ir::codec_name;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::parameter::{DeviationPair, Deviations, Tolerance};
+use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::ids::{FaceId, PmiId};
 use cadmpeg_ir::pmi::modifiers::{DatumModifier, DefinedAreaUnit, ToleranceModifier};
 use cadmpeg_ir::pmi::zones::{ToleranceZone, ToleranceZoneForm};
@@ -32,23 +33,23 @@ use cadmpeg_ir::topology::{Body, Edge, Face, Vertex};
 
 use crate::brep::site::{Sequences, StreamSequences};
 use crate::container::ContainerScan;
-use crate::framed_string::{text_at, text_range};
+use crate::framed_string::text_at;
 use crate::records::FeatureHistory;
 use crate::sole::{sole, unanimous_by};
+use cadmpeg_core::mfc_string::text_range;
 
 const EPS_SWIFT_RENDERED_NOMINAL_E7: f64 = 1.0e-7;
-const EPS_SWIFT_RENDERED_NOMINAL_E6: f64 = 1.0e-6;
 const EPS_SWIFT_APPROXIMATELY_EQUAL_E9: f64 = 1.0e-9;
 const SWIFT_RENDERED_LENGTH_SCALES_MM: &[f64] = &[
     EPS_SWIFT_RENDERED_NOMINAL_E7,
-    EPS_SWIFT_RENDERED_NOMINAL_E6,
-    1.0e-3,
+    UnitSymbol::Nm.canonical().0,
+    UnitSymbol::Um.canonical().0,
     0.0254,
-    1.0,
-    10.0,
-    25.4,
-    304.8,
-    1000.0,
+    UnitSymbol::Mm.canonical().0,
+    UnitSymbol::Cm.canonical().0,
+    UnitSymbol::In.canonical().0,
+    UnitSymbol::Ft.canonical().0,
+    UnitSymbol::M.canonical().0,
 ];
 
 const ROOT_CLASS: &str = "PrizMetrik.GdtAnalysisSupport.GdtPart";
@@ -2687,7 +2688,7 @@ fn rendered_nominal(
 fn rendered_projections(payload: &[u8]) -> (Vec<RenderedDimension>, Vec<SphericalDiameterDisplay>) {
     let mut dimensions = Vec::new();
     let mut spherical_diameters = Vec::new();
-    for offset in memchr::memmem::find_iter(payload, &crate::framed_string::MARKER) {
+    for offset in memchr::memmem::find_iter(payload, &cadmpeg_core::mfc_string::MARKER) {
         if text_range(payload, offset).is_none_or(|text| text.len() < 2) {
             continue;
         }
@@ -2717,8 +2718,8 @@ fn history_spherical_diameter_displays(
 }
 
 fn spherical_diameter_display_literals(text: &str) -> Vec<SphericalDiameterDisplay> {
-    use crate::history::literals::Mark;
-    Mark::marked_decimals(text, &[Mark::SphericalDiameter], false)
+    use crate::equation::Mark;
+    crate::history::literals::marked_decimals(text, &[Mark::SphericalDiameter], false)
         .map(|(_, token_start, parsed)| {
             let (value, decimal_places) =
                 parsed.map_or((None, None), |(value, places)| (Some(value), Some(places)));
@@ -2760,8 +2761,8 @@ fn display_value_normalizes_to(
 }
 
 fn rendered_dimension_literals(text: &str) -> Vec<RenderedDimension> {
-    use crate::history::literals::Mark;
-    Mark::marked_decimals(text, &[Mark::Diameter, Mark::Depth], true)
+    use crate::equation::Mark;
+    crate::history::literals::marked_decimals(text, &[Mark::Diameter, Mark::Depth], true)
         .filter_map(|(mark, _, parsed)| {
             let (value, decimal_places) = parsed?;
             let kind = match mark {

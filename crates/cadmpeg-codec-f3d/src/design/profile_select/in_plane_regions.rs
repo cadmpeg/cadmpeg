@@ -315,7 +315,7 @@ impl<'a> InPlaneSketch<'a> {
         losses.extend(notes);
         losses.push(F3dLossCode::FeatureSpatialProfileTransitionAssumed.note(format!(
             "Feature {feature} selects regions between the curves of a spatial Sketch that lie on the Sketch plane; its stored selection names pieces of these curves, and no curve off the plane is read as a boundary (DR-780)."
-        )));
+        )).with_entity(feature.as_str()));
         resolution.profile_work.count_notes_of(&work);
         extrusion.profile = profile;
         extrusion.inferred = true;

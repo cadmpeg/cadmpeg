@@ -4,8 +4,6 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::f64::consts::PI;
-
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
@@ -178,7 +176,10 @@ impl StructureConverter<'_, '_> {
                     }
                 }
                 ("SnapAngle", AttrValue::Float64(deg)) => {
-                    match AttributeValue::quantity(deg * (PI / 180.0), Quantity::ANGLE) {
+                    match AttributeValue::quantity(
+                        deg * cadmpeg_ir::design::units::UnitSymbol::Deg.canonical().0,
+                        Quantity::ANGLE,
+                    ) {
                         Some(v) => vec![Some(v)],
                         None => {
                             bump(&mut self.nonfinite_attr_count);

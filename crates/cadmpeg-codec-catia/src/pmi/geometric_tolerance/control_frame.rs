@@ -21,7 +21,7 @@ const LEADER: &str = "DrwLeader";
 /// The tail symbol of a leader that applies the tolerance all around.
 const ALL_AROUND_TAIL: i32 = 1;
 /// The millimetres in each unit that a drawing displays.
-const SCALES: [f64; 2] = [1.0, 25.4];
+const SCALES: [f64; 2] = [1.0, cadmpeg_ir::design::units::UnitSymbol::In.canonical().0];
 const SEPARATE_REQUIREMENT: &str = "SEP REQT";
 
 /// One run of a formatted text.

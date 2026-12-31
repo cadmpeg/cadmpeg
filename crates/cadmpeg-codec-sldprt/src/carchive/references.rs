@@ -317,4 +317,37 @@ mod tests {
         }
         assert_eq!(read_bead(1, super::EDGE_TAIL - 4), [(0, None)]);
     }
+
+    #[test]
+    fn a_member_of_a_group_follows_the_tail_of_a_multiple_edge() {
+        let read = |zeros: usize| {
+            let mut bytes = vec![1, 0];
+            for class in ["moGeneralCurveRef_w", "moCompEntGroup_c"] {
+                bytes.extend(declaration(class));
+            }
+            bytes.extend(unit(&declaration("moUnitComponent_c")));
+            bytes.extend([0, 0, 0, 0, 2, 0]);
+            // Each declared class and its object take two indices, from zero.
+            let [reference, component] = [0x8000_u16, 0x8004].map(|tag| tag.to_le_bytes().to_vec());
+            bytes.extend(declaration("moCompMultiEdge_c"));
+            bytes.extend(unit(&component));
+            bytes.extend([0; 4]);
+            bytes.extend([0; 66]);
+            bytes.extend([2, 0, 0, 0, 2]);
+            bytes.extend(vec![0; zeros]);
+            bytes.extend(curve([
+                reference,
+                declaration("moCompProfile_c"),
+                component,
+            ]));
+            bytes.extend(declaration("moCompEdge_c"));
+            walked(&bytes)
+        };
+        let group = |members| ReferenceList {
+            at: 2,
+            items: Some(vec![Some(WalkedEntity::Group(members))]),
+        };
+        assert_eq!(read(71), [group(vec![WalkedEntity::Curve(7)])]);
+        assert_ne!(read(70), [group(vec![WalkedEntity::Curve(7)])]);
+    }
 }

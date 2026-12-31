@@ -88,9 +88,10 @@ fn nominal(designation: &str) -> Option<Nominal> {
     } else {
         positive_decimal(size)?
     };
+    let mm_per_in = cadmpeg_ir::design::units::UnitSymbol::In.canonical().0;
     Some(Nominal {
-        diameter: PositiveLength::new(inches * 25.4)?,
-        pitch: PositiveLength::new(25.4 / f64::from(threads))?,
+        diameter: PositiveLength::new(inches * mm_per_in)?,
+        pitch: PositiveLength::new(mm_per_in / f64::from(threads))?,
     })
 }
 
