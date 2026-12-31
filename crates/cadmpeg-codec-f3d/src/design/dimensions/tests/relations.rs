@@ -1123,6 +1123,7 @@ fn single_curve_annotation_projects_parameterized_offset() {
     draft.annotation_bytes = measured;
     draft.governing_owner_reference_offset += added;
     draft.return_members[0].offset += added;
+    draft.governing_companion_record_index = 14;
     let driven_frame = DesignDimensionAnnotationFrame::try_new(draft).unwrap();
     let placement = super::linear::offset_placement(stream);
     let owner = cadmpeg_f3d_native::records::parameters::DesignParameterOwner::try_from(
@@ -1133,7 +1134,11 @@ fn single_curve_annotation_projects_parameterized_offset() {
         },
     )
     .unwrap();
-    let entities = [source, result];
+    let sketch = crate::record_ids::neutral_sketch_id(&placement);
+    let entities = [source, result].map(|mut entity| {
+        entity.sketch = sketch.clone();
+        entity
+    });
     let constraints = project_dimension_constraints(
         &crate::design::dimensions::DimensionConstraintInputs {
             placements: std::slice::from_ref(&placement),
