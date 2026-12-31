@@ -17,6 +17,25 @@ use cadmpeg_ir::topology::Color;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+/// The twelve stored doubles of a sketch line or arc are four vectors. A line
+/// stores start, extent, direction and normal. An arc stores center, normal and
+/// reference direction, then radius, start angle and end angle.
+pub fn sketch_vector_scalars([a, b, c, d]: [[f64; 3]; 4]) -> [f64; 12] {
+    [
+        a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], d[0], d[1], d[2],
+    ]
+}
+
+/// The first `N` of those vectors.
+pub fn sketch_scalar_vectors<const N: usize>(scalars: &[f64]) -> Option<[[f64; 3]; N]> {
+    let mut vectors = [[0.0; 3]; N];
+    let mut stored = scalars.chunks_exact(3);
+    for vector in &mut vectors {
+        vector.copy_from_slice(stored.next()?);
+    }
+    Some(vectors)
+}
+
 cadmpeg_core::named_optional_field!(deserialize_anchor, Point2, "anchor");
 cadmpeg_core::named_optional_field!(deserialize_planar_z_noise, [f64; 3], "planar_z_noise");
 cadmpeg_core::named_optional_field!(deserialize_tail_marker, u8, "tail_marker");

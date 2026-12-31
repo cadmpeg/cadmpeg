@@ -54,6 +54,9 @@ use cadmpeg_asm::kernel_header::BinaryHeader;
 use cadmpeg_asm::sab;
 use cadmpeg_asm::stream_error::StreamFailure;
 use cadmpeg_f3d_native::records::feature::scope_joint::ScopeJoint;
+use cadmpeg_f3d_native::records::parameters::{
+    is_feature_input_source_kind, DesignParameter, DesignParameterKind,
+};
 
 fn index_selected_body_key(
     index: &mut std::collections::HashMap<String, std::collections::HashSet<u64>>,
@@ -1032,6 +1035,27 @@ fn report_parameter_findings(report: &mut DecodeBody, prereqs: &prereqs::Product
             );
         }
     }
+}
+
+/// A user parameter in a language whose name for it the decoder does not know
+/// reads as a feature parameter when nothing but that name states which it is.
+fn report_assumed_source_kinds(report: &mut DecodeBody, parameters: &[DesignParameter]) {
+    let assumed = parameters
+        .iter()
+        .filter(|parameter| {
+            parameter.kind() == DesignParameterKind::Feature
+                && parameter.owner_record_index().is_none()
+                && !parameter.flags().detached
+                && !is_feature_input_source_kind(parameter.source_kind())
+        })
+        .map(|parameter| parameter.id.as_str())
+        .collect();
+    push_named(
+        &mut report.losses,
+        F3dLossCode::ParameterSourceKindAssumed,
+        &assumed,
+        "parameter(s) without an owner state a source kind that is neither a known feature input nor a known user parameter name; they are read as feature parameters.",
+    );
 }
 
 fn report_unparsed_parameter_owners(report: &mut DecodeBody, parameters: &[String]) {
@@ -2036,6 +2060,7 @@ impl<'a> F3dDecodeSession<'a> {
             &prereqs.design_parameter_unparsed,
         )?;
         report_parameter_findings(&mut self.report, &prereqs);
+        report_assumed_source_kinds(&mut self.report, &prereqs.design_parameters);
         report_unparsed_parameter_owners(
             &mut self.report,
             &prereqs.design_parameter_owner_unparsed,

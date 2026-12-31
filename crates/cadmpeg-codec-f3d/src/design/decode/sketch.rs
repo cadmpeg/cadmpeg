@@ -5,11 +5,11 @@
 
 use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE;
 use crate::loss::named_records::NamedRecords;
-use crate::writer::primitives::scalar_vectors;
 use cadmpeg_core::decode::{u64_from_index, unique_index};
 use cadmpeg_f3d_native::bytes::{empty_prologue_end, zeros_in, Utf16Controls};
 use cadmpeg_f3d_native::bytes::{lp_utf16_bounded, lp_utf16_bounded_view};
 use cadmpeg_f3d_native::records::identity::located_references;
+use cadmpeg_f3d_native::records::sketch_geometry::sketch_scalar_vectors;
 
 use cadmpeg_f3d_native::records::sketch_placement::{
     placements_agree, DesignSketchFrame, DesignSketchFrameForm,
@@ -5195,7 +5195,7 @@ fn decode_arc_fields<const N: usize, const R: usize>(
 ) -> Result<Option<ArcFields<R>>, CodecError> {
     let fields = (|| {
         let values = f64s_at::<N>(payload, 133)?;
-        let [center, first, second] = scalar_vectors::<3>(&values)?;
+        let [center, first, second] = sketch_scalar_vectors::<3>(&values)?;
         let vector = |[x, y, z]: [f64; 3]| UnitVector3::new(Vector3::new(x, y, z));
         let mut radii = [PositiveLength::new(1.0)?; R];
         for (radius, stored) in radii.iter_mut().zip(&values[9..]) {
@@ -5720,7 +5720,7 @@ fn decode_line_values(
         };
         *value = parsed;
     }
-    let Some([_, _, _, [x, y, z]]) = scalar_vectors::<4>(&values) else {
+    let Some([_, _, _, [x, y, z]]) = sketch_scalar_vectors::<4>(&values) else {
         return Ok(None);
     };
     decode_line_components(&values, Vector3::new(x, y, z), record_at)
@@ -5731,9 +5731,9 @@ fn decode_line_components(
     stored_normal: Vector3,
     record_at: usize,
 ) -> Result<Option<SketchCurveGeometry>, CodecError> {
-    let Some([start, extent, direction, _]) = scalar_vectors::<4>(values).or_else(|| {
+    let Some([start, extent, direction, _]) = sketch_scalar_vectors::<4>(values).or_else(|| {
         // The compact form stores no normal.
-        let [start, extent, direction] = scalar_vectors::<3>(values)?;
+        let [start, extent, direction] = sketch_scalar_vectors::<3>(values)?;
         Some([start, extent, direction, [0.0; 3]])
     }) else {
         return Ok(None);
