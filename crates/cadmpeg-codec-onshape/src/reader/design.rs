@@ -333,6 +333,86 @@ pub(super) fn evaluated(record: &Value, key: &str, history: &History) -> Option<
 
 type QuantityRole = (&'static str, &'static str, expression::Dimension);
 
+/// The parameter rows of a blind hole's depth and tip angle.
+const BLIND_DEPTH_ROW: &str = "holeDepth";
+const BLIND_TIP_ROW: &str = "tipAngle";
+
+/// The head that a hole's `style` names, with the parameter rows that size it.
+#[derive(Debug, Clone, Copy)]
+enum HeadRows {
+    Plain,
+    Counterbore {
+        diameter: &'static str,
+        depth: &'static str,
+    },
+    Countersink {
+        diameter: &'static str,
+        angle: &'static str,
+    },
+}
+
+impl HeadRows {
+    const COUNTERBORE: Self = Self::Counterbore {
+        diameter: "cBoreDiameter",
+        depth: "cBoreDepth",
+    };
+    const COUNTERSINK: Self = Self::Countersink {
+        diameter: "cSinkDiameter",
+        angle: "cSinkAngle",
+    };
+    const ALL: [Self; 3] = [Self::Plain, Self::COUNTERBORE, Self::COUNTERSINK];
+
+    fn of(style: Option<&str>) -> Option<Self> {
+        match style? {
+            "SIMPLE" => Some(Self::Plain),
+            "C_BORE" => Some(Self::COUNTERBORE),
+            "C_SINK" => Some(Self::COUNTERSINK),
+            _ => None,
+        }
+    }
+
+    fn reads(self, key: &str) -> bool {
+        match self {
+            Self::Plain => false,
+            Self::Counterbore { diameter, depth } => [diameter, depth].contains(&key),
+            Self::Countersink { diameter, angle } => [diameter, angle].contains(&key),
+        }
+    }
+}
+
+/// The end that a hole's `endStyle` names, with the parameter rows that size
+/// it.
+#[derive(Debug, Clone, Copy)]
+enum EndRows {
+    Through,
+    Blind {
+        depth: &'static str,
+        tip: &'static str,
+    },
+}
+
+impl EndRows {
+    const BLIND: Self = Self::Blind {
+        depth: BLIND_DEPTH_ROW,
+        tip: BLIND_TIP_ROW,
+    };
+
+    fn of(end_style: Option<&str>) -> Option<Self> {
+        match end_style? {
+            "THROUGH" | "THROUGH_ALL" => Some(Self::Through),
+            "BLIND" => Some(Self::BLIND),
+            _ => None,
+        }
+    }
+
+    fn reads(self, key: &str) -> bool {
+        match self {
+            Self::Through => false,
+            Self::Blind { depth, tip } => [depth, tip].contains(&key),
+        }
+    }
+}
+
 fn quantity_roles(record: &Value) -> &'static [QuantityRole] {
     use expression::Dimension::{Angle, Count, Length, Scalar};
     match record.get("featureType").and_then(Value::as_str) {
@@ -521,12 +601,12 @@ impl Source<'_> {
             (Some("chamfer"), "angle") => {
                 matches!(tag("chamferType"), Some("OFFSET_ANGLE" | "DISTANCE_ANGLE"))
             }
-            (Some("hole"), "cBoreDiameter" | "cBoreDepth") => tag("style") == Some("C_BORE"),
-            (Some("hole"), "cSinkDiameter" | "cSinkAngle") => tag("style") == Some("C_SINK"),
-            (Some("hole"), "holeDepth") => tag("endStyle") == Some("BLIND"),
-            (Some("hole"), "tipAngle") => {
-                tag("endStyle") == Some("BLIND")
-                    && features::tip_angle_preset(self.record).is_none()
+            (Some("hole"), _) if HeadRows::ALL.iter().any(|head| head.reads(key)) => {
+                HeadRows::of(tag("style")).is_some_and(|head| head.reads(key))
+            }
+            (Some("hole"), _) if EndRows::BLIND.reads(key) => {
+                EndRows::of(tag("endStyle")).is_some_and(|end| end.reads(key))
+                    && (key != BLIND_TIP_ROW || features::tip_angle_preset(self.record).is_none())
             }
             (Some("hole"), "majorDiameter") => self.tapped_hole(),
             (Some("hole"), "tapDrillDiameter" | "holeDiameter") => key == self.hole_diameter_key(),

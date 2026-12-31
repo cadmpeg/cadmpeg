@@ -20,7 +20,7 @@ use cadmpeg_ir::scalar::{InteriorAngle, NonNegativeLength, PositiveLength};
 use super::picks::{self, Mapping};
 use super::{bound, positive_length, Context};
 use crate::loss::OnshapeLossCode;
-use crate::reader::design::Source;
+use crate::reader::design::{EndRows, HeadRows, Source};
 use crate::reader::expression;
 use crate::reader::features;
 use crate::reader::history::History;
@@ -702,30 +702,35 @@ pub(super) fn hole(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<Fe
     };
     let owned = |role| source.owned_parameter(role);
     let length = |key, role| positive_length(source, key, role);
-    let head = match source.tag("style") {
-        Some("SIMPLE") => HoleHead::Plain,
-        Some("C_BORE") => HoleHead::Counterbore {
-            diameter: Some(length("cBoreDiameter", "CounterboreDiameter")?),
-            depth: Some(length("cBoreDepth", "CounterboreDepth")?),
+    let head = match HeadRows::of(source.tag("style")) {
+        Some(HeadRows::Plain) => HoleHead::Plain,
+        Some(HeadRows::Counterbore { diameter, depth }) => HoleHead::Counterbore {
+            diameter: Some(length(diameter, "CounterboreDiameter")?),
+            depth: Some(length(depth, "CounterboreDepth")?),
         },
-        Some("C_SINK") => HoleHead::Countersink(Cone {
-            diameter: Some(length("cSinkDiameter", "CountersinkDiameter")?),
+        Some(HeadRows::Countersink { diameter, angle }) => HoleHead::Countersink(Cone {
+            diameter: Some(length(diameter, "CountersinkDiameter")?),
             angle: Some(bound(
                 owned("CountersinkAngle"),
-                source.quantity("cSinkAngle", InteriorAngle::new)?,
+                source.quantity(angle, InteriorAngle::new)?,
             )),
             ..Cone::new()
         }),
-        _ => return Err("style does not name a simple, counterbored or countersunk hole".into()),
+        None => {
+            return Err("style does not name a simple, counterbored or countersunk hole".into())
+        }
     };
-    let (extent, bottom) = match source.tag("endStyle") {
-        Some("THROUGH" | "THROUGH_ALL") => {
+    let (extent, bottom) = match EndRows::of(source.tag("endStyle")) {
+        Some(EndRows::Through) => {
             source
                 .usage
                 .account(&["tipAngleStyle", "depthToTip", "useTipDepth"]);
             (Limit::ThroughAll, None)
         }
-        Some("BLIND") => {
+        Some(EndRows::Blind {
+            depth,
+            tip: tip_row,
+        }) => {
             let preset = features::tip_angle_preset(source.record);
             let omitted = features::tip_angle_omitted(source.record);
             defaulted |= omitted;
@@ -738,13 +743,13 @@ pub(super) fn hole(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<Fe
                     source
                         .usage
                         .ignore_value(&["tipAngleStyle"], &Value::from("CUSTOM"));
-                    source.quantity("tipAngle", Some)?
+                    source.quantity(tip_row, Some)?
                 }
             };
             let bottom = if HoleBottom::is_flat_tip_angle(tip, DRILL_TIP_ANGLE_TOLERANCE) {
                 if preset.is_none() && owned("TipAngle").is_some() {
                     source.usage.remark(
-                        "tipAngle",
+                        tip_row,
                         "keeps an evaluated flat bottom and omits its angle formula binding",
                     );
                 }
@@ -772,12 +777,12 @@ pub(super) fn hole(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<Fe
             (
                 Limit::Amount(bound(
                     owned("Depth"),
-                    source.quantity("holeDepth", PositiveLength::new)?.into(),
+                    source.quantity(depth, PositiveLength::new)?.into(),
                 )),
                 Some(bottom),
             )
         }
-        _ => return Err("endStyle is outside the blind and through hole forms".into()),
+        None => return Err("endStyle is outside the blind and through hole forms".into()),
     };
     let targets = if let Ok(scope) = features::parameter(source.record, "scope") {
         let ids = picks::references(source, "scope")?;
