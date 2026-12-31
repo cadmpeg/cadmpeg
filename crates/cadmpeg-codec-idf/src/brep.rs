@@ -109,7 +109,7 @@ pub(crate) fn extrude_outline(
         });
     }
 
-    let mut islands = build_islands(&mut loops);
+    let mut islands = build_islands(&loops);
     if islands.is_empty() {
         return Ok(ExtrusionResult {
             body_ids: Vec::new(),

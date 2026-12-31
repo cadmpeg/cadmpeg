@@ -7,7 +7,12 @@
 
 use std::f64::consts::{PI, TAU};
 
+use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::numeric::planar::rings::{loop_is_simple, loops_meet};
+use cadmpeg_ir::numeric::planar::segment::{loop_winding, PlanarSegment};
+use cadmpeg_ir::scalar::PositiveLength;
 
 use crate::parser::OutlineVertex;
 
@@ -94,6 +99,36 @@ impl Seg2D {
             p0: self.p1,
             p1: self.p0,
             kind,
+        }
+    }
+
+    /// The side of a planar loop that the segment is. `None` for an arc
+    /// without a radius.
+    fn side(self) -> Option<PlanarSegment> {
+        let arc = |center: [f64; 2], radius, start_angle, sweep: f64| {
+            Some(PlanarSegment::Arc {
+                center: Point2::from(center),
+                radius: PositiveLength::new(radius)?,
+                start_angle,
+                end_angle: start_angle + sweep,
+            })
+        };
+        match self.kind {
+            SegKind::Line => Some(PlanarSegment::Line {
+                start: Point2::from(self.p0),
+                end: Point2::from(self.p1),
+            }),
+            SegKind::Arc {
+                center,
+                radius,
+                start_angle,
+                sweep,
+            } => arc(center, radius, start_angle, sweep),
+            SegKind::FullCircle {
+                center,
+                radius,
+                ccw,
+            } => arc(center, radius, 0.0, if ccw { TAU } else { -TAU }),
         }
     }
 
@@ -384,94 +419,53 @@ fn compute_signed_area(segs: &[Seg2D]) -> f64 {
     area
 }
 
+fn sides_of(segs: &[Seg2D]) -> Vec<PlanarSegment> {
+    segs.iter().filter_map(|seg| seg.side()).collect()
+}
+
 fn validate_loop_self_intersections(segs: &[Seg2D]) -> Result<(), String> {
-    let n = segs.len();
-    for i in 0..n {
-        let Some(j_start) = i.checked_add(1) else {
-            break;
-        };
-        for j in j_start..n {
-            let share_end_start = j == i.checked_add(1).unwrap_or(n);
-            let share_start_end = i == 0 && j.checked_add(1) == Some(n);
-            if segments_interfere(segs[i], segs[j], share_end_start, share_start_end) {
-                return Err(format!("self-intersecting segments {i} and {j}"));
-            }
-        }
+    if loop_is_simple(&sides_of(segs), GEOM_TOL_MM) {
+        Ok(())
+    } else {
+        Err("self-intersecting segments".to_owned())
     }
-    Ok(())
 }
 
 pub(super) fn validate_loop_disjointness(loops: &[Loop2D]) -> Result<(), String> {
-    let n = loops.len();
-    for i in 0..n {
-        let Some(j_start) = i.checked_add(1) else {
-            break;
-        };
-        for j in j_start..n {
-            for &sa in &loops[i].segs {
-                for &sb in &loops[j].segs {
-                    if segments_interfere(sa, sb, false, false) {
-                        return Err(format!("loops {i} and {j} intersect or touch"));
-                    }
-                }
+    let sides: Vec<_> = loops.iter().map(|lp| sides_of(&lp.segs)).collect();
+    for (i, first) in sides.iter().enumerate() {
+        for (j, second) in sides.iter().enumerate().skip(i.saturating_add(1)) {
+            if loops_meet(first, second, GEOM_TOL_MM) {
+                return Err(format!("loops {i} and {j} intersect or touch"));
             }
         }
     }
     Ok(())
 }
 
-pub(super) fn build_islands(loops: &mut [Loop2D]) -> Vec<Island2D> {
-    let n = loops.len();
-    let mut parents: Vec<Option<usize>> = loops.iter().map(|_| None).collect();
-    let mut depths: Vec<usize> = loops.iter().map(|_| 0).collect();
-
-    for i in 0..n {
-        let Some(sample) = loops[i].sample_point() else {
-            continue;
-        };
-        let mut best_parent: Option<(usize, f64)> = None;
-        let mut depth = 0usize;
-        for (j, candidate) in loops.iter().enumerate() {
-            if i == j {
-                continue;
-            }
-            if point_strictly_inside_loop(sample, candidate) {
-                depth = depth.checked_add(1).unwrap_or(depth);
-                let cand_area = candidate.signed_area.abs();
-                if best_parent.is_none_or(|(_, area)| cand_area < area) {
-                    best_parent = Some((j, cand_area));
-                }
-            }
-        }
-        depths[i] = depth;
-        parents[i] = best_parent.map(|(p, _)| p);
-    }
-
-    let mut island_map: Vec<Option<usize>> = loops.iter().map(|_| None).collect();
-    let mut islands: Vec<Island2D> = Vec::new();
-    for (i, &depth) in depths.iter().enumerate() {
-        if depth % 2 == 0 {
-            let mut outer = loops[i].clone();
+pub(super) fn build_islands(loops: &[Loop2D]) -> Vec<Island2D> {
+    let samples: Vec<_> = loops.iter().map(Loop2D::sample_point).collect();
+    let nesting = Nesting::new(loops.len(), |outer, inner| {
+        samples[inner].is_some_and(|sample| point_strictly_inside_loop(sample, &loops[outer]))
+    });
+    nesting
+        .alternating()
+        .map(|(outer, holes)| {
+            let mut outer = loops[outer].clone();
             outer.ensure_ccw();
-            island_map[i] = Some(islands.len());
-            islands.push(Island2D {
+            Island2D {
                 outer,
-                holes: Vec::new(),
-            });
-        }
-    }
-    for (i, &depth) in depths.iter().enumerate() {
-        if depth % 2 == 1 {
-            if let Some(parent_idx) = parents[i] {
-                if let Some(island_idx) = island_map[parent_idx] {
-                    let mut hole = loops[i].clone();
-                    hole.ensure_cw();
-                    islands[island_idx].holes.push(hole);
-                }
+                holes: holes
+                    .iter()
+                    .map(|&hole| {
+                        let mut hole = loops[hole].clone();
+                        hole.ensure_cw();
+                        hole
+                    })
+                    .collect(),
             }
-        }
-    }
-    islands
+        })
+        .collect()
 }
 
 pub(super) fn attach_drilled_hole(islands: &mut [Island2D], center: [f64; 2], radius: f64) -> bool {
@@ -508,457 +502,19 @@ pub(super) fn attach_drilled_hole(islands: &mut [Island2D], center: [f64; 2], ra
     false
 }
 
-/// Exact analytic point-in-loop test using signed winding angle for lines,
-/// circular arcs, and full circles.
+/// Whether `q` lies inside the loop, more than [`CLEARANCE_MM`] from it.
 fn point_strictly_inside_loop(q: [f64; 2], lp: &Loop2D) -> bool {
-    if let Some((center, radius, _)) = lp.is_full_circle() {
-        return dist_2d(q, center) < radius - CLEARANCE_MM;
-    }
-    if min_dist_point_to_loop(q, lp) <= CLEARANCE_MM {
-        return false;
-    }
-    let mut total_angle = 0.0;
-    for &seg in &lp.segs {
-        total_angle += seg_signed_angle(q, seg);
-    }
-    (total_angle / TAU).abs() > 0.5
-}
-
-fn seg_signed_angle(q: [f64; 2], seg: Seg2D) -> f64 {
-    match seg.kind {
-        SegKind::FullCircle {
-            center,
-            radius,
-            ccw,
-        } => {
-            if dist_2d(q, center) < radius {
-                if ccw {
-                    TAU
-                } else {
-                    -TAU
-                }
-            } else {
-                0.0
-            }
-        }
-        SegKind::Line => chord_angle(q, seg.p0, seg.p1),
-        SegKind::Arc {
-            center,
-            radius,
-            start_angle,
-            sweep,
-        } => {
-            // Split arc into pieces of sweep <= pi/2 so lens-containment check is exact.
-            let pieces = (sweep.abs() / (0.5 * PI)).ceil();
-            let count = if pieces < 1.0 {
-                1usize
-            } else if pieces > 4.0 {
-                4usize
-            } else {
-                // Safe bounded conversion: 1 <= pieces <= 4.
-                if pieces > 3.0 {
-                    4
-                } else if pieces > 2.0 {
-                    3
-                } else if pieces > 1.0 {
-                    2
-                } else {
-                    1
-                }
-            };
-            let step = sweep
-                / match count {
-                    1 => 1.0,
-                    2 => 2.0,
-                    3 => 3.0,
-                    _ => 4.0,
-                };
-            let mut sum = 0.0;
-            let mut cur_a = start_angle;
-            let mut cur_p = seg.p0;
-            for idx in 0..count {
-                let next_a = cur_a + step;
-                let next_p = if idx.checked_add(1) == Some(count) {
-                    seg.p1
-                } else {
-                    let (s, c) = next_a.portable_sin_cos();
-                    [center[0] + radius * c, center[1] + radius * s]
-                };
-                let mut piece = chord_angle(q, cur_p, next_p);
-                if dist_2d(q, center) < radius {
-                    let chord_x = next_p[0] - cur_p[0];
-                    let chord_y = next_p[1] - cur_p[1];
-                    let cross = chord_x * (q[1] - cur_p[1]) - chord_y * (q[0] - cur_p[0]);
-                    if step > 0.0 && cross < 0.0 {
-                        piece += TAU;
-                    } else if step < 0.0 && cross > 0.0 {
-                        piece -= TAU;
-                    }
-                }
-                sum += piece;
-                cur_a = next_a;
-                cur_p = next_p;
-            }
-            sum
-        }
-    }
-}
-
-fn chord_angle(q: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
-    let ax = a[0] - q[0];
-    let ay = a[1] - q[1];
-    let bx = b[0] - q[0];
-    let by = b[1] - q[1];
-    let cross = ax * by - ay * bx;
-    let dot = ax * bx + ay * by;
-    cross.portable_atan2(dot)
+    min_dist_point_to_loop(q, lp) > CLEARANCE_MM
+        && loop_winding(Point2::from(q), sides_of(&lp.segs)) != 0
 }
 
 fn min_dist_point_to_loop(q: [f64; 2], lp: &Loop2D) -> f64 {
-    let mut best = f64::INFINITY;
-    for &seg in &lp.segs {
-        let d = dist_point_to_seg(q, seg);
-        if d < best {
-            best = d;
-        }
-    }
-    best
-}
-
-fn dist_point_to_seg(q: [f64; 2], seg: Seg2D) -> f64 {
-    match seg.kind {
-        SegKind::Line => dist_point_to_line_seg(q, seg.p0, seg.p1),
-        SegKind::FullCircle { center, radius, .. } => (dist_2d(q, center) - radius).abs(),
-        SegKind::Arc {
-            center,
-            radius,
-            start_angle,
-            sweep,
-        } => {
-            let ang = (q[1] - center[1]).portable_atan2(q[0] - center[0]);
-            if angle_on_arc(ang, start_angle, sweep, 0.0) {
-                (dist_2d(q, center) - radius).abs()
-            } else {
-                dist_2d(q, seg.p0).min(dist_2d(q, seg.p1))
-            }
-        }
-    }
-}
-
-fn dist_point_to_line_seg(q: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
-    let dx = b[0] - a[0];
-    let dy = b[1] - a[1];
-    let len_sq = dx * dx + dy * dy;
-    if len_sq <= 0.0 {
-        return dist_2d(q, a);
-    }
-    let t = (((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / len_sq).clamp(0.0, 1.0);
-    let px = a[0] + t * dx;
-    let py = a[1] + t * dy;
-    dist_2d(q, [px, py])
+    sides_of(&lp.segs)
+        .iter()
+        .map(|side| side.distance(Point2::from(q)))
+        .fold(f64::INFINITY, f64::min)
 }
 
 fn dist_2d(a: [f64; 2], b: [f64; 2]) -> f64 {
     (a[0] - b[0]).portable_hypot(a[1] - b[1])
-}
-
-fn normalize_angle_0_tau(a: f64) -> f64 {
-    let mut r = a.rem_euclid(TAU);
-    if r >= TAU {
-        r -= TAU;
-    }
-    r
-}
-
-fn angle_on_arc(angle: f64, start: f64, sweep: f64, tol: f64) -> bool {
-    if sweep >= 0.0 {
-        let delta = normalize_angle_0_tau(angle - start);
-        delta <= sweep + tol || delta >= TAU - tol
-    } else {
-        let delta = normalize_angle_0_tau(start - angle);
-        delta <= (-sweep) + tol || delta >= TAU - tol
-    }
-}
-
-fn segments_interfere(
-    a: Seg2D,
-    b: Seg2D,
-    share_a_end_b_start: bool,
-    share_a_start_b_end: bool,
-) -> bool {
-    let mut ignored: Vec<[f64; 2]> = Vec::new();
-    if share_a_end_b_start {
-        ignored.push(a.p1);
-    }
-    if share_a_start_b_end {
-        ignored.push(a.p0);
-    }
-    let is_ignored = |pt: [f64; 2]| ignored.iter().any(|&ign| dist_2d(pt, ign) <= GEOM_TOL_MM);
-
-    match (a.kind, b.kind) {
-        (SegKind::Line, SegKind::Line) => lines_interfere(a.p0, a.p1, b.p0, b.p1, &ignored),
-        (
-            SegKind::Line,
-            SegKind::Arc {
-                center,
-                radius,
-                start_angle,
-                sweep,
-            },
-        ) => line_arc_interfere(
-            a.p0,
-            a.p1,
-            center,
-            radius,
-            Some((start_angle, sweep)),
-            &is_ignored,
-        ),
-        (SegKind::Line, SegKind::FullCircle { center, radius, .. }) => {
-            line_arc_interfere(a.p0, a.p1, center, radius, None, &is_ignored)
-        }
-        (
-            SegKind::Arc {
-                center,
-                radius,
-                start_angle,
-                sweep,
-            },
-            SegKind::Line,
-        ) => line_arc_interfere(
-            b.p0,
-            b.p1,
-            center,
-            radius,
-            Some((start_angle, sweep)),
-            &is_ignored,
-        ),
-        (SegKind::FullCircle { center, radius, .. }, SegKind::Line) => {
-            line_arc_interfere(b.p0, b.p1, center, radius, None, &is_ignored)
-        }
-        (
-            SegKind::Arc {
-                center: ca,
-                radius: ra,
-                start_angle: sa,
-                sweep: swa,
-            },
-            SegKind::Arc {
-                center: cb,
-                radius: rb,
-                start_angle: sb,
-                sweep: swb,
-            },
-        ) => circle_arc_interfere(
-            ca,
-            ra,
-            Some((sa, swa)),
-            cb,
-            rb,
-            Some((sb, swb)),
-            &is_ignored,
-        ),
-        (
-            SegKind::Arc {
-                center: ca,
-                radius: ra,
-                start_angle: sa,
-                sweep: swa,
-            },
-            SegKind::FullCircle {
-                center: cb,
-                radius: rb,
-                ..
-            },
-        )
-        | (
-            SegKind::FullCircle {
-                center: cb,
-                radius: rb,
-                ..
-            },
-            SegKind::Arc {
-                center: ca,
-                radius: ra,
-                start_angle: sa,
-                sweep: swa,
-            },
-        ) => circle_arc_interfere(ca, ra, Some((sa, swa)), cb, rb, None, &is_ignored),
-        (
-            SegKind::FullCircle {
-                center: ca,
-                radius: ra,
-                ..
-            },
-            SegKind::FullCircle {
-                center: cb,
-                radius: rb,
-                ..
-            },
-        ) => {
-            let d = dist_2d(ca, cb);
-            d <= ra + rb + CLEARANCE_MM && d + ra.min(rb) >= ra.max(rb) - CLEARANCE_MM
-        }
-    }
-}
-
-fn lines_interfere(
-    a0: [f64; 2],
-    a1: [f64; 2],
-    b0: [f64; 2],
-    b1: [f64; 2],
-    ignored: &[[f64; 2]],
-) -> bool {
-    let dax = a1[0] - a0[0];
-    let day = a1[1] - a0[1];
-    let dbx = b1[0] - b0[0];
-    let dby = b1[1] - b0[1];
-    let la = dax.portable_hypot(day);
-    let lb = dbx.portable_hypot(dby);
-    let denom = dax * dby - day * dbx;
-    let eps_cross = PARALLEL_CROSS_TOL * la * lb;
-
-    if denom.abs() > eps_cross {
-        let rx = b0[0] - a0[0];
-        let ry = b0[1] - a0[1];
-        let t = (rx * dby - ry * dbx) / denom;
-        let u = (rx * day - ry * dax) / denom;
-        let tol_t = GEOM_TOL_MM / la.max(1.0);
-        let tol_u = GEOM_TOL_MM / lb.max(1.0);
-        if t >= -tol_t && t <= 1.0 + tol_t && u >= -tol_u && u <= 1.0 + tol_u {
-            let pt = [a0[0] + t * dax, a0[1] + t * day];
-            if !ignored.iter().any(|&ign| dist_2d(pt, ign) <= GEOM_TOL_MM) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    // Parallel / collinear lines: check perpendicular distance.
-    let perp = ((b0[0] - a0[0]) * day - (b0[1] - a0[1]) * dax).abs() / la.max(1.0);
-    if perp > GEOM_TOL_MM {
-        return false;
-    }
-    let ux = dax / la;
-    let uy = day / la;
-    let p_b0 = (b0[0] - a0[0]) * ux + (b0[1] - a0[1]) * uy;
-    let p_b1 = (b1[0] - a0[0]) * ux + (b1[1] - a0[1]) * uy;
-    let lo = p_b0.min(p_b1);
-    let hi = p_b0.max(p_b1);
-    let overlap_lo = lo.max(0.0);
-    let overlap_hi = hi.min(la);
-    if overlap_hi - overlap_lo > GEOM_TOL_MM {
-        return true;
-    }
-    if (overlap_hi - overlap_lo).abs() <= GEOM_TOL_MM
-        && overlap_hi >= -GEOM_TOL_MM
-        && overlap_lo <= la + GEOM_TOL_MM
-    {
-        let pt = [a0[0] + overlap_lo * ux, a0[1] + overlap_lo * uy];
-        return !ignored.iter().any(|&ign| dist_2d(pt, ign) <= GEOM_TOL_MM);
-    }
-    false
-}
-
-fn line_arc_interfere(
-    p0: [f64; 2],
-    p1: [f64; 2],
-    center: [f64; 2],
-    radius: f64,
-    arc: Option<(f64, f64)>,
-    is_ignored: &dyn Fn([f64; 2]) -> bool,
-) -> bool {
-    let dx = p1[0] - p0[0];
-    let dy = p1[1] - p0[1];
-    let len_sq = dx * dx + dy * dy;
-    let len = len_sq.sqrt();
-    if len <= 0.0 {
-        return false;
-    }
-    let fx = p0[0] - center[0];
-    let fy = p0[1] - center[1];
-    let b_half = fx * dx + fy * dy;
-    let c = fx * fx + fy * fy - radius * radius;
-    let disc = b_half * b_half - len_sq * c;
-    let tol_t = GEOM_TOL_MM / len;
-    if disc < -(GEOM_TOL_MM * len_sq * 2.0 * radius.max(1.0)) {
-        return false;
-    }
-    let sqrt_disc = disc.max(0.0).sqrt();
-    for sign in [-1.0, 1.0] {
-        let t = (-b_half + sign * sqrt_disc) / len_sq;
-        if t < -tol_t || t > 1.0 + tol_t {
-            continue;
-        }
-        let pt = [p0[0] + t * dx, p0[1] + t * dy];
-        let on_arc = match arc {
-            None => true,
-            Some((sa, sw)) => {
-                let ang = (pt[1] - center[1]).portable_atan2(pt[0] - center[0]);
-                angle_on_arc(ang, sa, sw, ANGLE_TOL_RAD)
-            }
-        };
-        if on_arc && !is_ignored(pt) {
-            return true;
-        }
-    }
-    false
-}
-
-fn circle_arc_interfere(
-    ca: [f64; 2],
-    ra: f64,
-    arc_a: Option<(f64, f64)>,
-    cb: [f64; 2],
-    rb: f64,
-    arc_b: Option<(f64, f64)>,
-    is_ignored: &dyn Fn([f64; 2]) -> bool,
-) -> bool {
-    let dx = cb[0] - ca[0];
-    let dy = cb[1] - ca[1];
-    let d = dx.portable_hypot(dy);
-    if d <= GEOM_TOL_MM {
-        // Concentric.
-        if (ra - rb).abs() > GEOM_TOL_MM {
-            return false;
-        }
-        // Same circle: check overlapping angular spans (excluding shared endpoints).
-        let (Some((sa, swa)), Some((sb, swb))) = (arc_a, arc_b) else {
-            return true;
-        };
-        let mid_a = sa + 0.5 * swa;
-        let mid_b = sb + 0.5 * swb;
-        return angle_on_arc(mid_a, sb, swb, -ANGLE_TOL_RAD)
-            || angle_on_arc(mid_b, sa, swa, -ANGLE_TOL_RAD);
-    }
-    if d > ra + rb + GEOM_TOL_MM || d < (ra - rb).abs() - GEOM_TOL_MM {
-        return false;
-    }
-    let a = (ra * ra - rb * rb + d * d) / (2.0 * d);
-    let h_sq = (ra * ra - a * a).max(0.0);
-    let h = h_sq.sqrt();
-    let mx = ca[0] + a * (dx / d);
-    let my = ca[1] + a * (dy / d);
-    let rx = -dy / d;
-    let ry = dx / d;
-    for sign in [-1.0, 1.0] {
-        let pt = [mx + sign * h * rx, my + sign * h * ry];
-        let on_a = match arc_a {
-            None => true,
-            Some((sa, sw)) => {
-                let ang = (pt[1] - ca[1]).portable_atan2(pt[0] - ca[0]);
-                angle_on_arc(ang, sa, sw, ANGLE_TOL_RAD)
-            }
-        };
-        let on_b = match arc_b {
-            None => true,
-            Some((sb, sw)) => {
-                let ang = (pt[1] - cb[1]).portable_atan2(pt[0] - cb[0]);
-                angle_on_arc(ang, sb, sw, ANGLE_TOL_RAD)
-            }
-        };
-        if on_a && on_b && !is_ignored(pt) {
-            return true;
-        }
-    }
-    false
 }

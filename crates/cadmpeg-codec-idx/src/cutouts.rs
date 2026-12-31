@@ -18,7 +18,10 @@ use cadmpeg_ir::ids::{
     SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::numeric::planar::merged_bounds;
+use cadmpeg_ir::numeric::planar::rings::{loop_is_simple, loops_meet};
+use cadmpeg_ir::numeric::planar::segment::{loop_winding, PlanarSegment};
+use cadmpeg_ir::scalar::{FinitePoint3, PositiveLength};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
     LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex,
@@ -87,6 +90,34 @@ impl Seg2d {
                 ccw: !ccw,
                 sweep,
             },
+        }
+    }
+
+    /// The side of a planar loop that the segment is. `None` for an arc
+    /// without a radius.
+    fn side(self) -> Option<PlanarSegment> {
+        let point = |at: Point2Mm| Point2::new(at.x, at.y);
+        match self {
+            Self::Line { start, end } => Some(PlanarSegment::Line {
+                start: point(start),
+                end: point(end),
+            }),
+            Self::Arc {
+                center,
+                radius,
+                start,
+                ccw,
+                sweep,
+                ..
+            } => {
+                let start_angle = Self::start_angle(center, start);
+                Some(PlanarSegment::Arc {
+                    center: point(center),
+                    radius: PositiveLength::new(radius)?,
+                    start_angle,
+                    end_angle: start_angle + if ccw { sweep } else { -sweep },
+                })
+            }
         }
     }
 
@@ -180,7 +211,12 @@ impl ClosedLoop2d {
                 if !area.is_finite() || area.abs() <= MIN_LOOP_AREA_MM2 {
                     return None;
                 }
-                if !chain_is_closed(segs) || chain_has_self_intersection(segs) {
+                if !chain_is_closed(segs)
+                    || !loop_is_simple(
+                        &segs.iter().filter_map(|seg| seg.side()).collect::<Vec<_>>(),
+                        GEOM_INTERSECT_TOL_MM,
+                    )
+                {
                     return None;
                 }
                 Some(Self::Chain(segs.clone()))
@@ -233,129 +269,36 @@ impl ClosedLoop2d {
     }
 
     pub(crate) fn bbox(&self) -> [f64; 4] {
+        let [low, high] =
+            merged_bounds(self.sides().iter().map(PlanarSegment::bounds)).unwrap_or([
+                Point2::new(f64::INFINITY, f64::INFINITY),
+                Point2::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
+            ]);
+        [low.u, low.v, high.u, high.v]
+    }
+
+    fn sides(&self) -> Vec<PlanarSegment> {
         match self {
-            Self::FullCircle { center, radius } => [
-                center.x - *radius,
-                center.y - *radius,
-                center.x + *radius,
-                center.y + *radius,
-            ],
-            Self::Chain(segs) => {
-                let mut min_x = f64::INFINITY;
-                let mut min_y = f64::INFINITY;
-                let mut max_x = f64::NEG_INFINITY;
-                let mut max_y = f64::NEG_INFINITY;
-                for seg in segs {
-                    match *seg {
-                        Seg2d::Line { start, end } => {
-                            min_x = min_x.min(start.x).min(end.x);
-                            min_y = min_y.min(start.y).min(end.y);
-                            max_x = max_x.max(start.x).max(end.x);
-                            max_y = max_y.max(start.y).max(end.y);
-                        }
-                        Seg2d::Arc {
-                            center,
-                            radius,
-                            start,
-                            end,
-                            ccw,
-                            sweep,
-                        } => {
-                            min_x = min_x.min(start.x).min(end.x);
-                            min_y = min_y.min(start.y).min(end.y);
-                            max_x = max_x.max(start.x).max(end.x);
-                            max_y = max_y.max(start.y).max(end.y);
-                            let a0 = Seg2d::start_angle(center, start);
-                            for cardinal in [
-                                0.0,
-                                std::f64::consts::FRAC_PI_2,
-                                std::f64::consts::PI,
-                                -std::f64::consts::FRAC_PI_2,
-                            ] {
-                                if Seg2d::is_angle_on_arc(cardinal, a0, sweep, ccw) {
-                                    let p = Seg2d::point_at_angle(center, radius, cardinal);
-                                    min_x = min_x.min(p.x);
-                                    min_y = min_y.min(p.y);
-                                    max_x = max_x.max(p.x);
-                                    max_y = max_y.max(p.y);
-                                }
-                            }
-                        }
-                    }
-                }
-                [min_x, min_y, max_x, max_y]
-            }
+            Self::FullCircle { center, radius } => PositiveLength::new(*radius)
+                .map(|radius| PlanarSegment::Arc {
+                    center: Point2::new(center.x, center.y),
+                    radius,
+                    start_angle: 0.0,
+                    end_angle: TAU,
+                })
+                .into_iter()
+                .collect(),
+            Self::Chain(segs) => segs.iter().filter_map(|seg| seg.side()).collect(),
         }
     }
 
     pub(crate) fn contains_point_strictly(&self, p: Point2Mm) -> bool {
-        match self {
-            Self::FullCircle { center, radius } => {
-                dist_2d(p, *center) + GEOM_INTERSECT_TOL_MM < *radius
-            }
-            Self::Chain(segs) => {
-                // Reject points lying on or within tolerance of the boundary.
-                for seg in segs {
-                    if point_distance_to_seg(p, *seg) <= GEOM_INTERSECT_TOL_MM {
-                        return false;
-                    }
-                }
-                // Exact winding number via signed angle sum across each segment.
-                let mut angle_sum = 0.0;
-                for seg in segs {
-                    match *seg {
-                        Seg2d::Line { start, end } => {
-                            let ax = start.x - p.x;
-                            let ay = start.y - p.y;
-                            let bx = end.x - p.x;
-                            let by = end.y - p.y;
-                            angle_sum += (ax * by - ay * bx).atan2(ax * bx + ay * by);
-                        }
-                        Seg2d::Arc {
-                            center,
-                            radius,
-                            start,
-                            ccw,
-                            sweep,
-                            ..
-                        } => {
-                            // Subdivide arc finely enough to keep chord sagitta small relative to dist.
-                            let raw_steps = (sweep / 0.2).ceil();
-                            let steps: u32 = if raw_steps <= 4.0 {
-                                4
-                            } else if raw_steps >= 64.0 {
-                                64
-                            } else {
-                                let mut s: u32 = 4;
-                                while f64::from(s) < raw_steps && s < 64 {
-                                    s = s.checked_add(1).unwrap_or(64);
-                                }
-                                s
-                            };
-                            let a0 = Seg2d::start_angle(center, start);
-                            let dt = if ccw {
-                                sweep / f64::from(steps)
-                            } else {
-                                -sweep / f64::from(steps)
-                            };
-                            let mut prev = start;
-                            for k in 1..=steps {
-                                let next =
-                                    Seg2d::point_at_angle(center, radius, a0 + dt * f64::from(k));
-                                let ax = prev.x - p.x;
-                                let ay = prev.y - p.y;
-                                let bx = next.x - p.x;
-                                let by = next.y - p.y;
-                                angle_sum += (ax * by - ay * bx).atan2(ax * bx + ay * by);
-                                prev = next;
-                            }
-                        }
-                    }
-                }
-                let winding = (angle_sum / TAU).round();
-                winding.abs() >= 0.5
-            }
-        }
+        let point = Point2::new(p.x, p.y);
+        let sides = self.sides();
+        sides
+            .iter()
+            .all(|side| side.distance(point) > GEOM_INTERSECT_TOL_MM)
+            && loop_winding(point, sides) != 0
     }
 
     /// Returns `true` if `inner` lies strictly inside `self` with no boundary
@@ -370,7 +313,7 @@ impl ClosedLoop2d {
         {
             return false;
         }
-        if loops_intersect_or_touch(self, inner) {
+        if loops_meet(&self.sides(), &inner.sides(), GEOM_INTERSECT_TOL_MM) {
             return false;
         }
         let sample = inner.sample_interior_boundary_point();
@@ -380,7 +323,7 @@ impl ClosedLoop2d {
     /// Returns `true` if `self` and `other` have strictly disjoint interiors
     /// and strictly separated boundaries (neither touches, intersects, nor nests).
     pub(crate) fn strictly_disjoint_from(&self, other: &Self) -> bool {
-        if loops_intersect_or_touch(self, other) {
+        if loops_meet(&self.sides(), &other.sides(), GEOM_INTERSECT_TOL_MM) {
             return false;
         }
         let ps = other.sample_interior_boundary_point();
@@ -617,359 +560,6 @@ fn chain_is_closed(segs: &[Seg2d]) -> bool {
         }
     }
     true
-}
-
-fn chain_has_self_intersection(segs: &[Seg2d]) -> bool {
-    let n = segs.len();
-    for i in 0..n {
-        let Some(start_j) = i.checked_add(1) else {
-            continue;
-        };
-        for j in start_j..n {
-            let adjacent = j == start_j || (i == 0 && j.checked_add(1) == Some(n));
-            if adjacent {
-                if segments_overlap_beyond_shared_vertex(segs[i], segs[j]) {
-                    return true;
-                }
-            } else if segments_intersect_or_touch(segs[i], segs[j]) {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-fn segments_overlap_beyond_shared_vertex(a: Seg2d, b: Seg2d) -> bool {
-    match (a, b) {
-        (Seg2d::Line { start: a0, end: a1 }, Seg2d::Line { start: b0, end: b1 }) => {
-            let dax = a1.x - a0.x;
-            let day = a1.y - a0.y;
-            let dbx = b1.x - b0.x;
-            let dby = b1.y - b0.y;
-            let la = dax.hypot(day);
-            let lb = dbx.hypot(dby);
-            if la <= MIN_CURVE_LENGTH_MM || lb <= MIN_CURVE_LENGTH_MM {
-                return true;
-            }
-            let cross = (dax * dby - day * dbx).abs() / (la * lb);
-            let dot = (dax * dbx + day * dby) / (la * lb);
-            // Folded back onto itself along the same line.
-            cross <= ANGLE_SPAN_TOL_RAD && dot < -0.5
-        }
-        _ => false,
-    }
-}
-
-fn loops_intersect_or_touch(a: &ClosedLoop2d, b: &ClosedLoop2d) -> bool {
-    match (a, b) {
-        (
-            ClosedLoop2d::FullCircle {
-                center: c1,
-                radius: r1,
-            },
-            ClosedLoop2d::FullCircle {
-                center: c2,
-                radius: r2,
-            },
-        ) => {
-            let d = dist_2d(*c1, *c2);
-            let sum = r1 + r2;
-            let diff = (r1 - r2).abs();
-            // Circles intersect or touch if |r1-r2| - tol <= d <= r1+r2 + tol.
-            d + GEOM_INTERSECT_TOL_MM >= diff && d <= sum + GEOM_INTERSECT_TOL_MM
-        }
-        (ClosedLoop2d::FullCircle { center, radius }, ClosedLoop2d::Chain(segs))
-        | (ClosedLoop2d::Chain(segs), ClosedLoop2d::FullCircle { center, radius }) => segs
-            .iter()
-            .any(|seg| segment_touches_circle(*seg, *center, *radius)),
-        (ClosedLoop2d::Chain(sa), ClosedLoop2d::Chain(sb)) => sa.iter().any(|a_seg| {
-            sb.iter()
-                .any(|b_seg| segments_intersect_or_touch(*a_seg, *b_seg))
-        }),
-    }
-}
-
-fn segment_touches_circle(seg: Seg2d, center: Point2Mm, radius: f64) -> bool {
-    match seg {
-        Seg2d::Line { start, end } => {
-            let min_d = point_distance_to_line_segment(center, start, end);
-            let d0 = dist_2d(center, start);
-            let d1 = dist_2d(center, end);
-            let max_d = d0.max(d1);
-            min_d <= radius + GEOM_INTERSECT_TOL_MM && max_d + GEOM_INTERSECT_TOL_MM >= radius
-        }
-        Seg2d::Arc {
-            center: c2,
-            radius: r2,
-            start,
-            ccw,
-            sweep,
-            ..
-        } => {
-            let d = dist_2d(center, c2);
-            if d <= GEOM_INTERSECT_TOL_MM {
-                return (radius - r2).abs() <= GEOM_INTERSECT_TOL_MM;
-            }
-            if d > radius + r2 + GEOM_INTERSECT_TOL_MM
-                || d + GEOM_INTERSECT_TOL_MM < (radius - r2).abs()
-            {
-                return false;
-            }
-            let a = (radius * radius - r2 * r2 + d * d) / (2.0 * d);
-            // Distance from c2 toward center is d - a.
-            let b = d - a;
-            let h = (r2 * r2 - b * b).max(0.0).sqrt();
-            let ux = (center.x - c2.x) / d;
-            let uy = (center.y - c2.y) / d;
-            let mx = c2.x + b * ux;
-            let my = c2.y + b * uy;
-            let a0 = Seg2d::start_angle(c2, start);
-            for sign in [-1.0, 1.0] {
-                let ix = mx + sign * h * (-uy);
-                let iy = my + sign * h * ux;
-                let ang = (iy - c2.y).atan2(ix - c2.x);
-                if Seg2d::is_angle_on_arc(ang, a0, sweep, ccw) {
-                    return true;
-                }
-            }
-            false
-        }
-    }
-}
-
-fn segments_intersect_or_touch(a: Seg2d, b: Seg2d) -> bool {
-    match (a, b) {
-        (Seg2d::Line { start: p1, end: p2 }, Seg2d::Line { start: p3, end: p4 }) => {
-            line_segments_intersect_or_touch(p1, p2, p3, p4)
-        }
-        (
-            Seg2d::Line { start, end },
-            Seg2d::Arc {
-                center,
-                radius,
-                start: a_start,
-                ccw,
-                sweep,
-                ..
-            },
-        )
-        | (
-            Seg2d::Arc {
-                center,
-                radius,
-                start: a_start,
-                ccw,
-                sweep,
-                ..
-            },
-            Seg2d::Line { start, end },
-        ) => line_segment_intersects_arc(start, end, center, radius, a_start, ccw, sweep),
-        (
-            Seg2d::Arc {
-                center: c1,
-                radius: r1,
-                start: s1,
-                ccw: ccw1,
-                sweep: sw1,
-                ..
-            },
-            Seg2d::Arc {
-                center: c2,
-                radius: r2,
-                start: s2,
-                ccw: ccw2,
-                sweep: sw2,
-                ..
-            },
-        ) => arcs_intersect_or_touch(
-            ArcParams {
-                center: c1,
-                radius: r1,
-                start: s1,
-                ccw: ccw1,
-                sweep: sw1,
-            },
-            ArcParams {
-                center: c2,
-                radius: r2,
-                start: s2,
-                ccw: ccw2,
-                sweep: sw2,
-            },
-        ),
-    }
-}
-
-fn line_segments_intersect_or_touch(a: Point2Mm, b: Point2Mm, c: Point2Mm, d: Point2Mm) -> bool {
-    let orient = |p: Point2Mm, q: Point2Mm, r: Point2Mm| -> f64 {
-        (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x)
-    };
-    let o1 = orient(a, b, c);
-    let o2 = orient(a, b, d);
-    let o3 = orient(c, d, a);
-    let o4 = orient(c, d, b);
-    let lab = dist_2d(a, b).max(1.0);
-    let lcd = dist_2d(c, d).max(1.0);
-    let t1 = GEOM_INTERSECT_TOL_MM * lab;
-    let t2 = GEOM_INTERSECT_TOL_MM * lcd;
-    if ((o1 > t1 && o2 < -t1) || (o1 < -t1 && o2 > t1))
-        && ((o3 > t2 && o4 < -t2) || (o3 < -t2 && o4 > t2))
-    {
-        return true;
-    }
-    point_distance_to_line_segment(a, c, d) <= GEOM_INTERSECT_TOL_MM
-        || point_distance_to_line_segment(b, c, d) <= GEOM_INTERSECT_TOL_MM
-        || point_distance_to_line_segment(c, a, b) <= GEOM_INTERSECT_TOL_MM
-        || point_distance_to_line_segment(d, a, b) <= GEOM_INTERSECT_TOL_MM
-}
-
-fn line_segment_intersects_arc(
-    p0: Point2Mm,
-    p1: Point2Mm,
-    center: Point2Mm,
-    radius: f64,
-    arc_start: Point2Mm,
-    ccw: bool,
-    sweep: f64,
-) -> bool {
-    let dx = p1.x - p0.x;
-    let dy = p1.y - p0.y;
-    let fx = p0.x - center.x;
-    let fy = p0.y - center.y;
-    let a = dx * dx + dy * dy;
-    if a <= MIN_CURVE_LENGTH_MM * MIN_CURVE_LENGTH_MM {
-        return point_distance_to_seg(
-            p0,
-            Seg2d::Arc {
-                center,
-                radius,
-                start: arc_start,
-                end: arc_start,
-                ccw,
-                sweep,
-            },
-        ) <= GEOM_INTERSECT_TOL_MM;
-    }
-    let b = 2.0 * (fx * dx + fy * dy);
-    let c = fx * fx + fy * fy - radius * radius;
-    let disc = b * b - 4.0 * a * c;
-    let a0 = Seg2d::start_angle(center, arc_start);
-    let t_tol = GEOM_INTERSECT_TOL_MM / a.sqrt();
-    if disc >= -4.0 * a * GEOM_INTERSECT_TOL_MM * radius.max(1.0) {
-        let sqrt_disc = disc.max(0.0).sqrt();
-        for t in [(-b - sqrt_disc) / (2.0 * a), (-b + sqrt_disc) / (2.0 * a)] {
-            if t >= -t_tol && t <= 1.0 + t_tol {
-                let tc = t.clamp(0.0, 1.0);
-                let px = p0.x + tc * dx;
-                let py = p0.y + tc * dy;
-                let ang = (py - center.y).atan2(px - center.x);
-                if Seg2d::is_angle_on_arc(ang, a0, sweep, ccw) {
-                    return true;
-                }
-            }
-        }
-    }
-    // Check endpoints near arc.
-    let arc_end = Seg2d::point_at_angle(center, radius, if ccw { a0 + sweep } else { a0 - sweep });
-    point_distance_to_line_segment(arc_start, p0, p1) <= GEOM_INTERSECT_TOL_MM
-        || point_distance_to_line_segment(arc_end, p0, p1) <= GEOM_INTERSECT_TOL_MM
-}
-
-#[derive(Clone, Copy)]
-struct ArcParams {
-    center: Point2Mm,
-    radius: f64,
-    start: Point2Mm,
-    ccw: bool,
-    sweep: f64,
-}
-
-fn arcs_intersect_or_touch(a: ArcParams, b: ArcParams) -> bool {
-    let d = dist_2d(a.center, b.center);
-    let a1_start = Seg2d::start_angle(a.center, a.start);
-    let a2_start = Seg2d::start_angle(b.center, b.start);
-    if d <= GEOM_INTERSECT_TOL_MM {
-        if (a.radius - b.radius).abs() > GEOM_INTERSECT_TOL_MM {
-            return false;
-        }
-        let a1_end = if a.ccw {
-            a1_start + a.sweep
-        } else {
-            a1_start - a.sweep
-        };
-        let a2_end = if b.ccw {
-            a2_start + b.sweep
-        } else {
-            a2_start - b.sweep
-        };
-        return Seg2d::is_angle_on_arc(a1_start, a2_start, b.sweep, b.ccw)
-            || Seg2d::is_angle_on_arc(a1_end, a2_start, b.sweep, b.ccw)
-            || Seg2d::is_angle_on_arc(a2_start, a1_start, a.sweep, a.ccw)
-            || Seg2d::is_angle_on_arc(a2_end, a1_start, a.sweep, a.ccw);
-    }
-    if d > a.radius + b.radius + GEOM_INTERSECT_TOL_MM
-        || d + GEOM_INTERSECT_TOL_MM < (a.radius - b.radius).abs()
-    {
-        return false;
-    }
-    let dist_a = (a.radius * a.radius - b.radius * b.radius + d * d) / (2.0 * d);
-    let h = (a.radius * a.radius - dist_a * dist_a).max(0.0).sqrt();
-    let ux = (b.center.x - a.center.x) / d;
-    let uy = (b.center.y - a.center.y) / d;
-    let mx = a.center.x + dist_a * ux;
-    let my = a.center.y + dist_a * uy;
-    for sign in [-1.0, 1.0] {
-        let ix = mx + sign * h * (-uy);
-        let iy = my + sign * h * ux;
-        let ang1 = (iy - a.center.y).atan2(ix - a.center.x);
-        let ang2 = (iy - b.center.y).atan2(ix - b.center.x);
-        if Seg2d::is_angle_on_arc(ang1, a1_start, a.sweep, a.ccw)
-            && Seg2d::is_angle_on_arc(ang2, a2_start, b.sweep, b.ccw)
-        {
-            return true;
-        }
-    }
-    false
-}
-
-fn point_distance_to_seg(p: Point2Mm, seg: Seg2d) -> f64 {
-    match seg {
-        Seg2d::Line { start, end } => point_distance_to_line_segment(p, start, end),
-        Seg2d::Arc {
-            center,
-            radius,
-            start,
-            ccw,
-            sweep,
-            ..
-        } => {
-            let a0 = Seg2d::start_angle(center, start);
-            let ang = (p.y - center.y).atan2(p.x - center.x);
-            if Seg2d::is_angle_strictly_inside_arc(ang, a0, sweep, ccw) {
-                (dist_2d(p, center) - radius).abs()
-            } else {
-                let end = Seg2d::point_at_angle(
-                    center,
-                    radius,
-                    if ccw { a0 + sweep } else { a0 - sweep },
-                );
-                dist_2d(p, start).min(dist_2d(p, end))
-            }
-        }
-    }
-}
-
-fn point_distance_to_line_segment(p: Point2Mm, a: Point2Mm, b: Point2Mm) -> f64 {
-    let dx = b.x - a.x;
-    let dy = b.y - a.y;
-    let len_sq = dx * dx + dy * dy;
-    if len_sq <= MIN_CURVE_LENGTH_MM * MIN_CURVE_LENGTH_MM {
-        return dist_2d(p, a);
-    }
-    let t = (((p.x - a.x) * dx + (p.y - a.y) * dy) / len_sq).clamp(0.0, 1.0);
-    let qx = a.x + t * dx;
-    let qy = a.y + t * dy;
-    (p.x - qx).hypot(p.y - qy)
 }
 
 /// Checks whether a solid extrusion spanning `z_min..z_max` with `outer` loop

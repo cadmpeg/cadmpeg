@@ -11,6 +11,7 @@ use std::cmp::Ordering;
 pub mod circle;
 pub mod ellipse;
 /// Bounded lines and circular arcs.
+pub mod rings;
 pub mod segment;
 
 /// Orientation of three finite points. Returns `None` for nonfinite input.
@@ -1059,6 +1060,28 @@ pub fn holes_nest_once(polygons: &[Vec<Point2>], outer: usize, tolerance: f64) -
                     .enumerate()
                     .all(|(of, polygon)| of == index || inside(hole, polygon) == (of == outer))
         })
+}
+
+/// Whether each of `polygons` bounds an area of its own: no two sides of one
+/// polygon that are not neighbors meet, no two polygons meet, and none lies
+/// inside another. A touch within `tolerance` is a meeting.
+#[must_use]
+pub fn polygons_bound_separate_areas<P: AsRef<[Point2]>>(polygons: &[P], tolerance: f64) -> bool {
+    let holds = |of: &[Point2], other: &[Point2]| {
+        other
+            .first()
+            .is_some_and(|point| strictly_inside_polygon(*point, of, tolerance))
+    };
+    polygons.iter().enumerate().all(|(index, polygon)| {
+        let polygon = polygon.as_ref();
+        !polygon_boundaries_intersect(polygon, polygon, tolerance, true)
+            && polygons[index + 1..].iter().all(|other| {
+                let other = other.as_ref();
+                !polygon_boundaries_intersect(polygon, other, tolerance, false)
+                    && !holds(polygon, other)
+                    && !holds(other, polygon)
+            })
+    })
 }
 
 #[cfg(test)]
