@@ -1246,7 +1246,7 @@ fn a_record_with_a_null_support_or_basis_is_charged() {
                     .report()
                     .losses
                     .iter()
-                    .any(|loss| loss.code == NxLossCode::CarrierReferenceNull.kind()),
+                    .any(|loss| loss.message.contains("null support or basis reference")),
                 "node type {kind}, reference at {null}: {:?}",
                 result.report().losses
             );
