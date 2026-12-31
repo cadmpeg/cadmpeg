@@ -39,8 +39,6 @@ pub(crate) mod surface_words;
 
 use layered_map::LayeredMap;
 
-const LONG_TAG_INDEX_FROM: u32 = LONG_TAG_WORD as u32;
-
 pub(crate) fn depth_refusal(ctx: &DecodeContext<'_>) -> cadmpeg_core::CodecError {
     use cadmpeg_core::decode::{ResourceDimension, ResourceLimit};
     let limit = ctx.policy().limits.max_recursion_depth;
@@ -473,7 +471,7 @@ fn finish(
     let long_tags = r
         .known
         .iter()
-        .filter(|(&index, _)| index >= LONG_TAG_INDEX_FROM)
+        .filter(|(&index, _)| index >= u32::from(LONG_TAG_WORD))
         .map(|(&index, class)| (index, class.to_string()))
         .collect();
     let numbered = r.positions.iter().filter_map(|(&index, at)| {

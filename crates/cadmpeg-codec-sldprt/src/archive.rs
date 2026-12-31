@@ -51,7 +51,7 @@ use cadmpeg_ir::report::decode::{Coverage, CoverageKey};
 type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 
 use crate::container::ContainerScan;
-use crate::declaration::{declaration_at, declarations, Declaration};
+use crate::declaration::{declarations, Declaration};
 use crate::framed_string::{text_range, MARKER as STRING_MARKER};
 use crate::word::{
     class_tag_at, class_tag_before, word_at, Word, CLASS_TAG_BIT, LONG_TAG_WORD, TAG_LEN,
@@ -63,6 +63,9 @@ const RECONCILED_CONFIGURATION_COUNT: CoverageKey =
     CoverageKey::new("object_stream_class_map_reconciled_configuration_count");
 const CLASS_DECLARATION_COUNT: CoverageKey =
     CoverageKey::new("object_stream_class_declaration_count");
+
+/// The tag that opens a class declaration (§2.2).
+const NEW_CLASS_TAG: [u8; 2] = [0xff, 0xff];
 
 pub(crate) const COMPOUND_OPENING_LEN: usize = 2;
 const SCHEMA_LIMIT: u16 = 0x0200;
@@ -187,7 +190,9 @@ pub(crate) fn compound_opening(resolved: &[u8]) -> bool {
 }
 
 fn declares_at(stream: &[u8], at: usize) -> bool {
-    declaration_at(stream, at).is_some()
+    at.checked_add(NEW_CLASS_TAG.len())
+        .and_then(|end| stream.get(at..end))
+        == Some(&NEW_CLASS_TAG[..])
 }
 
 fn count_overflow() -> CodecError {
