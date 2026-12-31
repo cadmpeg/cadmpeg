@@ -492,7 +492,7 @@ fn text_without_an_xml_form_is_refused() {
 #[test]
 fn header_text_is_written_as_text_and_not_as_part21_escapes() {
     let options = StepWriteOptions {
-        author: r"Zo\u{eb}'s \ desk".to_owned(),
+        author: "Zo\u{eb}'s \\ desk".to_owned(),
         ..StepWriteOptions::default()
     };
     let written = write_part28_xml(
