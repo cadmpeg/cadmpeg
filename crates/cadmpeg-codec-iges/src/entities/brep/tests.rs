@@ -184,7 +184,7 @@ fn the_vertices_of_a_face_show_the_side_of_its_offset_from_a_placed_support() {
                 OwnedTestEntity::new(
                     126,
                     0,
-                    "DIRECTRIX",
+                    "CURVE",
                     "00010000",
                     format!("126,1,1,0,0,1,0,0,0,1,1,1,1,0,0,{height},1,0,{height},0,1,0,0,0;"),
                 ),
