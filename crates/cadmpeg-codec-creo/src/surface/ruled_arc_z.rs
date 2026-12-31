@@ -10,6 +10,7 @@ use cadmpeg_ir::transform::Turn;
 
 use crate::psb;
 use crate::scalar;
+use crate::vecmath;
 
 use super::{
     decode_inline_surface_envelope, named_record_boundary, named_record_length, ExtrusionVariant,
@@ -257,7 +258,7 @@ fn decode_local_system(
 }
 
 fn valid_local_system(m: &[f64; 12]) -> bool {
-    crate::vecmath::local_system_transform(*m)
+    vecmath::local_system_transform(*m)
         .is_some_and(|transform| transform.rigid_mirrored(EPS_FRAME_UNIT) == Some(false))
 }
 
@@ -317,7 +318,7 @@ fn angle_scalar(body: &[u8], offset: usize, cache: &scalar::ScalarCache) -> Opti
     } else if matches!(head, 0x11..=0x16) {
         return scalar::revolution_frames::parameter_literal(body, offset);
     }
-    if let Some(next) = crate::reference::zero_prefix(body, offset, |next| {
+    if let Some(next) = psb::zero_prefix(body, offset, |next| {
         next == body.len()
             || matches!(
                 body.get(next),
@@ -564,18 +565,17 @@ fn consume_optional_trailing_ref(body: &[u8], cursor: usize) -> Option<usize> {
 }
 
 fn transform_point(m: &[f64; 12], p: [f64; 3]) -> Point3 {
+    let [row_x, row_y, row_z, origin] = vecmath::local_system_lanes(*m);
     Point3::new(
-        m[0] * p[0] + m[1] * p[1] + m[2] * p[2] + m[9],
-        m[3] * p[0] + m[4] * p[1] + m[5] * p[2] + m[10],
-        m[6] * p[0] + m[7] * p[1] + m[8] * p[2] + m[11],
+        vecmath::dot(row_x, p) + origin[0],
+        vecmath::dot(row_y, p) + origin[1],
+        vecmath::dot(row_z, p) + origin[2],
     )
 }
 
 fn transform_unit(m: &[f64; 12], v: Vector3) -> Option<UnitVector3> {
-    let world = Vector3::new(
-        m[0] * v.x + m[1] * v.y + m[2] * v.z,
-        m[3] * v.x + m[4] * v.y + m[5] * v.z,
-        m[6] * v.x + m[7] * v.y + m[8] * v.z,
-    );
+    let [row_x, row_y, row_z, _] = vecmath::local_system_lanes(*m);
+    let dot = |row| vecmath::dot(row, v.into());
+    let world = Vector3::new(dot(row_x), dot(row_y), dot(row_z));
     UnitVector3::normalized_with_length(world).map(|(unit, _)| unit)
 }

@@ -11,8 +11,6 @@ use cadmpeg_core::CodecError;
 const GEOM_TOL_ARRAY: &[u8] = b"\xe0\x00geom_tol_array\0";
 const DIM_ARRAY: &[u8] = b"\xe0\x00dim_array\0";
 const ARRAY_OPEN: u8 = 0xf8;
-const ARRAY_CLOSE: u8 = 0xfb;
-const CLASS_REFERENCE: u8 = 0xf7;
 const COMPOUND_OPEN: u8 = 0xe3;
 const COMPOUND_VALUE: u8 = 0xe2;
 const NULL_ELEMENT: u8 = 0xe1;
@@ -392,9 +390,7 @@ fn named_text_suffix(view: &mut View<'_>) -> Option<u32> {
 }
 
 fn text_attributes(view: &mut View<'_>) -> Option<()> {
-    if view.unread().first() == Some(&ATTRIBUTE_PREFIX) {
-        view.skip(1)?;
-    }
+    crate::psb::consume_if(view, ATTRIBUTE_PREFIX)?;
     if view.unread().first() == Some(&EXTENDED_ATTRIBUTE) {
         view.skip(5)?;
     } else {
@@ -523,13 +519,12 @@ fn parse_attachment_prefix(
         (compact(&mut view)?, compact(&mut view)?)
     };
     skip_class_ref(&mut view, compact)?;
-    expect(&mut view, &[ARRAY_OPEN])?;
     if require_offsets_header {
-        let count = compact(&mut view)?;
-        if count > 0 {
-            class_reference(&mut view)?;
-            expect(&mut view, &[ARRAY_CLOSE])?;
+        if crate::psb::array_count(&mut view, compact)? > 0 {
+            crate::psb::array_class(&mut view, compact)?;
         }
+    } else {
+        expect(&mut view, &[ARRAY_OPEN])?;
     }
     Some(AttachmentPrefix::Inline { reference_type, id })
 }
@@ -539,11 +534,6 @@ pub(super) fn nul_terminated<'a>(view: &mut View<'a>) -> Option<&'a [u8]> {
     let value = view.take(length)?;
     expect(view, &[0])?;
     Some(value)
-}
-
-pub(super) fn class_reference(view: &mut View<'_>) -> Option<u32> {
-    expect(view, &[CLASS_REFERENCE])?;
-    compact(view)
 }
 
 pub(super) fn unique_field(view: View<'_>, needle: &[u8]) -> Option<usize> {

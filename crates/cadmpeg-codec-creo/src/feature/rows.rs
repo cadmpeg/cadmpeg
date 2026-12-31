@@ -1249,8 +1249,7 @@ fn replay_affected_pair(run: &[u8], extents: [Option<u32>; 2]) -> Option<ReplayA
 /// The integers of the counted array `f8 <count>` at `opener`, and the offset
 /// after them.
 fn counted_ids(run: &[u8], opener: usize) -> Option<(Vec<u32>, usize)> {
-    (run.get(opener) == Some(&psb::token::ARRAY_OPEN)).then_some(())?;
-    let (count, cursor) = psb::compact_int(run, opener.checked_add(1)?)?;
+    let (count, cursor) = psb::array_count_at(run, opener)?;
     replay_ids(run, count, cursor)
 }
 

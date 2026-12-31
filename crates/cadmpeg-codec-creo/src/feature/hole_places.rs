@@ -36,10 +36,10 @@ fn slots<const N: usize, T: Copy>(
     let mut values = [empty; N];
     let mut slot = 0usize;
     while slot < N {
-        if let Some(head @ 0xe4..=0xe6) = view.unread().first().copied() {
+        if let Some((count, _)) = crate::psb::repeat_run(view.unread(), 0, |_, _| None) {
             view.skip(1)?;
             let previous = *values.get(slot.checked_sub(1)?)?;
-            let end = slot.checked_add(usize::from(head.checked_sub(0xe3)?))?;
+            let end = slot.checked_add(count)?;
             values.get_mut(slot..end)?.fill(previous);
             slot = end;
         } else {

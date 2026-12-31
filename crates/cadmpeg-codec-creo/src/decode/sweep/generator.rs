@@ -30,8 +30,8 @@ impl CylinderPatch {
     fn directions(&self) -> [[f64; 3]; 3] {
         let axis = self.frame.frame().axis();
         let reference = self.frame.frame().ref_direction();
-        let quarter = crate::vecmath::cross(axis.into(), reference.into());
-        [reference, quarter.into(), axis]
+        let quarter = crate::vecmath::cross(axis, reference);
+        [reference, quarter, axis]
     }
 
     fn point(&self, [angle, height]: [f64; 2]) -> [f64; 3] {

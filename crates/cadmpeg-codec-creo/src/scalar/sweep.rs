@@ -4,7 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::{
-    decode_stateful_scalar_run, grouped_lattice_literal, named_constant, replace_constant_tail,
+    decode_stateful_scalar_run, grouped_lattice_literal, named_constant, replaced_constant,
     ScalarCache, StatefulScalarKind,
 };
 use cadmpeg_core::decode::View;
@@ -24,11 +24,11 @@ pub(crate) fn run(
     let mut view = View::over_retained(body).child(cursor, body.len())?;
     let token = view.u8()?;
     if token == 0x00 {
-        let literal = view.u8()?;
-        let base = matches!(literal, 0x03 | 0x04 | 0x0c..=0x18)
-            .then(|| named_constant(literal))
-            .flatten()?;
-        let value = replace_constant_tail(base, &mut view, 1)?;
+        let value = replaced_constant(token, &mut view, |literal| {
+            matches!(literal, 0x03 | 0x04 | 0x0c..=0x18)
+                .then(|| named_constant(literal))
+                .flatten()
+        })?;
         return Some((value, 1, cursor.checked_add(3)?));
     }
     if matches!(token, 0x19 | 0x1a | 0x1b | 0x1d | 0x1e | 0x32 | 0x33 | 0x41) {
@@ -69,6 +69,7 @@ mod tests {
         assert!(run(&ec[..7], 0, None, &cache).is_none());
         let ec_inf = [0xec, 0x7f, 0xf0, 0x00, 0x00, 0x00, 0x00, 0x00];
         assert!(run(&ec_inf, 0, None, &cache).is_none());
+        assert!(run(&[0xea, 0x7f, 0xf0, 0x00], 0, None, &cache).is_none());
 
         let ee_99 = [0xee, 0x3b, 0x29, 0x99];
         assert_eq!(

@@ -32,6 +32,19 @@ pub(crate) fn consume_if(view: &mut View<'_>, byte: u8) -> Option<bool> {
     Some(present)
 }
 
+/// The offset after a `0x18` zero byte at `offset` whose continuation
+/// `followed` accepts.
+pub(crate) fn zero_prefix(
+    data: &[u8],
+    offset: usize,
+    followed: impl FnOnce(usize) -> bool,
+) -> Option<usize> {
+    (data.get(offset) == Some(&0x18))
+        .then(|| offset.checked_add(1))
+        .flatten()
+        .filter(|&next| followed(next))
+}
+
 pub(crate) fn framing(view: &mut View<'_>) -> Option<()> {
     consume_if(view, 0xf1).map(|_| ())
 }
@@ -73,9 +86,14 @@ pub(crate) fn expect(view: &mut View<'_>, bytes: &[u8]) -> Option<()> {
 
 pub(crate) type ArrayPrefix<'a> = (u32, Option<(u32, &'a [u8])>, usize);
 
+/// The count of the array head `f8 <count>` at `offset`, and the offset after it.
+pub(crate) fn array_count_at(data: &[u8], offset: usize) -> Option<(u32, usize)> {
+    (data.get(offset) == Some(&token::ARRAY_OPEN)).then_some(())?;
+    compact_int(data, offset.checked_add(1)?)
+}
+
 pub(crate) fn array_count_and_entity_ref(payload: &[u8], cursor: usize) -> Option<ArrayPrefix<'_>> {
-    (payload.get(cursor) == Some(&token::ARRAY_OPEN)).then_some(())?;
-    let (count, mut cursor) = compact_int(payload, cursor.checked_add(1)?)?;
+    let (count, mut cursor) = array_count_at(payload, cursor)?;
     let entity_ref = if payload.get(cursor) == Some(&token::ENTITY_REF) {
         let start = cursor;
         let (value, next) = entity_ref(payload, cursor)?;
@@ -131,12 +149,18 @@ pub(crate) fn raw_array_header<'a>(
     })
 }
 
-fn array_count(view: &mut View<'_>, integer: fn(&mut View<'_>) -> Option<u32>) -> Option<u32> {
+pub(crate) fn array_count(
+    view: &mut View<'_>,
+    integer: fn(&mut View<'_>) -> Option<u32>,
+) -> Option<u32> {
     expect(view, &[token::ARRAY_OPEN])?;
     integer(view)
 }
 
-fn array_class(view: &mut View<'_>, integer: fn(&mut View<'_>) -> Option<u32>) -> Option<u32> {
+pub(crate) fn array_class(
+    view: &mut View<'_>,
+    integer: fn(&mut View<'_>) -> Option<u32>,
+) -> Option<u32> {
     expect(view, &[token::ENTITY_REF])?;
     let class = integer(view)?;
     expect(view, &[token::ARRAY_CLOSE])?;

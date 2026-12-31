@@ -190,14 +190,14 @@ fn parse_model_names(payload: &[u8], base: usize) -> Vec<ReferencedModel> {
             break;
         };
         let mut view = View::over_retained(payload);
-        if view.seek(after).is_none() || expect(&mut view, &[0xf8]).is_none() {
-            from = next_from;
-            continue;
-        }
-        let Some(count) = complete_compact(&mut view).and_then(|count| {
-            view.counted(u64::from(count), 1)
-                .map(cadmpeg_core::decode::BoundedCount::get)
-        }) else {
+        let Some(count) = view
+            .seek(after)
+            .and_then(|()| crate::psb::array_count(&mut view, complete_compact))
+            .and_then(|count| {
+                view.counted(u64::from(count), 1)
+                    .map(cadmpeg_core::decode::BoundedCount::get)
+            })
+        else {
             from = next_from;
             continue;
         };
@@ -308,9 +308,7 @@ fn parse_one_sheet(
     let mut sheet_name = None;
     if let Some(rel) = name_rel {
         view.skip(rel.checked_add(name_marker.len())?)?;
-        if view.unread().first() == Some(&0xf2) {
-            view.skip(1)?;
-        }
+        crate::psb::consume_if(&mut view, 0xf2)?;
         format_name = cstr(&mut view);
         if expect(&mut view, b"\xe0\x01page_number\0").is_some() {
             page_number = signed_compact(&mut view);
@@ -325,9 +323,7 @@ fn parse_one_sheet(
             draw_scale = scalar_value(&mut view);
         }
         if expect(&mut view, b"\xe0\x01attributes\0").is_some() {
-            if view.unread().first() == Some(&0xf1) {
-                view.skip(1)?;
-            }
+            crate::psb::consume_if(&mut view, 0xf1)?;
             complete_compact(&mut view)?;
         }
         sheet_name = optional_cstr_field(&mut view, b"\xe0\nsheet_name\0");
@@ -361,14 +357,14 @@ fn parse_view_arrays(payload: &[u8], base: usize) -> Vec<ViewArrayRecord> {
             break;
         };
         let mut view = View::over_retained(payload);
-        if view.seek(after).is_none() || expect(&mut view, &[0xf8]).is_none() {
-            from = next_from;
-            continue;
-        }
-        let Some(declared) = complete_compact(&mut view).and_then(|count| {
-            view.counted(u64::from(count), 1)
-                .map(cadmpeg_core::decode::BoundedCount::get)
-        }) else {
+        let Some(declared) = view
+            .seek(after)
+            .and_then(|()| crate::psb::array_count(&mut view, complete_compact))
+            .and_then(|count| {
+                view.counted(u64::from(count), 1)
+                    .map(cadmpeg_core::decode::BoundedCount::get)
+            })
+        else {
             from = next_from;
             continue;
         };

@@ -1494,9 +1494,7 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
         let [[u, v], _] = LegacyChartSigns::new(&result.carriers)
             .canonicalize(carrier.surface_id, [[u, v], [0.0, 0.0]]);
         let (axis, reference) = (frame.axis(), frame.ref_direction());
-        let transverse = <[f64; 3]>::from(
-            cadmpeg_ir::math::Vector3::from(axis).cross(cadmpeg_ir::math::Vector3::from(reference)),
-        );
+        let transverse = crate::vecmath::cross(axis, reference);
         let radius = v * half_angle.get().get().tan();
         let emitted: [f64; 3] = std::array::from_fn(|index| {
             frame.origin()[index]

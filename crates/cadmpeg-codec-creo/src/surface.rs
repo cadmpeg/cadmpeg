@@ -351,10 +351,7 @@ impl SurfacePrototypeRecord {
         let transform = crate::vecmath::local_system_transform(local_system)?;
         let body = self.field("dum_array")?.body.as_slice();
         let mut view = cadmpeg_core::decode::View::over_retained(body);
-        if view.u8()? != psb::token::ARRAY_OPEN {
-            return None;
-        }
-        let (count, after_count) = compact_int(body, view.read_len())?;
+        let (count, after_count) = psb::array_count_at(body, 0)?;
         if count != 3 {
             return None;
         }
@@ -3148,13 +3145,7 @@ fn surface_array_frames(payload: &[u8]) -> impl Iterator<Item = SurfaceArrayFram
         let label = find(payload, LABEL, search)?;
         let start = label.checked_add(LABEL.len())?;
         search = start;
-        if payload.get(start) != Some(&psb::token::ARRAY_OPEN) {
-            continue;
-        }
-        let Some((count, after_count)) = start
-            .checked_add(1_usize)
-            .and_then(|at| compact_int(payload, at))
-        else {
+        let Some((count, after_count)) = psb::array_count_at(payload, start) else {
             continue;
         };
         let Ok(count) = usize::try_from(count) else {
@@ -3690,35 +3681,12 @@ fn prototype_parameter_allowed(family: &SurfacePrototypeFamily, name: &str) -> b
             && matches!(name, "i_pnts" | "i_points" | "c_pnts"))
 }
 
-fn named_surface_value(
-    ctx: &DecodeContext<'_>,
-    family: &SurfacePrototypeFamily,
-    name: &str,
-    body: &[u8],
-    walked: Option<Vec<ScalarTokenSlot>>,
-    cache: &scalar::ScalarCache,
-    record: &dyn std::fmt::Display,
-    refusals: &mut crate::lane_refusal::LaneRefusals,
-) -> Result<SurfaceNamedValue, CodecError> {
-    let mut refusal = ScalarBodyRefusal::default();
-    if let Some(value) =
-        parsed_named_surface_value(ctx, family, name, body, walked, cache, &mut refusal)
-            .transpose()?
-    {
-        return Ok(value);
-    }
-    if let Some(reason) = refusal.reason() {
-        refusals.note(record, &format_args!("named field `{name}` {reason}"));
-    }
-    Ok(SurfaceNamedValue::Opaque(body.to_vec()))
-}
-
 fn parsed_named_surface_value(
     ctx: &DecodeContext<'_>,
     family: &SurfacePrototypeFamily,
     name: &str,
     body: &[u8],
-    walked: Option<Vec<ScalarTokenSlot>>,
+    walked: Option<WalkedScalars>,
     cache: &scalar::ScalarCache,
     refusal: &mut ScalarBodyRefusal,
 ) -> Option<Result<SurfaceNamedValue, CodecError>> {
@@ -3844,7 +3812,13 @@ fn parsed_named_surface_value(
                 | "end_tangts"
         );
         let array = if spline_field {
-            if matches!(family, SurfacePrototypeFamily::Spline(_))
+            if let Some(WalkedScalars::Values(decoded)) = &walked {
+                let values = match stated_scalars(ctx, decoded) {
+                    Ok(values) => values,
+                    Err(error) => return Some(Err(error)),
+                };
+                arrays::DimensionedScalars::from_values(extent, values)?
+            } else if matches!(family, SurfacePrototypeFamily::Spline(_))
                 && matches!(
                     name,
                     "i_points" | "end_u_tangts" | "end_v_tangts" | "end_uv_deriv"
@@ -3860,18 +3834,15 @@ fn parsed_named_surface_value(
                 .flatten()
                 .filter(|(_, end)| *end == remaining.len())
             {
-                let mut values = match ctx.alloc_filled(6, None, "creo grouped end_tangts") {
+                let values = match stated_scalars(ctx, &grouped.get()) {
                     Ok(values) => values,
                     Err(error) => return Some(Err(error)),
                 };
-                for (value, scalar) in values.iter_mut().zip(grouped.get()) {
-                    *value = Some(scalar);
-                }
                 arrays::DimensionedScalars::from_values(extent, values)?
             } else {
                 let slots = match walked {
-                    Some(slots) => slots,
-                    None => named_spline_scalar_slots(
+                    Some(WalkedScalars::Tokens(slots)) => slots,
+                    _ => named_spline_scalar_slots(
                         family, name, remaining, slot_count, cache, refusal,
                     )?,
                 };
@@ -4016,7 +3987,7 @@ struct NamedPrototypeParameterRange<'a> {
     filter_end: usize,
     /// The slots that the walk for the value length read, when the value ends
     /// where that walk stopped.
-    walked: Option<Vec<ScalarTokenSlot>>,
+    walked: Option<WalkedScalars>,
 }
 
 use crate::psb::{named_record_length, next_named_record_header};
@@ -4356,10 +4327,8 @@ fn named_prototype_frames_cached<'a>(
                 value_offset,
                 value_end,
                 filter_end,
-                walked: vector.and_then(|(length, slots)| {
-                    (value_offset.checked_add(length) == Some(value_end))
-                        .then_some(slots)
-                        .flatten()
+                walked: vector.and_then(|(length, walked)| {
+                    (value_offset.checked_add(length) == Some(value_end)).then_some(walked)
                 }),
             });
         }
@@ -4457,20 +4426,30 @@ pub(crate) fn named_prototype_records(
         let mut parameters = Vec::new();
         for range in frame.parameters {
             let body = payload[range.value_offset..range.value_end].to_vec();
-            let value = named_surface_value(
+            let mut refusal = ScalarBodyRefusal::default();
+            let parsed = parsed_named_surface_value(
                 ctx,
                 &frame.family,
                 range.name,
                 &body,
                 range.walked,
                 &cache,
-                &format_args!(
-                    "creo surface prototype {} at offset {}",
-                    frame.family.name(),
-                    frame.offset
-                ),
-                refusals,
-            )?;
+                &mut refusal,
+            )
+            .transpose()?;
+            let value = parsed.unwrap_or_else(|| {
+                if let Some(reason) = refusal.reason() {
+                    refusals.note(
+                        format_args!(
+                            "creo surface prototype {} at offset {}",
+                            frame.family.name(),
+                            frame.offset
+                        ),
+                        &format_args!("named field `{}` {reason}", range.name),
+                    );
+                }
+                SurfaceNamedValue::Opaque(body.clone())
+            });
             parameters.push(SurfaceNamedParameter {
                 name: range.name.to_owned(),
                 value,
@@ -7471,14 +7450,23 @@ fn named_spline_scalar_slots(
     Some(slots)
 }
 
-/// The length of one named spline vector value at the start of `body`, with the
-/// slots when the walk that found it is the walk that decodes them.
+/// What the walk that framed a named spline vector value decoded.
+#[derive(Debug)]
+enum WalkedScalars {
+    /// The slots of the named token walk.
+    Tokens(Vec<ScalarTokenSlot>),
+    /// The values of a frame-scalar lane, which states every slot.
+    Values(Vec<f64>),
+}
+
+/// The length of one named spline vector value at the start of `body`, with what
+/// the walk that found it decoded.
 fn named_vector_scalar_body(
     family: &SurfacePrototypeFamily,
     name: &str,
     body: &[u8],
     cache: &scalar::ScalarCache,
-) -> Option<(usize, Option<Vec<ScalarTokenSlot>>)> {
+) -> Option<(usize, WalkedScalars)> {
     matches!(
         name,
         "i_pnts"
@@ -7502,13 +7490,19 @@ fn named_vector_scalar_body(
         )
     {
         return scalar::decode_spline_frame_scalar_slots_prefix(&body[values_start..], slot_count)
-            .and_then(|(_, consumed)| Some((values_start.checked_add(consumed)?, None)));
+            .and_then(|(values, consumed)| {
+                Some((
+                    values_start.checked_add(consumed)?,
+                    WalkedScalars::Values(values),
+                ))
+            });
     }
     if name == "end_tangts" && slot_count == 6 {
-        if let Some((_, consumed)) =
+        if let Some((values, consumed)) =
             scalar::decode_grouped_frame_scalars_prefix::<6>(&body[values_start..])
         {
-            return Some((values_start.checked_add(consumed)?, None));
+            let values = WalkedScalars::Values(values.get().to_vec());
+            return Some((values_start.checked_add(consumed)?, values));
         }
     }
     let mut slots = Vec::new();
@@ -7521,7 +7515,7 @@ fn named_vector_scalar_body(
         cache,
         |value, raw| slots.push((value, raw.to_vec())),
     );
-    (filled == slot_count).then_some((end, Some(slots)))
+    (filled == slot_count).then_some((end, WalkedScalars::Tokens(slots)))
 }
 
 /// The most slots one byte of a counted `params` value body states.
@@ -7564,9 +7558,8 @@ fn counted_parameter_scalar_slots(
             if slots_used >= count {
                 continue;
             }
-            let run: usize = match body[cursor] {
-                0xe5 => 2,
-                0xe6 => 3,
+            let run = match body[cursor] {
+                0xe5 | 0xe6 => psb::repeat_run(body, cursor, |_, _| None).map_or(0, |run| run.0),
                 _ => 0,
             };
             if run > 0 {
@@ -7814,14 +7807,19 @@ fn spline_frame_scalar_slots(
         refusal.state(trailing_scalar_body_refusal(body, count, consumed));
         return None;
     }
-    let mut values = match ctx.alloc_filled(count, None, "creo spline frame scalars") {
-        Ok(values) => values,
-        Err(error) => return Some(Err(error)),
-    };
+    Some(stated_scalars(ctx, &decoded))
+}
+
+/// Every decoded scalar as a stated slot.
+fn stated_scalars(
+    ctx: &DecodeContext<'_>,
+    decoded: &[f64],
+) -> Result<Vec<Option<f64>>, CodecError> {
+    let mut values = ctx.alloc_filled(decoded.len(), None, "creo spline frame scalars")?;
     for (slot, value) in values.iter_mut().zip(decoded) {
-        *slot = Some(value);
+        *slot = Some(*value);
     }
-    Some(Ok(values))
+    Ok(values)
 }
 
 fn bounded_envelope_body_len(body: &[u8]) -> Option<usize> {

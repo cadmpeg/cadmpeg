@@ -405,23 +405,10 @@ fn coordinate_with(
     offset: usize,
     decode: impl Fn(&[u8], usize) -> Option<(f64, usize)>,
 ) -> Option<(f64, usize)> {
-    match zero_prefix(data, offset, |next| decode(data, next).is_some()) {
+    match crate::psb::zero_prefix(data, offset, |next| decode(data, next).is_some()) {
         Some(next) => Some((0.0, next)),
         None => decode(data, offset),
     }
-}
-
-/// The offset after a `0x18` zero byte at `offset` whose continuation
-/// `followed` accepts.
-pub(crate) fn zero_prefix(
-    data: &[u8],
-    offset: usize,
-    followed: impl FnOnce(usize) -> bool,
-) -> Option<usize> {
-    (data.get(offset) == Some(&0x18))
-        .then(|| offset.checked_add(1))
-        .flatten()
-        .filter(|&next| followed(next))
 }
 
 fn coordinate(data: &[u8], offset: usize, cache: &ScalarCache) -> Option<(f64, usize)> {
@@ -504,8 +491,7 @@ fn conic_point_at(
     array_open: usize,
     cache: &ScalarCache,
 ) -> Option<(FinitePoint3, usize)> {
-    (data.get(array_open) == Some(&crate::psb::token::ARRAY_OPEN)).then_some(())?;
-    let (count, after_count) = crate::psb::compact_int(data, array_open.checked_add(1)?)?;
+    let (count, after_count) = crate::psb::array_count_at(data, array_open)?;
     (count == 3).then_some(())?;
     let mut cursor = crate::psb::Cursor::at(data, after_count);
     let mut values = [0.0; 3];
@@ -552,7 +538,7 @@ fn conic_frame_run(
     {
         return Some((ConicFrameRun::triple([0.0, 1.0, 0.0]), pair_end));
     }
-    if let Some(next) = zero_prefix(data, offset, |next| {
+    if let Some(next) = crate::psb::zero_prefix(data, offset, |next| {
         next == data.len() || frame_coordinate(next).is_some()
     }) {
         return Some((ConicFrameRun::single(0.0), next));
@@ -1068,11 +1054,7 @@ fn arc_z_fields(body: &[u8], cache: &ScalarCache, entity_id: u32) -> Option<Refe
                 .iter()
                 .fold(0.0_f64, |norm, value| norm.hypot(*value));
             let scale = radius.max(first_distance).max(second_distance).max(1.0);
-            let normal = [
-                first_delta[1] * second_delta[2] - first_delta[2] * second_delta[1],
-                first_delta[2] * second_delta[0] - first_delta[0] * second_delta[2],
-                first_delta[0] * second_delta[1] - first_delta[1] * second_delta[0],
-            ];
+            let normal = crate::vecmath::cross(first_delta, second_delta);
             let normal_length = normal
                 .iter()
                 .fold(0.0_f64, |norm, value| norm.hypot(*value));

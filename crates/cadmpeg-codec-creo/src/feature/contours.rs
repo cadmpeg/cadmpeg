@@ -96,8 +96,7 @@ fn envelope(view: &mut View<'_>) -> Option<()> {
 fn boundary(view: &mut View<'_>, count: &mut Option<usize>) -> Option<BTreeSet<u32>> {
     label(view, 1, b"edges")?;
     if view.unread().first() == Some(&0xf8) {
-        view.skip(1)?;
-        let stored = canonical_identifier(view)?;
+        let stored = crate::psb::array_count(view, canonical_identifier)?;
         *count = Some(view.counted(u64::from(stored), 1)?.get());
     }
     let count = (*count)?;
@@ -252,8 +251,8 @@ pub(crate) fn read(payload: &[u8], row: Range<usize>) -> Option<Vec<u32>> {
         }
         let mut probe = View::over_retained(payload);
         probe.seek(offset)?;
-        probe.skip(1)?;
-        if canonical_identifier(&mut probe).and_then(|_| reference(&mut probe))
+        if crate::psb::array_count(&mut probe, canonical_identifier)
+            .and_then(|_| reference(&mut probe))
             != Some(classes.contours)
         {
             continue;

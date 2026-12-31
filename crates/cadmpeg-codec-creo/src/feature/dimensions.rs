@@ -377,13 +377,9 @@ fn value(view: &mut View<'_>) -> Option<f64> {
         0x0d => Some(0.25),
         0x0e => Some(0.5),
         0x00..=0x02 if view.unread().first() == Some(&0x0e) => {
-            view.skip(1)?;
-            let mut raw = 0.5_f64.to_be_bytes();
-            let low = usize::from(head).checked_add(1)?;
-            cadmpeg_core::bytes::overwrite(&mut raw, 8_usize.checked_sub(low)?, view.take(low)?)
-                .ok()?;
-            // endian-exception: reconstructed-scalar
-            Some(f64::from_be_bytes(raw))
+            crate::scalar::replaced_constant(head, view, |selector| {
+                (selector == 0x0e).then_some(0.5)
+            })
         }
         _ => crate::scalar::frame_scalar(head, view),
     }

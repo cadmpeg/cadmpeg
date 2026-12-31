@@ -149,16 +149,14 @@ fn run(body: &[u8], view: &mut View<'_>, previous: Option<f64>) -> Option<(f64, 
             view.seek(end)?;
             return Some((previous?, count));
         }
-        _ => leading_bytes(&scalar::dict_head(head)?.to_be_bytes(), view.take(6)?)?,
+        _ => {
+            let at = view.position().checked_sub(1)?;
+            let (value, end) = scalar::ieee7_dict(body, at, scalar::dict_head(head)?)?;
+            view.seek(end)?;
+            value
+        }
     };
     Some((value, 1))
-}
-
-fn leading_bytes(lead: &[u8], tail: &[u8]) -> Option<f64> {
-    let mut image = [0; 8];
-    cadmpeg_core::bytes::overwrite(&mut image, 0, lead).ok()?;
-    cadmpeg_core::bytes::overwrite(&mut image, lead.len(), tail).ok()?;
-    View::f64_be_at(&image, 0)
 }
 
 #[cfg(test)]

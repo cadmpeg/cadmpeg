@@ -1054,7 +1054,7 @@ fn circle_agrees(left: &CurveGeometry, right: &CurveGeometry) -> bool {
     points_agree(left.center().get().into(), right.center().get().into())
         && (left.radius().get() - right.radius().get()).abs()
             <= EPS_SAMPLE_POINT * left.radius().get().max(1.)
-        && (a.x * b.x + a.y * b.y + a.z * b.z - 1.).abs() <= EPS_SAMPLE_POINT
+        && (crate::vecmath::dot((*a).into(), (*b).into()) - 1.).abs() <= EPS_SAMPLE_POINT
 }
 
 fn owner_is_protrusion(

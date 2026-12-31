@@ -307,9 +307,7 @@ fn first_datum_tag(mut row: View<'_>, class_id: u32) -> Option<DatumTagPrototype
         .filter(|text| !text.is_empty())
         .map(|text| (text, additional_start));
     row.seek(attachment.checked_add(ATTACHMENT_FIELD.len())?)?;
-    if row.unread().first() == Some(&0xf1) {
-        row.skip(1)?;
-    }
+    crate::psb::consume_if(&mut row, 0xf1)?;
     expect(&mut row, &[0xe1])?;
     let source_offset = row.position();
     expect(&mut row, DATUM_TAG_NAME_FIELD)?;
@@ -337,9 +335,7 @@ fn first_datum_tag(mut row: View<'_>, class_id: u32) -> Option<DatumTagPrototype
 }
 
 fn additional_text_value(mut view: View<'_>) -> Option<String> {
-    if view.unread().first() == Some(&0xf1) {
-        view.skip(1)?;
-    }
+    crate::psb::consume_if(&mut view, 0xf1)?;
     expect(&mut view, &[0xe3])?;
     skip_class_ref(&mut view, compact)?;
     expect(&mut view, b"\x3e\x12")?;
@@ -413,9 +409,7 @@ fn leader_attachment(
 
 fn positional_attachment(row: &mut View<'_>) -> Option<DatumAttachment> {
     expect(row, &[0xe3])?;
-    if row.unread().first() == Some(&0xf0) {
-        row.skip(1)?;
-    }
+    crate::psb::consume_if(row, 0xf0)?;
     skip_class_ref(row, compact)?;
     Some(DatumAttachment {
         reference_type: compact(row)?,

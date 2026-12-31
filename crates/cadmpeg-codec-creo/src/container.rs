@@ -1288,13 +1288,9 @@ fn read_array_count(region: &[u8], label: &[u8]) -> Result<Option<u32>, CodecErr
                 for _ in 0..3 {
                     match region.get(p) {
                         Some(&psb::token::ARRAY_OPEN) => {
-                            let count_at = p.checked_add(1).ok_or_else(|| {
-                                CodecError::malformed("geometry census offset overflow")
+                            let (count, _) = psb::array_count_at(region, p).ok_or_else(|| {
+                                CodecError::malformed("incomplete geometry census count")
                             })?;
-                            let (count, _) =
-                                psb::compact_int(region, count_at).ok_or_else(|| {
-                                    CodecError::malformed("incomplete geometry census count")
-                                })?;
                             let Some(sum) = total.checked_add(count) else {
                                 return Err(CodecError::malformed(format!(
                                     "creo `{}` namespace array at offset {pos} declares {count} \
@@ -2082,10 +2078,7 @@ fn structural_feature_ids(
                 from = start;
                 continue;
             };
-            let count_at = start
-                .checked_add(1)
-                .ok_or_else(|| CodecError::malformed("parent-feature offset overflow"))?;
-            let (count, mut cursor) = psb::compact_int(payload, count_at)
+            let (count, mut cursor) = psb::array_count_at(payload, start)
                 .ok_or_else(|| CodecError::malformed("incomplete parent-feature count"))?;
             for _ in 0..count {
                 let (id, next) = psb::packed_compact_int(payload, cursor)

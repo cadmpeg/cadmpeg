@@ -1744,10 +1744,7 @@ pub(crate) fn equation_table(
             break;
         };
         let explicit_argument_count = if payload.get(cursor) == Some(&psb::token::ARRAY_OPEN) {
-            let Some(after_open) = cursor.checked_add(1) else {
-                break;
-            };
-            let Some((count, next)) = psb::compact_int(payload, after_open) else {
+            let Some((count, next)) = psb::array_count_at(payload, cursor) else {
                 break;
             };
             cursor = next;
@@ -2094,7 +2091,7 @@ fn segment_table_body(
         let offset = find_bytes(payload, label, cursor, close)?;
         let mut p = offset.checked_add(label.len())?;
         if payload.get(p) == Some(&psb::token::ARRAY_OPEN) {
-            let (declared, next) = psb::compact_int(payload, p.checked_add(1)?)?;
+            let (declared, next) = psb::array_count_at(payload, p)?;
             (usize::try_from(declared).ok()? == count).then_some(())?;
             p = next;
         }
@@ -2662,7 +2659,7 @@ fn trim_vertex_entry_bounds(
 ) -> Option<(usize, u32, usize, usize)> {
     let mut cursor = offset;
     if payload.get(cursor) == Some(&psb::token::ARRAY_OPEN) {
-        let (count, next) = psb::compact_int(payload, cursor.checked_add(1)?)?;
+        let (count, next) = psb::array_count_at(payload, cursor)?;
         cursor = next;
         let entities_start = cursor;
         for _ in 0..count {
@@ -3547,10 +3544,7 @@ fn section_3d(payload: &[u8], start: usize, end: usize) -> Option<FeatureSection
     let mut reference_plane_datum_geometry_id = None;
     if let Some(references) = find_bytes(payload, b"\xe0\x00ref_planes\0", section, placement_end) {
         let mut cursor = references.checked_add(b"\xe0\x00ref_planes\0".len())?;
-        let array = (payload.get(cursor) == Some(&psb::token::ARRAY_OPEN))
-            .then(|| cursor.checked_add(1))
-            .flatten()
-            .and_then(|after_open| psb::compact_int(payload, after_open));
+        let array = psb::array_count_at(payload, cursor);
         if let Some((count, next)) = array {
             cursor = next;
             for _ in 0..count {
@@ -3594,10 +3588,7 @@ fn section_3d(payload: &[u8], start: usize, end: usize) -> Option<FeatureSection
         {
             cursor = cursor.checked_add(1)?;
         }
-        let array = (payload.get(cursor) == Some(&psb::token::ARRAY_OPEN))
-            .then(|| cursor.checked_add(1))
-            .flatten()
-            .and_then(|after_open| psb::compact_int(payload, after_open));
+        let array = psb::array_count_at(payload, cursor);
         if let Some((count, next)) = array {
             cursor = next;
             for _ in 0..count {
@@ -3777,8 +3768,7 @@ fn named_dimension_reference(
     let sense = next_nullable_segment_int(payload, &mut cursor).ok()?;
     let point_label = find_bytes(payload, b"point\0", cursor, end)?;
     cursor = point_label.checked_add(b"point\0".len())?;
-    (payload.get(cursor) == Some(&psb::token::ARRAY_OPEN)).then_some(())?;
-    let (declared_count, after_count) = psb::compact_int(payload, cursor.checked_add(1)?)?;
+    let (declared_count, after_count) = psb::array_count_at(payload, cursor)?;
     (declared_count == 2).then_some(())?;
     cursor = after_count;
     let point = segment_slots(payload, &mut cursor, 2)?;
@@ -4298,15 +4288,10 @@ fn feature_skamps(payload: &[u8], start: usize, end: usize) -> (Vec<FeatureSkamp
                 };
                 cursor = next;
             }
-            if payload.get(cursor) == Some(&psb::token::ENTITY_REF) {
-                let Some(after_tag) = cursor.checked_add(1) else {
-                    break 'rows;
-                };
-                let Ok((_, next)) = psb::reference_id(payload, after_tag) else {
-                    break 'rows;
-                };
-                cursor = next;
-            }
+            let Some(next) = psb::skip_entity_ref(payload, cursor) else {
+                break 'rows;
+            };
+            cursor = next;
             let Some(entity_id) = next_solver_int(payload, &mut cursor) else {
                 break 'rows;
             };
@@ -5506,7 +5491,7 @@ fn saved_named_scalars_span<const N: usize>(
         cursor = cursor.checked_add(1)?;
     }
     if payload.get(cursor) == Some(&psb::token::ARRAY_OPEN) {
-        let (count, next) = psb::compact_int(payload, cursor.checked_add(1)?)?;
+        let (count, next) = psb::array_count_at(payload, cursor)?;
         (usize::try_from(count).ok()? == N).then_some(())?;
         cursor = next;
     }

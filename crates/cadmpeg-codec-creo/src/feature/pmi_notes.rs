@@ -7,7 +7,7 @@ use cadmpeg_core::bytes::find_iter;
 use cadmpeg_core::decode::View;
 
 use super::pmi_datums::empty_slots_before;
-use super::pmi_framing::{class_reference, nul_terminated, point, unique_field};
+use super::pmi_framing::{nul_terminated, point, unique_field};
 use crate::psb::{annotation_array, compact, consume_if, expect, skip_class_ref};
 
 const NOTES: &[u8] = b"\xe0\x00notes\0";
@@ -310,12 +310,10 @@ fn attachment(view: &mut View<'_>) -> Option<(u32, u32)> {
 
 fn array(view: &mut View<'_>) -> Option<usize> {
     skip_class_ref(view, compact)?;
-    expect(view, &[0xf8])?;
-    let count = compact(view)?;
+    let count = crate::psb::array_count(view, compact)?;
     let count = view.counted(u64::from(count), 1)?.get();
     consume_if(view, 0xf0)?;
-    class_reference(view)?;
-    expect(view, &[0xfb])?;
+    crate::psb::array_class(view, compact)?;
     Some(count)
 }
 

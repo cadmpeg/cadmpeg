@@ -222,7 +222,7 @@ fn compact_cylinder_frame_scalars<const N: usize>(
         let head = view.u8()?;
         if let 0xe4..=0xe6 = head {
             let previous = *slots.get(filled.checked_sub(1)?)?;
-            let count = usize::from(head.checked_sub(0xe3)?);
+            let (count, _) = psb::repeat_run(body, view.read_len().checked_sub(1)?, |_, _| None)?;
             let next = filled.checked_add(count)?;
             slots.get_mut(filled..next)?.fill(previous);
             filled = next;

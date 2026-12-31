@@ -774,11 +774,7 @@ fn transform_frame_point(
     let origin = frame.origin();
     let ref_dir = frame.ref_direction();
     let axis = frame.axis();
-    let transverse = [
-        axis[1] * ref_dir[2] - axis[2] * ref_dir[1],
-        axis[2] * ref_dir[0] - axis[0] * ref_dir[2],
-        axis[0] * ref_dir[1] - axis[1] * ref_dir[0],
-    ];
+    let transverse = crate::vecmath::cross(axis, ref_dir);
     let world: [f64; 3] = std::array::from_fn(|c| {
         origin[c] + ref_dir[c] * local[0] + transverse[c] * local[1] + axis[c] * local[2]
     });
@@ -1486,11 +1482,7 @@ mod tests {
             let o = frame.origin();
             let u = frame.ref_direction();
             let w = frame.axis();
-            let v = [
-                w[1] * u[2] - w[2] * u[1],
-                w[2] * u[0] - w[0] * u[2],
-                w[0] * u[1] - w[1] * u[0],
-            ];
+            let v = crate::vecmath::cross(w, u);
             Point3::new(
                 o[0] + local[0] * u[0] + local[1] * v[0] + local[2] * w[0],
                 o[1] + local[0] * u[1] + local[1] * v[1] + local[2] * w[1],

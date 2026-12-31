@@ -712,8 +712,7 @@ pub(crate) fn prototypes(payload: &[u8]) -> Vec<CurvePrototype> {
         let directions =
             find_in(payload, b"crv_pnt_dir\0", id_end, section_end).and_then(|label| {
                 let value_start = label.checked_add(b"crv_pnt_dir\0".len())?;
-                (payload.get(value_start) == Some(&psb::token::ARRAY_OPEN)).then_some(())?;
-                let (count, after_count) = compact_int(payload, value_start.checked_add(1)?)?;
+                let (count, after_count) = psb::array_count_at(payload, value_start)?;
                 (count == 2).then_some(())?;
                 let directions = [
                     *payload.get(after_count)?,
@@ -885,14 +884,8 @@ pub(crate) fn expression_records_with_model_name(
             .ok_or_else(|| {
                 cadmpeg_core::CodecError::malformed("Creo expression opener offset overflow")
             })?;
-        if payload.get(opener) != Some(&psb::token::ARRAY_OPEN) {
-            continue;
-        }
-        let count_offset = opener.checked_add(1_usize).ok_or_else(|| {
-            cadmpeg_core::CodecError::malformed("Creo expression count offset overflow")
-        })?;
         let Some((count, mut cursor)) =
-            compact_int(payload, count_offset).filter(|&(_, next)| next <= end)
+            psb::array_count_at(payload, opener).filter(|&(_, next)| next <= end)
         else {
             continue;
         };
@@ -6229,13 +6222,13 @@ pub(crate) fn depdb_cross_section_rows(
     let header = array.checked_add(b"crv_array\0".len()).ok_or_else(|| {
         cadmpeg_core::CodecError::malformed("Creo cross-section curve header overflow")
     })?;
-    let header_end = header.checked_add(2_usize).ok_or_else(|| {
+    let opener = header.checked_add(1_usize).ok_or_else(|| {
         cadmpeg_core::CodecError::malformed("Creo cross-section curve header end overflow")
     })?;
-    if payload.get(header..header_end) != Some(&[0xf2, psb::token::ARRAY_OPEN]) {
+    if payload.get(header) != Some(&0xf2) {
         return Ok(Vec::new());
     }
-    let Some((count, after_count)) = compact_int(payload, header_end) else {
+    let Some((count, after_count)) = psb::array_count_at(payload, opener) else {
         return Ok(Vec::new());
     };
     let Ok(count) = usize::try_from(count) else {
@@ -7094,10 +7087,7 @@ fn complete_curve_row_linkage(bytes: &[u8]) -> bool {
         cursor = next;
     }
     if bytes.get(cursor) == Some(&psb::token::ARRAY_OPEN) {
-        let Some(after_open) = cursor.checked_add(1_usize) else {
-            return false;
-        };
-        let Some((count, next)) = compact_int(bytes, after_open) else {
+        let Some((count, next)) = psb::array_count_at(bytes, cursor) else {
             return false;
         };
         let Some(remaining) = bytes.len().checked_sub(next) else {
@@ -8650,12 +8640,14 @@ pub(crate) fn prototype_pcurve_endpoints(
         let Some(header) = points_label.checked_add(b"crv_pnt_arr\0".len()) else {
             continue;
         };
-        let Some(array_start) = header.checked_add(3_usize) else {
+        let Some(array_start) = payload
+            .get(header..)
+            .and_then(scalar::dimensioned_scalar_header)
+            .filter(|head| (head.dimensions, head.count, head.values_start) == (2, 4, 3))
+            .and_then(|head| header.checked_add(head.values_start))
+        else {
             continue;
         };
-        if payload.get(header..array_start) != Some(&[psb::token::SCALAR_BODY, 0x02, 0x04]) {
-            continue;
-        }
         let frame = body::endpoint_prefix(&payload[array_start..proto.prototype_end], &cache)
             .filter(|(_, end)| {
                 let Some(frame_end) = array_start.checked_add(*end) else {
