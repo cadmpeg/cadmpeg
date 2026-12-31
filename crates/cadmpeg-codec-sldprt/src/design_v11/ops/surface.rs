@@ -425,12 +425,8 @@ fn passing_curves(reader: &mut Reader<'_>) -> Option<SetSelection> {
             .iter()
             .filter(|list| list.at > last.end),
     )?;
-    let picks = list
-        .items
-        .iter()
-        .flatten()
-        .map(|item| reader.entity(item.as_ref()?));
-    Some(match picks::named(picks) {
+    let items = list.items.iter().flatten();
+    Some(match reader.joined(items.map(Option::as_ref)) {
         Some(picks) => reader.selection(picks),
         None => reader.unread_picks("the constraint curves of a patch"),
     })
@@ -451,8 +447,7 @@ pub(super) fn patch(mut reader: Reader<'_>) -> FeatureOperation {
         if condition.is_none() {
             reader.unread("the conditions of a patch at its boundary");
         }
-        let curve = contact.curve.as_ref().map(|curve| reader.entity(curve));
-        let curve = match picks::named(std::iter::once(curve.flatten())) {
+        let curve = match reader.joined([contact.curve.as_ref()]) {
             Some(curve) => reader.selection(curve),
             None => reader.unread_picks("the boundary of a patch"),
         };
@@ -541,7 +536,9 @@ fn composite(reader: &mut Reader<'_>) -> Option<FeatureOperation> {
     let elements = match read.listed(reader.record, ExactProfiles::reference_lists) {
         [] => {
             let elements = read.components(reader.record)?.into_iter();
-            elements.map(|element| reader.entity(element)).collect()
+            let elements = elements.map(|element| reader.members(element));
+            let elements = elements.collect::<Option<Vec<_>>>()?.concat();
+            elements.into_iter().map(Some).collect()
         }
         lists => {
             let items = match lists {

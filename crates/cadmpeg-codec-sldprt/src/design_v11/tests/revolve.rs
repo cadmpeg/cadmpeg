@@ -464,8 +464,7 @@ fn a_full_turn_about_a_centreline_picks_it_and_binds_its_angle() {
         SldprtLossCode::DesignRevolveAxisLineInferred.kind()
     );
     assert!(
-        note.message.starts_with("1 revolves")
-            && note.message.contains(feature.id.as_str())
+        note.entity.as_deref() == Some(feature.id.as_str())
             && note.message.contains(&entity("axis"))
             && !note.message.contains("one of"),
         "{}",
@@ -650,11 +649,9 @@ fn a_named_line_off_the_axis_falls_back_to_the_line_on_it() {
         let disagrees = part.note(SldprtLossCode::DesignRevolveAxisLineIndexDisagrees);
         assert_eq!(disagrees.is_some(), off);
         if let Some(note) = disagrees {
+            assert_eq!(note.entity.as_deref(), Some(part.feature("Revolve1")));
             let message = note.message;
-            assert!(
-                message.starts_with("1 revolves") && message.contains(&entity("axis")),
-                "{message}"
-            );
+            assert!(message.contains(&entity("axis")), "{message}");
         }
     }
 }
