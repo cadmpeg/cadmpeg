@@ -41,8 +41,8 @@ use cadmpeg_ir::design::ops::shared::{
 use cadmpeg_ir::design::ops::sheet_metal::{BendSpec, SheetMetal, SheetMetalKind};
 use cadmpeg_ir::design::ops::swept::{
     Guide, HelicalSection, HelicalSweep, Helix, HelixLaw, HelixShape, HelixStart, Loft, LoftShape,
-    ScalingLaw, Section, SectionForm, SectionPlacement, SectionShape, SpineLimits, Sweep,
-    SweepControls, SweepOrientation, SweepSection, Twist,
+    ScalingLaw, Section, SectionPlacement, SectionShape, SpineLimits, Sweep, SweepControls,
+    SweepOrientation, SweepSection, Twist,
 };
 use cadmpeg_ir::design::options::{
     Hand, LoopNesting, NativeOptions, SymmetricMeasure, Targets, Thickness, WallSide,
@@ -123,6 +123,19 @@ impl Inputs<'_> {
         make::unread(source.to_string())
     }
 
+    fn note_native_picks<O: MemberOrder>(&self, selection: &Selection<O>) {
+        if let Picks::Named(picks) = &selection.picks {
+            let count = picks
+                .as_slice()
+                .iter()
+                .filter(|pick| matches!(pick.target, PickTarget::Native { .. }))
+                .count();
+            if let Some(next) = self.unread.get().checked_add(count) {
+                self.unread.set(next);
+            }
+        }
+    }
+
     /// The picks of `record`, each by its stored name.
     fn picked<O: MemberOrder>(
         &self,
@@ -135,8 +148,13 @@ impl Inputs<'_> {
             return None;
         }
         let names = record.get(names).unwrap_or(&Value::Null);
-        names::picks(names, points, self.faces, parse)
-            .or_else(|| self.unread(&json!({"picks": points, "names": names})))
+        match names::picks(names, points, self.faces, parse) {
+            Some(selection) => {
+                self.note_native_picks(&selection);
+                Some(selection)
+            }
+            None => self.unread(&json!({"picks": points, "names": names})),
+        }
     }
 
     fn faces<O: MemberOrder>(&self, record: &Value) -> Option<Selection<O>> {
@@ -500,10 +518,10 @@ impl Inputs<'_> {
                     .strip_prefix('M')
                     .is_some_and(|size| size.starts_with(|digit: char| digit.is_ascii_digit())) =>
             {
-                Some(StandardSize {
-                    size: make::text(designation).map(Dimension::Literal),
-                    ..StandardSize::new(make::text("metric")?)
-                })
+                Some(StandardSize::sized(
+                    make::text("metric")?,
+                    make::text(designation),
+                ))
             }
             Some(designation) => {
                 if let (Some(name), Some(value)) = (
@@ -528,7 +546,17 @@ impl Inputs<'_> {
         })))
     }
 
+    fn check_tangent_chain(record: &Value) -> bool {
+        record
+            .get("tangent_chain")
+            .filter(|value| !value.is_null())
+            .is_none_or(|value| value.as_bool() == Some(false))
+    }
+
     fn fillet(&self, record: &Value) -> Option<FeatureOperation> {
+        if !Self::check_tangent_chain(record) {
+            return None;
+        }
         let chord = match record
             .get("style")
             .and_then(|s| s.as_str().or_else(|| s.get("type").and_then(Value::as_str)))
@@ -581,6 +609,9 @@ impl Inputs<'_> {
     }
 
     fn chamfer(&self, record: &Value) -> Option<FeatureOperation> {
+        if !Self::check_tangent_chain(record) {
+            return None;
+        }
         let distance = self.positive(record.get("distance"))?;
         let second = record.get("distance2").filter(|value| !value.is_null());
         let angle = record.get("angle").filter(|value| !value.is_null());
@@ -951,16 +982,7 @@ impl Inputs<'_> {
 
     pub(super) fn decode_profile(&self, record: &Value, sketch: u64) -> Option<Selection<Ordered>> {
         let selection = super::decode_profile(record, sketch, self.sketch_entities)?;
-        if let Picks::Named(picks) = &selection.picks {
-            let count = picks
-                .as_slice()
-                .iter()
-                .filter(|pick| matches!(pick.target, PickTarget::Native { .. }))
-                .count();
-            if let Some(next) = self.unread.get().checked_add(count) {
-                self.unread.set(next);
-            }
-        }
+        self.note_native_picks(&selection);
         Some(selection)
     }
 
@@ -1107,13 +1129,25 @@ impl Inputs<'_> {
         if unsupported || !scale_fit {
             return None;
         }
-        let sections = record
-            .get("sections")?
-            .as_array()?
+        let items = record.get("sections")?.as_array()?;
+        (items.len() >= 2).then_some(())?;
+        let mut has_readable = false;
+        let sections: Vec<Section> = items
             .iter()
-            .map(|section| Some(Section::new(SectionForm::Profile(self.section(section)?))))
-            .collect::<Option<Vec<_>>>()?;
-        (sections.len() >= 2).then_some(())?;
+            .map(|section| {
+                let selection = match self.section(section) {
+                    Some(selection) => {
+                        has_readable = true;
+                        selection
+                    }
+                    None => self.unread(section).unwrap_or_else(|| {
+                        Selection::new(cadmpeg_ir::design::selection::Anchor::Input, Picks::Unread)
+                    }),
+                };
+                Section::of(selection)
+            })
+            .collect();
+        has_readable.then_some(())?;
         let guides = match record.get("rails") {
             None | Some(Value::Null) => Vec::new(),
             Some(rails) => rails

@@ -13,6 +13,7 @@ use cadmpeg_ir::ids::OccurrenceId;
 
 use super::super::occurrence_id;
 use crate::feature_list::feature_id;
+use crate::test_support::arcs::ArcRecord;
 use crate::test_support::decode;
 use crate::test_support::{
     assembly_pattern_document, assembly_pattern_document_named, AssemblyPatternSpec, CopySpec,
@@ -202,6 +203,26 @@ fn circular_pattern_keeps_its_layout_native_with_count_and_step() {
         .map(|instance| instance.index.0.clone())
         .collect();
     assert_eq!(indices, vec![vec![1], vec![2]]);
+}
+
+#[test]
+fn a_circular_pattern_needs_no_known_arc_record_length() {
+    for len in [51, 63, 64] {
+        let arc = [Member2d::ArcRecord(ArcRecord {
+            len,
+            ..ArcRecord::long([0.0, 0.0, 0.01, 0.0, TAU], 1)
+        })];
+        let pattern = PatternSpec {
+            geometry: &arc,
+            ..three_arc_circle()
+        };
+        let references = references(&[0.0, 0.04, 0.08]);
+        let result = decode_copies(&pattern, &references, &[(1, 0, 21), (2, 0, 22)], None);
+        assert_eq!(count(&result, "assembly.pattern-unread"), 0, "{len}");
+        let component = component_pattern(&result);
+        assert_eq!(component.native_options.len(), 2, "{len}");
+        assert_eq!(component.instances.len(), 2, "{len}");
+    }
 }
 
 #[test]

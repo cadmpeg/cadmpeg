@@ -12,7 +12,7 @@
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
-use cadmpeg_ir::design::ops::swept::{Loft, LoftShape, Section, SectionForm};
+use cadmpeg_ir::design::ops::swept::{Loft, LoftShape, Section};
 use cadmpeg_ir::design::options::{
     BodyForm, CornerRound, NativeOption, NativeOptions, Thickness, ThinWall, WallSide,
 };
@@ -35,6 +35,8 @@ use crate::units::MM_PER_M;
 
 /// The fewest sections a lofted flange has.
 const MIN_SECTIONS: usize = 2;
+
+type RequiredLoft = (Vec<Section>, Dimension<PositiveLength>, Vec<String>);
 /// The thickness side values: the left and the right of the profile walk.
 const LEFT_OF_WALK: f64 = 1.0;
 const RIGHT_OF_WALK: f64 = 2.0;
@@ -123,7 +125,7 @@ impl Flange<'_, '_> {
 
     /// The sections and the thickness, without which the feature has no
     /// operation.
-    fn required(&self, ir: &CadIr) -> Result<(Vec<Section>, Dimension<PositiveLength>), String> {
+    fn required(&self, ir: &CadIr) -> Result<RequiredLoft, String> {
         if self.profiles.len() < MIN_SECTIONS {
             return Err(format!(
                 "the feature names {} section profile(s)",
@@ -132,8 +134,10 @@ impl Flange<'_, '_> {
         }
         let owner = feature_id(self.object.id);
         let mut sections = Vec::new();
+        let mut section_notes = Vec::new();
+        let mut readable = 0_usize;
         for &profile in &self.profiles {
-            let selection = crate::sketches::profiles_selection(
+            let selection = match crate::sketches::profiles_selection(
                 ir,
                 self.cluster,
                 self.types,
@@ -141,18 +145,36 @@ impl Flange<'_, '_> {
                 &[profile],
                 false,
                 "section",
-            )?;
-            sections.push(Section::new(SectionForm::Profile(selection)));
+            ) {
+                Ok(selection) => {
+                    readable = readable
+                        .checked_add(1)
+                        .ok_or_else(|| "the section count overflowed".to_owned())?;
+                    selection
+                }
+                Err(reason) => {
+                    section_notes.push(format!("a section does not read: {reason}"));
+                    cadmpeg_ir::design::selection::Selection::new(
+                        cadmpeg_ir::design::selection::Anchor::Input,
+                        cadmpeg_ir::design::selection::Picks::Unread,
+                    )
+                }
+            };
+            sections.push(Section::of(selection));
+        }
+        if readable == 0 {
+            return Err("the feature stores no readable section profile".to_owned());
         }
         let metres = self.value(slots::THICKNESS, "thickness")?;
         let thickness = positive_length(metres, "thickness")?;
-        Ok((sections, thickness))
+        Ok((sections, thickness, section_notes))
     }
 
     /// The operation of the flange. A field that does not read adds its reason
     /// to `unread`.
     fn operation(&self, ir: &CadIr, unread: &mut Vec<String>) -> Result<Loft, String> {
-        let (sections, thickness) = self.required(ir)?;
+        let (sections, thickness, section_notes) = self.required(ir)?;
+        unread.extend(section_notes);
         let mut native_options = NativeOptions::new();
         let mut keep = |name: &str, option: NativeOption| {
             if let Some(key) = option_key(name) {

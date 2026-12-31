@@ -13,6 +13,15 @@ use crate::v7::{
     element_byte_len, is_graphic_element, read_me_i32, read_me_u32, vax_d_float_to_f64, V7Tcb,
     ELEMENT_TYPE_COLOR_TABLE, EOF_SENTINEL, MAX_V7_ELEMENTS, MAX_V7_SCAN_WORK, TCB_STANDARD_LEN,
 };
+use crate::v7_surface::{
+    decode_quaternion_frame, parse_bspline_surface_header, parse_parametric_curve_vertices,
+    parse_point_string_points, parse_raw_bspline_knot_chunk, parse_raw_bspline_weight_chunk,
+    parse_surface_or_solid_header, parse_truncated_cone, reshape_poles_uv, split_surface_knots,
+    V7BSplineSurface, V7TruncatedCone, ELEMENT_TYPE_BSPLINE_BOUNDARY,
+    ELEMENT_TYPE_BSPLINE_SURFACE_HEADER, ELEMENT_TYPE_CURVE, ELEMENT_TYPE_POINT_STRING,
+    ELEMENT_TYPE_SOLID_HEADER, ELEMENT_TYPE_SURFACE_HEADER, ELEMENT_TYPE_TRUNCATED_CONE,
+    MAX_V7_BSPLINE_SURF_AXIS_KNOTS, MAX_V7_BSPLINE_SURF_TOTAL_POLES,
+};
 
 /// Byte length of the common ISFF graphic display header (18 words).
 pub(crate) const GRAPHIC_HEADER_LEN: usize = 36;
@@ -59,9 +68,6 @@ const ANGLE_UNITS_PER_DEG: f64 = 360_000.0;
 // resource-cap: MAX_SWEEP_UNITS = 1
 const MAX_SWEEP_UNITS: u32 = 129_600_000;
 /// Minimum non-degenerate quaternion norm accepted for 3D orientation frames.
-const MIN_QUAT_NORM: f64 = 1e-12;
-/// Scale factor for 3D orientation quaternion components (`2^31 - 1`).
-const QUAT_SCALE: f64 = 2_147_483_647.0;
 /// Scale factor for Cell Header 2D/3D transformation matrix entries (`2^31`).
 const CELL_MATRIX_SCALE: f64 = 2_147_483_648.0;
 /// Scale factor for B-spline rational weights and normalized knots (`2^31 - 1`).
@@ -214,6 +220,30 @@ pub(crate) enum V7Element {
         poles_uor: Vec<[f64; 3]>,
         knots: Option<Vec<f64>>,
         weights: Option<Vec<f64>>,
+    },
+    ParametricCurve {
+        header: V7GraphicHeader,
+        vertices_uor: Vec<[f64; 3]>,
+    },
+    PointString {
+        header: V7GraphicHeader,
+        points_uor: Vec<[f64; 3]>,
+    },
+    TruncatedCone {
+        header: V7GraphicHeader,
+        data: V7TruncatedCone,
+    },
+    BSplineSurface {
+        header: V7GraphicHeader,
+        data: V7BSplineSurface,
+    },
+    SurfaceOrSolid {
+        header: V7GraphicHeader,
+        is_solid: bool,
+        subtype: u8,
+        bound_elems: u8,
+        sweep_rad: Option<f64>,
+        children: Vec<V7Element>,
     },
 }
 
@@ -544,6 +574,42 @@ impl Parser<'_> {
             ELEMENT_TYPE_COMPLEX_CHAIN => self.parse_complex_group(raw, elem, header, false, depth),
             ELEMENT_TYPE_COMPLEX_SHAPE => self.parse_complex_group(raw, elem, header, true, depth),
             ELEMENT_TYPE_CELL_HEADER => self.parse_cell(raw, elem, header, depth),
+            ELEMENT_TYPE_CURVE => {
+                let parsed =
+                    parse_parametric_curve_vertices(elem, self.is_3d).map(|vertices_uor| {
+                        V7Element::ParametricCurve {
+                            header,
+                            vertices_uor,
+                        }
+                    });
+                if parsed.is_none() {
+                    self.bump_malformed();
+                }
+                (parsed, raw.end)
+            }
+            ELEMENT_TYPE_POINT_STRING => {
+                let parsed = parse_point_string_points(elem, self.is_3d)
+                    .map(|points_uor| V7Element::PointString { header, points_uor });
+                if parsed.is_none() {
+                    self.bump_malformed();
+                }
+                (parsed, raw.end)
+            }
+            ELEMENT_TYPE_TRUNCATED_CONE => {
+                let parsed = parse_truncated_cone(elem)
+                    .map(|data| V7Element::TruncatedCone { header, data });
+                if parsed.is_none() {
+                    self.bump_malformed();
+                }
+                (parsed, raw.end)
+            }
+            ELEMENT_TYPE_BSPLINE_SURFACE_HEADER => self.parse_bspline_surface(raw, elem, header),
+            ELEMENT_TYPE_SURFACE_HEADER => {
+                self.parse_surface_or_solid(raw, elem, header, false, depth)
+            }
+            ELEMENT_TYPE_SOLID_HEADER => {
+                self.parse_surface_or_solid(raw, elem, header, true, depth)
+            }
             ELEMENT_TYPE_BSPLINE_CURVE_HEADER => self.parse_bspline_curve(raw, elem, header),
             other => {
                 self.bump_unsupported(other);
@@ -987,6 +1053,258 @@ impl Parser<'_> {
             offset,
         )
     }
+
+    fn parse_bspline_surface(
+        &mut self,
+        raw: RawHeader,
+        elem: &[u8],
+        header: V7GraphicHeader,
+    ) -> (Option<V7Element>, usize) {
+        let Some(surf_hdr) = parse_bspline_surface_header(elem) else {
+            self.bump_malformed();
+            return (None, raw.end);
+        };
+        let group_end = if surf_hdr.desc_words > 0 {
+            usize::try_from(surf_hdr.desc_words)
+                .ok()
+                .and_then(|w| w.checked_mul(2))
+                .and_then(|b| {
+                    raw.start
+                        .checked_add(40)
+                        .and_then(|base| base.checked_add(b))
+                })
+                .map(|limit| limit.min(self.bytes.len()))
+        } else {
+            None
+        };
+        let expected_poles = surf_hdr
+            .num_poles_u
+            .checked_mul(surf_hdr.num_poles_v)
+            .unwrap_or(0);
+        let mut flat_poles: Vec<[f64; 3]> = Vec::new();
+        let mut flat_weights: Vec<f64> = Vec::new();
+        let mut knot_chunks: Vec<Vec<f64>> = Vec::new();
+        let mut saw_bound_child = false;
+        let mut child_malformed = false;
+        let mut offset = raw.end;
+
+        while offset < self.bytes.len() {
+            if let Some(limit) = group_end {
+                if offset >= limit {
+                    break;
+                }
+            }
+            let Some(peek) = self.peek_raw_header(offset) else {
+                break;
+            };
+            let is_surf_child = matches!(
+                peek.etype,
+                ELEMENT_TYPE_BSPLINE_POLE
+                    | ELEMENT_TYPE_BSPLINE_KNOT
+                    | ELEMENT_TYPE_BSPLINE_WEIGHT
+                    | ELEMENT_TYPE_BSPLINE_BOUNDARY
+            );
+            if !is_surf_child {
+                break;
+            }
+            if !peek.complex && group_end.is_none() {
+                break;
+            }
+            let Some(child_raw) = self.next_raw_header(offset) else {
+                break;
+            };
+            offset = child_raw.end;
+            if child_raw.deleted {
+                self.bump_deleted();
+                continue;
+            }
+            self.bump_graphic();
+            let Some(child_bytes) = self.bytes.get(child_raw.start..child_raw.end) else {
+                child_malformed = true;
+                continue;
+            };
+            match child_raw.etype {
+                ELEMENT_TYPE_BSPLINE_POLE => {
+                    if let Some(parsed) = parse_bspline_poles_bounded(
+                        child_bytes,
+                        self.is_3d,
+                        MAX_V7_BSPLINE_SURF_TOTAL_POLES,
+                    ) {
+                        if flat_poles
+                            .len()
+                            .checked_add(parsed.len())
+                            .is_some_and(|n| n <= MAX_V7_BSPLINE_SURF_TOTAL_POLES)
+                        {
+                            flat_poles.extend(parsed);
+                        } else {
+                            child_malformed = true;
+                        }
+                    } else {
+                        child_malformed = true;
+                    }
+                }
+                ELEMENT_TYPE_BSPLINE_KNOT => {
+                    let max_k = MAX_V7_BSPLINE_SURF_AXIS_KNOTS
+                        .checked_mul(2)
+                        .unwrap_or(MAX_V7_BSPLINE_SURF_AXIS_KNOTS);
+                    if let Some(parsed) =
+                        parse_raw_bspline_knot_chunk(child_bytes, max_k, BSPLINE_NORM_SCALE)
+                    {
+                        knot_chunks.push(parsed);
+                    } else {
+                        child_malformed = true;
+                    }
+                }
+                ELEMENT_TYPE_BSPLINE_WEIGHT => {
+                    if let Some(parsed) = parse_raw_bspline_weight_chunk(
+                        child_bytes,
+                        MAX_V7_BSPLINE_SURF_TOTAL_POLES,
+                        BSPLINE_NORM_SCALE,
+                    ) {
+                        if flat_weights
+                            .len()
+                            .checked_add(parsed.len())
+                            .is_some_and(|n| n <= MAX_V7_BSPLINE_SURF_TOTAL_POLES)
+                        {
+                            flat_weights.extend(parsed);
+                        } else {
+                            child_malformed = true;
+                        }
+                    } else {
+                        child_malformed = true;
+                    }
+                }
+                ELEMENT_TYPE_BSPLINE_BOUNDARY => {
+                    saw_bound_child = true;
+                }
+                _ => {}
+            }
+            if self.status == ScanStatus::Capped {
+                break;
+            }
+        }
+
+        if child_malformed || expected_poles == 0 || flat_poles.len() != expected_poles {
+            self.bump_malformed();
+            return (None, offset);
+        }
+        let Some(poles_uor) =
+            reshape_poles_uv(&flat_poles, surf_hdr.num_poles_u, surf_hdr.num_poles_v)
+        else {
+            self.bump_malformed();
+            return (None, offset);
+        };
+        let weights = if surf_hdr.rational {
+            if flat_weights.len() != expected_poles {
+                self.bump_malformed();
+                return (None, offset);
+            }
+            let Some(grid) =
+                reshape_poles_uv(&flat_weights, surf_hdr.num_poles_u, surf_hdr.num_poles_v)
+            else {
+                self.bump_malformed();
+                return (None, offset);
+            };
+            Some(grid)
+        } else {
+            None
+        };
+        let (u_knots, v_knots) =
+            split_surface_knots(&knot_chunks, surf_hdr.num_knots_u, surf_hdr.num_knots_v);
+        (
+            Some(V7Element::BSplineSurface {
+                header,
+                data: V7BSplineSurface {
+                    u_order: surf_hdr.u_order,
+                    v_order: surf_hdr.v_order,
+                    u_closed: surf_hdr.u_closed,
+                    v_closed: surf_hdr.v_closed,
+                    rational: surf_hdr.rational,
+                    num_poles_u: surf_hdr.num_poles_u,
+                    num_poles_v: surf_hdr.num_poles_v,
+                    poles_uor,
+                    u_knots,
+                    v_knots,
+                    weights,
+                    trim_boundaries: (surf_hdr.num_bounds > 0 || saw_bound_child)
+                        .then_some(surf_hdr.num_bounds),
+                },
+            }),
+            offset,
+        )
+    }
+
+    fn parse_surface_or_solid(
+        &mut self,
+        raw: RawHeader,
+        elem: &[u8],
+        header: V7GraphicHeader,
+        is_solid: bool,
+        depth: usize,
+    ) -> (Option<V7Element>, usize) {
+        let Some(surf_hdr) = parse_surface_or_solid_header(elem) else {
+            self.bump_malformed();
+            return (None, raw.end);
+        };
+        let expected_children = usize::from(surf_hdr.numelems);
+        let group_end = totlength_end(raw.start, 38, surf_hdr.totlength, self.bytes.len());
+        let Some(next_depth) = depth.checked_add(1) else {
+            self.bump_malformed();
+            return (None, raw.end);
+        };
+        let mut children = Vec::new();
+        let mut offset = raw.end;
+        let mut consumed = 0usize;
+        while consumed < expected_children && offset < self.bytes.len() {
+            if let Some(limit) = group_end {
+                if offset >= limit {
+                    break;
+                }
+            }
+            let Some(peek) = self.peek_raw_header(offset) else {
+                break;
+            };
+            if !peek.complex && consumed > 0 {
+                break;
+            }
+            let Some(child_raw) = self.next_raw_header(offset) else {
+                break;
+            };
+            let Some(next_consumed) = consumed.checked_add(1) else {
+                break;
+            };
+            consumed = next_consumed;
+            if child_raw.deleted {
+                self.bump_deleted();
+                offset = child_raw.end;
+                continue;
+            }
+            if is_graphic_element(child_raw.etype) {
+                self.bump_graphic();
+                let (child, next_off) = self.parse_graphic(child_raw, next_depth);
+                if let Some(elem) = child {
+                    children.push(elem);
+                }
+                offset = next_off;
+            } else {
+                offset = child_raw.end;
+            }
+            if self.status == ScanStatus::Capped {
+                break;
+            }
+        }
+        (
+            Some(V7Element::SurfaceOrSolid {
+                header,
+                is_solid,
+                subtype: surf_hdr.subtype,
+                bound_elems: surf_hdr.bound_elems,
+                sweep_rad: surf_hdr.sweep_rad,
+                children,
+            }),
+            offset,
+        )
+    }
 }
 
 fn totlength_end(start: usize, base_off: usize, totlength: u16, file_len: usize) -> Option<usize> {
@@ -1263,8 +1581,16 @@ fn parse_text(elem: &[u8], header: V7GraphicHeader, is_3d: bool) -> Option<V7Ele
 }
 
 fn parse_bspline_poles(elem: &[u8], is_3d: bool) -> Option<Vec<[f64; 3]>> {
+    parse_bspline_poles_bounded(elem, is_3d, MAX_V7_BSPLINE_POLES)
+}
+
+fn parse_bspline_poles_bounded(
+    elem: &[u8],
+    is_3d: bool,
+    max_poles: usize,
+) -> Option<Vec<[f64; 3]>> {
     let count = usize::from(View::u16_le_at(elem, GRAPHIC_HEADER_LEN)?);
-    if count == 0 || count > MAX_V7_BSPLINE_POLES {
+    if count == 0 || count > max_poles {
         return None;
     }
     let stride = if is_3d { 12 } else { 8 };
@@ -1335,30 +1661,7 @@ fn frame_from_2d_angle(angle_raw: i32) -> [[f64; 3]; 3] {
 }
 
 fn decode_quaternion(raw: [i32; 4]) -> Option<[[f64; 3]; 3]> {
-    let qw = f64::from(raw[0]) / QUAT_SCALE;
-    let qx = f64::from(raw[1]) / QUAT_SCALE;
-    let qy = f64::from(raw[2]) / QUAT_SCALE;
-    let qz = f64::from(raw[3]) / QUAT_SCALE;
-    let norm = (qw * qw + qx * qx + qy * qy + qz * qz).sqrt();
-    if !norm.is_finite() || norm <= MIN_QUAT_NORM {
-        return None;
-    }
-    let (qw, qx, qy, qz) = (qw / norm, qx / norm, qy / norm, qz / norm);
-    let r00 = 1.0 - 2.0 * (qy * qy + qz * qz);
-    let r01 = 2.0 * (qx * qy - qw * qz);
-    let r02 = 2.0 * (qx * qz + qw * qy);
-    let r10 = 2.0 * (qx * qy + qw * qz);
-    let r11 = 1.0 - 2.0 * (qx * qx + qz * qz);
-    let r12 = 2.0 * (qy * qz - qw * qx);
-    let r20 = 2.0 * (qx * qz - qw * qy);
-    let r21 = 2.0 * (qy * qz + qw * qx);
-    let r22 = 1.0 - 2.0 * (qx * qx + qy * qy);
-    let rows = [[r00, r01, r02], [r10, r11, r12], [r20, r21, r22]];
-    if rows.iter().flatten().all(|v| v.is_finite()) {
-        Some(rows)
-    } else {
-        None
-    }
+    decode_quaternion_frame(raw)
 }
 
 fn decode_arc_angles(start_raw: i32, sweep_raw: i32) -> Option<(f64, f64)> {

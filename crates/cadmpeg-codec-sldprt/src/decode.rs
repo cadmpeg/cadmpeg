@@ -3455,6 +3455,7 @@ fn build_ir(
                 &histories,
                 sketch_lanes,
                 Some(lane_cache),
+                &mut pmi_losses,
             );
         let mut held_handles = crate::resolved_features::profiles::HeldMarkerGeometry::default();
         let solid_edges = crate::resolved_features::stream_readings::SolidEdges::new(

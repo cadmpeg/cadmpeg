@@ -3,51 +3,15 @@
 
 use super::IR_VERSION;
 
+const WIRE_11_CHANGES: &str = "wire 12 adds the lists `design.welds`, `design.cable_routes`, \
+     `design.motion_studies`, `design.motion_traces`, `design.contact_sets`, \
+     `design.configuration_rules`, and `model.saved_views`";
+
 const WIRE_10_CHANGES: &str = "wire 11 writes each enum value's variant under `kind` and a non-struct payload \
      under `value`, omits a `None` option and refuses `null`, writes every list, map, and set and every \
      default value, writes `units` with `length`, `angle`, `mass`, and `time`, always writes `fragment`, \
      holds the topology arenas under `geometry` instead of `model`, records `scope` instead of \
      `decode_depth`, and writes `design`";
-
-const EARLIER_DESIGN_ARENAS: [&str; 14] = [
-    "assembly_joints",
-    "configurations",
-    "feature_input_topologies",
-    "feature_result_topologies",
-    "features",
-    "history_bodies",
-    "parameters",
-    "sketch_constraints",
-    "sketch_entities",
-    "sketches",
-    "spatial_sketch_constraints",
-    "spatial_sketch_entities",
-    "spatial_sketches",
-    "spreadsheets",
-];
-
-pub(super) fn omitted_arena_refusal(message: &str) -> Option<String> {
-    let arena = EARLIER_DESIGN_ARENAS.iter().find(|arena| {
-        message.contains(&format!(
-            "unknown field `{arena}`, expected one of `assets`"
-        ))
-    })?;
-    Some(format!(
-        "{message}; `model.{arena}` is a design arena in a document that an earlier build of wire {IR_VERSION} \
-         wrote; its records are now under `design`; decode the source file again"
-    ))
-}
-
-pub(crate) fn omitted_arena_hint(key: &str) -> String {
-    if EARLIER_DESIGN_ARENAS.contains(&key) {
-        format!(
-            "; `model.{key}` is a design arena in a document that an earlier build of wire {IR_VERSION} \
-             wrote; its records are now under `design`; decode the source file again"
-        )
-    } else {
-        String::new()
-    }
-}
 
 const WIRE_9_CHANGES: &str = "wire 10 names the trailing pair of an ASM inline pcurve `uv_offset` in place \
      of `parameter_range`, adds an optional `uv_offset` to the general pcurve form, and adds the root \
@@ -56,17 +20,31 @@ const WIRE_9_CHANGES: &str = "wire 10 names the trailing pair of an ASM inline p
 const WIRE_8_CHANGES: &str =
     "wire 9 lists the sketches a product definition owns in `ProductDefinition.sketches`";
 
+/// What each later wire changed, by the wire it replaced, oldest first.
+const LATER_CHANGES: [(&str, &str); 4] = [
+    ("8", WIRE_8_CHANGES),
+    ("9", WIRE_9_CHANGES),
+    ("10", WIRE_10_CHANGES),
+    ("11", WIRE_11_CHANGES),
+];
+
 pub(super) fn unsupported_version(version: Option<&serde_json::Value>) -> String {
     let Some(version) = version else {
         return format!("no `ir_version`; expected {IR_VERSION}");
     };
-    let changes = match version.as_str() {
-        Some("10") => WIRE_10_CHANGES.to_owned(),
-        Some("9") => format!("{WIRE_9_CHANGES}; and {WIRE_10_CHANGES}"),
-        Some("8") => format!("{WIRE_8_CHANGES}; {WIRE_9_CHANGES}; and {WIRE_10_CHANGES}"),
-        _ => return format!("unsupported ir_version {version}; expected {IR_VERSION}"),
+    let refusal = format!("unsupported ir_version {version}; expected {IR_VERSION}");
+    let Some(oldest) = LATER_CHANGES
+        .iter()
+        .position(|(wire, _)| version.as_str() == Some(*wire))
+    else {
+        return refusal;
     };
-    format!("unsupported ir_version {version}; expected {IR_VERSION}; {changes}")
+    let changes = LATER_CHANGES[oldest..]
+        .iter()
+        .map(|(_, changes)| *changes)
+        .collect::<Vec<_>>()
+        .join("; ");
+    format!("{refusal}; {changes}; decode the source file again")
 }
 
 #[cfg(test)]
@@ -248,10 +226,31 @@ mod tests {
     }
 
     #[test]
-    fn wire_10_refusal_names_the_wire_11_changes() {
+    fn wire_11_refusal_names_the_wire_12_lists() {
+        let document =
+            WIRE_10_UNIT_CUBE.replacen(r#""ir_version":"10""#, r#""ir_version":"11""#, 1);
+        let error = assert_refusal_names(
+            &document,
+            "unsupported ir_version \"11\"; expected 12; wire 12 adds",
+            &[
+                "`design.welds`",
+                "`design.cable_routes`",
+                "`design.motion_studies`",
+                "`design.motion_traces`",
+                "`design.contact_sets`",
+                "`design.configuration_rules`",
+                "`model.saved_views`",
+                "decode the source file again",
+            ],
+        );
+        assert!(!error.contains("wire 11 writes"), "{error}");
+    }
+
+    #[test]
+    fn wire_10_refusal_names_the_wire_11_and_wire_12_changes() {
         assert_refusal_names(
             WIRE_10_UNIT_CUBE,
-            "unsupported ir_version \"10\"; expected 11",
+            "unsupported ir_version \"10\"; expected 12",
             &[
                 "`kind`",
                 "`value`",
@@ -263,21 +262,23 @@ mod tests {
                 "`geometry`",
                 "`scope`",
                 "`design`",
+                "wire 12 adds",
             ],
         );
     }
 
     #[test]
-    fn wire_9_refusal_names_the_wire_10_and_wire_11_changes() {
+    fn wire_9_refusal_names_each_later_wire_change() {
         let document = WIRE_10_UNIT_CUBE.replacen(r#""ir_version":"10""#, r#""ir_version":"9""#, 1);
         let error = assert_refusal_names(
             &document,
-            "unsupported ir_version \"9\"; expected 11; wire 10 names",
+            "unsupported ir_version \"9\"; expected 12; wire 10 names",
             &[
                 "`uv_offset`",
                 "`fragment` and `repro`",
                 "`point_clouds`",
                 "wire 11 writes",
+                "wire 12 adds",
             ],
         );
         assert!(!error.contains("wire 9 lists"), "{error}");
@@ -288,11 +289,12 @@ mod tests {
         let document = WIRE_10_UNIT_CUBE.replacen(r#""ir_version":"10""#, r#""ir_version":"8""#, 1);
         assert_refusal_names(
             &document,
-            "unsupported ir_version \"8\"; expected 11; wire 9 lists",
+            "unsupported ir_version \"8\"; expected 12; wire 9 lists",
             &[
                 "`ProductDefinition.sketches`",
                 "wire 10 names",
                 "wire 11 writes",
+                "wire 12 adds",
             ],
         );
     }
@@ -301,28 +303,6 @@ mod tests {
     fn missing_version_refusal_says_so() {
         let document = WIRE_10_UNIT_CUBE.replacen(r#""ir_version":"10","#, "", 1);
         let error = CadIr::from_json(&document).unwrap_err().to_string();
-        assert!(error.contains("no `ir_version`; expected 11"), "{error}");
-    }
-
-    #[test]
-    fn omitted_arena_refusal_names_the_arena() {
-        let document: serde_json::Value = serde_json::from_str(
-            &crate::examples::unit_cube()
-                .unwrap()
-                .to_canonical_json()
-                .unwrap(),
-        )
-        .unwrap();
-        for arena in ["parameters", "spreadsheets"] {
-            let mut document = document.clone();
-            document["model"][arena] = cadmpeg_core::json!([]);
-            let error = CadIr::from_json(&document.to_string())
-                .unwrap_err()
-                .to_string();
-            assert!(
-                error.contains(&format!("`model.{arena}` is a design arena")),
-                "{error}"
-            );
-        }
+        assert!(error.contains("no `ir_version`; expected 12"), "{error}");
     }
 }

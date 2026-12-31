@@ -71,7 +71,7 @@ pub(super) fn bind(
                 bound.losses.push(
                     F3dLossCode::FeatureProfileRegionUnresolved
                         .note(format!("Feature {feature} keeps its profile as {reason}."))
-                        .about(&feature),
+                        .with_entity(feature.as_str()),
                 );
             }
             continue;

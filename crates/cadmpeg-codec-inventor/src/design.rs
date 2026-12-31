@@ -136,12 +136,14 @@ impl DocumentDisplayUnits {
 }
 
 fn display_unit(dimension: PmDcUnitDimension, code: i64) -> Option<DisplayUnit> {
+    use cadmpeg_ir::design::units::UnitSymbol::{Cm, Deg, In, Mm, Rad};
+    let cm = Cm.canonical().0;
     let (symbol, scale_to_internal, settled) = match (dimension, code) {
         (PmDcUnitDimension::Length, 11268) => ("cm", 1.0, false),
-        (PmDcUnitDimension::Length, 11269) => ("mm", 0.1, true),
-        (PmDcUnitDimension::Length, 11272) => ("in", 2.54, true),
-        (PmDcUnitDimension::Angle, 11278) => ("rad", 1.0, true),
-        (PmDcUnitDimension::Angle, 11279) => ("deg", std::f64::consts::PI / 180.0, true),
+        (PmDcUnitDimension::Length, 11269) => ("mm", Mm.canonical().0 / cm, true),
+        (PmDcUnitDimension::Length, 11272) => ("in", In.canonical().0 / cm, true),
+        (PmDcUnitDimension::Angle, 11278) => ("rad", Rad.canonical().0, true),
+        (PmDcUnitDimension::Angle, 11279) => ("deg", Deg.canonical().0, true),
         _ => return None,
     };
     Some(DisplayUnit {
@@ -1800,18 +1802,31 @@ pub(crate) fn is_parameter_support_type(type_id: [u8; 16]) -> bool {
 }
 
 pub(crate) fn base_unit(type_id: [u8; 16]) -> Option<(PmDcUnitDimension, BaseUnitScale)> {
+    use cadmpeg_ir::design::units::UnitSymbol;
     match type_id {
-        MILLIMETRE_TYPE => Some((PmDcUnitDimension::Length, BaseUnitScale::TypeId("mm", 0.1))),
+        MILLIMETRE_TYPE => Some((
+            PmDcUnitDimension::Length,
+            BaseUnitScale::TypeId("mm", 1.0 / UnitSymbol::Cm.canonical().0),
+        )),
         METRE_TYPE => Some((PmDcUnitDimension::Length, BaseUnitScale::Magnitude)),
-        INCH_TYPE => Some((PmDcUnitDimension::Length, BaseUnitScale::TypeId("in", 2.54))),
+        INCH_TYPE => Some((
+            PmDcUnitDimension::Length,
+            BaseUnitScale::TypeId(
+                "in",
+                UnitSymbol::In.canonical().0 / UnitSymbol::Cm.canonical().0,
+            ),
+        )),
         FOOT_TYPE => Some((
             PmDcUnitDimension::Length,
-            BaseUnitScale::TypeId("ft", 30.48),
+            BaseUnitScale::TypeId(
+                "ft",
+                UnitSymbol::Ft.canonical().0 / UnitSymbol::Cm.canonical().0,
+            ),
         )),
         RADIAN_TYPE => Some((PmDcUnitDimension::Angle, BaseUnitScale::TypeId("rad", 1.0))),
         DEGREE_TYPE | SECOND_DEGREE_TYPE => Some((
             PmDcUnitDimension::Angle,
-            BaseUnitScale::TypeId("deg", std::f64::consts::PI / 180.0),
+            BaseUnitScale::TypeId("deg", UnitSymbol::Deg.canonical().0),
         )),
         DIMENSIONLESS_TYPE => Some((
             PmDcUnitDimension::Dimensionless,

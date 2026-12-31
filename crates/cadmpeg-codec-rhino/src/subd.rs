@@ -18,8 +18,8 @@ use cadmpeg_ir::subd::{
 use cadmpeg_ir::transform::Transform;
 
 use crate::chunks::{
-    finish_anonymous_direct_chunk, open_long_chunk, warn_checksum, warn_unread_bytes,
-    ArchiveVersion, BoundedReader, FramingError,
+    finish_anonymous_direct_chunk, open_versioned_anonymous, warn_checksum, ArchiveVersion,
+    BoundedReader, FramingError,
 };
 use crate::class_wrapper::ClassUserdata;
 use crate::settings::MillimeterScale;
@@ -232,6 +232,12 @@ impl fmt::Display for SubdError {
 
 impl std::error::Error for SubdError {}
 
+impl crate::loss::PartError for SubdError {
+    fn is_limit(&self) -> bool {
+        matches!(self, Self::Resource(_))
+    }
+}
+
 impl crate::wire::DecoderBound for SubdError {
     fn decoder_bound(self) -> Self {
         match self {
@@ -408,10 +414,14 @@ pub(crate) fn decode(
             Ok(None)
         }
         1 => {
-            let chunk = anonymous_chunk(&reader, archive, "SubDimple")?;
-            let mut child = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
-            let major = child.i32()?;
-            let minor = child.i32()?;
+            let (chunk, mut child, (major, minor)) = open_versioned_anonymous(
+                data,
+                reader.position(),
+                reader.end(),
+                archive,
+                "SubDimple is not anonymous",
+            )
+            .map_err(framing_as_subd)?;
             if major != 1 || minor < 0 {
                 return Err(SubdError::UnsupportedVersion {
                     offset: chunk.body().start,
@@ -473,17 +483,14 @@ pub(crate) fn decode_mesh_proxy(
     fingerprint: MeshProxyFingerprint,
     warnings: &mut Diagnostics,
 ) -> Result<Option<DecodedSubd>, SubdError> {
-    let (outer, mut reader) = open_long_chunk(
+    let (outer, mut reader, (major, version)) = open_versioned_anonymous(
         data,
         extra.payload_range.start,
         extra.payload_range.end,
         archive,
-        ANONYMOUS,
         "SubD mesh proxy payload is not anonymous",
     )
     .map_err(framing_as_subd)?;
-    let major = reader.i32()?;
-    let version = reader.i32()?;
     if major != 1 || version <= 0 {
         return Err(SubdError::UnsupportedVersion {
             offset: outer.body().start,
@@ -657,7 +664,7 @@ fn read_subdimple(
         let texture_type = reader.u8()?;
         let start = reader.position();
         let mapping = read_mapping_tag(reader, archive, warnings)?;
-        if texture_type != 0 || mapping != [0; 16] {
+        if texture_type != 0 || mapping.is_none_or(|id| id != [0; 16]) {
             unmapped.insert(UnmappedSubdContent::TextureMapping);
         }
 
@@ -700,11 +707,14 @@ fn read_level(
     unmapped: &mut BTreeSet<UnmappedSubdContent>,
     warnings: &mut Diagnostics,
 ) -> Result<RawLevel, SubdError> {
-    let chunk = anonymous_chunk(parent, archive, "SubD level")?;
-    let mut reader =
-        BoundedReader::new(parent.backing_bytes(), chunk.body().start, chunk.body().end)?;
-    let major = reader.i32()?;
-    let minor = reader.i32()?;
+    let (chunk, mut reader, (major, minor)) = open_versioned_anonymous(
+        parent.backing_bytes(),
+        parent.position(),
+        parent.end(),
+        archive,
+        "SubD level is not anonymous",
+    )
+    .map_err(framing_as_subd)?;
     if major != 1 || minor < 0 {
         return Err(SubdError::UnsupportedVersion {
             offset: chunk.body().start,
@@ -794,7 +804,7 @@ fn read_level(
         edges,
         faces,
     };
-    finish_chunk(parent, &chunk, reader, warnings)?;
+    finish_anonymous_direct_chunk(parent, &chunk, &reader, &[], "SubD", warnings)?;
     Ok(level)
 }
 
@@ -878,14 +888,8 @@ fn read_edge(
         _ => return Err(malformed(tag_offset, "invalid SubD edge tag")),
     };
     let face_count = usize::from(reader.u16()?);
-    let coeff_offset = reader.position();
-    let coefficients = [reader.f64()?, reader.f64()?];
-    let [Some(first), Some(second)] = coefficients.map(FiniteReal::new) else {
-        return Err(malformed(
-            coeff_offset,
-            "SubD edge sector coefficient is not finite",
-        ));
-    };
+    let [first, second] =
+        crate::wire::read_finite_array::<2, FiniteReal>(reader, "SubD edge sector coefficient")?;
     let sector_coefficients = Some([first, second]);
     let start_offset = reader.position();
     let start = validate_sharpness(reader.f64()?, start_offset)?;
@@ -1618,9 +1622,13 @@ fn capped_u32(reader: &mut BoundedReader<'_>, cap: usize, label: &str) -> Result
 
 fn point(reader: &mut BoundedReader<'_>, label: &str) -> Result<FinitePoint3, SubdError> {
     let point_offset = reader.position();
-    let values = [reader.f64()?, reader.f64()?, reader.f64()?];
-    FinitePoint3::new(Point3::new(values[0], values[1], values[2]))
-        .ok_or_else(|| malformed(point_offset, format!("{label} is not finite")))
+    let values = crate::wire::read_finite_array::<3, FiniteReal>(reader, label)?;
+    FinitePoint3::new(Point3::new(
+        values[0].get(),
+        values[1].get(),
+        values[2].get(),
+    ))
+    .ok_or_else(|| malformed(point_offset, format!("{label} is not finite")))
 }
 
 fn read_finite_values(
@@ -1629,10 +1637,7 @@ fn read_finite_values(
     label: &str,
 ) -> Result<(), SubdError> {
     for _ in 0..count {
-        let value_offset = reader.position();
-        if !reader.f64()?.is_finite() {
-            return Err(malformed(value_offset, format!("{label} is not finite")));
-        }
+        crate::wire::read_finite(reader, label)?;
     }
     Ok(())
 }
@@ -1645,8 +1650,8 @@ fn read_mapping_tag(
     parent: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
-) -> Result<[u8; 16], SubdError> {
-    let (id, _) = read_versioned_chunk(
+) -> Result<Option<[u8; 16]>, SubdError> {
+    let (parsed, _) = read_versioned_chunk(
         parent,
         archive,
         "SubD texture mapping tag",
@@ -1656,14 +1661,16 @@ fn read_mapping_tag(
         |reader, minor| {
             let id = reader.array()?;
             reader.i32()?;
-            read_finite_values(reader, 16, "SubD mapping transform")?;
+            if let Err(error) = read_finite_values(reader, 16, "SubD mapping transform") {
+                return Ok(Err(error));
+            }
             if minor >= 1 {
                 reader.u32()?;
             }
-            Ok(id)
+            Ok(Ok(id))
         },
     )?;
-    Ok(id)
+    warnings.optional(parsed, None, "SubD texture mapping tag dropped")
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1739,26 +1746,23 @@ fn read_symmetry(
         0,
     )?;
     let mut stored = StoredSymmetry::Other;
+    let mut dropped: Option<SubdError> = None;
     match symmetry_type {
         SubdSymmetryType::Reflect => {
-            let plane_offset = transform.position();
-            let equation = [
-                transform.f64()?,
-                transform.f64()?,
-                transform.f64()?,
-                transform.f64()?,
-            ];
-            if !equation.iter().all(|value| value.is_finite()) {
-                return Err(malformed(
-                    plane_offset,
-                    "SubD reflection plane is not finite",
-                ));
-            }
+            let equation = crate::wire::read_finite_array::<4, FiniteReal>(
+                &mut transform,
+                "SubD reflection plane",
+            )?
+            .map(FiniteReal::get);
             stored = StoredSymmetry::Reflection(equation);
         }
         SubdSymmetryType::Rotate { new_prototype } => {
-            read_finite_values(&mut transform, 6, "SubD rotation axis")?;
-            if inner_version >= 2 && !new_prototype {
+            if let Err(error) = read_finite_values(&mut transform, 6, "SubD rotation axis") {
+                if matches!(error, SubdError::Resource(_)) {
+                    return Err(error);
+                }
+                dropped = Some(error);
+            } else if inner_version >= 2 && !new_prototype {
                 let skip_bytes =
                     4_usize
                         .checked_mul(std::mem::size_of::<f64>())
@@ -1769,17 +1773,37 @@ fn read_symmetry(
             }
         }
         SubdSymmetryType::ReflectAndRotate => {
-            read_finite_values(&mut transform, 4, "SubD reflection plane")?;
-            read_finite_values(&mut transform, 6, "SubD rotation axis")?;
+            let parsed = read_finite_values(&mut transform, 4, "SubD reflection plane")
+                .and_then(|()| read_finite_values(&mut transform, 6, "SubD rotation axis"));
+            if let Err(error) = parsed {
+                if matches!(error, SubdError::Resource(_)) {
+                    return Err(error);
+                }
+                dropped = Some(error);
+            }
         }
         SubdSymmetryType::Transform => {
-            read_finite_values(&mut transform, 16, "SubD symmetry transform")?;
-            if inner_version >= 2 {
-                read_finite_values(&mut transform, 4, "SubD symmetry plane")?;
+            let parsed = read_finite_values(&mut transform, 16, "SubD symmetry transform")
+                .and_then(|()| {
+                    if inner_version >= 2 {
+                        read_finite_values(&mut transform, 4, "SubD symmetry plane")
+                    } else {
+                        Ok(())
+                    }
+                });
+            if let Err(error) = parsed {
+                if matches!(error, SubdError::Resource(_)) {
+                    return Err(error);
+                }
+                dropped = Some(error);
             }
         }
     }
+    if dropped.is_some() {
+        transform.skip_remaining()?;
+    }
     finish_anonymous_direct_chunk(&mut reader, &inner, &transform, &[], "SubD", warnings)?;
+    let mut children = vec![inner.range()];
     if version >= 2 {
         let coordinate_system = reader.u8()?;
         if coordinate_system > 2 {
@@ -1792,10 +1816,14 @@ fn read_symmetry(
         reader.u64()?;
     }
     if version >= 4 {
-        read_sha1(&mut reader, archive, warnings)?;
-        read_sha1(&mut reader, archive, warnings)?;
+        children.push(read_sha1(&mut reader, archive, warnings)?);
+        children.push(read_sha1(&mut reader, archive, warnings)?);
     }
-    finish_chunk(parent, &chunk, reader, warnings)?;
+    finish_anonymous_direct_chunk(parent, &chunk, &reader, &children, "SubD", warnings)?;
+    if let Some(error) = dropped {
+        warnings.optional(Err::<(), _>(error), None, "SubD symmetry record dropped")?;
+        return Ok(StoredSymmetry::Absent);
+    }
     Ok(stored)
 }
 
@@ -1811,27 +1839,38 @@ fn read_subd_hash(
         "SubD topology-hash",
         1,
     )?;
+    let mut children = Vec::new();
     if !reader.bool()? {
         reader.u8()?;
         reader.u32()?;
-        read_sha1(&mut reader, archive, warnings)?;
+        children.push(read_sha1(&mut reader, archive, warnings)?);
         reader.u32()?;
-        read_sha1(&mut reader, archive, warnings)?;
+        children.push(read_sha1(&mut reader, archive, warnings)?);
         reader.u32()?;
-        read_sha1(&mut reader, archive, warnings)?;
+        children.push(read_sha1(&mut reader, archive, warnings)?);
     }
-    finish_chunk(parent, &chunk, reader, warnings)
+    finish_anonymous_direct_chunk(parent, &chunk, &reader, &children, "SubD", warnings)?;
+    Ok(())
 }
 
 fn read_sha1(
     parent: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
-) -> Result<(), SubdError> {
-    let (chunk, mut reader, _) = versioned_chunk(parent, archive, "SHA-1 hash", "SHA-1 record", 0)?;
-    reader.take(20)?;
-    finish_anonymous_direct_chunk(parent, &chunk, &reader, &[], "SubD", warnings)?;
-    Ok(())
+) -> Result<Range<usize>, SubdError> {
+    let ((), range) = read_versioned_chunk(
+        parent,
+        archive,
+        "SHA-1 hash",
+        "SHA-1 record",
+        ChunkFinish::Direct,
+        warnings,
+        |reader, _| {
+            reader.take(20)?;
+            Ok(())
+        },
+    )?;
+    Ok(range)
 }
 
 fn expect_zero(reader: &mut BoundedReader<'_>, label: &str) -> Result<(), SubdError> {
@@ -1892,17 +1931,6 @@ fn consume_anonymous(
         format!("expected bounded anonymous {label} chunk"),
     )
     .map_err(framing_as_subd)?;
-    Ok(())
-}
-
-fn finish_chunk(
-    parent: &mut BoundedReader<'_>,
-    chunk: &crate::chunks::Chunk,
-    child: BoundedReader<'_>,
-    warnings: &mut Diagnostics,
-) -> Result<(), SubdError> {
-    warn_unread_bytes(&child, "SubD", warnings);
-    parent.advance_past(chunk)?;
     Ok(())
 }
 
