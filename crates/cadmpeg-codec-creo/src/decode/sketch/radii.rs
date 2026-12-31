@@ -158,8 +158,10 @@ pub(in crate::decode) fn section_radii_with_coordinates(
             append_radius_candidate(&mut candidates, radius_id, radius.get());
         }
     }
+    let mut related_radii = BTreeSet::new();
     for ((_, radius_id), value) in section_relation_radius_scalar_values(definition) {
         append_radius_candidate(&mut candidates, radius_id, value);
+        related_radii.insert(radius_id);
     }
     if let Some(dimensions) = definition
         .dimensions
@@ -178,6 +180,9 @@ pub(in crate::decode) fn section_radii_with_coordinates(
             })
         {
             let radius_id = circle.radius_ref;
+            if related_radii.contains(&radius_id) {
+                continue;
+            }
             let Some(dimension) = dimensions.rows.get(index_from_u32(radius_id)) else {
                 continue;
             };

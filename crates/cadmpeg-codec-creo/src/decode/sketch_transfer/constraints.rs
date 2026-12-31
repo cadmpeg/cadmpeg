@@ -1486,6 +1486,9 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
     let incidences = relation_incidences(definition);
     let mut constraints = Vec::new();
     for (relation_index, relation) in relations.rows.iter().enumerate() {
+        if relation.is_terminal() {
+            continue;
+        }
         let mut coordinate_refusal = None;
         let candidate = (|| {
             Some({
@@ -1954,7 +1957,7 @@ mod tests {
             .collect(),
         });
         definition.relations = Some(FeatureRelationTable {
-            declared_count: 3,
+            declared_count: 1,
             entity_ref: None,
             rows_end: None,
             offset: 0,
@@ -2182,7 +2185,7 @@ mod tests {
         let definition = crate::feature::definitions::FeatureDefinition {
             relations: Some(crate::feature::definitions::FeatureRelationTable {
                 rows_end: None,
-                declared_count: 3,
+                declared_count: 1,
                 entity_ref: None,
                 rows: vec![relation.clone()],
                 skamps: None,
@@ -2263,7 +2266,7 @@ mod binding_tests {
         let mut definition = crate::feature::definitions::FeatureDefinition {
             relations: Some(crate::feature::definitions::FeatureRelationTable {
                 rows_end: None,
-                declared_count: 5,
+                declared_count: 3,
                 entity_ref: None,
                 rows: vec![relation],
                 skamps: None,

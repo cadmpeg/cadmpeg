@@ -4342,7 +4342,7 @@ absent and own no bytes.
 | `ent_tab`     | Trimmed profile entity chain.                                                                                                                                                                                                                                                                                                                                                             |
 | `vert_tab`    | Trim vertices and their two incident `segtab` entities.                                                                                                                                                                                                                                                                                                                                   |
 | `eqtn_arr`    | Solver-equation table. The header is an optional `f2`, `f8 <declared_count>`, optional `f7 <entity_ref>`, `fb e2`; a named prototype follows and closes with `f1 f7 <class> e2`. Positional rows store solver `equation_id` and `function_id`, followed by either an explicit `f8 <argument_count>` or an uncounted argument body, then `f6` auxiliary data and an `e2` row terminator. The final row may terminate directly at the following `f2 f7` table separator; the separator is not part of the row.                                                                                                                                 |
-| `relat_ptr`   | Counted sketch-constraint relations. An `f8` allocation count of one is the empty table form. Larger counts include two structural entries; exactly `count - 2` positional rows follow the schema close. Zero is invalid. Each row ends at `e2` and stores `id`, `used`, three four-slot operand vectors `a`, `b`, `c`, then `sign`, dimension selector, and relation-type discriminator. |
+| `relat_ptr`   | Counted sketch-constraint relations. The `f8` count is the number of rows. Zero is invalid. The first row precedes the schema close and the other rows follow it. An `e2` ends each row but the last one, which ends at the first byte that opens no row token. Each row stores `id`, `used`, three four-slot operand vectors `a`, `b`, `c`, then `sign`, dimension selector, and relation-type discriminator. |
 | `skamp_ptr`   | Counted solver-incidence rows. Each row stores `id`, `type`, `flags`, `status`, and a counted ordered array of section-entity `ent_id`/`sense` pairs. The named prototype may close its one-item schema directly with the outer `f3 f7 <table-class> e2` trailer; instantiated rows retain the same item class and row delimiters.                                                                                                                                 |
 | `triples_ptr` | Counted joins from relation and equation identifiers to `skamp_ptr` incidence identifiers. Each of the three fields independently admits the `f6` null sentinel.                                                                                                                                                                                                                          |
 
@@ -4411,7 +4411,9 @@ supplies activity from that row's status low bit. A set low bit means active;
 a clear low bit means inactive. An absent or ambiguous join leaves activity
 unspecified, independently of `used`. The same join supplies the activity of a
 section equation. Only a row that is stated inactive is left out of the section
-solution; a row of unspecified activity takes part.
+solution; a row of unspecified activity takes part. A type-zero relation that is
+stated inactive can complete an open coordinate only as the assumption in the
+type-zero relation rule states.
 
 The `skamp_ptr` and `triples_ptr` array headers retain their declared counts,
 table-class references, and source offsets independently of the number of rows
@@ -4946,31 +4948,32 @@ object index. The complete source tuples remain native data independently of
 joined entity operands. A complete `triples_ptr` and `skamp_ptr` join supplies
 its ordered entity and sense operands separately.
 
-For a type-zero linear-distance relation with operand-vector forms
-`a = [point0, point1, null, 1]`, `b = [0, 0, 0, 0]` or
-`b = [1, 1, 0, 1]`, and
-`c = [15, 16, 15, 1]`, the referenced dimension supplies the distance between
-the two points along the measured horizontal or vertical segment. Sign `1`
-adds the dimension and sign `f6` subtracts it. Sign zero stores only the
-unsigned magnitude: it supplies the invariant
-`abs(second-first)=value`, but does not select an orientation. A coordinate
-solver may test both orientations only after the dimension table is complete
-and the measured coordinate is established. It admits a derived coordinate
-only when every consistent orientation gives the same value; an unresolved
-orientation supplies no coordinate. Rows from a dimension table missing any
-declared dimension do not supply coordinates. Equivalent rows define one
-coordinate invariant. Rows that assign different signed differences to the
-same unordered point pair and coordinate define no solved coordinate for that
-equation.
+A type-zero relation with `a=[first_point,second_point,null,1]` and
+`c=[15,16,15,1]` states one coordinate difference of two points. The vector `b`
+states the axis: `[0,0,0,0]` selects section `u` and `[1,1,0,1]` selects section
+`v`. Another `b` states no axis. Sign `1` states `second-first=+value` and sign
+`f6` states `second-first=-value`, where `value` is the value of the selected
+dimension. Sign zero states `second-first=0`; its dimension selector then
+selects no distance. The form `c=[15,16,15,24]` with sign zero and no dimension
+states the same equality. A row of a dimension table that misses a declared
+dimension supplies no value. Rows that state different differences for the same
+point pair and axis define no solved coordinate. A row that names one point two
+times states no difference.
+
+A relation whose uniquely joined incidence is inactive takes no part in the
+section solution. When that solution leaves a coordinate of such a relation
+open, the decoder assumes that the saved section satisfies the relation and
+completes the coordinate from it. No stored field states this. The assumption
+changes no coordinate that the section solution has, and it charges
+`section.inactive-relation-assumed` for each section that takes a coordinate
+from it.
 
 A type-zero relation with vectors `a=[first_point,second_point,null,1]`,
 `b=[0,0,0,0]` or `b=[1,1,0,1]`, and `c=[15,16,15,1]` is a
 segment-aligned linear dimension.
 Its dimension selector is a zero-based index into `dimtab_ptr`. `verhor=1`
 selects the section `u` difference and `verhor=0` selects the section `v`
-difference. Sign `1` defines `second-first=+value`; sign `f6` defines
-`second-first=-value`; sign zero defines only the unsigned magnitude invariant
-above and leaves its orientation to the complete section solve.
+difference. The sign has the meaning above.
 Only a linear selected dimension contributes this section-coordinate equation;
 an angular or schema-defined dimension does not supply a length ordinate.
 The two point identifiers denote endpoint or center loci owned by unique
@@ -5026,7 +5029,9 @@ names the dimension of a type-five or type-six relation is open (SP-11).
 
 A type-14 relation with `a=[radius_id,0,0,0]`, `b=[0,0,0,0]`,
 `c=[15,0,0,0]`, and sign `1` binds the selected dimension value to the
-type-three `var_arr` radius with that key. An arc's `radius` field selects the
+type-three `var_arr` radius with that key. This value replaces the `dimtab_ptr`
+row at the ordinal `radius_id`, which supplies the radius of a circle only when
+no such relation supplies it. An arc's `radius` field selects the
 same radius key. The solved center point and positive radius define its
 unbounded circular carrier before both arc endpoints are available.
 Only a linear selected dimension contributes a solved radius.
@@ -7549,10 +7554,16 @@ the number of variable rows. Each row replays `type`, `key`, `value`, `guess`,
 follow before the row separator or next table boundary.
 
 The positional relation table repeats the labelled template's `relat_ptr`
-table-class reference and relation-row class reference. Its first row is the
-schema prototype and ends with `f1 f7 <table-class> e2`. The following
-`f8_count - 2` rows replay `id`, `used`, operand vectors `a`, `b`, and `c`,
-`sign`, `idim`, and `type`; each row ends with `e2`.
+table-class reference and relation-row class reference. Its `f8` extent is the
+number of relation rows. Each row replays `id`, `used`, operand vectors `a`,
+`b`, and `c`, `sign`, `idim`, and `type`. The first row is a data row and ends
+with `f1 f7 <table-class> e2`; bare `e2` ends each later row but the last one.
+The last row ends at the first byte that opens no row token. A table of one row
+has no `f1 f7 <table-class> e2`. The labelled table stores the same first row
+as named fields. A table whose first or last row is unreadable is incomplete.
+
+The last row of a table can be the terminal row: `a=[0,0,0,0]`, `b=[0,0,0,0]`,
+`c=[15,0,0,0]`, no dimension, and type `24`. It relates no operands.
 
 The positional solver-incidence table repeats the labelled `skamp_ptr` table
 class in `f8 <count> f7 <table-class> fb e2`. Each row replays `id`, `type`,
@@ -7597,6 +7608,15 @@ Its reference-plane array then stores an `f8` extent, table-class
 reference, `fb e2`, and row-class reference. Each row replays `plane_id`,
 `ref_type`, `ext_ref_id`, `seg_id`, `sub_index`, and `flip_flag`; rows after the
 first follow `f2 f7 <table-class> e2` and their nested row payload.
+A row can store the saved line of its section entity after these integers:
+`e3 f6 c0 80 02 e2`, the generation fields of a saved line, and the six scalars
+`u0`, `v0`, `w0`, `u1`, `v1`, and `w1`. An `f1` or an `f7` class reference
+follows the scalars. When `e3` follows the sixth integer directly, the fourth
+integer is the zero-based position of the entity in `segtab`. When a seventh
+integer comes before `e3`, the fourth integer is the external identifier of the
+entity. The ends of the saved line are not the ends of the section entity. When
+the entity is a line that holds `u` or `v`, and both saved ends have the same
+value on that axis, this value is the coordinate of both entity ends.
 The `S2D<N>` header, complete placement fields, and complete reference rows
 remain present when a later field or row is incomplete.
 The in-plane orientation is the unique referenced plane not parallel to the
@@ -8021,6 +8041,15 @@ exactly at the field-group width. A raw `verhor` value of `f5` adds one field be
 `radius`.
 
 `segtab` and `ent_tab` compact identifiers may use `e3` as the tail byte of a two-byte compact integer. Such a tail is data, not a row delimiter. A `segtab` replay row is accepted only when its complete positional fields end at `e2`. An `ent_tab` replay row begins after a structural `e3`, ends with its zero field, and its external identifier joins a decoded `segtab` row.
+
+The first two direction fields of a line row are the components of its unit
+direction along section `u` and `v`. A zero component states that both ends of
+the line have the same coordinate on that axis. Two zero components state no
+direction.
+
+The other section rows have priority over a line direction and over the saved
+line of a section reference. A direction or a saved line that contradicts them
+supplies no coordinate and charges `section.line-evidence-contradiction`.
 
 For line rows, `verhor = 0` constrains the line vertical in section coordinates and `verhor = 1` constrains it horizontal. Other `verhor` values are not direction selectors.
 

@@ -927,7 +927,14 @@ that gate.
   or an independent active unary or line-incidence proof supplies the held
   coordinate; selected unique ordinary endpoint rows are also admitted.
   Duplicate or unresolved-orientation rows remain unresolved.
-- Signed type-zero linear dimensions select their measured coordinate from a
+- Type-zero relations supply section coordinates along the axis that their `b`
+  vector states, with their stored sign. A relation of an inactive incidence
+  completes only an open coordinate and charges
+  `section.inactive-relation-assumed`.
+- Reference rows of positional placements supply the held coordinate of the
+  line that they join, and a zero direction component supplies the held axis.
+  Contradicted line evidence charges `section.line-evidence-contradiction`.
+- Type-zero dimension constraints select their measured coordinate from a
   unique spanning line, or from one equal endpoint coordinate on uniquely
   incident section entities when no segment spans the pair. Standalone type-1
   point rows supply whole-point loci for this proof. Type-12 bounded curves,

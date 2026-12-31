@@ -9,9 +9,6 @@ use cadmpeg_ir::scalar::FiniteReal;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::feature_history::dimensions::{
-    feature_relation_table_complete, linear_dimension_measurement_value,
-};
 use super::equations_coordinate::{
     approximately_equal, section_equal_length_coordinate_values,
     section_equation_equal_length_constraints, section_equation_point_on_line_constraints,
@@ -27,15 +24,14 @@ use super::equations_scalar::{
     SectionScalarVariable,
 };
 use super::geometry::{saved_section_circle_values, saved_section_segment_point_coordinates};
-use super::radii::section_relation_length_dimension;
 use super::skamp::{
     section_line_entity_fixed_coordinate_with_unique_rows, section_line_fixed_coordinate,
     section_skamp_axis_symmetry, section_skamp_incidence_point, section_skamp_point_entity_id,
     section_skamp_point_on_line, section_skamp_point_symmetry, section_skamp_saved_point_on_line,
     SectionPointSource, SectionSymmetryAxis,
 };
-use crate::decode::sketch_transfer::constraints::{
-    relation_incidences, section_linear_distance_vectors,
+use super::stated_coordinates::{
+    append_line_evidence, complete_from_inactive_relations, stated_differences,
 };
 use crate::decode::sketch_transfer::loci::{
     active_complete_section_skamps, section_skamp_arc_midpoint_source,
@@ -425,99 +421,23 @@ pub(in crate::decode) fn resolved_section_coordinates_with_losses(
         section_equation_auxiliary_constraints(definition, &ambiguous_point_ids);
     let mut auxiliary_scalar_values = section_equation_scalar_seed_values(definition);
     propagate_section_equation_scalar_equality_values(definition, &mut auxiliary_scalar_values);
-    let mut linear_dimension_candidates = Vec::new();
-    let incidences = relation_incidences(definition);
-    for relation in definition
-        .relations
-        .iter()
-        .filter(|table| feature_relation_table_complete(table))
-        .flat_map(|table| &table.rows)
-    {
-        let Some((first, second)) = (|| {
-            if incidences.disabled(relation.relation_id) {
-                return None;
-            }
-            if relation.relation_type != 0 {
-                return None;
-            }
-            let vectors = relation.operand_vectors?;
-            if !section_linear_distance_vectors(vectors) {
-                return None;
-            }
-            let [Some(first), Some(second), _, _] = vectors[0] else {
-                return None;
-            };
-            Some((first, second))
-        })() else {
-            continue;
-        };
-        let Some(coordinate) = section_linear_distance_coordinate(
-            definition,
-            &segments,
-            [first, second],
-            &points,
-            &saved_segment_points,
-            &ambiguous_point_ids,
-        ) else {
-            continue;
-        };
-        let Some(magnitude) = section_relation_length_dimension(definition, relation)
-            .and_then(linear_dimension_measurement_value)
-            .filter(|value| *value >= 0.0)
-        else {
-            continue;
-        };
-        if matches!(relation.sign, -1..=1) {
-            linear_dimension_candidates.push((first, second, coordinate, magnitude, relation.sign));
-        }
-    }
-    let signed_dimension_candidates = linear_dimension_candidates
-        .iter()
-        .filter_map(|&(first, second, coordinate, magnitude, sign)| {
-            let delta = match sign {
-                1 => magnitude,
-                -1 => -magnitude,
-                _ => return None,
-            };
-            Some((first, second, coordinate, delta))
-        })
-        .collect::<Vec<_>>();
-    let mut unsigned_dimension_candidates = linear_dimension_candidates
-        .iter()
-        .filter_map(|&(first, second, coordinate, magnitude, sign)| {
-            (sign == 0).then_some((first, second, coordinate, magnitude))
-        })
-        .collect::<Vec<_>>();
-    let unsigned_equation_distances =
-        section_equation_unsigned_coordinate_distances(definition, &ambiguous_point_ids);
-    unsigned_dimension_candidates.extend(unsigned_equation_distances.into_iter().map(
-        |constraint| {
-            (
-                constraint.first,
-                constraint.second,
-                constraint.coordinate,
-                constraint.value,
-            )
-        },
-    ));
+    let stated = stated_differences(definition, &ambiguous_point_ids);
+    let unsigned_dimension_candidates =
+        section_equation_unsigned_coordinate_distances(definition, &ambiguous_point_ids)
+            .into_iter()
+            .map(|constraint| {
+                (
+                    constraint.first,
+                    constraint.second,
+                    constraint.coordinate,
+                    constraint.value,
+                )
+            })
+            .collect::<Vec<_>>();
     let radial_constraints =
         section_equation_radial_constraints(definition, &points, &ambiguous_point_ids);
     let equal_length_constraints =
         section_equation_equal_length_constraints(definition, &ambiguous_point_ids);
-    let mut signed_dimensions = Vec::new();
-    for (first, second, coordinate, delta) in signed_dimension_candidates {
-        let (first, second, canonical_delta) = if first <= second {
-            (first, second, delta)
-        } else {
-            (second, first, -delta)
-        };
-        let already_equal = signed_dimensions.iter().any(|&(f, s, c, d)| {
-            f == first && s == second && c == coordinate && approximately_equal(d, canonical_delta)
-        });
-        if !already_equal {
-            signed_dimensions.push((first, second, coordinate, canonical_delta));
-        }
-    }
     let mut equations = Vec::new();
     for (&point_id, coordinates) in &points {
         for (coordinate, value) in SectionAxis::ALL
@@ -553,11 +473,8 @@ pub(in crate::decode) fn resolved_section_coordinates_with_losses(
             );
         }
     }
-    for &(first, second, coordinate, delta) in &signed_dimensions {
-        push_coordinate_equation(
-            &mut equations,
-            SectionCoordinateEquation::point_difference(first, second, coordinate, delta),
-        );
+    for difference in &stated.active {
+        push_coordinate_equation(&mut equations, difference.equation());
     }
     for &[first, second] in &coincident_points {
         for coordinate in SectionAxis::ALL {
@@ -669,6 +586,14 @@ pub(in crate::decode) fn resolved_section_coordinates_with_losses(
         &stored_coordinates,
         &mut equations,
     );
+    append_line_evidence(
+        ctx,
+        definition,
+        &segments,
+        &stored_coordinates,
+        &mut equations,
+        losses,
+    )?;
     let unsigned_coordinates = solve_unsigned_dimension_coordinates(
         ctx,
         &equations,
@@ -759,7 +684,17 @@ pub(in crate::decode) fn resolved_section_coordinates_with_losses(
             );
         }
     }
-    solve_section_coordinate_equations(ctx, &equations, &stored_coordinates)
+    let solved_coordinates =
+        solve_section_coordinate_equations(ctx, &equations, &stored_coordinates)?;
+    complete_from_inactive_relations(
+        ctx,
+        definition,
+        equations,
+        &stored_coordinates,
+        &stated.inactive,
+        solved_coordinates,
+        losses,
+    )
 }
 
 pub(in crate::decode) fn section_linear_distance_coordinate(
@@ -1576,7 +1511,7 @@ mod tests {
             }),
             relations: Some(FeatureRelationTable {
                 rows_end: None,
-                declared_count: 3,
+                declared_count: 1,
                 entity_ref: None,
                 rows: vec![FeatureRelation {
                     relation_id: 1,
@@ -1681,7 +1616,7 @@ mod tests {
             }),
             relations: Some(FeatureRelationTable {
                 rows_end: None,
-                declared_count: 3,
+                declared_count: 1,
                 entity_ref: None,
                 rows: vec![FeatureRelation {
                     relation_id: 1,
@@ -1689,7 +1624,7 @@ mod tests {
                     operands: Vec::new(),
                     operand_vectors: Some([
                         [Some(1), Some(2), None, Some(1)],
-                        [Some(0), Some(0), Some(0), Some(0)],
+                        [Some(1), Some(1), Some(0), Some(1)],
                         [Some(15), Some(16), Some(15), Some(1)],
                     ]),
                     sign: 1,
@@ -1818,7 +1753,7 @@ mod tests {
             }),
             relations: Some(FeatureRelationTable {
                 rows_end: None,
-                declared_count: 5,
+                declared_count: 3,
                 entity_ref: None,
                 rows: vec![
                     FeatureRelation {
@@ -1827,7 +1762,7 @@ mod tests {
                         operands: Vec::new(),
                         operand_vectors: Some([
                             [Some(1), Some(2), None, Some(1)],
-                            [Some(0), Some(0), Some(0), Some(0)],
+                            [Some(1), Some(1), Some(0), Some(1)],
                             [Some(15), Some(16), Some(15), Some(1)],
                         ]),
                         sign: 1,
@@ -1842,7 +1777,7 @@ mod tests {
                         operands: Vec::new(),
                         operand_vectors: Some([
                             [Some(1), Some(2), None, Some(1)],
-                            [Some(0), Some(0), Some(0), Some(0)],
+                            [Some(1), Some(1), Some(0), Some(1)],
                             [Some(15), Some(16), Some(15), Some(1)],
                         ]),
                         sign: 1,
@@ -1857,7 +1792,7 @@ mod tests {
                         operands: Vec::new(),
                         operand_vectors: Some([
                             [Some(3), Some(2), None, Some(1)],
-                            [Some(0), Some(0), Some(0), Some(0)],
+                            [Some(1), Some(1), Some(0), Some(1)],
                             [Some(15), Some(16), Some(15), Some(1)],
                         ]),
                         sign: 1,
