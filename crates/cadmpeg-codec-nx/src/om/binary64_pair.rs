@@ -4,6 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::scalar::ShiftedBinary64;
+use super::scalar_pair::pair_value_offsets;
 use std::borrow::Cow;
 use std::num::NonZeroU8;
 
@@ -142,14 +143,13 @@ impl<F: Binary64PairForm, O: Copy> Binary64Pair<F, O> {
 
 impl<F: Binary64PairForm> Binary64Pair<F, u64> {
     pub(crate) fn new(form: F, offset: u64, values: [ShiftedBinary64; 2]) -> Option<Self> {
-        let first = crate::om::checked_relocate(offset, form.discriminator().len())?;
-        let second =
-            crate::om::checked_relocate(first.checked_add(8_u64)?, form.separator_width())?;
-        second.checked_add(8_u64)?;
+        let value_offsets =
+            pair_value_offsets(offset, form.discriminator().len(), form.separator_width())?;
+        value_offsets[1].checked_add(8_u64)?;
         Some(Self {
             form,
             offset,
-            value_offsets: [first, second],
+            value_offsets,
             values,
         })
     }

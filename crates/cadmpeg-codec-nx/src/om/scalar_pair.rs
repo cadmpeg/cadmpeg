@@ -64,21 +64,30 @@ impl DatumPairForm {
     }
 }
 
+/// The offsets of the two values of a pair frame at `offset`: a discriminator,
+/// an eight-byte value, the separator and an eight-byte value.
+pub(super) fn pair_value_offsets(
+    offset: u64,
+    discriminator_len: usize,
+    separator_width: usize,
+) -> Option<[u64; 2]> {
+    let first = crate::om::checked_relocate(offset, discriminator_len)?;
+    let second = crate::om::checked_relocate(first.checked_add(8_u64)?, separator_width)?;
+    Some([first, second])
+}
+
 pub(crate) trait PairForm: Copy + 'static {
     const ALL_FORMS: &'static [Self];
     fn prefix(self) -> &'static [u8];
-    fn second_delta(self) -> u64;
+    fn separator_width(self) -> usize;
 }
 impl PairForm for SketchPairForm {
     const ALL_FORMS: &'static [Self] = &Self::ALL;
     fn prefix(self) -> &'static [u8] {
         self.discriminator()
     }
-    fn second_delta(self) -> u64 {
-        match self {
-            SketchPairForm::Legacy | SketchPairForm::ThreeMember => 9,
-            SketchPairForm::Short | SketchPairForm::Extended => 8,
-        }
+    fn separator_width(self) -> usize {
+        self.separator_width()
     }
 }
 impl PairForm for DatumPairForm {
@@ -86,8 +95,8 @@ impl PairForm for DatumPairForm {
     fn prefix(self) -> &'static [u8] {
         self.discriminator()
     }
-    fn second_delta(self) -> u64 {
-        9
+    fn separator_width(self) -> usize {
+        1
     }
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,8 +106,8 @@ impl PairForm for MixedPairForm {
     fn prefix(self) -> &'static [u8] {
         SketchPairForm::Legacy.discriminator()
     }
-    fn second_delta(self) -> u64 {
-        9
+    fn separator_width(self) -> usize {
+        1
     }
 }
 
@@ -143,12 +152,12 @@ impl<'de, F: PairForm> serde::Deserialize<'de> for PairPosition<F> {
 }
 impl<F: PairForm> PairPosition<F> {
     pub(crate) fn new(form: F, offset: u64) -> Option<Self> {
-        let first = crate::om::checked_relocate(offset, form.prefix().len())?;
-        let second = first.checked_add(form.second_delta())?;
+        let value_offsets =
+            pair_value_offsets(offset, form.prefix().len(), form.separator_width())?;
         Some(Self {
             form,
             offset,
-            value_offsets: [first, second],
+            value_offsets,
         })
     }
     pub(crate) fn from_wire(
