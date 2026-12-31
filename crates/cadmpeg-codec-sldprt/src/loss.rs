@@ -436,6 +436,11 @@ pub(crate) enum SldprtLossCode {
     /// faces from the ends of the edge in the final body. The stored extent
     /// option, a width from a corner or two offsets, is not read.
     DesignSheetFlangeExtentAssumed,
+    /// The extent of a flange along the edges that its records name is not read.
+    DesignSheetFlangeExtentUnread,
+    /// A flange whose outer sharp lies at its edge has an angle other than 90°, for which no bend
+    /// position states that rule.
+    DesignSheetFlangePositionUnstated,
     /// A record without a class between the wall and the flange is read as one
     /// that does not change the sheet.
     DesignSheetFlangeSheetAssumed,
@@ -552,6 +557,8 @@ pub(crate) enum SldprtLossCode {
     /// The closing words and the boxes of a surface feature are read by their agreement with the
     /// features that follow.
     DesignSurfaceWordsAssumed,
+    /// The flags of a rib are read by the walls of ribs in a stored solid.
+    DesignRibWordsAssumed,
     /// The side of a surface offset rests on the reversal flag of its object.
     DesignOffsetSideAssumed,
     /// A shell with zero closing bytes is taken to have its walls inside the body.
@@ -1044,6 +1051,8 @@ impl SldprtLossCode {
             Self::DesignSheetFlangeUnread => "design.sheet-flange-unread",
             Self::DesignSheetFlangeReliefUnread => "design.sheet-flange-relief-unread",
             Self::DesignSheetFlangeExtentAssumed => "design.sheet-flange-extent-assumed",
+            Self::DesignSheetFlangeExtentUnread => "design.sheet-flange-extent-unread",
+            Self::DesignSheetFlangePositionUnstated => "design.sheet-flange-position-unstated",
             Self::DesignSheetFlangeSheetAssumed => "design.sheet-flange-sheet-assumed",
             Self::DesignSheetThicknessNameConflict => "design.sheet-thickness-name-conflict",
             Self::DesignSheetConvertUnread => "design.sheet-convert-unread",
@@ -1121,6 +1130,7 @@ impl SldprtLossCode {
             Self::DesignSplitLineLengthRetained => "design.split-line-length-retained",
             Self::DesignBodyMoveAnglesDiffer => "design.body-move-angles-differ",
             Self::DesignSurfaceWordsAssumed => "design.surface-words-assumed",
+            Self::DesignRibWordsAssumed => "design.rib-words-assumed",
             Self::DesignOffsetSideAssumed => "design.offset-side-assumed",
             Self::DesignShellSideAssumed => "design.shell-side-assumed",
             Self::DesignFilletRadiusFromRemaining => "design.fillet-radius-from-remaining",
@@ -1558,6 +1568,7 @@ impl SldprtLossCode {
             | Self::DesignSplitLineLengthRetained
             | Self::DesignBodyMoveAnglesDiffer
             | Self::DesignSurfaceWordsAssumed
+            | Self::DesignRibWordsAssumed
             | Self::DesignOffsetSideAssumed
             | Self::DesignShellSideAssumed
             | Self::DesignFilletRadiusFromRemaining
@@ -1645,6 +1656,8 @@ impl SldprtLossCode {
             | Self::DesignSheetFlangeUnread
             | Self::DesignSheetFlangeReliefUnread
             | Self::DesignSheetFlangeExtentAssumed
+            | Self::DesignSheetFlangeExtentUnread
+            | Self::DesignSheetFlangePositionUnstated
             | Self::DesignSheetFlangeSheetAssumed
             | Self::DesignSheetThicknessNameConflict
             | Self::DesignSheetConvertUnread
@@ -1793,6 +1806,8 @@ impl SldprtLossCode {
             | Self::DesignSheetFlangeUnread
             | Self::DesignSheetFlangeReliefUnread
             | Self::DesignSheetFlangeExtentAssumed
+            | Self::DesignSheetFlangeExtentUnread
+            | Self::DesignSheetFlangePositionUnstated
             | Self::DesignSheetFlangeSheetAssumed
             | Self::DesignSheetThicknessNameConflict
             | Self::DesignSheetConvertUnread
@@ -1853,6 +1868,7 @@ impl SldprtLossCode {
             | Self::DesignSplitLineLengthRetained
             | Self::DesignBodyMoveAnglesDiffer
             | Self::DesignSurfaceWordsAssumed
+            | Self::DesignRibWordsAssumed
             | Self::DesignOffsetSideAssumed
             | Self::DesignShellSideAssumed
             | Self::DesignFilletRadiusFromRemaining
@@ -2522,6 +2538,8 @@ mod tests {
                 "design.sheet-flange-unread",
                 "design.sheet-flange-relief-unread",
                 "design.sheet-flange-extent-assumed",
+                "design.sheet-flange-extent-unread",
+                "design.sheet-flange-position-unstated",
                 "design.sheet-flange-sheet-assumed",
                 "design.sheet-thickness-name-conflict",
                 "design.sheet-convert-unread",
@@ -2596,6 +2614,7 @@ mod tests {
                 "design.split-line-length-retained",
                 "design.body-move-angles-differ",
                 "design.surface-words-assumed",
+                "design.rib-words-assumed",
                 "design.offset-side-assumed",
                 "design.shell-side-assumed",
                 "design.fillet-radius-from-remaining",

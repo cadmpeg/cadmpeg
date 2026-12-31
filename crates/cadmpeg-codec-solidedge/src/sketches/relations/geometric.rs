@@ -10,7 +10,7 @@ use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::sketch::{
-    Contact, Derivation, DerivationMode, Operand, Planar, PlanarCurve, SketchOffset, SketchRelation,
+    Contact, Operand, Planar, PlanarCurve, SketchOffset, SketchRelation,
 };
 use cadmpeg_ir::design::sketch_measure::{Residual, Shape, Tolerance};
 use cadmpeg_ir::design::stated_relation::EntityClass;
@@ -30,6 +30,8 @@ use crate::layout::{fillet_cns_2d, fix_2d, offset_cns_2d, offset_cns_2d_entry, s
 use crate::proxy::PROXY_CLASS;
 use crate::psm::Object;
 
+mod projection;
+
 const HORIZ_CLASS: &str = "CLSID_JHoriz2d";
 const VERT_CLASS: &str = "CLSID_JVert2d";
 const PERPENDICULAR_CLASS: &str = "CLSID_JPerpendicular2d";
@@ -42,6 +44,8 @@ const FIX_CLASS: &str = "CLSID_JFix2d";
 const SYMMETRIC_CLASS: &str = "CLSID_JSymmetric2d";
 const FILLET_CLASS: &str = "CLSID_JFilletCns2d";
 const OFFSET_CLASS: &str = "CLSID_JOffsetCns2d";
+const LINK_CLASS: &str = "LinkCns";
+const LINK_2D_CLASS: &str = "CLSID_JLinkCns2d";
 
 const SYM_SEL_LINE: u32 = 0x0;
 const SYM_SEL_CENTER: u32 = 0x4;
@@ -51,10 +55,10 @@ const FIX_NO_POINT: u32 = 0xFFFF_FFFF;
 /// The selector of a fix relation on a whole curve (§5.5).
 const FIX_SEL_WHOLE: u32 = 0x4000;
 
-/// First entry offset and minimum record length of `CLSID_JOffsetCns2d` (§5.5).
-const OFFSET_FIRST_ENTRY: usize = 40;
+/// The length without entries and the first entry offset of each form of
+/// `CLSID_JOffsetCns2d` (§5.5).
+const OFFSET_FORMS: [(usize, usize); 3] = [(42, 40), (40, 40), (36, 36)];
 const OFFSET_ENTRY_LEN: usize = offset_cns_2d_entry::LEN;
-const OFFSET_MIN_LEN: usize = 42;
 
 const EPS_DIST_MM: f64 = 1e-4;
 const EPS_TAN_MM: f64 = 1e-2;
@@ -80,6 +84,7 @@ pub(super) fn project_member(
         SYMMETRIC_CLASS => project_symmetric(rctx, object)?,
         FILLET_CLASS => project_fillet(rctx, object)?,
         OFFSET_CLASS => project_offset(rctx, object)?,
+        LINK_CLASS | LINK_2D_CLASS => projection::project_link(rctx, object)?,
         _ => return Ok(None),
     };
     Ok(Some(result))
@@ -934,145 +939,15 @@ fn signed_offset(src: &PlanarCurve, dst: &PlanarCurve) -> Option<f64> {
     }
 }
 
-fn same_planar_curve(a: &PlanarCurve, b: &PlanarCurve) -> bool {
-    let close = |p: (f64, f64), q: (f64, f64)| (p.0 - q.0).hypot(p.1 - q.1) <= EPS_OFFSET_MM;
-    match (a, b) {
-        (PlanarCurve::Line { start: a0, end: a1 }, PlanarCurve::Line { start: b0, end: b1 }) => {
-            let (a0, a1, b0, b1) = (a0.get(), a1.get(), b0.get(), b1.get());
-            (close((a0.u, a0.v), (b0.u, b0.v)) && close((a1.u, a1.v), (b1.u, b1.v)))
-                || (close((a0.u, a0.v), (b1.u, b1.v)) && close((a1.u, a1.v), (b0.u, b0.v)))
-        }
-        (
-            PlanarCurve::Circle {
-                center: ac,
-                radius: ar,
-            },
-            PlanarCurve::Circle {
-                center: bc,
-                radius: br,
-            },
-        ) => {
-            let (ac, bc) = (ac.get(), bc.get());
-            close((ac.u, ac.v), (bc.u, bc.v)) && (ar.get() - br.get()).abs() <= EPS_OFFSET_MM
-        }
-        (
-            PlanarCurve::Arc {
-                center: ac,
-                radius: ar,
-                ..
-            },
-            PlanarCurve::Arc {
-                center: bc,
-                radius: br,
-                ..
-            },
-        ) => {
-            let (ac, bc) = (ac.get(), bc.get());
-            if !close((ac.u, ac.v), (bc.u, bc.v)) || (ar.get() - br.get()).abs() > EPS_OFFSET_MM {
-                return false;
-            }
-            let (Ok(Some([a0, a1])), Ok(Some([b0, b1]))) = (curve_ends(a), curve_ends(b)) else {
-                return false;
-            };
-            let ends_match = (close(a0, b0) && close(a1, b1)) || (close(a0, b1) && close(a1, b0));
-            match (
-                ends_match,
-                point_position(a, PointKind::Midpoint),
-                point_position(b, PointKind::Midpoint),
-            ) {
-                (true, Some(ma), Some(mb)) => close(ma, mb),
-                _ => false,
-            }
-        }
-        _ => false,
-    }
-}
-
-fn project_proxy_offset(rctx: &mut RelationCtx<'_, '_>, raw_pairs: &[(u32, u32)]) -> MemberOutcome {
-    let mut entries = Vec::with_capacity(raw_pairs.len());
-    for &(src, dst) in raw_pairs {
-        let Some((id_d, cd)) = rctx.sketch.curves.get(&dst) else {
-            return MemberOutcome::Unread(rctx.missing_operand_reason(&[src, dst]));
-        };
-        if !is_curve(cd) {
-            return MemberOutcome::Unread("unsupported operand type");
-        }
-        if rctx.out.derived.contains_key(id_d) {
-            return MemberOutcome::Unread("conflicting derived operand");
-        }
-        let Some(projected) = origin_proxy::resolve_projected_curve(
-            rctx.cluster,
-            rctx.types,
-            &rctx.sketch.frame,
-            src,
-        ) else {
-            return MemberOutcome::Unread("proxy operand");
-        };
-        let exact = same_planar_curve(&projected.curve, cd);
-        entries.push((id_d.clone(), cd, projected, exact));
-    }
-    if entries.iter().all(|(_, _, _, exact)| *exact) {
-        for (id_d, _, projected, _) in entries {
-            rctx.out.derived.insert(
-                id_d,
-                Derivation::new(DerivationMode::Project, projected.source),
-            );
-        }
-        return MemberOutcome::Emitted;
-    }
-    let mut distances = Vec::with_capacity(entries.len());
-    for (_, cd, projected, _) in &entries {
-        let Some(dist) = signed_offset(&projected.curve, cd) else {
-            return MemberOutcome::Disagrees("offset pair is not parallel or concentric");
-        };
-        distances.push(dist);
-    }
-    let Some(&first) = distances.first() else {
-        return MemberOutcome::Unread("unexpected record length");
-    };
-    if distances
-        .iter()
-        .any(|&d| !d.is_finite() || (d.abs() - first.abs()).abs() > EPS_OFFSET_MM)
-    {
-        return MemberOutcome::Disagrees("offset pairs have unequal distances");
-    }
-    if first.abs() <= EPS_OFFSET_MM {
-        return MemberOutcome::Unread("offset pair endpoints do not match");
-    }
-    let mut lengths = Vec::with_capacity(distances.len());
-    for dist in distances {
-        let Some(length) = Length::new(dist) else {
-            return MemberOutcome::Unread("invalid offset distance");
-        };
-        lengths.push(length);
-    }
-    for ((id_d, _, projected, _), length) in entries.into_iter().zip(lengths) {
-        rctx.out.derived.insert(
-            id_d,
-            Derivation::new(
-                DerivationMode::Offset {
-                    distance: Dimension::Literal(length),
-                },
-                projected.source,
-            ),
-        );
-    }
-    MemberOutcome::Emitted
-}
-
 fn project_offset(
     rctx: &mut RelationCtx<'_, '_>,
     object: &Object<'_>,
 ) -> Result<MemberOutcome, CodecError> {
     let b = object.bytes;
-    let Some((rows, _)) = crate::counted_rows(
-        b,
-        offset_cns_2d::COUNT,
-        OFFSET_FIRST_ENTRY,
-        OFFSET_ENTRY_LEN,
-    )
-    .filter(|(rows, _)| {
-        !rows.is_empty() && rows.len().checked_add(OFFSET_MIN_LEN) == Some(b.len())
+    let Some((rows, _)) = OFFSET_FORMS.iter().find_map(|&(bare_len, first_entry)| {
+        crate::counted_rows(b, offset_cns_2d::COUNT, first_entry, OFFSET_ENTRY_LEN).filter(
+            |(rows, _)| !rows.is_empty() && rows.len().checked_add(bare_len) == Some(b.len()),
+        )
     }) else {
         return Ok(MemberOutcome::Unread("unexpected record length"));
     };
@@ -1114,7 +989,7 @@ fn project_offset(
         raw_pairs.push((src, dst));
     }
     if proxy_sources == count {
-        return Ok(project_proxy_offset(rctx, &raw_pairs));
+        return projection::project_proxy_offset(rctx, object, &raw_pairs);
     }
     if sketch_sources != count {
         return Ok(MemberOutcome::Unread(
