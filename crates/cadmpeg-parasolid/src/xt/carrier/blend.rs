@@ -2512,7 +2512,6 @@ fn section_contact_direction_with_index_and_budget(
     let unit = |point: Point3| {
         FiniteVector3::new(point.vector_from(query.center)).and_then(FiniteVector3::unit_nonzero)
     };
-    let tolerance = index.ir().tolerances.linear.get();
     let spine_lane = spine_contact_point_with_index_and_budget_and_options(
         index,
         &SpineContactLocation {
@@ -2526,20 +2525,18 @@ fn section_contact_direction_with_index_and_budget(
         contact_seeds,
         geometry_budget,
     )?;
-    let ball = (query.center, query.radius);
-    let touching = spine_lane.filter(|point| touches_ball(index, query.spine, ball, *point));
-    let on_ball = |point: Point3| (Point3::distance(point, query.center) - query.radius).abs();
-    if let Some(point) = touching.filter(|point| on_ball(*point) <= tolerance) {
-        return Ok(unit(point).map(|direction| (direction, true)));
+    if let Some(point) = spine_lane {
+        if touches_ball(index, query.spine, (query.center, query.radius), point) {
+            return Ok(unit(point).map(|direction| (direction, true)));
+        }
     }
     let solved =
         solved_contact_direction_with_index_and_budget(index, query, depth, geometry_budget)?;
-    if let Some(direction) = solved.filter(|(_, certified)| *certified || touching.is_none()) {
-        return Ok(Some(direction));
-    }
-    Ok(spine_lane
-        .and_then(unit)
-        .map(|direction| (direction, false)))
+    Ok(solved.or_else(|| {
+        spine_lane
+            .and_then(unit)
+            .map(|direction| (direction, false))
+    }))
 }
 
 /// Whether `contact` lies one radius from the ball centre, within the tolerance
