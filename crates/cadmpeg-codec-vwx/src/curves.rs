@@ -17,6 +17,7 @@ use cadmpeg_ir::geometry::nurbs::{KnotVector, NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
 use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::segment::on_circle;
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::scalar::{
@@ -1403,11 +1404,9 @@ fn wrap_angle_rad(angle: f64) -> f64 {
     a
 }
 
-fn circle_pt(center: [f64; 2], radius: f64, angle: f64) -> [f64; 2] {
-    [
-        center[0] + radius * angle.cos(),
-        center[1] + radius * angle.sin(),
-    ]
+pub(crate) fn circle_pt(center: [f64; 2], radius: f64, angle: f64) -> [f64; 2] {
+    let point = on_circle(Point2::new(center[0], center[1]), radius, angle);
+    [point.u, point.v]
 }
 
 fn ellipse_pt(center: [f64; 2], major: [f64; 2], radii: [f64; 2], t: f64) -> [f64; 2] {

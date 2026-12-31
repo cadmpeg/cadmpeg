@@ -17,7 +17,9 @@ use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId};
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::numeric::planar::segment::on_circle;
 use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::topology::Sense;
 
@@ -379,10 +381,11 @@ impl<'a, 'p> Faces<'a, 'p> {
                     } else {
                         angles[1]
                     };
-                    let (sin, cos) = f64::midpoint(angles[0], hi).portable_sin_cos();
+                    let point =
+                        on_circle(Point2::new(cu, cv), radius, f64::midpoint(angles[0], hi));
                     let mid = add(
-                        scale(u_axis, (cu + radius * cos) * MM_PER_CM),
-                        scale(v_axis, (cv + radius * sin) * MM_PER_CM),
+                        scale(u_axis, point.u * MM_PER_CM),
+                        scale(v_axis, point.v * MM_PER_CM),
                     );
                     (
                         self.on_cylinder(model(center)?, radius, normal),
@@ -468,7 +471,7 @@ pub(super) fn parallel(left: [f64; 3], right: [f64; 3], angular: f64) -> Option<
     let sine = if angular >= std::f64::consts::FRAC_PI_2 {
         1.0
     } else {
-        angular.max(0.0).sin()
+        angular.max(0.0).portable_sin()
     };
     cadmpeg_ir::topology::parallel::directions(unit(left)?, unit(right)?, sine)
 }

@@ -24,6 +24,7 @@ use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::{BodyId, FaceId};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::numeric::planar::segment::on_circle;
 use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::topology::BodyKind;
 
@@ -154,7 +155,7 @@ pub(super) fn add_missing_axes(
         }
         let o2 = [dot(origin, u) / MM_PER_CM, dot(origin, v) / MM_PER_CM];
         let d2 = [dot(direction, u), dot(direction, v)];
-        let dlen = d2[0].hypot(d2[1]);
+        let dlen = d2[0].portable_hypot(d2[1]);
         if dlen <= angular {
             continue;
         }
@@ -570,9 +571,9 @@ impl<'a, 'p> Faces<'a, 'p> {
         axis: &ModelLine,
     ) -> Option<(Kind, [[f64; 3]; 3])> {
         let at = |index: usize| sketch.points.get(index).map(|point| frame.model(*point));
-        let on_circle = |center: [f64; 2], radius: f64, angle: f64| {
-            let (sin, cos) = angle.portable_sin_cos();
-            frame.model([center[0] + radius * cos, center[1] + radius * sin])
+        let on_sketch_circle = |center: [f64; 2], radius: f64, angle: f64| {
+            let point = on_circle(Point2::new(center[0], center[1]), radius, angle);
+            frame.model([point.u, point.v])
         };
         let radial = |p: [f64; 3]| distance_to_axis(p, axis.origin, axis.direction);
         let axial = |p: [f64; 3]| dot(sub(p, axis.origin), axis.direction);
@@ -596,7 +597,7 @@ impl<'a, 'p> Faces<'a, 'p> {
                 radius,
                 angles,
             } => {
-                let middle = on_circle(
+                let middle = on_sketch_circle(
                     *sketch.points.get(center)?,
                     radius,
                     f64::midpoint(angles[0], angles[1]),
@@ -608,7 +609,7 @@ impl<'a, 'p> Faces<'a, 'p> {
             }
             CurveGeometry::Circle { center, radius } => {
                 let middle = *sketch.points.get(center)?;
-                let point = |turn: f64| on_circle(middle, radius, turn * TAU);
+                let point = |turn: f64| on_sketch_circle(middle, radius, turn * TAU);
                 Some((
                     self.round(radial(at(center)?)),
                     [point(0.0), point(1.0 / 3.0), point(2.0 / 3.0)],

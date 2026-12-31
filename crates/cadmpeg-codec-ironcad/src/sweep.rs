@@ -5,6 +5,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::index::records::TopologyRecords;
+use cadmpeg_ir::numeric::planar::segment::on_circle;
 use std::collections::HashMap;
 use std::f64::consts::TAU;
 
@@ -21,7 +22,7 @@ use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, VertexId};
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::topology::{BodyKind, Edge, EdgeCarrier, Sense};
 use cadmpeg_ir::transform::Transform;
@@ -252,15 +253,11 @@ impl Segment {
     /// right of the direction there.
     fn at(&self, t: f64) -> ([f64; 2], [f64; 2]) {
         if let Some(arc) = self.arc() {
-            let (sin, cos) = arc.turn.mul_add(t, arc.start).portable_sin_cos();
+            let angle = arc.turn.mul_add(t, arc.start);
+            let point = on_circle(Point2::new(arc.center[0], arc.center[1]), arc.radius, angle);
+            let (sin, cos) = angle.portable_sin_cos();
             let side = arc.turn.signum();
-            return (
-                [
-                    arc.radius.mul_add(cos, arc.center[0]),
-                    arc.radius.mul_add(sin, arc.center[1]),
-                ],
-                [side * cos, side * sin],
-            );
+            return ([point.u, point.v], [side * cos, side * sin]);
         }
         let [dx, dy] = [self.end[0] - self.start[0], self.end[1] - self.start[1]];
         let length = dx.portable_hypot(dy);

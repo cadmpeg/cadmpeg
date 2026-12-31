@@ -18,6 +18,7 @@ use cadmpeg_ir::ids::{
     SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::segment::on_circle;
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
@@ -91,10 +92,10 @@ impl Seg2d {
     }
 
     fn point_at_angle(center: Point2Mm, radius: f64, angle: f64) -> Point2Mm {
-        let (s, c) = angle.sin_cos();
+        let point = on_circle(Point2::new(center.x, center.y), radius, angle);
         Point2Mm {
-            x: center.x + radius * c,
-            y: center.y + radius * s,
+            x: point.u,
+            y: point.v,
         }
     }
 

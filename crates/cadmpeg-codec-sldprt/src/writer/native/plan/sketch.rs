@@ -23,6 +23,7 @@ use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::segment::on_circle;
 use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use cadmpeg_ir::topology::Sense;
@@ -328,8 +329,12 @@ impl<'a> Geometry<'a> {
                 let centre = self.point(id, CENTRE, frame.place(center.get()), 1)?;
                 let at = self.points[centre].at;
                 let radius = radius.get() * IR_TO_NATIVE;
-                let (sin, cos) = CIRCLE_POINT_DEGREES.to_radians().portable_sin_cos();
-                let on = self.own_point([at[0] + radius * cos, at[1] + radius * sin], 1);
+                let point = on_circle(
+                    Point2::new(at[0], at[1]),
+                    radius,
+                    CIRCLE_POINT_DEGREES.to_radians(),
+                );
+                let on = self.own_point([point.u, point.v], 1);
                 let index = self.arcs.len();
                 self.arcs.push(Curve::Circle { on, centre });
                 Ok(Operand::Arc(index))

@@ -17,7 +17,10 @@ use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchPlane
 use cadmpeg_ir::design::selection::{Anchor, OrderedSelection, PickTarget, Picked, Picks, Witness};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::InlineSurface;
+use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::numeric::planar::segment::on_circle;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
@@ -313,8 +316,8 @@ impl Reader<'_, '_> {
         let origin = axis.origin;
         let line = axis.direction;
         let normal = add_vec(
-            first.normal.scale(angle.cos()),
-            line.cross(first.normal).scale(angle.sin()),
+            first.normal.scale(angle.portable_cos()),
+            line.cross(first.normal).scale(angle.portable_sin()),
         );
         let stated = if first.opposed { angle + PI } else { angle };
         Ok(Built {
@@ -387,7 +390,10 @@ impl Reader<'_, '_> {
                 },
             ],
             origin: line.start,
-            normal: add_vec(parent.normal.scale(turn.cos()), across.scale(turn.sin())),
+            normal: add_vec(
+                parent.normal.scale(turn.portable_cos()),
+                across.scale(turn.portable_sin()),
+            ),
         })
     }
 
@@ -523,13 +529,12 @@ impl Reader<'_, '_> {
         let origin = vector(frame.origin);
         let center = center.get();
         let at = |ratio: f64, angle: f64, away: f64| {
-            let (sin, cos) = angle.sin_cos();
-            let u = center.u + radius.get() * cos;
-            let v = center.v + radius.get() * sin;
+            let (sin, cos) = angle.portable_sin_cos();
+            let point = on_circle(center, radius.get(), angle);
             let tangent = sub_vec(y.scale(cos), x.scale(sin));
             (
                 ratio,
-                add_vec(add_vec(origin, x.scale(u)), y.scale(v)),
+                add_vec(add_vec(origin, x.scale(point.u)), y.scale(point.v)),
                 tangent.scale(away),
             )
         };

@@ -3,13 +3,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-#[cfg(test)]
 use cadmpeg_core::json;
+#[cfg(test)]
+use cadmpeg_ir::numeric::planar::segment::on_circle;
 use serde_json::Value;
 
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::EllipseAxes;
-use cadmpeg_ir::design::regions::chains::{bounds_area, loops};
+use cadmpeg_ir::design::regions::chains::{bounds_area, loops, path, Path};
 use cadmpeg_ir::design::regions::nesting::{admit_simple_ring, Nesting};
 use cadmpeg_ir::design::regions::{ArrangedEntity, Arrangement, EntityRole};
 use cadmpeg_ir::math::point_grid::PointGrid;
@@ -1215,35 +1216,22 @@ fn walk_boundary(
     {
         return Ok(false);
     }
-    let (first, last) = open_boundary_ends(edges, roundoff);
-    let ([last], [first]) = (last.as_slice(), first.as_slice()) else {
+    let joints: Vec<_> = chain_joints(edges, roundoff)
+        .into_iter()
+        .zip(edges.iter())
+        .map(|([a, b], edge)| if edge.side < 0 { [b, a] } else { [a, b] })
+        .collect();
+    let Some(path) = path(&joints, |curve| curve).filter(Path::stated) else {
         return Ok(false);
     };
-    let mut ordered = Vec::with_capacity(edges.len());
-    let mut remaining: Vec<usize> = (0..edges.len()).collect();
-    let mut current = *first;
-    loop {
-        let Some(pos) = remaining.iter().position(|&idx| idx == current) else {
-            return Ok(false);
-        };
-        remaining.remove(pos);
-        let (from, to) = directed_ends(&edges[current]);
-        ordered.push((current, [Point2::from(from), Point2::from(to)]));
-        if current == *last {
-            break;
-        }
-        let Some(next) = remaining
-            .iter()
-            .copied()
-            .find(|&idx| distance(to, directed_ends(&edges[idx]).0) <= roundoff)
-        else {
-            return Ok(false);
-        };
-        current = next;
-    }
-    if !remaining.is_empty() {
-        return Ok(false);
-    }
+    let ordered: Vec<_> = path
+        .links
+        .iter()
+        .map(|link| {
+            let (from, to) = directed_ends(&edges[link.curve]);
+            (link.curve, [Point2::from(from), Point2::from(to)])
+        })
+        .collect();
     let mut by_id = BTreeMap::new();
     let mut entities = Vec::new();
     for entity in solved.all_entities() {
@@ -1966,7 +1954,10 @@ impl Edge {
                 if to < from {
                     to += std::f64::consts::TAU;
                 }
-                let at = |t: f64| [cx + r * t.cos(), cy + r * t.sin()];
+                let at = |t: f64| {
+                    let point = on_circle(Point2::new(cx, cy), r, t);
+                    [point.u, point.v]
+                };
                 (
                     at(from),
                     at(to),

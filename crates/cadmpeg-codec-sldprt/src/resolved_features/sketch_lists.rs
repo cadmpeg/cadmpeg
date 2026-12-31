@@ -37,8 +37,10 @@ use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::eval::{nurbs_contains_point, SpanBasis};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::numeric::planar::ccw_range;
+use cadmpeg_ir::numeric::planar::segment::on_circle;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
@@ -1882,7 +1884,7 @@ pub(super) fn listed_entity(
         return Some(Err(ChordConflict::NoArc));
     };
     let near = |left: Point2, right: Point2| {
-        (left.u - right.u).hypot(left.v - right.v) <= LINEAR_RESOLUTION_MM
+        (left.u - right.u).portable_hypot(left.v - right.v) <= LINEAR_RESOLUTION_MM
     };
     let endpoints = if near(first, start_ir) && near(last, end_ir) {
         [start_at, end_at]
@@ -2116,7 +2118,7 @@ struct SplineEnds {
 
 fn distance<const N: usize>(one: [f64; N], other: [f64; N]) -> f64 {
     let axes = one.iter().zip(other);
-    axes.fold(0.0_f64, |gap, (one, other)| gap.hypot(one - other))
+    axes.fold(0.0_f64, |gap, (one, other)| gap.portable_hypot(one - other))
 }
 
 /// The samples of each knot span in the search for the parameter of a point.
@@ -2290,9 +2292,10 @@ fn ellipse_record(
         *axis = [end[0] - center_m[0], end[1] - center_m[1]];
     }
     let [first, second, third, fourth] = axes_m;
-    let off_center = |one: [f64; 2], other: [f64; 2]| (one[0] + other[0]).hypot(one[1] + other[1]);
+    let off_center =
+        |one: [f64; 2], other: [f64; 2]| (one[0] + other[0]).portable_hypot(one[1] + other[1]);
     let square = (first[0] * second[0] + first[1] * second[1]).abs();
-    let lengths = [first, second].map(|axis| axis[0].hypot(axis[1]));
+    let lengths = [first, second].map(|axis| axis[0].portable_hypot(axis[1]));
     if off_center(first, third) > EPS_SPLINE_END_M
         || off_center(second, fourth) > EPS_SPLINE_END_M
         || lengths.iter().any(|length| *length <= EPS_ARC_RADIUS_M)
@@ -2314,15 +2317,15 @@ fn ellipse_record(
     let cross = |one: [f64; 2], other: [f64; 2]| one[0] * other[1] - one[1] * other[0];
     // The mapping into the sketch can mirror.
     let mirrored = (cross(major, minor) < 0.0) != (cross(major_arm, minor_arm) < 0.0);
-    let radii = [major_arm, minor_arm].map(|arm| arm[0].hypot(arm[1]));
+    let radii = [major_arm, minor_arm].map(|arm| arm[0].portable_hypot(arm[1]));
     let axis = major_arm.map(|part| part / radii[0]);
     let parameter = |at: usize| {
         let point = project(stored(at)?)?;
         let from = [point.u - center.u, point.v - center.v];
         let along = (from[0] * axis[0] + from[1] * axis[1]) / radii[0];
         let across = cross(axis, from) / radii[1];
-        let off = (along.hypot(across) - 1.0).abs() * radii[1];
-        (off <= LINEAR_RESOLUTION_MM).then(|| across.atan2(along))
+        let off = (along.portable_hypot(across) - 1.0).abs() * radii[1];
+        (off <= LINEAR_RESOLUTION_MM).then(|| across.portable_atan2(along))
     };
     let forward = (sense == COUNTERCLOCKWISE) != mirrored;
     let ends = if forward {
@@ -2343,7 +2346,7 @@ fn ellipse_record(
     };
     let geometry = SketchGeometry::try_from(SketchGeometryDefinition::Ellipse {
         center,
-        major_angle: Angle::new(axis[1].atan2(axis[0]))?,
+        major_angle: Angle::new(axis[1].portable_atan2(axis[0]))?,
         radii: EllipseRadii {
             major_radius: Length::new(radii[0])?,
             minor_radius: Length::new(radii[1])?,
@@ -2368,13 +2371,13 @@ fn arc_geometry(
     sweep: ArcSweep,
     project: &impl Fn([f64; 2]) -> Option<Point2>,
 ) -> Option<SketchGeometry> {
-    let radius_m = (start[0] - center[0]).hypot(start[1] - center[1]);
+    let radius_m = (start[0] - center[0]).portable_hypot(start[1] - center[1]);
     if radius_m <= EPS_ARC_RADIUS_M {
         return None;
     }
     let center_ir = project(center)?;
     let start_ir = project(start)?;
-    let radius = Length::new((start_ir.u - center_ir.u).hypot(start_ir.v - center_ir.v))?;
+    let radius = Length::new((start_ir.u - center_ir.u).portable_hypot(start_ir.v - center_ir.v))?;
     let (from, to) = match sweep {
         ArcSweep::Full => {
             return SketchGeometry::try_from(SketchGeometryDefinition::Circle {
@@ -2386,23 +2389,21 @@ fn arc_geometry(
         ArcSweep::Counterclockwise => (start, end),
         ArcSweep::Clockwise => (end, start),
     };
-    let end_radius_m = (end[0] - center[0]).hypot(end[1] - center[1]);
+    let end_radius_m = (end[0] - center[0]).portable_hypot(end[1] - center[1]);
     if (end_radius_m - radius_m).abs() > EPS_ARC_RADIUS_M {
         return None;
     }
-    let angle_m = |point: [f64; 2]| (point[1] - center[1]).atan2(point[0] - center[0]);
+    let angle_m = |point: [f64; 2]| (point[1] - center[1]).portable_atan2(point[0] - center[0]);
     let from_angle_m = angle_m(from);
     let sweep_m = f64::rem_euclid(angle_m(to) - from_angle_m, TAU);
     if sweep_m <= SKETCH_ANGLE_TOLERANCE {
         return None;
     }
     let middle_angle_m = from_angle_m + sweep_m / 2.0;
-    let middle = project([
-        center[0] + radius_m * middle_angle_m.cos(),
-        center[1] + radius_m * middle_angle_m.sin(),
-    ])?;
+    let middle = on_circle(Point2::new(center[0], center[1]), radius_m, middle_angle_m);
+    let middle = project([middle.u, middle.v])?;
     let (from_ir, to_ir) = (project(from)?, project(to)?);
-    let angle = |point: Point2| (point.v - center_ir.v).atan2(point.u - center_ir.u);
+    let angle = |point: Point2| (point.v - center_ir.v).portable_atan2(point.u - center_ir.u);
     let (from_angle, to_angle, middle_angle) = (angle(from_ir), angle(to_ir), angle(middle));
     let counterclockwise = f64::rem_euclid(middle_angle - from_angle, TAU)
         < f64::rem_euclid(to_angle - from_angle, TAU);

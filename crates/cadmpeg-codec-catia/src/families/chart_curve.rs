@@ -5,6 +5,8 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::View;
+use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::numeric::planar::segment::on_circle;
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 
@@ -41,11 +43,9 @@ impl ChartCurve {
                 clockwise,
             } => {
                 let angle = arc_length / radius;
-                let (sine, cosine) = if clockwise { -angle } else { angle }.sin_cos();
-                [
-                    radius.mul_add(cosine, center[0]),
-                    radius.mul_add(sine, center[1]),
-                ]
+                let angle = if clockwise { -angle } else { angle };
+                let point = on_circle(Point2::new(center[0], center[1]), radius, angle);
+                [point.u, point.v]
             }
         }
     }

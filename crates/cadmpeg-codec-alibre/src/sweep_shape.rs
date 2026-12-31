@@ -16,6 +16,7 @@ use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::ccw_range;
+use cadmpeg_ir::numeric::planar::segment::on_circle;
 use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::transform::Turn;
 
@@ -240,8 +241,8 @@ fn ring(
     let top = along_y.portable_atan2(along_x);
     let aside = (-rise / reach).portable_acos();
     let at = |angle: f64| {
-        let (sine, cosine) = angle.portable_sin_cos();
-        [center[0] + radius * cosine, center[1] + radius * sine]
+        let point = on_circle(Point2::new(center[0], center[1]), radius, angle);
+        [point.u, point.v]
     };
     let [one, other] = [at(top + aside), at(top - aside)];
     let start = if placed(frame, one).distance(near) <= placed(frame, other).distance(near) {

@@ -34,7 +34,7 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_ir::transform::Transform;
 
-use crate::curves::{Curve2d, Shape2d};
+use crate::curves::{circle_pt, Curve2d, Shape2d};
 
 /// Maximum number of segments accepted in one reconstructed profile loop.
 // resource-cap: MAX_PROFILE_SEGMENTS = 4
@@ -1110,8 +1110,8 @@ pub(crate) fn segment_x_range(curve: Curve2d) -> (f64, f64) {
             start_rad,
             end_rad,
         } => {
-            let p0 = circle_pt2(center, radius, start_rad);
-            let p1 = circle_pt2(center, radius, end_rad);
+            let p0 = circle_pt(center, radius, start_rad);
+            let p1 = circle_pt(center, radius, end_rad);
             let mut mn = p0[0].min(p1[0]);
             let mut mx = p0[0].max(p1[0]);
             if angle_in_range(0.0, start_rad, end_rad) {
@@ -2629,8 +2629,8 @@ fn curve_endpoints(curve: Curve2d) -> Option<([f64; 2], [f64; 2])> {
             start_rad,
             end_rad,
         } => Some((
-            circle_pt2(center, radius, start_rad),
-            circle_pt2(center, radius, end_rad),
+            circle_pt(center, radius, start_rad),
+            circle_pt(center, radius, end_rad),
         )),
         Curve2d::Ellipse {
             center,
@@ -2643,11 +2643,6 @@ fn curve_endpoints(curve: Curve2d) -> Option<([f64; 2], [f64; 2])> {
         )),
         Curve2d::QuadBezier { p0, p2, .. } => Some((p0, p2)),
     }
-}
-
-fn circle_pt2(center: [f64; 2], radius: f64, angle: f64) -> [f64; 2] {
-    let (s, c) = angle.sin_cos();
-    [center[0] + radius * c, center[1] + radius * s]
 }
 
 fn ellipse_pt2(center: [f64; 2], major: [f64; 2], radii: [f64; 2], t: f64) -> [f64; 2] {

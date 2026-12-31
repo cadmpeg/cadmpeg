@@ -9,7 +9,9 @@ use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::{Operand, Planar, PlanarCurve, SketchRelation};
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::design::sketch_measure::{Residual, Shape};
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::segment::on_circle;
 use cadmpeg_ir::scalar::{Angle, FinitePoint2, Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::Tolerances;
 
@@ -472,14 +474,7 @@ fn parse_vertex_pos_3d(bytes: &[u8], length_scale: f64) -> Option<Point3> {
 fn point_dist_2d(a: Point2, b: Point2) -> f64 {
     let du = a.u - b.u;
     let dv = a.v - b.v;
-    du.hypot(dv)
-}
-
-fn arc_endpoint(center: Point2, radius: f64, angle: f64) -> Point2 {
-    Point2 {
-        u: center.u + radius * angle.cos(),
-        v: center.v + radius * angle.sin(),
-    }
+    du.portable_hypot(dv)
 }
 
 fn curve_endpoints(curve: &PlanarCurve) -> Option<(Point2, Point2)> {
@@ -493,10 +488,7 @@ fn curve_endpoints(curve: &PlanarCurve) -> Option<(Point2, Point2)> {
         } => {
             let c = center.get();
             let r = radius.get();
-            Some((
-                arc_endpoint(c, r, start.get()),
-                arc_endpoint(c, r, end.get()),
-            ))
+            Some((on_circle(c, r, start.get()), on_circle(c, r, end.get())))
         }
         _ => None,
     }
@@ -713,8 +705,8 @@ fn resolve_vertices(
                 } => {
                     let c = center.get();
                     let r = radius.get();
-                    let p1 = arc_endpoint(c, r, start.get());
-                    let p2 = arc_endpoint(c, r, end.get());
+                    let p1 = on_circle(c, r, start.get());
+                    let p2 = on_circle(c, r, end.get());
                     let m1 = point_dist_2d(world_pt, p1) <= tol;
                     let m2 = point_dist_2d(world_pt, p2) <= tol;
                     match (m1, m2) {

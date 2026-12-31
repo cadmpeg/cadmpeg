@@ -6115,8 +6115,12 @@ mod detached_legacy_sketch_tests {
                 start_angle,
                 end_angle,
             } => [start_angle, end_angle].map(|at| {
-                let (sin, cos) = at.get().sin_cos();
-                [center.u + radius.get() * cos, center.v + radius.get() * sin]
+                let point = cadmpeg_ir::numeric::planar::segment::on_circle(
+                    Point2::new(center.u, center.v),
+                    radius.get(),
+                    at.get(),
+                );
+                [point.u, point.v]
             }),
             SketchGeometryDefinition::Ellipse {
                 center,

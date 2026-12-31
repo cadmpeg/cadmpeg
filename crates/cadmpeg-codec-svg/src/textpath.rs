@@ -9,6 +9,8 @@ use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::numeric::planar::segment::on_circle;
 use roxmltree::{Document, Node, NodeId};
 
 use crate::loops::LoweredCurve;
@@ -326,8 +328,8 @@ fn eval_curve_point(curve: &LoweredCurve, t_raw: f64) -> Option<[f64; 2]> {
             start[1] + (end[1] - start[1]) * t,
         ],
         LoweredCurve::Circle { center, radius } => {
-            let (s, c) = (t * TAU).portable_sin_cos();
-            [center[0] + radius * c, center[1] + radius * s]
+            let point = on_circle(Point2::new(center[0], center[1]), radius, t * TAU);
+            [point.u, point.v]
         }
         LoweredCurve::Arc {
             center,

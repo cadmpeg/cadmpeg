@@ -8,6 +8,8 @@
 use std::f64::consts::{PI, TAU};
 
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::numeric::planar::segment::on_circle;
 
 use crate::parser::OutlineVertex;
 
@@ -109,8 +111,12 @@ impl Seg2D {
                 start_angle,
                 sweep,
             } => {
-                let (sin_m, cos_m) = (start_angle + 0.5 * sweep).portable_sin_cos();
-                [center[0] + radius * cos_m, center[1] + radius * sin_m]
+                let point = on_circle(
+                    Point2::new(center[0], center[1]),
+                    radius,
+                    start_angle + 0.5 * sweep,
+                );
+                [point.u, point.v]
             }
             SegKind::FullCircle { center, radius, .. } => [center[0] + radius, center[1]],
         }
@@ -581,8 +587,8 @@ fn seg_signed_angle(q: [f64; 2], seg: Seg2D) -> f64 {
                 let next_p = if idx.checked_add(1) == Some(count) {
                     seg.p1
                 } else {
-                    let (s, c) = next_a.portable_sin_cos();
-                    [center[0] + radius * c, center[1] + radius * s]
+                    let point = on_circle(Point2::new(center[0], center[1]), radius, next_a);
+                    [point.u, point.v]
                 };
                 let mut piece = chord_angle(q, cur_p, next_p);
                 if dist_2d(q, center) < radius {

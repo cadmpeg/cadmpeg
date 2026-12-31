@@ -18,6 +18,7 @@ use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::math::point_grid::PointGrid;
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::segment::{self, loop_winding, PlanarSegment};
 use cadmpeg_ir::scalar::PositiveLength;
@@ -1204,7 +1205,7 @@ impl<'a> Piece<'a> {
                 let angle = |point: Point2| {
                     on_circle(point, center, radius)?;
                     let offset = f64::rem_euclid(
-                        (point.v - center.v).atan2(point.u - center.u) - start_angle,
+                        (point.v - center.v).portable_atan2(point.u - center.u) - start_angle,
                         TAU,
                     );
                     let offset = if offset > TAU - tolerance {
@@ -1230,7 +1231,7 @@ impl<'a> Piece<'a> {
                 on_circle(start, center, radius)?;
                 on_circle(end, center, radius)?;
                 let tolerance = EPS_PROFILE_WIRE_POINT_MM / radius.get();
-                let at = |point: Point2| (point.v - center.v).atan2(point.u - center.u);
+                let at = |point: Point2| (point.v - center.v).portable_atan2(point.u - center.u);
                 if distance(start, end) <= EPS_PROFILE_WIRE_POINT_MM {
                     ([0.0, TAU], true)
                 } else {
@@ -1589,7 +1590,7 @@ impl LoopCurve {
 }
 
 fn distance(left: Point2, right: Point2) -> f64 {
-    (left.u - right.u).hypot(left.v - right.v)
+    (left.u - right.u).portable_hypot(left.v - right.v)
 }
 
 fn encloses(curves: &[LoopCurve], point: Point2) -> bool {

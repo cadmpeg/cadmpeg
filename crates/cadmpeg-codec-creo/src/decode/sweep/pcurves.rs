@@ -23,7 +23,9 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{PcurveId, SurfaceId};
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::segment::on_circle;
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
@@ -133,7 +135,7 @@ fn revolution_boundary_pcurve(
             let (center, _) = plane_surface.project(axis.origin.get());
             let (at, _) = plane_surface.project(point);
             let radial = [at.u - center.u, at.v - center.v];
-            let radius = radial[0].hypot(radial[1]);
+            let radius = radial[0].portable_hypot(radial[1]);
             let scale = [center.u, center.v, at.u, at.v]
                 .into_iter()
                 .map(f64::abs)
@@ -144,7 +146,7 @@ fn revolution_boundary_pcurve(
             ) {
                 return Ok(None);
             }
-            let start = radial[1].atan2(radial[0]);
+            let start = radial[1].portable_atan2(radial[0]);
             let direction = turn_about(*plane_surface.frame().axis().as_raw());
             let center = [center.u, center.v];
             return Ok(circular_pcurve(
@@ -324,12 +326,13 @@ pub(in super::super) fn revolution_face_sense(
         ([point.x, point.y], [tangent.x, tangent.y], 0.5, u_epsilon)
     } else if let Some((center, radius, start, delta)) = profile_arc(segment) {
         let angle = start + 0.5 * delta;
+        let point = on_circle(Point2::new(center[0], center[1]), radius, angle);
         (
+            [point.u, point.v],
             [
-                center[0] + radius * angle.cos(),
-                center[1] + radius * angle.sin(),
+                -delta.signum() * angle.portable_sin(),
+                delta.signum() * angle.portable_cos(),
             ],
-            [-delta.signum() * angle.sin(), delta.signum() * angle.cos()],
             0.0,
             EPS_SURFACE_DIFFERENCE_STEP,
         )

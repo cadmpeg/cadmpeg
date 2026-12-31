@@ -7,6 +7,8 @@
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::numeric::planar::segment::on_circle;
 
 use crate::css::FillRule;
 
@@ -247,8 +249,8 @@ fn append_curve_points(curve: &LoweredCurve, reversed: bool, out: &mut Vec<[f64;
             for k in 0..CURVE_FLATTEN_SEGMENTS {
                 let frac = f64::from(k) / f64::from(CURVE_FLATTEN_SEGMENTS);
                 let theta = if reversed { -frac * TAU } else { frac * TAU };
-                let (s, c) = theta.portable_sin_cos();
-                push_distinct(out, [center[0] + radius * c, center[1] + radius * s]);
+                let point = on_circle(Point2::new(center[0], center[1]), radius, theta);
+                push_distinct(out, [point.u, point.v]);
             }
         }
         LoweredCurve::Arc {
@@ -265,8 +267,8 @@ fn append_curve_points(curve: &LoweredCurve, reversed: bool, out: &mut Vec<[f64;
                 let frac = f64::from(k) / f64::from(steps);
                 let u = if reversed { 1.0 - frac } else { frac };
                 let theta = t0 + u * span;
-                let (s, c) = theta.portable_sin_cos();
-                push_distinct(out, [center[0] + radius * c, center[1] + radius * s]);
+                let point = on_circle(Point2::new(center[0], center[1]), radius, theta);
+                push_distinct(out, [point.u, point.v]);
             }
         }
         LoweredCurve::Ellipse {

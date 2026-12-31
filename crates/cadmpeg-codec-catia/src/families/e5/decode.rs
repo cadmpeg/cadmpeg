@@ -4,6 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{u64_from_index, WorkBudget};
+use cadmpeg_ir::numeric::planar::segment::on_circle;
 
 use super::conics::{great_circle, plane_conic, E5Arc};
 
@@ -1329,10 +1330,9 @@ fn e5_native_uv_endpoints(
         E5PcurveKind::Circle { center, radius, .. } => Ok(finite(range.map(|parameter| {
             let radius = radius.get();
             let angle = parameter / radius;
-            [
-                center[0].get() + radius * angle.cos(),
-                center[1].get() + radius * angle.sin(),
-            ]
+            let center = Point2::new(center[0].get(), center[1].get());
+            let point = on_circle(center, radius, angle);
+            [point.u, point.v]
         }))),
         E5PcurveKind::Ellipse {
             center,

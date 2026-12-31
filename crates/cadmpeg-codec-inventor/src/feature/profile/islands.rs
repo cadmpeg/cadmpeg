@@ -19,6 +19,7 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::design::regions::{ArrangedEntity, EntityRole};
 use cadmpeg_ir::geometry::nurbs::crossings::{PlanarSpans, MAX_PAIR_EVALS};
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::numeric::planar::segment::{loop_winding, on_circle};
 use cadmpeg_ir::numeric::planar::{
@@ -55,7 +56,7 @@ impl SplitCurve {
                 let (from, to) = if reversed { (to, from) } else { (from, to) };
                 let center = center.get();
                 PlanarSpans::of_ellipse(center, [from, to], |angle| {
-                    let (sin, cos) = angle.sin_cos();
+                    let (sin, cos) = angle.portable_sin_cos();
                     let along = a.get() * cos;
                     let across = b.get() * sin;
                     Point2::new(

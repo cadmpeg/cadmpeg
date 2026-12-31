@@ -12,8 +12,10 @@ use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::sketch::EllipseAxes;
 use cadmpeg_ir::design::regions::chains::{chains, Chain};
 use cadmpeg_ir::math::point_grid::PointGrid;
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::numeric::planar::ccw_range;
+use cadmpeg_ir::numeric::planar::segment::on_circle;
 use cadmpeg_ir::scalar::{Angle, FinitePoint2, FiniteVector, Length, PositiveLength};
 
 use super::super::sketch_ids::sketch_entity_id;
@@ -66,7 +68,7 @@ pub(in crate::decode) fn section_arc_geometry(
     let center = points.get(&segment.center_id?)?;
     let first = points.get(&segment.point_ids()[0])?;
     let second = points.get(&segment.point_ids()[1])?;
-    let radius = (first[0] - center[0]).hypot(first[1] - center[1]);
+    let radius = (first[0] - center[0]).portable_hypot(first[1] - center[1]);
     (radius > EPS_POINT_NONZERO).then_some(())?;
     SectionArcCarrier::new(*center, radius)?.arc(*first, *second)
 }
@@ -94,8 +96,9 @@ pub(in crate::decode) fn section_centered_line_geometry(
         .chain(center)
         .map(|value| value.abs())
         .fold(1.0, f64::max);
-    ((end[0] - start[0]).hypot(end[1] - start[1]) > EPS_POINT_NONZERO * scale).then_some(())?;
-    ((start[0] + end[0] - 2.0 * center[0]).hypot(start[1] + end[1] - 2.0 * center[1])
+    ((end[0] - start[0]).portable_hypot(end[1] - start[1]) > EPS_POINT_NONZERO * scale)
+        .then_some(())?;
+    ((start[0] + end[0] - 2.0 * center[0]).portable_hypot(start[1] + end[1] - 2.0 * center[1])
         <= EPS_RADIUS_AGREEMENT * scale)
         .then_some(())?;
     SectionGeometry::line(Point2::new(start[0], start[1]), Point2::new(end[0], end[1])).ok()
@@ -302,7 +305,7 @@ impl SectionArcCarrier {
 
     pub(super) fn holds(self, point: [f64; 2]) -> bool {
         let (center, radius) = self.raw();
-        let distance = (point[0] - center[0]).hypot(point[1] - center[1]);
+        let distance = (point[0] - center[0]).portable_hypot(point[1] - center[1]);
         distance.is_finite()
             && (distance - radius).abs() <= EPS_RADIUS_AGREEMENT * radius.max(distance)
     }
@@ -315,13 +318,13 @@ impl SectionArcCarrier {
         second: [f64; 2],
         stored_radius: Option<f64>,
     ) -> Option<Self> {
-        let first_radius = (first[0] - center[0]).hypot(first[1] - center[1]);
+        let first_radius = (first[0] - center[0]).portable_hypot(first[1] - center[1]);
         let radius = stored_radius.unwrap_or(first_radius);
         if !(radius.is_finite() && radius > EPS_POINT_NONZERO) {
             return None;
         }
         if stored_radius.is_some() {
-            let second_radius = (second[0] - center[0]).hypot(second[1] - center[1]);
+            let second_radius = (second[0] - center[0]).portable_hypot(second[1] - center[1]);
             if !first_radius.is_finite()
                 || !second_radius.is_finite()
                 || (first_radius - second_radius).abs()
@@ -351,10 +354,8 @@ impl SectionArcCarrier {
         let [start, end] = self.arc_angles(first, second)?;
         let angle = f64::midpoint(start.get(), end.get());
         let (center, radius) = self.raw();
-        FiniteVector::new([
-            center[0] + radius * angle.cos(),
-            center[1] + radius * angle.sin(),
-        ])
+        let point = on_circle(Point2::new(center[0], center[1]), radius, angle);
+        FiniteVector::new([point.u, point.v])
     }
 
     /// The arc with the ends `first` and `second`, which runs counterclockwise
@@ -392,7 +393,7 @@ fn saved_arc_parameters_agree(
             let (Some(parameter), [Some(u), Some(v), _]) = (parameter, endpoint) else {
                 return true;
             };
-            let angle = (v - center[1]).atan2(u - center[0]);
+            let angle = (v - center[1]).portable_atan2(u - center[0]);
             let turn = f64::rem_euclid(parameter - angle, std::f64::consts::TAU);
             turn.min(std::f64::consts::TAU - turn) <= EPS_ARC_PARAMETER_ANGLE
         })
@@ -581,8 +582,8 @@ pub(in crate::decode) fn saved_section_entity_geometry(
             let [.., [origin_x, origin_y, _]] = crate::vecmath::local_system_lanes(frame.get());
             let first_axis = [frame[0], frame[1]];
             let second_axis = [frame[3], frame[4]];
-            let first_length = first_axis[0].hypot(first_axis[1]);
-            let second_length = second_axis[0].hypot(second_axis[1]);
+            let first_length = first_axis[0].portable_hypot(first_axis[1]);
+            let second_length = second_axis[0].portable_hypot(second_axis[1]);
             let scale = first_length.max(second_length).max(1.0);
             if first_radius <= EPS_POINT_NONZERO
                 || second_radius <= EPS_POINT_NONZERO
@@ -634,7 +635,7 @@ pub(in crate::decode) fn saved_section_entity_geometry(
             let axes = EllipseAxes {
                 range: bounds,
                 ..EllipseAxes::new(
-                    first_axis[1].atan2(first_axis[0]),
+                    first_axis[1].portable_atan2(first_axis[0]),
                     [first_radius, second_radius],
                 )
             }
