@@ -118,6 +118,37 @@ fn placement_metadata_boundaries_ignore_header_bytes_in_a_rigid_transform() {
 }
 
 #[test]
+fn a_legacy_placement_with_a_sheared_matrix_fails_under_its_role() {
+    let role = "cccccccc-dddd-eeee-ffff-000000000000";
+    let sheared = [
+        [1.0, 0.5, 0.0, 3.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let bytes = crate::test_support::legacy_occurrence_record(role, 10, Some(sheared));
+    let meta = single_type_metadata(
+        super::super::OCCURRENCE_PLACEMENT_TYPE_GUID,
+        2,
+        "Component",
+        "380",
+        10,
+    );
+    let records = placement_records(&bytes, &meta);
+    let (placements, failures) = super::super::occurrence_placements_with_failures(
+        &bytes,
+        &records,
+        None,
+        None::<&std::collections::HashSet<usize>>,
+        None::<&std::collections::HashSet<u64>>,
+    )
+    .unwrap();
+    assert!(placements.is_empty());
+    assert_eq!(failures.len(), 1);
+    assert_eq!(failures[0].link_names, [role]);
+}
+
+#[test]
 fn missing_metadata_does_not_infer_an_external_transform_from_record_shape() {
     use std::io::{Read, Write};
     let matrix = [
