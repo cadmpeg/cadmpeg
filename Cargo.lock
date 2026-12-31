@@ -827,6 +827,7 @@ dependencies = [
  "cadmpeg-ir",
  "cadmpeg-lower",
  "cadmpeg-measure",
+ "cadmpeg-tessellate",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
  "crc32fast",

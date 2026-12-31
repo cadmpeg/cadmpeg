@@ -23,6 +23,7 @@ categories = ["encoding", "parser-implementations", "graphics"]
 cadmpeg-check.workspace = true
 cadmpeg-core.workspace = true
 cadmpeg-ir.workspace = true
+cadmpeg-tessellate.workspace = true
 cadmpeg-container.workspace = true
 cadmpeg-lower.workspace = true
 flate2.workspace = true

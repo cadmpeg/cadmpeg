@@ -722,27 +722,26 @@ pub(crate) fn triangulate_faces<P: Copy>(
             }
             triangles.push([unique[0], unique[1], unique[2]]);
         } else if distinct == 4 {
-            let diagonal_02 = point(
-                vertices[usize::try_from(face[0]).map_err(|_| {
-                    GeometryError::unpositioned("mesh count or index exceeds address space")
-                })?],
-            )
-            .distance(point(
-                vertices[usize::try_from(face[2]).map_err(|_| {
-                    GeometryError::unpositioned("mesh count or index exceeds address space")
-                })?],
-            ));
-            let diagonal_13 = point(
-                vertices[usize::try_from(face[1]).map_err(|_| {
-                    GeometryError::unpositioned("mesh count or index exceeds address space")
-                })?],
-            )
-            .distance(point(
-                vertices[usize::try_from(face[3]).map_err(|_| {
-                    GeometryError::unpositioned("mesh count or index exceeds address space")
-                })?],
-            ));
-            if diagonal_02 <= diagonal_13 {
+            let mut corners = [Point3::new(0.0, 0.0, 0.0); 4];
+            for (corner, &index) in corners.iter_mut().zip(face) {
+                *corner = point(
+                    vertices[usize::try_from(index).map_err(|_| {
+                        GeometryError::unpositioned("mesh count or index exceeds address space")
+                    })?],
+                );
+            }
+            // The shorter diagonal cuts the quad, unless a triangle then lies
+            // outside the outline.
+            let start =
+                usize::from(corners[0].distance(corners[2]) > corners[1].distance(corners[3]));
+            corners.rotate_left(start);
+            let mut cuts = Vec::new();
+            cadmpeg_tessellate::polygon(&corners, cadmpeg_tessellate::POLYGON_EAR_LIMIT, &mut cuts);
+            if cuts != [[0, 1, 2], [0, 2, 3]] {
+                let mut turned = *face;
+                turned.rotate_left(start);
+                triangles.extend(cuts.into_iter().map(|cut| cut.map(|at| turned[at])));
+            } else if start == 0 {
                 triangles.extend([[face[0], face[1], face[2]], [face[0], face[2], face[3]]]);
             } else {
                 triangles.extend([[face[0], face[1], face[3]], [face[1], face[2], face[3]]]);

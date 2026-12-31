@@ -1394,7 +1394,7 @@ fn triangulate_face_with_holes(
     out: &mut Vec<[u32; 3]>,
     off_outline: &mut usize,
 ) {
-    if holes.is_empty() && outer.len() <= MAX_EAR_CLIP_VERTS {
+    if holes.is_empty() {
         if outer.len() == 3 {
             out.push([outer[0], outer[1], outer[2]]);
         } else if work.charge_by(outer.len()) {
@@ -1407,7 +1407,14 @@ fn triangulate_face_with_holes(
     }) else {
         return;
     };
+    // A face whose holes make the ring too long to cut is cut without them,
+    // and reported.
     if total_ring_verts > MAX_EAR_CLIP_VERTS {
+        if work.charge_by(outer.len()) {
+            let counted = off_outline.checked_add(1).unwrap_or(*off_outline);
+            push_polygon(vertices, outer, out, off_outline);
+            *off_outline = counted;
+        }
         return;
     }
     // Newell normal on outer loop to choose a stable projection plane.
