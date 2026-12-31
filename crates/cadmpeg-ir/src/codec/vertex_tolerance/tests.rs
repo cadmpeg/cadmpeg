@@ -959,7 +959,7 @@ fn non_similarity_transformed_parabola_minimizes_distance_in_model_space() {
 fn placed_spline_and_scaled_plane_surfaces_measure_distance_and_clearance() {
     use super::{clears, surface_distance, ComparedCarrier};
     use crate::geometry::analytic::PlaneSurface;
-    use crate::geometry::nurbs::{NurbsPoles, NurbsSurface};
+    use crate::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
     use crate::geometry::{PlacedSurface, SolvedSurfaceGeometry, SurfaceGeometry};
     use crate::transform::Transform;
 
@@ -974,12 +974,10 @@ fn placed_spline_and_scaled_plane_surfaces_measure_distance_and_clearance() {
     // Flat bilinear NURBS patch at z=0 in [0, 1]^2; after scaling by 2 and shifting +10 in z,
     // it lies at z=10 in [0, 2]^2.
     let nurbs = NurbsSurface::new(
-        1,
-        1,
-        vec![0.0, 0.0, 1.0, 1.0],
-        vec![0.0, 0.0, 1.0, 1.0],
-        NurbsPoles::Polynomial {
-            points: vec![
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsPoleGrid::Polynomial {
+            rows: vec![
                 vec![
                     FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
                     FinitePoint3::new(Point3::new(0.0, 1.0, 0.0)).unwrap(),
@@ -990,8 +988,6 @@ fn placed_spline_and_scaled_plane_surfaces_measure_distance_and_clearance() {
                 ],
             ],
         },
-        false,
-        false,
         false,
     )
     .unwrap();

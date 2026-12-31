@@ -859,11 +859,11 @@ fn shared_procedural_surface_omits_only_the_failing_faces_pcurve_with_a_loss() {
     use cadmpeg_ir::geometry::analytic::LineCurve;
     use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-    use cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction;
+    use cadmpeg_ir::geometry::surface_payloads::SumSurfaceConstruction;
     use cadmpeg_ir::geometry::ProceduralSurface;
     use cadmpeg_ir::ids::{CoedgeId, FaceId, LoopId, PcurveId, ProceduralSurfaceId};
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::scalar::DirectedParameterRange;
+    use cadmpeg_ir::scalar::{DirectedParameterRange, IncreasingParameterInterval};
     use cadmpeg_ir::topology::{FaceLoops, PcurveUse};
 
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
@@ -900,22 +900,32 @@ fn shared_procedural_surface_omits_only_the_failing_faces_pcurve_with_a_loss() {
         .expect("unit cube has a z=0 face");
     let shared_surface = ir.geometry.faces[face_index].surface.clone();
     let bad_face_id = ir.geometry.faces[face_index].id.clone();
-    let directrix = CurveId::mint("test:model:curve#directrix").unwrap();
-    ir.geometry.curves.push(Curve::new(
-        directrix.clone(),
+    let first_curve = CurveId::mint("test:model:curve#sum-u").unwrap();
+    let mut curve_u = Curve::new(
+        first_curve.clone(),
         CurveGeometry::Solved(SolvedCurveGeometry::Line(
             LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)).unwrap(),
         )),
-    ));
-    let construction = ProceduralSurfaceId::mint("test:model:construction#plane").unwrap();
+    );
+    curve_u.parameter_range = Some(IncreasingParameterInterval::new([0.0, 1.0]).unwrap());
+    let second_curve = CurveId::mint("test:model:curve#sum-v").unwrap();
+    let mut curve_v = Curve::new(
+        second_curve.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 1.0, 0.0)).unwrap(),
+        )),
+    );
+    curve_v.parameter_range = Some(IncreasingParameterInterval::new([0.0, 1.0]).unwrap());
+    ir.geometry.curves.push(curve_u);
+    ir.geometry.curves.push(curve_v);
+    let construction = ProceduralSurfaceId::mint("test:model:construction#sum").unwrap();
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         construction.clone(),
-        ProceduralSurfaceDefinition::Extrusion(
-            ExtrusionSurfaceConstruction::try_new(
-                directrix,
-                None,
-                Vector3::new(0.0, 1.0, 0.0),
-                None,
+        ProceduralSurfaceDefinition::Sum(
+            SumSurfaceConstruction::try_new(
+                first_curve,
+                second_curve,
+                Vector3::new(0.0, 0.0, 0.0),
                 None,
             )
             .unwrap(),

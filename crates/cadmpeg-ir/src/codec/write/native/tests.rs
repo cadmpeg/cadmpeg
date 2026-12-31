@@ -1,17 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{NativeDisposition, NativeDispositions};
-use crate::codec::write::target::{DialectFree, TargetRequest};
+use crate::codec::write::target::TargetRequest;
 use crate::codec::write::tests::synthesized_backend;
-use crate::codec::write::{
-    ArenaCoverage, EditSupport, EncodeInput, Encoder, EncoderBackend, ExportBody,
-};
-use crate::ids::FormatId;
+use crate::codec::write::{ArenaCoverage, EditSupport, EncodeInput, Encoder, ExportBody};
 use crate::report::loss::LossNote;
 use crate::CadIr;
-use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth};
+use cadmpeg_core::decode::{DecodeDemand, DecodeDepth};
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_core::CodecError;
 
 synthesized_backend!(
     NativeEncoder(NativeDispositions);

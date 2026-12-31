@@ -3,7 +3,7 @@
 
 use crate::codec::write::test_support::CATALOG_WRITE_TARGETS;
 use crate::codec::write::{
-    target::{Catalog, DialectFree, ResolvedWrite},
+    target::{Catalog, ResolvedWrite},
     ArenaCoverage, ArenaDisposition, ArenaDispositions, Companion, EditSupport, EncodeError,
     EncodeInput, Encoder, EncoderBackend, ExportBody, OutputNames, Outputs, PlannedOutput,
     UnnamedOutput,
