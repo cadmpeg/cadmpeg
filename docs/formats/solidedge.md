@@ -1432,27 +1432,88 @@ tangent arc:
 | 12 | `u32` identifier of the fillet arc |
 | 16 | `u32` identifier of the second curve |
 
-A `CLSID_JOffsetCns2d` object has `42 + 12 * N` bytes, where `N` is the pair
-count at offset 8. `N` entries of 12 bytes follow at offset 40; each entry
+A `CLSID_JOffsetCns2d` object holds `N` pairs of curves:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` pair count `N` |
+| 12 | `f64` signed offset distance |
+| 32 | `u32` source kind |
+
+`N` entries of 12 bytes follow; each entry
 holds a source curve identifier, a result curve identifier and a zero word.
+The object has one of three lengths, and the length states the offset of the
+first entry:
+
+| Length | First entry at |
+| ---: | ---: |
+| `42 + 12 * N` | 40 |
+| `40 + 12 * N` | 40 |
+| `36 + 12 * N` | 36 |
+
+The source kind is `1` for a pair from a projected curve and `0` for an offset
+between two sketch curves. The decoder assumes that the distance is in metres,
+as the other lengths of a profile are, and uses it only to find a zero distance.
 For parallel lines, the signed offset is measured along the source line's left
 normal. For concentric circles or arcs, the signed offset is the source radius
-minus the result radius.
+minus the result radius. Pairs of sketch curves with the same distance on
+opposite sides state one offset relation for each side.
 
 When every source identifier in a `CLSID_JOffsetCns2d` record names a
 `CLSID_JMTopologyProxy` carrying tag `0xC8 0x02 vv 0x42 0x02`,
-`0xC8 0x02 vv 0x43 0x02`, `0xC8 0x02 vv 0x47 0x02`, `0xC8 0x04 vv 0x49 0x02`
-or `0xC8 0x04 vv 0x41 0x06` at offset 16 (or 20 when flags bit `0x80000000` is
+`0xC8 0x02 vv 0x43 0x02`, `0xC8 0x02 vv 0x47 0x02`, `0xC8 0x04 vv 0x49 0x02`,
+`0xC8 0x04 vv 0x41 0x06`, `0xC8 0x02 vv 0x46 0x02`, `0xC8 0x02 vv 0x42 0x00`,
+`0xC8 0x02 vv 0x42 0xFF`, `0xC8 0x04 vv 0x49 0x00`, `0xC8 0x04 vv 0x48 0x00` to
+`0xC8 0x04 vv 0x48 0x03` or `0xC8 0x0B vv 0x07 0x00` at offset 16 (or 20 when flags bit `0x80000000` is
 set) and one unique embedded 2D line, circle or arc marker (`0x02 0xC0 0x13
 0x4E 0x2D ...`, `0x02 0x80 0xD2 0x2A 0x90 ...` or `0x02 0x00 0x0A 0x65 0x9D
 ...` followed by centre `f64` pair, radius `f64`, direction byte `0`/`1`, and
-start/end angle `f64` pair), each destination sketch curve is stated as a
-derived entity. When every pair matches its destination curve within tolerance
-at zero offset, the derivation mode is `Project`. When every pair shares one
-non-zero signed offset along its projected source normal, the derivation mode
-is `Offset` with that signed distance. Mixed source kinds, conflicting
-derivations on one curve, conflicting offset signs and non-matching geometry
-stay unread or disagree. The `0xC8 0x04 vv 0x41 0x06` projected-profile-curve
+start/end angle `f64` pair), the decoder compares each destination sketch curve
+with its projected curve. When every pair matches its destination curve within tolerance
+at zero offset, the derivation mode is `Project`. When every pair has the same
+non-zero distance along its projected source normal, on either side, the
+derivation mode is `Offset` with the signed distance of each pair. Mixed source
+kinds, conflicting derivations on one curve and non-matching geometry stay
+unread or disagree.
+
+With source kind `1` and a zero distance, the sketch curve lies on the line or
+the circle of its projected curve, and its ends can be others, because a curve
+can be trimmed or extended after the projection. A derived entity is the whole
+projected curve. Thus a sketch curve with the ends of its projected curve has
+the derivation mode `Project`. A sketch curve with other ends stays a free
+entity. It states a collinear relation, or a concentric and an equal relation,
+to an `Operand::Model` with a native pick that carries the projected curve as a
+witness. The missing derivation charges `sketch.projection-ends-differ`. A
+sketch curve on another line or circle is counted in
+`sketch.relation-disagrees`, and so is a sketch curve with other ends on its
+projected curve when the record states a distance other than zero. With another
+source kind, a proxy pair at distance zero with other ends stays unread.
+
+A `LinkCns` or `CLSID_JLinkCns2d` object has 26 or 30 bytes and links one
+projected curve to one sketch curve at distance zero:
+
+| Offset | Field |
+| ---: | --- |
+| 8 | `u32` identifier of the source proxy |
+| 12 | `u32` identifier of the linked sketch curve |
+| 16 | `u32` linked curve kind |
+| 20 | six zero bytes |
+| 26 | `u32` `0` or `4`, only in the 30-byte form |
+
+| Value | Linked curve kind |
+| ---: | --- |
+| 1 | line |
+| 4 | arc |
+| 5 | elliptical arc |
+
+The source proxy has one of the tags above and one embedded 2D marker. The
+decoder states the link as it states a pair of source kind `1` with a zero
+distance. The decoder assumes that a full circle can have kind `4`. No embedded
+marker of an ellipse or a spline is known, so a link from such a source stays
+unread. Another kind, another length and another value after offset 20 stay
+unread.
+
+The `0xC8 0x04 vv 0x41 0x06` projected-profile-curve
 proxy also supplies projected points and lines for `CLSID_JKeyPoint2d`,
 `CLSID_JAlignHz2d` and `CLSID_JAlignVt2d` operands.
 

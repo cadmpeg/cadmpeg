@@ -675,23 +675,25 @@ Unstated regions:
 
 ## `offset_cns_2d`
 
-Spec §5.5 · layout: byte offsets · size: 12 B
+Spec §5.5 · layout: byte offsets · size: 36 B
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/sketches/relations/geometric.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 8 | 4 | `count` | `u32` | little | spec | where `N` is the pair |
+| 8 | 4 | `count` | `u32` | little | spec | \| 8 \| `u32` pair count `N` \| |
+| 12 | 8 | `distance` | `f64` | little | spec | \| 12 \| `f64` signed offset distance \| |
+| 32 | 4 | `source_kind` | `u32` | little | spec | \| 32 \| `u32` source kind \| |
 
 Unstated regions:
 
 - `0..8` (8 B): The object frame (§3.1).
+- `20..32` (12 B): Bytes after the distance.
 
 Cross-checked against code:
 
-- `crates/cadmpeg-codec-solidedge/src/sketches/relations/geometric.rs` — Entries of CLSID_JOffsetCns2d start at offset 40.
-- `crates/cadmpeg-codec-solidedge/src/sketches/relations/geometric.rs` — Minimum CLSID_JOffsetCns2d length is 42 bytes.
+- `crates/cadmpeg-codec-solidedge/src/sketches/relations/geometric.rs` — Length without entries and first entry offset of the three forms of CLSID_JOffsetCns2d.
 
 ## `offset_cns_2d_entry`
 
@@ -705,6 +707,43 @@ Parsed by:
 | 0 | 4 | `source` | `u32` | little | spec | holds a source curve identifier, a result curve identifier and a zero word. |
 | 4 | 4 | `result` | `u32` | little | spec | holds a source curve identifier, a result curve identifier and a zero word. |
 | 8 | 4 | `zero` | `u32` | little | spec | holds a source curve identifier, a result curve identifier and a zero word. |
+
+## `link_cns_2d`
+
+Spec §5.5 · layout: byte offsets · size: 26 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches/relations/geometric/projection.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `source` | `u32` | little | spec | \| 8 \| `u32` identifier of the source proxy \| |
+| 12 | 4 | `result` | `u32` | little | spec | \| 12 \| `u32` identifier of the linked sketch curve \| |
+| 16 | 4 | `curve_kind` | `u32` | little | spec | \| 16 \| `u32` linked curve kind \| |
+| 20 | 6 | `zeros` | `bytes[6]` | little | spec | \| 20 \| six zero bytes \| |
+
+Unstated regions:
+
+- `0..8` (8 B): The object frame (§3.1).
+
+## `link_cns_2d_long`
+
+Spec §5.5 · layout: byte offsets · size: 30 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches/relations/geometric/projection.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `source` | `u32` | little | spec | \| 8 \| `u32` identifier of the source proxy \| |
+| 12 | 4 | `result` | `u32` | little | spec | \| 12 \| `u32` identifier of the linked sketch curve \| |
+| 16 | 4 | `curve_kind` | `u32` | little | spec | \| 16 \| `u32` linked curve kind \| |
+| 20 | 6 | `zeros` | `bytes[6]` | little | spec | \| 20 \| six zero bytes \| |
+| 26 | 4 | `last_word` | `u32` | little | spec | \| 26 \| `u32` `0` or `4`, only in the 30-byte form \| |
+
+Unstated regions:
+
+- `0..8` (8 B): The object frame (§3.1).
 
 ## `sketch_dim_header`
 

@@ -2032,6 +2032,13 @@ pub(crate) fn project(
             projected.assumed_fixed_points
         )));
     }
+    if !projected.projections_with_other_ends.is_empty() {
+        losses.push(SolidEdgeLossCode::SketchProjectionEndsDiffer.note(format!(
+            "{} sketch curve(s) lie on a projected curve with other ends; each states the shared \
+             line or circle and no derivation",
+            projected.projections_with_other_ends.len()
+        )));
+    }
     for ((class, reason), count) in projected.unread {
         losses.push(SolidEdgeLossCode::SketchRelationsUnread.note(format!(
             "{count} profile member(s) of class {class} are not read: {reason}"
