@@ -15,7 +15,7 @@ use cadmpeg_ir::geometry::{nurbs::NurbsCurve, pcurve::PcurveGeometry};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::numeric::planar::segment::{angle_in_sweep, loop_winding, PlanarSegment};
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
-use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
+use cadmpeg_ir::scalar::{FinitePoint2, FiniteReal, PositiveLength};
 
 macro_rules! require_some {
     ($value:expr) => {
@@ -640,43 +640,71 @@ impl ValidatedProfile {
 
 pub(in super::super) type ExtrusionProfile = Vec<ProfileEntity>;
 
+pub(in super::super) fn resolved_sketch_profiles_with_reason(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+    sketch_id: &SketchId,
+    minimum_entity_count: usize,
+) -> Result<Result<Vec<ExtrusionProfile>, String>, cadmpeg_core::CodecError> {
+    let Some(section) = source_carriers.section(sketch_id) else {
+        return Ok(Err("sketch has no section carriers".to_owned()));
+    };
+    if section.profiles.is_empty() {
+        return Ok(Err("sketch has no profiles".to_owned()));
+    }
+    let mut profiles = Vec::new();
+    for (profile_index, profile) in section.profiles.iter().enumerate() {
+        let mut geometries = Vec::new();
+        for entity_use in profile {
+            let Some(curve) = section.curve(&entity_use.entity) else {
+                return Ok(Err(format!(
+                    "profile {profile_index} references unresolved curve {}",
+                    entity_use.entity
+                )));
+            };
+            let geometry = curve.stored.geometry.clone();
+            let Some(row) = ProfileEntity::new(ctx, geometry, entity_use.reversed)? else {
+                return Ok(Err(format!(
+                    "profile {profile_index} has an unusable curve {}",
+                    entity_use.entity
+                )));
+            };
+            geometries.push(row);
+        }
+        if geometries.len() < minimum_entity_count {
+            return Ok(Err(format!(
+                "profile {profile_index} has fewer than {minimum_entity_count} curves"
+            )));
+        }
+        let ends = geometries
+            .iter()
+            .map(|entity| [entity.start(), entity.end()]);
+        if uses_close(ends) != Some(true) {
+            return Ok(Err(format!(
+                "profile {profile_index} is not a closed chain of resolved curves"
+            )));
+        }
+        profiles.push(geometries);
+    }
+    Ok(Ok(profiles))
+}
+
+#[cfg(test)]
 pub(in super::super) fn resolved_sketch_profiles(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
     sketch_id: &SketchId,
     minimum_entity_count: usize,
 ) -> Result<Option<Vec<ExtrusionProfile>>, cadmpeg_core::CodecError> {
-    let Some(section) = source_carriers.section(sketch_id) else {
-        return Ok(None);
-    };
-    if section.profiles.is_empty() {
-        return Ok(None);
-    }
-    let mut profiles = Vec::new();
-    for profile in &section.profiles {
-        let mut geometries = Vec::new();
-        for entity_use in profile {
-            let Some(curve) = section.curve(&entity_use.entity) else {
-                return Ok(None);
-            };
-            let geometry = curve.stored.geometry.clone();
-            let Some(row) = ProfileEntity::new(ctx, geometry, entity_use.reversed)? else {
-                return Ok(None);
-            };
-            geometries.push(row);
-        }
-        if geometries.len() < minimum_entity_count {
-            return Ok(None);
-        }
-        let ends = geometries
-            .iter()
-            .map(|entity| [entity.start(), entity.end()]);
-        if uses_close(ends) != Some(true) {
-            return Ok(None);
-        }
-        profiles.push(geometries);
-    }
-    Ok(Some(profiles))
+    Ok(
+        resolved_sketch_profiles_with_reason(
+            ctx,
+            source_carriers,
+            sketch_id,
+            minimum_entity_count,
+        )?
+        .ok(),
+    )
 }
 
 #[cfg(test)]
@@ -831,19 +859,24 @@ pub(in super::super) fn line_arc_intersect(
         return false;
     }
     let parameter_tolerance = tolerance / length;
-    cadmpeg_ir::numeric::planar::line_circle_intersections(
+    let accepts = |(t, point): (cadmpeg_ir::scalar::FiniteReal, FinitePoint2)| {
+        (-parameter_tolerance..=1.0 + parameter_tolerance).contains(&t.get())
+            && point_on_profile_arc([point.u, point.v], arc, tolerance)
+            && !permitted_contact([point.u, point.v], contacts, tolerance)
+    };
+    match cadmpeg_ir::numeric::planar::line_circle_contacts(
         start,
         end,
         Point2::new(arc.0[0], arc.0[1]),
         arc.1,
-    )
-    .is_some_and(|parameters| {
-        parameters.into_iter().any(|(t, point)| {
-            (-parameter_tolerance..=1.0 + parameter_tolerance).contains(&t.get())
-                && point_on_profile_arc([point.u, point.v], arc, tolerance)
-                && !permitted_contact([point.u, point.v], contacts, tolerance)
-        })
-    })
+        tolerance,
+    ) {
+        cadmpeg_ir::numeric::planar::LineCircleContacts::None => false,
+        cadmpeg_ir::numeric::planar::LineCircleContacts::Touch(t, point) => accepts((t, point)),
+        cadmpeg_ir::numeric::planar::LineCircleContacts::Crossings(parameters) => {
+            parameters.into_iter().any(accepts)
+        }
+    }
 }
 
 pub(in super::super) fn arcs_intersect(
@@ -882,6 +915,20 @@ pub(in super::super) fn arcs_intersect(
     }
     if (other_center.u - center.u).hypot(other_center.v - center.v) <= tolerance {
         return false;
+    }
+    let accepts = |point: FinitePoint2| {
+        point_on_profile_arc([point.u, point.v], first, tolerance)
+            && point_on_profile_arc([point.u, point.v], second, tolerance)
+            && !permitted_contact([point.u, point.v], contacts, tolerance)
+    };
+    if let Some(touch) = cadmpeg_ir::numeric::planar::circle_touch(
+        center,
+        radius,
+        other_center,
+        other_radius,
+        tolerance,
+    ) {
+        return accepts(touch);
     }
     cadmpeg_ir::numeric::planar::circle_intersections(center, radius, other_center, other_radius)
         .is_some_and(|points| {

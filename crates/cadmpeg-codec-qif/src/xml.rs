@@ -10,6 +10,11 @@ use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::design::units::UnitSymbol;
 use roxmltree::Node;
 
+use crate::appearances::QifAppearanceKind;
+use crate::binary_mesh::{
+    parse_normals_binary, parse_triangles_binary, parse_vertices_binary, BinaryTriOutcome,
+    BinaryVec3Outcome, MAX_BINARY_WORK_UNITS,
+};
 use crate::dialect::{QIF2_NAMESPACE, QIF3_NAMESPACE};
 use crate::model::QifExchangeDocument;
 use crate::xml_exchange;
@@ -19,6 +24,7 @@ use crate::xml_util::{
     resolve_angular_rad_per_unit, resolve_angular_symbol, resolve_linear_mm_per_unit,
     resolve_linear_symbol, trimmed_text, MAX_PRODUCT_NODES,
 };
+use cadmpeg_core::decode::WorkBudget;
 
 const UTF8_BOM: &[u8] = &[0xef, 0xbb, 0xbf];
 const ROOT_LOCAL_NAME: &str = "QIFDocument";
@@ -143,6 +149,8 @@ pub(crate) struct QifSurfaceMesh {
     pub(crate) triangles: Vec<[u32; 3]>,
     pub(crate) has_binary_vertices: bool,
     pub(crate) has_binary_triangles: bool,
+    pub(crate) binary_pending_reasons: Vec<String>,
+    pub(crate) binary_invalid_reasons: Vec<String>,
     pub(crate) invalid_data: bool,
 }
 
@@ -153,6 +161,8 @@ pub(crate) struct QifFaceMesh {
     pub(crate) surface_id: Option<u64>,
     pub(crate) triangles: Vec<[u32; 3]>,
     pub(crate) has_binary_triangles: bool,
+    pub(crate) binary_pending_reasons: Vec<String>,
+    pub(crate) binary_invalid_reasons: Vec<String>,
     pub(crate) invalid_data: bool,
 }
 
@@ -195,6 +205,8 @@ pub(crate) struct QifProduct {
     pub(crate) surface_meshes: Vec<QifSurfaceMesh>,
     pub(crate) face_meshes: Vec<QifFaceMesh>,
     pub(crate) point_clouds: Vec<QifPointCloud>,
+    pub(crate) appearances: crate::appearances::QifAppearanceInventory,
+    pub(crate) saved_views: Vec<crate::views::QifSavedView>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -637,6 +649,7 @@ fn parse_product(
             "TopologySet" => parse_topology_set(child, product, brep, capped),
             "GeometrySet" => parse_geometry_set(child, product, brep, capped),
             "PointCloudSet" => parse_point_cloud_set(child, "product", product, capped),
+            "ViewSet" => crate::views::parse_view_set(child, &mut product.saved_views, capped),
             _ => {}
         }
     }
@@ -687,6 +700,9 @@ fn parse_part_set(node: Node<'_, '_>, product: &mut QifProduct, capped: &mut boo
                 _ => {}
             }
         }
+        product
+            .appearances
+            .record_from_node(child, QifAppearanceKind::Part, id, capped);
         product.parts.push(part);
     }
 }
@@ -738,6 +754,9 @@ fn parse_assembly_set(node: Node<'_, '_>, product: &mut QifProduct, capped: &mut
                 _ => {}
             }
         }
+        product
+            .appearances
+            .record_from_node(child, QifAppearanceKind::Assembly, id, capped);
         product.assemblies.push(assembly);
     }
 }
@@ -795,6 +814,9 @@ fn parse_component_set(node: Node<'_, '_>, product: &mut QifProduct, capped: &mu
                 _ => {}
             }
         }
+        product
+            .appearances
+            .record_from_node(child, QifAppearanceKind::Component, id, capped);
         product.components.push(component);
     }
 }
@@ -963,15 +985,35 @@ fn parse_face_set(
                             capped,
                         );
                     }
-                    "TrianglesBinary" => face_mesh.has_binary_triangles = true,
+                    "TrianglesBinary" => {
+                        let budget = WorkBudget::new(MAX_BINARY_WORK_UNITS);
+                        match parse_triangles_binary(field, &budget) {
+                            BinaryTriOutcome::Decoded(tris) => face_mesh.triangles = tris,
+                            BinaryTriOutcome::Pending(reason) => {
+                                face_mesh.has_binary_triangles = true;
+                                face_mesh.binary_pending_reasons.push(reason);
+                            }
+                            BinaryTriOutcome::Invalid(reason) => {
+                                face_mesh.invalid_data = true;
+                                face_mesh.binary_invalid_reasons.push(reason);
+                            }
+                            BinaryTriOutcome::Capped => *capped = true,
+                        }
+                    }
                     _ => {}
                 }
             }
+            product
+                .appearances
+                .record_from_node(child, QifAppearanceKind::FaceMesh, id, capped);
             product.face_meshes.push(face_mesh);
         } else {
             inc_u64(&mut product.face_count);
             if let Some(id) = parse_u64_attr(child, "id") {
                 crate::brep_xml::parse_face_element(child, id, brep, capped);
+                product
+                    .appearances
+                    .record_from_node(child, QifAppearanceKind::Face, id, capped);
                 if product.face_surface.len() < MAX_PRODUCT_NODES {
                     for field in child.children().filter(Node::is_element) {
                         if field.tag_name().name() == "Surface" {
@@ -1039,6 +1081,9 @@ fn parse_body_set(
             }
         }
         crate::brep_xml::parse_body_element(child, id, &shells, &faces, brep, capped);
+        product
+            .appearances
+            .record_from_node(child, QifAppearanceKind::Body, id, capped);
         if !shells.is_empty() {
             product.body_shells.insert(id, shells);
         }
@@ -1127,11 +1172,56 @@ fn parse_surface_set(
                         &mut mesh.invalid_data,
                         capped,
                     ),
-                    "VerticesBinary" => mesh.has_binary_vertices = true,
-                    "TrianglesBinary" => mesh.has_binary_triangles = true,
+                    "VerticesBinary" => {
+                        let budget = WorkBudget::new(MAX_BINARY_WORK_UNITS);
+                        match parse_vertices_binary(field, &budget) {
+                            BinaryVec3Outcome::Decoded(verts) => mesh.vertices = verts,
+                            BinaryVec3Outcome::Pending(reason) => {
+                                mesh.has_binary_vertices = true;
+                                mesh.binary_pending_reasons.push(reason);
+                            }
+                            BinaryVec3Outcome::Invalid(reason) => {
+                                mesh.invalid_data = true;
+                                mesh.binary_invalid_reasons.push(reason);
+                            }
+                            BinaryVec3Outcome::Capped => *capped = true,
+                        }
+                    }
+                    "NormalsBinary" => {
+                        let budget = WorkBudget::new(MAX_BINARY_WORK_UNITS);
+                        match parse_normals_binary(field, &budget) {
+                            BinaryVec3Outcome::Decoded(norms) => mesh.normals = norms,
+                            BinaryVec3Outcome::Pending(reason) => {
+                                mesh.binary_pending_reasons.push(reason);
+                            }
+                            BinaryVec3Outcome::Invalid(reason) => {
+                                mesh.invalid_data = true;
+                                mesh.binary_invalid_reasons.push(reason);
+                            }
+                            BinaryVec3Outcome::Capped => *capped = true,
+                        }
+                    }
+                    "TrianglesBinary" => {
+                        let budget = WorkBudget::new(MAX_BINARY_WORK_UNITS);
+                        match parse_triangles_binary(field, &budget) {
+                            BinaryTriOutcome::Decoded(tris) => mesh.triangles = tris,
+                            BinaryTriOutcome::Pending(reason) => {
+                                mesh.has_binary_triangles = true;
+                                mesh.binary_pending_reasons.push(reason);
+                            }
+                            BinaryTriOutcome::Invalid(reason) => {
+                                mesh.invalid_data = true;
+                                mesh.binary_invalid_reasons.push(reason);
+                            }
+                            BinaryTriOutcome::Capped => *capped = true,
+                        }
+                    }
                     _ => {}
                 }
             }
+            product
+                .appearances
+                .record_from_node(child, QifAppearanceKind::SurfaceMesh, id, capped);
             product.surface_meshes.push(mesh);
         } else {
             inc_u64(&mut product.surface_exact_count);

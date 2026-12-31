@@ -45,15 +45,7 @@ fn token_width(head: u8) -> Option<usize> {
     match head {
         0x00..=0x02 => usize::from(head).checked_add(3),
         0x04 | 0x0d..=0x18 => Some(1),
-        0x19..=0x4a => {
-            let base = if head < 0x32 { 0x19 } else { 0x32 };
-            Some(match head.checked_sub(base)?.checked_rem(5)? {
-                0 => 8,
-                1 | 2 => 3,
-                3 => 4,
-                _ => 7,
-            })
-        }
+        0x19..=0x4a => scalar::grouped_ieee_width(head),
         0x4b..=0xdf => Some(7),
         0xea | 0xee => Some(4),
         0xec => Some(8),
@@ -72,7 +64,7 @@ fn token_value(token: &[u8]) -> Option<f64> {
         }
         // No section states the value of these two forms.
         [0xa4, ..] => None,
-        [head, ..] if matches!(scalar::grouped_ieee_variant(*head), Some((_, 3))) => None,
+        [head, ..] if scalar::grouped_ieee_is_unvalued(*head) => None,
         _ => {
             let mut view = View::over_retained(token);
             let head = view.u8()?;

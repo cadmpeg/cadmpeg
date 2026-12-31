@@ -75,13 +75,16 @@ fn read(
     let target = record
         .prototype()
         .ok_or_else(|| CodecError::malformed("selected object is absent"))?;
-    let mut shapes = properties
-        .iter()
-        .filter(|property| property.owner == target && property.name == "Shape");
-    let property = shapes
-        .next()
-        .filter(|_| shapes.next().is_none())
-        .ok_or_else(|| CodecError::malformed("selected object has no unique Shape property"))?;
+    let property = crate::native::sole_named_property(
+        target,
+        properties
+            .iter()
+            .filter(|property| property.owner == target),
+        "Shape",
+    )
+    .ok()
+    .flatten()
+    .ok_or_else(|| CodecError::malformed("selected object has no unique Shape property"))?;
     let mut payload = brep::stored_payload(ctx, property, entries)?
         .ok_or_else(|| CodecError::malformed("selected object has no stored shape"))?;
     let root = cadmpeg_brep::selection::restrict(ctx, &mut payload, record.linked_subelements())?;

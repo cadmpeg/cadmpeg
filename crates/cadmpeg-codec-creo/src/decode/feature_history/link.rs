@@ -10,7 +10,7 @@ use super::super::uniqueness::{
 use crate::container::ContainerScan;
 use crate::decode::feature_record::FeatureRecord;
 use crate::decode::section::{SectionGeometry, SectionUse};
-use crate::uniqueness::exactly_one;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
@@ -80,7 +80,7 @@ pub(in super::super) fn generated_surface_id_for_feature(
     feature_id: u32,
     source_entity_id: u32,
 ) -> Option<u32> {
-    let mut matches = tables
+    let matches = tables
         .iter()
         .filter(|table| table.feature_id == feature_id)
         .flat_map(|table| {
@@ -91,8 +91,7 @@ pub(in super::super) fn generated_surface_id_for_feature(
                 .filter(|entry| table.contains_surface_id(entry.entity_id))
                 .map(|entry| entry.entity_id)
         });
-    let surface_id = matches.next()?;
-    matches.next().is_none().then_some(surface_id)
+    cadmpeg_core::decode::exactly_one(matches)
 }
 
 pub(in super::super) fn generated_profile_entry_is_admissible(
@@ -280,7 +279,7 @@ pub(in super::super) fn section_entity_is_generated_profile(
     if two_cap_circular_profile_source(feature_id, source_entity_id, tables, rows) {
         return true;
     }
-    let mut blind_cylinders = tables
+    let blind_cylinders = tables
         .iter()
         .filter(|table| table.feature_id == feature_id && table.entries.len() == 4)
         .filter_map(|table| {
@@ -288,7 +287,7 @@ pub(in super::super) fn section_entity_is_generated_profile(
                 source == source_entity_id
             })
         });
-    blind_cylinders.next().is_some() && blind_cylinders.next().is_none()
+    cadmpeg_core::decode::exactly_one(blind_cylinders).is_some()
 }
 
 fn two_cap_circular_profile_source(

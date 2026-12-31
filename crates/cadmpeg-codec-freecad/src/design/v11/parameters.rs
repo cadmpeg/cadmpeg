@@ -194,7 +194,10 @@ pub(super) fn project(
             (kind, value, ParameterDefinition::Expression(expression))
         } else {
             let (kind, value) = kind_and_value(parameter.value.as_ref());
-            let parameter_definition = if property(parameter, "is_driving") == Some("0") {
+            let parameter_definition = if property(parameter, "is_driving")
+                .and_then(crate::native::parse_int_flag)
+                == Some(false)
+            {
                 ParameterDefinition::Driven
             } else {
                 ParameterDefinition::Expression(expression(

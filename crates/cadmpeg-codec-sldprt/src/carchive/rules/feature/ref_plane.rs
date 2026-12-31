@@ -198,6 +198,7 @@ pub(crate) fn refplndata(r: &mut Reader<'_>) -> Res<V> {
         ]));
     }
     if byref {
+        let start = r.p;
         let refs = super::super::with_flag(
             r,
             |st| st.sk.byref(),
@@ -290,6 +291,9 @@ pub(crate) fn refplndata(r: &mut Reader<'_>) -> Res<V> {
                 refs
             },
         )?;
+        if last == Some("moRefAtAngleData_c") {
+            note_angled_plane(r, start);
+        }
         let done = V::map([
             ("pt", V::List(pt)),
             ("M", m),
@@ -823,6 +827,12 @@ pub(crate) fn planeiface(r: &mut Reader<'_>) -> Res<V> {
         }
         slots.push(V::from(slot));
     }
+    push_plane(r, start, references);
+    Ok(V::List(slots))
+}
+
+/// Keep `references` for the last plane whose object stands before `start`.
+fn push_plane(r: &mut Reader<'_>, start: usize, references: Vec<WalkedPlaneReference>) {
     let mut planes = r.trace.iter().rev().filter(|object| object.at < start);
     let plane = planes.find(|object| &*object.class == "moRefPlane_c");
     let named = plane.and_then(|plane| Some((plane.at, r.names.get(&plane.at)?.clone())));
@@ -834,7 +844,39 @@ pub(crate) fn planeiface(r: &mut Reader<'_>) -> Res<V> {
             references,
         });
     }
-    Ok(V::List(slots))
+}
+
+/// Keep the two references of a plane at an angle (`moRefAtAngleData_c`), which stand from `start`
+/// on: the plane or face that the angle is from, and the line in the plane.
+pub(crate) fn note_angled_plane(r: &mut Reader<'_>, start: usize) {
+    let entities = r.entities_in(start..r.p);
+    // The walk can read further objects as references of the plane.
+    let [Some(from), line, ..] = &entities[..] else {
+        return;
+    };
+    let reads = r.entity_reads.iter();
+    let mut reads = reads.filter(|(end, _)| *end > start);
+    let second = reads.nth(1).map_or(start, |(end, _)| *end);
+    let mut lines = r.lines.iter();
+    let held = lines
+        .find(|held| (start..second).contains(&held.at))
+        .copied();
+    if line.is_none() && held.is_none() {
+        return;
+    }
+    let references = vec![
+        WalkedPlaneReference {
+            relation: Some(PlaneRelation::DimensionAngle),
+            entity: Some(from.clone()),
+            line: None,
+        },
+        WalkedPlaneReference {
+            relation: Some(PlaneRelation::Coincident),
+            entity: line.clone(),
+            line: held.filter(|_| line.is_none()),
+        },
+    ];
+    push_plane(r, start, references);
 }
 
 /// The reference that the geometry object `slot`, read from `at` on, holds. `None` for a null slot
@@ -859,6 +901,7 @@ fn plane_reference(r: &Reader<'_>, at: usize, slot: &Ptr) -> Option<WalkedPlaneR
     Some(WalkedPlaneReference {
         relation,
         entity: r.entity_in(at..r.p),
+        line: None,
     })
 }
 

@@ -42,8 +42,10 @@ pub(crate) fn project_canvas_images(
     scan: &ContainerScan,
     scopes: &[&DesignParameterScope],
     images: &[DesignCanvasImage],
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Vec<Asset>, CodecError> {
     let mut assets = Vec::new();
+    let mut unresolved = crate::loss::named_records::NamedRecords::default();
     for image in images {
         let Some(_) = scopes.iter().find(|scope| {
             scope.record_index == image.scope_record_index
@@ -52,8 +54,12 @@ pub(crate) fn project_canvas_images(
         }) else {
             continue;
         };
-        let Some(asset) = embedded_image_asset(ctx, scan, image.asset_name())? else {
-            continue;
+        let asset = match embedded_image_asset(ctx, scan, image.asset_name())? {
+            Some(asset) => asset,
+            None => {
+                unresolved.push(&image.id);
+                super::decal::unresolved_image_asset(Some(image.asset_name()), &image.id)?
+            }
         };
         let asset_id = asset.id.clone();
         if !assets
@@ -62,6 +68,12 @@ pub(crate) fn project_canvas_images(
         {
             assets.push(asset);
         }
+    }
+    if !unresolved.is_empty() {
+        losses.push(crate::loss::F3dLossCode::CanvasImageUnresolved.note_records(
+            &unresolved,
+            "Canvas feature(s) name an image basename with no unique readable archive entry; the decoder retains an external source identity for that image.",
+        ));
     }
     assets.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(assets)
@@ -525,5 +537,33 @@ pub(crate) mod tests {
                 assert!(parse_canvas_image(&bytes, "Design/BulkStream.dat", &scope).is_none());
             }
         }
+    }
+
+    #[test]
+    fn missing_canvas_image_emits_loss_and_external_asset() {
+        let (bytes, scope) = fixture();
+        let image = parse_canvas_image(&bytes, "Design/BulkStream.dat", &scope).unwrap();
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
+        crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
+        let archive = zip.finish().unwrap().into_inner();
+        let mut losses = Vec::new();
+        let assets = crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+            let arena = cadmpeg_core::decode::DecodeArena::new();
+            let policy = cadmpeg_core::decode::DecodePolicy::service();
+            let (ctx, _) =
+                cadmpeg_core::decode::DecodeContext::from_root_bytes(&archive, &arena, &policy)
+                    .unwrap();
+            super::project_canvas_images(&ctx, scan, &[&scope], &[image], &mut losses).unwrap()
+        });
+        assert_eq!(assets.len(), 1);
+        assert!(matches!(
+            assets[0].content,
+            cadmpeg_ir::assets::AssetContent::External { .. }
+        ));
+        assert_eq!(
+            losses.iter().map(|loss| &loss.code).collect::<Vec<_>>(),
+            [&crate::loss::F3dLossCode::CanvasImageUnresolved.kind()]
+        );
     }
 }
