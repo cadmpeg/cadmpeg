@@ -517,9 +517,10 @@ fn edge_curve(
         .ok_or_else(|| format!("curve {} has no solved form", curve.id.as_str()))?;
     let procedural = !matches!(curve.geometry, CurveGeometry::Solved(_));
     let writable = match solved {
-        SolvedCurveGeometry::Line(line) => {
-            (line.direction().as_raw().norm() - 1.0).abs() <= EPS_WRITE_DEGENERATE
-        }
+        SolvedCurveGeometry::Line(line) => line
+            .direction()
+            .as_raw()
+            .is_unit_within(EPS_WRITE_DEGENERATE),
         SolvedCurveGeometry::Nurbs(nurbs) => !nurbs.periodic() && knot_domain(nurbs) == Some(range),
         _ => false,
     };
