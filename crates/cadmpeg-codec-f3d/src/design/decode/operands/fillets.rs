@@ -97,9 +97,9 @@ fn fillet_set_list_is_unread(
 ) -> bool {
     design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Fillet)
         && scope.fixed_fillet_parameters().is_none()
-        && !scope
+        && scope
             .fillet_sets()
-            .is_some_and(|list| !list.treating_sets().is_empty())
+            .is_none_or(|list| list.treating_sets().is_empty())
         && scope.full_rounds().is_none()
         && scope.referenced_owners(owners).next().is_some()
         && !groups.of_scope(scope).is_empty()

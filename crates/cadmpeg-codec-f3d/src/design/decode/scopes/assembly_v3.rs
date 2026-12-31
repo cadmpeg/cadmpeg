@@ -436,7 +436,7 @@ impl Fields<'_, '_> {
         let target = u64::from(target);
         self.types
             .contains_key(target)
-            .then(|| self.types.is(target, &guid))
+            .then(|| self.types.is(target, guid))
     }
 
     fn guid(&mut self) -> Option<()> {

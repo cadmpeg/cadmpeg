@@ -12,6 +12,7 @@ use super::shared_frames::marked_record_reference;
 use super::shared_frames::rigid_transform_at;
 use crate::design::decode::operands::entity_selections::parse_entity_selection_frame;
 use crate::design::decode::operands::entity_selections::parse_entity_selection_prefix;
+use crate::design::decode::operands::entity_selections::EntitySelectionFrame;
 use crate::design::decode::operands::face_operand_frames::{
     parse_face_operand_with_index, RecipeIndex,
 };
@@ -256,7 +257,7 @@ pub(super) fn exact_coil_placement(
             u64::try_from(selection_start).ok()?,
             selection_class_tag,
         );
-        let persistent_selection = persistent_frame.and_then(|frame| frame.coil_selection());
+        let persistent_selection = persistent_frame.and_then(EntitySelectionFrame::coil_selection);
         let selection = match persistent_selection {
             Some(selection) => selection,
             None => match exact_coil_face_selection(

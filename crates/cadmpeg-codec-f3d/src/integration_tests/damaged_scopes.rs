@@ -261,7 +261,7 @@ fn a_mirror_takes_no_plane_frame_from_a_repeated_record() {
             .design_parameter_scopes
             .iter()
             .filter_map(DesignParameterScope::mirror_construction)
-            .find_map(|construction| construction.plane_frame.clone())
+            .find_map(|construction| construction.plane_frame)
     };
     let stored = frame(&read(archive).0).expect("a mirror plane frame");
     let kept = frame(&with_repeated_record(archive, stored.record_index));
@@ -290,7 +290,7 @@ fn an_as_built_joint_takes_no_code_from_a_repeated_joint_record() {
         native
             .design_parameter_scopes
             .iter()
-            .find_map(|scope| scope.assembly_alignment()?.joint_code.clone())
+            .find_map(|scope| scope.assembly_alignment()?.joint_code)
     };
     let stored = code(&read(archive).0).expect("a joint code");
     let joint = record_holding(archive, stored.offset);

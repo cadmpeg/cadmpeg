@@ -496,9 +496,9 @@ fn a_partial_shell_recipe_does_not_claim_a_wall_dispute() {
         panic!("shell scope")
     };
     *stored = Some(DesignShellOperation {
-        thickness: cadmpeg_ir::scalar::PositiveReal::new(0.2).unwrap(),
+        thickness: Some(cadmpeg_ir::scalar::PositiveReal::new(0.2).unwrap()),
         thickness_record_index: 300,
-        thickness_offset: 0,
+        thickness_offset: Some(0),
         outward: false,
         outward_offset: 0,
         tangent_chain: false,
@@ -559,9 +559,9 @@ fn shell_wall_selection_binds_only_unresolved_groups() {
         panic!("shell scope")
     };
     *stored = Some(DesignShellOperation {
-        thickness: cadmpeg_ir::scalar::PositiveReal::new(0.2).unwrap(),
+        thickness: Some(cadmpeg_ir::scalar::PositiveReal::new(0.2).unwrap()),
         thickness_record_index: 300,
-        thickness_offset: 0,
+        thickness_offset: Some(0),
         outward: false,
         outward_offset: 0,
         tangent_chain: false,

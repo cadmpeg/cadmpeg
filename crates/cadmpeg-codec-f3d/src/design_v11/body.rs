@@ -2142,7 +2142,7 @@ fn shell(
             }),
         },
         Some(outside) => {
-            let mut length = |mm: Option<f64>, record| match mm {
+            let length = |mm: Option<f64>, record| match mm {
                 Some(mm) => Some(Some(source.owned(
                     Length::new(mm)?,
                     mm,
