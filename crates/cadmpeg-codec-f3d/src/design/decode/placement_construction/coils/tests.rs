@@ -482,9 +482,9 @@ fn an_inferred_axis_is_charged_only_where_its_frame_places_the_coil() {
             both,
             vec![inferred(1, 0), second],
             false,
-            Some(refused_code),
+            Some(refused_code.clone()),
         ),
-        (elsewhere, vec![inferred(1, 0)], false, None),
+        (elsewhere, vec![inferred(1, 0)], false, Some(refused_code)),
         (beside, vec![inferred(1, 0), plain], true, None),
     ] {
         let label = format!("{references:?}");
