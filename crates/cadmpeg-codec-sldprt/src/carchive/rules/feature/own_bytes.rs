@@ -385,7 +385,7 @@ mod long_reference_tests {
 
     #[test]
     fn a_body_folder_can_name_an_object_above_the_short_references() {
-        let lead = crate::layout::body_zeros::LEN;
+        let lead = crate::layout::body_folder_own_zeros::LEN;
         let mut bytes = vec![0; lead];
         push_fields(&mut bytes, "ff 7f u32:0x8001");
         bytes.extend(declaration("moBodyFolder_c"));
