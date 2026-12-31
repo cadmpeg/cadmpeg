@@ -1066,71 +1066,27 @@ enum OwnerKind {
     Vertex,
 }
 
+#[derive(Default)]
+struct TouchedEntities {
+    bodies: FastSet<i64>,
+    regions: FastSet<i64>,
+    shells: FastSet<i64>,
+    faces: FastSet<i64>,
+    loops: FastSet<i64>,
+    coedges: FastSet<i64>,
+    edges: FastSet<i64>,
+    vertices: FastSet<i64>,
+}
+
 macro_rules! for_each_relation_level {
-    ($call:ident) => {
-        $call!(
-            body_regions,
-            region_to_bodies,
-            K_REGION,
-            regions,
-            touched_bodies,
-            None,
-            touched_regions
-        );
-        $call!(
-            region_shells,
-            shell_to_regions,
-            K_SHELL,
-            shells,
-            touched_regions,
-            Some(OwnerKind::Region),
-            touched_shells
-        );
-        $call!(
-            shell_faces,
-            face_to_shells,
-            K_FACE,
-            faces,
-            touched_shells,
-            Some(OwnerKind::Shell),
-            touched_faces
-        );
-        $call!(
-            shell_wire_edges,
-            edge_to_shells,
-            K_EDGE_SHELL,
-            0,
-            touched_shells,
-            Some(OwnerKind::Shell),
-            touched_edges
-        );
-        $call!(
-            shell_free_vertices,
-            vertex_to_shells,
-            K_VERTEX_SHELL,
-            0,
-            touched_shells,
-            Some(OwnerKind::Shell),
-            touched_vertices
-        );
-        $call!(
-            face_loops,
-            loop_to_faces,
-            K_LOOP,
-            loops,
-            touched_faces,
-            Some(OwnerKind::Face),
-            touched_loops
-        );
-        $call!(
-            loop_coedges,
-            coedge_to_loops,
-            K_COEDGE,
-            coedges,
-            touched_loops,
-            Some(OwnerKind::Loop),
-            touched_coedges
-        );
+    ($call:ident $(, $ctx:expr)*) => {
+        $call!($($ctx,)* body_regions, region_to_bodies, K_REGION, regions, bodies, None, regions);
+        $call!($($ctx,)* region_shells, shell_to_regions, K_SHELL, shells, regions, Some(OwnerKind::Region), shells);
+        $call!($($ctx,)* shell_faces, face_to_shells, K_FACE, faces, shells, Some(OwnerKind::Shell), faces);
+        $call!($($ctx,)* shell_wire_edges, edge_to_shells, K_EDGE_SHELL, 0, shells, Some(OwnerKind::Shell), edges);
+        $call!($($ctx,)* shell_free_vertices, vertex_to_shells, K_VERTEX_SHELL, 0, shells, Some(OwnerKind::Shell), vertices);
+        $call!($($ctx,)* face_loops, loop_to_faces, K_LOOP, loops, faces, Some(OwnerKind::Face), loops);
+        $call!($($ctx,)* loop_coedges, coedge_to_loops, K_COEDGE, coedges, loops, Some(OwnerKind::Loop), coedges);
     };
 }
 
@@ -1203,17 +1159,17 @@ impl EntityBodyCache {
             }
         };
         macro_rules! seed_level {
-            ($fw:ident, $rev:ident, $bit:ident, $hint:tt, $_owner:ident, $_kind:expr, $_member:ident) => {
+            ($cache:expr, $topology:expr, $fw:ident, $rev:ident, $bit:ident, $hint:tt, $_owner:ident, $_kind:expr, $_member:ident) => {
                 seed_rev(
-                    &cache.forward.$fw,
-                    &mut cache.$rev,
-                    &mut cache.kind_by_entity,
+                    &$cache.forward.$fw,
+                    &mut $cache.$rev,
+                    &mut $cache.kind_by_entity,
                     $bit,
-                    relation_hint!(topology, $hint),
+                    relation_hint!($topology, $hint),
                 );
             };
         }
-        for_each_relation_level!(seed_level);
+        for_each_relation_level!(seed_level, cache, topology);
         cache.edge_to_coedges.reserve(topology.edges.len());
         for (&coedge, &edge) in &cache.forward.coedges {
             attach_parent(
@@ -1300,7 +1256,7 @@ impl EntityBodyCache {
             return None;
         }
         let mut undo = record_undo.then(ClosureUndo::default);
-        let mut touched_bodies = FastSet::default();
+        let mut touched = TouchedEntities::default();
         for &deleted in &transition.topology.bodies.deleted {
             if self.bodies.remove(&deleted) {
                 clear_kind_bit(&mut self.kind_by_entity, deleted, K_BODY);
@@ -1310,40 +1266,32 @@ impl EntityBodyCache {
             if self.bodies.insert(inserted) {
                 set_kind_bit(&mut self.kind_by_entity, inserted, K_BODY);
             }
-            touched_bodies.insert(inserted);
+            touched.bodies.insert(inserted);
         }
         for &updated in &transition.topology.bodies.updated {
             if self.bodies.contains(&updated) {
-                touched_bodies.insert(updated);
+                touched.bodies.insert(updated);
             }
         }
 
-        let mut touched_regions = FastSet::default();
-        let mut touched_shells = FastSet::default();
-        let mut touched_faces = FastSet::default();
-        let mut touched_loops = FastSet::default();
-        let mut touched_coedges = FastSet::default();
-        let mut touched_edges = FastSet::default();
-        let mut touched_vertices = FastSet::default();
-
         let rows = &transition.rows;
         macro_rules! advance_level {
-            ($fw:ident, $rev:ident, $bit:ident, $_hint:tt, $owner:ident, $_kind:expr, $member:ident) => {
+            ($me:expr, $rows:expr, $undo:expr, $touched:expr, $fw:ident, $rev:ident, $bit:ident, $_hint:tt, $owner:ident, $_kind:expr, $member:ident) => {
                 apply_relation_delta(
-                    &mut self.forward.$fw,
+                    &mut $me.forward.$fw,
                     ReverseTarget {
-                        map: &mut self.$rev,
-                        kinds: &mut self.kind_by_entity,
+                        map: &mut $me.$rev,
+                        kinds: &mut $me.kind_by_entity,
                         bit: $bit,
                     },
-                    &rows.$fw,
-                    &mut $owner,
-                    &mut $member,
-                    undo.as_mut().map(|u| &mut u.$fw),
+                    &$rows.$fw,
+                    &mut $touched.$owner,
+                    &mut $touched.$member,
+                    $undo.as_mut().map(|u| &mut u.$fw),
                 );
             };
         }
-        for_each_relation_level!(advance_level);
+        for_each_relation_level!(advance_level, self, rows, undo, touched);
 
         for &removed in &rows.coedge_topology.removed {
             let old = self.forward.coedges.remove(&removed);
@@ -1359,7 +1307,7 @@ impl EntityBodyCache {
             if let Some(u) = undo.as_mut() {
                 u.coedges.entry(removed).or_insert(old);
             }
-            touched_coedges.insert(removed);
+            touched.coedges.insert(removed);
         }
         for row in &rows.coedge_topology.set {
             let old = self.forward.coedges.insert(row.coedge, row.edge);
@@ -1382,8 +1330,8 @@ impl EntityBodyCache {
                 row.edge,
                 row.coedge,
             );
-            touched_coedges.insert(row.coedge);
-            touched_edges.insert(row.edge);
+            touched.coedges.insert(row.coedge);
+            touched.edges.insert(row.edge);
         }
 
         for &removed in &rows.edge_vertices.removed {
@@ -1407,7 +1355,7 @@ impl EntityBodyCache {
             if let Some(u) = undo.as_mut() {
                 u.edges.entry(removed).or_insert(old);
             }
-            touched_edges.insert(removed);
+            touched.edges.insert(removed);
         }
         for row in &rows.edge_vertices.set {
             let next = [row.start_vertex, row.end_vertex];
@@ -1445,9 +1393,9 @@ impl EntityBodyCache {
                 row.end_vertex,
                 row.edge,
             );
-            touched_edges.insert(row.edge);
-            touched_vertices.insert(row.start_vertex);
-            touched_vertices.insert(row.end_vertex);
+            touched.edges.insert(row.edge);
+            touched.vertices.insert(row.start_vertex);
+            touched.vertices.insert(row.end_vertex);
         }
 
         apply_scalar_delta(
@@ -1459,7 +1407,7 @@ impl EntityBodyCache {
             },
             &rows.face_surfaces,
             |row| row.carrier,
-            &mut touched_faces,
+            &mut touched.faces,
             undo.as_mut().map(|u| &mut u.face_surfaces),
         );
         apply_optional_carrier_delta(
@@ -1491,24 +1439,11 @@ impl EntityBodyCache {
             },
             &rows.vertex_points,
             |row| row.carrier,
-            &mut touched_vertices,
+            &mut touched.vertices,
             undo.as_mut().map(|u| &mut u.vertex_points),
         );
 
-        let complete = self.verify_touched(
-            (
-                &touched_bodies,
-                &touched_regions,
-                &touched_shells,
-                &touched_faces,
-            ),
-            (
-                &touched_loops,
-                &touched_coedges,
-                &touched_edges,
-                &touched_vertices,
-            ),
-        );
+        let complete = self.verify_touched(&touched);
         if !complete {
             *self = Self::from_topology(topology);
             return None;
@@ -1516,59 +1451,45 @@ impl EntityBodyCache {
         undo
     }
 
-    fn verify_touched(
-        &self,
-        (bodies, regions, shells, faces): (
-            &FastSet<i64>,
-            &FastSet<i64>,
-            &FastSet<i64>,
-            &FastSet<i64>,
-        ),
-        (loops, coedges, edges, vertices): (
-            &FastSet<i64>,
-            &FastSet<i64>,
-            &FastSet<i64>,
-            &FastSet<i64>,
-        ),
-    ) -> bool {
-        let (touched_bodies, touched_regions, touched_shells, touched_faces) =
-            (bodies, regions, shells, faces);
-        let (touched_loops, touched_coedges, touched_edges, touched_vertices) =
-            (loops, coedges, edges, vertices);
+    fn verify_touched(&self, touched: &TouchedEntities) -> bool {
         let reaches = |kind, slot| self.visit_body_owners(kind, slot, &mut |_| true);
         macro_rules! verify_level {
-            ($fw:ident, $_rev:ident, $_bit:ident, $_hint:tt, $owner:ident, $kind:expr, $_member:ident) => {
-                if $owner.iter().any(|&slot| {
+            ($me:expr, $reaches:expr, $touched:expr, $fw:ident, $_rev:ident, $_bit:ident, $_hint:tt, $owner:ident, $kind:expr, $_member:ident) => {
+                if $touched.$owner.iter().any(|&slot| {
                     let live = match $kind {
-                        Some(kind) => reaches(kind, slot),
-                        None => self.bodies.contains(&slot),
+                        Some(kind) => $reaches(kind, slot),
+                        None => $me.bodies.contains(&slot),
                     };
-                    live && !self.forward.$fw.contains_key(&slot)
+                    live && !$me.forward.$fw.contains_key(&slot)
                 }) {
                     return false;
                 }
             };
         }
-        for_each_relation_level!(verify_level);
-        if faces
+        for_each_relation_level!(verify_level, self, reaches, touched);
+        if touched
+            .faces
             .iter()
             .any(|&f| reaches(OwnerKind::Face, f) && !self.forward.face_surfaces.contains_key(&f))
         {
             return false;
         }
-        if coedges
+        if touched
+            .coedges
             .iter()
             .any(|&c| reaches(OwnerKind::Coedge, c) && !self.forward.coedges.contains_key(&c))
         {
             return false;
         }
-        if edges
+        if touched
+            .edges
             .iter()
             .any(|&e| reaches(OwnerKind::Edge, e) && !self.forward.edges.contains_key(&e))
         {
             return false;
         }
-        if vertices
+        if touched
+            .vertices
             .iter()
             .any(|&v| reaches(OwnerKind::Vertex, v) && !self.forward.vertex_points.contains_key(&v))
         {

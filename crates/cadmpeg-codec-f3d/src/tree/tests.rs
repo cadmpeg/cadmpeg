@@ -1004,9 +1004,10 @@ fn state_root_definition_reports_conflicting_root_version_and_fills_absent() {
 fn a_captured_position_follows_its_occurrence_when_the_tree_is_folded() {
     use cadmpeg_f3d_native::records::feature::position::{
         DesignCapturedPosition, DesignCapturedPositions, DesignCapturedPrefix,
-        DesignPositionVersion, Located,
+        DesignPositionVersion,
     };
     use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use cadmpeg_f3d_native::records::identity::Located;
     let mut ir = shared_bracket();
     let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#10",

@@ -3705,7 +3705,7 @@ pub(crate) fn legacy_typed_component_insert_carrier(
 }
 
 fn legacy_occurrence_role(body: &[u8]) -> Option<Utf16View<'_>> {
-    let mut at = legacy_occurrence_prefix(body, false)?.end;
+    let at = legacy_occurrence_prefix(body, false)?.end;
     let (_, mut at) =
         placement_matrix_end(body, at, true, decode_matrix::<XrefPlacementTransform>)?;
     if View::u32_le_at(body, at)? != 0 {

@@ -904,7 +904,7 @@ fn to_group(
     let limited = other_component::FaceLimit::Side(side);
     other_component::state(group, limited, &mut target, native_options, source);
     let offset = offset.and_then(|offset| {
-        let turn = facing(group, source).map(|(cosine, _)| (cosine * sense.sign).signum());
+        let turn = facing(group, source).map(|(outward, normal)| (outward.dot(normal) * sense.sign).signum());
         match turn.and_then(|turn| offset.length(turn)) {
             Some(distance) => {
                 if !sense.settled {
