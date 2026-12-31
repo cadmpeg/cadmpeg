@@ -34,7 +34,7 @@ use crate::metastream::{
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
-use cadmpeg_f3d_native::bytes::{lp_ascii_filtered_view, lp_utf16_bounded, take_reference};
+use cadmpeg_f3d_native::bytes::{lp_utf16_bounded, take_reference};
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
 use cadmpeg_f3d_native::records::entity_header::DesignEntityHeader;

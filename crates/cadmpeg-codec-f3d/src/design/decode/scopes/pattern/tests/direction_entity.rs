@@ -41,7 +41,7 @@ fn read(
                 vec![u64::from(record)],
             )
         });
-    let registrations = crate::metastream::sole_types(rows.iter().map(|row| &**row));
+    let registrations = crate::metastream::sole_types(rows.iter());
     super::super::selection_entity(
         bytes,
         &IndexedRecordOffsets::build(bytes),

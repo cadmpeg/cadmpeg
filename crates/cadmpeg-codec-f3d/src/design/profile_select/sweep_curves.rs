@@ -40,7 +40,7 @@ pub(super) fn bind(
         };
         let carrier = scope.sweep_profile().map(|profile| profile.record_index);
         let owned = scope_groups.at(Some(stream), scope.record_index);
-        let Some(group) = sole(sweep_groups(owned, carrier).sections) else {
+        let Some(group) = sole(sweep_groups(owned, carrier).sections.into_iter()) else {
             continue;
         };
         if sole_profile_operand(scope.sweep_profile(), group).is_some()

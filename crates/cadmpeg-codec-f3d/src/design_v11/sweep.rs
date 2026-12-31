@@ -317,7 +317,8 @@ pub(super) fn pipe(stored: &DesignPipeConstruction, source: &mut Source<'_>) -> 
     if stored.point_selection.is_some() {
         source.unread.push("the point that places the section");
     }
-    let [path, _] = paths(source);
+    let path_groups = sweep_groups(source.read.groups(source.scope), None).paths;
+    let [path, _] = paths(&path_groups, source);
     let targets = super::extrude::targets(stored.operation, source);
     FeatureOperation::Sweep(Box::new(Sweep {
         extent: Some(PathExtent {

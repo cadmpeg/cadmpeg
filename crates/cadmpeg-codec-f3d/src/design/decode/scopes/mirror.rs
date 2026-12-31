@@ -7,7 +7,6 @@ use crate::design::decode::operands::entity_selections::record_identity_value_at
 use crate::design::decode::operands::face_operands::recover_face_operand;
 use crate::design::scope_members::ScopeGroups;
 use cadmpeg_f3d_native::bytes::empty_prologue_end;
-use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::container::ContainerScan;

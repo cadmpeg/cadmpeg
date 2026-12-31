@@ -14,7 +14,6 @@ use crate::design::decode::text::design_record_id;
 use crate::design::scope_members::ScopeGroups;
 use crate::design::{design_feature_family, DesignFeatureFamily};
 use crate::loss::F3dLossCode;
-use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::ids::native_stream;
