@@ -65,6 +65,7 @@ use super::typed_relations::{
     current_undetailed_bounded_curve_is_line, marker_curve_endpoint_markers,
 };
 use super::{is_class_token, SKETCH_POINT_TOLERANCE};
+use crate::carchive::reader::WalkedEntity;
 use crate::carchive::Walk;
 use crate::classification::FeatureInputRelationFamily;
 use crate::classification::{native_object_class, NativeClassKind};
@@ -889,6 +890,16 @@ impl ExactProfiles {
     pub(crate) fn flat_face(&self, lane: &str, name: &str) -> Option<&Vec<u32>> {
         let mut faces = self.walks.get(lane)?.flat_faces.iter().rev();
         faces.find(|(flat, _)| flat == name)?.1.as_ref()
+    }
+
+    /// The edges that the edge records of the edge flange `name` name, in stream order.
+    pub(crate) fn flange_edges(&self, lane: &str, name: &str) -> Option<Vec<&WalkedEntity>> {
+        let edges = self.walks.get(lane)?.flange_edges.iter();
+        let edges = edges.filter(|(flange, _)| flange == name);
+        let edges = edges
+            .map(|(_, edge)| edge.as_ref())
+            .collect::<Option<Vec<_>>>()?;
+        (!edges.is_empty()).then_some(edges)
     }
 
     pub(crate) fn thread(

@@ -436,6 +436,11 @@ pub(crate) enum SldprtLossCode {
     /// faces from the ends of the edge in the final body. The stored extent
     /// option, a width from a corner or two offsets, is not read.
     DesignSheetFlangeExtentAssumed,
+    /// The extent of a flange along the edges that its records name is not read.
+    DesignSheetFlangeExtentUnread,
+    /// A flange whose outer sharp lies at its edge has an angle other than 90°, for which no bend
+    /// position states that rule.
+    DesignSheetFlangePositionUnstated,
     /// A record without a class between the wall and the flange is read as one
     /// that does not change the sheet.
     DesignSheetFlangeSheetAssumed,
@@ -1044,6 +1049,8 @@ impl SldprtLossCode {
             Self::DesignSheetFlangeUnread => "design.sheet-flange-unread",
             Self::DesignSheetFlangeReliefUnread => "design.sheet-flange-relief-unread",
             Self::DesignSheetFlangeExtentAssumed => "design.sheet-flange-extent-assumed",
+            Self::DesignSheetFlangeExtentUnread => "design.sheet-flange-extent-unread",
+            Self::DesignSheetFlangePositionUnstated => "design.sheet-flange-position-unstated",
             Self::DesignSheetFlangeSheetAssumed => "design.sheet-flange-sheet-assumed",
             Self::DesignSheetThicknessNameConflict => "design.sheet-thickness-name-conflict",
             Self::DesignSheetConvertUnread => "design.sheet-convert-unread",
@@ -1645,6 +1652,8 @@ impl SldprtLossCode {
             | Self::DesignSheetFlangeUnread
             | Self::DesignSheetFlangeReliefUnread
             | Self::DesignSheetFlangeExtentAssumed
+            | Self::DesignSheetFlangeExtentUnread
+            | Self::DesignSheetFlangePositionUnstated
             | Self::DesignSheetFlangeSheetAssumed
             | Self::DesignSheetThicknessNameConflict
             | Self::DesignSheetConvertUnread
@@ -1793,6 +1802,8 @@ impl SldprtLossCode {
             | Self::DesignSheetFlangeUnread
             | Self::DesignSheetFlangeReliefUnread
             | Self::DesignSheetFlangeExtentAssumed
+            | Self::DesignSheetFlangeExtentUnread
+            | Self::DesignSheetFlangePositionUnstated
             | Self::DesignSheetFlangeSheetAssumed
             | Self::DesignSheetThicknessNameConflict
             | Self::DesignSheetConvertUnread
@@ -2522,6 +2533,8 @@ mod tests {
                 "design.sheet-flange-unread",
                 "design.sheet-flange-relief-unread",
                 "design.sheet-flange-extent-assumed",
+                "design.sheet-flange-extent-unread",
+                "design.sheet-flange-position-unstated",
                 "design.sheet-flange-sheet-assumed",
                 "design.sheet-thickness-name-conflict",
                 "design.sheet-convert-unread",
