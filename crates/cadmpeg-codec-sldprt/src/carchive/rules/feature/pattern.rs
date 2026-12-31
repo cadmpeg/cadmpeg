@@ -110,6 +110,9 @@ const LPATTERN_SHORT_FLAGS: usize = 16;
 const LPATTERN_FLAGS_LEAD: usize = 13;
 /// The most zero bytes before a linear pattern's two u32 `1`.
 const LPATTERN_FLAGS_REACH: usize = 32;
+/// The first `swVersion` whose linear pattern can write its two u32 words and further display
+/// objects behind its directions.
+const LPATTERN_WORDS_VERSION: u32 = 5000;
 
 pub(super) struct PatternBlock {
     pub(super) length: usize,
@@ -652,6 +655,11 @@ fn pattern_fields(
             reader.note_pattern_direction(1, entity);
             axistail(reader)?;
         }
+        if linear_pattern_ends(reader, &d2) {
+            reader.skip(1);
+            return Ok(count);
+        }
+        let flagged = linear_pattern_flagged(reader, &d2);
         let lead = (LPATTERN_FLAGS_LEAD..LPATTERN_FLAGS_REACH).find(|&z| {
             let Some(at) = reader.p.checked_add(z) else {
                 return false;
@@ -695,6 +703,12 @@ fn pattern_fields(
             // The later form writes the two u32 words as zero.
             let skip = z.checked_add(20).ok_or_else(|| bad("lpattern skip"))?;
             reader.skip(skip);
+        } else if flagged {
+            reader.layout_assumptions.push(
+                "linear pattern: assume a flag byte `1` stands behind the second direction's axis"
+                    .to_owned(),
+            );
+            reader.skip(LPATTERN_FLAGGED_WORDS);
         } else if let (None, Some(z)) = (lead, short) {
             let skip = z
                 .checked_add(LPATTERN_SHORT_FLAGS)
@@ -936,6 +950,36 @@ pub(super) fn linear_pattern_reverse(reader: &mut Reader<'_>) -> Res<u32> {
     Ok(word)
 }
 
+/// Whether a linear pattern below [`LPATTERN_WORDS_VERSION`] ends one zero byte behind its null
+/// second direction `second`: the stream ends there, or the next object opens.
+fn linear_pattern_ends(r: &Reader<'_>, second: &Ptr) -> bool {
+    matches!(second, Ptr::Null)
+        && ver_or(r, u32::MAX) < LPATTERN_WORDS_VERSION
+        && r.zeros(r.p, 1)
+        && r.p
+            .checked_add(1)
+            .is_some_and(|end| end == r.len() || objat(r, end))
+}
+
+/// The bytes of a linear pattern's flag byte, its twelve zero bytes, its two u32 `1` and the twelve
+/// zero bytes behind them.
+const LPATTERN_FLAGGED_WORDS: usize = 33;
+
+/// Whether the flag byte `1` stands in place of the first of the thirteen zero bytes behind the
+/// second direction `second`. An object follows the words of this form.
+fn linear_pattern_flagged(r: &Reader<'_>, second: &Ptr) -> bool {
+    const WORDS: [u8; 21] = [
+        1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0,
+    ];
+    let Some(zeros_at) = r.p.checked_add(WORDS.len()) else {
+        return false;
+    };
+    let Some(end) = r.p.checked_add(LPATTERN_FLAGGED_WORDS) else {
+        return false;
+    };
+    second.is_obj() && r.eq(r.p, &WORDS) && r.zeros(zeros_at, 12) && objat(r, end)
+}
+
 fn display_objects(r: &mut Reader<'_>) -> Res<()> {
     each_display(r, |r, p| item1(r, &p).map(|_| ()))
 }
@@ -992,6 +1036,57 @@ mod tests {
             note_body_seeds(&mut reader, &seeds, count, 40);
             assert_eq!(reader.pattern_seeds[0].body_sources, expected);
             assert_eq!(reader.layout_assumptions.is_empty(), expected.is_none());
+        }
+    }
+
+    /// `docs/formats/sldprt.md`, feature patterns: what stands behind a linear pattern's directions.
+    #[test]
+    fn a_linear_pattern_can_end_or_write_a_flag_byte_behind_its_directions() {
+        const NEXT: [u8; 2] = [1, 0x80];
+        let second = || Ptr::Obj {
+            class: "moLineRef_w".into(),
+            value: V::None,
+        };
+        let read = |bytes: &[u8], version, second: &Ptr| {
+            let ctx = service_decode_context();
+            let known = HashMap::from([(1, "moNodeName_c".into())]);
+            let reader = Reader::new(&ctx, bytes, 0, known, 2, version);
+            (
+                linear_pattern_ends(&reader, second),
+                linear_pattern_flagged(&reader, second),
+            )
+        };
+        let before = |zeros: usize| [vec![0; zeros], NEXT.to_vec()].concat();
+        for (bytes, version, second, ends) in [
+            (vec![0], Some(4700), Ptr::Null, true),
+            (before(1), Some(4700), Ptr::Null, true),
+            (before(1), Some(14_000), Ptr::Null, false),
+            (before(1), None, Ptr::Null, false),
+            (before(1), Some(4700), second(), false),
+            (before(2), Some(4700), Ptr::Null, false),
+            (vec![0, 0], Some(4700), Ptr::Null, false),
+        ] {
+            let found = read(&bytes, version, &second);
+            assert_eq!(found, (ends, false), "{bytes:?} {version:?}");
+        }
+        let words = |flag: u8, zeros: usize, after: usize| {
+            let mut bytes = vec![flag];
+            bytes.resize(1 + zeros, 0);
+            bytes.extend([1, 0, 0, 0, 1, 0, 0, 0]);
+            bytes.resize(bytes.len() + after, 0);
+            bytes.extend(NEXT);
+            bytes
+        };
+        for (bytes, second, flagged) in [
+            (words(1, 12, 12), second(), true),
+            (words(1, 12, 12), Ptr::Null, false),
+            (words(0, 12, 12), second(), false),
+            (words(2, 12, 12), second(), false),
+            (words(1, 11, 12), second(), false),
+            (words(1, 12, 11), second(), false),
+        ] {
+            let found = read(&bytes, Some(17_000), &second);
+            assert_eq!(found, (false, flagged), "{bytes:?}");
         }
     }
 
