@@ -29,8 +29,8 @@ use cadmpeg_ir::design::ops::swept::{
     SweepSection,
 };
 use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, NativeOption, NativeOptions, ProjectionDirection, SectionCondition,
-    SolidOutput, Support,
+    state_option, BodyForm, Boolean, NativeOption, NativeOptions, ProjectionDirection,
+    SectionCondition, SolidOutput, Support,
 };
 use cadmpeg_ir::design::selection::{
     Continuity, MemberOrder, Propagation, Selection, SelectionRule,
@@ -50,32 +50,37 @@ pub(super) fn bind(
     operation: &mut FeatureOperation,
     stated: &ShapeOperands,
     reach: Reach<'_>,
-) -> Result<(), CodecError> {
-    let mut options = self::options(&stated.options, reach)?;
+) -> Result<bool, CodecError> {
+    let (mut options, whole) = self::options(&stated.options, reach)?;
     if let Some(shape) = &stated.shape {
         state(operation, shape, &mut options, reach)?;
     }
-    hold(operation, options);
-    Ok(())
+    Ok(hold(operation, options) && whole)
 }
 
-pub(super) fn hold(operation: &mut FeatureOperation, options: NativeOptions) {
-    if let Some(held) = operation.native_options_mut() {
-        held.extend(options);
-    }
+/// Adds `options` to those of the operation. Returns whether it holds each.
+pub(super) fn hold(operation: &mut FeatureOperation, options: NativeOptions) -> bool {
+    let Some(held) = operation.native_options_mut() else {
+        return true;
+    };
+    options.into_iter().fold(true, |whole, (name, value)| {
+        state_option(held, name, value) && whole
+    })
 }
 
+/// The options that `stated` name, and whether they hold each value.
 pub(super) fn options(
     stated: &[(String, OptionValue)],
     reach: Reach<'_>,
-) -> Result<NativeOptions, CodecError> {
+) -> Result<(NativeOptions, bool), CodecError> {
     let mut options = NativeOptions::new();
+    let mut whole = true;
     for (name, value) in stated {
         if let Some(key) = key(name) {
-            options.insert(key, option(value, reach)?);
+            whole &= state_option(&mut options, key, option(value, reach)?);
         }
     }
-    Ok(options)
+    Ok((options, whole))
 }
 
 fn key(name: &str) -> Option<CodecName> {
@@ -452,7 +457,7 @@ const fn whole(relation: Relation) -> InputRole {
 /// The split tool that `tools` name: a sole plane record, else geometry.
 pub(super) fn split_tool(tools: &[Target], reach: Reach<'_>) -> Result<SplitTool, CodecError> {
     let field = match tools {
-        [plane] if plane.is_plane() => return Ok(SplitTool::Plane(Box::new(on(plane, reach)?))),
+        [plane] if plane.is_plane() => return Ok(SplitTool::plane(reach.one(plane, Field::Any)?)),
         [_] => Field::Geometry,
         _ => Field::Any,
     };

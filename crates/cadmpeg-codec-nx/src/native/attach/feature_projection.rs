@@ -1638,14 +1638,12 @@ pub(super) fn canonical_axis(
     axis: cadmpeg_ir::scalar::UnitVector3,
     angular_tolerance: f64,
 ) -> Option<Vector3> {
-    let mut axis = *axis.to_unit_length_charted().as_raw();
-    let leading = [axis.x, axis.y, axis.z]
-        .into_iter()
-        .find(|component| component.abs() > angular_tolerance)?;
-    if leading < 0.0 {
-        axis = Vector3::new(-axis.x, -axis.y, -axis.z);
-    }
-    Some(axis)
+    let (_, direction) = parallel::canonical_axis_line(
+        Point3::new(0.0, 0.0, 0.0),
+        axis.to_unit_length_charted(),
+        angular_tolerance,
+    )?;
+    Some(*direction.as_raw())
 }
 
 pub(super) fn face_two_loops(face: &Face) -> Option<[&LoopId; 2]> {
@@ -1762,13 +1760,12 @@ pub(super) fn cylindrical_face_witnesses(
         let origin = cylinder_surface.origin().get();
         let axis = cylinder_surface.frame().axis();
         let radius = cylinder_surface.radius().get();
-        let axis = canonical_axis(*axis, angular_tolerance)?;
-        let axial_offset = Vector3::new(origin.x, origin.y, origin.z).dot(axis);
-        let line_origin = Point3::new(
-            origin.x - axial_offset * axis.x,
-            origin.y - axial_offset * axis.y,
-            origin.z - axial_offset * axis.z,
-        );
+        let (line_origin, axis) = parallel::canonical_axis_line(
+            origin,
+            axis.to_unit_length_charted(),
+            angular_tolerance,
+        )?;
+        let (line_origin, axis) = (line_origin.get(), *axis.as_raw());
         let [first_loop, second_loop] = face_two_loops(face)?;
         let mut stations = [0.0; 2];
         for (ordinal, loop_id) in [first_loop, second_loop].into_iter().enumerate() {

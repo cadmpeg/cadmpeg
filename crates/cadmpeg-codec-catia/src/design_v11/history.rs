@@ -412,6 +412,8 @@ struct Charges {
     suppressed: Vec<String>,
     /// Type 32 constraints stated as `Fixed` without a confirming statement.
     fixed_constraints: Vec<String>,
+    /// Features that state two values for one native option.
+    repeated_options: Vec<String>,
 }
 
 impl Charges {
@@ -426,6 +428,11 @@ impl Charges {
                 self.boolean_tools,
                 CatiaLossCode::DesignBooleanToolUnread,
                 "Boolean feature(s) are stated without their body tool",
+            ),
+            (
+                self.repeated_options,
+                CatiaLossCode::DesignOptionRepeated,
+                "feature(s) store two values for one native option and state one of them",
             ),
             (
                 self.sets,
@@ -879,6 +886,7 @@ impl Statements<'_, '_, '_> {
                 place,
                 homes: self.homes,
             },
+            &mut self.charges.repeated_options,
         )?;
         if suppressed {
             self.charges.suppressed.push(id.as_str().to_owned());
@@ -932,10 +940,13 @@ fn feature(
     suppressed: bool,
     facts: Option<&FeatureFacts>,
     reach: Reach<'_>,
+    repeated_options: &mut Vec<String>,
 ) -> Result<Feature, CodecError> {
     let name = facts.and_then(|facts| facts.name.clone());
     if let Some(facts) = facts {
-        binding::bind(&mut stated.operation, &facts.operands, reach)?;
+        if !binding::bind(&mut stated.operation, &facts.operands, reach)? {
+            repeated_options.push(id.as_str().to_owned());
+        }
         if let Some(definition) = &facts.operands.datum {
             stated.unstated = (!definition.complete).then_some(Unstated::Members);
         }

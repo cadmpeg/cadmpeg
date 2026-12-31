@@ -211,6 +211,7 @@ pub(crate) enum CatiaLossCode {
     DesignTreeRecordsUnstated,
     DesignMemberListUnread,
     DesignBooleanToolUnread,
+    DesignOptionRepeated,
     DesignStoredResultAssumed,
     DesignStoredResultUnlinked,
     DesignFeaturesUngrouped,
@@ -690,6 +691,7 @@ impl CatiaLossCode {
             Self::DesignTreeRecordsUnstated => "design.tree-records-unstated",
             Self::DesignMemberListUnread => "design.member-list-unread",
             Self::DesignBooleanToolUnread => "design.boolean-tool-unread",
+            Self::DesignOptionRepeated => "design.option-repeated",
             Self::DesignStoredResultAssumed => "design.stored-result-assumed",
             Self::DesignStoredResultUnlinked => "design.stored-result-unlinked",
             Self::DesignFeaturesUngrouped => "design.features-ungrouped",
@@ -1034,6 +1036,7 @@ impl CatiaLossCode {
             Self::DesignTreeRecordsUnstated
             | Self::DesignMemberListUnread
             | Self::DesignBooleanToolUnread
+            | Self::DesignOptionRepeated
             | Self::DesignStoredResultUnlinked
             | Self::DesignFeaturesUngrouped
             | Self::DesignMembersUnread
@@ -1245,6 +1248,7 @@ mod tests {
                 "design.tree-records-unstated",
                 "design.member-list-unread",
                 "design.boolean-tool-unread",
+                "design.option-repeated",
                 "design.stored-result-assumed",
                 "design.stored-result-unlinked",
                 "design.features-ungrouped",

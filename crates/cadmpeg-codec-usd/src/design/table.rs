@@ -9,10 +9,12 @@
 use std::num::NonZeroI8;
 
 use cadmpeg_core::json;
-use cadmpeg_ir::design::dimension::ParameterRef;
+use cadmpeg_ir::design::dimension::{Dimension, ParameterRef};
 use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
+use cadmpeg_ir::design::ops::dressup::{Along, ValueStation};
 use cadmpeg_ir::design::parameter::ParameterDefinition;
 use cadmpeg_ir::design::units::{Unit, UnitFactor, UnitSymbol};
+use cadmpeg_ir::scalar::{Fraction, NonNegativeLength};
 use serde_json::{Map, Value};
 
 /// The applied schema of the formula of a parameter.
@@ -891,19 +893,22 @@ pub(crate) fn put_stations(
     if !variable || stations.len() != radii.len() || at(value, &points).is_some() {
         return false;
     }
-    let literal = |value: f64| json!({ "kind": "literal", "value": value });
-    let stated = stations
+    let Some(stated) = stations
         .iter()
         .zip(radii)
         .map(|(station, radius)| {
-            let place = json!({ "along": { "kind": "chain" }, "fraction": literal(*station) });
-            json!({
-                "at": { "kind": "parameter", "value": place },
-                "value": literal(*radius),
-            })
+            let station = ValueStation::at_fraction(
+                Along::Chain,
+                Dimension::Literal(Fraction::new(*station)?),
+                Some(Dimension::Literal(NonNegativeLength::new(*radius)?)),
+            );
+            serde_json::to_value(station).ok()
         })
-        .collect();
-    put(value, &points, stated)
+        .collect::<Option<Vec<_>>>()
+    else {
+        return false;
+    };
+    put(value, &points, stated.into())
 }
 
 /// The rows of `operation`, whose record is `value`.

@@ -9,7 +9,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::configuration::{FeatureStateOverride, OccurrenceOverride, Overrides};
-use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
@@ -94,7 +93,7 @@ impl<'a> Placements<'a> {
                 placement.assumed |= assumed;
                 placement.by.push(Creator {
                     feature: &feature.id,
-                    suppressed: suppressed_base(feature),
+                    suppressed: feature.is_suppressed(),
                     position,
                     copies,
                 });
@@ -198,10 +197,6 @@ fn present() -> OccurrenceOverride {
         suppressed: Some(false),
         ..OccurrenceOverride::default()
     }
-}
-
-fn suppressed_base(feature: &Feature) -> bool {
-    matches!(feature.suppressed, Some(Dimension::Literal(true)))
 }
 
 fn item_kind(settings: &NativeOptions) -> Option<&str> {
@@ -322,7 +317,7 @@ pub(in crate::design_v11) fn state(
         assumed = assumed.and_then(|total| total.checked_add(assumed_in_row));
         let mut resumes = false;
         for feature in &design.features {
-            let base = suppressed_base(feature);
+            let base = feature.is_suppressed();
             let own = configuration
                 .overrides
                 .features

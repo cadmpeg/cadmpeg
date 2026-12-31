@@ -702,7 +702,7 @@ fn surface_axis(sketch: &SketchId, context: &Context<'_>) -> Option<AxisValue> {
     let (origin, normal, u_axis) = context.stored.get(sketch)?.frame?;
     let frame = FrameValue::from_normal_and_u_axis(origin, normal, u_axis)?;
     let curves = profile_curves(sketch, context)?;
-    let mut found: Option<AxisValue> = None;
+    let mut turned = Vec::new();
     let axes = context
         .surfaces
         .iter()
@@ -728,16 +728,6 @@ fn surface_axis(sketch: &SketchId, context: &Context<'_>) -> Option<AxisValue> {
             continue;
         };
         let line = (Vector3::new(point.x, point.y, point.z), direction);
-        if found.as_ref().is_some_and(|axis| {
-            parallel::lines(
-                (point, canon_unit),
-                (axis.origin.get(), axis.direction),
-                EPS_REVOLVE_ANGLE_RAD,
-            )
-            .is_some_and(|(_, distance)| distance <= LINEAR_RESOLUTION_MM)
-        }) {
-            continue;
-        }
         if !curves
             .iter()
             .any(|curve| line_on_axis(&frame, curve, line).is_some())
@@ -745,15 +735,16 @@ fn surface_axis(sketch: &SketchId, context: &Context<'_>) -> Option<AxisValue> {
         {
             continue;
         }
-        if found.is_some() {
-            return None;
-        }
-        found = Some(AxisValue {
-            origin: canon_origin,
-            direction: canon_unit,
-        });
+        turned.push((point, canon_unit));
     }
-    found
+    let (origin, direction) = parallel::common_axis_line(
+        turned,
+        1,
+        EPS_REVOLVE_ANGLE_RAD,
+        LINEAR_RESOLUTION_MM,
+        EPS_REVOLVE_ANGLE_RAD,
+    )?;
+    Some(AxisValue { origin, direction })
 }
 
 fn profile_curves<'a>(sketch: &SketchId, context: &'a Context<'_>) -> Option<Vec<&'a PlanarCurve>> {

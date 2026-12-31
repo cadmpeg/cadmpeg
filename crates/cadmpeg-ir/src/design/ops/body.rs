@@ -465,6 +465,15 @@ impl SplitTool {
         }
     }
 
+    /// The plane tool that cuts as the plane `pick` names.
+    #[must_use]
+    pub fn plane(pick: OrderedSelection) -> Self {
+        Self::Plane(Box::new(Construction::new(
+            vec![ConstructionInput::coincident(pick)],
+            None,
+        )))
+    }
+
     /// The tools that `tools` name: the plane tool where they are one datum
     /// or origin plane alone, else tool geometry. A plane tool has no
     /// `extend`.
@@ -472,13 +481,10 @@ impl SplitTool {
     pub fn of(tools: SetSelection, extend: Option<ToolExtension>) -> Self {
         let plane = Self::sole_plane(&tools).cloned();
         match plane {
-            Some(pick) => Self::Plane(Box::new(Construction::new(
-                vec![ConstructionInput::coincident(Selection {
-                    native: tools.native,
-                    ..Selection::new(tools.at, Picks::Named(Members::one(pick)))
-                })],
-                None,
-            ))),
+            Some(pick) => Self::plane(Selection {
+                native: tools.native,
+                ..Selection::new(tools.at, Picks::Named(Members::one(pick)))
+            }),
             None => Self::Geometry { tools, extend },
         }
     }

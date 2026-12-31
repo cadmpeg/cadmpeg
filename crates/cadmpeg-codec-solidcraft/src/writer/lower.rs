@@ -12,10 +12,11 @@ use cadmpeg_ir::codec::taken_names::TakenNames;
 use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::expr_eval::boolean_parameter_value;
 use cadmpeg_ir::design::expr_eval::cache_value;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId, SketchId};
-use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
+use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
 use cadmpeg_ir::design::refs::{Evaluated, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::units::{UnitSymbol, ValueKind};
@@ -704,13 +705,9 @@ pub(super) fn lower(ir: &CadIr) -> Result<LoweredDesign, CodecError> {
         } else {
             feature
                 .suppressed_under([], |id| {
-                    match (ir.design.parameters.iter())
-                        .find(|parameter| &parameter.id == id)
-                        .and_then(|parameter| parameter.value.as_ref())
-                    {
-                        Some(ParameterValue::Boolean(value)) => Ok(Some(*value)),
-                        _ => Err(refuse("a feature has unresolved suppression")),
-                    }
+                    boolean_parameter_value(&[], id, &&ir.design)
+                        .map(Some)
+                        .ok_or_else(|| refuse("a feature has unresolved suppression"))
                 })?
                 .unwrap_or(false)
         };
@@ -783,6 +780,7 @@ mod tests {
     use cadmpeg_ir::design::feature::Driver;
     use cadmpeg_ir::design::ids::{ArrangementId, ContainerId};
     use cadmpeg_ir::design::options::NativeOption;
+    use cadmpeg_ir::design::parameter::ParameterValue;
     use cadmpeg_ir::design::refs::{Member, Position};
     use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
     use cadmpeg_ir::design::units::{Quantity, Unit};

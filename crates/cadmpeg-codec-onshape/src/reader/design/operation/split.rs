@@ -362,19 +362,20 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
                     targets,
                     context.state(source).as_deref(),
                 )?),
-                tools: if plane.is_some() {
-                    SplitTool::Plane(Box::new(
-                        picks::plane_construction(source, tool, true)?
-                            .ok_or("tool: the selected datum plane is unresolved")?,
-                    ))
-                } else {
-                    let tools = picks::selected_in(source, tool, context.state(source).as_deref())?;
-                    let extend = if source.flag("extendToCompletion")? {
-                        ToolExtension::Extended { method: None }
+                tools: {
+                    let picked =
+                        picks::selected_in(source, tool, context.state(source).as_deref())?;
+                    let extend = if plane.is_some() {
+                        if SplitTool::sole_plane(&picked).is_none() {
+                            return Err("tool: the selected datum plane is unresolved".into());
+                        }
+                        None
+                    } else if source.flag("extendToCompletion")? {
+                        Some(ToolExtension::Extended { method: None })
                     } else {
-                        ToolExtension::Off
+                        Some(ToolExtension::Off)
                     };
-                    SplitTool::of(tools, Some(extend))
+                    SplitTool::of(picked, extend)
                 },
                 method: Some(method),
                 kept: Some(kept),

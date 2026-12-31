@@ -38,14 +38,15 @@ pub(super) fn bind(
     operation: &mut FeatureOperation,
     operands: &Operands,
     reach: Reach<'_>,
-) -> Result<(), CodecError> {
+) -> Result<bool, CodecError> {
+    let mut whole = true;
     match (&operands.shape, &operands.sheet) {
-        (Some(shape), _) => shapes::bind(operation, shape, reach)?,
+        (Some(shape), _) => whole = shapes::bind(operation, shape, reach)?,
         (None, Some(kind)) => *operation = sheet_metal::state(kind, operands, reach)?,
         (None, None) => fields(operation, operands, reach)?,
     }
-    shapes::hold(operation, shapes::options(&operands.options, reach)?);
-    Ok(())
+    let (options, unique) = shapes::options(&operands.options, reach)?;
+    Ok(shapes::hold(operation, options) && unique && whole)
 }
 
 fn fields(
