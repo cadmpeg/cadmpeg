@@ -11,8 +11,9 @@ use crate::budget::{PassAllowance, WorkProfile};
 use crate::cached_values::Placement;
 use crate::context::{Eval, Work};
 use crate::owners::Owners;
-use crate::reason::UnavailableReason;
-use crate::test_support::builders::{service_context, Builder};
+use crate::reason::{CaveatCode, UnavailableReason};
+use crate::select::Selection;
+use crate::test_support::builders::{measure, service_context, Builder};
 use crate::value::Method;
 
 type Measured = (super::Outcome<[f64; 2]>, Option<(f64, Method)>);
@@ -358,6 +359,61 @@ fn placed_endpoints_are_closed_form_and_name_the_body_transform() {
     for (_, row) in cuboid_rows(&Err(unresolved)) {
         let start = row.start().unavailable().expect("an unavailable start");
         assert_eq!(start.reason(), UnavailableReason::PlacementNonSimilarity);
+    }
+}
+
+/// A helix cache states no deviation; an exact construction needs none.
+#[test]
+fn an_edge_on_a_cache_of_unstated_deviation_is_named() {
+    use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+    use cadmpeg_ir::geometry::{CurveGeometry, ProceduralCurve};
+    use cadmpeg_ir::ids::ProceduralCurveId;
+
+    for (exact, named) in [(true, false), (false, true)] {
+        let mut builder = Builder::new();
+        let start = builder.vertex([0.0, 0.0, 0.0]);
+        let end = builder.vertex([1.0, 0.0, 0.0]);
+        let line = builder.line(&start, &end);
+        let mut ir = builder.finish(BodyKind::Wire);
+        let edge = ir.geometry.edges.iter().find(|edge| edge.id == line);
+        let curve_id = edge.and_then(|edge| edge.carrier.curve().cloned()).unwrap();
+        let proc_id = ProceduralCurveId::mint("test:model:procedural_curve#p0").unwrap();
+        let definition = if exact {
+            ProceduralCurveDefinition::Exact { cache: None }
+        } else {
+            ProceduralCurveDefinition::Unknown {
+                native_kind: None,
+                record: None,
+                cache: None,
+            }
+        };
+        ir.geometry
+            .procedural_curves
+            .push(ProceduralCurve::new(proc_id.clone(), definition));
+        let cache = NurbsCurve::from_lanes(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
+            None,
+            false,
+        )
+        .unwrap();
+        let curve = ir.geometry.curves.iter_mut().find(|c| c.id == curve_id);
+        curve.unwrap().geometry = CurveGeometry::Procedural {
+            construction: proc_id,
+            cache: Some(SolvedCurveGeometry::Nurbs(cache)),
+        };
+        let report = measure(&ir, &Selection::default());
+        assert_eq!(
+            report
+                .caveats()
+                .iter()
+                .any(|caveat| caveat.code() == CaveatCode::CurveCacheDeviationUnstated),
+            named,
+            "exact {exact}: {:?}",
+            report.caveats()
+        );
     }
 }
 

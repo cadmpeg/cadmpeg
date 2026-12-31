@@ -246,6 +246,29 @@ impl<'a, 'ir> Owners<'a, 'ir> {
             .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get)
     }
 
+    /// Whether `curve` is measured on a cache that nothing bounds: its
+    /// construction is not exact and states no fit tolerance.
+    pub(crate) fn curve_cache_unbounded(&self, curve: &str) -> bool {
+        let Some(cadmpeg_ir::geometry::CurveGeometry::Procedural {
+            construction,
+            cache: Some(_),
+        }) = self.curve(curve).map(|curve| &curve.geometry)
+        else {
+            return false;
+        };
+        self.index
+            .procedural_curves(construction.as_str(), StandardIndex)
+            .is_some_and(|procedural| {
+                procedural.cache_fit_tolerance().is_none()
+                    && !matches!(
+                        procedural.definition(),
+                        cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Exact {
+                            ..
+                        }
+                    )
+            })
+    }
+
     pub(crate) fn vertex_position(&self, id: &str) -> Option<Point3> {
         let vertex = self.vertex(id)?;
         self.index

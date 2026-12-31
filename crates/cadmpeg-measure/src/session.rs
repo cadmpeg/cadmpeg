@@ -1292,6 +1292,22 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
                 "the decode transferred no geometry",
             ));
         }
+        caveats.extend(
+            edge_out
+                .iter()
+                .filter(|row| {
+                    row.curve()
+                        .as_deref()
+                        .is_some_and(|curve| self.owners.curve_cache_unbounded(curve))
+                })
+                .map(|row| {
+                    Caveat::new(
+                        CaveatCode::CurveCacheDeviationUnstated,
+                        Some(row.edge().clone()),
+                        "the curve is a cache of a construction that states no deviation",
+                    )
+                }),
+        );
         caveats.sort();
         let losses = if self.input.ir.scope().model {
             Vec::new()

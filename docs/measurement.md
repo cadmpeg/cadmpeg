@@ -187,6 +187,7 @@ Caveats annotate measured values with facts callers should inspect (same stabili
 | `orientation.unconfirmed` | unsupported | face | Face region and normal rely on declared orientation with no confirming witness. |
 | `measure.provenance-not-recorded` | undefined | document | CADIR loaded without a decode sidecar (`exactness` is `not_recorded`). |
 | `measure.geometry-not-transferred` | input | document | Decode report indicates no geometry transferred. |
+| `carrier.cache-deviation-unstated` | input | edge | An edge row is measured on the solved cache of a curve construction that is not exact and states no fit tolerance (`entity` identifies the edge). |
 
 ## Comparison causes
 

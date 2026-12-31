@@ -361,16 +361,20 @@ pub enum CaveatCode {
     MeasureProvenanceNotRecorded,
     /// The decode report states that no geometry was transferred.
     MeasureGeometryNotTransferred,
+    /// An edge is measured on the solved cache of a construction that states no
+    /// deviation from it.
+    CurveCacheDeviationUnstated,
 }
 
 impl CaveatCode {
     /// Every caveat, in declaration order.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::BoundaryRingOrder,
         Self::BoundaryPcurveOrder,
         Self::OrientationUnconfirmed,
         Self::MeasureProvenanceNotRecorded,
         Self::MeasureGeometryNotTransferred,
+        Self::CurveCacheDeviationUnstated,
     ];
 
     /// The pinned `family.detail` string.
@@ -382,6 +386,7 @@ impl CaveatCode {
             Self::OrientationUnconfirmed => "orientation.unconfirmed",
             Self::MeasureProvenanceNotRecorded => "measure.provenance-not-recorded",
             Self::MeasureGeometryNotTransferred => "measure.geometry-not-transferred",
+            Self::CurveCacheDeviationUnstated => "carrier.cache-deviation-unstated",
         }
     }
 
@@ -391,7 +396,8 @@ impl CaveatCode {
         match self {
             Self::BoundaryRingOrder
             | Self::BoundaryPcurveOrder
-            | Self::MeasureGeometryNotTransferred => Category::Input,
+            | Self::MeasureGeometryNotTransferred
+            | Self::CurveCacheDeviationUnstated => Category::Input,
             Self::OrientationUnconfirmed => Category::Unsupported,
             Self::MeasureProvenanceNotRecorded => Category::Undefined,
         }
@@ -544,6 +550,7 @@ mod tests {
             ("orientation.unconfirmed", "unsupported"),
             ("measure.provenance-not-recorded", "undefined"),
             ("measure.geometry-not-transferred", "input"),
+            ("carrier.cache-deviation-unstated", "input"),
         ];
         for (code, (text, category)) in CaveatCode::ALL.into_iter().zip(expected) {
             assert_eq!(code.code(), text);
