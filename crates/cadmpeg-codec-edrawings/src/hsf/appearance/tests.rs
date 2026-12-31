@@ -7,9 +7,10 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::Cursor;
 
 use cadmpeg_check::validate::validate_neutral;
-use cadmpeg_ir::appearance::{AppearancePrecedence, AppearanceTarget, TextureAssetId};
+use cadmpeg_ir::appearance::{AppearanceTarget, TextureAssetId};
 use cadmpeg_ir::assets::AssetContent;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::design::configuration::AppearancePrecedence;
 use cadmpeg_ir::design::configuration::ArrangementKind;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::tessellation::ColorAddressing;
@@ -30,6 +31,19 @@ fn decode_bytes(bytes: &[u8]) -> CadIr {
         .expect("decode succeeds")
         .ir()
         .clone()
+}
+
+fn texture_assets(ir: &CadIr) -> Vec<&cadmpeg_ir::assets::Asset> {
+    ir.model
+        .assets
+        .iter()
+        .filter(|a| {
+            a.name
+                .as_ref()
+                .map(cadmpeg_core::text::NonBlankString::as_str)
+                != Some("preview.jpg")
+        })
+        .collect()
 }
 
 fn assert_near(actual: f64, expected: f64) {
@@ -580,7 +594,7 @@ fn sub_segment_texture_and_material_property_override_body_with_texture() {
     s.separator().trailer_and_end();
 
     let ir = decode_bytes(&part_package(&s.into_bytes()));
-    assert_eq!(ir.model.assets.len(), 2);
+    assert_eq!(texture_assets(&ir).len(), 2);
     let face_bindings: Vec<_> = ir
         .model
         .appearance_bindings
@@ -727,7 +741,7 @@ fn empty_image_payload_reports_texture_reduced_without_failing() {
 
     let (ir, losses) = decode_with_report(&part_package(&s.into_bytes()));
     assert_eq!(ir.geometry.bodies.len(), 1);
-    assert!(ir.model.assets.is_empty());
+    assert!(texture_assets(&ir).is_empty());
     assert!(losses
         .iter()
         .any(|l| l.code == crate::loss::EdrawingsLossCode::AppearanceTextureReduced.kind()));
@@ -773,7 +787,7 @@ fn same_name_distinct_images_resolve_per_scope_and_global_conflict_reports_loss(
     s.separator().trailer_and_end();
 
     let ir = decode_bytes(&part_package(&s.into_bytes()));
-    assert_eq!(ir.model.assets.len(), 2);
+    assert_eq!(texture_assets(&ir).len(), 2);
 
     let mut s2 = Stream::new();
     s2.header(0).camera("default");
@@ -844,7 +858,7 @@ fn ambiguous_style_reference_reports_texture_reduced() {
     s.separator().trailer_and_end();
 
     let (ir, losses) = decode_with_report(&part_package(&s.into_bytes()));
-    assert!(ir.model.assets.is_empty());
+    assert!(texture_assets(&ir).is_empty());
     assert!(losses.iter().any(|l| {
         l.code == crate::loss::EdrawingsLossCode::AppearanceTextureReduced.kind()
             && l.message.contains("matched more than one segment")
@@ -992,7 +1006,7 @@ fn node_only_texture_override_binds_to_occurrence() {
     s.separator().trailer_and_end();
 
     let ir = decode_bytes(&part_package(&s.into_bytes()));
-    assert_eq!(ir.model.assets.len(), 1);
+    assert_eq!(texture_assets(&ir).len(), 1);
     let occ0 = &ir.model.occurrences[0];
     let binding = ir
         .model
@@ -1071,7 +1085,7 @@ fn inactive_config_skipped_and_colour_map_scoped_to_segment() {
 
     let ir = decode_bytes(&part_package(&s.into_bytes()));
     assert!(
-        ir.model.assets.is_empty(),
+        texture_assets(&ir).is_empty(),
         "inactive config image leaked into active model"
     );
     let body_has_red = ir.model.appearances.iter().any(|a| {
@@ -1733,7 +1747,7 @@ fn appearances_that_differ_in_one_field_stay_apart() {
                 TextureAssetId::Guid(cadmpeg_core::nonblank_const!("t")),
                 "generic_diffuse".to_owned(),
                 "UnifiedBitmapSchema".to_owned(),
-                super::build_texture_mapping(None, None, &mut BTreeMap::default()),
+                super::build_texture_mapping(None, None, &mut BTreeMap::default()).unwrap(),
             )
         }],
     );
@@ -1761,6 +1775,21 @@ fn appearances_that_differ_in_one_field_stay_apart() {
     });
     assert_eq!(ir.model.appearances.len(), 3);
     assert_eq!(ids[0], ids[3]);
+}
+
+#[test]
+fn sheared_texture_matrix_projects_area_preserving_scale_and_notes_loss() {
+    let mut notes = BTreeMap::default();
+    let sheared = [
+        2.0_f32, 0.0, 0.0, 1.0, 3.0, 0.0, 0.0, 0.0, 1.0, 0.25, -0.5, 0.0,
+    ];
+    let mapping = super::build_texture_mapping(Some(&sheared), None, &mut notes).unwrap();
+    assert_eq!(mapping.u_scale.unwrap().get(), 2.0);
+    assert_eq!(mapping.v_scale.unwrap().get(), 3.0);
+    assert_eq!(mapping.u_offset.unwrap().get(), 0.25);
+    assert_eq!(mapping.v_offset.unwrap().get(), -0.5);
+    assert!(mapping.rotation.is_none());
+    assert_eq!(notes.len(), 1);
 }
 
 fn decode_with_losses(bytes: &[u8]) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
@@ -1845,4 +1874,40 @@ fn textured_sub_segment_shell_without_uvs_still_charges_texture_reduced() {
         note.message
     );
     assert_eq!(ir.model.tessellations[0].texture_assignments().len(), 1);
+}
+
+#[test]
+fn colour_by_index_missing_or_oob_palette_reports_face_colour_reduced() {
+    for (with_map, index) in [(false, 0_u8), (true, 5_u8)] {
+        let mut s = Stream::new();
+        s.header(0).camera("default");
+        s.open("config0")
+            .open("sheet0")
+            .open("view0")
+            .open("3dmodel")
+            .open("includes");
+        s.open("instance0").open("part");
+        s.open("/include library/shared/body0");
+        if with_map {
+            s.raw(&[0x0c, 0, 1, 0, 0, 0, 255, 0, 0]);
+        }
+        s.raw(&[8, 1, index]);
+        for _ in 0..6 {
+            s.shell_placeholder().slot();
+        }
+        s.close();
+        s.include("/include library/shared/body0");
+        s.close().close().close().close().close().close().close();
+        s.separator();
+        emit_box_shells(&mut s, 0, &[]);
+        s.separator().trailer_and_end();
+
+        let (_, losses) = decode_with_losses(&part_package(&s.into_bytes()));
+        assert!(
+            losses.iter().any(|l| {
+                l.code == crate::loss::EdrawingsLossCode::AppearanceFaceColourReduced.kind()
+            }),
+            "expected AppearanceFaceColourReduced for with_map={with_map} index={index}, got: {losses:?}"
+        );
+    }
 }

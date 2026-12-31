@@ -7,8 +7,8 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId, SpatialSketchEntityId, S
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
-use cadmpeg_ir::units::FinitePoint2;
 
 use crate::design::dimensions::{
     concentric_circle_separation, counted_role_relation_at_tolerance,

@@ -210,6 +210,54 @@ pub(crate) mod protein_header {
     pub(crate) const LEN: usize = 4;
 }
 
+/// Byte offsets for the `ufrx_model_state_suffix_head` record.
+///
+/// Spec §8. Record length 10 B.
+pub(crate) mod ufrx_model_state_suffix_head {
+    /// Record length in bytes. Spec §8.
+    pub(crate) const LEN: usize = 10;
+}
+
+/// Byte offsets for the `ufrx_model_state_suffix_tail` record.
+///
+/// Spec §8. Record length 67 B.
+pub(crate) mod ufrx_model_state_suffix_tail {
+    /// Record length in bytes. Spec §8.
+    pub(crate) const LEN: usize = 67;
+}
+
+/// Byte offsets for the `ufrx_occurrence_pattern_table` record.
+///
+/// Spec §8. Record length 4 B.
+pub(crate) mod ufrx_occurrence_pattern_table {
+    /// Record length in bytes. Spec §8.
+    pub(crate) const LEN: usize = 4;
+}
+
+/// Byte offsets for the `ufrx_occurrence_pattern` record.
+///
+/// Spec §8. Record length 16 B.
+pub(crate) mod ufrx_occurrence_pattern {
+    /// Record length in bytes. Spec §8.
+    pub(crate) const LEN: usize = 16;
+}
+
+/// Byte offsets for the `ufrx_occurrence_pattern_source` record.
+///
+/// Spec §8. Record length 8 B.
+pub(crate) mod ufrx_occurrence_pattern_source {
+    /// Record length in bytes. Spec §8.
+    pub(crate) const LEN: usize = 8;
+}
+
+/// Byte offsets for the `ufrx_occurrence_pattern_copy` record.
+///
+/// Spec §8. Record length 16 B.
+pub(crate) mod ufrx_occurrence_pattern_copy {
+    /// Record length in bytes. Spec §8.
+    pub(crate) const LEN: usize = 16;
+}
+
 /// Byte offsets for the `meta_segment_pair` record.
 ///
 /// Spec §13.4. Record length 32 B.

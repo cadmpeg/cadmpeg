@@ -128,7 +128,8 @@ fn chart_edge(
         })
         .expect("edge on the chart");
     (
-        edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+        edge.param_range()
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
         edge.tolerance.map(cadmpeg_ir::scalar::PositiveLength::get),
     )
 }

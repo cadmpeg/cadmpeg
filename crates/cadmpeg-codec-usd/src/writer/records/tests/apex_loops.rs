@@ -6,7 +6,6 @@ use cadmpeg_ir::geometry::analytic::{
     CircleCurve, ConeSurface, DegenerateCurve, PlaneSurface, SphereSurface,
 };
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
@@ -16,12 +15,13 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::DirectedParameterRange;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{
     AnchoredVertexUse, Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop,
     LoopBoundary, LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 
 use super::super::{export, Exported};

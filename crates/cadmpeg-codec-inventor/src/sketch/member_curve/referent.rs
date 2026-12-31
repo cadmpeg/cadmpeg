@@ -19,8 +19,7 @@ use crate::sketch::spline::{verify_endpoint_points, EPS_SPLINE_END_ON_POLE_CM};
 use crate::sketch::{PmDcSketchEntity, PmDcSketchEntityKind, SketchInventory};
 use crate::units::MM_PER_CM;
 
-const EPS_REFERENT_IN_PLANE_CM: f64 = 1.0e-6;
-const EPS_REFERENT_CLOSED_CM: f64 = 1.0e-6;
+use crate::units::EPS_POINT_CM;
 
 /// A planar curve in centimetres of the sketch plane, in the direction of its
 /// kernel record.
@@ -162,7 +161,7 @@ fn in_plane(curve: &NurbsCurve, to_plane: Transform) -> Option<PcurveNurbs> {
         .into_iter()
         .map(|pole| {
             let local = to_plane.apply_point(pole.get())?.get();
-            (local.z.abs() <= EPS_REFERENT_IN_PLANE_CM * MM_PER_CM)
+            (local.z.abs() <= EPS_POINT_CM * MM_PER_CM)
                 .then(|| Point2::new(local.x / MM_PER_CM, local.y / MM_PER_CM))
         })
         .collect::<Option<Vec<_>>>()?;
@@ -240,7 +239,7 @@ impl MemberCurveRecord {
 
 fn ends(curve: &PcurveNurbs) -> Option<[[FiniteReal; 2]; 2]> {
     let poles = curve.control_points();
-    let at = |pole: &cadmpeg_ir::units::FinitePoint2| {
+    let at = |pole: &cadmpeg_ir::scalar::FinitePoint2| {
         let pole = pole.get();
         Some([FiniteReal::new(pole.u)?, FiniteReal::new(pole.v)?])
     };
@@ -250,7 +249,7 @@ fn ends(curve: &PcurveNurbs) -> Option<[[FiniteReal; 2]; 2]> {
 fn closed(curve: &PcurveNurbs) -> Option<PcurveNurbs> {
     let mut poles = curve.control_points();
     let [first, last] = [poles.first()?.get(), poles.last()?.get()];
-    if (first.u - last.u).hypot(first.v - last.v) > EPS_REFERENT_CLOSED_CM {
+    if (first.u - last.u).hypot(first.v - last.v) > EPS_POINT_CM {
         return None;
     }
     *poles.last_mut()? = *poles.first()?;

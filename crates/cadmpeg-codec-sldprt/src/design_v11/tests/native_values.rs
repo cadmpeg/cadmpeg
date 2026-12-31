@@ -4,6 +4,7 @@
 use super::*;
 use crate::test_support::design;
 use crate::test_support::history::with_history;
+use cadmpeg_ir::design::options::BodyForm;
 
 #[test]
 fn a_native_kind_with_values_of_its_own_is_named() {
@@ -101,10 +102,10 @@ fn a_net_blend_is_a_loft_and_names_unresolved_inputs() {
         &[("moNetBlend_c", "Boundary", 11)],
     );
     let feature = design::feature(result.ir(), "Boundary");
-    assert!(matches!(
-        feature.definition.operation,
-        FeatureOperation::Loft(_)
-    ));
+    let FeatureOperation::Loft(loft) = &feature.definition.operation else {
+        panic!("a loft");
+    };
+    assert_eq!(loft.output.body, Some(BodyForm::Sheet));
     let note = noted(
         &result.report().losses,
         SldprtLossCode::FeatureNetBlendInputsUnresolved,
@@ -114,6 +115,20 @@ fn a_net_blend_is_a_loft_and_names_unresolved_inputs() {
     assert!(note.message.contains("are dropped"), "{}", note.message);
     assert!(note.message.contains("as a loft"), "{}", note.message);
     assert!(note.message.contains("EV-58"), "{}", note.message);
+}
+
+/// `docs/formats/sldprt.md`: a solid boundary is a `Boundary` element of the history.
+#[test]
+fn a_net_blend_of_a_boundary_element_makes_a_solid() {
+    let result = decoded_history(
+        br#"<Keywords Name="Part"><Boundary Name="Boundary" id="11"/></Keywords>"#,
+        &[("moNetBlend_c", "Boundary", 11)],
+    );
+    let feature = design::feature(result.ir(), "Boundary");
+    let FeatureOperation::Loft(loft) = &feature.definition.operation else {
+        panic!("a loft");
+    };
+    assert_eq!(loft.output.body, Some(BodyForm::Solid));
 }
 
 #[test]

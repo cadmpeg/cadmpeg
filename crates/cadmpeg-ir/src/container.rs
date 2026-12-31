@@ -5,17 +5,17 @@ use cadmpeg_core::dialect::{DialectLayers, FormatIdentity};
 use cadmpeg_core::ContainerEntry;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Deserialize, Serialize, Serializer};
 
 use crate::report::loss::LossNote;
-use serde::de::Error as _;
 use std::fmt;
 
 /// Physical envelope of an inspected document.
 ///
 /// Serialize as the historical `container_kind` string. Deserialize rejects any
 /// other string.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
+#[serde(try_from = "String")]
 pub enum ContainerKind {
     /// Rhino 3DM chunk stream.
     ThreeDmChunks,
@@ -124,11 +124,10 @@ impl Serialize for ContainerKind {
     }
 }
 
-impl<'de> Deserialize<'de> for ContainerKind {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let id = String::deserialize(deserializer)?;
-        Self::parse(&id)
-            .ok_or_else(|| D::Error::custom(format!("container_kind: unknown value {id}")))
+impl TryFrom<String> for ContainerKind {
+    type Error = String;
+    fn try_from(id: String) -> Result<Self, Self::Error> {
+        Self::parse(&id).ok_or_else(|| format!("container_kind: unknown value {id}"))
     }
 }
 
@@ -151,36 +150,18 @@ pub struct ContainerSummary {
 }
 
 impl ContainerSummary {
-    /// Constructs a classified summary whose format is its primary layer's format.
+    /// Constructs a container summary from classified dialect layers or a
+    /// bare known format.
     #[must_use]
-    pub fn classified(
-        dialects: DialectLayers,
+    pub fn new(
+        identity: impl Into<FormatIdentity<DialectLayers>>,
         container_kind: ContainerKind,
         entries: Vec<ContainerEntry>,
         losses: Vec<LossNote>,
         notes: Vec<String>,
     ) -> Self {
         Self {
-            identity: FormatIdentity::classified(dialects),
-            container_kind,
-            entries,
-            losses,
-            notes,
-        }
-    }
-
-    /// Constructs a summary of a known format whose dialect inspection could
-    /// not classify, as when the part that declares the dialect was given up.
-    #[must_use]
-    pub fn unclassified(
-        format: crate::design::names::CodecId,
-        container_kind: ContainerKind,
-        entries: Vec<ContainerEntry>,
-        losses: Vec<LossNote>,
-        notes: Vec<String>,
-    ) -> Self {
-        Self {
-            identity: FormatIdentity::unclassified(format),
+            identity: identity.into(),
             container_kind,
             entries,
             losses,
@@ -235,7 +216,7 @@ mod tests {
     fn a_classified_summary_carries_its_format_once() {
         let primary = DialectMatch::admitted(cadmpeg_core::dialect_id!("rhino:archive-80"));
         let extra = DialectMatch::admitted(cadmpeg_core::dialect_id!("acis:save-format-217"));
-        let summary = ContainerSummary::classified(
+        let summary = ContainerSummary::new(
             DialectLayers::of(primary.clone())
                 .with(extra.clone())
                 .expect("the test dialect layers have distinct keys"),

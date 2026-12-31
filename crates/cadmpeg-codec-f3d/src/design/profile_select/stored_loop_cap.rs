@@ -4,11 +4,11 @@
 use super::{
     cap_regions, own_rings, profile_curve_selection_candidates,
     region_outline::boundaries_agree,
+    selection_in_group,
     transition_check::{covers, same_area},
     EntitySelectionPathResolution, ScopedExtrudeProfileResolution,
 };
 use crate::design::extrude_travel::ExtrudeTravel;
-use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::design::sketches::Sketch;
 use crate::loss::F3dLossCode;
@@ -28,12 +28,10 @@ pub(super) fn resolve(
     let Some(stream) = native_stream(&group.id) else {
         return Ok(None);
     };
-    let compact = resolution.profile_curves.iter().any(|selection| {
-        native_stream(&selection.id) == Some(stream)
-            && selection.scope_record_index == group.scope_record_index
-            && selection.group_record_index == group.record_index
-            && selection.compact_references()
-    });
+    let compact = resolution
+        .profile_curves
+        .iter()
+        .any(|selection| selection_in_group(selection, group) && selection.compact_references());
     let Some((sketch, curves)) =
         profile_curve_selection_candidates(group, stream, resolution, compact, false)
     else {
@@ -62,11 +60,10 @@ pub(super) fn resolve(
         }
         return Ok(Some((profile, losses)));
     }
-    let mut selections = resolution.profile_curves.iter().filter(|selection| {
-        native_stream(&selection.id) == Some(stream)
-            && selection.scope_record_index == group.scope_record_index
-            && selection.group_record_index == group.record_index
-    });
+    let mut selections = resolution
+        .profile_curves
+        .iter()
+        .filter(|selection| selection_in_group(selection, group));
     let Some(selection) = selections.next() else {
         return Ok(None);
     };
@@ -134,8 +131,8 @@ fn with_closed_parts(
             }
         }
         if !inside.is_empty() {
-            unsettled |=
-                !(boundaries_agree(&inside, own) || same_area(&inside, own, sketch, scoped));
+            unsettled |= !(boundaries_agree(&inside, own, scoped.entities)
+                || same_area(&inside, own, sketch, scoped));
             continue;
         }
         match covers(&regions, &part, sketch, scoped)? {
@@ -164,11 +161,10 @@ pub(super) fn resolve_stale(
     let [member] = group.members() else {
         return Ok(None);
     };
-    let mut selections = resolution.profile_curves.iter().filter(|selection| {
-        native_stream(&selection.id) == Some(stream)
-            && selection.scope_record_index == group.scope_record_index
-            && selection.group_record_index == group.record_index
-    });
+    let mut selections = resolution
+        .profile_curves
+        .iter()
+        .filter(|selection| selection_in_group(selection, group));
     let Some(selection) = selections.next() else {
         return Ok(None);
     };
@@ -230,32 +226,17 @@ pub(super) fn resolve_stale(
     if entries.next().is_some() {
         return Ok(None);
     }
-    let entities = resolution
-        .sketch_entities
-        .iter()
-        .filter(|entity| entity.sketch == sketch.id && named.contains(entity.id()))
-        .cloned()
-        .collect::<Vec<_>>();
-    let work = crate::design::geometry::ProfileGeometryWork::new();
-    let Some(initial) = crate::design::geometry::arrangement_regions_matching_member_rings(
+    let Some((initial_regions, true)) = super::region_outline::initial_boundary_regions(
         sketch,
-        &entities,
+        resolution.sketch_entities,
+        &named,
+        &stored.region,
         &rings,
-        &std::collections::HashSet::new(),
-        scoped.linear_tolerance,
-        &work,
-        scoped.ctx,
+        scoped,
     )?
     else {
         return Ok(None);
     };
-    if !initial.identity_unique
-        || initial.assumptions != ProfileNotes::NONE
-        || work.assumed() != ProfileNotes::NONE
-        || !super::region_outline::rings_are_boundaries(&stored.region, &rings, &initial.regions)
-    {
-        return Ok(None);
-    }
     let curves = named
         .into_iter()
         .map(|entity| vec![entity])
@@ -268,7 +249,11 @@ pub(super) fn resolve_stale(
     let PlanarProfileRef::SketchRegions { regions, .. } = &candidate else {
         return Ok(None);
     };
-    if !super::region_outline::boundaries_agree(&initial.regions, regions) {
+    if !super::region_outline::boundaries_agree(
+        &initial_regions,
+        regions,
+        resolution.sketch_entities,
+    ) {
         return Ok(None);
     }
     losses.push(F3dLossCode::FeatureProfileRegionIdentitiesStale);

@@ -32,6 +32,7 @@ use crate::psm::{Cluster, SpaceMap, TypeTable};
 use crate::test_support::{decode, profile_run_document, square, ProfileFrame, Slot};
 
 mod loss_reporting;
+mod name_table;
 
 const EPS_VAL: f64 = 1e-9;
 
@@ -118,6 +119,7 @@ enum NmOwner {
     Group(u32, u32),
     Feature(u32, u32, u32),
     FeatureSub(u32, u32, u32, u32),
+    ProfilePlane(u32, [u32; 8]),
 }
 
 fn nm_payload(entries: &[(u32, &str, NmOwner)]) -> Vec<u8> {
@@ -153,6 +155,12 @@ fn nm_payload(entries: &[(u32, &str, NmOwner)]) -> Vec<u8> {
                 out.extend_from_slice(&a.to_le_bytes());
                 out.extend_from_slice(&b.to_le_bytes());
                 out.extend_from_slice(&z.to_le_bytes());
+                out.push(1);
+            }
+            NmOwner::ProfilePlane(feat, words) => {
+                for word in [5, 1, feat].into_iter().chain(words) {
+                    out.extend_from_slice(&word.to_le_bytes());
+                }
                 out.push(1);
             }
         }
@@ -236,7 +244,7 @@ fn run_cluster_project(
         .product_definitions
         .push(cadmpeg_ir::products::ProductDefinition::root(
             def.clone(),
-            cadmpeg_ir::products::ExternalDocument::default(),
+            cadmpeg_ir::ExternalDocument::default(),
         ));
     let mut losses = Vec::new();
     project(&ctx, &cluster, &types, &def, &mut ir, &mut losses).unwrap();
@@ -569,7 +577,7 @@ fn authoring_units_control_neutral_literals_while_unit_is_omitted() {
     );
     let mut root = cadmpeg_ir::products::ProductDefinition::root(
         def.clone(),
-        cadmpeg_ir::products::ExternalDocument::default(),
+        cadmpeg_ir::ExternalDocument::default(),
     );
     root.units = Some(UnitSystem {
         angle: Some(UnitSymbol::Deg),
@@ -633,7 +641,7 @@ fn unread_sel<O: cadmpeg_ir::design::selection::MemberOrder>() -> Selection<O> {
 }
 
 fn feature_stub(oid: u32, operation: FeatureOperation) -> Feature {
-    cadmpeg_test_support::design::bare_feature(crate::feature_list::feature_id(oid), operation)
+    crate::test_support::feature_of(oid, operation)
 }
 
 fn run_link_scenario(
@@ -657,7 +665,7 @@ fn run_link_scenario(
         .product_definitions
         .push(cadmpeg_ir::products::ProductDefinition::root(
             def.clone(),
-            cadmpeg_ir::products::ExternalDocument::default(),
+            cadmpeg_ir::ExternalDocument::default(),
         ));
     let container_id =
         cadmpeg_ir::design::ids::ContainerId::from(cadmpeg_ir::ids::Identity::compose(
@@ -1514,8 +1522,8 @@ fn named_sketch_dimensions_link_to_parameters_and_diameter_prefers_tail() {
     };
 
     use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::scalar::FinitePoint2;
     use cadmpeg_ir::scalar::{Length, PositiveLength};
-    use cadmpeg_ir::units::FinitePoint2;
 
     let frame_xy = ProfileFrame {
         origin: [0.0, 0.0, 0.0],

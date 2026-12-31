@@ -12,7 +12,7 @@ use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeom
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use super::{solve, BlendCache, BlendInputs, ProjectedSpine, Spine, SpineDomain, SpineExtent};
-use crate::xt::emitted::evaluate::nurbs_surface_point;
+use crate::xt::emitted::evaluate::finite;
 use cadmpeg_core::CodecError;
 
 const FIT_TOLERANCE: f64 = 1.0e-6;
@@ -34,10 +34,12 @@ fn plane(normal: Vector3, u_axis: Vector3) -> SolvedSurfaceGeometry {
 }
 
 fn point(ctx: &DecodeContext<'_>, surface: &NurbsSurface, u: f64, v: f64) -> Point3 {
-    nurbs_surface_point(ctx, surface, u, v)
-        .unwrap()
-        .unwrap()
-        .get()
+    finite(cadmpeg_ir::eval::decode::nurbs_surface_point(
+        ctx, surface, u, v,
+    ))
+    .unwrap()
+    .unwrap()
+    .get()
 }
 
 fn normal(ctx: &DecodeContext<'_>, surface: &NurbsSurface, u: f64, v: f64) -> [f64; 3] {
@@ -585,4 +587,108 @@ fn a_spine_knot_beside_a_stretch_end_cuts_no_patch() {
     for pair in knots.windows(2) {
         assert!(pair[1] - pair[0] > (high - low) * 1.0e-6, "{knots:?}");
     }
+}
+
+#[test]
+fn solve_section_rejects_contact_error_above_blend_fit_tolerance() {
+    use cadmpeg_ir::geometry::analytic::{LineCurve, SphereSurface};
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+    let floor = plane(Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0));
+    let sphere = SolvedSurfaceGeometry::Sphere(
+        SphereSurface::try_new(
+            Point3::new(0.0, 0.0, -50.01),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            50.0,
+        )
+        .unwrap(),
+    );
+    let curve = CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        LineCurve::try_new(Point3::new(50.0, 0.0, 100.0), Vector3::new(0.0, 1.0, 0.0)).unwrap(),
+    ));
+    let projected = ProjectedSpine::new(&curve);
+    let spine = Spine::new(&ctx, &projected).unwrap().unwrap();
+    let solver = super::Solver {
+        ctx: &ctx,
+        radius: 100.0,
+        supports: [&floor, &sphere],
+        spine: &spine,
+        extent: [-1.0, 1.0],
+        full_period: false,
+        sections: std::collections::BTreeMap::new(),
+    };
+    let section = solver.solve_section(0.0).unwrap();
+    assert!(
+        section.is_none(),
+        "expected solve_section to reject ~0.01 mm contact residual (> 1e-6 * 100 = 1e-4 mm), got {:?}",
+        section.map(|s| s.deviation)
+    );
+}
+
+#[test]
+fn a_section_cache_that_meets_only_the_vertices_requests_another_fit() {
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let floor = plane(Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0));
+    let wall = plane(Vector3::new(0.0, 1.0, 0.0), Vector3::new(1.0, 0.0, 0.0));
+    let spine = CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        LineCurve::try_new(Point3::new(0.0, 1.0, 1.0), Vector3::new(1.0, 0.0, 0.0)).unwrap(),
+    ));
+    let vertices = [Point3::new(0.0, 1.0, 0.0), Point3::new(4.0, 0.0, 1.0)];
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    for departure in [0.0, 0.01] {
+        let boundary = [
+            vertices[0],
+            Point3::new(
+                2.0,
+                1.0 - (1.0 + departure) * half,
+                1.0 - (1.0 + departure) * half,
+            ),
+            vertices[1],
+        ];
+        let fit = solve(
+            &ctx,
+            &BlendInputs {
+                spine: &ProjectedSpine::new(&spine),
+                supports: [&floor, &wall],
+                radius: 1.0,
+                boundary: &boundary,
+                vertices: &vertices,
+                tolerance: FIT_TOLERANCE,
+            },
+            |_, fit| fit(),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(fit.holds, departure == 0.0);
+        let miss = super::vertex_miss(&ctx, &fit.cache, &ProjectedSpine::new(&spine), &boundary)
+            .unwrap()
+            .unwrap();
+        assert!((miss - departure).abs() <= FIT_TOLERANCE);
+    }
+}
+
+#[test]
+fn seed_ranges_returns_empty_for_degenerate_extent_without_dividing_by_zero() {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+    let floor = plane(Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0));
+    let wall = plane(Vector3::new(0.0, 1.0, 0.0), Vector3::new(1.0, 0.0, 0.0));
+    let curve = CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        LineCurve::try_new(Point3::new(0.0, 1.0, 1.0), Vector3::new(1.0, 0.0, 0.0)).unwrap(),
+    ));
+    let projected = ProjectedSpine::new(&curve);
+    let spine = Spine::new(&ctx, &projected).unwrap().unwrap();
+    let solver = super::Solver {
+        ctx: &ctx,
+        radius: 1.0,
+        supports: [&floor, &wall],
+        spine: &spine,
+        extent: [0.0, 0.0],
+        full_period: false,
+        sections: std::collections::BTreeMap::new(),
+    };
+    assert!(solver.seed_ranges([0.0, 0.0]).is_empty());
 }

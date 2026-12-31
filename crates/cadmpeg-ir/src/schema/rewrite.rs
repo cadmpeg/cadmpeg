@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Caller-accounted identity rewriting for typed fields.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 pub mod typed;
 
@@ -47,10 +48,19 @@ pub fn arena<'m, T: RewriteIdentities + Send>(
         return run(ctx, records, map());
     }
     let [fewest, most] = TASK_RECORDS;
-    let size = (records.len() / workers).clamp(fewest, most);
+    let size = records
+        .len()
+        .checked_div(workers)
+        .map_or(most, |per_worker| per_worker.clamp(fewest, most));
+    let task_count = records
+        .len()
+        .checked_sub(1_usize)
+        .and_then(|last| last.checked_div(size))
+        .and_then(|q| q.checked_add(1_usize))
+        .ok_or_else(|| CodecError::malformed("rewrite task count overflows"))?;
     let mut rewritten = Vec::with_capacity(records.len());
     let mut records = records.into_iter();
-    let mut tasks = Vec::with_capacity(records.len().div_ceil(size));
+    let mut tasks = Vec::with_capacity(task_count);
     while records.len() > 0 {
         tasks.push(Mutex::new(Task::Waiting(
             records.by_ref().take(size).collect(),

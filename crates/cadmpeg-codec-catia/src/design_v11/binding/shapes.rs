@@ -25,8 +25,8 @@ use cadmpeg_ir::design::ops::surface::{
 };
 use cadmpeg_ir::design::ops::swept::{
     Correspondence, CouplingMode, ExtrudeDirection, Guide, Helix, HelixLaw, HelixShape, HelixStart,
-    Loft, LoftShape, Revolve, Seam, Section, SectionForm, Spine, SpineLimits, Sweep, SweepControls,
-    SweepGuide, SweepSection,
+    Loft, LoftShape, Revolve, Seam, Section, Spine, SpineLimits, Sweep, SweepControls, SweepGuide,
+    SweepSection,
 };
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, NativeOption, NativeOptions, ProjectionDirection, SectionCondition,
@@ -233,21 +233,8 @@ fn state(
             if !elements.is_empty() {
                 *targets = Some(reach.records(elements, Field::BodyOrFace)?);
             }
-            match tools.as_slice() {
-                [] => {}
-                [plane] if plane.is_plane() => {
-                    *stated = SplitTool::Plane(Box::new(on(plane, reach)?));
-                }
-                tools => {
-                    let field = match tools {
-                        [_] => Field::Geometry,
-                        _ => Field::Any,
-                    };
-                    *stated = SplitTool::Geometry {
-                        tools: reach.records(tools, field)?,
-                        extend: None,
-                    };
-                }
+            if !tools.is_empty() {
+                *stated = split_tool(tools, reach)?;
             }
             *kept = pieces.map(|pieces| match pieces {
                 KeptPieces::Both => Kept::All { form: None },
@@ -357,20 +344,17 @@ fn build(
         } => {
             let side =
                 |target| Ok::<_, CodecError>(FaceSide::new(reach.one(target, Field::Geometry)?));
-            FeatureOperation::Fillet(Box::new(Fillet {
-                sets: vec![FilletSet::Faces {
-                    first: side(first)?,
-                    second: Box::new(side(second)?),
-                    section: FilletSection {
-                        size: parameter(radius.as_ref()).map(FilletSize::Radius),
-                        ..FilletSection::new()
-                    },
-                    spine: None,
-                    near: None,
-                    trim: None,
-                }],
-                ..Fillet::new(operations::blend_controls())
-            }))
+            FeatureOperation::Fillet(Box::new(Fillet::single_set(FilletSet::Faces {
+                first: side(first)?,
+                second: Box::new(side(second)?),
+                section: FilletSection {
+                    size: parameter(radius.as_ref()).map(FilletSize::Radius),
+                    ..FilletSection::new()
+                },
+                spine: None,
+                near: None,
+                trim: None,
+            })))
         }
         Shape::Wire(wire) => {
             FeatureOperation::Curve(Box::new(CurveFeature::new(curve(wire, reach)?)))
@@ -443,7 +427,7 @@ fn related<K: ConstructionKind>(
     Ok(construction(input(target, relation, reversed, reach)?))
 }
 
-fn input(
+pub(in crate::design_v11) fn input(
     target: &Target,
     relation: Relation,
     reversed: Option<bool>,
@@ -465,18 +449,24 @@ const fn whole(relation: Relation) -> InputRole {
     }
 }
 
+/// The split tool that `tools` name: a sole plane record, else geometry.
+pub(super) fn split_tool(tools: &[Target], reach: Reach<'_>) -> Result<SplitTool, CodecError> {
+    let field = match tools {
+        [plane] if plane.is_plane() => return Ok(SplitTool::Plane(Box::new(on(plane, reach)?))),
+        [_] => Field::Geometry,
+        _ => Field::Any,
+    };
+    Ok(SplitTool::Geometry {
+        tools: reach.records(tools, field)?,
+        extend: None,
+    })
+}
+
 pub(super) fn on<K: ConstructionKind>(
     target: &Target,
     reach: Reach<'_>,
 ) -> Result<Construction<K>, CodecError> {
     related(target, Relation::Coincident, None, reach)
-}
-
-fn on_each<K: ConstructionKind>(
-    target: Option<&Target>,
-    reach: Reach<'_>,
-) -> Result<Option<Construction<K>>, CodecError> {
-    target.map(|target| on(target, reach)).transpose()
 }
 
 pub(super) fn course(
@@ -657,9 +647,7 @@ fn loft(
                     flip: section.reversed.map(Dimension::Literal),
                     seam: seam.map(Seam::Vertex),
                     condition: condition(section, reach)?,
-                    ..Section::new(SectionForm::Profile(
-                        reach.one(&section.curve, Field::Profile)?,
-                    ))
+                    ..Section::of(reach.one(&section.curve, Field::Profile)?)
                 })
             })
             .collect::<Result<_, CodecError>>()?,
@@ -833,8 +821,8 @@ fn fit_point(point: &FitPoint, reach: Reach<'_>) -> Result<SplinePoint, CodecErr
 fn curve(wire: &Wire, reach: Reach<'_>) -> Result<CurveDefinition, CodecError> {
     Ok(match wire {
         Wire::Intersection([first, second]) => CurveDefinition::Intersection {
-            first: each(first, reach)?,
-            second: each(second, reach)?,
+            first: reach.records_or_unread(first, Field::Any)?,
+            second: reach.records_or_unread(second, Field::Any)?,
         },
         Wire::Projection {
             source,
@@ -842,8 +830,8 @@ fn curve(wire: &Wire, reach: Reach<'_>) -> Result<CurveDefinition, CodecError> {
             normal,
             along,
         } => CurveDefinition::Projection {
-            source: each(source, reach)?,
-            onto: each(onto, reach)?,
+            source: reach.records_or_unread(source, Field::Any)?,
+            onto: reach.records_or_unread(onto, Field::Any)?,
             direction: match along {
                 _ if *normal => Some(ProjectionDirection::SurfaceNormal),
                 Some(along) => heading(along, None, reach)?.map(ProjectionDirection::Along),
@@ -928,7 +916,7 @@ fn curve(wire: &Wire, reach: Reach<'_>) -> Result<CurveDefinition, CodecError> {
         Wire::Connection(ends) => {
             let end = |stated: &crate::operation::shape::Connected| {
                 Ok::<_, CodecError>(BridgeEnd {
-                    at: on_each(stated.at.as_ref(), reach)?,
+                    at: stated.at.as_ref().map(|at| on(at, reach)).transpose()?,
                     continuity: stated.contact.map(|contact| match contact {
                         Contact::Point => Continuity::G0,
                         Contact::Tangent => Continuity::G1,
@@ -955,11 +943,4 @@ fn curve(wire: &Wire, reach: Reach<'_>) -> Result<CurveDefinition, CodecError> {
             continuity: None,
         },
     })
-}
-
-fn each<O: MemberOrder>(targets: &[Target], reach: Reach<'_>) -> Result<Selection<O>, CodecError> {
-    if targets.is_empty() {
-        return Ok(selections::unread(reach.place.anchor()));
-    }
-    reach.records(targets, Field::Any)
 }

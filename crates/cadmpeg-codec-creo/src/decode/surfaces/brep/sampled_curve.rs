@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sampled intersection curves and their surface chart paths.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::{decode::DecodeContext, CodecError};
 use cadmpeg_ir::geometry::{
     pcurve::{PcurveGeometry, PcurveNurbs},
@@ -84,7 +86,14 @@ fn endpoint_derivatives(points: &[[f64; 3]], parameters: &[f64]) -> Option<[[f64
         return Some([derivative, derivative]);
     }
     let first = derivative([0, 1, 2], 0);
-    let last = derivative([count - 3, count - 2, count - 1], 1);
+    let (Some(i0), Some(i1), Some(i2)) = (
+        count.checked_sub(3),
+        count.checked_sub(2),
+        count.checked_sub(1),
+    ) else {
+        return None;
+    };
+    let last = derivative([i0, i1, i2], 1);
     let finite = |value: [f64; 3]| value.into_iter().all(f64::is_finite);
     (finite(first) && finite(last)).then_some([first, last])
 }
@@ -254,7 +263,10 @@ pub(super) fn carrier(
         });
     }
     let meets = |ends: [[f64; 3]; 2]| {
-        agrees(points[0], ends[0]) && agrees(points[points.len() - 1], ends[1])
+        points
+            .first()
+            .zip(points.last())
+            .is_some_and(|(first, last)| agrees(*first, ends[0]) && agrees(*last, ends[1]))
     };
     let (forward, reverse) = (meets(endpoints), meets([endpoints[1], endpoints[0]]));
     let reversed = match (forward, reverse) {
@@ -332,7 +344,7 @@ pub(super) fn carrier(
             };
             let Some(chart_point) =
                 cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                    cadmpeg_ir::eval::decode::curve_point_solved(ctx, &chart_solved, parameter),
+                    cadmpeg_ir::eval::decode::curve_point(ctx, &chart_solved, parameter),
                 )?)?
             else {
                 return Ok(None);

@@ -6,6 +6,8 @@
 //! §15.1 stores the density. A mass and a volume that `PartsLiteData` stores
 //! are the check of that density.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_container::property_set::frame::{PropertySetStream, Section};
@@ -18,7 +20,9 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{
     AttributeId, BodyId, MassPropertiesId, PhysicalMaterialId, ProductDefinitionId,
 };
-use cadmpeg_ir::physics::{MassProperties, PhysicalMaterial, PhysicsTarget};
+use cadmpeg_ir::physics::{
+    MassProperties, PhysicalMaterial, PhysicsTarget, KG_PER_M3_TO_KG_PER_MM3,
+};
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveReal;
@@ -53,7 +57,6 @@ const TYPE_REAL: u16 = 5;
 const UNIT_MASS: u32 = 3;
 const UNIT_VOLUME: u32 = 56;
 
-const KG_PER_M3_TO_KG_PER_MM3: f64 = 1.0e-9;
 const DENSITY_AGREEMENT: f64 = 1.0e-6;
 
 #[derive(Debug, Default)]
@@ -128,7 +131,10 @@ fn variable(bytes: &[u8], name: &str, unit: u32) -> Option<f64> {
         .filter(|(_, window)| *window == pattern)
         .filter_map(|(at, _)| {
             let zero = View::u32_le_at(bytes, at.checked_sub(8)?)?;
-            (zero == 0).then(|| View::f64_le_at(bytes, at + pattern.len()))?
+            if zero != 0 {
+                return None;
+            }
+            View::f64_le_at(bytes, at.checked_add(pattern.len())?)
         });
     let value = values.next()?;
     values.next().is_none().then_some(value)
@@ -158,12 +164,10 @@ fn property_set(
         Err(error) => return Ok(Err(error.to_string())),
     };
     let mut name: Option<String> = None;
-    let mut name_count = 0_usize;
     let mut entries: BTreeMap<u32, (&'static str, Option<AttributeValue>)> = BTreeMap::new();
     for slot in slots.iter() {
         if slot.id == NAME {
-            name_count += 1;
-            if name_count > 1 {
+            if name.is_some() {
                 return Ok(Err(
                     "the property set lists the material name more than once".into(),
                 ));
@@ -382,10 +386,10 @@ fn material(
                 _ => None,
             }),
     };
-    ctx.charge_entities(
-        u64_from_index(properties.len() + 1),
-        "project Solid Edge material",
-    )?;
+    let entity_count = u64_from_index(properties.len())
+        .checked_add(1_u64)
+        .ok_or_else(|| CodecError::Malformed("material entity count overflow".into()))?;
+    ctx.charge_entities(entity_count, "project Solid Edge material")?;
     let id = PhysicalMaterialId::compose(
         &cadmpeg_ir::identity_namespace!("solidedge", "model", "physical-material"),
         cadmpeg_ir::identity_key!("root"),

@@ -6,9 +6,10 @@ use cadmpeg_core::CodecError;
 use crate::validate::geometry_consistency::check_edge_endpoint_consistency;
 use crate::validate::identity_order::check_identity_and_order;
 use crate::validate::referential_integrity::check_typed_references;
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::brep::Topology;
+use cadmpeg_ir::document::native_view::NativeView;
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::index::ModelIndex;
-use cadmpeg_ir::native::view::NativeView;
 use cadmpeg_ir::report::check::Finding;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,8 +46,8 @@ pub(in crate::validate) fn check_with_schedule(
     let mut findings = Vec::new();
     if let Some(file_keys) = closed {
         check_identity_and_order(&index, file_keys, &mut findings)?;
-        super::check_references(ctx, &alone, &index, &mut findings)?;
         check_typed_references(ctx, &alone, &index, &mut findings)?;
+        super::composite::check(&alone, &mut findings);
     }
     match rules {
         NestRules::Admission => {
@@ -82,8 +83,8 @@ mod tests {
         let ir = cadmpeg_ir::document::CadIr::empty();
         let error = super::check(
             &ctx,
-            cadmpeg_ir::native::view::NativeView::new(&ir, None),
-            cadmpeg_ir::document::Topology::default(),
+            cadmpeg_ir::document::native_view::NativeView::new(&ir, None),
+            cadmpeg_ir::brep::Topology::default(),
             Some(&std::collections::BTreeSet::new()),
             super::NestRules::All { caches: true },
         )
@@ -93,19 +94,19 @@ mod tests {
 
     #[test]
     fn a_nest_reads_the_file_keys_of_the_document_that_holds_it() {
-        let topology = cadmpeg_ir::document::Topology {
+        let topology = cadmpeg_ir::brep::Topology {
             bodies: vec![cadmpeg_ir::topology::Body::new(
                 "f3d:member.f3d@brep:entity#1".try_into().unwrap(),
                 cadmpeg_ir::topology::BodyKind::Solid,
             )],
-            ..cadmpeg_ir::document::Topology::default()
+            ..cadmpeg_ir::brep::Topology::default()
         };
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         let ir = cadmpeg_ir::document::CadIr::empty();
         let unqualified = |file_keys: &std::collections::BTreeSet<&str>| {
             super::check(
                 &ctx,
-                cadmpeg_ir::native::view::NativeView::new(&ir, None),
+                cadmpeg_ir::document::native_view::NativeView::new(&ir, None),
                 topology.clone(),
                 Some(file_keys),
                 super::NestRules::All { caches: true },

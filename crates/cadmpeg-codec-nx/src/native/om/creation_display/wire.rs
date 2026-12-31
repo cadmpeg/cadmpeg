@@ -3,11 +3,14 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use super::{
-    Deserialize, IndexRow, LinkedRow, RmCreationDisplayDataEncoding, RmCreationDisplayDataRelation,
-    Serialize, TargetRow, CLASS_NAME,
+use super::super::column_row::wire::{
+    build_index_row, build_linked_row, build_target_row, IndexRowQuad, LinkedRowEncodingWire,
+    TargetRowEncodingWire,
 };
-use crate::om::compact::{atom, row_indices};
+use super::{
+    Deserialize, RmCreationDisplayDataEncoding, RmCreationDisplayDataRelation, Serialize,
+    CLASS_NAME,
+};
 
 #[derive(Serialize, cadmpeg_derive::DeserializeTagged)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -19,24 +22,12 @@ enum RmCreationDisplayDataEncodingWire {
         index_source_offsets: [u64; 4],
     },
     Linked {
-        discriminator: crate::om::discriminators::LinkedIndexDiscriminator,
-        target_index: u32,
-        raw_target_index: NativeBytes<Vec<u8>>,
-        target_index_source_offset: u64,
-        indices: [u32; 3],
-        raw_indices: [NativeBytes<Vec<u8>>; 3],
-        index_source_offsets: [u64; 3],
-        flag: crate::om::discriminators::LinkedIndexFlag,
-        mode: crate::om::discriminators::IndexRowMode,
+        #[serde(flatten)]
+        fields: LinkedRowEncodingWire<NativeBytes<Vec<u8>>>,
     },
     Target {
-        target_index: u32,
-        raw_target_index: NativeBytes<Vec<u8>>,
-        target_index_source_offset: u64,
-        indices: [u32; 3],
-        raw_indices: [NativeBytes<Vec<u8>>; 3],
-        index_source_offsets: [u64; 3],
-        mode: crate::om::discriminators::IndexRowMode,
+        #[serde(flatten)]
+        fields: TargetRowEncodingWire<NativeBytes<Vec<u8>>>,
     },
 }
 
@@ -81,18 +72,24 @@ impl From<RmCreationDisplayDataRelation> for RmCreationDisplayDataRelationWire {
         let source_offset = value.encoding.offset();
         let (first_index, raw_first_index, first_index_source_offset, encoding, target_object_id) =
             match value.encoding {
-                RmCreationDisplayDataEncoding::Index(row) => (
-                    Some(row.first_index().atom.value()),
-                    Some(row.first_index().atom.raw().to_vec()),
-                    Some(row.first_index().offset),
-                    RmCreationDisplayDataEncodingWire::Index {
-                        indices: row.indices().map(|index| index.atom.value()),
-                        raw_indices: row.indices().map(|index| index.atom.raw().to_vec().into()),
-                        index_source_offsets: row.indices().map(|index| index.offset),
-                        flag: u8::from(row.flag()),
-                    },
-                    None,
-                ),
+                RmCreationDisplayDataEncoding::Index(row) => {
+                    let (indices, raw_indices, index_source_offsets) =
+                        super::super::column_row::wire::index_columns(&row.indices(), |atom| {
+                            atom.raw().to_vec().into()
+                        });
+                    (
+                        Some(row.first_index().atom.value()),
+                        Some(row.first_index().atom.raw().to_vec()),
+                        Some(row.first_index().offset),
+                        RmCreationDisplayDataEncodingWire::Index {
+                            indices,
+                            raw_indices,
+                            index_source_offsets,
+                            flag: u8::from(row.flag()),
+                        },
+                        None,
+                    )
+                }
                 RmCreationDisplayDataEncoding::Linked {
                     row,
                     target_object_id,
@@ -101,15 +98,7 @@ impl From<RmCreationDisplayDataRelation> for RmCreationDisplayDataRelationWire {
                     Some(row.first_index().atom.raw().to_vec()),
                     Some(row.first_index().offset),
                     RmCreationDisplayDataEncodingWire::Linked {
-                        discriminator: row.discriminator(),
-                        target_index: row.target_index().atom.value(),
-                        raw_target_index: row.target_index().atom.raw().to_vec().into(),
-                        target_index_source_offset: row.target_index().offset,
-                        indices: row.indices().map(|index| index.atom.value()),
-                        raw_indices: row.indices().map(|index| index.atom.raw().to_vec().into()),
-                        index_source_offsets: row.indices().map(|index| index.offset),
-                        flag: row.flag(),
-                        mode: row.mode(),
+                        fields: LinkedRowEncodingWire::from_owned(&row),
                     },
                     target_object_id,
                 ),
@@ -121,13 +110,7 @@ impl From<RmCreationDisplayDataRelation> for RmCreationDisplayDataRelationWire {
                     None,
                     None,
                     RmCreationDisplayDataEncodingWire::Target {
-                        target_index: row.target_index().atom.value(),
-                        raw_target_index: row.target_index().atom.raw().to_vec().into(),
-                        target_index_source_offset: row.target_index().offset,
-                        indices: row.indices().map(|index| index.atom.value()),
-                        raw_indices: row.indices().map(|index| index.atom.raw().to_vec().into()),
-                        index_source_offsets: row.indices().map(|index| index.offset),
-                        mode: row.mode(),
+                        fields: TargetRowEncodingWire::from_owned(&row),
                     },
                     target_object_id,
                 ),
@@ -173,102 +156,59 @@ impl TryFrom<RmCreationDisplayDataRelationWire> for RmCreationDisplayDataRelatio
                 Some(first_index_source_offset),
                 None,
             ) => {
-                let [a, b, c, d] = row_indices(&indices, &raw_indices);
-                let indices = [a?.into(), b?.into(), c?.into(), d?.into()];
-                let first = atom(first_index, &raw_first_index, "first_index/raw_first_index")?;
-                let flag = crate::om::discriminators::LinkedIndexFlag::try_from(flag)
-                    .map_err(|_| "flag: must be 3 or 7")?;
-                let row = IndexRow::<(), u64>::new(first, flag, indices, wire.source_offset)
-                    .ok_or("source_offset: row extent overflows")?;
-                if row.first_index().offset != first_index_source_offset {
-                    return Err("first_index_source_offset differs from row layout".into());
-                }
-                if row.indices().map(|index| index.offset) != index_source_offsets {
-                    return Err("index_source_offsets differ from row layout".into());
-                }
+                let row = build_index_row(
+                    (first_index, &raw_first_index, first_index_source_offset),
+                    flag,
+                    IndexRowQuad {
+                        indices: &indices,
+                        raw: &raw_indices,
+                        offsets: index_source_offsets,
+                    },
+                    [(), (), (), ()],
+                    wire.source_offset,
+                )?;
                 RmCreationDisplayDataEncoding::Index(row)
             }
             (
-                RmCreationDisplayDataEncodingWire::Linked {
-                    indices,
-                    raw_indices,
-                    index_source_offsets,
-                    flag,
-                    target_index,
-                    raw_target_index,
-                    target_index_source_offset,
-                    mode,
-                    discriminator,
-                },
+                RmCreationDisplayDataEncodingWire::Linked { fields },
                 Some(first_index),
                 Some(raw_first_index),
                 Some(first_index_source_offset),
                 target_object_id,
             ) => {
-                let [a, b, c] = row_indices(&indices, &raw_indices);
-                let indices = [a?.into(), b?.into(), c?.into()];
-                let first = atom(first_index, &raw_first_index, "first_index/raw_first_index")?;
-                let target = atom(
-                    target_index,
-                    &raw_target_index,
-                    "target_index/raw_target_index",
-                )?
-                .into();
-                let row = LinkedRow::<(), u64>::new(
-                    first,
-                    discriminator,
-                    target,
-                    indices,
-                    flag,
-                    mode,
+                let row = build_linked_row(
+                    (
+                        first_index,
+                        &raw_first_index,
+                        "first_index/raw_first_index",
+                        first_index_source_offset,
+                    ),
+                    fields.discriminator,
+                    fields.flag,
+                    (&fields.target, fields.mode),
+                    ((), [(), (), ()]),
                     wire.source_offset,
-                )
-                .ok_or("source_offset: row extent overflows")?;
-                if row.first_index().offset != first_index_source_offset {
-                    return Err("first_index_source_offset differs from row layout".into());
-                }
-                if row.target_index().offset != target_index_source_offset {
-                    return Err("target_index_source_offset differs from row layout".into());
-                }
-                if row.indices().map(|index| index.offset) != index_source_offsets {
-                    return Err("index_source_offsets differ from row layout".into());
-                }
+                    "source_offset",
+                )?;
                 RmCreationDisplayDataEncoding::Linked {
                     row,
                     target_object_id,
                 }
             }
             (
-                RmCreationDisplayDataEncodingWire::Target {
-                    indices,
-                    raw_indices,
-                    index_source_offsets,
-                    target_index,
-                    raw_target_index,
-                    target_index_source_offset,
-                    mode,
-                },
+                RmCreationDisplayDataEncodingWire::Target { fields },
                 None,
                 None,
                 None,
                 target_object_id,
             ) => {
-                let [a, b, c] = row_indices(&indices, &raw_indices);
-                let indices = [a?.into(), b?.into(), c?.into()];
-                let target = atom(
-                    target_index,
-                    &raw_target_index,
-                    "target_index/raw_target_index",
-                )?
-                .into();
-                let row = TargetRow::<(), u64>::new(target, indices, mode, wire.source_offset)
-                    .ok_or("source_offset: row extent overflows")?;
-                if row.target_index().offset != target_index_source_offset {
-                    return Err("target_index_source_offset differs from row layout".into());
-                }
-                if row.indices().map(|index| index.offset) != index_source_offsets {
-                    return Err("index_source_offsets differ from row layout".into());
-                }
+                let row = build_target_row(
+                    &fields.target,
+                    fields.mode,
+                    ((), [(), (), ()]),
+                    wire.source_offset,
+                    "source_offset",
+                )?;
                 RmCreationDisplayDataEncoding::Target {
                     row,
                     target_object_id,

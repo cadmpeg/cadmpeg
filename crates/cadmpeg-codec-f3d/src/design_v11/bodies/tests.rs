@@ -288,6 +288,7 @@ fn scale_document_with(
                 factors,
                 matrix_offset: None,
                 assumed_layout,
+                assumed_beside_plain_group: assumed_layout,
             });
         }
     });

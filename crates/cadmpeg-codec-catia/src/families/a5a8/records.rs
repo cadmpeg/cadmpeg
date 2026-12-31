@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::knot_lane::A8KnotLane;
 use crate::families::knot_lane::{surface_limits_resolve, KnotLane, SplineAxis};
 use crate::families::object_frames::{is_child_run, object_stream_frames, ObjectFrame};
 use crate::math::distance;
-use crate::wire::bytes::{compact_int, f64_le, f64_point, read_f64_array};
+use crate::wire::bytes::{compact_int, f64_le, read_f64_array};
 #[cfg(test)]
 use crate::wire::records::consolidated_records;
 use crate::wire::records::{
@@ -12,15 +14,15 @@ use crate::wire::records::{
     LogicalExtents, SourceExtent,
 };
 use crate::wire::tokens::object_ref;
-use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::blends::{RollingBallJetDerivative, RollingBallJetSite};
 use cadmpeg_ir::geometry::nurbs::NurbsError;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector, FiniteVector3, UnitVector3};
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector, FiniteVector3, UnitVector3};
 
 const EPS_GUIDE_DIRECTION_UNIT: f64 = 1.0e-9;
 const EPS_ROLLING_BALL: f64 = 1.0e-9;
@@ -114,7 +116,7 @@ fn surface_tail(data: &[u8], at: usize, end: usize, owner: TailOwner) -> Option<
         _ => return None,
     };
     let flags: [u8; 3] = tail
-        .get(layout::FLAGS + extra..layout::CONTINUATION + extra)?
+        .get(layout::FLAGS.checked_add(extra)?..layout::CONTINUATION.checked_add(extra)?)?
         .try_into()
         .ok()?;
     if !matches!(flags, [0x01, 0x01, 0x01] | [0x05, 0x05, 0x01]) {
@@ -153,12 +155,12 @@ fn surface_tail(data: &[u8], at: usize, end: usize, owner: TailOwner) -> Option<
     {
         return None;
     }
-    let continuation_start = layout::CONTINUATION + extra;
-    let continuation_end = continuation_start + continuation_bytes;
+    let continuation_start = layout::CONTINUATION.checked_add(extra)?;
+    let continuation_end = continuation_start.checked_add(continuation_bytes)?;
     let bytes = tail.get(continuation_start..continuation_end)?;
     let mut continuation = Vec::new();
     for index in 0..continuation_bytes / 8 {
-        let value = f64_le(bytes, index * 8)?.get();
+        let value = f64_le(bytes, index.checked_mul(8_usize)?)?.get();
         if tail_len == 133 && value != 0.0 {
             return None;
         }
@@ -216,12 +218,12 @@ fn fixed_surface_suffix(length: usize, flags: [u8; 3], suffix: &[u8], owned: boo
 }
 
 fn surface_suffix(bytes: &[u8]) -> Option<([ExtrapolationDescriptor; 2], usize)> {
-    let mut at = 0;
+    let mut at = 0_usize;
     let mut descriptors = [(0, None); 2];
     for descriptor in &mut descriptors {
         let control = compact_int(bytes, &mut at)?;
         let present = View::over_retained(bytes.get(at..)?).u8()?;
-        at += 1;
+        at = at.checked_add(1_usize)?;
         let extra = match present {
             0x00 => None,
             0x01 => Some(compact_int(bytes, &mut at)?),
@@ -393,6 +395,7 @@ pub(in crate::families) struct A5FreeformCurve {
     pub(in crate::families) sites: Vec<A5FreeformJet>,
     pub(in crate::families) chart_v_end: f64,
     pub(in crate::families) extended_v_end: Option<f64>,
+    pub(in crate::families) has_scalar_map: bool,
     construction_rail_shift_mm: f64,
     pub(in crate::families) tail_flag_inferred: bool,
 }
@@ -420,20 +423,40 @@ impl A5FreeformCurve {
 pub(in crate::families) fn rolling_jet(
     sites: &[A5FreeformJet],
 ) -> Option<ProceduralSurfaceDefinition> {
-    let stations = sites
-        .iter()
-        .map(
-            |sample| cadmpeg_ir::geometry::blends::RollingBallJetStation {
-                knot: sample.knot,
-                multiplicity: A5FreeformCurve::DEGREE + 1,
-                site: rolling_ball_jet_site(
-                    &sample.site,
-                    sample.first_derivatives,
-                    sample.second_derivatives,
-                ),
-            },
+    build_rolling_ball_jet(sites.iter().map(|sample| {
+        (
+            sample.knot,
+            A5FreeformCurve::DEGREE + 1,
+            &sample.site,
+            sample.first_derivatives,
+            sample.second_derivatives,
         )
+    }))
+}
+
+fn build_rolling_ball_jet<'a>(
+    sites: impl Iterator<
+        Item = (
+            FiniteReal,
+            u32,
+            &'a RollingBallSite,
+            [FiniteReal; 10],
+            [FiniteReal; 10],
+        ),
+    >,
+) -> Option<ProceduralSurfaceDefinition> {
+    let stations: Vec<_> = sites
+        .map(|(knot, multiplicity, site, first, second)| {
+            cadmpeg_ir::geometry::blends::RollingBallJetStation {
+                knot,
+                multiplicity,
+                site: rolling_ball_jet_site(site, first, second),
+            }
+        })
         .collect();
+    if stations.is_empty() {
+        return None;
+    }
     cadmpeg_ir::geometry::blends::RollingBallJetStations::from_parts(
         A5FreeformCurve::DEGREE,
         stations,
@@ -464,7 +487,9 @@ pub(in crate::families) fn rolling_ball_limit_curve(
     second_limit: bool,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Option<NurbsCurve> {
-    let offset = usize::from(second_limit) * 3;
+    let offset = usize::from(second_limit).checked_mul(3_usize)?;
+    let offset_1 = offset.checked_add(1_usize)?;
+    let offset_2 = offset.checked_add(2_usize)?;
     let mut positions = Vec::new();
     let mut first = Vec::new();
     let mut second = Vec::new();
@@ -477,9 +502,9 @@ pub(in crate::families) fn rolling_ball_limit_curve(
         };
         positions.push(limit.get().into());
         let values = FiniteReal::raw_array(sample.first_derivatives);
-        first.push([values[offset], values[offset + 1], values[offset + 2]]);
+        first.push([values[offset], values[offset_1], values[offset_2]]);
         let values = FiniteReal::raw_array(sample.second_derivatives);
-        second.push([values[offset], values[offset + 1], values[offset + 2]]);
+        second.push([values[offset], values[offset_1], values[offset_2]]);
     }
     let knots = jet.knots();
     let Some((knots, control_points)) = crate::nurbs::quintic_jet_bspline(
@@ -667,10 +692,10 @@ pub(in crate::families) fn a8_guide_and_limits(
     if payload.first() != Some(&0x80) {
         return None;
     }
-    let mut at = 1;
+    let mut at = 1_usize;
     let count = compact_int(payload, &mut at)?;
     let degree = compact_int(payload, &mut at)?;
-    at += 2;
+    at = at.checked_add(2_usize)?;
     if compact_int(payload, &mut at)? != count
         || !(2..=4096).contains(&count)
         || degree != A5GuideCurve::DEGREE
@@ -680,22 +705,20 @@ pub(in crate::families) fn a8_guide_and_limits(
     compact_int(payload, &mut at)?;
     let mut knots = Vec::new();
     for _ in 0..count {
-        let knot = f64_le(payload, at)?;
-        if knots
-            .last()
-            .is_some_and(|last: &FiniteReal| knot.get() <= last.get())
-        {
-            return None;
-        }
-        knots.push(knot);
-        at += 8;
+        knots.push(f64_le(payload, at)?);
+        at = at.checked_add(8_usize)?;
     }
-    for index in 0..count {
-        let multiplicity = compact_int(payload, &mut at)?;
-        let end = index == 0 || index + 1 == count;
-        if !(end && multiplicity == 6 || !end && matches!(multiplicity, 1 | 3)) {
-            return None;
-        }
+    let mut multiplicities = Vec::new();
+    for _ in 0..count {
+        multiplicities.push(compact_int(payload, &mut at)?);
+    }
+    if !crate::nurbs::is_quintic_jet(
+        knots.iter().map(|knot| knot.get()),
+        &multiplicities,
+        false,
+        &[1, 3],
+    ) {
+        return None;
     }
     let mut view = View::over_retained(payload.get(at..)?);
     guide_from_blocks(&mut view, pos, object_id, &knots, false)
@@ -728,26 +751,13 @@ fn guide_from_blocks(
     let second = read_block(view)?;
     let limits = GuideLimits::from_tail(view)?;
     for index in 0..count {
-        let value = positions[index];
-        let direction = [
-            value[3].get() - value[0].get(),
-            value[4].get() - value[1].get(),
-            value[5].get() - value[2].get(),
-        ];
-        let length = (direction[0].powi(2) + direction[1].powi(2) + direction[2].powi(2)).sqrt();
-        if !length.is_finite()
-            || length == 0.0
-            || (unit && (length - 1.0).abs() >= EPS_GUIDE_DIRECTION_UNIT)
-        {
-            return None;
-        }
-        sites.push(GuideCurveSite {
-            knot: knots[index],
-            first_derivative: first[index].into(),
-            second_derivative: second[index].into(),
-            point: [value[0], value[1], value[2]].into(),
-            reference_point: [value[3], value[4], value[5]].into(),
-        });
+        sites.push(guide_curve_site(
+            knots[index],
+            positions[index],
+            first[index],
+            second[index],
+            unit,
+        )?);
     }
     Some((
         A5GuideCurve {
@@ -786,6 +796,34 @@ pub(in crate::families) fn a39_guide_and_limits(
     parse_u32_guide_curve(&payload, record.byte_offset(), record.header_token(), false)
 }
 
+fn guide_curve_site(
+    knot: FiniteReal,
+    value: [FiniteReal; 6],
+    first_derivative: [FiniteReal; 6],
+    second_derivative: [FiniteReal; 6],
+    unit: bool,
+) -> Option<GuideCurveSite> {
+    let direction = [
+        value[3].get() - value[0].get(),
+        value[4].get() - value[1].get(),
+        value[5].get() - value[2].get(),
+    ];
+    let length = (direction[0].powi(2) + direction[1].powi(2) + direction[2].powi(2)).sqrt();
+    if !length.is_finite()
+        || length == 0.0
+        || (unit && (length - 1.0).abs() >= EPS_GUIDE_DIRECTION_UNIT)
+    {
+        return None;
+    }
+    Some(GuideCurveSite {
+        knot,
+        first_derivative: first_derivative.into(),
+        second_derivative: second_derivative.into(),
+        point: [value[0], value[1], value[2]].into(),
+        reference_point: [value[3], value[4], value[5]].into(),
+    })
+}
+
 fn parse_a5_guide_curve(data: &[u8], frame: ConsolidatedFrame, unit: bool) -> Option<A5GuideCurve> {
     let mut at = frame.payload;
     let count = compact_int(data, &mut at).and_then(|value| usize::try_from(value).ok())?;
@@ -814,7 +852,7 @@ fn parse_a5_guide_curve(data: &[u8], frame: ConsolidatedFrame, unit: bool) -> Op
         return None;
     }
     let knot_start = at;
-    let first_block = at.checked_add(count * 8)?;
+    let first_block = at.checked_add(count.checked_mul(8_usize)?)?;
     let second_block = first_block.checked_add(block_bytes)?;
     let third_block = second_block.checked_add(block_bytes)?;
     if third_block
@@ -827,7 +865,7 @@ fn parse_a5_guide_curve(data: &[u8], frame: ConsolidatedFrame, unit: bool) -> Op
 
     let mut previous = None;
     for index in 0..count {
-        let knot = f64_le(data, knot_start + index * 8)?;
+        let knot = f64_le(data, knot_start.checked_add(index.checked_mul(8_usize)?)?)?;
         if previous.is_some_and(|value| value >= knot.get()) {
             return None;
         }
@@ -836,34 +874,22 @@ fn parse_a5_guide_curve(data: &[u8], frame: ConsolidatedFrame, unit: bool) -> Op
     let mut sites = Vec::new();
 
     for index in 0..count {
-        let offset = index * 48;
+        let offset = index.checked_mul(48_usize)?;
         let (Some(value), Some(first_derivative), Some(second_derivative), Some(knot)) = (
-            read_f64_array::<6>(data, first_block + offset),
-            read_f64_array::<6>(data, second_block + offset),
-            read_f64_array::<6>(data, third_block + offset),
-            f64_le(data, knot_start + index * 8),
+            read_f64_array::<6>(data, first_block.checked_add(offset)?),
+            read_f64_array::<6>(data, second_block.checked_add(offset)?),
+            read_f64_array::<6>(data, third_block.checked_add(offset)?),
+            f64_le(data, knot_start.checked_add(index.checked_mul(8_usize)?)?),
         ) else {
             return None;
         };
-        let direction = [
-            value[3].get() - value[0].get(),
-            value[4].get() - value[1].get(),
-            value[5].get() - value[2].get(),
-        ];
-        let length = (direction[0].powi(2) + direction[1].powi(2) + direction[2].powi(2)).sqrt();
-        if !length.is_finite()
-            || length == 0.0
-            || (unit && (length - 1.0).abs() >= EPS_GUIDE_DIRECTION_UNIT)
-        {
-            return None;
-        }
-        sites.push(GuideCurveSite {
+        sites.push(guide_curve_site(
             knot,
-            first_derivative: first_derivative.into(),
-            second_derivative: second_derivative.into(),
-            point: [value[0], value[1], value[2]].into(),
-            reference_point: [value[3], value[4], value[5]].into(),
-        });
+            value,
+            first_derivative,
+            second_derivative,
+            unit,
+        )?);
     }
     Some(A5GuideCurve {
         pos: frame.pos,
@@ -915,28 +941,15 @@ impl A8FreeformCurve {
 pub(in crate::families) fn rolling_ball_jet_definition(
     jet: &A8FreeformCurve,
 ) -> Option<ProceduralSurfaceDefinition> {
-    if jet.sites.is_empty() {
-        return None;
-    }
-    let mut stations = Vec::new();
-
-    stations.extend(jet.sites.iter().map(|sample| {
-        cadmpeg_ir::geometry::blends::RollingBallJetStation {
-            knot: sample.knot,
-            multiplicity: sample.multiplicity,
-            site: rolling_ball_jet_site(
-                &sample.site,
-                sample.first_derivatives,
-                sample.second_derivatives,
-            ),
-        }
-    }));
-    cadmpeg_ir::geometry::blends::RollingBallJetStations::from_parts(
-        A8FreeformCurve::DEGREE,
-        stations,
-    )
-    .ok()
-    .map(ProceduralSurfaceDefinition::RollingBallJet)
+    build_rolling_ball_jet(jet.sites.iter().map(|sample| {
+        (
+            sample.knot,
+            sample.multiplicity,
+            &sample.site,
+            sample.first_derivatives,
+            sample.second_derivatives,
+        )
+    }))
 }
 
 /// The admitted neutral jet site of one decoded rolling-ball site and its two
@@ -983,24 +996,27 @@ fn parse_a8_curve(data: &[u8], frame: &ObjectFrame) -> Option<A8FreeformCurve> {
     let wide = compact.is_none();
     let lanes = compact.or_else(|| A8JetLanes::read(data, frame, true))?;
     let count = lanes.knots.len();
-    let block_bytes = count * 80;
+    let block_bytes = count.checked_mul(80_usize)?;
     let mut sites = Vec::new();
-    let mut chord_angles = 0;
+    let mut chord_angles = 0_usize;
     for (index, (knot, multiplicity)) in lanes.knots.into_iter().enumerate() {
-        let at = lanes.blocks + index * 80;
+        let at = lanes.blocks.checked_add(index.checked_mul(80_usize)?)?;
         let positions = read_f64_array::<10>(data, at)?;
         let site = if let Some(site) = rolling_ball_site(positions, [EPS_ROLLING_BALL; 2]) {
             site
         } else {
-            chord_angles += 1;
-            collapsed_station(positions)?
+            chord_angles = chord_angles.checked_add(1_usize)?;
+            collapsed_station(positions, [EPS_ROLLING_BALL; 2])?
         };
         sites.push(A8FreeformJet {
             knot,
             multiplicity,
             site,
-            first_derivatives: read_f64_array::<10>(data, at + block_bytes)?,
-            second_derivatives: read_f64_array::<10>(data, at + 2 * block_bytes)?,
+            first_derivatives: read_f64_array::<10>(data, at.checked_add(block_bytes)?)?,
+            second_derivatives: read_f64_array::<10>(
+                data,
+                at.checked_add(block_bytes.checked_mul(2_usize)?)?,
+            )?,
         });
     }
     Some(A8FreeformCurve {
@@ -1051,7 +1067,7 @@ impl A8JetLanes {
         let (multiplicity_bytes, tail_bytes) = if wide { (4, 63) } else { (1, 59) };
         let block_bytes = count.checked_mul(80)?.checked_mul(3)?;
         let known_bytes = count
-            .checked_mul(8 + multiplicity_bytes)?
+            .checked_mul(8_usize.checked_add(multiplicity_bytes)?)?
             .checked_add(block_bytes)?
             .checked_add(tail_bytes)?;
         if at.checked_add(known_bytes)? > frame.end {
@@ -1059,37 +1075,42 @@ impl A8JetLanes {
         }
         let mut distinct = Vec::new();
         for _ in 0..count {
-            let knot = f64_le(data, at)?;
-            if distinct.last().is_some_and(|previous| knot <= *previous) {
-                return None;
-            }
-            distinct.push(knot);
-            at += 8;
+            distinct.push(f64_le(data, at)?);
+            at = at.checked_add(8_usize)?;
         }
-        let mut knots = Vec::new();
-        for (index, knot) in distinct.into_iter().enumerate() {
-            let multiplicity = integer(&mut at)?;
-            let admitted = if index == 0 || index + 1 == count {
-                multiplicity == A8FreeformCurve::DEGREE + 1
-            } else {
-                matches!(multiplicity, 1 | 3)
-            };
-            admitted.then_some(())?;
-            knots.push((knot, multiplicity));
+        let mut multiplicities = Vec::new();
+        for _ in 0..count {
+            multiplicities.push(integer(&mut at)?);
         }
+        crate::nurbs::is_quintic_jet(
+            distinct.iter().map(|knot| knot.get()),
+            &multiplicities,
+            false,
+            &[1, 3],
+        )
+        .then_some(())?;
+        let knots = distinct.into_iter().zip(multiplicities).collect();
         (at.checked_add(block_bytes)?.checked_add(tail_bytes)? == frame.end)
             .then_some(Self { knots, blocks: at })
     }
 }
 
-fn collapsed_station(mut values: [FiniteReal; 10]) -> Option<RollingBallSite> {
-    let point =
-        |at: usize| FinitePoint3::from_coordinates(values[at], values[at + 1], values[at + 2]);
-    let [first, second, center] = [0, 3, 6].map(point);
+pub(in crate::families) fn collapsed_station(
+    mut values: [FiniteReal; 10],
+    tolerances: [f64; 2],
+) -> Option<RollingBallSite> {
+    let point = |at: usize| -> Option<FinitePoint3> {
+        Some(FinitePoint3::from_coordinates(
+            values[at],
+            values[at.checked_add(1_usize)?],
+            values[at.checked_add(2_usize)?],
+        ))
+    };
+    let [first, second, center] = [point(0)?, point(3)?, point(6)?];
     let chord = distance(first.get(), second.get());
     (values[9].get() == 0.0 && chord <= COLLAPSED_STATION_CHORD_MM).then_some(())?;
     values[9] = FiniteReal::new(opening_angle(center, [first, second])?)?;
-    rolling_ball_site(values, [EPS_ROLLING_BALL; 2])
+    rolling_ball_site(values, tolerances)
 }
 
 /// Decode framed `a5 03 32` rolling-ball jet records.
@@ -1119,21 +1140,23 @@ pub(in crate::families) fn a5_owned_rolling_curves<'a>(
     a5_rolling_curves(data, records, true, None).filter(|jet| jet.extended_v_end.is_none())
 }
 
-pub(in crate::families) fn a5_extended_rolling_curve(
-    data: &[u8],
-    record: &ConsolidatedRecord,
-) -> Option<A5FreeformCurve> {
-    a5_rolling_curves(data, std::slice::from_ref(record), true, None)
-        .find(|jet| jet.extended_v_end.is_some())
+#[derive(Clone, Copy)]
+pub(in crate::families) enum A5RollingCurveMode {
+    Extended,
+    ConstructionRadius(f64),
 }
 
-pub(in crate::families) fn a5_rolling_curve_on_construction_radius(
+pub(in crate::families) fn a5_owned_rolling_curve(
     data: &[u8],
     record: &ConsolidatedRecord,
-    radius: f64,
+    mode: A5RollingCurveMode,
 ) -> Option<A5FreeformCurve> {
-    a5_rolling_curves(data, std::slice::from_ref(record), true, Some(radius))
-        .find(|jet| jet.extended_v_end.is_none())
+    let (radius, want_extended) = match mode {
+        A5RollingCurveMode::Extended => (None, true),
+        A5RollingCurveMode::ConstructionRadius(radius) => (Some(radius), false),
+    };
+    a5_rolling_curves(data, std::slice::from_ref(record), true, radius)
+        .find(|jet| jet.extended_v_end.is_some() == want_extended)
 }
 
 pub(in crate::families) fn a5_rolling_curve_from_record_in_sources(
@@ -1203,6 +1226,7 @@ fn parse_a5_curve_payload(
         block_start,
         block_bytes,
         chart_v_end: (chart_v_end, extended_v_end),
+        has_scalar_map,
         tail_flag_inferred,
     } = (|| {
         if check_header {
@@ -1215,12 +1239,12 @@ fn parse_a5_curve_payload(
         if usize::try_from(compact_int(data, &mut at)?).ok()? != count || count < 2 || degree != 5 {
             return None;
         }
-        match data.get(at..at + 2) {
-            Some([0x0c, _]) => at += 1,
+        match data.get(at..at.checked_add(2_usize)?) {
+            Some([0x0c, _]) => at = at.checked_add(1_usize)?,
             Some([0x08, marker])
                 if a5_int(*marker).is_some() || *marker == 0x0f || owned && *marker % 4 == 3 =>
             {
-                at += 2;
+                at = at.checked_add(2_usize)?;
             }
             _ => return None,
         }
@@ -1238,10 +1262,10 @@ fn parse_a5_curve_payload(
                 return None;
             }
             previous_knot = Some(knot);
-            at += 8;
+            at = at.checked_add(8_usize)?;
         }
         let tail_start = at.checked_add(block_bytes.checked_mul(3)?)?;
-        let (chart_v_end, tail_flag_inferred) = a5_rolling_ball_tail(
+        let (chart_v_end, has_scalar_map, tail_flag_inferred) = a5_rolling_ball_tail(
             data.get(tail_start..end)?,
             count,
             [f64_le(data, knot_start)?.get(), previous_knot?],
@@ -1253,6 +1277,7 @@ fn parse_a5_curve_payload(
             block_start: at,
             block_bytes,
             chart_v_end,
+            has_scalar_map,
             tail_flag_inferred,
         })
     })()
@@ -1266,12 +1291,20 @@ fn parse_a5_curve_payload(
     };
 
     for index in 0..count {
-        let offset = index * 80;
+        let offset = index.checked_mul(80_usize)?;
         let (Some(knot), Some(positions), Some(first_derivatives), Some(second_derivatives)) = (
-            f64_le(data, knot_start + index * 8),
-            read_f64_array::<10>(data, block_start + offset),
-            read_f64_array::<10>(data, block_start + block_bytes + offset),
-            read_f64_array::<10>(data, block_start + 2 * block_bytes + offset),
+            f64_le(data, knot_start.checked_add(index.checked_mul(8_usize)?)?),
+            read_f64_array::<10>(data, block_start.checked_add(offset)?),
+            read_f64_array::<10>(
+                data,
+                block_start.checked_add(block_bytes)?.checked_add(offset)?,
+            ),
+            read_f64_array::<10>(
+                data,
+                block_start
+                    .checked_add(block_bytes.checked_mul(2_usize)?)?
+                    .checked_add(offset)?,
+            ),
         ) else {
             return None;
         };
@@ -1295,6 +1328,7 @@ fn parse_a5_curve_payload(
         sites,
         chart_v_end,
         extended_v_end,
+        has_scalar_map,
         construction_rail_shift_mm,
         tail_flag_inferred,
     })
@@ -1309,6 +1343,7 @@ struct A5CurveLayout {
     block_start: usize,
     block_bytes: usize,
     chart_v_end: (f64, Option<f64>),
+    has_scalar_map: bool,
     tail_flag_inferred: bool,
 }
 
@@ -1338,21 +1373,19 @@ fn uncompressed_a5_curve_layout(data: &[u8], payload: usize, end: usize) -> Opti
     if at >= end {
         return None;
     }
-    let mut previous_knot = None;
-    let mut first_knot = 0.0;
+    let mut knots = Vec::with_capacity(count);
     for index in 0..count {
-        let knot = f64_le(data, knot_start + index * 8)?.get();
-        if index == 0 {
-            first_knot = knot;
-        }
-        if previous_knot.is_some_and(|previous| knot <= previous) {
-            return None;
-        }
-        previous_knot = Some(knot);
+        knots.push(f64_le(data, knot_start.checked_add(index.checked_mul(8_usize)?)?)?.get());
     }
-    let last_knot = previous_knot?;
+    let first_knot = *knots.first()?;
+    let last_knot = *knots.last()?;
     match *data.get(at)? {
-        0x01 => at = at.checked_add(1)?,
+        0x01 => {
+            if !cadmpeg_ir::geometry::nurbs::knots_strictly_increasing(&knots) {
+                return None;
+            }
+            at = at.checked_add(1)?;
+        }
         0x00 => {
             at = at.checked_add(1)?;
             let mult_bytes = count.checked_mul(4)?;
@@ -1360,16 +1393,15 @@ fn uncompressed_a5_curve_layout(data: &[u8], payload: usize, end: usize) -> Opti
             if mult_end > end {
                 return None;
             }
+            let mut multiplicities = Vec::with_capacity(count);
             for index in 0..count {
-                let mult = View::u32_le_at(data, at + index * 4)?;
-                let valid = if index == 0 || index + 1 == count {
-                    mult == 6
-                } else {
-                    (1..=3).contains(&mult)
-                };
-                if !valid {
-                    return None;
-                }
+                multiplicities.push(View::u32_le_at(
+                    data,
+                    at.checked_add(index.checked_mul(4_usize)?)?,
+                )?);
+            }
+            if !crate::nurbs::is_quintic_jet(knots, &multiplicities, false, &[1, 3]) {
+                return None;
             }
             at = mult_end;
         }
@@ -1420,6 +1452,7 @@ fn uncompressed_a5_curve_layout(data: &[u8], payload: usize, end: usize) -> Opti
         block_start,
         block_bytes,
         chart_v_end: (r1, None),
+        has_scalar_map: false,
         tail_flag_inferred: false,
     })
 }
@@ -1557,28 +1590,30 @@ pub(crate) fn parse_rolling_ball_tail(
             )
         }
         length if length == mapped_length || mapped_sheet => {
-            if data.get(prefix::LEN..prefix::LEN + scalar_branch::BRANCH_VALUE.len())
-                != Some(&scalar_branch::BRANCH_VALUE[..])
-            {
+            let branch_end = prefix::LEN.checked_add(scalar_branch::BRANCH_VALUE.len())?;
+            if data.get(prefix::LEN..branch_end) != Some(&scalar_branch::BRANCH_VALUE[..]) {
                 return None;
             }
-            let offset = prefix::LEN + scalar_branch::BRANCH_VALUE.len();
+            let offset = branch_end;
             let mut at = offset;
             for _ in 0..lane_words {
                 f64_le(data, at)?;
-                at += WORD_BYTES;
+                at = at.checked_add(WORD_BYTES)?;
             }
             let terminal = View::u32_le_at(data, at)?;
             if terminal > 1 {
                 return None;
             }
-            (RollingBallTailScalar::Explicit { offset, terminal }, at + 4)
+            (
+                RollingBallTailScalar::Explicit { offset, terminal },
+                at.checked_add(4_usize)?,
+            )
         }
         _ => return None,
     };
     let maximal_u = read_f64_array::<2>(data, at)?.map(FiniteReal::get);
     let maximal_u_bits = maximal_u.map(f64::to_bits);
-    at += 16;
+    at = at.checked_add(16_usize)?;
     let (valid_u, flag_inferred) = validate_rolling_ball_maximal_u(
         maximal_u,
         current,
@@ -1609,14 +1644,14 @@ pub(crate) fn parse_rolling_ball_tail(
         } else if terminal_bits != current_bits[4] {
             return None;
         }
-        at += WORD_BYTES;
+        at = at.checked_add(WORD_BYTES)?;
         Some(terminal_bits)
     };
     if (sheet_limits || mapped_sheet) && data.get(at..at.checked_add(2)?) != Some(&[0, 0][..]) {
         return None;
     }
     if sheet_limits || mapped_sheet || data.len() == extended_length {
-        at += 2;
+        at = at.checked_add(2_usize)?;
     }
     (at == data.len()).then_some(RollingBallTail {
         current: current_bits,
@@ -1636,9 +1671,14 @@ fn a5_rolling_ball_tail(
     count: usize,
     knot_range: [f64; 2],
     owned: bool,
-) -> Option<((f64, Option<f64>), bool)> {
+) -> Option<((f64, Option<f64>), bool, bool)> {
     let tail = parse_rolling_ball_tail(data, count, knot_range, owned)?;
-    Some(((tail.v_end, tail.extended_v_end), tail.flag_inferred))
+    let has_scalar_map = matches!(tail.scalar, RollingBallTailScalar::Explicit { .. });
+    Some((
+        (tail.v_end, tail.extended_v_end),
+        has_scalar_map,
+        tail.flag_inferred,
+    ))
 }
 
 fn project_rolling_ball_rails(
@@ -1661,10 +1701,18 @@ fn project_rolling_ball_rails(
         limit1
     } else {
         let radial = second.get().vector_from(center.get());
-        let transverse =
-            UnitVector3::normalized_by_largest_component(radial - axis.scale(radial.dot(axis)))?;
+        let proj = axis.scale(radial.dot(axis));
+        let transverse = UnitVector3::normalized_by_largest_component(
+            cadmpeg_ir::math::Vector3::new(radial.x - proj.x, radial.y - proj.y, radial.z - proj.z),
+        )?;
         let (sin, cos) = theta.get().sin_cos();
-        let direction = axis.scale(cos) + transverse.as_raw().scale(sin);
+        let along = axis.scale(cos);
+        let across = transverse.as_raw().scale(sin);
+        let direction = cadmpeg_ir::math::Vector3::new(
+            along.x + across.x,
+            along.y + across.y,
+            along.z + across.z,
+        );
         FinitePoint3::new(center.get().translated(direction, radius))?
     };
     let shift = first
@@ -1696,9 +1744,14 @@ pub(in crate::families) fn rolling_ball_site(
     values: [FiniteReal; 10],
     [radius_slack, angle_slack]: [f64; 2],
 ) -> Option<RollingBallSite> {
-    let point =
-        |at: usize| FinitePoint3::from_coordinates(values[at], values[at + 1], values[at + 2]);
-    let [limit1, limit2, center] = [0, 3, 6].map(point);
+    let point = |at: usize| -> Option<FinitePoint3> {
+        Some(FinitePoint3::from_coordinates(
+            values[at],
+            values[at.checked_add(1_usize)?],
+            values[at.checked_add(2_usize)?],
+        ))
+    };
+    let [limit1, limit2, center] = [point(0)?, point(3)?, point(6)?];
     let theta = values[9];
     let [radius, other] = [limit1, limit2].map(|rail| distance(center.get(), rail.get()));
     let angle = opening_angle(center, [limit1, limit2])?;
@@ -1730,15 +1783,15 @@ pub(in crate::families) fn object_stream_pcurves(
 fn parse_object_stream_pcurve(data: &[u8], frame: &ObjectFrame) -> Option<A8Pcurve> {
     let end = frame.end;
     let parsed = (|| {
-        let mut at = frame.payload_start() + 1;
+        let mut at = frame.payload_start().checked_add(1_usize)?;
         let support_id = object_ref(data, &mut at)?;
         let degree = compact_int(data, &mut at)?;
-        at += 2;
+        at = at.checked_add(2_usize)?;
         data.get(..at)?;
         let count = usize::try_from(compact_int(data, &mut at)?).ok()?;
         let origin = if data.get(at) == Some(&0x08) {
-            let origin = u32::from(*data.get(at + 1)?);
-            at += 2;
+            let origin = u32::from(*data.get(at.checked_add(1_usize)?)?);
+            at = at.checked_add(2_usize)?;
             origin
         } else {
             compact_int(data, &mut at)?
@@ -1759,34 +1812,29 @@ fn parse_object_stream_pcurve(data: &[u8], frame: &ObjectFrame) -> Option<A8Pcur
             let start = *at;
             for _ in 0..count {
                 f64_le(data, *at)?;
-                *at += 8;
+                *at = at.checked_add(8_usize)?;
             }
             Some(start)
         };
         let knot_start = at;
-        let mut previous_knot = None;
+        let mut knot_values = Vec::with_capacity(count);
         for _ in 0..count {
-            let knot = f64_le(data, at)?;
-            if previous_knot.is_some_and(|previous| knot <= previous) {
-                return None;
-            }
-            previous_knot = Some(knot);
-            at += 8;
+            knot_values.push(f64_le(data, at)?.get());
+            at = at.checked_add(8_usize)?;
         }
-        for index in 0..count {
-            let multiplicity = compact_int(data, &mut at)?;
-            if (index == 0 || index + 1 == count) && multiplicity != 6 {
-                return None;
-            }
-            if index != 0 && index + 1 != count && multiplicity != 3 {
-                return None;
-            }
+        let mut multiplicities = Vec::with_capacity(count);
+        for _ in 0..count {
+            multiplicities.push(compact_int(data, &mut at)?);
+        }
+        let last_knot = *knot_values.last()?;
+        if !crate::nurbs::is_quintic_jet(knot_values, &multiplicities, false, &[3]) {
+            return None;
         }
         if usize::try_from(compact_int(data, &mut at)?).ok()? != count {
             return None;
         }
         let mode = *data.get(at)?;
-        at += 1;
+        at = at.checked_add(1_usize)?;
         if at.checked_add(array_bytes.checked_add(18)?)? > end {
             return None;
         }
@@ -1797,16 +1845,16 @@ fn parse_object_stream_pcurve(data: &[u8], frame: &ObjectFrame) -> Option<A8Pcur
         if data.get(at) != Some(&0x05) {
             return None;
         }
-        at += 1;
+        at = at.checked_add(1_usize)?;
         let ddu = scan_finite(&mut at)?;
         let ddv = scan_finite(&mut at)?;
-        let range = [f64_le(data, at)?, f64_le(data, at + 8)?];
-        let knots = [f64_le(data, knot_start)?.get(), previous_knot?.get()];
-        at += 16;
+        let range = [f64_le(data, at)?, f64_le(data, at.checked_add(8_usize)?)?];
+        let knots = [f64_le(data, knot_start)?.get(), last_knot];
+        at = at.checked_add(16_usize)?;
         if data.get(at) != Some(&0x07)
             || mode % 4 != 1
             || !crate::math::range_in_knots(range.map(FiniteReal::get), knots)
-            || end != at + 1
+            || end != at.checked_add(1_usize)?
         {
             return None;
         }
@@ -1824,11 +1872,11 @@ fn parse_object_stream_pcurve(data: &[u8], frame: &ObjectFrame) -> Option<A8Pcur
     let mut sites = Vec::new();
 
     for index in 0..count {
-        let offset = index * 8;
-        let knot = f64_le(data, knot_start + offset)?;
+        let offset = index.checked_mul(8_usize)?;
+        let knot = f64_le(data, knot_start.checked_add(offset)?)?;
         let mut values = [knot; 6];
         for (slot, start) in values.iter_mut().zip(array_starts) {
-            let value = f64_le(data, start + offset)?;
+            let value = f64_le(data, start.checked_add(offset)?)?;
             *slot = value;
         }
         sites.push(A8PcurveSite {
@@ -1848,13 +1896,15 @@ fn parse_object_stream_pcurve(data: &[u8], frame: &ObjectFrame) -> Option<A8Pcur
 }
 
 pub(crate) fn a8_surfaces(
+    ctx: &DecodeContext<'_>,
     data: &[u8],
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Vec<FreeformSurface>, CodecError> {
-    a8_surfaces_located(data, &|offset| offset, refusal)
+    a8_surfaces_located(ctx, data, &|offset| offset, refusal)
 }
 
 fn a8_surfaces_located(
+    ctx: &DecodeContext<'_>,
     data: &[u8],
     physical: &dyn Fn(usize) -> usize,
     refusal: &mut crate::nurbs::LaneRefusals,
@@ -1865,7 +1915,7 @@ fn a8_surfaces_located(
             continue;
         };
         if let Some(surface) =
-            a8_surface_from_parsed(data, parsed, refusal, A8Refusal::GiveUp(physical))?
+            a8_surface_from_parsed(ctx, data, parsed, refusal, A8Refusal::GiveUp(physical))?
         {
             surfaces.push(surface);
         }
@@ -1874,6 +1924,7 @@ fn a8_surfaces_located(
 }
 
 pub(in crate::families) fn a8_surfaces_in_sources(
+    ctx: &DecodeContext<'_>,
     data: &[u8],
     sources: &[Vec<SourceExtent>],
     refusal: &mut crate::nurbs::LaneRefusals,
@@ -1885,7 +1936,7 @@ pub(in crate::families) fn a8_surfaces_in_sources(
             .read_all(data)
             .ok_or_else(|| CodecError::malformed("A8 source extent is outside the image"))?;
         let physical = |offset: usize| extents.physical(offset).unwrap_or(offset);
-        let decoded = a8_surfaces_located(&bytes, &physical, refusal)?;
+        let decoded = a8_surfaces_located(ctx, &bytes, &physical, refusal)?;
         for mut surface in decoded {
             surface.pos = physical(surface.pos);
             surfaces.push(surface);
@@ -1907,6 +1958,7 @@ pub(in crate::families) fn a8_surface_header(
 }
 
 pub(in crate::families) fn a8_surface(
+    ctx: &DecodeContext<'_>,
     data: &[u8],
     frame: &ObjectFrame,
     refusal: &mut crate::nurbs::LaneRefusals,
@@ -1914,54 +1966,46 @@ pub(in crate::families) fn a8_surface(
     let Some(parsed) = parse_a8_surface_header(data, frame) else {
         return Ok(None);
     };
-    a8_surface_from_parsed(data, parsed, refusal, A8Refusal::Note)
+    a8_surface_from_parsed(ctx, data, parsed, refusal, A8Refusal::Note)
 }
 
-fn grid_rows<T>(values: Vec<T>, row_len: usize) -> Result<Vec<Vec<T>>, CodecError> {
-    if row_len == 0 {
-        return Err(CodecError::malformed("zero NURBS grid row width"));
-    }
-    let rows = values.len() / row_len;
-
-    let mut result = Vec::new();
-
-    let mut values = values.into_iter();
-    for _ in 0..rows {
-        let mut row = Vec::new();
-
-        row.extend(values.by_ref().take(row_len));
-        result.push(row);
-    }
-    Ok(result)
+#[derive(Clone, Copy)]
+pub(in crate::families) enum A5SurfaceScope {
+    Standard,
+    Owned,
 }
 
 /// Decode consolidated `a5 03 34` NURBS surface carriers.  This family uses
 /// implicit clamped multiplicities instead of the explicit `a8` vectors.
 pub(crate) fn a5_surfaces(
+    ctx: &DecodeContext<'_>,
     data: &[u8],
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Vec<FreeformSurface>, CodecError> {
     let records = crate::wire::records::consolidated_records_in_image(data)?;
-    a5_surfaces_from_records(data, &records, refusal)
+    a5_surfaces_from_records(ctx, data, &records, A5SurfaceScope::Standard, refusal)
 }
 
 pub(in crate::families) fn a5_surfaces_from_records(
+    ctx: &DecodeContext<'_>,
     data: &[u8],
     records: &[ConsolidatedRecord],
+    scope: A5SurfaceScope,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Vec<FreeformSurface>, CodecError> {
-    a5_surfaces_in_scope(data, records, refusal, false)
-}
-
-pub(in crate::families) fn a5_owned_surfaces_from_records(
-    data: &[u8],
-    records: &[ConsolidatedRecord],
-    refusal: &mut crate::nurbs::LaneRefusals,
-) -> Result<Vec<FreeformSurface>, CodecError> {
-    a5_surfaces_in_scope(data, records, refusal, true)
+    let owned = matches!(scope, A5SurfaceScope::Owned);
+    let mut surfaces = Vec::new();
+    for frame in family_frames_from_records(records, ConsolidatedFamily::A, 0x34) {
+        if let Some(surface) = a5_surface_with_offset(ctx, data, frame, frame.pos, refusal, owned)?
+        {
+            surfaces.push(surface);
+        }
+    }
+    Ok(surfaces)
 }
 
 pub(in crate::families) fn a5_surface_from_record_in_sources(
+    ctx: &DecodeContext<'_>,
     data: &[u8],
     sources: &[Vec<crate::wire::records::SourceExtent>],
     record: &ConsolidatedRecord,
@@ -1970,7 +2014,9 @@ pub(in crate::families) fn a5_surface_from_record_in_sources(
     if record.family() != ConsolidatedFamily::A || record.class() != 0x34 {
         return Ok(None);
     }
-    let Some(payload) = record.payload_bytes(data, sources) else {
+    let Some(payload) =
+        record.payload_bytes_charged(ctx, data, sources, "catia_a5_surface_payload")?
+    else {
         return Ok(None);
     };
     let source_pos = record.byte_offset();
@@ -1980,39 +2026,26 @@ pub(in crate::families) fn a5_surface_from_record_in_sources(
         end: payload.len(),
         header_token: record.header_token(),
     };
-    if let Some(surface) = a5_surface_with_offset(&payload, frame, source_pos, refusal, false)? {
+    if let Some(surface) = a5_surface_with_offset(ctx, &payload, frame, source_pos, refusal, false)?
+    {
         return Ok(Some(surface));
     }
-    a5_surface_with_offset(&payload, frame, source_pos, refusal, true)
-}
-
-fn a5_surfaces_in_scope(
-    data: &[u8],
-    records: &[ConsolidatedRecord],
-    refusal: &mut crate::nurbs::LaneRefusals,
-    owned: bool,
-) -> Result<Vec<FreeformSurface>, CodecError> {
-    let mut surfaces = Vec::new();
-
-    for frame in family_frames_from_records(records, ConsolidatedFamily::A, 0x34) {
-        if let Some(surface) = a5_surface_with_offset(data, frame, frame.pos, refusal, owned)? {
-            surfaces.push(surface);
-        }
-    }
-    Ok(surfaces)
+    a5_surface_with_offset(ctx, &payload, frame, source_pos, refusal, true)
 }
 
 #[cfg(test)]
 fn a5_surface(
+    ctx: &DecodeContext<'_>,
     data: &[u8],
     frame: ConsolidatedFrame,
     refusal: &mut crate::nurbs::LaneRefusals,
     owned: bool,
 ) -> Result<Option<FreeformSurface>, CodecError> {
-    a5_surface_with_offset(data, frame, frame.pos, refusal, owned)
+    a5_surface_with_offset(ctx, data, frame, frame.pos, refusal, owned)
 }
 
 fn a5_surface_with_offset(
+    ctx: &DecodeContext<'_>,
     data: &[u8],
     frame: ConsolidatedFrame,
     source_offset: usize,
@@ -2031,7 +2064,10 @@ fn a5_surface_with_offset(
     let Some(u_degree) = data.get(at).and_then(|&byte| a5_int(byte)) else {
         return Ok(None);
     };
-    at += 1;
+    let Some(next) = at.checked_add(1_usize) else {
+        return Ok(None);
+    };
+    at = next;
     let Some(u_distinct_count) = a5_distinct_count(data, &mut at) else {
         return Ok(None);
     };
@@ -2044,7 +2080,10 @@ fn a5_surface_with_offset(
     let Some(v_degree) = data.get(at).and_then(|&byte| a5_int(byte)) else {
         return Ok(None);
     };
-    at += 1;
+    let Some(next) = at.checked_add(1_usize) else {
+        return Ok(None);
+    };
+    at = next;
     let Some(v_distinct_count) = a5_distinct_count(data, &mut at) else {
         return Ok(None);
     };
@@ -2057,7 +2096,10 @@ fn a5_surface_with_offset(
     let Some(&mode) = data.get(at) else {
         return Ok(None);
     };
-    at += 1;
+    let Some(next) = at.checked_add(1_usize) else {
+        return Ok(None);
+    };
+    at = next;
     if !cadmpeg_ir::geometry::nurbs::knots_strictly_increasing(&u_distinct)
         || !cadmpeg_ir::geometry::nurbs::knots_strictly_increasing(&v_distinct)
     {
@@ -2082,22 +2124,24 @@ fn a5_surface_with_offset(
     let Some(poles) = crate::nurbs_surface_control_count(u_count, v_count) else {
         return Ok(None);
     };
-    if poles
+    let Some(end_poles) = poles
         .checked_mul(24)
         .and_then(|bytes| at.checked_add(bytes))
-        .is_none_or(|end_poles| end_poles > end)
-    {
+    else {
+        return Ok(None);
+    };
+    if end_poles > end {
         return Ok(None);
     }
-    let mut control_points = Vec::new();
-
-    for _ in 0..poles {
-        let Some(point) = f64_point(data, at) else {
-            return Ok(None);
-        };
-        control_points.push(point);
-        at += 24;
-    }
+    let Some(mut pole_view) = View::over_retained(data).child(at, end_poles) else {
+        return Ok(None);
+    };
+    let Some(control_points) =
+        crate::nurbs::read_surface_poles(ctx, &mut pole_view, poles, "catia_a5_nurbs_poles")?
+    else {
+        return Ok(None);
+    };
+    at = end_poles;
     let (weights, inferred_weights, unmarked_weights, tail) = match mode {
         0x01 => {
             let Some(tail) = surface_tail(data, at, end, owner) else {
@@ -2107,23 +2151,40 @@ fn a5_surface_with_offset(
         }
         0x05 => {
             let start = at;
-            let decoded = a5_weights_rows(data, &mut at, u_count, v_count, end)
-                .and_then(|weights| Some((weights, surface_tail(data, at, end, owner)?, false)))
-                .or_else(|| {
-                    let mut flat_at = start;
-                    let weights = a5_weights_flat(data, &mut flat_at, u_count, v_count, end)?;
-                    let tail = surface_tail(data, flat_at, end, owner)?;
-                    at = flat_at;
-                    Some((weights, tail, false))
-                })
-                .or_else(|| {
-                    let mut direct_at = start;
-                    let weights = a5_weights_direct(data, &mut direct_at, u_count, v_count, end)?;
-                    let tail = surface_tail(data, direct_at, end, owner)?;
-                    at = direct_at;
-                    Some((weights, tail, true))
-                });
+            let mut decoded = None;
+            for (flat_mode, unmarked) in [
+                (None, false),
+                (Some(FlatWeights::Marked), false),
+                (Some(FlatWeights::UnmarkedPositive), true),
+            ] {
+                let mut try_at = start;
+                let weights = match flat_mode {
+                    None => a5_weights_rows(ctx, data, &mut try_at, u_count, v_count, end)?,
+                    Some(flat) => {
+                        a5_weights_flat(ctx, data, &mut try_at, u_count, v_count, end, flat)?
+                    }
+                };
+                if let Some((weights, tail)) =
+                    weights.and_then(|w| Some((w, surface_tail(data, try_at, end, owner)?)))
+                {
+                    decoded = Some((weights, tail, unmarked));
+                    break;
+                }
+            }
             let Some((weights, tail, unmarked)) = decoded else {
+                if let Some(frame_bytes) = data.get(source_offset..end) {
+                    refusal.give_up(
+                        crate::nurbs::SourceFrame {
+                            kind: A5_NURBS_SURFACE_PART,
+                            offset: source_offset,
+                            bytes: frame_bytes,
+                        },
+                        cadmpeg_ir::unknown::part::Cause::Unreadable,
+                        crate::loss::CatiaLossCode::GeometryAnalyticPayloadInvalid.note(format!(
+                            "A CATIA carrier record states lanes the reader cannot lower: a5 NURBS surface record at byte {source_offset} states a weight program that fails row, flat, and direct decoding (including non-positive weights)"
+                        )),
+                    );
+                }
                 return Ok(None);
             };
             let inferred = weights.inferred;
@@ -2134,28 +2195,28 @@ fn a5_surface_with_offset(
     let parameters = tail.parameters;
     let limits_resolve =
         surface_limits_resolve([&u_axis.lane, &v_axis.lane], tail.patches, &parameters);
-    let control_points = grid_rows(control_points, v_count)?;
-    let weights = weights
-        .map(|values| grid_rows(values, v_count))
-        .transpose()?;
     let Some(frame_bytes) = data.get(pos..end) else {
         return Ok(None);
     };
-    let geometry = crate::nurbs::give_up_refused(
-        NurbsSurface::from_checked_lanes(
+    let geometry = crate::nurbs::assemble_nurbs_surface(
+        [
             cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(u_degree, u_axis.knots, false),
             cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(v_degree, v_axis.knots, false),
-            cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(control_points, weights),
-            false,
+        ],
+        v_count,
+        (
+            control_points,
+            weights.map(crate::nurbs::SurfaceWeights::Checked),
         ),
+        "a5 surface",
         refusal,
-        format_args!("a5 NURBS surface record at byte {source_offset}"),
-        crate::nurbs::SourceFrame {
+        &format_args!("a5 NURBS surface record at byte {source_offset}"),
+        Some(crate::nurbs::SourceFrame {
             kind: A5_NURBS_SURFACE_PART,
             offset: source_offset,
             bytes: frame_bytes,
-        },
-    );
+        }),
+    )?;
     if geometry.is_some() {
         refusal.push_nurbs_interiors_inferred(
             source_offset,
@@ -2232,7 +2293,7 @@ fn scan_a8_lane(
             return None;
         }
         last = Some(value);
-        *at += 8;
+        *at = at.checked_add(8_usize)?;
     }
     let multiplicity_start = *at;
     let mut total = 0u32;
@@ -2270,7 +2331,7 @@ fn scan_a8_surface_layout(data: &[u8], frame: &ObjectFrame) -> Option<A8SurfaceL
     at = consume_array_marker(data, at)?;
     let v = scan_a8_lane(data, &mut at, v_count, v_degree, end)?;
     let mode = *data.get(at)?;
-    at += 1;
+    at = at.checked_add(1_usize)?;
     if !(1..=9).contains(&u_degree)
         || !(1..=9).contains(&v_degree)
         || u_count < 2
@@ -2298,7 +2359,7 @@ fn materialize_a8_lane(data: &[u8], layout: A8LaneLayout) -> Option<A8KnotLane> 
     for _ in 0..layout.count {
         let value = f64_le(data, at)?;
         distinct.push(value);
-        at += 8;
+        at = at.checked_add(8_usize)?;
     }
     let mut multiplicities = Vec::new();
 
@@ -2338,6 +2399,7 @@ enum A8Refusal<'a> {
 }
 
 fn a8_surface_from_parsed(
+    ctx: &DecodeContext<'_>,
     data: &[u8],
     parsed: ParsedA8SurfaceHeader,
     refusal: &mut crate::nurbs::LaneRefusals,
@@ -2371,110 +2433,99 @@ fn a8_surface_from_parsed(
     let Some(poles) = crate::nurbs_surface_control_count(u_count, v_count) else {
         return Ok(None);
     };
-    let Some(pole_bytes) = poles.checked_mul(24) else {
+    let Some(end_poles) = poles
+        .checked_mul(24)
+        .and_then(|bytes| pole_start.checked_add(bytes))
+    else {
         return Ok(None);
     };
-    if pole_start
-        .checked_add(pole_bytes)
-        .is_none_or(|end_poles| end_poles > end)
-    {
+    if end_poles > end {
         return Ok(None);
     }
-    let mut control_points = Vec::new();
-
-    for _ in 0..poles {
-        let Some(point) = (|| {
-            Some(Point3::new(
-                View::f64_le_at(data, pole_start)?,
-                View::f64_le_at(data, pole_start.checked_add(8)?)?,
-                View::f64_le_at(data, pole_start.checked_add(16)?)?,
-            ))
-        })() else {
-            return Ok(None);
-        };
-        control_points.push(point);
-        pole_start += 24;
-    }
+    let Some(mut pole_view) = View::over_retained(data).child(pole_start, end_poles) else {
+        return Ok(None);
+    };
+    let Some(control_points) =
+        crate::nurbs::read_surface_poles(ctx, &mut pole_view, poles, "catia_a8_nurbs_poles")?
+    else {
+        return Ok(None);
+    };
+    pole_start = end_poles;
     let weights = if rational {
-        if poles
+        let Some(end_weights) = poles
             .checked_mul(8)
             .and_then(|bytes| pole_start.checked_add(bytes))
-            .is_none_or(|end_weights| end_weights > end)
-        {
+        else {
+            return Ok(None);
+        };
+        if end_weights > end {
             return Ok(None);
         }
-        let mut weights = Vec::new();
-
-        for _ in 0..poles {
-            let Some(weight) = View::f64_le_at(data, pole_start) else {
-                return Ok(None);
-            };
-            weights.push(weight);
-            pole_start += 8;
-        }
-        weights
+        let Some(mut weight_view) = View::over_retained(data).child(pole_start, end_weights) else {
+            return Ok(None);
+        };
+        let Some(weights) = crate::nurbs::read_surface_weights(
+            ctx,
+            &mut weight_view,
+            poles,
+            "catia_a8_nurbs_weights",
+        )?
+        else {
+            return Ok(None);
+        };
+        pole_start = end_weights;
+        Some(weights)
     } else {
-        Vec::new()
+        None
     };
     if data.get(pole_start..end).is_none() {
         return Ok(None);
     }
 
+    let note_at = match on_refusal {
+        A8Refusal::GiveUp(physical) => physical(pos),
+        A8Refusal::Note => pos,
+    };
     let Some(tail_end) = a8_surface_suffix_start(data, pole_start, end) else {
         return Ok(None);
     };
     let tail = surface_tail(data, pole_start, tail_end, TailOwner::Object);
     if let Some(tail) = tail.as_ref().filter(|tail| !tail.from_first_patch) {
-        refusal.push_surface_parameters_not_transferred(pos, tail.parameters);
+        refusal.push_surface_parameters_not_transferred(note_at, tail.parameters);
     }
     let alternate_terminal = tail.is_some_and(|tail| tail.alternate_terminal);
     let Some(frame_bytes) = data.get(pos..end) else {
         return Ok(None);
     };
-    let lanes = header.expanded_knots().and_then(|knots| {
-        let poles = crate::nurbs::finite_poles("a8 surface poles", control_points)?;
-        let weights = if rational {
-            Some(crate::nurbs::usable_weights("a8 surface weights", weights)?)
-        } else {
-            None
-        };
-        Ok((knots, poles, weights))
-    });
-    let geometry = match lanes {
-        Ok(((u_knots, v_knots), control_points, weights)) => {
-            let control_points = grid_rows(control_points, v_count)?;
-            let weights = weights
-                .map(|weights| grid_rows(weights, v_count))
-                .transpose()?;
-            NurbsSurface::from_checked_lanes(
+    let give_up = match on_refusal {
+        A8Refusal::GiveUp(_) => Some(crate::nurbs::SourceFrame {
+            kind: A8_NURBS_SURFACE_PART,
+            offset: note_at,
+            bytes: frame_bytes,
+        }),
+        A8Refusal::Note => None,
+    };
+    let record = format_args!("a8 NURBS surface record #{object_id} at byte {pos}");
+    let geometry = match header.expanded_knots() {
+        Ok((u_knots, v_knots)) => crate::nurbs::assemble_nurbs_surface(
+            [
                 cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(u_degree, u_knots, false),
                 cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(v_degree, v_knots, false),
-                cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(control_points, weights),
-                false,
-            )
-        }
-        Err(error) => Err(error),
-    };
-    let geometry = match on_refusal {
-        A8Refusal::GiveUp(physical) => crate::nurbs::give_up_refused(
-            geometry,
+            ],
+            v_count,
+            (
+                control_points,
+                weights.map(crate::nurbs::SurfaceWeights::Raw),
+            ),
+            "a8 surface",
             refusal,
-            format_args!("a8 NURBS surface record #{object_id} at byte {pos}"),
-            crate::nurbs::SourceFrame {
-                kind: A8_NURBS_SURFACE_PART,
-                offset: physical(pos),
-                bytes: frame_bytes,
-            },
-        ),
-        A8Refusal::Note => crate::nurbs::note_refusal(
-            geometry,
-            refusal,
-            format_args!("a8 NURBS surface record #{object_id} at byte {pos}"),
-        ),
-    };
-    let note_at = match on_refusal {
-        A8Refusal::GiveUp(physical) => physical(pos),
-        A8Refusal::Note => pos,
+            &record,
+            give_up,
+        )?,
+        Err(error) => match give_up {
+            Some(frame) => crate::nurbs::give_up_refused(Err(error), refusal, record, frame),
+            None => crate::nurbs::note_refusal(Err(error), refusal, record),
+        },
     };
     if geometry.is_some() && alternate_terminal {
         refusal.push_surface_weight_grid_inferred(note_at);
@@ -2488,14 +2539,16 @@ fn a8_surface_from_parsed(
 
 fn consume_array_marker(bytes: &[u8], at: usize) -> Option<usize> {
     if *bytes.get(at)? == 0x08 {
-        bytes.get(at + 1).map(|_| at + 2)
+        bytes
+            .get(at.checked_add(1_usize)?)
+            .and(at.checked_add(2_usize))
     } else {
-        Some(at + 1)
+        at.checked_add(1_usize)
     }
 }
 
 fn a5_int(byte: u8) -> Option<u32> {
-    (byte % 4 == 1).then(|| u32::from((byte - 1) / 4))
+    (byte % 4 == 1).then(|| byte.checked_sub(1_u8).map(|value| u32::from(value / 4)))?
 }
 
 fn a5_distinct_count(bytes: &[u8], at: &mut usize) -> Option<usize> {
@@ -2510,13 +2563,15 @@ fn a5_array_marker(
     degree: u32,
     distinct_count: usize,
 ) -> Option<usize> {
-    let (width, leading) = match bytes.get(*at..*at + 2)? {
-        [0x0c, ..] => (1, 0),
-        [0x0e, ..] if owned && degree == 1 && distinct_count == 2 => (1, 0),
-        &[0x08, code] if code % 4 == 1 && (owned || (0x05..=0x15).contains(&code)) => (2, code / 4),
+    let (width, leading) = match bytes.get(*at..at.checked_add(2_usize)?)? {
+        [0x0c, ..] => (1_usize, 0),
+        [0x0e, ..] if owned && degree == 1 && distinct_count == 2 => (1_usize, 0),
+        &[0x08, code] if code % 4 == 1 && (owned || (0x05..=0x15).contains(&code)) => {
+            (2_usize, code / 4)
+        }
         _ => return None,
     };
-    *at += width;
+    *at = at.checked_add(width)?;
     Some(usize::from(leading))
 }
 
@@ -2533,7 +2588,7 @@ fn a5_distinct_values(bytes: &[u8], at: &mut usize, count: usize, end: usize) ->
     for _ in 0..count {
         let value = f64_le(bytes, *at)?;
         values.push(value.get());
-        *at += 8;
+        *at = at.checked_add(8_usize)?;
     }
     Some(values)
 }
@@ -2543,172 +2598,199 @@ struct WeightProgram {
     inferred: bool,
 }
 
-fn read_weights(view: &mut View<'_>, count: usize, weights: &mut Vec<NonZeroReal>) -> Option<()> {
-    weights.reserve(view.counted(u64_from_index(count), 8)?.get());
-    for _ in 0..count {
-        weights.push(NonZeroReal::new(view.f64_le()?)?);
+fn fill_weights(view: &mut View<'_>, dst: &mut [NonZeroReal]) -> Option<()> {
+    view.counted(u64_from_index(dst.len()), 8)?;
+    for slot in dst {
+        *slot = NonZeroReal::new(view.f64_le()?)?;
     }
     Some(())
 }
 
 #[cfg(test)]
 fn a5_weights(
+    ctx: &DecodeContext<'_>,
     bytes: &[u8],
     at: &mut usize,
     rows: usize,
     cols: usize,
     end: usize,
-) -> Option<WeightProgram> {
+) -> Result<Option<WeightProgram>, CodecError> {
     let start = *at;
-    if let Some(program) = a5_weights_rows(bytes, at, rows, cols, end) {
-        return Some(program);
+    if let Some(program) = a5_weights_rows(ctx, bytes, at, rows, cols, end)? {
+        return Ok(Some(program));
     }
     *at = start;
-    a5_weights_flat(bytes, at, rows, cols, end)
+    a5_weights_flat(ctx, bytes, at, rows, cols, end, FlatWeights::Marked)
 }
 
-fn a5_weights_direct(
-    bytes: &[u8],
-    at: &mut usize,
-    rows: usize,
-    cols: usize,
-    end: usize,
-) -> Option<WeightProgram> {
-    let mut view = View::over_retained(bytes.get(*at..end)?);
-    let mut values = Vec::new();
-    read_weights(&mut view, rows.checked_mul(cols)?, &mut values)?;
-    if values.iter().any(|weight| weight.get() <= 0.0) {
-        return None;
-    }
-    *at = end.checked_sub(view.remaining())?;
-    Some(WeightProgram {
-        values,
-        inferred: false,
-    })
+#[derive(Clone, Copy)]
+enum FlatWeights {
+    Marked,
+    UnmarkedPositive,
 }
 
 fn a5_weights_flat(
+    ctx: &DecodeContext<'_>,
     bytes: &[u8],
     at: &mut usize,
     rows: usize,
     cols: usize,
     end: usize,
-) -> Option<WeightProgram> {
-    let mut view = View::over_retained(bytes.get(*at..end)?);
-    if view.u8()? != 0x00 {
-        return None;
+    mode: FlatWeights,
+) -> Result<Option<WeightProgram>, CodecError> {
+    let Some(mut view) = bytes.get(*at..end).map(View::over_retained) else {
+        return Ok(None);
+    };
+    if matches!(mode, FlatWeights::Marked) && view.u8() != Some(0x00) {
+        return Ok(None);
     }
-    let mut values = Vec::new();
-    read_weights(&mut view, rows.checked_mul(cols)?, &mut values)?;
-    *at = end.checked_sub(view.remaining())?;
-    Some(WeightProgram {
+    let Some(count) = crate::nurbs_surface_control_count(rows, cols)
+        .filter(|&count| view.counted(u64_from_index(count), 8).is_some())
+    else {
+        return Ok(None);
+    };
+    let mut values = ctx.alloc_filled(count, NonZeroReal::ONE, "catia_a5_nurbs_weights")?;
+    if fill_weights(&mut view, &mut values).is_none()
+        || (matches!(mode, FlatWeights::UnmarkedPositive)
+            && values.iter().any(|weight| weight.get() <= 0.0))
+    {
+        return Ok(None);
+    }
+    let Some(next) = end.checked_sub(view.remaining()) else {
+        return Ok(None);
+    };
+    *at = next;
+    Ok(Some(WeightProgram {
         values,
         inferred: false,
-    })
+    }))
 }
 
 fn a5_weights_rows(
+    ctx: &DecodeContext<'_>,
     bytes: &[u8],
     at: &mut usize,
     rows: usize,
     cols: usize,
     end: usize,
-) -> Option<WeightProgram> {
+) -> Result<Option<WeightProgram>, CodecError> {
     use crate::layout::{
         surface_weight_repeat_row_prefix as repeat_row, surface_weight_row_prefix as row_prefix,
         surface_weight_symmetric_03_prefix as symmetric_03,
         surface_weight_symmetric_07_prefix as symmetric_07,
     };
 
-    let mut view = View::over_retained(bytes.get(*at..end)?);
-    let mut weights = Vec::new();
-    let mut inferred = false;
-    let mut row_buf = Vec::new();
-    for _ in 0..rows {
-        let mut prefix = View::over_retained(view.unread());
-        prefix.seek(row_prefix::COMMAND)?;
-        let command = prefix.u8()?;
-        let row_start = weights.len();
-        if command == 0x00 {
-            view.u8()?;
-            read_weights(&mut view, cols, &mut weights)?;
-            continue;
+    let Some(mut view) = bytes.get(*at..end).map(View::over_retained) else {
+        return Ok(None);
+    };
+    let Some(total) = crate::nurbs_surface_control_count(rows, cols) else {
+        return Ok(None);
+    };
+    if rows > 0 {
+        let mut first = View::over_retained(view.unread());
+        let first_ok = (|| {
+            first.seek(row_prefix::COMMAND)?;
+            let command = first.u8()?;
+            matches!(
+                command,
+                0x00 | symmetric_03::COMMAND_VALUE | repeat_row::COMMAND_VALUE
+            )
+            .then_some(command)
+            .filter(|&command| command != 0x00 || first.counted(u64_from_index(cols), 8).is_some())
+        })();
+        if first_ok.is_none() {
+            return Ok(None);
         }
-        if command == 0x02 {
-            view.u8()?;
-            let previous_start = row_start.checked_sub(cols)?;
-            for column in 0..cols {
-                weights.push(weights[previous_start + column]);
-            }
-            continue;
-        }
-        if !matches!(
-            command,
-            symmetric_03::COMMAND_VALUE | repeat_row::COMMAND_VALUE
-        ) {
-            return None;
-        }
-        prefix.seek(row_prefix::MIRROR)?;
-        let mirror = prefix.u16_le()?;
-        let repeat = if command == repeat_row::COMMAND_VALUE {
-            prefix.seek(repeat_row::LEADING_REPEATS)?;
-            let repeat = usize::from(prefix.u16_le()?);
-            view.take(repeat_row::LEN)?;
-            repeat
-        } else {
-            view.take(row_prefix::LEN)?;
-            0
-        };
-        if repeat >= cols {
-            return None;
-        }
-        let symmetric = command == symmetric_03::COMMAND_VALUE
-            && matches!(
-                mirror,
-                symmetric_03::CONTROL_VALUE | symmetric_07::CONTROL_VALUE
-            );
-        inferred |= !symmetric;
-        let half = cols / 2;
-        row_buf.clear();
-        for _ in 0..cols {
-            row_buf.push(NonZeroReal::ONE);
-        }
-        for k in 0..half {
-            let left = if k > 0 && k <= repeat {
-                row_buf[0]
-            } else {
-                NonZeroReal::new(view.f64_le()?)?
-            };
-            row_buf[k] = left;
-            let mirrored = symmetric
-                || u32::try_from(k)
-                    .ok()
-                    .and_then(|shift| mirror.checked_shr(shift))
-                    .is_some_and(|bits| bits & 1 != 0);
-            let right_col = cols - 1 - k;
-            let right = if mirrored {
-                left
-            } else if right_col <= repeat {
-                row_buf[0]
-            } else {
-                NonZeroReal::new(view.f64_le()?)?
-            };
-            row_buf[right_col] = right;
-        }
-        if cols % 2 == 1 {
-            row_buf[half] = if half > 0 && half <= repeat {
-                row_buf[0]
-            } else {
-                NonZeroReal::new(view.f64_le()?)?
-            };
-        }
-        weights.extend_from_slice(&row_buf);
     }
-    *at = end.checked_sub(view.remaining())?;
-    Some(WeightProgram {
+    let mut weights = ctx.alloc_filled(total, NonZeroReal::ONE, "catia_a5_nurbs_weights")?;
+    let decode = (|| -> Option<(bool, usize)> {
+        let mut inferred = false;
+        for row in 0..rows {
+            let mut prefix = View::over_retained(view.unread());
+            prefix.seek(row_prefix::COMMAND)?;
+            let command = prefix.u8()?;
+            let row_start = row.checked_mul(cols)?;
+            let row_end = row_start.checked_add(cols)?;
+            if command == 0x00 {
+                view.u8()?;
+                fill_weights(&mut view, weights.get_mut(row_start..row_end)?)?;
+                continue;
+            }
+            if command == 0x02 {
+                view.u8()?;
+                let previous_start = row_start.checked_sub(cols)?;
+                weights.copy_within(previous_start..row_start, row_start);
+                continue;
+            }
+            if !matches!(
+                command,
+                symmetric_03::COMMAND_VALUE | repeat_row::COMMAND_VALUE
+            ) {
+                return None;
+            }
+            prefix.seek(row_prefix::MIRROR)?;
+            let mirror = prefix.u16_le()?;
+            let repeat = if command == repeat_row::COMMAND_VALUE {
+                prefix.seek(repeat_row::LEADING_REPEATS)?;
+                let repeat = usize::from(prefix.u16_le()?);
+                view.take(repeat_row::LEN)?;
+                repeat
+            } else {
+                view.take(row_prefix::LEN)?;
+                0
+            };
+            if repeat >= cols {
+                return None;
+            }
+            let symmetric = command == symmetric_03::COMMAND_VALUE
+                && matches!(
+                    mirror,
+                    symmetric_03::CONTROL_VALUE | symmetric_07::CONTROL_VALUE
+                );
+            inferred |= !symmetric;
+            let half = cols / 2;
+            let row_dst = weights.get_mut(row_start..row_end)?;
+            for k in 0..half {
+                let left = if k > 0 && k <= repeat {
+                    *row_dst.first()?
+                } else {
+                    NonZeroReal::new(view.f64_le()?)?
+                };
+                *row_dst.get_mut(k)? = left;
+                let mirrored = symmetric
+                    || u32::try_from(k)
+                        .ok()
+                        .and_then(|shift| mirror.checked_shr(shift))
+                        .is_some_and(|bits| bits & 1 != 0);
+                let right_col = cols.checked_sub(1_usize)?.checked_sub(k)?;
+                let right = if mirrored {
+                    left
+                } else if right_col <= repeat {
+                    *row_dst.first()?
+                } else {
+                    NonZeroReal::new(view.f64_le()?)?
+                };
+                *row_dst.get_mut(right_col)? = right;
+            }
+            if cols % 2 == 1 {
+                let center = if half > 0 && half <= repeat {
+                    *row_dst.first()?
+                } else {
+                    NonZeroReal::new(view.f64_le()?)?
+                };
+                *row_dst.get_mut(half)? = center;
+            }
+        }
+        Some((inferred, end.checked_sub(view.remaining())?))
+    })();
+    let Some((inferred, next)) = decode else {
+        return Ok(None);
+    };
+    *at = next;
+    Ok(Some(WeightProgram {
         values: weights,
         inferred,
-    })
+    }))
 }
 
 #[cfg(test)]

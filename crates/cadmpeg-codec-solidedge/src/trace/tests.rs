@@ -2,7 +2,7 @@ use super::{departure, refine, refine_on_model, Traced, MAX_MODEL_CHART_WORK};
 use crate::chart::Chart;
 use crate::polyline::MAX_POINTS;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, WorkBudget};
-use cadmpeg_ir::document::procedural::ProceduralIndex;
+use cadmpeg_ir::brep::procedural::ProceduralIndex;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve, PlaneSurface};
 use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw, BlendSupport};
@@ -267,7 +267,7 @@ fn push_surface(ir: &mut CadIr, number: u64, definition: ProceduralSurfaceDefini
         },
     ));
     ProceduralIndex::new(&ir.geometry)
-        .add_surface(
+        .add(
             &mut ir.geometry,
             &owner,
             ProceduralSurface::new(construction, definition, None),
@@ -369,7 +369,7 @@ fn points_of(traced: &Traced) -> Vec<Point3> {
         .curve
         .control_points()
         .into_iter()
-        .map(cadmpeg_ir::units::FinitePoint3::get)
+        .map(cadmpeg_ir::scalar::FinitePoint3::get)
         .collect()
 }
 
@@ -842,5 +842,36 @@ fn blend_between_parallel_supports_keeps_the_chart() {
     );
     let chart = stored_chart(corner_section_points(0.0), BLEND_FIT_MM);
     assert!(refine_in(&ctx, &ir, &[blend, cap], &chart, None).is_none());
+    ctx.finish_session().expect("session");
+}
+
+#[test]
+fn cone_nappe_stays_pinned_past_apex() {
+    let arena = DecodeArena::new();
+    let ctx = context(&arena);
+    let cone = cadmpeg_test_support::model::z_cone(0.0, 1.0, std::f64::consts::FRAC_PI_4);
+    let mut seed = None;
+    let mut nappe = None;
+    let first = super::project(
+        &ctx,
+        &cone,
+        Point3::new(2.0, 0.0, 2.0),
+        &mut seed,
+        &mut nappe,
+    )
+    .expect("project")
+    .expect("foot on positive nappe");
+    assert_eq!(nappe, Some(cadmpeg_ir::geometry::analytic::Nappe::Positive));
+    assert!(first.distance(Point3::new(2.0, 0.0, 2.0)) < 1.0e-12);
+    let past_apex = super::project(
+        &ctx,
+        &cone,
+        Point3::new(3.0, 0.0, -1.0),
+        &mut seed,
+        &mut nappe,
+    )
+    .expect("project")
+    .expect("pinned foot on positive nappe");
+    assert!(past_apex.distance(Point3::new(1.0, 0.0, 1.0)) < 1.0e-12);
     ctx.finish_session().expect("session");
 }

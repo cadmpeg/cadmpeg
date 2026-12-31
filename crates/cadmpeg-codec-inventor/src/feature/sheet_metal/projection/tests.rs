@@ -24,8 +24,8 @@ fn attached(fixture: &Fixture) -> TestFeature {
         |r| fixture.property(r),
         Fixture::length,
         Fixture::direction,
-        cadmpeg_ir::units::UnitVector3::Z_AXIS,
-        cadmpeg_ir::units::UnitVector3::X_AXIS,
+        cadmpeg_ir::scalar::UnitVector3::Z_AXIS,
+        cadmpeg_ir::scalar::UnitVector3::X_AXIS,
     )
     .expect("operands");
     let mut node =
@@ -88,7 +88,7 @@ fn plate_notes(
     nodes: &[Node],
     operations: &Operations,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    refusals.losses(Nodes { nodes, operations })
+    losses(refusals, Nodes { nodes, operations })
 }
 
 fn nodes(items: &[HistoryItem<'_>]) -> Vec<Node> {
@@ -795,4 +795,20 @@ fn a_bend_with_an_unread_line_charges_the_assumptions_of_its_relief() {
         ]
     );
     assert!(unread_line_relief_losses(&fixture, false).is_empty());
+}
+
+#[test]
+fn attachment_geometry_requires_stored_geometry_for_generated_edges() {
+    let attachment = EdgeRead::Generated {
+        edges: Vec::new(),
+        native: "native".into(),
+    };
+    let inputs = [SELECTED];
+    let inventory = FeatureInventory::default();
+    assert!(!attachment_geometry(
+        &attachment,
+        "fixture",
+        &inputs,
+        &inventory
+    ));
 }

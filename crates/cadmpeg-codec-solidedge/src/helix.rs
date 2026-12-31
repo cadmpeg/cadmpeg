@@ -9,6 +9,8 @@
 //! `feature.extent-unread`. Stored lengths are metres; the design states
 //! millimetres.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{kinds, Construction, FrameValue};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -21,14 +23,14 @@ use cadmpeg_ir::design::options::{Hand, NativeOption, NativeOptions};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
-use cadmpeg_ir::units::UnitVector3;
 
 use cadmpeg_ir::design::names::CodecName;
 
 use crate::extents::{
-    axis_at, axis_length_at, output, positive_length, profile_of_selection, slot, FeatureSlots,
-    Profile, KIND_FINITE, KIND_FROM_TO,
+    axis_at, axis_length_at, finite_kind, output, positive_length, profile_of_selection, slot,
+    FeatureSlots, Profile, KIND_FROM_TO,
 };
 use crate::feature_list::{project_part_functions, Listed};
 use crate::layout::{helix_options, sweep_list_header};
@@ -155,11 +157,7 @@ fn helix(
     if is(kind, KIND_FROM_TO) {
         return Err(HelixError::FromTo("From/To limits remain native: the reverse-side parallel plane sets the extent; turns follow the extent at the stored pitch. The normal-side plane gives no body".to_owned()));
     }
-    if !is(kind, KIND_FINITE) {
-        return Err(HelixError::Unread(format!(
-            "the extent kind {kind} of a helix is not 13"
-        )));
-    }
+    finite_kind(kind).map_err(HelixError::Unread)?;
     let from = slots.scalar(helix_options::START_END, "start end", Double)?;
     let reversed = if is(from, FROM_START) {
         false

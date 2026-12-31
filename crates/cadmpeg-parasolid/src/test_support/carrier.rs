@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Embedded carrier-form transmit streams built from the emitter field order.
 //!
-//! The typed node field sequences mirror
-//! [`crate::xt::encode::body::write_body`]: a BODY carries six header
+//! The typed node field sequences use the embedded carrier form: a BODY carries six header
 //! references, two resolutions, three body links, its state, owner, body kind,
 //! nominal state, seven ownership references, and four index-map cells; a SHELL
 //! carries eight references; a REGION five references and its kind byte; a FACE
@@ -23,8 +22,7 @@ pub const TOKEN_WRONG_BASE: &str = "SCH_SW_33103_11004";
 
 const DESCRIPTION: &str = "partition body";
 
-/// The base-11000 null-real tolerance sentinel.
-const NULL_REAL: [u8; 8] = [0xc2, 0xbc, 0x92, 0x8f, 0x99, 0x6e, 0x00, 0x00];
+use crate::records::fields::NULL_REAL_BYTES as NULL_REAL;
 
 const RESOLUTION_SIZE: f64 = 1000.0;
 const RESOLUTION_LINEAR: f64 = 1.0e-8;

@@ -2,16 +2,17 @@
 //! Select the faces of an Extrude profile by the names that the recipes of its
 //! members store for them.
 
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_core::decode::insert_unique;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashSet};
 
 use cadmpeg_core::decode::{BudgetExhausted, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::report::loss::{withdraw, LossNote};
 
 use super::extrude_target::share_plane;
 use super::face_operand_history::{earlier_feature_face, FaceNames, OwnNameFace};
-use super::face_recipe::own_name::faces_with_full_name;
+use super::face_recipe::own_name::{deleted_face_with_every_name, faces_with_full_name};
 use super::face_recipe::{FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
 use super::fallback_face::{LaneFit, OperandLanes};
 use super::topology_cache::TopologyQueryCache;
@@ -21,6 +22,7 @@ use crate::design::face_resolve::{
     extrude_profile_group_operand_indices, extrude_profile_group_roots,
 };
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::design::scope_members::{OperandPlaces, ScopeGroups};
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::history_records::chain::interval::StateInterval;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
@@ -35,7 +37,7 @@ pub(crate) struct Inputs<'a> {
     pub(crate) operands: &'a mut [DesignFaceOperand],
     pub(crate) own_names: &'a mut Vec<OwnNameFace>,
     pub(crate) histories: &'a [AsmHistory],
-    pub(crate) scope_histories: &'a HashMap<String, String>,
+    pub(crate) scope_histories: &'a ScopeHistories,
     pub(crate) contradicted: &'a HashSet<String>,
     pub(crate) linear_tolerance: f64,
     pub(crate) angular_tolerance: f64,
@@ -47,12 +49,14 @@ pub(crate) fn bind(
     input: &mut Inputs<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
+    let groups = ScopeGroups::of(input.groups);
+    let places = OperandPlaces::of(input.operands);
     for extrusion in extrusions {
         let ProfileRef::Planar(PlanarProfileRef::Native(native)) = &extrusion.profile else {
             continue;
         };
         let scope = extrusion.scope;
-        let Some(roots) = extrude_profile_group_roots(ctx, scope, input.groups)? else {
+        let Some(roots) = extrude_profile_group_roots(ctx, scope, &groups)? else {
             continue;
         };
         let [root] = roots.as_slice() else {
@@ -61,8 +65,12 @@ pub(crate) fn bind(
         if root.id != *native {
             continue;
         }
-        let Some(members) =
-            extrude_profile_group_operand_indices(ctx, root, input.groups, input.operands)?
+        let Some(members) = extrude_profile_group_operand_indices(
+            ctx,
+            root,
+            &groups,
+            &places.list(input.operands),
+        )?
         else {
             continue;
         };
@@ -72,7 +80,7 @@ pub(crate) fn bind(
         else {
             continue;
         };
-        let histories = histories_of_scope(&scope.id, input.scope_histories, input.histories);
+        let histories = histories_of_scope(input.scope_histories.of(&scope.id), input.histories);
         let Some((history, current, previous)) =
             unique_history_state_pair(histories, state_id, previous_state_id)
         else {
@@ -93,7 +101,7 @@ pub(crate) fn bind(
             .flat_map(|transition| transition.topology.faces.deleted.iter().copied())
             .collect();
         let named = name_faces(&members, input, &topology, &deleted, losses);
-        let shared = take_shared_faces(&members, input, &topology);
+        let shared = take_shared_faces(&members, input, &topology, losses);
         if !named && shared.is_none() {
             continue;
         }
@@ -101,7 +109,6 @@ pub(crate) fn bind(
             continue;
         };
         let group = root.id.clone();
-        let stays_native = format!("Extrude profile group {group} stays native:");
         let takes_faces = format!(
             "Extrude profile group {group} takes the faces {faces:?} that the recipes of its members name:"
         );
@@ -116,14 +123,24 @@ pub(crate) fn bind(
             losses.push(F3dLossCode::FeatureExtrudeProfileFaceOrderAssumed.note(format!(
                 "Extrude profile group {group}: its {} members carry the same names, and the faces {shared:?} repeat them; the members without a face of their own take the faces in face-slot order.",
                 members.len()
-            )));
+            )).about(&group));
         }
         if input.contradicted.contains(&group) {
+            let disputed = F3dLossCode::FeatureExtrudeProfileFaceSetDisputed.kind();
             for loss in &mut *losses {
-                loss.message = loss.message.replacen(&stays_native, &takes_faces, 1);
+                if loss.code == disputed && loss.is_about(&group) {
+                    if let Some((_, reason)) = loss.message.split_once(": ") {
+                        loss.message = format!("{takes_faces} {reason}");
+                    }
+                }
             }
         } else {
-            losses.retain(|loss| !loss.message.contains(&stays_native));
+            for code in [
+                F3dLossCode::FeatureExtrudeProfileFaceSetDisputed,
+                F3dLossCode::FeatureExtrudeProfileFaceSearchCapped,
+            ] {
+                withdraw(losses, &code.kind(), &group);
+            }
         }
     }
     Ok(())
@@ -149,13 +166,26 @@ fn name_faces(
         for face in &operand.resolved_face_slots {
             insert_unique(&mut held, *face, ());
         }
-        if !operand.resolved_face_slots.is_empty()
-            || operand.resolved_active_face.is_some()
-            || !FaceRecipeIndex::reads(operand)
-        {
+        if !operand.resolved_face_slots.is_empty() || operand.resolved_active_face.is_some() {
             continue;
         }
         let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
+        if !FaceRecipeIndex::reads(operand) {
+            match deleted_face_with_every_name(operand, topology, deleted, &work) {
+                Ok(face) => {
+                    let on_plane =
+                        |face: &i64| super::topology_rows::plane_of_face(topology, *face).is_some();
+                    if let Some(face) = face.filter(on_plane) {
+                        insert_unique(&mut held, face, ());
+                        named.push((*member, face, FaceNames::FirstOperand));
+                    }
+                }
+                Err(BudgetExhausted) => {
+                    losses.push(super::deleted_named_face::work_exceeded(operand));
+                }
+            }
+            continue;
+        }
         let index = recipes.get_or_insert_with(|| FaceRecipeIndex::new(topology));
         let own = index.resolve_deleted_own_name(operand, topology, deleted, &work);
         let (face, sole, names) = match own {
@@ -169,10 +199,10 @@ fn name_faces(
                 (face, false, FaceNames::EarlierFeatures)
             }
             Err(BudgetExhausted) => {
-                losses.push(F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
-                    "Operand {} exhausted MAX_FACE_RECIPE_MATCH_WORK while comparing the faces that its first prefix operand names; its source recipe is retained.",
-                    operand.id
-                )));
+                losses.push(super::deleted_named_face::search_exhausted(
+                    &operand.id,
+                    "comparing the faces that its first prefix operand names",
+                ));
                 continue;
             }
         };
@@ -211,6 +241,7 @@ fn take_shared_faces(
     members: &[usize],
     input: &mut Inputs<'_>,
     topology: &AsmHistoricalTopology,
+    losses: &mut Vec<LossNote>,
 ) -> Option<BTreeSet<i64>> {
     let mut shared = None::<BTreeSet<i64>>;
     let mut held = BTreeSet::new();
@@ -218,7 +249,13 @@ fn take_shared_faces(
     for index in members {
         let operand = input.operands.get(*index)?;
         let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
-        let named = faces_with_full_name(operand, topology, &work).ok()?;
+        let named = match faces_with_full_name(operand, topology, &work) {
+            Ok(named) => named,
+            Err(BudgetExhausted) => {
+                losses.push(super::deleted_named_face::work_exceeded(operand));
+                return None;
+            }
+        };
         if named.len() != members.len() || shared.as_ref().is_some_and(|faces| *faces != named) {
             return None;
         }

@@ -17,7 +17,7 @@ use crate::schema::ArenaRecord;
 
 mod record;
 
-pub(crate) use record::of_record;
+pub(crate) use record::{of_record, walk_all};
 
 /// The ids of the native records that `model`, `design`, and `process` name
 /// in `native_ref`. A document that omits its other native records keeps
@@ -35,7 +35,9 @@ pub fn targets<'a>(
     of_model(model, &mut found);
     of_bindings(model, &mut found);
     of_design(design, &mut found);
-    of_process(process, &mut found);
+    of_process(process, &mut |_: &'a str, target: &'a str| {
+        targets.insert(target);
+    });
     targets
 }
 
@@ -61,6 +63,7 @@ pub fn of_model<'a>(model: &'a Model, found: &mut dyn FnMut(&'a str, &'a Identit
         declared_measures,
         assets,
         drawings,
+        saved_views,
     );
 }
 
@@ -106,38 +109,40 @@ pub fn of_design<'a>(design: &'a Design, found: &mut dyn FnMut(&'a str, &'a Iden
         configurations,
         arrangements,
         evaluations,
+        welds,
+        cable_routes,
+        motion_studies,
+        motion_traces,
+        contact_sets,
+        configuration_rules,
     );
 }
 
 #[doc(hidden)]
-pub fn of_process<'a>(process: &'a Process, found: &mut dyn FnMut(&'a str, &'a Identity)) {
-    arenas!(process, found; setups, operations, tools, presets, programs);
+pub fn of_process<'a>(process: &'a Process, found: &mut dyn FnMut(&'a str, &'a str)) {
+    let mut id_found = |owner: &'a str, target: &'a Identity| found(owner, target.as_str());
+    arenas!(process, id_found; setups, operations, tools, presets, programs);
     for setup in &process.setups {
-        let mut pending: Vec<&Step> = setup.steps.iter().rev().collect();
-        while let Some(step) = pending.pop() {
-            match step {
-                Step::Function(function) => {
-                    if let Some(target) = &function.native_ref {
-                        found(setup.id.as_str(), target);
-                    }
+        Step::visit_all(&setup.steps, |step| {
+            if let Step::Function(function) = step {
+                if let Some(target) = &function.native_ref {
+                    id_found(setup.id.as_str(), target);
                 }
-                Step::Folder { steps, .. } => pending.extend(steps.iter().rev()),
-                Step::Operation(_) => {}
             }
-        }
+        });
     }
     for program in &process.programs {
-        let mut pending: Vec<&ProgramStep> = program.steps.iter().rev().collect();
-        while let Some(step) = pending.pop() {
-            match step {
-                ProgramStep::Function(function) => {
-                    if let Some(target) = &function.native_ref {
-                        found(program.id.as_str(), target);
-                    }
+        ProgramStep::visit_all(&program.steps, |step| {
+            if let ProgramStep::Function(function) = step {
+                if let Some(target) = &function.native_ref {
+                    id_found(program.id.as_str(), target);
                 }
-                ProgramStep::Group { steps, .. } => pending.extend(steps.iter().rev()),
-                ProgramStep::Setup(_) | ProgramStep::Operation(_) => {}
             }
+        });
+    }
+    for toolpath in &process.toolpaths {
+        if let crate::process::toolpath::ToolpathContent::Native(record) = &toolpath.content {
+            found(toolpath.id.as_str(), record.as_str());
         }
     }
 }

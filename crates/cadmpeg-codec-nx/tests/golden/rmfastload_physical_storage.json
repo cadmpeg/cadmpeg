@@ -3,10 +3,15 @@
     "ir": {
       "design": {
         "arrangements": [],
+        "cable_routes": [],
+        "configuration_rules": [],
         "configurations": [],
+        "contact_sets": [],
         "containers": [],
         "evaluations": [],
         "features": [],
+        "motion_studies": [],
+        "motion_traces": [],
         "names": [],
         "parameters": [],
         "programs": [],
@@ -19,7 +24,8 @@
         "spatial_sketch_constraints": [],
         "spatial_sketch_entities": [],
         "spatial_sketches": [],
-        "spreadsheets": []
+        "spreadsheets": [],
+        "welds": []
       },
       "fragment": false,
       "geometry": {
@@ -71,6 +77,7 @@
           }
         ],
         "rigid_bodies": [],
+        "saved_views": [],
         "solver_settings": [],
         "tessellations": []
       },
@@ -228,7 +235,7 @@
         }
       ],
       "notes": [
-        "SPLMSSTR container: file tag 0, footer offset 254, 1 HEADER and 0 FOOTER directory entry/ies, fingerprint 00000000",
+        "SPLMSSTR container: part offset 0, footer offset 254, 1 HEADER and 0 FOOTER directory entry/ies, checksum 8c58c52a",
         "embedded streams: 0 partition, 0 deltas, 0 plain (cached body), 0 preview/non-Parasolid",
         "NX object model: 1 size-framed section(s), 0 class declaration(s), 0 field declaration(s)"
       ],
@@ -253,7 +260,7 @@
       },
       "codec_digests": {},
       "content_digest": "<elided: digest over tolerantly compared geometry>",
-      "decode_digest": "6c965d2458f64f54b6f11ede79ee62f303ea6787f79817b6bb82baf21b8abef2",
+      "decode_digest": "b7d701dc27fc508e6fe5954dfb7556880731a49eda161536f40e7b6168d79eac",
       "file_digests": {},
       "retained_records": {},
       "unrepresented": []
@@ -293,7 +300,7 @@
     },
     "losses": [],
     "notes": [
-      "SPLMSSTR container: file tag 0, footer offset 254, 1 HEADER and 0 FOOTER directory entry/ies, fingerprint 00000000",
+      "SPLMSSTR container: part offset 0, footer offset 254, 1 HEADER and 0 FOOTER directory entry/ies, checksum 8c58c52a",
       "embedded streams: 0 partition, 0 deltas, 0 plain (cached body), 0 preview/non-Parasolid",
       "NX object model: 1 size-framed section(s), 0 class declaration(s), 0 field declaration(s)"
     ]

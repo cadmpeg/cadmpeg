@@ -3,4 +3,4 @@ id = "ironcad"
 name = "IronCAD"
 scopes = ["ironcad"]
 codec = "IronCadCodec"
-extensions = ["ics"]
+extensions = ["ics", "icd"]

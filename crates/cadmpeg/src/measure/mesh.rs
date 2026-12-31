@@ -11,7 +11,7 @@ use cadmpeg_measure::Selection;
 use cadmpeg_tessellate::{FaceMesh, Options, Refusal, Tessellator};
 use serde::Serialize;
 
-use super::surface_diff::{exhaustion_reason, faces_by_body};
+use super::surface_diff::{classify_mesh, faces_by_body};
 use crate::digits::number;
 
 /// `meshed`, `exhausted`, or `refused`.
@@ -146,24 +146,36 @@ pub(super) fn write_text(out: &mut impl Write, report: &MeshReport) -> io::Resul
 }
 
 pub(super) fn write_tsv(out: &mut impl Write, report: &MeshReport) -> io::Result<()> {
-    writeln!(
+    crate::query::write_tsv_row(
         out,
-        "body\tface\tstatus\ttriangles\tvertices\tmax_boundary_deviation\treason"
+        [
+            "body",
+            "face",
+            "status",
+            "triangles",
+            "vertices",
+            "max_boundary_deviation",
+            "reason",
+        ],
     )?;
     for face in &report.faces {
-        writeln!(
+        let triangles = face.triangles.to_string();
+        let vertices = face.vertices.to_string();
+        let deviation = face
+            .max_boundary_deviation
+            .map(|value| value.to_string())
+            .unwrap_or_default();
+        crate::query::write_tsv_row(
             out,
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}",
-            crate::query::cell(&face.body),
-            crate::query::cell(&face.face),
-            face.status.as_str(),
-            face.triangles,
-            face.vertices,
-            face.max_boundary_deviation.map(number).unwrap_or_default(),
-            face.reason
-                .as_deref()
-                .map(crate::query::cell)
-                .unwrap_or_default(),
+            [
+                face.body.as_str(),
+                face.face.as_str(),
+                face.status.as_str(),
+                triangles.as_str(),
+                vertices.as_str(),
+                deviation.as_str(),
+                face.reason.as_deref().unwrap_or(""),
+            ],
         )?;
     }
     Ok(())
@@ -214,11 +226,8 @@ fn tighten(allowed: &mut Option<BTreeSet<String>>, ids: BTreeSet<String>) {
     }
 }
 
-fn mesh_reason(mesh: &FaceMesh, options: &Options) -> Option<String> {
-    let mut notes = Vec::new();
-    if mesh.refinement_exhausted {
-        notes.push(exhaustion_reason(mesh, options));
-    }
+fn mesh_reason(mesh: &FaceMesh, base: Option<String>) -> Option<String> {
+    let mut notes: Vec<String> = base.into_iter().collect();
     if mesh.fallback_normals {
         notes.push("fallback +Z normal emitted for a vertex without incident normal".to_owned());
     }
@@ -235,28 +244,25 @@ fn face_row(
     options: &Options,
 ) -> FaceMeshRow {
     let face = face.as_str().to_owned();
+    let (status, base_reason) = classify_mesh(&result, options);
     match result {
         Ok(mesh) => FaceMeshRow {
             body,
             face,
-            status: if mesh.refinement_exhausted {
-                MeshStatus::Exhausted
-            } else {
-                MeshStatus::Meshed
-            },
+            status,
             triangles: mesh.triangles.len(),
             vertices: mesh.positions.len(),
             max_boundary_deviation: Some(mesh.deviation),
-            reason: mesh_reason(&mesh, options),
+            reason: mesh_reason(&mesh, base_reason),
         },
-        Err(refusal) => FaceMeshRow {
+        Err(_) => FaceMeshRow {
             body,
             face,
-            status: MeshStatus::Refused,
+            status,
             triangles: 0,
             vertices: 0,
             max_boundary_deviation: None,
-            reason: Some(refusal.reason().to_owned()),
+            reason: base_reason,
         },
     }
 }
@@ -320,5 +326,36 @@ mod tests {
         let reason = row.reason.expect("flags must be reported");
         assert!(reason.contains("fallback +Z normal"), "{reason}");
         assert!(reason.contains("sense reversed"), "{reason}");
+    }
+
+    #[test]
+    fn write_tsv_preserves_full_deviation_precision() {
+        let deviation = 1.234_567_890_123_456_e-4_f64;
+        let report = super::MeshReport {
+            chord: 0.01,
+            angle: 0.25,
+            faces: vec![super::FaceMeshRow {
+                body: "test:model:body#0".to_owned(),
+                face: "test:model:face#0".to_owned(),
+                status: MeshStatus::Meshed,
+                triangles: 1,
+                vertices: 3,
+                max_boundary_deviation: Some(deviation),
+                reason: None,
+            }],
+            summary: super::MeshSummary {
+                total_faces: 1,
+                meshed: 1,
+                exhausted: 0,
+                refused: 0,
+                total_triangles: 1,
+                total_vertices: 3,
+            },
+        };
+        let mut buf = Vec::new();
+        super::write_tsv(&mut buf, &report).unwrap();
+        let text = String::from_utf8(buf).unwrap();
+        let expected = deviation.to_string();
+        assert!(text.contains(&expected), "expected {expected} in:\n{text}");
     }
 }

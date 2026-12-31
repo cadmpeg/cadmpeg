@@ -15,7 +15,9 @@ fn has_loss(report: &cadmpeg_ir::report::export::ExportReport, code: UsdLossCode
     report.losses.iter().any(|loss| loss.code == code.kind())
 }
 
-fn nested_override(id: cadmpeg_ir::ids::OccurrenceId) -> cadmpeg_ir::products::NestedOverride {
+fn nested_override(
+    id: cadmpeg_ir::ids::OccurrenceId,
+) -> cadmpeg_ir::design::nested_override::NestedOverride {
     use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
     let path = OccurrencePath(vec![PathStep::new(StepRef::Occurrence(id))]);
     cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({"path": path})).unwrap()
@@ -246,34 +248,25 @@ fn grounded_joint(id: cadmpeg_ir::ids::OccurrenceId) -> cadmpeg_ir::design::feat
 }
 
 #[test]
-fn the_usd_demand_keeps_joint_output_without_history_or_native_records() {
+fn the_usd_demand_keeps_the_output_without_native_records() {
     use cadmpeg_core::decode::{DecodeDepth, NativeDemand, Product};
     use cadmpeg_ir::codec::write::EncoderBackend;
 
     let demand = crate::UsdCodec::DEMAND;
     assert_eq!(demand.depth(), DecodeDepth::Design);
     assert_eq!(demand.native(), NativeDemand::None);
-    assert!(!demand.wants(Product::ModelingHistory));
-    assert!(!demand.wants(Product::StoredStates));
+    assert!(demand.wants(Product::ModelingHistory));
+    assert!(demand.wants(Product::StoredStates));
 
     let source = decode(include_str!("../../tests/golden/fixtures/physics_arm.usda"));
     let (full, _) = encode(source.ir());
     assert!(full.contains("PhysicsRevoluteJoint"));
     let mut partial = source.ir().clone();
     partial.native = cadmpeg_ir::native::Native::default();
-    partial.omitted_mut().insert(Product::ModelingHistory);
-    partial.omitted_mut().insert(Product::StoredStates);
     let (written, report) = encode(&partial);
     assert_eq!(written, full);
-    assert_eq!(
-        report
-            .losses
-            .iter()
-            .filter(|loss| loss.code.local_code() == "product.omitted"
-                && loss.severity == cadmpeg_ir::report::Severity::Warning)
-            .count(),
-        2
-    );
+    let mut losses = report.losses.iter();
+    assert!(losses.all(|loss| loss.code.local_code() != "product.omitted"));
 }
 
 #[test]
@@ -355,10 +348,8 @@ fn a_definition_no_occurrence_places_is_a_prototype_with_no_reference() {
     );
     spare.source_name = Some("Spare".into());
     let mut mesh = ir.model.tessellations[0].clone();
-    mesh.id = cadmpeg_ir::tessellation::TessellationId::try_from(
-        "test:model:tessellation#spare".to_owned(),
-    )
-    .unwrap();
+    mesh.id = cadmpeg_ir::ids::TessellationId::try_from("test:model:tessellation#spare".to_owned())
+        .unwrap();
     mesh.of = cadmpeg_ir::tessellation::Meshed::definition(spare.id.clone());
     ir.model.tessellations.push(mesh);
     ir.model.product_definitions.push(spare);
@@ -503,13 +494,13 @@ fn rounded_coordinates_are_reported() {
 }
 
 #[test]
-fn a_solid_with_no_tessellation_is_written_as_a_brep_array_and_a_mesh() {
+fn a_solid_with_no_tessellation_is_written_as_a_brep_and_a_mesh() {
     let ir = cadmpeg_ir::examples::unit_cube().unwrap();
     let (text, report) = encode(&ir);
-    assert!(text.contains("def BrepArray \"Brep\""), "{text}");
+    assert!(text.contains("def PrelimBrep \"Brep\""), "{text}");
     assert!(text.contains("def Mesh"), "{text}");
     assert!(
-        text.contains("customData = { string brepArray = \"Brep\" }"),
+        text.contains("rel cadmpeg:brepMesh:source = </unit_cube/Brep>"),
         "{text}"
     );
     assert!(!has_loss(&report, UsdLossCode::ExportTopologyTessellated));
@@ -533,7 +524,7 @@ fn push_curve(
 ) -> cadmpeg_ir::ids::CurveId {
     let id: cadmpeg_ir::ids::CurveId = format!("test:model:curve#{key}").try_into().unwrap();
     ir.geometry.curves.push(cadmpeg_ir::geometry::Curve {
-        parameter_range: cadmpeg_ir::topology::IncreasingParameterInterval::new([0.0, 1.0]),
+        parameter_range: cadmpeg_ir::scalar::IncreasingParameterInterval::new([0.0, 1.0]),
         ..cadmpeg_ir::geometry::Curve::new(
             id.clone(),
             cadmpeg_ir::geometry::CurveGeometry::Solved(shape),
@@ -560,7 +551,7 @@ fn the_curve_of_a_coedge_is_a_loss_and_no_free_curve() {
     let curve = push_curve(&mut ir, "beside", unit_line(0.0));
     ir.geometry.coedges[0].use_curve = Some(cadmpeg_ir::topology::CoedgeUseCurve {
         curve,
-        parameter_range: cadmpeg_ir::topology::ParameterInterval::new([0.0, 1.0]).unwrap(),
+        parameter_range: cadmpeg_ir::scalar::ParameterInterval::new([0.0, 1.0]).unwrap(),
     });
     let (plain, _) = encode(&cube);
     let (text, report) = encode(&ir);
@@ -587,7 +578,7 @@ fn a_free_composite_curve_is_written_as_its_pieces() {
     );
     let mut over = |end: f64| {
         let whole = ir.geometry.curves.last_mut().unwrap();
-        whole.parameter_range = cadmpeg_ir::topology::IncreasingParameterInterval::new([0.0, end]);
+        whole.parameter_range = cadmpeg_ir::scalar::IncreasingParameterInterval::new([0.0, end]);
         encode(&ir)
     };
     let (text, report) = over(2.0);
@@ -696,7 +687,7 @@ fn a_hidden_layer_hides_the_meshes_at_the_top_of_the_file() {
     ir.state_root_definition(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         root.clone(),
-        cadmpeg_ir::products::ExternalDocument::default(),
+        cadmpeg_ir::ExternalDocument::default(),
     )
     .unwrap();
     ir.model.tessellations = vec![
@@ -751,7 +742,7 @@ fn a_document_root_is_the_layer_and_no_prim() {
         .state_root_definition(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             "test:model:product-definition#root".try_into().unwrap(),
-            cadmpeg_ir::products::ExternalDocument::default(),
+            cadmpeg_ir::ExternalDocument::default(),
         )
         .unwrap();
     assert_eq!(rooted.model.product_definitions[0].bodies.len(), 1);
@@ -904,7 +895,7 @@ fn native_records_are_charged_by_id_and_given_up_stubs_are_not() {
 
 #[test]
 fn occurrence_material_and_strength_round_trip() {
-    use cadmpeg_ir::appearance::AppearancePrecedence;
+    use cadmpeg_ir::design::configuration::AppearancePrecedence;
     let source = decode(&format!(
         r#"#usda 1.0
 def Mesh "Part" {{
@@ -1002,7 +993,8 @@ fn alternate_shader_context_writes_encoded_input_as_linear() {
 
 #[test]
 fn an_external_definition_with_no_path_charges_its_unwritten_reference() {
-    use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+    use cadmpeg_ir::products::{ProductDefinition, Storage};
+    use cadmpeg_ir::ExternalDocument;
     let source = decode(&format!(
         "#usda 1.0\ndef Mesh \"A\"\n{{\n        {MESH}\n}}\ndef Xform \"B\"\n{{\n}}\n"
     ));
@@ -1041,18 +1033,13 @@ fn an_external_definition_with_no_path_charges_its_unwritten_reference() {
 
 #[derive(Debug, Default)]
 struct TestSpool {
-    bytes: std::cell::RefCell<Vec<u8>>,
-    restarts: std::cell::Cell<usize>,
+    opened: std::cell::Cell<usize>,
 }
 
 impl cadmpeg_core::decode::Spool for TestSpool {
-    fn restart(&self) {
-        self.bytes.borrow_mut().clear();
-        self.restarts.set(self.restarts.get() + 1);
-    }
-
-    fn append(&self, bytes: &[u8]) {
-        self.bytes.borrow_mut().extend_from_slice(bytes);
+    fn open(&self) -> Box<dyn cadmpeg_core::decode::SpoolStorage> {
+        self.opened.set(self.opened.get() + 1);
+        cadmpeg_core::decode::MemorySpool.open()
     }
 }
 
@@ -1061,7 +1048,7 @@ fn spooled_plan_matches_in_memory_for_normal_past_range_and_physx_layers() {
     use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
     use cadmpeg_ir::hash::digest::Sha256Digest;
 
-    let check = |ir: &cadmpeg_ir::CadIr, expect_restart: bool| {
+    let check = |ir: &cadmpeg_ir::CadIr, expect_rewrite: bool| {
         let mem_plan = crate::UsdCodec
             .plan(EncodeInput::new(ir, None).with_target(TargetRequest::Explicit("usda-1.0")))
             .expect("memory plan");
@@ -1073,19 +1060,20 @@ fn spooled_plan_matches_in_memory_for_normal_past_range_and_physx_layers() {
             .plan(
                 EncodeInput::new(ir, None)
                     .with_target(TargetRequest::Explicit("usda-1.0"))
-                    .with_spool(&spool, None),
+                    .with_spool(&spool),
             )
             .expect("spool plan");
-        let spooled_digest = spool_plan.spooled().expect("spooled digest").clone();
-        let got = spool.bytes.borrow().clone();
+        let (spool_report, payload) = spool_plan.into_spooled().expect("spooled payload");
+        assert_eq!(payload.sha256(), &Sha256Digest::digest(&mem_bytes));
+        let mut got = Vec::new();
+        payload.write_to(&mut got).expect("spooled write");
         assert_eq!(got, mem_bytes);
-        assert_eq!(spooled_digest, Sha256Digest::digest(&mem_bytes));
-        assert_eq!(spool_plan.report().losses, mem_report.losses);
-        if expect_restart {
+        assert_eq!(spool_report.losses, mem_report.losses);
+        if expect_rewrite {
             assert!(
-                spool.restarts.get() >= 2,
-                "expected fallback rewrite restart, got {}",
-                spool.restarts.get()
+                spool.opened.get() >= 2,
+                "expected fallback rewrite storage, got {}",
+                spool.opened.get()
             );
         }
     };
@@ -1152,6 +1140,102 @@ fn spooled_plan_matches_in_memory_for_normal_past_range_and_physx_layers() {
     };
     rel_ir.model.solver_settings.push(rel_settings);
     check(&rel_ir, false);
+
+    let mut tracked_shared = decode(&format!(
+        "#usda 1.0\n\
+         class \"Proto\"\n{{\n\
+             def Mesh \"Part\"\n{{\n        {MESH}\n    }}\n\
+         }}\n\
+         def Xform \"Root\"\n{{\n\
+             def \"I1\" (\n        instanceable = true\n        references = </Proto>\n    )\n{{\n    }}\n\
+             def \"I2\" (\n        instanceable = true\n        references = </Proto>\n    )\n{{\n    }}\n\
+         }}\n"
+    ))
+    .ir()
+    .clone();
+    let root_occ = tracked_shared
+        .model
+        .occurrences
+        .iter()
+        .find(|occ| occ.name.as_deref() == Some("Root"))
+        .expect("Root occurrence");
+    let root_def = root_occ.prototype.clone();
+    let i1 = tracked_shared
+        .model
+        .occurrences
+        .iter()
+        .find(|occ| occ.name.as_deref() == Some("I1"))
+        .expect("I1 occurrence");
+    let i1_id = i1.id.clone();
+    let proto_def = i1.prototype.clone();
+    bind_color(
+        &mut tracked_shared,
+        AppearanceTarget::Definition(proto_def),
+        "Mat",
+        cadmpeg_ir::topology::Color::new(0.2, 0.4, 0.6, 1.0),
+    );
+    let mut scope = cadmpeg_ir::design::scope::DesignScope::new(root_def);
+    scope.occurrences.insert(
+        i1_id,
+        cadmpeg_ir::design::scope::OccurrenceDesign {
+            grounded: Some(true),
+            ..Default::default()
+        },
+    );
+    tracked_shared.design.scopes.push(scope);
+    check(&tracked_shared, false);
+    let (tracked_text, _) = encode(&tracked_shared);
+    assert!(
+        !tracked_text.contains("over \"Root\""),
+        "unexpected duplicate over spec for Root:\n{tracked_text}"
+    );
+    let proto_pos = tracked_text
+        .find("class \"Prototypes\"")
+        .unwrap_or_else(|| panic!("expected Prototypes class before Root:\n{tracked_text}"));
+    let root_pos = tracked_text
+        .find("def Xform \"Root\"")
+        .unwrap_or_else(|| panic!("expected Root prim:\n{tracked_text}"));
+    assert!(
+        proto_pos < root_pos,
+        "expected class \"Prototypes\" before def Xform \"Root\":\n{tracked_text}"
+    );
+    assert!(
+        tracked_text.contains("defaultPrim = \"Root\""),
+        "expected explicit defaultPrim = \"Root\":\n{tracked_text}"
+    );
+    assert!(
+        tracked_text.contains("rel material:binding = </Root/Looks/Mat>"),
+        "expected prototype material binding to point into /Root/Looks:\n{tracked_text}"
+    );
+    let round = decode(&tracked_text);
+    assert!(
+        round
+            .ir()
+            .design
+            .scopes
+            .iter()
+            .any(|s| s.occurrences.values().any(|o| o.grounded == Some(true))),
+        "expected grounded design state after USDA round-trip:\n{tracked_text}"
+    );
+
+    let usdc_plan = crate::UsdCodec
+        .plan(
+            EncodeInput::new(&tracked_shared, None)
+                .with_target(TargetRequest::Explicit("usdc-0.8.0")),
+        )
+        .expect("usdc plan for tracked single-root scene with shared prototypes");
+    let mut usdc_bytes = Vec::new();
+    usdc_plan.write_to(&mut usdc_bytes).expect("usdc write");
+    let usdc_decoded = crate::test_support::decode_bytes(&usdc_bytes);
+    assert!(
+        usdc_decoded
+            .ir()
+            .design
+            .scopes
+            .iter()
+            .any(|s| s.occurrences.values().any(|o| o.grounded == Some(true))),
+        "expected grounded design state after USDC round-trip"
+    );
 }
 
 #[test]
@@ -1188,8 +1272,8 @@ fn nurbs_patch_rejects_negative_weights() {
     use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::scalar::FinitePoint3;
     use cadmpeg_ir::scalar::FiniteReal;
-    use cadmpeg_ir::units::FinitePoint3;
 
     let mut ir = decode(
         "#usda 1.0\n\
@@ -1249,7 +1333,7 @@ fn curve_nurbs_rejects_negative_weights() {
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::ids::CurveId;
     use cadmpeg_ir::math::Point3;
-    use cadmpeg_ir::units::FinitePoint3;
+    use cadmpeg_ir::scalar::FinitePoint3;
 
     let points = vec![
         FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
@@ -1435,5 +1519,34 @@ fn trim_loops_rejects_multi_pcurve_coedge() {
     assert!(
         super::trims::trim_loops(&index, face, nurbs).is_none(),
         "multi-pcurve coedge must not silently drop its second segment"
+    );
+}
+
+#[test]
+fn unplaced_occurrence_charges_loss_naming_its_id() {
+    use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+    use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
+    let body_id = ir.geometry.bodies[0].id.clone();
+    let part_id = ProductDefinitionId::mint("cadir:model:product#part").expect("id");
+    let mut part = ProductDefinition::new(part_id.clone(), Storage::Embedded);
+    part.bodies = vec![body_id];
+    let root_id = ProductDefinitionId::mint("cadir:model:product#root").expect("id");
+    let occ_id = OccurrenceId::mint("cadir:model:occurrence#unplaced").expect("id");
+    let mut root = ProductDefinition::new(root_id, Storage::Embedded);
+    root.occurrences = vec![occ_id.clone()];
+    ir.model.product_definitions = vec![part, root];
+    ir.model.occurrences = vec![Occurrence::new(occ_id.clone(), part_id, None)];
+    ir.finalize();
+
+    let (_, report) = encode(&ir);
+    assert!(
+        report.losses.iter().any(|loss| {
+            loss.code.to_string() == "export/value.unwritable"
+                && loss.message.contains(occ_id.as_str())
+        }),
+        "expected ValueUnwritable loss naming {occ_id}, got {:?}",
+        report.losses
     );
 }

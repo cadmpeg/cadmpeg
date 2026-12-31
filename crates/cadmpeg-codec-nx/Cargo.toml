@@ -32,6 +32,7 @@ roxmltree.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+twox-hash.workspace = true
 
 [dev-dependencies]
 cadmpeg-check.workspace = true

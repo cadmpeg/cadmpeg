@@ -5,7 +5,7 @@ use cadmpeg_core::serde_erase::json;
 use super::{parse_component, parse_source};
 use crate::feature::PmDcFeaturePropertyPayload;
 use crate::layout::pm_dc_derived_component_fields as fields;
-use crate::test_support::test_fixtures::{content, push_u32};
+use crate::test_support::test_fixtures::{content, content_at, push_u32};
 
 fn component() -> Vec<u8> {
     let mut bytes = content(4);
@@ -110,4 +110,137 @@ fn external_document_names_one_path_leaf_and_rejects_stems_and_ties() {
         super::external_document(Some("Body::Source.ipt"), tied),
         None
     );
+}
+
+fn component_record_bytes(
+    source_index: u32,
+    refs: &[u32],
+    name_prefix: u32,
+    name: &str,
+    trailer: u32,
+) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&0_u32.to_le_bytes());
+    bytes.extend_from_slice(&1_u16.to_le_bytes());
+    for value in [0x8000_0002_u32, 0x6200, 0x8000_0003, source_index, 0x45, 3] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes.extend_from_slice(&0x3000_0002_u32.to_le_bytes());
+    bytes.extend_from_slice(&u32::try_from(refs.len()).expect("ref count").to_le_bytes());
+    bytes.extend_from_slice(&1_u32.to_le_bytes());
+    bytes.extend_from_slice(&0_u32.to_le_bytes());
+    for reference in refs {
+        bytes.extend_from_slice(&reference.to_le_bytes());
+    }
+    bytes.extend_from_slice(&name_prefix.to_le_bytes());
+    let units: Vec<u16> = name.encode_utf16().collect();
+    bytes.extend_from_slice(&u32::try_from(units.len()).expect("len").to_le_bytes());
+    for unit in units {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    bytes.extend_from_slice(&0x8000_0004_u32.to_le_bytes());
+    bytes.extend_from_slice(&trailer.to_le_bytes());
+    bytes
+}
+
+#[test]
+fn component_source_index_accepts_only_complete_derived_component_records() {
+    let parse = |bytes: &[u8]| {
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, root) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            bytes,
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::service(),
+        )
+        .expect("context");
+        super::component_source_index(&ctx, root, 17).expect("no limit error")
+    };
+    let valid = component_record_bytes(1424, &[0x8000_0009], 0, "Part.ipt:1", 0);
+    assert_eq!(parse(&valid), Some(1424));
+    assert_eq!(
+        parse(&component_record_bytes(1424, &[], 0, "Part.ipt:1", 0)),
+        None
+    );
+    assert_eq!(
+        parse(&component_record_bytes(
+            1424,
+            &[0x8000_0009],
+            1,
+            "Part.ipt:1",
+            0
+        )),
+        None
+    );
+    assert_eq!(
+        parse(&component_record_bytes(1424, &[0x8000_0009], 0, "", 0)),
+        None
+    );
+    assert_eq!(
+        parse(&component_record_bytes(
+            1424,
+            &[0x8000_0009],
+            0,
+            "Part.ipt:1",
+            1
+        )),
+        None
+    );
+    assert_eq!(parse(&valid[..valid.len() - 1]), None);
+    let mut trailing = valid;
+    trailing.push(0);
+    assert_eq!(parse(&trailing), None);
+}
+
+#[test]
+fn derived_parser_dispatches_malformed_v19_component_for_issue_reporting() {
+    let mut bytes = component();
+    let count_offset = crate::layout::pm_dc_content_header::LEN + fields::COUNT;
+    bytes[count_offset..count_offset + 4].copy_from_slice(&1_u32.to_le_bytes());
+    let arena = DecodeArena::new();
+    let (ctx, root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).expect("context");
+    let parse_fn = super::parser(super::COMPONENT_TYPE, 19)
+        .expect("v19 component type must dispatch for issue reporting");
+    assert!(matches!(
+        parse_fn.parse(&ctx, root, 19),
+        Err(cadmpeg_core::CodecError::Malformed(_))
+    ));
+}
+
+#[test]
+fn null_references_are_read_from_version_18_and_refused_in_version_16() {
+    let read = |bytes: &[u8], source, version| match parsed(bytes, source, version) {
+        Ok(payload) => {
+            let crate::feature::PmDcFeaturePropertyKind::Derived { definition } = payload.kind
+            else {
+                panic!("version {version}: derived record")
+            };
+            let indices = definition.references();
+            Some(indices.iter().map(|reference| reference.index()).collect())
+        }
+        Err(cadmpeg_core::CodecError::Malformed(_)) => None,
+        Err(error) => panic!("version {version}: {error}"),
+    };
+    let mut source = content_at(4, 16, &[]);
+    push_u32(&mut source, 0);
+    assert_eq!(read(&source, true, 16), None::<Vec<u32>>);
+    for version in 18..=31 {
+        let stamps = usize::from(version >= 23) + usize::from(version >= 25);
+        let mut source = content_at(4, version, &[-1, -1][..stamps]);
+        push_u32(&mut source, 0);
+        assert_eq!(read(&source, true, version), Some(vec![0]));
+
+        let mut component = content_at(4, version, &[]);
+        push_u32(&mut component, u32::MAX);
+        for value in [0x8000_0001, 0, 0x8000_0003, 0x8000_0004] {
+            push_u32(&mut component, value);
+        }
+        for value in [fields::MARKER_VALUE, fields::COUNT_VALUE, 0] {
+            push_u32(&mut component, value);
+        }
+        if version >= 21 {
+            push_u32(&mut component, 0);
+        }
+        assert_eq!(read(&component, false, version), Some(vec![1, 0, 3, 4, 0]));
+    }
 }

@@ -260,6 +260,10 @@ fn a_target_plane_and_a_target_vertex_leave_the_order_of_the_sides_assumed() {
 /// which stands `now` millimetres above the root. A new face lies at `height`
 /// from the vertex.
 fn to_vertex_elsewhere(offset: f64, height: f64, now: f64) -> Stated {
+    length(vertex_elsewhere(height, now), "Side1Offset", offset).stated()
+}
+
+fn vertex_elsewhere(height: f64, now: f64) -> Document {
     let mut document = over_face(to_point(false), UP, false)
         .groups([end(1, 130, 131)])
         .occurrences(&["1", "2"]);
@@ -286,7 +290,7 @@ fn to_vertex_elsewhere(offset: f64, height: f64, now: f64) -> Stated {
         position: at(1.0),
         height: FiniteReal::new(height).unwrap(),
     }];
-    length(document, "Side1Offset", offset).stated()
+    document
 }
 
 #[test]
@@ -355,4 +359,29 @@ fn a_vertex_of_an_occurrence_that_moved_stays_a_pick_of_geometry() {
     let stated = to_vertex_elsewhere(0.0, 0.0, 18.0);
     assert_eq!(names(target(limits(&stated).1).0), [131]);
     assert!(stated.noted(DIRECTION));
+}
+
+/// The Extrude of the archive member lies in occurrence 1, and its feature
+/// states the root component, which holds the vertex.
+#[test]
+fn a_vertex_in_the_frame_of_the_feature_has_its_witness_there() {
+    let mut document = vertex_elsewhere(0.0, 17.0);
+    let extrude = document.records.design_parameter_scopes[0].extrude_mut();
+    extrude.unwrap().extrude_limit_vertices[0].target = super::profile_place::place(&[], 0.0);
+    let stated = document.in_archive().stated();
+    let Limit::ToPoint(point) = limits(&stated).1 else {
+        panic!("a point: {:?}", limits(&stated).1)
+    };
+    assert_point(point, 131, -9.0);
+    let Some(InputReference::Picks(selection)) = &point.inputs[0].reference else {
+        panic!("a pick")
+    };
+    let [pick] = picks(selection) else {
+        panic!("one pick")
+    };
+    assert_eq!(pick.context, None);
+    assert_eq!(
+        pick.witness.as_ref().and_then(|witness| witness.point),
+        Some(at(-9.0))
+    );
 }

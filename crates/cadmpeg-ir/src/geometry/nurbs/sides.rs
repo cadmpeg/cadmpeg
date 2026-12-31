@@ -133,16 +133,21 @@ impl NaturalBoundary {
         root(&mut corners, corner)
     }
 
-    /// The uses of the loop in its direction.
-    pub fn uses(self) -> impl Iterator<Item = SideUse> {
-        (0..4)
-            .map(move |at| if self.counterclockwise { at } else { 3 - at })
-            .filter(move |side| !self.collapsed[*side])
-            .map(move |side| SideUse {
+    /// All four sides of the loop in its direction, including collapsed sides.
+    pub fn sides(self) -> impl Iterator<Item = SideUse> {
+        (0..4).map(move |at| {
+            let side = if self.counterclockwise { at } else { 3 - at };
+            SideUse {
                 side,
                 edge: if self.is_seam(side) { side % 2 } else { side },
                 forward: (side < 2) == self.counterclockwise,
-            })
+            }
+        })
+    }
+
+    /// The uses of the loop in its direction.
+    pub fn uses(self) -> impl Iterator<Item = SideUse> {
+        self.sides().filter(move |used| !self.collapsed[used.side])
     }
 }
 

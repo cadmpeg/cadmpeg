@@ -4,11 +4,11 @@
 use crate::decode::source_carriers::SourceUnitCarriers;
 
 use crate::container::ContainerScan;
-use crate::uniqueness::exactly_one;
+use cadmpeg_core::decode::exactly_one;
 
 use super::feature_history::axes::section_profile_ref;
 use super::operation::Profile;
-use super::sketch_ids::feature_sketch_record_id_in_scan;
+use super::sketch_ids::feature_sketch_record_id;
 
 pub(super) fn unique_owned_feature_definition(
     definitions: &[crate::feature::definitions::FeatureDefinition],
@@ -92,7 +92,7 @@ pub(super) fn unique_feature_profile_ref(
     .map_or(Profile::Unread, |definition| {
         section_profile_ref(
             source_carriers,
-            feature_sketch_record_id_in_scan(scan, definition),
+            feature_sketch_record_id(source_carriers.definition_counts(scan), definition),
         )
     })
 }

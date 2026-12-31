@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 use crate::declaration::declarations;
 use crate::layout::cam_box_geometry as box_layout;
 use crate::layout::cam_machine_label as machine_label_layout;
 use crate::layout::cam_tool_crib_prefix as crib_prefix;
 use cadmpeg_core::decode::View;
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 
 pub(super) struct Declared<'a> {
     pub(super) schema: u16,
@@ -26,12 +28,14 @@ pub(super) struct Declarations<'a> {
 impl<'a> Declarations<'a> {
     pub(super) fn of(bytes: &'a [u8]) -> Self {
         let mut entries = declarations(bytes)
-            .map(|declaration| Entry {
-                schema: declaration.schema,
-                name: declaration.name,
-                start: declaration.offset,
-                body_start: declaration.body(),
-                body_end: bytes.len(),
+            .filter_map(|declaration| {
+                Some(Entry {
+                    schema: declaration.schema,
+                    name: declaration.name,
+                    start: declaration.offset,
+                    body_start: declaration.body()?,
+                    body_end: bytes.len(),
+                })
             })
             .collect::<Vec<_>>();
         let mut end = bytes.len();
@@ -125,7 +129,10 @@ pub(super) fn stock_offsets(declarations: &Declarations<'_>) -> Option<[f64; 6]>
     let record = declarations.declared("MWWorkpieceOffset")?;
     let mut offsets = [0.; 6];
     for (index, value) in offsets.iter_mut().enumerate() {
-        *value = View::f64_le_at(record.body, layout::OFFSETS + index * 8)?;
+        let byte_offset = index
+            .checked_mul(8)
+            .and_then(|n| layout::OFFSETS.checked_add(n))?;
+        *value = View::f64_le_at(record.body, byte_offset)?;
         if !value.is_finite() {
             return None;
         }
@@ -143,7 +150,7 @@ pub(super) fn machine_label(
         };
         let body = record.body;
         let head = &body[..body.len().min(machine_label_layout::LEN)];
-        let Some(at) = memchr::memmem::find(head, &[0xff, 0xfe, 0xff]) else {
+        let Some(at) = memchr::memmem::find(head, &STRING_MARKER) else {
             continue;
         };
         let mut reader = crate::carchive::reader::Reader::new(

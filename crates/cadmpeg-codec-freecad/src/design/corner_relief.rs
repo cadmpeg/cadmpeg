@@ -12,10 +12,11 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 
 use super::bend::Bend;
-use super::bend_wall::{self, holds, StoredShapes, EPS_PERPENDICULAR, EPS_VERTEX_MM};
+use super::bend_wall::{self, holds, StoredShapes};
 use super::operand::{Links, ReadSelection};
 use super::{ObjectRecord, PropertyRecord};
 use crate::native::property;
+use crate::native::{COINCIDENT_MM as EPS_VERTEX_MM, PERPENDICULAR_TOLERANCE as EPS_PERPENDICULAR};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadCornerRelief {
@@ -63,52 +64,46 @@ pub(super) fn read(
 ) -> Result<ReadCornerRelief, CodecError> {
     Ok(ReadCornerRelief {
         parameters: super::native_parameters(ctx, owned)?,
-        cut: read_cut(ctx, owned, links)?,
+        cut: read_cut(owned, links),
     })
 }
 
-fn read_cut(
-    ctx: &DecodeContext<'_>,
-    owned: &[&PropertyRecord],
-    links: &Links<'_>,
-) -> Result<Result<ReadCut, &'static str>, CodecError> {
+fn read_cut(owned: &[&PropertyRecord], links: &Links<'_>) -> Result<ReadCut, &'static str> {
     let form = match super::enumeration_label(owned, "ReliefSketch") {
         Some("Circle") => ReliefForm::Round,
         Some("Square") => ReliefForm::Square,
         Some("Circle-Scaled" | "Square-Scaled" | "Weld-Scaled") => {
-            return Ok(Err("a ratio sizes it"));
+            return Err("a ratio sizes it");
         }
-        Some("Weld") => return Ok(Err("it is a weld relief")),
-        Some("Sketch") => return Ok(Err("a sketch gives its outline")),
-        _ => return Ok(Err("its shape is not known")),
+        Some("Weld") => return Err("it is a weld relief"),
+        Some("Sketch") => return Err("a sketch gives its outline"),
+        _ => return Err("its shape is not known"),
     };
     for name in ["XOffset", "YOffset"] {
-        let offset = stated!(
-            bend_wall::absent_zero(ctx, owned, name)?,
-            "an offset it stores is not readable"
-        );
+        let offset =
+            bend_wall::absent_zero(owned, name).ok_or("an offset it stores is not readable")?;
         if offset.get() != 0.0 {
-            return Ok(Err("it is offset from the corner"));
+            return Err("it is offset from the corner");
         }
     }
-    let size = stated!(
-        super::scalar_named(ctx, owned, "Size")?.and_then(PositiveLength::from_assigned_real),
-        "its size is not a positive number"
-    );
-    let measure = stated!(form.measure(size), "its size is not a positive number");
-    let k_factor = stated!(
-        super::scalar_named(ctx, owned, "kfactor")?.filter(|value| value.get() >= 0.0),
-        "its K-factor is not a number of zero or more"
-    );
-    let selection = links.selection(stated!(property(owned, "baseObject"), "it names no edge"));
-    let edges = stated!(pair(&selection), "it is not on two edges of one sheet");
-    Ok(Ok(ReadCut {
+    let size = super::scalar_named(owned, "Size")
+        .and_then(PositiveLength::from_assigned_real)
+        .ok_or("its size is not a positive number")?;
+    let measure = form
+        .measure(size)
+        .ok_or("its size is not a positive number")?;
+    let k_factor = super::scalar_named(owned, "kfactor")
+        .filter(|value| value.get() >= 0.0)
+        .ok_or("its K-factor is not a number of zero or more")?;
+    let selection = links.selection(property(owned, "baseObject").ok_or("it names no edge")?);
+    let edges = pair(&selection).ok_or("it is not on two edges of one sheet")?;
+    Ok(ReadCut {
         edges,
         form,
         size,
         measure,
         k_factor,
-    }))
+    })
 }
 
 fn pair(selection: &ReadSelection) -> Option<[ReadSelection; 2]> {

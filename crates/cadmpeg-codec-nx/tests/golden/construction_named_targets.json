@@ -3,7 +3,10 @@
     "ir": {
       "design": {
         "arrangements": [],
+        "cable_routes": [],
+        "configuration_rules": [],
         "configurations": [],
+        "contact_sets": [],
         "containers": [
           {
             "kind": "ordered",
@@ -69,6 +72,8 @@
             "native_ref": "nx:feature-history:operation-label#0000000000-0000000001"
           }
         ],
+        "motion_studies": [],
+        "motion_traces": [],
         "names": [],
         "parameters": [],
         "programs": [],
@@ -105,7 +110,8 @@
         "spatial_sketch_constraints": [],
         "spatial_sketch_entities": [],
         "spatial_sketches": [],
-        "spreadsheets": []
+        "spreadsheets": [],
+        "welds": []
       },
       "fragment": false,
       "geometry": {
@@ -157,6 +163,7 @@
           }
         ],
         "rigid_bodies": [],
+        "saved_views": [],
         "solver_settings": [],
         "tessellations": []
       },
@@ -870,7 +877,7 @@
         }
       ],
       "notes": [
-        "SPLMSSTR container: file tag 0, footer offset 553, 1 HEADER and 0 FOOTER directory entry/ies, fingerprint 00000000",
+        "SPLMSSTR container: part offset 76, footer offset 553, 1 HEADER and 0 FOOTER directory entry/ies, checksum 8c58c52a",
         "embedded streams: 0 partition, 0 deltas, 0 plain (cached body), 0 preview/non-Parasolid",
         "NX object model: 0 of 1 bounded offset-store control block(s) have an admitted complete grammar",
         "NX object model: 1 size-framed section(s), 2 class declaration(s), 2 field declaration(s)",
@@ -1018,7 +1025,7 @@
       },
       "codec_digests": {},
       "content_digest": "<elided: digest over tolerantly compared geometry>",
-      "decode_digest": "2c93dd6d48a799441d675819ac51b7c645de4d34c701187c38cbff221e4f48bd",
+      "decode_digest": "52d841fcd669cb2ad942388f43d557e484e862a72d20db082de08d5b8b32ac69",
       "file_digests": {},
       "retained_records": {
         "nx:om-section-0:block#0": {
@@ -1164,7 +1171,7 @@
     },
     "losses": [],
     "notes": [
-      "SPLMSSTR container: file tag 0, footer offset 553, 1 HEADER and 0 FOOTER directory entry/ies, fingerprint 00000000",
+      "SPLMSSTR container: part offset 76, footer offset 553, 1 HEADER and 0 FOOTER directory entry/ies, checksum 8c58c52a",
       "embedded streams: 0 partition, 0 deltas, 0 plain (cached body), 0 preview/non-Parasolid",
       "NX object model: 0 of 1 bounded offset-store control block(s) have an admitted complete grammar",
       "NX object model: 1 size-framed section(s), 2 class declaration(s), 2 field declaration(s)",

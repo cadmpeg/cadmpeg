@@ -2,11 +2,12 @@
 //! Cylinder rows whose angular range ends at a right angle: the quarter turn,
 //! which starts at zero, and the bend, which starts above it.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::{PositionalCylinderFrame, EPS_SURFACE_AGREEMENT};
-use crate::vecmath::local_system_lanes;
+use crate::vecmath::{cross, local_system_lanes};
 use crate::{psb, scalar};
 use cadmpeg_core::decode::View;
-use cadmpeg_ir::math::Vector3;
 
 struct Envelope {
     angular: [f64; 2],
@@ -20,36 +21,21 @@ impl Envelope {
         body: &[u8],
         run: impl Fn(usize, Option<f64>) -> Option<(f64, usize, usize)>,
     ) -> Option<Self> {
-        fn values<const N: usize>(
-            run: impl Fn(usize, Option<f64>) -> Option<(f64, usize, usize)>,
-            cursor: &mut usize,
-            mut previous: Option<f64>,
-        ) -> Option<[f64; N]> {
-            let mut result = [0.0; N];
-            let mut slot = 0usize;
-            while slot < N {
-                let (value, count, end) = run(*cursor, previous)?;
-                let next = slot.checked_add(count)?;
-                result.get_mut(slot..next)?.fill(value);
-                slot = next;
-                *cursor = end;
-                previous = Some(value);
-            }
-            Some(result)
-        }
         let upper = std::f64::consts::FRAC_PI_2;
+        let mut values = [0.0; 10];
+        let mut slot = 0;
         let mut cursor = 0;
-        let [lower, axial_lower] = values::<2>(&run, &mut cursor, None)?;
+        scalar::fill_scalar_runs(&mut values, &mut slot, &mut cursor, 2, &run)?;
         let mut view = View::over_retained(body);
         view.seek(cursor)?;
         (view.u8()? == 0x12).then_some(())?;
+        values[2] = upper;
+        slot = 3;
         cursor = view.read_len();
-        let [axial_upper, x0, y0, z0, x1, y1, z1] = values::<7>(&run, &mut cursor, Some(upper))?;
+        scalar::fill_scalar_runs(&mut values, &mut slot, &mut cursor, 10, &run)?;
+        let [lower, axial_lower, _, axial_upper, x0, y0, z0, x1, y1, z1] = values;
         (axial_lower != axial_upper).then_some(())?;
-        view.seek(cursor)?;
-        if view.u8() == Some(psb::token::ENTITY_REF) {
-            cursor = psb::reference_id(body, cursor + 1).ok()?.1;
-        }
+        let cursor = psb::skip_entity_ref(body, cursor)?;
         Some(Self {
             angular: [lower, upper],
             axial: [axial_lower, axial_upper],
@@ -92,7 +78,7 @@ impl Envelope {
     fn agrees(&self, frame: &PositionalCylinderFrame) -> bool {
         let axis = frame.frame().axis();
         let u = frame.frame().ref_direction();
-        let v = <[f64; 3]>::from(Vector3::from(axis).cross(Vector3::from(u)));
+        let v = cross(axis, u);
         let on_model_axes = u
             .into_iter()
             .chain(v)
@@ -106,16 +92,9 @@ impl Envelope {
             .chain([frame.radius().get()])
             .map(f64::abs)
             .fold(1.0, f64::max);
-        let [first, second] = self.corners;
-        let patch = frame.patch_box([self.angular, self.axial]);
+        let tol = EPS_SURFACE_AGREEMENT * scale;
         on_model_axes
-            && patch.into_iter().enumerate().all(|(i, computed)| {
-                let stored = [first[i].min(second[i]), first[i].max(second[i])];
-                computed
-                    .into_iter()
-                    .zip(stored)
-                    .all(|(a, b)| (a - b).abs() <= EPS_SURFACE_AGREEMENT * scale)
-            })
+            && frame.patch_box_matches_exactly([self.angular, self.axial], self.corners, tol)
     }
 
     fn inline_frame(
@@ -126,7 +105,7 @@ impl Envelope {
         let mut view = View::over_retained(body);
         view.seek(self.end)?;
         (view.u8()? == psb::token::COMPOUND_CLOSE).then_some(())?;
-        crate::uniqueness::exactly_one(
+        cadmpeg_core::decode::exactly_one(
             rotation_radius_splits(body, cache, view.read_len()).filter_map(|split| {
                 let frame = PositionalCylinderFrame::new(
                     split.origin,
@@ -164,7 +143,7 @@ fn rotation_radius_splits<'a>(
         view.seek(close)?;
         (view.u8() == Some(psb::token::COMPOUND_CLOSE)).then_some(())?;
         let [u, _, v, origin] = local_system_lanes(slots);
-        let axis = <[f64; 3]>::from(Vector3::from(u).cross(Vector3::from(v)));
+        let axis = cross(u, v);
         Some(RotationRadiusSplit {
             origin,
             axis,
@@ -186,24 +165,19 @@ pub(super) fn inline_body(
 
 pub(super) fn named_frame(
     parameter: &super::SurfaceParameterRecord,
-    slots: cadmpeg_ir::units::FiniteVector<12>,
+    slots: cadmpeg_ir::scalar::FiniteVector<12>,
     radius: Option<f64>,
     cache: &scalar::ScalarCache,
 ) -> Option<super::cylinder_frame_readers::CylinderRotationFrame> {
     let envelope = Envelope::bend(&parameter.body, cache)?;
     (envelope.end == parameter.body.len()).then_some(())?;
     let (u, axis) = scalar::rotation_plane_axes(slots.as_raw())?;
-    let m = slots.get();
+    let [.., origin] = local_system_lanes(slots.get());
     Some(
         super::cylinder_frame_readers::CylinderRotationFrame::from_frame((|| {
             let radius = radius?;
-            let frame = PositionalCylinderFrame::new(
-                [m[9], m[10], m[11]],
-                axis,
-                u,
-                radius,
-                Some(envelope.height()),
-            )?;
+            let frame =
+                PositionalCylinderFrame::new(origin, axis, u, radius, Some(envelope.height()))?;
             envelope.agrees(&frame).then_some(frame)
         })()),
     )
@@ -225,8 +199,5 @@ pub(crate) fn parameter_bounds(
 
 pub(super) fn named_boundary(body: &[u8], cache: &scalar::ScalarCache) -> Option<usize> {
     let envelope = Envelope::bend(body, cache)?;
-    let marker = b"\xe0\0srf_prim_ptr(cylinder)\0";
-    let mut view = View::over_retained(body);
-    view.seek(envelope.end)?;
-    (view.take(marker.len())? == marker).then_some(envelope.end)
+    super::starts_with_cylinder_prototype(body, envelope.end).then_some(envelope.end)
 }

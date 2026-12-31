@@ -128,7 +128,10 @@ fn axis_groups_that_share_a_sheet_cost_work_linear_in_the_stream() {
     }
     let frames = object_stream_frames(&bytes).count();
     let budget = WorkBudget::new(COPIES * COPIES);
-    assert!(!select_object_stream_population(&[bytes], &HashSet::new(), Some(&budget)).exhausted());
+    assert!(
+        !select_object_stream_population(&[bytes], &HashSet::new(), Some(&budget), None)
+            .exhausted()
+    );
     assert!(budget.consumed() < 16 * frames);
 }
 
@@ -147,7 +150,9 @@ fn axis_groups_that_share_an_identity_with_many_sheets_exhaust_the_budget() {
         append_b5_record(&mut bytes, 0x61, 951, &counted_references(&[960]));
     }
     let budget = WorkBudget::new(COPIES * COPIES);
-    assert!(select_object_stream_population(&[bytes], &HashSet::new(), Some(&budget)).exhausted());
+    assert!(
+        select_object_stream_population(&[bytes], &HashSet::new(), Some(&budget), None).exhausted()
+    );
 }
 
 #[test]
@@ -187,4 +192,45 @@ fn a_face_frame_without_a_face_payload_is_no_topology_root() {
     let populations =
         object_stream_populations(&bytes, &mut crate::nurbs::LaneRefusals::new()).len();
     assert_eq!(populations, 2);
+}
+
+#[test]
+fn ambiguous_implicit_pcurve_binding_reports_loss() {
+    use crate::test_support::test_b5::{append_b5_record, b5_object_ref, b5_plane_payload};
+
+    let mut bytes = Vec::new();
+    append_b5_record(&mut bytes, 0x27, 100, &b5_plane_payload([0.0; 3]));
+    append_b5_record(&mut bytes, 0x27, 101, &b5_plane_payload([0.0, 0.0, 1.0]));
+    // Curve wrapper 0x23 referencing implicit pcurve 200 (no record in stream).
+    append_b5_record(&mut bytes, 0x23, 250, &counted_references(&[200]));
+    // Edge 0x5e with support 250, vertices 310/311, parameter incidences 320/321, terminal 0x01.
+    let mut edge = vec![0x85];
+    for id in [250u32, 310, 311, 320, 321] {
+        edge.extend_from_slice(&b5_object_ref(id));
+    }
+    edge.push(0x01);
+    append_b5_record(&mut bytes, 0x5e, 300, &edge);
+    for (loop_id, surface_id) in [(400u32, 100u32), (401, 101)] {
+        let mut loop_payload = vec![0x83];
+        loop_payload.extend_from_slice(&b5_object_ref(200));
+        loop_payload.extend_from_slice(&b5_object_ref(300));
+        loop_payload.extend_from_slice(&b5_object_ref(surface_id));
+        loop_payload.extend_from_slice(&[
+            0x81, 0x05, 0x05, 0x03, 0x01, 0x00, 0xff, 0xff, 0x01, 0x00, 0x01,
+        ]);
+        append_b5_record(&mut bytes, 0x62, loop_id, &loop_payload);
+    }
+    let mut refusal = crate::nurbs::LaneRefusals::new();
+    let graph = crate::test_support::with_service_context(|ctx| {
+        crate::families::b5::graph::parse(ctx, &bytes, &mut refusal)
+    })
+    .expect("parse b5 graph");
+    assert!(graph.is_none());
+    let notes = refusal.take_notes();
+    assert!(
+        notes.iter().any(|note| note.code
+            == crate::loss::CatiaLossCode::TopologyB5GraphAmbiguous.kind()
+            && note.count == Some(1)),
+        "expected TopologyB5GraphAmbiguous(count=1) for conflicting implicit pcurve surface binding, got {notes:?}"
+    );
 }

@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
     schemars(bound = "R: JsonSchema + Serialize, V: JsonSchema + Serialize")
 )]
 #[serde(bound(deserialize = "R: ::serde::de::DeserializeOwned, V: ::serde::de::DeserializeOwned"))]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub struct SkinSurfaceProfile<R = f64, V = Vector3> {
     /// Native profile type integer.
     pub type_code: i64,
@@ -45,7 +45,7 @@ pub struct SkinSurfaceProfile<R = f64, V = Vector3> {
     feature = "schema",
     schemars(bound = "R: JsonSchema + Serialize, V: JsonSchema + Serialize")
 )]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub enum SkinSurfaceLayout<R = f64, V = Vector3> {
     /// Expanded sequence of profile curves and loft constraints.
     Profiles {
@@ -100,7 +100,7 @@ impl<R, V> SkinSurfaceLayout<R, V> {
 #[serde(bound(
     deserialize = "R: ::serde::de::DeserializeOwned, V: ::serde::de::DeserializeOwned, P: ::serde::de::DeserializeOwned"
 ))]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub struct SkinSurfaceConstruction<R = f64, V = Vector3, P = Point3> {
     /// Native `SURF_BOOL` enum.
     pub surface_boolean: i64,
@@ -276,7 +276,7 @@ pub struct RevisionSkinConstruction {
 #[serde(bound(
     deserialize = "R: ::serde::de::DeserializeOwned, V: ::serde::de::DeserializeOwned, P: ::serde::de::DeserializeOwned"
 ))]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub struct NetSurfaceConstruction<R = f64, V = Vector3, P = Point3> {
     /// Two ordered loft-section graphs.
     pub sections: Box<[LoftSection<R, V>; 2]>,

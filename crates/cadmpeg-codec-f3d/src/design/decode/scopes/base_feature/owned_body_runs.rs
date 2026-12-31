@@ -1,13 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::{read_base_feature_entry_at, typed_body_run_entry, TimelineBodyOwner};
+use super::{
+    inline_body_reference_entry, read_base_feature_entry_at, typed_body_run_entry,
+    TimelineBodyOwner,
+};
 use crate::layout::base_feature_result_body_entry as fixed_row;
 use crate::layout::base_feature_result_body_prefix as prefix;
 use crate::layout::timeline_owned_base_feature_typed_body_entry as typed_row;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN;
 use cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureEntry;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BodyRunForm {
+    Fixed15,
+    Inline51,
+    Typed55,
+}
 
 pub(super) struct OwnedBodyRuns {
     pub(super) parameter_bodies: Vec<DesignBaseFeatureEntry<u64>>,
@@ -25,52 +37,76 @@ pub(super) fn decode(
     let Some(rows) = frame(stream, scope, owner.body_count) else {
         return Ok(None);
     };
-    let typed = owner.paired && typed_body_run_entry(rows.window(), &mut 0).is_some();
-    let width = if typed {
-        typed_row::LEN
-    } else {
-        fixed_row::LEN
+    let try_form = |form: BodyRunForm| -> Result<Option<OwnedBodyRuns>, CodecError> {
+        let width = match form {
+            BodyRunForm::Typed55 => typed_row::LEN,
+            BodyRunForm::Inline51 => TYPED_LOCAL_REFERENCE_LEN,
+            BodyRunForm::Fixed15 => fixed_row::LEN,
+        };
+        let Some(double_width) = 2_usize.checked_mul(width) else {
+            return Ok(None);
+        };
+        let Some(count) = rows.counted(u64_from_index(owner.body_count), double_width) else {
+            return Ok(None);
+        };
+        let mut cursor = 0_usize;
+        let mut run = || -> Result<Option<Vec<DesignBaseFeatureEntry<u64>>>, CodecError> {
+            let mut entries = ctx.alloc_filled_bounded(
+                count,
+                DesignBaseFeatureEntry {
+                    value: 0,
+                    offset: 0,
+                    field: [0; 6],
+                },
+                "decode F3D timeline-owned Base Feature body run",
+            )?;
+            for entry in &mut entries {
+                let decoded = match form {
+                    BodyRunForm::Typed55 => typed_body_run_entry(rows.window(), &mut cursor),
+                    BodyRunForm::Inline51 => {
+                        inline_body_reference_entry(rows.window(), &mut cursor)
+                    }
+                    BodyRunForm::Fixed15 => read_base_feature_entry_at(rows.window(), &mut cursor),
+                };
+                let Some(mut decoded) = decoded else {
+                    return Ok(None);
+                };
+                let Some(offset) = decoded.offset.checked_add(u64_from_index(rows.position()))
+                else {
+                    return Ok(None);
+                };
+                decoded.offset = offset;
+                *entry = decoded;
+            }
+            Ok(Some(entries))
+        };
+        let Some(parameter_bodies) = run()? else {
+            return Ok(None);
+        };
+        let Some(bodies) = run()? else {
+            return Ok(None);
+        };
+        let Some(end) = rows.position().checked_add(cursor) else {
+            return Ok(None);
+        };
+        Ok(Some(OwnedBodyRuns {
+            parameter_bodies,
+            bodies,
+            end,
+            typed: form != BodyRunForm::Fixed15,
+        }))
     };
-    let Some(count) = rows.counted(u64_from_index(owner.body_count), 2 * width) else {
-        return Ok(None);
-    };
-    let mut cursor = 0;
-    let mut run = || -> Result<Option<Vec<DesignBaseFeatureEntry<u64>>>, CodecError> {
-        let mut entries = ctx.alloc_filled_bounded(
-            count,
-            DesignBaseFeatureEntry {
-                value: 0,
-                offset: 0,
-                field: [0; 6],
-            },
-            "decode F3D timeline-owned Base Feature body run",
-        )?;
-        for entry in &mut entries {
-            let decoded = if typed {
-                typed_body_run_entry(rows.window(), &mut cursor)
-            } else {
-                read_base_feature_entry_at(rows.window(), &mut cursor)
-            };
-            let Some(mut decoded) = decoded else {
-                return Ok(None);
-            };
-            decoded.offset += u64_from_index(rows.position());
-            *entry = decoded;
+    if owner.paired && owner.body_count > 0 {
+        if let Some(runs) = try_form(BodyRunForm::Typed55)? {
+            return Ok(Some(runs));
         }
-        Ok(Some(entries))
-    };
-    let Some(parameter_bodies) = run()? else {
-        return Ok(None);
-    };
-    let Some(bodies) = run()? else {
-        return Ok(None);
-    };
-    Ok(Some(OwnedBodyRuns {
-        parameter_bodies,
-        bodies,
-        end: rows.position() + cursor,
-        typed,
-    }))
+    }
+    if owner.body_count > 0 {
+        if let Some(runs) = try_form(BodyRunForm::Inline51)? {
+            return Ok(Some(runs));
+        }
+    }
+    try_form(BodyRunForm::Fixed15)
 }
 
 fn frame<'a>(
@@ -86,7 +122,7 @@ fn frame<'a>(
     let references = usize::try_from(scope.reference_count_offset()).ok()?;
     let mut frame = stream.child(start, paired)?.child(start, references)?;
     frame.skip(prefix::ZERO_RUN_8)?;
-    if frame.take(prefix::BODY_COUNT_MARKER - prefix::ZERO_RUN_8)? != [0; 8]
+    if frame.take(prefix::BODY_COUNT_MARKER.checked_sub(prefix::ZERO_RUN_8)?)? != [0; 8]
         || frame.u8()? != 1
         || usize::try_from(frame.u32_le()?).ok()? != body_count.checked_mul(2)?
     {

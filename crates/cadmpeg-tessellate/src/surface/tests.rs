@@ -499,3 +499,148 @@ fn a_point_on_a_placed_carrier_with_no_closed_form_gives_no_parameters() {
         None
     );
 }
+
+#[test]
+fn a_vertex_blend_carrier_sets_canonical_domain_and_inverts_edges() {
+    use cadmpeg_core::decode::WorkBudget;
+    use cadmpeg_ir::geometry::blends::{
+        VertexBlendBoundary, VertexBlendBoundaryGeometry, VertexBlendConstruction,
+    };
+    use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
+    use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_ir::geometry::surface_payloads::VertexBlendSurfacePayload;
+    use cadmpeg_ir::geometry::{
+        Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, Surface, SurfaceGeometry,
+    };
+    use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
+    use cadmpeg_ir::index::ModelIndex;
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    let corners = [
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(4.0, 0.0, 0.0),
+        Point3::new(4.0, 4.0, 0.0),
+        Point3::new(0.0, 4.0, 0.0),
+    ];
+    let mut boundaries = Vec::new();
+    for i in 0..4 {
+        let cid = CurveId::mint(format!("test:model:curve#vb{i}")).unwrap();
+        let nurbs = NurbsCurve::from_lanes(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![corners[i], corners[(i + 1) % 4]],
+            None,
+            false,
+        )
+        .unwrap();
+        ir.geometry.curves.push(Curve::new(
+            cid.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
+        ));
+        boundaries.push(VertexBlendBoundary {
+            boundary_type: true,
+            magic: Vector3::new(0.0, 0.0, 1.0),
+            u_smoothing: false,
+            v_smoothing: false,
+            fullness: 1.0,
+            geometry: VertexBlendBoundaryGeometry::Plane {
+                normal: Vector3::new(0.0, 0.0, 1.0),
+                parameters: [0.0, 1.0],
+                curve: cid,
+                curve_endpoints: [None, None],
+            },
+        });
+    }
+    let pid = ProceduralSurfaceId::mint("test:model:surface-construction#vb").unwrap();
+    let sid = SurfaceId::mint("test:model:surface#vb").unwrap();
+    let payload = VertexBlendSurfacePayload::try_new(VertexBlendConstruction {
+        revision: None,
+        boundaries,
+        ..VertexBlendConstruction::new(4, FitTolerance::try_new(0.01).unwrap())
+    })
+    .unwrap();
+    ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+        pid.clone(),
+        ProceduralSurfaceDefinition::VertexBlend(payload),
+        None,
+    ));
+    ir.geometry.surfaces.push(Surface::new(
+        sid.clone(),
+        SurfaceGeometry::Procedural {
+            construction: pid,
+            cache: None,
+        },
+    ));
+    let index = ModelIndex::new_model_only(&ir);
+    let work = WorkBudget::new(10_000_000);
+    let carrier = super::Carrier::new(&index, &work, EvaluationAdmission::Standard, &sid).unwrap();
+    assert_eq!(carrier.domain, Some([[0.0, 1.0], [0.0, 1.0]]));
+    assert!((carrier.size - (32.0_f64).sqrt()).abs() < 1.0e-9);
+    for target in [
+        Point3::new(2.0, 0.0, 0.0),
+        Point3::new(4.0, 2.0, 0.0),
+        Point3::new(2.0, 2.0, 0.0),
+    ] {
+        let uv = carrier.invert(target, None).unwrap().expect("inverts");
+        let on = carrier.point(uv).unwrap().expect("point");
+        assert!(
+            on.distance(target) < 1.0e-5,
+            "{target:?} -> {uv:?} -> {on:?}"
+        );
+    }
+}
+
+#[test]
+fn cacheless_offset_inherits_reversed_nurbs_normal_sign() {
+    use cadmpeg_core::decode::WorkBudget;
+    use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_ir::geometry::surface_payloads::ParallelOffsetSurfaceConstruction;
+    use cadmpeg_ir::geometry::{
+        ProceduralSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    };
+    use cadmpeg_ir::ids::{ProceduralSurfaceId, SurfaceId};
+    use cadmpeg_ir::index::ModelIndex;
+    use cadmpeg_ir::math::Point3;
+
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    let support = SurfaceId::mint("test:model:surface#support").unwrap();
+    let offset = SurfaceId::mint("test:model:surface#offset").unwrap();
+    let construction = ProceduralSurfaceId::mint("test:model:surface-construction#offset").unwrap();
+    let rows = vec![
+        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
+        vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
+    ];
+    let nurbs = NurbsSurface::new(
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsPoleGrid::Polynomial { rows },
+        true,
+    )
+    .unwrap();
+    ir.geometry.surfaces.push(Surface::new(
+        support.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
+    ));
+    ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+        construction.clone(),
+        ProceduralSurfaceDefinition::ParallelOffset(
+            ParallelOffsetSurfaceConstruction::try_new(support, 2.0, None).unwrap(),
+        ),
+        None,
+    ));
+    ir.geometry.surfaces.push(Surface::new(
+        offset.clone(),
+        SurfaceGeometry::Procedural {
+            construction,
+            cache: None,
+        },
+    ));
+    let index = ModelIndex::new_model_only(&ir);
+    let work = WorkBudget::new(1000);
+    let carrier =
+        super::Carrier::new(&index, &work, EvaluationAdmission::Standard, &offset).unwrap();
+    assert_eq!(carrier.normal_sign, -1.0);
+}

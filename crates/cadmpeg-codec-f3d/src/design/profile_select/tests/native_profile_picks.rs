@@ -8,6 +8,7 @@ use super::super::{
 };
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
+use crate::design::scope_members::Operands;
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeometry};
 use crate::loss::F3dLossCode;
 use crate::record_ids::neutral_sketch_id;
@@ -118,7 +119,7 @@ impl Circles {
             angular_tolerance: 1.0e-9,
             paths: EntitySelectionPathResolution {
                 profile_curves: &[],
-                operands: &[],
+                operands: Operands::held(&[]),
                 placements: &self.placements,
                 curve_identities: &self.curves,
                 sketches: &self.sketches,
@@ -210,7 +211,7 @@ fn bind_loft_with(
             work,
             scan,
             &mut groups,
-            &headers,
+            &crate::design::decode::operands::face_sources::indexed_operand_headers(&headers),
             &resolution,
             (&scopes, &mut []),
         )

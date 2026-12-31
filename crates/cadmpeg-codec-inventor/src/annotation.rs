@@ -11,6 +11,8 @@
 //! frame or datum owner takes the faces of the tolerance feature that lists
 //! it. A frame owner lists its frame rows, and each row is one tolerance.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod names;
 mod records;
 
@@ -25,14 +27,15 @@ use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{
     DeviationPair, FitDeviations, LimitSide, Tolerance as DimensionTolerance,
 };
+use cadmpeg_ir::design::parameter::{FitZone, LimitsAndFits};
 use cadmpeg_ir::ids::{EdgeId, FaceId, PmiId};
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::pmi::modifiers::{DatumModifier, ToleranceModifier};
 use cadmpeg_ir::pmi::zones::{ToleranceZone, ToleranceZoneForm};
 use cadmpeg_ir::pmi::{
-    DatumReference, DimensionModifier, FitZone, GeometricToleranceKind, LimitsAndFits,
-    PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind as DimensionKind, PmiMagnitude,
-    PmiQuantity, PmiTarget, PmiValue, Presentation, PresentationForm,
+    DatumReference, DimensionModifier, GeometricToleranceKind, PmiAnnotation, PmiDefinition,
+    PmiDimension, PmiDimensionKind as DimensionKind, PmiMagnitude, PmiQuantity, PmiTarget,
+    PmiValue, Presentation, PresentationForm,
 };
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
@@ -50,8 +53,8 @@ use names::{
     EDGE_NAME, EDGE_SKETCH_NAME, EDGE_SKETCH_NAME_ALT,
 };
 use records::{
-    axis_selector, datum_feature, datum_frame, edge_selector, face_selector, frame_owner,
-    frame_row, geometry_link, leader_box, leader_owner, leader_text, naming_table, owner, relation,
+    datum_feature, datum_frame, face_selector, frame_owner, frame_row, geometry_link,
+    item_selector, leader_box, leader_owner, leader_text, naming_table, owner, relation,
     relation_intent_offset, tolerance_feature, tolerance_owner, value, Measure, RecessKind, Record,
     RowDatums, Segment, Selected, Selector, Shown, ThreadNote, ToleranceFeature, Value,
     AXIS_SELECTOR, DATUM_FEATURE, DATUM_FRAME, DATUM_OWNER, EDGE_ITEM, EDGE_SELECTOR,
@@ -103,7 +106,7 @@ struct Joins {
     failed_intents: HashSet<u32>,
     failed_items: HashSet<u32>,
     failed_sources: HashSet<u32>,
-    malformed: Vec<(u32, &'static str)>,
+    malformed: Vec<(u32, String)>,
 }
 
 fn reference_at(
@@ -153,10 +156,10 @@ impl Joins {
         match record.type_id {
             SIZE_RELATION | FACE_RELATION | PAIR_RELATION => match relation(segment, payload) {
                 Ok((intent, items)) => self.items.entry(intent).or_default().extend(items),
-                Err(_) => {
+                Err(error) => {
                     self.malformed.push((
                         record_ordinal,
-                        "annotation relation is outside the established grammar",
+                        format!("annotation relation is outside the established grammar: {error}"),
                     ));
                     if let Some(intent) =
                         reference_at(segment, payload, relation_intent_offset(segment), &[INTENT])
@@ -167,10 +170,12 @@ impl Joins {
             },
             GEOMETRY_LINK => match geometry_link(segment, payload) {
                 Ok((item, geometry)) => self.geometry.entry(item).or_default().push(geometry),
-                Err(_) => {
+                Err(error) => {
                     self.malformed.push((
                         record_ordinal,
-                        "annotation geometry link is outside the established grammar",
+                        format!(
+                            "annotation geometry link is outside the established grammar: {error}"
+                        ),
                     ));
                     if let Some(item) = last(4, &[EDGE_ITEM, WORK_AXIS]) {
                         self.failed_items.insert(item);
@@ -183,10 +188,12 @@ impl Joins {
                     .entry(selector.item)
                     .or_default()
                     .push(selector),
-                Err(_) => {
+                Err(error) => {
                     self.malformed.push((
                         record_ordinal,
-                        "annotation face selector is outside the established grammar",
+                        format!(
+                            "annotation face selector is outside the established grammar: {error}"
+                        ),
                     ));
                     if let Some(item) = last(4, &[GEOMETRY]) {
                         self.failed_items.insert(item);
@@ -199,16 +206,23 @@ impl Joins {
                 if state == Some(0) {
                     return;
                 }
-                match face_selector(ctx, segment, payload, &[crate::feature::FACE_ITEM_TYPE]) {
+                match face_selector(
+                    ctx,
+                    segment,
+                    payload,
+                    &[crate::pmdc::class_offsets::FACE_ITEM_TYPE],
+                ) {
                     Ok(selector) => self
                         .feature_selectors
                         .entry(selector.source)
                         .or_default()
                         .push(selector),
-                    Err(_) => {
+                    Err(error) => {
                         self.malformed.push((
                             record_ordinal,
-                            "tolerance-feature face selector is outside the established grammar",
+                            format!(
+                                "tolerance-feature face selector is outside the established grammar: {error}"
+                            ),
                         ));
                         if let Some(source) = state_offset
                             .checked_sub(4)
@@ -219,32 +233,50 @@ impl Joins {
                     }
                 }
             }
-            EDGE_SELECTOR => match edge_selector(segment, payload) {
+            EDGE_SELECTOR => match item_selector(
+                segment,
+                payload,
+                Selected::Edge,
+                &[EDGE_ITEM, WORK_AXIS],
+                true,
+                "edge selector",
+            ) {
                 Ok(selector) => self
                     .selectors
                     .entry(selector.item)
                     .or_default()
                     .push(selector),
-                Err(_) => {
+                Err(error) => {
                     self.malformed.push((
                         record_ordinal,
-                        "annotation edge selector is outside the established grammar",
+                        format!(
+                            "annotation edge selector is outside the established grammar: {error}"
+                        ),
                     ));
                     if let Some(item) = last(EDGE_SELECTOR_TAIL_LEN, &[EDGE_ITEM, WORK_AXIS]) {
                         self.failed_items.insert(item);
                     }
                 }
             },
-            AXIS_SELECTOR => match axis_selector(segment, payload) {
+            AXIS_SELECTOR => match item_selector(
+                segment,
+                payload,
+                Selected::AxisFace,
+                &[WORK_AXIS],
+                false,
+                "axis selector",
+            ) {
                 Ok(selector) => self
                     .selectors
                     .entry(selector.item)
                     .or_default()
                     .push(selector),
-                Err(_) => {
+                Err(error) => {
                     self.malformed.push((
                         record_ordinal,
-                        "annotation axis selector is outside the established grammar",
+                        format!(
+                            "annotation axis selector is outside the established grammar: {error}"
+                        ),
                     ));
                     if let Some(item) = last(AXIS_SELECTOR_TAIL_LEN, &[WORK_AXIS]) {
                         self.failed_items.insert(item);
@@ -255,9 +287,9 @@ impl Joins {
                 Ok(table) => {
                     self.tables.insert(record_ordinal, table);
                 }
-                Err(_) => self.malformed.push((
+                Err(error) => self.malformed.push((
                     record_ordinal,
-                    "annotation naming table is outside the established grammar",
+                    format!("annotation naming table is outside the established grammar: {error}"),
                 )),
             },
             _ => {}
@@ -295,7 +327,7 @@ struct Scope<'s, 'a, 'm> {
 pub(crate) struct Malformed {
     pub(crate) segment_token: String,
     pub(crate) record_ordinal: u32,
-    pub(crate) detail: &'static str,
+    pub(crate) detail: String,
     pub(crate) annotation: Option<PmiId>,
 }
 
@@ -319,20 +351,28 @@ struct Outcome {
     tolerance_unresolved: usize,
     hole_parameters_assumed: usize,
     thread_diameters_assumed: usize,
+    thread_decimal_commas_assumed: usize,
 }
 
 impl Outcome {
+    fn add(slot: &mut usize, amount: usize) -> Result<(), CodecError> {
+        *slot = slot
+            .checked_add(amount)
+            .ok_or_else(|| CodecError::malformed("Inventor annotation count overflows"))?;
+        Ok(())
+    }
+
     fn refuse(
         &mut self,
         segment: &Segment<'_>,
         ordinal: u32,
-        detail: &'static str,
+        detail: impl Into<String>,
         annotation: Option<PmiId>,
     ) {
         self.malformed.push(Malformed {
             segment_token: segment.token.clone(),
             record_ordinal: ordinal,
-            detail,
+            detail: detail.into(),
             annotation,
         });
     }
@@ -408,12 +448,13 @@ pub(crate) fn project(
                         .insert(ordinal, index_references.values().to_vec());
                 }
                 PmDcFeaturePropertyKind::WorkAxis { origin, span, .. } => {
-                    let origin = origin.map(|coordinate| coordinate.get() * MM_PER_CM);
+                    let origin =
+                        crate::units::point_mm(&origin.map(cadmpeg_ir::scalar::FiniteReal::get));
                     let span = span.map(cadmpeg_ir::scalar::FiniteReal::get);
                     selections.axes.insert(
                         ordinal,
                         Axis {
-                            origin: Point3::from(origin),
+                            origin,
                             span: Vector3::from(span),
                         },
                     );
@@ -469,7 +510,7 @@ fn project_segment(
 ) -> Result<Vec<PmiAnnotation>, CodecError> {
     let joins = Joins::new(ctx, segment);
     for (ordinal, detail) in &joins.malformed {
-        outcome.refuse(segment, *ordinal, detail, None);
+        outcome.refuse(segment, *ordinal, detail.as_str(), None);
     }
     let mut features = HashMap::new();
     for label in labels {
@@ -671,17 +712,20 @@ fn dimension(
     let displayed_form = (stated.is_some() || kept.is_some()) && value.tolerance != 0;
     definition.tolerance = stated;
     if !resolved {
-        outcome.tolerance_unresolved += 1;
+        Outcome::add(&mut outcome.tolerance_unresolved, 1)?;
     }
-    let targets = targets(scope, &owner.intents, outcome);
-    outcome.dimensions += 1;
+    let targets = targets(scope, &owner.intents, outcome)?;
+    Outcome::add(&mut outcome.dimensions, 1)?;
     if value.hole_parameters_assumed {
-        outcome.hole_parameters_assumed += 1;
+        Outcome::add(&mut outcome.hole_parameters_assumed, 1)?;
     }
     let assumed_thread =
         |thread: &ThreadNote| !thread_verified(scope, value.nominal_parameter, thread);
     if matches!(&value.shown, Shown::Thread(thread) if assumed_thread(thread)) {
-        outcome.thread_diameters_assumed += 1;
+        Outcome::add(&mut outcome.thread_diameters_assumed, 1)?;
+    }
+    if matches!(&value.shown, Shown::Thread(thread) if thread.decimal_comma_assumed) {
+        Outcome::add(&mut outcome.thread_decimal_commas_assumed, 1)?;
     }
     let mut annotation = PmiAnnotation::new(
         annotation_id(segment, owner_ordinal)?,
@@ -806,25 +850,27 @@ fn row_id(segment: &Segment<'_>, key: &str) -> Result<PmiId, CodecError> {
         .map_err(|_| CodecError::malformed("invalid Inventor annotation identity"))
 }
 
-fn targets(scope: &Scope<'_, '_, '_>, intents: &[u32], outcome: &mut Outcome) -> Vec<PmiTarget> {
+fn targets(
+    scope: &Scope<'_, '_, '_>,
+    intents: &[u32],
+    outcome: &mut Outcome,
+) -> Result<Vec<PmiTarget>, CodecError> {
     let mut targets = Vec::new();
     for intent in intents {
-        if scope.joins.failed_intents.contains(intent) {
-            outcome.unresolved_targets += 1;
-        }
+        let failed = scope.joins.failed_intents.contains(intent);
         let resolved = intent_targets(scope, *intent);
-        if resolved.is_empty() {
-            outcome.unresolved_targets += 1;
+        if failed || resolved.is_empty() {
+            Outcome::add(&mut outcome.unresolved_targets, 1)?;
         }
         for target in resolved {
             match target {
                 Some(target) if !targets.contains(&target) => targets.push(target),
                 Some(_) => {}
-                None => outcome.unresolved_targets += 1,
+                None => Outcome::add(&mut outcome.unresolved_targets, 1)?,
             }
         }
     }
-    targets
+    Ok(targets)
 }
 
 fn intent_targets(scope: &Scope<'_, '_, '_>, intent: u32) -> Vec<Option<PmiTarget>> {
@@ -943,18 +989,21 @@ fn owner_targets(
     owner: u32,
     intents: &[u32],
     outcome: &mut Outcome,
-) -> Vec<PmiTarget> {
+) -> Result<Vec<PmiTarget>, CodecError> {
     let mut intent_outcome = Outcome::default();
-    let found = targets(scope, intents, &mut intent_outcome);
+    let found = targets(scope, intents, &mut intent_outcome)?;
     if found.is_empty() {
         match scope.features.get(&owner) {
             Some(Some(feature)) => return feature_faces(scope, *feature, None, outcome),
-            Some(None) => outcome.unresolved_targets += 1,
+            Some(None) => Outcome::add(&mut outcome.unresolved_targets, 1)?,
             None => {}
         }
     }
-    outcome.unresolved_targets += intent_outcome.unresolved_targets;
-    found
+    Outcome::add(
+        &mut outcome.unresolved_targets,
+        intent_outcome.unresolved_targets,
+    )?;
+    Ok(found)
 }
 
 fn feature_faces(
@@ -962,7 +1011,7 @@ fn feature_faces(
     feature: u32,
     parent: Option<u32>,
     outcome: &mut Outcome,
-) -> Vec<PmiTarget> {
+) -> Result<Vec<PmiTarget>, CodecError> {
     let Some(parsed) = scope.tolerance_features.get(&feature) else {
         outcome.refuse(
             scope.segment,
@@ -970,7 +1019,7 @@ fn feature_faces(
             "tolerance feature lists a member that is no tolerance feature",
             None,
         );
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let Some(parsed) = parsed
         .as_ref()
@@ -982,7 +1031,7 @@ fn feature_faces(
             "tolerance feature is outside the established grammar or disagrees with its membership",
             None,
         );
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let mut faces = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -1003,23 +1052,23 @@ fn feature_faces(
                                 }
                             }
                         }
-                        None => outcome.unresolved_targets += 1,
+                        None => Outcome::add(&mut outcome.unresolved_targets, 1)?,
                     }
                 }
             }
-            None => outcome.unresolved_targets += 1,
+            None => Outcome::add(&mut outcome.unresolved_targets, 1)?,
         }
     }
     if parent.is_none() {
         for member in &parsed.members {
-            for face in feature_faces(scope, *member, Some(feature), outcome) {
+            for face in feature_faces(scope, *member, Some(feature), outcome)? {
                 if novel(&face) {
                     faces.push(face);
                 }
             }
         }
     }
-    faces
+    Ok(faces)
 }
 
 fn face_item_faces(scope: &Scope<'_, '_, '_>, item: u32) -> Option<Vec<PmiTarget>> {
@@ -1169,7 +1218,7 @@ fn datums(
             );
             continue;
         };
-        let targets = owner_targets(scope, owner, intent.as_slice(), outcome);
+        let targets = owner_targets(scope, owner, intent.as_slice(), outcome)?;
         let identification = cadmpeg_core::text::NonBlankString::new(label);
         if let Some(existing) = annotations.iter_mut().find(|item| item.id == id) {
             if let PmiDefinition::Datum {
@@ -1398,49 +1447,60 @@ fn frame(
             read_row(ctx, scope, datum_ids, *row, &key, outcome)
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let rows: Vec<_> = rows
-        .into_iter()
-        .flatten()
-        .filter(|row| {
-            let attached = owner.intent.is_some() || scope.features.contains_key(&owner_ordinal);
-            let native = row.all_over && attached;
-            outcome.frames_native += usize::from(native);
-            !native
-        })
-        .collect();
-    let mut attached = None;
-    let mut annotations = Vec::new();
-    for row in rows {
-        let targets = if row.all_over {
-            body_targets(scope, outcome)
+    let mut kept_rows = Vec::new();
+    for row in rows.into_iter().flatten() {
+        let attached = owner.intent.is_some() || scope.features.contains_key(&owner_ordinal);
+        if row.all_over && attached {
+            Outcome::add(&mut outcome.frames_native, 1)?;
         } else {
-            attached
-                .get_or_insert_with(|| {
-                    owner_targets(scope, owner_ordinal, owner.intent.as_slice(), outcome)
-                })
-                .clone()
+            kept_rows.push(row);
+        }
+    }
+    let mut attached: Option<Vec<PmiTarget>> = None;
+    let mut annotations = Vec::new();
+    for row in kept_rows {
+        let targets = if row.all_over {
+            body_targets(scope, outcome)?
+        } else {
+            match &attached {
+                Some(targets) => targets.clone(),
+                None => {
+                    let resolved =
+                        owner_targets(scope, owner_ordinal, owner.intent.as_slice(), outcome)?;
+                    attached.insert(resolved).clone()
+                }
+            }
         };
         let mut tolerance = row.tolerance;
         tolerance.name = name.map(str::to_owned);
         tolerance.targets = targets.into_iter().map(Into::into).collect();
-        outcome.datum_systems_unresolved += usize::from(tolerance.unstated.is_some());
-        outcome.frames += 1;
+        Outcome::add(
+            &mut outcome.datum_systems_unresolved,
+            usize::from(tolerance.unstated.is_some()),
+        )?;
+        Outcome::add(&mut outcome.frames, 1)?;
         annotations.extend(row.datum_system);
         annotations.push(tolerance);
     }
     Ok(annotations)
 }
 
-fn body_targets(scope: &Scope<'_, '_, '_>, outcome: &mut Outcome) -> Vec<PmiTarget> {
-    outcome.unresolved_targets += usize::from(scope.names.bodies.is_empty());
-    scope
+fn body_targets(
+    scope: &Scope<'_, '_, '_>,
+    outcome: &mut Outcome,
+) -> Result<Vec<PmiTarget>, CodecError> {
+    Outcome::add(
+        &mut outcome.unresolved_targets,
+        usize::from(scope.names.bodies.is_empty()),
+    )?;
+    Ok(scope
         .names
         .bodies
         .iter()
         .map(|body| PmiTarget::Body {
             body: (*body).clone(),
         })
-        .collect()
+        .collect())
 }
 
 struct RowTolerance {
@@ -1495,7 +1555,7 @@ fn read_row(
         (native, missing.is_empty(), kind, magnitude, zone)
     else {
         if native {
-            outcome.frames_native += 1;
+            Outcome::add(&mut outcome.frames_native, 1)?;
         } else {
             let mut dropped = vec![id];
             if references.is_some_and(|references| !references.is_empty()) {
@@ -1567,7 +1627,7 @@ fn leader(
         (!text.trim().is_empty()).then_some((owner, text))
     })();
     let Some((owner, text)) = parsed else {
-        outcome.leaders_native += 1;
+        Outcome::add(&mut outcome.leaders_native, 1)?;
         return Ok(None);
     };
     let mut semantics = Vec::new();
@@ -1580,9 +1640,9 @@ fn leader(
     let resolved_targets = if let Some(intent) = owner.intent.filter(|intent| {
         scope.joins.items.contains_key(intent) || scope.joins.failed_intents.contains(intent)
     }) {
-        owner_targets(scope, owner_ordinal, &[intent], outcome)
+        owner_targets(scope, owner_ordinal, &[intent], outcome)?
     } else if let Some(Some(feature)) = scope.features.get(&owner_ordinal) {
-        feature_faces(scope, *feature, None, outcome)
+        feature_faces(scope, *feature, None, outcome)?
     } else {
         Vec::new()
     };
@@ -1609,6 +1669,7 @@ fn losses(outcome: &Outcome) -> Vec<LossNote> {
     losses.extend(InventorLossCode::PmiFrameNative.counted(outcome.frames_native, |count| format!("{count} feature control frames store a characteristic code, zone or datum modifiers, or further values outside the established grammar; they stay native")));
     losses.extend(InventorLossCode::PmiDatumSystemUnresolved.counted(outcome.datum_systems_unresolved, |count| format!("{count} feature control frames name datums through a datum reference frame or an unresolved datum feature; they transfer without a datum system")));
     losses.extend(InventorLossCode::PmiThreadDiameterAssumed.counted(outcome.thread_diameters_assumed, |count| format!("{count} thread hole notes state as their nominal diameter the size of their ISO metric designation, with tolerance form 0; the hole diameter is not the minor diameter of that designation, or a tolerance field is not zero")));
+    losses.extend(InventorLossCode::PmiThreadDecimalCommaAssumed.counted(outcome.thread_decimal_commas_assumed, |count| format!("{count} thread hole note(s) contained a comma followed by three digits; assumed decimal comma rather than thousands grouping")));
     losses.extend(InventorLossCode::PmiHoleParametersAssumed.counted(outcome.hole_parameters_assumed, |count| format!("{count} plain hole notes store an earlier unaligned run that also reads as four parameter references; their hole parameters are read as the run that the plain hole flags follow")));
     let malformed = outcome.malformed.len();
     losses.extend(InventorLossCode::PmiRecordMalformed.counted(malformed, |malformed| format!(

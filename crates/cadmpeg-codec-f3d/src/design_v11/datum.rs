@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Coordinate frames and the source construction data that defines them.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::design::decode::placement_construction::work_planes::{
     ANGLE_REF_TYPE, TANGENT_REF_TYPE,
 };
@@ -18,6 +20,7 @@ use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{Members, OrderedSelection, PickTarget, Picked, Picks};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::Tolerances;
 
@@ -99,7 +102,7 @@ pub(super) fn joint_origin(
     if let Some(inputs) = assumed_coordinate_system_inputs(stored, scope) {
         losses.push(F3dLossCode::CoordinateSystemInputCountAssumed.note(format!(
             "feature {feature} reads the frame of a carrier with {inputs} inputs by the layout of the carriers with one and two inputs"
-        )));
+        )).with_entity(feature.as_str()));
     }
     let inputs = picks
         .into_iter()
@@ -179,7 +182,6 @@ fn offset_parent_witness(
     distance: f64,
 ) -> Option<cadmpeg_ir::design::selection::Witness> {
     use cadmpeg_ir::geometry::{analytic::PlaneSurface, InlineSurface};
-    use cadmpeg_ir::math::Vector3;
     let normal = Vector3::from(plane.normal);
     let origin = plane.origin.get().translated(normal, -distance);
     let surface = PlaneSurface::try_new(origin, normal, Vector3::from(plane.x_axis)).ok()?;
@@ -297,6 +299,45 @@ fn parent_origin_entity(
     Some((entity, elsewhere.map(|(_, context)| context)))
 }
 
+/// The origin plane or earlier work plane whose persistent identity the entity
+/// selection at `record` stores: its origin, its normal, and its pick.
+pub(super) fn selected_plane(
+    source: &Source<'_>,
+    record: u32,
+    identity: u64,
+) -> Option<(Point3, Vector3, Picked)> {
+    use crate::design::decode::meta::OriginEntity;
+
+    if let Some((entity @ OriginEntity::Plane(plane), context)) =
+        parent_origin_entity(source, identity)
+    {
+        let mut normal = [0.0; 3];
+        *normal.get_mut(2_usize.checked_sub(plane)?)? = 1.0;
+        return Some((
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(normal[0], normal[1], normal[2]),
+            Picked {
+                context,
+                ..read::origin_pick(record, entity)
+            },
+        ));
+    }
+    let plane = source
+        .read
+        .work_plane_for_identity(source.scope, identity)
+        .filter(|plane| plane.record_index != source.scope.record_index)?;
+    let id = crate::record_ids::neutral_feature_id(plane);
+    if !source.read.precedes_if_ordered(&id, source.feature) {
+        return None;
+    }
+    let frame = work_plane(plane, &source.read.tolerances)?;
+    let mut pick = source.read.datum(plane)?;
+    if plane.product_owner != source.scope.product_owner {
+        pick.context = source.read.datum_context(plane, source.component);
+    }
+    Some((frame.origin.get(), Vector3::from(frame.normal), pick))
+}
+
 /// The origin plane, earlier work plane, or planar sketch frame that the
 /// placement path of an offset work plane names. The one bound input selection
 /// of the plane is that path (see [`offset_table_path`]): a persistent entity
@@ -308,11 +349,9 @@ fn parent_origin_entity(
 /// tolerance (for a sketch-profile parent, within linear tolerance along the
 /// normal). `None` otherwise.
 fn offset_known_parent(source: &Source<'_>, distance: f64) -> Option<Picked> {
-    use crate::design::decode::meta::OriginEntity;
     use cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInput;
     use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
     use cadmpeg_ir::math::portable::Portable;
-    use cadmpeg_ir::math::{Point3, Vector3};
 
     let mut selections = source
         .scope
@@ -335,64 +374,34 @@ fn offset_known_parent(source: &Source<'_>, distance: f64) -> Option<Picked> {
     let frame_normal = Vector3::from(frame.normal);
     match input_selection {
         DesignWorkPlaneInput::Entity(selection) => {
-            if !source.read.sole_type(&stream, record).is_some_and(
-                cadmpeg_f3d_native::records::feature::path_features::pipe::is_persistent,
-            ) {
+            if source
+                .read
+                .sole_type(&stream, record)
+                .is_none_or(|design_type| {
+                    !cadmpeg_f3d_native::records::feature::path_features::pipe::is_persistent(
+                        design_type,
+                    )
+                })
+            {
                 return None;
             }
             let (parent_origin, parent_normal, pick) =
-                if let Some((entity @ OriginEntity::Plane(plane), context)) =
-                    parent_origin_entity(source, selection.primary_identity)
-                {
-                    let mut normal = [0.0; 3];
-                    *normal.get_mut(2_usize.checked_sub(plane)?)? = 1.0;
-                    (
-                        Point3::new(0.0, 0.0, 0.0),
-                        Vector3::new(normal[0], normal[1], normal[2]),
-                        Picked {
-                            context,
-                            ..read::origin_pick(record, entity)
-                        },
-                    )
-                } else {
-                    let parent_scope = source
-                        .read
-                        .work_plane_for_identity(source.scope, selection.primary_identity)
-                        .filter(|parent| parent.record_index != source.scope.record_index)?;
-                    let parent_id = crate::record_ids::neutral_feature_id(parent_scope);
-                    if source
-                        .read
-                        .order
-                        .as_ref()
-                        .is_some_and(|order| !order.precedes(&parent_id, source.feature))
-                    {
-                        return None;
-                    }
-                    let parent_frame = work_plane(parent_scope, &tolerances)?;
-                    let mut pick = source.read.datum(parent_scope)?;
-                    if parent_scope.product_owner != source.scope.product_owner {
-                        pick.context = source.read.datum_context(parent_scope, source.component);
-                    }
-                    (
-                        parent_frame.origin.get(),
-                        Vector3::from(parent_frame.normal),
-                        pick,
-                    )
-                };
+                selected_plane(source, record, selection.primary_identity)?;
+            let offset = parent_normal.scale(distance);
             let delta = Vector3::new(
-                origin.x - parent_origin.x,
-                origin.y - parent_origin.y,
-                origin.z - parent_origin.z,
-            ) - parent_normal.scale(distance);
+                origin.x - parent_origin.x - offset.x,
+                origin.y - parent_origin.y - offset.y,
+                origin.z - parent_origin.z - offset.z,
+            );
             (frame_normal.dot(parent_normal) > 0.0
                 && frame_normal.cross(parent_normal).norm() <= angular.portable_sin()
                 && delta.norm() <= linear)
                 .then_some(pick)
         }
         DesignWorkPlaneInput::SketchProfile(profile) => {
-            if !source.read.sole_type(&stream, record).is_some_and(|design_type| {
-                design_type.version == 0
-                    && design_type.is_type(
+            if source.read.sole_type(&stream, record).is_none_or(|design_type| {
+                design_type.version != 0
+                    || !design_type.is_type(
                         crate::design::decode::operands::work_constructions::SKETCH_PROFILE_TYPE_GUID,
                     )
             }) {
@@ -401,21 +410,20 @@ fn offset_known_parent(source: &Source<'_>, distance: f64) -> Option<Picked> {
             let (sketch, sketch_feature, sketch_frame) = source
                 .read
                 .sketch_for_scope(source.scope, profile.sketch_record_index)?;
-            if source
+            if !source
                 .read
-                .order
-                .as_ref()
-                .is_some_and(|order| !order.precedes(&sketch_feature, source.feature))
+                .precedes_if_ordered(&sketch_feature, source.feature)
             {
                 return None;
             }
             let parent_origin = sketch_frame.origin.get();
             let parent_normal = Vector3::from(sketch_frame.z_axis);
+            let offset = parent_normal.scale(distance);
             let delta = Vector3::new(
-                origin.x - parent_origin.x,
-                origin.y - parent_origin.y,
-                origin.z - parent_origin.z,
-            ) - parent_normal.scale(distance);
+                origin.x - parent_origin.x - offset.x,
+                origin.y - parent_origin.y - offset.y,
+                origin.z - parent_origin.z - offset.z,
+            );
             (frame_normal.dot(parent_normal) > 0.0
                 && frame_normal.cross(parent_normal).norm() <= angular.portable_sin()
                 && delta.dot(parent_normal).abs() <= linear)
@@ -497,10 +505,7 @@ fn plane_rule_inputs(source: &Source<'_>) -> Option<(u32, Result<[u32; 2], &'sta
             }
             let fields = &placement.fields;
             if fields.plane_references.count.value != 0
-                || fields
-                    .edge_references
-                    .as_ref()
-                    .is_none_or(|edges| edges.count.value != 0)
+                || fields.names_edges()
                 || fields.values.count.value != 0
             {
                 return Err("its placement names references or values that the rule does not read");
@@ -708,10 +713,7 @@ fn angle_with_one_selection(source: &mut Source<'_>) -> Option<Result<RuleReadin
             return Err("its placement has no checked solved frame");
         }
         if fields.plane_references.count.value != 0
-            || fields
-                .edge_references
-                .as_ref()
-                .is_none_or(|edges| edges.count.value != 0)
+            || fields.names_edges()
             || source.scope.work_plane_reference().is_some()
         {
             return Err("its compact angle placement names unread references");
@@ -808,12 +810,7 @@ fn angle_rule_inputs(source: &Source<'_>) -> Option<Result<AngleInputs, &'static
         let [rotate] = fields.values.members.as_slice() else {
             return Err("its placement names no single RotateAngle owner");
         };
-        if fields.plane_references.count.value != 0
-            || fields
-                .edge_references
-                .as_ref()
-                .is_none_or(|edges| edges.count.value != 0)
-        {
+        if fields.plane_references.count.value != 0 || fields.names_edges() {
             return Err("its placement names references that the rule does not read");
         }
         if source.scope.work_plane_reference().is_some() {
@@ -934,7 +931,6 @@ enum Turn {
 
 fn frame_turn(source: &Source<'_>, axis: usize, normal: usize, angle: f64) -> Turn {
     use cadmpeg_ir::math::portable::Portable;
-    use cadmpeg_ir::math::Vector3;
     use std::f64::consts::PI;
     let unit = |ordinal: usize| {
         let mut components = [0.0; 3];
@@ -951,7 +947,7 @@ fn frame_turn(source: &Source<'_>, axis: usize, normal: usize, angle: f64) -> Tu
     let (linear, angular) = (tolerances.linear.get(), tolerances.angular.get());
     let holds_axis = normal.dot(turn).abs() <= angular.portable_sin()
         && Vector3::new(origin.x, origin.y, origin.z).dot(normal).abs() <= linear;
-    let expected = angle.abs().rem_euclid(PI);
+    let expected = f64::rem_euclid(angle.abs(), PI);
     let between = normal
         .cross(canonical)
         .norm()
@@ -1005,7 +1001,12 @@ fn angle_rule(source: &mut Source<'_>) -> Option<Result<RuleReading, &'static st
                 }
                 None => source.records([record], "an input of the plane"),
             };
-            let linear = match (entity, entities[1 - position]) {
+            let other = if position == 0 {
+                entities[1]
+            } else {
+                entities[0]
+            };
+            let linear = match (entity, other) {
                 (Some(entity), _) => matches!(entity, OriginEntity::Axis(_)),
                 (None, Some(other)) => matches!(other, OriginEntity::Plane(_)),
                 (None, None) => position == 0,
@@ -1055,10 +1056,7 @@ fn path_rule_inputs(
             return Err("its placement names no single PathDistance owner");
         };
         if fields.plane_references.count.value != 0
-            || fields
-                .edge_references
-                .as_ref()
-                .is_none_or(|edges| edges.count.value != 0)
+            || fields.names_edges()
             || [&fields.origin, &fields.x_axis, &fields.z_axis]
                 .into_iter()
                 .any(|reference| !reference.is_null())
@@ -1132,9 +1130,6 @@ fn path_rule_inputs(
                 return Err("its input is not a recipe selection with one registered type");
             };
             if cadmpeg_f3d_native::records::feature::path_features::pipe::is_recipe(design_type) {
-                if !has_extra && path_records.len() != 1 {
-                    return Err(TABLE);
-                }
                 resolved_paths.push(PathInput::Recipe(path));
                 continue;
             }
@@ -1222,6 +1217,14 @@ fn unread_rule(source: &Source<'_>) -> String {
     .unwrap_or_default()
 }
 
+fn lacks_edge_list(source: &Source<'_>) -> bool {
+    crate::design::decode::placement_construction::work_planes::unique_placement(
+        source.scope,
+        source.read.index.placements,
+    )
+    .is_some_and(|placement| placement.fields.edge_references.is_none())
+}
+
 pub(super) fn plane(source: &mut Source<'_>) -> Option<FeatureOperation> {
     let scope = source.scope;
     let resolved = work_plane(scope, &source.read.tolerances);
@@ -1244,10 +1247,18 @@ pub(super) fn plane(source: &mut Source<'_>) -> Option<FeatureOperation> {
                     .or_else(|| path_rule(source)),
             };
             let reading = match rule {
-                Some(Ok((_, inputs, unchecked))) => Ok((
-                    unchecked.map(|note| (F3dLossCode::WorkPlaneInputRolesUnchecked, note)),
-                    inputs,
-                )),
+                Some(Ok((_, inputs, unchecked))) => {
+                    if lacks_edge_list(source) {
+                        source.assume(
+                            F3dLossCode::WorkPlaneEdgeListAssumed,
+                            "the placement of the plane stores no edge-reference list, which is taken as naming no edge (DR-12)",
+                        );
+                    }
+                    Ok((
+                        unchecked.map(|note| (F3dLossCode::WorkPlaneInputRolesUnchecked, note)),
+                        inputs,
+                    ))
+                }
                 Some(Err(reason)) => Err(format!("; its inputs are not stated because {reason}")),
                 None => match plane_offset(source) {
                     Some(Ok(distance)) => {
@@ -1326,6 +1337,10 @@ pub(super) fn axis(
     if axis.line.is_none() && axis.inputs.is_empty() {
         return Ok(None);
     }
+    source.assume_frames(
+        axis::frames(source.scope),
+        "the line of the axis or a point of its inputs",
+    );
     for input in &mut axis.inputs {
         name_sketch_point(input, source);
     }
@@ -1431,7 +1446,7 @@ pub(super) fn point(
 
 fn point_reference(
     reference: &DesignWorkPointInput,
-    position: cadmpeg_ir::units::FinitePoint3,
+    position: cadmpeg_ir::scalar::FinitePoint3,
     source: &mut Source<'_>,
 ) -> OrderedSelection {
     let record = reference.record_index();

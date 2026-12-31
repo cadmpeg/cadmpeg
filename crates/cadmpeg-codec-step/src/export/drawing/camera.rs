@@ -9,12 +9,13 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::pmi::PmiTarget;
 use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::references::InstanceTarget;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use super::extent::Bounds;
 use super::{curves, PlannedView, Writer};
 use crate::geometry;
+use crate::reader::ORIGIN_ASSUMED;
 use crate::writer::{refs, string, Emitter, Ref};
 
 const HIDDEN: [EdgeClass; 4] = [
@@ -24,13 +25,13 @@ const HIDDEN: [EdgeClass; 4] = [
     EdgeClass::HiddenIso,
 ];
 
-const ORIGIN_ASSUMED: &str = "origin assumed";
-
 const NO_AXES: &str = "its camera, of which the document does not state the axes";
 const NO_SHOWN: &str = "its camera; the document does not state what it shows";
 const NO_SHAPE: &str = "its camera; the shape that it shows has no items of its own in the file";
 const NO_EXTENT: &str = "its camera; the extent of what it shows is not known";
 const NO_SCALE: &str = "its camera; the document does not state its scale";
+const NON_FINITE: &str =
+    "its camera; computed lengths are not finite or do not define a valid volume";
 const NO_PLANE: &str = "its camera; the document does not state the plane of its section";
 
 enum Shown<'a> {
@@ -38,14 +39,14 @@ enum Shown<'a> {
     Bodies(BTreeSet<&'a str>),
 }
 
-struct Window {
-    origin: Point3,
-    assumed: bool,
+pub(super) struct Window {
+    pub(super) origin: Point3,
+    pub(super) assumed: bool,
     half: [f64; 2],
     heights: Option<[f64; 2]>,
 }
 
-type Plane = (Point3, UnitVector3);
+pub(super) type Plane = (Point3, UnitVector3);
 
 impl<'b, 'a> Writer<'b, 'a> {
     pub(super) fn camera(
@@ -54,23 +55,7 @@ impl<'b, 'a> Writer<'b, 'a> {
         views: &BTreeMap<&'a str, PlannedView<'a>>,
     ) -> Result<Ref, &'static str> {
         let view = planned.view;
-        let lost = match &view.derivation {
-            Some(ViewDerivation::Projected { .. }) => Some("the fact that it is projected"),
-            Some(ViewDerivation::Detail { .. }) => Some("the fact that it is a detail"),
-            Some(ViewDerivation::Section { of, mark, .. }) => (of.is_some() || mark.is_some())
-                .then_some("the view that its section is cut from, and its section mark"),
-            None => None,
-        };
-        if let Some(what) = lost {
-            self.charges.reduced(planned.drawing, what);
-        }
-        let removes_hidden = HIDDEN
-            .iter()
-            .all(|class| view.edge_classes.get(class) == Some(&false));
-        if !(view.edge_classes.is_empty() || removes_hidden && view.edge_classes.len() == 4) {
-            let what = "a class of edges that it draws or omits";
-            self.charges.reduced(planned.drawing, what);
-        }
+        let removes_hidden = self.projection(planned);
         let axes = view.axes().ok_or(NO_AXES)?;
         let [x, _, z] = axes;
         let frame = UnitVector3::new(x).zip(UnitVector3::new(z));
@@ -108,19 +93,26 @@ impl<'b, 'a> Writer<'b, 'a> {
             }
             (None, Shown::Whole(_)) => return Err(NO_SHAPE),
         };
+        let [across, up] = window.half.map(|half| half * scale);
+        if ![2.0 * across, 2.0 * up]
+            .into_iter()
+            .all(|length| length.is_finite() && length > 0.0)
+        {
+            return Err(NON_FINITE);
+        }
+        let volume = self.view_volume(view, &window)?;
         let what = "window and planes of its camera";
         self.charges.assumed(planned.drawing, what);
         if window.assumed {
             let what = "model point at its origin";
             self.charges.assumed(planned.drawing, what);
         }
-        let volume = self.view_volume(view, &window);
-        let camera = self.camera_model([x, z], &window, plane, volume, removes_hidden);
+        let name = if window.assumed { ORIGIN_ASSUMED } else { "" };
+        let camera = self.camera_model([x, z], &window, plane, volume, removes_hidden, name);
         let cameras = self.cameras.entry(representation.0).or_default();
         cameras.push(camera);
         let e = &mut self.b.emitter;
         let usage = e.emit("CAMERA_USAGE", &format!("{camera},{representation}"));
-        let [across, up] = window.half.map(|half| half * scale);
         let corner = geometry::placement2(e, Point2::new(-across, -up), None);
         let image = e.emit("PLANAR_BOX", &planar_box(across, up, corner));
         Ok(e.emit_raw(
@@ -131,7 +123,31 @@ impl<'b, 'a> Writer<'b, 'a> {
         ))
     }
 
-    fn representation(&self, definition: Option<&ProductDefinition>) -> Option<Ref> {
+    /// Charges what a camera does not state of the projection of a view, and
+    /// states whether the camera removes the hidden edges.
+    pub(super) fn projection(&mut self, planned: &PlannedView<'a>) -> bool {
+        let view = planned.view;
+        let lost = match &view.derivation {
+            Some(ViewDerivation::Projected { .. }) => Some("the fact that it is projected"),
+            Some(ViewDerivation::Detail { .. }) => Some("the fact that it is a detail"),
+            Some(ViewDerivation::Section { of, mark, .. }) => (of.is_some() || mark.is_some())
+                .then_some("the view that its section is cut from, and its section mark"),
+            None => None,
+        };
+        if let Some(what) = lost {
+            self.charges.reduced(planned.drawing, what);
+        }
+        let removes_hidden = HIDDEN
+            .iter()
+            .all(|class| view.edge_classes.get(class) == Some(&false));
+        if !(view.edge_classes.is_empty() || removes_hidden && view.edge_classes.len() == 4) {
+            let what = "a class of edges that it draws or omits";
+            self.charges.reduced(planned.drawing, what);
+        }
+        removes_hidden
+    }
+
+    pub(super) fn representation(&self, definition: Option<&ProductDefinition>) -> Option<Ref> {
         let shape = match definition {
             Some(definition) => self
                 .b
@@ -143,7 +159,7 @@ impl<'b, 'a> Writer<'b, 'a> {
         self.b.shape_representations.get(&shape?).copied()
     }
 
-    fn bodies_alone(&mut self, bodies: &BTreeSet<&str>) -> Ref {
+    pub(super) fn bodies_alone(&mut self, bodies: &BTreeSet<&str>) -> Ref {
         let items = bodies
             .iter()
             .filter_map(|body| self.b.body_item_refs.get(*body))
@@ -162,7 +178,11 @@ impl<'b, 'a> Writer<'b, 'a> {
         representation
     }
 
-    fn view_volume(&mut self, view: &View, window: &Window) -> Ref {
+    pub(super) fn view_volume(
+        &mut self,
+        view: &View,
+        window: &Window,
+    ) -> Result<Ref, &'static str> {
         let [across, up] = window.half;
         let reach = 2.0 * across.max(up);
         let [low, high] = window
@@ -177,6 +197,18 @@ impl<'b, 'a> Writer<'b, 'a> {
             }
             None => (".PARALLEL.", high.max(0.0) + reach, high),
         };
+        let origin = window.origin;
+        let lengths = [origin.x, origin.y, origin.z, low, high, front, eye];
+        let sizes = [2.0 * across, 2.0 * up, eye];
+        if !lengths.into_iter().all(f64::is_finite)
+            || !sizes
+                .into_iter()
+                .all(|length| length.is_finite() && length > 0.0)
+            || front <= low
+            || front >= eye
+        {
+            return Err(NON_FINITE);
+        }
         let e = &mut self.b.emitter;
         let eye = geometry::point(e, Point3::new(0.0, 0.0, eye));
         let corner = geometry::placement(
@@ -188,23 +220,24 @@ impl<'b, 'a> Writer<'b, 'a> {
         let window = e.emit("PLANAR_BOX", &planar_box(across, up, corner));
         // ISO 10303-46 camera_image_3d_with_scale WR3: the front plane and the
         // sides of the volume clip.
-        e.emit(
+        Ok(e.emit(
             "VIEW_VOLUME",
             &format!(
                 "{projection},{eye},0.,{},.T.,{},.F.,.T.,{window}",
                 Emitter::real(front),
                 Emitter::real(low)
             ),
-        )
+        ))
     }
 
-    fn camera_model(
+    pub(super) fn camera_model(
         &mut self,
         [x, z]: [UnitVector3; 2],
         window: &Window,
         plane: Option<Plane>,
         volume: Ref,
         removes_hidden: bool,
+        name: &str,
     ) -> Ref {
         let e = &mut self.b.emitter;
         let system = geometry::placement(e, window.origin, z, x);
@@ -216,7 +249,7 @@ impl<'b, 'a> Writer<'b, 'a> {
             refs(&[plane])
         });
         let base = format!("{system},{volume}");
-        let name = string(if window.assumed { ORIGIN_ASSUMED } else { "" });
+        let name = string(name);
         match (removes_hidden, clipping) {
             (false, None) => e.emit("CAMERA_MODEL_D3", &format!("{name},{base}")),
             (true, None) => e.emit(
@@ -236,7 +269,7 @@ impl<'b, 'a> Writer<'b, 'a> {
         }
     }
 
-    fn shows(
+    pub(super) fn shows(
         &self,
         planned: &PlannedView<'a>,
         views: &BTreeMap<&'a str, PlannedView<'a>>,
@@ -262,8 +295,14 @@ impl<'b, 'a> Writer<'b, 'a> {
         }
     }
 
-    fn definition(&self, shows: &[InstanceTarget<PmiTarget>]) -> Option<&'b ProductDefinition> {
-        let mut named = shows.iter().map(|shown| self.contexts.of_target(shown));
+    pub(super) fn definition(
+        &self,
+        shows: &[InstanceTarget<PmiTarget>],
+    ) -> Option<&'b ProductDefinition> {
+        let shows = shows
+            .iter()
+            .filter(|shown| !matches!(shown.entity, PmiTarget::Annotation { .. }));
+        let mut named = shows.map(|shown| self.contexts.of_target(shown));
         let first = named.next().flatten();
         match first.filter(|first| named.all(|other| other == Some(*first))) {
             Some(id) => self.extents.definition(id),
@@ -321,7 +360,7 @@ impl<'b, 'a> Writer<'b, 'a> {
     }
 }
 
-fn section_plane(view: &View) -> Result<Option<Plane>, &'static str> {
+pub(super) fn section_plane(view: &View) -> Result<Option<Plane>, &'static str> {
     let Some(ViewDerivation::Section { origin, normal, .. }) = &view.derivation else {
         return Ok(None);
     };
@@ -332,7 +371,7 @@ fn section_plane(view: &View) -> Result<Option<Plane>, &'static str> {
     plane.map(Some).ok_or(NO_PLANE)
 }
 
-fn window(
+pub(super) fn window(
     planned: &PlannedView<'_>,
     axes: [Vector3; 3],
     bounds: Option<Bounds>,

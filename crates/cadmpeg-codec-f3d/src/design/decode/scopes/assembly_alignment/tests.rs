@@ -137,7 +137,10 @@ fn aligned_scope(bytes: &[u8], owners: [u32; 8]) -> DesignParameterScope {
         .map(|(local_ordinal, record)| {
             DesignParameterOwner::try_from(DesignParameterOwnerWire {
                 local_ordinal,
-                evaluated_value: f64::from(local_ordinal) + 1.0,
+                evaluated_value: cadmpeg_ir::scalar::FiniteReal::new(
+                    f64::from(local_ordinal) + 1.0,
+                )
+                .unwrap(),
                 ..parameter_owner_wire(STREAM, SCOPE, record)
             })
             .unwrap()

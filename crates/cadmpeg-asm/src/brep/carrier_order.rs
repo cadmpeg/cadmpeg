@@ -3,6 +3,8 @@
 //! decode of a whole record table, the decode of one history step and the
 //! parallel predecode all follow it.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::hash_map::Entry;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -20,12 +22,12 @@ use super::carriers::CarrierDecodes;
 use super::dense::{RecordKind, FLAG_HAS_BSPLINE_MARKER, FLAG_HAS_SUBTYPE_OPEN};
 use super::entity::RecordGraph;
 use super::geometry::{
-    analytic_procedural_surface, coedge_pcurve_interval, inline_pcurve_scope, intcurve_side,
-    pcurve_uv_offset, procedural_surface_definition_is_exact_carrier, record_reversed,
-    reverse_procedural_curve_definition, wrapper_reversed,
+    analytic_procedural_surface, coedge_pcurve_interval_with_period, inline_pcurve_scope,
+    intcurve_side, pcurve_uv_offset, procedural_surface_definition_is_exact_carrier,
+    record_reversed, reverse_procedural_curve_definition, wrapper_reversed,
 };
 use super::predecode::{PreDecoded, PreDecodedCurve, PreDecodedSurface};
-use super::topology::intcurve_recovery::{recover_cacheless_intcurve, EdgeUseContext};
+use super::topology::intcurve_recovery::{recover_cacheless_intcurve_with_blends, EdgeUseContext};
 use super::{count_kind, stats, Carriers, ProceduralCurveSource, Stats};
 use crate::fast_hash::FastMap;
 use crate::ids::{brep_id, IdFormat};
@@ -192,7 +194,10 @@ impl CarrierReader<'_, '_> {
                     index,
                     SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(solved)),
                 );
-                stats.nurbs_surfaces += 1;
+                stats.nurbs_surfaces = stats
+                    .nurbs_surfaces
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("ASM NURBS surface count overflow"))?;
             }
         }
         let Some(construction) = construction else {
@@ -274,7 +279,10 @@ impl CarrierReader<'_, '_> {
         let (mut solved, source) = match stored {
             None => return Ok(false),
             Some(StoredCurve::Helix((definition, axis_assumed))) => {
-                stats.helix_axes_assumed += usize::from(axis_assumed);
+                stats.helix_axes_assumed = stats
+                    .helix_axes_assumed
+                    .checked_add(usize::from(axis_assumed))
+                    .ok_or_else(|| CodecError::malformed("ASM helix count overflow"))?;
                 carriers.procedural_curve_defs.insert(
                     index,
                     ProceduralCurveSource::Cacheless(Box::new(definition)),
@@ -306,7 +314,10 @@ impl CarrierReader<'_, '_> {
         if let Some(source) = source {
             carriers.procedural_curve_defs.insert(index, source);
         }
-        stats.nurbs_curves += 1;
+        stats.nurbs_curves = stats
+            .nurbs_curves
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("ASM NURBS curve count overflow"))?;
         carriers.curve_geo.insert(
             index,
             CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(solved)),
@@ -324,15 +335,35 @@ impl CarrierReader<'_, '_> {
         curve_geo: &mut FastMap<i64, CurveGeometry>,
         stats: &mut Stats,
     ) -> Result<Recovery, CodecError> {
+        self.keep_recovered_curve_with_blends(
+            (index, record),
+            surface,
+            |_| None,
+            uses,
+            curve_geo,
+            stats,
+        )
+    }
+
+    pub(super) fn keep_recovered_curve_with_blends<'s, 'b>(
+        &self,
+        (index, record): (i64, &Record),
+        surface: impl Fn(i64) -> Option<&'s SurfaceGeometry>,
+        blend: impl Fn(i64) -> Option<&'b crate::nurbs::proc_surface::DecodedProceduralSurface>,
+        uses: &[EdgeUseContext],
+        curve_geo: &mut FastMap<i64, CurveGeometry>,
+        stats: &mut Stats,
+    ) -> Result<Recovery, CodecError> {
         let embedded = self
             .decodes
             .cacheless_curve_supports(self.ctx, &record.tokens)
             .transpose()?;
-        let recovered = recover_cacheless_intcurve(
+        let recovered = recover_cacheless_intcurve_with_blends(
             self.ctx,
             record_reversed(record),
             embedded.as_ref(),
             surface,
+            blend,
             uses,
         )?;
         let Some(recovered) = recovered else {
@@ -360,7 +391,7 @@ impl CarrierReader<'_, '_> {
         (edge, sense): (Option<&Record>, Sense),
         chart: impl FnOnce() -> Option<SupportChart>,
         pre: impl FnOnce(i64, i64) -> Option<&'p PreDecoded<(PcurveNurbs, bool)>>,
-    ) -> Result<Option<(PcurveNurbs, [f64; 2])>, CodecError> {
+    ) -> Result<Option<(PcurveNurbs, [f64; 2], bool)>, CodecError> {
         let Some((mut curve, native_chart)) = self.stored_pcurve(graph, pcurve, pre)? else {
             return Ok(None);
         };
@@ -377,9 +408,18 @@ impl CarrierReader<'_, '_> {
         {
             return Ok(None);
         }
-        let interval =
-            coedge_pcurve_interval(&curve, edge, sense, wrapper_reversed(pcurve) == Some(true));
-        Ok(interval.map(|interval| (curve, interval)))
+        let edge_period = edge
+            .and_then(|edge| edge.ref_at(8))
+            .filter(|&curve| graph.kind(curve) == Some(RecordKind::Ellipse))
+            .map(|_| std::f64::consts::TAU);
+        let (interval, fallback) = coedge_pcurve_interval_with_period(
+            &curve,
+            edge,
+            sense,
+            wrapper_reversed(pcurve) == Some(true),
+            edge_period,
+        );
+        Ok(interval.map(|interval| (curve, interval, fallback)))
     }
 
     fn stored_pcurve<'p>(

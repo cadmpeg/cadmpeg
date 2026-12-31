@@ -359,6 +359,10 @@ pub(super) struct OperandComponent<'a> {
 }
 
 impl OperandComponent<'_> {
+    pub(super) fn holds_blob(&self, name: &str) -> bool {
+        self.blob_names.iter().any(|blob| blob == name)
+    }
+
     pub(super) fn history(&self, document: &str, histories: &[AsmHistory]) -> Option<usize> {
         let [blob] = self.blob_names else {
             return None;

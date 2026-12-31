@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Files that a decoded input names by path.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::fmt::{self, Debug, Display};
 use std::io;
@@ -71,6 +72,11 @@ pub trait Companions: Debug {
         Err(CompanionError::Unread(
             "the companion file source does not locate files".to_owned(),
         ))
+    }
+
+    /// The identity of the decoded input itself, when the source knows it.
+    fn root_id(&self) -> Option<String> {
+        None
     }
 }
 
@@ -156,6 +162,12 @@ impl<'a> DecodeContext<'a> {
                 Err(no_source())
             }
         }
+    }
+
+    /// The identity of the decoded input itself, when the companion source knows it.
+    #[must_use]
+    pub fn root_companion_id(&self) -> Option<String> {
+        self.companions.and_then(Companions::root_id)
     }
 }
 

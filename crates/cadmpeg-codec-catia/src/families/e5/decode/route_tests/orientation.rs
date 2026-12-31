@@ -167,7 +167,7 @@ fn a_face_takes_the_root_sign_of_its_record() {
                 .expect("point id");
             ir.geometry.points.push(Point::new(
                 point.clone(),
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(angle.cos(), angle.sin(), 0.0))
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(angle.cos(), angle.sin(), 0.0))
                     .expect("finite point"),
                 None,
             ));

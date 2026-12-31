@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::parallelism::WorkerLease;
+use cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain;
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -59,9 +62,17 @@ struct Count {
     largest: f64,
 }
 
+fn bump_counter(slot: &mut usize) {
+    if let Some(next) = slot.checked_add(1_usize) {
+        *slot = next;
+    } else {
+        debug_assert!(false, "approximation counter overflow");
+    }
+}
+
 impl Count {
     fn add(&mut self, tolerance: f64) {
-        self.count += 1;
+        bump_counter(&mut self.count);
         self.largest = self.largest.max(tolerance);
     }
 }
@@ -75,14 +86,22 @@ struct Measured {
 
 impl Measured {
     fn add(&mut self, departure: f64, above_stated: bool) {
-        self.count += 1;
+        bump_counter(&mut self.count);
         self.largest = self.largest.max(departure);
-        self.above_stated += usize::from(above_stated);
+        if above_stated {
+            bump_counter(&mut self.above_stated);
+        }
     }
 }
 
 fn measured_note(count: &Measured, opening: &str, size: &str, kept: &str) -> String {
-    let resolution_alone = count.count - count.above_stated;
+    let resolution_alone = match count.count.checked_sub(count.above_stated) {
+        Some(diff) => diff,
+        None => {
+            debug_assert!(false, "above_stated exceeded total measured count");
+            0
+        }
+    };
     format!(
         "{opening} above the bound they carry: {} above the fit tolerance that their construction \
          states, {resolution_alone} above the {LINEAR_RESOLUTION_MM} mm linear resolution alone; \
@@ -117,7 +136,7 @@ struct ModelLookups<'a> {
 }
 
 impl<'a> ModelLookups<'a> {
-    fn new(model: &'a cadmpeg_ir::document::Topology) -> Self {
+    fn new(model: &'a cadmpeg_ir::brep::Topology) -> Self {
         Self {
             records: TopologyRecords::new(model),
             surface_stamps: std::collections::HashMap::default(),
@@ -128,7 +147,7 @@ impl<'a> ModelLookups<'a> {
 impl ApproximationCounts {
     pub(super) fn measure_model(
         &mut self,
-        model: &cadmpeg_ir::document::Topology,
+        model: &cadmpeg_ir::brep::Topology,
         solves: Option<&ReplaySolves>,
     ) -> Result<(), cadmpeg_core::CodecError> {
         let mut lookups = ModelLookups::new(model);
@@ -142,7 +161,7 @@ impl ApproximationCounts {
     #[cfg(test)]
     pub(super) fn intersection_supports(
         &mut self,
-        model: &cadmpeg_ir::document::Topology,
+        model: &cadmpeg_ir::brep::Topology,
         solves: Option<&ReplaySolves>,
     ) -> Result<(), cadmpeg_core::CodecError> {
         let mut lookups = ModelLookups::new(model);
@@ -151,7 +170,7 @@ impl ApproximationCounts {
 
     fn intersection_supports_with<'a>(
         &mut self,
-        model: &'a cadmpeg_ir::document::Topology,
+        model: &'a cadmpeg_ir::brep::Topology,
         solves: Option<&ReplaySolves>,
         lookups: &mut ModelLookups<'a>,
     ) -> Result<(), cadmpeg_core::CodecError> {
@@ -238,7 +257,7 @@ impl ApproximationCounts {
                     .add(maximum, states_coarse_tolerance(stated));
             }
             if !complete {
-                self.support_projection_unresolved += 1;
+                bump_counter(&mut self.support_projection_unresolved);
             }
         }
         Ok(())
@@ -247,7 +266,7 @@ impl ApproximationCounts {
     #[cfg(test)]
     pub(super) fn intersection_side_pcurves(
         &mut self,
-        model: &cadmpeg_ir::document::Topology,
+        model: &cadmpeg_ir::brep::Topology,
         solves: Option<&ReplaySolves>,
     ) -> Result<(), cadmpeg_core::CodecError> {
         let requested = cadmpeg_core::parallelism();
@@ -257,7 +276,7 @@ impl ApproximationCounts {
     #[cfg(test)]
     fn intersection_side_pcurves_with_workers(
         &mut self,
-        model: &cadmpeg_ir::document::Topology,
+        model: &cadmpeg_ir::brep::Topology,
         solves: Option<&ReplaySolves>,
         requested_workers: usize,
     ) -> Result<(), cadmpeg_core::CodecError> {
@@ -267,7 +286,7 @@ impl ApproximationCounts {
 
     fn intersection_side_pcurves_with<'a>(
         &mut self,
-        model: &'a cadmpeg_ir::document::Topology,
+        model: &'a cadmpeg_ir::brep::Topology,
         solves: Option<&ReplaySolves>,
         lookups: &mut ModelLookups<'a>,
         requested_workers: usize,
@@ -276,12 +295,11 @@ impl ApproximationCounts {
 
         use cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide;
         use cadmpeg_ir::geometry::nurbs::NurbsCurve;
-        use cadmpeg_ir::geometry::procedural_curves::{
-            DirectedParameterRange, ProceduralCurveDefinition, SupportPcurve,
-        };
+        use cadmpeg_ir::geometry::procedural_curves::{ProceduralCurveDefinition, SupportPcurve};
         use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
         use cadmpeg_ir::identity_hash::FastBuildHasher;
-        use cadmpeg_ir::topology::ParameterInterval;
+        use cadmpeg_ir::scalar::DirectedParameterRange;
+        use cadmpeg_ir::scalar::ParameterInterval;
 
         #[derive(Default)]
         struct Lane {
@@ -405,7 +423,7 @@ impl ApproximationCounts {
                 self.side_pcurve.add(lane.largest, lane.above_stated);
             }
             if lane.unresolved {
-                self.side_pcurve_unresolved += 1;
+                bump_counter(&mut self.side_pcurve_unresolved);
             }
         }
         Ok(())
@@ -515,7 +533,7 @@ impl ApproximationCounts {
         match event {
             ApproximationEvent::Intersection(tolerance) => match tolerance {
                 Some(tolerance) => count_declared(&mut self.intersection, tolerance),
-                None => self.absent_tolerance += 1,
+                None => bump_counter(&mut self.absent_tolerance),
             },
             ApproximationEvent::SurfaceCurve(tolerance) => self.surface_curve(tolerance),
             ApproximationEvent::Blend(tolerance) => self.blend(tolerance),
@@ -523,7 +541,7 @@ impl ApproximationCounts {
             ApproximationEvent::TiltedCircleLine(tolerance) => {
                 count_declared(&mut self.tilted_circle_line, tolerance);
             }
-            ApproximationEvent::ChartSeamCrossing => self.seam_crossings += 1,
+            ApproximationEvent::ChartSeamCrossing => bump_counter(&mut self.seam_crossings),
         }
     }
 
@@ -628,7 +646,7 @@ fn side_pcurve_departure(
     pcurve: &cadmpeg_ir::geometry::procedural_curves::SupportPcurve,
     side: &cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide,
     surface: &cadmpeg_ir::geometry::SurfaceGeometry,
-    solved: cadmpeg_ir::topology::ParameterInterval,
+    solved: cadmpeg_ir::scalar::ParameterInterval,
 ) -> Result<SupportDeviation, cadmpeg_core::decode::ResourceLimit> {
     use cadmpeg_ir::eval::{self, admission::EvaluationAdmission, EvaluationFailure};
     use cadmpeg_ir::math::{Point2, Point3};
@@ -637,7 +655,7 @@ fn side_pcurve_departure(
         maximum: 0.0,
         complete: true,
     };
-    let Some(domain) = eval::nurbs_curve_parameter_domain(chart) else {
+    let Some(domain) = nurbs_curve_parameter_domain(chart) else {
         return Ok(SupportDeviation::default());
     };
     let [low, high] = domain.endpoints();
@@ -690,7 +708,7 @@ fn support_deviation(
     let Some(SolvedCurveGeometry::Nurbs(curve)) = curve.solved() else {
         return Ok(SupportDeviation::default());
     };
-    let Some(domain) = eval::nurbs_curve_parameter_domain(curve) else {
+    let Some(domain) = nurbs_curve_parameter_domain(curve) else {
         return Ok(SupportDeviation::default());
     };
     let [low, high] = domain.endpoints();
@@ -712,7 +730,7 @@ fn support_deviation(
                         )
                         .map_err(EvaluationFailure::ResourceLimit)
                     };
-                    let miss = |found: &Option<(_, cadmpeg_ir::units::FinitePoint3)>| {
+                    let miss = |found: &Option<(_, cadmpeg_ir::scalar::FinitePoint3)>| {
                         found.map_or(f64::INFINITY, |(_, on)| on.get().distance(point.get()))
                     };
                     let mut found = match seed {

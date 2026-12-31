@@ -7,7 +7,7 @@ use crate::design::ops::sketch::PlanarCurve;
 use crate::geometry::pcurve::PcurveNurbs;
 use crate::math::{Point2, Point3, Vector3};
 use crate::scalar::{Angle, PositiveLength};
-use crate::units::{FinitePoint2, FinitePoint3, UnitVector2, UnitVector3};
+use crate::scalar::{FinitePoint2, FinitePoint3, UnitVector2, UnitVector3};
 
 const EPS: f64 = 1.0e-12;
 const U: LinearForm = LinearForm {

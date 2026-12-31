@@ -75,6 +75,8 @@ pub(crate) enum FreecadLossCode {
     FeaturePrimitivePlacementUnresolved,
     FeatureLinkPlacementUnresolved,
     FeatureLinkContentUnresolved,
+    FeatureLinkContentAssumed,
+    FeatureLinkSubelementUnresolved,
     FeatureJointUnresolved,
     FeatureJointDistanceUnresolved,
     FeatureJointDistanceFormAssumed,
@@ -137,6 +139,8 @@ pub(crate) enum FreecadLossCode {
     DesignTextOutlineUnstated,
     DesignDraftOutlineAsCurves,
     DesignDraftOutlineUnstated,
+    DesignSprocketOutlineAsCurves,
+    DesignSprocketOutlineUnstated,
     ProcessOperandNotTransferred,
 }
 }
@@ -191,6 +195,8 @@ impl FreecadLossCode {
             Self::FeaturePrimitivePlacementUnresolved => "feature.primitive-placement-unresolved",
             Self::FeatureLinkPlacementUnresolved => "feature.link-placement-unresolved",
             Self::FeatureLinkContentUnresolved => "feature.link-content-unresolved",
+            Self::FeatureLinkContentAssumed => "feature.link-content-assumed",
+            Self::FeatureLinkSubelementUnresolved => "feature.link-subelement-unresolved",
             Self::FeatureJointUnresolved => "feature.joint-unresolved",
             Self::FeatureJointDistanceUnresolved => "feature.joint-distance-unresolved",
             Self::FeatureJointDistanceFormAssumed => "feature.joint-distance-form-assumed",
@@ -284,6 +290,8 @@ impl FreecadLossCode {
             Self::DesignTextOutlineUnstated => "design.text-outline-unstated",
             Self::DesignDraftOutlineAsCurves => "design.draft-outline-as-curves",
             Self::DesignDraftOutlineUnstated => "design.draft-outline-unstated",
+            Self::DesignSprocketOutlineAsCurves => "design.sprocket-outline-as-curves",
+            Self::DesignSprocketOutlineUnstated => "design.sprocket-outline-unstated",
             Self::ProcessOperandNotTransferred => "process.operand-not-transferred",
         }
     }
@@ -351,6 +359,8 @@ impl FreecadLossCode {
             | Self::ParameterExpressionDisagrees
             | Self::FeatureLinkPlacementUnresolved
             | Self::FeatureLinkContentUnresolved
+            | Self::FeatureLinkContentAssumed
+            | Self::FeatureLinkSubelementUnresolved
             | Self::FeatureJointUnresolved
             | Self::FeatureJointDistanceUnresolved
             | Self::FeatureJointDistanceFormAssumed
@@ -406,6 +416,8 @@ impl FreecadLossCode {
             | Self::DesignTextOutlineUnstated
             | Self::DesignDraftOutlineAsCurves
             | Self::DesignDraftOutlineUnstated
+            | Self::DesignSprocketOutlineAsCurves
+            | Self::DesignSprocketOutlineUnstated
             | Self::ProcessOperandNotTransferred => Severity::Warning,
         }
     }
@@ -446,9 +458,9 @@ impl FreecadLossCode {
             | Self::DrawingDimensionGeometryNotTransferred
             | Self::PersistencePayloadUnresolved
             | Self::PersistenceSideEntryUnresolved => LossTaxonomy::RecordNotTyped,
-            Self::DrawingAnnotationPositionFrameAssumed | Self::AppearanceTipFaceColorsAssumed => {
-                LossTaxonomy::DecodeDiagnostic
-            }
+            Self::DrawingAnnotationPositionFrameAssumed
+            | Self::AppearanceTipFaceColorsAssumed
+            | Self::FeatureLinkContentAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::FeatureCyclicHistory
             | Self::FeatureNativeKindRetained
             | Self::FeatureRevolutionNotTransferred
@@ -460,6 +472,7 @@ impl FreecadLossCode {
             | Self::FeaturePrimitivePlacementUnresolved
             | Self::FeatureLinkPlacementUnresolved
             | Self::FeatureLinkContentUnresolved
+            | Self::FeatureLinkSubelementUnresolved
             | Self::FeatureJointUnresolved
             | Self::FeatureJointDistanceUnresolved
             | Self::FeatureJointDistanceFormAssumed
@@ -528,7 +541,9 @@ impl FreecadLossCode {
             | Self::DesignTextOutlineAsCurves
             | Self::DesignTextOutlineUnstated
             | Self::DesignDraftOutlineAsCurves
-            | Self::DesignDraftOutlineUnstated => LossTaxonomy::FeatureHistoryRetained,
+            | Self::DesignDraftOutlineUnstated
+            | Self::DesignSprocketOutlineAsCurves
+            | Self::DesignSprocketOutlineUnstated => LossTaxonomy::FeatureHistoryRetained,
             Self::ProcessOperandNotTransferred => LossTaxonomy::RecordNotTyped,
             Self::AssemblyPlacementAliasNoncanonical => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::SourceDialectUnverified => LossTaxonomy::SourceDialectUnverified,
@@ -628,6 +643,8 @@ mod tests {
                 "feature.primitive-placement-unresolved",
                 "feature.link-placement-unresolved",
                 "feature.link-content-unresolved",
+                "feature.link-content-assumed",
+                "feature.link-subelement-unresolved",
                 "feature.joint-unresolved",
                 "feature.joint-distance-unresolved",
                 "feature.joint-distance-form-assumed",
@@ -690,6 +707,8 @@ mod tests {
                 "design.text-outline-unstated",
                 "design.draft-outline-as-curves",
                 "design.draft-outline-unstated",
+                "design.sprocket-outline-as-curves",
+                "design.sprocket-outline-unstated",
                 "process.operand-not-transferred",
             ]
         );

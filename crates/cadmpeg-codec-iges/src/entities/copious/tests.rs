@@ -105,17 +105,13 @@ fn v4_one_tuple_linear_path_is_projected_as_its_authored_point() {
     assert_eq!(result.ir().geometry.points.len(), 1);
     assert_eq!(result.ir().geometry.vertices.len(), 1);
     assert!(result.ir().geometry.curves.is_empty());
-    assert!(!result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == IgesLossCode::EntityNotProjected.kind()));
-    assert!(
-        result
-            .report()
-            .losses
-            .iter()
-            .all(|loss| loss.code != IgesLossCode::SourceDialectUnverified.kind()),
+    assert_eq!(
+        crate::test_support::code_count(result.report(), IgesLossCode::EntityNotProjected),
+        0
+    );
+    assert_eq!(
+        crate::test_support::code_count(result.report(), IgesLossCode::SourceDialectUnverified),
+        0,
         "{:#?}",
         result.report()
     );
@@ -179,10 +175,8 @@ fn decode_closes_form_63_with_the_global_minimum_resolution() {
                 result.ir().geometry.edges[0].ends.as_ref().unwrap().start,
                 result.ir().geometry.edges[0].ends.as_ref().unwrap().end
             );
-            assert!(result.report().losses.is_empty());
-            let validation = cadmpeg_check::validate::validate_neutral(result.ir())
-                .expect("validate the neutral model");
-            assert!(validation.is_ok(), "{:#?}", validation.findings);
+            crate::test_support::assert_lossless(&result);
+            crate::test_support::assert_valid_model(result.ir());
         } else {
             assert!(result.report().losses.iter().any(|loss| {
                 loss.code == cadmpeg_ir::unknown::part::Cause::Unreadable.kind()
@@ -286,14 +280,12 @@ fn semantic_copious_projection_uses_entity_boundary_before_generic_candidate() {
     ]));
 
     assert_eq!(result.ir().geometry.curves.len(), 1);
-    assert!(!result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("tuple array is truncated")));
+    assert!(!crate::test_support::mentions(
+        result.report(),
+        "tuple array is truncated",
+    ));
 
-    let native = result.ir().native.namespace_any("iges").unwrap();
-    let copious = &native.arenas()["copious_data"][0];
+    let copious = &crate::test_support::iges_arena(&result, "copious_data")[0];
     assert_eq!(copious.fields().unwrap()["declared_tuple_count"], 2);
     assert_eq!(
         copious.fields().unwrap()["tuples"]
@@ -302,10 +294,11 @@ fn semantic_copious_projection_uses_entity_boundary_before_generic_candidate() {
             .len(),
         2
     );
-    let entity = native.arenas()["entities"]
-        .iter()
-        .find(|record| record.fields().unwrap()["directory_sequence"] == 1)
-        .expect("copious entity");
+    let entity = crate::test_support::record_where(
+        crate::test_support::iges_arena(&result, "entities"),
+        "directory_sequence",
+        1,
+    );
     assert!(entity.fields().unwrap()["association_links"]
         .as_array()
         .unwrap()

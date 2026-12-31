@@ -18,16 +18,15 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
+use crate::precision::MM_PER_METRE as MILLIMETRES_PER_METRE;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::graph::{Descent, Refusal};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{
-    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
-};
-use cadmpeg_ir::scalar::Magnification;
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::ExternalDocument;
 
 use crate::records::node_type::{ASSEMBLY, BODY, INSTANCE, POSITIVE_INSTANCE, TRANSFORM};
 use crate::records::primary::Node;
@@ -35,7 +34,6 @@ use crate::records::{PrimaryRead, PrimaryRecords, NULL_XMT};
 use crate::xt::identity::{XtIdScope, XtIdentityKind, XtProfiles, XtScopeRole};
 
 const UNIT_SCALE: f64 = 1.0;
-const MILLIMETRES_PER_METRE: f64 = Magnification::MILLIMETERS_PER_METER.get();
 
 /// The node types this pass transfers.
 pub const TRANSFERRED_FAMILIES: [u16; 2] = [ASSEMBLY, INSTANCE];
@@ -227,7 +225,7 @@ fn non_null(pointer: Option<u32>) -> Option<u32> {
     pointer.filter(|value| *value != NULL_XMT)
 }
 
-fn transform(node: &Node<'_>) -> Result<TransformFact, &'static str> {
+pub(crate) fn transform(node: &Node<'_>) -> Result<TransformFact, &'static str> {
     let rotation = node
         .real_array::<9>("rotation_matrix")
         .ok_or("states no rotation matrix")?;
@@ -250,15 +248,28 @@ fn transform(node: &Node<'_>) -> Result<TransformFact, &'static str> {
 }
 
 impl TransformFact {
-    pub(crate) fn placement(&self) -> Result<Transform, &'static str> {
+    pub(crate) fn affine(
+        &self,
+        translation_scale: f64,
+        scale_translation: bool,
+    ) -> Result<Transform, &'static str> {
         if !self.scale.is_finite() || self.scale == 0.0 {
             return Err("states a non-finite or zero scale");
         }
+        let t_scale = if scale_translation {
+            self.scale * translation_scale
+        } else {
+            translation_scale
+        };
         let rows = std::array::from_fn(|index| {
             let [x, y, z] = [0, 1, 2].map(|column| self.scale * self.rotation[index * 3 + column]);
-            [x, y, z, self.translation[index] * MILLIMETRES_PER_METRE]
+            [x, y, z, self.translation[index] * t_scale]
         });
         Transform::affine(rows).ok_or("states a non-finite coefficient")
+    }
+
+    pub(crate) fn placement(&self) -> Result<Transform, &'static str> {
+        self.affine(MILLIMETRES_PER_METRE, false)
     }
 }
 

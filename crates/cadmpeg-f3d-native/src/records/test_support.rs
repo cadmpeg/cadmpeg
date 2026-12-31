@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Pure record and configuration JSON builders shared by `records/` unit tests.
 
+pub(crate) mod direction_frame;
+
 use cadmpeg_core::json;
 use serde_json::{Map, Value};
 

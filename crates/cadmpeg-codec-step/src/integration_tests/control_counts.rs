@@ -50,7 +50,27 @@ fn assembly_child_count_compares_occurrences_in_its_definition() {
         .filter(|loss| loss.code == StepLossCode::AssemblyChildCountDiffers.kind())
         .collect::<Vec<_>>();
     assert_eq!(losses.len(), 1);
-    assert_eq!(losses[0].severity, Severity::Warning);
+    assert_eq!(losses[0].severity, Severity::Error);
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::service();
+    let ctx =
+        cadmpeg_core::decode::DecodeContext::for_loaded_input(&arena, &policy, 0).expect("context");
+    let findings = cadmpeg_measure::declared_findings(
+        &ctx,
+        result.ir(),
+        cadmpeg_measure::MeasureOptions::default(),
+    )
+    .expect("declared findings");
+    ctx.finish_session().expect("session");
+    assert!(
+        findings.iter().any(|finding| {
+            finding.check == cadmpeg_ir::report::check::Check::DeclaredMeasure
+                && finding.severity == Severity::Error
+                && finding.message.contains("stated 3")
+                && finding.message.contains("recovered 2")
+        }),
+        "{findings:#?}"
+    );
 }
 
 #[test]
@@ -137,6 +157,35 @@ fn writer_computes_child_counts_instead_of_copying_the_source() {
             .iter()
             .any(|loss| { loss.code == StepLossCode::AssemblyChildCountDiffers.kind() }));
     }
+    // Empty assembly (all occurrences suppressed) also emits `number of children = 0`.
+    for occurrence in &mut ir.model.occurrences {
+        occurrence.suppressed = Some(true);
+    }
+    let (text, _) = written_step(&ir, StepSchema::Ap242Edition3);
+    let (exchange, _) =
+        crate::test_support::with_service_context(text.as_bytes(), crate::parse::parse_inner)
+            .expect("written empty assembly STEP");
+    let counts = exchange
+        .entities("INTEGER_REPRESENTATION_ITEM")
+        .filter_map(
+            |(_, record)| match record.partials.first().parameters.as_slice() {
+                [Value::String(name), Value::Integer(count)]
+                    if name.as_ref() == b"number of children" =>
+                {
+                    Some(*count)
+                }
+                _ => None,
+            },
+        )
+        .collect::<Vec<_>>();
+    assert_eq!(counts, [0]);
+    let reread = decode_source(&text);
+    assert_eq!(reread.ir().model.occurrences.len(), 0);
+    assert!(!reread
+        .report()
+        .losses
+        .iter()
+        .any(|loss| { loss.code == StepLossCode::AssemblyChildCountDiffers.kind() }));
 }
 
 #[test]
@@ -197,6 +246,42 @@ fn nist_datums_established_only_by_targets_do_not_inflate_the_datum_count() {
 }
 
 #[test]
+fn nist_ctc_05_view_count_warns_without_failing_check() {
+    let result = super::nist_pmi_conformance::decode_specimen("nist_ctc_05_asme1_ap242-e1.stp");
+    let view_losses = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == StepLossCode::ViewCountDiffers.kind())
+        .collect::<Vec<_>>();
+    assert_eq!(view_losses.len(), 1);
+    assert_eq!(view_losses[0].severity, Severity::Warning);
+
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::service();
+    let ctx =
+        cadmpeg_core::decode::DecodeContext::for_loaded_input(&arena, &policy, 0).expect("context");
+    let findings = cadmpeg_measure::declared_findings(
+        &ctx,
+        result.ir(),
+        cadmpeg_measure::MeasureOptions::default(),
+    )
+    .expect("declared findings");
+    ctx.finish_session().expect("session");
+    let view_findings = findings
+        .iter()
+        .filter(|finding| finding.message.contains("number of views"))
+        .collect::<Vec<_>>();
+    assert!(!view_findings.is_empty(), "{findings:#?}");
+    assert!(
+        view_findings
+            .iter()
+            .all(|finding| finding.severity == Severity::Warning),
+        "{view_findings:#?}"
+    );
+}
+
+#[test]
 fn pmi_counts_are_warnings_scoped_to_the_part() {
     let result = decode_patched(
         ASSEMBLY,
@@ -219,4 +304,43 @@ fn pmi_counts_are_warnings_scoped_to_the_part() {
     assert_eq!(losses.len(), 1);
     assert_eq!(losses[0].severity, Severity::Warning);
     assert!(crate::test_support::retains_record_number(result.ir(), 103));
+}
+
+#[test]
+fn writer_emits_computed_pmi_counts_and_second_decode_agrees() {
+    let source = super::nist_pmi_conformance::decode_specimen("nist_ctc_02_asme1_ap242-e2.stp");
+    let (text, report) = written_step(source.ir(), StepSchema::Ap242Edition2);
+    assert!(
+        !report
+            .losses
+            .iter()
+            .any(|loss| loss.code == StepLossCode::PmiCountDiffers.kind()),
+        "{:?}",
+        report.losses
+    );
+    let (exchange, _) =
+        crate::test_support::with_service_context(text.as_bytes(), crate::parse::parse_inner)
+            .expect("written STEP");
+    let has_pmi_vp = exchange.entities("PROPERTY_DEFINITION").any(|(_, record)| {
+        record
+            .partials
+            .iter()
+            .find(|p| p.name == "PROPERTY_DEFINITION")
+            .and_then(|p| p.parameters.first())
+            .is_some_and(|v| matches!(v, Value::String(bytes) if bytes.as_ref().eq_ignore_ascii_case(b"pmi validation property")))
+    });
+    assert!(
+        has_pmi_vp,
+        "exported AP242 file with PMI must emit computed pmi validation property counts"
+    );
+    let reread = decode_source(&text);
+    assert!(
+        !reread
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == StepLossCode::PmiCountDiffers.kind()),
+        "{:?}",
+        reread.report().losses
+    );
 }

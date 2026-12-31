@@ -2,11 +2,13 @@
 //! The location, polygon, triangulation, and topology records that the text
 //! and the binary form of a shape set store in one order.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::transform::Transform;
 
-use super::geometry_records::read_range;
+use super::geometry_records::{read_range, read_real_pair};
 use super::record_source::RecordSource;
 use super::triangulation::TextTriangulation;
 use super::{
@@ -58,25 +60,13 @@ pub(super) struct TableRows {
     pub(super) tshapes: usize,
 }
 
-fn values<S: RecordSource, T>(
-    source: &mut S,
-    count: usize,
-    mut read: impl FnMut(&mut S) -> Result<T, CodecError>,
-) -> Result<Vec<T>, CodecError> {
-    let mut values = Vec::new();
-    for _ in 0..count {
-        values.push(read(source)?);
-    }
-    Ok(values)
-}
-
 fn optional_values<S: RecordSource, T>(
     source: &mut S,
     present: bool,
     count: usize,
     read: impl FnMut(&mut S) -> Result<T, CodecError>,
 ) -> Result<Option<Vec<T>>, CodecError> {
-    present.then(|| values(source, count, read)).transpose()
+    present.then(|| source.read_many(count, read)).transpose()
 }
 
 fn table_index(index: usize) -> Result<u32, CodecError> {
@@ -140,13 +130,13 @@ pub(super) fn read_polygons3d(
     source: &mut impl RecordSource,
     count: usize,
 ) -> Result<Vec<TextPolygon3d>, CodecError> {
-    values(source, count, |source| {
+    source.read_many(count, |source| {
         let nodes = source.elements("3D polygon node count", 3, 0)?;
         let has_parameters = source.flag("3D polygon parameter flag")?;
         let deflection = source.real("3D polygon deflection")?;
         Ok(TextPolygon3d {
             deflection: admit_polygon_deflection(deflection)?,
-            nodes: values(source, nodes, |source| source.point3("3D polygon node"))?,
+            nodes: source.read_many(nodes, |source| source.point3("3D polygon node"))?,
             parameters: optional_values(source, has_parameters, nodes, |source| {
                 source.real("3D polygon parameter")
             })?,
@@ -158,9 +148,9 @@ pub(super) fn read_polygons_on_triangulations(
     source: &mut impl RecordSource,
     count: usize,
 ) -> Result<Vec<TextPolygonOnTriangulation>, CodecError> {
-    values(source, count, |source| {
+    source.read_many(count, |source| {
         let count = source.elements("polygon-on-triangulation node count", 0, 1)?;
-        let nodes = values(source, count, |source| {
+        let nodes = source.read_many(count, |source| {
             table_index(source.index("polygon-on-triangulation node", usize::MAX)?)
         })?;
         source.polygon_marker()?;
@@ -181,19 +171,17 @@ pub(super) fn read_triangulations(
     count: usize,
     layout: RecordLayout,
 ) -> Result<Vec<TextTriangulation>, CodecError> {
-    values(source, count, |source| {
+    source.read_many(count, |source| {
         let node_count = source.elements("triangulation node count", 3, 0)?;
         let triangle_count = source.elements("triangulation triangle count", 0, 3)?;
         let has_uv = source.flag("triangulation UV flag")?;
         let has_normals = layout.normals && source.flag("triangulation normal flag")?;
         let deflection = source.real("triangulation deflection")?;
-        let nodes = values(source, node_count, |source| {
-            source.point3("triangulation node")
-        })?;
+        let nodes = source.read_many(node_count, |source| source.point3("triangulation node"))?;
         let uv_nodes = optional_values(source, has_uv, node_count, |source| {
             source.point2("triangulation UV node")
         })?;
-        let triangles = values(source, triangle_count, |source| {
+        let triangles = source.read_many(triangle_count, |source| {
             let mut triangle = [0_u32; 3];
             for node in &mut triangle {
                 *node = table_index(source.index("triangulation triangle node", node_count)?)?;
@@ -262,8 +250,15 @@ pub(super) fn read_shape_use(
     let Some((orientation, from_last)) = source.oriented_shape(rows.tshapes)? else {
         return Ok(None);
     };
+    let shape = (from_last > 0)
+        .then_some(rows.tshapes)
+        .and_then(|tshapes| tshapes.checked_sub(from_last))
+        .and_then(|offset| offset.checked_add(1))
+        .ok_or_else(|| {
+            CodecError::malformed(format_args!("shape use index {from_last} is out of range"))
+        })?;
     Ok(Some(TextShapeUse {
-        shape: rows.tshapes - from_last + 1,
+        shape,
         orientation,
         location: source
             .optional_index("shape use location", rows.locations)?
@@ -356,10 +351,7 @@ pub(super) fn read_edge_representation(
                 .transpose()?;
             let surface = source.index("edge surface", rows.surfaces)?;
             let location = source.optional_index("edge surface location", rows.locations)?;
-            let parameter_range = [
-                source.real("edge parameter curve")?,
-                source.real("edge parameter curve")?,
-            ];
+            let parameter_range = read_real_pair(source, "edge parameter curve")?;
             let uv_endpoints = if layout.uv_endpoints {
                 Some([
                     source.point2("edge first UV endpoint")?,

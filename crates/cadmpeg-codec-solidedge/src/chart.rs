@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native intersection chart caches and parameter intervals.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::legacy_cache::LegacyCache;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_parasolid::records::primary::Node;
 use cadmpeg_parasolid::xt::carrier::intersection::chart_allowance;
@@ -55,15 +58,19 @@ fn millimetres([x, y, z]: [f64; 3]) -> Point3 {
     Point3::new(x * MM_PER_M, y * MM_PER_M, z * MM_PER_M)
 }
 
-pub(crate) fn project(
-    ctx: &DecodeContext<'_>,
+struct LoadedChart {
+    samples: ChartSamples,
+    preamble: ChartPreamble,
+    allowance: f64,
+    displacement: f64,
+    rows_past_count: bool,
+}
+
+fn load_samples(
     nodes: &Nodes<'_>,
     source: Node<'_>,
-) -> Result<Chart, ChartError> {
-    let supports = source
-        .pointer_array::<2>("surface")
-        .filter(|supports| supports[0] > 1 && supports[1] > 1 && supports[0] != supports[1])
-        .ok_or_else(|| invalid("intersection supports are unresolved"))?;
+    points_buf: impl FnOnce(&[[f64; 3]]) -> Result<Vec<Point3>, ChartError>,
+) -> Result<LoadedChart, ChartError> {
     let chart = source
         .pointer("chart")
         .and_then(|index| nodes.get(&index))
@@ -90,14 +97,7 @@ pub(crate) fn project(
     })()
     .ok_or_else(|| invalid("intersection chart preamble is absent"))?
     .map_err(invalid)?;
-    let mut points = ctx.alloc_filled(
-        rows.len(),
-        Point3::new(0.0, 0.0, 0.0),
-        "project intersection chart points",
-    )?;
-    for (point, metres) in points.iter_mut().zip(rows) {
-        *point = millimetres(*metres);
-    }
+    let mut points = points_buf(rows)?;
     // A repeated point has no chord; its knot would only stop the refinement.
     points.dedup();
     let mut samples = ChartSamples::along_chords(points, preamble)
@@ -121,20 +121,61 @@ pub(crate) fn project(
             displacement = displacement.max(limit.distance(stored));
         }
     }
+    Ok(LoadedChart {
+        samples,
+        preamble,
+        allowance,
+        displacement,
+        rows_past_count: rows.len() < raw.len(),
+    })
+}
+
+pub(crate) fn project(
+    ctx: &DecodeContext<'_>,
+    nodes: &Nodes<'_>,
+    source: Node<'_>,
+) -> Result<Chart, ChartError> {
+    let supports = source
+        .pointer_array::<2>("surface")
+        .filter(|supports| supports[0] > 1 && supports[1] > 1 && supports[0] != supports[1])
+        .ok_or_else(|| invalid("intersection supports are unresolved"))?;
+    let LoadedChart {
+        samples,
+        preamble,
+        allowance,
+        displacement,
+        rows_past_count,
+    } = load_samples(nodes, source, |rows| {
+        let mut points = ctx.alloc_filled(
+            rows.len(),
+            Point3::new(0.0, 0.0, 0.0),
+            "project intersection chart points",
+        )?;
+        for (point, metres) in points.iter_mut().zip(rows) {
+            *point = millimetres(*metres);
+        }
+        Ok(points)
+    })?;
     let (mut points, mut parameters) = (samples.points(), samples.parameters());
     if preamble.base_scale() < 0.0 {
         parameters.reverse();
         points.reverse();
     }
-    let last = points.len() - 1;
+    let last = points
+        .len()
+        .checked_sub(1)
+        .ok_or_else(|| invalid("intersection chart has no points"))?;
     let range = [parameters[0], parameters[last]];
     let knot_count = points
         .len()
         .checked_add(2)
         .ok_or_else(|| invalid("intersection chart knot count overflows"))?;
+    let last_knot = knot_count
+        .checked_sub(1)
+        .ok_or_else(|| invalid("intersection chart has no knots"))?;
     let mut knots = ctx.alloc_filled(knot_count, range[0], "project intersection chart knots")?;
     knots[1..=points.len()].copy_from_slice(&parameters);
-    knots[knot_count - 1] = range[1];
+    knots[last_knot] = range[1];
     let curve = NurbsCurve::from_lanes(1, knots, points, None, false)
         .map_err(|_| invalid("intersection chart curve is invalid"))?;
     let fit = LegacyCache::try_new(allowance + displacement)
@@ -144,8 +185,131 @@ pub(crate) fn project(
         curve,
         range,
         fit,
-        rows_past_count: rows.len() < raw.len(),
+        rows_past_count,
     })
+}
+
+/// Result of checking a `TRIMMED_CURVE` over a closed `INTERSECTION` curve.
+pub(crate) enum ClosedTrim {
+    /// Chart limits traverse the closed curve once, mapped onto `solved`.
+    OneTurn([f64; 2]),
+    /// The chart proves the trim limits do not traverse the closed curve once.
+    NotOneTurn,
+    /// The chart is missing or unreadable, or the closed seam cannot be checked.
+    Unverifiable,
+}
+
+/// Upper bound (mm) on `arc_length - chord_length` across `samples` for a
+/// curve whose sagitta over each chord is at most `sagitta_mm`. For a circular
+/// arc of chord `c` and sagitta `s` with `s < c/2`, `r = ((c/2)^2 + s^2)/(2s)`
+/// and `arc = 2 r asin(c / (2r))`.
+fn chord_arc_slack_mm(samples: &ChartSamples, sagitta_mm: f64) -> f64 {
+    if !(sagitta_mm > 0.0 && sagitta_mm.is_finite()) {
+        return 0.0;
+    }
+    samples
+        .points()
+        .windows(2)
+        .map(|pair| {
+            let chord = pair[0].distance(pair[1]);
+            let half = chord * 0.5;
+            if half <= sagitta_mm {
+                return (std::f64::consts::PI - 2.0) * sagitta_mm;
+            }
+            let radius = (half * half + sagitta_mm * sagitta_mm) / (2.0 * sagitta_mm);
+            let arc = 2.0 * radius * (half / radius).clamp(0.0, 1.0).asin();
+            (arc - chord).max(0.0)
+        })
+        .sum()
+}
+
+/// Checks the chart-space `limits` of a `TRIMMED_CURVE` whose `INTERSECTION`
+/// basis solves to the closed curve `solved`, mapping full-turn limits onto
+/// `solved` for analytic conics.
+pub(crate) fn closed_trim_range(
+    nodes: &Nodes<'_>,
+    source: Node<'_>,
+    limits: [f64; 2],
+    solved: &SolvedCurveGeometry,
+) -> ClosedTrim {
+    let Ok(loaded) = load_samples(nodes, source, |rows| {
+        Ok(rows.iter().copied().map(millimetres).collect())
+    }) else {
+        return ClosedTrim::Unverifiable;
+    };
+    let closure_allowance = loaded.allowance + loaded.displacement;
+    let [start_pt, end_pt] = loaded.samples.endpoints();
+    if start_pt.distance(end_pt) > closure_allowance {
+        return ClosedTrim::Unverifiable;
+    }
+    let params = loaded.samples.parameters();
+    let (Some(&p0), Some(&p1)) = (params.first(), params.last()) else {
+        return ClosedTrim::Unverifiable;
+    };
+    let (chart_low, chart_high) = (p0.min(p1), p0.max(p1));
+    let chart_span = chart_high - chart_low;
+    let [t0, t1] = [limits[0].min(limits[1]), limits[0].max(limits[1])];
+    let trim_span = t1 - t0;
+    if !(chart_span > 0.0 && trim_span > 0.0) {
+        return ClosedTrim::NotOneTurn;
+    }
+    let scale_abs = loaded.preamble.base_scale().abs();
+    let param_allowance = closure_allowance / MM_PER_M * scale_abs;
+    let chord_to_arc_bound =
+        chord_arc_slack_mm(&loaded.samples, loaded.allowance) / MM_PER_M * scale_abs;
+    let arc_span = match solved {
+        SolvedCurveGeometry::Circle(circle) => {
+            Some(std::f64::consts::TAU * circle.radius().get() / MM_PER_M * scale_abs)
+        }
+        _ => None,
+    };
+    let matches_chart = (trim_span - chart_span).abs() <= param_allowance + chord_to_arc_bound;
+    let matches_arc = arc_span.is_some_and(|span| (trim_span - span).abs() <= param_allowance);
+    if !matches_chart && !matches_arc {
+        return ClosedTrim::NotOneTurn;
+    }
+    let target = chart_low + f64::rem_euclid(t0 - chart_low, chart_span);
+    let point = if (target - chart_low).abs() <= param_allowance
+        || (chart_high - target).abs() <= param_allowance
+    {
+        start_pt
+    } else {
+        let pts = loaded.samples.points();
+        let mut found = start_pt;
+        for (pair, pt_pair) in params.windows(2).zip(pts.windows(2)) {
+            let [a, b] = [pair[0], pair[1]];
+            if (a - target) * (b - target) <= 0.0 && a != b {
+                let u = ((target - a) / (b - a)).clamp(0.0, 1.0);
+                let [p0, p1] = [pt_pair[0], pt_pair[1]];
+                found = Point3::new(
+                    p0.x + (p1.x - p0.x) * u,
+                    p0.y + (p1.y - p0.y) * u,
+                    p0.z + (p1.z - p0.z) * u,
+                );
+                break;
+            }
+        }
+        found
+    };
+    match solved {
+        SolvedCurveGeometry::Circle(circle) => {
+            let frame = circle.frame();
+            let rel = point.vector_from(circle.center().get());
+            let angle = rel
+                .dot(*frame.binormal().as_raw())
+                .atan2(rel.dot(*frame.reference().as_raw()));
+            ClosedTrim::OneTurn([angle, angle + std::f64::consts::TAU])
+        }
+        SolvedCurveGeometry::Ellipse(ellipse) => {
+            let frame = ellipse.frame();
+            let rel = point.vector_from(ellipse.center().get());
+            let y = rel.dot(*frame.binormal().as_raw()) / ellipse.minor_radius().get();
+            let x = rel.dot(*frame.reference().as_raw()) / ellipse.major_radius().get();
+            let angle = y.atan2(x);
+            ClosedTrim::OneTurn([angle, angle + std::f64::consts::TAU])
+        }
+        _ => ClosedTrim::Unverifiable,
+    }
 }
 
 #[cfg(test)]
@@ -352,7 +516,7 @@ mod tests {
 
     #[test]
     fn null_chordal_error_uses_linear_resolution_as_fit_tolerance() {
-        use cadmpeg_parasolid::xt::carrier::intersection::chart_samples::MISSING_PARAMETER;
+        use cadmpeg_parasolid::records::fields::NULL_REAL_BYTES;
         let mut bytes = crate::test_support::chart_partition(1.0);
         let records = PrimaryRecords::read(&bytes)
             .expect("header")
@@ -363,7 +527,7 @@ mod tests {
             .expect("chart")
             .field_range("chordal_error")
             .expect("chordal_error");
-        bytes[err].copy_from_slice(&MISSING_PARAMETER.to_be_bytes());
+        bytes[err].copy_from_slice(&NULL_REAL_BYTES);
         let records = PrimaryRecords::read(&bytes)
             .expect("header")
             .expect("partition");

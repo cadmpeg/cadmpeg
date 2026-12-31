@@ -33,17 +33,6 @@ pub(super) fn restrict_homogeneous_bezier(
     Some(result)
 }
 
-pub(super) fn binomial_coefficient(degree: usize, index: usize) -> Option<f64> {
-    let index = index.min(degree - index);
-    let mut value = 1.0;
-    for factor in 1..=index {
-        let numerator = f64_from_index(degree - index + factor)?;
-        let denominator = f64_from_index(factor)?;
-        value = value * numerator / denominator;
-    }
-    Some(value)
-}
-
 pub(super) fn point_on_chord(chord: [Point3; 2], parameter: f64) -> Point3 {
     Point3::new(
         chord[0].x + parameter * (chord[1].x - chord[0].x),

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Schema-governed `RSe` database, registry, and revision tables.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -196,7 +197,7 @@ impl DatabaseHeader {
             "RSe database schema {} was read with the schema {} grammar, which did not frame it: \
              {detail}",
             schema.value(),
-            RseSchema::SCHEMA_31.value()
+            schema.grammar().value()
         )
     }
 }
@@ -378,29 +379,30 @@ fn registry_body(
         let mut objects = Vec::new();
         let mut node_count = None;
         for _ in 0..object_count {
+            let revision_id = cursor.array("object revision id")?;
+            let state = cursor.array("object state")?;
+            let segment_id = cursor.array("object segment id")?;
+            let value = cursor.u32("object value")?;
+            let offset = cursor.position();
             let object = SegmentObject {
-                revision_id: cursor.array("object revision id")?,
-                state: cursor.array("object state")?,
-                segment_id: cursor.array("object segment id")?,
-                value: cursor.u32("object value")?,
+                revision_id,
+                state,
+                segment_id,
+                value,
                 node_count: cursor.u32("object node count")?,
             };
-            node_count = Some(object.node_count);
+            node_count = Some((object.node_count, offset));
             objects.push(object);
         }
         let node_count = match node_count {
-            None | Some(0) => 0,
-            Some(count) => count
-                .checked_sub(1)
-                .ok_or_else(|| CodecError::Malformed("RSe segment node count is invalid".into()))?,
+            None | Some((0, _)) => 0,
+            Some((count, offset)) => {
+                let extra = count
+                    .checked_sub(1)
+                    .ok_or_else(|| CodecError::malformed("segment node count underflow"))?;
+                cursor.bounded("segment node count", extra, offset, 1_000_000)?
+            }
         };
-        let node_count = usize::try_from(node_count)
-            .map_err(|_| CodecError::Malformed("RSe segment node count is too large".into()))?;
-        if node_count > 1_000_000 {
-            return Err(CodecError::Malformed(
-                "RSe segment node count exceeds 1000000".into(),
-            ));
-        }
         let mut nodes = Vec::new();
         for _ in 0..node_count {
             nodes.push(SegmentNode {
@@ -723,6 +725,55 @@ mod tests {
                 parse_database(ctx, &bytes),
                 Ok(DatabaseHeader::Unframed { .. })
             ));
+        });
+    }
+
+    #[test]
+    fn schema_26_unframed_detail_names_the_schema_26_grammar() {
+        let mut bytes = database_fixture();
+        bytes[16..20].copy_from_slice(&26_u32.to_le_bytes());
+        let mut extension = Vec::new();
+        push_version(&mut extension, 1);
+        extension.extend_from_slice(&0_u64.to_le_bytes());
+        push_version(&mut extension, 10);
+        push_fields(&mut extension, "u64:19 33*16 u16:0 u32:1 u32:2");
+        push_utf16(&mut extension, "12");
+        extension.extend_from_slice(&0_u64.to_le_bytes());
+        push_utf16(&mut extension, "synthetic path");
+        push_u32(&mut extension, 1);
+        push_u32(&mut extension, 0);
+        push_u32(&mut extension, 0);
+        push_u32(&mut extension, 0);
+        extension.extend_from_slice(&band_registry_fixture(4));
+        extension.push(0xff);
+        bytes.extend_from_slice(&extension);
+        with_context(&bytes, |ctx| {
+            let DatabaseHeader::Unframed { schema, detail, .. } =
+                parse_database(ctx, &bytes).expect("trailing byte yields unframed header")
+            else {
+                panic!("expected unframed schema 26 database");
+            };
+            let message = DatabaseHeader::unframed_detail(schema, &detail);
+            assert!(
+                message.contains("schema 26 grammar"),
+                "expected schema 26 grammar in message: {message}"
+            );
+        });
+    }
+
+    #[test]
+    fn registry_node_count_above_limit_is_not_implemented_or_truncated() {
+        let bytes = registry_fixture(&[1_000_002]);
+        with_context(&bytes, |ctx| {
+            let err = parse_registry(ctx, &bytes, RseSchema::SCHEMA_31)
+                .expect_err("node count above limit must fail");
+            assert!(
+                matches!(
+                    err,
+                    CodecError::Truncated { .. } | CodecError::NotImplemented(_)
+                ),
+                "expected Truncated or NotImplemented, got {err:?}"
+            );
         });
     }
 

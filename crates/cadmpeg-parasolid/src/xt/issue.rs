@@ -47,6 +47,14 @@ pub enum XtLoss {
         /// First byte of the unread suffix.
         offset: usize,
     },
+    /// A framed stream declared nonzero user-field trailer words that are not
+    /// transferred.
+    PrimaryUserFieldsUnread {
+        /// Ordinal of the stream in the caller's stream list.
+        stream: usize,
+        /// Declared 4-byte user-field words skipped after each node.
+        words: u32,
+    },
     /// A framed primary node family that states model content has no
     /// consumer.
     PrimaryFamilyUnread {
@@ -95,6 +103,15 @@ pub enum XtLoss {
         stream: usize,
         /// Byte offset of the `SWEPT_SURF` record in the inflated stream.
         offset: usize,
+    },
+    /// A swept or spun surface whose section or profile curve does not resolve.
+    CarrierSurfaceProfileUnresolved {
+        /// Ordinal of the stream in the caller's stream list.
+        stream: usize,
+        /// Byte offset of the surface record in the inflated stream.
+        offset: usize,
+        /// Record type name (`SWEPT_SURF` or `SPUN_SURF`).
+        kind: &'static str,
     },
     /// A spun surface transfers as the full revolution about its profile.
     CarrierSpunFrameAssumed {
@@ -213,6 +230,12 @@ pub enum XtLoss {
     /// boundary of the opposite support at the nearest spine parameter.
     IntersectionOffEdgeBoundaryAssumed {
         /// Number of lanes read by assumption.
+        count: usize,
+    },
+    /// Intersection curves whose completed lanes miss their ends by more than
+    /// the stated fit tolerance.
+    IntersectionCacheToleranceRaised {
+        /// Number of curves.
         count: usize,
     },
     /// Completed intersection lanes whose end check stopped at its work
@@ -860,7 +883,7 @@ fn lane_support_class(
     }
 }
 
-pub(crate) fn open_intersection_lanes(
+pub(crate) fn intersection_lanes(
     ir: &CadIr,
 ) -> impl Iterator<
     Item = (
@@ -885,7 +908,18 @@ pub(crate) fn open_intersection_lanes(
                 .enumerate()
                 .map(move |(side, support)| (id, side, support))
         })
-        .filter(|(_, _, support)| support.pcurve.is_none())
+}
+
+pub(crate) fn open_intersection_lanes(
+    ir: &CadIr,
+) -> impl Iterator<
+    Item = (
+        &cadmpeg_ir::ids::ProceduralCurveId,
+        usize,
+        &cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide,
+    ),
+> {
+    intersection_lanes(ir).filter(|(_, _, support)| support.pcurve.is_none())
 }
 
 /// Collect the facts of each bounded model-wide geometry phase and of the
@@ -990,6 +1024,18 @@ fn node_family_name(kind: u16) -> String {
 }
 
 impl XtLoss {
+    /// Whether this fact duplicates a host-reported nonzero user-field trailer
+    /// warning or early-stop framing loss.
+    #[must_use]
+    pub const fn is_reported_by_host(
+        &self,
+        reported_user_fields: bool,
+        reported_stop: bool,
+    ) -> bool {
+        matches!(self, Self::PrimaryUserFieldsUnread { .. } if reported_user_fields)
+            || matches!(self, Self::PrimaryFramingStopped { .. } if reported_stop)
+    }
+
     /// The ordinal, in the caller's stream list, of the stream that the fact
     /// is about. A fact about the model has none.
     #[must_use]
@@ -998,11 +1044,13 @@ impl XtLoss {
             Self::PrimaryEdgeUnresolved { stream, .. }
             | Self::PrimaryNodeUnresolved { stream, .. }
             | Self::PrimaryFramingStopped { stream, .. }
+            | Self::PrimaryUserFieldsUnread { stream, .. }
             | Self::PrimaryFamilyUnread { stream, .. }
             | Self::SchemaBaseUnestablished { stream, .. }
             | Self::SchemaFieldListsAssumed { stream, .. }
             | Self::CarrierBlendSubtypeAssumed { stream, .. }
             | Self::CarrierSweptScaleAssumed { stream, .. }
+            | Self::CarrierSurfaceProfileUnresolved { stream, .. }
             | Self::CarrierSpunFrameAssumed { stream, .. }
             | Self::CarrierMeshReceiveAssumed { stream, .. }
             | Self::CarrierMeshNotTransferred { stream, .. }
@@ -1034,6 +1082,7 @@ impl XtLoss {
             | Self::TopologyRecordUnresolved { stream, .. }
             | Self::TopologyShellWithheld { stream, .. } => Some(*stream),
             Self::IntersectionOffEdgeBoundaryAssumed { .. }
+            | Self::IntersectionCacheToleranceRaised { .. }
             | Self::IntersectionCacheToleranceUnverified { .. }
             | Self::BodyResolutionInvalid { .. }
             | Self::BodyResolutionUnread { .. } => None,
@@ -1058,6 +1107,11 @@ impl std::fmt::Display for XtLoss {
             Self::PrimaryFramingStopped { offset, .. } => write!(
                 f,
                 "node framing stops at stream byte {offset}; later nodes are not transferred"
+            ),
+            Self::PrimaryUserFieldsUnread { words, .. } => write!(
+                f,
+                "{}",
+                crate::records::PrimaryReadLosses::user_field_clause(*words)
             ),
             Self::PrimaryFamilyUnread { kind, count, .. } => write!(
                 f,
@@ -1088,6 +1142,11 @@ impl std::fmt::Display for XtLoss {
                 "SWEPT_SURF at stream byte {offset} states a scale that is not the least \
                  curvature radius of its section; the surface transfers as the sweep at unit \
                  parameter speed"
+            ),
+            Self::CarrierSurfaceProfileUnresolved { offset, kind, .. } => write!(
+                f,
+                "{kind} at stream byte {offset} references a profile curve that does not \
+                 resolve; the surface is omitted"
             ),
             Self::CarrierSpunFrameAssumed {
                 offset,
@@ -1173,6 +1232,12 @@ impl std::fmt::Display for XtLoss {
                  sample outside every edge of their curve on the section boundary of the \
                  opposite support at the nearest spine parameter; the sample lies on that \
                  section circle and the boundary point is assumed"
+            ),
+            Self::IntersectionCacheToleranceRaised { count } => write!(
+                f,
+                "{count} intersection curve(s) have a completed pcurve that misses a curve end by \
+                 more than the stated fit tolerance; each cache takes the measured distance of its \
+                 pcurves, at most the tolerance under which they were read"
             ),
             Self::IntersectionCacheToleranceUnverified { count } => write!(
                 f,
@@ -1419,6 +1484,28 @@ pub enum XtCompletionLoss {
     LanesUnresolved(String),
     /// Surface-intersection constructions are not transferred.
     IntersectionsRejected(String),
+}
+
+impl XtCompletionLoss {
+    /// Unwraps the report message of this completion loss.
+    #[must_use]
+    pub fn into_message(self) -> String {
+        match self {
+            Self::PhasesBounded(message)
+            | Self::LanesUnresolved(message)
+            | Self::IntersectionsRejected(message) => message,
+        }
+    }
+}
+
+impl std::fmt::Display for XtCompletionLoss {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::PhasesBounded(message)
+            | Self::LanesUnresolved(message)
+            | Self::IntersectionsRejected(message) => formatter.write_str(message),
+        }
+    }
 }
 
 /// Each loss of the geometric completion of one decode, in report order.

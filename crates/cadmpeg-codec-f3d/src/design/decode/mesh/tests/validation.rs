@@ -8,13 +8,10 @@ fn invalid_mesh_features(graph: &SyntheticMeshGraph, omitted_scope: Option<u64>)
             .expect("mesh graph");
     let records = super::super::IndexedRecordOffsets::build(&graph.bytes);
     let mut scopes = Vec::new();
-    for frame in typed_primary_frames(
-        &graph.bytes,
-        &graph.meta,
-        MESH_FEATURE_SCOPE_TYPE_GUID,
-        "test scope",
-    )
-    .unwrap()
+    let primary = design_primary_frames(&graph.bytes, &graph.meta).unwrap();
+    for frame in PrimaryRecords::new(&primary, &graph.meta)
+        .typed(MESH_FEATURE_SCOPE_TYPE_GUID, "test scope")
+        .frames
     {
         if Some(frame.entity_id) == omitted_scope {
             continue;
@@ -69,8 +66,10 @@ fn validation_accepts_a_collection_with_two_scopes() {
 #[test]
 fn validation_accepts_a_collection_with_an_unjoined_body() {
     let mut graph = synthetic_mesh_graph_with_body_count(false, 2);
-    let second = typed_primary_frames(&graph.bytes, &graph.meta, MESH_BODY_TYPE_GUID, "test")
-        .unwrap()
+    let primary = design_primary_frames(&graph.bytes, &graph.meta).unwrap();
+    let second = PrimaryRecords::new(&primary, &graph.meta)
+        .typed(MESH_BODY_TYPE_GUID, "test")
+        .frames
         .into_iter()
         .find(|frame| frame.entity_id == 117)
         .unwrap()

@@ -10,7 +10,7 @@ use cadmpeg_ir::report::Severity;
 fn removal_clears_only_pick_caches_that_name_deleted_geometry() {
     let mut document = grouped();
     document.model.product_definitions[0].storage = cadmpeg_ir::products::Storage::File {
-        document: cadmpeg_ir::products::ExternalDocument::default(),
+        document: cadmpeg_ir::ExternalDocument::default(),
         source: None,
     };
     let body = |key| EntityRef::Body(id("body", key));

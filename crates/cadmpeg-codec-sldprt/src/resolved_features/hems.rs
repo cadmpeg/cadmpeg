@@ -2,6 +2,7 @@
 //! The sheet-metal Hem (`moHem_c`) as its object stream states it: the bend
 //! that folds it, the radius and the angle of that fold, and the edge it
 //! folds at (`docs/formats/sldprt.md` §2, sheet metal).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::HashSet;
 use std::ops::Range;
@@ -104,8 +105,9 @@ pub(crate) fn read(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> 
                     let bend = by_source.get(&id).copied().flatten()?;
                     Some((id, bend))
                 });
-                let end = after
-                    .get(children + 1)
+                let end = children
+                    .checked_add(1)
+                    .and_then(|next| after.get(next))
                     .map_or(lane.native_payload.len(), |&(offset, _)| offset);
                 let fold = bend.and_then(|(source, bend)| fold(lane, source, bend));
                 let edge = edge(lane, start..end);

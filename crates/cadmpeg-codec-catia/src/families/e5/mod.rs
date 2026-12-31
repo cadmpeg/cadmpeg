@@ -1,5 +1,7 @@
 //! `e5` family record decoders.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod conics;
 
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, View};
@@ -9,7 +11,7 @@ pub(crate) mod early_form;
 pub(crate) mod graph;
 pub(crate) mod limit_program;
 mod parameters;
-pub(in crate::families) mod records;
+pub(crate) mod records;
 mod ruled;
 mod select;
 pub(crate) mod support;

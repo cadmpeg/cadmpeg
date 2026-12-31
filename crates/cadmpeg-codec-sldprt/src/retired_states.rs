@@ -20,6 +20,8 @@
 //! partition. [`drop_unstated`] removes it and the records only it reaches,
 //! with a loss that names it, so that no stored body is current.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::text::NamedCount;
@@ -31,8 +33,8 @@ use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::design::evaluation::{StateBase, StateDelta};
 use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::AnnotationBuilder;
 
 use crate::design_read::configurations::Configuration;
@@ -233,8 +235,12 @@ fn remove<V: Ord>(
                     base_colours.get(&binding.appearance).copied().flatten() == Some(*colour)
                 });
             let counts = bindings.entry(configuration).or_default();
-            counts.0 += 1;
-            counts.1 += usize::from(on_face);
+            if let Some(next) = counts.0.checked_add(1) {
+                counts.0 = next;
+            }
+            if let Some(next) = counts.1.checked_add(usize::from(on_face)) {
+                counts.1 = next;
+            }
             dropped.insert(binding.id.as_str().to_owned());
             unbound.insert(binding.appearance.clone());
         }

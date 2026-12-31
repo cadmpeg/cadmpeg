@@ -2,6 +2,8 @@
 //! Own component-path poses of the external occurrences, and their placement
 //! in a document that merges no member.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -83,24 +85,18 @@ impl OwnPoseRecords {
             disagreeing,
             unbound,
         } = self;
-        if !placed.is_empty() {
-            losses.push(F3dLossCode::XrefOwnedPose.note_records(
+        losses.extend(F3dLossCode::XrefOwnedPose.note_records_if_any(
                 &placed,
                 "external occurrence instance(s) below local owners take the pose their own component-path carriers store; their occurrence-placement matrices stay in the native frames.",
             ));
-        }
-        if !disagreeing.is_empty() {
-            losses.push(F3dLossCode::XrefOwnedPoseDisagrees.note_records(
+        losses.extend(F3dLossCode::XrefOwnedPoseDisagrees.note_records_if_any(
                 &disagreeing,
                 "external occurrence instance(s) below local owners keep their placement: the instance's own component-path carriers give different poses.",
             ));
-        }
-        if !unbound.is_empty() {
-            losses.push(F3dLossCode::XrefOwnedPoseNative.note_records(
+        losses.extend(F3dLossCode::XrefOwnedPoseNative.note_records_if_any(
                 &unbound,
                 "own component-path carrier(s) of external occurrences place no instance below local owners: no instance has their owner chain, or a contained-occurrence carrier places the instance.",
             ));
-        }
     }
 }
 
@@ -283,13 +279,15 @@ fn place(
         }
     }
     let identity = Transform::identity().rows();
-    let mut left_identity = 0;
+    let mut left_identity = 0_usize;
     for (position, local, lists_every_owner) in posed {
         if let Some(occurrence) = ir.model.occurrences.get_mut(position) {
             if occurrence.transform.unwrap_or_default().rows() == identity
                 && local.rows() != identity
             {
-                left_identity += 1;
+                left_identity = left_identity
+                    .checked_add(1)
+                    .ok_or_else(|| CodecError::malformed("F3D posed occurrence count overflow"))?;
             }
             placed.protected.insert(occurrence.id.clone());
             occurrence.transform = Some(local);

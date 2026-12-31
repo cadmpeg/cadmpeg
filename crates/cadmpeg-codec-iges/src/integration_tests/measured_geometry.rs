@@ -14,7 +14,6 @@ use cadmpeg_measure::Selection;
 
 use cadmpeg_test_support::solids::{CYLINDER_HEIGHT, CYLINDER_RADIUS};
 
-use crate::test_support::plan_at;
 use crate::test_support::test_closed_cylinder::solid_cylinder;
 use crate::test_support::test_drawing_and_trimming::test_boundary_direction::trimmed_nurbs_patch_file;
 use crate::test_support::test_drawing_and_trimming::test_mixed_sense::{
@@ -25,6 +24,7 @@ use crate::test_support::test_drawing_and_trimming::{
     reversed_face_use_multi_pcurve_loop_file, trimmed_plane_with_inner_loop_file,
 };
 use crate::test_support::test_owned::explicit_void_solid_file;
+use crate::test_support::write_at;
 use crate::{IgesCodec, IgesVersion};
 
 const TEST_ABSOLUTE_FLOOR: f64 = 1.0e-9;
@@ -44,9 +44,7 @@ fn assert_close(computed: f64, expected: f64, numeric: f64) {
 #[test]
 fn closed_circle_edges_without_range_keep_measured_cylinder_geometry() {
     let ir = solid_cylinder();
-    let plan = plan_at(IgesVersion::V5_3, &ir, None).expect("plan the cylinder");
-    let mut output = Vec::new();
-    plan.write_to(&mut output).expect("write the cylinder");
+    let (_, output) = write_at(&ir, IgesVersion::V5_3);
     let decoded = IgesCodec
         .decode(&mut Cursor::new(output), &DecodeOptions::default())
         .expect("decode the written cylinder");
@@ -92,9 +90,7 @@ fn decoded(bytes: Vec<u8>) -> CadIr {
 
 /// `ir` written as IGES 5.3 and decoded again.
 fn round_tripped(ir: &CadIr) -> CadIr {
-    let plan = plan_at(IgesVersion::V5_3, ir, None).expect("plan the model");
-    let mut output = Vec::new();
-    plan.write_to(&mut output).expect("write the model");
+    let (_, output) = write_at(ir, IgesVersion::V5_3);
     decoded(output)
 }
 

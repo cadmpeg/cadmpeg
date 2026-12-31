@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The bodies that each output state of one history changes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::history::body_closures::{
     bodies_touching, changed_topology_family_refs, WalkedClosures,
 };
@@ -115,10 +117,9 @@ impl<'a> OutputWalk<'a> {
         if !self.states.is_output(history, position) {
             return None;
         }
-        let deleted_next = self
-            .states
-            .order
-            .get(position + 1)
+        let deleted_next = position
+            .checked_add(1)
+            .and_then(|next| self.states.order.get(next))
             .map(|&next| &history.states()[next])
             .filter(|next| {
                 next.next_ref
@@ -202,9 +203,12 @@ fn chunked_outputs(
     workers: usize,
 ) -> Vec<StateOutput> {
     let len = states.order.len();
+    let Some(last) = len.checked_sub(1) else {
+        return Vec::new();
+    };
     crate::history::binding_histories::map_behind_checkpoints(
         history,
-        (len, len - 1),
+        (len, last),
         (workers, 16),
         |range| (!range.is_empty()).then_some(range.start),
         |range| chunk_outputs(history, states, range),
@@ -239,7 +243,11 @@ fn chunk_outputs(
             }
             _ => false,
         };
-        if !states.is_output(history, position) && !states.is_output(history, position + 1) {
+        if !states.is_output(history, position)
+            && position
+                .checked_add(1)
+                .is_none_or(|next| !states.is_output(history, next))
+        {
             match (&held, link) {
                 (Some((_, topology)), Some((previous, transition))) if advanced => {
                     walk.pass(previous, index, transition, topology);

@@ -172,7 +172,8 @@ fn an_unparsable_mass_unit_or_up_axis_is_reported() {
 
 #[test]
 fn instance_bindings_are_stated_on_occurrences() {
-    use cadmpeg_ir::appearance::{AppearancePrecedence, AppearanceTarget};
+    use cadmpeg_ir::appearance::AppearanceTarget;
+    use cadmpeg_ir::design::configuration::AppearancePrecedence;
     let result = decode(
         r#"#usda 1.0
 class "Proto" {
@@ -384,4 +385,63 @@ fn encoded_shader_color_is_scaled_in_linear_light() {
         crate::color::decode(0.5) * 0.5,
     ));
     assert_eq!(color.r(), crate::color::encode(linear));
+}
+
+#[test]
+fn joined_loss_notes_limit_the_listed_names() {
+    use std::fmt::Write;
+    let mut source = String::from("#usda 1.0\n");
+    for i in 0..100 {
+        writeln!(
+            source,
+            "def Xform \"P{i:03}\" {{\n    double3 xformOp:translate.timeSamples = {{ 0: ({i}, 0, 0) }}\n    uniform token[] xformOpOrder = [\"xformOp:translate\"]\n}}"
+        )
+        .unwrap();
+    }
+    let result = decode(&source);
+    let loss = result
+        .report()
+        .losses
+        .iter()
+        .find(|loss| loss.code == UsdLossCode::AttributeAnimationNotTransferred.kind())
+        .expect("animation loss");
+    assert!(loss.message.contains("100 attributes"), "{}", loss.message);
+    assert!(
+        !loss.message.contains("/P099.xformOp:translate"),
+        "expected truncation: {}",
+        loss.message
+    );
+    assert!(loss.message.contains("more"), "{}", loss.message);
+}
+
+#[test]
+fn a_periodic_curve_with_rounded_endpoints_closes_on_one_vertex() {
+    let result = decode(
+        "#usda 1.0\n(\n    metersPerUnit = 0.001\n)\ndef NurbsCurves \"C\"\n{\n    int[] curveVertexCounts = [7]\n    int[] order = [4]\n    double[] knots = [0.0, 0.1, 0.3, 0.7, 1.0, 1.1, 1.3, 1.7, 2.0, 2.1, 2.3]\n    point3f[] points = [(1, 2, 0), (3, -1, 1), (-2, -1, 2), (-1, 3, -1), (1, 2, 0), (3, -1, 1), (-2, -1, 2)]\n}\n",
+    );
+    let ir = result.ir();
+    assert_eq!(ir.geometry.edges.len(), 1);
+    let ends = ir.geometry.edges[0].ends.as_ref().expect("ends");
+    assert_eq!(
+        ends.start, ends.end,
+        "periodic curve should close on one vertex"
+    );
+    assert_eq!(ir.geometry.vertices.len(), 1);
+}
+
+#[test]
+fn a_shader_input_with_unwritten_width_is_reported() {
+    for attr in [
+        "float2 inputs:uv = (1, 2)",
+        "color4f inputs:tint = (1, 0, 0, 1)",
+    ] {
+        let result = decode(&format!(
+            "#usda 1.0\ndef Material \"M\" {{\n    token outputs:surface.connect = </M/S.outputs:surface>\n    def Shader \"S\" {{\n        uniform token info:id = \"UsdPreviewSurface\"\n        color3f inputs:diffuseColor = (0.5, 0.5, 0.5)\n        {attr}\n        token outputs:surface\n    }}\n}}\ndef Mesh \"Part\" {{\n    int[] faceVertexCounts = [3]\n    int[] faceVertexIndices = [0, 1, 2]\n    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\n    rel material:binding = </M>\n}}\n"
+        ));
+        assert!(
+            has_loss(&result, UsdLossCode::MaterialNotTransferred),
+            "{attr}: {:?}",
+            result.report().losses
+        );
+    }
 }

@@ -2,6 +2,8 @@
 //! `SketchUp` 2021+ VFF header, embedded ZIP role mapping, `meta/meta.dat`,
 //! `model.dat` TLV decoding into [`SkpModel`], and material/style XML readers.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod model;
 mod resolve;
 mod tags;
@@ -14,12 +16,13 @@ use cadmpeg_container::{ArchiveSnapshot, ZipCompression};
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, Rollback, View, WorkBudget};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::assets::image_media_type_from_bytes;
 use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::SkpLossCode;
 use crate::model::{ModelMetadata, SkpFamily, SkpModel};
-use crate::thumbnail::{sniff_image_mime, MAX_THUMBNAIL_BYTES};
+use crate::thumbnail::MAX_THUMBNAIL_BYTES;
 
 /// One chronological save-history entry recorded in `meta/meta.dat`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -394,7 +397,7 @@ pub(crate) fn read_preview_thumbnail<'a>(
             return None;
         }
     };
-    let Some(mime) = sniff_image_mime(bytes.as_slice()) else {
+    let Some(mime) = image_media_type_from_bytes(bytes.as_slice()) else {
         losses.push(SkpLossCode::ThumbnailUnreadable.note(format!(
             "`{name}` does not open with a PNG, JPEG, BMP, WebP, GIF, or TIFF signature"
         )));

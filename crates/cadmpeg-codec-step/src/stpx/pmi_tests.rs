@@ -14,7 +14,7 @@ use crate::dialect::StepSchema;
 use crate::loss::StepLossCode;
 use crate::test_support::exchange::written_step;
 
-fn plate_with_bore_and_anchors_p21() -> String {
+pub(super) fn plate_with_bore_and_anchors_p21() -> String {
     let base = plate_with_bore_p21();
     let header_end = base.find("DATA;").expect("DATA section");
     let header = base[..header_end].replace("'2;1'", "'4;2'");
@@ -24,7 +24,7 @@ fn plate_with_bore_and_anchors_p21() -> String {
     )
 }
 
-fn face_step_entity_of(target: &cadmpeg_ir::pmi::PmiTarget) -> Option<u64> {
+pub(super) fn face_step_entity_of(target: &cadmpeg_ir::pmi::PmiTarget) -> Option<u64> {
     let cadmpeg_ir::pmi::PmiTarget::Face { face } = target else {
         return None;
     };
@@ -33,7 +33,7 @@ fn face_step_entity_of(target: &cadmpeg_ir::pmi::PmiTarget) -> Option<u64> {
     after[..digits].parse::<u64>().ok()
 }
 
-fn face_surface_is_bore_cylinder(
+pub(super) fn face_surface_is_bore_cylinder(
     ir: &cadmpeg_ir::CadIr,
     target: &cadmpeg_ir::pmi::PmiTarget,
 ) -> bool {
@@ -115,18 +115,18 @@ fn datum_order_of(
 }
 
 #[derive(Clone, Copy)]
-struct PmiFixture<'a> {
-    plate_path: &'a str,
-    bore_target: &'a str,
-    datum_order_xml: &'a str,
-    unit_prefix: &'a str,
-    unit_name: &'a str,
-    nom: &'a str,
-    plus_minus: &'a str,
-    pos_mag: &'a str,
+pub(super) struct PmiFixture<'a> {
+    pub(super) plate_path: &'a str,
+    pub(super) bore_target: &'a str,
+    pub(super) datum_order_xml: &'a str,
+    pub(super) unit_prefix: &'a str,
+    pub(super) unit_name: &'a str,
+    pub(super) nom: &'a str,
+    pub(super) plus_minus: &'a str,
+    pub(super) pos_mag: &'a str,
 }
 
-fn dm_ed5_plate_pmi_xml(f: PmiFixture<'_>) -> String {
+pub(super) fn dm_ed5_plate_pmi_xml(f: PmiFixture<'_>) -> String {
     let PmiFixture {
         plate_path,
         bore_target,

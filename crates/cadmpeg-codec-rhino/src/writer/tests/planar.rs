@@ -84,7 +84,7 @@ fn adjacent_planar_faces_round_trip_shared_edge_and_domains() {
         assert_eq!(decoded.ir().geometry.vertices.len(), 6, "{version:?}");
         assert!(decoded.ir().geometry.edges.iter().all(|edge| edge
             .param_range()
-            .map(cadmpeg_ir::units::FiniteVector::get)
+            .map(cadmpeg_ir::scalar::FiniteVector::get)
             == Some([2.0, 3.0])));
         let shared = decoded
             .ir()
@@ -300,7 +300,7 @@ fn brep_and_free_geometry_round_trip_in_one_archive() {
     ]);
     ir.geometry.points.push(Point::new(
         PointId::mint("cadir:model:point#free").expect("identity grammar"),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(5.0, 6.0, 7.0))
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(5.0, 6.0, 7.0))
             .expect("a finite position is a point"),
         None,
     ));
@@ -626,7 +626,7 @@ fn adjacent_sheet_with_fin() -> cadmpeg_ir::document::CadIr {
             .expect("identity grammar");
         ir.geometry.points.push(Point::new(
             point.clone(),
-            cadmpeg_ir::units::FinitePoint3::new(position).expect("a finite position is a point"),
+            cadmpeg_ir::scalar::FinitePoint3::new(position).expect("a finite position is a point"),
             None,
         ));
         ir.geometry.vertices.push(Vertex::new(
@@ -1060,7 +1060,7 @@ fn periodic_band_resolves_multi_coedge_and_v_spanning_rings() {
                     VertexId::mint(format!("cadir:model:vertex#b.{next_edge}.{s}")).expect("id");
                 ir.geometry.points.push(Point::new(
                     pid.clone(),
-                    cadmpeg_ir::units::FinitePoint3::new(eval_surface(u, v)).expect("finite"),
+                    cadmpeg_ir::scalar::FinitePoint3::new(eval_surface(u, v)).expect("finite"),
                     None,
                 ));
                 ir.geometry.vertices.push(Vertex::new(vid.clone(), pid));
@@ -1127,7 +1127,7 @@ fn periodic_band_resolves_multi_coedge_and_v_spanning_rings() {
                     ),
                     metadata: PcurveMetadata::general(
                         None,
-                        cadmpeg_ir::units::FiniteVector::new([t0, t1]),
+                        cadmpeg_ir::scalar::FiniteVector::new([t0, t1]),
                         None,
                     ),
                 });
@@ -1196,5 +1196,98 @@ fn periodic_band_resolves_multi_coedge_and_v_spanning_rings() {
             crate::writer::model::ResolvedLoopRole::Outer,
             "{label}"
         );
+    }
+}
+
+#[test]
+fn off_plane_nurbs_edge_projected_into_plane_is_refused() {
+    use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+
+    let mut ir = polygon_sheet(&[
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(2.0, 0.0, 0.0),
+        Point3::new(2.0, 2.0, 0.0),
+        Point3::new(0.0, 2.0, 0.0),
+    ]);
+    let curve = NurbsCurve::from_lanes(
+        2,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        vec![
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(1.0, 0.0, 5.0),
+            Point3::new(2.0, 0.0, 0.0),
+        ],
+        None,
+        false,
+    )
+    .expect("nurbs curve");
+    let curve_id = ir.geometry.edges[0].curve().expect("curve").clone();
+    if let Some(c) = ir.geometry.curves.iter_mut().find(|c| c.id == curve_id) {
+        c.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve));
+    }
+    ir.geometry.edges[0].carrier =
+        cadmpeg_ir::topology::EdgeCarrier::new(Some(curve_id), Some([0.0, 1.0])).expect("carrier");
+    for coedge in &mut ir.geometry.coedges {
+        if coedge.edge == ir.geometry.edges[0].id {
+            coedge.pcurves.clear();
+        }
+    }
+    let err = crate::writer::model::WritableModel::try_new(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &ir,
+        &crate::writer::model::TrimChecks::default(),
+        true,
+    )
+    .err()
+    .expect("off-plane edge must be refused when projected into plane");
+    assert!(
+        err.to_string().contains("leaves its planar face"),
+        "unexpected error: {err}"
+    );
+}
+
+#[test]
+fn slightly_off_plane_nurbs_edge_within_binding_allowance_is_accepted() {
+    use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+
+    let mut ir = polygon_sheet(&[
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(2.0, 0.0, 0.0),
+        Point3::new(2.0, 2.0, 0.0),
+        Point3::new(0.0, 2.0, 0.0),
+    ]);
+    ir.tolerances.linear = cadmpeg_ir::scalar::PositiveLength::new(1.0e-6).expect("linear");
+    let curve = NurbsCurve::from_lanes(
+        2,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        vec![
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(1.0, 0.0, 5.0e-5),
+            Point3::new(2.0, 0.0, 0.0),
+        ],
+        None,
+        false,
+    )
+    .expect("nurbs curve");
+    let curve_id = ir.geometry.edges[0].curve().expect("curve").clone();
+    if let Some(c) = ir.geometry.curves.iter_mut().find(|c| c.id == curve_id) {
+        c.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve));
+    }
+    ir.geometry.edges[0].carrier =
+        cadmpeg_ir::topology::EdgeCarrier::new(Some(curve_id), Some([0.0, 1.0])).expect("carrier");
+    for coedge in &mut ir.geometry.coedges {
+        if coedge.edge == ir.geometry.edges[0].id {
+            coedge.pcurves.clear();
+        }
+    }
+    if let Err(err) = crate::writer::model::WritableModel::try_new(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &ir,
+        &crate::writer::model::TrimChecks::default(),
+        true,
+    ) {
+        panic!("edge within binding_allowance must be accepted: {err}");
     }
 }

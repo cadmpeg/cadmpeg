@@ -22,14 +22,13 @@ use serde::ser::{
     SerializeTuple, SerializeTupleStruct, SerializeTupleVariant, Serializer,
 };
 
-/// Error produced while driving an erased [`Serializer`].
 #[derive(Debug)]
-pub struct SerError {
+struct ErasedError {
     inner: bool,
     message: String,
 }
 
-impl SerError {
+impl ErasedError {
     fn inner(error: &impl fmt::Display) -> Self {
         Self {
             inner: true,
@@ -37,30 +36,59 @@ impl SerError {
         }
     }
 
-    fn consumed() -> Self {
+    fn consumed(message: &'static str) -> Self {
         Self {
             inner: false,
-            message: "erased serializer consumed twice".to_owned(),
+            message: message.to_owned(),
         }
     }
 
-    fn into_error<E: ser::Error>(self, inner: Option<E>) -> E {
+    fn custom(message: impl fmt::Display) -> Self {
+        Self {
+            inner: false,
+            message: message.to_string(),
+        }
+    }
+
+    fn into_error<E>(self, inner: Option<E>, custom: fn(String) -> E) -> E {
         if self.inner {
             if let Some(error) = inner {
                 return error;
             }
         }
-        E::custom(self.message)
+        custom(self.message)
+    }
+
+    fn fmt_with(&self, fallback: &'static str, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.inner && self.message.is_empty() {
+            formatter.write_str(fallback)
+        } else {
+            formatter.write_str(&self.message)
+        }
+    }
+}
+
+/// Error produced while driving an erased [`Serializer`].
+#[derive(Debug)]
+pub struct SerError(ErasedError);
+
+impl SerError {
+    fn inner(error: &impl fmt::Display) -> Self {
+        Self(ErasedError::inner(error))
+    }
+
+    fn consumed() -> Self {
+        Self(ErasedError::consumed("erased serializer consumed twice"))
+    }
+
+    fn into_error<E: ser::Error>(self, inner: Option<E>) -> E {
+        self.0.into_error(inner, E::custom)
     }
 }
 
 impl fmt::Display for SerError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.inner && self.message.is_empty() {
-            formatter.write_str("serializer error")
-        } else {
-            formatter.write_str(&self.message)
-        }
+        self.0.fmt_with("serializer error", formatter)
     }
 }
 
@@ -68,10 +96,7 @@ impl std::error::Error for SerError {}
 
 impl ser::Error for SerError {
     fn custom<T: fmt::Display>(message: T) -> Self {
-        Self {
-            inner: false,
-            message: message.to_string(),
-        }
+        Self(ErasedError::custom(message))
     }
 }
 
@@ -298,6 +323,17 @@ enum CompoundInner<'a, E: ?Sized> {
 }
 
 impl<E: ?Sized> CompoundInner<'_, E> {
+    fn step(
+        &mut self,
+        erased: impl FnOnce(&mut E) -> Result<(), SerError>,
+        pretty: impl FnOnce(&mut PrettyVecRenderer) -> Result<(), SerError>,
+    ) -> Result<(), SerError> {
+        match self {
+            Self::Erased(compound) => erased(compound),
+            Self::Pretty(renderer) => pretty(renderer),
+        }
+    }
+
     fn end(
         self,
         erased: impl FnOnce(Box<E>) -> Result<(), SerError>,
@@ -317,15 +353,55 @@ impl<E: ?Sized> CompoundInner<'_, E> {
 /// or the direct-to-buffer pretty JSON serializer.
 pub struct SerAdapter<'a>(SerAdapterInner<'a>);
 
-impl SerAdapter<'_> {
+impl<'a> SerAdapter<'a> {
     /// Serializes a type-erased value through this adapter.
     pub fn serialize_erased(self, value: &dyn ErasedSerialize) -> Result<(), SerError> {
+        self.dispatch(
+            |s| value.erased_serialize(s),
+            |_| {
+                Err(ser::Error::custom(
+                    "erased value cannot nest inside pretty renderer",
+                ))
+            },
+        )
+    }
+
+    fn dispatch(
+        self,
+        erased: impl FnOnce(&'a mut dyn ErasedSerializer) -> Result<(), SerError>,
+        pretty: impl FnOnce(&'a mut PrettyVecRenderer) -> Result<(), SerError>,
+    ) -> Result<(), SerError> {
         match self.0 {
-            SerAdapterInner::Erased(s) => value.erased_serialize(s),
-            SerAdapterInner::Pretty(_) => Err(ser::Error::custom(
-                "erased value cannot nest inside pretty renderer",
-            )),
+            SerAdapterInner::Erased(s) => erased(s),
+            SerAdapterInner::Pretty(p) => pretty(p),
         }
+    }
+
+    fn dispatch_ok(
+        self,
+        erased: impl FnOnce(&'a mut dyn ErasedSerializer) -> Result<(), SerError>,
+        pretty: impl FnOnce(&mut PrettyVecRenderer),
+    ) -> Result<(), SerError> {
+        self.dispatch(erased, |p| {
+            pretty(p);
+            Ok(())
+        })
+    }
+
+    fn open_compound<E: ?Sized + 'a, W>(
+        self,
+        wrap: fn(CompoundInner<'a, E>) -> W,
+        erased: impl FnOnce(&'a mut dyn ErasedSerializer) -> Result<Box<E>, SerError>,
+        pretty: impl FnOnce(&mut PrettyVecRenderer) -> Result<(), SerError>,
+    ) -> Result<W, SerError> {
+        let inner = match self.0 {
+            SerAdapterInner::Erased(s) => CompoundInner::Erased(erased(s)?),
+            SerAdapterInner::Pretty(p) => {
+                pretty(p)?;
+                CompoundInner::Pretty(p)
+            }
+        };
+        Ok(wrap(inner))
     }
 }
 
@@ -353,10 +429,7 @@ pub struct ErasedStructVariant<'a>(CompoundInner<'a, dyn ErasedSerializeStructVa
 macro_rules! forward_adapter_scalar {
     ($($method:ident($ty:ty) => $erased:ident, $write:ident;)*) => {$(
         fn $method(self, value: $ty) -> Result<(), SerError> {
-            match self.0 {
-                SerAdapterInner::Erased(s) => s.$erased(value),
-                SerAdapterInner::Pretty(p) => p.$write(value),
-            }
+            self.dispatch(|s| s.$erased(value), |p| p.$write(value))
         }
     )*};
 }
@@ -373,13 +446,7 @@ impl<'a> Serializer for SerAdapter<'a> {
     type SerializeStructVariant = ErasedStructVariant<'a>;
 
     fn serialize_bool(self, value: bool) -> Result<(), SerError> {
-        match self.0 {
-            SerAdapterInner::Erased(s) => s.erased_serialize_bool(value),
-            SerAdapterInner::Pretty(p) => {
-                p.write_bool(value);
-                Ok(())
-            }
-        }
+        self.dispatch_ok(|s| s.erased_serialize_bool(value), |p| p.write_bool(value))
     }
     forward_adapter_scalar! {
         serialize_i8(i8) => erased_serialize_i8, write_scalar;
@@ -400,37 +467,25 @@ impl<'a> Serializer for SerAdapter<'a> {
     }
 
     fn serialize_none(self) -> Result<(), SerError> {
-        match self.0 {
-            SerAdapterInner::Erased(s) => s.erased_serialize_none(),
-            SerAdapterInner::Pretty(p) => {
-                p.write_null();
-                Ok(())
-            }
-        }
+        self.dispatch_ok(
+            ErasedSerializer::erased_serialize_none,
+            PrettyVecRenderer::write_null,
+        )
     }
     fn serialize_some<T: ?Sized + Serialize>(self, value: &T) -> Result<(), SerError> {
-        match self.0 {
-            SerAdapterInner::Erased(s) => s.erased_serialize_some(&value),
-            SerAdapterInner::Pretty(p) => p.write_some(value),
-        }
+        self.dispatch(|s| s.erased_serialize_some(&value), |p| p.write_some(value))
     }
     fn serialize_unit(self) -> Result<(), SerError> {
-        match self.0 {
-            SerAdapterInner::Erased(s) => s.erased_serialize_unit(),
-            SerAdapterInner::Pretty(p) => {
-                p.write_null();
-                Ok(())
-            }
-        }
+        self.dispatch_ok(
+            ErasedSerializer::erased_serialize_unit,
+            PrettyVecRenderer::write_null,
+        )
     }
     fn serialize_unit_struct(self, name: &'static str) -> Result<(), SerError> {
-        match self.0 {
-            SerAdapterInner::Erased(s) => s.erased_serialize_unit_struct(name),
-            SerAdapterInner::Pretty(p) => {
-                p.write_null();
-                Ok(())
-            }
-        }
+        self.dispatch_ok(
+            |s| s.erased_serialize_unit_struct(name),
+            PrettyVecRenderer::write_null,
+        )
     }
     fn serialize_unit_variant(
         self,
@@ -438,22 +493,20 @@ impl<'a> Serializer for SerAdapter<'a> {
         variant_index: u32,
         variant: &'static str,
     ) -> Result<(), SerError> {
-        match self.0 {
-            SerAdapterInner::Erased(s) => {
-                s.erased_serialize_unit_variant(name, variant_index, variant)
-            }
-            SerAdapterInner::Pretty(p) => p.write_scalar(variant),
-        }
+        self.dispatch(
+            |s| s.erased_serialize_unit_variant(name, variant_index, variant),
+            |p| p.write_scalar(variant),
+        )
     }
     fn serialize_newtype_struct<T: ?Sized + Serialize>(
         self,
         name: &'static str,
         value: &T,
     ) -> Result<(), SerError> {
-        match self.0 {
-            SerAdapterInner::Erased(s) => s.erased_serialize_newtype_struct(name, &value),
-            SerAdapterInner::Pretty(p) => p.write_newtype_struct(name, value),
-        }
+        self.dispatch(
+            |s| s.erased_serialize_newtype_struct(name, &value),
+            |p| p.write_newtype_struct(name, value),
+        )
     }
     fn serialize_newtype_variant<T: ?Sized + Serialize>(
         self,
@@ -462,49 +515,44 @@ impl<'a> Serializer for SerAdapter<'a> {
         variant: &'static str,
         value: &T,
     ) -> Result<(), SerError> {
-        match self.0 {
-            SerAdapterInner::Erased(s) => {
-                s.erased_serialize_newtype_variant(name, variant_index, variant, &value)
-            }
-            SerAdapterInner::Pretty(p) => p.write_newtype_variant(variant, value),
-        }
+        self.dispatch(
+            |s| s.erased_serialize_newtype_variant(name, variant_index, variant, &value),
+            |p| p.write_newtype_variant(variant, value),
+        )
     }
     fn serialize_seq(self, len: Option<usize>) -> Result<Self::SerializeSeq, SerError> {
-        match self.0 {
-            SerAdapterInner::Erased(s) => s
-                .erased_serialize_seq(len)
-                .map(|inner| ErasedSeq(CompoundInner::Erased(inner))),
-            SerAdapterInner::Pretty(p) => {
+        self.open_compound(
+            ErasedSeq,
+            |s| s.erased_serialize_seq(len),
+            |p| {
                 p.begin_seq();
-                Ok(ErasedSeq(CompoundInner::Pretty(p)))
-            }
-        }
+                Ok(())
+            },
+        )
     }
     fn serialize_tuple(self, len: usize) -> Result<Self::SerializeTuple, SerError> {
-        match self.0 {
-            SerAdapterInner::Erased(s) => s
-                .erased_serialize_tuple(len)
-                .map(|inner| ErasedTuple(CompoundInner::Erased(inner))),
-            SerAdapterInner::Pretty(p) => {
+        self.open_compound(
+            ErasedTuple,
+            |s| s.erased_serialize_tuple(len),
+            |p| {
                 p.begin_seq();
-                Ok(ErasedTuple(CompoundInner::Pretty(p)))
-            }
-        }
+                Ok(())
+            },
+        )
     }
     fn serialize_tuple_struct(
         self,
         name: &'static str,
         len: usize,
     ) -> Result<Self::SerializeTupleStruct, SerError> {
-        match self.0 {
-            SerAdapterInner::Erased(s) => s
-                .erased_serialize_tuple_struct(name, len)
-                .map(|inner| ErasedTupleStruct(CompoundInner::Erased(inner))),
-            SerAdapterInner::Pretty(p) => {
+        self.open_compound(
+            ErasedTupleStruct,
+            |s| s.erased_serialize_tuple_struct(name, len),
+            |p| {
                 p.begin_seq();
-                Ok(ErasedTupleStruct(CompoundInner::Pretty(p)))
-            }
-        }
+                Ok(())
+            },
+        )
     }
     fn serialize_tuple_variant(
         self,
@@ -513,41 +561,35 @@ impl<'a> Serializer for SerAdapter<'a> {
         variant: &'static str,
         len: usize,
     ) -> Result<Self::SerializeTupleVariant, SerError> {
-        match self.0 {
-            SerAdapterInner::Erased(s) => s
-                .erased_serialize_tuple_variant(name, variant_index, variant, len)
-                .map(|inner| ErasedTupleVariant(CompoundInner::Erased(inner))),
-            SerAdapterInner::Pretty(p) => {
-                p.begin_variant_compound(variant, b'[')?;
-                Ok(ErasedTupleVariant(CompoundInner::Pretty(p)))
-            }
-        }
+        self.open_compound(
+            ErasedTupleVariant,
+            |s| s.erased_serialize_tuple_variant(name, variant_index, variant, len),
+            |p| p.begin_variant_compound(variant, b'['),
+        )
     }
     fn serialize_map(self, len: Option<usize>) -> Result<Self::SerializeMap, SerError> {
-        match self.0 {
-            SerAdapterInner::Erased(s) => s
-                .erased_serialize_map(len)
-                .map(|inner| ErasedMap(CompoundInner::Erased(inner))),
-            SerAdapterInner::Pretty(p) => {
+        self.open_compound(
+            ErasedMap,
+            |s| s.erased_serialize_map(len),
+            |p| {
                 p.begin_map();
-                Ok(ErasedMap(CompoundInner::Pretty(p)))
-            }
-        }
+                Ok(())
+            },
+        )
     }
     fn serialize_struct(
         self,
         name: &'static str,
         len: usize,
     ) -> Result<Self::SerializeStruct, SerError> {
-        match self.0 {
-            SerAdapterInner::Erased(s) => s
-                .erased_serialize_struct(name, len)
-                .map(|inner| ErasedStruct(CompoundInner::Erased(inner))),
-            SerAdapterInner::Pretty(p) => {
+        self.open_compound(
+            ErasedStruct,
+            |s| s.erased_serialize_struct(name, len),
+            |p| {
                 p.begin_struct(name);
-                Ok(ErasedStruct(CompoundInner::Pretty(p)))
-            }
-        }
+                Ok(())
+            },
+        )
     }
     fn serialize_struct_variant(
         self,
@@ -556,21 +598,17 @@ impl<'a> Serializer for SerAdapter<'a> {
         variant: &'static str,
         len: usize,
     ) -> Result<Self::SerializeStructVariant, SerError> {
-        match self.0 {
-            SerAdapterInner::Erased(s) => s
-                .erased_serialize_struct_variant(name, variant_index, variant, len)
-                .map(|inner| ErasedStructVariant(CompoundInner::Erased(inner))),
-            SerAdapterInner::Pretty(p) => {
-                p.begin_variant_compound(variant, b'{')?;
-                Ok(ErasedStructVariant(CompoundInner::Pretty(p)))
-            }
-        }
+        self.open_compound(
+            ErasedStructVariant,
+            |s| s.erased_serialize_struct_variant(name, variant_index, variant, len),
+            |p| p.begin_variant_compound(variant, b'{'),
+        )
     }
     fn collect_str<T: ?Sized + fmt::Display>(self, value: &T) -> Result<(), SerError> {
-        match self.0 {
-            SerAdapterInner::Erased(s) => s.erased_collect_str(&value),
-            SerAdapterInner::Pretty(p) => p.write_collect_str(value),
-        }
+        self.dispatch(
+            |s| s.erased_collect_str(&value),
+            |p| p.write_collect_str(value),
+        )
     }
     fn is_human_readable(&self) -> bool {
         match &self.0 {
@@ -580,97 +618,77 @@ impl<'a> Serializer for SerAdapter<'a> {
     }
 }
 
-impl SerializeSeq for ErasedSeq<'_> {
-    type Ok = ();
-    type Error = SerError;
-    fn serialize_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), SerError> {
-        match &mut self.0 {
-            CompoundInner::Erased(s) => s.erased_serialize_element(&value),
-            CompoundInner::Pretty(p) => p.seq_element(value),
+macro_rules! impl_erased_seq_compound {
+    ($($ty:ident : $trait:ident :: $method:ident => $erased:ident),* $(,)?) => {$(
+        impl $trait for $ty<'_> {
+            type Ok = ();
+            type Error = SerError;
+            fn $method<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), SerError> {
+                self.0.step(|s| s.$erased(&value), |p| p.seq_element(value))
+            }
+            fn end(self) -> Result<(), SerError> {
+                self.0.end(|s| s.erased_end(), PrettyVecRenderer::end_seq)
+            }
         }
-    }
-    fn end(self) -> Result<(), SerError> {
-        self.0
-            .end(ErasedSerializeSeq::erased_end, PrettyVecRenderer::end_seq)
-    }
+    )*};
 }
 
-impl SerializeTuple for ErasedTuple<'_> {
-    type Ok = ();
-    type Error = SerError;
-    fn serialize_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), SerError> {
-        match &mut self.0 {
-            CompoundInner::Erased(s) => s.erased_serialize_element(&value),
-            CompoundInner::Pretty(p) => p.seq_element(value),
+macro_rules! impl_erased_struct_compound {
+    ($($ty:ident : $trait:ident),* $(,)?) => {$(
+        impl $trait for $ty<'_> {
+            type Ok = ();
+            type Error = SerError;
+            fn serialize_field<T: ?Sized + Serialize>(
+                &mut self,
+                key: &'static str,
+                value: &T,
+            ) -> Result<(), SerError> {
+                self.0.step(
+                    |s| s.erased_serialize_field(key, &value),
+                    |p| p.struct_field(key, value),
+                )
+            }
+            fn skip_field(&mut self, key: &'static str) -> Result<(), SerError> {
+                self.0.step(|s| s.erased_skip_field(key), |_| Ok(()))
+            }
+            fn end(self) -> Result<(), SerError> {
+                self.0
+                    .end(|s| s.erased_end(), PrettyVecRenderer::end_object)
+            }
         }
-    }
-    fn end(self) -> Result<(), SerError> {
-        self.0
-            .end(ErasedSerializeTuple::erased_end, PrettyVecRenderer::end_seq)
-    }
+    )*};
 }
 
-impl SerializeTupleStruct for ErasedTupleStruct<'_> {
-    type Ok = ();
-    type Error = SerError;
-    fn serialize_field<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), SerError> {
-        match &mut self.0 {
-            CompoundInner::Erased(s) => s.erased_serialize_field(&value),
-            CompoundInner::Pretty(p) => p.seq_element(value),
-        }
-    }
-    fn end(self) -> Result<(), SerError> {
-        self.0.end(
-            ErasedSerializeTupleStruct::erased_end,
-            PrettyVecRenderer::end_seq,
-        )
-    }
-}
-
-impl SerializeTupleVariant for ErasedTupleVariant<'_> {
-    type Ok = ();
-    type Error = SerError;
-    fn serialize_field<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), SerError> {
-        match &mut self.0 {
-            CompoundInner::Erased(s) => s.erased_serialize_field(&value),
-            CompoundInner::Pretty(p) => p.seq_element(value),
-        }
-    }
-    fn end(self) -> Result<(), SerError> {
-        self.0.end(
-            ErasedSerializeTupleVariant::erased_end,
-            PrettyVecRenderer::end_seq,
-        )
-    }
-}
+impl_erased_seq_compound!(
+    ErasedSeq: SerializeSeq::serialize_element => erased_serialize_element,
+    ErasedTuple: SerializeTuple::serialize_element => erased_serialize_element,
+    ErasedTupleStruct: SerializeTupleStruct::serialize_field => erased_serialize_field,
+    ErasedTupleVariant: SerializeTupleVariant::serialize_field => erased_serialize_field,
+);
 
 impl SerializeMap for ErasedMap<'_> {
     type Ok = ();
     type Error = SerError;
     fn serialize_key<T: ?Sized + Serialize>(&mut self, key: &T) -> Result<(), SerError> {
-        match &mut self.0 {
-            CompoundInner::Erased(s) => s.erased_serialize_key(&key),
-            CompoundInner::Pretty(p) => p.map_key(key),
-        }
+        self.0
+            .step(|s| s.erased_serialize_key(&key), |p| p.map_key(key))
     }
     fn serialize_value<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), SerError> {
-        match &mut self.0 {
-            CompoundInner::Erased(s) => s.erased_serialize_value(&value),
-            CompoundInner::Pretty(p) => p.map_value(value),
-        }
+        self.0
+            .step(|s| s.erased_serialize_value(&value), |p| p.map_value(value))
     }
     fn serialize_entry<K: ?Sized + Serialize, V: ?Sized + Serialize>(
         &mut self,
         key: &K,
         value: &V,
     ) -> Result<(), SerError> {
-        match &mut self.0 {
-            CompoundInner::Erased(s) => s.erased_serialize_entry(&key, &value),
-            CompoundInner::Pretty(p) => {
+        self.0.step(
+            |s| s.erased_serialize_entry(&key, &value),
+            |p| {
                 p.map_key(key)?;
                 p.map_value(value)
-            }
-        }
+            },
+        )
     }
     fn end(self) -> Result<(), SerError> {
         self.0.end(
@@ -680,59 +698,10 @@ impl SerializeMap for ErasedMap<'_> {
     }
 }
 
-impl SerializeStruct for ErasedStruct<'_> {
-    type Ok = ();
-    type Error = SerError;
-    fn serialize_field<T: ?Sized + Serialize>(
-        &mut self,
-        key: &'static str,
-        value: &T,
-    ) -> Result<(), SerError> {
-        match &mut self.0 {
-            CompoundInner::Erased(s) => s.erased_serialize_field(key, &value),
-            CompoundInner::Pretty(p) => p.struct_field(key, value),
-        }
-    }
-    fn skip_field(&mut self, key: &'static str) -> Result<(), SerError> {
-        match &mut self.0 {
-            CompoundInner::Erased(s) => s.erased_skip_field(key),
-            CompoundInner::Pretty(_) => Ok(()),
-        }
-    }
-    fn end(self) -> Result<(), SerError> {
-        self.0.end(
-            ErasedSerializeStruct::erased_end,
-            PrettyVecRenderer::end_object,
-        )
-    }
-}
-
-impl SerializeStructVariant for ErasedStructVariant<'_> {
-    type Ok = ();
-    type Error = SerError;
-    fn serialize_field<T: ?Sized + Serialize>(
-        &mut self,
-        key: &'static str,
-        value: &T,
-    ) -> Result<(), SerError> {
-        match &mut self.0 {
-            CompoundInner::Erased(s) => s.erased_serialize_field(key, &value),
-            CompoundInner::Pretty(p) => p.struct_field(key, value),
-        }
-    }
-    fn skip_field(&mut self, key: &'static str) -> Result<(), SerError> {
-        match &mut self.0 {
-            CompoundInner::Erased(s) => s.erased_skip_field(key),
-            CompoundInner::Pretty(_) => Ok(()),
-        }
-    }
-    fn end(self) -> Result<(), SerError> {
-        self.0.end(
-            ErasedSerializeStructVariant::erased_end,
-            PrettyVecRenderer::end_object,
-        )
-    }
-}
+impl_erased_struct_compound!(
+    ErasedStruct: SerializeStruct,
+    ErasedStructVariant: SerializeStructVariant,
+);
 
 struct WrapSerialize<'a>(&'a dyn ErasedSerialize);
 
@@ -783,10 +752,16 @@ impl<S: Serializer> ConcreteSerializer<'_, S> {
         self.inner.take().ok_or_else(SerError::consumed)
     }
 
-    fn compound<C>(
+    fn finish(&mut self, call: impl FnOnce(S) -> Result<S::Ok, S::Error>) -> Result<(), SerError> {
+        let result = call(self.take()?);
+        self.outcome.finish(result)
+    }
+
+    fn open_compound<C>(
         &mut self,
-        result: Result<C, S::Error>,
+        open: impl FnOnce(S) -> Result<C, S::Error>,
     ) -> Result<Box<CompoundOf<'_, C, S>>, SerError> {
+        let result = open(self.take()?);
         let inner = self.outcome.check(result)?;
         Ok(Box::new(ConcreteCompound {
             inner: Some(inner),
@@ -800,134 +775,90 @@ struct ConcreteCompound<'a, C, OkT, ErrT> {
     outcome: Outcome<'a, OkT, ErrT>,
 }
 
-impl<C, OkT, ErrT> ConcreteCompound<'_, C, OkT, ErrT> {
+impl<C, OkT, ErrT: fmt::Display> ConcreteCompound<'_, C, OkT, ErrT> {
     fn take(&mut self) -> Result<C, SerError> {
         self.inner.take().ok_or_else(SerError::consumed)
     }
 
-    fn get_mut(&mut self) -> Result<&mut C, SerError> {
-        self.inner.as_mut().ok_or_else(SerError::consumed)
+    fn check(&mut self, call: impl FnOnce(&mut C) -> Result<(), ErrT>) -> Result<(), SerError> {
+        let inner = self.inner.as_mut().ok_or_else(SerError::consumed)?;
+        self.outcome.check(call(inner))
+    }
+
+    fn finish_end(&mut self, call: impl FnOnce(C) -> Result<OkT, ErrT>) -> Result<(), SerError> {
+        let inner = self.take()?;
+        self.outcome.finish(call(inner))
     }
 }
 
-impl<C: SerializeSeq> ErasedSerializeSeq for ConcreteCompound<'_, C, C::Ok, C::Error> {
-    fn erased_serialize_element(&mut self, value: &dyn ErasedSerialize) -> Result<(), SerError> {
-        let result = self.get_mut()?.serialize_element(&WrapSerialize(value));
-        self.outcome.check(result)
-    }
-    fn erased_end(mut self: Box<Self>) -> Result<(), SerError> {
-        let result = self.take()?.end();
-        self.outcome.finish(result)
-    }
+macro_rules! impl_concrete_seq_compound {
+    ($($erased:ident::$erased_method:ident => $trait:ident::$method:ident),* $(,)?) => {$(
+        impl<C: $trait> $erased for ConcreteCompound<'_, C, C::Ok, C::Error> {
+            fn $erased_method(&mut self, value: &dyn ErasedSerialize) -> Result<(), SerError> {
+                self.check(|c| c.$method(&WrapSerialize(value)))
+            }
+            fn erased_end(mut self: Box<Self>) -> Result<(), SerError> {
+                self.finish_end($trait::end)
+            }
+        }
+    )*};
 }
 
-impl<C: SerializeTuple> ErasedSerializeTuple for ConcreteCompound<'_, C, C::Ok, C::Error> {
-    fn erased_serialize_element(&mut self, value: &dyn ErasedSerialize) -> Result<(), SerError> {
-        let result = self.get_mut()?.serialize_element(&WrapSerialize(value));
-        self.outcome.check(result)
-    }
-    fn erased_end(mut self: Box<Self>) -> Result<(), SerError> {
-        let result = self.take()?.end();
-        self.outcome.finish(result)
-    }
+macro_rules! impl_concrete_struct_compound {
+    ($($erased:ident => $trait:ident),* $(,)?) => {$(
+        impl<C: $trait> $erased for ConcreteCompound<'_, C, C::Ok, C::Error> {
+            fn erased_serialize_field(
+                &mut self,
+                key: &'static str,
+                value: &dyn ErasedSerialize,
+            ) -> Result<(), SerError> {
+                self.check(|c| c.serialize_field(key, &WrapSerialize(value)))
+            }
+            fn erased_skip_field(&mut self, key: &'static str) -> Result<(), SerError> {
+                self.check(|c| c.skip_field(key))
+            }
+            fn erased_end(mut self: Box<Self>) -> Result<(), SerError> {
+                self.finish_end($trait::end)
+            }
+        }
+    )*};
 }
 
-impl<C: SerializeTupleStruct> ErasedSerializeTupleStruct
-    for ConcreteCompound<'_, C, C::Ok, C::Error>
-{
-    fn erased_serialize_field(&mut self, value: &dyn ErasedSerialize) -> Result<(), SerError> {
-        let result = self.get_mut()?.serialize_field(&WrapSerialize(value));
-        self.outcome.check(result)
-    }
-    fn erased_end(mut self: Box<Self>) -> Result<(), SerError> {
-        let result = self.take()?.end();
-        self.outcome.finish(result)
-    }
-}
-
-impl<C: SerializeTupleVariant> ErasedSerializeTupleVariant
-    for ConcreteCompound<'_, C, C::Ok, C::Error>
-{
-    fn erased_serialize_field(&mut self, value: &dyn ErasedSerialize) -> Result<(), SerError> {
-        let result = self.get_mut()?.serialize_field(&WrapSerialize(value));
-        self.outcome.check(result)
-    }
-    fn erased_end(mut self: Box<Self>) -> Result<(), SerError> {
-        let result = self.take()?.end();
-        self.outcome.finish(result)
-    }
-}
+impl_concrete_seq_compound!(
+    ErasedSerializeSeq::erased_serialize_element => SerializeSeq::serialize_element,
+    ErasedSerializeTuple::erased_serialize_element => SerializeTuple::serialize_element,
+    ErasedSerializeTupleStruct::erased_serialize_field => SerializeTupleStruct::serialize_field,
+    ErasedSerializeTupleVariant::erased_serialize_field => SerializeTupleVariant::serialize_field,
+);
 
 impl<C: SerializeMap> ErasedSerializeMap for ConcreteCompound<'_, C, C::Ok, C::Error> {
     fn erased_serialize_key(&mut self, key: &dyn ErasedSerialize) -> Result<(), SerError> {
-        let result = self.get_mut()?.serialize_key(&WrapSerialize(key));
-        self.outcome.check(result)
+        self.check(|c| c.serialize_key(&WrapSerialize(key)))
     }
     fn erased_serialize_value(&mut self, value: &dyn ErasedSerialize) -> Result<(), SerError> {
-        let result = self.get_mut()?.serialize_value(&WrapSerialize(value));
-        self.outcome.check(result)
+        self.check(|c| c.serialize_value(&WrapSerialize(value)))
     }
     fn erased_serialize_entry(
         &mut self,
         key: &dyn ErasedSerialize,
         value: &dyn ErasedSerialize,
     ) -> Result<(), SerError> {
-        let result = self
-            .get_mut()?
-            .serialize_entry(&WrapSerialize(key), &WrapSerialize(value));
-        self.outcome.check(result)
+        self.check(|c| c.serialize_entry(&WrapSerialize(key), &WrapSerialize(value)))
     }
     fn erased_end(mut self: Box<Self>) -> Result<(), SerError> {
-        let result = self.take()?.end();
-        self.outcome.finish(result)
+        self.finish_end(SerializeMap::end)
     }
 }
 
-impl<C: SerializeStruct> ErasedSerializeStruct for ConcreteCompound<'_, C, C::Ok, C::Error> {
-    fn erased_serialize_field(
-        &mut self,
-        key: &'static str,
-        value: &dyn ErasedSerialize,
-    ) -> Result<(), SerError> {
-        let result = self.get_mut()?.serialize_field(key, &WrapSerialize(value));
-        self.outcome.check(result)
-    }
-    fn erased_skip_field(&mut self, key: &'static str) -> Result<(), SerError> {
-        let result = self.get_mut()?.skip_field(key);
-        self.outcome.check(result)
-    }
-    fn erased_end(mut self: Box<Self>) -> Result<(), SerError> {
-        let result = self.take()?.end();
-        self.outcome.finish(result)
-    }
-}
-
-impl<C: SerializeStructVariant> ErasedSerializeStructVariant
-    for ConcreteCompound<'_, C, C::Ok, C::Error>
-{
-    fn erased_serialize_field(
-        &mut self,
-        key: &'static str,
-        value: &dyn ErasedSerialize,
-    ) -> Result<(), SerError> {
-        let result = self.get_mut()?.serialize_field(key, &WrapSerialize(value));
-        self.outcome.check(result)
-    }
-    fn erased_skip_field(&mut self, key: &'static str) -> Result<(), SerError> {
-        let result = self.get_mut()?.skip_field(key);
-        self.outcome.check(result)
-    }
-    fn erased_end(mut self: Box<Self>) -> Result<(), SerError> {
-        let result = self.take()?.end();
-        self.outcome.finish(result)
-    }
-}
+impl_concrete_struct_compound!(
+    ErasedSerializeStruct => SerializeStruct,
+    ErasedSerializeStructVariant => SerializeStructVariant,
+);
 
 macro_rules! forward_concrete_scalar {
     ($($erased:ident => $method:ident($ty:ty);)*) => {$(
         fn $erased(&mut self, value: $ty) -> Result<(), SerError> {
-            let result = self.take()?.$method(value);
-            self.outcome.finish(result)
+            self.finish(|s| s.$method(value))
         }
     )*};
 }
@@ -952,20 +883,16 @@ impl<S: Serializer> ErasedSerializer for ConcreteSerializer<'_, S> {
         erased_serialize_bytes => serialize_bytes(&[u8]);
     }
     fn erased_serialize_none(&mut self) -> Result<(), SerError> {
-        let result = self.take()?.serialize_none();
-        self.outcome.finish(result)
+        self.finish(Serializer::serialize_none)
     }
     fn erased_serialize_some(&mut self, value: &dyn ErasedSerialize) -> Result<(), SerError> {
-        let result = self.take()?.serialize_some(&WrapSerialize(value));
-        self.outcome.finish(result)
+        self.finish(|s| s.serialize_some(&WrapSerialize(value)))
     }
     fn erased_serialize_unit(&mut self) -> Result<(), SerError> {
-        let result = self.take()?.serialize_unit();
-        self.outcome.finish(result)
+        self.finish(Serializer::serialize_unit)
     }
     fn erased_serialize_unit_struct(&mut self, name: &'static str) -> Result<(), SerError> {
-        let result = self.take()?.serialize_unit_struct(name);
-        self.outcome.finish(result)
+        self.finish(|s| s.serialize_unit_struct(name))
     }
     fn erased_serialize_unit_variant(
         &mut self,
@@ -973,20 +900,14 @@ impl<S: Serializer> ErasedSerializer for ConcreteSerializer<'_, S> {
         variant_index: u32,
         variant: &'static str,
     ) -> Result<(), SerError> {
-        let result = self
-            .take()?
-            .serialize_unit_variant(name, variant_index, variant);
-        self.outcome.finish(result)
+        self.finish(|s| s.serialize_unit_variant(name, variant_index, variant))
     }
     fn erased_serialize_newtype_struct(
         &mut self,
         name: &'static str,
         value: &dyn ErasedSerialize,
     ) -> Result<(), SerError> {
-        let result = self
-            .take()?
-            .serialize_newtype_struct(name, &WrapSerialize(value));
-        self.outcome.finish(result)
+        self.finish(|s| s.serialize_newtype_struct(name, &WrapSerialize(value)))
     }
     fn erased_serialize_newtype_variant(
         &mut self,
@@ -995,35 +916,28 @@ impl<S: Serializer> ErasedSerializer for ConcreteSerializer<'_, S> {
         variant: &'static str,
         value: &dyn ErasedSerialize,
     ) -> Result<(), SerError> {
-        let result = self.take()?.serialize_newtype_variant(
-            name,
-            variant_index,
-            variant,
-            &WrapSerialize(value),
-        );
-        self.outcome.finish(result)
+        self.finish(|s| {
+            s.serialize_newtype_variant(name, variant_index, variant, &WrapSerialize(value))
+        })
     }
     fn erased_serialize_seq(
         &mut self,
         len: Option<usize>,
     ) -> Result<Box<dyn ErasedSerializeSeq + '_>, SerError> {
-        let result = self.take()?.serialize_seq(len);
-        Ok(self.compound(result)?)
+        Ok(self.open_compound(|s| s.serialize_seq(len))?)
     }
     fn erased_serialize_tuple(
         &mut self,
         len: usize,
     ) -> Result<Box<dyn ErasedSerializeTuple + '_>, SerError> {
-        let result = self.take()?.serialize_tuple(len);
-        Ok(self.compound(result)?)
+        Ok(self.open_compound(|s| s.serialize_tuple(len))?)
     }
     fn erased_serialize_tuple_struct(
         &mut self,
         name: &'static str,
         len: usize,
     ) -> Result<Box<dyn ErasedSerializeTupleStruct + '_>, SerError> {
-        let result = self.take()?.serialize_tuple_struct(name, len);
-        Ok(self.compound(result)?)
+        Ok(self.open_compound(|s| s.serialize_tuple_struct(name, len))?)
     }
     fn erased_serialize_tuple_variant(
         &mut self,
@@ -1032,25 +946,20 @@ impl<S: Serializer> ErasedSerializer for ConcreteSerializer<'_, S> {
         variant: &'static str,
         len: usize,
     ) -> Result<Box<dyn ErasedSerializeTupleVariant + '_>, SerError> {
-        let result = self
-            .take()?
-            .serialize_tuple_variant(name, variant_index, variant, len);
-        Ok(self.compound(result)?)
+        Ok(self.open_compound(|s| s.serialize_tuple_variant(name, variant_index, variant, len))?)
     }
     fn erased_serialize_map(
         &mut self,
         len: Option<usize>,
     ) -> Result<Box<dyn ErasedSerializeMap + '_>, SerError> {
-        let result = self.take()?.serialize_map(len);
-        Ok(self.compound(result)?)
+        Ok(self.open_compound(|s| s.serialize_map(len))?)
     }
     fn erased_serialize_struct(
         &mut self,
         name: &'static str,
         len: usize,
     ) -> Result<Box<dyn ErasedSerializeStruct + '_>, SerError> {
-        let result = self.take()?.serialize_struct(name, len);
-        Ok(self.compound(result)?)
+        Ok(self.open_compound(|s| s.serialize_struct(name, len))?)
     }
     fn erased_serialize_struct_variant(
         &mut self,
@@ -1059,14 +968,10 @@ impl<S: Serializer> ErasedSerializer for ConcreteSerializer<'_, S> {
         variant: &'static str,
         len: usize,
     ) -> Result<Box<dyn ErasedSerializeStructVariant + '_>, SerError> {
-        let result = self
-            .take()?
-            .serialize_struct_variant(name, variant_index, variant, len);
-        Ok(self.compound(result)?)
+        Ok(self.open_compound(|s| s.serialize_struct_variant(name, variant_index, variant, len))?)
     }
     fn erased_collect_str(&mut self, value: &dyn fmt::Display) -> Result<(), SerError> {
-        let result = self.take()?.collect_str(&DisplayWrap(value));
-        self.outcome.finish(result)
+        self.finish(|s| s.collect_str(&DisplayWrap(value)))
     }
     fn erased_is_human_readable(&self) -> bool {
         self.inner
@@ -1135,29 +1040,20 @@ pub fn json_value_from_erased(value: &dyn ErasedSerialize) -> serde_json::Value 
 pub fn serialize_to_json_string(
     body: &dyn Fn(SerAdapter<'_>) -> Result<(), SerError>,
 ) -> Result<String, serde_json::Error> {
-    let bytes = serialize_to_json_vec(body)?;
+    let bytes = serialize_to_json_bytes(body, false)?;
     String::from_utf8(bytes).map_err(ser::Error::custom)
 }
 
-/// Serializes an erased value directly into a compact JSON byte vector inside
-/// `cadmpeg-core`, keeping `serde_json::Serializer` compiled once.
-pub fn serialize_to_json_vec(
+fn serialize_to_json_bytes(
     body: &dyn Fn(SerAdapter<'_>) -> Result<(), SerError>,
+    pretty: bool,
 ) -> Result<Vec<u8>, serde_json::Error> {
     let mut bytes = Vec::new();
-    let mut serializer = serde_json::Serializer::new(&mut bytes);
-    serialize_with(&mut serializer, body)?;
-    Ok(bytes)
-}
-
-/// Serializes an erased value directly into a pretty-printed JSON byte vector
-/// inside `cadmpeg-core`, keeping `serde_json::Serializer` compiled once.
-pub fn serialize_to_json_vec_pretty(
-    body: &dyn Fn(SerAdapter<'_>) -> Result<(), SerError>,
-) -> Result<Vec<u8>, serde_json::Error> {
-    let mut bytes = Vec::new();
-    let mut serializer = serde_json::Serializer::pretty(&mut bytes);
-    serialize_with(&mut serializer, body)?;
+    if pretty {
+        serialize_with(&mut serde_json::Serializer::pretty(&mut bytes), body)?;
+    } else {
+        serialize_with(&mut serde_json::Serializer::new(&mut bytes), body)?;
+    }
     Ok(bytes)
 }
 
@@ -1172,62 +1068,44 @@ pub fn to_json_string<T: Serialize + ?Sized>(value: &T) -> Result<String, serde_
 pub fn to_json_string_pretty<T: Serialize + ?Sized>(
     value: &T,
 ) -> Result<String, serde_json::Error> {
-    let bytes = serialize_to_json_vec_pretty(&|adapter| value.serialize(adapter))?;
+    let bytes = serialize_to_json_bytes(&|adapter| value.serialize(adapter), true)?;
     String::from_utf8(bytes).map_err(ser::Error::custom)
 }
 
 /// Serializes `value` into a compact JSON byte vector through [`SerAdapter`],
 /// keeping `serde_json::Serializer` compiled once in `cadmpeg-core`.
 pub fn to_json_vec<T: Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, serde_json::Error> {
-    serialize_to_json_vec(&|adapter| value.serialize(adapter))
+    serialize_to_json_bytes(&|adapter| value.serialize(adapter), false)
 }
 
 /// Serializes `value` into a pretty-printed JSON byte vector through
 /// [`SerAdapter`], keeping `serde_json::Serializer` compiled once in
 /// `cadmpeg-core`.
 pub fn to_json_vec_pretty<T: Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, serde_json::Error> {
-    serialize_to_json_vec_pretty(&|adapter| value.serialize(adapter))
+    serialize_to_json_bytes(&|adapter| value.serialize(adapter), true)
 }
 
 /// Error produced while driving an erased [`Deserializer`].
 #[derive(Debug)]
-pub struct DeError {
-    inner: bool,
-    message: String,
-}
+pub struct DeError(ErasedError);
 
 impl DeError {
     fn inner(error: &impl fmt::Display) -> Self {
-        Self {
-            inner: true,
-            message: error.to_string(),
-        }
+        Self(ErasedError::inner(error))
     }
 
     fn consumed() -> Self {
-        Self {
-            inner: false,
-            message: "erased deserializer consumed twice".to_owned(),
-        }
+        Self(ErasedError::consumed("erased deserializer consumed twice"))
     }
 
     fn into_error<E: de::Error>(self, inner: Option<E>) -> E {
-        if self.inner {
-            if let Some(error) = inner {
-                return error;
-            }
-        }
-        E::custom(self.message)
+        self.0.into_error(inner, E::custom)
     }
 }
 
 impl fmt::Display for DeError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.inner && self.message.is_empty() {
-            formatter.write_str("deserializer error")
-        } else {
-            formatter.write_str(&self.message)
-        }
+        self.0.fmt_with("deserializer error", formatter)
     }
 }
 
@@ -1235,10 +1113,7 @@ impl std::error::Error for DeError {}
 
 impl de::Error for DeError {
     fn custom<T: fmt::Display>(message: T) -> Self {
-        Self {
-            inner: false,
-            message: message.to_string(),
-        }
+        Self(ErasedError::custom(message))
     }
 
     fn invalid_type(unexp: de::Unexpected<'_>, exp: &dyn de::Expected) -> Self {
@@ -1577,6 +1452,28 @@ impl<S, T> SeedSlot<S, T> {
     }
 }
 
+impl<'de, S: DeserializeSeed<'de>> SeedSlot<S, S::Value> {
+    fn run(
+        seed: S,
+        missing: &'static str,
+        drive: impl FnOnce(&mut dyn ErasedDeserializeSeed<'de>) -> Result<(), DeError>,
+    ) -> Result<S::Value, DeError> {
+        let mut slot = Self::new(seed);
+        drive(&mut slot)?;
+        slot.produced(missing)
+    }
+
+    fn run_optional(
+        seed: S,
+        missing: &'static str,
+        drive: impl FnOnce(&mut dyn ErasedDeserializeSeed<'de>) -> Result<bool, DeError>,
+    ) -> Result<Option<S::Value>, DeError> {
+        let mut slot = Self::new(seed);
+        let found = drive(&mut slot)?;
+        found.then(|| slot.produced(missing)).transpose()
+    }
+}
+
 impl<'de, S: DeserializeSeed<'de>> ErasedDeserializeSeed<'de> for SeedSlot<S, S::Value> {
     fn erased_deserialize(
         &mut self,
@@ -1588,9 +1485,37 @@ impl<'de, S: DeserializeSeed<'de>> ErasedDeserializeSeed<'de> for SeedSlot<S, S:
     }
 }
 
+trait VisitorSlotExt<'de, V: Visitor<'de>>: ErasedVisitor<'de> + Sized {
+    fn new_slot(visitor: V) -> Self;
+    fn take_output(self) -> Option<V::Value>;
+
+    fn run(
+        visitor: V,
+        missing: &'static str,
+        drive: impl FnOnce(&mut dyn ErasedVisitor<'de>) -> Result<(), DeError>,
+    ) -> Result<V::Value, DeError> {
+        let mut slot = Self::new_slot(visitor);
+        drive(&mut slot)?;
+        slot.take_output().ok_or_else(|| de::Error::custom(missing))
+    }
+}
+
 struct VisitorSlot<V, T> {
     visitor: Option<V>,
     output: Option<T>,
+}
+
+impl<'de, V: Visitor<'de>> VisitorSlotExt<'de, V> for VisitorSlot<V, V::Value> {
+    fn new_slot(visitor: V) -> Self {
+        Self {
+            visitor: Some(visitor),
+            output: None,
+        }
+    }
+
+    fn take_output(self) -> Option<V::Value> {
+        self.output
+    }
 }
 
 impl<'de, V: Visitor<'de>> VisitorSlot<V, V::Value> {
@@ -1613,11 +1538,9 @@ impl<'de> SeqAccess<'de> for SeqAdapter<'_, 'de> {
         &mut self,
         seed: T,
     ) -> Result<Option<T::Value>, DeError> {
-        let mut slot = SeedSlot::new(seed);
-        let found = self.0.erased_next_element_seed(&mut slot)?;
-        found
-            .then(|| slot.produced("erased sequence seed produced no value"))
-            .transpose()
+        SeedSlot::run_optional(seed, "erased sequence seed produced no value", |slot| {
+            self.0.erased_next_element_seed(slot)
+        })
     }
 
     fn size_hint(&self) -> Option<usize> {
@@ -1634,17 +1557,15 @@ impl<'de> MapAccess<'de> for MapAdapter<'_, 'de> {
         &mut self,
         seed: K,
     ) -> Result<Option<K::Value>, DeError> {
-        let mut slot = SeedSlot::new(seed);
-        let found = self.0.erased_next_key_seed(&mut slot)?;
-        found
-            .then(|| slot.produced("erased map key seed produced no value"))
-            .transpose()
+        SeedSlot::run_optional(seed, "erased map key seed produced no value", |slot| {
+            self.0.erased_next_key_seed(slot)
+        })
     }
 
     fn next_value_seed<V: DeserializeSeed<'de>>(&mut self, seed: V) -> Result<V::Value, DeError> {
-        let mut slot = SeedSlot::new(seed);
-        self.0.erased_next_value_seed(&mut slot)?;
-        slot.produced("erased map value seed produced no value")
+        SeedSlot::run(seed, "erased map value seed produced no value", |slot| {
+            self.0.erased_next_value_seed(slot)
+        })
     }
 
     fn next_entry_seed<K: DeserializeSeed<'de>, V: DeserializeSeed<'de>>(
@@ -1678,19 +1599,15 @@ impl<'de> VariantAccess<'de> for VariantAdapter<'_, 'de> {
     }
 
     fn newtype_variant_seed<T: DeserializeSeed<'de>>(self, seed: T) -> Result<T::Value, DeError> {
-        let mut slot = SeedSlot::new(seed);
-        self.0.erased_newtype_variant_seed(&mut slot)?;
-        slot.produced("erased newtype variant produced no value")
+        SeedSlot::run(seed, "erased newtype variant produced no value", |slot| {
+            self.0.erased_newtype_variant_seed(slot)
+        })
     }
 
     fn tuple_variant<V: Visitor<'de>>(self, len: usize, visitor: V) -> Result<V::Value, DeError> {
-        let mut slot = SeqVisitorSlot {
-            visitor: Some(visitor),
-            output: None,
-        };
-        self.0.erased_tuple_variant(len, &mut slot)?;
-        slot.output
-            .ok_or_else(|| de::Error::custom("erased tuple variant produced no value"))
+        SeqVisitorSlot::run(visitor, "erased tuple variant produced no value", |slot| {
+            self.0.erased_tuple_variant(len, slot)
+        })
     }
 
     fn struct_variant<V: Visitor<'de>>(
@@ -1698,13 +1615,9 @@ impl<'de> VariantAccess<'de> for VariantAdapter<'_, 'de> {
         fields: &'static [&'static str],
         visitor: V,
     ) -> Result<V::Value, DeError> {
-        let mut slot = StructVisitorSlot {
-            visitor: Some(visitor),
-            output: None,
-        };
-        self.0.erased_struct_variant(fields, &mut slot)?;
-        slot.output
-            .ok_or_else(|| de::Error::custom("erased struct variant produced no value"))
+        StructVisitorSlot::run(visitor, "erased struct variant produced no value", |slot| {
+            self.0.erased_struct_variant(fields, slot)
+        })
     }
 }
 
@@ -1807,6 +1720,19 @@ macro_rules! specialized_visitor_slot {
             output: Option<T>,
         }
 
+        impl<'de, V: Visitor<'de>> VisitorSlotExt<'de, V> for $name<V, V::Value> {
+            fn new_slot(visitor: V) -> Self {
+                Self {
+                    visitor: Some(visitor),
+                    output: None,
+                }
+            }
+
+            fn take_output(self) -> Option<V::Value> {
+                self.output
+            }
+        }
+
         impl<'de, V: Visitor<'de>> ErasedVisitor<'de> for $name<V, V::Value> {
             fn erased_expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
                 match &self.visitor {
@@ -1898,13 +1824,9 @@ specialized_visitor_slot!(IdentVisitorSlot, |visitor, event| {
 macro_rules! forward_de_adapter {
     ($($method:ident => $erased:ident ($($arg:ident: $ty:ty),*) via $slot:ident),* $(,)?) => {$(
         fn $method<V: Visitor<'de>>(self, $($arg: $ty,)* visitor: V) -> Result<V::Value, DeError> {
-            let mut slot = $slot {
-                visitor: Some(visitor),
-                output: None,
-            };
-            self.0.$erased($($arg,)* &mut slot)?;
-            slot.output
-                .ok_or_else(|| de::Error::custom("erased visitor produced no value"))
+            $slot::run(visitor, "erased visitor produced no value", |slot| {
+                self.0.$erased($($arg,)* slot)
+            })
         }
     )*};
 }
@@ -1965,28 +1887,50 @@ impl<'de> DeserializeSeed<'de> for WrapSeed<'_, 'de> {
 
     fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
         with_error_slot(|error| {
-            self.0.erased_deserialize(&mut ConcreteDeserializer {
-                inner: Some(deserializer),
-                error,
-                _marker: std::marker::PhantomData,
-            })
+            self.0
+                .erased_deserialize(&mut ConcreteDeserializer::new(deserializer, error))
         })
     }
 }
 
-struct ConcreteSeqAccess<'a, 'de, A: SeqAccess<'de>> {
+struct ConcreteAccess<'a, 'de, A, E> {
     inner: A,
-    error: &'a mut Option<A::Error>,
+    error: &'a mut Option<E>,
     _marker: std::marker::PhantomData<&'de ()>,
 }
 
-impl<'de, A: SeqAccess<'de>> ErasedSeqAccess<'de> for ConcreteSeqAccess<'_, 'de, A> {
+impl<'a, A, E: fmt::Display> ConcreteAccess<'a, '_, A, E> {
+    fn new(inner: A, error: &'a mut Option<E>) -> Self {
+        Self {
+            inner,
+            error,
+            _marker: std::marker::PhantomData,
+        }
+    }
+
+    fn check<T>(&mut self, call: impl FnOnce(&mut A) -> Result<T, E>) -> Result<T, DeError> {
+        keep_error(self.error, call(&mut self.inner), DeError::inner)
+    }
+
+    fn check_some<T>(
+        &mut self,
+        call: impl FnOnce(&mut A) -> Result<Option<T>, E>,
+    ) -> Result<bool, DeError> {
+        Ok(self.check(call)?.is_some())
+    }
+
+    fn into_check<T>(self, call: impl FnOnce(A) -> Result<T, E>) -> Result<T, DeError> {
+        let result = call(self.inner);
+        keep_error(self.error, result, DeError::inner)
+    }
+}
+
+impl<'de, A: SeqAccess<'de>> ErasedSeqAccess<'de> for ConcreteAccess<'_, 'de, A, A::Error> {
     fn erased_next_element_seed(
         &mut self,
         seed: &mut dyn ErasedDeserializeSeed<'de>,
     ) -> Result<bool, DeError> {
-        let result = self.inner.next_element_seed(WrapSeed(seed));
-        Ok(keep_error(self.error, result, DeError::inner)?.is_some())
+        self.check_some(|inner| inner.next_element_seed(WrapSeed(seed)))
     }
 
     fn erased_size_hint(&self) -> Option<usize> {
@@ -1994,27 +1938,19 @@ impl<'de, A: SeqAccess<'de>> ErasedSeqAccess<'de> for ConcreteSeqAccess<'_, 'de,
     }
 }
 
-struct ConcreteMapAccess<'a, 'de, A: MapAccess<'de>> {
-    inner: A,
-    error: &'a mut Option<A::Error>,
-    _marker: std::marker::PhantomData<&'de ()>,
-}
-
-impl<'de, A: MapAccess<'de>> ErasedMapAccess<'de> for ConcreteMapAccess<'_, 'de, A> {
+impl<'de, A: MapAccess<'de>> ErasedMapAccess<'de> for ConcreteAccess<'_, 'de, A, A::Error> {
     fn erased_next_key_seed(
         &mut self,
         seed: &mut dyn ErasedDeserializeSeed<'de>,
     ) -> Result<bool, DeError> {
-        let result = self.inner.next_key_seed(WrapSeed(seed));
-        Ok(keep_error(self.error, result, DeError::inner)?.is_some())
+        self.check_some(|inner| inner.next_key_seed(WrapSeed(seed)))
     }
 
     fn erased_next_value_seed(
         &mut self,
         seed: &mut dyn ErasedDeserializeSeed<'de>,
     ) -> Result<(), DeError> {
-        let result = self.inner.next_value_seed(WrapSeed(seed));
-        keep_error(self.error, result, DeError::inner)
+        self.check(|inner| inner.next_value_seed(WrapSeed(seed)))
     }
 
     fn erased_next_entry_seed(
@@ -2022,8 +1958,7 @@ impl<'de, A: MapAccess<'de>> ErasedMapAccess<'de> for ConcreteMapAccess<'_, 'de,
         kseed: &mut dyn ErasedDeserializeSeed<'de>,
         vseed: &mut dyn ErasedDeserializeSeed<'de>,
     ) -> Result<bool, DeError> {
-        let result = self.inner.next_entry_seed(WrapSeed(kseed), WrapSeed(vseed));
-        Ok(keep_error(self.error, result, DeError::inner)?.is_some())
+        self.check_some(|inner| inner.next_entry_seed(WrapSeed(kseed), WrapSeed(vseed)))
     }
 
     fn erased_size_hint(&self) -> Option<usize> {
@@ -2031,28 +1966,16 @@ impl<'de, A: MapAccess<'de>> ErasedMapAccess<'de> for ConcreteMapAccess<'_, 'de,
     }
 }
 
-struct ConcreteVariantAccess<'a, 'de, A: VariantAccess<'de>> {
-    inner: A,
-    error: &'a mut Option<A::Error>,
-    _marker: std::marker::PhantomData<&'de ()>,
-}
-
-impl<'de, A: VariantAccess<'de>> ErasedVariantAccess<'de> for ConcreteVariantAccess<'_, 'de, A> {
+impl<'de, A: VariantAccess<'de>> ErasedVariantAccess<'de> for ConcreteAccess<'_, 'de, A, A::Error> {
     fn erased_unit_variant(self: Box<Self>) -> Result<(), DeError> {
-        let Self { inner, error, .. } = *self;
-        keep_error(error, inner.unit_variant(), DeError::inner)
+        (*self).into_check(VariantAccess::unit_variant)
     }
 
     fn erased_newtype_variant_seed(
         self: Box<Self>,
         seed: &mut dyn ErasedDeserializeSeed<'de>,
     ) -> Result<(), DeError> {
-        let Self { inner, error, .. } = *self;
-        keep_error(
-            error,
-            inner.newtype_variant_seed(WrapSeed(seed)),
-            DeError::inner,
-        )
+        (*self).into_check(|inner| inner.newtype_variant_seed(WrapSeed(seed)))
     }
 
     fn erased_tuple_variant(
@@ -2060,12 +1983,7 @@ impl<'de, A: VariantAccess<'de>> ErasedVariantAccess<'de> for ConcreteVariantAcc
         len: usize,
         visitor: &mut dyn ErasedVisitor<'de>,
     ) -> Result<(), DeError> {
-        let Self { inner, error, .. } = *self;
-        keep_error(
-            error,
-            inner.tuple_variant(len, WrapVisitor(visitor)),
-            DeError::inner,
-        )
+        (*self).into_check(|inner| inner.tuple_variant(len, WrapVisitor(visitor)))
     }
 
     fn erased_struct_variant(
@@ -2073,12 +1991,7 @@ impl<'de, A: VariantAccess<'de>> ErasedVariantAccess<'de> for ConcreteVariantAcc
         fields: &'static [&'static str],
         visitor: &mut dyn ErasedVisitor<'de>,
     ) -> Result<(), DeError> {
-        let Self { inner, error, .. } = *self;
-        keep_error(
-            error,
-            inner.struct_variant(fields, WrapVisitor(visitor)),
-            DeError::inner,
-        )
+        (*self).into_check(|inner| inner.struct_variant(fields, WrapVisitor(visitor)))
     }
 }
 
@@ -2086,6 +1999,16 @@ struct ConcreteEnumAccess<'a, 'de, A: EnumAccess<'de>> {
     inner: Option<A>,
     error: &'a mut Option<A::Error>,
     _marker: std::marker::PhantomData<&'de ()>,
+}
+
+impl<'a, 'de, A: EnumAccess<'de>> ConcreteEnumAccess<'a, 'de, A> {
+    fn new(inner: A, error: &'a mut Option<A::Error>) -> Self {
+        Self {
+            inner: Some(inner),
+            error,
+            _marker: std::marker::PhantomData,
+        }
+    }
 }
 
 impl<'de, A: EnumAccess<'de>> ErasedEnumAccess<'de> for ConcreteEnumAccess<'_, 'de, A> {
@@ -2096,15 +2019,36 @@ impl<'de, A: EnumAccess<'de>> ErasedEnumAccess<'de> for ConcreteEnumAccess<'_, '
         let inner = self.inner.take().ok_or_else(DeError::consumed)?;
         let result = inner.variant_seed(WrapSeed(seed));
         let ((), variant) = keep_error(self.error, result, DeError::inner)?;
-        Ok(Box::new(ConcreteVariantAccess {
-            inner: variant,
-            error: &mut *self.error,
-            _marker: std::marker::PhantomData,
-        }))
+        Ok(Box::new(ConcreteAccess::new(variant, &mut *self.error)))
     }
 }
 
 struct WrapVisitor<'a, 'de>(&'a mut dyn ErasedVisitor<'de>);
+
+impl<'de> WrapVisitor<'_, 'de> {
+    fn visit_narrowed<T, E: de::Error>(
+        self,
+        narrow: Option<T>,
+        label: &'static str,
+        visit: fn(Self, T) -> Result<(), E>,
+    ) -> Result<(), E> {
+        match narrow {
+            Some(value) => visit(self, value),
+            None => Err(E::invalid_type(de::Unexpected::Other(label), &self)),
+        }
+    }
+
+    fn visit_de<D: Deserializer<'de>>(
+        self,
+        deserializer: D,
+        event: for<'b> fn(&'b mut dyn ErasedDeserializer<'de>) -> VisitEvent<'b, 'de>,
+    ) -> Result<(), D::Error> {
+        with_error_slot(|error| {
+            let mut concrete = ConcreteDeserializer::new(deserializer, error);
+            self.0.erased_visit(event(&mut concrete))
+        })
+    }
+}
 
 impl<'de> Visitor<'de> for WrapVisitor<'_, 'de> {
     type Value = ();
@@ -2138,13 +2082,11 @@ impl<'de> Visitor<'de> for WrapVisitor<'_, 'de> {
     }
 
     fn visit_i128<E: de::Error>(self, value: i128) -> Result<(), E> {
-        match i64::try_from(value) {
-            Ok(narrow) => self.visit_i64(narrow),
-            Err(_) => Err(E::invalid_type(
-                de::Unexpected::Other("128-bit integer"),
-                &self,
-            )),
-        }
+        self.visit_narrowed(
+            i64::try_from(value).ok(),
+            "128-bit integer",
+            Self::visit_i64,
+        )
     }
 
     fn visit_u8<E: de::Error>(self, value: u8) -> Result<(), E> {
@@ -2166,13 +2108,11 @@ impl<'de> Visitor<'de> for WrapVisitor<'_, 'de> {
     }
 
     fn visit_u128<E: de::Error>(self, value: u128) -> Result<(), E> {
-        match u64::try_from(value) {
-            Ok(narrow) => self.visit_u64(narrow),
-            Err(_) => Err(E::invalid_type(
-                de::Unexpected::Other("128-bit unsigned integer"),
-                &self,
-            )),
-        }
+        self.visit_narrowed(
+            u64::try_from(value).ok(),
+            "128-bit unsigned integer",
+            Self::visit_u64,
+        )
     }
 
     fn visit_f32<E: de::Error>(self, value: f32) -> Result<(), E> {
@@ -2235,55 +2175,31 @@ impl<'de> Visitor<'de> for WrapVisitor<'_, 'de> {
     }
 
     fn visit_some<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
-        with_error_slot(|error| {
-            self.0
-                .erased_visit(VisitEvent::Some(&mut ConcreteDeserializer {
-                    inner: Some(deserializer),
-                    error,
-                    _marker: std::marker::PhantomData,
-                }))
-        })
+        self.visit_de(deserializer, |d| VisitEvent::Some(d))
     }
 
     fn visit_newtype_struct<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
-        with_error_slot(|error| {
-            self.0
-                .erased_visit(VisitEvent::NewtypeStruct(&mut ConcreteDeserializer {
-                    inner: Some(deserializer),
-                    error,
-                    _marker: std::marker::PhantomData,
-                }))
-        })
+        self.visit_de(deserializer, |d| VisitEvent::NewtypeStruct(d))
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<(), A::Error> {
         with_error_slot(|error| {
-            self.0.erased_visit(VisitEvent::Seq(&mut ConcreteSeqAccess {
-                inner: seq,
-                error,
-                _marker: std::marker::PhantomData,
-            }))
+            self.0
+                .erased_visit(VisitEvent::Seq(&mut ConcreteAccess::new(seq, error)))
         })
     }
 
     fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<(), A::Error> {
         with_error_slot(|error| {
-            self.0.erased_visit(VisitEvent::Map(&mut ConcreteMapAccess {
-                inner: map,
-                error,
-                _marker: std::marker::PhantomData,
-            }))
+            self.0
+                .erased_visit(VisitEvent::Map(&mut ConcreteAccess::new(map, error)))
         })
     }
 
     fn visit_enum<A: EnumAccess<'de>>(self, data: A) -> Result<(), A::Error> {
         with_error_slot(|error| {
             self.0
-                .erased_visit(VisitEvent::Enum(&mut ConcreteEnumAccess {
-                    inner: Some(data),
-                    error,
-                    _marker: std::marker::PhantomData,
-                }))
+                .erased_visit(VisitEvent::Enum(&mut ConcreteEnumAccess::new(data, error)))
         })
     }
 }
@@ -2292,6 +2208,16 @@ struct ConcreteDeserializer<'a, 'de, D: Deserializer<'de>> {
     inner: Option<D>,
     error: &'a mut Option<D::Error>,
     _marker: std::marker::PhantomData<&'de ()>,
+}
+
+impl<'a, 'de, D: Deserializer<'de>> ConcreteDeserializer<'a, 'de, D> {
+    fn new(inner: D, error: &'a mut Option<D::Error>) -> Self {
+        Self {
+            inner: Some(inner),
+            error,
+            _marker: std::marker::PhantomData,
+        }
+    }
 }
 
 macro_rules! forward_erased_de {
@@ -2422,6 +2348,22 @@ pub fn without_position(error: serde_json::Error) -> serde_json::Error {
     }
 }
 
+pub(crate) fn str_deserializer(
+    text: &str,
+) -> serde_json::Deserializer<serde_json::de::StrRead<'_>> {
+    let mut deserializer = serde_json::Deserializer::from_str(text);
+    deserializer.disable_recursion_limit();
+    deserializer
+}
+
+pub(crate) fn finish_json_str<T>(
+    read: Result<T, serde_json::Error>,
+    mut deserializer: serde_json::Deserializer<serde_json::de::StrRead<'_>>,
+) -> Result<T, serde_json::Error> {
+    read.and_then(|value| deserializer.end().map(|()| value))
+        .map_err(without_position)
+}
+
 /// Reads `T` from JSON text whose writer bounded its nesting: the parser's
 /// recursion limit is lifted, text after the value is refused, and a refusal
 /// carries no text position ([`without_position`]).
@@ -2433,11 +2375,9 @@ pub fn without_position(error: serde_json::Error) -> serde_json::Error {
 ///
 /// Returns the refusal of `T`, or of text after the value.
 pub fn from_json_str<T: de::DeserializeOwned>(text: &str) -> Result<T, serde_json::Error> {
-    let mut deserializer = serde_json::Deserializer::from_str(text);
-    deserializer.disable_recursion_limit();
-    let parsed = T::deserialize(&mut deserializer).map_err(without_position)?;
-    deserializer.end().map_err(without_position)?;
-    Ok(parsed)
+    let mut deserializer = str_deserializer(text);
+    let parsed = T::deserialize(&mut deserializer);
+    finish_json_str(parsed, deserializer)
 }
 
 /// Deserializes `T` from a [`serde_json::Value`] by writing the value as text

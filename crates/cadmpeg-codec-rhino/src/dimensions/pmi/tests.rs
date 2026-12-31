@@ -7,7 +7,7 @@ use cadmpeg_ir::pmi::{
     PmiValue, Presentation, PresentationForm,
 };
 use cadmpeg_ir::scalar::NonNegativeLength;
-use cadmpeg_ir::units::{FiniteVector, NonzeroVector};
+use cadmpeg_ir::scalar::{FiniteVector, NonzeroVector};
 
 use super::{project, shown_text, Projected, ShownText, Site};
 use crate::chunks::ArchiveVersion;

@@ -6,6 +6,8 @@
 //! counterparts. NURBS carriers use `*_WITH_KNOTS`, with complex instances for
 //! rational geometry.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
 
 use cadmpeg_core::decode::index_from_u32;
@@ -21,8 +23,9 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveReal;
+use cadmpeg_ir::scalar::{DirectionAboveEpsilon, FinitePoint2, UnitVector3};
 use cadmpeg_ir::transform::{Transform, Transform2};
-use cadmpeg_ir::units::{DirectionAboveEpsilon, FinitePoint2, UnitVector3, COINCIDENCE_TOLERANCE};
+use cadmpeg_ir::units::COINCIDENCE_TOLERANCE;
 
 use self::parabola::WrittenParabola;
 use crate::writer::{push_ref, push_refs, Emitter, Ref, StepEmit};
@@ -33,19 +36,25 @@ use cadmpeg_lower::joined_knots::{
 const EPS_OPERATOR_SIMILARITY: f64 = 2.0e-10;
 const EPS_GEOMETRY_SIMILARITY_TRANSFORM_2D_E10: f64 = 1.0e-10;
 
-pub(crate) fn surface_is_supported(surface: &SolvedSurfaceGeometry) -> bool {
-    surface.placements().all(states_similarity)
-        && match surface.unplaced() {
-            SolvedSurfaceGeometry::Plane(_)
-            | SolvedSurfaceGeometry::Cylinder(_)
-            | SolvedSurfaceGeometry::Sphere(_)
-            | SolvedSurfaceGeometry::Torus(_) => true,
-            SolvedSurfaceGeometry::Cone(cone) => cone_is_writable(cone),
-            SolvedSurfaceGeometry::Nurbs(n) => joined_surface(n).is_some(),
-            SolvedSurfaceGeometry::Transformed(_)
-            | SolvedSurfaceGeometry::Polygonal(_)
-            | SolvedSurfaceGeometry::Unknown { .. } => false,
-        }
+pub(crate) fn surface_is_supported(
+    surface: &SolvedSurfaceGeometry,
+    supports_operator_3d: bool,
+) -> bool {
+    placements_supported(
+        surface.flattened().is_some(),
+        surface.placements(),
+        supports_operator_3d,
+    ) && match surface.unplaced() {
+        SolvedSurfaceGeometry::Plane(_)
+        | SolvedSurfaceGeometry::Cylinder(_)
+        | SolvedSurfaceGeometry::Sphere(_)
+        | SolvedSurfaceGeometry::Torus(_) => true,
+        SolvedSurfaceGeometry::Cone(cone) => cone_is_writable(cone),
+        SolvedSurfaceGeometry::Nurbs(n) => joined_surface(n).is_some(),
+        SolvedSurfaceGeometry::Transformed(_)
+        | SolvedSurfaceGeometry::Polygonal(_)
+        | SolvedSurfaceGeometry::Unknown { .. } => false,
+    }
 }
 
 fn cone_is_writable(cone: &ConeSurface) -> bool {
@@ -145,7 +154,7 @@ impl SectionArc {
         let width = if turn {
             TAU
         } else {
-            (high - low).rem_euclid(TAU)
+            f64::rem_euclid(high - low, TAU)
         };
         Self { low, width }
     }
@@ -161,7 +170,7 @@ impl SectionArc {
         if self.width == TAU {
             return Some([0.0, TAU]);
         }
-        let low = (self.low - start).rem_euclid(TAU);
+        let low = f64::rem_euclid(self.low - start, TAU);
         let high = low + self.width;
         (high <= TAU + Self::ROUNDING).then_some([low, high.min(TAU)])
     }
@@ -205,27 +214,40 @@ pub(crate) fn elliptical_cone_net(
     cone: &ConeSurface,
     extent: &ConeNetExtent,
 ) -> Option<NurbsSurface> {
-    const APEX_RADIUS_ROUNDING: f64 = 1.0e-9;
     let form = RevolvedForm::from(cone);
+    let apex_tolerance = form.apex_tolerance()?;
     let radii = extent.heights.map(|height| form.radius_at(height));
-    let side = Side::of_values(radii, APEX_RADIUS_ROUNDING);
+    let side = Side::of_values(radii, apex_tolerance);
     if side == Side::Both {
         return None;
     }
     let turn = [extent.start, extent.start + TAU];
     let turn = RationalArc::circular(turn, turn)?;
-    let normal_reversed = side == Side::Negative;
-    let patch = form
-        .patch(turn, true, extent.heights, normal_reversed)
-        .ok()?;
+    // RevolvedForm::patch shares ConeSurface's parameterization identically,
+    // so Su x Sv flips sign with local_radius on both past the apex.
+    let patch = form.patch(turn, true, extent.heights, false).ok()?;
     Some(patch.surface)
 }
 
-pub(crate) fn curve_is_supported(curve: &CurveGeometry) -> bool {
+fn placements_supported<'a>(
+    flattenable: bool,
+    mut placements: impl Iterator<Item = &'a Transform>,
+    supports_operator_3d: bool,
+) -> bool {
+    let Some(first) = placements.next() else {
+        return true;
+    };
+    flattenable
+        || (supports_operator_3d && states_similarity(first) && placements.all(states_similarity))
+}
+
+pub(crate) fn curve_is_supported(curve: &CurveGeometry, supports_operator_3d: bool) -> bool {
     matches!(
         curve,
         CurveGeometry::Solved(SolvedCurveGeometry::Composite { .. })
-    ) || curve.solved().is_some_and(leaf_curve_is_supported)
+    ) || curve
+        .solved()
+        .is_some_and(|curve| leaf_curve_is_supported(curve, supports_operator_3d))
 }
 
 pub(crate) fn knot_domain(degree: u32, knots: &[f64], count: usize) -> Option<[f64; 2]> {
@@ -235,23 +257,26 @@ pub(crate) fn knot_domain(degree: u32, knots: &[f64], count: usize) -> Option<[f
     (start < end).then_some([start, end])
 }
 
-fn leaf_curve_is_supported(curve: &SolvedCurveGeometry) -> bool {
-    curve.placements().all(states_similarity)
-        && match curve.unplaced() {
-            SolvedCurveGeometry::Line(_)
-            | SolvedCurveGeometry::Circle(_)
-            | SolvedCurveGeometry::Ellipse(_)
-            | SolvedCurveGeometry::Parabola(_)
-            | SolvedCurveGeometry::Hyperbola(_)
-            | SolvedCurveGeometry::Degenerate(_)
-            | SolvedCurveGeometry::Polyline(_) => true,
-            SolvedCurveGeometry::Nurbs(n) => {
-                curve_direction(n, COINCIDENCE_TOLERANCE).joined().is_some()
-            }
-            SolvedCurveGeometry::Transformed(_)
-            | SolvedCurveGeometry::Composite { .. }
-            | SolvedCurveGeometry::Unknown { .. } => false,
+fn leaf_curve_is_supported(curve: &SolvedCurveGeometry, supports_operator_3d: bool) -> bool {
+    placements_supported(
+        curve.flattened().is_some(),
+        curve.placements(),
+        supports_operator_3d,
+    ) && match curve.unplaced() {
+        SolvedCurveGeometry::Line(_)
+        | SolvedCurveGeometry::Circle(_)
+        | SolvedCurveGeometry::Ellipse(_)
+        | SolvedCurveGeometry::Parabola(_)
+        | SolvedCurveGeometry::Hyperbola(_)
+        | SolvedCurveGeometry::Degenerate(_)
+        | SolvedCurveGeometry::Polyline(_) => true,
+        SolvedCurveGeometry::Nurbs(n) => {
+            curve_direction(n, COINCIDENCE_TOLERANCE).joined().is_some()
         }
+        SolvedCurveGeometry::Transformed(_)
+        | SolvedCurveGeometry::Composite { .. }
+        | SolvedCurveGeometry::Unknown { .. } => false,
+    }
 }
 
 pub(crate) fn point(e: &mut impl StepEmit, p: Point3) -> Ref {
@@ -262,9 +287,12 @@ pub(crate) fn point2(e: &mut impl StepEmit, p: Point2) -> Ref {
     e.coordinates(false, &[p.u, p.v])
 }
 
+fn unit_direction_2d(v: Point2) -> Option<Vector3> {
+    cadmpeg_ir::scalar::FiniteVector3::new(Vector3::new(v.u, v.v, 0.0))?.unit_nonzero()
+}
+
 fn direction2(e: &mut impl StepEmit, v: Point2) -> Option<Ref> {
-    let unit =
-        cadmpeg_ir::units::FiniteVector3::new(Vector3::new(v.u, v.v, 0.0))?.unit_nonzero()?;
+    let unit = unit_direction_2d(v)?;
     Some(e.coordinates(true, &[unit.x, unit.y]))
 }
 
@@ -290,6 +318,28 @@ fn axis2_placement_2d(e: &mut impl StepEmit, location: Point2, x_axis: Point2) -
         push_ref(out, location);
         out.push(',');
         push_ref(out, direction);
+    }))
+}
+
+fn emit_replica_2d(
+    e: &mut impl StepEmit,
+    basis: &PcurveGeometry,
+    transform: Transform2,
+) -> Option<Ref> {
+    let rows = transform.rows();
+    if !similarity_transform_2d(&transform)
+        || unit_direction_2d(Point2::new(rows[0][0], rows[1][0])).is_none()
+        || unit_direction_2d(Point2::new(rows[0][1], rows[1][1])).is_none()
+    {
+        return None;
+    }
+    let basis = pcurve(e, basis)?;
+    let operator = transformation_operator_2d(e, transform)?;
+    Some(e.emit_entity("CURVE_REPLICA", |out| {
+        out.push_str("'',");
+        push_ref(out, basis);
+        out.push(',');
+        push_ref(out, operator);
     }))
 }
 
@@ -320,6 +370,28 @@ fn transformation_operator_2d(e: &mut impl StepEmit, transform: Transform2) -> O
 
 fn is_step_frame(x: &FinitePoint2, y: &FinitePoint2) -> bool {
     Transform2::affine([[x.u, y.u, 0.0], [x.v, y.v, 0.0]]).is_some_and(Transform2::is_proper_rigid)
+}
+
+/// Emit a `TRIMMED_CURVE` whose trims are typed `PARAMETER_VALUE` selects.
+pub(crate) fn trimmed_parameter_curve(
+    e: &mut impl StepEmit,
+    basis: Ref,
+    start: f64,
+    end: f64,
+    same_sense: bool,
+) -> Ref {
+    let sense = if same_sense { ".T." } else { ".F." };
+    e.emit_entity("TRIMMED_CURVE", |out| {
+        out.push_str("'',");
+        push_ref(out, basis);
+        out.push_str(",(PARAMETER_VALUE(");
+        Emitter::push_real(out, start);
+        out.push_str(")),(PARAMETER_VALUE(");
+        Emitter::push_real(out, end);
+        out.push_str(")),");
+        out.push_str(sense);
+        out.push_str(",.PARAMETER.");
+    })
 }
 
 pub(crate) fn pcurve(e: &mut impl StepEmit, geometry: &PcurveGeometry) -> Option<Ref> {
@@ -439,17 +511,7 @@ pub(crate) fn pcurve(e: &mut impl StepEmit, geometry: &PcurveGeometry) -> Option
             if let Some(placed) = placement::placed_pcurve(*transform, placed.basis()) {
                 return pcurve(e, &placed);
             }
-            if !similarity_transform_2d(transform) {
-                return None;
-            }
-            let basis = pcurve(e, placed.basis())?;
-            let operator = transformation_operator_2d(e, *transform)?;
-            e.emit_entity("CURVE_REPLICA", |out| {
-                out.push_str("'',");
-                push_ref(out, basis);
-                out.push(',');
-                push_ref(out, operator);
-            })
+            emit_replica_2d(e, placed.basis(), *transform)?
         }
         PcurveGeometry::Trimmed(trimmed_pcurve) => {
             let basis = trimmed_pcurve.basis();
@@ -461,18 +523,7 @@ pub(crate) fn pcurve(e: &mut impl StepEmit, geometry: &PcurveGeometry) -> Option
             let [start, end] = trims;
             let same_sense = trimmed_pcurve.same_sense() != reversed;
             let basis = pcurve(e, basis)?;
-            let sense = if same_sense { ".T." } else { ".F." };
-            e.emit_entity("TRIMMED_CURVE", |out| {
-                out.push_str("'',");
-                push_ref(out, basis);
-                out.push_str(",(");
-                Emitter::push_real(out, start);
-                out.push_str("),(");
-                Emitter::push_real(out, end);
-                out.push_str("),");
-                out.push_str(sense);
-                out.push_str(",.PARAMETER.");
-            })
+            trimmed_parameter_curve(e, basis, start, end, same_sense)
         }
         PcurveGeometry::Offset(offset_pcurve) => {
             let distance = offset_pcurve.distance().get();
@@ -488,7 +539,7 @@ pub(crate) fn pcurve(e: &mut impl StepEmit, geometry: &PcurveGeometry) -> Option
                 push_ref(out, basis);
                 out.push(',');
                 Emitter::push_real(out, distance);
-                out.push_str(",.F.");
+                out.push_str(",.U.");
             })
         }
         PcurveGeometry::Harmonic(_)
@@ -586,14 +637,7 @@ pub(crate) fn pcurve_in_chart(
     if let Some(placed) = placement::placed_pcurve(map, geometry) {
         return pcurve(e, &placed);
     }
-    let basis = pcurve(e, geometry)?;
-    let operator = transformation_operator_2d(e, map)?;
-    Some(e.emit_entity("CURVE_REPLICA", |out| {
-        out.push_str("'',");
-        push_ref(out, basis);
-        out.push(',');
-        push_ref(out, operator);
-    }))
+    emit_replica_2d(e, geometry, map)
 }
 
 pub(crate) fn direction(e: &mut impl StepEmit, v: DirectionAboveEpsilon) -> Ref {
@@ -665,6 +709,9 @@ pub(crate) fn transformation_operator(e: &mut impl StepEmit, transform: Transfor
 pub(crate) fn surface(e: &mut impl StepEmit, g: &SolvedSurfaceGeometry) -> Option<Ref> {
     if let Some(flattened) = g.flattened() {
         return basis_surface(e, &flattened);
+    }
+    if !e.supports_operator_3d() || !g.placements().all(states_similarity) {
+        return None;
     }
     let reference = basis_surface(e, g.unplaced())?;
     emit_replicas(e, reference, g.placements(), "SURFACE_REPLICA")
@@ -819,6 +866,9 @@ fn zero_angle_cone(e: &mut impl StepEmit, cone: &ConeSurface) -> Ref {
 pub(crate) fn curve(e: &mut impl StepEmit, g: &SolvedCurveGeometry) -> Option<Ref> {
     if let Some(flattened) = g.flattened() {
         return basis_curve(e, &flattened);
+    }
+    if !e.supports_operator_3d() || !g.placements().all(states_similarity) {
+        return None;
     }
     let reference = basis_curve(e, g.unplaced())?;
     emit_replicas(e, reference, g.placements(), "CURVE_REPLICA")
@@ -1097,6 +1147,8 @@ mod elliptical_cone_tests;
 #[cfg(test)]
 mod joined_spline_tests;
 mod parabola;
+#[cfg(test)]
+mod pcurve_record_tests;
 #[cfg(test)]
 mod replica_tests;
 #[cfg(test)]

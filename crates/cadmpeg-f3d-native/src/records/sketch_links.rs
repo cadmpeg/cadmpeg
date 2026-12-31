@@ -2,7 +2,7 @@
 //! Links from a design record to a sketch curve, and the persistent design-link table.
 
 use cadmpeg_ir::attributes::AttributeTarget;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
 cadmpeg_core::named_optional_field!(deserialize_sense, SketchLinkSense, "sense");
@@ -127,31 +127,28 @@ pub fn current_persistent_design_links(
     current
 }
 
-#[derive(Serialize, Deserialize)]
-struct PersistentDesignLinkWire {
-    /// Globally unique deterministic identifier for this native record.
-    id: String,
-    /// Solved B-rep entity this persistent Fusion design id is attached to.
-    target: AttributeTarget,
-    /// Fusion persistent design-entity id string, stable across regeneration.
-    design_id: String,
-    /// Design-stream reference paired with this persistent identifier.
-    design_reference: i64,
-    /// Position of this id in the entity's persistent-id history, in assignment order.
-    ordinal: u32,
+crate::wire_forms::wire_forms! {
+    #[derive(Deserialize)]
+    struct PersistentDesignLinkWire;
+    #[derive(Serialize)]
+    struct PersistentDesignLinkWireRef<'a>;
+    {
+        /// Globally unique deterministic identifier for this native record.
+        id: String => &'a str,
+        /// Solved B-rep entity this persistent Fusion design id is attached to.
+        target: AttributeTarget => &'a AttributeTarget,
+        /// Fusion persistent design-entity id string, stable across regeneration.
+        design_id: String => &'a str,
+        /// Design-stream reference paired with this persistent identifier.
+        design_reference: i64,
+        /// Position of this id in the entity's persistent-id history, in assignment order.
+        ordinal: u32,
+    }
 }
 
 impl Serialize for PersistentDesignLink {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct WireRef<'a> {
-            id: &'a str,
-            target: &'a AttributeTarget,
-            design_id: &'a str,
-            design_reference: i64,
-            ordinal: u32,
-        }
-        WireRef {
+        PersistentDesignLinkWireRef {
             id: &self.id,
             target: &self.target,
             design_id: self.design_id.as_str(),
@@ -173,19 +170,6 @@ impl TryFrom<PersistentDesignLinkWire> for PersistentDesignLink {
             design_reference: wire.design_reference,
             ordinal: wire.ordinal,
         })
-    }
-}
-
-#[cfg(test)]
-impl From<PersistentDesignLink> for PersistentDesignLinkWire {
-    fn from(record: PersistentDesignLink) -> Self {
-        Self {
-            id: record.id,
-            target: record.target,
-            design_id: record.design_id.into(),
-            design_reference: record.design_reference,
-            ordinal: record.ordinal,
-        }
     }
 }
 
@@ -231,12 +215,12 @@ pub fn discriminated_attributes(tags: &[PersistentSubentityTag]) -> HashSet<&str
         .collect()
 }
 
-fn deserialize_persistent_tag_token<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<cadmpeg_core::text::NonBlankString, D::Error> {
-    cadmpeg_core::text::NonBlankString::new(String::deserialize(deserializer)?)
-        .ok_or_else(|| serde::de::Error::custom("token must not be empty"))
-}
+cadmpeg_core::validated_field!(
+    deserialize_persistent_tag_token,
+    String => cadmpeg_core::text::NonBlankString,
+    cadmpeg_core::text::NonBlankString::new,
+    "token must not be empty"
+);
 
 const TAG_FAMILY: &str = "persistent-subentity-tag#";
 const PAST_TAG_FAMILY: &str = "past-subentity-tag#";

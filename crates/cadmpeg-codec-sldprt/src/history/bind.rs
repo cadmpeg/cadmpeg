@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketch binding for history nodes.
 
-use crate::design_read::nodes::{Node, Role};
+use crate::design_read::nodes::{Node, Profile, Role};
 use crate::records::FeatureHistory;
 use crate::sole::sole;
 use cadmpeg_core::text::NamedCount;
 
-pub(crate) fn bind_unique_sketch_feature(
+/// Bind each sketch feature to the one sketch of its name, and a feature without a sketch of its
+/// own to the feature whose sketch it reuses. `reused` gives the name of that feature where the
+/// object of the reuse names it. Else the name and the record of the reuse show it.
+pub(crate) fn bind_unique_sketch_feature<'a>(
     nodes: &mut [Node],
     sketches: &[crate::design_read::sketches::Sketch],
     histories: &[FeatureHistory],
+    reused: impl Fn(&str) -> Option<&'a str>,
 ) {
     let native_features = crate::records::HistoryFeatures::new(histories);
     let sketch_nodes = nodes
@@ -58,19 +62,18 @@ pub(crate) fn bind_unique_sketch_feature(
         if !nodes[index].is_unbound_sketch() && !profileless(&nodes[index]) {
             continue;
         }
-        let Some(base_name) = nodes[index]
-            .name
-            .as_deref()
-            .and_then(sketch_alias_base_name)
-        else {
+        let name = nodes[index].name.as_deref();
+        let stated = name.and_then(&reused);
+        let Some(base_name) = stated.or_else(|| name.and_then(sketch_alias_base_name)) else {
             continue;
         };
         let alias = native_features.get(nodes[index].native_ref.as_str());
         let Some(base) = sole(sketch_nodes.iter().copied().filter(|&base| {
             nodes[base].name.as_deref() == Some(base_name)
-                && alias
-                    .zip(native_features.get(nodes[base].native_ref.as_str()))
-                    .is_some_and(|(alias, base)| repeats_sketch_record(alias, base))
+                && (stated.is_some()
+                    || alias
+                        .zip(native_features.get(nodes[base].native_ref.as_str()))
+                        .is_some_and(|(alias, base)| repeats_sketch_record(alias, base)))
         })) else {
             continue;
         };
@@ -103,8 +106,28 @@ pub(crate) fn sketch_alias_base_name(name: &str) -> Option<&str> {
         .then_some(base)
 }
 
+/// The records of the features that list the record `child` among their children.
+fn parents<'a>(child: &'a str, histories: &'a [FeatureHistory]) -> impl Iterator<Item = &'a str> {
+    let features = histories.iter().flat_map(|history| &history.features);
+    let mut own = features.clone();
+    let source = own.find(|feature| feature.id == child);
+    let source = source.and_then(crate::records::Feature::source_value);
+    let holding = features.filter(move |feature| {
+        let mut children = feature.dissectable_children().into_iter().flatten();
+        source.is_some_and(|source| {
+            children.any(|child| child.parse().is_ok_and(|child: u32| source == child))
+        })
+    });
+    holding.map(|feature| feature.id.as_str())
+}
+
+/// One note naming the sketch features that take every contour of the sketch that they reuse.
+/// `chosen` says whether the walk read the contours that the sketch feature of a name takes; an
+/// extrude or a revolve of such a feature takes those.
 pub(crate) fn reused_contours_note(
     nodes: &[Node],
+    histories: &[FeatureHistory],
+    chosen: impl Fn(&str) -> bool,
     sketches: &[crate::design_read::sketches::Sketch],
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
     let reused = nodes
@@ -114,6 +137,26 @@ pub(crate) fn reused_contours_note(
             matches!(&node.role, Role::Sketch(Some(id)) if sketches
                 .iter()
                 .any(|sketch| &sketch.id == id && sketch.profiles.is_empty()))
+        })
+        .filter(|node| {
+            let taken = |profile: &Profile| *profile == Profile::Record(node.native_ref.clone());
+            let applied = nodes.iter().any(|user| {
+                matches!(&user.role, Role::Extrude(profile) | Role::Revolve(profile)
+                    if taken(profile))
+            });
+            let swept = nodes
+                .iter()
+                .any(|user| matches!(&user.role, Role::Sweep { profile, .. } if taken(profile)));
+            // A loft or another feature lists its profile among its children only.
+            let elsewhere = parents(&node.native_ref, histories).any(|parent| {
+                let mut nodes = nodes.iter();
+                let parent = nodes.find(|node| node.native_ref == parent);
+                parent.is_some_and(|parent| {
+                    !matches!(parent.role, Role::Extrude(_) | Role::Revolve(_))
+                })
+            });
+            let reads = applied && node.name.as_deref().is_some_and(&chosen);
+            !reads || swept || elsewhere
         })
         .map(|node| node.id.as_str());
     let reused = NamedCount::of(reused);

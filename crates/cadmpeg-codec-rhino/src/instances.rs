@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rhino instance-definition and instance-reference records.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::loss::{Diagnostics, RhinoDiagnostic, RhinoLossCode};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
@@ -11,8 +13,8 @@ use cadmpeg_ir::transform::Transform;
 use serde::{ser::SerializeStruct, Serialize};
 
 use crate::chunks::{
-    checked_count_bytes, chunk_at, kept, warn_direct_checksum, ArchiveVersion, BoundedReader,
-    FramingError,
+    chunk_at, kept, long_chunk_at, open_versioned_anonymous, require_long, warn_checksum,
+    ArchiveVersion, BoundedReader, FramingError,
 };
 use crate::class_wrapper::{
     parse_class_wrapper_with_userdata, userdata_records, ClassUserdata, UserdataDescriptor,
@@ -312,15 +314,7 @@ fn v6_definition_kind(value: u32) -> DefinitionKind {
 }
 
 fn members(reader: &mut BoundedReader<'_>) -> Result<Vec<Uuid>, FramingError> {
-    let count = reader.i32()?;
-    let bytes = checked_count_bytes(
-        count,
-        16,
-        reader.remaining(),
-        MAX_MEMBERS,
-        reader.position(),
-    )?;
-    let count = bytes / 16;
+    let count = reader.checked_count(16, MAX_MEMBERS)?;
     let mut values = Vec::new();
     for _ in 0..count {
         values.push(uuid(reader)?);
@@ -336,19 +330,17 @@ fn anonymous_versioned<'a>(
     verify_container_crc: bool,
     warnings: &mut Diagnostics,
 ) -> Result<(crate::chunks::Chunk, BoundedReader<'a>, (i32, i32)), FramingError> {
-    let chunk = chunk_at(data, reader.position(), reader.end(), archive, false)?;
-    if chunk.typecode != ANONYMOUS || chunk.short() {
-        return Err(FramingError::structural(
-            reader.position(),
-            format!("{label} is not anonymous"),
-        ));
-    }
+    let (chunk, payload, version) = crate::chunks::open_versioned_anonymous(
+        data,
+        reader.position(),
+        reader.end(),
+        archive,
+        format!("{label} is not anonymous"),
+    )?;
     if verify_container_crc {
-        crate::chunks::warn_checksum(data, &chunk, label, warnings)?;
+        crate::chunks::warn_checksum(data, &chunk, &[], label, warnings)?;
     }
-    let mut payload = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
-    let version = (payload.i32()?, payload.i32()?);
-    reader.skip(chunk.next_offset() - reader.position())?;
+    reader.advance_past(&chunk)?;
     Ok((chunk, payload, version))
 }
 
@@ -379,11 +371,12 @@ fn unit_detail<'a>(
 ) -> Result<UnitDetail, FramingError> {
     let (_chunk, mut payload) = anonymous(data, reader, archive, "unit detail", warnings)?;
     let unit = payload.u32()?;
+    let meters_offset = payload.position();
     let meters_per_unit = payload.f64()?;
     let custom_name = utf16_retained(ctx, &mut payload, "Rhino instance unit name")?;
     payload.skip_remaining()?;
     UnitDetail::new(unit, meters_per_unit, custom_name)
-        .map_err(|message| FramingError::structural(payload.position(), message))
+        .map_err(|message| FramingError::structural(meters_offset, message))
 }
 
 fn model_component(
@@ -393,14 +386,15 @@ fn model_component(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<(Option<i32>, Uuid, String), FramingError> {
-    let chunk = chunk_at(data, reader.position(), reader.end(), archive, false)?;
-    if chunk.typecode != MODEL_ATTRIBUTES || chunk.short() {
-        return Err(FramingError::structural(
-            reader.position(),
-            "missing model-component attributes",
-        ));
-    }
-    crate::chunks::warn_checksum(data, &chunk, "model-component attributes", warnings)?;
+    let chunk = long_chunk_at(
+        data,
+        reader.position(),
+        reader.end(),
+        archive,
+        MODEL_ATTRIBUTES,
+        "missing model-component attributes",
+    )?;
+    crate::chunks::warn_checksum(data, &chunk, &[], "model-component attributes", warnings)?;
     let mut payload = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
     let major = payload.i32()?;
     let minor = payload.i32()?;
@@ -462,7 +456,7 @@ fn model_component(
         }
     };
     payload.skip_remaining()?;
-    reader.skip(chunk.next_offset() - reader.position())?;
+    reader.advance_past(&chunk)?;
     Ok((index, id, name))
 }
 
@@ -483,16 +477,13 @@ pub(crate) fn file_reference<'a>(
     }
     let full_path = utf16_retained(ctx, &mut payload, "Rhino file reference full path")?;
     let relative_path = utf16_retained(ctx, &mut payload, "Rhino file reference relative path")?;
-    let hash = chunk_at(data, payload.position(), payload.end(), archive, false)?;
-    if hash.typecode != ANONYMOUS || hash.short() {
-        return Err(FramingError::structural(
-            payload.position(),
-            "missing content-hash chunk",
-        ));
-    }
-    let mut hash_payload = BoundedReader::new(data, hash.body().start, hash.body().end)?;
-    let hash_major = hash_payload.i32()?;
-    let hash_minor = hash_payload.i32()?;
+    let (hash, mut hash_payload, (hash_major, hash_minor)) = open_versioned_anonymous(
+        data,
+        payload.position(),
+        payload.end(),
+        archive,
+        "missing content-hash chunk",
+    )?;
     if hash_major != 1 || hash_minor < 0 {
         return Err(FramingError::unsupported(
             hash_payload.position(),
@@ -504,26 +495,23 @@ pub(crate) fn file_reference<'a>(
     let content_time = hash_payload.u64()?;
     let mut read_sha1 =
         |payload: &mut BoundedReader<'a>| -> Result<([u8; 20], Range<usize>), FramingError> {
-            let digest = chunk_at(data, payload.position(), payload.end(), archive, false)?;
-            if digest.typecode != ANONYMOUS || digest.short() {
-                return Err(FramingError::structural(
-                    payload.position(),
-                    "missing SHA-1 chunk",
-                ));
-            }
-            crate::chunks::warn_checksum(data, &digest, "SHA-1 hash", warnings)?;
-            let mut bytes = BoundedReader::new(data, digest.body().start, digest.body().end)?;
-            let digest_major = bytes.i32()?;
-            let digest_minor = bytes.i32()?;
+            let (digest, mut bytes, (digest_major, digest_minor)) = open_versioned_anonymous(
+                data,
+                payload.position(),
+                payload.end(),
+                archive,
+                "missing SHA-1 chunk",
+            )?;
+            crate::chunks::warn_checksum(data, &digest, &[], "SHA-1 hash", warnings)?;
             if digest_major != 1 || digest_minor < 0 {
                 return Err(FramingError::unsupported(
-                    bytes.position(),
+                    digest.body().start,
                     "unsupported SHA-1 version",
                 ));
             }
             let value = bytes.array()?;
             bytes.skip_remaining()?;
-            payload.skip(digest.next_offset() - payload.position())?;
+            payload.advance_past(&digest)?;
             Ok((value, digest.range()))
         };
     let (name_sha1, name_range) = read_sha1(&mut hash_payload)?;
@@ -536,14 +524,14 @@ pub(crate) fn file_reference<'a>(
         content_sha1,
     };
     hash_payload.skip_remaining()?;
-    warn_direct_checksum(
+    warn_checksum(
         data,
         &hash,
         &[name_range, content_range],
         "content hash",
         warnings,
     )?;
-    payload.skip(hash.next_offset() - payload.position())?;
+    payload.advance_past(&hash)?;
     let path_status = payload.u32()?;
     let embedded_file_id = if version.1 >= 1 {
         Some(uuid(&mut payload)?)
@@ -551,7 +539,7 @@ pub(crate) fn file_reference<'a>(
         None
     };
     payload.skip_remaining()?;
-    warn_direct_checksum(
+    warn_checksum(
         data,
         &chunk,
         std::slice::from_ref(&hash.range()),
@@ -574,26 +562,13 @@ fn skip_object_array(
     archive: ArchiveVersion,
     ranges: &mut Vec<Range<usize>>,
 ) -> Result<(), FramingError> {
-    let count = reader.i32()?;
-    let count = usize::try_from(count)
-        .map_err(|_| FramingError::structural(reader.position(), "negative object count"))?;
-    if count > MAX_MEMBERS {
-        return Err(FramingError::unsupported(
-            reader.position(),
-            "object array exceeds item limit",
-        ));
-    }
+    let count = reader.checked_count(1, MAX_MEMBERS)?;
 
     for _ in 0..count {
         let chunk = chunk_at(data, reader.position(), reader.end(), archive, false)?;
-        if chunk.short() {
-            return Err(FramingError::structural(
-                reader.position(),
-                "object array item is short-framed",
-            ));
-        }
+        require_long(&chunk, chunk.typecode)?;
         ranges.push(chunk.range());
-        reader.skip(chunk.next_offset() - reader.position())?;
+        reader.advance_past(&chunk)?;
     }
     Ok(())
 }
@@ -640,19 +615,13 @@ fn reference_settings<'a>(
                 archive,
                 false,
             )?;
-            if parent.short() {
-                return Err(FramingError::structural(
-                    implementation_payload.position(),
-                    "reference parent layer is short-framed",
-                ));
-            }
+            require_long(&parent, parent.typecode)?;
 
             children.push(parent.range());
-            implementation_payload
-                .skip(parent.next_offset() - implementation_payload.position())?;
+            implementation_payload.advance_past(&parent)?;
         }
         implementation_payload.skip_remaining()?;
-        warn_direct_checksum(
+        warn_checksum(
             data,
             &implementation,
             &children,
@@ -662,7 +631,7 @@ fn reference_settings<'a>(
         implementation_range = Some(implementation.range());
     }
     payload.skip_remaining()?;
-    warn_direct_checksum(
+    warn_checksum(
         data,
         &chunk,
         implementation_range.as_slice(),
@@ -839,7 +808,7 @@ fn parse_v6(
             linked_children.push(range);
         }
         linked.skip_remaining()?;
-        warn_direct_checksum(
+        warn_checksum(
             data,
             &linked_chunk,
             &linked_children,
@@ -853,7 +822,7 @@ fn parse_v6(
         None
     };
     reader.skip_remaining()?;
-    warn_direct_checksum(
+    warn_checksum(
         data,
         &outer_chunk,
         &outer_children,
@@ -877,27 +846,12 @@ fn parse_v6(
     })
 }
 
-fn skip_definition_child(
-    data: &[u8],
-    reader: &mut BoundedReader<'_>,
-    archive: ArchiveVersion,
-    typecode: u32,
-) -> Result<(), FramingError> {
-    let child = chunk_at(data, reader.position(), reader.end(), archive, false)?;
-    if child.typecode != typecode || child.short() {
-        return Err(FramingError::structural(
-            reader.position(),
-            "unexpected definition metadata child",
-        ));
-    }
-    reader.skip(child.next_offset() - reader.position())
-}
-
 fn extract_member_ids(
     data: &[u8],
     range: Range<usize>,
     archive: ArchiveVersion,
     v5_layout: bool,
+    warnings: &mut Diagnostics,
 ) -> Result<Vec<Uuid>, FramingError> {
     let mut outer = BoundedReader::new(data, range.start, range.end)?;
     if v5_layout {
@@ -917,7 +871,7 @@ fn extract_member_ids(
         archive,
         "instance definition",
         false,
-        &mut Diagnostics::new(),
+        warnings,
     )?;
     if version.0 != 1 || version.1 < 0 {
         return Err(FramingError::unsupported(
@@ -926,9 +880,19 @@ fn extract_member_ids(
         ));
     }
     outer.skip_remaining()?;
-    skip_definition_child(data, &mut reader, archive, MODEL_ATTRIBUTES)?;
+    crate::chunks::skip_next_chunk(
+        &mut reader,
+        archive,
+        Some(MODEL_ATTRIBUTES),
+        "unexpected definition metadata child",
+    )?;
     reader.skip(4)?;
-    skip_definition_child(data, &mut reader, archive, ANONYMOUS)?;
+    crate::chunks::skip_next_chunk(
+        &mut reader,
+        archive,
+        Some(ANONYMOUS),
+        "unexpected definition metadata child",
+    )?;
     for _ in 0..3 {
         let count = usize::try_from(reader.u32()?).map_err(|_| FramingError::Overflow {
             offset: reader.position(),
@@ -995,6 +959,15 @@ fn apply_idef_alternative_path(
     }
 
     let mut degraded = false;
+    if let Some(note) = crate::class_wrapper::repeated_userdata(
+        userdata,
+        IDEF_ALTERNATIVE_PATH_USERDATA,
+        UserdataSource::StatedOrNone(OPENNURBS5_APPLICATION),
+        format_args!("instance definition {}", definition.id),
+        "first serialized record wins",
+    ) {
+        warnings.push_coded(RhinoLossCode::DuplicateRecordResolved, note.message);
+    }
     for item in userdata_records(
         userdata,
         IDEF_ALTERNATIVE_PATH_USERDATA,
@@ -1130,10 +1103,14 @@ pub(crate) fn parse_definitions(
                 Ok((definition, userdata_degraded))
             });
             if definition.is_err() {
-                match extract_member_ids(data, class_data_range, archive, v5_layout) {
-                    Ok(member_ids) => result.scan.member_object_ids.extend(member_ids),
-                    Err(error @ FramingError::Resource(_)) => return Err(error),
-                    Err(_) => {}
+                if let Ok(member_ids) = crate::loss::admit_non_resource(extract_member_ids(
+                    data,
+                    class_data_range,
+                    archive,
+                    v5_layout,
+                    &mut warnings,
+                ))? {
+                    result.scan.member_object_ids.extend(member_ids);
                 }
             }
             definition
@@ -1317,7 +1294,7 @@ pub(crate) fn parse_reference(
 
 pub(crate) fn scale_translation(transform: Transform, scale: MillimeterScale) -> Option<Transform> {
     let rows = transform.affine_rows();
-    let translation = cadmpeg_ir::units::FiniteVector3::from_components(
+    let translation = cadmpeg_ir::scalar::FiniteVector3::from_components(
         crate::settings::scaled_coordinate(rows[0][3], scale).ok()?,
         crate::settings::scaled_coordinate(rows[1][3], scale).ok()?,
         crate::settings::scaled_coordinate(rows[2][3], scale).ok()?,

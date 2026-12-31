@@ -1,0 +1,152 @@
+#usda 1.0
+(
+    """
+    Source identity, user attributes, and attached source data.
+    Provisional: CadmpegSourceIdAPI retires when OpenUSD adopts a source
+    identifier form.
+
+    SPDX-License-Identifier: Apache-2.0
+    """
+    subLayers = [
+        @usd/schema.usda@
+    ]
+)
+
+over "GLOBAL" (
+    customData = {
+        string libraryName = "cadmpegSource"
+        string libraryPath = "."
+        bool skipCodeGeneration = true
+    }
+)
+{
+}
+
+class "CadmpegSourceIdAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+        string className = "SourceIdAPI"
+        token apiSchemaType = "multipleApply"
+        token propertyNamespacePrefix = "cadmpeg:sourceId"
+    }
+    doc = """
+    One identifier of a prim in one external system. The instance name
+    labels the system. The value is verbatim. An application does not use
+    it as a prim name or as a display name.
+    """
+)
+{
+    uniform string system (
+        doc = """
+        Name or URI of the system that issued the identifier.
+        """
+    )
+
+    uniform string value (
+        doc = """
+        Identifier, exactly as the system states it.
+        """
+    )
+
+    uniform string version (
+        doc = """
+        Version or revision that the identifier selects.
+        """
+    )
+
+    uniform token scope (
+        allowedTokens = [
+            "definition", "occurrence"
+        ]
+        doc = """
+        Whether the identifier names the shared definition or this
+        occurrence of it.
+        """
+    )
+
+    uniform string[] fieldNames (
+        doc = """
+        Names of the fields of a compound identifier.
+        """
+    )
+
+    uniform string[] fieldValues (
+        doc = """
+        Values of the fields, parallel to fieldNames.
+        """
+    )
+}
+
+class "CadmpegAttributeAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+        string className = "AttributeAPI"
+        token apiSchemaType = "multipleApply"
+        token propertyNamespacePrefix = "cadmpeg:attribute"
+    }
+    doc = """
+    One user or source attribute of a prim. The instance name is a valid
+    identifier made from the attribute name. The value is an additional
+    property, cadmpeg:attribute:<instance>:value, with the Sdf type of the
+    source value.
+    """
+)
+{
+    uniform string name (
+        doc = """
+        Attribute name, exactly as the source states it.
+        """
+    )
+
+    uniform string group (
+        doc = """
+        Name of the group or property set that holds the attribute.
+        """
+    )
+
+    uniform string unit (
+        doc = """
+        Unit that the source displays. The value itself is in layer
+        units.
+        """
+    )
+}
+
+class "CadmpegSourceAssetAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+        string className = "SourceAssetAPI"
+        token apiSchemaType = "multipleApply"
+        token propertyNamespacePrefix = "cadmpeg:sourceAsset"
+    }
+    doc = """
+    One source file or byte stream that belongs to a prim and has no form
+    in these schemas. The bytes stay in their own asset. A layer never
+    holds them.
+    """
+)
+{
+    uniform asset file (
+        doc = """
+        The asset.
+        """
+    )
+
+    uniform string mediaType (
+        doc = """
+        Media type of the asset.
+        """
+    )
+
+    uniform string digest (
+        doc = """
+        Digest of the bytes, as algorithm:hex.
+        """
+    )
+
+    uniform string role (
+        doc = """
+        Role that the source gives the data.
+        """
+    )
+}

@@ -6,6 +6,8 @@
 //! parameter records decode scalar bodies. Relation evaluation resolves
 //! assignments and recognizes exact cylindrical helix programs.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::num::NonZeroU32;
 
@@ -13,8 +15,8 @@ use cadmpeg_core::bytes::{find_from as find, find_in};
 use cadmpeg_core::decode::{bounded_len, index_from_u32};
 use cadmpeg_core::text::number_length;
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
-use cadmpeg_ir::math::planar::circle;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::numeric::planar::circle;
 
 use crate::axis::Sign;
 use crate::linear_system::{unique_solution, uniquely_solved_variables, LinearRow};
@@ -39,7 +41,7 @@ pub(crate) struct CurvePrototype {
     /// determines the interpretation.
     pub(crate) type_byte: u8,
     pub(crate) feature_id: Option<u32>,
-    directions: Option<[u8; 2]>,
+    pub(crate) directions: Option<[u8; 2]>,
     pub(crate) offset: usize,
 }
 
@@ -60,6 +62,7 @@ pub(crate) struct CurveExpressionRecord {
     pub(crate) unresolved_solve_control: bool,
     pub(crate) prohibited_constructs: Vec<String>,
     pub(crate) text_work_caps: BTreeMap<&'static str, usize>,
+    external_values: BTreeMap<String, CurveExpressionValue>,
     pub(crate) offset: usize,
     pub(crate) expression_offset: usize,
 }
@@ -69,7 +72,7 @@ pub(crate) struct CurveExpressionLocalSystem {
     pub(crate) dimensions: u32,
     pub(crate) count: u32,
     pub(crate) body: Vec<u8>,
-    pub(crate) explicit_slots: Option<cadmpeg_ir::units::FiniteVector<12>>,
+    pub(crate) explicit_slots: Option<cadmpeg_ir::scalar::FiniteVector<12>>,
     pub(crate) offset: usize,
 }
 
@@ -171,30 +174,23 @@ pub(crate) enum CurveExpressionSystemSymbolFamily {
 }
 
 impl CurveExpressionAssignment {
-    pub(crate) fn parameter_target(&self) -> Option<(&str, Option<&str>)> {
+    fn named_target(&self, include_symbols: bool) -> Option<(&str, Option<&str>)> {
         match &self.target {
             CurveExpressionTarget::Parameter {
                 name,
                 declared_unit,
             } => Some((name, declared_unit.as_deref())),
-            CurveExpressionTarget::ScopedSymbol { .. }
-            | CurveExpressionTarget::SystemSymbol { .. }
-            | CurveExpressionTarget::FunctionWrite { .. }
+            CurveExpressionTarget::ScopedSymbol { name }
+            | CurveExpressionTarget::SystemSymbol { name, .. } => {
+                include_symbols.then_some((name, None))
+            }
+            CurveExpressionTarget::FunctionWrite { .. }
             | CurveExpressionTarget::TableCell { .. } => None,
         }
     }
 
-    fn scalar_target(&self) -> Option<(&str, Option<&str>)> {
-        match &self.target {
-            CurveExpressionTarget::Parameter {
-                name,
-                declared_unit,
-            } => Some((name, declared_unit.as_deref())),
-            CurveExpressionTarget::ScopedSymbol { name } => Some((name, None)),
-            CurveExpressionTarget::SystemSymbol { name, .. } => Some((name, None)),
-            CurveExpressionTarget::FunctionWrite { .. } => None,
-            CurveExpressionTarget::TableCell { .. } => None,
-        }
+    pub(crate) fn parameter_target(&self) -> Option<(&str, Option<&str>)> {
+        self.named_target(false)
     }
 }
 
@@ -448,7 +444,7 @@ pub(crate) struct CurveParameterRecord {
     pub(crate) scalar_tokens: Vec<CurveParameterScalar>,
     pub(crate) references: Vec<CurveParameterReference>,
     pub(crate) opaque_spans: Vec<CurveParameterOpaqueSpan>,
-    pub(crate) reference_geometry: [u32; 2],
+    pub(crate) reference_geometry: [Option<u32>; 2],
     pub(crate) offset: usize,
     pub(crate) body_offset: usize,
     pub(crate) suffix_offset: usize,
@@ -624,7 +620,7 @@ pub(crate) struct Fc05Circle {
     pub(crate) curve_id: u32,
     pub(crate) center_row_frame: [f64; 2],
     pub(crate) radius_mm: f64,
-    pub(crate) sample_direction_row_frame: cadmpeg_ir::units::HypotDirection2,
+    pub(crate) sample_direction_row_frame: cadmpeg_ir::scalar::HypotDirection2,
     pub(crate) angle_parameter: Fc05AngleParameterRelation,
     pub(crate) cap_ordinate_row_frame: Option<f64>,
     pub(crate) point_count: usize,
@@ -687,34 +683,41 @@ pub(crate) fn prototypes(payload: &[u8]) -> Vec<CurvePrototype> {
     let mut start = 0;
     while let Some(relative) = find(payload, b"crv_array\0", start) {
         let section_start = relative;
-        start = relative + b"crv_array\0".len();
+        let Some(next_start) = relative.checked_add(b"crv_array\0".len()) else {
+            break;
+        };
+        start = next_start;
         let section_end = find(payload, b"crv_array\0", start).unwrap_or(payload.len());
         let Some(id_label) = find_in(payload, b"crv_id\0", start, section_end) else {
             continue;
         };
-        let id_start = id_label + b"crv_id\0".len();
-        let (id, id_end) = compact_int(payload, id_start);
-        if id_end == id_start {
+        let Some(id_start) = id_label.checked_add(b"crv_id\0".len()) else {
             continue;
-        }
+        };
+        let Some((id, id_end)) = compact_int(payload, id_start) else {
+            continue;
+        };
         let Some(type_label) = find_in(payload, b"type\0", id_end, section_end) else {
             continue;
         };
-        let Some(&type_byte) = payload.get(type_label + b"type\0".len()) else {
+        let Some(&type_byte) = type_label
+            .checked_add(b"type\0".len())
+            .and_then(|idx| payload.get(idx))
+        else {
             continue;
         };
         let feature_id = find_in(payload, b"feat_id\0", id_end, section_end).and_then(|label| {
-            let value_start = label + b"feat_id\0".len();
-            let (value, end) = compact_int(payload, value_start);
-            (end != value_start).then_some(value)
+            compact_int(payload, label.checked_add(b"feat_id\0".len())?).map(|(value, _)| value)
         });
         let directions =
             find_in(payload, b"crv_pnt_dir\0", id_end, section_end).and_then(|label| {
-                let value_start = label + b"crv_pnt_dir\0".len();
-                (payload.get(value_start) == Some(&psb::token::ARRAY_OPEN)).then_some(())?;
-                let (count, after_count) = compact_int(payload, value_start + 1);
+                let value_start = label.checked_add(b"crv_pnt_dir\0".len())?;
+                let (count, after_count) = psb::array_count_at(payload, value_start)?;
                 (count == 2).then_some(())?;
-                let directions = [*payload.get(after_count)?, *payload.get(after_count + 1)?];
+                let directions = [
+                    *payload.get(after_count)?,
+                    *payload.get(after_count.checked_add(1)?)?,
+                ];
                 directions
                     .iter()
                     .all(|direction| matches!(direction, 0x01 | 0xf6))
@@ -805,10 +808,12 @@ pub(crate) fn expression_records_with_model_name(
 
     let mut labels = Vec::new();
     for (label, backup) in [(PRIMARY, false), (BACKUP, true)] {
-        let mut start = 0;
+        let mut start = 0_usize;
         while let Some(offset) = find(payload, label, start) {
             labels.push((offset, label.len(), backup));
-            start = offset + label.len();
+            start = offset.checked_add(label.len()).ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("Creo expression label offset overflow")
+            })?;
         }
     }
     labels.sort_unstable_by_key(|left| left.0);
@@ -816,39 +821,51 @@ pub(crate) fn expression_records_with_model_name(
     let cache = scalar::ScalarCache::from_section(payload);
     let mut records = Vec::new();
     for (index, &(offset, label_len, backup)) in labels.iter().enumerate() {
-        let end = labels
-            .get(index + 1)
+        let end = index
+            .checked_add(1_usize)
+            .and_then(|next| labels.get(next))
             .map_or(payload.len(), |(next, _, _)| *next);
-        let Some(id_label) = find_in(payload, ID, offset + label_len, end) else {
+        let id_search = offset.checked_add(label_len).ok_or_else(|| {
+            cadmpeg_core::CodecError::malformed("Creo expression id search offset overflow")
+        })?;
+        let Some(id_label) = find_in(payload, ID, id_search, end) else {
             continue;
         };
-        let id_start = id_label + ID.len();
-        let (entity_id, after_id) = compact_int(payload, id_start);
-        if after_id == id_start {
+        let id_start = id_label.checked_add(ID.len()).ok_or_else(|| {
+            cadmpeg_core::CodecError::malformed("Creo expression id offset overflow")
+        })?;
+        let Some((entity_id, after_id)) = compact_int(payload, id_start) else {
             continue;
-        }
+        };
         let local_system =
             (|| -> Result<Option<CurveExpressionLocalSystem>, cadmpeg_core::CodecError> {
                 let Some(offset) = find_in(payload, LOCAL_SYSTEM, after_id, end) else {
                     return Ok(None);
                 };
-                let extents_start = offset + LOCAL_SYSTEM.len();
-                let (dimensions, dimensions_end) = compact_int(payload, extents_start);
-                let (count, body_start) = compact_int(payload, dimensions_end);
-                if dimensions_end <= extents_start
-                    || body_start <= dimensions_end
-                    || body_start > end
-                {
+                let extents_start = offset.checked_add(LOCAL_SYSTEM.len()).ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed(
+                        "Creo expression local system offset overflow",
+                    )
+                })?;
+                let extents = extents_start.checked_sub(1).and_then(|header_start| {
+                    let header =
+                        scalar::dimensioned_scalar_header(payload.get(header_start..end)?)?;
+                    let body_start = header_start.checked_add(header.values_start)?;
+                    Some((header.dimensions, header.count, body_start))
+                });
+                let Some((dimensions, count, body_start)) = extents else {
                     return Ok(None);
-                }
-                let body_end = cadmpeg_core::bytes::find_byte_in(
-                    payload,
-                    psb::token::NAMED_RECORD,
-                    body_start,
-                    end,
-                )
-                .unwrap_or(end);
-                let body = payload[body_start..body_end].to_vec();
+                };
+                let body_end =
+                    psb::next_named_record_header(payload, body_start, end).unwrap_or(end);
+                let body = payload
+                    .get(body_start..body_end)
+                    .ok_or_else(|| {
+                        cadmpeg_core::CodecError::malformed(
+                            "Creo expression local system bounds out of range",
+                        )
+                    })?
+                    .to_vec();
                 Ok(Some(CurveExpressionLocalSystem {
                     dimensions,
                     count,
@@ -862,26 +879,39 @@ pub(crate) fn expression_records_with_model_name(
         let Some(expression_offset) = find_in(payload, EXPRESSION, after_id, end) else {
             continue;
         };
-        let opener = expression_offset + EXPRESSION.len();
-        if payload.get(opener) != Some(&psb::token::ARRAY_OPEN) {
+        let opener = expression_offset
+            .checked_add(EXPRESSION.len())
+            .ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("Creo expression opener offset overflow")
+            })?;
+        let Some((count, mut cursor)) =
+            psb::array_count_at(payload, opener).filter(|&(_, next)| next <= end)
+        else {
             continue;
-        }
-        let (count, mut cursor) = compact_int(payload, opener + 1);
-        if cursor == opener + 1 || cursor > end {
-            continue;
-        }
+        };
         let mut lines = Vec::new();
         for _ in 0..count {
-            let Some(relative_end) = payload[cursor..end].iter().position(|byte| *byte == 0) else {
+            let Some(window) = payload.get(cursor..end) else {
                 lines.clear();
                 break;
             };
-            let line_end = cursor + relative_end;
+            let Some(relative_end) = window.iter().position(|byte| *byte == 0) else {
+                lines.clear();
+                break;
+            };
+            let line_end = cursor.checked_add(relative_end).ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("Creo expression line end overflow")
+            })?;
             lines.push(CurveExpressionLine {
-                text: String::from_utf8_lossy(&payload[cursor..line_end]).into_owned(),
+                text: String::from_utf8_lossy(payload.get(cursor..line_end).ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed("Creo expression line bounds out of range")
+                })?)
+                .into_owned(),
                 offset: cursor,
             });
-            cursor = line_end + 1;
+            cursor = line_end.checked_add(1_usize).ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("Creo expression cursor overflow")
+            })?;
         }
         if lines.len() == index_from_u32(count) {
             let prohibited_constructs = curve_equation_prohibited_constructs(&lines);
@@ -890,6 +920,7 @@ pub(crate) fn expression_records_with_model_name(
                 ctx,
                 &lines,
                 model_name,
+                None,
                 &ExternalRelationSymbols::default(),
             )?;
             if !prohibited_constructs.is_empty() || solve_program.unresolved_control {
@@ -916,6 +947,7 @@ pub(crate) fn expression_records_with_model_name(
                 unresolved_solve_control: solve_program.unresolved_control,
                 prohibited_constructs,
                 text_work_caps: evaluation.text_work_caps,
+                external_values: BTreeMap::new(),
                 offset,
                 expression_offset,
             });
@@ -928,11 +960,17 @@ pub(crate) fn reevaluate_expression_records(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     records: &mut [CurveExpressionRecord],
     model_name: Option<&str>,
+    model_type: Option<&str>,
     external_symbols: &ExternalRelationSymbols,
 ) -> Result<(), cadmpeg_core::CodecError> {
     for record in records {
-        let mut evaluation =
-            evaluate_expression_program_details(ctx, &record.lines, model_name, external_symbols)?;
+        let mut evaluation = evaluate_expression_program_details(
+            ctx,
+            &record.lines,
+            model_name,
+            model_type,
+            external_symbols,
+        )?;
         if !record.prohibited_constructs.is_empty() || record.unresolved_solve_control {
             for assignment in &mut evaluation.assignments {
                 assignment.value = None;
@@ -947,8 +985,21 @@ pub(crate) fn reevaluate_expression_records(
             &evaluation.solve_solutions,
             &evaluation.solve_work_caps,
         );
+        let mut external_values = BTreeMap::new();
+        for dependency in evaluation
+            .assignments
+            .iter()
+            .flat_map(|assignment| assignment.dependencies.iter())
+        {
+            let mut key = dependency.to_owned();
+            key.make_ascii_lowercase();
+            if let Some(Some(value)) = external_symbols.values.get(&key) {
+                external_values.insert(key, copy_expression_value(value));
+            }
+        }
         record.assignments = evaluation.assignments;
         record.text_work_caps = evaluation.text_work_caps;
+        record.external_values = external_values;
     }
     Ok(())
 }
@@ -1078,22 +1129,22 @@ fn relation_names(expression: &str) -> impl Iterator<Item = (std::ops::Range<usi
                 b'[' => Some(b']'),
                 _ => None,
             };
-            let rest = &bytes[cursor + 1..];
+            let rest = bytes.get(cursor.checked_add(1)?..)?;
             if let Some(close) = close {
                 cursor = match rest.iter().position(|byte| *byte == close) {
-                    Some(length) => cursor + length + 2,
-                    None if byte == b'[' => cursor + 1,
+                    Some(length) => cursor.checked_add(length)?.checked_add(2)?,
+                    None if byte == b'[' => cursor.checked_add(1)?,
                     None => bytes.len(),
                 };
             } else if let Some(length) = number_length(&bytes[cursor..]) {
-                cursor += length;
+                cursor = cursor.checked_add(length)?;
             } else if let Some(end) = expression_identifier_end(bytes, cursor) {
                 let name = cursor..end;
                 cursor = end;
                 let called = expression[end..].trim_ascii_start().starts_with('(');
                 return Some((name, called));
             } else {
-                cursor += 1;
+                cursor = cursor.checked_add(1)?;
             }
         }
         None
@@ -1123,37 +1174,45 @@ fn extend_expression_dependencies(dependencies: &mut Vec<String>, expression: &s
     }
 }
 
-fn split_expression_assignment(source: &str) -> Option<(&str, &str)> {
+fn scan_top_level(source: &str, mut on_byte: impl FnMut(&[u8], usize) -> bool) -> Option<bool> {
     let bytes = source.as_bytes();
     let mut nesting = 0usize;
     let mut delimiter = None;
-    let mut cursor = 0;
-    while cursor < bytes.len() {
+    for (cursor, &byte) in bytes.iter().enumerate() {
         if let Some(quote) = delimiter {
-            if bytes[cursor] == quote {
+            if byte == quote {
                 delimiter = None;
             }
-            cursor += 1;
             continue;
         }
-        match bytes[cursor] {
-            byte @ (b'\'' | b'"') => delimiter = Some(byte),
+        match byte {
+            b'\'' | b'"' => delimiter = Some(byte),
             b'(' => nesting = nesting.checked_add(1)?,
             b')' => nesting = nesting.checked_sub(1)?,
-            b'=' if nesting == 0
-                && !bytes
-                    .get(..cursor)
-                    .and_then(|prefix| prefix.last())
-                    .is_some_and(|byte| matches!(byte, b'=' | b'!' | b'~' | b'<' | b'>'))
-                && bytes.get(cursor + 1) != Some(&b'=') =>
-            {
-                return Some((source.get(..cursor)?, source.get(cursor + 1..)?));
-            }
+            _ if nesting == 0 && on_byte(bytes, cursor) => return Some(false),
             _ => {}
         }
-        cursor += 1;
     }
-    None
+    Some(delimiter.is_none() && nesting == 0)
+}
+
+fn split_expression_assignment(source: &str) -> Option<(&str, &str)> {
+    let mut found = None;
+    scan_top_level(source, |bytes, cursor| {
+        if bytes[cursor] == b'='
+            && !bytes
+                .get(..cursor)
+                .and_then(|prefix| prefix.last())
+                .is_some_and(|byte| matches!(byte, b'=' | b'!' | b'~' | b'<' | b'>'))
+            && cursor.checked_add(1).and_then(|next| bytes.get(next)) != Some(&b'=')
+        {
+            found = Some(cursor);
+            return true;
+        }
+        false
+    })?;
+    let cursor = found?;
+    Some((source.get(..cursor)?, source.get(cursor.checked_add(1)?..)?))
 }
 
 #[derive(Default)]
@@ -1332,7 +1391,8 @@ fn expression_assignment_target(source: &str) -> Option<CurveExpressionTarget> {
     }
     let (name, declared_unit) = if source.ends_with(']') {
         let unit_start = source.rfind('[')?;
-        let unit = source.get(unit_start + 1..source.len() - 1)?;
+        let unit_end = source.len().checked_sub(1)?;
+        let unit = source.get(unit_start.checked_add(1)?..unit_end)?;
         let unit = unit.trim();
         if unit.is_empty() {
             return None;
@@ -1379,7 +1439,8 @@ fn expression_target_function_call(source: &str) -> Option<(&str, Vec<&str>)> {
     if !valid_expression_identifier(name) {
         return None;
     }
-    let body = source.get(argument_start + 1..source.len() - 1)?;
+    let body_end = source.len().checked_sub(1)?;
+    let body = source.get(argument_start.checked_add(1)?..body_end)?;
     let arguments = if body.trim().is_empty() {
         Vec::new()
     } else {
@@ -1435,48 +1496,25 @@ fn expression_system_symbol_family(name: &str) -> Option<CurveExpressionSystemSy
 }
 
 fn split_assignment_target_arguments(source: &str) -> Option<Vec<&str>> {
+    let mut commas = Vec::new();
+    if !scan_top_level(source, |bytes, cursor| {
+        if bytes[cursor] == b',' {
+            commas.push(cursor);
+        }
+        false
+    })? {
+        return None;
+    }
     let mut arguments = Vec::new();
     let mut start = 0;
-    let mut nesting = 0usize;
-    let mut delimiter = None;
-    for (offset, byte) in source.bytes().enumerate() {
-        if let Some(quote) = delimiter {
-            if byte == quote {
-                delimiter = None;
-            }
-            continue;
+    for offset in commas.into_iter().chain(std::iter::once(source.len())) {
+        let argument = source.get(start..offset)?.trim();
+        if argument.is_empty() {
+            return None;
         }
-        match byte {
-            b'\'' | b'"' => delimiter = Some(byte),
-            b'(' => {
-                let next = nesting.checked_add(1)?;
-                nesting = next;
-            }
-            b')' => {
-                let next = nesting.checked_sub(1)?;
-                nesting = next;
-            }
-            b',' if nesting == 0 => {
-                let argument = source.get(start..offset)?;
-                let argument = argument.trim();
-                if argument.is_empty() {
-                    return None;
-                }
-                arguments.push(argument);
-                start = offset + 1;
-            }
-            _ => {}
-        }
+        arguments.push(argument);
+        start = offset.checked_add(1)?;
     }
-    if delimiter.is_some() || nesting != 0 {
-        return None;
-    }
-    let argument = source.get(start..)?;
-    let argument = argument.trim();
-    if argument.is_empty() {
-        return None;
-    }
-    arguments.push(argument);
     Some(arguments)
 }
 
@@ -1499,23 +1537,26 @@ fn expression_identifier_end(source: &[u8], start: usize) -> Option<usize> {
         .get(start)
         .is_some_and(|byte| *byte == b'_' || byte.is_ascii_alphabetic())
         .then_some(())?;
-    let mut cursor = start + 1;
+    let mut cursor = start.checked_add(1)?;
     while source
         .get(cursor)
         .is_some_and(|byte| *byte == b'_' || byte.is_ascii_alphabetic() || byte.is_ascii_digit())
     {
-        cursor += 1;
+        cursor = cursor.checked_add(1)?;
     }
     while source.get(cursor) == Some(&b':')
-        && source.get(cursor + 1).is_some_and(|byte| {
-            *byte == b'_' || byte.is_ascii_alphabetic() || byte.is_ascii_digit()
-        })
+        && cursor
+            .checked_add(1)
+            .and_then(|next| source.get(next))
+            .is_some_and(|byte| {
+                *byte == b'_' || byte.is_ascii_alphabetic() || byte.is_ascii_digit()
+            })
     {
-        cursor += 2;
+        cursor = cursor.checked_add(2)?;
         while source.get(cursor).is_some_and(|byte| {
             *byte == b'_' || byte.is_ascii_alphabetic() || byte.is_ascii_digit()
         }) {
-            cursor += 1;
+            cursor = cursor.checked_add(1)?;
         }
     }
     Some(cursor)
@@ -1665,6 +1706,7 @@ fn evaluate_expression_program_details(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     lines: &[CurveExpressionLine],
     model_name: Option<&str>,
+    model_type: Option<&str>,
     external_symbols: &ExternalRelationSymbols,
 ) -> Result<CurveExpressionEvaluation, cadmpeg_core::CodecError> {
     let solve_program = curve_expression_solve_program(lines);
@@ -1702,7 +1744,7 @@ fn evaluate_expression_program_details(
         existing_symbols.insert(name.to_owned());
     }
     for assignment in parsed_assignments.iter().flatten() {
-        if let Some((name, _)) = assignment.scalar_target() {
+        if let Some((name, _)) = assignment.named_target(true) {
             let mut key = name.to_owned();
             key.make_ascii_lowercase();
             existing_symbols.insert(key);
@@ -1719,6 +1761,7 @@ fn evaluate_expression_program_details(
     }
     let context = RelationEvaluationContext {
         model_name,
+        model_type,
         existing_symbols: Some(&existing_symbols),
     };
     let mut values = BTreeMap::new();
@@ -1767,7 +1810,7 @@ fn evaluate_expression_program_details(
                 }
                 for assignment in &mut assignments {
                     if assignment
-                        .scalar_target()
+                        .named_target(true)
                         .is_some_and(|(name, _)| name.eq_ignore_ascii_case(&key))
                     {
                         assignment.value = None;
@@ -1828,7 +1871,7 @@ fn evaluate_expression_program_details(
                     key.make_ascii_lowercase();
                     for assignment in &mut assignments {
                         if assignment
-                            .scalar_target()
+                            .named_target(true)
                             .is_some_and(|(name, _)| name.eq_ignore_ascii_case(&key))
                         {
                             assignment.value = Some(copy_expression_value(value));
@@ -1854,9 +1897,14 @@ fn evaluate_expression_program_details(
                     &mut text_capped,
                 )?;
                 if text_capped {
-                    *text_work_caps
+                    let count = text_work_caps
                         .entry("MAX_RELATION_EXPRESSION_TEXT_BYTES")
-                        .or_default() += 1;
+                        .or_default();
+                    *count = count.checked_add(1_usize).ok_or_else(|| {
+                        cadmpeg_core::CodecError::malformed(
+                            "Creo relation text work-cap counter overflow",
+                        )
+                    })?;
                 }
                 condition.and_then(|value| value.truth())
             } else {
@@ -1879,7 +1927,7 @@ fn evaluate_expression_program_details(
             continue;
         };
         assignment.activation = activity;
-        let Some((name, declared_unit)) = assignment.scalar_target() else {
+        let Some((name, declared_unit)) = assignment.named_target(true) else {
             assignments.push(assignment);
             continue;
         };
@@ -1907,9 +1955,14 @@ fn evaluate_expression_program_details(
                     None
                 };
                 if text_capped {
-                    *text_work_caps
+                    let count = text_work_caps
                         .entry("MAX_RELATION_EXPRESSION_TEXT_BYTES")
-                        .or_default() += 1;
+                        .or_default();
+                    *count = count.checked_add(1_usize).ok_or_else(|| {
+                        cadmpeg_core::CodecError::malformed(
+                            "Creo relation text work-cap counter overflow",
+                        )
+                    })?;
                 }
                 if let Some(text_len) = assignment
                     .value
@@ -1923,9 +1976,14 @@ fn evaluate_expression_program_details(
                         Some(kept) => kept_text_bytes = kept,
                         None => {
                             assignment.value = None;
-                            *text_work_caps
+                            let count = text_work_caps
                                 .entry("MAX_RELATION_PROGRAM_TEXT_BYTES")
-                                .or_default() += 1;
+                                .or_default();
+                            *count = count.checked_add(1_usize).ok_or_else(|| {
+                                cadmpeg_core::CodecError::malformed(
+                                    "Creo relation program text work-cap counter overflow",
+                                )
+                            })?;
                         }
                     }
                 }
@@ -1954,6 +2012,7 @@ fn evaluate_expression_program_details(
 #[derive(Clone, Copy, Default)]
 struct RelationEvaluationContext<'a> {
     model_name: Option<&'a str>,
+    model_type: Option<&'a str>,
     existing_symbols: Option<&'a BTreeSet<String>>,
 }
 
@@ -2041,19 +2100,21 @@ impl RelationDimension {
     }
 
     fn root(self, degree: i8) -> Option<Self> {
-        (degree > 0
-            && self.length % degree == 0
-            && self.mass % degree == 0
-            && self.time % degree == 0
-            && self.angle % degree == 0
-            && self.temperature % degree == 0)
-            .then_some(Self {
-                length: self.length / degree,
-                mass: self.mass / degree,
-                time: self.time / degree,
-                angle: self.angle / degree,
-                temperature: self.temperature / degree,
-            })
+        if degree <= 0 {
+            return None;
+        }
+        (self.length.checked_rem(degree) == Some(0)
+            && self.mass.checked_rem(degree) == Some(0)
+            && self.time.checked_rem(degree) == Some(0)
+            && self.angle.checked_rem(degree) == Some(0)
+            && self.temperature.checked_rem(degree) == Some(0))
+        .then_some(Self {
+            length: self.length.checked_div(degree)?,
+            mass: self.mass.checked_div(degree)?,
+            time: self.time.checked_div(degree)?,
+            angle: self.angle.checked_div(degree)?,
+            temperature: self.temperature.checked_div(degree)?,
+        })
     }
 }
 
@@ -2131,7 +2192,7 @@ impl RelationUnitParser<'_> {
                 Some(b'/') => true,
                 _ => return Some(unit),
             };
-            self.cursor += 1;
+            self.cursor = self.cursor.checked_add(1)?;
             unit = unit.combine(self.power()?, divide)?;
         }
     }
@@ -2142,21 +2203,25 @@ impl RelationUnitParser<'_> {
         if self.source.get(self.cursor) != Some(&b'^') {
             return Some(unit);
         }
-        self.cursor += 1;
+        self.cursor = self.cursor.checked_add(1)?;
         self.whitespace();
         let negative = self.source.get(self.cursor) == Some(&b'-');
         if negative || self.source.get(self.cursor) == Some(&b'+') {
-            self.cursor += 1;
+            self.cursor = self.cursor.checked_add(1)?;
         }
         let start = self.cursor;
         while self.source.get(self.cursor).is_some_and(u8::is_ascii_digit) {
-            self.cursor += 1;
+            self.cursor = self.cursor.checked_add(1)?;
         }
         let magnitude = std::str::from_utf8(self.source.get(start..self.cursor)?)
             .ok()?
             .parse::<i16>()
             .ok()?;
-        let exponent = if negative { -magnitude } else { magnitude };
+        let exponent = if negative {
+            magnitude.checked_neg()?
+        } else {
+            magnitude
+        };
         unit.power(i8::try_from(exponent).ok()?)
     }
 
@@ -2165,13 +2230,13 @@ impl RelationUnitParser<'_> {
         if self.source.get(self.cursor) == Some(&b'(') {
             (self.nesting < MAX_EXPRESSION_NESTING).then_some(())?;
             let _depth = self.admit(self.ctx.enter_nested("creo relation unit depth"))?;
-            self.cursor += 1;
-            self.nesting += 1;
+            self.cursor = self.cursor.checked_add(1)?;
+            self.nesting = self.nesting.checked_add(1)?;
             let unit = self.expression()?;
-            self.nesting -= 1;
+            self.nesting = self.nesting.checked_sub(1)?;
             self.whitespace();
             (self.source.get(self.cursor) == Some(&b')')).then_some(())?;
-            self.cursor += 1;
+            self.cursor = self.cursor.checked_add(1)?;
             return Some(unit);
         }
         let start = self.cursor;
@@ -2180,7 +2245,7 @@ impl RelationUnitParser<'_> {
             .get(self.cursor)
             .is_some_and(|byte| byte.is_ascii_alphabetic() || *byte == b'_')
         {
-            self.cursor += 1;
+            self.cursor = self.cursor.checked_add(1)?;
         }
         let symbol = std::str::from_utf8(self.source.get(start..self.cursor)?).ok()?;
         relation_unit_symbol(symbol)
@@ -2192,7 +2257,10 @@ impl RelationUnitParser<'_> {
             .get(self.cursor)
             .is_some_and(u8::is_ascii_whitespace)
         {
-            self.cursor += 1;
+            let Some(next) = self.cursor.checked_add(1) else {
+                break;
+            };
+            self.cursor = next;
         }
     }
 }
@@ -2872,14 +2940,14 @@ impl DimensionRational {
         let mut left = numerator.unsigned_abs();
         let mut right = denominator.unsigned_abs();
         while right != 0 {
-            let remainder = left % right;
+            let remainder = left.checked_rem(right)?;
             left = right;
             right = remainder;
         }
         let divisor = i64::try_from(left).ok()?;
         Some(Self {
-            numerator: numerator / divisor,
-            denominator: denominator / divisor,
+            numerator: numerator.checked_div(divisor)?,
+            denominator: denominator.checked_div(divisor)?,
         })
     }
 
@@ -3178,20 +3246,13 @@ impl DimensionProbeValue {
         self.with_constraint(current, dimension)
     }
 
-    fn merge_constraints(left: &Self, right: &Self) -> Vec<DimensionEquality> {
-        let mut constraints = Vec::new();
-        for constraint in left.constraints.iter().chain(&right.constraints) {
-            constraints.push(constraint.clone());
-        }
-        constraints
-    }
-
-    fn argument_constraints(arguments: &[Self]) -> Vec<DimensionEquality> {
-        let mut constraints = Vec::new();
-        for constraint in arguments.iter().flat_map(|argument| &argument.constraints) {
-            constraints.push(constraint.clone());
-        }
-        constraints
+    fn collect_constraints<'a>(
+        values: impl IntoIterator<Item = &'a Self>,
+    ) -> Vec<DimensionEquality> {
+        values
+            .into_iter()
+            .flat_map(|value| value.constraints.iter().cloned())
+            .collect()
     }
 
     fn push_constraint(
@@ -3271,7 +3332,7 @@ impl DimensionProbeValue {
 
     fn additive_checked(self, right: &Self, operator: impl Fn(f64, f64) -> f64) -> Option<Self> {
         let (left, right_value) = self.numeric_operands(right)?;
-        let mut constraints = Self::merge_constraints(&self, right);
+        let mut constraints = Self::collect_constraints([&self, right]);
         Self::push_constraint(&mut constraints, &self.dimension, &right.dimension);
         Some(Self::numeric_result(
             self.dimension.clone(),
@@ -3288,7 +3349,7 @@ impl DimensionProbeValue {
         operator: impl Fn(f64, f64) -> f64,
     ) -> Option<Self> {
         let (left, right_value) = self.numeric_operands(&right)?;
-        let constraints = Self::merge_constraints(&self, &right);
+        let constraints = Self::collect_constraints([&self, &right]);
         let value = left
             .zip(right_value)
             .map(|(left, right)| operator(left, right));
@@ -3298,7 +3359,7 @@ impl DimensionProbeValue {
 
     fn truth_checked(self, right: &Self, operator: impl Fn(bool, bool) -> bool) -> Option<Self> {
         let (left, right_value) = self.numeric_operands(right)?;
-        let mut constraints = Self::merge_constraints(&self, right);
+        let mut constraints = Self::collect_constraints([&self, right]);
         for dimension in [&self.dimension, &right.dimension] {
             Self::push_constraint(
                 &mut constraints,
@@ -3319,80 +3380,51 @@ impl DimensionProbeValue {
         arguments: &[Self],
         mut constraints: Vec<DimensionEquality>,
     ) -> Result<Option<Self>, cadmpeg_core::CodecError> {
+        let Some(rule) = numeric_function_rule(name) else {
+            return Ok(None);
+        };
         let numeric =
             |name| Self::optional_math(name, arguments).map(DimensionProbeNumber::into_option);
-        match (name, arguments) {
-            (
-                name @ (CreoMathFunction::Sin | CreoMathFunction::Cos | CreoMathFunction::Tan),
-                [argument],
-            ) => {
-                Self::push_constraint(
-                    &mut constraints,
-                    &argument.dimension,
-                    &SymbolicRelationDimension::from_relation_dimension(RelationDimension::ANGLE),
-                );
+        let dimensionless = SymbolicRelationDimension::default();
+        let angle = SymbolicRelationDimension::from_relation_dimension(RelationDimension::ANGLE);
+        match (rule, arguments) {
+            (RelationNumericRule::Trig, [argument]) => {
+                Self::push_constraint(&mut constraints, &argument.dimension, &angle);
                 let Some(value) = numeric(name) else {
                     return Ok(None);
                 };
                 Ok(Some(Self::numeric_result(
-                    SymbolicRelationDimension::default(),
+                    dimensionless,
                     value,
                     constraints,
                 )))
             }
-            (
-                name @ (CreoMathFunction::Asin | CreoMathFunction::Acos | CreoMathFunction::Atan),
-                [argument],
-            ) => {
-                Self::push_constraint(
-                    &mut constraints,
-                    &argument.dimension,
-                    &SymbolicRelationDimension::default(),
-                );
+            (RelationNumericRule::InverseTrig, [argument]) => {
+                Self::push_constraint(&mut constraints, &argument.dimension, &dimensionless);
+                let Some(value) = numeric(name) else {
+                    return Ok(None);
+                };
+                Ok(Some(Self::numeric_result(angle, value, constraints)))
+            }
+            (RelationNumericRule::Dimensionless, [argument]) => {
+                Self::push_constraint(&mut constraints, &argument.dimension, &dimensionless);
                 let Some(value) = numeric(name) else {
                     return Ok(None);
                 };
                 Ok(Some(Self::numeric_result(
-                    SymbolicRelationDimension::from_relation_dimension(RelationDimension::ANGLE),
+                    dimensionless,
                     value,
                     constraints,
                 )))
             }
-            (CreoMathFunction::Atan2, [left, right]) => {
+            (RelationNumericRule::Atan2, [left, right]) => {
                 Self::push_constraint(&mut constraints, &left.dimension, &right.dimension);
-                let Some(value) = numeric(CreoMathFunction::Atan2) else {
-                    return Ok(None);
-                };
-                Ok(Some(Self::numeric_result(
-                    SymbolicRelationDimension::from_relation_dimension(RelationDimension::ANGLE),
-                    value,
-                    constraints,
-                )))
-            }
-            (
-                name @ (CreoMathFunction::Sinh
-                | CreoMathFunction::Cosh
-                | CreoMathFunction::Tanh
-                | CreoMathFunction::Log
-                | CreoMathFunction::Ln
-                | CreoMathFunction::Exp),
-                [argument],
-            ) => {
-                Self::push_constraint(
-                    &mut constraints,
-                    &argument.dimension,
-                    &SymbolicRelationDimension::default(),
-                );
                 let Some(value) = numeric(name) else {
                     return Ok(None);
                 };
-                Ok(Some(Self::numeric_result(
-                    SymbolicRelationDimension::default(),
-                    value,
-                    constraints,
-                )))
+                Ok(Some(Self::numeric_result(angle, value, constraints)))
             }
-            (CreoMathFunction::Sign, [value, sign]) => {
+            (RelationNumericRule::Sign, [value, sign]) => {
                 let numeric_value =
                     value
                         .numeric_value()
@@ -3410,39 +3442,44 @@ impl DimensionProbeValue {
                     constraints,
                 )))
             }
-            (CreoMathFunction::Mod, [left, right]) => {
+            (RelationNumericRule::Same2, [left, right]) => {
                 Self::push_constraint(&mut constraints, &left.dimension, &right.dimension);
-                if right.numeric_value().is_some_and(|value| value == 0.0) {
-                    return Ok(None);
-                }
-                let value = left
-                    .numeric_value()
-                    .zip(right.numeric_value())
-                    .map(|(left, right)| left % right);
+                let value = match name {
+                    CreoMathFunction::Mod => {
+                        if right.numeric_value().is_some_and(|value| value == 0.0) {
+                            return Ok(None);
+                        }
+                        left.numeric_value()
+                            .zip(right.numeric_value())
+                            .map(|(left, right)| left % right)
+                    }
+                    _ => left
+                        .numeric_value()
+                        .zip(right.numeric_value())
+                        .map(|(left, right)| {
+                            if extremum_selects_left(name, left, right) == Some(true) {
+                                left
+                            } else {
+                                right
+                            }
+                        }),
+                };
                 Ok(Some(Self::numeric_result(
                     left.dimension.clone(),
                     value,
                     constraints,
                 )))
             }
-            (CreoMathFunction::If, [condition, when_true, when_false]) => {
-                Self::push_constraint(
-                    &mut constraints,
-                    &condition.dimension,
-                    &SymbolicRelationDimension::default(),
-                );
+            (RelationNumericRule::If, [condition, when_true, when_false]) => {
+                Self::push_constraint(&mut constraints, &condition.dimension, &dimensionless);
                 match (&when_true.kind, &when_false.kind) {
                     (DimensionProbeKind::Text(left), DimensionProbeKind::Text(right)) => {
-                        let value = match condition
+                        let value = condition
                             .numeric_value()
                             .zip(left.as_ref().zip(right.as_ref()))
-                        {
-                            Some((condition, (left, right))) => {
-                                let selected = if condition == 0.0 { right } else { left };
-                                Some(selected.to_owned())
-                            }
-                            None => None,
-                        };
+                            .map(|(condition, (left, right))| {
+                                if condition == 0.0 { right } else { left }.to_owned()
+                            });
                         Ok(Some(Self::text_result(value, constraints)))
                     }
                     (DimensionProbeKind::Numeric(left), DimensionProbeKind::Numeric(right)) => {
@@ -3469,7 +3506,7 @@ impl DimensionProbeValue {
                     _ => Ok(None),
                 }
             }
-            (CreoMathFunction::Bound | CreoMathFunction::Dead, [value, lower, upper]) => {
+            (RelationNumericRule::Same3, [value, lower, upper]) => {
                 Self::push_constraint(&mut constraints, &value.dimension, &lower.dimension);
                 Self::push_constraint(&mut constraints, &value.dimension, &upper.dimension);
                 let numeric = value
@@ -3478,10 +3515,7 @@ impl DimensionProbeValue {
                     .zip(upper.numeric_value())
                     .and_then(|((value, lower), upper)| {
                         if name == CreoMathFunction::Bound {
-                            if lower >= upper {
-                                return None;
-                            }
-                            Some(if value < lower {
+                            (lower < upper).then_some(if value < lower {
                                 lower
                             } else if value > upper {
                                 upper
@@ -3489,10 +3523,7 @@ impl DimensionProbeValue {
                                 value
                             })
                         } else {
-                            if lower > upper {
-                                return None;
-                            }
-                            Some(if value < lower {
+                            (lower <= upper).then_some(if value < lower {
                                 value - lower
                             } else if value > upper {
                                 value - upper
@@ -3507,7 +3538,7 @@ impl DimensionProbeValue {
                     constraints,
                 )))
             }
-            (CreoMathFunction::Near | CreoMathFunction::DblInTol, [left, right, tolerance]) => {
+            (RelationNumericRule::CompareTol3, [left, right, tolerance]) => {
                 Self::push_constraint(&mut constraints, &left.dimension, &right.dimension);
                 Self::push_constraint(&mut constraints, &left.dimension, &tolerance.dimension);
                 let numeric = left
@@ -3518,33 +3549,15 @@ impl DimensionProbeValue {
                         (tolerance >= 0.0).then_some(f64::from((left - right).abs() <= tolerance))
                     });
                 Ok(Some(Self::numeric_result(
-                    SymbolicRelationDimension::default(),
+                    dimensionless,
                     numeric,
                     constraints,
                 )))
             }
-            (name @ (CreoMathFunction::Min | CreoMathFunction::Max), [left, right]) => {
-                Self::push_constraint(&mut constraints, &left.dimension, &right.dimension);
-                let numeric =
-                    left.numeric_value()
-                        .zip(right.numeric_value())
-                        .map(|(left, right)| {
-                            if extremum_selects_left(name, left, right) == Some(true) {
-                                left
-                            } else {
-                                right
-                            }
-                        });
-                Ok(Some(Self::numeric_result(
-                    left.dimension.clone(),
-                    numeric,
-                    constraints,
-                )))
-            }
-            (CreoMathFunction::Pow, [base, exponent]) => {
+            (RelationNumericRule::Pow, [base, exponent]) => {
                 base.clone().power_checked(exponent.clone())
             }
-            (CreoMathFunction::Sqrt, [argument]) => {
+            (RelationNumericRule::Sqrt, [argument]) => {
                 let Some(dimension) = argument.dimension.clone().root(2) else {
                     return Ok(None);
                 };
@@ -3554,12 +3567,12 @@ impl DimensionProbeValue {
                     constraints,
                 )))
             }
-            (CreoMathFunction::Abs, [argument]) => Ok(Some(Self::numeric_result(
+            (RelationNumericRule::Preserve, [argument]) => Ok(Some(Self::numeric_result(
                 argument.dimension.clone(),
                 argument.numeric_value().map(f64::abs),
                 constraints,
             ))),
-            (CreoMathFunction::Ceil | CreoMathFunction::Floor, [argument]) => {
+            (RelationNumericRule::Round, [argument]) => {
                 let Some(value) =
                     Self::optional_round(argument, None, name == CreoMathFunction::Ceil)
                 else {
@@ -3571,13 +3584,9 @@ impl DimensionProbeValue {
                     constraints,
                 )))
             }
-            (CreoMathFunction::Ceil | CreoMathFunction::Floor, [argument, decimal_places]) => {
-                let decimal_places = decimal_places
-                    .clone()
-                    .constrain_to(SymbolicRelationDimension::default());
-                for constraint in &decimal_places.constraints {
-                    constraints.push(constraint.clone());
-                }
+            (RelationNumericRule::Round, [argument, decimal_places]) => {
+                let decimal_places = decimal_places.clone().constrain_to(dimensionless);
+                constraints.extend(decimal_places.constraints.iter().cloned());
                 let Some(value) = Self::optional_round(
                     argument,
                     Some(&decimal_places),
@@ -3638,7 +3647,7 @@ impl ExpressionValue for DimensionProbeValue {
     fn add_checked(self, right: Self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
         match (&self.kind, &right.kind) {
             (DimensionProbeKind::Text(left), DimensionProbeKind::Text(right_value)) => {
-                let constraints = Self::merge_constraints(&self, &right);
+                let constraints = Self::collect_constraints([&self, &right]);
                 let value = match left.as_ref().zip(right_value.as_ref()) {
                     Some((left, right)) => {
                         let mut value = left.to_owned();
@@ -3672,7 +3681,7 @@ impl ExpressionValue for DimensionProbeValue {
         let DimensionProbeKind::Numeric(exponent) = &right.kind else {
             return Ok(None);
         };
-        let mut constraints = Self::merge_constraints(&self, &right);
+        let mut constraints = Self::collect_constraints([&self, &right]);
         Self::push_constraint(
             &mut constraints,
             &right.dimension,
@@ -3735,11 +3744,11 @@ impl ExpressionValue for DimensionProbeValue {
                 Ok(Some(Self::numeric_result(
                     SymbolicRelationDimension::default(),
                     value,
-                    Self::merge_constraints(&self, &right),
+                    Self::collect_constraints([&self, &right]),
                 )))
             }
             (DimensionProbeKind::Numeric(left), DimensionProbeKind::Numeric(right_value)) => {
-                let mut constraints = Self::merge_constraints(&self, &right);
+                let mut constraints = Self::collect_constraints([&self, &right]);
                 Self::push_constraint(&mut constraints, &self.dimension, &right.dimension);
                 Ok(Some(Self::numeric_result(
                     SymbolicRelationDimension::default(),
@@ -3786,7 +3795,7 @@ impl ExpressionValue for DimensionProbeValue {
         if scope.is_some() {
             return Ok(None);
         }
-        let mut constraints = Self::argument_constraints(arguments);
+        let mut constraints = Self::collect_constraints(arguments);
         match (name, arguments) {
             (CreoMathFunction::Itos, [argument]) => {
                 let value = match argument.numeric_value().map(f64::round) {
@@ -3840,7 +3849,7 @@ impl ExpressionValue for DimensionProbeValue {
                 constraints,
             ))),
             (CreoMathFunction::RelModelType, []) => Ok(Some(Self::text_result(
-                Some("part".to_owned()),
+                context.model_type.map(std::borrow::ToOwned::to_owned),
                 constraints,
             ))),
             (CreoMathFunction::Exists, [argument]) => {
@@ -3861,11 +3870,18 @@ impl ExpressionValue for DimensionProbeValue {
             (CreoMathFunction::Search, [value, needle]) => {
                 let value = match value.text_value().zip(needle.text_value()) {
                     Some((value, needle)) => Some(
-                        cadmpeg_core::convert::f64_from_index(
-                            value
-                                .find(needle)
-                                .map_or(0, |byte| value[..byte].chars().count() + 1),
-                        )
+                        cadmpeg_core::convert::f64_from_index(match value.find(needle) {
+                            Some(byte) => value[..byte]
+                                .chars()
+                                .count()
+                                .checked_add(1_usize)
+                                .ok_or_else(|| {
+                                    cadmpeg_core::CodecError::malformed(
+                                        "Creo search index overflow",
+                                    )
+                                })?,
+                            None => 0_usize,
+                        })
                         .ok_or_else(|| {
                             cadmpeg_core::CodecError::malformed(
                                 "Creo numeric value cannot be represented exactly",
@@ -3889,71 +3905,81 @@ impl ExpressionValue for DimensionProbeValue {
                         constraints.push(constraint.clone());
                     }
                 }
-                let value =
-                    match value
-                        .text_value()
-                        .zip(position.numeric_value())
-                        .zip(length.numeric_value())
-                    {
-                        Some(((value, position), length)) => {
-                            if !position.is_finite()
-                                || !length.is_finite()
-                                || position.fract() != 0.0
-                                || length.fract() != 0.0
-                                || position <= 0.0
-                                || length < 0.0
-                            {
-                                return Ok(None);
-                            }
-                            let character_count = value.chars().count();
-                            if position
-                                > cadmpeg_core::convert::f64_from_index(character_count)
-                                    .ok_or_else(|| {
-                                        cadmpeg_core::CodecError::malformed(
-                                            "Creo numeric value cannot be represented exactly",
-                                        )
-                                    })?
-                            {
-                                Some(String::new())
-                            } else {
-                                let start = cadmpeg_core::convert::truncate_f64_to_usize(position)
-                                    .ok_or_else(|| {
-                                        cadmpeg_core::CodecError::malformed(
-                                            "Creo numeric value cannot be represented exactly",
-                                        )
-                                    })?
-                                    - 1;
-                                let remaining = character_count - start;
-                                let count = if length
-                                    >= cadmpeg_core::convert::f64_from_index(remaining).ok_or_else(
-                                        || {
-                                            cadmpeg_core::CodecError::malformed(
-                                                "Creo numeric value cannot be represented exactly",
-                                            )
-                                        },
-                                    )? {
-                                    remaining
-                                } else {
-                                    cadmpeg_core::convert::truncate_f64_to_usize(length)
-                                        .ok_or_else(|| {
-                                            cadmpeg_core::CodecError::malformed(
-                                                "Creo numeric value cannot be represented exactly",
-                                            )
-                                        })?
-                                };
-                                let start_byte = value
-                                    .char_indices()
-                                    .nth(start)
-                                    .map_or(value.len(), |(at, _)| at);
-                                let end_byte = value[start_byte..]
-                                    .char_indices()
-                                    .nth(count)
-                                    .map_or(value.len(), |(at, _)| start_byte + at);
-                                Some(value[start_byte..end_byte].to_owned())
-                            }
+                let value = match value
+                    .text_value()
+                    .zip(position.numeric_value())
+                    .zip(length.numeric_value())
+                {
+                    Some(((value, position), length)) => {
+                        if !position.is_finite()
+                            || !length.is_finite()
+                            || position.fract() != 0.0
+                            || length.fract() != 0.0
+                            || position <= 0.0
+                            || length < 0.0
+                        {
+                            return Ok(None);
                         }
-                        None => None,
-                    };
+                        let character_count = value.chars().count();
+                        if position
+                            > cadmpeg_core::convert::f64_from_index(character_count).ok_or_else(
+                                || {
+                                    cadmpeg_core::CodecError::malformed(
+                                        "Creo numeric value cannot be represented exactly",
+                                    )
+                                },
+                            )?
+                        {
+                            Some(String::new())
+                        } else {
+                            let start = cadmpeg_core::convert::truncate_f64_to_usize(position)
+                                .and_then(|value| value.checked_sub(1_usize))
+                                .ok_or_else(|| {
+                                    cadmpeg_core::CodecError::malformed(
+                                        "Creo numeric value cannot be represented exactly",
+                                    )
+                                })?;
+                            let remaining =
+                                character_count.checked_sub(start).ok_or_else(|| {
+                                    cadmpeg_core::CodecError::malformed(
+                                        "Creo extract index out of range",
+                                    )
+                                })?;
+                            let count = if length
+                                >= cadmpeg_core::convert::f64_from_index(remaining).ok_or_else(
+                                    || {
+                                        cadmpeg_core::CodecError::malformed(
+                                            "Creo numeric value cannot be represented exactly",
+                                        )
+                                    },
+                                )? {
+                                remaining
+                            } else {
+                                cadmpeg_core::convert::truncate_f64_to_usize(length).ok_or_else(
+                                    || {
+                                        cadmpeg_core::CodecError::malformed(
+                                            "Creo numeric value cannot be represented exactly",
+                                        )
+                                    },
+                                )?
+                            };
+                            let start_byte = value
+                                .char_indices()
+                                .nth(start)
+                                .map_or(value.len(), |(at, _)| at);
+                            let end_byte = match value[start_byte..].char_indices().nth(count) {
+                                Some((at, _)) => start_byte.checked_add(at).ok_or_else(|| {
+                                    cadmpeg_core::CodecError::malformed(
+                                        "Creo extract byte offset overflow",
+                                    )
+                                })?,
+                                None => value.len(),
+                            };
+                            Some(value[start_byte..end_byte].to_owned())
+                        }
+                    }
+                    None => None,
+                };
                 Ok(Some(Self::text_result(value, constraints)))
             }
             (CreoMathFunction::StringLength, [value]) => {
@@ -4045,6 +4071,15 @@ impl ExpressionValue for DimensionProbeValue {
     }
 }
 
+impl CurveExpressionValue {
+    fn number_value(&self) -> Option<f64> {
+        match self {
+            Self::Number(value) => Some(value.get()),
+            _ => None,
+        }
+    }
+}
+
 impl ExpressionValue for CurveExpressionValue {
     fn number(value: f64) -> Option<Self> {
         cadmpeg_ir::scalar::FiniteReal::new(value).map(Self::Number)
@@ -4070,13 +4105,9 @@ impl ExpressionValue for CurveExpressionValue {
         self,
         unit: RelationUnit,
     ) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        let arithmetic = || {
-            let Self::Number(value) = self else {
-                return None;
-            };
-            quantity_value(value.get() * unit.scale + unit.offset, unit.dimension)
-        };
-        Ok(arithmetic())
+        Ok(self
+            .number_value()
+            .and_then(|value| quantity_value(value * unit.scale + unit.offset, unit.dimension)))
     }
 
     fn add_checked(self, right: Self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
@@ -4094,24 +4125,21 @@ impl ExpressionValue for CurveExpressionValue {
     }
 
     fn multiply_checked(self, right: Self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        let arithmetic = || {
-            let (left, left_dimension) = quantity_parts_ref(&self)?;
-            let (right, right_dimension) = quantity_parts_ref(&right)?;
-            quantity_value(
-                left * right,
-                left_dimension.combine(right_dimension, false)?,
-            )
-        };
-        Ok(arithmetic())
+        Ok(quantity_multiplicative(
+            &self,
+            &right,
+            false,
+            |left, right| left * right,
+        ))
     }
 
     fn divide_checked(self, right: Self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        let arithmetic = || {
-            let (left, left_dimension) = quantity_parts_ref(&self)?;
-            let (right, right_dimension) = quantity_parts_ref(&right)?;
-            quantity_value(left / right, left_dimension.combine(right_dimension, true)?)
-        };
-        Ok(arithmetic())
+        Ok(quantity_multiplicative(
+            &self,
+            &right,
+            true,
+            |left, right| left / right,
+        ))
     }
 
     fn power_checked(self, right: Self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
@@ -4158,13 +4186,9 @@ impl ExpressionValue for CurveExpressionValue {
     }
 
     fn logical_not_checked(self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        let arithmetic = || {
-            let Self::Number(value) = self else {
-                return None;
-            };
-            Self::number(f64::from(value.get() == 0.0))
-        };
-        Ok(arithmetic())
+        Ok(self
+            .number_value()
+            .and_then(|value| Self::number(f64::from(value == 0.0))))
     }
 
     fn function_checked(
@@ -4214,7 +4238,9 @@ impl ExpressionValue for CurveExpressionValue {
                 Some(name) => Ok(Some(String(name.to_owned()))),
                 None => Ok(None),
             },
-            (CreoMathFunction::RelModelType, []) => Ok(Some(String("part".to_owned()))),
+            (CreoMathFunction::RelModelType, []) => {
+                Ok(context.model_type.map(|kind| String(kind.to_owned())))
+            }
             (CreoMathFunction::Exists, [String(name)]) => {
                 let Some(symbols) = context.existing_symbols else {
                     return Ok(None);
@@ -4226,9 +4252,16 @@ impl ExpressionValue for CurveExpressionValue {
                     .then_some(Number(cadmpeg_ir::scalar::FiniteReal::ONE)))
             }
             (CreoMathFunction::Search, [String(value), String(needle)]) => {
-                let position = value
-                    .find(needle)
-                    .map_or(0, |byte| value[..byte].chars().count() + 1);
+                let position = match value.find(needle) {
+                    Some(byte) => value[..byte]
+                        .chars()
+                        .count()
+                        .checked_add(1_usize)
+                        .ok_or_else(|| {
+                            cadmpeg_core::CodecError::malformed("Creo search index overflow")
+                        })?,
+                    None => 0_usize,
+                };
                 Ok(Self::number(
                     cadmpeg_core::convert::f64_from_index(position).ok_or_else(|| {
                         cadmpeg_core::CodecError::malformed(
@@ -4256,13 +4289,15 @@ impl ExpressionValue for CurveExpressionValue {
                     return Ok(Some(String(std::string::String::new())));
                 }
                 let start = cadmpeg_core::convert::truncate_f64_to_usize(position.get())
+                    .and_then(|value| value.checked_sub(1_usize))
                     .ok_or_else(|| {
                         cadmpeg_core::CodecError::malformed(
                             "Creo numeric value cannot be represented exactly",
                         )
-                    })?
-                    - 1;
-                let remaining = character_count - start;
+                    })?;
+                let remaining = character_count.checked_sub(start).ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed("Creo extract index out of range")
+                })?;
                 let length = if length.get()
                     >= cadmpeg_core::convert::f64_from_index(remaining).ok_or_else(|| {
                         cadmpeg_core::CodecError::malformed(
@@ -4281,10 +4316,12 @@ impl ExpressionValue for CurveExpressionValue {
                     .char_indices()
                     .nth(start)
                     .map_or(value.len(), |(at, _)| at);
-                let end_byte = value[start_byte..]
-                    .char_indices()
-                    .nth(length)
-                    .map_or(value.len(), |(at, _)| start_byte + at);
+                let end_byte = match value[start_byte..].char_indices().nth(length) {
+                    Some((at, _)) => start_byte.checked_add(at).ok_or_else(|| {
+                        cadmpeg_core::CodecError::malformed("Creo extract byte offset overflow")
+                    })?,
+                    None => value.len(),
+                };
                 Ok(Some(String(value[start_byte..end_byte].to_owned())))
             }
             (CreoMathFunction::If, [Number(condition), String(when_true), String(when_false)]) => {
@@ -4474,51 +4511,55 @@ impl<V: ExpressionValue> ExpressionParser<'_, V> {
             .get(self.cursor)
             .is_some_and(u8::is_ascii_whitespace)
         {
-            self.cursor += 1;
+            let Some(next) = self.cursor.checked_add(1) else {
+                break;
+            };
+            self.cursor = next;
+        }
+    }
+
+    fn left_assoc_binary(
+        &mut self,
+        op_byte: u8,
+        operand: fn(&mut Self) -> Option<V>,
+        combine: fn(V, V) -> Result<Option<V>, cadmpeg_core::CodecError>,
+    ) -> Option<V> {
+        let mut value = operand(self)?;
+        loop {
+            self.whitespace();
+            if self.source.get(self.cursor) != Some(&op_byte) {
+                return Some(value);
+            }
+            self.cursor = self.cursor.checked_add(1)?;
+            let right = operand(self)?;
+            let result = combine(value, right);
+            value = Self::finite_value(self.admit(result)??)?;
         }
     }
 
     fn logical_or(&mut self) -> Option<V> {
-        let mut value = self.logical_and()?;
-        loop {
-            self.whitespace();
-            if self.source.get(self.cursor) != Some(&b'|') {
-                return Some(value);
-            }
-            self.cursor += 1;
-            let right = self.logical_and()?;
-            let result = value.logical_or_checked(right);
-            value = Self::finite_value(self.admit(result)??)?;
-        }
+        self.left_assoc_binary(b'|', Self::logical_and, V::logical_or_checked)
     }
 
     fn logical_and(&mut self) -> Option<V> {
-        let mut value = self.comparison()?;
-        loop {
-            self.whitespace();
-            if self.source.get(self.cursor) != Some(&b'&') {
-                return Some(value);
-            }
-            self.cursor += 1;
-            let right = self.comparison()?;
-            let result = value.logical_and_checked(right);
-            value = Self::finite_value(self.admit(result)??)?;
-        }
+        self.left_assoc_binary(b'&', Self::comparison, V::logical_and_checked)
     }
 
     fn comparison(&mut self) -> Option<V> {
         let value = self.expression()?;
         self.whitespace();
         let (operator, width) = match self.source.get(self.cursor..) {
-            Some([b'=', b'=', ..]) => (ComparisonOperator::Equal, 2),
-            Some([b'!' | b'~', b'=', ..] | [b'<', b'>', ..]) => (ComparisonOperator::NotEqual, 2),
-            Some([b'>', b'=', ..]) => (ComparisonOperator::GreaterOrEqual, 2),
-            Some([b'<', b'=', ..]) => (ComparisonOperator::LessOrEqual, 2),
-            Some([b'>', ..]) => (ComparisonOperator::Greater, 1),
-            Some([b'<', ..]) => (ComparisonOperator::Less, 1),
+            Some([b'=', b'=', ..]) => (ComparisonOperator::Equal, 2_usize),
+            Some([b'!' | b'~', b'=', ..] | [b'<', b'>', ..]) => {
+                (ComparisonOperator::NotEqual, 2_usize)
+            }
+            Some([b'>', b'=', ..]) => (ComparisonOperator::GreaterOrEqual, 2_usize),
+            Some([b'<', b'=', ..]) => (ComparisonOperator::LessOrEqual, 2_usize),
+            Some([b'>', ..]) => (ComparisonOperator::Greater, 1_usize),
+            Some([b'<', ..]) => (ComparisonOperator::Less, 1_usize),
             _ => return Some(value),
         };
-        self.cursor += width;
+        self.cursor = self.cursor.checked_add(width)?;
         let right = self.expression()?;
         let result = value.compare_checked(right, operator);
         Self::finite_value(self.admit(result)??)
@@ -4530,7 +4571,7 @@ impl<V: ExpressionValue> ExpressionParser<'_, V> {
             self.whitespace();
             match self.source.get(self.cursor) {
                 Some(b'+') => {
-                    self.cursor += 1;
+                    self.cursor = self.cursor.checked_add(1)?;
                     let right = self.term()?;
                     if value.text_len().is_some() && right.text_len().is_some() {
                         self.admit_text(value.text_len())?;
@@ -4540,7 +4581,7 @@ impl<V: ExpressionValue> ExpressionParser<'_, V> {
                     value = Self::finite_value(self.admit(result)??)?;
                 }
                 Some(b'-') => {
-                    self.cursor += 1;
+                    self.cursor = self.cursor.checked_add(1)?;
                     let right = self.term()?;
                     let result = value.subtract_checked(right);
                     value = Self::finite_value(self.admit(result)??)?;
@@ -4556,13 +4597,13 @@ impl<V: ExpressionValue> ExpressionParser<'_, V> {
             self.whitespace();
             match self.source.get(self.cursor) {
                 Some(b'*') => {
-                    self.cursor += 1;
+                    self.cursor = self.cursor.checked_add(1)?;
                     let right = self.unary()?;
                     let result = value.multiply_checked(right);
                     value = Self::finite_value(self.admit(result)??)?;
                 }
                 Some(b'/') => {
-                    self.cursor += 1;
+                    self.cursor = self.cursor.checked_add(1)?;
                     let right = self.unary()?;
                     let result = value.divide_checked(right);
                     value = Self::finite_value(self.admit(result)??)?;
@@ -4575,12 +4616,8 @@ impl<V: ExpressionValue> ExpressionParser<'_, V> {
     fn unary(&mut self) -> Option<V> {
         self.whitespace();
         let start = self.cursor;
-        loop {
-            match self.source.get(self.cursor) {
-                Some(b'+') => self.cursor += 1,
-                Some(b'-' | b'!' | b'~') => self.cursor += 1,
-                _ => break,
-            }
+        while let Some(b'+' | b'-' | b'!' | b'~') = self.source.get(self.cursor) {
+            self.cursor = self.cursor.checked_add(1)?;
             self.whitespace();
         }
         let end = self.cursor;
@@ -4610,10 +4647,10 @@ impl<V: ExpressionValue> ExpressionParser<'_, V> {
         }
         (self.nesting < MAX_EXPRESSION_NESTING).then_some(())?;
         let _depth = self.admit(self.ctx.enter_nested("creo relation exponent depth"))?;
-        self.cursor += 1;
-        self.nesting += 1;
+        self.cursor = self.cursor.checked_add(1)?;
+        self.nesting = self.nesting.checked_add(1)?;
         let exponent = self.unary()?;
-        self.nesting -= 1;
+        self.nesting = self.nesting.checked_sub(1)?;
         let result = value.power_checked(exponent);
         Self::finite_value(self.admit(result)??)
     }
@@ -4624,15 +4661,17 @@ impl<V: ExpressionValue> ExpressionParser<'_, V> {
             b'(' => {
                 (self.nesting < MAX_EXPRESSION_NESTING).then_some(())?;
                 let _depth = self.admit(self.ctx.enter_nested("creo relation group depth"))?;
-                self.cursor += 1;
-                self.nesting += 1;
+                self.cursor = self.cursor.checked_add(1)?;
+                self.nesting = self.nesting.checked_add(1)?;
                 let value = self.logical_or()?;
-                self.nesting -= 1;
+                self.nesting = self.nesting.checked_sub(1)?;
                 self.whitespace();
-                (self.source.get(self.cursor) == Some(&b')')).then(|| {
-                    self.cursor += 1;
-                    value
-                })
+                if self.source.get(self.cursor) == Some(&b')') {
+                    self.cursor = self.cursor.checked_add(1)?;
+                    Some(value)
+                } else {
+                    None
+                }
             }
             byte if byte.is_ascii_digit() || *byte == b'.' => self.number(),
             b'\'' | b'"' => self.string(),
@@ -4641,43 +4680,47 @@ impl<V: ExpressionValue> ExpressionParser<'_, V> {
         }?;
         self.whitespace();
         if self.source.get(self.cursor) == Some(&b'[') {
-            let unit_start = self.cursor + 1;
-            let unit_length = self.source[unit_start..]
+            let unit_start = self.cursor.checked_add(1)?;
+            let unit_length = self
+                .source
+                .get(unit_start..)?
                 .iter()
                 .position(|byte| *byte == b']')?;
-            let unit_end = unit_start + unit_length;
-            let unit = std::str::from_utf8(&self.source[unit_start..unit_end]).ok()?;
+            let unit_end = unit_start.checked_add(unit_length)?;
+            let unit = std::str::from_utf8(self.source.get(unit_start..unit_end)?).ok()?;
             let unit = self.admit(relation_unit(self.ctx, unit))??;
             let result = value.with_unit_checked(unit);
             value = Self::finite_value(self.admit(result)??)?;
-            self.cursor = unit_end + 1;
+            self.cursor = unit_end.checked_add(1)?;
         }
         Self::finite_value(value)
     }
 
     fn string(&mut self) -> Option<V> {
         let delimiter = *self.source.get(self.cursor)?;
-        self.cursor += 1;
+        self.cursor = self.cursor.checked_add(1)?;
         let start = self.cursor;
         while self
             .source
             .get(self.cursor)
             .is_some_and(|byte| *byte != delimiter)
         {
-            self.cursor += 1;
+            self.cursor = self.cursor.checked_add(1)?;
         }
         (self.source.get(self.cursor) == Some(&delimiter)).then_some(())?;
-        let source = std::str::from_utf8(&self.source[start..self.cursor]).ok()?;
+        let source = std::str::from_utf8(self.source.get(start..self.cursor)?).ok()?;
         self.admit_text(Some(source.len()))?;
         let value = self.admit(Ok(source.to_owned()))?;
-        self.cursor += 1;
+        self.cursor = self.cursor.checked_add(1)?;
         V::string(value)
     }
 
     fn number(&mut self) -> Option<V> {
         let start = self.cursor;
-        self.cursor += number_length(&self.source[start..])?;
-        let value = std::str::from_utf8(&self.source[start..self.cursor])
+        self.cursor = self
+            .cursor
+            .checked_add(number_length(self.source.get(start..)?)?)?;
+        let value = std::str::from_utf8(self.source.get(start..self.cursor)?)
             .ok()?
             .parse()
             .ok()?;
@@ -4687,7 +4730,7 @@ impl<V: ExpressionValue> ExpressionParser<'_, V> {
     fn identifier_or_function(&mut self) -> Option<V> {
         let start = self.cursor;
         self.cursor = expression_identifier_end(self.source, start)?;
-        let name = std::str::from_utf8(&self.source[start..self.cursor]).ok()?;
+        let name = std::str::from_utf8(self.source.get(start..self.cursor)?).ok()?;
         self.whitespace();
         if self.source.get(self.cursor) != Some(&b'(') {
             if let Some(value) = V::reserved(name) {
@@ -4702,8 +4745,8 @@ impl<V: ExpressionValue> ExpressionParser<'_, V> {
         (self.nesting < MAX_EXPRESSION_NESTING).then_some(())?;
         let (function, scope) = creo_relation_function(name)?;
         let _depth = self.admit(self.ctx.enter_nested("creo relation function depth"))?;
-        self.cursor += 1;
-        self.nesting += 1;
+        self.cursor = self.cursor.checked_add(1)?;
+        self.nesting = self.nesting.checked_add(1)?;
         self.whitespace();
         let mut arguments = Vec::new();
         if self.source.get(self.cursor) != Some(&b')') {
@@ -4714,13 +4757,13 @@ impl<V: ExpressionValue> ExpressionParser<'_, V> {
                 if self.source.get(self.cursor) != Some(&b',') {
                     break;
                 }
-                self.cursor += 1;
+                self.cursor = self.cursor.checked_add(1)?;
             }
         }
         self.whitespace();
         (self.source.get(self.cursor) == Some(&b')')).then_some(())?;
-        self.cursor += 1;
-        self.nesting -= 1;
+        self.cursor = self.cursor.checked_add(1)?;
+        self.nesting = self.nesting.checked_sub(1)?;
         let result = V::function_checked(function, scope, &arguments, self.context);
         let value = self.admit(result)??;
         self.admit_text(value.text_len())?;
@@ -4869,7 +4912,7 @@ fn evaluate_creo_math_function(name: CreoMathFunction, arguments: &[f64]) -> Opt
         (CreoMathFunction::Sin, [x]) => x.to_radians().sin(),
         (CreoMathFunction::Cos, [x]) => x.to_radians().cos(),
         (CreoMathFunction::Tan, [x]) => {
-            let principal_degrees = x.rem_euclid(180.0);
+            let principal_degrees = f64::rem_euclid(*x, 180.0);
             (principal_degrees != 90.0).then_some(())?;
             x.to_radians().tan()
         }
@@ -4970,6 +5013,67 @@ fn extremum_selects_left(name: CreoMathFunction, left: f64, right: f64) -> Optio
     }
 }
 
+fn quantity_multiplicative(
+    left: &CurveExpressionValue,
+    right: &CurveExpressionValue,
+    invert_right: bool,
+    op: impl FnOnce(f64, f64) -> f64,
+) -> Option<CurveExpressionValue> {
+    let (left, left_dimension) = quantity_parts_ref(left)?;
+    let (right, right_dimension) = quantity_parts_ref(right)?;
+    quantity_value(
+        op(left, right),
+        left_dimension.combine(right_dimension, invert_right)?,
+    )
+}
+
+#[derive(Clone, Copy)]
+enum RelationNumericRule {
+    Trig,
+    InverseTrig,
+    Dimensionless,
+    Atan2,
+    Same2,
+    Sign,
+    Same3,
+    CompareTol3,
+    Sqrt,
+    Preserve,
+    Round,
+    Pow,
+    If,
+}
+
+const fn numeric_function_rule(name: CreoMathFunction) -> Option<RelationNumericRule> {
+    Some(match name {
+        CreoMathFunction::Sin | CreoMathFunction::Cos | CreoMathFunction::Tan => {
+            RelationNumericRule::Trig
+        }
+        CreoMathFunction::Asin | CreoMathFunction::Acos | CreoMathFunction::Atan => {
+            RelationNumericRule::InverseTrig
+        }
+        CreoMathFunction::Sinh
+        | CreoMathFunction::Cosh
+        | CreoMathFunction::Tanh
+        | CreoMathFunction::Log
+        | CreoMathFunction::Ln
+        | CreoMathFunction::Exp => RelationNumericRule::Dimensionless,
+        CreoMathFunction::Atan2 => RelationNumericRule::Atan2,
+        CreoMathFunction::Mod | CreoMathFunction::Min | CreoMathFunction::Max => {
+            RelationNumericRule::Same2
+        }
+        CreoMathFunction::Sign => RelationNumericRule::Sign,
+        CreoMathFunction::Bound | CreoMathFunction::Dead => RelationNumericRule::Same3,
+        CreoMathFunction::Near | CreoMathFunction::DblInTol => RelationNumericRule::CompareTol3,
+        CreoMathFunction::Sqrt => RelationNumericRule::Sqrt,
+        CreoMathFunction::Abs => RelationNumericRule::Preserve,
+        CreoMathFunction::Ceil | CreoMathFunction::Floor => RelationNumericRule::Round,
+        CreoMathFunction::Pow => RelationNumericRule::Pow,
+        CreoMathFunction::If => RelationNumericRule::If,
+        _ => return None,
+    })
+}
+
 fn quantity_power(
     value: &CurveExpressionValue,
     right: &CurveExpressionValue,
@@ -4995,29 +5099,26 @@ fn evaluate_creo_numeric_relation_function(
     arguments: &[CurveExpressionValue],
 ) -> Option<CurveExpressionValue> {
     use CurveExpressionValue::{Angle, Number, String};
-    let value = match (name, arguments) {
-        (
-            name @ (CreoMathFunction::Sin | CreoMathFunction::Cos | CreoMathFunction::Tan),
-            [Angle(value)],
-        ) => CurveExpressionValue::number(evaluate_creo_math_function(name, &[value.get()])?)?,
-        (
-            name @ (CreoMathFunction::Asin | CreoMathFunction::Acos | CreoMathFunction::Atan),
-            [Number(value)],
-        ) => {
+    let rule = numeric_function_rule(name)?;
+    let value = match (rule, arguments) {
+        (RelationNumericRule::Trig, [Angle(value)]) => {
+            CurveExpressionValue::number(evaluate_creo_math_function(name, &[value.get()])?)?
+        }
+        (RelationNumericRule::InverseTrig, [Number(value)]) => {
             cadmpeg_ir::scalar::FiniteReal::new(evaluate_creo_math_function(name, &[value.get()])?)
                 .map(Angle)?
         }
-        (CreoMathFunction::Atan2, [left, right]) => {
+        (RelationNumericRule::Dimensionless, [Number(value)]) => {
+            CurveExpressionValue::number(evaluate_creo_math_function(name, &[value.get()])?)?
+        }
+        (RelationNumericRule::Atan2, [left, right]) => {
             let (left, left_dimension) = quantity_parts_ref(left)?;
             let (right, right_dimension) = quantity_parts_ref(right)?;
             (left_dimension == right_dimension).then_some(())?;
-            cadmpeg_ir::scalar::FiniteReal::new(evaluate_creo_math_function(
-                CreoMathFunction::Atan2,
-                &[left, right],
-            )?)
-            .map(Angle)?
+            cadmpeg_ir::scalar::FiniteReal::new(evaluate_creo_math_function(name, &[left, right])?)
+                .map(Angle)?
         }
-        (CreoMathFunction::If, [Number(condition), when_true, when_false]) => {
+        (RelationNumericRule::If, [Number(condition), when_true, when_false]) => {
             match (when_true, when_false) {
                 (String(_), String(_)) => {}
                 (when_true, when_false) => {
@@ -5034,7 +5135,7 @@ fn evaluate_creo_numeric_relation_function(
             let (value, dimension) = quantity_parts_ref(selected)?;
             quantity_value(value, dimension)?
         }
-        (CreoMathFunction::Sign, [value, sign]) => {
+        (RelationNumericRule::Sign, [value, sign]) => {
             let (value, dimension) = quantity_parts_ref(value)?;
             let (sign, _) = quantity_parts_ref(sign)?;
             quantity_value(
@@ -5046,71 +5147,79 @@ fn evaluate_creo_numeric_relation_function(
                 dimension,
             )?
         }
-        (CreoMathFunction::Mod, [left, right]) => {
-            let (left, left_dimension) = quantity_parts_ref(left)?;
-            let (right, right_dimension) = quantity_parts_ref(right)?;
-            (left_dimension == right_dimension && right != 0.0).then_some(())?;
-            quantity_value(left % right, left_dimension)?
+        (RelationNumericRule::Same2, [left, right]) => {
+            let (left_value, left_dimension) = quantity_parts_ref(left)?;
+            let (right_value, right_dimension) = quantity_parts_ref(right)?;
+            (left_dimension == right_dimension).then_some(())?;
+            match name {
+                CreoMathFunction::Mod => {
+                    (right_value != 0.0).then_some(())?;
+                    quantity_value(left_value % right_value, left_dimension)?
+                }
+                _ => {
+                    if extremum_selects_left(name, left_value, right_value)? {
+                        left.clone()
+                    } else {
+                        right.clone()
+                    }
+                }
+            }
         }
-        (CreoMathFunction::Bound, [value, lower, upper]) => {
+        (RelationNumericRule::Same3, [value, lower, upper]) => {
             let (value, value_dimension) = quantity_parts_ref(value)?;
             let (lower, lower_dimension) = quantity_parts_ref(lower)?;
             let (upper, upper_dimension) = quantity_parts_ref(upper)?;
-            (value_dimension == lower_dimension
-                && value_dimension == upper_dimension
-                && lower < upper)
+            (value_dimension == lower_dimension && value_dimension == upper_dimension)
                 .then_some(())?;
-            quantity_value(
-                if value < lower {
+            let result = if name == CreoMathFunction::Bound {
+                (lower < upper).then_some(if value < lower {
                     lower
                 } else if value > upper {
                     upper
                 } else {
                     value
-                },
-                value_dimension,
-            )?
-        }
-        (CreoMathFunction::Dead, [value, lower, upper]) => {
-            let (value, value_dimension) = quantity_parts_ref(value)?;
-            let (lower, lower_dimension) = quantity_parts_ref(lower)?;
-            let (upper, upper_dimension) = quantity_parts_ref(upper)?;
-            (value_dimension == lower_dimension
-                && value_dimension == upper_dimension
-                && lower <= upper)
-                .then_some(())?;
-            let value = if value < lower {
-                value - lower
-            } else if value > upper {
-                value - upper
+                })?
             } else {
-                0.0
+                (lower <= upper).then_some(if value < lower {
+                    value - lower
+                } else if value > upper {
+                    value - upper
+                } else {
+                    0.0
+                })?
             };
-            quantity_value(value, value_dimension)?
+            quantity_value(result, value_dimension)?
         }
-        (CreoMathFunction::Pow, [base, Number(exponent)]) => {
+        (RelationNumericRule::CompareTol3, [left, right, tolerance]) => {
+            let (left, left_dimension) = quantity_parts_ref(left)?;
+            let (right, right_dimension) = quantity_parts_ref(right)?;
+            let (tolerance, tolerance_dimension) = quantity_parts_ref(tolerance)?;
+            (left_dimension == right_dimension
+                && left_dimension == tolerance_dimension
+                && tolerance >= 0.0)
+                .then_some(())?;
+            CurveExpressionValue::number(f64::from((left - right).abs() <= tolerance))?
+        }
+        (RelationNumericRule::Pow, [base, Number(exponent)]) => {
             quantity_power(base, &Number(*exponent))?
         }
-        (CreoMathFunction::Sqrt, [argument]) => {
+        (RelationNumericRule::Sqrt, [argument]) => {
             let (value, dimension) = quantity_parts_ref(argument)?;
             (value >= 0.0).then_some(())?;
             quantity_value(value.sqrt(), dimension.root(2)?)?
         }
-        (CreoMathFunction::Abs, [argument]) => {
+        (RelationNumericRule::Preserve, [argument]) => {
             let (value, dimension) = quantity_parts_ref(argument)?;
             quantity_value(value.abs(), dimension)?
         }
-        (name @ (CreoMathFunction::Ceil | CreoMathFunction::Floor), [argument]) => {
+        (RelationNumericRule::Round, [argument]) => {
             let (value, dimension) = quantity_parts_ref(argument)?;
             quantity_value(
                 relation_round(value, 0.0, matches!(name, CreoMathFunction::Ceil))?,
                 dimension,
             )?
         }
-        (
-            name @ (CreoMathFunction::Ceil | CreoMathFunction::Floor),
-            [argument, Number(decimal_places)],
-        ) => {
+        (RelationNumericRule::Round, [argument, Number(decimal_places)]) => {
             let (value, dimension) = quantity_parts_ref(argument)?;
             quantity_value(
                 relation_round(
@@ -5120,26 +5229,6 @@ fn evaluate_creo_numeric_relation_function(
                 )?,
                 dimension,
             )?
-        }
-        (name @ (CreoMathFunction::Min | CreoMathFunction::Max), [left, right]) => {
-            let (left_value, left_dimension) = quantity_parts_ref(left)?;
-            let (right_value, right_dimension) = quantity_parts_ref(right)?;
-            (left_dimension == right_dimension).then_some(())?;
-            if extremum_selects_left(name, left_value, right_value)? {
-                left.clone()
-            } else {
-                right.clone()
-            }
-        }
-        (CreoMathFunction::Near | CreoMathFunction::DblInTol, [left, right, tolerance]) => {
-            let (left, left_dimension) = quantity_parts_ref(left)?;
-            let (right, right_dimension) = quantity_parts_ref(right)?;
-            let (tolerance, tolerance_dimension) = quantity_parts_ref(tolerance)?;
-            (left_dimension == right_dimension
-                && left_dimension == tolerance_dimension
-                && tolerance >= 0.0)
-                .then_some(())?;
-            CurveExpressionValue::number(f64::from((left - right).abs() <= tolerance))?
         }
         _ => {
             let mut numbers = [0.0; 3];
@@ -6003,8 +6092,14 @@ fn evaluate_affine_program(
     );
     let mut defined_symbols = BTreeSet::new();
     defined_symbols.insert("t".to_owned());
+    for (name, value) in &record.external_values {
+        if let Some((number, dimension)) = quantity_parts_ref(value) {
+            defined_symbols.insert(name.clone());
+            values.insert(name.clone(), AffineValue::constant(number, dimension));
+        }
+    }
     for assignment in &record.assignments {
-        let Some((name, declared_unit)) = assignment.scalar_target() else {
+        let Some((name, declared_unit)) = assignment.named_target(true) else {
             continue;
         };
         let mut key = name.to_owned();
@@ -6119,18 +6214,23 @@ pub(crate) fn topology_rows_from_section(section: &CurveSection<'_>) -> Vec<Curv
 pub(crate) fn depdb_cross_section_rows(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     payload: &[u8],
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Vec<DepdbCurveRow>, cadmpeg_core::CodecError> {
     let Some(array) = find(payload, b"crv_array\0", 0) else {
         return Ok(Vec::new());
     };
-    let header = array + b"crv_array\0".len();
-    if payload.get(header..header + 2) != Some(&[0xf2, psb::token::ARRAY_OPEN]) {
+    let header = array.checked_add(b"crv_array\0".len()).ok_or_else(|| {
+        cadmpeg_core::CodecError::malformed("Creo cross-section curve header overflow")
+    })?;
+    let opener = header.checked_add(1_usize).ok_or_else(|| {
+        cadmpeg_core::CodecError::malformed("Creo cross-section curve header end overflow")
+    })?;
+    if payload.get(header) != Some(&0xf2) {
         return Ok(Vec::new());
     }
-    let (count, after_count) = compact_int(payload, header + 2);
-    if after_count == header + 2 {
+    let Some((count, after_count)) = psb::array_count_at(payload, opener) else {
         return Ok(Vec::new());
-    }
+    };
     let Ok(count) = usize::try_from(count) else {
         return Ok(Vec::new());
     };
@@ -6140,8 +6240,14 @@ pub(crate) fn depdb_cross_section_rows(
     let Some(topology) = find(payload, b"topol_ref_data\0", after_count) else {
         return Ok(Vec::new());
     };
-    let mut cursor = topology + b"topol_ref_data\0".len();
-    let positional_count = count - 1;
+    let mut cursor = topology
+        .checked_add(b"topol_ref_data\0".len())
+        .ok_or_else(|| {
+            cadmpeg_core::CodecError::malformed("Creo cross-section curve cursor overflow")
+        })?;
+    let positional_count = count.checked_sub(1_usize).ok_or_else(|| {
+        cadmpeg_core::CodecError::malformed("Creo cross-section curve count underflow")
+    })?;
     if bounded_len(
         cadmpeg_core::decode::u64_from_index(positional_count),
         1,
@@ -6157,7 +6263,9 @@ pub(crate) fn depdb_cross_section_rows(
         let mut search = cursor;
         while let Some(offset) = find(payload, marker, search) {
             boundaries.push((offset, length));
-            search = offset + marker.len();
+            search = offset.checked_add(marker.len()).ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("Creo cross-section curve boundary overflow")
+            })?;
         }
     }
     let section_terminal = b"\xe1\xf4\x04";
@@ -6170,22 +6278,28 @@ pub(crate) fn depdb_cross_section_rows(
         let first_candidate = boundaries.partition_point(|(end, _)| *end < cursor);
         let mut selected = None;
         for (end, length) in boundaries[first_candidate..].iter().copied() {
-            if let Some(row) = parse_depdb_curve_segment(ctx, &payload[cursor..end], cursor)? {
+            let Some(segment) = payload.get(cursor..end) else {
+                continue;
+            };
+            if let Some(row) = parse_depdb_curve_segment(ctx, segment, cursor)? {
                 selected = Some((row, end, length));
                 break;
             }
         }
         let Some((row, terminator, length)) = selected else {
-            return Ok(Vec::new());
+            losses.push(crate::loss::CreoLossCode::CrossSectionCurveBodyOpaque.note(format!(
+                "Cross-section curve row {} at byte {cursor} could not be parsed; {} preceding rows retained",
+                rows.len(),
+                rows.len()
+            )));
+            return Ok(rows);
         };
         rows.push(row);
-        cursor = terminator + length;
+        cursor = terminator.checked_add(length).ok_or_else(|| {
+            cadmpeg_core::CodecError::malformed("Creo cross-section curve terminator overflow")
+        })?;
     }
-    if rows.len() == positional_count {
-        Ok(rows)
-    } else {
-        Ok(Vec::new())
-    }
+    Ok(rows)
 }
 
 fn cross_section_suffix_fields(segment: &[u8], start: usize) -> Option<[u32; 6]> {
@@ -6266,7 +6380,9 @@ fn parse_depdb_curve_segment(
         scalar_tokens: Vec::new(),
         references: Vec::new(),
         opaque_spans,
-        offset: absolute_offset + row_start,
+        offset: absolute_offset.checked_add(row_start).ok_or_else(|| {
+            cadmpeg_core::CodecError::malformed("Creo cross-section curve offset overflow")
+        })?,
     }))
 }
 
@@ -6277,7 +6393,7 @@ struct FramedRow {
     end: usize,
     suffix_start: usize,
     suffix: [u32; 4],
-    reference_geometry: [u32; 2],
+    reference_geometry: [Option<u32>; 2],
     counted_body: bool,
     bare_matrix_body: bool,
 }
@@ -6287,7 +6403,7 @@ struct TopologySuffixCandidate {
     start: usize,
     faces: [Option<NonZeroU32>; 2],
     next_edges: [u32; 2],
-    reference_geometry: [u32; 2],
+    reference_geometry: [Option<u32>; 2],
 }
 
 impl TopologySuffixCandidate {
@@ -6311,10 +6427,9 @@ fn unique_positional_prefix_offset(segment: &[u8]) -> Option<usize> {
     if topology_prefix_fields(segment, 0).is_some() {
         return Some(0);
     }
-    let mut offsets =
+    let offsets =
         (0..segment.len()).filter(|offset| topology_prefix_fields(segment, *offset).is_some());
-    let first = offsets.next()?;
-    offsets.next().is_none().then_some(first)
+    cadmpeg_core::decode::exactly_one(offsets)
 }
 
 fn known_curve_face_ids(
@@ -6341,6 +6456,8 @@ fn known_curve_face_ids(
 /// The bytes that close a curve row, and how many of them belong to the row.
 type RowClose = (&'static [u8], usize);
 
+/// The first byte of every row close.
+const ROW_CLOSE_HEAD: u8 = 0xe1;
 const ROW_CLOSES: [RowClose; 2] = [(b"\xe1\xe3", 2), (b"\xe1\xf5\x05\xf6\xe3", 5)];
 /// The closes of a row whose successor omits the header of its point matrix.
 const MATRIX_ROW_CLOSES: [RowClose; 2] = [(b"\xe1\xf2\xe3", 3), (b"\xe1\xf5\x05\xf6\xf2\xe3", 6)];
@@ -6349,65 +6466,72 @@ const LONG_FIELD_ROW_CLOSE: RowClose = (b"\xe1\xf5\x05\xf6\xe0\x00", 4);
 
 fn next_row_close(
     payload: &[u8],
-    closes: impl IntoIterator<Item = RowClose>,
+    closes: &[RowClose],
     start: usize,
     end: usize,
 ) -> Option<(usize, usize)> {
-    closes
-        .into_iter()
-        .filter_map(|(close, length)| {
-            find_in(payload, close, start, end).map(|offset| (offset, length))
-        })
-        .min_by_key(|(offset, _)| *offset)
+    let mut from = start;
+    while let Some(offset) = find_in(payload, &[ROW_CLOSE_HEAD], from, end) {
+        let row_end = payload.get(offset..end)?;
+        if let Some((_, length)) = closes.iter().find(|(close, _)| row_end.starts_with(close)) {
+            return Some((offset, *length));
+        }
+        from = offset.checked_add(1)?;
+    }
+    None
 }
 
-const CURVE_NAMESPACE_BOUNDARIES: [&[u8]; 4] = [
-    b"crv_array\0",
-    b"lo_array\0",
-    b"qlt_array\0",
-    b"srf_array\0",
-];
-
-fn curve_namespace_end(payload: &[u8], start: usize) -> usize {
-    CURVE_NAMESPACE_BOUNDARIES
-        .iter()
-        .filter_map(|label| find(payload, label, start))
-        .min()
-        .unwrap_or(payload.len())
-}
-
-fn framed_rows_with_face_ids(payload: &[u8], face_ids: Option<&BTreeSet<u32>>) -> Vec<FramedRow> {
+fn framed_rows_with_losses(
+    payload: &[u8],
+    face_ids: Option<&BTreeSet<u32>>,
+    losses: &mut Vec<(usize, Option<u32>)>,
+) -> Vec<FramedRow> {
     let mut result = Vec::new();
     let mut arrays = Vec::new();
-    let mut search = 0;
+    let mut search = 0_usize;
     while let Some(array) = find(payload, b"crv_array\0", search) {
-        arrays.push(array + b"crv_array\0".len());
-        search = array + b"crv_array\0".len();
+        let Some(array_end) = array.checked_add(b"crv_array\0".len()) else {
+            break;
+        };
+        arrays.push((array, array_end));
+        search = array_end;
     }
     if arrays.is_empty() {
-        arrays.push(0);
+        arrays.push((0_usize, 0_usize));
     }
-    for (index, &namespace_start) in arrays.iter().enumerate() {
-        let namespace_end = arrays.get(index + 1).map_or_else(
-            || curve_namespace_end(payload, namespace_start),
-            |next| next - b"crv_array\0".len(),
-        );
+    for (index, &(_, namespace_start)) in arrays.iter().enumerate() {
+        let namespace_end = index
+            .checked_add(1_usize)
+            .and_then(|next| arrays.get(next))
+            .map_or_else(
+                || {
+                    psb::first_label_in(
+                        payload,
+                        &psb::GEOMETRY_ARRAY_LABELS,
+                        namespace_start,
+                        payload.len(),
+                    )
+                },
+                |&(next, _)| next,
+            );
         let Some(label) = find_in(payload, b"topol_ref_data\0", namespace_start, namespace_end)
         else {
             continue;
         };
-        let mut cursor = label + b"topol_ref_data\0".len();
+        let Some(mut cursor) = label.checked_add(b"topol_ref_data\0".len()) else {
+            continue;
+        };
         let mut boundary_anchored = false;
         let mut segments = Vec::new();
-        let closes = ROW_CLOSES
-            .into_iter()
-            .chain(MATRIX_ROW_CLOSES)
-            .chain([LONG_FIELD_ROW_CLOSE]);
+        let closes = [&ROW_CLOSES[..], &MATRIX_ROW_CLOSES, &[LONG_FIELD_ROW_CLOSE]].concat();
         while let Some((terminator, length)) =
-            next_row_close(payload, closes.clone(), cursor, namespace_end)
+            next_row_close(payload, &closes, cursor, namespace_end)
         {
             segments.push((cursor, terminator, boundary_anchored));
-            cursor = terminator + length;
+            let Some(next_cursor) = terminator.checked_add(length) else {
+                break;
+            };
+            cursor = next_cursor;
             boundary_anchored = true;
         }
         if cursor < namespace_end {
@@ -6425,8 +6549,11 @@ fn framed_rows_with_face_ids(payload: &[u8], face_ids: Option<&BTreeSet<u32>>) -
         // next segment does not begin with a positional prefix. Try the span
         // through following segments until the complete row frames, without
         // crossing a segment that begins another row.
-        let mut index = 0;
-        while index + 1 < segments.len() {
+        let mut index = 0_usize;
+        while let Some(next_index) = index.checked_add(1_usize) {
+            if next_index >= segments.len() {
+                break;
+            }
             let (start, end, anchored) = segments[index];
             let framed = framed_segment_with_face_ids(
                 payload,
@@ -6448,7 +6575,7 @@ fn framed_rows_with_face_ids(payload: &[u8], face_ids: Option<&BTreeSet<u32>>) -
             .is_some();
             let next_starts_prefix = topology_prefix_fields(
                 payload
-                    .get(segments[index + 1].0..namespace_end)
+                    .get(segments[next_index].0..namespace_end)
                     .unwrap_or_default(),
                 0,
             )
@@ -6456,20 +6583,26 @@ fn framed_rows_with_face_ids(payload: &[u8], face_ids: Option<&BTreeSet<u32>>) -
             let prefix_offset =
                 unique_positional_prefix_offset(payload.get(start..end).unwrap_or_default());
             let Some(prefix_offset) = prefix_offset else {
-                index += 1;
+                index = next_index;
                 continue;
             };
             if framed || next_starts_prefix {
-                index += 1;
+                index = next_index;
                 continue;
             }
-            let expected_start = start + prefix_offset;
+            let Some(expected_start) = start.checked_add(prefix_offset) else {
+                index = next_index;
+                continue;
+            };
             let mut recovered = None;
+            let recovery_limit = index
+                .checked_add(5_usize)
+                .map_or(segments.len(), |limit| segments.len().min(limit));
             for (next, &(next_start, next_end, _)) in segments
                 .iter()
                 .enumerate()
-                .take(segments.len().min(index + 5))
-                .skip(index + 1)
+                .take(recovery_limit)
+                .skip(next_index)
             {
                 if topology_prefix_fields(
                     payload.get(next_start..namespace_end).unwrap_or_default(),
@@ -6502,17 +6635,17 @@ fn framed_rows_with_face_ids(payload: &[u8], face_ids: Option<&BTreeSet<u32>>) -
                 }
             }
             let Some(last) = recovered else {
-                index += 1;
+                index = next_index;
                 continue;
             };
             segments[index] = (start, segments[last].1, anchored);
-            segments.drain(index + 1..=last);
+            segments.drain(next_index..=last);
         }
         let known_face_ids = known_curve_face_ids(payload, face_ids, &segments);
         for &(start, end, boundary_anchored) in &segments {
             if boundary_anchored {
                 if let Some(prefix) = topology_prefix_fields(&payload[start..end], 0) {
-                    if payload.get(start + prefix.end) == Some(&0xfc) {
+                    if start.checked_add(prefix.end).and_then(|at| payload.get(at)) == Some(&0xfc) {
                         matrix_shapes.retain(|&(owner, kind, _), _| {
                             owner != prefix.feature_id || kind != prefix.type_byte
                         });
@@ -6597,6 +6730,14 @@ fn framed_rows_with_face_ids(payload: &[u8], face_ids: Option<&BTreeSet<u32>>) -
             first_new = result.len();
             result.extend(added);
         }
+        for &(start, end, anchored) in &segments {
+            if !anchored || starts.contains(&start) {
+                continue;
+            }
+            if let Some(prefix) = topology_prefix_fields(&payload[start..end], 0) {
+                losses.push((start, Some(prefix.id)));
+            }
+        }
     }
     result.as_mut_slice().sort_by_key(|left| left.start);
     result.dedup_by_key(|row| row.start);
@@ -6628,7 +6769,7 @@ fn curve_parameter_class(linkage: &[u8]) -> Option<u32> {
         let Some(start) = linkage.len().checked_sub(width) else {
             continue;
         };
-        let Some((class, end)) = generic_compact_at(linkage, start) else {
+        let Some((class, end)) = compact_int(linkage, start) else {
             continue;
         };
         if end != linkage.len() {
@@ -6639,10 +6780,9 @@ fn curve_parameter_class(linkage: &[u8]) -> Option<u32> {
             || before == [0xf7, 0x16]
             || before.strip_prefix(&[0xf7, 0x27]).is_some_and(|reference| {
                 reference == [0xf6]
-                    || generic_compact_at(reference, 0)
-                        .is_some_and(|(_, end)| end == reference.len())
+                    || compact_int(reference, 0).is_some_and(|(_, end)| end == reference.len())
             })
-            || generic_compact_at(before, 0).is_some_and(|(_, end)| end == before.len());
+            || compact_int(before, 0).is_some_and(|(_, end)| end == before.len());
         if complete {
             if result.is_some() {
                 return None;
@@ -6660,26 +6800,28 @@ fn named_curve_matrix_shape(
     namespace_end: usize,
 ) -> Option<(CurveMatrixKey, u32)> {
     let integer = |label: &[u8]| {
-        let at = unique_find_in(payload, label, start, topology_label)? + label.len();
-        generic_compact_at(payload, at).map(|(value, _)| value)
+        let at = unique_find_in(payload, label, start, topology_label)?.checked_add(label.len())?;
+        compact_int(payload, at).map(|(value, _)| value)
     };
     let owner = integer(b"\xe0\x01feat_id\0")?;
     let kind = integer(b"\xe0\x01type\0")?;
     (owner != 0 && kind == 8).then_some(())?;
-    let points = unique_find_in(payload, b"\xe0\x02crv_pnt_arr\0", start, topology_label)?
-        + b"\xe0\x02crv_pnt_arr\0".len();
+    let points_label = b"\xe0\x02crv_pnt_arr\0";
+    let points = unique_find_in(payload, points_label, start, topology_label)?
+        .checked_add(points_label.len())?;
     let header = scalar::dimensioned_scalar_header(payload.get(points..)?)?;
     let count = header.dimensions;
     (count >= 2 && header.count == 4).then_some(())?;
-    let values_start = points + header.values_start;
+    let values_start = points.checked_add(header.values_start)?;
     let matrix_end = scalar_matrix_end(payload.get(..topology_label)?, values_start, count)?;
-    (payload.get(matrix_end..matrix_end + b"\xe0\x01crv_hdr_geom_ptr[0]\0".len())
-        == Some(b"\xe0\x01crv_hdr_geom_ptr[0]\0"))
-    .then_some(())?;
-    let close = topology_label + b"topol_ref_data\0".len();
+    let ptr_label = b"\xe0\x01crv_hdr_geom_ptr[0]\0";
+    (payload.get(matrix_end..matrix_end.checked_add(ptr_label.len())?) == Some(ptr_label))
+        .then_some(())?;
+    let close = topology_label.checked_add(b"topol_ref_data\0".len())?;
     (payload.get(close) == Some(&0xe3)).then_some(())?;
-    let (entry_end, _) = next_row_close(payload, MATRIX_ROW_CLOSES, close + 1, namespace_end)?;
-    let class = curve_parameter_class(payload.get(close + 1..entry_end)?)?;
+    let linkage_start = close.checked_add(1_usize)?;
+    let (entry_end, _) = next_row_close(payload, &MATRIX_ROW_CLOSES, linkage_start, namespace_end)?;
+    let class = curve_parameter_class(payload.get(linkage_start..entry_end)?)?;
     Some(((owner, 8, class), count))
 }
 
@@ -6705,7 +6847,7 @@ fn update_curve_matrix_shape(
     }
     let key = (prefix.feature_id, prefix.type_byte, class);
     shapes.remove(&key);
-    let Some((count, cursor)) = generic_compact_at(body, 1) else {
+    let Some((count, cursor)) = compact_int(body, 1) else {
         return;
     };
     if count >= 2 && count != 5 && scalar_matrix_end(body, cursor, count) == Some(body.len()) {
@@ -6735,24 +6877,30 @@ fn declared_bare_curve_frame(
         if prefix.type_byte != 8 || segment.get(prefix.end) == Some(&0xfc) {
             continue;
         }
+        // One matrix end for each row count, whatever the number of closes.
+        let mut matrix_ends = BTreeMap::new();
         for close in prefix.end..segment.len() {
             if segment[close] != 0xe3 {
                 continue;
             }
-            let Some(class) = curve_parameter_class(&segment[close + 1..]) else {
+            let linkage_start = close.checked_add(1_usize)?;
+            let Some(class) = curve_parameter_class(segment.get(linkage_start..)?) else {
                 continue;
             };
             let Some(&count) = shapes.get(&(prefix.feature_id, prefix.type_byte, class)) else {
                 continue;
             };
-            let Some(suffix_start) = scalar_matrix_end(segment, prefix.end, count) else {
+            let matrix_end = matrix_ends
+                .entry(count)
+                .or_insert_with(|| scalar_matrix_end(segment, prefix.end, count));
+            let Some(suffix_start) = *matrix_end else {
                 continue;
             };
             let Some(candidates) = topology_suffix_candidates(&segment[row_start..=close]) else {
                 continue;
             };
             for candidate in candidates.into_iter().flatten() {
-                if row_start + candidate.start != suffix_start {
+                if row_start.checked_add(candidate.start) != Some(suffix_start) {
                     continue;
                 }
                 if result.is_some() {
@@ -6760,8 +6908,8 @@ fn declared_bare_curve_frame(
                 }
                 result = Some(FramedRow {
                     namespace_start,
-                    start: start + row_start,
-                    end: start + close + 1,
+                    start: start.checked_add(row_start)?,
+                    end: start.checked_add(linkage_start)?,
                     suffix_start: candidate.start,
                     suffix: candidate.stored_references(),
                     reference_geometry: candidate.reference_geometry,
@@ -6792,7 +6940,7 @@ fn framed_segment_with_topology(
         .enumerate()
         .filter_map(|(offset, byte)| (*byte == psb::token::COMPOUND_CLOSE).then_some(offset))
     {
-        let row_end = close + 1;
+        let row_end = close.checked_add(1_usize)?;
         if !complete_curve_row_linkage(&segment[row_end..]) {
             continue;
         }
@@ -6818,7 +6966,7 @@ fn framed_segment_with_topology(
                 matching.push(FramedRow {
                     namespace_start,
                     start,
-                    end: start + row_end,
+                    end: start.checked_add(row_end)?,
                     suffix_start: suffix.start,
                     suffix: suffix.stored_references(),
                     reference_geometry: suffix.reference_geometry,
@@ -6859,7 +7007,7 @@ fn framed_segment_with_face_ids(
         .map(|(offset, _)| offset)
         .rev();
     for close in closes {
-        let row_end = close + 1;
+        let row_end = close.checked_add(1_usize)?;
         if !complete_curve_row_linkage(&segment[row_end..]) {
             continue;
         }
@@ -6879,7 +7027,7 @@ fn framed_segment_with_face_ids(
             return Some(FramedRow {
                 namespace_start,
                 start,
-                end: start + row_end,
+                end: start.checked_add(row_end)?,
                 suffix_start,
                 suffix,
                 reference_geometry,
@@ -6891,9 +7039,9 @@ fn framed_segment_with_face_ids(
         if eligible == 1 {
             return Some(FramedRow {
                 namespace_start,
-                start: start + prefixes[0].0,
-                end: start + row_end,
-                suffix_start: suffix_start - prefixes[0].0,
+                start: start.checked_add(prefixes[0].0)?,
+                end: start.checked_add(row_end)?,
+                suffix_start: suffix_start.checked_sub(prefixes[0].0)?,
                 suffix,
                 reference_geometry,
                 counted_body,
@@ -6902,12 +7050,6 @@ fn framed_segment_with_face_ids(
         }
     }
     None
-}
-
-fn generic_compact_at(bytes: &[u8], offset: usize) -> Option<(u32, usize)> {
-    (*bytes.get(offset)? <= 0xbf).then_some(())?;
-    let (value, next) = compact_int(bytes, offset);
-    (next > offset).then_some((value, next))
 }
 
 /// Validate the array-item linkage between a curve row's compound close and
@@ -6920,11 +7062,9 @@ fn generic_compact_at(bytes: &[u8], offset: usize) -> Option<(u32, usize)> {
 /// only each link's extent bounds the linkage.
 fn compact_link_len_at(bytes: &[u8], offset: usize) -> Option<usize> {
     match *bytes.get(offset)? {
-        0xea => (offset + 4 <= bytes.len()).then_some(4),
-        0xeb => (offset + 5 <= bytes.len()).then_some(5),
-        0xc0..=0xdf => (offset + 3 <= bytes.len()).then_some(3),
-        head if head <= 0xbf => generic_compact_at(bytes, offset).map(|(_, next)| next - offset),
-        _ => None,
+        0xea => (offset.checked_add(4_usize)? <= bytes.len()).then_some(4_usize),
+        0xeb => (offset.checked_add(5_usize)? <= bytes.len()).then_some(5_usize),
+        _ => psb::packed_compact_int(bytes, offset).and_then(|(_, next)| next.checked_sub(offset)),
     }
 }
 
@@ -6933,15 +7073,21 @@ fn complete_curve_row_linkage(bytes: &[u8]) -> bool {
         .strip_suffix(LONG_FIELD_ROW_CLOSE.0)
         .or_else(|| bytes.strip_suffix(&[0xe1, 0xe0, 0x00]))
         .unwrap_or(bytes);
-    let mut cursor = 0;
+    let mut cursor = 0_usize;
     if bytes.get(cursor) == Some(&psb::token::ENTITY_REF) {
-        let Some(length) = compact_link_len_at(bytes, cursor + 1) else {
+        let Some(after_tag) = cursor.checked_add(1_usize) else {
             return false;
         };
-        cursor += 1 + length;
+        let Some(length) = compact_link_len_at(bytes, after_tag) else {
+            return false;
+        };
+        let Some(next) = after_tag.checked_add(length) else {
+            return false;
+        };
+        cursor = next;
     }
     if bytes.get(cursor) == Some(&psb::token::ARRAY_OPEN) {
-        let Some((count, next)) = generic_compact_at(bytes, cursor + 1) else {
+        let Some((count, next)) = psb::array_count_at(bytes, cursor) else {
             return false;
         };
         let Some(remaining) = bytes.len().checked_sub(next) else {
@@ -6955,16 +7101,25 @@ fn complete_curve_row_linkage(bytes: &[u8]) -> bool {
             let Some(length) = compact_link_len_at(bytes, cursor) else {
                 return false;
             };
-            cursor += length;
+            let Some(next) = cursor.checked_add(length) else {
+                return false;
+            };
+            cursor = next;
         }
     }
-    let mut terminal_count = 0;
+    let mut terminal_count = 0_usize;
     while cursor < bytes.len() {
         let Some(length) = compact_link_len_at(bytes, cursor) else {
             return false;
         };
-        cursor += length;
-        terminal_count += 1;
+        let Some(next) = cursor.checked_add(length) else {
+            return false;
+        };
+        cursor = next;
+        let Some(next_terminal) = terminal_count.checked_add(1_usize) else {
+            return false;
+        };
+        terminal_count = next_terminal;
     }
     terminal_count <= 4
 }
@@ -7011,24 +7166,32 @@ fn curve_scalar_lane(
     let mut scalars = Vec::new();
     let mut references = Vec::new();
     let mut claimed = ctx.alloc_filled(body.len(), false, "creo curve scalar claims")?;
-    let mut cursor = 0;
+    let mut cursor = 0_usize;
     while cursor < body.len() {
+        let next_cursor = cursor.checked_add(1_usize).ok_or_else(|| {
+            cadmpeg_core::CodecError::malformed("Creo curve scalar cursor overflow")
+        })?;
         if body[cursor] == psb::token::ENTITY_REF {
-            if let Ok((reference, next)) = reference_id(body, cursor + 1) {
+            if let Ok((reference, next)) = reference_id(body, next_cursor) {
+                let length = next.checked_sub(cursor).ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed("Creo curve reference length underflow")
+                })?;
                 references.push(CurveParameterReference {
                     entity_id: reference,
                     offset: cursor,
-                    length: next - cursor,
+                    length,
                 });
                 claimed[cursor..next].fill(true);
                 cursor = next;
                 continue;
             }
         }
-        if body[cursor] == 0x18
-            && cursor + 1 == body.len()
-            && matches!(type_byte, 0x00 | 0x01 | 0x06 | 0x08)
-            && scalars.len() < 8
+        if psb::zero_prefix(body, cursor, |next| {
+            next == body.len()
+                && matches!(type_byte, 0x00 | 0x01 | 0x06 | 0x08)
+                && scalars.len() < 8
+        })
+        .is_some()
         {
             let raw = body[cursor..=cursor].to_vec();
             scalars.push(CurveParameterScalar {
@@ -7037,7 +7200,7 @@ fn curve_scalar_lane(
                 offset: cursor,
             });
             claimed[cursor] = true;
-            cursor += 1;
+            cursor = next_cursor;
             continue;
         }
         let decoded = if matches!(type_byte, 0x00 | 0x01 | 0x06 | 0x08) {
@@ -7055,7 +7218,7 @@ fn curve_scalar_lane(
             claimed[cursor..next].fill(true);
             cursor = next;
         } else {
-            cursor += 1;
+            cursor = next_cursor;
         }
     }
     let opaque_spans = curve_opaque_spans(body, &claimed);
@@ -7068,15 +7231,21 @@ fn curve_scalar_lane(
 
 fn curve_opaque_spans(body: &[u8], claimed: &[bool]) -> Vec<CurveParameterOpaqueSpan> {
     let mut opaque_spans = Vec::new();
-    let mut cursor = 0;
+    let mut cursor = 0_usize;
     while cursor < body.len() {
         if claimed[cursor] {
-            cursor += 1;
+            let Some(next) = cursor.checked_add(1_usize) else {
+                break;
+            };
+            cursor = next;
             continue;
         }
         let start = cursor;
         while cursor < body.len() && !claimed[cursor] {
-            cursor += 1;
+            let Some(next) = cursor.checked_add(1_usize) else {
+                break;
+            };
+            cursor = next;
         }
         let raw = body[start..cursor].to_vec();
         opaque_spans.push(CurveParameterOpaqueSpan { raw, offset: start });
@@ -7141,8 +7310,12 @@ pub(crate) fn parameter_records_from_section(
             opaque_spans,
             reference_geometry: framed.reference_geometry,
             offset: framed.start,
-            body_offset: framed.start + body_start,
-            suffix_offset: framed.start + suffix_start,
+            body_offset: framed.start.checked_add(body_start).ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("Creo curve body offset overflow")
+            })?,
+            suffix_offset: framed.start.checked_add(suffix_start).ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("Creo curve suffix offset overflow")
+            })?,
             count_framed: framed.counted_body,
         });
     }
@@ -7169,40 +7342,39 @@ fn claimed_pcurve_values(record: &CurveParameterRecord, require_held: bool) -> O
     record.references.is_empty().then_some(())?;
     let mut tokens = record.scalar_tokens.iter().peekable();
     let mut values = [0.0; 8];
-    let mut value_count = 0;
-    let mut cursor = 0;
+    let mut value_count = 0_usize;
+    let mut cursor = 0_usize;
     let mut held = false;
     while cursor < record.body.len() {
-        if record
-            .body
-            .get(cursor..cursor + scalar::HELD_PCURVE_OPEN.len())
-            == Some(scalar::HELD_PCURVE_OPEN)
-        {
+        let held_end = cursor.checked_add(scalar::HELD_PCURVE_OPEN.len())?;
+        if record.body.get(cursor..held_end) == Some(scalar::HELD_PCURVE_OPEN) {
             held = true;
-            cursor += scalar::HELD_PCURVE_OPEN.len();
+            cursor = held_end;
             let token = tokens.next().filter(|token| token.offset == cursor)?;
+            let token_end = cursor.checked_add(token.raw.len())?;
             (!token.raw.is_empty()
-                && record.body.get(cursor..cursor + token.raw.len()) == Some(token.raw.as_slice()))
+                && record.body.get(cursor..token_end) == Some(token.raw.as_slice()))
             .then_some(())?;
             *values.get_mut(value_count)? = token.value;
-            value_count += 1;
-            cursor += token.raw.len();
+            value_count = value_count.checked_add(1_usize)?;
+            cursor = token_end;
             (record.body.get(cursor) == Some(&HELD_SCALAR_CLOSE)).then_some(())?;
-            cursor += 1;
+            cursor = cursor.checked_add(1_usize)?;
             continue;
         }
         if let Some(token) = tokens.peek().filter(|token| token.offset == cursor) {
+            let token_end = cursor.checked_add(token.raw.len())?;
             (!token.raw.is_empty()
-                && record.body.get(cursor..cursor + token.raw.len()) == Some(token.raw.as_slice()))
+                && record.body.get(cursor..token_end) == Some(token.raw.as_slice()))
             .then_some(())?;
             *values.get_mut(value_count)? = token.value;
-            value_count += 1;
-            cursor += token.raw.len();
+            value_count = value_count.checked_add(1_usize)?;
+            cursor = token_end;
             tokens.next();
         } else if record.body[cursor] == 0x12 {
             *values.get_mut(value_count)? = 0.0;
-            value_count += 1;
-            cursor += 1;
+            value_count = value_count.checked_add(1_usize)?;
+            cursor = cursor.checked_add(1_usize)?;
         } else {
             return None;
         }
@@ -7221,13 +7393,20 @@ fn complete_pcurve_values(record: &CurveParameterRecord) -> Option<[f64; 8]> {
         .or_else(|| claimed_pcurve_values(record, true))
 }
 
-fn topology_row_of<'a>(
+pub(crate) fn record_matches_topology_row(
+    record: &CurveParameterRecord,
+    row: &CurveTopologyRow,
+) -> bool {
+    record.curve_id == row.id && record.type_byte == row.type_byte
+}
+
+pub(crate) fn topology_row_of<'a>(
     record: &CurveParameterRecord,
     topology: &UniqueById<'a, CurveTopologyRow>,
 ) -> Option<&'a CurveTopologyRow> {
     topology
         .get(record.curve_id)
-        .filter(|row| row.type_byte == record.type_byte)
+        .filter(|row| record_matches_topology_row(record, row))
 }
 
 pub(crate) fn pcurve_endpoints(
@@ -7295,7 +7474,7 @@ fn two_chart_scalar_run(
         return Some((0.25, 1, cursor.checked_add(1)?));
     }
     if body.get(cursor) == Some(&0xa4) {
-        return scalar::ieee7_dict(body, cursor, 0xbfc0)
+        return scalar::ieee7_dict(body, cursor, scalar::DICT_A4_HEAD)
             .filter(|(value, _)| value.is_finite())
             .map(|(value, end)| (value, 1, end));
     }
@@ -7324,7 +7503,7 @@ fn two_chart_scalar_run(
         TwoChartScalarMode::Legacy => {}
     }
     if slot.is_multiple_of(4) && body.get(cursor) == Some(&0x53) {
-        let (value, end) = scalar::ieee7_with_prefix(body, cursor, 0x3f, 0xc5)?;
+        let (value, end) = scalar::ieee7_dict(body, cursor, scalar::positive_dict_head(0x53)?)?;
         return Some((value, 1, end));
     }
     if slot.is_multiple_of(2) && body.get(cursor) == Some(&0x32) {
@@ -7407,14 +7586,16 @@ fn two_chart_mode_sample_count(
 }
 
 fn two_chart_frame_body(body: &[u8]) -> Option<&[u8]> {
-    let suffix = body.get(body.len().checked_sub(7)?..)?;
-    (suffix[0] == 0xc0 && suffix[3] == 0xc0 && suffix[6] == 0xc0).then_some(&body[..body.len() - 7])
+    let body_end = body.len().checked_sub(7_usize)?;
+    let suffix = body.get(body_end..)?;
+    (suffix[0] == 0xc0 && suffix[3] == 0xc0 && suffix[6] == 0xc0).then_some(body.get(..body_end)?)
 }
 
 pub(crate) struct CurveSection<'a> {
     payload: &'a [u8],
     scalars: &'a scalar::ScalarCache,
     framed: Vec<FramedRow>,
+    framing_losses: Vec<(usize, Option<u32>)>,
     two_chart_frames: Vec<TwoChartScalarFrame<'a>>,
     two_chart_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
 }
@@ -7425,17 +7606,43 @@ impl<'a> CurveSection<'a> {
         scalars: &'a scalar::ScalarCache,
         face_ids: Option<&BTreeSet<u32>>,
     ) -> Self {
-        let framed = framed_rows_with_face_ids(payload, face_ids);
+        let mut framing_losses = Vec::new();
+        let framed = framed_rows_with_losses(payload, face_ids, &mut framing_losses);
         let mut two_chart_losses = Vec::new();
         let two_chart_frames =
-            two_chart_scalar_frames(payload, &framed, scalars, &mut two_chart_losses);
+            two_chart_scalar_frames(payload, &framed, scalars, &mut two_chart_losses, false);
         Self {
             payload,
             scalars,
             framed,
+            framing_losses,
             two_chart_frames,
             two_chart_losses,
         }
+    }
+
+    pub(crate) fn take_framing_losses(
+        &mut self,
+        base: usize,
+        loss_code: crate::loss::CreoLossCode,
+    ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+        std::mem::take(&mut self.framing_losses)
+            .into_iter()
+            .map(|(offset, curve_id)| {
+                let shifted = base.checked_add(offset);
+                assert!(shifted.is_some(), "Creo curve framing loss offset overflow");
+                let at = if let Some(at) = shifted { at } else { base };
+                let note = match curve_id {
+                    Some(id) => format!(
+                        "Curve {id} boundary-anchored segment at byte {at} failed to frame and was skipped"
+                    ),
+                    None => format!(
+                        "Curve boundary-anchored segment at byte {at} failed to frame and was skipped"
+                    ),
+                };
+                loss_code.note(note)
+            })
+            .collect()
     }
 }
 
@@ -7460,6 +7667,7 @@ fn two_chart_scalar_frames<'a>(
     framed: &[FramedRow],
     cache: &scalar::ScalarCache,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    cap_only: bool,
 ) -> Vec<TwoChartScalarFrame<'a>> {
     let mut canonical_counts = BTreeMap::<(usize, u32, u8), BTreeSet<u32>>::new();
     let mut remembered_counts = BTreeMap::<usize, u32>::new();
@@ -7470,20 +7678,21 @@ fn two_chart_scalar_frames<'a>(
             continue;
         };
         let body = &bytes[prefix.end..row.suffix_start];
+        let cap = body.first() == Some(&0xfc) && is_fc05_cap_circle_body(body);
+        if cap != cap_only {
+            continue;
+        }
         let mut remembered = None;
         let counted = if body.first() == Some(&0xfc) {
-            if is_fc05_cap_circle_body(body) {
-                continue;
-            }
-            let (count, start) = compact_int(body, 1);
-            let parse = |candidate: &'_ [u8]| {
-                (start > 1).then_some(()).and_then(|()| {
+            let decoded = compact_int(body, 1).and_then(|(count, start)| {
+                let parse = |candidate: &'_ [u8]| {
                     two_chart_sample_count(candidate, start, count, cache)
-                        .map(|count| (start, count, candidate.len()))
-                })
-            };
-            let decoded = parse(body).or_else(|| two_chart_frame_body(body).and_then(parse));
-            if decoded.is_some() {
+                        .map(|samples| (start, samples, candidate.len()))
+                };
+                let decoded = parse(body).or_else(|| two_chart_frame_body(body).and_then(parse))?;
+                Some((count, decoded))
+            });
+            if let Some((count, _)) = decoded {
                 remembered_counts.insert(row.namespace_start, count);
                 if prefix.feature_id != 0 {
                     canonical_counts
@@ -7492,7 +7701,7 @@ fn two_chart_scalar_frames<'a>(
                         .insert(count);
                 }
             }
-            Some(decoded)
+            Some(decoded.map(|(_, decoded)| decoded))
         } else {
             remembered = remembered_counts.get(&row.namespace_start).copied();
             None
@@ -7520,15 +7729,11 @@ fn two_chart_scalar_frames<'a>(
                     prefix.type_byte,
                 ))?;
                 let parse = |candidate: &'_ [u8]| {
-                    let mut candidates = counts
+                    let candidates = counts
                         .iter()
                         .filter_map(|count| two_chart_sample_count(candidate, 0, *count, cache));
-                    let first = candidates.next();
-                    if candidates.next().is_some() {
-                        None
-                    } else {
-                        first.map(|count| (0, count, candidate.len()))
-                    }
+                    cadmpeg_core::decode::exactly_one(candidates)
+                        .map(|count| (0, count, candidate.len()))
                 };
                 parse(body).or_else(|| two_chart_frame_body(body).and_then(parse))
             })
@@ -7577,7 +7782,7 @@ fn two_chart_scalar_lane(
     let mut cursor = frame.start;
     let mut slot = 0usize;
     let mut previous = None;
-    let mut token_count = 0;
+    let mut token_count = 0_usize;
     while cursor < frame.end {
         let Some((value, repeat, end)) =
             two_chart_scalar_run(frame.body, cursor, slot, previous, cache, frame.mode)
@@ -7598,7 +7803,10 @@ fn two_chart_scalar_lane(
         slot = next_slot;
         cursor = end;
         previous = Some(value);
-        token_count += 1;
+        let Some(next_token) = token_count.checked_add(1_usize) else {
+            return Ok(None);
+        };
+        token_count = next_token;
     }
     if slot != scalar_count || token_count != tokens.len() {
         return Ok(None);
@@ -7624,6 +7832,41 @@ fn two_chart_scalar_lane(
     }))
 }
 
+fn expand_two_chart_runs(
+    body: &[u8],
+    start: usize,
+    end: usize,
+    cache: &scalar::ScalarCache,
+    mode: TwoChartScalarMode,
+    mut emit: impl FnMut(f64) -> bool,
+) -> bool {
+    let mut cursor = start;
+    let mut slot = 0usize;
+    let mut previous = None;
+    while cursor < end {
+        let Some((value, repeat, next)) =
+            two_chart_scalar_run(body, cursor, slot, previous, cache, mode)
+        else {
+            return false;
+        };
+        if next > end {
+            return false;
+        }
+        for _ in 0..repeat {
+            if !emit(value) {
+                return false;
+            }
+            let Some(next_slot) = slot.checked_add(1_usize) else {
+                return false;
+            };
+            slot = next_slot;
+        }
+        previous = Some(value);
+        cursor = next;
+    }
+    cursor == end
+}
+
 fn two_chart_legacy_matches_samples(
     candidate: &[u8],
     start: usize,
@@ -7638,37 +7881,21 @@ fn two_chart_legacy_matches_samples(
     {
         return false;
     }
-    let mut cursor = start;
-    let mut slot = 0usize;
-    let mut previous = None;
     let mut flat = samples
         .iter()
         .flat_map(|sample| sample.iter())
         .flat_map(|pair| pair.iter());
-    while cursor < candidate.len() {
-        let Some((value, repeat, next)) = two_chart_scalar_run(
-            candidate,
-            cursor,
-            slot,
-            previous,
-            cache,
-            TwoChartScalarMode::Legacy,
-        ) else {
-            return false;
-        };
-        for _ in 0..repeat {
-            let Some(expected) = flat.next() else {
-                return false;
-            };
-            if expected.to_bits() != value.to_bits() {
-                return false;
-            }
-            slot += 1;
-        }
-        previous = Some(value);
-        cursor = next;
-    }
-    cursor == candidate.len() && flat.next().is_none()
+    expand_two_chart_runs(
+        candidate,
+        start,
+        candidate.len(),
+        cache,
+        TwoChartScalarMode::Legacy,
+        |value| {
+            flat.next()
+                .is_some_and(|expected| expected.to_bits() == value.to_bits())
+        },
+    ) && flat.next().is_none()
 }
 
 #[cfg(test)]
@@ -7706,6 +7933,61 @@ fn two_chart_pcurve_samples_with_modes_and_legacy(
     two_chart_pcurve_samples_from_section(ctx, &section, losses)
 }
 
+fn two_chart_frame_samples(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    frame: &TwoChartScalarFrame<'_>,
+    cache: &scalar::ScalarCache,
+) -> Result<Option<Vec<[[f64; 2]; 2]>>, cadmpeg_core::CodecError> {
+    let mut samples =
+        ctx.alloc_filled(frame.sample_count, [[0.0; 2]; 2], "creo two-chart samples")?;
+    let mut flat = samples
+        .iter_mut()
+        .flat_map(|sample| sample.iter_mut().flatten());
+    let complete = expand_two_chart_runs(
+        frame.body,
+        frame.start,
+        frame.end,
+        cache,
+        frame.mode,
+        |value| {
+            let Some(target) = flat.next() else {
+                return false;
+            };
+            *target = value;
+            true
+        },
+    );
+    if !complete || flat.next().is_some() {
+        return Ok(None);
+    }
+    Ok(Some(samples))
+}
+
+pub(crate) fn cap_chart_pcurve_samples_from_section(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    section: &CurveSection<'_>,
+) -> Result<Vec<TwoChartPcurveSamples>, cadmpeg_core::CodecError> {
+    let frames = two_chart_scalar_frames(
+        section.payload,
+        &section.framed,
+        section.scalars,
+        &mut Vec::new(),
+        true,
+    );
+    let mut result = Vec::new();
+    for frame in frames {
+        if let Some(samples) = two_chart_frame_samples(ctx, &frame, section.scalars)? {
+            result.push(TwoChartPcurveSamples {
+                curve_id: frame.curve_id,
+                faces: frame.faces,
+                samples,
+                offset: frame.offset,
+            });
+        }
+    }
+    Ok(result)
+}
+
 pub(crate) fn two_chart_pcurve_samples_from_section(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     section: &CurveSection<'_>,
@@ -7717,36 +7999,9 @@ pub(crate) fn two_chart_pcurve_samples_from_section(
     let mut angular_ids = BTreeSet::new();
     let mut legacy_compatible_ids = BTreeSet::new();
     for frame in &section.two_chart_frames {
-        let mut samples =
-            ctx.alloc_filled(frame.sample_count, [[0.0; 2]; 2], "creo two-chart samples")?;
-        let mut cursor = frame.start;
-        let mut previous = None;
-        let mut repeated = 0usize;
-        let mut value = 0.0;
-        let mut complete = true;
-        for (slot, target) in samples
-            .iter_mut()
-            .flat_map(|sample| sample.iter_mut().flatten())
-            .enumerate()
-        {
-            if repeated == 0 {
-                let Some((decoded, repeat, end)) =
-                    two_chart_scalar_run(frame.body, cursor, slot, previous, cache, frame.mode)
-                else {
-                    complete = false;
-                    break;
-                };
-                value = decoded;
-                repeated = repeat;
-                cursor = end;
-                previous = Some(value);
-            }
-            *target = value;
-            repeated -= 1;
-        }
-        if !complete || cursor != frame.end || repeated != 0 {
+        let Some(samples) = two_chart_frame_samples(ctx, frame, cache)? else {
             continue;
-        }
+        };
         if matches!(frame.mode, TwoChartScalarMode::Angular) {
             angular_ids.insert(frame.curve_id);
             if two_chart_legacy_matches_samples(
@@ -7770,12 +8025,14 @@ pub(crate) fn two_chart_pcurve_samples_from_section(
             continue;
         };
         let faces = [first_face.get(), second_face.get()];
-        let namespace_end = find(
-            payload,
-            b"crv_array\0",
-            topology.offset + b"crv_array\0".len(),
-        )
-        .unwrap_or(payload.len());
+        let namespace_search = topology
+            .offset
+            .checked_add(b"crv_array\0".len())
+            .ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("Creo curve array search offset overflow")
+            })?;
+        let namespace_end =
+            find(payload, b"crv_array\0", namespace_search).unwrap_or(payload.len());
         let prototype_end = find_in(payload, b"topol_ref_data\0", topology.offset, namespace_end)
             .unwrap_or(namespace_end);
         let Some(points_label) =
@@ -7789,14 +8046,19 @@ pub(crate) fn two_chart_pcurve_samples_from_section(
         if payload.get(field_header..points_label) != Some(&[0xe0, 0x02]) {
             continue;
         }
-        let header = points_label + b"crv_pnt_arr\0".len();
-        if payload.get(header) != Some(&psb::token::SCALAR_BODY) {
-            continue;
-        }
-        let Ok((count, next)) = reference_id(payload, header + 1) else {
+        let header = points_label
+            .checked_add(b"crv_pnt_arr\0".len())
+            .ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("Creo curve points header offset overflow")
+            })?;
+        let Some(extents) = payload
+            .get(header..)
+            .and_then(scalar::dimensioned_scalar_header)
+        else {
             continue;
         };
-        let Ok((width, array_start)) = reference_id(payload, next) else {
+        let (count, width) = (extents.dimensions, extents.count);
+        let Some(array_start) = header.checked_add(extents.values_start) else {
             continue;
         };
         if width != 4 {
@@ -7819,9 +8081,8 @@ pub(crate) fn two_chart_pcurve_samples_from_section(
         let Some(body) = payload.get(array_start..array_end) else {
             continue;
         };
-        let decoded =
-            two_chart_mode_sample_count(body, 0, count, cache, TwoChartScalarMode::Angular);
-        let Some((sample_count, token_count, TwoChartScalarMode::Angular)) = decoded else {
+        let decoded = two_chart_angular_sample_count(body, 0, count, cache);
+        let Some((sample_count, token_count, mode)) = decoded else {
             if decoded.is_none() && count != 2 {
                 losses.push(crate::loss::CreoLossCode::TwoChartScalarFrameUnresolved.note(format!("Curve {} named sampled pcurve at byte {points_label} has no complete angular scalar frame; its bytes remain native", topology.curve_id)));
             }
@@ -7835,7 +8096,7 @@ pub(crate) fn two_chart_pcurve_samples_from_section(
             end: body.len(),
             sample_count,
             token_count,
-            mode: TwoChartScalarMode::Angular,
+            mode,
             offset: topology.offset,
         };
         let mut samples = ctx.alloc_filled(
@@ -7843,34 +8104,21 @@ pub(crate) fn two_chart_pcurve_samples_from_section(
             [[0.0; 2]; 2],
             "creo named angular pcurve samples",
         )?;
-        let mut cursor = 0;
-        let mut slot = 0;
-        let mut previous = None;
-        let mut remaining = 0;
-        let mut value = 0.0;
-        let mut complete = true;
-        for target in samples
+        let mut flat = samples
             .iter_mut()
-            .flat_map(|sample| sample.iter_mut().flatten())
-        {
-            if remaining == 0 {
-                let Some((decoded, repeat, end)) =
-                    two_chart_scalar_run(frame.body, cursor, slot, previous, cache, frame.mode)
-                else {
-                    complete = false;
-                    break;
+            .flat_map(|sample| sample.iter_mut().flatten());
+        let complete =
+            expand_two_chart_runs(frame.body, 0, body.len(), cache, frame.mode, |value| {
+                let Some(target) = flat.next() else {
+                    return false;
                 };
-                value = decoded;
-                remaining = repeat;
-                slot += repeat;
-                cursor = end;
-                previous = Some(value);
+                *target = value;
+                true
+            });
+        if complete && flat.next().is_none() {
+            if matches!(frame.mode, TwoChartScalarMode::Angular) {
+                angular_ids.insert(topology.curve_id);
             }
-            *target = value;
-            remaining -= 1;
-        }
-        if complete && cursor == body.len() && remaining == 0 {
-            angular_ids.insert(topology.curve_id);
             result.push(TwoChartPcurveSamples {
                 curve_id: topology.curve_id,
                 faces,
@@ -7881,10 +8129,6 @@ pub(crate) fn two_chart_pcurve_samples_from_section(
         }
     }
     result.as_mut_slice().sort_by_key(|left| left.offset);
-    let unique = cadmpeg_core::decode::unique_keys(result.iter().map(|record| record.curve_id));
-    result.retain(|record| unique.contains(&record.curve_id));
-    angular_ids.retain(|id| unique.contains(id));
-    legacy_compatible_ids.retain(|id| unique.contains(id));
     Ok((result, angular_ids, legacy_compatible_ids))
 }
 
@@ -7906,14 +8150,16 @@ fn complete_fc02_short_pcurve_values(record: &CurveParameterRecord) -> Option<[[
         .then_some(())?;
     let mut cursor = prefix.raw.len();
     for token in tokens {
+        let token_end = cursor.checked_add(token.raw.len())?;
         (token.offset == cursor
             && !token.raw.is_empty()
-            && record.body.get(cursor..cursor + token.raw.len()) == Some(token.raw.as_slice()))
+            && record.body.get(cursor..token_end) == Some(token.raw.as_slice()))
         .then_some(())?;
-        cursor += token.raw.len();
+        cursor = token_end;
     }
-    (terminal.offset == cursor && terminal.offset + terminal.raw.len() == record.body.len())
-        .then_some(())?;
+    (terminal.offset == cursor
+        && terminal.offset.checked_add(terminal.raw.len())? == record.body.len())
+    .then_some(())?;
     let values = tokens.each_ref().map(|token| token.value);
     (values.iter().all(|value| value.is_finite())
         && values[2] == 0.0
@@ -7959,24 +8205,30 @@ pub(crate) fn fc_coordinates(parameters: &[CurveParameterRecord]) -> Vec<FcCurve
             continue;
         };
         let mut tokens = Vec::new();
-        let mut cursor = 0;
+        let mut cursor = 0_usize;
         while cursor < lane.len() {
             if matches!(lane[cursor], 0x46 | 0x2d) {
                 if let Some((value, next)) = scalar::decode(lane, cursor) {
+                    let Some(offset) = cursor.checked_add(2_usize) else {
+                        break;
+                    };
                     tokens.push(FcCurveCoordinateToken {
                         value_mm: value,
                         raw: (lane[cursor..next].to_vec()).into(),
-                        offset: cursor + 2,
+                        offset,
                     });
                     cursor = next;
                     continue;
                 }
             }
-            cursor += 1;
+            let Some(next) = cursor.checked_add(1_usize) else {
+                break;
+            };
+            cursor = next;
         }
         if tokens.len() >= 4 {
             let mut opaque_spans = Vec::new();
-            let mut unclaimed = 0;
+            let mut unclaimed = 0_usize;
             for token in &tokens {
                 if unclaimed < token.offset {
                     opaque_spans.push(FcCurveOpaqueSpan {
@@ -7984,7 +8236,10 @@ pub(crate) fn fc_coordinates(parameters: &[CurveParameterRecord]) -> Vec<FcCurve
                         offset: unclaimed,
                     });
                 }
-                unclaimed = token.offset + token.raw.len();
+                let Some(next_unclaimed) = token.offset.checked_add(token.raw.len()) else {
+                    break;
+                };
+                unclaimed = next_unclaimed;
             }
             if unclaimed < record.body.len() {
                 opaque_spans.push(FcCurveOpaqueSpan {
@@ -8013,7 +8268,7 @@ pub(crate) fn fc_coordinates(parameters: &[CurveParameterRecord]) -> Vec<FcCurve
 fn fc05_scalar(body: &[u8], offset: usize) -> Option<(f64, usize)> {
     let prefix = *body.get(offset)?;
     if prefix == 0x18 {
-        return Some((0.0, offset + 1));
+        return Some((0.0, offset.checked_add(1_usize)?));
     }
     if let Some(decoded) = scalar::decode_positive_dict(body, offset) {
         return Some(decoded);
@@ -8021,20 +8276,65 @@ fn fc05_scalar(body: &[u8], offset: usize) -> Option<(f64, usize)> {
     if let Some(decoded) = scalar::decode(body, offset) {
         return Some(decoded);
     }
-    if matches!(prefix, 0xe0..=0xe3 | 0xf7 | 0xf8) || offset + 7 > body.len() {
+    if matches!(prefix, 0xe0..=0xe3 | 0xf7 | 0xf8) || offset.checked_add(7_usize)? > body.len() {
         return None;
     }
-    if let Some(head) = scalar::positive_dict_head(prefix) {
-        return scalar::ieee7_dict(body, offset, head);
+    scalar::decode_positive_dict_head_or_continuation(body, offset)
+}
+
+/// Returns the widest triangle `(first, second, third)` in `points` along with
+/// its chord `span` and `sagitta`.
+pub(crate) fn widest_circle_triangle(points: &[Point2]) -> Option<([Point2; 3], f64, f64)> {
+    let first = *points.first()?;
+    let second = *points.iter().max_by(|left, right| {
+        let distance = |point: &Point2| {
+            let du = point.u - first.u;
+            let dv = point.v - first.v;
+            du * du + dv * dv
+        };
+        distance(left).total_cmp(&distance(right))
+    })?;
+    let span = (second.u - first.u).hypot(second.v - first.v);
+    let third = *points.iter().max_by(|left, right| {
+        let area = |point: &Point2| {
+            ((second.u - first.u) * (point.v - first.v)
+                - (second.v - first.v) * (point.u - first.u))
+                .abs()
+        };
+        area(left).total_cmp(&area(right))
+    })?;
+    let max_area = ((second.u - first.u) * (third.v - first.v)
+        - (second.v - first.v) * (third.u - first.u))
+        .abs();
+    Some(([first, second, third], span, max_area / span))
+}
+
+/// Fits a 2D circle to `points` seeded by `triangle` (`circle::through`) and
+/// refined with `circle::fitted`, returning `(center, radius, max_error)`.
+pub(crate) fn fit_planar_circle(
+    points: &[Point2],
+    [first, second, third]: [Point2; 3],
+) -> Option<(cadmpeg_ir::scalar::FinitePoint2, f64, f64)> {
+    let max_radial_error = |center: cadmpeg_ir::scalar::FinitePoint2, radius: f64| -> f64 {
+        let center = center.get();
+        points
+            .iter()
+            .map(|point| ((point.u - center.u).hypot(point.v - center.v) - radius).abs())
+            .fold(0.0_f64, f64::max)
+    };
+    let (mut center, mut radius) = circle::through(first, second, third)?;
+    let mut best_error = max_radial_error(center, radius);
+    if let Some((fitted_center, fitted_radius)) = circle::fitted(points) {
+        let fitted_error = max_radial_error(fitted_center, fitted_radius);
+        if fitted_error.is_finite() && fitted_error < best_error {
+            center = fitted_center;
+            radius = fitted_radius;
+            best_error = fitted_error;
+        }
     }
-    // wrapping-exception: DICT prefix remapping reconstructs the low IEEE byte modulo 256
-    let byte_1 = prefix.wrapping_sub(0x8b);
-    scalar::ieee7_with_prefix(
-        body,
-        offset,
-        if byte_1 >= 0x80 { 0x3f } else { 0x40 },
-        byte_1,
-    )
+    best_error
+        .is_finite()
+        .then_some((center, radius, best_error))
 }
 
 pub(crate) fn fc05_circles(parameters: &[CurveParameterRecord]) -> Vec<Fc05Circle> {
@@ -8062,7 +8362,13 @@ pub(crate) fn fc05_circles(parameters: &[CurveParameterRecord]) -> Vec<Fc05Circl
             let (parameter, next) = if matches!(record.body.get(decoded_next), Some(0x46 | 0x2d)) {
                 (Some(decoded_parameter), decoded_next)
             } else {
-                let following = (parameter_start + 1..(parameter_start + 9).min(record.body.len()))
+                let (Some(start), Some(limit)) = (
+                    parameter_start.checked_add(1_usize),
+                    parameter_start.checked_add(9_usize),
+                ) else {
+                    break;
+                };
+                let following = (start..limit.min(record.body.len()))
                     .find(|offset| matches!(record.body[*offset], 0x46 | 0x2d));
                 let Some(following) = following else {
                     break;
@@ -8088,34 +8394,31 @@ pub(crate) fn fc05_circles(parameters: &[CurveParameterRecord]) -> Vec<Fc05Circl
         {
             continue;
         }
-        let first = points[0];
-        let middle = points[points.len() / 2];
-        let last = points[points.len() - 1];
-        let Some((center, radius)) = circle::through(
-            Point2::new(first.0, first.1),
-            Point2::new(middle.0, middle.1),
-            Point2::new(last.0, last.1),
-        ) else {
+        let point2s: Vec<Point2> = points
+            .iter()
+            .map(|point| Point2::new(point.0, point.1))
+            .collect();
+        let Some((triangle, _, _)) = widest_circle_triangle(&point2s) else {
             continue;
         };
+        let Some((center, radius, max_residual)) = fit_planar_circle(&point2s, triangle) else {
+            continue;
+        };
+        if max_residual > EPS_CIRCLE_RESIDUAL * radius {
+            continue;
+        }
         let Point2 {
             u: center_x,
             v: center_z,
         } = center.get();
-        let max_residual = points
-            .iter()
-            .map(|point| ((point.0 - center_x).hypot(point.1 - center_z) - radius).abs())
-            .fold(0.0, f64::max);
-        if max_residual > EPS_CIRCLE_RESIDUAL * radius {
-            continue;
-        }
+        let first = points[0];
         let angle_0 = (first.1 - center_z).atan2(first.0 - center_x);
         let parameter_0 = first.2;
         let wrapped_distance = |left: f64, right: f64| {
             let difference = left - right;
             difference
                 .is_finite()
-                .then(|| difference.rem_euclid(std::f64::consts::TAU))
+                .then(|| f64::rem_euclid(difference, std::f64::consts::TAU))
                 .map_or(f64::INFINITY, |wrapped| {
                     wrapped.min(std::f64::consts::TAU - wrapped)
                 })
@@ -8148,7 +8451,7 @@ pub(crate) fn fc05_circles(parameters: &[CurveParameterRecord]) -> Vec<Fc05Circl
             _ => Fc05AngleParameterRelation::Inconsistent,
         };
         let Some((sample_direction_row_frame, _)) =
-            cadmpeg_ir::units::HypotDirection2::normalized_with_length([
+            cadmpeg_ir::scalar::HypotDirection2::normalized_with_length([
                 first.0 - center_x,
                 first.1 - center_z,
             ])
@@ -8286,49 +8589,84 @@ pub(crate) fn fc05_cylinder_cap_pairs(
     result
 }
 
+struct CrvArrayPrototype {
+    namespace: usize,
+    curve_id: u32,
+    id_start: usize,
+    after_id: usize,
+    prototype_end: usize,
+}
+
+fn crv_array_prototypes(payload: &[u8]) -> impl Iterator<Item = CrvArrayPrototype> + '_ {
+    let mut search = 0;
+    std::iter::from_fn(move || {
+        while let Some(namespace) = find(payload, b"crv_array\0", search) {
+            let start = namespace.checked_add(b"crv_array\0".len())?;
+            let end = find(payload, b"crv_array\0", start).unwrap_or(payload.len());
+            search = start;
+            let Some(id_label) = find_in(payload, b"crv_id\0", start, end) else {
+                continue;
+            };
+            let id_start = id_label.checked_add(b"crv_id\0".len())?;
+            let Ok((curve_id, after_id)) = reference_id(payload, id_start) else {
+                continue;
+            };
+            let prototype_end = find_in(payload, b"topol_ref_data\0", after_id, end).unwrap_or(end);
+            return Some(CrvArrayPrototype {
+                namespace,
+                curve_id,
+                id_start,
+                after_id,
+                prototype_end,
+            });
+        }
+        None
+    })
+}
+
 pub(crate) fn prototype_pcurve_endpoints(
     payload: &[u8],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Vec<PrototypePcurveEndpoints> {
     let cache = scalar::ScalarCache::from_section(payload);
     let mut result = Vec::new();
-    let mut search = 0;
-    while let Some(namespace) = find(payload, b"crv_array\0", search) {
-        let start = namespace + b"crv_array\0".len();
-        let end = find(payload, b"crv_array\0", start).unwrap_or(payload.len());
-        search = start;
-        let Some(id_label) = find_in(payload, b"crv_id\0", start, end) else {
+    for proto in crv_array_prototypes(payload) {
+        let Some(points_label) = unique_find_in(
+            payload,
+            b"crv_pnt_arr\0",
+            proto.after_id,
+            proto.prototype_end,
+        ) else {
             continue;
         };
-        let id_start = id_label + b"crv_id\0".len();
-        let (curve_id, after_id) = compact_int(payload, id_start);
-        if after_id == id_start {
+        let Some(header) = points_label.checked_add(b"crv_pnt_arr\0".len()) else {
             continue;
-        }
-        let prototype_end = find_in(payload, b"topol_ref_data\0", after_id, end).unwrap_or(end);
-        let Some(points_label) = unique_find_in(payload, b"crv_pnt_arr\0", after_id, prototype_end)
+        };
+        let Some(array_start) = payload
+            .get(header..)
+            .and_then(scalar::dimensioned_scalar_header)
+            .filter(|head| (head.dimensions, head.count, head.values_start) == (2, 4, 3))
+            .and_then(|head| header.checked_add(head.values_start))
         else {
             continue;
         };
-        let header = points_label + b"crv_pnt_arr\0".len();
-        if payload.get(header..header + 3) != Some(&[psb::token::SCALAR_BODY, 0x02, 0x04]) {
-            continue;
-        }
-        let array_start = header + 3;
-        let frame = body::endpoint_prefix(&payload[array_start..prototype_end], &cache).filter(
-            |(_, end)| {
-                array_start + end == prototype_end || payload.get(array_start + end) == Some(&0xe0)
-            },
-        );
+        let frame = body::endpoint_prefix(&payload[array_start..proto.prototype_end], &cache)
+            .filter(|(_, end)| {
+                let Some(frame_end) = array_start.checked_add(*end) else {
+                    return false;
+                };
+                frame_end == proto.prototype_end || payload.get(frame_end) == Some(&0xe0)
+            });
         let Some((frame, _)) = frame else {
             losses.push(crate::loss::CreoLossCode::PcurveScalarFrameUnresolved.note(format!(
-                "Curve {curve_id} named pcurve at byte {points_label} has no complete bounded scalar frame; its bytes remain native"
+                "Curve {} named pcurve at byte {points_label} has no complete bounded scalar frame; its bytes remain native",
+                proto.curve_id
             )));
             continue;
         };
         let values = frame.values;
         result.push(PrototypePcurveEndpoints {
-            curve_id,
+            curve_id: proto.curve_id,
             face_0_endpoints: [[values[0], values[1]], [values[4], values[5]]],
             face_1_endpoints: [[values[2], values[3]], [values[6], values[7]]],
             offset: points_label,
@@ -8340,21 +8678,10 @@ pub(crate) fn prototype_pcurve_endpoints(
 
 pub(crate) fn prototype_topology(payload: &[u8]) -> Vec<CurvePrototypeTopology> {
     let mut result = Vec::new();
-    let mut search = 0;
-    while let Some(namespace) = find(payload, b"crv_array\0", search) {
-        let start = namespace + b"crv_array\0".len();
-        let end = find(payload, b"crv_array\0", start).unwrap_or(payload.len());
-        search = start;
-        let Some(id_label) = find_in(payload, b"crv_id\0", start, end) else {
-            continue;
-        };
-        let id_start = id_label + b"crv_id\0".len();
-        let Ok((curve_id, _)) = reference_id(payload, id_start) else {
-            continue;
-        };
-        let prototype_end = find_in(payload, b"topol_ref_data\0", id_start, end).unwrap_or(end);
+    for proto in crv_array_prototypes(payload) {
         let reference = |label: &[u8]| {
-            let at = unique_find_in(payload, label, id_start, prototype_end)? + label.len();
+            let at = unique_find_in(payload, label, proto.id_start, proto.prototype_end)?
+                .checked_add(label.len())?;
             reference_id(payload, at).ok().map(|(value, _)| value)
         };
         let Some(face_0) = reference(b"crv_hdr_geom_ptr[0]\0") else {
@@ -8370,10 +8697,10 @@ pub(crate) fn prototype_topology(payload: &[u8]) -> Vec<CurvePrototypeTopology> 
             continue;
         };
         result.push(CurvePrototypeTopology {
-            curve_id,
+            curve_id: proto.curve_id,
             faces: [face_0, face_1].map(NonZeroU32::new),
             next_edges: [next_0, next_1],
-            offset: namespace,
+            offset: proto.namespace,
         });
     }
     result.as_mut_slice().sort_by_key(|left| left.offset);
@@ -8439,28 +8766,41 @@ fn topology_prefix(row: &[u8], start: usize, suffix_start: usize) -> Option<Topo
     (fields.end <= suffix_start).then_some(fields)
 }
 
-fn curve_row_packed_compact_int(row: &[u8], offset: usize) -> Option<(u32, usize)> {
-    if matches!(row.get(offset), Some(0xc0..=0xdf)) {
-        let (value, end) = psb::packed_compact_int(row, offset)?;
-        return (value >= 0x4000).then_some((value, end));
+fn curve_row_int<T: From<u32>>(
+    row: &[u8],
+    offset: usize,
+    fallback: impl FnOnce(&[u8], usize) -> Option<(T, usize)>,
+) -> Option<(T, usize)> {
+    if let Some((value, end)) = psb::canonical_packed_int(row, offset) {
+        return Some((value.into(), end));
     }
-    let (value, end) = psb::compact_int(row, offset);
-    (end > offset).then_some((value, end))
+    if matches!(row.get(offset), Some(0xc0..=0xdf)) {
+        return None;
+    }
+    fallback(row, offset)
+}
+
+fn curve_row_packed_compact_int(row: &[u8], offset: usize) -> Option<(u32, usize)> {
+    curve_row_int(row, offset, psb::compact_int)
+}
+
+fn curve_row_nullable_int(row: &[u8], offset: usize) -> Option<(Option<u32>, usize)> {
+    curve_row_int(row, offset, psb::nullable_compact_int)
 }
 
 fn curve_row_reference_id(row: &[u8], offset: usize) -> Option<(u32, usize)> {
-    if matches!(row.get(offset), Some(0xc0..=0xdf)) {
-        let (value, end) = psb::packed_compact_int(row, offset)?;
-        return (value >= 0x4000).then_some((value, end));
-    }
-    psb::reference_id(row, offset).ok()
+    curve_row_int(row, offset, |row, offset| {
+        psb::reference_id(row, offset).ok()
+    })
 }
 
 fn topology_prefix_fields(row: &[u8], start: usize) -> Option<TopologyPrefix> {
     let (id, after_id) = curve_row_packed_compact_int(row, start)?;
     let type_byte = *row.get(after_id)?;
-    let (feature_id, after_feature) = curve_row_packed_compact_int(row, after_id + 1)?;
-    let directions = [*row.get(after_feature)?, *row.get(after_feature + 1)?];
+    let feature_start = after_id.checked_add(1_usize)?;
+    let (feature_id, after_feature) = curve_row_packed_compact_int(row, feature_start)?;
+    let second_direction = after_feature.checked_add(1_usize)?;
+    let directions = [*row.get(after_feature)?, *row.get(second_direction)?];
     directions
         .iter()
         .all(|direction| matches!(direction, 0x01 | 0xf6))
@@ -8469,7 +8809,7 @@ fn topology_prefix_fields(row: &[u8], start: usize) -> Option<TopologyPrefix> {
             type_byte,
             feature_id,
             directions,
-            end: after_feature + 2,
+            end: after_feature.checked_add(2_usize)?,
         })
 }
 
@@ -8479,8 +8819,8 @@ fn topology_suffix_with_face_ids(
     known_face_ids: Option<&BTreeSet<u32>>,
 ) -> Option<(TopologySuffixCandidate, bool)> {
     let candidates = topology_suffix_candidates(row)?;
-    let mut initial = candidates.iter().flatten().copied();
-    if let (Some(candidate), None) = (initial.next(), initial.next()) {
+    if let Some(candidate) = cadmpeg_core::decode::exactly_one(candidates.iter().flatten().copied())
+    {
         return Some((candidate, false));
     }
     let legacy = topology_suffix_by_face_ids(&candidates, materialized_face_ids, known_face_ids);
@@ -8490,11 +8830,10 @@ fn topology_suffix_with_face_ids(
             return false;
         };
         let body = &row[prefix.end..candidate.start];
-        if body.first() != Some(&0xfc) {
-            return false;
-        }
-        let (count, start) = compact_int(body, 1);
-        start > 1 && two_chart_sample_count(body, start, count, &cache).is_some()
+        body.first() == Some(&0xfc)
+            && compact_int(body, 1).is_some_and(|(count, start)| {
+                two_chart_sample_count(body, start, count, &cache).is_some()
+            })
     });
     match (complete_counts.next(), complete_counts.next()) {
         (Some(candidate), None) => return Some((*candidate, legacy != Some(*candidate))),
@@ -8511,7 +8850,7 @@ fn topology_suffix_by_complete_body(
     candidates: &[Option<TopologySuffixCandidate>],
     cache: &scalar::ScalarCache,
 ) -> Option<TopologySuffixCandidate> {
-    let mut complete = candidates.iter().flatten().copied().filter(|candidate| {
+    let complete = candidates.iter().flatten().copied().filter(|candidate| {
         let Some(prefix) = topology_prefix(row, 0, candidate.start) else {
             return false;
         };
@@ -8520,8 +8859,7 @@ fn topology_suffix_by_complete_body(
                 .get(prefix.end..candidate.start)
                 .is_some_and(|bytes| body::complete_samples(bytes, cache))
     });
-    let candidate = complete.next()?;
-    complete.next().is_none().then_some(candidate)
+    cadmpeg_core::decode::exactly_one(complete)
 }
 
 fn topology_suffix_by_face_ids(
@@ -8548,15 +8886,14 @@ fn topology_suffix_by_face_ids(
         }
     }
     let ids = known_face_ids.filter(|ids| !ids.is_empty())?;
-    let mut role_matches = candidates.iter().flatten().copied().filter(|candidate| {
+    let role_matches = candidates.iter().flatten().copied().filter(|candidate| {
         candidate
             .faces
             .iter()
             .flatten()
             .all(|id| ids.contains(&id.get()))
     });
-    let candidate = role_matches.next()?;
-    role_matches.next().is_none().then_some(candidate)
+    cadmpeg_core::decode::exactly_one(role_matches)
 }
 
 fn unique_topology_suffix_in_segment(segment: &[u8]) -> Option<TopologySuffixCandidate> {
@@ -8566,12 +8903,12 @@ fn unique_topology_suffix_in_segment(segment: &[u8]) -> Option<TopologySuffixCan
         .filter(|(_, bytes)| *bytes == [0, 0, psb::token::COMPOUND_CLOSE])
         .map(|(offset, _)| offset);
     for close in closes.rev() {
-        let row_end = close + 3;
+        let row_end = close.checked_add(3_usize)?;
         let Some(candidates) = topology_suffix_candidates(&segment[..row_end]) else {
             continue;
         };
-        let mut unique = candidates.into_iter().flatten();
-        if let (Some(candidate), None) = (unique.next(), unique.next()) {
+        if let Some(candidate) = cadmpeg_core::decode::exactly_one(candidates.into_iter().flatten())
+        {
             return Some(candidate);
         }
     }
@@ -8582,17 +8919,20 @@ fn topology_suffix_candidates(row: &[u8]) -> Option<[Option<TopologySuffixCandid
     let close = row.len().checked_sub(1)?;
     (row.get(close) == Some(&psb::token::COMPOUND_CLOSE)).then_some(())?;
     let mut reference_geometry_candidates = Vec::new();
-    if close.checked_sub(2).and_then(|start| row.get(start..close)) == Some(&[0, 0]) {
-        reference_geometry_candidates.push((close - 2, [0, 0]));
+    if let Some(start) = close
+        .checked_sub(2_usize)
+        .filter(|&start| row.get(start..close) == Some(&[0, 0]))
+    {
+        reference_geometry_candidates.push((start, [Some(0); 2]));
     } else {
         for length in 2..=6 {
             let Some(start) = close.checked_sub(length) else {
                 continue;
             };
-            let Some((first, next)) = curve_row_packed_compact_int(row, start) else {
+            let Some((first, next)) = curve_row_nullable_int(row, start) else {
                 continue;
             };
-            let Some((second, end)) = curve_row_packed_compact_int(row, next) else {
+            let Some((second, end)) = curve_row_nullable_int(row, next) else {
                 continue;
             };
             if end == close {
@@ -8601,7 +8941,7 @@ fn topology_suffix_candidates(row: &[u8]) -> Option<[Option<TopologySuffixCandid
         }
     }
     let mut candidates = [None; 24];
-    let mut candidate_count = 0;
+    let mut candidate_count = 0_usize;
     for (reference_geometry_start, reference_geometry) in reference_geometry_candidates {
         for length in 4..=12 {
             let Some(start) = reference_geometry_start.checked_sub(length) else {
@@ -8626,7 +8966,7 @@ fn topology_suffix_candidates(row: &[u8]) -> Option<[Option<TopologySuffixCandid
                     next_edges: [e0, e1],
                     reference_geometry,
                 });
-                candidate_count += 1;
+                candidate_count = candidate_count.checked_add(1_usize)?;
             }
         }
     }

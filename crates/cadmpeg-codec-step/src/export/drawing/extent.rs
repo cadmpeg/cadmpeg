@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::decode::curve_point_solved;
+use cadmpeg_ir::eval::decode::curve_point;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::ids::{BodyId, EdgeId};
@@ -20,51 +20,42 @@ use super::super::Builder;
 const SAMPLES: u32 = 16;
 
 #[derive(Clone, Copy)]
-pub(super) struct Extent([[f64; 2]; 3]);
+pub(super) struct Extent(cadmpeg_ir::math::Aabb3);
 
 impl Extent {
-    const EMPTY: Self = Self([[f64::INFINITY, f64::NEG_INFINITY]; 3]);
+    const EMPTY: Self = Self(cadmpeg_ir::math::Aabb3::EMPTY);
 
     fn hold(&mut self, point: Point3) {
-        for (side, value) in self.0.iter_mut().zip([point.x, point.y, point.z]) {
-            *side = [side[0].min(value), side[1].max(value)];
-        }
+        self.0.include(point);
     }
 
     fn hold_ball(&mut self, center: Point3, radius: f64) {
         let reach = radius.abs();
-        for value in [-reach, reach] {
-            self.hold(Point3::new(
-                center.x + value,
-                center.y + value,
-                center.z + value,
+        for offset in [-reach, reach] {
+            self.0.include(Point3::new(
+                center.x + offset,
+                center.y + offset,
+                center.z + offset,
             ));
         }
     }
 
     pub(super) fn is_empty(self) -> bool {
-        self.0[0][0] > self.0[0][1]
+        self.0.is_empty()
     }
 
     pub(super) fn centre(self) -> Point3 {
-        let [x, y, z] = self.0.map(|[low, high]| f64::midpoint(low, high));
-        Point3::new(x, y, z)
-    }
-
-    fn corners(self) -> impl Iterator<Item = Point3> {
-        let [x, y, z] = self.0;
-        let corners = if self.is_empty() { 0..0 } else { 0..8_usize };
-        corners.map(move |at| Point3::new(x[at & 1], y[(at >> 1) & 1], z[at >> 2]))
+        self.0.center()
     }
 
     pub(super) fn along(self, origin: Point3, axes: [Vector3; 3]) -> [[f64; 2]; 3] {
-        let mut along = Self::EMPTY;
-        for corner in self.corners() {
+        let mut along = cadmpeg_ir::math::Aabb3::EMPTY;
+        for corner in self.0.corners() {
             let offset = corner.vector_from(origin);
             let [x, y, z] = axes.map(|axis| axis.dot(offset));
-            along.hold(Point3::new(x, y, z));
+            along.include(Point3::new(x, y, z));
         }
-        along.0
+        std::array::from_fn(|axis| [along.min[axis], along.max[axis]])
     }
 }
 
@@ -87,8 +78,8 @@ impl Bounds {
 
     pub(super) fn add(&mut self, other: Self, placement: Option<Transform>) -> Option<()> {
         for (extent, other) in [(&mut self.part, other.part), (&mut self.hull, other.hull)] {
-            for corner in other.corners() {
-                extent.hold(match placement {
+            for corner in other.0.corners() {
+                extent.0.include(match placement {
                     Some(placement) => placement.apply_point(corner)?.get(),
                     None => corner,
                 });
@@ -128,6 +119,10 @@ impl<'a> Extents<'a> {
 
     pub(super) fn definition(&self, id: &str) -> Option<&'a ProductDefinition> {
         self.definitions.get(id).copied()
+    }
+
+    pub(super) fn occurrence(&self, id: &str) -> Option<&'a Occurrence> {
+        self.occurrences.get(id).copied()
     }
 
     pub(super) fn of_bodies(
@@ -303,7 +298,7 @@ fn edge_bounds(
             let part = f64::from(sample) / f64::from(SAMPLES);
             let at = start + (end - start) * part;
             let admission = EvaluationAdmission::Write(b.context);
-            if let Some(point) = finite_or_refusal(curve_point_solved(admission, curve, at))? {
+            if let Some(point) = finite_or_refusal(curve_point(admission, curve, at))? {
                 bounds.hold(point.get());
             }
         }

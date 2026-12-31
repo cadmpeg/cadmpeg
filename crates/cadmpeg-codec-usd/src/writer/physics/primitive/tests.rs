@@ -2,8 +2,8 @@
 
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::physics::ColliderShape;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::PositiveReal;
-use cadmpeg_ir::units::FinitePoint3;
 
 use super::prim;
 

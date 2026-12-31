@@ -7,8 +7,8 @@ use std::f64::consts::PI;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::units::FinitePoint2;
 
 use super::{
     arrange, bounded_regions, check as compare, needed, whole_chains, Difference, Unchecked,

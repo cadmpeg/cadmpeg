@@ -10,6 +10,7 @@
 //! the caller's ceiling on the bytes expanded in all. An XML text's DOCTYPE
 //! adds what its entity references expand to before the charge, and the
 //! session records what the parse leaves unread from it.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::HashSet;
 use std::ops::Range;
@@ -36,6 +37,9 @@ const XML_TEMP_ATTRIBUTE_SLOTS: u64 = 16;
 const XML_PREFIX_BYTES: u64 = 4 * (16 + 1);
 /// Bounds one roxmltree 0.21.1 `Namespace` with its sorted index.
 const XML_NAMESPACE_BYTES: u64 = 64;
+const XML_NAMESPACE_PAIR_BYTES: u64 = 2 * XML_NAMESPACE_BYTES;
+const XML_NAMESPACE_INDEX_BYTES: u64 = 3 * 2;
+const XML_NODE_SLOT_BYTES: u64 = 3 * XML_NODE_BYTES;
 /// One nesting level: a slot in roxmltree's prefix stack (16 bytes) and in
 /// its list of nodes that wait for a subtree link (4 bytes), and one depth
 /// guard (8 bytes). A growing vector can hold its old and its doubled
@@ -81,8 +85,7 @@ impl DecodeContext<'_> {
     }
 
     fn deserialize_json<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, CodecError> {
-        let mut deserializer = serde_json::Deserializer::from_str(text);
-        deserializer.disable_recursion_limit();
+        let mut deserializer = crate::serde_erase::str_deserializer(text);
         T::deserialize(&mut deserializer)
             .and_then(|value| deserializer.end().map(|()| value))
             .map_err(Self::tree_malformed)
@@ -92,8 +95,10 @@ impl DecodeContext<'_> {
         if let Some(limit) = self.budget.fused() {
             return Err(CodecError::ResourceLimit(limit));
         }
-        let shape = json_shape(text);
-        let Some(storage) = json_storage_bytes(u64_from_index(text.len()), &shape) else {
+        let Some((depth, storage)) = json_shape(text).and_then(|shape| {
+            json_storage_bytes(u64_from_index(text.len()), &shape)
+                .map(|storage| (shape.depth, storage))
+        }) else {
             return Err(self.refuse_tree(
                 self.budget.policy().limits.max_decompressed_bytes_total,
                 self.budget.decompressed_used(),
@@ -103,7 +108,7 @@ impl DecodeContext<'_> {
         };
         self.budget
             .charge_for(Charge::Expanded, storage, operation)?;
-        Ok(shape.depth)
+        Ok(depth)
     }
 
     /// Parses XML and charges its node depth. The scan bounds the storage
@@ -432,12 +437,11 @@ fn plan_xml<E>(
         &mut check,
         |count| admit_prefix(count, analysis),
         |name, in_text| {
-            if let Some(doctype) = doctype.as_mut() {
-                doctype.refer(name, in_text);
-            }
+            doctype
+                .as_mut()
+                .is_none_or(|doctype| doctype.refer(name, in_text))
         },
-    )
-    .map_err(dtd::Stop::Refused)?;
+    )?;
     let (counts, expansion, unread) = match &doctype {
         None => (counts, XmlExpansion::default(), dtd::Unread::default()),
         Some(doctype) => {
@@ -526,15 +530,17 @@ struct XmlCounts {
 }
 
 impl XmlCounts {
-    fn copy(&mut self, copied: bool, source: &[u8]) {
+    fn copy(&mut self, copied: bool, source: &[u8]) -> Option<()> {
         if copied {
-            self.copies += 1;
-            self.copied += u64_from_index(source.len());
+            self.copies = self.copies.checked_add(1)?;
+            self.copied = self.copied.checked_add(u64_from_index(source.len()))?;
         }
+        Some(())
     }
 
-    fn contains(&mut self, open: u64) {
-        self.depth = self.depth.max(open + 1);
+    fn contains(&mut self, open: u64) -> Option<()> {
+        self.depth = self.depth.max(open.checked_add(1)?);
+        Some(())
     }
 
     fn plus(&self, other: &Self, times: u64) -> Option<Self> {
@@ -582,9 +588,12 @@ fn add_prefix<'text, E>(
     prefixes: &mut HashSet<&'text [u8]>,
     name: &'text [u8],
     admit: &mut impl FnMut(u64) -> Result<(), E>,
-) -> Result<(), E> {
+) -> Result<(), dtd::Stop<E>> {
     if !prefixes.contains(name) {
-        admit(u64_from_index(prefixes.len()) + 1)?;
+        let count = u64_from_index(prefixes.len())
+            .checked_add(1)
+            .ok_or(dtd::Stop::Unbounded)?;
+        admit(count).map_err(dtd::Stop::Refused)?;
         prefixes.insert(name);
     }
     Ok(())
@@ -603,8 +612,8 @@ fn xml_counts_checked<'text, E>(
     prefixes: &mut HashSet<&'text [u8]>,
     mut check: impl FnMut() -> Result<(), E>,
     mut admit_prefix: impl FnMut(u64) -> Result<(), E>,
-    mut refer: impl FnMut(&'text [u8], bool),
-) -> Result<XmlCounts, E> {
+    mut refer: impl FnMut(&'text [u8], bool) -> bool,
+) -> Result<XmlCounts, dtd::Stop<E>> {
     let bytes = text.as_bytes().get(..scope.range.end).unwrap_or_default();
     let mut counts = XmlCounts::default();
     let mut state = XmlScan::Text;
@@ -617,11 +626,17 @@ fn xml_counts_checked<'text, E>(
     let mut run_start = scope.range.start;
     let mut copied = false;
     for (index, &byte) in bytes.iter().enumerate().skip(scope.range.start) {
-        check()?;
-        counts.less_than += u64::from(byte == b'<');
-        counts.equals += u64::from(byte == b'=');
+        check().map_err(dtd::Stop::Refused)?;
+        counts.less_than = counts
+            .less_than
+            .checked_add(u64::from(byte == b'<'))
+            .ok_or(dtd::Stop::Unbounded)?;
+        counts.equals = counts
+            .equals
+            .checked_add(u64::from(byte == b'='))
+            .ok_or(dtd::Stop::Unbounded)?;
         if scope.skip.contains(&index) {
-            if index + 1 == scope.skip.end {
+            if index.checked_add(1) == Some(scope.skip.end) {
                 run_start = scope.skip.end;
             }
             continue;
@@ -630,18 +645,20 @@ fn xml_counts_checked<'text, E>(
         state = match state {
             XmlScan::Text if byte == b'<' => {
                 if tail.starts_with(b"<![CDATA[") {
-                    counts.cdata += 1;
-                    counts.contains(open);
+                    counts.cdata = counts.cdata.checked_add(1).ok_or(dtd::Stop::Unbounded)?;
+                    counts.contains(open).ok_or(dtd::Stop::Unbounded)?;
                     copied = true;
                     XmlScan::Cdata
                 } else {
-                    counts.copy(copied, bytes.get(run_start..index).unwrap_or_default());
+                    counts
+                        .copy(copied, bytes.get(run_start..index).unwrap_or_default())
+                        .ok_or(dtd::Stop::Unbounded)?;
                     copied = false;
                     if tail.starts_with(b"<!--") {
-                        counts.contains(open);
+                        counts.contains(open).ok_or(dtd::Stop::Unbounded)?;
                         XmlScan::Comment
                     } else if tail.starts_with(b"<?") {
-                        counts.contains(open);
+                        counts.contains(open).ok_or(dtd::Stop::Unbounded)?;
                         XmlScan::Instruction
                     } else if tail.starts_with(b"<!") {
                         XmlScan::Declaration
@@ -655,10 +672,12 @@ fn xml_counts_checked<'text, E>(
             XmlScan::Text => {
                 copied |= matches!(byte, b'&' | b'\r');
                 if let Some(name) = dtd::reference(tail) {
-                    refer(name, true);
+                    if !refer(name, true) {
+                        return Err(dtd::Stop::Unbounded);
+                    }
                 }
                 if open != 0 {
-                    counts.contains(open);
+                    counts.contains(open).ok_or(dtd::Stop::Unbounded)?;
                 }
                 XmlScan::Text
             }
@@ -674,14 +693,17 @@ fn xml_counts_checked<'text, E>(
                     prefix_start = None;
                 }
                 if tail.starts_with(b"xmlns") {
-                    counts.declarations += 1;
+                    counts.declarations = counts
+                        .declarations
+                        .checked_add(1)
+                        .ok_or(dtd::Stop::Unbounded)?;
                     if prefix_start.is_none() && tail.get(5) == Some(&b':') {
-                        prefix_start = Some(index + 6);
+                        prefix_start = Some(index.checked_add(6).ok_or(dtd::Stop::Unbounded)?);
                     }
                 }
                 let next = match byte {
                     b'\'' | b'"' => {
-                        run_start = index + 1;
+                        run_start = index.checked_add(1).ok_or(dtd::Stop::Unbounded)?;
                         copied = false;
                         XmlScan::Tag { quote: byte }
                     }
@@ -692,18 +714,25 @@ fn xml_counts_checked<'text, E>(
                                 None => balanced = false,
                             }
                         } else {
-                            counts.contains(open);
+                            counts.contains(open).ok_or(dtd::Stop::Unbounded)?;
                             if last != b'/' {
-                                open += 1;
+                                open = open.checked_add(1).ok_or(dtd::Stop::Unbounded)?;
                             }
                         }
-                        run_start = index + 1;
+                        run_start = index.checked_add(1).ok_or(dtd::Stop::Unbounded)?;
                         XmlScan::Text
                     }
                     b'=' => {
-                        counts.attribute_pairs += u128::from(tag_attributes);
-                        tag_attributes += 1;
-                        counts.attributes += 1;
+                        counts.attribute_pairs = counts
+                            .attribute_pairs
+                            .checked_add(u128::from(tag_attributes))
+                            .ok_or(dtd::Stop::Unbounded)?;
+                        tag_attributes =
+                            tag_attributes.checked_add(1).ok_or(dtd::Stop::Unbounded)?;
+                        counts.attributes = counts
+                            .attributes
+                            .checked_add(1)
+                            .ok_or(dtd::Stop::Unbounded)?;
                         counts.tag_attributes = counts.tag_attributes.max(tag_attributes);
                         XmlScan::Tag { quote: 0 }
                     }
@@ -715,7 +744,9 @@ fn xml_counts_checked<'text, E>(
                 next
             }
             XmlScan::Tag { quote } if byte == quote => {
-                counts.copy(copied, bytes.get(run_start..index).unwrap_or_default());
+                counts
+                    .copy(copied, bytes.get(run_start..index).unwrap_or_default())
+                    .ok_or(dtd::Stop::Unbounded)?;
                 copied = false;
                 last = byte;
                 XmlScan::Tag { quote: 0 }
@@ -723,27 +754,31 @@ fn xml_counts_checked<'text, E>(
             XmlScan::Tag { quote } => {
                 copied |= matches!(byte, b'&' | b'\t' | b'\n' | b'\r');
                 if let Some(name) = dtd::reference(tail) {
-                    refer(name, false);
+                    if !refer(name, false) {
+                        return Err(dtd::Stop::Unbounded);
+                    }
                 }
                 XmlScan::Tag { quote }
             }
             XmlScan::Comment if tail.starts_with(b"-->") => {
-                run_start = index + 3;
+                run_start = index.checked_add(3).ok_or(dtd::Stop::Unbounded)?;
                 XmlScan::Text
             }
             XmlScan::Cdata if tail.starts_with(b"]]>") => XmlScan::Text,
             XmlScan::Instruction if tail.starts_with(b"?>") => {
-                run_start = index + 2;
+                run_start = index.checked_add(2).ok_or(dtd::Stop::Unbounded)?;
                 XmlScan::Text
             }
             XmlScan::Declaration if byte == b'>' => {
-                run_start = index + 1;
+                run_start = index.checked_add(1).ok_or(dtd::Stop::Unbounded)?;
                 XmlScan::Text
             }
             other => other,
         };
     }
-    counts.copy(copied, bytes.get(run_start..).unwrap_or_default());
+    counts
+        .copy(copied, bytes.get(run_start..).unwrap_or_default())
+        .ok_or(dtd::Stop::Unbounded)?;
     if let Some(start) = prefix_start {
         add_prefix(
             prefixes,
@@ -793,9 +828,9 @@ fn xml_storage_bytes(counts: &XmlCounts, prefixes: u64, expansion: &XmlExpansion
             counts
                 .declarations
                 .checked_add(1)?
-                .checked_mul(2 * XML_NAMESPACE_BYTES)?,
+                .checked_mul(XML_NAMESPACE_PAIR_BYTES)?,
         )?
-        .checked_add(namespace_indices.checked_mul(3 * 2)?)?
+        .checked_add(namespace_indices.checked_mul(XML_NAMESPACE_INDEX_BYTES)?)?
         .checked_add(
             counts
                 .tag_attributes
@@ -835,7 +870,7 @@ fn xml_parse_cost(
     let nodes = counts.less_than.checked_mul(2)?.checked_add(1)?;
     let cost = xml_storage_bytes(counts, prefixes, expansion)?
         .checked_add(xml_comparisons(counts, prefixes, expansion)?)?
-        .checked_add(nodes.checked_mul(3 * XML_NODE_BYTES)?)?;
+        .checked_add(nodes.checked_mul(XML_NODE_SLOT_BYTES)?)?;
     Some((nodes, cost))
 }
 #[derive(Default)]
@@ -847,7 +882,7 @@ struct JsonShape {
     strings: u64,
 }
 
-fn json_shape(text: &str) -> JsonShape {
+fn json_shape(text: &str) -> Option<JsonShape> {
     let mut depth = 0_u64;
     let mut visible = JsonShape {
         values: 1,
@@ -862,18 +897,31 @@ fn json_shape(text: &str) -> JsonShape {
     for &byte in text.as_bytes() {
         let opening = u64::from(matches!(byte, b'[' | b'{'));
         let escape = u64::from(byte == b'\\');
-        every.depth += opening + escape;
-        every.values += u64::from(byte == b',') + opening + escape;
-        every.members += u64::from(byte == b':') + escape;
-        every.maps += u64::from(byte == b'{') + escape;
-        every.strings += u64::from(byte == b'"') + escape;
+        let open_or_escape = opening.checked_add(escape)?;
+        every.depth = every.depth.checked_add(open_or_escape)?;
+        every.values = every
+            .values
+            .checked_add(u64::from(byte == b','))?
+            .checked_add(open_or_escape)?;
+        every.members = every
+            .members
+            .checked_add(u64::from(byte == b':'))?
+            .checked_add(escape)?;
+        every.maps = every
+            .maps
+            .checked_add(u64::from(byte == b'{'))?
+            .checked_add(escape)?;
+        every.strings = every
+            .strings
+            .checked_add(u64::from(byte == b'"'))?
+            .checked_add(escape)?;
         if string.active {
             raw |= string.byte(byte);
             continue;
         }
         match byte {
             b'"' => {
-                visible.strings += 1;
+                visible.strings = visible.strings.checked_add(1)?;
                 string = JsonStringScan {
                     active: true,
                     possible: true,
@@ -881,22 +929,18 @@ fn json_shape(text: &str) -> JsonShape {
                 }
             }
             b'[' | b'{' => {
-                depth += 1;
+                depth = depth.checked_add(1)?;
                 visible.depth = visible.depth.max(depth);
-                visible.values += 1;
-                visible.maps += u64::from(byte == b'{');
+                visible.values = visible.values.checked_add(1)?;
+                visible.maps = visible.maps.checked_add(u64::from(byte == b'{'))?;
             }
-            b']' | b'}' if depth != 0 => depth -= 1,
-            b',' => visible.values += 1,
-            b':' => visible.members += 1,
+            b']' | b'}' if depth != 0 => depth = depth.abs_diff(1),
+            b',' => visible.values = visible.values.checked_add(1)?,
+            b':' => visible.members = visible.members.checked_add(1)?,
             _ => {}
         }
     }
-    if raw {
-        every
-    } else {
-        visible
-    }
+    Some(if raw { every } else { visible })
 }
 
 fn json_storage_bytes(length: u64, shape: &JsonShape) -> Option<u64> {
@@ -923,7 +967,11 @@ struct JsonStringScan {
 impl JsonStringScan {
     fn decoded(&mut self, byte: Option<u8>) {
         if byte.is_some() && byte == RAW_VALUE_TOKEN.get(self.matched).copied() {
-            self.matched += 1;
+            if let Some(next) = self.matched.checked_add(1) {
+                self.matched = next;
+            } else {
+                self.possible = false;
+            }
         } else {
             self.possible = false;
         }
@@ -932,11 +980,18 @@ impl JsonStringScan {
     fn byte(&mut self, byte: u8) -> bool {
         if self.unicode_digits != 0 {
             if let Some(digit) = char::from(byte).to_digit(16) {
-                self.unicode_value = self.unicode_value * 16 + digit;
+                match self
+                    .unicode_value
+                    .checked_mul(16)
+                    .and_then(|value| value.checked_add(digit))
+                {
+                    Some(value) => self.unicode_value = value,
+                    None => self.possible = false,
+                }
             } else {
                 self.possible = false;
             }
-            self.unicode_digits -= 1;
+            self.unicode_digits = self.unicode_digits.abs_diff(1);
             if self.unicode_digits == 0 {
                 self.decoded(u8::try_from(self.unicode_value).ok());
             }
@@ -1005,9 +1060,13 @@ mod tests {
             &mut prefixes,
             || Ok::<(), std::convert::Infallible>(()),
             |_| Ok(()),
-            |_, _| {},
+            |_, _| true,
         )
-        .unwrap_or_else(|never| match never {});
+        .unwrap_or_else(|stop| match stop {
+            dtd::Stop::Refused(never) => match never {},
+            dtd::Stop::Unbounded => panic!("unbounded XML scan"),
+            dtd::Stop::Malformed(reason) => panic!("malformed XML scan: {reason}"),
+        });
         (counts, prefixes)
     }
 
@@ -1551,8 +1610,11 @@ mod tests {
     #[test]
     fn json_tree_storage_charges_the_session_s_expanded_bytes() {
         let text = format!("[{}]", vec![r#"{"a":0}"#; 1 << 11].join(","));
-        let cost = json_storage_bytes(u64_from_index(text.len()), &json_shape(&text))
-            .expect("the bound fits u64");
+        let cost = json_storage_bytes(
+            u64_from_index(text.len()),
+            &json_shape(&text).expect("valid shape"),
+        )
+        .expect("the bound fits u64");
         with_expanded_ceiling(cost - 1, |ctx| {
             let refused = ctx.parse_json_value(&text, "JSON");
             assert_eq!(
@@ -1619,17 +1681,17 @@ mod tests {
 
     #[test]
     fn json_shape_counts_delimiters_outside_strings_and_raw_replay() {
-        assert_eq!(json_shape(r#"["[[["]"#).depth, 1);
-        let shape = json_shape(r#"{"a":[[1,2]],"b":"x,y:z"}"#);
+        assert_eq!(json_shape(r#"["[[["]"#).expect("shape").depth, 1);
+        let shape = json_shape(r#"{"a":[[1,2]],"b":"x,y:z"}"#).expect("shape");
         assert_eq!(shape.depth, 3);
         assert_eq!(shape.values, 6);
         assert_eq!(shape.members, 2);
         assert_eq!(shape.maps, 1);
         assert_eq!(shape.strings, 3);
         let raw = r#"{"$serde_json::private::RawValue":"\u005b0\u005d"}"#;
-        assert!(json_shape(raw).depth >= 2);
+        assert!(json_shape(raw).expect("shape").depth >= 2);
         let escaped_key = r#"{"\u0024serde_json::private::RawValue":"[0]"}"#;
-        assert!(json_shape(escaped_key).depth >= 2);
+        assert!(json_shape(escaped_key).expect("shape").depth >= 2);
         with_depth(1, |ctx| {
             assert!(is_depth_refusal(&ctx.parse_json_value(raw, "JSON")));
         });

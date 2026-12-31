@@ -8,7 +8,8 @@ use super::streams_fixture::{
     GeneratedDesignMetastreamVariant,
 };
 use super::zip_fixture::f3d_with_smbh_and_instance_properties_and_design_with_metastream;
-use super::{lp_ascii, lp_utf16, push_reference_u64};
+use super::{lp_utf16, push_reference_u64};
+use cadmpeg_test_support::bytes::push_lp;
 
 const SCOPE: u32 = 1400;
 const MESH: u32 = 1410;
@@ -57,6 +58,7 @@ pub(crate) fn mesh_record(
     positions: &[[f32; 3]],
     triangles: &[[u32; 3]],
     edges: &[[u32; 2]],
+    placement: Option<[[f64; 4]; 4]>,
 ) -> Vec<u8> {
     let count = |len: usize| u32::try_from(len).unwrap().to_le_bytes();
     let mut bytes = header(tag, record);
@@ -74,7 +76,17 @@ pub(crate) fn mesh_record(
     }
     bytes.resize(77, 0);
     push_reference_u64(&mut bytes, u64::from(scope));
-    bytes.resize(109, 0);
+    match placement {
+        None => bytes.push(1),
+        Some(rows) => {
+            bytes.push(0);
+            for element in rows.iter().flatten() {
+                bytes.extend(element.to_le_bytes());
+            }
+        }
+    }
+    bytes.extend(1.0_f32.to_le_bytes());
+    bytes.extend([0; 16]);
     bytes.extend(count(3 * positions.len()));
     for value in positions.iter().flatten() {
         bytes.extend(value.to_le_bytes());
@@ -101,9 +113,9 @@ pub(crate) fn mesh_record(
 
 fn timeline(tag: &str, item: u64) -> Vec<u8> {
     let mut bytes = Vec::new();
-    lp_ascii(&mut bytes, tag);
+    push_lp(&mut bytes, tag);
     bytes.extend(TIMELINE.to_le_bytes());
-    lp_ascii(&mut bytes, "Timeline");
+    push_lp(&mut bytes, "Timeline");
     bytes.extend([0, 0]);
     push_reference_u64(&mut bytes, item);
     bytes.extend(1_u32.to_le_bytes());
@@ -151,7 +163,7 @@ pub(crate) fn f3d_with_inline_mesh_versions(
             &[1410],
         ),
         MESH,
-        &|tag| mesh_record(tag, MESH, SCOPE, &POSITIONS, &TRIANGLES, &EDGES),
+        &|tag| mesh_record(tag, MESH, SCOPE, &POSITIONS, &TRIANGLES, &EDGES, None),
     );
     records.push((TIMELINE, u64::try_from(bulk.len()).expect("record offset")));
     bulk.extend(timeline(&(256 + types.len()).to_string(), u64::from(SCOPE)));

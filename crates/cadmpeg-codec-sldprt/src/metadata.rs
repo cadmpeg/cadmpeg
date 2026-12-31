@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed SW Objects document metadata.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 pub(crate) mod configuration_manager;
 pub(crate) mod configuration_properties;
 pub(crate) mod default_properties;
 pub(crate) mod mass_properties;
 pub(crate) mod part;
-mod saved_properties;
+pub(crate) mod saved_properties;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -22,7 +23,7 @@ use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::AttributeId;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::unknown::part::{DecodeParts as _, GivenUpPart, Part};
+use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::Exactness;
 
 use crate::layout::{
@@ -40,27 +41,30 @@ pub(crate) fn attributes(
 ) -> Result<Vec<SourceAttribute>, CodecError> {
     let mut out = Vec::new();
     for section in scan.sections() {
+        let undeclared = undeclared_vectors(section);
         scan_vectors(
             section,
             &VectorScan {
-                token: b"moBBoxCenterData_c",
+                token: BOUNDING_ENVELOPE_CLASS.as_bytes(),
                 name: &cadmpeg_ir::identity_component!("bounding_envelope"),
                 count: 4,
                 skip: 4,
                 all_lengths: true,
             },
+            &undeclared,
             &mut out,
             annotations,
         )?;
         scan_vectors(
             section,
             &VectorScan {
-                token: b"moDefaultRefPlnData_c",
+                token: DEFAULT_REFERENCE_PLANE_CLASS.as_bytes(),
                 name: &cadmpeg_ir::identity_component!("default_reference_plane"),
                 count: 9,
                 skip: 0,
                 all_lengths: false,
             },
+            &undeclared,
             &mut out,
             annotations,
         )?;
@@ -68,8 +72,9 @@ pub(crate) fn attributes(
         configuration_manager::append(section, &mut out, annotations, losses)?;
         scan_transformed_reference_plane(section, &mut out, annotations)?;
         if properties.is_none() || !is_saved_property_owner(section) {
-            scan_units_xml(ctx, section, &mut out, annotations)?;
+            scan_units_xml(ctx, section, &mut out, annotations, losses)?;
         }
+        saved_properties::append_summary(ctx, section, &mut out, annotations, losses)?;
     }
     if let Some(properties) = properties {
         let saved = properties.read(ctx, scan)?;
@@ -168,7 +173,7 @@ fn saved_property_projection(
         .sections()
         .filter(|section| is_saved_property_owner(*section))
     {
-        scan_units_xml(ctx, section, rows, annotations)?;
+        scan_units_xml(ctx, section, rows, annotations, losses)?;
     }
     default_properties::append(ctx, scan, rows, annotations, losses, given_up)?;
     configuration_properties::append(ctx, scan, rows, annotations, losses, given_up)?;
@@ -183,20 +188,15 @@ fn give_up_carrier(
     error: CodecError,
     given_up: &mut Vec<GivenUpPart>,
 ) -> Result<(), CodecError> {
-    let stream = owner.source_stream();
-    let part = Part::at(
-        "sldprt",
-        PROPERTY_CARRIER_PART,
-        0,
-        owner.stored_payload(),
-        [ArenaClass::Model],
-    )
-    .named(stream.as_str())
-    .in_stream(stream.clone())
-    .digest_only();
     let cause = cadmpeg_ir::unknown::part::Cause::Unreadable.of(&error);
-    given_up.push(ctx.give_up_part(part, cause, error)?);
-    Ok(())
+    owner.give_up_digest_part(
+        ctx,
+        PROPERTY_CARRIER_PART,
+        ArenaClass::Model,
+        cause,
+        error,
+        given_up,
+    )
 }
 
 fn canonical_decimal(text: &str) -> Option<u32> {
@@ -244,14 +244,26 @@ fn scan_transformed_reference_plane(
     Ok(())
 }
 
+/// Whether the class name at `token` stands in its class declaration with
+/// schema 1. A record follows a declaration only.
+fn declares_class(payload: &[u8], token: usize, name: &[u8]) -> bool {
+    token
+        .checked_sub(crate::layout::mfc_new_class_header::LEN)
+        .and_then(|at| crate::declaration::declaration_at(payload, at))
+        .is_some_and(|found| found.schema == 1 && found.name.as_bytes() == name)
+}
+
 pub(crate) fn transformed_enclosure(payload: &[u8], token: usize) -> Option<[f64; 10]> {
-    let declaration = token.checked_sub(6)?;
-    if payload.get(declaration..token) != Some(&[0xff, 0xff, 1, 0, 21, 0]) {
+    if !declares_class(payload, token, b"moTransRefPlaneData_c") {
         return None;
     }
     let body = token.checked_add(b"moTransRefPlaneData_c".len())?;
     payload.get(body..body.checked_add(trans_plane::LEN)?)?;
-    if payload.get(body + trans_plane::EXTENT_PRESENT) != Some(&1) {
+    if body
+        .checked_add(trans_plane::EXTENT_PRESENT)
+        .and_then(|at| payload.get(at))
+        != Some(&1)
+    {
         return None;
     }
     let start = body.checked_add(trans_plane::LEN)?;
@@ -261,8 +273,14 @@ pub(crate) fn transformed_enclosure(payload: &[u8], token: usize) -> Option<[f64
 }
 
 pub(crate) fn valid_transformed_enclosure(values: &[f64; 10]) -> bool {
-    values[9] >= 0.0
-        && (0..3).all(|axis| values[axis + 6] <= values[axis] && values[axis] <= values[axis + 3])
+    let [x, y, z, x_max, y_max, z_max, x_min, y_min, z_min, radius] = *values;
+    radius >= 0.0
+        && x_min <= x
+        && x <= x_max
+        && y_min <= y
+        && y <= y_max
+        && z_min <= z
+        && z <= z_max
 }
 
 fn scan_units_xml(
@@ -270,11 +288,17 @@ fn scan_units_xml(
     section: Section<'_>,
     out: &mut Vec<SourceAttribute>,
     annotations: &mut Annotations,
+    losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let Some(text) = crate::container::xml_text(section.payload()) else {
+    let Some(decoded) = crate::container::xml_text_checked(section.payload()) else {
         return Ok(());
     };
-    let Some(document) = readable(ctx.parse_xml(text.as_str(), "decode XML tree"))? else {
+    if decoded.utf16_damaged {
+        losses.push(crate::container::utf16_damage_note(
+            section.source_stream().as_str(),
+        ));
+    }
+    let Some(document) = readable(ctx.parse_xml(decoded.text.as_ref(), "decode XML tree"))? else {
         return Ok(());
     };
     for node in document.descendants().filter(roxmltree::Node::is_element) {
@@ -300,6 +324,41 @@ fn scan_units_xml(
     Ok(())
 }
 
+pub(crate) const BOUNDING_ENVELOPE_CLASS: &str = "moBBoxCenterData_c";
+pub(crate) const DEFAULT_REFERENCE_PLANE_CLASS: &str = "moDefaultRefPlnData_c";
+pub(crate) const DOCUMENT_METADATA_SECTION: &str = "SWObjects/DocumentMetadata";
+
+/// The offsets of the class names in a `SWObjects/DocumentMetadata` section
+/// that holds nothing but bounding envelopes and default reference planes with
+/// no class declaration, the form earlier releases wrote; empty for any other
+/// section.
+fn undeclared_vectors(section: Section<'_>) -> Vec<usize> {
+    if section.name() != Some(DOCUMENT_METADATA_SECTION) {
+        return Vec::new();
+    }
+    undeclared_records(section.payload()).unwrap_or_default()
+}
+
+fn undeclared_records(payload: &[u8]) -> Option<Vec<usize>> {
+    let mut offsets = Vec::new();
+    let mut rest = payload;
+    while !rest.is_empty() {
+        offsets.push(payload.len().checked_sub(rest.len())?);
+        let envelope = rest
+            .strip_prefix(BOUNDING_ENVELOPE_CLASS.as_bytes())
+            .and_then(|body| body.strip_prefix(&1u32.to_le_bytes()));
+        rest = if let Some(body) = envelope {
+            View::finite_f64s_le_at::<4>(body, 0)?;
+            body.get(4 * 8..)?
+        } else {
+            let body = rest.strip_prefix(DEFAULT_REFERENCE_PLANE_CLASS.as_bytes())?;
+            View::finite_f64s_le_at::<9>(body, 0)?;
+            body.get(9 * 8..)?
+        };
+    }
+    Some(offsets)
+}
+
 struct VectorScan<'a> {
     token: &'a [u8],
     name: &'a cadmpeg_ir::ids::IdentityComponent,
@@ -311,6 +370,7 @@ struct VectorScan<'a> {
 fn scan_vectors(
     section: Section<'_>,
     scan: &VectorScan<'_>,
+    undeclared: &[usize],
     out: &mut Vec<SourceAttribute>,
     annotations: &mut Annotations,
 ) -> Result<(), CodecError> {
@@ -322,14 +382,22 @@ fn scan_vectors(
         all_lengths,
     } = *scan;
     let payload = section.payload();
-    let finder = memchr::memmem::Finder::new(token);
-    let mut cursor = 0;
-    while let Some(rel) = finder.find(&payload[cursor..]) {
-        let offset = cursor + rel;
-        cursor = offset + 1;
-        let start = offset + token.len() + skip;
+    for offset in crate::word::matching_offsets(payload, token, 0..payload.len(), |offset| {
+        declares_class(payload, offset, token) || undeclared.contains(&offset)
+    }) {
+        let Some(start) = offset
+            .checked_add(token.len())
+            .and_then(|end| end.checked_add(skip))
+        else {
+            continue;
+        };
         let Some(values) = (0..count)
-            .map(|index| View::f64_le_at(payload, start + index * 8))
+            .map(|index| {
+                index
+                    .checked_mul(8)
+                    .and_then(|byte_offset| start.checked_add(byte_offset))
+                    .and_then(|at| View::f64_le_at(payload, at))
+            })
             .collect::<Option<Vec<_>>>()
         else {
             continue;

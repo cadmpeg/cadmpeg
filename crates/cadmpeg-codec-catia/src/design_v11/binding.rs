@@ -9,9 +9,7 @@ use cadmpeg_ir::design::construction::{
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::CodecName;
-use cadmpeg_ir::design::ops::body::{
-    Kept, Pattern, PatternInstances, PatternSeeds, SplitMode, SplitTool,
-};
+use cadmpeg_ir::design::ops::body::{Kept, Pattern, PatternInstances, PatternSeeds, SplitMode};
 use cadmpeg_ir::design::ops::dressup::{
     Bore, ChamferSet, DraftAngle, FilletSet, FilletSize, HolePositions, HoleShape, RoundSide,
     StationAt, Stations, ValueStation,
@@ -22,8 +20,8 @@ use cadmpeg_ir::design::ops::shared::{
 use cadmpeg_ir::design::ops::swept::{ExtrudeOrigin, SweepSection};
 use cadmpeg_ir::design::options::{BodyForm, LimitOffset, NativeOption, SolidOutput, ThinWall};
 use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picked, PrincipalEntity, Selection};
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
-use cadmpeg_ir::units::UnitVector3;
 
 use super::datums;
 use super::selections::{self, construction, construction_on, Field, Reach};
@@ -31,6 +29,7 @@ use crate::operation::{
     BallRadius, DirectedRun, Drawn, EdgeSet, End, HoleDirection, Layout, Operands, PatternOperands,
     SketchPick, Slope, Target,
 };
+use shapes::on;
 
 pub(super) mod shapes;
 mod sheet_metal;
@@ -204,7 +203,11 @@ fn fields(
                 set.angle = slope.angle.clone().map(DraftAngle::One);
             }
             draft.pull = pull(slope);
-            draft.neutral = built(slope.neutral.as_ref(), reach)?;
+            draft.neutral = slope
+                .neutral
+                .as_ref()
+                .map(|neutral| on(neutral, reach))
+                .transpose()?;
         }
         FeatureOperation::Thicken(thicken) => {
             thicken.thickness.clone_from(&operands.thickness);
@@ -239,14 +242,7 @@ fn fields(
                 *kept = operands.kept_against.map(|against| Kept::Side {
                     side: Dimension::Literal(against),
                 });
-                *tools = if tool.is_plane() {
-                    SplitTool::Plane(Box::new(on(tool, reach)?))
-                } else {
-                    SplitTool::Geometry {
-                        tools: reach.one(tool, Field::Geometry)?,
-                        extend: None,
-                    }
-                };
+                *tools = shapes::split_tool(std::slice::from_ref(tool), reach)?;
             }
         }
         FeatureOperation::Combine(combine) => {
@@ -346,20 +342,6 @@ fn records<O: MemberOrder>(
     Ok(())
 }
 
-fn on<K: ConstructionKind>(
-    target: &Target,
-    reach: Reach<'_>,
-) -> Result<Construction<K>, CodecError> {
-    reach.one(target, Field::Any).map(construction_on)
-}
-
-fn built<K: ConstructionKind>(
-    target: Option<&Target>,
-    reach: Reach<'_>,
-) -> Result<Option<Construction<K>>, CodecError> {
-    target.map(|target| on(target, reach)).transpose()
-}
-
 fn sets<T: Clone, S>(
     sets: &[T],
     stated: &[EdgeSet<S>],
@@ -443,7 +425,7 @@ fn hole_direction(
     })
 }
 
-fn pull<K: ConstructionKind<Value = cadmpeg_ir::units::UnitVector3>>(
+fn pull<K: ConstructionKind<Value = cadmpeg_ir::scalar::UnitVector3>>(
     slope: &Slope,
 ) -> Option<Construction<K>> {
     slope.pull.map(|pull| Construction {

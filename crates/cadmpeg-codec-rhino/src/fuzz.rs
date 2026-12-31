@@ -4,6 +4,7 @@
 //! Each wrapper feeds arbitrary bytes to one internal parser and discards the
 //! result. The contract is that no input may panic.
 #![doc(hidden)]
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::loss::Diagnostics;
 use std::mem::size_of;
@@ -27,23 +28,25 @@ const ARCHIVES: [ArchiveVersion; 10] = [
 ];
 
 fn selected_archive(selector: u8) -> ArchiveVersion {
-    ARCHIVES[usize::from(selector) % ARCHIVES.len()]
+    match usize::from(selector).checked_rem(ARCHIVES.len()) {
+        Some(index) => ARCHIVES[index],
+        None => ARCHIVES[0],
+    }
 }
 
-fn with_service_context(data: &[u8], probe: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>)) {
+fn with_fuzz_context(data: &[u8], probe: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>)) {
     let arena = cadmpeg_core::decode::DecodeArena::new();
-    if let Ok((ctx, _)) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        data,
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::service(),
-    ) {
+    let policy = fuzz_policy();
+    if let Ok((ctx, _)) =
+        cadmpeg_core::decode::DecodeContext::from_root_bytes(data, &arena, &policy)
+    {
         probe(&ctx);
     }
 }
 
 /// Exercises header, table, record, and EOF framing.
 pub fn container(data: &[u8]) {
-    with_service_context(data, |ctx| {
+    with_fuzz_context(data, |ctx| {
         let _probe = crate::container::scan(ctx, data);
     });
 }
@@ -53,13 +56,16 @@ pub fn chunks(data: &[u8]) {
     if data.is_empty() {
         return;
     }
-    let selected_offset = data
+    let Some(selected_offset) = data
         .iter()
         .take(size_of::<usize>())
         .fold(0_usize, |value, byte| {
             value.rotate_left(8) ^ usize::from(*byte)
         })
-        % data.len();
+        .checked_rem(data.len())
+    else {
+        return;
+    };
     for archive in ARCHIVES {
         for offset in [0, selected_offset] {
             if let Ok(chunk) = chunks::chunk_at(data, offset, data.len(), archive, false) {
@@ -70,7 +76,9 @@ pub fn chunks(data: &[u8]) {
     let Ok(header) = chunks::parse_header(data) else {
         return;
     };
-    let mut offset = header.start_offset + file_header::LEN;
+    let Some(mut offset) = header.start_offset.checked_add(file_header::LEN) else {
+        return;
+    };
     for _ in 0..1024 {
         let Ok(chunk) = chunks::chunk_at(data, offset, data.len(), header.archive_version, false)
         else {
@@ -88,21 +96,16 @@ pub fn object_record(data: &[u8]) {
     }
     let record = Record::long(0x2000_8070, 1..data.len(), 1..data.len());
     let mut warnings = Diagnostics::new();
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::service();
-    let Ok((ctx, _root)) =
-        cadmpeg_core::decode::DecodeContext::from_root_bytes(data, &arena, &policy)
-    else {
-        return;
-    };
-    let _probe = crate::objects::parse_object_record(
-        &ctx,
-        data,
-        &record,
-        selected_archive(data[0]),
-        None,
-        &mut warnings,
-    );
+    with_fuzz_context(data, |ctx| {
+        let _probe = crate::objects::parse_object_record(
+            ctx,
+            data,
+            &record,
+            selected_archive(data[0]),
+            None,
+            &mut warnings,
+        );
+    });
 }
 
 /// Exercises NURBS curve, surface, and plane payload reconstruction.
@@ -124,13 +127,13 @@ pub fn nurbs(data: &[u8]) {
             0x22, 0xf0,
         ]),
     };
-    with_service_context(data, |ctx| {
+    with_fuzz_context(data, |ctx| {
         let _probe = crate::curves::decode(
             ctx,
             data,
             class,
             2..data.len(),
-            crate::settings::MillimeterScale::IDENTITY,
+            crate::curves::CurveSpace::Model(crate::settings::MillimeterScale::IDENTITY),
             selected_archive(data[1]),
         );
     });
@@ -146,7 +149,7 @@ pub fn brep(data: &[u8]) {
     if data.len() < 2 {
         return;
     }
-    with_service_context(data, |ctx| {
+    with_fuzz_context(data, |ctx| {
         let _probe = crate::brep::parse(
             ctx,
             data,
@@ -205,10 +208,17 @@ fn probe_expanded_payload(
     with_expand(data, |expand| probe(expand, 1..data.len(), archive));
 }
 
-/// Exercises NURBS cage knot and control-net expansion.
-pub fn cage(data: &[u8]) {
+fn probe_scaled_payload<T, E>(
+    data: &[u8],
+    decode: fn(
+        crate::mesh::MeshExpand<'_>,
+        std::ops::Range<usize>,
+        crate::settings::MillimeterScale,
+        ArchiveVersion,
+    ) -> Result<T, E>,
+) {
     probe_expanded_payload(data, |expand, range, archive| {
-        let _probe = crate::cage::decode(
+        let _probe = decode(
             expand,
             range,
             crate::settings::MillimeterScale::IDENTITY,
@@ -217,21 +227,20 @@ pub fn cage(data: &[u8]) {
     });
 }
 
+/// Exercises NURBS cage knot and control-net expansion.
+pub fn cage(data: &[u8]) {
+    probe_scaled_payload(data, crate::cage::decode);
+}
+
 /// Exercises hatch boundary-loop decoding.
 pub fn hatch(data: &[u8]) {
-    probe_expanded_payload(data, |expand, range, archive| {
-        let _probe = crate::hatch::decode(
-            expand,
-            range,
-            crate::settings::MillimeterScale::IDENTITY,
-            archive,
-        );
-    });
+    probe_scaled_payload(data, crate::hatch::decode);
 }
 
 /// Exercises polyedge parameter and segment decoding.
 pub fn polyedge(data: &[u8]) {
     probe_expanded_payload(data, |expand, range, archive| {
-        let _probe = crate::polyedge::decode(expand, range, archive);
+        let _probe =
+            crate::polyedge::decode(expand, range, archive, &mut crate::loss::Diagnostics::new());
     });
 }

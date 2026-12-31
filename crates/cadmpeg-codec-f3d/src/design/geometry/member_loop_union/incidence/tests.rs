@@ -111,10 +111,7 @@ fn tangent_circle_incidence(fields: [u32; 2]) -> bool {
     let circle = entities[0].id().clone();
     let boundary = [[0.0, PI], [PI, TAU]].map(|range| SketchProfileBoundaryUse {
         entity: circle.clone(),
-        parameter_range: cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(
-            range,
-        )
-        .unwrap(),
+        parameter_range: cadmpeg_ir::scalar::DirectedParameterRange::new(range).unwrap(),
         reversed: false,
     });
     let members = [(
@@ -132,7 +129,9 @@ fn tangent_circle_incidence(fields: [u32; 2]) -> bool {
             EPS_SAME_POINT,
             &ProfileGeometryWork::new(),
             ctx,
-            false,
+            BoundaryMatch::ExactEdge {
+                assume_twin_circles: false,
+            },
         )
     })
     .unwrap()

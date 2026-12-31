@@ -121,6 +121,40 @@ pub(crate) fn assert_carrier_reachable(ir: &cadmpeg_ir::CadIr, id: &str) {
 }
 
 #[track_caller]
+pub(crate) fn assert_curve_source(ir: &cadmpeg_ir::CadIr, id: &str, object_id: &str) {
+    let curve = ir
+        .geometry
+        .curves
+        .iter()
+        .find(|curve| curve.id.as_str() == id)
+        .expect("curve carrier");
+    assert_eq!(
+        curve
+            .source_object
+            .as_ref()
+            .map(|source| source.object_id.as_str()),
+        Some(object_id)
+    );
+}
+
+#[track_caller]
+pub(crate) fn assert_surface_source(ir: &cadmpeg_ir::CadIr, id: &str, object_id: &str) {
+    let surface = ir
+        .geometry
+        .surfaces
+        .iter()
+        .find(|surface| surface.id.as_str() == id)
+        .expect("surface carrier");
+    assert_eq!(
+        surface
+            .source_object
+            .as_ref()
+            .map(|source| source.object_id.as_str()),
+        Some(object_id)
+    );
+}
+
+#[track_caller]
 pub(crate) fn assert_retains(ir: &cadmpeg_ir::CadIr, ids: &[&str]) {
     for id in ids {
         assert!(retains_record(ir, id), "missing {id}");
@@ -194,7 +228,7 @@ pub(crate) fn root_definition(
 ) -> cadmpeg_ir::products::ProductDefinition {
     let mut definition = cadmpeg_ir::products::ProductDefinition::root(
         cadmpeg_ir::ids::ProductDefinitionId::mint(id).expect("identity grammar"),
-        cadmpeg_ir::products::ExternalDocument::default(),
+        cadmpeg_ir::ExternalDocument::default(),
     );
     definition.occurrences = occurrences
         .iter()

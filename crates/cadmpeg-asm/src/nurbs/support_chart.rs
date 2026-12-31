@@ -6,6 +6,7 @@
 //! parameterization in the carrier's own frame. [`SupportChart`] adds the
 //! frame the decoder gives the neutral surface and converts a decoded pcurve to
 //! the neutral chart of [`cadmpeg_ir::geometry::SurfaceGeometry`].
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::analytic::cone_axis_reversed;
 use crate::nurbs::toks::Cur;
@@ -59,33 +60,36 @@ impl NativeChart {
         (axial_scale.is_finite() && axial_scale != 0.0).then_some(Self::Cone { axial_scale })
     }
 
+    fn axes(self) -> (bool, f64, f64) {
+        match self {
+            Self::Plane { reverse_v, scale } => {
+                let s = scale * LEN_TO_MM;
+                (false, s, sense_sign(reverse_v) * s)
+            }
+            Self::Cone { axial_scale } => (true, axial_scale, 1.0),
+            Self::LatitudeFirst { reverse_v } => (true, 1.0, sense_sign(reverse_v)),
+        }
+    }
+
     /// Map native pcurve coordinates to frame coordinates.
     #[must_use]
     pub fn frame_point(self, native: Point2) -> Point2 {
-        match self {
-            Self::Plane { reverse_v, scale } => Point2::new(
-                native.u * scale * LEN_TO_MM,
-                native.v * sense_sign(reverse_v) * scale * LEN_TO_MM,
-            ),
-            Self::Cone { axial_scale } => Point2::new(native.v, native.u * axial_scale),
-            Self::LatitudeFirst { reverse_v } => {
-                Point2::new(native.v * sense_sign(reverse_v), native.u)
-            }
+        let (swap, su, sv) = self.axes();
+        if swap {
+            Point2::new(native.v * sv, native.u * su)
+        } else {
+            Point2::new(native.u * su, native.v * sv)
         }
     }
 
     /// Map frame coordinates back to native pcurve coordinates.
     #[must_use]
     pub fn native_point(self, frame: Point2) -> Point2 {
-        match self {
-            Self::Plane { reverse_v, scale } => Point2::new(
-                frame.u / (scale * LEN_TO_MM),
-                frame.v * sense_sign(reverse_v) / (scale * LEN_TO_MM),
-            ),
-            Self::Cone { axial_scale } => Point2::new(frame.v / axial_scale, frame.u),
-            Self::LatitudeFirst { reverse_v } => {
-                Point2::new(frame.v, frame.u * sense_sign(reverse_v))
-            }
+        let (swap, su, sv) = self.axes();
+        if swap {
+            Point2::new(frame.v / su, frame.u / sv)
+        } else {
+            Point2::new(frame.u / su, frame.v / sv)
         }
     }
 }
@@ -152,7 +156,12 @@ impl FrameMap {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum SupportChart {
     Canonical,
-    Native { chart: NativeChart, map: FrameMap },
+    /// Transpose native `(u, v)` pcurve coordinates into neutral `(v, u)` order.
+    Swapped,
+    Native {
+        chart: NativeChart,
+        map: FrameMap,
+    },
 }
 
 impl SupportChart {
@@ -220,6 +229,7 @@ impl SupportChart {
     fn neutral_point(self, native: Point2) -> Point2 {
         match self {
             Self::Canonical => native,
+            Self::Swapped => Point2::new(native.v, native.u),
             Self::Native { chart, map } => map.apply(chart.frame_point(native)),
         }
     }
@@ -250,16 +260,16 @@ impl SupportChart {
                         point.v + translated.v - origin.v,
                     )
                 };
-                cadmpeg_ir::units::FinitePoint2::new(result).ok_or(())
+                cadmpeg_ir::scalar::FinitePoint2::new(result).ok_or(())
             })
             .ok()
     }
 
     pub(crate) fn normalize(self, pcurve: &mut PcurveNurbs) -> Option<()> {
-        if let Self::Native { .. } = self {
+        if matches!(self, Self::Swapped | Self::Native { .. }) {
             pcurve
                 .try_map_control_points(|_, point| {
-                    cadmpeg_ir::units::FinitePoint2::new(self.neutral_point(point.get())).ok_or(())
+                    cadmpeg_ir::scalar::FinitePoint2::new(self.neutral_point(point.get())).ok_or(())
                 })
                 .ok()?;
         }

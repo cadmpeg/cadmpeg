@@ -2,12 +2,14 @@
 //! The geometry that the connector proxies of a product name
 //! (`docs/formats/catia.md` §3.7.8).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use crate::families::named_carrier::{named_carriers, NamedCarrier};
 use crate::layout::connector_geometry_row_header as row_header;
@@ -155,7 +157,9 @@ fn table(data: &[u8]) -> Option<(SourceExtent, HashMap<u32, u32>)> {
 
 fn row(data: &[u8], at: usize) -> Option<(u32, u32, usize)> {
     let row = data.get(at..)?;
-    let holds = |at: usize, bytes: &[u8]| row.get(at..at + bytes.len()) == Some(bytes);
+    let holds = |at: usize, bytes: &[u8]| {
+        at.checked_add(bytes.len()).and_then(|end| row.get(at..end)) == Some(bytes)
+    };
     let framed = holds(0, &row_header::OPENING_VALUE)
         && holds(row_header::BODY, &row_header::BODY_VALUE)
         && holds(row_header::PROXY_MARKER, &row_header::PROXY_MARKER_VALUE)

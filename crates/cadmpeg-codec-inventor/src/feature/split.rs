@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Split feature property grammars and projection.
 
+use crate::pmdc::class_offsets::SPLIT_BOOLEAN_TYPE;
 use std::collections::HashSet;
 
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -15,12 +16,12 @@ use super::motion::BODY_SELECTION_TYPE;
 use super::operation::Operation;
 use super::result::FeatureResult;
 use super::{
-    parse_enumeration, parse_property, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
+    parse_enumeration, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
     PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload, PmDcFeatureReferenceFamily,
-    ProjectionIndex, PropertyParser, BOUNDARY_PATCH_TYPE, FEATURE_TYPE, PROFILE_SELECTION_TYPE,
-    SURFACE_BODY_TYPE,
+    ProjectionIndex, PropertyDispatch, FEATURE_TYPE, SURFACE_BODY_TYPE,
 };
 use crate::label::{ClassId, PmDcFeatureLabel};
+use crate::pmdc::class_offsets::{BOUNDARY_PATCH_TYPE, PROFILE_SELECTION_TYPE};
 
 pub(crate) mod face;
 pub(crate) mod trim;
@@ -41,15 +42,12 @@ pub(crate) const SPLIT_ENUM_TYPE: [u8; 16] = [
 pub(crate) const TOOL_ENUM_TYPE: [u8; 16] = [
     0x17, 0x90, 0xe1, 0xb8, 0xd3, 0x11, 0x46, 0x7b, 0xc0, 0x00, 0xe3, 0x95, 0x45, 0xdf, 0x72, 0x4f,
 ];
-pub(crate) const SPLIT_BOOLEAN_TYPE: [u8; 16] = [
-    0x9f, 0x8f, 0x2a, 0x40, 0xd2, 0x11, 0x20, 0xe6, 0x60, 0x00, 0xaa, 0xab, 0xc8, 0x43, 0x3c, 0xb0,
-];
 
-pub(crate) fn property_parser(type_id: [u8; 16]) -> Option<PropertyParser> {
+pub(crate) fn property_parser(type_id: [u8; 16]) -> Option<PropertyDispatch> {
     match type_id {
-        SPLIT_ENUM_TYPE => Some(parse_split_enum),
-        TOOL_ENUM_TYPE => Some(parse_tool_enum),
-        SPLIT_BOOLEAN_TYPE => Some(parse_split_boolean),
+        SPLIT_ENUM_TYPE => Some(PropertyDispatch::Full(parse_split_enum)),
+        TOOL_ENUM_TYPE => Some(PropertyDispatch::Full(parse_tool_enum)),
+        SPLIT_BOOLEAN_TYPE => Some(PropertyDispatch::Boolean("split Boolean", true)),
         _ => None,
     }
 }
@@ -64,6 +62,29 @@ fn slots(source: &PmDcFeature) -> Option<&[PmDcReference; 10]> {
 }
 
 struct Operands<R>(R);
+
+fn enumeration_in(property: &PmDcFeatureProperty, expected_type: i16) -> Option<u16> {
+    match property.kind {
+        PmDcFeaturePropertyKind::Enumeration {
+            family: PmDcFeatureEnumFamily::Auxiliary,
+            type_value,
+            value,
+        } if type_value == expected_type => Some(value),
+        _ => None,
+    }
+}
+
+fn references_in(
+    property: &PmDcFeatureProperty,
+    expected: PmDcFeatureReferenceFamily,
+) -> Option<&[PmDcReference]> {
+    match &property.kind {
+        PmDcFeaturePropertyKind::References { family, items } if *family == expected => {
+            Some(items.references())
+        }
+        _ => None,
+    }
+}
 
 impl<'a, R: Fn(u32) -> Option<&'a PmDcFeatureProperty>> Operands<R> {
     fn record(
@@ -84,14 +105,7 @@ impl<'a, R: Fn(u32) -> Option<&'a PmDcFeatureProperty>> Operands<R> {
         type_id: [u8; 16],
         expected_type: i16,
     ) -> Option<u16> {
-        match self.record(reference, type_id)?.kind {
-            PmDcFeaturePropertyKind::Enumeration {
-                family: PmDcFeatureEnumFamily::Auxiliary,
-                type_value,
-                value,
-            } if type_value == expected_type => Some(value),
-            _ => None,
-        }
+        enumeration_in(self.record(reference, type_id)?, expected_type)
     }
 
     fn unnamed_boolean(&self, reference: PmDcReference, type_id: [u8; 16]) -> Option<bool> {
@@ -111,11 +125,10 @@ impl<'a, R: Fn(u32) -> Option<&'a PmDcFeatureProperty>> Operands<R> {
         type_id: [u8; 16],
         expected: PmDcFeatureReferenceFamily,
     ) -> Option<&'a [PmDcReference]> {
-        match &self.record(reference, type_id)?.kind {
-            PmDcFeaturePropertyKind::References { family, items }
-                if *family == expected && items.marker() == 2 =>
-            {
-                Some(items.references())
+        let property = self.record(reference, type_id)?;
+        match &property.kind {
+            PmDcFeaturePropertyKind::References { items, .. } if items.marker() == 2 => {
+                references_in(property, expected)
             }
             _ => None,
         }
@@ -190,16 +203,9 @@ pub(crate) fn noted<'a>(
     else {
         return Err(NativeReason::Slots);
     };
-    let enumeration =
-        |reference: &PmDcReference, type_value: i16| match resolve(reference.index())?.kind {
-            PmDcFeaturePropertyKind::Enumeration {
-                family: PmDcFeatureEnumFamily::Auxiliary,
-                type_value: actual,
-                value,
-            } if actual == type_value => Some(value),
-            _ => None,
-        };
-    let mode = enumeration(mode, 3).ok_or(NativeReason::Control(0))?;
+    let mode = resolve(mode.index())
+        .and_then(|property| enumeration_in(property, 3))
+        .ok_or(NativeReason::Control(0))?;
     if mode == 1 {
         return trim::definition(source, &resolve, &plane, &sketch).ok_or(NativeReason::Mode(1));
     }
@@ -224,50 +230,32 @@ pub(crate) fn noted<'a>(
     ) {
         return Err(NativeReason::Control(6));
     }
-    let tool_value = enumeration(tool_kind, 4);
-    let PmDcFeaturePropertyKind::References {
-        family: PmDcFeatureReferenceFamily::BoundaryPatch,
-        items: patch_items,
-    } = &resolve(patches.index())
-        .ok_or(NativeReason::Selection(4))?
-        .kind
-    else {
-        return Err(NativeReason::Selection(4));
-    };
-    if !patch_items.references().is_empty() && tool_value != Some(TOOL_SKETCH) {
+    let tool_value = resolve(tool_kind.index()).and_then(|property| enumeration_in(property, 4));
+    let patch_items = resolve(patches.index())
+        .and_then(|property| references_in(property, PmDcFeatureReferenceFamily::BoundaryPatch))
+        .ok_or(NativeReason::Selection(4))?;
+    if !patch_items.is_empty() && tool_value != Some(TOOL_SKETCH) {
         return Err(NativeReason::Selection(4));
     }
     let body = |reference: PmDcReference| {
         let property = resolve(reference.index())?;
         matches!(property.kind, PmDcFeaturePropertyKind::SurfaceBody { .. }).then(|| property.id())
     };
-    let PmDcFeaturePropertyKind::References {
-        family: PmDcFeatureReferenceFamily::BodySelection,
-        items: targets,
-    } = &resolve(inputs.index())
+    let [target] = resolve(inputs.index())
+        .and_then(|property| references_in(property, PmDcFeatureReferenceFamily::BodySelection))
         .ok_or(NativeReason::Selection(7))?
-        .kind
     else {
-        return Err(NativeReason::Selection(7));
-    };
-    let [target] = targets.references() else {
         return Err(NativeReason::Selection(7));
     };
     let target = body(*target).ok_or(NativeReason::Selection(7))?;
-    let PmDcFeaturePropertyKind::References {
-        family: PmDcFeatureReferenceFamily::ObjectCollection,
-        items: outputs,
-    } = &resolve(results.index())
-        .ok_or(NativeReason::Selection(9))?
-        .kind
-    else {
-        return Err(NativeReason::Selection(9));
-    };
-    if outputs.references().len() < 2 {
+    let outputs = resolve(results.index())
+        .and_then(|property| references_in(property, PmDcFeatureReferenceFamily::ObjectCollection))
+        .ok_or(NativeReason::Selection(9))?;
+    if outputs.len() < 2 {
         return Err(NativeReason::Selection(9));
     }
     let mut distinct = HashSet::new();
-    for output in outputs.references() {
+    for output in outputs {
         if !distinct.insert(body(*output).ok_or(NativeReason::Selection(9))?) {
             return Err(NativeReason::Selection(9));
         }
@@ -545,38 +533,6 @@ fn charge_assumptions(
         }
         _ => {}
     }
-}
-
-fn parse_split_boolean(
-    _: &DecodeContext<'_>,
-    source: View<'_>,
-    version: u8,
-) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    parse_property(source, version, "split Boolean", |cursor| {
-        let name_value = if crate::pmdc::class_offsets::stores_class_offsets(version) {
-            0
-        } else {
-            let name_count = cursor.u32("split Boolean name count")?;
-            let name_value = cursor.u32("split Boolean name value")?;
-            if name_count != 0 || name_value != 0 {
-                return Err(CodecError::malformed(
-                    "Inventor PmDc split Boolean requires an empty name and zero name value",
-                ));
-            }
-            name_value
-        };
-        let raw = cursor.u8("split Boolean value")?;
-        if raw > 1 {
-            return Err(CodecError::malformed(format_args!(
-                "Inventor PmDc split Boolean value is {raw}"
-            )));
-        }
-        Ok(PmDcFeaturePropertyKind::Boolean {
-            name: String::new(),
-            name_value,
-            value: raw != 0,
-        })
-    })
 }
 
 fn parse_split_enum(

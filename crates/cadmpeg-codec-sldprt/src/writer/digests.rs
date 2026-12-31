@@ -8,8 +8,9 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::{nonblank_literal, CodecError};
 use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::document_digest::canonical_json_sha256;
 use cadmpeg_ir::hash::digest::Sha256Digest;
-use cadmpeg_ir::hash::{canonical_json_sha256, sha256_hex};
+use cadmpeg_ir::hash::sha256_hex;
 use cadmpeg_ir::source_fidelity::CodecDigests;
 
 use super::{materials, metadata_attributes};
@@ -111,7 +112,7 @@ pub(crate) fn brep_local_sha256(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<S
 pub(crate) fn brep_digest(
     ctx: &DecodeContext<'_>,
     tolerances: cadmpeg_ir::units::Tolerances,
-    geometry: &mut cadmpeg_ir::document::Topology,
+    geometry: &mut cadmpeg_ir::brep::Topology,
     model: &cadmpeg_ir::document::Model,
 ) -> Result<String, CodecError> {
     let mut partition = CadIr::empty();
@@ -142,7 +143,7 @@ pub(crate) fn brep_digest(
         .iter_mut()
         .map(|body| (body.name.take(), body.color.take()))
         .collect::<Vec<_>>();
-    let hash = cadmpeg_ir::hash::canonical_json_sha256(ctx, &partition);
+    let hash = cadmpeg_ir::document_digest::canonical_json_sha256(ctx, &partition);
     for (body, (name, color)) in partition.geometry.bodies.iter_mut().zip(display) {
         body.name = name;
         body.color = color;
@@ -152,8 +153,8 @@ pub(crate) fn brep_digest(
 }
 
 fn exchange_digest_arenas(
-    left: &mut cadmpeg_ir::document::Topology,
-    right: &mut cadmpeg_ir::document::Topology,
+    left: &mut cadmpeg_ir::brep::Topology,
+    right: &mut cadmpeg_ir::brep::Topology,
 ) {
     use std::mem::swap;
 

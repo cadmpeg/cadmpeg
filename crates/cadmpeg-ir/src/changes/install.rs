@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use crate::design::selection::{OccurrencePath, StepRef};
+use crate::design::selection::OccurrencePath;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::products::{relist, InstanceBodies, ProductDefinition};
 use crate::queries::entities::{upsert, ExtentIndex};
@@ -25,9 +25,7 @@ fn instance_owner<'a>(
     members: &'a BTreeMap<OccurrenceId, ProductDefinitionId>,
     definitions: &'a [ProductDefinition],
 ) -> Option<&'a ProductDefinitionId> {
-    let StepRef::Occurrence(occurrence) = &path.0.first()?.occurrence else {
-        return None;
-    };
+    let occurrence = path.first_occurrence_id()?;
     members.get(occurrence).or_else(|| {
         crate::products::owner(definitions, occurrence).map(|definition| &definition.id)
     })

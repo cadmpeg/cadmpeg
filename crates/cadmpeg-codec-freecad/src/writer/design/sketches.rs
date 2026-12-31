@@ -9,6 +9,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{kinds, Construction};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::design::ops::dressup::CenterSource;
 use cadmpeg_ir::design::ops::sketch::{
     AngleOperands, DefiningRole, DistanceAxis, EllipseAxes, EntityDefinition, Operand, Planar,
     PlanarCurve, RadialMeasure, Sketch, SketchEntity, SketchPlane, SketchRelation,
@@ -58,6 +59,24 @@ pub(super) struct WrittenSketch {
     /// The construction line entities in geometry order; `Axis<k>` names the
     /// `k`-th.
     pub(super) construction_lines: Vec<SketchEntityId>,
+    /// The written points, circles and arcs that are not construction
+    /// geometry. A hole can stand at the center of each.
+    pub(super) centers: BTreeMap<SketchEntityId, CenterSource>,
+}
+
+/// The center that a hole reads from `entity`.
+pub(super) fn center_source(entity: &SketchEntity<Planar>) -> Option<CenterSource> {
+    match solved(entity)? {
+        PlanarCurve::Point(_) => Some(CenterSource::Points),
+        PlanarCurve::Circle { .. } => Some(CenterSource::Circles),
+        PlanarCurve::Arc { .. } => Some(CenterSource::Arcs),
+        _ => None,
+    }
+}
+
+/// Whether `entity` is construction geometry of its sketch.
+pub(super) fn is_construction(entity: &SketchEntity<Planar>) -> bool {
+    entity.construction == Some(true) || entity.centerline == Some(true)
 }
 
 pub(super) fn principal(entity: PrincipalEntity) -> Option<Frame> {
@@ -962,6 +981,7 @@ pub(super) fn write(
     let mut geometry_rows = Vec::new();
     let mut geometry = BTreeMap::new();
     let mut construction_lines = Vec::new();
+    let mut centers = BTreeMap::new();
     let mut profile_curves = 0;
     for entity in &entities {
         let Some(shape) = solved(entity) else {
@@ -984,9 +1004,12 @@ pub(super) fn write(
             );
             continue;
         };
-        let construction = entity.construction == Some(true) || entity.centerline == Some(true);
+        let construction = is_construction(entity);
         let index = layout.system.add(written.carrier, &written.parameters);
         if !construction {
+            if let Some(source) = center_source(entity) {
+                centers.insert(entity.id.clone(), source);
+            }
             profile_curves += 1;
         }
         if construction && written.carrier == Carrier::Line {
@@ -1051,16 +1074,17 @@ pub(super) fn write(
                 loci.push(Locus::At(of, position));
             }
         }
-        if loci.is_empty() && (positions.contains(&entity.id) || referenced.contains(&entity.id)) {
+        let is_position = positions.contains(&entity.id);
+        // `FreeCAD` drills at a point of its own, and not at the end of a curve.
+        if is_position || loci.is_empty() && referenced.contains(&entity.id) {
             let written = curve(&PlanarCurve::Point(*point))
                 .ok_or_else(|| CodecError::malformed("point carrier"))?;
             let index = layout.system.add(Carrier::Point, &written.parameters);
-            geometry_rows.push(geometry_row(
-                index,
-                &written,
-                !positions.contains(&entity.id),
-            ));
-            loci.push(Locus::At(index, 1));
+            geometry_rows.push(geometry_row(index, &written, !is_position));
+            loci.insert(0, Locus::At(index, 1));
+            if is_position {
+                centers.insert(entity.id.clone(), CenterSource::Points);
+            }
         }
         let Some(&anchor) = loci.first() else {
             continue;
@@ -1164,5 +1188,6 @@ pub(super) fn write(
         frame,
         profile_curves,
         construction_lines,
+        centers,
     }))
 }

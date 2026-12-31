@@ -136,6 +136,21 @@ fn inner_loops_join_the_innermost_outer_loop_that_contains_them() {
 }
 
 #[test]
+fn signed_area_keeps_precision_far_from_origin() {
+    let origin = 1.0e7_f64;
+    let side = 1.0e-3_f64;
+    let mut square = square([origin, origin], side, false).points;
+    let area = signed_area(&square);
+    assert!(area > 0.0 && (area - 1.0e-6).abs() < 1.0e-9, "got {area}");
+    square.reverse();
+    let reversed = signed_area(&square);
+    assert!(
+        reversed < 0.0 && (reversed + 1.0e-6).abs() < 1.0e-9,
+        "got {reversed}"
+    );
+}
+
+#[test]
 fn uncontained_inner_loop_is_an_unclassified_region() {
     let polygons = vec![
         Some(square([0.0, 0.0], 1.0, false)),
@@ -145,6 +160,23 @@ fn uncontained_inner_loop_is_an_unclassified_region() {
     assert_eq!(
         regions(&[false, false, true], &polygons, [None, None]),
         [region(&[0], true), region(&[1], true), region(&[2], false)]
+    );
+}
+
+#[test]
+fn touching_hole_with_first_sample_on_outer_edge_joins_that_region() {
+    let hole = LoopPolygon {
+        points: vec![[10.0, 5.0], [8.0, 7.0], [6.0, 5.0], [8.0, 3.0]],
+        wrap: [0.0, 0.0],
+    };
+    let polygons = vec![
+        Some(square([0.0, 0.0], 10.0, false)),
+        Some(square([20.0, 0.0], 10.0, false)),
+        Some(hole),
+    ];
+    assert_eq!(
+        regions(&[false, false, true], &polygons, [None, None]),
+        [region(&[0, 2], true), region(&[1], true)]
     );
 }
 
@@ -231,8 +263,14 @@ fn a_band_without_two_opposite_loops_has_no_winding() {
 #[test]
 fn containment_is_tested_modulo_the_period() {
     let polygon = square([6.0, 0.0], 1.0, false).points;
-    assert!(encloses(&polygon, [6.5 - TAU, 0.5], [Some(TAU), None]));
-    assert!(!encloses(&polygon, [6.5 - TAU, 0.5], [None, None]));
+    assert_eq!(
+        encloses(&polygon, [6.5 - TAU, 0.5], [Some(TAU), None]),
+        Ok(true)
+    );
+    assert_eq!(
+        encloses(&polygon, [6.5 - TAU, 0.5], [None, None]),
+        Ok(false)
+    );
 }
 
 fn coedge_on(ends: [[f64; 3]; 2], uv_ends: [[f64; 2]; 2]) -> CoedgeGeometry {
@@ -321,4 +359,15 @@ fn nesting_stops_when_the_work_budget_runs_out() {
         face_regions(&[false, false, true], &polygons, [None, None], &budget),
         None
     );
+}
+
+#[test]
+fn encloses_checks_all_overlapping_periods_on_a_helical_patch() {
+    let ribbon = [[0.0, 0.0], [2.0, 0.0], [7.0, 5.0], [5.0, 5.0]];
+    assert_eq!(encloses(&ribbon, [0.2, 0.1], [Some(TAU), None]), Ok(true));
+    assert_eq!(
+        encloses(&ribbon, [0.2 + 3.0 * TAU, 0.1], [Some(TAU), None]),
+        Ok(true)
+    );
+    assert_eq!(encloses(&ribbon, [0.2, 3.0], [Some(TAU), None]), Ok(false));
 }

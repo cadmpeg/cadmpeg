@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded polynomial approximation of a native rolling-ball face carrier.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::bezier::{quintic_poles, segment_knots};
 use super::interval_parameter;
@@ -35,6 +36,7 @@ const MAX_EDGE_ERROR_MM: f64 = 0.001;
 const MAX_EDGE_SPLIT_DEPTH: usize = 12;
 // resource-cap: MAX_EDGE_SPANS = 4
 const MAX_EDGE_SPANS: usize = 128;
+const INTERIOR_SEED_STEP_DIVISOR: usize = MAX_EDGE_SPANS / 2;
 
 fn surface_evaluator<'a>(
     ir: &'a CadIr,
@@ -92,17 +94,11 @@ impl ClosedPatch {
                 )
                 .ok()?
                 .get();
-                points.push([uv.u, uv.v]);
+                points.push(uv);
             }
         }
-        let area_twice = points
-            .iter()
-            .zip(points.iter().cycle().skip(1))
-            .take(points.len())
-            .map(|(first, second)| first[0] * second[1] - second[0] * first[1])
-            .sum::<f64>();
-        (area_twice.is_finite() && area_twice.abs() > 2.0 * MIN_LOOP_UV_AREA)
-            .then_some(area_twice > 0.0)
+        let area_twice = cadmpeg_ir::numeric::planar::polygon_area_twice(&points)?.get();
+        (area_twice.abs() > 2.0 * MIN_LOOP_UV_AREA).then_some(area_twice > 0.0)
     }
 }
 
@@ -154,7 +150,9 @@ pub(super) fn fit_lifted_edge(
     fit_edge_with_error(range, evaluate, MAX_EDGE_ERROR_MM)
 }
 
-pub(super) fn pcurve_seed_knots(pcurve: &cadmpeg_ir::geometry::pcurve::PcurveGeometry) -> &[f64] {
+pub(in crate::families) fn pcurve_seed_knots(
+    pcurve: &cadmpeg_ir::geometry::pcurve::PcurveGeometry,
+) -> &[f64] {
     match pcurve {
         cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { nurbs } => nurbs.knots().as_slice(),
         _ => &[],
@@ -195,13 +193,14 @@ pub(crate) fn fit_refusable_edge<E>(
 
 pub(in crate::families) fn fit_profile<E>(
     range: [f64; 2],
+    seed_knots: &[f64],
     evaluate: impl Fn(f64) -> Result<Option<[f64; 3]>, E>,
     tolerance: f64,
 ) -> Result<Option<(NurbsCurve, f64)>, E> {
-    let fine = fit_refusable_edge(range, &[], &evaluate, tolerance)?;
+    let fine = fit_refusable_edge(range, seed_knots, &evaluate, tolerance)?;
     let Some(curve) = (match fine {
         Some(curve) => Some(curve),
-        None => fit_refusable_edge(range, &[], &evaluate, PROFILE_FALLBACK_TOLERANCE_MM)?,
+        None => fit_refusable_edge(range, seed_knots, &evaluate, PROFILE_FALLBACK_TOLERANCE_MM)?,
     }) else {
         return Ok(None);
     };
@@ -249,8 +248,11 @@ fn seeded_initial_spans([lo, hi]: [f64; 2], seed_knots: &[f64]) -> Option<Vec<[f
         }
     }
     let step = if interior.len() >= MAX_EDGE_SPANS {
-        let max_interior = (MAX_EDGE_SPANS / 2).max(1);
-        interior.len().div_ceil(max_interior)
+        interior
+            .len()
+            .checked_sub(1)?
+            .checked_div(INTERIOR_SEED_STEP_DIVISOR)?
+            .checked_add(1)?
     } else {
         1
     };
@@ -327,7 +329,7 @@ fn fit_bezier_lanes<const N: usize>(
                 controls.extend(poles?.into_iter().skip(shared));
                 breaks.push(upper);
             }
-            let knots = segment_knots(&breaks, EDGE_DEGREE);
+            let knots = segment_knots(&breaks, EDGE_DEGREE)?;
             return Some((knots, controls));
         }
         if next.len() > MAX_EDGE_SPANS {
@@ -366,15 +368,15 @@ pub(super) fn closed_patch(
                     .collect::<Vec<_>>();
                 let points = points
                     .into_iter()
-                    .map(cadmpeg_ir::units::FiniteVector::get)
+                    .map(cadmpeg_ir::scalar::FiniteVector::get)
                     .collect::<Vec<_>>();
                 let first = first
                     .into_iter()
-                    .map(cadmpeg_ir::units::FiniteVector::get)
+                    .map(cadmpeg_ir::scalar::FiniteVector::get)
                     .collect::<Vec<_>>();
                 let second = second
                     .into_iter()
-                    .map(cadmpeg_ir::units::FiniteVector::get)
+                    .map(cadmpeg_ir::scalar::FiniteVector::get)
                     .collect::<Vec<_>>();
                 let geometry = crate::assemble::quintic_jet_pcurve(
                     crate::wire::records::ConsolidatedPcurve::DEGREE,
@@ -415,7 +417,7 @@ pub(super) fn closed_patch(
     }
     let mut closed = Vec::new();
     for (index, first) in candidates.iter().enumerate() {
-        for second in candidates.iter().skip(index + 1) {
+        for second in candidates.iter().skip(index.checked_add(1)?) {
             let distance = |left: &[f64; 3], right: &[f64; 3]| {
                 (0..3)
                     .map(|axis| (left[axis] - right[axis]).powi(2))
@@ -475,5 +477,23 @@ mod tests {
                 .get();
             assert!(at.distance(Point3::new(t, t.sin(), 0.0)) <= MAX_EDGE_ERROR_MM);
         }
+    }
+
+    #[test]
+    fn fit_profile_seeds_interior_knots_for_non_dyadic_corner() {
+        let kink = 1.0 / 3.0;
+        let eval = |t: f64| {
+            let y = if t <= kink {
+                t * 10.0
+            } else {
+                kink * 10.0 - (t - kink) * 10.0
+            };
+            Ok::<_, std::convert::Infallible>(Some([t * 10.0, y, 0.0]))
+        };
+        let (curve, error) = super::fit_profile([0.0, 1.0], &[kink], eval, 1.5e-4)
+            .expect("ok")
+            .expect("seeded fit must succeed at non-dyadic corner");
+        assert!(error <= 1.0e-6, "seeded fit must be exact, got {error}");
+        assert!(curve.knots().as_slice().contains(&kink));
     }
 }

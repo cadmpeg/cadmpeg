@@ -2,6 +2,8 @@
 //! Source-less F3D archive generation: assemble a ZIP archive from a neutral
 //! `CadIr` with no retained source.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Cursor, Seek, Write};
 
@@ -29,6 +31,7 @@ mod metastream;
 mod native_bytes;
 pub(crate) mod native_geometry;
 mod ownership;
+mod pcurve_domains;
 pub(in crate::writer) mod pcurve_supports;
 mod preconditions;
 mod presentation;
@@ -80,16 +83,13 @@ pub(super) fn write_new(
         None => rebased_features(target),
     };
     let target = features.as_ref().unwrap_or(target);
-    let staged = match missing_states {
+    let (staged, staged_loss) = match missing_states {
         MissingStateForm::HistoryTrue => {
             design::state_at_marker(token, target, &ctx.policy().limits)?
         }
-        MissingStateForm::GeometryTrue => None,
+        MissingStateForm::GeometryTrue => (None, None),
     };
-    let (target, staged_loss) = match &staged {
-        Some((staged, loss)) => (staged, loss.clone()),
-        None => (target, None),
-    };
+    let target = staged.as_ref().unwrap_or(target);
     let displayed = cadmpeg_ir::display::with_own_display(target);
     let target = displayed.as_ref().unwrap_or(target);
     let configuration_source = design::configurations::Source::new(ctx, token, target)?;
@@ -136,14 +136,16 @@ pub(super) fn write_new(
     let geometry_true = missing_states == MissingStateForm::HistoryTrue
         && reduction.drops_neutral_design()
         && !reduction.ir().geometry.bodies.is_empty()
-        && design::plan(
+        && match design::plan(
             reduction.ir(),
             MissingStateForm::HistoryTrue,
+            &ctx.policy().limits,
             &design::Fallback::default(),
-        )
-        .ok()
-        .flatten()
-        .is_some_and(|design| design.rolls_back());
+        ) {
+            Ok(design) => design.is_some_and(|design| design.rolls_back()),
+            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(_) => false,
+        };
     reduction.finish_configurations(matches!(
         coverage.design.configurations,
         ArenaDisposition::Written | ArenaDisposition::Reported
@@ -172,7 +174,9 @@ fn writes_alone(
     let native = cadmpeg_f3d_native::native::F3dNative::default();
     match stage {
         Stage::Brep => {
-            let attributes = attributes::AttributeIndex::new(&target, &native);
+            let Ok(attributes) = attributes::AttributeIndex::new(&target, &native) else {
+                return false;
+            };
             encode_smbh(&target, &native, &attributes).is_ok()
         }
         Stage::Design | Stage::NeutralDesign | Stage::Terminal => attempt(
@@ -228,6 +232,7 @@ fn attempt(
         design::plan_with_expressions(
             target,
             missing_states,
+            &ctx.policy().limits,
             fallback,
             &configuration_source.expressions,
         )
@@ -278,7 +283,7 @@ fn attempt(
             return Err(Failure::unwritable(Stage::NeutralDesign, unwritable));
         }
     }
-    let attributes = attributes::AttributeIndex::new(target, &native);
+    let attributes = attributes::AttributeIndex::new(target, &native).map_err(Failure::brep)?;
     let attributes = if stamped {
         attributes.with_body_keys(target, |ordinal| ordinal)
     } else {
@@ -351,7 +356,7 @@ fn attempt(
     };
     let mut design_registry = GeneratedDesignRegistry::new(target, &native, &attributes, selection)
         .map_err(design_failure)?;
-    let unstated_visibility = cadmpeg_ir::codec::write::value_unwritable(
+    let unstated_visibility = cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "writes these bodies as visible: the source did not record their visibility",
         std::mem::take(&mut design_registry.guessed_visible),
@@ -413,7 +418,7 @@ fn attempt(
             });
         }
         losses.extend(unstated_visibility);
-        losses.extend(cadmpeg_ir::codec::write::value_unwritable(
+        losses.extend(cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
             "F3D",
             "writes these bodies as visible: the written Design records hold no body visibility",
             target
@@ -501,7 +506,7 @@ fn attempt(
             &mut table_losses,
         )
         .map_err(Failure::design)?;
-        let names = configuration_entry_names(&written.documents);
+        let names = configuration_entry_names(&written.documents).map_err(Failure::design)?;
         let mut placed = Vec::with_capacity(names.len());
         for (index, (configuration, (name, fault))) in
             written.documents.iter().zip(names).enumerate()
@@ -547,7 +552,11 @@ fn attempt(
     }
     let mut configuration_losses = table_losses;
     configuration_losses.extend(renamed.into_iter().filter_map(|(fault, entries)| {
-        cadmpeg_ir::codec::write::value_unwritable("F3D", &fault.reason(), entries)
+        cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+            "F3D",
+            &fault.reason(),
+            entries,
+        )
     }));
     let mut design_bulk = encode_design_bulkstream(
         target,
@@ -657,7 +666,7 @@ fn snapshot_stream(
         )
     });
     let attributes =
-        attributes::AttributeIndex::new(target, &unnamed).with_body_keys(target, |_| -1);
+        attributes::AttributeIndex::new(target, &unnamed)?.with_body_keys(target, |_| -1);
     design::history::snapshot(&encode_smbh(target, &unnamed, &attributes)?)
 }
 
@@ -713,7 +722,7 @@ impl EntryNameFault {
 
 fn configuration_entry_names(
     configurations: &[cadmpeg_f3d_native::records::configuration::DesignConfiguration],
-) -> Vec<(String, Option<EntryNameFault>)> {
+) -> Result<Vec<(String, Option<EntryNameFault>)>, CodecError> {
     use cadmpeg_f3d_native::records::configuration::DesignConfigurationKind;
     let mut taken = BTreeSet::new();
     let faults = configurations
@@ -724,13 +733,13 @@ fn configuration_entry_names(
                 .or_else(|| (!taken.insert(name.clone())).then_some(EntryNameFault::Repeated))
         })
         .collect::<Vec<_>>();
-    let mut ordinal = 0usize;
+    let mut ordinal = 0_usize;
     configurations
         .iter()
         .zip(faults)
         .map(|(configuration, fault)| {
             let Some(fault) = fault else {
-                return (configuration.entry_name().clone(), None);
+                return Ok((configuration.entry_name().clone(), None));
             };
             let base = configuration
                 .entry_name()
@@ -739,18 +748,20 @@ fn configuration_entry_names(
                 .unwrap_or_default();
             let named = format!("{DESIGN_FOLDER}/{CONFIGURATION_FOLDER}/{base}");
             if entry_name_fault(&named).is_none() && taken.insert(named.clone()) {
-                return (named, Some(fault));
+                return Ok((named, Some(fault)));
             }
             let (stem, extension) = match configuration.kind() {
                 DesignConfigurationKind::Table => ("DesignConfigurationTable", "dsgcfg"),
                 DesignConfigurationKind::Rule => ("DesignConfigurationRule", "dsgcfgrule"),
             };
             loop {
-                ordinal += 1;
+                ordinal = ordinal.checked_add(1_usize).ok_or_else(|| {
+                    CodecError::NotImplemented("configuration entry ordinal overflows usize".into())
+                })?;
                 let numbered =
                     format!("{DESIGN_FOLDER}/{CONFIGURATION_FOLDER}/{stem}.{ordinal}.{extension}");
                 if taken.insert(numbered.clone()) {
-                    return (numbered, Some(fault));
+                    return Ok((numbered, Some(fault)));
                 }
             }
         })
@@ -899,6 +910,7 @@ fn coverage(write_design: bool, neutral: bool, appearances: ArenaDisposition) ->
         drawings: Omitted,
         tessellations: Dropped,
         point_clouds: Omitted,
+        saved_views: Omitted,
         appearances,
         appearance_bindings: Omitted,
         attributes: Omitted,

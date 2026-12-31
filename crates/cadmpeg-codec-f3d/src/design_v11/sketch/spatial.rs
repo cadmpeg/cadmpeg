@@ -11,11 +11,13 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SpatialSketchConstraintId;
 use cadmpeg_ir::design::ids::SpatialSketchEntityId;
 use cadmpeg_ir::design::ops::sketch::{
-    BoundedCurve, DistanceAxis, EntityDefinition, EntityForm, Operand, SketchEntity, SketchSolve,
-    Spatial, SpatialCurve, SpatialSketch,
+    BoundedCurve, DistanceAxis, EntityDefinition, EntityForm, Operand, SketchEntity,
+    SketchRelation, SketchSolve, Spatial, SpatialCurve, SpatialSketch,
 };
 use cadmpeg_ir::design::options::NativeOptions;
-use cadmpeg_ir::design::selection::Anchor;
+use cadmpeg_ir::design::selection::{
+    Anchor, OrderedSelection, PickTarget, Picked, PrincipalEntity,
+};
 use cadmpeg_ir::design::stated_relation::{
     CurvePoint, EntityClass, Place, SketchPlaces, StatedRelation, Statement, StoredOperand,
 };
@@ -24,9 +26,10 @@ use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve};
 use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::{FinitePoint3, OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::scalar::{FiniteReal, Length, PositiveLength};
-use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::units::{FinitePoint3, OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::topology::parallel;
 
 use super::relations::{qualified, stored_options};
 use super::{dimension, Scope, Sketches, SpatialRecords as Stored};
@@ -35,6 +38,10 @@ use crate::design::sketches::{
 };
 use crate::loss::F3dLossCode;
 use cadmpeg_core::decode::unique_index;
+
+/// The largest sine of the angle between a relation direction and the principal
+/// axis that states it.
+const AXIS_SINE: f64 = 1e-9;
 
 pub(super) fn restate(
     owner: &FeatureId,
@@ -102,6 +109,11 @@ pub(super) fn restate(
             .iter()
             .filter_map(|entity| Some((entity.id(), class(&entity.geometry)?)))
             .collect(),
+        bounded: stored
+            .entities
+            .iter()
+            .filter_map(|entity| Some((entity.id(), geometry_bounded(&entity.geometry)?)))
+            .collect(),
         records: unique_index(
             stored
                 .entities
@@ -110,6 +122,7 @@ pub(super) fn restate(
         ),
         line_ends: line_ends(stored, scope),
     };
+    let mut along_axes = Vec::new();
     for constraint in &stored.constraints {
         let kind = &constraint.definition;
         let (name, stated) = stated(kind);
@@ -135,9 +148,15 @@ pub(super) fn restate(
                 constraint.id
             )));
         }
-        let typed = id
-            .as_ref()
-            .and_then(|_| stated.typed(&mut places, value.as_ref(), reference));
+        let typed = id.as_ref().and_then(|_| match kind {
+            Kind::ParallelToDirection { entity, direction } => {
+                along_principal_axis(entity, *direction, at)
+            }
+            _ => stated.typed(&mut places, value.as_ref(), reference),
+        });
+        if typed.is_some() && matches!(kind, Kind::ParallelToDirection { .. }) {
+            along_axes.push(constraint.id.as_str());
+        }
         if typed.is_none() {
             losses.push(F3dLossCode::DesignSketchRelationNative.note(format!(
                 "spatial sketch relation {} has no typed relation of its operands and value; it states its native kind",
@@ -172,6 +191,13 @@ pub(super) fn restate(
             ),
         );
     }
+    if let Some(first) = along_axes.first() {
+        losses.push(F3dLossCode::SketchSpatialAxisAssumed.note(format!(
+            "{} relations of spatial sketch {}, first {first}, hold a line along an axis of the sketch; they state the principal axis of that direction, and the link to the sketch plane is not stated",
+            along_axes.len(),
+            record.id
+        )));
+    }
     out.spatial.push(SpatialSketch {
         name: record.name.clone(),
         native_ref: record.native_ref.clone().and_then(native_record_id),
@@ -181,6 +207,33 @@ pub(super) fn restate(
             SketchSolve::new(EvaluationStatus::Current),
         )
     });
+}
+
+/// The relation that holds the line `entity` along `direction`, where that is
+/// the direction of a principal axis. A spatial sketch has no axes of its own.
+fn along_principal_axis(
+    entity: &SpatialSketchEntityId,
+    direction: UnitVector3,
+    at: &Anchor,
+) -> Option<Statement<Spatial>> {
+    let axis = [
+        (UnitVector3::X_AXIS, PrincipalEntity::XAxis),
+        (UnitVector3::Y_AXIS, PrincipalEntity::YAxis),
+        (UnitVector3::Z_AXIS, PrincipalEntity::ZAxis),
+    ]
+    .into_iter()
+    .find_map(|(axis, entity)| parallel::directions(axis, direction, AXIS_SINE).map(|_| entity))?;
+    let pick = Picked::new(PickTarget::Principal {
+        entity: axis,
+        container: None,
+    });
+    Some(Statement::Relations(
+        SketchRelation::Parallel {
+            a: Operand::Entity(entity.clone()),
+            b: Operand::Model(Box::new(OrderedSelection::one(at.clone(), pick))),
+        },
+        Vec::new(),
+    ))
 }
 
 fn curve(geometry: &Geometry) -> Result<SpatialCurve, &'static str> {
@@ -261,6 +314,15 @@ const fn class(geometry: &Geometry) -> Option<EntityClass> {
     }
 }
 
+const fn geometry_bounded(geometry: &Geometry) -> Option<bool> {
+    match geometry {
+        Geometry::Point { .. } | Geometry::Circle { .. } => Some(false),
+        Geometry::Line { .. } | Geometry::Arc { .. } | Geometry::Nurbs { .. } => Some(true),
+        Geometry::Ellipse { range, .. } => Some(range.is_some()),
+        Geometry::NurbsSurface { .. } | Geometry::Native { .. } => None,
+    }
+}
+
 fn line_ends<'a>(
     stored: &Stored<'a>,
     scope: &Scope<'_>,
@@ -303,6 +365,7 @@ fn line_ends<'a>(
 
 struct Places<'a> {
     classes: HashMap<&'a SpatialSketchEntityId, EntityClass>,
+    bounded: HashMap<&'a SpatialSketchEntityId, bool>,
     line_ends: HashMap<(&'a SpatialSketchEntityId, CurvePoint), &'a SpatialSketchEntityId>,
     records: HashMap<&'a str, Option<&'a SpatialSketchEntityId>>,
 }
@@ -340,6 +403,10 @@ impl SketchPlaces<Spatial> for Places<'_> {
 
     fn class(&self, entity: &SpatialSketchEntityId) -> Option<EntityClass> {
         self.classes.get(entity).copied()
+    }
+
+    fn bounded(&self, entity: &SpatialSketchEntityId) -> Option<bool> {
+        self.bounded.get(entity).copied()
     }
 }
 

@@ -589,20 +589,22 @@ returns UnsupportedDialect with that classified row"""
 [[support]]
 dialect = "step:ap242-bo-model-xml"
 read = "detected"
-write = "none"
+write = "emitted"
 reason = """
-`step:ap242-bo-model-xml` decodes header metadata, product definitions,
-assembly occurrences, placements, and external part references (no golden
-snapshot yet)"""
+`step:ap242-bo-model-xml` decodes and emits header metadata, product
+definitions, assembly occurrences, placements, and external part references
+(no golden snapshot yet). Domain Model semantic PMI is omitted on write and
+reported as `step/pmi.annotation-not-written`"""
 
 [[support]]
 dialect = "step:ap242-domain-model-xml"
 read = "detected"
-write = "none"
+write = "emitted"
 reason = """
-`step:ap242-domain-model-xml` decodes header metadata, product definitions,
-assembly occurrences, placements, and external part references (no golden
-snapshot yet)"""
+`step:ap242-domain-model-xml` decodes and emits header metadata, product
+definitions, assembly occurrences, placements, external part references, and
+selected semantic PMI (`DiameterSize`, `PositionTolerance`, `Datum`,
+`DatumSystem`) anchored to linked Part 21 members (no golden snapshot yet)"""
 
 [[support]]
 dialect = "step:part26-hdf5"
@@ -948,6 +950,26 @@ built: no .ipt or .iam file exists in the repository, so the profile's L1
 has no fixture"""
 
 [[support]]
+dialect = "inventor:idw"
+read = "detected"
+write = "none"
+reason = """
+content detection, CFB container inspection, RSe segment and drawing-record
+inventory, OLE summary/design-tracking metadata and referenced-model
+extraction, and explicit losses for unmodeled 2D drawing views, sheets, and
+annotations; no real .idw fixture is committed"""
+
+[[support]]
+dialect = "inventor:ipn"
+read = "detected"
+write = "none"
+reason = """
+content detection, CFB container inspection, RSe segment inventory, OLE
+summary/design-tracking metadata and referenced-model extraction, and explicit
+losses for unmodeled exploded-view tweaks, trails, and storyboard timelines; no
+real .ipn fixture is committed"""
+
+[[support]]
 dialect = "inventor:unknown"
 read = "unclassified-recovered"
 write = "none"
@@ -976,6 +998,16 @@ reason = """
 decoded and pinned by the golden snapshots over the committed `.AD_ASM`
 specimens and their part files; the format has no recorded evaluation, so the
 row stays at the snapshot-domain floor"""
+
+[[support]]
+dialect = "alibre:ad-drw"
+read = "detected"
+write = "none"
+reason = """
+decoded for container summary, document metadata, sheet and template records,
+and external model references with explicit losses for unmodeled 2D drawing
+sheets, views, dimensions, and annotations; no committed `.AD_DRW` corpus
+specimen exists yet, so the row stays at the snapshot-domain floor"""
 
 [[support]]
 dialect = "alibre:unknown"
@@ -1380,13 +1412,19 @@ write = "none"
 reason = "Content detection, compound stream listing, frame inflation, ACIS and Parasolid B-rep body decoding, units, and scene placement; legacy scenes without Brep Data or with unrecognized kernel record tags and feature history remain open."
 
 [[support]]
+dialect = "ironcad:icd"
+read = "detected"
+write = "none"
+reason = "Content detection, compound stream listing, OLE2 document and summary property extraction, preview bitmap extraction, referenced scene and sheet/view metadata inspection, and explicit pending losses for unmodeled 2D drawing sheets, views, dimensions, and annotations. No committed .icd corpus fixtures exist yet."
+
+[[support]]
 dialect = "ironcad:unknown"
 read = "refused"
 write = "none"
 refusal = "no-framing-grammar"
 reason = """
-`ironcad:unknown` means no IronCAD scene identity matched. Detection returns
-Confidence::No and the forced codec path returns WrongFormat"""
+`ironcad:unknown` means no IronCAD scene or drawing identity matched. Detection
+returns Confidence::No and the forced codec path returns WrongFormat"""
 
 [format.onshape]
 level = 4
@@ -1538,17 +1576,19 @@ dialect = "xt:transmit-binary"
 read = "detected"
 write = "emitted"
 reason = """
-the shared Parasolid driver decodes the stream after the preamble. The golden
-that pins the row is code-built. The writer synthesizes the preamble and one
-neutral-binary transmit stream from neutral IR (encode.rs)"""
+the shared Parasolid driver decodes the binary transmit stream (.x_b, .xmt_bin)
+after the preamble. The golden that pins the row is code-built. The writer
+synthesizes the preamble and one neutral-binary transmit stream from neutral IR
+(encode.rs)"""
 
 [[support]]
 dialect = "xt:transmit-text"
 read = "detected"
 write = "none"
 reason = """
-the text tokens are read into the neutral-binary stream they state, and the
-shared Parasolid driver decodes that stream as for `xt:transmit-binary`"""
+the text tokens (.x_t, .xmt_txt) are read into the neutral-binary stream they
+state, and the shared Parasolid driver decodes that stream as for
+`xt:transmit-binary`"""
 
 [[support]]
 dialect = "xt:unknown"
@@ -1612,19 +1652,31 @@ Detection returns Confidence::No and the forced codec path returns WrongFormat""
 
 [format.3dxml]
 level = 0
-scored = ["3dxml:archive", "3dxml:xml"]
+scored = ["3dxml:archive", "3dxml:authored", "3dxml:3dxc", "3dxml:xml"]
 
 [[support]]
 dialect = "3dxml:archive"
 read = "detected"
 write = "none"
-reason = "Content detection, ZIP container inspection, bounded `Manifest.xml` and root `<Model_3dxml>` header and product-structure inventory extraction, and explicit pending losses for representations, assembly structure, and materials."
+reason = "Content detection, ZIP container inspection, bounded `Manifest.xml` and root `<Model_3dxml>` header/product-structure extraction into CADIR, representation payload classification, and explicit pending/opaque losses."
+
+[[support]]
+dialect = "3dxml:authored"
+read = "detected"
+write = "none"
+reason = "Content detection, ZIP/flat inspection, authored v4.x/v5.x `Manifest.xml` and V6/3DEXPERIENCE product-structure extraction (`VPMReference`, `VPMInstance`, `VPMRepReference`, `VPMRepInstance`, `CAT3DRepReference`, `Product3D`, relative transforms), embedded `.3drep`/`.cgr`/`.CATPart`/`.CATShape`/binary authoring payload classification, and explicit typed losses for opaque authored B-rep, feature, and tessellation streams."
+
+[[support]]
+dialect = "3dxml:3dxc"
+read = "detected"
+write = "none"
+reason = "Content detection, `.3dxc` ZIP exchange package inspection, manifest/descriptor metadata and V6/3DEXPERIENCE product-structure extraction into CADIR, embedded representation payload classification (`.3drep`, `.cgr`, `.CATPart`, `.CATShape`, `.3dxml`, binary authoring streams), and explicit typed losses for opaque authored B-rep, feature, and tessellation streams."
 
 [[support]]
 dialect = "3dxml:xml"
 read = "detected"
 write = "none"
-reason = "Content detection, flat container inspection, bounded `<Model_3dxml>` header and product-structure inventory extraction, and explicit pending losses for representations, assembly structure, and materials."
+reason = "Content detection, flat container inspection, bounded `<Model_3dxml>` header and product-structure extraction into CADIR, and explicit pending losses for representations, assembly bindings, and materials."
 
 [[support]]
 dialect = "3dxml:unknown"
@@ -1632,9 +1684,10 @@ read = "refused"
 write = "none"
 refusal = "no-framing-grammar"
 reason = """
-`3dxml:unknown` means no 3DXML ZIP archive (`Manifest.xml`) or standalone
-`<Model_3dxml>` XML identity matched. Detection returns Confidence::No and the
-forced codec path returns WrongFormat"""
+`3dxml:unknown` means no 3DXML ZIP archive (`Manifest.xml`), 3DEXPERIENCE `.3dxc`
+exchange package, authored 3DXML package/document, or standalone `<Model_3dxml>`
+XML identity matched. Detection returns Confidence::No and the forced codec path
+returns WrongFormat"""
 
 # --------------------------------------------------------------------------
 # skp
@@ -1709,20 +1762,21 @@ WrongFormat."""
 # --------------------------------------------------------------------------
 
 [format.rvt]
-level = 0
+level = 3
+extras = { read_design = "partial" }
 scored = ["rvt:project", "rvt:family"]
 
 [[support]]
 dialect = "rvt:project"
 read = "detected"
 write = "none"
-reason = "Content detection, CFB container inspection, BasicFileInfo, ProjectInformation, TransmissionData, and RevitPreview4.0 metadata and preview extraction, and pending losses for global tables, partitions, and external references."
+reason = "Content detection, CFB container inspection, BasicFileInfo (versions 1, 2, 3, 6, 9, 10, 13, 14), ProjectInformation, TransmissionData, Contents (archive versions 0x16 through 0x1f), RevitPreview4.0 PNG extraction, page-stripped CRC-32/ISIZE-verified gzip streaming, Formats/Latest schema decoding (pre-2014 and 2014+), Global/* tables, Partitions/* headers 4 through 9 (32-bit and 64-bit element ids, live embedded family blocks), exact channel-103 B-rep solids/sheets and meshes with units and transforms, placement trees (levels, families, links, groups, coordinates, phases, design options, worksets), building system elements, parameters, units, materials, physical properties, appearance bindings, and views, sheets, schedules, grids, dimensions, tags, and text notes. Unread classes, unsupported carriers/formulas, and older-release gaps emit machine-readable losses. Code-built synthetic goldens cover inspect and decode without committed binary fixtures, so the dialect row remains detected."
 
 [[support]]
 dialect = "rvt:family"
 read = "detected"
 write = "none"
-reason = "Content detection, CFB container inspection, BasicFileInfo, PartAtom, TransmissionData, and RevitPreview4.0 metadata and preview extraction, and pending losses for global tables, partitions, and external references."
+reason = "Content detection, CFB container inspection, BasicFileInfo, PartAtom, TransmissionData, Contents, RevitPreview4.0 PNG extraction, page-stripped CRC-32/ISIZE-verified gzip streaming, Formats/Latest schema decoding, Global/* tables, Partitions/* headers 4 through 9, exact channel-103 B-rep solids/sheets and meshes, family parameters, type-table configurations, formula AST translation, sketches, datums, constraints, and form features (extrusions, revolutions, blends, sweeps, swept blends, Boolean combinations, connectors, arrays), materials, appearance assets, and views. Unread classes, unsupported formulas, and unverified form options emit machine-readable losses. Code-built synthetic goldens cover inspect and decode without committed binary fixtures, so the dialect row remains detected."
 
 [[support]]
 dialect = "rvt:unknown"
@@ -1786,8 +1840,14 @@ decode returns UnsupportedDialect"""
 # --------------------------------------------------------------------------
 
 [format.dwg]
-level = 0
+level = 3
 scored = [
+  "dwg:ac1.40",
+  "dwg:ac2.10",
+  "dwg:ac1003",
+  "dwg:ac1004",
+  "dwg:ac1006",
+  "dwg:ac1009",
   "dwg:ac1012",
   "dwg:ac1014",
   "dwg:ac1015",
@@ -1799,52 +1859,88 @@ scored = [
 ]
 
 [[support]]
+dialect = "dwg:ac1.40"
+read = "detected"
+write = "none"
+reason = "Content detection, container inspection, early fixed header variables, and 2-byte-type entity decoding into the shared drawing database and neutral CADIR. Code-built synthetic goldens cover inspect and decode without committed binary fixtures, so the dialect row remains detected."
+
+[[support]]
+dialect = "dwg:ac2.10"
+read = "detected"
+write = "none"
+reason = "Content detection, container inspection, five-table directory, header variables, framed entity decoding including REPEAT/ENDREP, and mapping into the shared drawing database and neutral CADIR. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dwg:ac1003"
+read = "detected"
+write = "none"
+reason = "Content detection, container inspection, five-table directory, 122 header variables, 3DLINE, 3DFACE, and DIMENSION decoding into the shared drawing database and neutral CADIR. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dwg:ac1004"
+read = "detected"
+write = "none"
+reason = "Content detection, container inspection, five-table directory, 129 header variables, JUMP transitions into EXTRAS, and mapping into the shared drawing database and neutral CADIR. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dwg:ac1006"
+read = "detected"
+write = "none"
+reason = "Content detection, container inspection, table directory including UCS, VPORT, and APPID, R10 3D entity coordinates, and mapping into the shared drawing database and neutral CADIR. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dwg:ac1009"
+read = "detected"
+write = "none"
+reason = "Content detection, container inspection, ten-table directory with 16-byte sentinels and CRC-16 checks, VIEWPORT, EED, auxiliary header verification, and mapping into the shared drawing database and neutral CADIR. Code-built synthetic goldens cover inspect and decode without committed binary fixtures, so the dialect row remains detected."
+
+[[support]]
 dialect = "dwg:ac1012"
 read = "detected"
 write = "none"
-reason = "Content detection, R13 flat section-locator header parsing, CRC-16 validation, AcDb:Preview inventory, and explicit pending object-database losses. No committed binary fixtures exist, so the dialect row remains detected."
+reason = "Content detection, R13 flat section-locator parsing, CRC-16 validation, AcDb:Header, AcDb:Classes, AcDb:Handles with second-header fallback, AcDb:AcDbObjects, curves, meshes, hatches, inline ACIS B-rep solids/regions/surfaces, blocks, inserts, layers, layouts, annotations, appearances, and proxy records. Code-built synthetic goldens cover inspect and decode without committed binary fixtures, so the dialect row remains detected."
 
 [[support]]
 dialect = "dwg:ac1014"
 read = "detected"
 write = "none"
-reason = "Content detection, R14 flat section-locator header parsing, CRC-16 validation, AcDb:Preview inventory, and explicit pending object-database losses. No committed binary fixtures exist, so the dialect row remains detected."
+reason = "Content detection, R14 flat section-locator parsing, CRC-16 validation, AcDb:Header, AcDb:Classes, AcDb:Handles with second-header fallback, AcDb:AcDbObjects, curves, meshes, hatches, inline ACIS B-rep solids/regions/surfaces, blocks, inserts, layers, layouts, annotations, appearances, and proxy records. No committed binary fixtures exist, so the dialect row remains detected."
 
 [[support]]
 dialect = "dwg:ac1015"
 read = "detected"
 write = "none"
-reason = "Content detection, R2000 flat section-locator header parsing, CRC-16 validation, AcDb:Preview inventory, and explicit pending object-database losses. No committed binary fixtures exist, so the dialect row remains detected."
+reason = "Content detection, R2000 flat section-locator parsing, CRC-16 validation, AcDb:Header (incl. INSUNITS), AcDb:Classes, AcDb:Handles with second-header fallback, AcDb:AcDbObjects, curves, meshes, hatches, inline ACIS B-rep solids/regions/surfaces, blocks, inserts, layers, layouts, viewports, annotations, appearances, and proxy records. Code-built synthetic goldens cover inspect and decode without committed binary fixtures, so the dialect row remains detected."
 
 [[support]]
 dialect = "dwg:ac1018"
 read = "detected"
 write = "none"
-reason = "Content detection, AcFssFcAJMB masked header decryption and CRC-32 validation, R2004 LZ77 system page-map and section-map decoding, masked data page reading, AcDb:Preview, AcDb:SummaryInfo, and AcDb:AppInfo extraction, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+reason = "Content detection, AcFssFcAJMB masked header decryption and CRC-32 validation, R2004 LZ77 system maps, masked data pages, metadata, AcDb:Header, AcDb:Classes, AcDb:Handles, AcDb:AcDbObjects, curves, meshes, hatches, inline ACIS B-rep solids/regions/surfaces, blocks, inserts, layers, layouts, viewports, annotations, appearances, media, and proxy records. Code-built synthetic goldens cover inspect and decode without committed binary fixtures, so the dialect row remains detected."
 
 [[support]]
 dialect = "dwg:ac1021"
 read = "detected"
 write = "none"
-reason = "Content detection, Reed-Solomon(255,239) deinterleaving and R2007 LZ77 decompression of the file header, page map, and UTF-16LE section map, AcDb:Preview, AcDb:SummaryInfo, and AcDb:AppInfo extraction, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+reason = "Content detection, Reed-Solomon(255,239) deinterleaving and R2007 LZ77 decompression, UTF-16LE section map and metadata, string-stream framing, AcDb:Header, AcDb:Classes, AcDb:Handles, AcDb:AcDbObjects, curves, meshes, hatches, inline ACIS/SAB B-rep solids/regions/surfaces, blocks, inserts, layers, layouts, viewports, annotations, appearances, media, and proxy records. Code-built synthetic goldens cover inspect and decode without committed binary fixtures, so the dialect row remains detected."
 
 [[support]]
 dialect = "dwg:ac1024"
 read = "detected"
 write = "none"
-reason = "Content detection, AcFssFcAJMB masked header decryption and CRC-32 validation, R2004 LZ77 system page-map and section-map decoding, masked data page reading, UTF-16LE AcDb:SummaryInfo and AcDb:AppInfo extraction, AcDb:Preview inventory, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+reason = "Content detection, AcFssFcAJMB masked header decryption and CRC-32 validation, R2004 LZ77 system maps, UTF-16LE metadata, BOT object-type framing, AcDb:Header, AcDb:Classes, AcDb:Handles, AcDb:AcDbObjects, curves, meshes, hatches, inline ACIS/SAB B-rep solids/regions/surfaces, blocks, inserts, layers, layouts, viewports, annotations, appearances, media, and proxy records. No committed binary fixtures exist, so the dialect row remains detected."
 
 [[support]]
 dialect = "dwg:ac1027"
 read = "detected"
 write = "none"
-reason = "Content detection, AcFssFcAJMB masked header decryption and CRC-32 validation, R2004 LZ77 system page-map and section-map decoding, AcDb:AcDsPrototype_1b inventory, UTF-16LE metadata and preview extraction, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+reason = "Content detection, AcFssFcAJMB masked header decryption and CRC-32 validation, R2004 LZ77 system maps, UTF-16LE metadata, AcDb:AcDsPrototype_1b ASM/blob01 storage, AcDb:Header, AcDb:Classes, AcDb:Handles, AcDb:AcDbObjects, curves, meshes, hatches, B-rep solids/regions/surfaces, blocks, inserts, layers, layouts, viewports, annotations, appearances, media, and proxy records. No committed binary fixtures exist, so the dialect row remains detected."
 
 [[support]]
 dialect = "dwg:ac1032"
 read = "detected"
 write = "none"
-reason = "Content detection, AcFssFcAJMB masked header decryption and CRC-32 validation, R2004 LZ77 system page-map and section-map decoding, AcDb:AcDsPrototype_1b inventory, UTF-16LE metadata and preview extraction, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+reason = "Content detection, AcFssFcAJMB masked header decryption and CRC-32 validation, R2004 LZ77 system maps, UTF-16LE metadata, AcDb:AcDsPrototype_1b ASM/blob01 storage, AcDb:Header, AcDb:Classes, AcDb:Handles, AcDb:AcDbObjects, curves, meshes, hatches, B-rep solids/regions/surfaces, blocks, inserts, layers, layouts, viewports, annotations, appearances, media, and proxy records. Code-built synthetic goldens cover inspect and decode without committed binary fixtures, so the dialect row remains detected."
 
 [[support]]
 dialect = "dwg:unknown"
@@ -1852,7 +1948,7 @@ read = "refused"
 write = "none"
 refusal = "no-framing-grammar"
 reason = """
-`dwg:unknown` means no AutoCAD R13-R2018+ DWG header identity matched.
+`dwg:unknown` means no recognized AutoCAD DWG header identity matched.
 Detection returns Confidence::No and the forced codec path returns WrongFormat"""
 
 # --------------------------------------------------------------------------
@@ -2386,3 +2482,694 @@ refusal = "no-framing-grammar"
 reason = """
 `brep:unknown` means no Open CASCADE BRep text V1..V3 or binary V1..V4 header matched.
 Detection returns Confidence::No and the forced codec path returns WrongFormat"""
+
+# --------------------------------------------------------------------------
+# dwf
+# --------------------------------------------------------------------------
+
+[format.dwf]
+level = 0
+scored = ["dwf:legacy", "dwf:v6", "dwf:dwfx"]
+
+[[support]]
+dialect = "dwf:legacy"
+read = "detected"
+write = "none"
+reason = "Content detection, stream container inspection, bounded `(DWF V00.xx)` header and ASCII metadata opcode extraction, and explicit pending loss for 2D W2D/Whip! geometry."
+
+[[support]]
+dialect = "dwf:v6"
+read = "detected"
+write = "none"
+reason = "Content detection, optional `(DWF V06.xx)` prefixed or standard ZIP container inspection, bounded `manifest.xml` and section `descriptor.xml` metadata and unit extraction, W2D/W3D (`;; HSF V...`) stream header probing, and explicit pending losses for W2D, W3D, and auxiliary payloads."
+
+[[support]]
+dialect = "dwf:dwfx"
+read = "detected"
+write = "none"
+reason = "Content detection, OPC ZIP container inspection, bounded `[Content_Types].xml`, `_rels/.rels`, `docProps/core.xml`, `dwf/.../manifest.xml`, and section `descriptor.xml` extraction, W2D/W3D (`;; HSF V...`) and XPS page inventory probing, and explicit pending losses for W2D, W3D, and XPS geometry streams."
+
+[[support]]
+dialect = "dwf:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`dwf:unknown` means no legacy `(DWF V00.xx)` stream, DWF v6 ZIP package, or
+DWFx OPC ZIP package matched. Detection returns Confidence::No and the
+decoder refuses the input with WrongFormat.
+"""
+
+# --------------------------------------------------------------------------
+# idf
+# --------------------------------------------------------------------------
+
+[format.idf]
+level = 0
+extras = { read_design = "partial" }
+scored = [
+  "idf:board-2.0",
+  "idf:board-3.0",
+  "idf:board-4.0",
+  "idf:panel-3.0",
+  "idf:library-2.0",
+  "idf:library-3.0",
+  "idf:library-4.0",
+]
+
+[[support]]
+dialect = "idf:board-2.0"
+read = "detected"
+write = "none"
+reason = "Content detection, .HEADER metadata and unit scaling (MM/THOU/TNM), 2D outline/keepout/region loop lowering, drilled-hole circle lowering, component placement occurrences, and explicit pending losses. No committed real-file fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "idf:board-3.0"
+read = "detected"
+write = "none"
+reason = "Content detection, .HEADER metadata and unit scaling (MM/THOU/TNM), IDF 3.0 owner tags, 2D outline/keepout/region loop lowering, drilled-hole circle lowering, Z-offset component placement occurrences, notes inventory, and explicit pending losses. No committed real-file fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "idf:board-4.0"
+read = "detected"
+write = "none"
+reason = "Content detection, .HEADER metadata and unit scaling (MM/THOU/TNM), 2D outline/keepout/region loop lowering, drilled-hole circle lowering, component placement occurrences, and explicit pending losses. No committed real-file fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "idf:panel-3.0"
+read = "detected"
+write = "none"
+reason = "Content detection, .HEADER metadata and unit scaling (MM/THOU/TNM), panel/board outline lowering, drilled-hole circle lowering, placement occurrences, and explicit pending losses. No committed real-file fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "idf:library-2.0"
+read = "detected"
+write = "none"
+reason = "Content detection, .HEADER metadata, .ELECTRICAL and .MECHANICAL footprint lowering into embedded ProductDefinitions and 2D outline sketches with MM/THOU/TNM scaling, and explicit pending losses. No committed real-file fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "idf:library-3.0"
+read = "detected"
+write = "none"
+reason = "Content detection, .HEADER metadata, .ELECTRICAL and .MECHANICAL footprint lowering with PROP attributes into embedded ProductDefinitions and 2D outline sketches with MM/THOU/TNM scaling, and explicit pending losses. No committed real-file fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "idf:library-4.0"
+read = "detected"
+write = "none"
+reason = "Content detection, .HEADER metadata, .ELECTRICAL and .MECHANICAL footprint lowering into embedded ProductDefinitions and 2D outline sketches with MM/THOU/TNM scaling, and explicit pending losses. No committed real-file fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "idf:unknown"
+read = "unclassified-recovered"
+write = "none"
+reason = "`idf:unknown` admits .HEADER-framed IDF files whose version token is outside 2.0, 3.0, and 4.0 (or panel files outside 3.0) using the standard section grammar and reports `idf/header.unknown-version`."
+
+# --------------------------------------------------------------------------
+# idx
+# --------------------------------------------------------------------------
+
+[format.idx]
+level = 0
+scored = [
+  "idx:v2",
+  "idx:v3",
+  "idx:v4",
+  "idx:v4.5",
+]
+
+[[support]]
+dialect = "idx:v2"
+read = "detected"
+write = "none"
+reason = "Content detection, flat container inspection, bounded header/unit/transaction parsing, 2D profile/extrusion/placement lowering into CADIR, and explicit losses for IDX v2.x. No committed real-file fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "idx:v3"
+read = "detected"
+write = "none"
+reason = "Content detection, flat container inspection, bounded header/unit/transaction parsing, 2D profile/extrusion/placement lowering into CADIR, and explicit losses for IDX v3.x. No committed real-file fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "idx:v4"
+read = "detected"
+write = "none"
+reason = "Content detection, flat container inspection, bounded header/unit/transaction parsing, 2D profile/extrusion/placement lowering into CADIR, and explicit losses for IDX v4.0. No committed real-file fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "idx:v4.5"
+read = "detected"
+write = "none"
+reason = "Content detection, flat container inspection, bounded header/unit/transaction parsing, 2D profile/extrusion/placement lowering into CADIR, and explicit losses for IDX v4.5. No committed real-file fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "idx:unknown"
+read = "unclassified-recovered"
+write = "none"
+reason = "An `<EDMDDataSet>` XML document whose `<Header>/<Version>` is absent or outside 2.x..4.5 is recovered under `idx:unknown` using the v4.5 grammar with an explicit `idx:header.unknown-version` loss."
+
+
+# --------------------------------------------------------------------------
+# openscad
+# --------------------------------------------------------------------------
+
+[format.openscad]
+level = 0
+scored = ["openscad:csg", "openscad:scad"]
+
+[[support]]
+dialect = "openscad:csg"
+read = "detected"
+write = "none"
+reason = "Content detection, bounded recursive-descent CSG parsing, rigid primitive and boolean feature lowering, polyhedron tessellation lowering with affine transform and winding handling, external import asset recording, and explicit unit/pending losses. No evaluation of real files is recorded in docs/evaluations.toml, so the dialect row remains detected."
+
+[[support]]
+dialect = "openscad:scad"
+read = "detected"
+write = "none"
+reason = "Content detection, bounded recursive-descent script parsing, top-level parameter evaluation and lowering into CADIR design parameters, module/function/include/control native record retention, rigid primitive/boolean/polyhedron lowering, external asset recording, and explicit procedural/unit/pending losses. No evaluation of real files is recorded in docs/evaluations.toml, so the dialect row remains detected."
+
+[[support]]
+dialect = "openscad:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`openscad:unknown` means no OpenSCAD .csg or .scad source syntax matched.
+Detection returns Confidence::No and the forced codec path returns WrongFormat"""
+
+
+# --------------------------------------------------------------------------
+# u3d
+# --------------------------------------------------------------------------
+
+[format.u3d]
+level = 0
+scored = ["u3d:stream", "u3d:pdf-3d"]
+
+[[support]]
+dialect = "u3d:stream"
+read = "detected"
+write = "none"
+reason = """
+Standalone ECMA-363 U3D stream detection, File Header and 4-byte-aligned block
+framing, modifier-chain expansion, key-value metadata extraction, scene-node
+hierarchy and uncompressed CLOD base mesh decoding, and typed losses for
+arithmetic-coded continuations, progressive refinement, point/line sets,
+shading resources, and unsupported modifiers or blocks. No committed binary
+fixture backs a higher dialect row score."""
+
+[[support]]
+dialect = "u3d:pdf-3d"
+read = "detected"
+write = "none"
+reason = """
+3D PDF detection (excluding ordinary 2D PDFs and PRC-only 3D PDFs), bounded
+extraction of raw and FlateDecode embedded U3D streams (both /Subtype /U3D 3D
+streams and embedded-file U3D payloads), ECMA-363 block/metadata/scene/mesh
+decoding, and typed losses. No committed binary fixture backs a higher dialect
+row score."""
+
+[[support]]
+dialect = "u3d:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`u3d:unknown` means neither a standalone U3D stream nor a 3D PDF with embedded
+U3D matched. Detection returns Confidence::No and the forced codec path returns
+WrongFormat."""
+
+
+# --------------------------------------------------------------------------
+# qif
+# --------------------------------------------------------------------------
+
+[format.qif]
+level = 0
+scored = [
+  "qif:3.0",
+  "qif:2.1",
+  "qif:2.0",
+]
+
+[[support]]
+dialect = "qif:3.0"
+read = "detected"
+write = "emitted"
+reason = "Content detection, Header/FileUnits metadata extraction, Product hierarchy/assembly paths/transforms, ASCII SurfaceMesh/FaceMesh tessellations, point clouds, typed QIF 3.0 inspection exchange arenas (datums, DRFs, features, characteristics, resources, rules, plans, results, statistics, external refs, signature metadata), offline validation diagnostics, and QIF 3.0 XML emission. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "qif:2.1"
+read = "detected"
+write = "none"
+reason = "Content detection, Header/FileUnits metadata extraction, Product hierarchy, mesh/point-cloud lowering, PMI/metrology inventories, and explicit pending losses for QIF 2.1. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "qif:2.0"
+read = "detected"
+write = "none"
+reason = "Content detection, Header/FileUnits metadata extraction, Product hierarchy, mesh/point-cloud lowering, PMI/metrology inventories, and explicit pending losses for QIF 2.0. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "qif:unknown"
+read = "unclassified-recovered"
+write = "none"
+reason = "`qif:unknown` admits QIF XML documents with an unrecognized or absent `versionQIF` using the `qif:3.0` grammar and charges `qif/source.dialect-unverified`."
+
+
+# --------------------------------------------------------------------------
+# vda
+# --------------------------------------------------------------------------
+
+[format.vda]
+level = 0
+scored = ["vda:v1", "vda:v2"]
+
+[[support]]
+dialect = "vda:v1"
+read = "detected"
+write = "none"
+reason = "Content detection, 80-column ASCII framing inspection, HEADER metadata extraction, POINT/PSET/MDI/GROUP lowering, and exact power-basis to B-spline/NURBS conversion for CURVE and SURF."
+
+[[support]]
+dialect = "vda:v2"
+read = "detected"
+write = "none"
+reason = "Content detection, VDA-FS 2.0 HEADER/CIRCLE/CURVE/SURF/TMAT/TLIST/TRANS/COPY/SET/BEGINSET lowering, untrimmed FACE surface transfer, and explicit losses for CONS trimming loops, TOP adjacency, and standalone transforms."
+
+[[support]]
+dialect = "vda:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`vda:unknown` means no DIN 66301 VDA-FS ASCII statement grammar matched.
+Detection returns Confidence::No and the decoder refuses the input with
+WrongFormat.
+"""
+
+
+# --------------------------------------------------------------------------
+# svg
+# --------------------------------------------------------------------------
+
+[format.svg]
+level = 2
+inapplicable = [3, 4, 6, 7]
+scored = [
+  "svg:1.0",
+  "svg:1.1",
+  "svg:1.2",
+  "svg:2.0",
+]
+
+[[support]]
+dialect = "svg:1.0"
+read = "detected"
+write = "none"
+reason = "Content detection, physical unit and viewBox scaling, nested 2D transforms, bounded defs/use expansion, basic shapes, full W3C path grammar, and CADIR wire/sketch lowering with explicit non-geometric losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "svg:1.1"
+read = "detected"
+write = "none"
+reason = "Content detection, physical unit and viewBox scaling, nested 2D transforms, bounded defs/use expansion, basic shapes, full W3C path grammar, and CADIR wire/sketch lowering with explicit non-geometric losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "svg:1.2"
+read = "detected"
+write = "none"
+reason = "Content detection, physical unit and viewBox scaling, nested 2D transforms, bounded defs/use expansion, basic shapes, full W3C path grammar, and CADIR wire/sketch lowering with explicit non-geometric losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "svg:2.0"
+read = "detected"
+write = "none"
+reason = "Content detection, physical unit and viewBox scaling, nested 2D transforms, bounded defs/use expansion, basic shapes, full W3C path grammar, and CADIR wire/sketch lowering with explicit non-geometric losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "svg:unknown"
+read = "unclassified-recovered"
+write = "none"
+reason = "An `<svg>` document declaring an unrecognized `version` attribute recovers under `svg:unknown` using the `svg:2.0` grammar with an explicit `svg/version.unknown` loss."
+
+
+# --------------------------------------------------------------------------
+# nwd
+# --------------------------------------------------------------------------
+
+[format.nwd]
+level = 0
+scored = ["nwd:nwd", "nwd:nwc"]
+
+[[support]]
+dialect = "nwd:nwd"
+read = "detected"
+write = "none"
+reason = "Content detection, `#LcUStream` / labeled binary / CFB container inspection, bounded embedded zlib stream probing under WorkBudget, publish metadata and read-only protection/expiry flag extraction, and explicit pending losses for opaque scene graph, tessellated geometry, viewpoints, clash tests, and property tables."
+
+[[support]]
+dialect = "nwd:nwc"
+read = "detected"
+write = "none"
+reason = "Content detection, `#LcUStream` / labeled binary / CFB cache container inspection, bounded embedded zlib stream probing under WorkBudget, source-cache metadata extraction, and explicit pending losses for opaque scene graph, tessellated geometry, and property tables."
+
+[[support]]
+dialect = "nwd:unknown"
+read = "unclassified-recovered"
+write = "none"
+reason = """
+A truncated or noncanonical `#LcUStream` or `NavisWorks` prefix that fails
+canonical detection is recovered under `nwd:unknown` with explicit
+`nwd/container.noncanonical` and `nwd/header.unreadable` losses when opened
+with forced codec selection.
+"""
+
+
+
+# --------------------------------------------------------------------------
+# fbx
+# --------------------------------------------------------------------------
+
+[format.fbx]
+level = 0
+scored = ["fbx:binary-7100", "fbx:binary-7500", "fbx:ascii"]
+
+[[support]]
+dialect = "fbx:binary-7100"
+read = "detected"
+write = "none"
+reason = "Content detection, 32-bit binary node-tree inspection and decode (primitives, uncompressed and zlib-compressed arrays), UnitScaleFactor conversion to mm, polygon mesh triangulation, Model hierarchy/transform lowering, and explicit typed fbx/* losses for unlowered domains."
+
+[[support]]
+dialect = "fbx:binary-7500"
+read = "detected"
+write = "none"
+reason = "Content detection, 64-bit binary node-tree inspection and decode (primitives, uncompressed and zlib-compressed arrays), UnitScaleFactor conversion to mm, polygon mesh triangulation, Model hierarchy/transform lowering, and explicit typed fbx/* losses for unlowered domains."
+
+[[support]]
+dialect = "fbx:ascii"
+read = "detected"
+write = "none"
+reason = "Content detection, ASCII node-tree inspection and decode (v6/v7 FBXHeaderExtension, GlobalSettings, Objects, Connections), UnitScaleFactor conversion to mm, polygon mesh triangulation, Model hierarchy/transform lowering, and explicit typed fbx/* losses for unlowered domains."
+
+[[support]]
+dialect = "fbx:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`fbx:unknown` means neither the binary Kaydara FBX header nor the FBX ASCII
+node-tree grammar matched. Detection returns Confidence::No and the decoder
+refuses the input with WrongFormat.
+"""
+
+
+
+# --------------------------------------------------------------------------
+# cocreate
+# --------------------------------------------------------------------------
+
+[format.cocreate]
+level = 0
+scored = [
+  "cocreate:pkg",
+  "cocreate:bdl",
+  "cocreate:sdpc",
+  "cocreate:sdac",
+]
+
+[[support]]
+dialect = "cocreate:pkg"
+read = "detected"
+write = "none"
+reason = "Content detection across plain, GZIP, Unix compress LZW, and ZIP envelopes, header/version/directory/hierarchy metadata extraction under WorkBudget, container summary, and explicit typed cocreate/* pending losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "cocreate:bdl"
+read = "detected"
+write = "none"
+reason = "Content detection across plain, GZIP, Unix compress LZW, and ZIP bundle envelopes, contents manifest and multi-member inspection/metadata extraction under WorkBudget, and explicit typed cocreate/* pending losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "cocreate:sdpc"
+read = "detected"
+write = "none"
+reason = "Content detection across plain, GZIP, Unix compress LZW, and ZIP envelopes, SolidDesigner part-content header/member metadata extraction under WorkBudget, and explicit typed cocreate/* pending losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "cocreate:sdac"
+read = "detected"
+write = "none"
+reason = "Content detection across plain, GZIP, Unix compress LZW, and ZIP envelopes, SolidDesigner assembly-content hierarchy/transform metadata extraction under WorkBudget, and explicit typed cocreate/* pending losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "cocreate:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`cocreate:unknown` means no PTC Creo Elements/Direct (CoCreate / SolidDesigner)
+package, bundle, SDPC, or SDAC framing identity matched. Detection returns
+Confidence::No (or Confidence::Low for markerless ZIP prefixes and No on
+whole-input detection) and the decoder refuses the input with WrongFormat.
+"""
+
+
+
+# --------------------------------------------------------------------------
+# brlcad
+# --------------------------------------------------------------------------
+
+[format.brlcad]
+level = 0
+scored = [
+  "brlcad:v5",
+  "brlcad:v4",
+]
+
+[[support]]
+dialect = "brlcad:v5"
+read = "detected"
+write = "none"
+reason = "Content detection, bounded 8-byte-aligned object walking, _GLOBAL metadata/units extraction, v5 minor-type classification, ID_BOT mesh lowering (f64/f32, CW/CCW, optional surface normals), pure-union ID_COMBINATION hierarchy/matrix lowering, and typed losses for CSG primitives, non-union booleans, ID_BREP, and opaque attributes. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "brlcad:v4"
+read = "detected"
+write = "none"
+reason = "Content detection, 128-byte ID_IDENT header metadata and unit extraction, bounded granule inventory scanning, and explicit pending losses for v4 body granules. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "brlcad:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = "`brlcad:unknown` means neither a BRL-CAD v5 Header Object nor a BRL-CAD v4 ID_IDENT granule matched. Detection returns Confidence::No and the forced codec path returns WrongFormat."
+
+
+
+# --------------------------------------------------------------------------
+# ckd
+# --------------------------------------------------------------------------
+
+[format.ckd]
+level = 0
+scored = ["ckd:cfb", "ckd:binary"]
+
+[[support]]
+dialect = "ckd:cfb"
+read = "detected"
+write = "none"
+reason = "Content detection, OLE2 CFBF container/stream inventory, SummaryInformation and header metadata extraction, bounded embedded ACIS SAT/SAB segment probing under WorkBudget, and explicit pending losses for opaque KeyCreator entity tables, ACIS B-rep body lowering, layers/levels, layouts/drawings, and notes."
+
+[[support]]
+dialect = "ckd:binary"
+read = "detected"
+write = "none"
+reason = "Content detection, explicit KeyCreator/CADKEY binary header metadata extraction, bounded embedded ACIS SAT/SAB segment probing under WorkBudget, and explicit pending losses for opaque KeyCreator entity tables, ACIS B-rep body lowering, layers/levels, layouts/drawings, and notes."
+
+[[support]]
+dialect = "ckd:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`ckd:unknown` means no Kubotek KeyCreator / CADKEY OLE2 compound signature or
+explicit binary `.ckd` framing signature matched. Detection returns
+`Confidence::No` and the forced codec path returns `WrongFormat`.
+"""
+
+
+
+# --------------------------------------------------------------------------
+# kompas
+# --------------------------------------------------------------------------
+
+[format.kompas]
+level = 0
+scored = ["kompas:m3d-zip", "kompas:a3d-zip", "kompas:cdw-zip", "kompas:ole2"]
+
+[[support]]
+dialect = "kompas:m3d-zip"
+read = "detected"
+write = "none"
+reason = "Content detection and ZIP package disambiguation, `MetaInfo`/`MetaProductInfo` XML metadata and physical property extraction, C3D/model/preview stream classification and probing, and explicit pending losses for opaque C3D B-rep geometry, parametric feature tree, and sketches."
+
+[[support]]
+dialect = "kompas:a3d-zip"
+read = "detected"
+write = "none"
+reason = "Content detection and ZIP package disambiguation, `MetaInfo`/`MetaProductInfo` XML metadata and external assembly component reference projection into CADIR v11, C3D/model/preview stream inventory, and explicit pending losses for opaque C3D geometry, feature tree, sketches, and unresolved external components."
+
+[[support]]
+dialect = "kompas:cdw-zip"
+read = "detected"
+write = "none"
+reason = "Content detection and ZIP package disambiguation, `MetaInfo` XML metadata, sheet stub and referenced source-model projection into CADIR v11, `Graphic`/`Stamp`/preview stream inventory, and explicit pending losses for 2D drawing views, annotations, and unresolved source models."
+
+[[support]]
+dialect = "kompas:ole2"
+read = "detected"
+write = "none"
+reason = "Content detection and OLE2 CFBF cross-CAD disambiguation, `\u0005SummaryInformation` / `\u0005DocumentSummaryInformation` property set and bounded `FileHeader`/`MetaInfo` metadata and external reference extraction, C3D/model/drawing stream inventory, and explicit pending losses for opaque geometry, feature tree, sketches, and 2D drawing content."
+
+[[support]]
+dialect = "kompas:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`kompas:unknown` means neither a KOMPAS-3D v17+ ZIP package nor a legacy
+KOMPAS-3D OLE2 CFBF container matched. Detection returns Confidence::No and the
+decoder refuses the input with WrongFormat.
+"""
+
+
+# --------------------------------------------------------------------------
+# c3d
+# --------------------------------------------------------------------------
+
+[format.c3d]
+level = 0
+scored = ["c3d:binary", "c3d:ascii", "c3d:zip"]
+
+[[support]]
+dialect = "c3d:binary"
+read = "detected"
+write = "none"
+reason = "Content detection separating C3D Labs binary streams from biomechanics `.c3d`, OLE2/CFB, STEP, Parasolid, ACIS, OCCT, and ZIP containers, header/version/endianness/flag parsing, bounded `C3DS` section and RFC 1950 zlib stream inventory under WorkBudget, model metadata extraction, and explicit typed `c3d/*` losses for opaque B-rep, curves, meshes, assemblies, and attributes."
+
+[[support]]
+dialect = "c3d:ascii"
+read = "detected"
+write = "none"
+reason = "Content detection for structured C3D Labs ASCII streams, header/version/build parsing, bounded ASCII section and kernel class marker inventory under WorkBudget, model metadata extraction, and explicit typed `c3d/*` losses for opaque B-rep, curves, meshes, assemblies, and attributes."
+
+[[support]]
+dialect = "c3d:zip"
+read = "detected"
+write = "none"
+reason = "Content detection for ZIP-wrapped C3D Labs containers verifying an inner `.c3d` kernel stream while rejecting generic and foreign CAD ZIPs, bounded archive and stream inspection under WorkBudget, model metadata extraction, and explicit typed `c3d/*` losses."
+
+[[support]]
+dialect = "c3d:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`c3d:unknown` marks an input carrying a C3D header prefix (`C3D\\0`, `C3DB`,
+`c3d:`, `#C3D-`, or a ZIP wrapping one) whose encoding mode, reserved flag
+bits, or header framing is unsupported; detection returns `Confidence::No`
+and decode refuses with `UnsupportedDialect`.
+"""
+
+
+
+# --------------------------------------------------------------------------
+# topsolid
+# --------------------------------------------------------------------------
+
+[format.topsolid]
+level = 0
+scored = ["topsolid:v7-part", "topsolid:v7-asm", "topsolid:v6"]
+
+[[support]]
+dialect = "topsolid:v7-part"
+read = "detected"
+write = "none"
+reason = "Content detection, strict ZIP/stream disambiguation, archive/stream inventory, XML/header/PDM metadata extraction, bounded embedded Parasolid transmit boundary scanning under WorkBudget, and explicit pending losses for feature trees, B-rep/Parasolid body lowering, and PDM properties."
+
+[[support]]
+dialect = "topsolid:v7-asm"
+read = "detected"
+write = "none"
+reason = "Content detection, strict ZIP/stream disambiguation, archive/stream inventory, XML/header/PDM metadata extraction, bounded embedded Parasolid transmit boundary scanning under WorkBudget, and explicit pending losses for assembly constraints, feature trees, B-rep/Parasolid body lowering, and PDM properties."
+
+[[support]]
+dialect = "topsolid:v6"
+read = "detected"
+write = "none"
+reason = "Content detection, strict OLE2 CFBF and legacy binary stream disambiguation, CFB stream and OLE2 SummaryInformation metadata extraction, bounded embedded Parasolid transmit boundary scanning under WorkBudget, and explicit pending losses for opaque feature trees and B-rep/Parasolid bodies."
+
+[[support]]
+dialect = "topsolid:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`topsolid:unknown` means no TopSolid 7 ZIP/binary stream or legacy TopSolid 6
+OLE2 CFB/binary stream container matched. Detection returns Confidence::No on
+whole inputs and the decoder refuses the input with WrongFormat.
+"""
+
+
+# --------------------------------------------------------------------------
+# mjcf
+# --------------------------------------------------------------------------
+
+[format.mjcf]
+level = 0
+scored = ["mjcf:xml"]
+
+[[support]]
+dialect = "mjcf:xml"
+read = "detected"
+write = "emitted"
+reason = "Content detection of the `<mujoco>` root, the name of the model, and the counts of its elements. Written from the link model of `cadmpeg-mechanism` with links, joints, masses, meshes, and colliders."
+
+[[support]]
+dialect = "mjcf:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`mjcf:unknown` means that the first element of the input is not `<mujoco>`.
+Detection returns `Confidence::No` and a forced decode returns `WrongFormat`.
+"""
+
+
+# --------------------------------------------------------------------------
+# urdf
+# --------------------------------------------------------------------------
+
+[format.urdf]
+level = 0
+scored = ["urdf:xml"]
+
+[[support]]
+dialect = "urdf:xml"
+read = "detected"
+write = "emitted"
+reason = "Content detection of the `<robot>` root, the name of the model, and the counts of its elements. Written from the link model of `cadmpeg-mechanism` with links, joints, masses, meshes, and colliders."
+
+[[support]]
+dialect = "urdf:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`urdf:unknown` means that the first element of the input is not `<robot>`.
+Detection returns `Confidence::No` and a forced decode returns `WrongFormat`.
+"""

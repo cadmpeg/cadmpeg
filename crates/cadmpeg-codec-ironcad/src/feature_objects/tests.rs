@@ -1016,3 +1016,120 @@ fn up_to_face_and_hollow_sweeps_parse_special_metadata() {
         );
     }
 }
+
+#[test]
+fn legacy_linked_group_uses_unique_sibling_when_anchor_has_no_record() {
+    let part_id = 7;
+    let empty_shape = |id| Object {
+        id,
+        name: "Linked",
+        end: 0,
+        lead: Vec::new(),
+        items: vec![
+            (
+                4,
+                frame_item(Dialect::Legacy, 6, [0.0; 3], [0.0, 0.0, 1.0], 0.0),
+            ),
+            (
+                5,
+                frame_item(Dialect::Legacy, 5, [0.0; 3], [0.0, 0.0, 1.0], 0.0),
+            ),
+        ],
+    };
+    let objects = [
+        legacy_shape_with_item(
+            1,
+            14,
+            sweep_item(Dialect::Legacy, &[(55, Slot::Lengths(&[0.01]))], [0, 0]),
+        ),
+        empty_shape(6),
+        legacy_shape_with_item(
+            3,
+            14,
+            sweep_item(Dialect::Legacy, &[(55, Slot::Lengths(&[0.01]))], [0, 0]),
+        ),
+        empty_shape(4),
+        empty_shape(5),
+        part(part_id, 1000),
+    ];
+    let (contents, data) = streams(Dialect::Legacy, &objects);
+    let items = legacy(&contents);
+    let node = AccessNode {
+        id: part_id,
+        copy_path: Vec::new(),
+        children: vec![
+            AccessNode {
+                id: 1,
+                copy_path: Vec::new(),
+                children: Vec::new(),
+            },
+            AccessNode {
+                id: 6,
+                copy_path: Vec::new(),
+                children: Vec::new(),
+            },
+            AccessNode {
+                id: 3,
+                copy_path: vec![part_id, 6],
+                children: Vec::new(),
+            },
+            AccessNode {
+                id: 4,
+                copy_path: vec![part_id, 6],
+                children: Vec::new(),
+            },
+            AccessNode {
+                id: 5,
+                copy_path: vec![part_id, 6],
+                children: Vec::new(),
+            },
+        ],
+    };
+    let shapes = legacy_part(&items, &node, &data, &work(&data));
+    assert_eq!(
+        shapes
+            .iter()
+            .map(|shape| (shape.id, shape.source))
+            .collect::<Vec<_>>(),
+        vec![
+            (1, None),
+            (6, Some(3)),
+            (3, None),
+            (4, Some(3)),
+            (5, Some(3))
+        ]
+    );
+
+    // Ambiguous group (two siblings with records referencing the same recordless
+    // anchor) falls back to the raw anchor id instead of guessing.
+    let ambig_objects = [
+        legacy_shape_with_item(
+            1,
+            14,
+            sweep_item(Dialect::Legacy, &[(55, Slot::Lengths(&[0.01]))], [0, 0]),
+        ),
+        empty_shape(6),
+        legacy_shape_with_item(
+            3,
+            14,
+            sweep_item(Dialect::Legacy, &[(55, Slot::Lengths(&[0.01]))], [0, 0]),
+        ),
+        legacy_shape_with_item(
+            4,
+            14,
+            sweep_item(Dialect::Legacy, &[(55, Slot::Lengths(&[0.02]))], [0, 0]),
+        ),
+        empty_shape(5),
+        part(part_id, 1000),
+    ];
+    let (contents, data) = streams(Dialect::Legacy, &ambig_objects);
+    let items = legacy(&contents);
+    let shapes = legacy_part(&items, &node, &data, &work(&data));
+    assert_eq!(
+        shapes
+            .iter()
+            .map(|shape| (shape.id, shape.source))
+            .collect::<Vec<_>>(),
+        vec![(1, None), (6, None), (3, None), (4, None), (5, Some(6))]
+    );
+}

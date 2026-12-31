@@ -7,7 +7,7 @@ use cadmpeg_ir::design::options::{Boolean, BooleanOp, SheetOutput, Solidify, Tar
 use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::scalar::Length;
 
-use super::{bound, picks, signed, targets, Context, Fallback, Source};
+use super::{bound, picks, signed_length, targets, Context, Fallback, Source};
 use crate::loss::OnshapeLossCode;
 use crate::reader::refusal::Reading;
 
@@ -41,15 +41,10 @@ fn output(boolean: Boolean) -> SheetOutput {
 
 pub(super) fn offset(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
     let reversed = source.required_flag("oppositeDirection")?;
-    let distance = signed(
+    let distance = signed_length(
         source,
         "offset",
-        context.owned(source, "OffsetDistance"),
-        || {
-            source.quantity_value("offset", |value| {
-                Length::new(if reversed { -value } else { value })
-            })
-        },
+        source.owned_parameter("OffsetDistance"),
         reversed,
     )?;
     Ok(FeatureOperation::Offset(Box::new(Offset {
@@ -65,7 +60,7 @@ pub(super) fn offset(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
     })))
 }
 
-pub(super) fn extend(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
+pub(super) fn extend(source: &Source<'_>) -> Reading<FeatureOperation> {
     if source.required_flag("oppositeDirection")? || source.required_flag("maintainCurvature")? {
         return Err(
             "extension reversal or curvature continuation has no admitted sheet extension form"
@@ -89,10 +84,10 @@ pub(super) fn extend(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
     }
     let tangent = source.required_flag("tangentPropagation")?;
     let ids = picks::references(source, "entities")?;
-    let seeds = picks::edge_picks(source, "entities", &ids, None)?;
+    let seeds = picks::witnessed_picks(source, "entities", &ids, None, picks::WitnessKind::Edge)?;
     Ok(FeatureOperation::Extend(Box::new(Extend {
         limit: Some(ExtendLimit::Distance(bound(
-            context.owned(source, "ExtendDistance"),
+            source.owned_parameter("ExtendDistance"),
             distance,
         ))),
         method: Some(ExtendMethod::Tangent),

@@ -14,7 +14,7 @@ const CATALOG_WRITE_CATALOG: Catalog = crate::write_catalog!(CATALOG_WRITE_TARGE
 fn catalog_write_ir(source: Option<(&str, Option<&'static str>)>) -> CadIr {
     let mut ir = CadIr::empty();
     ir.source = source.map(|(format, dialect)| match dialect {
-        Some(id) => crate::document::SourceMeta::classified(
+        Some(id) => crate::provenance::SourceMeta::classified(
             DialectLayers::of(DialectMatch::admitted(
                 DialectId::parse(id).expect("the test dialect id is valid"),
             )),

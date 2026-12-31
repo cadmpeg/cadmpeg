@@ -5,6 +5,7 @@
 //! Every lookup keeps the first record of an identity; a repeated identity is
 //! reported by the scope-and-linkage rules and does not stop the others.
 
+use crate::document::Design;
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, ProductDefinitionId};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -25,16 +26,19 @@ pub(crate) fn by_id<'a, T>(
 use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use crate::design::configuration::{Arrangement, DesignConfiguration, FeatureStateOverride};
+use crate::design::configuration::{
+    Arrangement, DesignConfiguration, FeatureStateOverride, Overrides, ParameterLookup,
+};
 use crate::design::container::Container;
 use crate::design::evaluation::Evaluation;
 use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation};
-use crate::design::ids::FeatureId;
+use crate::design::ids::{FeatureId, ParameterId, ParameterProgramId};
 use crate::design::ops::assembly::{named_occurrences, Namer};
 use crate::design::ops::sketch::{
     Planar, Sketch, SketchConstraint, SketchEntity, Spatial, SpatialSketch,
 };
 use crate::design::parameter::DesignParameter;
+use crate::design::program::ParameterProgram;
 use crate::design::refs::{Evaluated, Member, Position};
 use crate::design::scope::DesignScope;
 use crate::document::CadIr;
@@ -169,6 +173,16 @@ pub fn entering_at<'a>(container: &'a str, before: &'a [Member]) -> PositionKey<
     })
 }
 
+impl<'a> ParameterLookup<'a> for DesignRecords<'a> {
+    fn parameter(&self, id: &ParameterId) -> Option<&'a DesignParameter> {
+        self.parameters.get(id.as_str()).copied()
+    }
+
+    fn program(&self, id: &ParameterProgramId) -> Option<&'a ParameterProgram> {
+        (&self.ir.design).program(id)
+    }
+}
+
 impl<'a> DesignRecords<'a> {
     pub fn new(ir: &'a CadIr) -> Self {
         let design = &ir.design;
@@ -205,15 +219,14 @@ impl<'a> DesignRecords<'a> {
                 .or_default()
                 .push(configuration);
         }
-        let mut occurrence_owners: FastMap<&'a str, &'a str> = FastMap::default();
-        for definition in &ir.model.product_definitions {
-            let def_id = definition.id.as_str();
-            for occurrence in &definition.occurrences {
-                occurrence_owners
-                    .entry(occurrence.as_str())
-                    .or_insert(def_id);
-            }
-        }
+        let listed: FastMap<_, _> =
+            crate::products::first_listing(&ir.model.product_definitions, |definition| {
+                &definition.occurrences
+            });
+        let occurrence_owners = listed
+            .into_iter()
+            .map(|(occurrence, definition)| (occurrence.as_str(), definition.id.as_str()))
+            .collect();
         Self {
             ir,
             scopes: by_id(&design.scopes, |scope| scope.definition.as_str()),
@@ -356,6 +369,16 @@ impl<'a> DesignRecords<'a> {
             .map(|&(scope, _)| scope)
     }
 
+    /// The definition a feature belongs to: its `component` where stated,
+    /// else its scope's definition (§5.8).
+    pub fn owner_definition(&self, feature: &str) -> Option<&'a crate::ids::ProductDefinitionId> {
+        let (&feature, record) = self.features.get_key_value(feature)?;
+        record.component.as_ref().or_else(|| {
+            let scope = self.scope_of(MemberKey::Feature(feature))?;
+            self.scopes.get(scope).map(|scope| &scope.definition)
+        })
+    }
+
     pub fn container_of(&self, position: PositionKey<'_>) -> Option<&'a Container> {
         let id = match position {
             PositionKey::Start(id) => id,
@@ -367,17 +390,21 @@ impl<'a> DesignRecords<'a> {
         self.containers.get(id).copied()
     }
 
+    /// The container named by `After(Container(id))`, if present.
+    pub fn container_after(&self, position: PositionKey<'_>) -> Option<&'a Container> {
+        let PositionKey::After(MemberKey::Container(id)) = position else {
+            return None;
+        };
+        self.containers.get(id).copied()
+    }
+
     /// Whether `position` is `After(Container(c))` for a container `c` that
     /// states no rollback and may be ordered, the one spelling of the state
     /// at it (§5.3).
     pub fn at_unstated_rollback(&self, position: PositionKey<'_>) -> bool {
         matches!(
-            position,
-            PositionKey::After(MemberKey::Container(id))
-                if matches!(
-                    self.containers.get(id),
-                    Some(Container::Ordered { rollback: None, .. } | Container::Unstated { .. })
-                )
+            self.container_after(position),
+            Some(Container::Ordered { rollback: None, .. } | Container::Unstated { .. })
         )
     }
 
@@ -435,7 +462,7 @@ impl<'a> DesignRecords<'a> {
     /// are not known.
     pub fn feature_overrides<'f>(
         &'f self,
-        feature: &FeatureId,
+        feature: &'f FeatureId,
         configuration: Option<&str>,
         arrangement: Option<&'f Arrangement>,
     ) -> Option<Vec<&'f FeatureStateOverride>> {
@@ -444,18 +471,11 @@ impl<'a> DesignRecords<'a> {
         }
         let scope = self.scope_of(MemberKey::Feature(feature.as_str()));
         let chain = self.configuration_chain(scope, configuration)?;
-        Some(
-            arrangement
-                .map(|arrangement| &arrangement.overrides)
-                .into_iter()
-                .chain(
-                    chain
-                        .into_iter()
-                        .map(|configuration| &configuration.overrides),
-                )
-                .filter_map(|overrides| overrides.features.get(feature))
-                .collect(),
-        )
+        let levels = arrangement
+            .map(|arrangement| &arrangement.overrides)
+            .into_iter()
+            .chain(chain.iter().map(|configuration| &configuration.overrides));
+        Some(Overrides::feature_states(levels, feature).collect())
     }
 
     pub fn definition_in<'f>(
@@ -464,13 +484,8 @@ impl<'a> DesignRecords<'a> {
         configuration: Option<&str>,
         arrangement: Option<&'f Arrangement>,
     ) -> Option<&'f FeatureDefinition> {
-        let overrides = self.feature_overrides(&feature.id, configuration, arrangement)?;
-        Some(
-            overrides
-                .into_iter()
-                .find_map(|stated| stated.definition.as_ref())
-                .unwrap_or(&feature.definition),
-        )
+        let states = self.feature_overrides(&feature.id, configuration, arrangement)?;
+        Some(feature.definition_under(states))
     }
 
     fn holds_several_definitions(&self, scope: &str) -> bool {
@@ -531,7 +546,7 @@ impl<'a> DesignRecords<'a> {
         let several = self.holds_several_definitions(scope);
         let mut pending = vec![scope];
         if matches!(root.storage, Storage::File { .. }) {
-            let key = scope.split_once('#').map(|(_, key)| key);
+            let key = root.component_key();
             let placed = self.placed_prototypes();
             for (&id, definition) in &self.definitions {
                 let same_file = match crate::ids::component::key(id) {
@@ -819,6 +834,45 @@ impl CadIr {
                 (definition.to_owned(), span)
             })
             .collect()
+    }
+}
+
+impl Design {
+    /// Each `(holder_id, feature_id, definition)` overridden by a configuration
+    /// or an arrangement of this design.
+    pub fn overridden_feature_definitions(
+        &self,
+    ) -> impl Iterator<Item = (&str, &crate::design::ids::FeatureId, &FeatureDefinition)> {
+        self.configurations
+            .iter()
+            .map(|configuration| (configuration.id.as_str(), &configuration.overrides))
+            .chain(
+                self.arrangements
+                    .iter()
+                    .map(|arrangement| (arrangement.id.as_str(), &arrangement.overrides)),
+            )
+            .flat_map(|(holder, overrides)| {
+                overrides
+                    .features
+                    .iter()
+                    .filter_map(move |(feature, state)| {
+                        Some((holder, feature, state.definition.as_ref()?))
+                    })
+            })
+    }
+
+    #[doc(hidden)]
+    pub fn feature_definitions(&self) -> impl Iterator<Item = (&str, &str, &FeatureDefinition)> {
+        self.features
+            .iter()
+            .map(|feature| {
+                let id = feature.id.as_str();
+                (id, id, &feature.definition)
+            })
+            .chain(
+                self.overridden_feature_definitions()
+                    .map(|(holder, feature, definition)| (holder, feature.as_str(), definition)),
+            )
     }
 }
 

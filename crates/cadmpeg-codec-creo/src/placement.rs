@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Model-space frames resolved from feature-section datum references.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+pub(crate) mod stored;
+
 use crate::datum::DatumPlaneRecord;
 use crate::feature::definitions::ReferencePlanes;
 use crate::feature::definitions::{
@@ -13,11 +17,13 @@ use crate::surface::{
     sole_held_axis, unique_surface_row, OutlinePlane, PlaneEnvelopeRecord, PlaneLocalSystem,
     SurfaceKind, SurfaceParameterRecord, SurfaceRow,
 };
-use crate::uniqueness::{all_equal, exactly_one};
+use crate::uniqueness::all_equal;
 use crate::vecmath::{add, dot, local_system_lanes, normalize, scale, unit_length};
+use cadmpeg_core::decode::exactly_one;
+use cadmpeg_core::decode::unique_btree_index;
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::units::UnitVector3;
-use std::collections::BTreeSet;
+use cadmpeg_ir::scalar::UnitVector3;
+use std::collections::{BTreeMap, BTreeSet};
 
 const EPS_PLACEMENT_GEOMETRY: f64 = 1.0e-9;
 const EPS_PLACEMENT_EXACT_GEOMETRY: f64 = 1.0e-12;
@@ -40,7 +46,7 @@ impl FeatureSectionTransform {
     /// `dot(axis, axis)` `NaN` or `+inf`, and `squared.is_finite()` below refuses both. The
     /// origin reaches no such test and states its own.
     ///
-    /// This is not the admission of [`cadmpeg_ir::units::OrthonormalFrame3::new`]. The
+    /// This is not the admission of [`cadmpeg_ir::scalar::OrthonormalFrame3::new`]. The
     /// orthogonality half bounds the dot product at the same value. The unit half bounds the
     /// squared norm relative to itself, where that admission bounds the norm absolutely, so a
     /// stored length of `1 + d` is admitted here for `|d|` up to about half the bound there.
@@ -100,10 +106,7 @@ impl FeatureSectionTransform {
 
     /// Right-handed normal derived from the section axes.
     pub(crate) fn normal(&self) -> [f64; 3] {
-        <[f64; 3]>::from(
-            cadmpeg_ir::math::Vector3::from(self.u_axis)
-                .cross(cadmpeg_ir::math::Vector3::from(self.v_axis)),
-        )
+        crate::vecmath::cross(self.u_axis, self.v_axis)
     }
 
     pub(crate) fn normal_vector(&self) -> Vector3 {
@@ -116,6 +119,7 @@ impl FeatureSectionTransform {
 }
 
 pub(crate) struct PlacementSources<'a> {
+    pub(crate) feature_rows: &'a [crate::feature::rows::FeatureRow],
     pub(crate) datums: &'a [DatumPlaneRecord],
     pub(crate) surface_rows: &'a [SurfaceRow],
     pub(crate) model_planes: &'a [PlaneLocalSystem],
@@ -132,11 +136,76 @@ struct SignedPlaneEquation {
     offset: f64,
 }
 
+impl SignedPlaneEquation {
+    fn through(normal: [f64; 3], origin: [f64; 3]) -> Self {
+        Self {
+            normal,
+            offset: dot(normal, origin),
+        }
+    }
+
+    fn of_datum(datum: &DatumPlaneRecord) -> Self {
+        Self {
+            normal: datum.plane().normal(),
+            offset: datum.plane().offset(),
+        }
+    }
+
+    /// Whether both equations state one plane with one side.
+    fn agrees_with(&self, other: &Self) -> bool {
+        let scale = self.offset.abs().max(other.offset.abs()).max(1.0);
+        (self.offset - other.offset).abs() <= EPS_PLACEMENT_EXACT_GEOMETRY * scale
+            && self
+                .normal
+                .into_iter()
+                .zip(other.normal)
+                .all(|(left, right)| (left - right).abs() <= EPS_PLACEMENT_EXACT_GEOMETRY)
+    }
+
+    fn is_same_plane(&self, other: &Self) -> bool {
+        let reversed = Self {
+            normal: scale(other.normal, -1.0),
+            offset: -other.offset,
+        };
+        self.agrees_with(other) || self.agrees_with(&reversed)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct SectionFrameCandidate {
     reference_id: u32,
     sketch: SignedPlaneEquation,
     reference: SignedPlaneEquation,
+}
+
+fn close_placement(left: f64, right: f64) -> bool {
+    (left - right).abs() <= EPS_PLACEMENT_GEOMETRY * left.abs().max(right.abs()).max(1.0)
+}
+
+pub(super) fn vectors_close_placement(left: [f64; 3], right: [f64; 3]) -> bool {
+    left.into_iter()
+        .zip(right)
+        .all(|(left, right)| close_placement(left, right))
+}
+
+fn sole_transform(
+    solutions: impl IntoIterator<Item = FeatureSectionTransform>,
+) -> Option<FeatureSectionTransform> {
+    let mut sole: Option<FeatureSectionTransform> = None;
+    for candidate in solutions {
+        if let Some(previous) = &sole {
+            if !vectors_close_placement(previous.origin(), candidate.origin())
+                || !vectors_close_placement(previous.u_axis(), candidate.u_axis())
+                || !vectors_close_placement(previous.v_axis(), candidate.v_axis())
+                || !vectors_close_placement(previous.normal(), candidate.normal())
+            {
+                return None;
+            }
+        } else {
+            sole = Some(candidate);
+        }
+    }
+    sole
 }
 
 fn generated_cylinder_section_transform(
@@ -208,9 +277,7 @@ fn generated_cylinder_section_transform(
             .flat_map(|(local, model, _, _)| local.iter().chain(model))
             .map(|value| value.abs())
             .fold(1.0, f64::max);
-        let close = |left: f64, right: f64| {
-            (left - right).abs() <= EPS_PLACEMENT_GEOMETRY * left.abs().max(right.abs()).max(1.0)
-        };
+        let close = close_placement;
         correspondences
             .iter()
             .all(|(_, _, axis, _)| {
@@ -221,7 +288,7 @@ fn generated_cylinder_section_transform(
             })
             .then_some(())?;
 
-        let mut frame = None::<([f64; 3], [f64; 3], [f64; 3])>;
+        let mut solutions = Vec::new();
         for second in correspondences.iter().skip(1) {
             let local = [second.0[0] - first.0[0], second.0[1] - first.0[1]];
             let model = std::array::from_fn::<_, 3, _>(|index| second.1[index] - first.1[index]);
@@ -232,20 +299,14 @@ fn generated_cylinder_section_transform(
             {
                 continue;
             }
-            let normal_cross_model = <[f64; 3]>::from(
-                cadmpeg_ir::math::Vector3::from(normal)
-                    .cross(cadmpeg_ir::math::Vector3::from(model)),
-            );
+            let normal_cross_model = crate::vecmath::cross(normal, model);
             let u_axis = std::array::from_fn(|index| {
                 (local[0] * model[index] - local[1] * normal_cross_model[index]) / local_squared
             });
             let Some(u_axis) = normalize(u_axis) else {
                 continue;
             };
-            let v_axis = <[f64; 3]>::from(
-                cadmpeg_ir::math::Vector3::from(normal)
-                    .cross(cadmpeg_ir::math::Vector3::from(u_axis)),
-            );
+            let v_axis = crate::vecmath::cross(normal, u_axis);
             let origin = std::array::from_fn(|index| {
                 first.1[index] - first.0[0] * u_axis[index] - first.0[1] * v_axis[index]
             });
@@ -262,28 +323,19 @@ fn generated_cylinder_section_transform(
             }) {
                 continue;
             }
-            if let Some(previous) = frame {
-                if !candidate
-                    .0
-                    .iter()
-                    .chain(candidate.1.iter())
-                    .chain(candidate.2.iter())
-                    .zip(
-                        previous
-                            .0
-                            .iter()
-                            .chain(previous.1.iter())
-                            .chain(previous.2.iter()),
-                    )
-                    .all(|(left, right)| close(*left, *right))
-                {
-                    return None;
-                }
-            } else {
-                frame = Some(candidate);
-            }
+            let Some(transform) = FeatureSectionTransform::new(
+                definition.identity.id(),
+                Some(feature_id),
+                candidate.0,
+                candidate.1,
+                candidate.2,
+                0,
+            ) else {
+                continue;
+            };
+            solutions.push(transform);
         }
-        let frame = frame?;
+        let transform = sole_transform(solutions)?;
         let offset = definition.section_3d.as_ref().map_or_else(
             || correspondences.iter().map(|item| item.3).min(),
             |section| Some(section.offset),
@@ -291,9 +343,9 @@ fn generated_cylinder_section_transform(
         FeatureSectionTransform::new(
             definition.identity.id(),
             Some(feature_id),
-            frame.0,
-            frame.1,
-            frame.2,
+            transform.origin(),
+            transform.u_axis(),
+            transform.v_axis(),
             offset,
         )
     })();
@@ -335,42 +387,24 @@ fn generated_planar_section_transform(
         .section_3d
         .as_ref()
         .map_or(table.offset, |section| section.offset);
-    let generated_plane_equation = |entry: &crate::feature::entity::FeatureEntityTableEntry| {
-        let mut matches = sources
-            .outline_planes
-            .iter()
-            .filter(|plane| plane.surface_id == entry.entity_id);
-        if let Some(plane) = matches.next() {
-            return matches
-                .next()
-                .is_none()
-                .then_some((plane.normal(), dot(plane.normal(), plane.origin)));
-        }
-        let mut envelopes = sources
-            .plane_envelopes
-            .iter()
-            .filter(|record| record.surface_id == entry.entity_id);
-        let envelope = envelopes.next()?;
-        envelopes.next().is_none().then_some(())?;
-        let axis = sole_held_axis(envelope.corner_coordinate_equal)?;
-        let coordinate = envelope.corners_3d()[0][axis]?;
-        let mut normal = [0.0; 3];
-        normal[axis] = 1.0;
-        Some((normal, coordinate))
+    let generated_plane = |entry: &crate::feature::entity::FeatureEntityTableEntry| {
+        exactly_one(
+            sources
+                .outline_planes
+                .iter()
+                .filter(|plane| plane.surface_id == entry.entity_id),
+        )
+        .map(|plane| (plane.normal(), dot(plane.normal(), plane.origin)))
     };
-    let (Some(first_cap), Some(second_cap)) = (
-        generated_plane_equation(&table.entries[0]),
-        generated_plane_equation(&table.entries[1]),
-    ) else {
-        return None;
-    };
+    let first_cap = generated_plane(&table.entries[0])?;
+    let second_cap = generated_plane(&table.entries[1])?;
     let caps = [first_cap, second_cap];
     let mut sides = Vec::new();
     for entry in table.entries[2..]
         .iter()
         .filter(|entry| table.contains_surface_id(entry.entity_id))
     {
-        let Some(model_plane) = generated_plane_equation(entry) else {
+        let Some(model_plane) = generated_plane(entry) else {
             continue;
         };
         let Some(segment) = entry.source_entity_id().and_then(|id| segments.segment(id)) else {
@@ -405,19 +439,12 @@ fn generated_planar_section_transform(
         ));
     }
 
-    let close = |left: f64, right: f64| {
-        (left - right).abs() <= EPS_PLACEMENT_GEOMETRY * left.abs().max(right.abs()).max(1.0)
-    };
-    let vectors_close = |left: [f64; 3], right: [f64; 3]| {
-        left.into_iter()
-            .zip(right)
-            .all(|(left, right)| close(left, right))
-    };
+    let close = close_placement;
     let mut candidates = Vec::new();
-    for first_index in 0..sides.len() {
-        for second_index in first_index + 1..sides.len() {
-            let first = sides[first_index];
-            let second = sides[second_index];
+    let mut remaining = sides.as_slice();
+    while let Some((&first, tail)) = remaining.split_first() {
+        remaining = tail;
+        for &second in tail {
             let determinant = first.0[0].mul_add(second.0[1], -(first.0[1] * second.0[0]));
             if determinant.abs() <= EPS_PLACEMENT_GEOMETRY {
                 continue;
@@ -434,10 +461,7 @@ fn generated_planar_section_transform(
                         (-second.0[0] * first_normal[axis] + first.0[0] * second_normal[axis])
                             / determinant
                     });
-                    let normal = <[f64; 3]>::from(
-                        cadmpeg_ir::math::Vector3::from(u_axis)
-                            .cross(cadmpeg_ir::math::Vector3::from(v_axis)),
-                    );
+                    let normal = crate::vecmath::cross(u_axis, v_axis);
                     let cap_alignment = dot(normal, caps[0].0);
                     if !close(cap_alignment.abs(), 1.0) {
                         continue;
@@ -504,22 +528,12 @@ fn generated_planar_section_transform(
                     ) else {
                         continue;
                     };
-                    if !candidates.iter().any(|existing: &FeatureSectionTransform| {
-                        vectors_close(existing.origin(), candidate.origin())
-                            && vectors_close(existing.u_axis(), candidate.u_axis())
-                            && vectors_close(existing.v_axis(), candidate.v_axis())
-                            && vectors_close(existing.normal(), candidate.normal())
-                    }) {
-                        candidates.push(candidate);
-                    }
+                    candidates.push(candidate);
                 }
             }
         }
     }
-    let [transform] = candidates.as_slice() else {
-        return None;
-    };
-    Some(transform.clone())
+    sole_transform(candidates)
 }
 
 fn generated_planar_table_shape(table: &FeatureEntityTable) -> bool {
@@ -543,80 +557,55 @@ fn generated_planar_table_shape(table: &FeatureEntityTable) -> bool {
     true
 }
 
-fn plane_equation(
-    id: u32,
-    datums: &[DatumPlaneRecord],
-    model_planes: &[PlaneLocalSystem],
-    outline_planes: &[OutlinePlane],
-) -> Option<SignedPlaneEquation> {
-    let mut matching_datums = datums.iter().filter(|datum| datum.id == id);
-    let datum = matching_datums.next();
-    let duplicate_datums = matching_datums.next().is_some();
-    let mut matching_model_planes = model_planes.iter().filter(|plane| plane.surface_id == id);
-    let model_plane = matching_model_planes.next();
-    let duplicate_model_planes = matching_model_planes.next().is_some();
-    let model_equation = match (model_plane, duplicate_model_planes) {
-        (Some(plane), false) => {
+fn plane_equation(id: u32, sources: &PlacementSources<'_>) -> Option<SignedPlaneEquation> {
+    let mut datums = sources.datums.iter().filter(|datum| datum.id == id);
+    let datum = datums.next();
+    if datums.next().is_some() {
+        return None;
+    }
+    let mut model_planes = sources
+        .model_planes
+        .iter()
+        .filter(|plane| plane.surface_id == id);
+    let model_plane = model_planes.next();
+    let repeated_model_plane = model_planes.next().is_some();
+    let model_equation = model_plane
+        .filter(|_| !repeated_model_plane)
+        .and_then(|plane| {
             let frame = plane.frame();
-            frame
-                .normal()
-                .zip(frame.origin)
-                .map(|(normal, origin)| SignedPlaneEquation {
-                    normal,
-                    offset: dot(normal, origin),
-                })
-        }
-        _ => None,
-    };
-    let outline_equation =
-        exactly_one(outline_planes.iter().filter(|plane| plane.surface_id == id)).map(|plane| {
-            SignedPlaneEquation {
-                normal: plane.normal(),
-                offset: dot(plane.normal(), plane.origin),
-            }
+            Some(SignedPlaneEquation::through(frame.normal()?, frame.origin?))
         });
-    if datum.is_some()
-        && !duplicate_datums
-        && (model_equation.is_some() || outline_equation.is_some())
-    {
-        return None;
+    let outline_equation = exactly_one(
+        sources
+            .outline_planes
+            .iter()
+            .filter(|plane| plane.surface_id == id),
+    )
+    .map(|plane| SignedPlaneEquation::through(plane.normal(), plane.origin));
+    match (datum, model_equation) {
+        (Some(_), Some(_)) => None,
+        (Some(datum), None) => outline_equation
+            .is_none()
+            .then(|| SignedPlaneEquation::of_datum(datum)),
+        (None, Some(equation)) => Some(equation),
+        (None, None) => outline_equation.filter(|_| !repeated_model_plane),
     }
-    if duplicate_datums {
-        return None;
-    }
-    if let Some(datum) = datum {
-        return Some(SignedPlaneEquation {
-            normal: datum.plane().normal(),
-            offset: datum.plane().offset(),
-        });
-    }
-    if let Some(equation) = model_equation {
-        return Some(equation);
-    }
-    if duplicate_model_planes {
-        return None;
-    }
-    outline_equation
 }
 
 fn definition_local_plane_equation(definition: &FeatureDefinition) -> Option<SignedPlaneEquation> {
     let [.., raw_normal, origin] = local_system_lanes(section_location_frame(definition)?.get());
-    let normal = normalize(raw_normal)?;
-    Some(SignedPlaneEquation {
-        normal,
-        offset: dot(normal, origin),
-    })
+    Some(SignedPlaneEquation::through(normalize(raw_normal)?, origin))
 }
 
 pub(crate) fn unique_complete_local_system(
     definition: &FeatureDefinition,
-) -> Option<cadmpeg_ir::units::FiniteVector<12>> {
+) -> Option<cadmpeg_ir::scalar::FiniteVector<12>> {
     sole_local_system(definition, |_| true)
 }
 
 fn section_location_frame(
     definition: &FeatureDefinition,
-) -> Option<cadmpeg_ir::units::FiniteVector<12>> {
+) -> Option<cadmpeg_ir::scalar::FiniteVector<12>> {
     sole_local_system(definition, |owner| {
         owner == FeatureParameterFrameOwner::SectionLocation
     })
@@ -625,16 +614,15 @@ fn section_location_frame(
 fn sole_local_system(
     definition: &FeatureDefinition,
     accepted: impl Fn(FeatureParameterFrameOwner) -> bool,
-) -> Option<cadmpeg_ir::units::FiniteVector<12>> {
-    let mut frames = definition
+) -> Option<cadmpeg_ir::scalar::FiniteVector<12>> {
+    let frames = definition
         .parameter_frames
         .iter()
         .filter(|frame| {
             frame.kind == FeatureParameterFrameKind::LocalSystem && accepted(frame.owner)
         })
         .filter_map(|frame| frame.decoded_values.as_ref());
-    let values = *frames.next()?;
-    frames.next().is_none().then_some(values)
+    exactly_one(frames).copied()
 }
 
 fn reference_flip_for_reference(
@@ -752,9 +740,7 @@ fn definition_local_frame_transform(
     let u_axis = normalize(stored_u_axis)?;
     let normal = normalize(stored_axis)?;
     (dot(u_axis, normal).abs() <= EPS_PLACEMENT_EXACT_GEOMETRY).then_some(())?;
-    let v_axis = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(normal).cross(cadmpeg_ir::math::Vector3::from(u_axis)),
-    );
+    let v_axis = crate::vecmath::cross(normal, u_axis);
     ((dot(v_axis, v_axis) - 1.0).abs() <= EPS_PLACEMENT_EXACT_GEOMETRY).then_some(())?;
     let stored = FeatureSectionTransform::new(
         definition.identity.id(),
@@ -813,70 +799,47 @@ fn generated_datum_plane_equation(
                         .iter()
                         .filter(|parent| **parent != reference_feature),
                 )?;
-                let (equation, ambiguous) = sources
+                let datums = sources
                     .datums
                     .iter()
                     .filter(|datum| datum.feature_id == *other)
-                    .map(|datum| SignedPlaneEquation {
-                        normal: datum.plane().normal(),
-                        offset: datum.plane().offset(),
-                    })
-                    .chain(
-                        sources
-                            .surface_rows
-                            .iter()
-                            .filter(|row| {
-                                row.feature_id == *other && row.kind == SurfaceKind::Plane
-                            })
-                            .filter_map(|row| {
-                                plane_equation(
-                                    row.id,
-                                    sources.datums,
-                                    sources.model_planes,
-                                    sources.outline_planes,
-                                )
-                            }),
-                    )
-                    .chain(
-                        sources
-                            .surface_rows
-                            .iter()
-                            .filter(|row| {
-                                row.feature_id == *other && row.kind == SurfaceKind::Plane
-                            })
-                            .flat_map(|row| {
-                                sources
-                                    .plane_envelopes
-                                    .iter()
-                                    .filter(move |record| record.surface_id == row.id)
-                            })
-                            .flat_map(|record| {
-                                let corners = record.corners_3d();
-                                (0..3).filter_map(move |axis| {
-                                    if record.corner_coordinate_equal[axis] != Some(true) {
-                                        return None;
-                                    }
-                                    let coordinate = corners[0][axis]?;
-                                    let mut normal = [0.0; 3];
-                                    normal[axis] = 1.0;
-                                    Some(SignedPlaneEquation {
-                                        normal,
-                                        offset: coordinate,
-                                    })
-                                })
-                            }),
-                    )
-                    .filter(|equation| {
-                        dot(equation.normal, reference_normal).abs() <= EPS_PLACEMENT_EXACT_GEOMETRY
-                    })
-                    .fold((None, false), |(first, ambiguous), candidate| match first {
-                        None => (Some(candidate), ambiguous),
-                        Some(first) if first == candidate => (Some(first), ambiguous),
-                        Some(first) => (Some(first), true),
-                    });
-                (!ambiguous).then_some(equation?)
+                    .map(SignedPlaneEquation::of_datum);
+                let faces = sources
+                    .surface_rows
+                    .iter()
+                    .filter(|row| row.feature_id == *other && row.kind == SurfaceKind::Plane)
+                    .flat_map(|row| surface_plane_equations(row.id, sources));
+                let mut planes = datums.chain(faces).filter(|equation| {
+                    dot(equation.normal, reference_normal).abs() <= EPS_PLACEMENT_EXACT_GEOMETRY
+                });
+                let first = planes.next()?;
+                planes
+                    .all(|plane| plane.is_same_plane(&first))
+                    .then_some(first)
             }),
     )
+}
+
+/// The plane that the face `id` states. A face that states none gives one plane
+/// for each coordinate on which the corners of its envelope are equal.
+fn surface_plane_equations(id: u32, sources: &PlacementSources<'_>) -> Vec<SignedPlaneEquation> {
+    if let Some(equation) = plane_equation(id, sources) {
+        return vec![equation];
+    }
+    sources
+        .plane_envelopes
+        .iter()
+        .filter(|record| record.surface_id == id)
+        .flat_map(|record| {
+            (0..3).filter_map(|axis| {
+                let plane = record.plane_on(axis)?;
+                Some(SignedPlaneEquation {
+                    normal: plane.normal(),
+                    offset: plane.origin[axis],
+                })
+            })
+        })
+        .collect()
 }
 
 fn feature_generated_plane_equation(
@@ -930,17 +893,11 @@ fn feature_generated_plane_equation(
         let magnitude = dot(direction, direction).sqrt();
         (magnitude > EPS_PLACEMENT_EXACT_GEOMETRY).then_some(())?;
         let direction = scale(direction, magnitude.recip());
-        let normal = <[f64; 3]>::from(
-            cadmpeg_ir::math::Vector3::from(direction)
-                .cross(cadmpeg_ir::math::Vector3::from(transform.normal())),
-        );
+        let normal = crate::vecmath::cross(direction, transform.normal());
         let magnitude = dot(normal, normal).sqrt();
         (magnitude > EPS_PLACEMENT_EXACT_GEOMETRY).then_some(())?;
         let normal = scale(normal, magnitude.recip());
-        Some(SignedPlaneEquation {
-            normal,
-            offset: dot(normal, start),
-        })
+        Some(SignedPlaneEquation::through(normal, start))
     })();
     result
 }
@@ -955,18 +912,8 @@ fn generated_cap_pair_plane_equation(
     if [first.class_id(), second.class_id()] != [204, 203] {
         return None;
     }
-    let first = plane_equation(
-        first.entity_id,
-        sources.datums,
-        sources.model_planes,
-        sources.outline_planes,
-    )?;
-    let second = plane_equation(
-        second.entity_id,
-        sources.datums,
-        sources.model_planes,
-        sources.outline_planes,
-    )?;
+    let first = plane_equation(first.entity_id, sources)?;
+    let second = plane_equation(second.entity_id, sources)?;
     let oriented_cosine = dot(first.normal, second.normal);
     let cosine = oriented_cosine.abs();
     let second_offset = if oriented_cosine.is_sign_negative() {
@@ -1012,7 +959,7 @@ fn zero_offset_standard_section_plane_equation(
     instructions
         .all(|candidate| {
             candidate.kind == instruction.kind
-                && candidate.zero_offset == instruction.zero_offset
+                && candidate.offset_value == instruction.offset_value
                 && candidate.dimension_id == instruction.dimension_id
                 && candidate.reference_id == instruction.reference_id
                 && candidate.geometry1_id == instruction.geometry1_id
@@ -1022,7 +969,7 @@ fn zero_offset_standard_section_plane_equation(
         })
         .then_some(())?;
     (instruction.kind == 20_127
-        && instruction.zero_offset
+        && instruction.offset_value.is_zero()
         && instruction.dimension_id.is_none()
         && instruction.reference_id.is_none()
         && instruction.geometry1_id == Some(reference_id)
@@ -1038,7 +985,7 @@ fn zero_offset_standard_section_plane_equation(
         })
         .count();
     (datum_tables == 1).then_some(())?;
-    let mut tables = entity_tables
+    let tables = entity_tables
         .iter()
         .filter(|table| table.feature_id == feature_id)
         .filter(|table| {
@@ -1048,28 +995,18 @@ fn zero_offset_standard_section_plane_equation(
                 .map(crate::feature::entity::FeatureEntityTableEntry::class_id)
                 .eq([204, 203, 200, 200])
         });
-    let table = tables.next()?;
-    tables.next().is_none().then_some(())?;
+    let table = cadmpeg_core::decode::exactly_one(tables)?;
     let cap_id = table.entries[1].entity_id;
-    let cap = plane_equation(
-        cap_id,
-        sources.datums,
-        sources.model_planes,
-        sources.outline_planes,
-    )?;
-    let mut candidates = sources.datums.iter().filter_map(|datum| {
-        let equation = SignedPlaneEquation {
-            normal: datum.plane().normal(),
-            offset: datum.plane().offset(),
-        };
+    let cap = plane_equation(cap_id, sources)?;
+    let candidates = sources.datums.iter().filter_map(|datum| {
+        let equation = SignedPlaneEquation::of_datum(datum);
         let cap_alignment = dot(equation.normal, cap.normal).abs();
         let reference_alignment = dot(equation.normal, reference.normal).abs();
         ((cap_alignment - 1.0).abs() <= EPS_PLACEMENT_EXACT_GEOMETRY
             && reference_alignment <= EPS_PLACEMENT_EXACT_GEOMETRY)
             .then_some(equation)
     });
-    let candidate = candidates.next()?;
-    candidates.next().is_none().then_some(())?;
+    let candidate = cadmpeg_core::decode::exactly_one(candidates)?;
     let aligned_cap_offset = if dot(candidate.normal, cap.normal).is_sign_negative() {
         -cap.offset
     } else {
@@ -1182,10 +1119,7 @@ fn two_plane_frame(
         add(reference.normal, scale(sketch.normal, -cosine)),
         denominator.sqrt().recip(),
     );
-    let v_axis = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(sketch.normal)
-            .cross(cadmpeg_ir::math::Vector3::from(u_axis)),
-    );
+    let v_axis = crate::vecmath::cross(sketch.normal, u_axis);
     if (dot(v_axis, v_axis) - 1.0).abs() > EPS_PLACEMENT_EXACT_GEOMETRY {
         return None;
     }
@@ -1204,40 +1138,69 @@ fn two_plane_frame(
     )
 }
 
-pub(crate) fn resolve(
-    definitions: &[FeatureDefinition],
-    sources: &PlacementSources<'_>,
-    entity_tables: &[FeatureEntityTable],
-) -> Vec<FeatureSectionTransform> {
-    let mut result = Vec::new();
-    for definition in definitions {
-        let Some(section) = &definition.section_3d else {
-            continue;
-        };
-        let Some(sketch_id) = section.sketch_plane_entity_id else {
-            continue;
-        };
-        if let Some(transform) = complete_section_frame(definition, section) {
-            result.push(transform);
-            continue;
+/// The faces that can orient the section, each named once.
+fn section_reference_ids(section: &crate::feature::definitions::FeatureSection3d) -> BTreeSet<u32> {
+    match section.reference_plane_datum_geometry_id {
+        Some(id) => BTreeSet::from([id]),
+        None => unqualified_surface_reference_ids(section).collect(),
+    }
+}
+
+/// The definitions in an order where a section comes after the sections that
+/// generate its reference faces. Sections that need each other keep their
+/// stored order.
+fn resolution_order(definitions: &[FeatureDefinition], surface_rows: &[SurfaceRow]) -> Vec<usize> {
+    let generating_feature = unique_btree_index(
+        surface_rows
+            .iter()
+            .filter(|row| row.kind == SurfaceKind::Plane)
+            .map(|row| (row.id, row.feature_id)),
+    );
+    let mut definitions_of = BTreeMap::<u32, Vec<usize>>::new();
+    for (index, definition) in definitions.iter().enumerate() {
+        if let Some(feature_id) = definition.identity.owner_feature_id() {
+            definitions_of.entry(feature_id).or_default().push(index);
         }
-        let carrier_transform = generated_section_transform(definition, sources, entity_tables);
-        let mut reference_ids = Vec::new();
-        if let Some(id) = section.reference_plane_datum_geometry_id {
-            reference_ids.push(id);
-        } else {
-            for id in unqualified_surface_reference_ids(section) {
-                reference_ids.push(id);
+    }
+    let mut order = Vec::new();
+    let mut visited = BTreeSet::new();
+    for root in 0..definitions.len() {
+        let mut pending = vec![(root, false)];
+        while let Some((index, sources_done)) = pending.pop() {
+            if sources_done {
+                order.push(index);
+                continue;
+            }
+            if !visited.insert(index) {
+                continue;
+            }
+            pending.push((index, true));
+            let Some(section) = &definitions[index].section_3d else {
+                continue;
+            };
+            for feature_id in section_reference_ids(section)
+                .iter()
+                .filter_map(|id| *generating_feature.get(id)?)
+            {
+                let sources = definitions_of.get(&feature_id).into_iter().flatten();
+                pending.extend(sources.map(|source| (*source, false)));
             }
         }
-        reference_ids.sort_unstable_by(Ord::cmp);
-        reference_ids.dedup();
-        let direct_sketch = plane_equation(
-            sketch_id,
-            sources.datums,
-            sources.model_planes,
-            sources.outline_planes,
-        )
+    }
+    order
+}
+
+/// The one pair of sketch plane and reference plane that the section states.
+fn section_frame_candidate(
+    definition: &FeatureDefinition,
+    section: &crate::feature::definitions::FeatureSection3d,
+    sketch_id: u32,
+    definitions: &[FeatureDefinition],
+    resolved: &[FeatureSectionTransform],
+    sources: &PlacementSources<'_>,
+    entity_tables: &[FeatureEntityTable],
+) -> Option<SectionFrameCandidate> {
+    let direct_sketch = plane_equation(sketch_id, sources)
         .or_else(|| definition_local_plane_equation(definition))
         .or_else(|| {
             generated_section_cap_plane_equation(
@@ -1247,54 +1210,20 @@ pub(crate) fn resolve(
                 entity_tables,
             )
         });
-        let mut candidates = Vec::<SectionFrameCandidate>::new();
-        for reference_id in reference_ids {
-            let direct_reference = plane_equation(
-                reference_id,
-                sources.datums,
-                sources.model_planes,
-                sources.outline_planes,
-            );
-            if let Some(sketch) = direct_sketch {
-                let mut reference = direct_reference.or_else(|| {
-                    generated_datum_plane_equation(
-                        reference_id,
-                        sketch_id,
-                        sketch.normal,
-                        sources,
-                        entity_tables,
-                    )
-                });
-                if reference.is_none() {
-                    reference = feature_generated_plane_equation(
-                        reference_id,
-                        definitions,
-                        &result,
-                        sources,
-                    );
-                }
-                if let Some(reference) = reference {
-                    if dot(sketch.normal, reference.normal).abs()
-                        < 1.0 - EPS_PLACEMENT_EXACT_GEOMETRY
-                        && !candidates.iter().any(|candidate| {
-                            candidate.sketch == sketch && candidate.reference == reference
-                        })
-                    {
-                        candidates.push(SectionFrameCandidate {
-                            reference_id,
-                            sketch,
-                            reference,
-                        });
-                    }
-                }
-            } else if let Some(reference) = direct_reference {
-                if let Some(sketch) = generated_datum_plane_equation(
-                    sketch_id,
-                    reference_id,
-                    reference.normal,
-                    sources,
-                    entity_tables,
-                )
+    let mut candidates = Vec::<SectionFrameCandidate>::new();
+    for reference_id in section_reference_ids(section) {
+        let direct_reference = plane_equation(reference_id, sources);
+        let generated_datum = |id, other_id, other: SignedPlaneEquation| {
+            generated_datum_plane_equation(id, other_id, other.normal, sources, entity_tables)
+        };
+        let planes = match (direct_sketch, direct_reference) {
+            (Some(sketch), reference) => reference
+                .or_else(|| generated_datum(reference_id, sketch_id, sketch))
+                .or_else(|| {
+                    feature_generated_plane_equation(reference_id, definitions, resolved, sources)
+                })
+                .map(|reference| (sketch, reference)),
+            (None, Some(reference)) => generated_datum(sketch_id, reference_id, reference)
                 .or_else(|| {
                     zero_offset_standard_section_plane_equation(
                         definition,
@@ -1304,82 +1233,121 @@ pub(crate) fn resolve(
                         sources,
                         entity_tables,
                     )
-                }) {
-                    if dot(sketch.normal, reference.normal).abs()
-                        < 1.0 - EPS_PLACEMENT_EXACT_GEOMETRY
-                        && !candidates.iter().any(|candidate| {
-                            candidate.sketch == sketch && candidate.reference == reference
-                        })
-                    {
-                        candidates.push(SectionFrameCandidate {
-                            reference_id,
-                            sketch,
-                            reference,
-                        });
-                    }
-                }
-            }
-        }
-        if candidates.len() != 1 {
-            if let Some(transform) = carrier_transform {
-                result.push(transform);
-            } else if let Some(transform) = definition_local_frame_transform(definition, section) {
-                result.push(transform);
-            }
-            continue;
-        }
-        let [candidate] = candidates.as_slice() else {
+                })
+                .map(|sketch| (sketch, reference)),
+            (None, None) => None,
+        };
+        let Some((sketch, reference)) = planes else {
             continue;
         };
-        if let ReferencePlanes::Positional(rows) = &section.reference_planes {
-            let reference_rows = rows
-                .iter()
-                .filter(|row| row.plane_entity_id == candidate.reference_id);
-            if exactly_one(reference_rows).is_none() {
-                continue;
-            }
-        }
-        let direct_transform = two_plane_frame(definition, section, candidate).map(|transform| {
-            let transform =
-                apply_section_orientation(transform, section, Some(candidate.reference_id));
-            let origin = definition
-                .identity
-                .owner_feature_id()
-                .and_then(|feature_id| {
-                    circular_profile_aligned_origin(
-                        definition,
-                        feature_id,
-                        candidate.sketch,
-                        transform.u_axis,
-                        transform.v_axis,
-                        sources,
-                        entity_tables,
-                    )
-                })
-                .unwrap_or(transform.origin);
-            FeatureSectionTransform {
-                origin,
-                ..transform
-            }
-        });
-        if let Some(transform) = carrier_transform.or(direct_transform) {
-            result.push(transform);
+        if dot(sketch.normal, reference.normal).abs() < 1.0 - EPS_PLACEMENT_EXACT_GEOMETRY
+            && !candidates.iter().any(|candidate| {
+                candidate.sketch.agrees_with(&sketch) && candidate.reference.agrees_with(&reference)
+            })
+        {
+            candidates.push(SectionFrameCandidate {
+                reference_id,
+                sketch,
+                reference,
+            });
         }
     }
-    for definition in definitions {
-        if result
-            .iter()
-            .any(|transform| transform.definition_id == definition.identity.id())
-        {
-            continue;
-        }
-        result.extend(generated_section_transform(
+    let candidate = exactly_one(candidates.into_iter())?;
+    if let ReferencePlanes::Positional(rows) = &section.reference_planes {
+        exactly_one(
+            rows.iter()
+                .filter(|row| row.plane_entity_id == candidate.reference_id),
+        )?;
+    }
+    Some(candidate)
+}
+
+/// The frame of the section on the one sketch plane and reference plane it states.
+fn reference_section_transform(
+    definition: &FeatureDefinition,
+    section: &crate::feature::definitions::FeatureSection3d,
+    candidate: &SectionFrameCandidate,
+    sources: &PlacementSources<'_>,
+    entity_tables: &[FeatureEntityTable],
+) -> Option<FeatureSectionTransform> {
+    let transform = apply_section_orientation(
+        two_plane_frame(definition, section, candidate)?,
+        section,
+        Some(candidate.reference_id),
+    );
+    let origin = definition
+        .identity
+        .owner_feature_id()
+        .and_then(|feature_id| {
+            circular_profile_aligned_origin(
+                definition,
+                feature_id,
+                candidate.sketch,
+                transform.u_axis,
+                transform.v_axis,
+                sources,
+                entity_tables,
+            )
+        })
+        .unwrap_or(transform.origin);
+    Some(FeatureSectionTransform {
+        origin,
+        ..transform
+    })
+}
+
+/// The frame of one section: the complete stored frame, else the frame that the
+/// generated faces prove, else the frame of its reference planes, else the
+/// stored axes of the definition.
+fn section_transform(
+    definition: &FeatureDefinition,
+    definitions: &[FeatureDefinition],
+    resolved: &[FeatureSectionTransform],
+    sources: &PlacementSources<'_>,
+    entity_tables: &[FeatureEntityTable],
+) -> Option<FeatureSectionTransform> {
+    let generated = || generated_section_transform(definition, sources, entity_tables);
+    let Some((section, sketch_id)) = definition
+        .section_3d
+        .as_ref()
+        .and_then(|section| Some((section, section.sketch_plane_entity_id?)))
+    else {
+        return generated();
+    };
+    complete_section_frame(definition, section)
+        .or_else(generated)
+        .or_else(|| {
+            let candidate = section_frame_candidate(
+                definition,
+                section,
+                sketch_id,
+                definitions,
+                resolved,
+                sources,
+                entity_tables,
+            )?;
+            reference_section_transform(definition, section, &candidate, sources, entity_tables)
+        })
+        .or_else(|| definition_local_frame_transform(definition, section))
+}
+
+pub(crate) fn resolve(
+    definitions: &[FeatureDefinition],
+    sources: &PlacementSources<'_>,
+    entity_tables: &[FeatureEntityTable],
+) -> Vec<FeatureSectionTransform> {
+    let mut result = Vec::new();
+    for index in resolution_order(definitions, sources.surface_rows) {
+        let definition = &definitions[index];
+        result.extend(section_transform(
             definition,
+            definitions,
+            &result,
             sources,
             entity_tables,
         ));
     }
-    result.as_mut_slice().sort_by_key(|left| left.offset);
+    result.sort_by_key(|transform| transform.offset);
     result
 }
 

@@ -6,9 +6,11 @@ use std::f64::consts::FRAC_PI_2;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::options::WallSide;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::scalar::FinitePoint2;
 
 use super::{is_open, wall_sides};
+
+const TOLERANCE: f64 = 1.0e-6;
 
 fn at(u: f64, v: f64) -> FinitePoint2 {
     FinitePoint2::new(Point2::new(u, v)).expect("a finite point")
@@ -22,7 +24,7 @@ fn polyline(points: &[[f64; 2]]) -> Vec<PlanarCurve> {
 }
 
 fn side(curves: &[PlanarCurve]) -> Option<WallSide> {
-    let [one, two] = wall_sides(&curves.iter().collect::<Vec<_>>())?;
+    let [one, two] = wall_sides(&curves.iter().collect::<Vec<_>>(), TOLERANCE)?;
     let other = match one {
         WallSide::Left => WallSide::Right,
         _ => WallSide::Left,
@@ -159,7 +161,7 @@ fn a_chain_without_one_open_travel_has_no_side() {
 
 #[test]
 fn an_open_chain_is_open_in_any_order_and_sense_of_its_curves() {
-    let open = |curves: &[PlanarCurve]| is_open(&curves.iter().collect::<Vec<_>>());
+    let open = |curves: &[PlanarCurve]| is_open(&curves.iter().collect::<Vec<_>>(), TOLERANCE);
     let [first, second, third] = [
         line([0.0, 0.0], [20.0, 0.0]),
         line([20.0, 10.0], [20.0, 0.0]),
@@ -199,4 +201,79 @@ fn an_open_chain_is_open_in_any_order_and_sense_of_its_curves() {
         assert_eq!(open(&curves), Some(false), "{curves:?}");
     }
     assert_eq!(open(&[PlanarCurve::Point(at(0.0, 0.0))]), None);
+}
+
+#[test]
+fn closed_loop_with_ellipse_arc_is_not_open() {
+    let major = cadmpeg_ir::scalar::UnitVector2::new([1.0, 0.0]).expect("major axis");
+    let ellipse_arc = PlanarCurve::Ellipse {
+        center: at(0.0, 0.0),
+        major,
+        radii: [
+            cadmpeg_ir::scalar::PositiveLength::new(2.0).unwrap(),
+            cadmpeg_ir::scalar::PositiveLength::new(1.0).unwrap(),
+        ],
+        range: Some([
+            cadmpeg_ir::scalar::Angle::new(0.0).unwrap(),
+            cadmpeg_ir::scalar::Angle::new(std::f64::consts::PI).unwrap(),
+        ]),
+    };
+    let closing = line([-2.0, 0.0], [2.0, 0.0]);
+    assert_eq!(is_open(&[&ellipse_arc, &closing], TOLERANCE), Some(false));
+}
+
+#[test]
+fn wall_sides_ignores_gap_lever_from_origin() {
+    let curves = [
+        line([1.0e5, 0.0], [1.0e5 + 0.5, -1.0e-5]),
+        line([1.0e5 + 0.5, -1.0e-5 + 5.0e-10], [1.0e5 + 1.0, 0.0]),
+    ];
+    assert_eq!(side(&curves), Some(WallSide::Left));
+}
+
+#[test]
+fn ends_within_the_document_tolerance_join() {
+    let curves = [
+        line([0.0, 0.0], [10.0, 0.0]),
+        line([10.0 + 1.0e-8, 0.0], [10.0, 10.0]),
+    ];
+    assert_eq!(
+        is_open(&curves.iter().collect::<Vec<_>>(), TOLERANCE),
+        Some(true)
+    );
+    assert_eq!(side(&curves), Some(WallSide::Left));
+}
+
+#[test]
+fn a_chain_picked_out_of_order_runs_along_the_first_curve() {
+    // The chain down, right and up from (0, 10) states Side1 on the left.
+    let [down, right, up] = [
+        line([0.0, 10.0], [0.0, 0.0]),
+        line([0.0, 0.0], [20.0, 0.0]),
+        line([20.0, 0.0], [20.0, 10.0]),
+    ];
+    let listed = [down.clone(), up.clone(), right.clone()];
+    assert_eq!(side(&listed), Some(WallSide::Left));
+    // The same chain run from its other end.
+    let back = line([20.0, 10.0], [20.0, 0.0]);
+    let listed = [back, down.clone(), right.clone()];
+    assert_eq!(side(&listed), Some(WallSide::Right));
+    // A first curve that does not begin the chain states no side.
+    for curves in [[right.clone(), up.clone(), down.clone()], [up, down, right]] {
+        assert_eq!(side(&curves), None, "{curves:?}");
+    }
+}
+
+#[test]
+fn three_ends_that_weld_only_through_the_middle_one_branch_the_chain() {
+    let curves = [
+        line([0.0, 0.0], [10.0, 0.0]),
+        line([10.0 + 1.6 * TOLERANCE, 0.0], [10.0, 10.0]),
+        line([10.0 + 0.8 * TOLERANCE, 0.0], [20.0, 0.0]),
+    ];
+    assert_eq!(
+        is_open(&curves.iter().collect::<Vec<_>>(), TOLERANCE),
+        Some(false)
+    );
+    assert_eq!(side(&curves), None);
 }

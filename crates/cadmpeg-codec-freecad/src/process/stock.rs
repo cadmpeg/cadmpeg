@@ -8,19 +8,17 @@ use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::process::setup::WorkpieceSetup;
 use cadmpeg_ir::process::stock::{BoxAlignment, BoxOffsets, StockPlacement, StockRule, StockShape};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
 
 use super::parameter::{Fields, Parameters};
 use super::selection::{object_pick, set_selection};
 use super::source;
 use super::tool::positive;
-use crate::native::ObjectRecord;
-
-const COORDINATE: f64 = 1e-6;
-
-const ROTATION: f64 = 1e-9;
+use crate::native::{
+    ObjectRecord, DIRECTION_TOLERANCE as COORDINATE, PERPENDICULAR_TOLERANCE as ROTATION,
+};
 
 const CLONE: [&str; 14] = [
     "AttacherEngine",

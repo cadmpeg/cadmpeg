@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact surface extend, offset, boundary and stitch operation scopes.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::shared_frames::MARKED_REFERENCE_LEN;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_f3d_native::bytes::empty_prologue_end;
@@ -11,7 +13,7 @@ use cadmpeg_f3d_native::records::identity::located_references_at;
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::marked_record_reference;
 use super::shared_frames::zero_run_end;
-use crate::design::decode::operands::construction_groups::parse_construction_operand_group;
+use crate::design::decode::operands::construction_groups::parse_construction_operand_group_with_offsets;
 use crate::design::decode::operands::construction_groups::ConstructionOperandGroupParse;
 use crate::design::decode::operands::construction_groups::RecordFrame;
 use crate::design::decode::parameters::parse_parameter_owner;
@@ -88,7 +90,12 @@ pub(super) fn surface_extend_loss(
             operation.extension(),
             SurfaceExtension::Perpendicular | SurfaceExtension::Linear
         );
-    if cadmpeg_ir::scalar::PositiveLength::new(distance * 10.0).is_none() && !opposite_side {
+    if cadmpeg_ir::scalar::PositiveLength::new(
+        distance * crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE,
+    )
+    .is_none()
+        && !opposite_side
+    {
         return Some(
             crate::loss::F3dLossCode::FeatureSurfaceExtendDistanceNonpositive.note(format!(
                 "SurfaceExtend scope {scope_id} stores extension distance {distance} cm; a natural, unresolved, or zero-distance extension states no limit (DR-312)."
@@ -118,7 +125,8 @@ fn surface_extend_method(
     let frame_end = start.checked_add(usize::try_from(scope.frame_length()).ok()?)?;
     let bytes = bytes.get(..frame_end)?;
     let method = zero_run_end(bytes, empty_prologue_end(bytes, start)?, U32_LEN)?;
-    let distance = method.checked_add(extend::DISTANCE_REFERENCE - extend::EXTENSION_METHOD)?;
+    let distance =
+        method.checked_add(const { extend::DISTANCE_REFERENCE - extend::EXTENSION_METHOD })?;
     if marked_record_reference(bytes, distance)? != distance_record_index {
         return None;
     }
@@ -141,10 +149,12 @@ pub(super) fn exact_surface_untrim_operation(
     let Some(frame) = surface_untrim_frame(bytes, scope) else {
         return Ok(None);
     };
-    let Some(count) = View::over_retained(frame.groups).counted(
-        u64_from_index(frame.groups.len() / MARKED_REFERENCE_LEN),
-        MARKED_REFERENCE_LEN,
-    ) else {
+    let Some(element_count) = frame.groups.len().checked_div(MARKED_REFERENCE_LEN) else {
+        return Ok(None);
+    };
+    let Some(count) = View::over_retained(frame.groups)
+        .counted(u64_from_index(element_count), MARKED_REFERENCE_LEN)
+    else {
         return Ok(None);
     };
     let mut operation = DesignSurfaceUntrimOperation::new(
@@ -277,11 +287,11 @@ fn surface_untrim_frame<'a>(
 fn untrim_face_group_reference(bytes: &[u8], runs_at: usize) -> Option<(u32, usize)> {
     if View::u32_le_at(bytes, runs_at)? != 0
         || View::u32_le_at(bytes, runs_at.checked_add(U32_LEN)?)? != 0
-        || View::u32_le_at(bytes, runs_at.checked_add(2 * U32_LEN)?)? != 1
+        || View::u32_le_at(bytes, runs_at.checked_add(const { 2 * U32_LEN })?)? != 1
     {
         return None;
     }
-    let reference_at = runs_at.checked_add(3 * U32_LEN)?;
+    let reference_at = runs_at.checked_add(const { 3 * U32_LEN })?;
     let face_group = marked_record_reference(bytes, reference_at)?;
     let identity_at = reference_at.checked_add(MARKED_REFERENCE_LEN)?;
     let guid_end = fixed_guid_end(bytes, identity_at)?;
@@ -427,7 +437,7 @@ fn exact_surface_offset_face_groups(
         }
         let stream = native_stream(&scope.id)?;
         let distance_record_index = scope.reference_members().values().next()?;
-        let support_reference_count = scope.reference_members().len() - 1;
+        let support_reference_count = scope.reference_members().len().checked_sub(1_usize)?;
         if support_reference_count == 0 {
             return None;
         }
@@ -549,7 +559,7 @@ fn exact_construction_operand_group(
     for (start, _) in records.frames(record_index) {
         let (class_tag, after_tag) =
             lp_ascii_filtered_view(bytes, start, 3..=3, u8::is_ascii_digit)?;
-        if after_tag != start + 7 {
+        if after_tag != start.checked_add(7_usize)? {
             continue;
         }
         let header = RecordFrame {
@@ -557,7 +567,13 @@ fn exact_construction_operand_group(
             class_tag: crate::design::decode::text::class_tag_from_view(class_tag).ok()?,
             byte_offset: u64::try_from(start).ok()?,
         };
-        match parse_construction_operand_group(bytes, scope, scope_reference_ordinal, &header) {
+        match parse_construction_operand_group_with_offsets(
+            bytes,
+            scope,
+            scope_reference_ordinal,
+            &header,
+            records,
+        ) {
             ConstructionOperandGroupParse::Complete(group) => {
                 if candidate.replace(*group).is_some() {
                     return None;
@@ -593,11 +609,6 @@ struct SurfaceBoundaryTail {
     ordinal_copy: usize,
     second_next_reference: usize,
     flag_prefix: Option<usize>,
-    variant: usize,
-    closing_flag: usize,
-    next_reference: usize,
-    zero_byte: usize,
-    scope_reference: usize,
 }
 
 const SURFACE_BOUNDARY_TAILS: [SurfaceBoundaryTail; 2] = [
@@ -613,11 +624,6 @@ const SURFACE_BOUNDARY_TAILS: [SurfaceBoundaryTail; 2] = [
         ordinal_copy: tail_88::ORDINAL_COPY,
         second_next_reference: tail_88::SECOND_NEXT_REFERENCE,
         flag_prefix: Some(tail_88::FLAG_PREFIX),
-        variant: tail_88::VARIANT,
-        closing_flag: tail_88::CLOSING_FLAG,
-        next_reference: tail_88::NEXT_REFERENCE,
-        zero_byte: tail_88::ZERO_BYTE,
-        scope_reference: tail_88::SCOPE_REFERENCE,
     },
     SurfaceBoundaryTail {
         len: tail_87::LEN,
@@ -631,11 +637,6 @@ const SURFACE_BOUNDARY_TAILS: [SurfaceBoundaryTail; 2] = [
         ordinal_copy: tail_87::ORDINAL_COPY,
         second_next_reference: tail_87::SECOND_NEXT_REFERENCE,
         flag_prefix: None,
-        variant: tail_87::VARIANT,
-        closing_flag: tail_87::CLOSING_FLAG,
-        next_reference: tail_87::NEXT_REFERENCE,
-        zero_byte: tail_87::ZERO_BYTE,
-        scope_reference: tail_87::SCOPE_REFERENCE,
     },
 ];
 
@@ -713,48 +714,66 @@ fn exact_surface_boundary_group(
     role: DesignOperandRole,
     scope_record_index: u32,
 ) -> Option<(u32, u64, cadmpeg_ir::scalar::PositiveReal, u64)> {
+    const _: () = assert!(
+        tail_88::SECOND_NEXT_REFERENCE + 11 == tail_88::FLAG_PREFIX
+            && tail_88::FLAG_PREFIX + 1 == tail_88::VARIANT
+            && tail_88::VARIANT + 1 == tail_88::CLOSING_FLAG
+            && tail_88::CLOSING_FLAG + 1 == tail_88::NEXT_REFERENCE
+            && tail_88::NEXT_REFERENCE + 11 == tail_88::ZERO_BYTE
+            && tail_88::ZERO_BYTE + 1 == tail_88::SCOPE_REFERENCE
+            && tail_87::SECOND_NEXT_REFERENCE + 11 == tail_87::VARIANT
+            && tail_87::VARIANT + 1 == tail_87::CLOSING_FLAG
+            && tail_87::CLOSING_FLAG + 1 == tail_87::NEXT_REFERENCE
+            && tail_87::NEXT_REFERENCE + 11 == tail_87::ZERO_BYTE
+            && tail_87::ZERO_BYTE + 1 == tail_87::SCOPE_REFERENCE
+    );
     let tail = start
         .checked_add(25)?
         .checked_add(member_record_indices.len().checked_mul(11)?)?;
     let layout = SURFACE_BOUNDARY_TAILS
         .iter()
         .find(|layout| tail.checked_add(layout.len) == Some(end))?;
+    let slice = |base: usize, from: usize, to: usize| {
+        bytes.get(base.checked_add(from)?..base.checked_add(to)?)
+    };
     let (class_tag, after_tag) = lp_ascii_filtered_view(bytes, start, 3..=3, u8::is_ascii_digit)?;
-    let flag = |at: usize| bytes.get(tail + at).is_some_and(|value| *value <= 1);
-    let ordinal = View::u32_le_at(bytes, tail + layout.ordinal)?;
-    let complete = after_tag == start + 7
+    let ordinal = View::u32_le_at(bytes, tail.checked_add(layout.ordinal)?)?;
+    let complete = after_tag == start.checked_add(7_usize)?
         && class_tag.len() == 3
         && class_tag.bytes().all(|byte| byte.is_ascii_digit())
-        && bytes.get(start + 11..start + 21)? == [0; 10]
-        && located_references_at(bytes, start + 21, false)?
+        && slice(start, 11, 21)? == [0; 10]
+        && located_references_at(bytes, start.checked_add(21_usize)?, false)?
             .0
             .iter()
             .map(|member| &member.value)
             .eq(member_record_indices)
-        && bytes.get(tail + layout.absent_optional_references..tail + layout.trailing_count)?
-            == [0; 2]
-        && View::u32_le_at(bytes, tail + layout.trailing_count)? == 1
-        && View::u64_le_at(bytes, tail + layout.role)? == role.raw()
-        && bytes.get(tail + layout.zero_run_10..tail + layout.ordinal)? == [0; 10]
+        && slice(
+            tail,
+            layout.absent_optional_references,
+            layout.trailing_count,
+        )? == [0; 2]
+        && View::u32_le_at(bytes, tail.checked_add(layout.trailing_count)?)? == 1
+        && View::u64_le_at(bytes, tail.checked_add(layout.role)?)? == role.raw()
+        && slice(tail, layout.zero_run_10, layout.ordinal)? == [0; 10]
         && ordinal != 0
-        && View::u32_le_at(bytes, tail + layout.ordinal_copy)? == ordinal
-        && marked_record_reference(bytes, tail + layout.second_next_reference)
-            == record_index.checked_add(2)
-        && layout
-            .flag_prefix
-            .is_none_or(|at| bytes.get(tail + at) == Some(&1))
-        && flag(layout.variant)
-        && flag(layout.closing_flag)
-        && marked_record_reference(bytes, tail + layout.next_reference)
-            == record_index.checked_add(1)
-        && bytes.get(tail + layout.zero_byte) == Some(&0)
-        && marked_record_reference(bytes, tail + layout.scope_reference)
-            == Some(scope_record_index);
+        && View::u32_le_at(bytes, tail.checked_add(layout.ordinal_copy)?)? == ordinal
+        && crate::design::decode::operands::tail_marker::exact_selection_close(
+            bytes,
+            tail.checked_add(layout.second_next_reference)?,
+            record_index,
+            scope_record_index,
+            Some(end),
+        )
+        .is_some_and(|close| match (layout.flag_prefix, close.separator) {
+            (Some(_), [1, a, b]) => *a <= 1 && *b <= 1,
+            (None, [a, b]) => *a <= 1 && *b <= 1,
+            _ => false,
+        });
     if !complete {
         return None;
     }
-    let trailing_reference = tail + layout.trailing_reference;
-    let tolerance = tail + layout.tolerance;
+    let trailing_reference = tail.checked_add(layout.trailing_reference)?;
+    let tolerance = tail.checked_add(layout.tolerance)?;
     Some((
         marked_record_reference(bytes, trailing_reference)?,
         u64::try_from(trailing_reference).ok()?,
@@ -772,8 +791,8 @@ pub(super) fn exact_surface_stitch_operation(
     if references.len() < 4 || !references.len().is_multiple_of(2) {
         return None;
     }
-    let tolerance_record_index = references[references.len() - 2];
-    let settings_record_index = references[references.len() - 1];
+    let tolerance_record_index = *references.get(references.len().checked_sub(2_usize)?)?;
+    let settings_record_index = *references.last()?;
     let scalar = exact_fixed_scalar(bytes, records, tolerance_record_index)?;
     if scalar.owner_record_index != Some(scope_record_index) || scalar.ordinal != 0 {
         return None;

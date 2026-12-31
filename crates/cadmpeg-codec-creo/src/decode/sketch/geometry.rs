@@ -1,32 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Section geometry conversion from live and saved section entities.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::axis::SectionAxis;
 use crate::vecmath::points_agree_within;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::decode::section::{SectionGeometry, SectionUse};
+use crate::decode::section::{distinct_section_endpoints, SectionGeometry, SectionUse};
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::sketch::EllipseAxes;
 use cadmpeg_ir::design::regions::chains::{chains, Chain};
-use cadmpeg_ir::math::planar::ccw_range;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::numeric::planar::ccw_range;
+use cadmpeg_ir::scalar::{Angle, FinitePoint2, FiniteVector, Length, PositiveLength};
 
 use super::super::sketch_ids::sketch_entity_id;
 use super::radii::trim_segment_id;
 use super::skamp::section_line_entity_fixed_coordinate;
 use crate::decode::sketch_transfer::identity::{
-    saved_section_internal_id_is_unique, saved_section_ordinary_geometry_allowed,
-    semantic_saved_section_entities,
+    saved_section_entities, saved_section_internal_id_is_unique,
+    saved_section_ordinary_geometry_allowed,
 };
 use crate::decode::sketch_transfer::loci::section_saved_entity;
 use crate::decode::sketch_transfer::profiles::chain_uses;
 
 const EPS_POINT_NONZERO: f64 = 1.0e-12;
+const EPS_ARC_PARAMETER_ANGLE: f64 = 1.0e-6;
 const EPS_RADIUS_AGREEMENT: f64 = 1.0e-9;
 const EPS_DENOMINATOR_NONZERO: f64 = 1.0e-12;
 const EPS_SECTION_FRAME_ORTHONORMAL: f64 = 1.0e-9;
@@ -41,31 +42,16 @@ pub(in crate::decode) fn section_line_geometry(
     let crate::feature::definitions::FeatureSegmentKind::Line([start, end]) = segment.kind else {
         return None;
     };
-    let start = points.get(&start)?;
-    let end = points.get(&end)?;
-    let scale = start
-        .iter()
-        .chain(end)
-        .map(|value| value.abs())
-        .fold(1.0, f64::max);
-    (((end[0] - start[0]) / scale).hypot((end[1] - start[1]) / scale) > EPS_POINT_NONZERO)
-        .then_some(())?;
-    SectionGeometry::line(
-        cadmpeg_ir::math::Point2::new(start[0], start[1]),
-        cadmpeg_ir::math::Point2::new(end[0], end[1]),
-    )
-    .ok()
+    let (start, end) = (*points.get(&start)?, *points.get(&end)?);
+    SectionGeometry::line(Point2::new(start[0], start[1]), Point2::new(end[0], end[1])).ok()
 }
 
-pub(in crate::decode) fn section_point_geometry(
+pub(in crate::decode) fn section_point_id_geometry(
     points: &BTreeMap<u32, [f64; 2]>,
-    segment: &crate::feature::definitions::FeatureSegment,
+    point: u32,
 ) -> Option<SectionGeometry> {
-    let crate::feature::definitions::FeatureSegmentKind::Point(point) = segment.kind else {
-        return None;
-    };
     let position = points.get(&point)?;
-    SectionGeometry::point(cadmpeg_ir::math::Point2::new(position[0], position[1])).ok()
+    SectionGeometry::point(Point2::new(position[0], position[1])).ok()
 }
 
 pub(in crate::decode) fn section_arc_geometry(
@@ -95,14 +81,6 @@ pub(in crate::decode) fn section_circle_geometry(
     SectionGeometry::circle(Point2::new(center[0], center[1]), Length::new(radius)?).ok()
 }
 
-pub(in crate::decode) fn section_point_row_geometry(
-    points: &BTreeMap<u32, [f64; 2]>,
-    segment: &crate::feature::definitions::FeaturePointSegment,
-) -> Option<SectionGeometry> {
-    let point = points.get(&segment.point_id)?;
-    SectionGeometry::point(Point2::new(point[0], point[1])).ok()
-}
-
 pub(in crate::decode) fn section_centered_line_geometry(
     points: &BTreeMap<u32, [f64; 2]>,
     segment: &crate::feature::definitions::FeatureCenteredLineSegment,
@@ -130,20 +108,21 @@ pub(in crate::decode) fn section_reference_line_geometry(
     let [Some(start_id), Some(end_id)] = segment.point_ids else {
         return None;
     };
-    let start = points.get(&start_id)?;
-    let end = points.get(&end_id)?;
-    let scale = start
-        .iter()
-        .chain(end)
-        .map(|value| value.abs())
-        .fold(1.0, f64::max);
-    let direction = [end[0] - start[0], end[1] - start[1]];
-    (direction[0].hypot(direction[1]) > EPS_POINT_NONZERO * scale).then_some(())?;
-    SectionGeometry::reference_line(
-        Point2::new(start[0], start[1]),
-        Point2::new(direction[0], direction[1]),
-    )
-    .ok()
+    let (start, end) = (*points.get(&start_id)?, *points.get(&end_id)?);
+    let (start, end) =
+        distinct_section_endpoints(Point2::new(start[0], start[1]), Point2::new(end[0], end[1]))?;
+    SectionGeometry::reference_line(start, Point2::new(end.u - start.u, end.v - start.v)).ok()
+}
+
+pub(in crate::decode) fn section_axis_aligned_reference_line(
+    axis: SectionAxis,
+    value: f64,
+) -> Option<SectionGeometry> {
+    let (origin, direction) = match axis {
+        SectionAxis::U => (Point2::new(value, 0.0), Point2::new(0.0, 1.0)),
+        SectionAxis::V => (Point2::new(0.0, value), Point2::new(1.0, 0.0)),
+    };
+    SectionGeometry::reference_line(origin, direction).ok()
 }
 
 pub(in crate::decode) fn resolved_section_reference_line_geometry(
@@ -167,15 +146,7 @@ pub(in crate::decode) fn resolved_section_reference_line_geometry(
         };
         let scale = first.abs().max(second.abs()).max(1.0);
         ((first - second).abs() <= EPS_PARAMETER_AGREEMENT * scale)
-            .then(|| {
-                if fixed_coordinate == SectionAxis::U {
-                    SectionGeometry::reference_line(Point2::new(first, 0.0), Point2::new(0.0, 1.0))
-                        .ok()
-                } else {
-                    SectionGeometry::reference_line(Point2::new(0.0, first), Point2::new(1.0, 0.0))
-                        .ok()
-                }
-            })
+            .then(|| section_axis_aligned_reference_line(fixed_coordinate, first))
             .flatten()
     })()
 }
@@ -186,7 +157,12 @@ pub(in crate::decode) fn section_segment_geometry(
 ) -> Option<SectionGeometry> {
     section_line_geometry(points, segment)
         .or_else(|| section_arc_geometry(points, segment))
-        .or_else(|| section_point_geometry(points, segment))
+        .or_else(|| {
+            let crate::feature::definitions::FeatureSegmentKind::Point(point) = segment.kind else {
+                return None;
+            };
+            section_point_id_geometry(points, point)
+        })
 }
 
 pub(in crate::decode) fn saved_section_line_geometry(
@@ -200,9 +176,16 @@ pub(in crate::decode) fn saved_section_line_geometry(
     .then_some(())?;
     saved_section_ordinary_geometry_allowed(definition, segment).then_some(())?;
     let order_table = definition.order_table.as_ref()?;
+    let ordered = |external_id: u32| {
+        order_table
+            .rows
+            .iter()
+            .any(|row| row.external_id == external_id)
+    };
     let internal_id = order_table
         .internal_id(segment.external_id)
         .or_else(|| {
+            (!ordered(segment.external_id)).then_some(())?;
             let segment_table = definition.segments.as_ref()?;
             segment_table.is_complete().then_some(())?;
             let position = segment_table
@@ -218,11 +201,11 @@ pub(in crate::decode) fn saved_section_line_geometry(
             let next = segment_table
                 .rows
                 .ordinary()
-                .skip(position + 1)
+                .skip(position.checked_add(1_usize)?)
                 .find_map(|candidate| order_table.internal_id(candidate.external_id))?;
             let internal_id = previous.checked_add(1)?;
             (next == internal_id.checked_add(1)?
-                && semantic_saved_section_entities(definition).any(|entity| {
+                && saved_section_entities(definition).any(|entity| {
                     matches!(entity, crate::feature::definitions::FeatureSavedEntity::Line(line) if line.entity_id == internal_id)
                 }))
             .then_some(internal_id)
@@ -234,15 +217,15 @@ pub(in crate::decode) fn saved_section_line_geometry(
                 .then_some(())?;
             let segment_table = definition.segments.as_ref()?;
             segment_table.is_complete().then_some(())?;
-            let external_id = crate::uniqueness::exactly_one(segment_table.rows.ordinary()
+            let external_id = cadmpeg_core::decode::exactly_one(segment_table.rows.ordinary()
                 .filter(|candidate| {
                     matches!(candidate.kind, crate::feature::definitions::FeatureSegmentKind::Line(_))
                         && trimmed.rows.iter().filter_map(|row| trim_segment_id(definition, row))
                             .any(|id| id == candidate.external_id)
-                        && !order_table.rows.iter().any(|row| row.external_id == candidate.external_id)
+                        && !ordered(candidate.external_id)
                 })
                 .map(|candidate| candidate.external_id))?;
-            let internal_id = crate::uniqueness::exactly_one(semantic_saved_section_entities(definition)
+            let internal_id = cadmpeg_core::decode::exactly_one(saved_section_entities(definition)
                 .filter_map(|entity| match entity {
                     crate::feature::definitions::FeatureSavedEntity::Line(line)
                         if !order_table.rows.iter().any(|row| row.internal_id == line.entity_id) =>
@@ -255,7 +238,7 @@ pub(in crate::decode) fn saved_section_line_geometry(
         });
     let internal_id = internal_id?;
     saved_section_internal_id_is_unique(definition, internal_id).then_some(())?;
-    let line = semantic_saved_section_entities(definition).find_map(|entity| match entity {
+    let line = saved_section_entities(definition).find_map(|entity| match entity {
         crate::feature::definitions::FeatureSavedEntity::Line(line)
             if line.entity_id == internal_id =>
         {
@@ -288,7 +271,7 @@ pub(super) fn saved_section_arc_record<'a>(
         .as_ref()?
         .internal_id(segment.external_id)?;
     saved_section_internal_id_is_unique(definition, internal_id).then_some(())?;
-    semantic_saved_section_entities(definition).find_map(|entity| match entity {
+    saved_section_entities(definition).find_map(|entity| match entity {
         crate::feature::definitions::FeatureSavedEntity::Arc(arc)
             if arc.entity_id == internal_id =>
         {
@@ -324,15 +307,61 @@ impl SectionArcCarrier {
             && (distance - radius).abs() <= EPS_RADIUS_AGREEMENT * radius.max(distance)
     }
 
+    /// The carrier whose ends lie on the circle. A stored radius is the circle;
+    /// without one, the first end supplies it. `None` where an end is off the circle.
+    pub(in crate::decode) fn from_endpoints(
+        center: [f64; 2],
+        first: [f64; 2],
+        second: [f64; 2],
+        stored_radius: Option<f64>,
+    ) -> Option<Self> {
+        let first_radius = (first[0] - center[0]).hypot(first[1] - center[1]);
+        let radius = stored_radius.unwrap_or(first_radius);
+        if !(radius.is_finite() && radius > EPS_POINT_NONZERO) {
+            return None;
+        }
+        if stored_radius.is_some() {
+            let second_radius = (second[0] - center[0]).hypot(second[1] - center[1]);
+            if !first_radius.is_finite()
+                || !second_radius.is_finite()
+                || (first_radius - second_radius).abs()
+                    > EPS_RADIUS_AGREEMENT * first_radius.max(second_radius)
+            {
+                return None;
+            }
+        }
+        let carrier = Self::new(center, radius)?;
+        (carrier.holds(first) && carrier.holds(second)).then_some(carrier)
+    }
+
+    fn arc_angles(self, first: [f64; 2], second: [f64; 2]) -> Option<[Angle; 2]> {
+        ccw_range(
+            self.center.get(),
+            Point2::new(first[0], first[1]),
+            Point2::new(second[0], second[1]),
+        )
+    }
+
+    /// The point halfway along the counterclockwise arc from `first` to `second`.
+    pub(in crate::decode) fn midpoint(
+        self,
+        first: [f64; 2],
+        second: [f64; 2],
+    ) -> Option<FiniteVector<2>> {
+        let [start, end] = self.arc_angles(first, second)?;
+        let angle = f64::midpoint(start.get(), end.get());
+        let (center, radius) = self.raw();
+        FiniteVector::new([
+            center[0] + radius * angle.cos(),
+            center[1] + radius * angle.sin(),
+        ])
+    }
+
     /// The arc with the ends `first` and `second`, which runs counterclockwise
-    /// from the second to the first. `None` where an end is off the circle.
+    /// from the first to the second. `None` where an end is off the circle.
     pub(super) fn arc(self, first: [f64; 2], second: [f64; 2]) -> Option<SectionGeometry> {
         (self.holds(first) && self.holds(second)).then_some(())?;
-        let [start_angle, end_angle] = ccw_range(
-            self.center.get(),
-            Point2::new(second[0], second[1]),
-            Point2::new(first[0], first[1]),
-        )?;
+        let [start_angle, end_angle] = self.arc_angles(first, second)?;
         Some(SectionGeometry::Arc {
             center: self.center,
             radius: self.radius,
@@ -346,10 +375,30 @@ pub(in crate::decode) fn saved_section_arc_carrier(
     definition: &crate::feature::definitions::FeatureDefinition,
     segment: &crate::feature::definitions::FeatureSegment,
 ) -> Option<SectionArcCarrier> {
-    saved_arc_carrier(saved_section_arc_record(definition, segment)?)
+    let arc = saved_section_arc_record(definition, segment)?;
+    let carrier = saved_arc_carrier(arc)?;
+    saved_arc_parameters_agree(arc, carrier).then_some(carrier)
 }
 
-fn saved_arc_carrier(
+fn saved_arc_parameters_agree(
+    arc: &crate::feature::definitions::FeatureSavedArc,
+    carrier: SectionArcCarrier,
+) -> bool {
+    let (center, _) = carrier.raw();
+    arc.parameters
+        .into_iter()
+        .zip(arc.endpoints)
+        .all(|(parameter, endpoint)| {
+            let (Some(parameter), [Some(u), Some(v), _]) = (parameter, endpoint) else {
+                return true;
+            };
+            let angle = (v - center[1]).atan2(u - center[0]);
+            let turn = f64::rem_euclid(parameter - angle, std::f64::consts::TAU);
+            turn.min(std::f64::consts::TAU - turn) <= EPS_ARC_PARAMETER_ANGLE
+        })
+}
+
+pub(in crate::decode) fn saved_arc_carrier(
     arc: &crate::feature::definitions::FeatureSavedArc,
 ) -> Option<SectionArcCarrier> {
     let [center_u, center_v, _] = arc.center;
@@ -393,31 +442,24 @@ fn saved_arc_carrier(
         }
         [None, None] => return None,
     };
-    let first_radius = (first_u - center_u).hypot(first_v - center_v);
-    let second_radius = (second_u - center_u).hypot(second_v - center_v);
-    let radial_scale = first_radius.max(second_radius);
-    if !first_radius.is_finite()
-        || !second_radius.is_finite()
-        || first_radius <= EPS_POINT_NONZERO
-        || (first_radius - second_radius).abs() > EPS_RADIUS_AGREEMENT * radial_scale
-        || arc.radius.is_some_and(|stored| {
-            (stored - first_radius).abs() > EPS_RADIUS_AGREEMENT * stored.max(first_radius)
-        })
-    {
-        return None;
-    }
-    let radius = arc.radius.unwrap_or(first_radius);
-    SectionArcCarrier::new([center_u, center_v], radius)
+    SectionArcCarrier::from_endpoints(
+        [center_u, center_v],
+        [first_u, first_v],
+        [second_u, second_v],
+        arc.radius,
+    )
 }
 
-fn saved_arc_geometry(
+pub(in crate::decode) fn saved_arc_geometry(
     arc: &crate::feature::definitions::FeatureSavedArc,
 ) -> Option<SectionGeometry> {
     let [[Some(first_u), Some(first_v), _], [Some(second_u), Some(second_v), _]] = arc.endpoints
     else {
         return None;
     };
-    saved_arc_carrier(arc)?.arc([first_u, first_v], [second_u, second_v])
+    let carrier = saved_arc_carrier(arc)?;
+    saved_arc_parameters_agree(arc, carrier).then_some(())?;
+    carrier.arc([first_u, first_v], [second_u, second_v])
 }
 
 pub(in crate::decode) fn saved_section_arc(
@@ -475,6 +517,28 @@ pub(in crate::decode) fn saved_section_circle_values(
     Some(([center.u, center.v], radius.get()))
 }
 
+pub(in crate::decode) fn definition_saved_geometry(
+    definition: &crate::feature::definitions::FeatureDefinition,
+    entity: &crate::feature::definitions::FeatureSavedEntity,
+) -> Option<(u32, SectionGeometry, usize)> {
+    if let crate::feature::definitions::FeatureSavedEntity::Arc(arc) = entity {
+        let segment = definition
+            .order_table
+            .as_ref()
+            .and_then(|order| order.external_id(arc.entity_id))
+            .and_then(|external_id| definition.segments.as_ref()?.unique_segment(external_id));
+        if segment.is_some_and(|segment| {
+            matches!(
+                segment.kind,
+                crate::feature::definitions::FeatureSegmentKind::Arc(_)
+            ) && segment.arc_orientation != Some(0)
+        }) {
+            return None;
+        }
+    }
+    saved_section_entity_geometry(entity)
+}
+
 pub(in crate::decode) fn saved_section_entity_geometry(
     entity: &crate::feature::definitions::FeatureSavedEntity,
 ) -> Option<(u32, SectionGeometry, usize)> {
@@ -514,6 +578,7 @@ pub(in crate::decode) fn saved_section_entity_geometry(
             else {
                 return None;
             };
+            let [.., [origin_x, origin_y, _]] = crate::vecmath::local_system_lanes(frame.get());
             let first_axis = [frame[0], frame[1]];
             let second_axis = [frame[3], frame[4]];
             let first_length = first_axis[0].hypot(first_axis[1]);
@@ -577,7 +642,7 @@ pub(in crate::decode) fn saved_section_entity_geometry(
             Some((
                 conic.entity_id,
                 SectionGeometry::ellipse(
-                    Point2::new(frame[9], frame[10]),
+                    Point2::new(origin_x, origin_y),
                     Angle::new(axes.angle)?,
                     [Length::new(axes.radii[0])?, Length::new(axes.radii[1])?],
                     match axes.range {
@@ -637,19 +702,23 @@ pub(in crate::decode) fn saved_section_missing_line_geometry(
     {
         trimmed_external_ids.insert(id);
     }
-    let missing = crate::uniqueness::exactly_one(segments.rows.ordinary().filter(|candidate| {
-        matches!(
-            candidate.kind,
-            crate::feature::definitions::FeatureSegmentKind::Line(_)
-        ) && order.internal_id(candidate.external_id).is_none()
-            && trimmed_external_ids.contains(&candidate.external_id)
-    }))?;
+    let missing =
+        cadmpeg_core::decode::exactly_one(segments.rows.ordinary().filter(|candidate| {
+            matches!(
+                candidate.kind,
+                crate::feature::definitions::FeatureSegmentKind::Line(_)
+            ) && !order
+                .rows
+                .iter()
+                .any(|row| row.external_id == candidate.external_id)
+                && trimmed_external_ids.contains(&candidate.external_id)
+        }))?;
     let fixed_coordinate = missing
         .vertical_horizontal
         .and_then(SectionAxis::from_selector)?;
 
     let mut geometries = Vec::new();
-    for entity in semantic_saved_section_entities(definition) {
+    for entity in saved_section_entities(definition) {
         let Some(geometry) = saved_section_entity_geometry(entity) else {
             continue;
         };
@@ -679,11 +748,11 @@ pub(in crate::decode) fn saved_section_missing_line_geometry(
             endpoints.extend(pair);
         }
     }
-    if endpoints.len() != geometries.len() * 2 {
+    if geometries.len().checked_mul(2_usize) != Some(endpoints.len()) {
         return None;
     }
     let mut open = [None, None];
-    let mut open_count = 0;
+    let mut open_count = 0_usize;
     let ends = saved_end_grid(&endpoints);
     for (index, endpoint) in endpoints.iter().enumerate() {
         let mate_count = coincident_ends(&ends, index)
@@ -696,8 +765,8 @@ pub(in crate::decode) fn saved_section_missing_line_geometry(
             if open_count == 2 {
                 return None;
             }
-            open[open_count] = Some(*endpoint);
-            open_count += 1;
+            *open.get_mut(open_count)? = Some(*endpoint);
+            open_count = open_count.checked_add(1_usize)?;
         }
     }
     let [Some(start), Some(end)] = open else {
@@ -762,9 +831,16 @@ pub(in crate::decode) fn saved_profile_chains(
     let ends = rows.iter().flat_map(|(_, ends)| *ends).collect::<Vec<_>>();
     let ends = saved_end_grid(&ends);
     let joint = |end: usize| coincident_ends(&ends, end).min().unwrap_or(end);
-    let joints = (0..rows.len())
-        .map(|row| [joint(2 * row), joint(2 * row + 1)])
-        .collect::<Vec<_>>();
+    let mut joints = Vec::with_capacity(rows.len());
+    for row in 0..rows.len() {
+        let Some(first) = row.checked_mul(2_usize) else {
+            return Vec::new();
+        };
+        let Some(second) = first.checked_add(1_usize) else {
+            return Vec::new();
+        };
+        joints.push([joint(first), joint(second)]);
+    }
     let loops = chains(&joints).into_iter().filter_map(|chain| {
         let Chain::Closed(links) = chain else {
             return None;

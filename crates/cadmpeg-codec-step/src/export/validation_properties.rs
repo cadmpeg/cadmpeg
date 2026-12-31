@@ -7,7 +7,7 @@
 use cadmpeg_ir::declared_measures::{
     DeclaredMeasure, DeclaredQuantity, DeclaredTarget, MeasureBasis,
 };
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use super::Builder;
 use crate::loss::{measure_not_written, StepLossCode};
@@ -34,6 +34,39 @@ fn held_items(items: Vec<(Ref, Ref)>) -> Vec<(Ref, Vec<Ref>)> {
     held
 }
 
+#[derive(Default, Clone, Debug)]
+pub(super) struct EmittedPmiCounts {
+    pub(super) annotations: usize,
+    pub(super) locations: usize,
+    pub(super) sizes: usize,
+    pub(super) tolerances: usize,
+    pub(super) composites: usize,
+    /// Distinct datums established by datum features only (excluding datums
+    /// established solely by datum targets).
+    pub(super) datums: usize,
+    pub(super) datum_targets: usize,
+}
+
+impl EmittedPmiCounts {
+    fn items(&self) -> Vec<(&'static str, usize)> {
+        let mut out = Vec::new();
+        for (name, count) in [
+            ("number of annotations", self.annotations),
+            ("number of dimensional locations", self.locations),
+            ("number of dimensional sizes", self.sizes),
+            ("number of geometric tolerances", self.tolerances),
+            ("number of composite tolerances", self.composites),
+            ("number of datums", self.datums),
+            ("number of datum targets", self.datum_targets),
+        ] {
+            if count > 0 {
+                out.push((name, count));
+            }
+        }
+        out
+    }
+}
+
 impl Builder<'_> {
     pub(super) fn emit_child_count(&mut self, shape: Ref, context: Ref, count: usize) {
         if self.schema == StepSchema::Ap203Edition1 {
@@ -49,6 +82,60 @@ impl Builder<'_> {
         let property = self.emitter.emit(
             "PROPERTY_DEFINITION",
             &format!("'geometric validation property','',{shape}"),
+        );
+        self.emitter.emit(
+            "PROPERTY_DEFINITION_REPRESENTATION",
+            &format!("{property},{representation}"),
+        );
+    }
+
+    pub(super) fn emit_pmi_counts(&mut self, shape: Ref, context: Ref, counts: &EmittedPmiCounts) {
+        if self.schema == StepSchema::Ap203Edition1 || !self.schema.supports_semantic_pmi() {
+            return;
+        }
+        let entries = counts.items();
+        if entries.is_empty() {
+            return;
+        }
+        let mut items = Vec::with_capacity(entries.len());
+        for (name, count) in entries {
+            items.push(
+                self.emitter
+                    .emit("INTEGER_REPRESENTATION_ITEM", &format!("'{name}',{count}")),
+            );
+        }
+        let list = items
+            .into_iter()
+            .map(|r| format!("{r}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let representation = self
+            .emitter
+            .emit("REPRESENTATION", &format!("'',({list}),{context}"));
+        let property = self.emitter.emit(
+            "PROPERTY_DEFINITION",
+            &format!("'pmi validation property','',{shape}"),
+        );
+        self.emitter.emit(
+            "PROPERTY_DEFINITION_REPRESENTATION",
+            &format!("{property},{representation}"),
+        );
+    }
+
+    pub(super) fn emit_view_count(&mut self, shape: Ref, context: Ref, count: usize) {
+        if self.schema == StepSchema::Ap203Edition1 || count == 0 {
+            return;
+        }
+        let item = self.emitter.emit(
+            "INTEGER_REPRESENTATION_ITEM",
+            &format!("'number of views',{count}"),
+        );
+        let representation = self
+            .emitter
+            .emit("REPRESENTATION", &format!("'',({item}),{context}"));
+        let property = self.emitter.emit(
+            "PROPERTY_DEFINITION",
+            &format!("'pmi validation property','',{shape}"),
         );
         self.emitter.emit(
             "PROPERTY_DEFINITION_REPRESENTATION",
@@ -87,6 +174,11 @@ impl Builder<'_> {
         if self.schema == StepSchema::Ap203Edition1 {
             return Err("AP203 edition 1 has no geometric validation property");
         }
+        if measure.quantity.is_count() {
+            return Err(
+                "control counts are computed from emitted records, not copied from the source",
+            );
+        }
         if measure.basis != Some(MeasureBasis::Validation) {
             return Err("its basis is not a validation value");
         }
@@ -112,7 +204,7 @@ impl Builder<'_> {
                 aspect
             }
         };
-        let item = self.emit_measure_item(&measure.quantity);
+        let item = self.emit_measure_item(&measure.quantity)?;
         let representation = self
             .emitter
             .emit("REPRESENTATION", &format!("'',({item}),{context}"));
@@ -206,12 +298,15 @@ impl Builder<'_> {
                 }
                 Ok(Validated::Aspect { shape, items })
             }
+            DeclaredTarget::Occurrence { .. } => Err(
+                "per-occurrence validation properties have no geometric validation property target",
+            ),
             DeclaredTarget::State(_) => Err("its target is a state of the design"),
             DeclaredTarget::Unresolved => Err("its target does not resolve to bodies"),
         }
     }
 
-    fn emit_measure_item(&mut self, quantity: &DeclaredQuantity) -> Ref {
+    fn emit_measure_item(&mut self, quantity: &DeclaredQuantity) -> Result<Ref, &'static str> {
         let area = |builder: &mut Self, name: &str, value: f64| {
             let unit = builder.emit_power_unit(2);
             builder.emitter.emit(
@@ -219,7 +314,7 @@ impl Builder<'_> {
                 &format!("'{name}',AREA_MEASURE({}),{unit}", Emitter::real(value)),
             )
         };
-        match quantity {
+        Ok(match quantity {
             DeclaredQuantity::Volume { value } => {
                 let unit = self.emit_power_unit(3);
                 self.emitter.emit(
@@ -245,19 +340,17 @@ impl Builder<'_> {
             DeclaredQuantity::SheetCentroid { value } => {
                 self.validation_point("surface centre point", value)
             }
-        }
+            DeclaredQuantity::Count { .. } => {
+                return Err(
+                    "control counts are computed from emitted records, not copied from the source",
+                );
+            }
+        })
     }
 
     fn validation_point(&mut self, name: &str, point: &FinitePoint3) -> Ref {
         let point = point.get();
-        self.emitter.emit(
-            "CARTESIAN_POINT",
-            &format!(
-                "'{name}',({},{},{})",
-                Emitter::real(point.x),
-                Emitter::real(point.y),
-                Emitter::real(point.z)
-            ),
-        )
+        self.emitter
+            .named_coordinates("CARTESIAN_POINT", name, [point.x, point.y, point.z])
     }
 }

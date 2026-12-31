@@ -81,7 +81,7 @@ fn numerical_audit_trim_domain_check_ignores_surface_knot_units() {
                 metadata: PcurveMetadata::general(
                     None,
                     Some(
-                        cadmpeg_ir::units::FiniteVector::new([0., 1.])
+                        cadmpeg_ir::scalar::FiniteVector::new([0., 1.])
                             .expect("finite fixture range"),
                     ),
                     Some(

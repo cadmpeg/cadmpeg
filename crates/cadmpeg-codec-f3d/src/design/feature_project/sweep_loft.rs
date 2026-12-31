@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sweep and loft projection.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::design::sketches::{
     SpatialSketchEntityUse, SpatialSketchGeometry, SpatialSketchProfile,
@@ -46,7 +47,9 @@ pub(crate) fn loft_groups<'a>(
                      missing: &'static str,
                      other_role: &'static str|
      -> Result<Option<&'a DesignConstructionOperandGroup>, &'static str> {
-        entries += 1;
+        entries = entries
+            .checked_add(1_usize)
+            .ok_or("loft group entry count overflow")?;
         named.insert(record_index);
         if unclosed.contains(&record_index) {
             return Ok(None);
@@ -67,7 +70,7 @@ pub(crate) fn loft_groups<'a>(
     let mut sections = Vec::new();
     for record in &construction.section_records {
         sections.extend(group(
-            record.checked_add(1).ok_or(no_section)?,
+            record.checked_add(1_u32).ok_or(no_section)?,
             &LOFT_SECTION_ROLES,
             no_section,
             "a section group has a role outside the section roles",
@@ -143,42 +146,16 @@ fn spatial_curve_point(
     geometry: &SpatialSketchGeometry,
     at: f64,
 ) -> Result<Option<Point3>, CodecError> {
+    if let Some(point) = geometry.conic_point(at) {
+        return Ok(Some(point));
+    }
     match geometry {
-        SpatialSketchGeometry::Arc {
-            center,
-            normal,
-            reference_direction,
-            radius,
-            ..
-        } => {
-            let reference_direction = reference_direction.as_raw();
-            let transverse = normal.as_raw().cross(*reference_direction);
-            Ok(Some(center.translated(
-                reference_direction.scale(at.cos()) + transverse.scale(at.sin()),
-                radius.get(),
-            )))
-        }
-        SpatialSketchGeometry::Ellipse {
-            center,
-            normal,
-            reference_direction,
-            radii,
-            ..
-        } => {
-            let major = *reference_direction.as_raw();
-            let minor = normal.as_raw().cross(major);
-            Ok(Some(center.translated(
-                major.scale(radii.major().get() * at.cos())
-                    + minor.scale(radii.minor().get() * at.sin()),
-                1.0,
-            )))
-        }
         SpatialSketchGeometry::Nurbs { curve } => Ok(cadmpeg_ir::eval::finite_or_refusal(
             cadmpeg_ir::eval::decode::outer_refusal(
                 cadmpeg_ir::eval::decode::nurbs_curve_point_at(ctx, curve, at),
             )?,
         )?
-        .map(cadmpeg_ir::units::FinitePoint3::get)),
+        .map(cadmpeg_ir::scalar::FinitePoint3::get)),
         _ => Ok(None),
     }
 }
@@ -275,20 +252,47 @@ pub(in crate::design) fn closed_spatial_sketch_profiles(
         for pair in points[1..].windows(2) {
             let a = pair[0].vector_from(origin);
             let b = pair[1].vector_from(origin);
-            normal = normal + a.cross(b);
+            let cross = a.cross(b);
+            normal = Vector3::new(normal.x + cross.x, normal.y + cross.y, normal.z + cross.z);
         }
         let normal_length = normal.norm();
+        let max_distance = points[1..]
+            .iter()
+            .map(|point| point.vector_from(origin).norm())
+            .fold(0.0_f64, f64::max);
         let u = edges[uses[0].curve].1[1].vector_from(origin);
         let u_length = u.norm();
-        if normal_length <= tolerance || u_length <= tolerance {
+        if max_distance <= tolerance
+            || normal_length <= tolerance * max_distance
+            || u_length <= tolerance
+        {
             continue;
         }
         normal = normal.scale(1.0 / normal_length);
         let u_axis = u.scale(1.0 / u_length);
-        if points
-            .iter()
-            .any(|point| point.vector_from(origin).dot(normal).abs() > tolerance)
-        {
+        let on_plane = |point: Point3| point.vector_from(origin).dot(normal).abs() <= tolerance;
+        let curve_planar = uses.iter().all(|link| match &edges[link.curve].0.geometry {
+            SpatialSketchGeometry::Line { .. } => true,
+            SpatialSketchGeometry::Circle {
+                center, normal: n, ..
+            }
+            | SpatialSketchGeometry::Arc {
+                center, normal: n, ..
+            }
+            | SpatialSketchGeometry::Ellipse {
+                center, normal: n, ..
+            } => {
+                on_plane(center.get())
+                    && n.as_raw().cross(normal).norm()
+                        <= crate::design::curve_offset::EPS_PARALLEL_LINE
+            }
+            SpatialSketchGeometry::Nurbs { curve } => curve
+                .control_points()
+                .into_iter()
+                .all(|pole| on_plane(pole.get())),
+            _ => false,
+        });
+        if !curve_planar || points.iter().copied().any(|point| !on_plane(point)) {
             continue;
         }
         let boundary = uses

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Lazy, budgeted Microsoft Compound File Binary (CFB) snapshots.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 pub mod ledger;
 
@@ -222,11 +223,24 @@ impl AllocationSectors {
     }
 }
 
+fn div_ceil(value: usize, divisor: usize) -> Option<usize> {
+    if divisor == 0 {
+        return None;
+    }
+    if value == 0 {
+        return Some(0);
+    }
+    value
+        .checked_sub(1)
+        .and_then(|v| v.checked_div(divisor))
+        .and_then(|q| q.checked_add(1))
+}
+
 fn difat_end(header: &Header, final_link: u32, fat_ids: usize) -> Option<DifatEnd> {
     if header.difat_count == 0 {
         return (header.difat_start == END_OF_CHAIN).then_some(DifatEnd::Canonical);
     }
-    let entries = header.version.sector_size() / 4 - 1;
+    let entries = (header.version.sector_size() / 4).checked_sub(1)?;
     match final_link {
         END_OF_CHAIN => Some(DifatEnd::Canonical),
         FREE_SECTOR
@@ -234,7 +248,7 @@ fn difat_end(header: &Header, final_link: u32, fat_ids: usize) -> Option<DifatEn
                 && header
                     .fat_count
                     .checked_sub(109)
-                    .map(|rest| rest.div_ceil(entries))
+                    .and_then(|rest| div_ceil(rest, entries))
                     == Some(header.difat_count) =>
         {
             Some(DifatEnd::FreeSector)
@@ -325,8 +339,8 @@ struct SectorChain {
 }
 
 impl SectorChain {
-    fn len(&self) -> usize {
-        1 + self.rest.len()
+    fn len(&self) -> Option<usize> {
+        1_usize.checked_add(self.rest.len())
     }
 
     fn iter(&self) -> impl Iterator<Item = &u32> + Clone {
@@ -497,12 +511,6 @@ enum DirectoryKind {
     Root,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum DirectoryColor {
-    Red,
-    Black,
-}
-
 #[derive(Debug, Clone)]
 struct DirectoryName(String);
 
@@ -560,7 +568,6 @@ struct LiveEntry {
     name: DirectoryName,
     class: CompoundClassId,
     kind: DirectoryKind,
-    color: DirectoryColor,
     left: u32,
     right: u32,
     child: u32,
@@ -859,10 +866,16 @@ impl<'a> CompoundSnapshot<'a> {
                 for sector in std::iter::once(chain.first).chain(chain.rest.iter().copied()) {
                     let view = self.stream_sector(allocation, sector)?;
                     let length = view.window().len().min(remaining);
-                    views.push(view.child(view.start(), view.start() + length).ok_or_else(
-                        || CodecError::malformed("CFB stream sector escapes its view"),
-                    )?);
-                    remaining -= length;
+                    let end = view
+                        .start()
+                        .checked_add(length)
+                        .ok_or_else(|| CodecError::malformed("CFB stream sector end overflows"))?;
+                    views.push(view.child(view.start(), end).ok_or_else(|| {
+                        CodecError::malformed("CFB stream sector escapes its view")
+                    })?);
+                    remaining = remaining
+                        .checked_sub(length)
+                        .ok_or_else(|| CodecError::malformed("CFB stream length underflows"))?;
                 }
                 ctx.concat_views(&views)?
             };
@@ -948,12 +961,13 @@ impl<'a> CompoundSnapshot<'a> {
                 let view = self.stream_sector(allocation, sector).ok()?;
                 let extent_len = u64_from_index(view.window().len());
                 let length = extent_len.min(remaining);
-                remaining -= length;
+                remaining = remaining.checked_sub(length)?;
                 if view.window().len() < width {
                     remaining = 0;
                 }
                 let length = usize::try_from(length).ok()?;
-                view.child(view.start(), view.start() + length)
+                let end = view.start().checked_add(length)?;
+                view.child(view.start(), end)
             })
             .fuse())
     }
@@ -1035,8 +1049,13 @@ impl<'a> CompoundSnapshot<'a> {
             .ok()
             .and_then(|id| id.checked_mul(MINI_SECTOR_SIZE))
             .ok_or_else(|| CodecError::Malformed("CFB mini-sector offset overflow".into()))?;
-        let regular_ordinal = offset / self.parsed.version.sector_size();
-        let within = offset % self.parsed.version.sector_size();
+        let sector_size = self.parsed.version.sector_size();
+        let regular_ordinal = offset
+            .checked_div(sector_size)
+            .ok_or_else(|| CodecError::Malformed("CFB invalid sector size".into()))?;
+        let within = offset
+            .checked_rem(sector_size)
+            .ok_or_else(|| CodecError::Malformed("CFB invalid sector size".into()))?;
         let &regular_sector = self
             .parsed
             .root_mini_chain
@@ -1046,14 +1065,16 @@ impl<'a> CompoundSnapshot<'a> {
                 CodecError::Malformed("CFB mini sector escapes the root mini stream".into())
             })?;
         let sector = self.regular_sector_view(regular_sector)?;
-        sector
-            .child(
-                sector.start() + within,
-                sector.start() + within + MINI_SECTOR_SIZE,
-            )
-            .ok_or_else(|| {
-                CodecError::Malformed("CFB mini sector crosses a regular-sector boundary".into())
-            })
+        let start = sector
+            .start()
+            .checked_add(within)
+            .ok_or_else(|| CodecError::Malformed("CFB mini sector offset overflow".into()))?;
+        let end = start
+            .checked_add(MINI_SECTOR_SIZE)
+            .ok_or_else(|| CodecError::Malformed("CFB mini sector offset overflow".into()))?;
+        sector.child(start, end).ok_or_else(|| {
+            CodecError::Malformed("CFB mini sector crosses a regular-sector boundary".into())
+        })
     }
 }
 
@@ -1075,7 +1096,13 @@ impl CompoundState {
             CodecError::malformed("CFB input does not contain a complete header sector")
         })?;
         let header = Header::parse(header, version)?;
-        let sector_count = (bytes.len() - sector_size).div_ceil(sector_size);
+        let sector_count = bytes
+            .len()
+            .checked_sub(sector_size)
+            .and_then(|body| div_ceil(body, sector_size))
+            .ok_or_else(|| {
+                CodecError::malformed("CFB input does not contain a complete header sector")
+            })?;
         if sector_count < 2 {
             return malformed("CFB file has fewer than the minimum three sectors");
         }
@@ -1157,10 +1184,11 @@ impl CompoundState {
             .collect();
         let root = directory_root(&directory)?;
         let root_sectors = usize::try_from(root.size)
-            .map_err(|_| {
+            .ok()
+            .and_then(|size| div_ceil(size, sector_size))
+            .ok_or_else(|| {
                 CodecError::Malformed("CFB root mini-stream size does not fit memory".into())
-            })?
-            .div_ceil(sector_size);
+            })?;
         let root_mini_chain = chain(
             &fat,
             sector_count,
@@ -1199,7 +1227,10 @@ impl CompoundState {
         let mut nesting = vec![enter()?];
         let mut path = WalkPath::default();
         walk_directory(ctx, &self.directory, |id, depth, entry| {
-            nesting.truncate(depth + 1);
+            let next_depth = depth
+                .checked_add(1)
+                .ok_or_else(|| CodecError::Malformed("CFB directory depth overflow".into()))?;
+            nesting.truncate(next_depth);
             let path = path.enter(depth, entry.name.as_str());
             ctx.retain_bytes(u64_from_index(path.len()), "CFB storage path")?;
             let path = path.to_owned();
@@ -1267,7 +1298,8 @@ impl CompoundState {
         };
         let expected = usize::try_from(logical_size.get())
             .ok()
-            .and_then(|size| NonZeroUsize::new(size.div_ceil(width)))
+            .and_then(|size| div_ceil(size, width))
+            .and_then(NonZeroUsize::new)
             .ok_or_else(|| CodecError::Malformed("CFB stream size does not fit memory".into()))?;
         let walk = stream_chain(
             fat,
@@ -1336,14 +1368,18 @@ impl CompoundState {
     ) -> Result<bool, CodecError> {
         let root_size = directory_root(&self.directory)?.size;
         let mini_capacity = usize::try_from(root_size)
-            .map_err(|_| {
+            .ok()
+            .and_then(|size| div_ceil(size, MINI_SECTOR_SIZE))
+            .ok_or_else(|| {
                 CodecError::Malformed("CFB root mini-stream size does not fit memory".into())
-            })?
-            .div_ceil(MINI_SECTOR_SIZE);
+            })?;
         let mut remaining = logical_size;
         Ok(chain.iter().any(|&sector| {
             let payload = remaining.min(u64_from_index(MINI_SECTOR_SIZE));
-            remaining -= payload;
+            let Some(next_remaining) = remaining.checked_sub(payload) else {
+                return true;
+            };
+            remaining = next_remaining;
             index_from_u32(sector) >= mini_capacity
                 || u64::from(sector)
                     .checked_mul(u64_from_index(MINI_SECTOR_SIZE))
@@ -1543,7 +1579,10 @@ impl CompoundPrefixProbe {
             fat.extend(raw.as_chunks::<4>().0.iter().copied().map(le_u32_array));
         }
         allocation.check_roles(&fat)?;
-        let fat_is_complete = fat.len() == header.fat_count * (sector_size / 4);
+        let fat_is_complete = header
+            .fat_count
+            .checked_mul(sector_size / 4)
+            .is_some_and(|expected| fat.len() == expected);
         let directory_length = header
             .directory_count
             .map_or(ChainLength::Unbounded, ChainLength::Declared);
@@ -1569,7 +1608,13 @@ impl CompoundPrefixProbe {
             return Ok(None);
         };
         let prefix = input.bytes();
-        let available = (prefix.len() - sector_size) / sector_size;
+        let available = prefix
+            .len()
+            .checked_sub(sector_size)
+            .and_then(|body| body.checked_div(sector_size))
+            .ok_or_else(|| {
+                CodecError::malformed("CFB input does not contain a complete header sector")
+            })?;
         let directory_bytes = join_sectors(prefix, sector_size, available, directory_chain.iter())?;
         let directory = parse_directory(ctx, &directory_bytes, version)?;
         validate_root(&directory)?;
@@ -1712,19 +1757,17 @@ fn parse_directory(
             raw.as_chunks::<2>().0[DIRECTORY_NAME_LENGTH / 2],
         ));
         let name = {
-            if !(2..=64).contains(&name_len)
+            let Some(text_len) = name_len.checked_sub(2) else {
+                return malformed("invalid CFB directory name length or terminator");
+            };
+            if text_len > 62
                 || !name_len.is_multiple_of(2)
-                || raw[name_len - 2..name_len] != [0, 0]
+                || raw.get(text_len..name_len) != Some(&[0, 0])
             {
                 return malformed("invalid CFB directory name length or terminator");
             }
-            let name = cadmpeg_core::decode::utf16le_text(raw, (name_len - 2) / 2, false)?;
+            let name = cadmpeg_core::decode::utf16le_text(raw, text_len / 2, false)?;
             DirectoryName::new(name)?
-        };
-        let color = match raw[67] {
-            0 => DirectoryColor::Red,
-            1 => DirectoryColor::Black,
-            _ => return malformed("invalid CFB directory node color"),
         };
         let mut size = le_u64_array(raw.as_chunks::<8>().0[DIRECTORY_SIZE / 8]);
         if version == CompoundVersion::V3 {
@@ -1735,7 +1778,6 @@ fn parse_directory(
             name,
             class,
             kind,
-            color,
             left: le_u32_array(raw.as_chunks::<4>().0[DIRECTORY_LEFT / 4]),
             right: le_u32_array(raw.as_chunks::<4>().0[DIRECTORY_RIGHT / 4]),
             child: le_u32_array(raw.as_chunks::<4>().0[DIRECTORY_CHILD / 4]),
@@ -1798,7 +1840,10 @@ fn walk_directory(
         pending.push((entry.left, depth));
         if entry.kind == DirectoryKind::Storage {
             validate_sibling_tree(ctx, directory, entry.child)?;
-            pending.push((entry.child, depth + 1));
+            let next_depth = depth
+                .checked_add(1)
+                .ok_or_else(|| CodecError::Malformed("CFB directory depth overflow".into()))?;
+            pending.push((entry.child, next_depth));
         }
     }
     if directory.iter().enumerate().skip(1).any(|(id, entry)| {
@@ -1820,14 +1865,11 @@ fn validate_sibling_tree(
     let root_entry = directory
         .get(index_from_u32(root))
         .ok_or_else(|| CodecError::Malformed("CFB sibling root is out of range".into()))?;
-    let root_entry = root_entry.live().ok_or_else(|| {
-        CodecError::Malformed("CFB sibling-tree root points to a free directory slot".into())
-    })?;
-    if root_entry.color != DirectoryColor::Black {
-        return malformed("CFB sibling-tree root is not black");
+    if root_entry.live().is_none() {
+        return malformed("CFB sibling-tree root points to a free directory slot");
     }
     let mut seen = BTreeSet::new();
-    visit_sibling_tree(ctx, directory, root, None, None, false, &mut seen)
+    visit_sibling_tree(ctx, directory, root, None, None, &mut seen)
 }
 
 fn visit_sibling_tree(
@@ -1836,7 +1878,6 @@ fn visit_sibling_tree(
     id: u32,
     lower: Option<&str>,
     upper: Option<&str>,
-    parent_red: bool,
     seen: &mut BTreeSet<u32>,
 ) -> Result<(), CodecError> {
     if id == NO_STREAM {
@@ -1857,17 +1898,12 @@ fn visit_sibling_tree(
     {
         return malformed("CFB sibling tree violates directory-name ordering");
     }
-    let red = entry.color == DirectoryColor::Red;
-    if red && parent_red {
-        return malformed("CFB sibling tree contains adjacent red nodes");
-    }
     visit_sibling_tree(
         ctx,
         directory,
         entry.left,
         lower,
         Some(entry.name.as_str()),
-        red,
         seen,
     )?;
     visit_sibling_tree(
@@ -1876,7 +1912,6 @@ fn visit_sibling_tree(
         entry.right,
         Some(entry.name.as_str()),
         upper,
-        red,
         seen,
     )
 }
@@ -1915,7 +1950,10 @@ fn range_lock_sector(version: CompoundVersion, file_size: u64) -> Option<u32> {
     if version != CompoundVersion::V4 || file_size <= RANGE_LOCK_END {
         return None;
     }
-    u32::try_from(RANGE_LOCK_START / u64_from_index(version.sector_size()) - 1).ok()
+    RANGE_LOCK_START
+        .checked_div(u64_from_index(version.sector_size()))
+        .and_then(|sector| sector.checked_sub(1))
+        .and_then(|sector| u32::try_from(sector).ok())
 }
 
 #[derive(Clone, Copy)]
@@ -2004,7 +2042,7 @@ fn follow_chain(
         };
         current = next;
     }
-    if expected.is_some_and(|count| output.len() != count.get()) {
+    if expected.is_some_and(|count| output.len() != Some(count.get())) {
         return malformed(format!(
             "CFB {role} chain length does not match its declaration"
         ));
@@ -2401,7 +2439,7 @@ mod tests {
     }
 
     #[test]
-    fn sibling_tree_refuses_depth_before_descending_black_chain() {
+    fn sibling_tree_refuses_depth_before_descending_a_chain() {
         let mut directory = [0_u8; 384];
         directory_entry(
             &mut directory,
@@ -3150,18 +3188,34 @@ mod tests {
     }
 
     #[test]
-    fn accepts_non_semantic_directory_color_variants() {
-        let mut file = fixture();
-        let directory = sector_mut(&mut file, 0);
-        directory[67] = 0;
-        directory[2 * 128 + 67] = 1;
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::default();
-        let (ctx, root) = DecodeContext::from_root_bytes(&file, &arena, &policy)
-            .expect("synthetic CFB fits the decode policy");
-        let snapshot = CompoundSnapshot::new(&ctx, root)
-            .expect("root color and black-height metadata do not govern traversal");
-        assert!(snapshot.stream("Store/Large").is_some());
+    fn directory_colors_do_not_govern_the_sibling_tree() {
+        for colors in [[0, 1, 1], [1, 0, 0], [1, 1, 0], [1, 7, 1]] {
+            let mut file = fixture();
+            let directory = sector_mut(&mut file, 0);
+            for (entry, color) in colors.into_iter().enumerate() {
+                directory[entry * 128 + 67] = color;
+            }
+            assert!(matches!(
+                probe(&file),
+                CompoundPrefixProbe::DirectoryEvidence { .. }
+            ));
+            let arena = DecodeArena::new();
+            let policy = DecodePolicy::default();
+            let (ctx, root) = DecodeContext::from_root_bytes(&file, &arena, &policy)
+                .expect("synthetic CFB fits the decode policy");
+            let snapshot = CompoundSnapshot::new(&ctx, root).expect("the snapshot builds");
+            for (path, bytes) in [
+                ("Small", b"small".to_vec()),
+                ("Store/Large", vec![0x5a; 4096]),
+            ] {
+                let entry = snapshot.stream(path).expect("the stream is listed");
+                let view = snapshot.open(&ctx, entry).expect("the stream opens");
+                assert_eq!(view.window(), bytes, "{colors:?}");
+            }
+            snapshot
+                .require_canonical()
+                .expect("a color is no deviation");
+        }
     }
 
     #[test]
@@ -3757,5 +3811,23 @@ mod tests {
                 .logical_size(),
             5
         );
+    }
+
+    #[test]
+    fn probe_refuses_u32_max_fat_count_and_div_ceil_handles_edges() {
+        let mut file = fixture();
+        put_u32(&mut file, 44, u32::MAX);
+        assert!(matches!(
+            probe(&file),
+            CompoundPrefixProbe::Malformed(reason)
+                if reason.contains("DIFAT")
+        ));
+        assert_eq!(super::div_ceil(0, 512), Some(0));
+        assert_eq!(super::div_ceil(1, 512), Some(1));
+        assert_eq!(super::div_ceil(512, 512), Some(1));
+        assert_eq!(super::div_ceil(513, 512), Some(2));
+        assert_eq!(super::div_ceil(usize::MAX, 1), Some(usize::MAX));
+        assert_eq!(super::div_ceil(usize::MAX, usize::MAX), Some(1));
+        assert_eq!(super::div_ceil(1, 0), None);
     }
 }

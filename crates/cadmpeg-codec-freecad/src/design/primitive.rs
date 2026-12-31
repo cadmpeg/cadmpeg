@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Primitive solids and the plane patch as their properties store them.
 
-use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 
 use super::operand::{Links, ReadBoolean};
@@ -116,89 +114,76 @@ pub(crate) struct ReadPlane {
 }
 
 pub(super) fn read(
-    ctx: &DecodeContext<'_>,
     kind: &str,
     properties: &[&PropertyRecord],
     links: &Links<'_>,
-) -> Result<Option<ReadPrimitive>, CodecError> {
-    let length = |name: &str| -> Result<_, CodecError> {
-        Ok(super::scalar_named(ctx, properties, name)?.map(Length::from_assigned_real))
+) -> Option<ReadPrimitive> {
+    let length = |name: &str| super::scalar_named(properties, name).map(Length::from_assigned_real);
+    let angle = |name: &str| {
+        super::scalar_named(properties, name).and_then(|value| Angle::new(value.get().to_radians()))
     };
-    let angle = |name: &str| -> Result<_, CodecError> {
-        Ok(super::scalar_named(ctx, properties, name)?
-            .and_then(|value| Angle::new(value.get().to_radians())))
-    };
-    let angles = || -> Result<Option<[Angle; 3]>, CodecError> {
-        Ok(Some([
-            required!(angle("Angle1")?),
-            required!(angle("Angle2")?),
-            required!(angle("Angle3")?),
-        ]))
-    };
+    let angles = || Some([angle("Angle1")?, angle("Angle2")?, angle("Angle3")?]);
     let solid = if kind.ends_with("Box") {
         ReadSolid::Box {
-            length: required!(length("Length")?),
-            width: required!(length("Width")?),
-            height: required!(length("Height")?),
+            length: length("Length")?,
+            width: length("Width")?,
+            height: length("Height")?,
         }
     } else if kind.ends_with("Cylinder") {
         ReadSolid::Cylinder {
-            radius: required!(length("Radius")?),
-            height: required!(length("Height")?),
-            angle: required!(angle("Angle")?),
+            radius: length("Radius")?,
+            height: length("Height")?,
+            angle: angle("Angle")?,
         }
     } else if kind.ends_with("Cone") {
         ReadSolid::Cone {
-            radius1: required!(length("Radius1")?),
-            radius2: required!(length("Radius2")?),
-            height: required!(length("Height")?),
-            angle: required!(angle("Angle")?),
+            radius1: length("Radius1")?,
+            radius2: length("Radius2")?,
+            height: length("Height")?,
+            angle: angle("Angle")?,
         }
     } else if kind.ends_with("Sphere") {
         ReadSolid::Sphere {
-            radius: required!(length("Radius")?),
-            angles: required!(angles()?),
+            radius: length("Radius")?,
+            angles: angles()?,
         }
     } else if kind.ends_with("Ellipsoid") {
         ReadSolid::Ellipsoid {
-            radius1: required!(length("Radius1")?),
-            radius2: required!(length("Radius2")?),
-            radius3: required!(length("Radius3")?),
-            angles: required!(angles()?),
+            radius1: length("Radius1")?,
+            radius2: length("Radius2")?,
+            radius3: length("Radius3")?,
+            angles: angles()?,
         }
     } else if kind.ends_with("Torus") {
         ReadSolid::Torus {
-            radius1: required!(length("Radius1")?),
-            radius2: required!(length("Radius2")?),
-            angles: required!(angles()?),
+            radius1: length("Radius1")?,
+            radius2: length("Radius2")?,
+            angles: angles()?,
         }
     } else if kind.ends_with("Prism") {
         ReadSolid::Prism {
-            sides: required!(u32::try_from(required!(super::integer_property(
-                ctx, properties, "Polygon"
-            )?))
-            .ok()),
-            circumradius: required!(length("Circumradius")?),
-            height: required!(length("Height")?),
+            sides: u32::try_from(super::integer_property(properties, "Polygon")?).ok()?,
+            circumradius: length("Circumradius")?,
+            height: length("Height")?,
         }
     } else if kind.ends_with("Wedge") {
         ReadSolid::Wedge {
-            y: [required!(length("Ymin")?), required!(length("Ymax")?)],
+            y: [length("Ymin")?, length("Ymax")?],
             base: [
-                required!(length("Xmin")?),
-                required!(length("Xmax")?),
-                required!(length("Zmin")?),
-                required!(length("Zmax")?),
+                length("Xmin")?,
+                length("Xmax")?,
+                length("Zmin")?,
+                length("Zmax")?,
             ],
             top: [
-                required!(length("X2min")?),
-                required!(length("X2max")?),
-                required!(length("Z2min")?),
-                required!(length("Z2max")?),
+                length("X2min")?,
+                length("X2max")?,
+                length("Z2min")?,
+                length("Z2max")?,
             ],
         }
     } else {
-        return Ok(None);
+        return None;
     };
     let boolean = if kind.contains("Subtractive") {
         ReadBoolean::Cut
@@ -212,33 +197,35 @@ pub(super) fn read(
     let mut skew = None;
     if kind.ends_with("Cylinder") || kind.ends_with("Prism") {
         let mut angles = [Some(Angle::ZERO); 2];
+        let mut driven = false;
+        let engine = crate::native::property(properties, "ExpressionEngine");
         for (read, name) in angles.iter_mut().zip(["FirstAngle", "SecondAngle"]) {
             if crate::native::property(properties, name).is_some() {
-                *read = angle(name)?;
+                *read = angle(name);
+                driven |= engine.is_some_and(|engine| {
+                    engine
+                        .bindings()
+                        .any(|binding| binding.path == name && binding.expression.is_some())
+                });
             }
         }
-        if angles != [Some(Angle::ZERO); 2] {
+        if driven || angles != [Some(Angle::ZERO); 2] {
             skew = Some(angles);
         }
     }
-    Ok(solid.encloses().then_some(ReadPrimitive {
+    solid.encloses().then_some(ReadPrimitive {
         solid,
         boolean,
         skew,
-    }))
+    })
 }
 
-pub(super) fn read_plane(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-) -> Result<Option<ReadPlane>, CodecError> {
-    let length =
-        |name: &str| -> Result<_, CodecError> {
-            Ok(super::scalar_named(ctx, properties, name)?
-                .and_then(PositiveLength::from_assigned_real))
-        };
-    Ok(Some(ReadPlane {
-        length: required!(length("Length")?),
-        width: required!(length("Width")?),
-    }))
+pub(super) fn read_plane(properties: &[&PropertyRecord]) -> Option<ReadPlane> {
+    let length = |name: &str| {
+        super::scalar_named(properties, name).and_then(PositiveLength::from_assigned_real)
+    };
+    Some(ReadPlane {
+        length: length("Length")?,
+        width: length("Width")?,
+    })
 }

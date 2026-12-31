@@ -1017,6 +1017,6 @@ fn only_a_payload_entry_drops_or_requires_its_geometry_property() {
                 (drops.contains_key(entry), resolves)
             });
         assert_eq!(dropped, needed, "{property}");
-        assert_eq!(resolves, !needed, "{property}");
+        assert!(resolves, "{property}");
     }
 }

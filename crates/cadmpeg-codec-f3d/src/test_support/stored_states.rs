@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Documents whose stored states give the bodies after each feature.
 
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{
     Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
@@ -10,7 +11,6 @@ use cadmpeg_ir::design::ids::{EvaluationId, FeatureId};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::topology::{Body, BodyKind};
 use cadmpeg_ir::CadIr;
@@ -32,6 +32,7 @@ pub(crate) fn base(suffixes: &[i64]) -> FeatureOperation {
     FeatureOperation::Native {
         kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), "Base Feature").unwrap(),
         marker: None,
+        geometry: None,
         native_options: [(
             cadmpeg_ir::codec_name!("f3d:body_entity_suffixes"),
             NativeOption::List(

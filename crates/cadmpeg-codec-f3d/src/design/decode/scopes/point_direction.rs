@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::parameter_scope::payload_prologue;
 use super::shared_frames::{exact_indexed_header_at, rigid_transform_at};
 use crate::design::assembly::RigidGroupLocatorLayout;
@@ -30,6 +33,7 @@ use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
+use std::ops::Range;
 
 #[derive(Clone, Copy)]
 pub(in crate::design::decode) enum PointDirectionBoundary {
@@ -92,7 +96,7 @@ pub(in crate::design::decode) struct PointDirectionCarrier<'a> {
     pub(super) reference_type_at: usize,
     pub(super) tangent_point_data: Option<DesignHoleTangentPoint>,
     pub(super) input_count: Option<Located<u32>>,
-    pub(super) inputs: Vec<Located<Reference<&'a str, Utf16View<'a>>>>,
+    pub(in crate::design::decode) inputs: Vec<Located<Reference<&'a str, Utf16View<'a>>>>,
     pub(in crate::design::decode) inputs_complete: bool,
     frame_references: Option<[Option<u32>; 2]>,
 }
@@ -100,13 +104,20 @@ pub(in crate::design::decode) struct PointDirectionCarrier<'a> {
 impl PointDirectionCarrier<'_> {
     pub(in crate::design::decode) fn local_inputs(
         &self,
-    ) -> impl Iterator<Item = Located<u32>> + '_ {
+    ) -> impl Iterator<Item = Result<Located<u32>, CodecError>> + '_ {
         self.inputs.iter().filter_map(|input| {
             let (target, _) = input.value.local()?;
-            (target != 0).then_some(Located {
-                value: u32::try_from(target).ok()?,
-                offset: input.offset.checked_add(1)?,
-            })
+            if target == 0 {
+                return None;
+            }
+            let value = u32::try_from(target).ok()?;
+            Some(
+                input
+                    .offset
+                    .checked_add(1)
+                    .map(|offset| Located { value, offset })
+                    .ok_or_else(|| CodecError::malformed("point-direction input offset overflow")),
+            )
         })
     }
 
@@ -132,18 +143,86 @@ impl PointDirectionCarrier<'_> {
         version: u32,
         locate: impl Fn(u32) -> Option<(usize, (&'t str, u32))>,
     ) -> DesignDirectionFrame {
+        self.tail().frame(bytes, version == 4, locate)
+    }
+
+    /// [`Self::frame`] of the carrier of a Hole or a Work Axis: a tail of an
+    /// older type version without the two references states no locators.
+    pub(super) fn placement_frame(
+        &self,
+        bytes: &[u8],
+        version: u32,
+        records: &IndexedRecordOffsets,
+        types: &crate::design::decode::meta::StreamTypes<'_>,
+    ) -> DesignDirectionFrame {
+        self.tail()
+            .placement_frame(bytes, version == 4, records, types)
+    }
+
+    fn tail(&self) -> FrameTail {
+        FrameTail {
+            length: self.tail_length,
+            references: self.frame_references,
+        }
+    }
+}
+
+/// The bytes of a point-direction or point-data record after its input run.
+pub(super) struct FrameTail {
+    length: usize,
+    /// The two nullable references that the bytes start with.
+    references: Option<[Option<u32>; 2]>,
+}
+
+impl FrameTail {
+    pub(super) fn read(bytes: &[u8], tail: &Range<usize>) -> Self {
+        Self {
+            length: tail.len(),
+            references: bytes
+                .get(..tail.end)
+                .and_then(|record| frame_references(record, tail.start)),
+        }
+    }
+
+    /// The frame of the numbers of the record, where `current` is false for an
+    /// older type version. A tail of an older version without the two references
+    /// states no locators.
+    pub(super) fn placement_frame(
+        &self,
+        bytes: &[u8],
+        current: bool,
+        records: &IndexedRecordOffsets,
+        types: &crate::design::decode::meta::StreamTypes<'_>,
+    ) -> DesignDirectionFrame {
+        if !current && self.references.is_none() {
+            return DesignDirectionFrame::Unstated;
+        }
+        self.frame(bytes, current, |record| {
+            Some((
+                sole_start(bytes, records, record)?,
+                types.get(u64::from(record))?,
+            ))
+        })
+    }
+
+    fn frame<'t>(
+        &self,
+        bytes: &[u8],
+        current: bool,
+        locate: impl Fn(u32) -> Option<(usize, (&'t str, u32))>,
+    ) -> DesignDirectionFrame {
         let read = |record_index| {
             let (start, registered) = locate(record_index)?;
             locator_at(bytes, start, record_index, registered)
         };
         let frame = || {
-            let (owner, source) = match self.frame_references? {
+            let (owner, source) = match self.references? {
                 [None, None] => return Some(DesignDirectionFrame::Owner),
                 [Some(owner), Some(source)] => (owner, source),
                 _ => return None,
             };
             let (owner_frame, source_frame) = (read(owner)?, read(source)?);
-            let assumed = version != 4 || owner_frame.assumed || source_frame.assumed;
+            let assumed = !current || owner_frame.assumed || source_frame.assumed;
             let source_pose = source_frame.pose?;
             let Some(owner_pose) = owner_frame.pose else {
                 return (!assumed).then_some(DesignDirectionFrame::Unplaced { owner, source });
@@ -160,7 +239,7 @@ impl PointDirectionCarrier<'_> {
                 assumed,
             })
         };
-        if self.tail_length == 0 {
+        if self.length == 0 {
             return DesignDirectionFrame::Unstated;
         }
         frame().unwrap_or(DesignDirectionFrame::Unread)
@@ -265,6 +344,51 @@ pub(super) fn point_direction_input_loss(
     })
 }
 
+/// Resolve a uniquely indexed, complete, single-local-input point-direction
+/// carrier whose type row satisfies `accepts(type_guid, version)`.
+pub(in crate::design::decode) fn indexed_single_input_carrier<'a>(
+    ctx: &DecodeContext<'_>,
+    bytes: &'a [u8],
+    records: &IndexedRecordOffsets,
+    types: &StreamTypes<'_>,
+    carrier: u32,
+    accepts: impl FnOnce(&str, u32) -> bool,
+) -> Result<Option<(PointDirectionCarrier<'a>, u32, u32)>, CodecError> {
+    let Some((guid, version)) = types.get(u64::from(carrier)) else {
+        return Ok(None);
+    };
+    if !accepts(guid, version) {
+        return Ok(None);
+    }
+    let mut frames = records.frames(carrier);
+    let (Some((start, end)), None) = (frames.next(), frames.next()) else {
+        return Ok(None);
+    };
+    let Some(decoded) = point_direction_carrier_at(
+        ctx,
+        bytes,
+        start,
+        PointDirectionBoundary::Indexed(end),
+        carrier,
+        version,
+    )?
+    else {
+        return Ok(None);
+    };
+    let [input] = decoded.inputs.as_slice() else {
+        return Ok(None);
+    };
+    let Some(target) = input
+        .value
+        .local()
+        .filter(|_| decoded.inputs_complete)
+        .and_then(|(target, _)| u32::try_from(target).ok())
+    else {
+        return Ok(None);
+    };
+    Ok(Some((decoded, version, target)))
+}
+
 pub(in crate::design::decode) fn point_direction_carrier_at<'a>(
     ctx: &DecodeContext<'_>,
     bytes: &'a [u8],
@@ -310,12 +434,14 @@ pub(in crate::design::decode) fn point_direction_carrier_at<'a>(
         PointDirectionBoundary::Registered(_) => take_reference_lossless(body, cursor),
         PointDirectionBoundary::Indexed(_) => take_reference(body, cursor),
     };
-    let mut read = 0;
+    let mut read = 0_usize;
     for _ in 0..capacity {
         if read_reference(&mut cursor).is_none() {
             break;
         }
-        read += 1;
+        read = read
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("point-direction input count overflow"))?;
     }
     let mut inputs = ctx.alloc_filled(
         read,

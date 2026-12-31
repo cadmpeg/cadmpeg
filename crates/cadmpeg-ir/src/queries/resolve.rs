@@ -10,25 +10,45 @@ use serde_json::Value as Json;
 
 use super::configured::Levels;
 use crate::design::configuration::{
-    Arrangement, ChainEnd, DesignConfiguration, Overrides, ParameterCaches, ParameterOverride,
-    Stated,
+    Arrangement, ChainEnd, DesignConfiguration, Overrides, ParameterLookup, ParameterOverride,
 };
 use crate::design::dimension::Dimension;
+use crate::design::evaluation::Evaluation;
 use crate::design::feature::{Feature, FeatureDefinition};
 use crate::design::ids::{ConfigurationId, FeatureId, ParameterId, ParameterProgramId};
 use crate::design::parameter::{DesignParameter, ParameterValue};
 use crate::design::program::ParameterProgram;
-use crate::design::refs::ConfigurationRef;
-use crate::design::scope::DesignScope;
-use crate::design::timeline::Timelines;
+use crate::design::refs::Evaluated;
+use crate::design::scope::{at_most_one, DesignScope};
 use crate::document::Design;
-use crate::ids::{OccurrenceId, ProductDefinitionId};
+use crate::ids::ProductDefinitionId;
+use crate::queries::timeline::Timelines;
 use crate::queries::EditError;
 use crate::CadIr;
 
 pub(crate) type ParameterOverrides = BTreeMap<ParameterId, ParameterOverride>;
 
 impl Design {
+    /// The one evaluation of `of` in `configuration`, of `scope` where it is
+    /// given; a position names its scope without it. `None` where there is
+    /// none, and where there are two.
+    #[doc(hidden)]
+    pub fn evaluation_of(
+        &self,
+        scope: Option<&ProductDefinitionId>,
+        configuration: Option<&ConfigurationId>,
+        of: &Evaluated,
+    ) -> Option<&Evaluation> {
+        let evaluations = self.evaluations.iter();
+        at_most_one(evaluations.filter(|evaluation| {
+            scope.is_none_or(|scope| evaluation.scope == *scope)
+                && evaluation.configuration.as_ref() == configuration
+                && evaluation.of == *of
+        }))
+        .ok()
+        .flatten()
+    }
+
     pub(crate) fn design_scope(&self, definition: &ProductDefinitionId) -> Option<&DesignScope> {
         self.scopes
             .iter()
@@ -124,28 +144,26 @@ impl<'a> ParameterRecords<'a> {
         }
         records
     }
+}
 
-    pub(crate) fn parameter(&self, id: &ParameterId) -> Option<&'a DesignParameter> {
+impl<'a> ParameterLookup<'a> for ParameterRecords<'a> {
+    fn parameter(&self, id: &ParameterId) -> Option<&'a DesignParameter> {
         self.parameters.get(id).copied()
     }
 
-    pub(super) fn program(&self, id: &ParameterProgramId) -> Option<&'a ParameterProgram> {
+    fn program(&self, id: &ParameterProgramId) -> Option<&'a ParameterProgram> {
         self.programs.get(id).copied()
     }
+}
 
-    pub(crate) fn cache_over(
-        &self,
-        record: &'a DesignParameter,
-        levels: &[&'a ParameterOverrides],
-        stated: Stated,
-    ) -> Option<&'a ParameterValue> {
-        ParameterCaches::new(
-            stated,
-            &|target| levels.iter().find_map(|level| level.get(target)),
-            &|target| self.parameter(target),
-            &|program| self.program(program),
-        )
-        .of(record)
+/// The records of a design, read without an index.
+impl<'a> ParameterLookup<'a> for &'a Design {
+    fn parameter(&self, id: &ParameterId) -> Option<&'a DesignParameter> {
+        self.parameters.iter().find(|parameter| &parameter.id == id)
+    }
+
+    fn program(&self, id: &ParameterProgramId) -> Option<&'a ParameterProgram> {
+        self.programs.iter().find(|program| &program.id == id)
     }
 }
 
@@ -196,31 +214,8 @@ impl CadIr {
             arrangements: Vec::new(),
             chain,
         };
-        Ok(self.cache_under(record, &levels))
-    }
-
-    /// The cache of the parameter `record` under the overrides of `levels`.
-    fn cache_under<'a>(
-        &'a self,
-        record: &'a DesignParameter,
-        levels: &Levels<'a>,
-    ) -> Option<&'a ParameterValue> {
-        ParameterCaches::new(
-            levels.stated(),
-            &|target| {
-                levels
-                    .overrides()
-                    .find_map(|level| level.parameters.get(target))
-            },
-            &|target| self.design_parameter(target).ok(),
-            &|program| {
-                self.design
-                    .programs
-                    .iter()
-                    .find(|candidate| &candidate.id == program)
-            },
-        )
-        .of(record)
+        let overrides = levels.overrides().map(|level| &level.parameters);
+        Ok((&self.design).cache_over(record, overrides, levels.stated()))
     }
 
     /// The configuration that the current geometry holds for a definition's
@@ -242,44 +237,6 @@ impl CadIr {
             (None, Some(_)) => Err(EditError::Unstated(definition.as_str().to_owned())),
             (active, _) => Ok(active.as_ref()),
         }
-    }
-
-    /// The configuration of its prototype that an occurrence of `scope` uses:
-    /// its `OccurrenceDesign.configuration` resolved through the scope's
-    /// active configuration and then through the arrangements in force in
-    /// it (§5.11).
-    ///
-    /// # Errors
-    ///
-    /// As [`Design::arrangements_in_force`].
-    pub(crate) fn occurrence_configuration(
-        &self,
-        scope: &DesignScope,
-        occurrence: &OccurrenceId,
-    ) -> Result<Option<ConfigurationRef>, EditError> {
-        let active = scope.active_configuration.as_ref();
-        let chain = match active {
-            Some(configuration) => self.design.configuration_chain(configuration)?,
-            None => Vec::new(),
-        };
-        let stated = |overrides: &Overrides| {
-            overrides
-                .occurrences
-                .get(occurrence)
-                .and_then(|state| state.configuration.clone())
-        };
-        let arranged = self
-            .design
-            .arrangements_in_force(&scope.definition, active)?
-            .into_iter()
-            .find_map(|arrangement| stated(&arrangement.overrides));
-        let configured = chain.iter().find_map(|level| stated(&level.overrides));
-        Ok(arranged.or(configured).or_else(|| {
-            scope
-                .occurrences
-                .get(occurrence)
-                .and_then(|design| design.configuration.clone())
-        }))
     }
 
     /// Resolves a dimension: a literal is its own value, and a bound
@@ -339,37 +296,11 @@ impl CadIr {
             arrangements,
             chain,
         };
-        let Some(cache) = self.cache_under(record, &levels) else {
+        let overrides = levels.overrides().map(|level| &level.parameters);
+        let Some(cache) = (&self.design).cache_over(record, overrides, levels.stated()) else {
             return Ok(None);
         };
         cache_as(parameter, cache, negated).map(Some)
-    }
-
-    fn feature_suppressed_in(
-        &self,
-        feature: &Feature,
-        chain: &[&DesignConfiguration],
-        configuration: Option<&ConfigurationId>,
-    ) -> Result<bool, EditError> {
-        if let Some(own) = chain.iter().find_map(|level| {
-            level
-                .overrides
-                .features
-                .get(&feature.id)
-                .and_then(|state| state.suppressed)
-        }) {
-            return Ok(own);
-        }
-        let (parameter, negated) = match &feature.suppressed {
-            None => return Ok(false),
-            Some(Dimension::Literal(value)) => return Ok(*value),
-            Some(Dimension::Parameter(parameter)) => (parameter, false),
-            Some(Dimension::Negated(parameter)) => (parameter, true),
-        };
-        Ok(match self.parameter_cache(parameter, configuration)? {
-            Some(ParameterValue::Boolean(value)) => *value != negated,
-            _ => false,
-        })
     }
 
     /// The definition of a feature that applies in a configuration: the
@@ -392,24 +323,16 @@ impl CadIr {
             Some(configuration) => self.design.configuration_chain(configuration)?,
             None => Vec::new(),
         };
-        Ok(chain
-            .iter()
-            .find_map(|level| {
-                level
-                    .overrides
-                    .features
-                    .get(feature)
-                    .and_then(|state| state.definition.as_ref())
-            })
-            .unwrap_or(&record.definition))
+        let levels = chain.iter().map(|level| &level.overrides);
+        Ok(record.definition_under(Overrides::feature_states(levels, &record.id)))
     }
 
     /// Whether feature `feature` is stateless in configuration
     /// `configuration` (`None` in a scope with no configurations, §5.4): its
     /// `suppressed` resolves to true there, or the operation of the
     /// definition that applies there cannot change a state. A suppression
-    /// bound to a parameter that holds no Boolean cache there does not
-    /// resolve to true.
+    /// bound to a parameter reads its Boolean cache there, or evaluates an
+    /// uncached measure-free neutral Boolean expression.
     ///
     /// # Errors
     ///
@@ -428,11 +351,15 @@ impl CadIr {
             Some(configuration) => self.design.configuration_chain(configuration)?,
             None => Vec::new(),
         };
-        if self.feature_suppressed_in(record, &chain, configuration)? {
-            return Ok(true);
-        }
-        let definition = self.feature_definition_in(feature, configuration)?;
-        Ok(definition.operation.cannot_change_state())
+        let levels = chain.iter().map(|level| &level.overrides);
+        record.stateless_under(Overrides::feature_states(levels, &record.id), |parameter| {
+            self.design_parameter(parameter)?;
+            Ok(crate::design::expr_eval::boolean_parameter_value(
+                &chain,
+                parameter,
+                &&self.design,
+            ))
+        })
     }
 
     /// The last of `features` that is not stateless in the configuration

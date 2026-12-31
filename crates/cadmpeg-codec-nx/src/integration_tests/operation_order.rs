@@ -37,7 +37,8 @@ fn first(labels: &[String], label: &str) -> Option<usize> {
 #[test]
 fn ctc_03_features_follow_the_chain_of_its_operations() {
     let labels = timeline(CTC_03.to_vec());
-    assert_eq!(labels.len(), 118);
+    // Nine more operations are the instances of patterns.
+    assert_eq!(labels.len(), 109);
     assert_eq!(
         labels[..7],
         [

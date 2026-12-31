@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! ISO 16739 IFC container inspection, dialect classification, and decode.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::container::{ContainerRole, EntryStorage, VerbatimLabel};
@@ -9,9 +11,9 @@ use cadmpeg_core::dialect::DialectLayers;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::{CodecError, ContainerEntry};
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
-use cadmpeg_ir::document::SourceMeta;
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{CadIr, ContainerKind, ContainerSummary, SourceFidelity};
 
 use crate::container::{self, Package};
@@ -57,7 +59,7 @@ pub(crate) fn inspect(
     )];
 
     match &opened.package {
-        Package::Bare => Ok(ContainerSummary::classified(
+        Package::Bare => Ok(ContainerSummary::new(
             layers,
             ContainerKind::Iso10303ClearText,
             logical_entries,
@@ -88,7 +90,7 @@ pub(crate) fn inspect(
                 zip.archive.entries().len(),
                 zip.data_start
             ));
-            Ok(ContainerSummary::classified(
+            Ok(ContainerSummary::new(
                 layers,
                 ContainerKind::Iso10303Zip,
                 entries,
@@ -102,7 +104,7 @@ pub(crate) fn inspect(
 pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
     let opened = container::open(ctx, root)?;
     let mut attributes: BTreeMap<NonBlankString, String> = BTreeMap::new();
-    let (layers, losses, container_kind) = if ctx.container_only() {
+    let (mut ir, layers, losses, container_kind) = if ctx.container_only() {
         let header = parse::parse_header(opened.text.window(), ctx)?;
         let (schema, layers) = dialect::classify(&header);
         populate_header_attributes(&header, schema, &mut attributes);
@@ -116,15 +118,38 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 ContainerKind::Iso10303Zip
             }
         };
-        (layers, header.losses, kind)
+        (CadIr::empty(), layers, header.losses, kind)
     } else {
         let work = WorkBudget::new(MAX_ENTITY_WORK);
-        let parsed = parse::parse_exchange(opened.text.window(), ctx, &work)?;
+        let parsed = parse::parse_exchange_graph(opened.text.window(), ctx, &work)?;
         let (schema, layers) = dialect::classify(&parsed.header);
         populate_header_attributes(&parsed.header, schema, &mut attributes);
         populate_inventory_attributes(&parsed.inventory, &mut attributes);
         let mut losses = parsed.losses.clone();
-        append_semantic_losses(schema, &parsed, &mut losses);
+        if schema.is_none() {
+            let declared = if parsed.header.file_schema.is_empty() {
+                "none".to_owned()
+            } else {
+                parsed.header.file_schema.join(",")
+            };
+            losses.push(IfcLossCode::SchemaUnknown.note(format!(
+                "FILE_SCHEMA ({declared}) is not a recognized IFC schema family"
+            )));
+        }
+        let (ir, unit_factors) = crate::project::project_to_ir(
+            ctx,
+            &parsed.graph,
+            parsed.header.direct_text(),
+            &mut losses,
+        )?;
+        attributes.insert(
+            cadmpeg_core::nonblank_const!("ifc.length_to_mm"),
+            format!("{}", unit_factors.length_to_mm),
+        );
+        attributes.insert(
+            cadmpeg_core::nonblank_const!("ifc.angle_to_rad"),
+            format!("{}", unit_factors.angle_to_rad),
+        );
         let kind = match &opened.package {
             Package::Bare => ContainerKind::Iso10303ClearText,
             Package::Zip(zip) => {
@@ -139,14 +164,13 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 ContainerKind::Iso10303Zip
             }
         };
-        (layers, losses, kind)
+        (ir, layers, losses, kind)
     };
     attributes.insert(
         cadmpeg_core::nonblank_const!("container_kind"),
         container_kind.as_str().to_owned(),
     );
 
-    let mut ir = CadIr::empty();
     ir.source = Some(SourceMeta::classified(layers, attributes));
     let source_fidelity = SourceFidelity::for_root(root);
     let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), false));
@@ -446,30 +470,6 @@ fn append_semantic_losses(
         };
         losses.push(IfcLossCode::SchemaUnknown.note(format!(
             "FILE_SCHEMA ({declared}) is not a recognized IFC schema family"
-        )));
-    }
-    let inv = &parsed.inventory;
-    if inv.geometry_count > 0 || inv.product_count > 0 {
-        losses.push(IfcLossCode::GeometryPending.note(format!(
-            "{} product entity(s) and {} geometry/representation entity(s) found; 3D geometry transfer is pending",
-            inv.product_count, inv.geometry_count
-        )));
-    }
-    if inv.property_count > 0 {
-        losses.push(IfcLossCode::PropertiesPending.note(format!(
-            "{} property/quantity/material/relationship entity(s) found; semantic property transfer is pending",
-            inv.property_count
-        )));
-    }
-    let spatial_total = inv.projects.len()
-        + inv.site_count
-        + inv.building_count
-        + inv.storey_count
-        + inv.space_count
-        + inv.facility_count;
-    if spatial_total > 0 {
-        losses.push(IfcLossCode::SpatialPending.note(format!(
-            "{spatial_total} spatial-structure entity(s) found; CADIR product/assembly projection is pending"
         )));
     }
 }

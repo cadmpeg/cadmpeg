@@ -162,12 +162,7 @@ fn inspect_preserves_transform_cycles_as_named_reference_states() {
         1,
     ));
 
-    let summary = IgesCodec
-        .inspect(
-            &mut Cursor::new(bytes.as_slice()),
-            &cadmpeg_core::decode::InspectOptions::default(),
-        )
-        .unwrap();
+    let summary = crate::test_support::inspect_default(&bytes);
 
     assert!(summary.notes.contains(&"references.cyclic=2".into()));
 

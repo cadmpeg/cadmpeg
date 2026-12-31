@@ -22,31 +22,39 @@ type SlotRule = (usize, &'static [[u8; 16]]);
 
 const LOFT_SLOTS: &[SlotRule] = &[
     (0, &[super::SECTION_LIST_TYPE]),
-    (1, &[super::super::PART_OPERATION_TYPE]),
+    (1, &[crate::pmdc::class_offsets::PART_OPERATION_TYPE]),
     (2, &[super::super::BOOLEAN_TYPE]),
     (6, &[super::super::SURFACE_BODY_TYPE]),
     (7, &[super::SECTION_LIST_TYPE]),
+    (8, &[super::POINT_MAP_TYPE]),
     (9, &[super::super::BOOLEAN_TYPE]),
     (10, &[super::LOFT_MODE_TYPE]),
     (13, &[super::super::OBJECT_COLLECTION_TYPE]),
 ];
 
 const SWEEP_SLOTS: &[SlotRule] = &[
-    (0, &[super::super::BOUNDARY_PATCH_TYPE]),
+    (0, &[crate::pmdc::class_offsets::BOUNDARY_PATCH_TYPE]),
     (
         1,
         &[
-            super::super::PROFILE_SELECTION_TYPE,
+            crate::pmdc::class_offsets::PROFILE_SELECTION_TYPE,
             super::super::PLATE_PROFILE_SELECTION_TYPE,
         ],
     ),
-    (2, &[super::super::PART_OPERATION_TYPE]),
+    (2, &[crate::pmdc::class_offsets::PART_OPERATION_TYPE]),
     (3, &[crate::design::PARAMETER_FULL_TYPE]),
     (4, &[super::super::EXTENT_TYPE]),
-    (7, &[super::super::FEATURE_DIMENSIONS_TYPE]),
+    (7, &[crate::pmdc::class_offsets::FEATURE_DIMENSIONS_TYPE]),
     (8, &[super::SWEEP_MODE_TYPE]),
     (9, &[super::SWEEP_ORIENTATION_TYPE]),
     (10, &[super::SWEEP_SCALING_TYPE]),
+    (
+        11,
+        &[
+            crate::pmdc::class_offsets::PROFILE_SELECTION_TYPE,
+            super::super::PLATE_PROFILE_SELECTION_TYPE,
+        ],
+    ),
     (15, &[super::super::OBJECT_COLLECTION_TYPE]),
 ];
 
@@ -112,5 +120,21 @@ impl Family {
                         .any(|expected| actual == type_id_string(*expected))
                 })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::feature::tests::test_feature;
+    use crate::pmdc::type_id_string;
+
+    #[test]
+    fn loft_slot_8_and_sweep_slot_11_validate_record_types() {
+        let unrelated = type_id_string(super::super::super::BOOLEAN_TYPE);
+        let loft = test_feature(100, 14, &[(8, 5)]);
+        assert!(!Family::SolidLoft.valid_slots(&loft, |ord| (ord == 4).then_some(&unrelated)));
+        let sweep = test_feature(100, 16, &[(11, 5)]);
+        assert!(!Family::Sweep.valid_slots(&sweep, |ord| (ord == 4).then_some(&unrelated)));
     }
 }

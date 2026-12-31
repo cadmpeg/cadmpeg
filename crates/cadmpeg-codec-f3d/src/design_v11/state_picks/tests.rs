@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use crate::design::scope_histories::ScopeHistories;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_check::validate::validate_neutral;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::evaluation::{
     Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
@@ -14,7 +16,7 @@ use cadmpeg_ir::design::ops::dressup::FilletSet;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{Anchor, Picks};
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, Identity, ProductDefinitionId};
 use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
@@ -22,7 +24,7 @@ use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::topology::{Edge, Face};
 use cadmpeg_ir::Exactness;
 
-use self::marked_fields::{resolve, resolve_with_head_consumed};
+use self::marked_fields::{resolve, resolve_request, resolve_with_head_consumed};
 use super::{entity_matches_slot, Inputs};
 use crate::design_v11::body::tests::{face_operand_draft, group, scope_at, SCOPE, STREAM};
 use crate::design_v11::exactness::{Mark, MarkOwner};
@@ -314,16 +316,17 @@ fn combine_resolution(
         .push(body_recipe(102, 1, tool_slot));
 
     let mut marks: Vec<Mark> = Vec::new();
-    let mut losses = vec![F3dLossCode::FeatureDesignOperandNative.note(format!(
-        "feature {combine_id}: the design operation states all or part of target, tools in the terms of the source alone."
-    ))];
+    let mut losses = vec![super::native_operand_loss(
+        &combine_id,
+        &BTreeSet::from(["target".to_owned(), "tools".to_owned()]),
+    )];
 
     let cleared = resolve(
         &mut ir,
         &records,
         &scope_def,
         &Inputs {
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             body_tails: &[],
             bound_move_faces: &BTreeSet::new(),
         },
@@ -424,17 +427,27 @@ fn resolves_rule_picks_with_face_seeds_and_inferred_together_edges() {
                                     "seeds": [{
                                         "target": {"kind": "native", "value": {}},
                                         "native": {"codec": "f3d", "value": {"kind": "integers", "value": [201]}}
+                                    }, {
+                                        "target": {"kind": "native", "value": {}},
+                                        "native": {"codec": "f3d", "value": {"kind": "integers", "value": [203]}}
                                     }]
                                 }],
                                 "excluded": [],
                                 "resolved": [
                                     {
                                         "target": {"kind": "native", "value": {}},
+                                        "native": {"codec": "f3d", "value": {"kind": "integers", "value": [1, 20]}},
                                         "witness": {"point": {"x": 0.0, "y": 0.0, "z": 0.0}, "curves": []}
                                     },
                                     {
                                         "target": {"kind": "native", "value": {}},
+                                        "native": {"codec": "f3d", "value": {"kind": "integers", "value": [1, 21]}},
                                         "witness": {"point": {"x": 1.0, "y": 0.0, "z": 0.0}, "curves": []}
+                                    },
+                                    {
+                                        "target": {"kind": "native", "value": {}},
+                                        "native": {"codec": "f3d", "value": {"kind": "integers", "value": [1, 22]}},
+                                        "witness": {"point": {"x": 2.0, "y": 0.0, "z": 0.0}, "curves": []}
                                     }
                                 ]
                             }
@@ -455,6 +468,7 @@ fn resolves_rule_picks_with_face_seeds_and_inferred_together_edges() {
     topology.faces.push(bare_face("f3d:brep:entity#10"));
     topology.edges.push(bare_edge("f3d:brep:entity#20"));
     topology.edges.push(bare_edge("f3d:brep:entity#21"));
+    topology.edges.push(bare_edge("f3d:brep:entity#22"));
 
     let extrude_id = extrude.id.clone();
     let (mut ir, scope_def) = base_ir(vec![extrude, fillet], Some((&extrude_id, topology)));
@@ -474,6 +488,20 @@ fn resolves_rule_picks_with_face_seeds_and_inferred_together_edges() {
         member_evidence: Vec::new(),
     });
     records.design_construction_operand_groups.push(grp);
+    // A second group of the same scope holds the third edge.
+    records
+        .design_face_operands
+        .push(face_operand(203, 0, vec![10]));
+    let mut second = group(1, 202, &[203], DesignOperandRole::ROLE_0X9);
+    second.selected = Some(DesignGroupSelection {
+        entity: DesignGroupEntity::Edge,
+        state_id: 1,
+        slots: vec![22],
+        member_slots: vec![None],
+        inferred: false,
+        member_evidence: Vec::new(),
+    });
+    records.design_construction_operand_groups.push(second);
 
     let mut marks = Vec::new();
     let mut losses = Vec::new();
@@ -482,7 +510,7 @@ fn resolves_rule_picks_with_face_seeds_and_inferred_together_edges() {
         &records,
         &scope_def,
         &Inputs {
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             body_tails: &[],
             bound_move_faces: &BTreeSet::new(),
         },
@@ -515,6 +543,10 @@ fn resolves_rule_picks_with_face_seeds_and_inferred_together_edges() {
     assert_eq!(
         together[1].resolved.as_deref(),
         Some(&[EntityRef::Edge(EdgeId::mint("f3d:brep:entity#21").unwrap())][..])
+    );
+    assert_eq!(
+        together[2].resolved.as_deref(),
+        Some(&[EntityRef::Edge(EdgeId::mint("f3d:brep:entity#22").unwrap())][..])
     );
     assert!(marks
         .iter()
@@ -578,7 +610,7 @@ fn resolves_move_faces_direct_slots_and_disambiguates_multi_blob_states() {
         &records,
         &scope_def,
         &Inputs {
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             body_tails: &[],
             bound_move_faces: &bound,
         },
@@ -595,7 +627,7 @@ fn resolves_move_faces_direct_slots_and_disambiguates_multi_blob_states() {
     assert!(picks.as_slice()[0].resolved.is_none());
 
     let mut disambiguated = ir_template.clone();
-    let histories = HashMap::from([(
+    let histories = crate::test_support::history::settled_histories([(
         move_scope.id.clone(),
         "f3d:asset/Breps.BlobParts/BREP.a.smbh:asm-history#1".to_owned(),
     )]);
@@ -823,7 +855,7 @@ mod tail_bodies {
         records: &Records,
         scope_definition: &ProductDefinitionId,
         body_tails: &[TailBodyNodes],
-        scope_histories: &HashMap<String, String>,
+        scope_histories: &ScopeHistories,
         head_consumed: &BTreeMap<(String, u64), BodyId>,
     ) -> (Vec<Mark>, Vec<LossNote>) {
         let mut marks = Vec::new();
@@ -911,13 +943,14 @@ mod tail_bodies {
                 base_ir(features, Some((&creator_id, held_topology(&self.held))));
             let mut records = document.records;
             records.histories.push(self.history);
-            let mut scope_histories = HashMap::new();
+            let mut scope_histories = Vec::new();
             if self.consumer_state.is_some() {
-                scope_histories.insert(consumer.id.clone(), HISTORY.to_owned());
+                scope_histories.push((consumer.id.clone(), HISTORY.to_owned()));
             }
             if let Some(bound) = self.creator_bound {
-                scope_histories.insert(creator.id.clone(), bound.to_owned());
+                scope_histories.push((creator.id.clone(), bound.to_owned()));
             }
+            let scope_histories = crate::test_support::history::settled_histories(scope_histories);
             let (marks, losses) = resolve_removal(
                 &mut ir,
                 &records,
@@ -1017,6 +1050,31 @@ mod tail_bodies {
         assert_eq!(outcome.resolved, [Some(body_ref(6))]);
         assert_eq!(outcome.losses, [F3dLossCode::FeatureBodyTailSlotAssumed]);
         assert!(outcome.pick_errors.is_empty(), "{:?}", outcome.pick_errors);
+    }
+
+    #[test]
+    fn a_solved_body_of_an_unstored_entering_state_pins_the_state_after_its_creator() {
+        let creator =
+            crate::record_ids::neutral_feature_id(&scope_at(DesignFeatureKind::Split, CREATOR));
+        let mut case = Case::new(history(&[], &[5, 6]));
+        case.pairs = vec![pair(0, 7, Some("f3d:brep:entity#6"), false)];
+        case.gap = true;
+        let outcome = case.run();
+        assert_eq!(
+            outcome.at,
+            Anchor::Pinned(Position::After(Member::Feature(creator)))
+        );
+        assert_eq!(outcome.resolved, [Some(body_ref(6))]);
+        assert!(outcome.pick_errors.is_empty(), "{:?}", outcome.pick_errors);
+    }
+
+    #[test]
+    fn an_assumed_body_of_an_unstored_entering_state_stays_native() {
+        let mut case = Case::new(history(&[5], &[5, 6]));
+        case.gap = true;
+        let outcome = case.run();
+        assert_eq!(outcome.at, Anchor::Input);
+        assert_eq!(outcome.resolved, [None]);
     }
 
     #[test]
@@ -1227,11 +1285,11 @@ mod tail_bodies {
         let (mut ir, scope_def) = base_ir(features, Some((&creator_id, held)));
         let mut records = document.records;
         records.histories.extend(histories);
-        let mut scope_histories = HashMap::new();
-        scope_histories.insert(creator.id.clone(), history_b.to_owned());
+        let mut scope_histories = vec![(creator.id.clone(), history_b.to_owned())];
         if matches!(case, 1 | 5 | 6) {
-            scope_histories.insert(consumer.id.clone(), history_b.to_owned());
+            scope_histories.push((consumer.id.clone(), history_b.to_owned()));
         }
+        let scope_histories = crate::test_support::history::settled_histories(scope_histories);
         let mut marks = Vec::new();
         let mut losses = Vec::new();
         resolve(
@@ -1311,6 +1369,15 @@ mod extrude_extents {
 
     /// The end takes the faces that adjoin its picks where `adjoining`.
     fn extrude_to(stored: bool, second: &[i64], adjoining: bool) -> (Vec<Picked>, Vec<LossNote>) {
+        extrude_with(stored, second, adjoining, |_| {})
+    }
+
+    fn extrude_with(
+        stored: bool,
+        second: &[i64],
+        adjoining: bool,
+        edit: impl FnOnce(&mut Records),
+    ) -> (Vec<Picked>, Vec<LossNote>) {
         let base = feature(
             "f3d:model:feature#extrude-1",
             None,
@@ -1390,13 +1457,14 @@ mod extrude_extents {
         records
             .design_body_recipe_operands
             .push(body_recipe(104, 3, Some(1)));
+        edit(&mut records);
         let mut losses = Vec::new();
         resolve(
             &mut ir,
             &records,
             &definition,
             &Inputs {
-                scope_histories: &HashMap::new(),
+                scope_histories: &ScopeHistories::default(),
                 body_tails: &[],
                 bound_move_faces: &BTreeSet::new(),
             },
@@ -1468,6 +1536,30 @@ mod extrude_extents {
                 "feature f3d:model:feature#extrude-2: its span end pick 103 keeps its native identity: face slot 99 matches 0 faces of the input state.",
             ]
         );
+    }
+
+    #[test]
+    fn a_limit_of_a_body_of_several_faces_resolves_to_the_body() {
+        let body = EntityRef::Body(BodyId::mint("f3d:brep:entity#1").unwrap());
+        let face = EntityRef::Face(FaceId::mint("f3d:brep:entity#7").unwrap());
+        // The recipe has one candidate face. It is the target only where the
+        // group does not select the faces of the body.
+        for (several, expected) in [(true, body), (false, face)] {
+            let (picks, _) = extrude_with(true, &[], false, |records| {
+                records.design_body_recipe_operands[0].resolved_face_slot = Some(7);
+                let mut target = group(0, 200, &[104], DesignOperandRole::ROLE_0X5);
+                target.selected = several.then(|| DesignGroupSelection {
+                    entity: DesignGroupEntity::Face,
+                    state_id: 1,
+                    member_slots: Vec::new(),
+                    slots: vec![7, 8],
+                    inferred: false,
+                    member_evidence: Vec::new(),
+                });
+                records.design_construction_operand_groups.push(target);
+            });
+            assert_eq!(picks[1].resolved, Some(vec![expected]));
+        }
     }
 
     #[test]
@@ -1622,7 +1714,7 @@ mod extrude_extents {
         }
 
         let inputs = Inputs {
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             body_tails: &[],
             bound_move_faces: &BTreeSet::new(),
         };
@@ -1646,12 +1738,16 @@ mod extrude_extents {
         let mut shared_marks = Vec::new();
         let mut shared_losses = Vec::new();
         let head_consumed = BTreeMap::new();
+        let head_working = BTreeSet::new();
+        let placed_sources = BTreeSet::new();
         let requests: Vec<_> = scope_defs
             .iter()
             .map(|scope_definition| super::super::ScopePickRequest {
                 scope_definition,
                 inputs,
                 head_consumed: &head_consumed,
+                head_working: &head_working,
+                placed_sources: &placed_sources,
             })
             .collect();
         for picks in super::super::resolve_scopes(
@@ -1810,89 +1906,10 @@ mod extrude_extents {
 mod fillet_evidence;
 mod shell_removed_face_picks;
 
-#[test]
-fn sweep_path_keeps_its_native_seed_when_the_input_edge_resolves() {
-    let prior = feature(
-        "f3d:model:feature#prior",
-        None,
-        FeatureOperation::unresolved(OperationFamily::Extrude),
-    );
-    let scope = scope_at(DesignFeatureKind::Sweep, SCOPE);
-    let sweep = feature(
-        "f3d:model:feature#sweep",
-        Some(&scope.id),
-        json::from_value(cadmpeg_core::json!({
-            "kind": "sweep",
-            "value": {
-                "section": {"kind": "generated", "shape": {"kind": "circle", "value": {}}},
-                "path": {
-                    "at": {"kind": "input"},
-                    "picks": {"kind": "named", "value": [{
-                        "target": {"kind": "native", "value": {}},
-                        "native": {"codec": "f3d", "value": {"kind": "integers", "value": [201]}}
-                    }]}
-                },
-                "controls": {}, "guides": [], "limits": {},
-                "output": {}, "native_options": {}, "source_settings": {}
-            }
-        }))
-        .unwrap(),
-    );
-    let edge = bare_edge("f3d:brep:entity#20");
-    let mut topology = Topology::default();
-    topology.edges.push(edge);
-    let prior_id = prior.id.clone();
-    let (mut ir, definition) = base_ir(vec![prior, sweep], Some((&prior_id, topology)));
-    let mut records = Records::default();
-    records.design_parameter_scopes.push(scope);
-    let mut path = group(0, 200, &[201], DesignOperandRole::ROLE_0X5);
-    path.selected = Some(DesignGroupSelection {
-        entity: DesignGroupEntity::Edge,
-        state_id: 1,
-        slots: vec![20],
-        member_slots: vec![Some(20)],
-        inferred: false,
-        member_evidence: Vec::new(),
-    });
-    records.design_construction_operand_groups.push(path);
-    resolve(
-        &mut ir,
-        &records,
-        &definition,
-        &Inputs {
-            scope_histories: &HashMap::new(),
-            body_tails: &[],
-            bound_move_faces: &BTreeSet::new(),
-        },
-        &mut Vec::new(),
-        &mut Vec::new(),
-    )
-    .unwrap();
-    let FeatureOperation::Sweep(sweep) = &ir.design.features[1].definition.operation else {
-        panic!("expected sweep");
-    };
-    let Picks::Named(picks) = &sweep.path.picks else {
-        panic!("expected named path");
-    };
-    let [pick] = picks.as_slice() else {
-        panic!("expected one path seed");
-    };
-    assert!(matches!(
-        pick.target,
-        cadmpeg_ir::design::selection::PickTarget::Native { .. }
-    ));
-    assert!(pick.native.is_some());
-    assert_eq!(
-        pick.resolved,
-        Some(vec![EntityRef::Edge(
-            EdgeId::mint("f3d:brep:entity#20").unwrap()
-        )])
-    );
-}
-
 mod body_tail_resolution;
 mod component_tool_node;
 mod consumed_face_slots;
+mod convert;
 mod copied_bodies;
 mod datum_elements;
 mod datum_face_blob;
@@ -1905,3 +1922,4 @@ mod sketch_derivation_candidates;
 mod surface_extend_tail;
 mod sweep_path;
 mod tangent_chain_set;
+mod tool_entities;

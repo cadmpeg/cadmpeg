@@ -13,6 +13,7 @@ use cadmpeg_f3d_native::records::topology::body_recipe::{
     DesignBodyRecipeOperand, DesignBodyRecipeOperandDraft, DesignBodyRecipeReference,
     DesignOperandOwner,
 };
+
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 const ASSET: &str = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
 const CONTEXT: &str = "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e";
@@ -112,6 +113,38 @@ fn a_feature_moves_those_that_produce_its_body() {
         document.result(20, 1);
         assert_eq!(document.owner(15), Some(inserted), "{kind:?}");
         assert_eq!(document.owner(17), Some(updated), "{kind:?}");
+    }
+}
+#[test]
+fn a_feature_moves_the_one_before_it_in_the_settled_history() {
+    let mut document = Document::new([
+        (17, DesignFeatureKind::Chamfer),
+        (20, DesignFeatureKind::Fillet),
+    ]);
+    history(&mut document, 17, 9, 2);
+    history(&mut document, 20, 11, 9);
+    for name in ["a", "b"] {
+        document.record(name, &[(11, &[]), (9, &[]), (2, &[])]);
+    }
+    document.result(20, 1);
+
+    let ids = [17, 20].map(|record| document.scope(record).id.clone());
+    let derived = document.derived_histories();
+    assert_eq!(ids.each_ref().map(|id| derived.of(id)), [None, None]);
+    assert_eq!(
+        [17, 20].map(|record| document.owner(record)),
+        [Some(0), Some(1)]
+    );
+
+    let [a, b] = [0, 1].map(|at: usize| document.native.asm_histories[at].id.clone());
+    for (first, second, owner) in [(&a, &a, 1), (&a, &b, 0)] {
+        let [before, after] = ids.clone();
+        document.settled = Some(crate::test_support::history::settled_histories([
+            (before, first.clone()),
+            (after, second.clone()),
+        ]));
+        assert_eq!(document.owner(17), Some(owner), "{first} {second}");
+        assert_eq!(document.owner(20), Some(1), "{first} {second}");
     }
 }
 fn combine(document: &mut Document, scope: u32, form: DesignCombineForm, creator: Option<u32>) {

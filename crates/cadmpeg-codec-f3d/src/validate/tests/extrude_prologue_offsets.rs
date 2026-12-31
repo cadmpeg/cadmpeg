@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Operation offsets and extent-slot spans of reference-aware Extrude scopes.
 
+use crate::test_support::extrusion::{owner, parameter};
 use crate::test_support::native_fixture::f3d_native_mut;
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
 use cadmpeg_f3d_native::records::feature::extrude::{
@@ -36,22 +37,24 @@ fn plain_one_sided_scope(operation_offset: u64) -> DesignParameterScope {
             draft.payload = DesignScopePayload::Extrude(Some(DesignExtrudeScope {
                 extrude_prologue: Some(DesignExtrudePrologue::ReferenceAware {
                     reference: None,
-                    operation: DesignExtrudeOperation::Join,
-                    operation_offset,
-                    direction_face_extend_values: [1, 2],
-                    side_extent_discriminators: [1, 0],
-                    side_extent_discriminator_offsets: [first_side, first_side + 13],
+                    common: cadmpeg_f3d_native::records::feature::extrude::ExtrudeShiftedCommon {
+                        operation: DesignExtrudeOperation::Join,
+                        operation_offset,
+                        direction_face_extend_values: [1, 2],
+                        side_extent_discriminators: [1, 0],
+                        side_extent_discriminator_offsets: [first_side, first_side + 13],
+                        direction_face_extend_offsets: [operation_offset + 4, operation_offset + 8],
+                        direction_reversed: false,
+                        direction_reversed_offset: operation_offset + 12,
+                        solid_operation: true,
+                        solid_operation_offset: operation_offset + 13,
+                        start: DesignExtrudeStart::ProfilePlane,
+                        start_offset: operation_offset + 14,
+                    },
                     first_side_target_ordinal: None,
                     distance_tail: None,
                     opaque_distance_word: None,
                     extent: DesignExtrudeExtent::OneSidedDistance,
-                    direction_face_extend_offsets: [operation_offset + 4, operation_offset + 8],
-                    direction_reversed: false,
-                    direction_reversed_offset: operation_offset + 12,
-                    solid_operation: true,
-                    solid_operation_offset: operation_offset + 13,
-                    start: DesignExtrudeStart::ProfilePlane,
-                    start_offset: operation_offset + 14,
                 }),
                 ..DesignExtrudeScope::default()
             }));
@@ -84,8 +87,29 @@ fn has_invalid_frame(scope: DesignParameterScope) -> bool {
         .iter()
         .any(|finding| {
             finding.entity.as_deref() == Some(SCOPE_ID)
-                && finding.message == "Fusion Design parameter scope has an invalid paired frame"
+                && finding
+                    .message
+                    .starts_with("Fusion Design parameter scope has an invalid paired frame")
         })
+}
+
+#[test]
+fn paired_frame_finding_names_the_failing_check() {
+    let scope = plain_one_sided_scope(28);
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    f3d_native_mut(&mut ir).design_parameter_scopes.push(scope);
+    let findings =
+        crate::test_support::with_decode_context(|ctx| crate::validate::validate_native(ctx, &ir))
+            .unwrap();
+    let finding = findings
+        .iter()
+        .find(|finding| finding.entity.as_deref() == Some(SCOPE_ID))
+        .expect("expected finding for missing scope header");
+    assert!(
+        finding.message.contains("scope_header"),
+        "finding message must name the failing check, got: {}",
+        finding.message
+    );
 }
 
 #[test]
@@ -105,5 +129,57 @@ fn scope_frame_rejects_an_opposed_normal_at_another_offset() {
             caps: None,
         });
         assert_eq!(has_invalid_frame(scope), invalid);
+    }
+}
+
+fn extent_conflicts(parameters: &[&str], direction_reversed: bool) -> bool {
+    let mut scope = plain_one_sided_scope(28);
+    let extrude = scope.extrude_mut().expect("an Extrude scope");
+    let Some(DesignExtrudePrologue::ReferenceAware { common, extent, .. }) =
+        extrude.extrude_prologue.as_mut()
+    else {
+        panic!("reference-aware prologue");
+    };
+    common.operation = DesignExtrudeOperation::NewBody;
+    common.direction_face_extend_values = [2, 0];
+    common.side_extent_discriminators = [4, 1];
+    common.direction_reversed = direction_reversed;
+    *extent = DesignExtrudeExtent::TwoSidedThroughAllDistance;
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    {
+        let mut native = f3d_native_mut(&mut ir);
+        for (record, role) in (11..).step_by(11).zip(parameters) {
+            native
+                .design_parameter_owners
+                .push(owner(scope.record_index, record));
+            native
+                .design_parameters
+                .push(parameter(record + 1, role, "mm", 0.2));
+        }
+        native.design_parameter_scopes.push(scope);
+    }
+    crate::test_support::with_decode_context(|ctx| crate::validate::validate_native(ctx, &ir))
+        .unwrap()
+        .iter()
+        .any(|finding| {
+            finding
+                .message
+                .contains("Extrude start or extent conflicts")
+        })
+}
+
+#[test]
+fn a_through_all_side_and_a_distance_take_one_second_distance() {
+    for reversed in [false, true] {
+        assert!(!extent_conflicts(&["AgainstDistance"], reversed));
+    }
+    for parameters in [
+        &[][..],
+        &["AlongDistance"],
+        &["AgainstDistance", "AlongDistance"],
+        &["AgainstDistance", "Side1Offset"],
+        &["AgainstDistance", "Side2Offset"],
+    ] {
+        assert!(extent_conflicts(parameters, false), "{parameters:?}");
     }
 }

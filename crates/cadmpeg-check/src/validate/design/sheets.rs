@@ -7,22 +7,24 @@
 //! edges, an `Extrude.sheet_cut` cuts a sheet-metal body, and each body has
 //! at most one governing rule.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
+use std::convert::Infallible;
 
 use cadmpeg_ir::design::configuration::Arrangement;
 use cadmpeg_ir::design::container::Container;
-use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::SheetMetalRuleId;
 use cadmpeg_ir::design::ops::body::{DeleteBodies, Retention};
 use cadmpeg_ir::design::ops::sheet_metal::{Flange, Hem, SheetMetalKind};
 use cadmpeg_ir::design::options::{Boolean, BooleanOp, Thickness};
 use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::design::selection::{PickTarget, Picks, SetSelection};
+use cadmpeg_ir::design::selection::{PickTarget, SetSelection};
 use cadmpeg_ir::report::check::Finding;
 
 use super::index::{DesignIndex, StateAt};
-use super::ops::picks::share_pick;
+use super::ops::picks::{self, share_pick};
 use cadmpeg_ir::queries::design::MemberKey;
 
 pub(super) const fn named_rule(kind: &SheetMetalKind) -> Option<&SheetMetalRuleId> {
@@ -59,8 +61,8 @@ enum Effect<'a> {
 /// whose overrides resolve over it (§5.1).
 #[derive(Clone, Copy)]
 pub(super) struct Reading<'a> {
-    configuration: Option<&'a str>,
-    arrangement: Option<&'a Arrangement>,
+    pub(super) configuration: Option<&'a str>,
+    pub(super) arrangement: Option<&'a Arrangement>,
 }
 
 impl<'a> Reading<'a> {
@@ -73,19 +75,13 @@ impl<'a> Reading<'a> {
 
     /// Whether a feature is suppressed; `None` where that is a dimension
     /// that is not literal (§10, Bounded values), or is not known.
-    fn suppressed(self, index: &DesignIndex<'a>, feature: &Feature) -> Option<bool> {
-        match index
-            .records
-            .feature_overrides(&feature.id, self.configuration, self.arrangement)?
-            .into_iter()
-            .find_map(|stated| stated.suppressed)
-        {
-            Some(suppressed) => Some(suppressed),
-            None => feature
-                .suppressed
-                .as_ref()
-                .map_or(Some(false), Dimension::literal),
-        }
+    pub(super) fn suppressed(self, index: &DesignIndex<'a>, feature: &Feature) -> Option<bool> {
+        let states =
+            index
+                .records
+                .feature_overrides(&feature.id, self.configuration, self.arrangement)?;
+        let Ok(stated) = feature.suppressed_under(states, |_| Ok::<_, Infallible>(None));
+        stated.or_else(|| feature.suppressed.is_none().then_some(false))
     }
 }
 
@@ -158,14 +154,13 @@ pub(super) fn entering<'a>(
 }
 
 fn whole_results(delete: &DeleteBodies) -> Vec<&str> {
-    let Picks::Named(picks) = &delete.bodies.picks else {
+    let Some(picks) = picks::named(&delete.bodies) else {
         return Vec::new();
     };
     if delete.retain != Some(Retention::DeleteSelected) {
         return Vec::new();
     }
     picks
-        .as_slice()
         .iter()
         .filter_map(|pick| match (&pick.context, &pick.target) {
             (None, PickTarget::FeatureResult(feature)) if pick.resolved.is_none() => {
@@ -176,7 +171,7 @@ fn whole_results(delete: &DeleteBodies) -> Vec<&str> {
         .collect()
 }
 
-fn readings<'a>(index: &DesignIndex<'a>, member: MemberKey<'a>) -> Vec<Reading<'a>> {
+pub(super) fn readings<'a>(index: &DesignIndex<'a>, member: MemberKey<'a>) -> Vec<Reading<'a>> {
     let records = &index.records;
     let scope = records.scope_of(member);
     let configurations: Vec<Option<&'a str>> = std::iter::once(None)
@@ -215,13 +210,11 @@ fn readings<'a>(index: &DesignIndex<'a>, member: MemberKey<'a>) -> Vec<Reading<'
 }
 
 fn effect<'a>(index: &DesignIndex<'_>, operation: &'a FeatureOperation) -> Effect<'a> {
+    if operation.cannot_change_state() {
+        return Effect::Keeps;
+    }
     match operation {
-        FeatureOperation::Sketch(_)
-        | FeatureOperation::SpatialSketch(_)
-        | FeatureOperation::Spreadsheet(_)
-        | FeatureOperation::Datum(_)
-        | FeatureOperation::Curve(_)
-        | FeatureOperation::ReverseBodies(_) => Effect::Keeps,
+        FeatureOperation::Curve(_) | FeatureOperation::ReverseBodies(_) => Effect::Keeps,
         FeatureOperation::DeleteBodies(delete) => Effect::Deletes(delete),
         FeatureOperation::Extrude(_)
         | FeatureOperation::Revolve(_)
@@ -236,7 +229,6 @@ fn effect<'a>(index: &DesignIndex<'_>, operation: &'a FeatureOperation) -> Effec
         | FeatureOperation::Thread(_)
         | FeatureOperation::Emboss(_)
         | FeatureOperation::Dome(_)
-        | FeatureOperation::Decal(_)
         | FeatureOperation::Pattern(_)
         | FeatureOperation::Combine(_)
         | FeatureOperation::Split(_)
@@ -379,7 +371,13 @@ fn check_applied_rules<'a>(
             }
         }
         for (at, (first, rule, bodies)) in applied.iter().enumerate() {
-            for (second, other, picked) in &applied[at + 1..] {
+            let Some(rest) = at
+                .checked_add(1_usize)
+                .and_then(|start| applied.get(start..))
+            else {
+                continue;
+            };
+            for (second, other, picked) in rest {
                 if rule != other && bodies.at == picked.at && share_pick(bodies, picked) {
                     governed.insert((*first, *second, rule.as_str(), other.as_str()));
                 }

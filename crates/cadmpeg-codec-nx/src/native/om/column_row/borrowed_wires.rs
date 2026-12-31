@@ -1,143 +1,155 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Borrowed serialization of resolved column rows.
 
-use super::{DataBlockIndexRow, DataBlockLinkedIndexRow, DataBlockTargetIndexRow};
-use crate::om::compact::RawCompactIndex;
+use super::DataBlockColumnRow;
+use crate::om::column_row::{IndexRow, LinkedRow, TargetRow};
+use crate::om::compact::{CompactIndexAtom, PositionedIndex};
 use serde::ser::SerializeMap;
 use serde::Serialize;
 
-macro_rules! common_open {
-    ($wire:ident, $row:ident) => {
-        $wire.serialize_entry("id", &$row.id)?;
-        $wire.serialize_entry("section_ordinal", &$row.section_ordinal)?;
-        $wire.serialize_entry("ordinal", &$row.ordinal)?;
-    };
-}
-macro_rules! common_source {
-    ($wire:ident, $row:ident) => {
-        $wire.serialize_entry("source_entry", &$row.source_entry)?;
-        $wire.serialize_entry("opening_data_block", &$row.opening_data_block)?;
-        $wire.serialize_entry("opening_block_offset", &$row.opening_block_offset)?;
-        $wire.serialize_entry("source_offset", &$row.frame.offset())?;
-    };
-}
-macro_rules! indices {
-    ($wire:ident, $row:ident) => {
-        $wire.serialize_entry(
-            "indices",
-            &$row.frame.indices().map(|index| index.atom.value()),
-        )?;
-        $wire.serialize_entry(
-            "raw_indices",
-            &$row
-                .frame
-                .indices()
-                .map(|index| RawCompactIndex(index.atom)),
-        )?;
-    };
+trait ColumnRowFrameWire {
+    fn offset(&self) -> u64;
+    fn serialize_fields<M: SerializeMap>(&self, wire: &mut M) -> Result<(), M::Error>;
+    fn serialize_offsets<M: SerializeMap>(&self, wire: &mut M) -> Result<(), M::Error>;
 }
 
-impl Serialize for DataBlockIndexRow {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut wire = serializer.serialize_map(None)?;
-        common_open!(wire, self);
-        wire.serialize_entry("first_index", &self.frame.first_index().atom.value())?;
-        wire.serialize_entry(
+fn serialize_compact_index<M: SerializeMap>(
+    wire: &mut M,
+    field: &str,
+    raw_field: &str,
+    atom: CompactIndexAtom,
+) -> Result<(), M::Error> {
+    crate::native::features::borrowed_wires::serialize_token_pair(
+        wire,
+        field,
+        raw_field,
+        atom.value(),
+        atom.raw(),
+    )
+}
+
+fn serialize_indices<M: SerializeMap, const N: usize>(
+    wire: &mut M,
+    indices: &[PositionedIndex<'_, String, u64>; N],
+) -> Result<(), M::Error> {
+    crate::native::features::borrowed_wires::serialize_located_tokens(
+        wire,
+        ("indices", "raw_indices", None, None),
+        indices.iter().map(|index| {
+            (
+                index.atom.value(),
+                crate::om::compact::RawCompactIndex(index.atom),
+                None,
+                index.offset,
+            )
+        }),
+    )
+}
+
+fn serialize_target_and_indices<M: SerializeMap>(
+    wire: &mut M,
+    target: &PositionedIndex<'_, String, u64>,
+    indices: &[PositionedIndex<'_, String, u64>; 3],
+) -> Result<(), M::Error> {
+    serialize_compact_index(wire, "target_index", "raw_target_index", target.atom)?;
+    serialize_indices(wire, indices)?;
+    wire.serialize_entry(
+        "data_blocks",
+        &super::wire::target_and_index_blocks(target, indices, String::as_str),
+    )
+}
+
+impl ColumnRowFrameWire for IndexRow<String, u64> {
+    fn offset(&self) -> u64 {
+        self.offset()
+    }
+    fn serialize_fields<M: SerializeMap>(&self, wire: &mut M) -> Result<(), M::Error> {
+        let indices = self.indices();
+        serialize_compact_index(
+            wire,
+            "first_index",
             "raw_first_index",
-            &RawCompactIndex(self.frame.first_index().atom),
+            self.first_index().atom,
         )?;
-        wire.serialize_entry("flag", &u8::from(self.frame.flag()))?;
-        indices!(wire, self);
+        wire.serialize_entry("flag", &u8::from(self.flag()))?;
+        serialize_indices(wire, &indices)?;
         wire.serialize_entry(
             "data_blocks",
-            &self.frame.indices().map(|index| index.target.as_str()),
-        )?;
-        common_source!(wire, self);
-        wire.serialize_entry(
-            "first_index_source_offset",
-            &self.frame.first_index().offset,
-        )?;
+            &indices.each_ref().map(|index| index.target.as_str()),
+        )
+    }
+    fn serialize_offsets<M: SerializeMap>(&self, wire: &mut M) -> Result<(), M::Error> {
+        wire.serialize_entry("first_index_source_offset", &self.first_index().offset)?;
         wire.serialize_entry(
             "index_source_offsets",
-            &self.frame.indices().map(|index| index.offset),
-        )?;
-        wire.end()
+            &self.indices().map(|index| index.offset),
+        )
     }
 }
 
-impl Serialize for DataBlockLinkedIndexRow {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut wire = serializer.serialize_map(None)?;
-        common_open!(wire, self);
-        wire.serialize_entry("first_index", &self.frame.first_index().atom.value())?;
-        wire.serialize_entry(
+fn serialize_target_offsets<M: SerializeMap>(
+    wire: &mut M,
+    target: &crate::om::compact::PositionedIndex<'_, String, u64>,
+    indices: &[crate::om::compact::PositionedIndex<'_, String, u64>; 3],
+) -> Result<(), M::Error> {
+    wire.serialize_entry("target_index_source_offset", &target.offset)?;
+    wire.serialize_entry(
+        "index_source_offsets",
+        &indices.each_ref().map(|index| index.offset),
+    )
+}
+
+impl ColumnRowFrameWire for LinkedRow<String, u64> {
+    fn offset(&self) -> u64 {
+        self.offset()
+    }
+    fn serialize_fields<M: SerializeMap>(&self, wire: &mut M) -> Result<(), M::Error> {
+        let target = self.target_index();
+        let indices = self.indices();
+        serialize_compact_index(
+            wire,
+            "first_index",
             "raw_first_index",
-            &RawCompactIndex(self.frame.first_index().atom),
+            self.first_index().atom,
         )?;
-        wire.serialize_entry("discriminator", &self.frame.discriminator())?;
-        wire.serialize_entry("target_index", &self.frame.target_index().atom.value())?;
-        wire.serialize_entry(
-            "raw_target_index",
-            &RawCompactIndex(self.frame.target_index().atom),
-        )?;
-        indices!(wire, self);
-        wire.serialize_entry(
-            "data_blocks",
-            &[
-                self.frame.target_index().target.as_str(),
-                self.frame.indices()[0].target.as_str(),
-                self.frame.indices()[1].target.as_str(),
-                self.frame.indices()[2].target.as_str(),
-            ],
-        )?;
-        wire.serialize_entry("flag", &self.frame.flag())?;
-        wire.serialize_entry("mode", &self.frame.mode())?;
-        common_source!(wire, self);
-        wire.serialize_entry(
-            "first_index_source_offset",
-            &self.frame.first_index().offset,
-        )?;
-        wire.serialize_entry(
-            "target_index_source_offset",
-            &self.frame.target_index().offset,
-        )?;
-        wire.serialize_entry(
-            "index_source_offsets",
-            &self.frame.indices().map(|index| index.offset),
-        )?;
-        wire.end()
+        wire.serialize_entry("discriminator", &self.discriminator())?;
+        serialize_target_and_indices(wire, &target, &indices)?;
+        wire.serialize_entry("flag", &self.flag())?;
+        wire.serialize_entry("mode", &self.mode())
+    }
+    fn serialize_offsets<M: SerializeMap>(&self, wire: &mut M) -> Result<(), M::Error> {
+        wire.serialize_entry("first_index_source_offset", &self.first_index().offset)?;
+        serialize_target_offsets(wire, &self.target_index(), &self.indices())
     }
 }
 
-impl Serialize for DataBlockTargetIndexRow {
+impl ColumnRowFrameWire for TargetRow<String, u64> {
+    fn offset(&self) -> u64 {
+        self.offset()
+    }
+    fn serialize_fields<M: SerializeMap>(&self, wire: &mut M) -> Result<(), M::Error> {
+        let target = self.target_index();
+        let indices = self.indices();
+        serialize_target_and_indices(wire, &target, &indices)?;
+        wire.serialize_entry("mode", &self.mode())
+    }
+    fn serialize_offsets<M: SerializeMap>(&self, wire: &mut M) -> Result<(), M::Error> {
+        serialize_target_offsets(wire, &self.target_index(), &self.indices())
+    }
+}
+
+impl<F: ColumnRowFrameWire> Serialize for DataBlockColumnRow<F> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut wire = serializer.serialize_map(None)?;
-        common_open!(wire, self);
-        wire.serialize_entry("target_index", &self.frame.target_index().atom.value())?;
-        wire.serialize_entry(
-            "raw_target_index",
-            &RawCompactIndex(self.frame.target_index().atom),
-        )?;
-        indices!(wire, self);
-        wire.serialize_entry(
-            "data_blocks",
-            &[
-                self.frame.target_index().target.as_str(),
-                self.frame.indices()[0].target.as_str(),
-                self.frame.indices()[1].target.as_str(),
-                self.frame.indices()[2].target.as_str(),
-            ],
-        )?;
-        wire.serialize_entry("mode", &self.frame.mode())?;
-        common_source!(wire, self);
-        wire.serialize_entry(
-            "target_index_source_offset",
-            &self.frame.target_index().offset,
-        )?;
-        wire.serialize_entry(
-            "index_source_offsets",
-            &self.frame.indices().map(|index| index.offset),
-        )?;
+        wire.serialize_entry("id", &self.id)?;
+        wire.serialize_entry("section_ordinal", &self.section_ordinal)?;
+        wire.serialize_entry("ordinal", &self.ordinal)?;
+        self.frame.serialize_fields(&mut wire)?;
+        wire.serialize_entry("source_entry", &self.source_entry)?;
+        wire.serialize_entry("opening_data_block", &self.opening_data_block)?;
+        wire.serialize_entry("opening_block_offset", &self.opening_block_offset)?;
+        wire.serialize_entry("source_offset", &self.frame.offset())?;
+        self.frame.serialize_offsets(&mut wire)?;
         wire.end()
     }
 }

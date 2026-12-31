@@ -2,13 +2,16 @@
 //! Derived topology of §8.17 to §8.20: coedge sense, loop traversal, face
 //! regions, vertices, and shells.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::{work_units, WorkBudget};
 use cadmpeg_ir::eval::end_order::{sense_from_inside, EndMisses, EndOrder};
-use cadmpeg_ir::geometry::periods::{joint, LoopWalk};
+use cadmpeg_ir::geometry::periods::LoopWalk;
 use cadmpeg_ir::math::array::distance;
-use cadmpeg_ir::math::{planar, Point3};
+use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::numeric::planar;
 use cadmpeg_ir::topology::Sense;
 
 use super::eval::{bspline_surface_point, curve_ends, curve_interval, curve_point};
@@ -156,8 +159,12 @@ fn sense_from_ends(
 struct DirectionCost(f64, f64, usize);
 
 impl DirectionCost {
-    fn plus(self, other: Self) -> Self {
-        Self(self.0 + other.0, self.1 + other.1, self.2 + other.2)
+    fn plus(self, other: Self) -> Option<Self> {
+        Some(Self(
+            self.0 + other.0,
+            self.1 + other.1,
+            self.2.checked_add(other.2)?,
+        ))
     }
 
     fn below(self, other: Self) -> bool {
@@ -187,7 +194,10 @@ pub(crate) fn pcurve_directions(orientations: &[u8], coedges: &[CoedgeGeometry])
         return by_byte;
     }
     let junction = |position: usize, here: bool, next: bool| {
-        let following = (position + 1) % count;
+        let following = match position.checked_add(1) {
+            Some(next_pos) if next_pos < count => next_pos,
+            _ => 0,
+        };
         let gap = |ends: fn(&CoedgeGeometry) -> Option<[[f64; 3]; 2]>, tolerance: f64| match (
             ends(&coedges[position]),
             ends(&coedges[following]),
@@ -221,6 +231,9 @@ pub(crate) fn pcurve_directions(orientations: &[u8], coedges: &[CoedgeGeometry])
         let mut back: Vec<[bool; 2]> = Vec::with_capacity(count);
         back.push([first, first]);
         for position in 1..count {
+            let Some(prev) = position.checked_sub(1) else {
+                continue;
+            };
             let mut next: [Option<DirectionCost>; 2] = [None, None];
             let mut from = [false, false];
             for forward in [false, true] {
@@ -228,9 +241,12 @@ pub(crate) fn pcurve_directions(orientations: &[u8], coedges: &[CoedgeGeometry])
                     let Some(prefix) = cost[usize::from(previous)] else {
                         continue;
                     };
-                    let candidate = prefix
-                        .plus(junction(position - 1, previous, forward))
-                        .plus(byte_cost(position, forward));
+                    let Some(candidate) = prefix
+                        .plus(junction(prev, previous, forward))
+                        .and_then(|cost| cost.plus(byte_cost(position, forward)))
+                    else {
+                        continue;
+                    };
                     let slot = &mut next[usize::from(forward)];
                     if slot.is_none_or(|current| candidate.below(current)) {
                         *slot = Some(candidate);
@@ -245,7 +261,12 @@ pub(crate) fn pcurve_directions(orientations: &[u8], coedges: &[CoedgeGeometry])
             let Some(prefix) = cost[usize::from(last)] else {
                 continue;
             };
-            let total = prefix.plus(junction(count - 1, last, first));
+            let Some(last_pos) = count.checked_sub(1) else {
+                continue;
+            };
+            let Some(total) = prefix.plus(junction(last_pos, last, first)) else {
+                continue;
+            };
             if best
                 .as_ref()
                 .is_some_and(|(current, _)| !total.below(*current))
@@ -278,7 +299,11 @@ pub(crate) fn closure_gap(coedges: &[CoedgeGeometry], directions: &[bool]) -> Op
     let mut worst: f64 = 0.0;
     for position in 0..count {
         let [_, end] = oriented(position)?;
-        let [start, _] = oriented((position + 1) % count)?;
+        let next = match position.checked_add(1) {
+            Some(next_pos) if next_pos < count => next_pos,
+            _ => 0,
+        };
+        let [start, _] = oriented(next)?;
         worst = worst.max(distance(end, start));
     }
     Some(worst)
@@ -326,15 +351,9 @@ pub(crate) fn loop_polygon(
 
 /// Signed area of a closed polygon; positive for counter-clockwise order.
 pub(crate) fn signed_area(polygon: &[Vec2]) -> f64 {
-    let count = polygon.len();
-    (0..count)
-        .map(|index| {
-            let a = polygon[index];
-            let b = polygon[(index + 1) % count];
-            a[0] * b[1] - b[0] * a[1]
-        })
-        .sum::<f64>()
-        / 2.0
+    cadmpeg_ir::numeric::planar::polygon_area_twice(polygon)
+        .map_or(f64::NAN, cadmpeg_ir::scalar::FiniteReal::get)
+        * 0.5
 }
 
 /// Winding of a face whose loops wrap around the one periodic direction of
@@ -516,17 +535,44 @@ pub(crate) fn face_regions(
         .collect();
     for hole in holes {
         let mut owner: Option<usize> = None;
-        if let Some(point) = closed(hole).and_then(|polygon| polygon.points.first().copied()) {
+        if let Some(hole_poly) = closed(hole) {
             for (rank, outer) in outers.iter().enumerate() {
-                let Some(polygon) = closed(*outer) else {
+                let Some(outer_poly) = closed(*outer) else {
                     continue;
                 };
-                if !budget.charge_by(work_units(polygon.points.len())) {
-                    return None;
+                let mut inside = false;
+                for &point in &hole_poly.points {
+                    let twice = outer_poly.points.len().checked_mul(2)?;
+                    if !budget.charge_by(work_units(twice)) {
+                        return None;
+                    }
+                    if let Some(span) = planar::points_bounds(
+                        outer_poly
+                            .points
+                            .iter()
+                            .copied()
+                            .map(cadmpeg_ir::math::Point2::from),
+                    ) {
+                        match planar::find_periodic_lift(
+                            span,
+                            cadmpeg_ir::math::Point2::from(point),
+                            periods,
+                            |lifted| {
+                                let lifted = [lifted.u, lifted.v];
+                                !on_polygon_boundary(&outer_poly.points, lifted)
+                                    && planar::encloses(outer_poly.points.iter().copied(), lifted)
+                            },
+                        ) {
+                            Ok(Some(_)) => {
+                                inside = true;
+                                break;
+                            }
+                            Ok(None) => {}
+                            Err(_) => return None,
+                        }
+                    }
                 }
-                if encloses(&polygon.points, point, periods)
-                    && owner.is_none_or(|current| areas[rank] < areas[current])
-                {
+                if inside && owner.is_none_or(|current| areas[rank] < areas[current]) {
                     owner = Some(rank);
                 }
             }
@@ -542,24 +588,32 @@ pub(crate) fn face_regions(
     Some(regions)
 }
 
-pub(crate) fn encloses(polygon: &[Vec2], point: Vec2, periods: [Option<f64>; 2]) -> bool {
-    let Some(first) = polygon.first() else {
-        return false;
-    };
-    let [low, high] = polygon
-        .iter()
-        .fold([*first, *first], |[low, high], sample| {
-            [
-                [low[0].min(sample[0]), low[1].min(sample[1])],
-                [high[0].max(sample[0]), high[1].max(sample[1])],
-            ]
-        });
-    let centre = [low[0].midpoint(high[0]), low[1].midpoint(high[1])];
-    let shift = joint(centre, point, periods).shift;
-    planar::encloses(
-        polygon.iter().copied(),
-        [point[0] + shift[0], point[1] + shift[1]],
-    )
+fn on_polygon_boundary(polygon: &[Vec2], point: Vec2) -> bool {
+    let p = cadmpeg_ir::math::Point2::new(point[0], point[1]);
+    polygon.iter().enumerate().any(|(i, a)| {
+        let next = match i.checked_add(1) {
+            Some(next_pos) if next_pos < polygon.len() => next_pos,
+            _ => 0,
+        };
+        let b = polygon[next];
+        point[0] >= a[0].min(b[0])
+            && point[0] <= a[0].max(b[0])
+            && point[1] >= a[1].min(b[1])
+            && point[1] <= a[1].max(b[1])
+            && planar::orientation(
+                cadmpeg_ir::math::Point2::new(a[0], a[1]),
+                cadmpeg_ir::math::Point2::new(b[0], b[1]),
+                p,
+            ) == Some(std::cmp::Ordering::Equal)
+    })
+}
+
+pub(crate) fn encloses(
+    polygon: &[Vec2],
+    point: Vec2,
+    periods: [Option<f64>; 2],
+) -> Result<bool, cadmpeg_ir::math::period::LiftError> {
+    planar::encloses_periodic(polygon, point, periods)
 }
 
 #[cfg(test)]

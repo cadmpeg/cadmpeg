@@ -4,7 +4,8 @@
 use super::{definition, feature, grouped, id};
 use crate::edit::Editor;
 use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationId, TessellationMesh};
+use cadmpeg_ir::ids::TessellationId;
+use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh};
 
 fn mesh(key: u32, of: Meshed) -> Tessellation {
     let mesh = TessellationMesh::List {

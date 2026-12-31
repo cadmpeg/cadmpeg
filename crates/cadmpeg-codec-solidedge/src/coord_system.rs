@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! User coordinate systems (`CLSID_JMCoordinateSystem`, `docs/formats/solidedge.md` §8.2).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::design::construction::{kinds, Construction, FrameValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -10,9 +12,10 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::Unstated;
 
-use crate::feature_list::{feature_id, feature_indices, keep_native, Kind, Listed, CSYS_CLASS};
+use crate::feature_list::{
+    apply, feature_id, feature_indices, keep_native, Kind, Listed, CSYS_CLASS,
+};
 use crate::loss::SolidEdgeLossCode;
 use crate::placement::placement;
 use crate::proxy::counted_name_end;
@@ -120,20 +123,19 @@ pub(crate) fn project(
             continue;
         };
         let Some(object) = cluster.object(entry.object) else {
-            feature.unstated = Some(Unstated::Members);
-            losses.push(SolidEdgeLossCode::FeatureCsysUnread.note(format!(
-                "coordinate system {:#x}: object is absent",
-                entry.object
-            )));
+            apply(
+                feature,
+                Err((
+                    SolidEdgeLossCode::FeatureCsysUnread,
+                    format!("coordinate system {:#x}: object is absent", entry.object),
+                )),
+                losses,
+            );
             continue;
         };
         let native_options = stored_options(cluster, types, &object);
-        match frame(&object) {
+        let projected = match frame(&object) {
             Ok(built) => {
-                feature.definition.operation = FeatureOperation::Datum(Box::new(Datum {
-                    native_options,
-                    ..Datum::new(DatumElement::Frame(built))
-                }));
                 losses.push(
                     SolidEdgeLossCode::FeatureCsysConstructionAssumed.note(format!(
                         "coordinate system {:#x} is stated at its stored world frame and does not \
@@ -141,6 +143,13 @@ pub(crate) fn project(
                         entry.object
                     )),
                 );
+                Ok((
+                    FeatureOperation::Datum(Box::new(Datum {
+                        native_options,
+                        ..Datum::new(DatumElement::Frame(built))
+                    })),
+                    false,
+                ))
             }
             Err(reason) => {
                 keep_native(feature, CSYS_CLASS, native_options);
@@ -148,8 +157,10 @@ pub(crate) fn project(
                     SolidEdgeLossCode::FeatureCsysUnread
                         .note(format!("coordinate system {:#x}: {reason}", entry.object)),
                 );
+                continue;
             }
-        }
+        };
+        apply(feature, projected, losses);
     }
 }
 
@@ -162,7 +173,7 @@ mod tests {
     use crate::slots::{DOUBLE_CLASS, MARK_REF, TAG_ONE};
     use crate::test_support::{cluster_and_map, type_table, Object as TestObject};
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+    use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
     fn write_f64(bytes: &mut [u8], at: usize, value: f64) {
         bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());

@@ -6,6 +6,7 @@ use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::physics::KG_PER_M3_TO_KG_PER_MM3;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 use cadmpeg_ir::topology::Color;
 
@@ -31,7 +32,6 @@ const RENDERING_SCALARS: [&str; 7] = [
     "Transparency",
 ];
 const RENDERING_COLORS: [&str; 3] = ["AmbientColor", "SpecularColor", "TransparencyColor"];
-const DENSITY_UNIT: f64 = 1.0e-9;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StoredName<'c> {
@@ -152,27 +152,33 @@ fn rendering<'n>(named: &NamedRecords<'n>, material: &NamedRecord<'n>) -> Stored
         color
     };
     let diffuse = color("DiffuseColor");
-    let mut values = Vec::new();
-    for name in RENDERING_COLORS {
-        if let Some(Color { r, g, b, .. }) = color(name) {
-            let components = [("r", r), ("g", g), ("b", b)];
-            values.extend(
-                components.map(|(component, value)| (format!("{name}.{component}"), value.get())),
-            );
-        }
+    let mut properties = BTreeMap::new();
+    let colors: Vec<_> = RENDERING_COLORS
+        .into_iter()
+        .filter_map(|name| Some((name, color(name)?)))
+        .collect();
+    for (name, Color { r, g, b, .. }) in colors {
+        unread |= !cadmpeg_ir::appearance::Appearance::set_channel(
+            &mut properties,
+            name,
+            &[Some(r.get()), Some(g.get()), Some(b.get())],
+        );
     }
     for name in RENDERING_SCALARS {
         match stored.reals(name).as_deref() {
-            Some([value]) => values.push((name.to_owned(), *value)),
+            Some([value]) => {
+                if let (Some(key), Some(real)) =
+                    (NonBlankString::new(name), FiniteReal::new(*value))
+                {
+                    properties.insert(key, real);
+                }
+            }
             _ => unread |= !stored.is_unset(name),
         }
     }
     let rendering = Rendering {
         diffuse,
-        properties: values
-            .into_iter()
-            .filter_map(|(name, value)| Some((NonBlankString::new(name)?, FiniteReal::new(value)?)))
-            .collect(),
+        properties,
         textured: stated_text(stored, "Texture").is_some(),
         unread,
     };
@@ -200,7 +206,7 @@ fn density<'n>(named: &NamedRecords<'n>, material: &NamedRecord<'n>) -> StoredDe
         Listed::Unread => return StoredDensity::Unread,
     };
     let stored = match named_value(density.entity, density.catalog).map(|named| named.value) {
-        Some(StoredValue::Real(value)) => PositiveReal::new(value * DENSITY_UNIT),
+        Some(StoredValue::Real(value)) => PositiveReal::new(value * KG_PER_M3_TO_KG_PER_MM3),
         _ => None,
     };
     stored.map_or(StoredDensity::Unread, StoredDensity::Stated)

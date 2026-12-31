@@ -2,6 +2,8 @@
 //! Face boundaries: shared edge samples, and each loop as a polyline in the
 //! parameter plane of its face.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 use std::f64::consts::TAU;
 use std::sync::Arc;
@@ -18,10 +20,10 @@ use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::ids::{CurveId, EdgeId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
-use cadmpeg_ir::math::minimum::sampled;
 use cadmpeg_ir::math::period::whole_periods;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::numeric::minimum::sampled_spans;
 use cadmpeg_ir::topology::{Coedge, Edge, Sense};
 
 use crate::count::{ceil_count, exceeds_limit};
@@ -62,10 +64,14 @@ pub(crate) type Sampled = Result<Arc<EdgeSamples>, Refusal>;
 
 #[derive(Debug, Default)]
 pub(crate) struct EdgeCache {
-    edges: HashMap<String, Sampled>,
+    edges: HashMap<String, Sampled, cadmpeg_ir::identity_hash::FastBuildHasher>,
 }
 
 impl EdgeCache {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.edges.is_empty()
+    }
+
     pub(crate) fn overlaps(&self, other: &Self) -> bool {
         other.edges.keys().any(|key| self.edges.contains_key(key))
     }
@@ -119,13 +125,6 @@ fn circle_segments(radius: f64, span: f64, chord: f64, angle: f64) -> Option<usi
     Some(count.max(2))
 }
 
-fn basis(geometry: &SolvedCurveGeometry) -> &SolvedCurveGeometry {
-    match geometry {
-        SolvedCurveGeometry::Transformed(placed) => basis(placed.basis()),
-        other => other,
-    }
-}
-
 pub(crate) fn samples<'t>(
     index: &'t ModelIndex<'_>,
     admission: EvaluationAdmission<'t, 't>,
@@ -149,7 +148,7 @@ impl Sampler<'_, '_> {
         crate::eval_in_slice(self.admission, self.work, |admission| {
             model_curve_point_by_id(admission, self.index, curve, t)
         })
-        .map(|point| point.map(cadmpeg_ir::units::FinitePoint3::get))
+        .map(|point| point.map(cadmpeg_ir::scalar::FinitePoint3::get))
     }
 
     fn vertex_point(&self, vertex: &cadmpeg_ir::ids::VertexId) -> Result<Point3, Refusal> {
@@ -189,7 +188,17 @@ impl Sampler<'_, '_> {
             let on = self.curve_point(curve, t)?;
             Ok(on.map_or(f64::INFINITY, |on| distance(on, point)))
         };
-        let nearest = sampled(domain, NEAREST_SAMPLES, NEAREST_STEPS, 0.0, gap)?;
+        let (knots, samples) = match self
+            .index
+            .curves(curve.as_str(), StandardIndex)
+            .and_then(|carrier| carrier.geometry.solved())
+        {
+            Some(SolvedCurveGeometry::Nurbs(nurbs)) => {
+                (nurbs.knots().as_slice(), NEAREST_SAMPLES / 4)
+            }
+            _ => (&[][..], NEAREST_SAMPLES),
+        };
+        let nearest = sampled_spans(domain, knots, samples, NEAREST_STEPS, 0.0, gap)?;
         Ok(nearest.map(|nearest| (nearest.parameter, nearest.value)))
     }
 
@@ -352,6 +361,64 @@ impl Sampler<'_, '_> {
         Ok(distance(point, at) <= self.edge_reach(edge, vertex))
     }
 
+    pub(super) fn bisect<F>(
+        &self,
+        point: &F,
+        (t0, a): (f64, Point3),
+        (t1, b): (f64, Point3),
+        depth: u32,
+        out: (&mut Vec<f64>, &mut Vec<Point3>, &mut bool),
+    ) -> Result<(), Refusal>
+    where
+        F: Fn(f64) -> Result<Point3, Refusal> + ?Sized,
+    {
+        let (params, points, exhausted) = out;
+        let base_len = params.len();
+        let (span_params, span_points) =
+            cadmpeg_ir::numeric::halve::halve_spans(&[t0, t1], &[a, b], |span, total| {
+                if base_len
+                    .checked_add(total)
+                    .and_then(|n| n.checked_sub(1))
+                    .is_none_or(|n| n > MAX_EDGE_SAMPLES)
+                {
+                    return Ok(cadmpeg_ir::numeric::halve::Step::Accept);
+                }
+                let middle = f64::midpoint(span.start, span.end);
+                let on = point(middle)?;
+                let chord_mid = mid3(span.from, span.to);
+                let sag = distance(on, chord_mid);
+                let (first, second) = (sub(on, span.from), sub(span.to, on));
+                let floor = TURN_LENGTH_RATIO * self.chord;
+                let (a2, b2) = (dot(first, first), dot(second, second));
+                let half = self.angle * (1.0 + crate::count::SPLIT_RATIO) / 2.0;
+                let turned =
+                    if a2 > floor * floor && b2 > floor * floor && half < std::f64::consts::PI {
+                        let cosine = half.portable_cos();
+                        let product = dot(first, second);
+                        if cosine >= 0.0 {
+                            product < 0.0 || product * product < cosine * cosine * a2 * b2
+                        } else {
+                            product < 0.0 && product * product > cosine * cosine * a2 * b2
+                        }
+                    } else {
+                        false
+                    };
+                let exceeds = exceeds_limit(sag, self.chord) || turned;
+                if depth.checked_add(span.depth).is_some_and(|d| d < MAX_DEPTH) && exceeds {
+                    Ok::<_, Refusal>(cadmpeg_ir::numeric::halve::Step::Split {
+                        middle_t: middle,
+                        middle: on,
+                    })
+                } else {
+                    *exhausted |= exceeds;
+                    Ok(cadmpeg_ir::numeric::halve::Step::Accept)
+                }
+            })?;
+        params.extend(span_params.into_iter().skip(1));
+        points.extend(span_points.into_iter().skip(1));
+        Ok(())
+    }
+
     fn sample(
         &self,
         edge: &Edge,
@@ -376,8 +443,11 @@ impl Sampler<'_, '_> {
             })?;
             let n =
                 f64_from_index(count).ok_or_else(|| Refusal::new("too many circle segments"))?;
-            let mut params = Vec::with_capacity(count + 1);
-            let mut points = Vec::with_capacity(count + 1);
+            let cap = count
+                .checked_add(1)
+                .ok_or_else(|| Refusal::new("too many circle segments"))?;
+            let mut params = Vec::with_capacity(cap);
+            let mut points = Vec::with_capacity(cap);
             params.push(low);
             points.push(start);
             let mut exhausted = false;
@@ -389,7 +459,10 @@ impl Sampler<'_, '_> {
                 };
                 let b = if k == count { end } else { point(to)? };
                 if k == 1 || k == count {
-                    let last = params.len() - 1;
+                    let last = params
+                        .len()
+                        .checked_sub(1)
+                        .ok_or_else(|| Refusal::new("empty edge sample list"))?;
                     self.bisect(
                         &point,
                         (params[last], points[last]),
@@ -415,7 +488,7 @@ impl Sampler<'_, '_> {
                 refinement_exhausted: exhausted,
             });
         }
-        let seeds = match geometry.map(basis) {
+        let seeds = match geometry.map(SolvedCurveGeometry::unplaced) {
             Some(SolvedCurveGeometry::Line(_)) => 1,
             Some(SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_)) => {
                 ceil_count(span.abs() / (TAU / 8.0)).ok_or_else(|| {
@@ -428,7 +501,9 @@ impl Sampler<'_, '_> {
                     .windows(2)
                     .filter(|pair| pair[0] < pair[1] && pair[0] < high && pair[1] > low)
                     .count();
-                2 * spans
+                2_usize
+                    .checked_mul(spans)
+                    .ok_or_else(|| Refusal::new("too many NURBS edge seeds"))?
             }
             _ => SEEDS,
         }
@@ -438,10 +513,13 @@ impl Sampler<'_, '_> {
         let mut points = vec![start];
         let mut exhausted = false;
         for seed in 0..seeds {
+            let next_seed = seed
+                .checked_add(1)
+                .ok_or_else(|| Refusal::new("edge seed overflow"))?;
             let from = low + span * f64_from_index(seed).unwrap_or_default() / seeds_f;
-            let to = low + span * f64_from_index(seed + 1).unwrap_or_default() / seeds_f;
+            let to = low + span * f64_from_index(next_seed).unwrap_or_default() / seeds_f;
             let a = if seed == 0 { start } else { point(from)? };
-            let b = if seed + 1 == seeds { end } else { point(to)? };
+            let b = if next_seed == seeds { end } else { point(to)? };
             self.bisect(
                 &point,
                 (from, a),
@@ -456,7 +534,12 @@ impl Sampler<'_, '_> {
                 )));
             }
         }
-        if params.len() == 2 && !matches!(geometry.map(basis), Some(SolvedCurveGeometry::Line(_))) {
+        if params.len() == 2
+            && !matches!(
+                geometry.map(SolvedCurveGeometry::unplaced),
+                Some(SolvedCurveGeometry::Line(_))
+            )
+        {
             let middle = low + span / 2.0;
             params.insert(1, middle);
             points.insert(1, point(middle)?);
@@ -467,54 +550,6 @@ impl Sampler<'_, '_> {
             degenerate: false,
             refinement_exhausted: exhausted,
         })
-    }
-
-    fn bisect(
-        &self,
-        point: &dyn Fn(f64) -> Result<Point3, Refusal>,
-        a: (f64, Point3),
-        b: (f64, Point3),
-        depth: u32,
-        output: (&mut Vec<f64>, &mut Vec<Point3>, &mut bool),
-    ) -> Result<(), Refusal> {
-        if output.0.len() > MAX_EDGE_SAMPLES {
-            return Ok(());
-        }
-        let middle = f64::midpoint(a.0, b.0);
-        let on = point(middle)?;
-        let chord_mid = mid3(a.1, b.1);
-        let sag = distance(on, chord_mid);
-        let (first, second) = (sub(on, a.1), sub(b.1, on));
-        let floor = TURN_LENGTH_RATIO * self.chord;
-        let (a2, b2) = (dot(first, first), dot(second, second));
-        let half = self.angle * (1.0 + crate::count::SPLIT_RATIO) / 2.0;
-        let turned = if a2 > floor * floor && b2 > floor * floor && half < std::f64::consts::PI {
-            let cosine = half.portable_cos();
-            let product = dot(first, second);
-            if cosine >= 0.0 {
-                product < 0.0 || product * product < cosine * cosine * a2 * b2
-            } else {
-                product < 0.0 && product * product > cosine * cosine * a2 * b2
-            }
-        } else {
-            false
-        };
-        let exceeds = exceeds_limit(sag, self.chord) || turned;
-        if depth < MAX_DEPTH && exceeds {
-            self.bisect(
-                point,
-                a,
-                (middle, on),
-                depth + 1,
-                (&mut *output.0, &mut *output.1, &mut *output.2),
-            )?;
-            self.bisect(point, (middle, on), b, depth + 1, output)?;
-        } else {
-            *output.2 |= exceeds;
-            output.0.push(b.0);
-            output.1.push(b.1);
-        }
-        Ok(())
     }
 }
 
@@ -688,7 +723,8 @@ fn junction_closure(
             snapped[axis] = whole_periods(closure[axis], period);
         }
         let gap = closure[axis] - snapped[axis];
-        if gap.abs() > JUNCTION_GAP_RATIO * extent[axis].max(extent[1 - axis]) {
+        let other = usize::from(axis == 0);
+        if gap.abs() > JUNCTION_GAP_RATIO * extent[axis].max(extent[other]) {
             return None;
         }
     }
@@ -701,7 +737,8 @@ fn regular_junction(
 ) -> Result<Option<usize>, Refusal> {
     for at in 1..traced.len() {
         let (Some(end), Some(start)) = (
-            traced[at - 1].uv.last().copied(),
+            at.checked_sub(1)
+                .and_then(|prev| traced[prev].uv.last().copied()),
             traced[at].uv.first().copied(),
         ) else {
             continue;
@@ -751,8 +788,9 @@ fn pole_closure(
 
 fn along_one_parameter(displacement: Uv) -> bool {
     (0..2).any(|axis| {
+        let other = usize::from(axis == 0);
         displacement[axis] != 0.0
-            && displacement[1 - axis].abs() <= POLE_LINE_SLOPE * displacement[axis].abs()
+            && displacement[other].abs() <= POLE_LINE_SLOPE * displacement[axis].abs()
     })
 }
 
@@ -1000,13 +1038,14 @@ fn settle(carrier: &Carrier<'_, '_>, traced: &mut [Traced<'_>]) -> Result<(), Re
             if regular.is_empty() {
                 continue;
             }
-            let mut nearest = 0;
+            let mut nearest = 0_usize;
             for (at, flag) in flags.iter().enumerate().take(coedge.uv.len()) {
                 if flag[axis] {
-                    while nearest + 1 < regular.len()
-                        && regular[nearest + 1].abs_diff(at) < regular[nearest].abs_diff(at)
-                    {
-                        nearest += 1;
+                    while let Some(next) = nearest.checked_add(1).filter(|&next| {
+                        next < regular.len()
+                            && regular[next].abs_diff(at) < regular[nearest].abs_diff(at)
+                    }) {
+                        nearest = next;
                     }
                     coedge.uv[at][axis] = coedge.uv[regular[nearest]][axis];
                 }
@@ -1022,8 +1061,23 @@ fn span_degenerate(carrier: &Carrier<'_, '_>, traced: &mut [Traced<'_>]) -> Resu
         if !traced[at].degenerate {
             continue;
         }
-        let before = traced[(at + count - 1) % count].uv.last().copied();
-        let after = traced[(at + 1) % count].uv.first().copied();
+        let prev = if at > 0 {
+            at.checked_sub(1)
+        } else {
+            count.checked_sub(1)
+        }
+        .ok_or_else(|| Refusal::new("empty traced boundary"))?;
+        let next = if let Some(n) = at.checked_add(1) {
+            if n < count {
+                n
+            } else {
+                0
+            }
+        } else {
+            0
+        };
+        let before = traced[prev].uv.last().copied();
+        let after = traced[next].uv.first().copied();
         let coedge = &mut traced[at];
         if let (Some(before), Some(after)) = (before, after) {
             let place = coedge.uv.first().copied().unwrap_or(before);

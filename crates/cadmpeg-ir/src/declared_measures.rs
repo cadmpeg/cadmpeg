@@ -12,9 +12,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::design::refs::StateRef;
-use crate::ids::{BodyId, DeclaredMeasureId, Identity, ProductDefinitionId};
+use crate::ids::{BodyId, DeclaredMeasureId, Identity, OccurrenceId, ProductDefinitionId};
+use crate::scalar::FinitePoint3;
 use crate::scalar::{FiniteReal, NonNegativeReal};
-use crate::units::FinitePoint3;
 
 /// The bodies that a declared measure describes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
@@ -34,6 +34,12 @@ pub enum DeclaredTarget {
         /// The bodies.
         bodies: Vec<BodyId>,
     },
+    /// One placed occurrence, in the coordinates of the root definition
+    /// chain that places it.
+    Occurrence {
+        /// The occurrence.
+        occurrence: OccurrenceId,
+    },
     /// The bodies of a state of the design, whether or not that state's
     /// geometry is stored.
     State(StateRef),
@@ -41,6 +47,57 @@ pub enum DeclaredTarget {
     /// model.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
     Unresolved,
+}
+
+/// The subject of a declared control count.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, DeserializeName)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+pub enum CountSubject {
+    /// Direct occurrences owned by an assembly definition.
+    Children,
+    /// Presentation annotations of a part or document.
+    Annotations,
+    /// Semantic location dimensions.
+    DimensionalLocations,
+    /// Semantic size dimensions.
+    DimensionalSizes,
+    /// Semantic geometric tolerance records, including composite segments.
+    GeometricTolerances,
+    /// Distinct composite tolerance upper segments with lower segments.
+    CompositeTolerances,
+    /// Distinct datums established by datum features only (excluding datums
+    /// established solely by datum targets).
+    Datums,
+    /// Semantic datum target records.
+    DatumTargets,
+    /// Saved views.
+    Views,
+    /// User-defined attributes.
+    Attributes,
+    /// Plies of a composite layup.
+    Plies,
+}
+
+impl CountSubject {
+    /// Canonical lowercase label matching CAx-IF / validation property names.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Children => "number of children",
+            Self::Annotations => "number of annotations",
+            Self::DimensionalLocations => "number of dimensional locations",
+            Self::DimensionalSizes => "number of dimensional sizes",
+            Self::GeometricTolerances => "number of geometric tolerances",
+            Self::CompositeTolerances => "number of composite tolerances",
+            Self::Datums => "number of datums",
+            Self::DatumTargets => "number of datum targets",
+            Self::Views => "number of views",
+            Self::Attributes => "number of attributes",
+            Self::Plies => "number of plies",
+        }
+    }
 }
 
 /// One stated quantity.
@@ -81,6 +138,33 @@ pub enum DeclaredQuantity {
         /// The centroid.
         value: FinitePoint3,
     },
+    /// An exact nonnegative whole count of the named subject.
+    Count {
+        /// The counted subject.
+        subject: CountSubject,
+        /// The stated count.
+        value: u64,
+    },
+}
+
+impl DeclaredQuantity {
+    /// Unit name of this quantity (`"mm3"`, `"mm2"`, `"mm"`, or `"count"`).
+    #[must_use]
+    pub const fn unit_name(&self) -> &'static str {
+        match self {
+            Self::Volume { .. } => "mm3",
+            Self::SolidArea { .. } | Self::WettedArea { .. } | Self::SheetArea { .. } => "mm2",
+            Self::SolidCentroid { .. } | Self::SheetCentroid { .. } => "mm",
+            Self::Count { .. } => "count",
+        }
+    }
+
+    /// Whether this quantity is a discrete count rather than a continuous
+    /// geometric measure.
+    #[must_use]
+    pub const fn is_count(&self) -> bool {
+        matches!(self, Self::Count { .. })
+    }
 }
 
 /// Whether a stated value can predate the bodies it describes.
@@ -195,8 +279,8 @@ cadmpeg_core::named_optional_field!(deserialize_native_ref, Identity, "native_re
 
 #[cfg(test)]
 mod tests {
-    use super::{DeclaredMeasure, DeclaredQuantity, DeclaredTarget, MeasureBasis};
-    use crate::ids::{BodyId, DeclaredMeasureId};
+    use super::{CountSubject, DeclaredMeasure, DeclaredQuantity, DeclaredTarget, MeasureBasis};
+    use crate::ids::{BodyId, DeclaredMeasureId, OccurrenceId};
     use crate::scalar::{FiniteReal, NonNegativeReal};
     use cadmpeg_core::serde_erase::json;
 
@@ -277,5 +361,33 @@ mod tests {
         let mut unknown = unstated;
         unknown["basis"] = cadmpeg_core::json!("saved_cache");
         assert!(json::from_value::<DeclaredMeasure>(unknown).is_err());
+    }
+
+    #[test]
+    fn count_and_occurrence_target_round_trip() {
+        let occ = OccurrenceId::mint("test:model:occurrence#1").expect("occ id");
+        let count_measure = DeclaredMeasure::new(
+            DeclaredMeasureId::mint("test:model:declared_measure#children").expect("id"),
+            DeclaredTarget::Occurrence {
+                occurrence: occ.clone(),
+            },
+            DeclaredQuantity::Count {
+                subject: CountSubject::Annotations,
+                value: 4,
+            },
+        )
+        .with_basis(MeasureBasis::Validation);
+        assert!(count_measure.quantity.is_count());
+        assert_eq!(count_measure.quantity.unit_name(), "count");
+        let wire = json::to_value(&count_measure).expect("serialize count measure");
+        assert_eq!(wire["target"]["kind"], "occurrence");
+        assert_eq!(wire["target"]["occurrence"], occ.as_str());
+        assert_eq!(wire["quantity"]["kind"], "count");
+        assert_eq!(wire["quantity"]["subject"], "annotations");
+        assert_eq!(wire["quantity"]["value"], 4);
+        assert_eq!(
+            json::from_value::<DeclaredMeasure>(wire).expect("deserialize count measure"),
+            count_measure
+        );
     }
 }

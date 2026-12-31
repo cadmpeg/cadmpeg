@@ -239,10 +239,9 @@ pub(super) fn native_history_tail(
         }
         native_ident(bytes, "Data")?;
         native_ident(bytes, "history_stream")?;
-        native_i64(bytes, preamble.stream_size);
-        native_i64(bytes, preamble.stream_size);
-        native_i64(bytes, 0);
-        native_i64(bytes, preamble.history_entry_count);
+        for word in preamble.words() {
+            native_i64(bytes, word);
+        }
         for reference in [-1, 0, 1, -1] {
             native_ref(bytes, reference);
         }

@@ -166,7 +166,7 @@ fn cut_list_quantity_role(feature: &Feature, history_features: &[Feature]) -> Op
 
 const MATE_REFERENCES_TOKEN: &str = "MateReferences";
 
-const END_TAG_SUFFIX: &str = "___EndTag___";
+pub(crate) const END_TAG_SUFFIX: &str = "___EndTag___";
 
 fn mate_reference_role(feature: &Feature, history_features: &[Feature]) -> Option<TreeNodeRole> {
     if !classless_builtin_node(feature) || !feature.xml_tag.eq_ignore_ascii_case("Feature") {
@@ -191,8 +191,24 @@ fn mate_reference_role(feature: &Feature, history_features: &[Feature]) -> Optio
     let after = sibling(feature.ordinal.checked_add(1));
     (opens_group(feature)
         || (feature.kind == "Folder" && before.is_some_and(opens_group))
-        || after.is_some_and(opens_group))
+        || (names_its_type(feature) && after.is_some_and(opens_group)))
     .then_some(TreeNodeRole::MateReferences)
+}
+
+/// Whether the node's name is its type token, or that token, a hyphen and an
+/// instance number in angle brackets: the name of a mate-reference entry.
+fn names_its_type(node: &Feature) -> bool {
+    node.name
+        .strip_prefix(node.kind.as_str())
+        .is_some_and(|rest| {
+            rest.is_empty()
+                || rest
+                    .strip_prefix("-<")
+                    .and_then(|rest| rest.strip_suffix('>'))
+                    .is_some_and(|number| {
+                        !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+                    })
+        })
 }
 
 const EQUATION_DRIVEN_TOKEN: &str = "EquationDriven";
@@ -532,13 +548,11 @@ impl<'a> PrincipalPlanes<'a> {
 
     pub(crate) fn of(&self, feature: &Feature) -> Option<PrincipalPlane> {
         principal_plane_with_siblings(feature, self.features).or_else(|| {
-            let [front, top, right] = self.legacy?;
-            match feature.id.as_str() {
-                id if id == front.id => Some(PrincipalPlane::Front),
-                id if id == top.id => Some(PrincipalPlane::Top),
-                id if id == right.id => Some(PrincipalPlane::Right),
-                _ => None,
-            }
+            let legacy = self.legacy?;
+            PrincipalPlane::ALL
+                .into_iter()
+                .zip(legacy)
+                .find_map(|(plane, candidate)| (candidate.id == feature.id).then_some(plane))
         })
     }
 }
@@ -554,7 +568,8 @@ fn numbered_plane_triplet(features: &[Feature]) -> Option<[&Feature; 3]> {
                 && !record.kind.is_empty()
         }))
     };
-    let triplet = [plane(2)?, plane(3)?, plane(4)?];
+    let [front, top, right] = PrincipalPlane::ORDINALS;
+    let triplet = [plane(front)?, plane(top)?, plane(right)?];
     let [front, top, right] = triplet;
     (front.kind == top.kind && front.kind == right.kind).then_some(triplet)
 }
@@ -579,8 +594,8 @@ fn unnumbered_plane_triplet(features: &[Feature]) -> Option<[&Feature; 3]> {
                 && record.tree_parent.is_none()
         }) || front.kind != top.kind
             || front.kind != right.kind
-            || top.source_ordinal() != front.source_ordinal() + 1
-            || right.source_ordinal() != top.source_ordinal() + 1
+            || front.source_ordinal().checked_add(1) != Some(top.source_ordinal())
+            || top.source_ordinal().checked_add(1) != Some(right.source_ordinal())
             || !successor.xml_tag.eq_ignore_ascii_case("Feature")
             || !successor.parameters.is_empty()
             || !successor.properties.is_empty()
@@ -590,7 +605,7 @@ fn unnumbered_plane_triplet(features: &[Feature]) -> Option<[&Feature; 3]> {
             })
             || successor.source_id.is_some()
             || successor.tree_parent.is_some()
-            || successor.source_ordinal() != right.source_ordinal() + 1
+            || right.source_ordinal().checked_add(1) != Some(successor.source_ordinal())
             || successor.kind == front.kind
         {
             return None;

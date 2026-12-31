@@ -425,7 +425,11 @@ fn t3_fallback_records_single_allowance_use_and_legacy_availability_decodes_base
 
     // 2. Fallback-decoded history (with cached_record_archive and no pooled ArchiveKey)
     //    decodes derived base snapshots cleanly via ArchiveAvailability::Legacy.
-    let framing = cadmpeg_f3d_native::history_records::framing::HistoryFraming::scan(&bytes, 0);
+    let framing = cadmpeg_f3d_native::history_records::framing::HistoryFraming::scan(
+        &bytes,
+        RefWidth::Four,
+        0,
+    );
     let mut compact = super::super::compact::read_states_compact(
         &ctx,
         &bytes,

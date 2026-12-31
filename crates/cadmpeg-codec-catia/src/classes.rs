@@ -197,6 +197,19 @@ pub(super) const BODY_FEATURES: [&str; 22] = [
     "Mirror",
 ];
 
+/// Whether a feature of `class` leaves a solid. A body lists such a feature; a
+/// set of geometry does not.
+pub(super) fn makes_solid(class: &str) -> bool {
+    BODY_FEATURES.contains(&class)
+        || boolean(class).is_some()
+        || SHEET_METAL.contains(&class)
+        || matches!(
+            class,
+            STORED_SOLID | "MultiPad" | "RectPattern" | "CircPattern" | "UserPattern"
+        )
+        || class.starts_with("Manifold Solid")
+}
+
 pub(crate) fn boolean(class: &str) -> Option<BooleanKind> {
     match class {
         "Add" => Some(BooleanKind::Add),

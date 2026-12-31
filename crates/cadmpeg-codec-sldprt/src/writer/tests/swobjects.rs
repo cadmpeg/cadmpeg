@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Semantic writer tests.
 
+use crate::test_support::container::declared_class;
 use cadmpeg_test_support::ids::mint;
 use cadmpeg_test_support::EditableDecodeResult;
 
@@ -296,7 +297,7 @@ fn retained_part_edits_require_root_ownership_and_preserve_scalar_form() {
 }
 
 fn reference_plane_record() -> Vec<u8> {
-    let mut record = b"moDefaultRefPlnData_c".to_vec();
+    let mut record = declared_class("moDefaultRefPlnData_c");
     for value in [1.0_f64, 2.0, 3.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0] {
         record.extend(value.to_le_bytes());
     }

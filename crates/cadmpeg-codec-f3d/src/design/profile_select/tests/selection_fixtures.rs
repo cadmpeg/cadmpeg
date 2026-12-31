@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::HashMap;
+use crate::design::scope_histories::ScopeHistories;
+use crate::design::scope_members::Operands;
 
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::sketches::{Sketch, SketchEntity};
@@ -92,7 +93,7 @@ pub(super) fn bind_sketch_profiles(
             curve_resolution: &SketchCurveSelectionResolution {
                 groups: &[],
                 paths: EntitySelectionPathResolution {
-                    operands: &[],
+                    operands: Operands::held(&[]),
                     profile_curves: &[],
                     placements: &[],
                     curve_identities: curves,
@@ -107,7 +108,7 @@ pub(super) fn bind_sketch_profiles(
                 spatial_sketches: &[],
                 spatial_entities: &[],
                 histories: &[],
-                scope_histories: &HashMap::new(),
+                scope_histories: &ScopeHistories::default(),
                 linear_tolerance: 1.0e-6,
                 angular_tolerance: 1.0e-9,
                 profile_work,

@@ -25,6 +25,7 @@ use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::units::{binding_allowance, coincidence_allowance, tolerance_in_force};
 
 use cadmpeg_ir::index::identities::BorrowedIdentities;
+use cadmpeg_ir::index::StandardIndex;
 
 pub(super) fn check_surface_curve_fit_home(ir: &CadIr, findings: &mut Vec<Finding>) {
     for procedural in &ir.geometry.procedural_curves {
@@ -62,11 +63,6 @@ pub(super) fn check_procedural_support_consistency(
         index,
         pass: evaluations,
     };
-    let curves = BorrowedIdentities::build(|add| {
-        for curve in &ir.geometry.curves {
-            add(curve.id.as_str(), &curve.geometry);
-        }
-    });
     let owners = curve_owners(ir);
     let curve_fits = BorrowedIdentities::build(|add| {
         for curve in &ir.geometry.procedural_curves {
@@ -146,7 +142,10 @@ pub(super) fn check_procedural_support_consistency(
             let base = definition_payload.base();
             let base_endpoints = definition_payload.base_endpoints();
             let offset = definition_payload.distance().get();
-            let Some(solved_curve) = curves.get(owner.as_str()) else {
+            let Some(solved_curve) = index
+                .curves(owner.as_str(), StandardIndex)
+                .map(|curve| &curve.geometry)
+            else {
                 continue;
             };
             let (solved_parameters, parameters) =
@@ -169,7 +168,10 @@ pub(super) fn check_procedural_support_consistency(
                 ))
             })?;
             let base_fit = curve_fits.get(base.as_str()).copied().flatten();
-            let Some(base) = curves.get(base.as_str()) else {
+            let Some(base) = index
+                .curves(base.as_str(), StandardIndex)
+                .map(|curve| &curve.geometry)
+            else {
                 continue;
             };
             let base = base_endpoints.map(|parameter| match parameter {
@@ -262,61 +264,34 @@ pub(super) fn check_procedural_support_consistency(
             )?;
             continue;
         }
-        let (context, third) = match procedural.definition() {
-            cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Law { context, .. } => {
-                (std::borrow::Cow::Borrowed(context), None)
-            }
-            cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Intersection { context, .. } => {
-                (std::borrow::Cow::Borrowed(context), None)
-            }
-            cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Silhouette(definition_payload) => (
-                std::borrow::Cow::Borrowed(definition_payload.context()),
-                None,
-            ),
-            cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Projection(definition_payload) => {
-                let context = definition_payload.context();
-
-                (std::borrow::Cow::Borrowed(context), None)
-            }
-            cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::TwoSidedOffset(definition_payload) => {
-                let context = definition_payload.context();
-                {
-                    (std::borrow::Cow::Borrowed(context), None)
-                }
-            }
-            cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::SurfaceCurve { family, .. } => {
-                (std::borrow::Cow::Borrowed(family.context()), None)
-            }
-            cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Spring(definition_payload) => (
-                std::borrow::Cow::Borrowed(definition_payload.support_context()),
-                None,
-            ),
-            cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::ThreeSurfaceIntersection(
-                definition_payload,
-            ) => {
-                let context = definition_payload.context();
-                let third = definition_payload.third();
-                (std::borrow::Cow::Borrowed(context), Some(third))
-            }
-            _ => continue,
+        let Some((context, third)) = procedural.definition().support_context().filter(|_| {
+            !matches!(
+                procedural.definition(),
+                cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Deformable(_)
+            )
+        }) else {
+            continue;
         };
-        let Some(curve) = curves.get(owner.as_str()) else {
+        let Some(curve) = index
+            .curves(owner.as_str(), StandardIndex)
+            .map(|curve| &curve.geometry)
+        else {
             continue;
         };
         let (solved_parameters, parameters) =
-            support_contract_parameters(index, owner.as_str(), &context);
+            support_contract_parameters(index, owner.as_str(), context);
         let solved = solved_parameters.map(|parameter| {
             measured_point(cadmpeg_ir::eval::decode::curve_point(ctx, curve, parameter))
         });
         let [Some(solved_start), Some(solved_end)] = [solved[0]?, solved[1]?] else {
             continue;
         };
-        let witness = construction_witness(&context, parameters, |parameter| {
+        let witness = construction_witness(context, parameters, |parameter| {
             measured_point(cadmpeg_ir::eval::decode::curve_point(ctx, curve, parameter))
         })?;
         check_support_sides(
             ctx,
-            (&context, third, parameters, witness),
+            (context, third, parameters, witness),
             SupportEndpointContract::Coincident([solved_start, solved_end]),
             model,
             SideAllowance::validation(ir.tolerances.linear, solved_fit, solved_fit),
@@ -382,14 +357,7 @@ fn carrier_is_open(
             bound([at_start, at_end]),
         ));
     }
-    Ok(matches!(
-        geometry.solved(),
-        Some(
-            SolvedCurveGeometry::Line(_)
-                | SolvedCurveGeometry::Parabola(_)
-                | SolvedCurveGeometry::Hyperbola(_)
-        )
-    ))
+    Ok(geometry.solved().is_some_and(SolvedCurveGeometry::is_open))
 }
 
 pub(super) fn vertexless_edge_on_open_carrier(
@@ -628,7 +596,7 @@ mod parallel_tests {
     use super::*;
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
     use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
-    use cadmpeg_ir::units::FinitePoint3;
+    use cadmpeg_ir::scalar::FinitePoint3;
 
     #[test]
     fn ordered_geometry_checks_preserve_partial_findings_and_work_caps() {

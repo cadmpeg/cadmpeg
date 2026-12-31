@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! ACT registry records: tables, channels, entities and the root component and layout.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::bytes::zeros_in;
 use cadmpeg_ir::native::bytes::NativeBytes;
@@ -35,8 +36,14 @@ cadmpeg_core::named_optional_field!(
     "table_record_index_offset"
 );
 /// ACT component-link registry flag.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
 #[serde(try_from = "u32", into = "u32")]
+#[wire(
+    repr = u32,
+    start = 0,
+    method = code,
+    error_fmt = "act registry flag must be 0 or 1, not {value}"
+)]
 pub enum ActRegistryFlag {
     Off,
     On,
@@ -50,28 +57,6 @@ impl ActRegistryFlag {
             1 => Some(Self::On),
             _ => None,
         }
-    }
-
-    #[must_use]
-    pub fn code(self) -> u32 {
-        match self {
-            Self::Off => 0,
-            Self::On => 1,
-        }
-    }
-}
-
-impl TryFrom<u32> for ActRegistryFlag {
-    type Error = String;
-
-    fn try_from(code: u32) -> Result<Self, Self::Error> {
-        Self::from_code(code).ok_or_else(|| format!("act registry flag must be 0 or 1, not {code}"))
-    }
-}
-
-impl From<ActRegistryFlag> for u32 {
-    fn from(flag: ActRegistryFlag) -> Self {
-        flag.code()
     }
 }
 
@@ -91,7 +76,9 @@ impl ActTableRow {
     }
 
     fn entity_id_offset(&self) -> u64 {
-        self.record_index_offset + 14
+        self.record_index_offset
+            .checked_add(14)
+            .unwrap_or(self.record_index_offset)
     }
 }
 
@@ -223,30 +210,6 @@ impl Serialize for ChannelOffsets<'_> {
     }
 }
 
-#[derive(Serialize)]
-struct ActEntityWireRef<'a> {
-    id: &'a str,
-    record_index: u32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    table_record_index_offset: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    channel_record_index_offset: Option<u64>,
-    entity_id: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    table_entity_id_offset: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    channel_entity_id_offset: Option<u64>,
-    in_table: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    channel_class_tag: Option<&'a str>,
-    channels: ChannelValues<'a>,
-    channel_guid_offsets: ChannelOffsets<'a>,
-    #[serde(skip_serializing_if = "<[u8]>::is_empty")]
-    channel_class_tail: NativeBytes<&'a [u8]>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    channel_class_tail_offset: Option<u64>,
-}
-
 impl Serialize for ActEntity {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let (channel_class_tail, channel_class_tail_offset) = match &self.channel_group.class_tail {
@@ -359,55 +322,35 @@ impl ActEntity {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[cfg_attr(test, derive(Serialize))]
-struct ActEntitySerde {
-    id: String,
-    record_index: u32,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_table_record_index_offset"
-    )]
-    table_record_index_offset: Option<u64>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_channel_record_index_offset"
-    )]
-    channel_record_index_offset: Option<u64>,
-    entity_id: String,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_table_entity_id_offset"
-    )]
-    table_entity_id_offset: Option<u64>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_channel_entity_id_offset"
-    )]
-    channel_entity_id_offset: Option<u64>,
-    in_table: bool,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_channel_class_tag"
-    )]
-    channel_class_tag: Option<String>,
-    #[serde(default)]
-    channels: BTreeMap<String, String>,
-    #[serde(default)]
-    channel_guid_offsets: BTreeMap<String, u64>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    channel_class_tail: NativeBytes<Vec<u8>>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_channel_class_tail_offset"
-    )]
-    channel_class_tail_offset: Option<u64>,
+crate::wire_forms::wire_forms! {
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    struct ActEntitySerde;
+    #[derive(Serialize)]
+    struct ActEntityWireRef<'a>;
+    {
+        id: String => &'a str,
+        record_index: u32,
+        #[serde(default, deserialize_with = "deserialize_table_record_index_offset", skip_serializing_if = "Option::is_none")]
+        table_record_index_offset: Option<u64>,
+        #[serde(default, deserialize_with = "deserialize_channel_record_index_offset", skip_serializing_if = "Option::is_none")]
+        channel_record_index_offset: Option<u64>,
+        entity_id: String => &'a str,
+        #[serde(default, deserialize_with = "deserialize_table_entity_id_offset", skip_serializing_if = "Option::is_none")]
+        table_entity_id_offset: Option<u64>,
+        #[serde(default, deserialize_with = "deserialize_channel_entity_id_offset", skip_serializing_if = "Option::is_none")]
+        channel_entity_id_offset: Option<u64>,
+        in_table: bool,
+        #[serde(default, deserialize_with = "deserialize_channel_class_tag", skip_serializing_if = "Option::is_none")]
+        channel_class_tag: Option<String> => Option<&'a str>,
+        #[serde(default)]
+        channels: BTreeMap<String, String> => ChannelValues<'a>,
+        #[serde(default)]
+        channel_guid_offsets: BTreeMap<String, u64> => ChannelOffsets<'a>,
+        #[serde(default, skip_serializing_if = "<[u8]>::is_empty")]
+        channel_class_tail: NativeBytes<Vec<u8>> => NativeBytes<&'a [u8]>,
+        #[serde(default, deserialize_with = "deserialize_channel_class_tail_offset", skip_serializing_if = "Option::is_none")]
+        channel_class_tail_offset: Option<u64>,
+    }
 }
 
 cadmpeg_core::named_optional_field!(
@@ -500,48 +443,6 @@ impl TryFrom<ActEntitySerde> for ActEntity {
     }
 }
 
-#[cfg(test)]
-impl From<ActEntity> for ActEntitySerde {
-    fn from(entity: ActEntity) -> Self {
-        let in_table = entity.in_table();
-        let table_record_index_offset = entity.table_record_index_offset();
-        let table_entity_id_offset = entity.table_entity_id_offset();
-        let channel_record_index_offset = Some(entity.channel_record_index_offset());
-        let channel_entity_id_offset = entity.channel_entity_id_offset();
-        let channel_class_tag = Some(entity.channel_class_tag().to_owned());
-        let group = entity.channel_group;
-        let (channels, channel_guid_offsets) = group
-            .channels
-            .into_iter()
-            .map(|(name, guid)| {
-                (
-                    (name.clone(), guid.value.as_str().to_owned()),
-                    (name, guid.offset),
-                )
-            })
-            .unzip();
-        let (channel_class_tail, channel_class_tail_offset) = match group.class_tail {
-            Some(tail) => (tail.bytes, Some(tail.offset)),
-            None => (Vec::new(), None),
-        };
-        Self {
-            id: entity.id.into_string(),
-            record_index: entity.record_index,
-            table_record_index_offset,
-            channel_record_index_offset,
-            entity_id: entity.entity_id,
-            table_entity_id_offset,
-            channel_entity_id_offset,
-            in_table,
-            channel_class_tag,
-            channels,
-            channel_guid_offsets,
-            channel_class_tail: (channel_class_tail).into(),
-            channel_class_tail_offset,
-        }
-    }
-}
-
 /// One GUID in the ordered ACT stream-wide asset/change-version pool.
 #[derive(Debug, PartialEq, Deserialize, Clone)]
 #[serde(try_from = "ActGuidWire")]
@@ -554,15 +455,6 @@ pub struct ActGuid {
     pub ordinal: u32,
     /// The pooled GUID string.
     pub guid: DesignGuidText,
-}
-
-#[derive(Serialize)]
-struct ActGuidWireRef<'a> {
-    id: &'a str,
-    byte_offset: u64,
-    guid_offset: u64,
-    ordinal: u32,
-    guid: &'a str,
 }
 
 impl Serialize for ActGuid {
@@ -603,18 +495,22 @@ impl ActGuid {
     }
 
     pub fn guid_offset(&self) -> u64 {
-        self.byte_offset + 4
+        self.byte_offset.checked_add(4).unwrap_or(self.byte_offset)
     }
 }
 
-#[derive(Deserialize)]
-#[cfg_attr(test, derive(Serialize))]
-struct ActGuidWire {
-    id: String,
-    byte_offset: u64,
-    guid_offset: u64,
-    ordinal: u32,
-    guid: String,
+crate::wire_forms::wire_forms! {
+    #[derive(Deserialize)]
+    struct ActGuidWire;
+    #[derive(Serialize)]
+    struct ActGuidWireRef<'a>;
+    {
+        id: String => &'a str,
+        byte_offset: u64,
+        guid_offset: u64,
+        ordinal: u32,
+        guid: String => &'a str,
+    }
 }
 
 impl TryFrom<ActGuidWire> for ActGuid {
@@ -626,20 +522,6 @@ impl TryFrom<ActGuidWire> for ActGuid {
             return Err("ACT GUID guid_offset must follow byte_offset by four bytes".into());
         }
         Ok(guid)
-    }
-}
-
-#[cfg(test)]
-impl From<ActGuid> for ActGuidWire {
-    fn from(guid: ActGuid) -> Self {
-        let guid_offset = guid.guid_offset();
-        Self {
-            id: guid.id.into_string(),
-            byte_offset: guid.byte_offset,
-            guid_offset,
-            ordinal: guid.ordinal,
-            guid: guid.guid.into(),
-        }
     }
 }
 
@@ -655,15 +537,6 @@ pub struct ActTableReference {
     byte_offset: u64,
     /// Target ACT record index.
     pub target_record: u32,
-}
-
-#[derive(Serialize)]
-struct ActTableReferenceWireRef<'a> {
-    id: &'a str,
-    ordinal: u32,
-    byte_offset: u64,
-    target_record: u32,
-    target_record_offset: u64,
 }
 
 impl Serialize for ActTableReference {
@@ -709,18 +582,22 @@ impl ActTableReference {
     }
 
     fn target_record_offset(&self) -> u64 {
-        self.byte_offset + 1
+        self.byte_offset.checked_add(1).unwrap_or(self.byte_offset)
     }
 }
 
-#[derive(Deserialize)]
-#[cfg_attr(test, derive(Serialize))]
-struct ActTableReferenceWire {
-    id: String,
-    ordinal: u32,
-    byte_offset: u64,
-    target_record: u32,
-    target_record_offset: u64,
+crate::wire_forms::wire_forms! {
+    #[derive(Deserialize)]
+    struct ActTableReferenceWire;
+    #[derive(Serialize)]
+    struct ActTableReferenceWireRef<'a>;
+    {
+        id: String => &'a str,
+        ordinal: u32,
+        byte_offset: u64,
+        target_record: u32,
+        target_record_offset: u64,
+    }
 }
 
 impl TryFrom<ActTableReferenceWire> for ActTableReference {
@@ -735,20 +612,6 @@ impl TryFrom<ActTableReferenceWire> for ActTableReference {
     }
 }
 
-#[cfg(test)]
-impl From<ActTableReference> for ActTableReferenceWire {
-    fn from(reference: ActTableReference) -> Self {
-        let target_record_offset = reference.target_record_offset();
-        Self {
-            id: reference.id.into_string(),
-            ordinal: reference.ordinal,
-            byte_offset: reference.byte_offset,
-            target_record: reference.target_record,
-            target_record_offset,
-        }
-    }
-}
-
 /// One named entry in the ACT table's stream-wide channel registry.
 #[derive(Debug, PartialEq, Deserialize, Clone)]
 #[serde(try_from = "ActRegistryChannelWire")]
@@ -758,17 +621,6 @@ pub struct ActRegistryChannel {
     byte_offset: u64,
     name: String,
     pub guid: DesignGuidText,
-}
-
-#[derive(Serialize)]
-struct ActRegistryChannelWireRef<'a> {
-    id: &'a str,
-    ordinal: u32,
-    byte_offset: u64,
-    name: &'a str,
-    name_offset: u64,
-    guid: &'a str,
-    guid_offset: u64,
 }
 
 impl Serialize for ActRegistryChannel {
@@ -802,8 +654,9 @@ impl ActRegistryChannel {
     ) -> Result<Self, String> {
         let id = NativeRecordId::try_new(id, "act-registry-channel", byte_offset)?;
         validate_act_channel_name(&name)?;
-        byte_offset
-            .checked_add(8 + u64_from_index(name.len()))
+        u64_from_index(name.len())
+            .checked_add(8)
+            .and_then(|len| byte_offset.checked_add(len))
             .ok_or("ACT registry offset overflow")?;
         Ok(Self {
             id,
@@ -820,23 +673,30 @@ impl ActRegistryChannel {
         &self.name
     }
     fn name_offset(&self) -> u64 {
-        self.byte_offset + 4
+        self.byte_offset.checked_add(4).unwrap_or(self.byte_offset)
     }
     pub fn guid_offset(&self) -> u64 {
-        self.byte_offset + 8 + u64_from_index(self.name.len())
+        u64_from_index(self.name.len())
+            .checked_add(8)
+            .and_then(|len| self.byte_offset.checked_add(len))
+            .unwrap_or(self.byte_offset)
     }
 }
 
-#[derive(Deserialize)]
-#[cfg_attr(test, derive(Serialize))]
-struct ActRegistryChannelWire {
-    id: String,
-    ordinal: u32,
-    byte_offset: u64,
-    name: String,
-    name_offset: u64,
-    guid: String,
-    guid_offset: u64,
+crate::wire_forms::wire_forms! {
+    #[derive(Deserialize)]
+    struct ActRegistryChannelWire;
+    #[derive(Serialize)]
+    struct ActRegistryChannelWireRef<'a>;
+    {
+        id: String => &'a str,
+        ordinal: u32,
+        byte_offset: u64,
+        name: String => &'a str,
+        name_offset: u64,
+        guid: String => &'a str,
+        guid_offset: u64,
+    }
 }
 
 impl TryFrom<ActRegistryChannelWire> for ActRegistryChannel {
@@ -853,23 +713,6 @@ impl TryFrom<ActRegistryChannelWire> for ActRegistryChannel {
             return Err("ACT registry offsets must follow the stored name layout".into());
         }
         Ok(channel)
-    }
-}
-
-#[cfg(test)]
-impl From<ActRegistryChannel> for ActRegistryChannelWire {
-    fn from(channel: ActRegistryChannel) -> Self {
-        let name_offset = channel.name_offset();
-        let guid_offset = channel.guid_offset();
-        Self {
-            id: channel.id.into_string(),
-            ordinal: channel.ordinal,
-            byte_offset: channel.byte_offset,
-            name: channel.name,
-            name_offset,
-            guid: channel.guid.as_str().into(),
-            guid_offset,
-        }
     }
 }
 
@@ -895,27 +738,6 @@ pub struct ActComponentLink {
     pub registry_flag: ActRegistryFlag,
     /// Checked source layout and the two variable-length strings.
     layout: ActComponentLayout,
-}
-
-#[derive(Serialize)]
-struct ActComponentLinkWireRef<'a> {
-    id: &'a str,
-    byte_offset: u64,
-    record_index: u32,
-    record_index_offset: u64,
-    class_tag: &'a str,
-    instance_root_record: u32,
-    instance_root_record_offset: u64,
-    tracked_entity_record: u32,
-    tracked_entity_record_offset: u64,
-    components_root_record: u32,
-    components_root_record_offset: u64,
-    registry_flag: ActRegistryFlag,
-    registry_flag_offset: u64,
-    entity_id: &'a str,
-    entity_id_offset: u64,
-    display_name: &'a str,
-    display_name_offset: u64,
 }
 
 impl Serialize for ActComponentLink {
@@ -981,43 +803,47 @@ impl ActComponentLink {
     }
 }
 
-#[derive(Deserialize)]
-#[cfg_attr(test, derive(Serialize))]
-struct ActComponentLinkWire {
-    /// Globally unique deterministic identifier for this native record.
-    id: String,
-    /// Byte offset of this record in the ACT `BulkStream`.
-    byte_offset: u64,
-    /// Index of this record within the ACT `BulkStream`.
-    record_index: u32,
-    /// Byte offset of `record_index`.
-    record_index_offset: u64,
-    /// Source per-file dynamic three-digit ASCII class tag naming this record's type.
-    class_tag: String,
-    /// Record index of the instance registry root.
-    instance_root_record: u32,
-    /// Byte offset of `instance_root_record`.
-    instance_root_record_offset: u64,
-    /// Record index of the Design entity tracked by this link.
-    tracked_entity_record: u32,
-    /// Byte offset of `tracked_entity_record`.
-    tracked_entity_record_offset: u64,
-    /// Record index of the components registry root.
-    components_root_record: u32,
-    /// Byte offset of `components_root_record`.
-    components_root_record_offset: u64,
-    /// Source counter/registry flag; 0 and 1 are both valid.
-    registry_flag: ActRegistryFlag,
-    /// Byte offset of `registry_flag`.
-    registry_flag_offset: u64,
-    /// UTF-16LE-decoded key of the tracked Design entity.
-    entity_id: String,
-    /// Byte offset of the UTF-16 `entity_id` code units.
-    entity_id_offset: u64,
-    /// Display name stored alongside this component link.
-    display_name: String,
-    /// Byte offset of the UTF-16 `display_name` code units.
-    display_name_offset: u64,
+crate::wire_forms::wire_forms! {
+    #[derive(Deserialize)]
+    struct ActComponentLinkWire;
+    #[derive(Serialize)]
+    struct ActComponentLinkWireRef<'a>;
+    {
+        /// Globally unique deterministic identifier for this native record.
+        id: String => &'a str,
+        /// Byte offset of this record in the ACT `BulkStream`.
+        byte_offset: u64,
+        /// Index of this record within the ACT `BulkStream`.
+        record_index: u32,
+        /// Byte offset of `record_index`.
+        record_index_offset: u64,
+        /// Source per-file dynamic three-digit ASCII class tag naming this record's type.
+        class_tag: String => &'a str,
+        /// Record index of the instance registry root.
+        instance_root_record: u32,
+        /// Byte offset of `instance_root_record`.
+        instance_root_record_offset: u64,
+        /// Record index of the Design entity tracked by this link.
+        tracked_entity_record: u32,
+        /// Byte offset of `tracked_entity_record`.
+        tracked_entity_record_offset: u64,
+        /// Record index of the components registry root.
+        components_root_record: u32,
+        /// Byte offset of `components_root_record`.
+        components_root_record_offset: u64,
+        /// Source counter/registry flag; 0 and 1 are both valid.
+        registry_flag: ActRegistryFlag,
+        /// Byte offset of `registry_flag`.
+        registry_flag_offset: u64,
+        /// UTF-16LE-decoded key of the tracked Design entity.
+        entity_id: String => &'a str,
+        /// Byte offset of the UTF-16 `entity_id` code units.
+        entity_id_offset: u64,
+        /// Display name stored alongside this component link.
+        display_name: String => &'a str,
+        /// Byte offset of the UTF-16 `display_name` code units.
+        display_name_offset: u64,
+    }
 }
 
 impl TryFrom<ActComponentLinkWire> for ActComponentLink {
@@ -1072,31 +898,6 @@ impl TryFrom<ActComponentLinkWire> for ActComponentLink {
             wire.registry_flag,
             layout,
         )
-    }
-}
-
-#[cfg(test)]
-impl From<ActComponentLink> for ActComponentLinkWire {
-    fn from(root: ActComponentLink) -> Self {
-        Self {
-            id: root.id.into_string(),
-            record_index: root.record_index,
-            class_tag: root.class_tag.into(),
-            instance_root_record: root.references.instance_root,
-            components_root_record: root.references.components_root,
-            registry_flag: root.registry_flag,
-            record_index_offset: root.layout.record_index_offset(),
-            instance_root_record_offset: root.layout.instance_root_record_offset(),
-            tracked_entity_record_offset: root.layout.tracked_entity_record_offset(),
-            registry_flag_offset: root.layout.registry_flag_offset(),
-            entity_id_offset: root.layout.entity_id_offset(),
-            display_name_offset: root.layout.display_name_offset(),
-            components_root_record_offset: root.layout.components_root_record_offset(),
-            tracked_entity_record: root.references.tracked_entity,
-            byte_offset: root.layout.byte_offset,
-            entity_id: root.layout.entity_id,
-            display_name: root.layout.display_name,
-        }
     }
 }
 
@@ -1157,28 +958,38 @@ impl ActComponentLayout {
         &self.display_name
     }
     fn record_index_offset(&self) -> u64 {
-        self.byte_offset + 7
+        self.byte_offset.checked_add(7).unwrap_or(self.byte_offset)
     }
     pub fn instance_root_record_offset(&self) -> u64 {
-        self.byte_offset + 22
+        self.byte_offset.checked_add(22).unwrap_or(self.byte_offset)
     }
     pub fn entity_id_offset(&self) -> u64 {
-        self.byte_offset + 36
+        self.byte_offset.checked_add(36).unwrap_or(self.byte_offset)
     }
     pub fn tracked_entity_record_offset(&self) -> u64 {
-        self.entity_id_offset() + u64_from_index(self.entity_id.encode_utf16().count()) * 2 + 1
+        let base = self.entity_id_offset();
+        u64_from_index(self.entity_id.encode_utf16().count())
+            .checked_mul(2)
+            .and_then(|len| len.checked_add(1))
+            .and_then(|delta| base.checked_add(delta))
+            .unwrap_or(base)
     }
     pub fn registry_flag_offset(&self) -> u64 {
-        self.tracked_entity_record_offset() + 10
+        let base = self.tracked_entity_record_offset();
+        base.checked_add(10).unwrap_or(base)
     }
     pub fn display_name_offset(&self) -> u64 {
-        self.registry_flag_offset() + 8
+        let base = self.registry_flag_offset();
+        base.checked_add(8).unwrap_or(base)
     }
     pub fn components_root_record_offset(&self) -> u64 {
-        self.display_name_offset()
-            + u64_from_index(self.display_name.encode_utf16().count()) * 2
-            + self.padding
-            + 1
+        let base = self.display_name_offset();
+        u64_from_index(self.display_name.encode_utf16().count())
+            .checked_mul(2)
+            .and_then(|len| len.checked_add(self.padding))
+            .and_then(|delta| delta.checked_add(1))
+            .and_then(|delta| base.checked_add(delta))
+            .unwrap_or(base)
     }
 }
 

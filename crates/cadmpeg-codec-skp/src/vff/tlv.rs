@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Little-endian TLV framing, scalar readers, and `meta/meta.dat` parsing.
 
-use cadmpeg_core::bytes::{assemble_u16_le, assemble_u32_le};
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
+use cadmpeg_core::bytes::{assemble_u16_le, assemble_u32_le, assemble_u64_le};
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
 
@@ -68,12 +70,9 @@ pub(super) fn read_var_le_u64(bytes: &[u8]) -> Option<u64> {
     if bytes.is_empty() || bytes.len() > 8 {
         return None;
     }
-    let mut val = 0_u64;
-    for (idx, &byte) in bytes.iter().enumerate() {
-        let shift = u32::try_from(idx.checked_mul(8)?).ok()?;
-        val |= u64::from(byte) << shift;
-    }
-    Some(val)
+    let mut padded = [0_u8; 8];
+    cadmpeg_core::bytes::overwrite(&mut padded, 0, bytes).ok()?;
+    Some(assemble_u64_le(padded))
 }
 
 pub(super) fn is_all_zero(bytes: &[u8]) -> bool {
@@ -95,7 +94,10 @@ pub(super) fn read_len_prefixed_id_list_charged(
             break;
         }
         let width = usize::from(bytes[pos]);
-        pos += 1;
+        let Some(next_pos) = pos.checked_add(1) else {
+            break;
+        };
+        pos = next_pos;
         if width == 0 || width > 8 {
             break;
         }
@@ -152,7 +154,10 @@ pub(super) fn read_len_prefixed_id_list_charged(
     let mut pos = 0usize;
     while pos < bytes.len() && out.len() < count {
         let width = usize::from(bytes[pos]);
-        pos += 1;
+        let Some(next_pos) = pos.checked_add(1) else {
+            break;
+        };
+        pos = next_pos;
         if width == 0 || width > 8 {
             break;
         }
@@ -347,7 +352,10 @@ pub(super) fn parse_meta_tlv(
                     if summary.unmapped_tags.len() < MAX_UNMAPPED_TAG_KINDS
                         || summary.unmapped_tags.contains_key(&("meta", tag))
                     {
-                        *summary.unmapped_tags.entry(("meta", tag)).or_insert(0) += 1;
+                        let count = summary.unmapped_tags.entry(("meta", tag)).or_insert(0);
+                        *count = count.checked_add(1).ok_or_else(|| {
+                            CodecError::malformed("skp meta unmapped tag count overflow")
+                        })?;
                     } else {
                         summary.unmapped_overflow_count = summary
                             .unmapped_overflow_count
@@ -362,7 +370,10 @@ pub(super) fn parse_meta_tlv(
                 if summary.unmapped_tags.len() < MAX_UNMAPPED_TAG_KINDS
                     || summary.unmapped_tags.contains_key(&("meta", other))
                 {
-                    *summary.unmapped_tags.entry(("meta", other)).or_insert(0) += 1;
+                    let count = summary.unmapped_tags.entry(("meta", other)).or_insert(0);
+                    *count = count.checked_add(1).ok_or_else(|| {
+                        CodecError::malformed("skp meta unmapped tag count overflow")
+                    })?;
                 } else {
                     summary.unmapped_overflow_count = summary
                         .unmapped_overflow_count
@@ -373,7 +384,10 @@ pub(super) fn parse_meta_tlv(
         }
     }
     if !cursor.is_empty() {
-        *summary.unmapped_tags.entry(("meta-tail", 0)).or_insert(0) += 1;
+        let count = summary.unmapped_tags.entry(("meta-tail", 0)).or_insert(0);
+        *count = count
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("skp meta tail count overflow"))?;
     }
     Ok(summary)
 }

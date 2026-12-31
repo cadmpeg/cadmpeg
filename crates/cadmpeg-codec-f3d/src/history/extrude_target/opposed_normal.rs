@@ -2,6 +2,7 @@
 //! Find the Extrudes whose stored profile normal points against their Sketch,
 //! and the side on which their caps lie.
 
+use crate::design::scope_histories::ScopeHistories;
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -11,11 +12,11 @@ use cadmpeg_core::decode::unique_index;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Vector3;
 
-use super::{changed_faces, exact_plane, sole};
+use super::{changed_faces, sole};
 use crate::container::ContainerScan;
 use crate::design::decode::scopes::extrude::pick_normal::pick_normal;
 use crate::design::decode::sketch_component_place::component_placement;
-use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
+use crate::design::extrude_travel::{TravelEnd, TravelSides};
 use crate::design::extrusions::Extrusion;
 use crate::design::sketches::{Sketch, SketchFrame};
 use crate::history::face_selections::extrude_selection_state;
@@ -26,7 +27,7 @@ use cadmpeg_f3d_native::records::feature::extrude::opposed_normal::{
     DesignExtrudeCapSide, DesignExtrudeOpposedNormal,
 };
 use cadmpeg_f3d_native::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudeOperation};
-use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::sketch_placement::{DesignSketchPlacement, SketchPlacementMatrix};
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
@@ -38,7 +39,7 @@ pub(crate) struct Inputs<'a> {
     pub(crate) placements: &'a [DesignSketchPlacement],
     pub(crate) sketches: &'a [Sketch],
     pub(crate) histories: &'a [AsmHistory],
-    pub(crate) scope_histories: &'a HashMap<String, String>,
+    pub(crate) scope_histories: &'a ScopeHistories,
     pub(crate) linear_tolerance: f64,
     pub(crate) angular_tolerance: f64,
 }
@@ -92,21 +93,17 @@ fn design_stream<'a>(
 }
 
 fn opposite(left: Vector3, right: Vector3) -> bool {
-    1.0 + left.dot(right) <= EPS_OPPOSITE
+    crate::design::face_resolve::parallel_vectors(left, right, EPS_OPPOSITE)
+        == Some(cadmpeg_ir::topology::Sense::Reversed)
 }
 
 pub(crate) fn state(scopes: &mut [DesignParameterScope], normals: OpposedNormals) {
-    for (id, opposed) in normals {
-        let Some(scope) = scopes.iter_mut().find(|scope| scope.id == id) else {
-            continue;
-        };
-        if let DesignScopePayloadMut::Extrude(Some(extrude)) = scope.payload_mut() {
-            extrude.extrude_opposed_normal = Some(opposed);
-        }
-    }
+    super::apply_extrude_state(scopes, normals, |extrude, opposed| {
+        extrude.extrude_opposed_normal = Some(opposed);
+    });
 }
 
-fn turned(placement: SketchPlacementMatrix, axis: Vector3) -> Vector3 {
+pub(super) fn turned(placement: SketchPlacementMatrix, axis: Vector3) -> Vector3 {
     let rows = placement.rows();
     let [x, y, z] =
         [rows[0], rows[1], rows[2]].map(|row| Vector3::new(row[0], row[1], row[2]).dot(axis));
@@ -181,24 +178,20 @@ impl<'a> Inputs<'a> {
         let TravelSides::One(TravelEnd::Distance { length, .. }) = &travel.sides else {
             return None;
         };
-        let height = match &travel.start {
-            TravelStart::ProfilePlane => 0.0,
-            TravelStart::Offset(offset) => *offset,
-            TravelStart::Faces { .. } | TravelStart::Unread => return None,
-        };
-        let axis = frame.normal.get().unit()?;
-        let start = frame.origin.get().translated(axis, height);
-        let sweep = axis.scale(travel.sign()?);
-        let state = extrude_selection_state(scope, self.scope_histories, self.histories)?;
+        let (sweep, start) = travel.sweep(frame)?;
+        let start = start?;
+        let state =
+            extrude_selection_state(scope, self.scope_histories.of(&scope.id), self.histories)?;
         let history = &self.histories[state.history];
         let current = &history.states()[state.state];
         let previous = &history.states()[state.previous];
         let changed = changed_faces(history, current, previous)?;
         let (before, after) = history.topology(previous).zip(history.topology(current))?;
+        let after_planes = crate::history::topology_rows::FacePlanes::new(&after);
         let at = |slot: i64, place: f64| {
-            exact_plane(&after, slot).is_some_and(|plane| {
+            after_planes.plane(slot).is_some_and(|plane| {
                 let along = plane.origin.vector_from(start).dot(sweep);
-                (plane.normal.dot(sweep).abs() - 1.0).abs() <= self.angular_tolerance
+                super::aligned(plane.normal, sweep, self.angular_tolerance)
                     && (along - place).abs() <= self.linear_tolerance
             })
         };

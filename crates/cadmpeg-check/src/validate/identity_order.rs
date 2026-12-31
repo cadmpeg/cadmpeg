@@ -16,19 +16,7 @@ fn push_identity<'a>(
     findings: &mut Vec<Finding>,
     id: &'a str,
 ) -> Result<(), CodecError> {
-    super::products::decode_set::check_qualified_scope(file_keys, id, findings);
-    if !cadmpeg_ir::ids::is_valid_identity(id) {
-        super::record_finding(
-            findings,
-            Check::Identity,
-            Severity::Error,
-            Some(id),
-            cadmpeg_ir::rule!(
-                "identity_order.entity-id-does-not-match-format",
-                "entity id does not match `<format>:<scope>:<kind>#<key>`"
-            ),
-        );
-    }
+    check_identity_only(file_keys, findings, id);
     let Some(seen) = seen else {
         return Ok(());
     };
@@ -146,6 +134,30 @@ macro_rules! define_model_identity_checks {
 }
 cadmpeg_ir::document::arena_registry!(define_model_identity_checks);
 
+fn collect_native_arenas<'a>(
+    view: cadmpeg_ir::document::native_view::NativeView<'a>,
+) -> (
+    Vec<cadmpeg_ir::document::native_view::NativeArena<'a>>,
+    BTreeMap<String, Vec<&'a str>>,
+) {
+    let mut native_arenas = Vec::new();
+    let mut by_arena: BTreeMap<String, Vec<&'a str>> = BTreeMap::new();
+    view.for_each(|format, arena, records| {
+        if !records.is_empty() {
+            native_arenas.push(records);
+            by_arena
+                .entry(format!("native.{format}.{arena}"))
+                .or_default()
+                .extend(
+                    records
+                        .records()
+                        .map(cadmpeg_ir::document::native_view::NativeEntity::id),
+                );
+        }
+    });
+    (native_arenas, by_arena)
+}
+
 pub(super) fn check_identity_and_order(
     ids: &cadmpeg_ir::index::ModelIndex<'_>,
     file_keys: &BTreeSet<&str>,
@@ -154,29 +166,14 @@ pub(super) fn check_identity_and_order(
     let view = ids.native_view();
     let distinct = ids.entity_identities_distinct();
     let workers = cadmpeg_core::parallelism();
+    let (native_arenas, by_arena) = collect_native_arenas(view);
     if distinct && workers > 1 {
-        let mut native_arenas: Vec<cadmpeg_ir::native::view::NativeArena<'_>> = Vec::new();
-        let mut by_arena: BTreeMap<String, Vec<&str>> = BTreeMap::new();
-        view.for_each(|format, arena, records| {
-            if !records.is_empty() {
-                native_arenas.push(records);
-                by_arena
-                    .entry(format!("native.{format}.{arena}"))
-                    .or_default()
-                    .extend(
-                        records
-                            .records()
-                            .map(cadmpeg_ir::native::view::NativeEntity::id),
-                    );
-            }
-        });
         let chunk_size = 4096;
-        let native_order: Vec<(String, Vec<&str>)> = by_arena.into_iter().collect();
         let mut tasks: Vec<Box<dyn Fn() -> Vec<Finding> + Sync + '_>> = Vec::new();
         collect_model_arena_tasks(view.ir, file_keys, &mut tasks);
         for &arena in &native_arenas {
             match arena {
-                cadmpeg_ir::native::view::NativeArena::Product(records) => {
+                cadmpeg_ir::document::native_view::NativeArena::Product(records) => {
                     for chunk in records.chunks(chunk_size) {
                         tasks.push(Box::new(move || {
                             let mut local = Vec::new();
@@ -187,7 +184,7 @@ pub(super) fn check_identity_and_order(
                         }));
                     }
                 }
-                cadmpeg_ir::native::view::NativeArena::Source(records, order) => {
+                cadmpeg_ir::document::native_view::NativeArena::Source(records, order) => {
                     for chunk in order.chunks(chunk_size) {
                         tasks.push(Box::new(move || {
                             let mut local = Vec::new();
@@ -204,7 +201,7 @@ pub(super) fn check_identity_and_order(
                 }
             }
         }
-        for (arena, arena_ids) in &native_order {
+        for (arena, arena_ids) in &by_arena {
             tasks.push(Box::new(move || {
                 let mut local = Vec::new();
                 check_order(arena, arena_ids.iter().copied(), &mut local);
@@ -226,31 +223,18 @@ pub(super) fn check_identity_and_order(
             };
         }
         cadmpeg_ir::document::arena_registry!(collect_model_identities);
-        view.for_each(|_, _, records| {
-            for record in records.records() {
+        for &arena in &native_arenas {
+            for record in arena.records() {
                 add(record.id(), false);
             }
-        });
+        }
     }));
     check_model_identity_and_order(view.ir, &mut seen, file_keys, findings)?;
-    let mut by_arena: BTreeMap<String, Vec<&str>> = BTreeMap::new();
-    view.visit::<cadmpeg_core::CodecError>(|format, arena, records| {
-        for record in records.records() {
+    for &arena in &native_arenas {
+        for record in arena.records() {
             push_identity(&mut seen, file_keys, findings, record.id())?;
         }
-        if records.is_empty() {
-            return Ok(());
-        }
-        by_arena
-            .entry(format!("native.{format}.{arena}"))
-            .or_default()
-            .extend(
-                records
-                    .records()
-                    .map(cadmpeg_ir::native::view::NativeEntity::id),
-            );
-        Ok(())
-    })?;
+    }
     for (arena, ids) in &by_arena {
         check_order(arena, ids.iter().copied(), findings);
     }

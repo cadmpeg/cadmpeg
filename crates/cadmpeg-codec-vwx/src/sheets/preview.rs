@@ -3,15 +3,13 @@
 //! into an embedded CADIR document preview asset.
 
 use cadmpeg_core::decode::{DecodeContext, View};
-use cadmpeg_ir::assets::{Asset, AssetId};
+use cadmpeg_ir::assets::{image_media_type_from_bytes, Asset, AssetId};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::VwxLossCode;
 use crate::records::{kind, trim_image_tail, RecordTree};
 use crate::tables::Tdmd;
-
-use super::offsets::image_media_type;
 
 const PREVIEW_ASSET_ID: &str = "vwx:document:asset#preview";
 const PREVIEW_OP: &str = "vwx.preview";
@@ -40,7 +38,7 @@ fn decode_preview_field(field_bytes: &[u8]) -> Option<PreviewImage<'_>> {
         return None;
     };
     let raw = &field_bytes[8..];
-    let detected = image_media_type(raw)?;
+    let detected = image_media_type_from_bytes(raw)?;
     if detected != expected_media {
         return None;
     }

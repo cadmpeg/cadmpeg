@@ -8,7 +8,8 @@ use cadmpeg_core::json;
 use super::DesignScope;
 use crate::design::read;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use crate::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+use crate::products::{Occurrence, ProductDefinition, Storage};
+use crate::provenance::ExternalDocument;
 use cadmpeg_core::decode::ResourceLimits;
 
 fn scope() -> DesignScope {
@@ -72,20 +73,20 @@ fn unproduced_participates_in_the_document_content_digest_and_census() {
     let mut document = crate::CadIr::empty();
     document.design.scopes.push(scope());
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let empty = crate::hash::canonical_json_sha256(&ctx, &document).unwrap();
+    let empty = crate::document_digest::canonical_json_sha256(&ctx, &document).unwrap();
     document.design.scopes[0]
         .unproduced
         .insert(BodyId::mint("test:design:body#a").unwrap());
     assert_ne!(
-        crate::hash::canonical_json_sha256(&ctx, &document).unwrap(),
+        crate::document_digest::canonical_json_sha256(&ctx, &document).unwrap(),
         empty
     );
     let back = crate::CadIr::from_json(&document.to_canonical_json().unwrap()).unwrap();
     assert_eq!(back.design.scopes, document.design.scopes);
     assert_eq!(back.census()["design.scopes"], 1);
     assert_eq!(
-        crate::hash::canonical_json_sha256(&ctx, &back).unwrap(),
-        crate::hash::canonical_json_sha256(&ctx, &document).unwrap()
+        crate::document_digest::canonical_json_sha256(&ctx, &back).unwrap(),
+        crate::document_digest::canonical_json_sha256(&ctx, &document).unwrap()
     );
 }
 

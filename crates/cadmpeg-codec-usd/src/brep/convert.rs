@@ -7,6 +7,8 @@
 //! map to arc parameters whose knots are angles, so an arc parameter equals
 //! its angle at every knot; length parameters map unchanged.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -28,9 +30,11 @@ use cadmpeg_ir::math::array::cross;
 use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::math::{reflected_knots, Point2, Point3};
+use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::numeric::planar::polygon_area_twice;
+use cadmpeg_ir::scalar::reflected_knots;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
 mod sphere_cap;
 mod torus_band;
@@ -48,6 +52,11 @@ const PROJECTION_STEPS: usize = 24;
 const SURFACE_STEP: f64 = 1e-7;
 const PROJECTION_TRIALS: usize = 16;
 const PROJECTION_NEAR: f64 = 1e-8;
+/// Largest distance from a line of the points of a straight pcurve, relative
+/// to their parameters.
+const STRAIGHT: f64 = 1e-13;
+/// Largest rounding of a computed point, relative to its coordinates.
+const POINT_ROUNDING: f64 = 8.0 * f64::EPSILON;
 
 type V3 = [f64; 3];
 
@@ -528,7 +537,7 @@ fn one_turn_axis(surface: &AnalyticSurface, loops: &[LoopTrace], axis: usize) ->
         return None;
     }
     let reach = BOX_MARGIN * tau;
-    let other = 1 - axis;
+    let other = usize::from(axis == 0);
     let seamless = |loop_: &LoopTrace| {
         let [start, end] = loop_.ends;
         ((end[axis] - start[axis]).abs() - tau).abs() <= reach
@@ -741,7 +750,10 @@ fn revolved(
         NurbsSurfaceRecord {
             u_order: 3,
             v_order: profile.order,
-            u_count: u_knots.len() - 3,
+            u_count: u_knots
+                .len()
+                .checked_sub(3)
+                .ok_or_else(|| "revolved surface has too few u knots".to_owned())?,
             v_count: profile.points.len(),
             u_form: turn_form(start, end),
             v_form: profile.form,
@@ -943,7 +955,10 @@ fn profile_domain(brep: &Brep, profile: Reference) -> Option<[f64; 2]> {
     };
     let curve = brep.nurbs_curves.get(index)?;
     Some([
-        *curve.knots.get(curve.order - 1)?,
+        *curve
+            .order
+            .checked_sub(1)
+            .and_then(|at| curve.knots.get(at))?,
         *curve.knots.get(curve.points.len())?,
     ])
 }
@@ -1084,7 +1099,7 @@ pub(crate) fn segment<const N: usize>(
 ) -> Option<NurbsCurveRecord<N>> {
     let part = super::nurbs::Nurbs::from_record(curve)?.segment(start, end)?;
     Some(NurbsCurveRecord {
-        order: part.degree + 1,
+        order: part.degree.checked_add(1)?,
         points: part.points,
         weights: part.weights,
         knots: part.knots,
@@ -1144,6 +1159,29 @@ fn deviation(offset: V3, along: V3) -> f64 {
 
 struct NoImage;
 
+/// The line between the ends of `nodes`, when `image` is linear at each node
+/// and between the nodes, apart from rounding.
+fn straight(
+    nodes: &[TraceNode],
+    image: &dyn Fn(f64) -> Option<[f64; 2]>,
+) -> Option<NurbsCurveRecord<2>> {
+    let (first, last) = (nodes.first()?, nodes.last()?);
+    let (a, b) = ([first.uv.u, first.uv.v], [last.uv.u, last.uv.v]);
+    let on_line = |t: f64| {
+        let part = (t - first.t) / (last.t - first.t);
+        image(t).is_some_and(|point| {
+            (0..2).all(|axis| {
+                let at = a[axis] + (b[axis] - a[axis]) * part;
+                (point[axis] - at).abs() <= STRAIGHT * at.abs().max(1.0)
+            })
+        })
+    };
+    let between = |pair: &[TraceNode]| pair[0].t + (pair[1].t - pair[0].t) * ON_EDGE_OFFSET;
+    (nodes.iter().all(|node| on_line(node.t))
+        && nodes.windows(2).all(|pair| on_line(between(pair))))
+    .then(|| line(a, b, first.t, last.t))
+}
+
 fn traced(
     image: &dyn Fn(f64) -> Option<[f64; 2]>,
     start: f64,
@@ -1184,6 +1222,9 @@ fn traced(
             node(t, width).ok()
         })
         .collect::<Option<Vec<_>>>()?;
+    if let Some(straight) = straight(&nodes, &|t| image_at(t).ok()) {
+        return Some(straight);
+    }
     let traced = trace(
         &nodes,
         TraceLimits {
@@ -1274,7 +1315,10 @@ fn mapped_pcurve(
         mapped_polyline(curve, maps, tolerance)?
     } else {
         let domain = [
-            *curve.knots.get(curve.order - 1)?,
+            *curve
+                .order
+                .checked_sub(1)
+                .and_then(|at| curve.knots.get(at))?,
             *curve.knots.get(curve.points.len())?,
         ];
         traced(
@@ -1309,7 +1353,15 @@ fn inverse(surface: &AnalyticSurface, point: V3, guide: [f64; 2]) -> Option<[f64
     let u = if on_axis(surface, point) {
         guide[0]
     } else {
-        branch((side * dy).portable_atan2(side * dx), guide[0])
+        let angle = branch((side * dy).portable_atan2(side * dx), guide[0]);
+        // Near the axis, the rounding of the point is a large angle.
+        let size = [point, origin].into_iter().flatten();
+        let size = size.fold(0.0_f64, |size, value| size.max(value.abs()));
+        if (angle - guide[0]).abs() * radial <= POINT_ROUNDING * size {
+            guide[0]
+        } else {
+            angle
+        }
     };
     Some(match surface.kind {
         SurfaceKind::Cylinder | SurfaceKind::Cone => [u, dz],
@@ -1393,7 +1445,9 @@ fn along_samples(samples: &[[f64; 2]], fraction: f64) -> Option<[f64; 2]> {
     let weight = at - cadmpeg_core::convert::f64_from_index(low)?;
     let (a, b) = (
         samples.get(low)?,
-        samples.get(low + 1).unwrap_or(&samples[low]),
+        low.checked_add(1)
+            .and_then(|next| samples.get(next))
+            .unwrap_or(&samples[low]),
     );
     Some(std::array::from_fn(|axis| {
         a[axis] + (b[axis] - a[axis]) * weight
@@ -1446,9 +1500,10 @@ fn projection_bounds(
         return full();
     };
     if (0..2).any(|axis| {
+        let other = usize::from(axis == 0);
         samples.iter().all(|p| p[axis] == samples[0][axis])
-            && (samples.windows(2).all(|w| w[0][1 - axis] <= w[1][1 - axis])
-                || samples.windows(2).all(|w| w[0][1 - axis] >= w[1][1 - axis]))
+            && (samples.windows(2).all(|w| w[0][other] <= w[1][other])
+                || samples.windows(2).all(|w| w[0][other] >= w[1][other]))
     }) {
         Some(samples)
     } else {
@@ -1466,7 +1521,10 @@ fn projected_pcurve(
     tolerance: TraceTolerance<'_>,
 ) -> Option<NurbsCurveRecord<2>> {
     let guide_domain = [
-        *guide.knots.get(guide.order - 1)?,
+        *guide
+            .order
+            .checked_sub(1)
+            .and_then(|at| guide.knots.get(at))?,
         *guide.knots.get(guide.points.len())?,
     ];
     let point = |fraction: f64| {
@@ -1537,20 +1595,28 @@ fn basis<'b, const PARTIALS: bool>(
     let end = knots
         .get(degree..count)?
         .partition_point(|k| *k <= t && *k < high);
-    let span = if end > 0 { degree + end - 1 } else { degree };
+    let span = if end > 0 {
+        degree.checked_add(end)?.checked_sub(1)?
+    } else {
+        degree
+    };
     let order = knots.get(..=degree)?.len();
-    let buffer = buffer.zeroed(4 * order);
+    let buffer = buffer.zeroed(order.checked_mul(4)?);
     let (values, rest) = buffer.split_at_mut(order);
     let (partials, sides) = rest.split_at_mut(order);
     let (left, right) = sides.split_at_mut(order);
     values[0] = 1.0;
     for level in 1..=degree {
-        left[level] = t - knots[span + 1 - level];
-        right[level] = knots[span + level] - t;
+        let left_idx = span.checked_add(1)?.checked_sub(level)?;
+        let right_idx = span.checked_add(level)?;
+        left[level] = t - *knots.get(left_idx)?;
+        right[level] = *knots.get(right_idx)? - t;
         let mut saved = 0.0;
         let mut slope = 0.0;
         for index in 0..level {
-            let denominator = right[index + 1] + left[level - index];
+            let next_idx = index.checked_add(1)?;
+            let left_off = level.checked_sub(index)?;
+            let denominator = right[next_idx] + left[left_off];
             let term = if denominator == 0.0 {
                 0.0
             } else {
@@ -1562,11 +1628,11 @@ fn basis<'b, const PARTIALS: bool>(
                 } else {
                     partials[index] / denominator
                 };
-                partials[index] = slope - term + right[index + 1] * change;
-                slope = term + left[level - index] * change;
+                partials[index] = slope - term + right[next_idx] * change;
+                slope = term + left[left_off] * change;
             }
-            values[index] = saved + right[index + 1] * term;
-            saved = left[level - index] * term;
+            values[index] = saved + right[next_idx] * term;
+            saved = left[left_off] * term;
         }
         values[level] = saved;
         partials[level] = slope;
@@ -1594,7 +1660,11 @@ fn surface_sample<const PARTIALS: bool>(
     let mut sums = [[0.0; 4]; 3];
     for (a, nu) in u_basis.iter().enumerate() {
         for (b, nv) in v_basis.iter().enumerate() {
-            let index = (u_span - p + a) * surface.v_count + (v_span - q + b);
+            let index = u_span
+                .checked_sub(p)?
+                .checked_add(a)?
+                .checked_mul(surface.v_count)?
+                .checked_add(v_span.checked_sub(q)?.checked_add(b)?)?;
             let weight = surface.weights.get(index)?;
             let point = surface.points.get(index)?;
             let mut accumulate = |lane: usize, scale: f64| {
@@ -1724,7 +1794,10 @@ fn on_edge(
         }
     };
     let (Some(low), Some(high)) = (
-        pcurve.knots.get(pcurve.order - 1),
+        pcurve
+            .order
+            .checked_sub(1)
+            .and_then(|at| pcurve.knots.get(at)),
         pcurve.knots.get(pcurve.points.len()),
     ) else {
         return false;
@@ -1752,7 +1825,10 @@ fn projected_nurbs_pcurve(
     tolerance: TraceTolerance<'_>,
 ) -> Option<NurbsCurveRecord<2>> {
     let guide_domain = [
-        *guide.knots.get(guide.order - 1)?,
+        *guide
+            .order
+            .checked_sub(1)
+            .and_then(|at| guide.knots.get(at))?,
         *guide.knots.get(guide.points.len())?,
     ];
     let domain = surface_domain(surface)?;
@@ -1864,7 +1940,7 @@ fn derived_guide(
     }
     let domain = surface_domain(surface)?;
     for axis in 0..2 {
-        let other = 1 - axis;
+        let other = usize::from(axis == 0);
         let width = (domain[axis][1] - domain[axis][0]).abs();
         let on_seam = points.iter().all(|point| {
             (point[axis] - domain[axis][0]).abs() <= BOX_MARGIN * width
@@ -1885,12 +1961,11 @@ fn derived_guide(
         }
     }
     let n = points.len();
+    let last = n.checked_sub(1)?;
+    let last_value = cadmpeg_core::convert::f64_from_index(last)?;
     let mut knots = vec![0.0, 0.0];
-    for index in 1..n - 1 {
-        knots.push(
-            cadmpeg_core::convert::f64_from_index(index)?
-                / cadmpeg_core::convert::f64_from_index(n - 1)?,
-        );
+    for index in 1..last {
+        knots.push(cadmpeg_core::convert::f64_from_index(index)? / last_value);
     }
     knots.extend([1.0, 1.0]);
     Some(NurbsCurveRecord {
@@ -1902,64 +1977,81 @@ fn derived_guide(
     })
 }
 
-pub(crate) fn derive_pcurves(brep: &mut Brep) {
+fn is_untrimmed(brep: &Brep, oriented_edge: usize) -> bool {
+    brep.oriented_edges
+        .get(oriented_edge)
+        .is_none_or(|record| record.pcurve.is_none())
+}
+
+pub(crate) fn derive_pcurves(brep: &mut Brep) -> usize {
     let tolerance = trace_tolerance(brep);
-    let mut pcurves: Vec<(usize, NurbsCurveRecord<2>)> = Vec::new();
+    let mut failed = 0_usize;
     for face in &brep.faces {
-        let (Catalog::Nurbs, surface) = face.surface else {
-            return;
-        };
-        let Some(surface) = brep.nurbs_surfaces.get(surface) else {
-            return;
+        let surface = match face.surface {
+            (Catalog::Nurbs, index) => brep.nurbs_surfaces.get(index),
+            _ => None,
         };
         for (position, loop_index) in face.loops.iter().enumerate() {
             let Some(loop_) = brep.loops.get(*loop_index) else {
-                return;
+                continue;
+            };
+            let Some(surface) = surface else {
+                let count = loop_
+                    .oriented_edges
+                    .iter()
+                    .filter(|index| is_untrimmed(brep, **index))
+                    .count();
+                if let Some(next) = failed.checked_add(count) {
+                    failed = next;
+                }
+                continue;
             };
             let counterclockwise = (position == 0) == face.same_sense;
             for oriented_index in &loop_.oriented_edges {
-                let Some(oriented) = brep.oriented_edges.get(*oriented_index) else {
-                    return;
-                };
-                let Some(edge) = brep.edges.get(oriented.edge) else {
-                    return;
-                };
-                let Some((Catalog::Nurbs, curve)) = edge.curve else {
-                    return;
-                };
-                let Some(curve) = brep.nurbs_curves.get(curve) else {
-                    return;
-                };
-                let forward = oriented.orientation == edge.same_sense;
-                let traced = derived_guide(
-                    surface,
-                    curve,
-                    edge.range,
-                    forward,
-                    counterclockwise,
-                    brep.tolerance,
-                )
-                .and_then(|guide| {
-                    let tolerance = TraceTolerance {
-                        parameters: tolerance,
-                        on: Some((surface, brep.tolerance)),
-                    };
-                    projected_nurbs_pcurve(surface, &guide, curve, edge.range, forward, tolerance)
-                });
+                if !is_untrimmed(brep, *oriented_index) {
+                    continue;
+                }
+                let traced = brep
+                    .oriented_edges
+                    .get(*oriented_index)
+                    .and_then(|oriented| {
+                        let edge = brep.edges.get(oriented.edge)?;
+                        let Some((Catalog::Nurbs, curve)) = edge.curve else {
+                            return None;
+                        };
+                        let curve = brep.nurbs_curves.get(curve)?;
+                        let forward = oriented.orientation == edge.same_sense;
+                        let guide = derived_guide(
+                            surface,
+                            curve,
+                            edge.range,
+                            forward,
+                            counterclockwise,
+                            brep.tolerance,
+                        )?;
+                        let tolerance = TraceTolerance {
+                            parameters: tolerance,
+                            on: Some((surface, brep.tolerance)),
+                        };
+                        projected_nurbs_pcurve(
+                            surface, &guide, curve, edge.range, forward, tolerance,
+                        )
+                    });
                 let Some(traced) = traced else {
-                    return;
+                    if let Some(next) = failed.checked_add(1) {
+                        failed = next;
+                    }
+                    continue;
                 };
-                pcurves.push((*oriented_index, traced));
+                let index = brep.nurbs_pcurves.len();
+                brep.nurbs_pcurves.push(traced);
+                if let Some(record) = brep.oriented_edges.get_mut(*oriented_index) {
+                    record.pcurve = Some((Catalog::Nurbs, index));
+                }
             }
         }
     }
-    for (oriented, curve) in pcurves {
-        brep.nurbs_pcurves.push(curve);
-        let index = brep.nurbs_pcurves.len() - 1;
-        if let Some(record) = brep.oriented_edges.get_mut(oriented) {
-            record.pcurve = Some((Catalog::Nurbs, index));
-        }
-    }
+    failed
 }
 
 fn trace_tolerance(brep: &Brep) -> f64 {
@@ -1989,6 +2081,7 @@ fn trace_tolerance(brep: &Brep) -> f64 {
 pub(crate) struct Converted {
     pub(crate) brep: Brep,
     pub(crate) trimmed: bool,
+    pub(crate) unprojected_guides: usize,
 }
 
 pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
@@ -2034,7 +2127,11 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
         let (mut record, map) = curve_nurbs(brep, curve, start, end)?;
         let mut range = [map.apply(start), map.apply(end)];
         let domain = [
-            record.knots.get(record.order - 1).copied(),
+            record
+                .order
+                .checked_sub(1)
+                .and_then(|at| record.knots.get(at))
+                .copied(),
             record.knots.get(record.points.len()).copied(),
         ];
         if domain != [Some(range[0]), Some(range[1])] {
@@ -2170,9 +2267,15 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
     };
     let mapped = Schedule::default().map(owners.len(), pcurve);
     let mut untrimmed = None;
+    let mut unprojected_guides = 0_usize;
     for (oriented, mapped) in mapped.into_iter().enumerate() {
         match mapped {
-            Some(curve) => pcurves.push(curve),
+            Some((curve, kept)) => {
+                if let Some(next) = unprojected_guides.checked_add(usize::from(kept)) {
+                    unprojected_guides = next;
+                }
+                pcurves.push(curve);
+            }
             None => {
                 trimmed = false;
                 untrimmed = Some(oriented);
@@ -2204,10 +2307,23 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
     if !bare.is_empty() {
         let mut grid = PointGrid::of(out.tolerance, out.vertices.iter().copied());
         for face in bare {
-            boundary_loop(&mut out, &mut grid, face, trimmed)?;
+            let first = out.edges.len();
+            boundary_loop(&mut out, &mut grid, face, trimmed, false)?;
+            let turns = matches!(brep.faces[face].surface, (Catalog::Analytic, surface)
+            if !matches!(
+                brep.analytic_surfaces[surface].kind,
+                SurfaceKind::Extrusion | SurfaceKind::Revolution
+            ));
+            if turns {
+                start_in_first_turn(&mut out, first);
+            }
         }
     }
-    Ok(Converted { brep: out, trimmed })
+    Ok(Converted {
+        brep: out,
+        trimmed,
+        unprojected_guides: if trimmed { unprojected_guides } else { 0 },
+    })
 }
 
 /// Whether edge `index` of `brep`, which has no curve and one vertex at both
@@ -2340,7 +2456,7 @@ fn on_collapsed_side(
             .collect::<Vec<bool>>()
     };
     (0..2).any(|axis| {
-        let other = 1 - axis;
+        let other = usize::from(axis == 0);
         let value = first[axis];
         let (Some(span), Some(across)) = (domain(axis), domain(other)) else {
             return false;
@@ -2359,9 +2475,14 @@ fn on_collapsed_side(
         };
         held && (0..counts[other]).all(|step| {
             let at = if axis == 0 {
-                row * surface.v_count + step
+                row.checked_mul(surface.v_count)
+                    .and_then(|base| base.checked_add(step))
             } else {
-                step * surface.v_count + row
+                step.checked_mul(surface.v_count)
+                    .and_then(|base| base.checked_add(row))
+            };
+            let Some(at) = at else {
+                return false;
             };
             match (surface.points.get(at), surface.weights.get(at)) {
                 (Some(point), Some(weight)) if *weight > 0.0 => {
@@ -2382,7 +2503,7 @@ fn oriented_pcurve(
     tolerance: f64,
     (index, face): (usize, usize),
     edge_seeds: &[std::sync::OnceLock<Option<super::nurbs::OwnedSeeds<3>>>],
-) -> Option<NurbsCurveRecord<2>> {
+) -> Option<(NurbsCurveRecord<2>, bool)> {
     let oriented = brep.oriented_edges.get(index)?;
     let (carrier, surface_maps) = maps.get(face)?;
     let tolerance = TraceTolerance {
@@ -2409,7 +2530,7 @@ fn oriented_pcurve(
             })
     });
     if collapsed_edge {
-        return mapped_pcurve(&curve, surface_maps, tolerance);
+        return mapped_pcurve(&curve, surface_maps, tolerance).map(|curve| (curve, false));
     }
     let revolved = match carrier {
         (Catalog::Analytic, index) => brep.analytic_surfaces.get(*index).filter(|surface| {
@@ -2442,8 +2563,9 @@ fn oriented_pcurve(
             oriented.orientation,
             surface_maps,
             tolerance,
-        ),
-        None if plane => mapped_pcurve(&curve, surface_maps, tolerance),
+        )
+        .map(|curve| (curve, false)),
+        None if plane => mapped_pcurve(&curve, surface_maps, tolerance).map(|curve| (curve, false)),
         None => {
             let guide = mapped_pcurve(&curve, surface_maps, tolerance)?;
             let surface = out.nurbs_surfaces.get(face)?;
@@ -2455,80 +2577,117 @@ fn oriented_pcurve(
                 out.tolerance,
                 edge_seeds.get(oriented.edge),
             ) {
-                return Some(guide);
+                return Some((guide, false));
             }
-            projected_nurbs_pcurve(
-                surface,
-                &guide,
-                edge_curve,
-                range,
-                oriented.orientation,
-                tolerance,
+            Some(
+                match projected_nurbs_pcurve(
+                    surface,
+                    &guide,
+                    edge_curve,
+                    range,
+                    oriented.orientation,
+                    tolerance,
+                ) {
+                    Some(projected) => (projected, false),
+                    None => (guide, true),
+                },
             )
-            .or(Some(guide))
         }
     }
 }
 
-fn boundary_curve(
+pub(crate) fn natural_corners([u, v]: ParamBox) -> [[f64; 2]; 4] {
+    [[u[0], v[0]], [u[1], v[0]], [u[1], v[1]], [u[0], v[1]]]
+}
+
+fn boundary_curves(
     surface: &NurbsSurfaceRecord,
-    axis: usize,
-    high: bool,
-) -> Option<NurbsCurveRecord<3>> {
-    let (order, count, knots, other_count) = if axis == 0 {
-        (
-            surface.u_order,
-            surface.u_count,
-            &surface.u_knots,
-            surface.v_count,
-        )
-    } else {
-        (
-            surface.v_order,
-            surface.v_count,
-            &surface.v_knots,
-            surface.u_count,
-        )
-    };
-    let other_knots = if axis == 0 {
-        &surface.v_knots
-    } else {
-        &surface.u_knots
-    };
-    let other_order = if axis == 0 {
-        surface.v_order
-    } else {
-        surface.u_order
-    };
-    let clamped = |knots: &[f64], order: usize| {
-        knots.len() >= 2 * order
-            && knots[..order].iter().all(|knot| *knot == knots[0])
-            && knots[knots.len() - order..]
-                .iter()
-                .all(|knot| *knot == knots[knots.len() - 1])
-    };
-    if !clamped(knots, order) || !clamped(other_knots, other_order) {
-        return None;
+    [u, v]: ParamBox,
+) -> Option<[NurbsCurveRecord<3>; 4]> {
+    let periodic = [
+        surface.u_form == Form::Periodic,
+        surface.v_form == Form::Periodic,
+    ];
+    let nurbs = surface
+        .surface(1.0, periodic)
+        .or_else(|_| surface.surface(1.0, [false; 2]))
+        .ok()?;
+    let mut out = Vec::with_capacity(4);
+    for (fixed, at) in [
+        (SurfaceParameterAxis::V, v[0]),
+        (SurfaceParameterAxis::U, u[1]),
+        (SurfaceParameterAxis::V, v[1]),
+        (SurfaceParameterAxis::U, u[0]),
+    ] {
+        let curve = nurbs_surface_isocurve(EvaluationAdmission::Standard, &nurbs, fixed, at)
+            .ok()
+            .flatten()?;
+        let (points, weights): (Vec<_>, Vec<_>) = curve
+            .weighted_poles()
+            .map(|(p, w)| ([p.x, p.y, p.z], w))
+            .unzip();
+        out.push(NurbsCurveRecord {
+            order: usize::try_from(curve.degree()).ok()?.checked_add(1)?,
+            points,
+            weights,
+            knots: curve.knots().to_vec(),
+            form: if curve.periodic() {
+                Form::Periodic
+            } else {
+                Form::Open
+            },
+        });
     }
-    let fixed = if high { other_count.checked_sub(1)? } else { 0 };
-    let index = |along: usize| {
-        if axis == 0 {
-            along * surface.v_count + fixed
-        } else {
-            fixed * surface.v_count + along
-        }
+    out.try_into().ok()
+}
+
+pub(crate) fn natural_boundary_brep(
+    surface: &NurbsSurfaceRecord,
+    same_sense: bool,
+) -> Result<Brep, String> {
+    let mut brep = Brep {
+        nurbs_surfaces: vec![surface.clone()],
+        faces: vec![super::FaceRecord {
+            loops: Vec::new(),
+            surface: (Catalog::Nurbs, 0),
+            same_sense,
+            id: 0,
+        }],
+        shells: vec![super::ShellRecord {
+            faces: vec![0],
+            closed: false,
+        }],
+        tolerance: super::DEFAULT_TOLERANCE,
+        angle_scale: 1.0,
+        valid: true,
+        ..Brep::default()
     };
-    Some(NurbsCurveRecord {
-        order,
-        points: (0..count)
-            .map(|along| surface.points.get(index(along)).copied())
-            .collect::<Option<_>>()?,
-        weights: (0..count)
-            .map(|along| surface.weights.get(index(along)).copied())
-            .collect::<Option<_>>()?,
-        knots: knots.clone(),
-        form: Form::Open,
-    })
+    let mut grid = PointGrid::new(brep.tolerance);
+    boundary_loop(&mut brep, &mut grid, 0, true, true)?;
+    Ok(brep)
+}
+
+/// The start of `range` moved into the first turn, and the end with it.
+pub(crate) fn first_turn(range: [f64; 2]) -> [f64; 2] {
+    let turns = (range[0] / std::f64::consts::TAU).floor();
+    range.map(|value| value - turns * std::f64::consts::TAU)
+}
+
+/// Starts each arc of `brep` from edge `first` on in the first turn.
+fn start_in_first_turn(brep: &mut Brep, first: usize) {
+    for edge in &mut brep.edges[first..] {
+        let Some((Catalog::Nurbs, curve)) = edge.curve else {
+            continue;
+        };
+        let curve = &mut brep.nurbs_curves[curve];
+        if curve.order > 2 {
+            let moved = first_turn(edge.range)[0] - edge.range[0];
+            edge.range = edge.range.map(|value| value + moved);
+            for knot in &mut curve.knots {
+                *knot += moved;
+            }
+        }
+    }
 }
 
 fn boundary_loop(
@@ -2536,16 +2695,45 @@ fn boundary_loop(
     grid: &mut PointGrid<V3, 3>,
     face: usize,
     trimmed: bool,
+    keep_poles: bool,
 ) -> Result<(), String> {
-    let refused = || format!("face {face} has no loop and no clamped boundary");
+    let refused = || format!("face {face} has no loop and no natural boundary");
     let surface = brep.nurbs_surfaces.get(face).cloned().ok_or_else(refused)?;
     let domain = surface_domain(&surface).ok_or_else(refused)?;
     let tolerance = brep.tolerance;
-    let curves: Vec<NurbsCurveRecord<3>> = [(0, false), (1, true), (0, true), (1, false)]
-        .into_iter()
-        .map(|(axis, high)| boundary_curve(&surface, axis, high))
-        .collect::<Option<_>>()
-        .ok_or_else(refused)?;
+    let curves = boundary_curves(&surface, domain).ok_or_else(refused)?;
+    let ranges: [[f64; 2]; 4] = std::array::from_fn(|side| {
+        let curve = &curves[side];
+        curve
+            .order
+            .checked_sub(1)
+            .and_then(|at| curve.knots.get(at))
+            .zip(curve.knots.get(curve.points.len()))
+            .map_or([0.0, 0.0], |(low, high)| [*low, *high])
+    });
+    let same_sense = brep.faces[face].same_sense;
+    let collapsed = std::array::from_fn(|side| curves[side].collapsed(tolerance));
+    let same = std::array::from_fn(|side| {
+        side.checked_add(2)
+            .and_then(|other| curves.get(other))
+            .is_some_and(|other| curves[side].same_side(other, tolerance))
+    });
+    let boundary = NaturalBoundary::new(collapsed, same, same_sense);
+    let corner_points: [V3; 4] = [
+        evaluate(&curves[0], ranges[0][0]).ok_or_else(refused)?,
+        evaluate(&curves[0], ranges[0][1]).ok_or_else(refused)?,
+        evaluate(&curves[2], ranges[2][1]).ok_or_else(refused)?,
+        evaluate(&curves[2], ranges[2][0]).ok_or_else(refused)?,
+    ];
+    for index in 0..4_usize {
+        for other in index.checked_add(1).unwrap_or(4)..4_usize {
+            let gap = sub(corner_points[index], corner_points[other]);
+            if boundary.corner(index) != boundary.corner(other) && dot(gap, gap).sqrt() <= tolerance
+            {
+                return Err(format!("face {face} has coinciding boundary corners"));
+            }
+        }
+    }
     let mut vertex = |brep: &mut Brep, point: V3| -> usize {
         let number = grid.weld(point);
         if number == brep.vertices.len() {
@@ -2553,42 +2741,20 @@ fn boundary_loop(
         }
         number
     };
-    let same_sense = brep.faces[face].same_sense;
-    let boundary = NaturalBoundary::new(
-        std::array::from_fn(|side| curves[side].collapsed(tolerance)),
-        std::array::from_fn(|side| curves[side].same_side(&curves[side + 2], tolerance)),
-        same_sense,
-    );
     let mut edges: [Option<usize>; 4] = [None; 4];
-    let [u, v] = domain;
-    let corners = [[u[0], v[0]], [u[1], v[0]], [u[1], v[1]], [u[0], v[1]]];
+    let corners = natural_corners(domain);
     let mut oriented = Vec::new();
-    for used in boundary.uses() {
-        let edge = if let Some(seam) = edges[used.edge] {
-            seam
-        } else {
-            let curve = &curves[used.edge];
-            let start = vertex(brep, *curve.points.first().ok_or_else(refused)?);
-            let end = vertex(brep, *curve.points.last().ok_or_else(refused)?);
-            let range = [
-                *curve.knots.get(curve.order - 1).ok_or_else(refused)?,
-                *curve.knots.get(curve.points.len()).ok_or_else(refused)?,
-            ];
-            brep.nurbs_curves.push(curve.clone());
-            brep.edges.push(super::EdgeRecord {
-                vertices: [start, end],
-                curve: Some((Catalog::Nurbs, brep.nurbs_curves.len() - 1)),
-                range,
-                same_sense: true,
-                tolerance: None,
-            });
-            *edges[used.edge].insert(brep.edges.len() - 1)
-        };
+    let mut poles: Vec<(Option<usize>, usize, Option<Reference>)> = Vec::new();
+    for used in boundary.sides() {
+        if collapsed[used.side] && !keep_poles {
+            continue;
+        }
         let pcurve = trimmed.then(|| {
             let mut points = SIDE_CORNERS[used.side].map(|corner| corners[corner]);
             if !used.forward {
                 points.reverse();
             }
+            let pcurve_id = brep.nurbs_pcurves.len();
             brep.nurbs_pcurves.push(NurbsCurveRecord {
                 order: 2,
                 points: points.to_vec(),
@@ -2596,49 +2762,91 @@ fn boundary_loop(
                 knots: vec![0.0, 0.0, 1.0, 1.0],
                 form: Form::Open,
             });
-            (Catalog::Nurbs, brep.nurbs_pcurves.len() - 1)
+            (Catalog::Nurbs, pcurve_id)
         });
+        if collapsed[used.side] {
+            let point = evaluate(&curves[used.side], ranges[used.side][0]).ok_or_else(refused)?;
+            poles.push((oriented.len().checked_sub(1), vertex(brep, point), pcurve));
+            continue;
+        }
+        let edge = if let Some(seam) = edges[used.edge] {
+            seam
+        } else {
+            let [start_corner, end_corner] = SIDE_CORNERS[used.edge];
+            let start = vertex(brep, corner_points[start_corner]);
+            let end = vertex(brep, corner_points[end_corner]);
+            let curve_id = brep.nurbs_curves.len();
+            brep.nurbs_curves.push(curves[used.edge].clone());
+            let edge_id = brep.edges.len();
+            brep.edges.push(super::EdgeRecord {
+                vertices: [start, end],
+                curve: Some((Catalog::Nurbs, curve_id)),
+                range: ranges[used.edge],
+                same_sense: true,
+                tolerance: None,
+            });
+            *edges[used.edge].insert(edge_id)
+        };
+        let oriented_id = brep.oriented_edges.len();
         brep.oriented_edges.push(super::OrientedEdgeRecord {
             edge,
             orientation: used.forward,
             pcurve,
         });
-        oriented.push(brep.oriented_edges.len() - 1);
+        oriented.push(oriented_id);
     }
-    if oriented.is_empty() {
-        return Err(refused());
-    }
-    brep.loops.push(super::LoopRecord {
-        oriented_edges: oriented,
-        vertex: None,
-        poles: Vec::new(),
-    });
-    let loop_index = brep.loops.len() - 1;
+    let loop_record = if oriented.is_empty() {
+        let Some((_, vertex, _)) = poles.first() else {
+            return Err(refused());
+        };
+        super::LoopRecord {
+            oriented_edges: Vec::new(),
+            vertex: Some(*vertex),
+            poles: Vec::new(),
+        }
+    } else {
+        let last = oriented.len().checked_sub(1).ok_or_else(refused)?;
+        super::LoopRecord {
+            oriented_edges: oriented,
+            vertex: None,
+            poles: poles
+                .into_iter()
+                .map(|(after, vertex, pcurve)| super::PoleRecord {
+                    after: after.unwrap_or(last),
+                    vertex,
+                    pcurve,
+                })
+                .collect(),
+        }
+    };
+    let loop_index = brep.loops.len();
+    brep.loops.push(loop_record);
     brep.faces[face].loops.push(loop_index);
     Ok(())
 }
 
 fn winding(brep: &Brep, loop_: &super::LoopRecord) -> Option<f64> {
-    let mut points: Vec<[f64; 2]> = Vec::new();
+    let mut points: Vec<Point2> = Vec::new();
     for oriented in &loop_.oriented_edges {
         let (_, pcurve) = brep.oriented_edges.get(*oriented)?.pcurve?;
-        points.extend(brep.nurbs_pcurves.get(pcurve)?.points.iter());
+        points.extend(
+            brep.nurbs_pcurves
+                .get(pcurve)?
+                .points
+                .iter()
+                .map(|[u, v]| Point2::new(*u, *v)),
+        );
     }
     let (first, last) = (*points.first()?, *points.last()?);
     let extent = points
         .iter()
-        .flat_map(|point| point.iter())
+        .flat_map(|point| [point.u, point.v])
         .fold(0.0_f64, |most, value| most.max(value.abs()))
         .max(1.0);
-    if (first[0] - last[0]).portable_hypot(first[1] - last[1]) > BOX_MARGIN * extent {
+    if (first.u - last.u).portable_hypot(first.v - last.v) > BOX_MARGIN * extent {
         return None;
     }
-    Some(
-        points
-            .windows(2)
-            .map(|pair| pair[0][0] * pair[1][1] - pair[1][0] * pair[0][1])
-            .sum(),
-    )
+    polygon_area_twice(&points).map(FiniteReal::get)
 }
 
 /// Reverses each loop of seam pairs only whose pcurves close and wind
@@ -2704,7 +2912,7 @@ fn planar_pcurve(
     if surface.kind != SurfaceKind::Plane {
         return None;
     }
-    let (origin, x_axis, y_axis, _) = axes(&surface.frame);
+    let (origin, x_axis, y_axis, z_axis) = axes(&surface.frame);
     let curve = converted.nurbs_curves.get(oriented.edge)?;
     let range = converted.edges.get(oriented.edge)?.range;
     let project = |point: V3| {
@@ -2713,11 +2921,24 @@ fn planar_pcurve(
             dot(sub(point, origin), y_axis),
         ]
     };
+    let plane_allowance = converted
+        .tolerance
+        .max(cadmpeg_ir::units::COINCIDENCE_TOLERANCE);
+    let in_plane = |point: V3| {
+        let distance = dot(sub(point, origin), z_axis).abs();
+        distance.is_finite() && distance <= plane_allowance
+    };
     let domain = [
-        *curve.knots.get(curve.order - 1)?,
+        *curve
+            .order
+            .checked_sub(1)
+            .and_then(|at| curve.knots.get(at))?,
         *curve.knots.get(curve.points.len())?,
     ];
     let projected = if range == domain {
+        if !curve.points.iter().all(|point| in_plane(*point)) {
+            return None;
+        }
         NurbsCurveRecord {
             order: curve.order,
             points: curve.points.iter().map(|point| project(*point)).collect(),
@@ -2726,12 +2947,24 @@ fn planar_pcurve(
             form: curve.form,
         }
     } else {
-        traced(
-            &|t| evaluate(curve, t).map(project),
+        let off_plane = std::cell::Cell::new(false);
+        let traced = traced(
+            &|t| {
+                let point = evaluate(curve, t)?;
+                if !in_plane(point) {
+                    off_plane.set(true);
+                    return None;
+                }
+                Some(project(point))
+            },
             range[0],
             range[1],
             tolerance,
-        )?
+        )?;
+        if off_plane.get() {
+            return None;
+        }
+        traced
     };
     Some(if oriented.orientation {
         projected

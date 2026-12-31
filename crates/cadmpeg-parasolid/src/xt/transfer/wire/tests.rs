@@ -76,7 +76,7 @@ fn a_ring_edge_on_a_closed_b_curve_starts_at_its_first_knot() {
     let (carrier, position) = whole(None).expect("the curve closes");
     let range = carrier
         .param_range()
-        .map(cadmpeg_ir::units::FiniteVector::get);
+        .map(cadmpeg_ir::scalar::FiniteVector::get);
     assert_eq!(range, Some([3.0, 6.0]));
     assert_eq!(position.get(), start);
 }

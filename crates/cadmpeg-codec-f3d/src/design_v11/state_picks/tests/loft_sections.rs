@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Loft section and terminal point state-pick resolution tests.
 
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_ir::design::ops::swept::{Loft, SectionForm};
 use cadmpeg_ir::design::selection::PickTarget;
 use cadmpeg_ir::geometry::{InlineCurve, InlineSurface};
 use cadmpeg_ir::ids::{EdgeId, FaceId, LoopId, VertexId};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::topology::FaceLoops;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::*;
 use cadmpeg_f3d_native::records::feature::work_geometry::{
@@ -193,7 +194,7 @@ fn run_loft_resolve(
         records,
         scope_def,
         &Inputs {
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             body_tails: &[],
             bound_move_faces: &BTreeSet::new(),
         },
@@ -664,4 +665,74 @@ fn the_first_branching_vertex_in_pick_order_is_named() {
     ];
     assert_eq!(super::super::first_branch(&ends), Some((&vertex("b"), 3)));
     assert_eq!(super::super::first_branch(&ends[..2]), None);
+}
+
+#[test]
+fn edge_witness_on_circular_arc_populates_midpoint_and_tangent() {
+    use cadmpeg_ir::geometry::analytic::CircleCurve;
+    use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::ids::{CurveId, PointId};
+    use cadmpeg_ir::math::Vector3;
+    use cadmpeg_ir::scalar::ParameterInterval;
+    use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
+
+    let pid = |name: &str| PointId::mint(format!("f3d:brep:point#{name}")).unwrap();
+    let vid = |name: &str| VertexId::mint(format!("f3d:brep:vertex#{name}")).unwrap();
+    let cid = CurveId::mint("f3d:brep:curve#arc").unwrap();
+    let eid = EdgeId::mint("f3d:brep:edge#arc").unwrap();
+    let p_start = FinitePoint3::new(Point3::new(1.0, 0.0, 0.0)).unwrap();
+    let p_end = FinitePoint3::new(Point3::new(0.0, 1.0, 0.0)).unwrap();
+    let circle = CircleCurve::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        1.0,
+    )
+    .unwrap();
+    let curve = Curve::new(
+        cid.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
+    );
+    let mut edge = Edge::new(eid.clone(), EdgeCarrier::Curve(cid));
+    edge.ends = Some(EdgeEnds {
+        start: vid("a"),
+        end: vid("b"),
+    });
+    edge.set_param_range(Some(
+        ParameterInterval::new([0.0, std::f64::consts::FRAC_PI_2]).unwrap(),
+    ));
+    let model = Topology {
+        points: vec![
+            Point::new(pid("a"), p_start, None),
+            Point::new(pid("b"), p_end, None),
+        ],
+        vertices: vec![
+            Vertex::new(vid("a"), pid("a")),
+            Vertex::new(vid("b"), pid("b")),
+        ],
+        curves: vec![curve],
+        edges: vec![edge],
+        ..Topology::default()
+    };
+    let base = super::super::topo::BaseGeometry::new(&model);
+    let topo = super::super::topo::TopoIndex::new(&base.layer);
+    let mut pick = cadmpeg_ir::design::selection::Picked {
+        target: PickTarget::Native { within: None },
+        context: None,
+        native: None,
+        domain: None,
+        witness: None,
+        resolved: None,
+        resolution: None,
+    };
+    super::super::populate_edge_witness(&mut pick, &eid, true, &topo);
+    let witness = pick.witness.expect("witness should be populated");
+    assert!(
+        witness.point.is_some(),
+        "curved edge witness should populate midpoint"
+    );
+    assert!(
+        witness.direction.is_some(),
+        "curved edge witness should populate midpoint tangent direction"
+    );
 }

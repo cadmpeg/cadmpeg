@@ -6,7 +6,7 @@ use super::super::{IntersectionCurve, SupportUvLane};
 use super::{move_seam, move_seam_to_trims, ArcEnd, TrimLimit};
 use crate::xmt::NonNullXmt;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 const EPS_VALUE: f64 = 1.0e-12;
 
@@ -40,6 +40,7 @@ fn square_chart() -> IntersectionCurve {
         terminator_extended: [false; 2],
         limit_absent: false,
         rows_after_chart: false,
+        base_scale_assumed: false,
     }
 }
 

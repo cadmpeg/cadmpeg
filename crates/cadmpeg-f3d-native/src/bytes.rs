@@ -85,16 +85,34 @@ pub fn finite_reals_at<const N: usize>(bytes: &[u8], offset: usize) -> Option<[F
     Some(admitted)
 }
 
+/// Whether bounded UTF-16 string readers admit ASCII control code units.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Utf16Controls {
+    Allow,
+    Reject,
+}
+
+fn lp_u32_units_at(
+    bytes: &[u8],
+    at: usize,
+    bounds: RangeInclusive<usize>,
+    unit_bytes: usize,
+) -> Option<(&[u8], usize)> {
+    let count = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
+    if !bounds.contains(&count) {
+        return None;
+    }
+    let start = at.checked_add(4)?;
+    let end = start.checked_add(count.checked_mul(unit_bytes)?)?;
+    Some((bytes.get(start..end)?, end))
+}
+
 pub fn lp_ascii_strict(
     bytes: &[u8],
     at: usize,
     bounds: RangeInclusive<usize>,
 ) -> Option<(&str, usize)> {
-    let length = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
-    if !bounds.contains(&length) {
-        return None;
-    }
-    let (raw, end) = lp_u32_bytes_at(bytes, at)?;
+    let (raw, end) = lp_u32_units_at(bytes, at, bounds, 1)?;
     Some((std::str::from_utf8(raw).ok()?, end))
 }
 
@@ -104,28 +122,11 @@ pub fn lp_ascii_filtered_view(
     bounds: RangeInclusive<usize>,
     allowed: fn(&u8) -> bool,
 ) -> Option<(&str, usize)> {
-    let length = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
-    if !bounds.contains(&length) {
-        return None;
-    }
-    let start = at.checked_add(4)?;
-    let end = start.checked_add(length)?;
-    let raw = bytes.get(start..end)?;
+    let (raw, end) = lp_u32_units_at(bytes, at, bounds, 1)?;
     if !raw.iter().all(allowed) {
         return None;
     }
     Some((std::str::from_utf8(raw).ok()?, end))
-}
-
-/// Read the byte span of a bounded counted UTF-16 field.
-fn lp_utf16_raw(bytes: &[u8], at: usize, bounds: RangeInclusive<usize>) -> Option<(&[u8], usize)> {
-    let count = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
-    if !bounds.contains(&count) {
-        return None;
-    }
-    let start = at.checked_add(4)?;
-    let end = start.checked_add(count.checked_mul(2)?)?;
-    Some((bytes.get(start..end)?, end))
 }
 
 /// Read validated UTF-16 text without allocating a decoded copy.
@@ -133,19 +134,14 @@ pub fn lp_utf16_bounded_view(
     bytes: &[u8],
     at: usize,
     bounds: RangeInclusive<usize>,
+    controls: Utf16Controls,
 ) -> Option<(Utf16View<'_>, usize)> {
-    let (raw, end) = lp_utf16_raw(bytes, at, bounds)?;
-    Some((Utf16View::new(raw)?, end))
-}
-
-/// Read validated non-control UTF-16 text without allocating a decoded copy.
-pub fn lp_utf16_bounded_view_no_control(
-    bytes: &[u8],
-    at: usize,
-    bounds: RangeInclusive<usize>,
-) -> Option<(Utf16View<'_>, usize)> {
-    let (raw, end) = lp_utf16_raw(bytes, at, bounds)?;
-    Some((Utf16View::new_no_control(raw)?, end))
+    let (raw, end) = lp_u32_units_at(bytes, at, bounds, 2)?;
+    let view = match controls {
+        Utf16Controls::Allow => Utf16View::new(raw)?,
+        Utf16Controls::Reject => Utf16View::new_no_control(raw)?,
+    };
+    Some((view, end))
 }
 
 /// Decode a counted UTF-16 field into an owned string.
@@ -154,12 +150,55 @@ pub fn lp_utf16_bounded(
     at: usize,
     bounds: RangeInclusive<usize>,
 ) -> Option<(String, usize)> {
-    let (text, end) = lp_utf16_bounded_view(bytes, at, bounds)?;
+    let (text, end) = lp_utf16_bounded_view(bytes, at, bounds, Utf16Controls::Allow)?;
     Some((text.to_owned_string(), end))
 }
 
 pub fn take_lp_utf8(bytes: &[u8], at: &mut usize) -> Option<String> {
     String::from_utf8(take_lp_u32_bytes(bytes, at)?.to_vec()).ok()
+}
+
+/// Reads the shared property-prelude header of a local or external occurrence:
+/// leading reference flag (`Null` -> `0`, nonzero untyped `CrossSegment` -> `1`),
+/// nonzero list of 1..=64 ASCII-alphanumeric LP names, matching trailing flag,
+/// and local self-reference matching `expected_record`.
+pub fn take_occurrence_prelude_header<C>(
+    bytes: &[u8],
+    at: &mut usize,
+    expected_record: u64,
+    init: impl FnOnce(usize) -> Option<C>,
+    mut push: impl FnMut(&mut C, usize, &str),
+) -> Option<C> {
+    let flag = match take_reference(bytes, at)? {
+        Reference::Null => 0,
+        Reference::CrossSegment {
+            target,
+            inline_type_guid: None,
+            ..
+        } if target != 0 => 1,
+        _ => return None,
+    };
+    let count = View::u32_le_at(bytes, *at)?;
+    let remaining = bytes.len().checked_sub(at.checked_add(4)?)?;
+    let count = cadmpeg_core::decode::bounded_len(u64::from(count), 5, remaining)?;
+    if count == 0 {
+        return None;
+    }
+    *at += 4;
+    let mut names = init(count)?;
+    for index in 0..count {
+        let (name, end) = lp_ascii_filtered_view(bytes, *at, 1..=64, u8::is_ascii_alphanumeric)?;
+        push(&mut names, index, name);
+        *at = end;
+    }
+    if bytes.get(*at) != Some(&flag) {
+        return None;
+    }
+    *at += 1;
+    if take_reference(bytes, at)?.local()? != (expected_record, None) {
+        return None;
+    }
+    Some(names)
 }
 
 pub fn skip_lp_u32_bytes(bytes: &[u8], at: &mut usize) -> Option<()> {

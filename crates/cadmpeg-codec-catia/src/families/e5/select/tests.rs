@@ -1,6 +1,6 @@
 use super::{Cover, Placement, StoredResults};
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 fn row(x: i32) -> FinitePoint3 {
     FinitePoint3::new(Point3::new(f64::from(x), 0.0, 0.0)).expect("finite fixture point")

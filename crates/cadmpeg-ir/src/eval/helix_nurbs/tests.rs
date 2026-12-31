@@ -216,13 +216,7 @@ fn wire() -> HelixSurfaceConstruction {
 fn path(radius: f64, rise: f64) -> HelixPathConstruction {
     HelixPathConstruction::try_new(
         [0.0, 4.0 * std::f64::consts::PI],
-        HelixFrame {
-            center: Point3::new(0.0, 0.0, 1.0),
-            major: Vector3::new(radius, 0.0, 0.0),
-            minor: Vector3::new(0.0, radius, 0.0),
-            pitch: Vector3::new(0.0, 0.0, rise),
-            axis: Vector3::new(0.0, 0.0, 1.0),
-        },
+        crate::test_support::z_helix_frame(Point3::new(0.0, 0.0, 1.0), radius, rise, 1.0),
         0.0,
     )
     .expect("admitted path")
@@ -315,4 +309,30 @@ fn the_wire_surface_lies_on_the_profile_circle_of_its_path_parameter() {
 
     assert_eq!((surface.u_degree(), surface.v_degree()), (2, 3));
     assert!(deviation <= 1.0e-5, "deviation={deviation}");
+}
+
+#[test]
+fn large_helix_surface_path_within_relative_radius_agreement_fits() {
+    let large_path = HelixPathConstruction::try_new(
+        [0.0, 2.0 * std::f64::consts::PI],
+        HelixFrame {
+            center: Point3::new(0.0, 0.0, 0.0),
+            major: Vector3::new(1000.0, 0.0, 0.0),
+            minor: Vector3::new(0.0, 1000.0 + 5.0e-7, 0.0),
+            pitch: Vector3::new(0.0, 0.0, 10.0),
+            axis: Vector3::new(0.0, 0.0, 1.0),
+        },
+        0.0,
+    )
+    .expect("relative 1e-9 admits 5e-7 at radius 1000");
+    let construction = HelixSurfaceConstruction::try_new(
+        [0.0, 1.0],
+        [0.0, 2.0 * std::f64::consts::PI],
+        large_path,
+        HelixSurfaceProfile::Line(
+            HelixLineProfile::try_new(Vector3::new(1.0, 0.0, 0.5)).expect("admitted line profile"),
+        ),
+    )
+    .expect("admitted large helix surface");
+    assert!(helix_surface_nurbs(&construction, tolerance(1.0e-3)).is_ok());
 }

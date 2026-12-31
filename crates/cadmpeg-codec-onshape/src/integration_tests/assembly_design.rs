@@ -202,3 +202,30 @@ fn reversed_mate_bounds_give_up_only_their_axis() {
     assert_eq!(result.ir().design.parameters.len(), 2);
     validate(result);
 }
+
+#[test]
+fn skewed_mate_at_89_degrees_leaves_alignment_unstated() {
+    let angle = 89.0_f64.to_radians();
+    let z = [angle.sin(), 0.0, angle.cos()];
+    let x = [angle.cos(), 0.0, -angle.sin()];
+    for kind in ["PLANAR", "REVOLUTE", "BALL"] {
+        let mut root = with_second_z(kind, z);
+        let frame =
+            &mut root["rootAssembly"]["features"][0]["featureData"]["matedEntities"][1]["matedCS"];
+        frame["xAxis"] = json!(x);
+        frame["yAxis"] = json!([0.0, 1.0, 0.0]);
+        let result = decode(root);
+        if kind == "PLANAR" {
+            assert!(
+                result.ir().design.features.is_empty(),
+                "skewed PLANAR mate must not project with an assumed axis sense"
+            );
+            assert_eq!(unresolved_frames(&result), 1);
+        } else {
+            let entry = joint(&result, "[]:joint");
+            let operation = &entry["definition"]["operation"]["value"];
+            assert!(operation["alignment"].is_null(), "{kind}: {operation}");
+            assert_eq!(unresolved_frames(&result), usize::from(kind != "BALL"));
+        }
+    }
+}

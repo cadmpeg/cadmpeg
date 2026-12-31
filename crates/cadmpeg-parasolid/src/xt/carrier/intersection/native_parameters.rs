@@ -29,7 +29,7 @@ use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGe
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
 use super::chart_samples::distance_past;
 use crate::xt::carrier::geometry_work::{
@@ -117,24 +117,7 @@ macro_rules! some {
     };
 }
 
-/// The native parameter of each point of `chart` on `supports`. `None` when the
-/// supports give no tangent at one of its inner points.
-///
-/// # Errors
-///
-/// Propagates the resource refusal of a support evaluation.
-pub(crate) fn native_chart_parameters(
-    index: &ModelIndex<'_>,
-    supports: [&SurfaceId; 2],
-    chart: &PointChart,
-    budget: &GeometryWorkBudget<'_>,
-) -> Found<Vec<f64>> {
-    Ok(search(index, supports, chart, budget, |_| true)?
-        .0
-        .and_then(|tangents| chart.parameters(&tangents)))
-}
-
-/// [`native_chart_parameters`], reused from another decode of the site that
+/// Chart parameters on `supports`, reused from another decode of the site that
 /// `solves` holds. A reused result takes no work. A search that reads the rail
 /// order of a blend is not shared, because each decode notes that order.
 ///
@@ -149,7 +132,9 @@ pub(crate) fn shared_chart_parameters(
     budget: &GeometryWorkBudget<'_>,
 ) -> Found<Arc<[f64]>> {
     let Some(solves) = solves else {
-        return Ok(native_chart_parameters(index, supports, chart, budget)?.map(Arc::from));
+        return Ok(chart_tangents(index, supports, chart, budget, |_| true)?
+            .and_then(|tangents| chart.parameters(&tangents))
+            .map(Arc::from));
     };
     let mut unshared = None;
     let solved = solves.point_chart(budget.ctx, chart_key(index, supports, chart), || {
@@ -272,7 +257,7 @@ pub(crate) fn solve_shared_chart_batch<'a, T: Sync>(
     let start_serial = if workers > 1 && items.len() >= 8 && !budget.exhausted() {
         let ctx = budget.ctx;
         let remaining = budget.remaining();
-        let batch_workers = workers.min(items.len() / 2).max(1);
+        let batch_workers = workers.min(items.len()).max(1);
         let work_pool = Arc::new(cadmpeg_core::decode::AtomicWorkPool::new(
             remaining,
             batch_workers,
@@ -358,7 +343,7 @@ pub(crate) fn solve_shared_chart_batch<'a, T: Sync>(
     Ok(results)
 }
 
-/// All that [`native_chart_parameters`] reads. `None` when a support has a
+/// All that a chart-parameter search reads. `None` when a support has a
 /// construction other than an offset, a rolling ball, an axis revolution or a
 /// linear sweep.
 pub(crate) fn chart_key(
@@ -374,19 +359,22 @@ pub(crate) fn chart_key(
     let points = chart.points.iter().map(|point| point.get());
     key.points(&points.collect::<Vec<_>>())?;
     let mut stated = Vec::new();
+    let mut stated_spines = Vec::new();
     for support in supports {
-        surface_key(&mut key, index, support, &mut stated)?;
+        surface_key(&mut key, index, support, &mut stated, &mut stated_spines)?;
     }
     Some(key)
 }
 
-/// Add what `surface` states to `key`. A surface that `stated` holds adds its
-/// place there, so the key tells one support used twice from two equal ones.
+/// Add what `surface` states to `key`. Surfaces in `stated` and blend spines
+/// in `stated_spines` add their place there, so the key tells one shared
+/// support or spine from two equal ones.
 fn surface_key<'a>(
     key: &mut CompactInputKey,
     index: &'a ModelIndex<'_>,
     surface: &'a SurfaceId,
     stated: &mut Vec<&'a SurfaceId>,
+    stated_spines: &mut Vec<&'a CurveId>,
 ) -> Option<()> {
     if let Some(place) = stated.iter().position(|other| *other == surface) {
         return key.add([0, u64_from_index(place)].into_iter());
@@ -416,7 +404,7 @@ fn surface_key<'a>(
             let extension = offset.linear_support_extension();
             key.add([0, extension.map_or(2, u64::from)].into_iter())?;
             key.numbers(&[offset.distance().get()])?;
-            surface_key(key, index, offset.support(), stated)
+            surface_key(key, index, offset.support(), stated, stated_spines)
         }
         ProceduralSurfaceDefinition::Blend(blend) => {
             let (
@@ -435,11 +423,17 @@ fn surface_key<'a>(
             };
             key.add([1].into_iter())?;
             key.numbers(&[signed_radius.get()])?;
-            let spine = index.curves(spine.as_str(), StandardIndex)?;
-            key.solved_curve(spine.geometry.solved()?)?;
+            if let Some(place) = stated_spines.iter().position(|other| *other == spine) {
+                key.add([0, u64_from_index(place)].into_iter())?;
+            } else {
+                stated_spines.push(spine);
+                key.add([1].into_iter())?;
+                let spine = index.curves(spine.as_str(), StandardIndex)?;
+                key.solved_curve(spine.geometry.solved()?)?;
+            }
             for support in [first, second] {
                 key.add([u64::from(support.reversed)].into_iter())?;
-                surface_key(key, index, &support.surface, stated)?;
+                surface_key(key, index, &support.surface, stated, stated_spines)?;
             }
             Some(())
         }
@@ -861,8 +855,8 @@ impl<'a, 'm> SupportTangents<'a, 'm> {
             .curves(sweep.directrix().as_str(), StandardIndex)?;
         match directrix.geometry.solved()? {
             SolvedCurveGeometry::Nurbs(nurbs) if !nurbs.periodic() => {
-                cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)
-                    .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+                cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
+                    .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
             }
             _ => None,
         }
@@ -1278,8 +1272,8 @@ fn spine_points(
             {
                 points.extend(poles.iter().map(|pole| pole.get()));
             }
-            cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)
-                .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+            cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
+                .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
         }
         _ => Some([0.0, std::f64::consts::TAU]),
     };
@@ -1287,7 +1281,7 @@ fn spine_points(
         let [low, high] = some!(domain);
         for sample in 0..=SPINE_SAMPLES {
             let at = low + (high - low) * f64::from(sample) / f64::from(SPINE_SAMPLES);
-            if let Some(point) = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point_solved(
+            if let Some(point) = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(
                 budget.ctx, solved, at,
             ))? {
                 points.push(point.get());

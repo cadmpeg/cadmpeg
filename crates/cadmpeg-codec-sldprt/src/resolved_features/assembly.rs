@@ -1,5 +1,7 @@
 //! Feature-input lane assembly from container streams.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::markers::{admit_sketch_input_entities, reference_cells, relation_bindings};
 use super::names::{class_declarations, configuration, object_names};
 use super::parameter_classes::{stated_parameters, ConfigurationMap, StatedParameter, Statement};
@@ -114,6 +116,22 @@ fn fillet_zero_block_losses(blocks: Vec<(usize, u32)>) -> Vec<LossNote> {
                 "fillet end block at {at}: a file below swVersion {FILLET_ZERO_BLOCK_UNTIL} writes \
                  five zero bytes, the u32 {word} twice and twenty-nine zero bytes, so the decoder \
                  reads that end; what the u32 counts is open item EV-12"
+            ))
+        })
+        .collect()
+}
+
+fn helix_range_losses(
+    config_name: &str,
+    ranges: Vec<(Option<u32>, Vec<Vec<f64>>)>,
+) -> Vec<LossNote> {
+    ranges
+        .into_iter()
+        .map(|(feature, records)| {
+            let feature = feature.map_or_else(|| "a helix".to_owned(), |id| format!("helix {id}"));
+            SldprtLossCode::FeatureHelixRangeTableNative.note(format!(
+                "{feature} in {config_name} holds {} variable-pitch range record(s) whose values stay in the native stream",
+                records.len()
             ))
         })
         .collect()
@@ -438,19 +456,22 @@ fn type_scalars_from_archive(
             false,
         ));
     };
-    let walked = match compound {
-        Some(_) => Some(crate::carchive::walk_configuration_from(
-            ctx,
-            &map,
-            resolved,
-            crate::carchive::Opening::compound(count),
-            Some(version),
-            &lane.names,
-        )?),
-        None => {
-            crate::carchive::walk_configuration(ctx, &map, resolved, Some(version), &lane.names)?
-        }
+    let opening = match compound {
+        Some(_) => Some(crate::carchive::Opening::compound(count)),
+        None => crate::carchive::Opening::stated(resolved),
     };
+    let walked = opening
+        .map(|opening| {
+            crate::carchive::walk_configuration(
+                ctx,
+                &map,
+                resolved,
+                opening,
+                Some(version),
+                &lane.names,
+            )
+        })
+        .transpose()?;
     let reached_end = |walk: &crate::carchive::Walk| walk.status == crate::carchive::Status::End;
     let kept = |walk: &crate::carchive::Walk| match compound {
         None => keep_archive_walk(confirmed, &walk.status),
@@ -511,14 +532,6 @@ fn type_scalars_from_archive(
             walk.native_body_lists.len()
         )));
     }
-    if !walk.macro_meshes.is_empty() {
-        let vertices: u64 = walk.macro_meshes.iter().map(|&(v, _)| u64::from(v)).sum();
-        let faces: u64 = walk.macro_meshes.iter().map(|&(_, f)| u64::from(f)).sum();
-        losses.push(SldprtLossCode::GeometryMeshBodyNotTransferred.note(format!(
-            "{} macro-feature mesh body/bodies ({vertices} vertices, {faces} triangles) in {config_name} do not transfer to neutral geometry",
-            walk.macro_meshes.len(),
-        )));
-    }
     for assumption in std::mem::take(&mut walk.layout_assumptions) {
         losses.push(SldprtLossCode::FeatureArchiveLayoutAssumed.note(assumption));
     }
@@ -528,6 +541,15 @@ fn type_scalars_from_archive(
     losses.extend(fillet_zero_block_losses(std::mem::take(
         &mut walk.fillet_zero_blocks,
     )));
+    losses.extend(std::mem::take(&mut walk.bend_tables).iter().map(|path| {
+        SldprtLossCode::FeatureBendTableNative.note(format!(
+            "a flange of {config_name} takes its bend radius from the bend table {path:?}, whose axes and values stay in the native stream"
+        ))
+    }));
+    losses.extend(helix_range_losses(
+        &config_name,
+        std::mem::take(&mut walk.helix_ranges),
+    ));
     let tails = ArchiveTails {
         cabinets: std::mem::take(&mut walk.cabinet_tails),
         scales: std::mem::take(&mut walk.scale_tails),
@@ -775,6 +797,12 @@ pub(crate) fn configuration_object_classes(
         let declarations = super::names::class_declarations(source.payload(), &parent)?;
         let names = super::names::object_names(ctx, source.payload(), &parent)?;
         for (object, class, _) in super::classes::declared_objects(&declarations, &names) {
+            if classes
+                .get(&object)
+                .is_some_and(|existing| existing.is_none() || existing.as_deref() == Some(class))
+            {
+                continue;
+            }
             insert_consistent(&mut classes, object, class.to_owned());
         }
     }
@@ -858,13 +886,9 @@ pub(crate) fn supplemental_config_lanes(
             continue;
         };
         if is_configuration(section) && legacy_sketch_object_stream(source.payload())? {
-            lanes.push(feature_input_lane(
-                ctx,
-                source,
-                section,
-                CONFIG_OBJECTS,
-                annotations,
-            )?);
+            let mut lane = feature_input_lane(ctx, source, section, CONFIG_OBJECTS, annotations)?;
+            super::parameter_classes::recover_lane_real_cells(&mut lane);
+            lanes.push(lane);
         }
     }
     Ok(lanes)
@@ -892,14 +916,14 @@ fn feature_input_lane(
     let payload = source.payload();
     let classes = class_declarations(payload, &parent)?;
     let names = object_names(ctx, payload, &parent)?;
-    let scalars = named_scalars(payload, &parent, &names)?;
-    let relation_bindings = relation_bindings(&parent, &classes, &scalars, &[])?;
-    let references = reference_cells(&scalars, &classes)?;
     let sketch_entities = admit_sketch_input_entities(payload, &parent)?;
     for entity in &sketch_entities {
         let signature = usize::try_from(entity.offset())
             .ok()
-            .and_then(|offset| payload.get(offset..offset + SKETCH_MARKER.len()))
+            .and_then(|offset| {
+                let end = offset.checked_add(SKETCH_MARKER.len())?;
+                payload.get(offset..end)
+            })
             .map_or("sketch-marker", |prefix| {
                 if prefix == LEGACY_SKETCH_MARKER {
                     "ff_ff_07_00_01"
@@ -934,22 +958,35 @@ fn feature_input_lane(
         u64_from_index(payload.len()),
         "retain SLDPRT feature input payload",
     )?;
-    Ok(FeatureInputLane {
+    let mut lane = FeatureInputLane {
         id: parent,
         configuration: configuration(section),
         native_payload: payload.to_vec().into(),
         classes,
         names,
-        scalars,
-        relation_bindings,
+        scalars: Vec::new(),
+        relation_bindings: Vec::new(),
         relation_instances: Vec::new(),
         body_selections: Vec::new(),
         edge_selections: Vec::new(),
         surface_selections: Vec::new(),
         generated_surface_identities: Vec::new(),
-        references,
+        references: Vec::new(),
         sketch_entities,
-    })
+    };
+    derive_scalar_tables(&mut lane)?;
+    Ok(lane)
+}
+
+/// Reads the scalars of a lane from its payload, names and classes, and the
+/// relation bindings and reference cells that follow from them.
+pub(crate) fn derive_scalar_tables(
+    lane: &mut FeatureInputLane,
+) -> Result<(), cadmpeg_core::CodecError> {
+    lane.scalars = named_scalars(&lane.native_payload, &lane.id, &lane.names)?;
+    lane.relation_bindings = relation_bindings(&lane.id, &lane.classes, &lane.scalars, &[])?;
+    lane.references = reference_cells(&lane.scalars, &lane.classes)?;
+    Ok(())
 }
 
 pub(super) fn contains_ascii_case_insensitive(text: &str, needle: &str) -> bool {

@@ -5,10 +5,9 @@ use std::collections::BTreeMap;
 use cadmpeg_core::decode::ContentScope;
 
 use crate::validate::validate_neutral;
-use cadmpeg_ir::appearance::{
-    Appearance, AppearanceBinding, AppearancePrecedence, AppearanceTarget,
-};
+use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
+use cadmpeg_ir::design::configuration::AppearancePrecedence;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::ids::{AppearanceId, AttributeId};
@@ -121,9 +120,23 @@ fn a_record_target_names_an_arena_and_an_id_of_it() {
         "test:model:occurrence#1".try_into().unwrap(),
     ));
     ir.model.appearance_bindings[0].precedence = Some(AppearancePrecedence::Outer);
+    assert!(design_findings(&ir, BINDING).is_empty());
+    let missing: Vec<_> = validate_neutral(&ir)
+        .unwrap()
+        .findings
+        .into_iter()
+        .filter(|finding| {
+            finding.check == Check::ReferentialIntegrity
+                && finding.entity.as_deref() == Some(BINDING)
+        })
+        .map(|finding| (finding.rule.as_str().to_owned(), finding.message))
+        .collect();
     assert_eq!(
-        design_findings(&ir, BINDING),
-        ["references missing occurrence `test:model:occurrence#1`"]
+        missing,
+        [(
+            "referential_integrity.unresolved-typed-reference".into(),
+            "references missing occurrence `test:model:occurrence#1`".into()
+        )]
     );
 }
 

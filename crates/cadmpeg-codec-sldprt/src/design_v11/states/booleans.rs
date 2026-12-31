@@ -5,17 +5,19 @@
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::ResourceLimits;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::evaluation::{Evaluation, EvaluationStatus, StateBase};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::options::{Boolean, BooleanOp, Targets};
 use cadmpeg_ir::design::refs::{Evaluated, Position};
 use cadmpeg_ir::design::selection::Anchor;
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{BodyId, FaceId, ProductDefinitionId};
-use cadmpeg_ir::queries::state_view::StateBodies;
-use cadmpeg_ir::topology::{Face, Unstated};
+use cadmpeg_ir::queries::state_view::{
+    evaluation_holds, is_usable_chain, StateBodies, StateChains,
+};
+use cadmpeg_ir::topology::{Body, BodyKind, Face, Unstated};
 
 use super::super::ops::UNREAD_BOOLEAN;
 
@@ -24,6 +26,7 @@ pub(in crate::design_v11) struct Settled<'a> {
     pub(in crate::design_v11) evaluations: Vec<&'a Evaluation>,
     pub(in crate::design_v11) configuration: Option<&'a ConfigurationId>,
     pub(in crate::design_v11) current: (&'a Position, &'a [BodyId]),
+    pub(in crate::design_v11) current_status: EvaluationStatus,
     pub(in crate::design_v11) faces: &'a [Face],
     pub(in crate::design_v11) alone: HashSet<FeatureId>,
 }
@@ -50,11 +53,7 @@ pub(in crate::design_v11) fn settle(
             continue;
         }
         let own = after.get(&feature.id);
-        let earlier = features[..index].iter().rev().find(|earlier| {
-            let curve = matches!(earlier.definition.operation, FeatureOperation::Curve(_));
-            !earlier.is_stateless() && (!curve || after.contains_key(&earlier.id))
-        });
-        let before = earlier.and_then(|earlier| after.get(&earlier.id));
+        let before = state_before(&features[..index], &after);
         let stored = before
             .zip(own)
             .and_then(|(before, own)| combination(before, own, &feature.id, states.faces));
@@ -79,6 +78,47 @@ pub(in crate::design_v11) fn settle(
         stated.push(feature.id.clone());
     }
     stated
+}
+
+/// Makes a body of its own of each feature that joins a solid where the stored state before it holds
+/// none, and gives these features, each with the field of its Boolean.
+pub(in crate::design_v11) fn separate_joins(
+    features: &mut [Feature],
+    states: &Settled<'_>,
+    limits: &ResourceLimits,
+    bodies: &[Body],
+) -> Vec<(FeatureId, &'static str)> {
+    let after = states_after(states, limits);
+    let stored = states.evaluations.iter();
+    let stored = stored.filter_map(|evaluation| evaluation.content.as_ref());
+    let stored = stored.flat_map(|content| &content.delta.records.bodies);
+    let solids = bodies.iter().chain(stored);
+    let solids = solids.filter(|body| matches!(body.kind, BodyKind::Solid | BodyKind::General));
+    let solids = solids.map(|body| body.id.as_str()).collect::<HashSet<_>>();
+    let mut separate = Vec::new();
+    for index in 0..features.len() {
+        let before = state_before(&features[..index], &after);
+        if before.is_none_or(|before| before.bodies.iter().any(|body| solids.contains(body))) {
+            continue;
+        }
+        let feature = &mut features[index];
+        if let Some(field) = feature.definition.operation.promote_leading_new_body() {
+            separate.push((feature.id.clone(), field));
+        }
+    }
+    separate
+}
+
+/// The stored state after the last of the features `earlier` that changes a state.
+fn state_before<'s, 'a>(
+    earlier: &[Feature],
+    after: &'s HashMap<&'a FeatureId, After<'a>>,
+) -> Option<&'s After<'a>> {
+    let last = earlier.iter().rev().find(|earlier| {
+        let curve = matches!(earlier.definition.operation, FeatureOperation::Curve(_));
+        !earlier.is_stateless() && (!curve || after.contains_key(&earlier.id))
+    });
+    after.get(&last?.id)
 }
 
 fn combination(
@@ -136,20 +176,21 @@ fn states_after<'a>(
         states.evaluations.iter().copied(),
         [(states.scope, at, current)],
     );
+    let mut chains = StateChains::new(states.evaluations.iter().copied(), [(states.scope, at, ())]);
     let mut after = HashMap::new();
-    if let Some(feature) = at.feature() {
-        after.insert(
-            feature,
-            After {
-                bodies: current.iter().map(BodyId::as_str).collect(),
-                evaluation: None,
-            },
-        );
+    if states.current_status == EvaluationStatus::Current {
+        if let Some(feature) = at.feature() {
+            after.insert(
+                feature,
+                After {
+                    bodies: current.iter().map(BodyId::as_str).collect(),
+                    evaluation: None,
+                },
+            );
+        }
     }
     for (index, &evaluation) in states.evaluations.iter().enumerate() {
-        if evaluation.configuration.as_ref() != states.configuration
-            || evaluation.status != EvaluationStatus::Current
-        {
+        if !evaluation_holds(states.scope, states.configuration, evaluation) {
             continue;
         }
         let Evaluated::State(position) = &evaluation.of else {
@@ -158,6 +199,13 @@ fn states_after<'a>(
         let Some(feature) = position.feature() else {
             continue;
         };
+        if !chains.chain(index, limits).is_ok_and(|chain| {
+            is_usable_chain(states.scope, states.configuration, &chain, |()| {
+                states.current_status == EvaluationStatus::Current
+            })
+        }) {
+            continue;
+        }
         if let Ok(held) = bodies.at(index, limits) {
             after.entry(feature).or_insert_with(|| After {
                 bodies: held.clone(),

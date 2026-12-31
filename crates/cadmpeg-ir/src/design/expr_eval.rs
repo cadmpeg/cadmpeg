@@ -433,6 +433,7 @@ fn call(function: Function, args: Vec<Value>) -> Result<Value, EvalError> {
             finite(result, DIMENSIONLESS)
         }
         Function::Min | Function::Max => {
+            arity(function, args.len()).map_err(type_error)?;
             let mut best: Option<(f64, Quantity)> = None;
             for arg in args {
                 let (value, quantity) = number(&arg, function.name())?;
@@ -449,8 +450,9 @@ fn call(function: Function, args: Vec<Value>) -> Result<Value, EvalError> {
                     }
                 });
             }
-            let (value, quantity) =
-                best.ok_or_else(|| type_error(format!("{} takes an argument", function.name())))?;
+            let (value, quantity) = best.ok_or_else(|| {
+                type_error(format!("{} takes at least two arguments", function.name()))
+            })?;
             finite(value, quantity)
         }
         Function::Floor => finite(dimensionless(function, args)?.floor(), DIMENSIONLESS),
@@ -959,6 +961,85 @@ pub fn parameter_expression_matches<'a, R>(
     })
     .and_then(|found| kind_type(kind, found))
     .is_ok()
+}
+
+/// A parameter's Boolean value in `chain`: its cache if one holds (a
+/// non-Boolean cache returns `None` without falling back to the expression),
+/// else its nearest expression evaluated when neutral and measure-free.
+#[must_use]
+pub fn boolean_parameter_value<'a>(
+    chain: &[&'a crate::design::configuration::DesignConfiguration],
+    parameter: &crate::design::ids::ParameterId,
+    records: &impl crate::design::configuration::ParameterLookup<'a>,
+) -> Option<bool> {
+    use crate::design::configuration::{nearest_parameter, ParameterCaches, Stated};
+    let over = |target: &crate::design::ids::ParameterId| {
+        nearest_parameter(
+            chain.iter().map(|level| &level.overrides.parameters),
+            target,
+        )
+    };
+    let record = |target: &crate::design::ids::ParameterId| records.parameter(target);
+    let program = |program: &crate::design::ids::ParameterProgramId| records.program(program);
+    let mut caches = ParameterCaches::new(Stated::of(chain), &over, &record, &program);
+    boolean_cache_or_evaluation(&mut caches, &over, &record, parameter)
+}
+
+/// [`boolean_parameter_value`] with the caches of one reading, where `over`
+/// gives the override in force for a parameter.
+pub(crate) fn boolean_cache_or_evaluation<'a>(
+    caches: &mut crate::design::configuration::ParameterCaches<'a, '_>,
+    over: &dyn Fn(
+        &crate::design::ids::ParameterId,
+    ) -> Option<&'a crate::design::configuration::ParameterOverride>,
+    record: &dyn Fn(
+        &crate::design::ids::ParameterId,
+    ) -> Option<&'a crate::design::parameter::DesignParameter>,
+    parameter: &crate::design::ids::ParameterId,
+) -> Option<bool> {
+    use crate::design::dimension::RefTarget;
+    use crate::design::expr::{Expression, Neutral};
+    use crate::design::parameter::ParameterDefinition;
+    let target = record(parameter)?;
+    if let Some(value) = caches.of(target) {
+        return match value {
+            ParameterValue::Boolean(value) => Some(*value),
+            _ => None,
+        };
+    }
+    let expr = match over(parameter) {
+        Some(stated) => stated.expression.as_ref()?,
+        None => match &target.definition {
+            ParameterDefinition::Expression(expression) => expression,
+            _ => return None,
+        },
+    };
+    let Expression::Neutral(Neutral(root)) = expr else {
+        return None;
+    };
+    if !root
+        .picked(|n| {
+            if let Node::Measure(m) = n {
+                Some(&**m)
+            } else {
+                None
+            }
+        })
+        .is_empty()
+    {
+        return None;
+    }
+    let ok = evaluate(root, &mut |r| match &r.target {
+        RefTarget::Parameter(id) if r.through.is_none() => {
+            let p = record(id)?;
+            cache_value(p.kind.as_ref()?, caches.of(p)?)
+        }
+        _ => None,
+    });
+    match ok {
+        Ok(Value::Boolean(value)) => Some(value),
+        _ => None,
+    }
 }
 
 /// A cache as an expression value of the declared kind, or `None` where the

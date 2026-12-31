@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Neutral projection of Protein texture assets and material property names.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -66,7 +67,12 @@ pub fn appearance_catalog<'r, K>(
         let texture = match texture_asset(record)? {
             TextureAssetResult::NotTexture => continue,
             TextureAssetResult::UnknownDistanceUnit { count } => {
-                catalog.untyped_distances += count;
+                catalog.untyped_distances = catalog
+                    .untyped_distances
+                    .checked_add(count)
+                    .ok_or_else(|| {
+                        CodecError::malformed("Protein untyped distance count overflow")
+                    })?;
                 catalog.untyped_distance_textures.push(record.guid.clone());
                 continue;
             }
@@ -100,7 +106,10 @@ pub fn appearance_catalog<'r, K>(
                         let schema = schemas
                             .get(guid.as_str())
                             .map(|schema| (*schema).to_owned());
-                        *catalog.unresolved_textures.entry(schema).or_default() += 1;
+                        let unresolved = catalog.unresolved_textures.entry(schema).or_default();
+                        *unresolved = unresolved.checked_add(1).ok_or_else(|| {
+                            CodecError::malformed("Protein unresolved texture count overflow")
+                        })?;
                     }
                 }
             }
@@ -268,7 +277,7 @@ fn texture_asset(record: &DecodedRecord) -> Result<TextureAssetResult, CodecErro
         return Ok(TextureAssetResult::NotTexture);
     }
     let mut distances = [None; 5];
-    let mut unknown_count = 0_usize;
+    let mut unknown_units = [false; 5];
     for (index, suffix) in [
         "RealWorldOffsetX",
         "RealWorldOffsetY",
@@ -285,7 +294,7 @@ fn texture_asset(record: &DecodedRecord) -> Result<TextureAssetResult, CodecErro
         match distance_property(record, suffix) {
             Ok(Some(value)) => distances[index] = Some(value),
             Ok(None) => {}
-            Err(DistanceError::UnknownUnit(_)) => unknown_count += 1,
+            Err(DistanceError::UnknownUnit(_)) => unknown_units[index] = true,
             Err(DistanceError::NonFinite) => {
                 return Err(CodecError::malformed(format_args!(
                     "Protein asset {} distance {suffix} is non-finite after millimetre conversion",
@@ -294,6 +303,7 @@ fn texture_asset(record: &DecodedRecord) -> Result<TextureAssetResult, CodecErro
             }
         }
     }
+    let unknown_count = unknown_units.into_iter().filter(|&unknown| unknown).count();
     if unknown_count != 0 {
         return Ok(TextureAssetResult::UnknownDistanceUnit {
             count: unknown_count,
@@ -424,9 +434,9 @@ fn distance_property(
         return Ok(None);
     };
     let factor = match *unit {
-        0x2016 => 25.4,
+        0x2016 => cadmpeg_ir::design::units::UnitSymbol::In.canonical().0,
         0x200e => 1.0,
-        0x200d => 10.0,
+        0x200d => cadmpeg_ir::design::units::UnitSymbol::Cm.canonical().0,
         unit => return Err(DistanceError::UnknownUnit(unit)),
     };
     Length::new(value.get() * factor)

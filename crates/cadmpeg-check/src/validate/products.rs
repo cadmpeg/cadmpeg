@@ -3,6 +3,7 @@
 
 use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_ir::index::identities::BorrowedIdentities;
+use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -17,91 +18,65 @@ use cadmpeg_ir::report::Severity;
 #[cfg(test)]
 pub(super) fn check_products(ir: &CadIr, findings: &mut Vec<Finding>) {
     let records = cadmpeg_ir::queries::design::DesignRecords::new(ir);
-    check_products_with(ir, &records, findings);
+    let ids = ModelIndex::new_model_only(ir);
+    check_products_with(&ids, &records, findings);
 }
 
 pub(super) fn check_products_with(
-    ir: &CadIr,
+    ids: &ModelIndex<'_>,
     records: &cadmpeg_ir::queries::design::DesignRecords<'_>,
     findings: &mut Vec<Finding>,
 ) {
-    let definitions = BorrowedIdentities::build(|add| {
-        for definition in &ir.model.product_definitions {
-            add(definition.id.as_str(), ());
-        }
-    });
+    let ir = ids.ir();
     decode_set::check_component_records(records, findings);
-    let occurrences = BorrowedIdentities::build(|add| {
-        for occurrence in &ir.model.occurrences {
-            add(occurrence.id.as_str(), ());
-        }
-    });
-    let bodies = BorrowedIdentities::build(|add| {
-        for body in &ir.geometry.bodies {
-            add(body.id.as_str(), ());
-        }
-    });
+    let mut owners: BorrowedIdentities<'_, &str> = BorrowedIdentities::new();
     for definition in &ir.model.product_definitions {
-        for body in &definition.bodies {
-            if !bodies.contains(body.as_str()) {
+        for occurrence in &definition.occurrences {
+            if ids
+                .occurrences(occurrence.as_str(), StandardIndex)
+                .is_none()
+            {
+                continue;
+            }
+            if owners.get(occurrence.as_str()).is_some() {
                 record_finding(
                     findings,
                     Check::ReferentialIntegrity,
                     cadmpeg_ir::report::Severity::Error,
                     Some(definition.id.as_str()),
                     cadmpeg_ir::rule!(
-                        "products.invalid-product-body-reference",
-                        "invalid product body reference"
+                        "products.occurrence-owning-definition",
+                        "occurrence has more than one owning definition"
                     ),
                 );
                 break;
             }
-        }
-    }
-    let mut owners: BorrowedIdentities<'_, &str> = BorrowedIdentities::new();
-    for definition in &ir.model.product_definitions {
-        for occurrence in &definition.occurrences {
-            let message = if !occurrences.contains(occurrence.as_str()) {
-                Some("invalid product occurrence reference")
-            } else if owners.get(occurrence.as_str()).is_some() {
-                Some("occurrence has more than one owning definition")
-            } else {
-                owners.insert_unique(occurrence.as_str(), definition.id.as_str());
-                None
-            };
-            if let Some(message) = message {
-                record_finding(
-                    findings,
-                    Check::ReferentialIntegrity,
-                    cadmpeg_ir::report::Severity::Error,
-                    Some(definition.id.as_str()),
-                    cadmpeg_ir::rule!("products.occurrence-owning-definition", "{message}"),
-                );
-                break;
-            }
+            owners.insert_unique(occurrence.as_str(), definition.id.as_str());
         }
     }
     for occurrence in &ir.model.occurrences {
-        let message = if !definitions.contains(occurrence.prototype.as_str()) {
-            Some("invalid occurrence prototype")
-        } else if owners.get(occurrence.id.as_str()).is_none() {
-            Some("occurrence has no owning definition")
-        } else {
-            None
-        };
-        if let Some(message) = message {
+        if ids
+            .product_definitions(occurrence.prototype.as_str(), StandardIndex)
+            .is_none()
+        {
+            continue;
+        }
+        if owners.get(occurrence.id.as_str()).is_none() {
             record_finding(
                 findings,
                 Check::ReferentialIntegrity,
                 cadmpeg_ir::report::Severity::Error,
                 Some(occurrence.id.as_str()),
-                cadmpeg_ir::rule!("products.occurrence-prototype-and-owner", "{message}"),
+                cadmpeg_ir::rule!(
+                    "products.occurrence-prototype-and-owner",
+                    "occurrence has no owning definition"
+                ),
             );
         }
     }
     check_root_definition(ir, findings);
     check_body_owners(ir, findings);
-    check_placement(ir, findings);
+    check_placement(ids, findings);
     definitions::check(records, findings);
 }
 
@@ -248,15 +223,14 @@ fn check_body_owners(ir: &CadIr, findings: &mut Vec<Finding>) {
     }
 }
 
-fn check_placement(ir: &CadIr, findings: &mut Vec<Finding>) {
-    let prototypes = BorrowedIdentities::build(|add| {
-        for occurrence in &ir.model.occurrences {
-            add(occurrence.id.as_str(), occurrence.prototype.as_str());
-        }
-    });
+fn check_placement(ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
+    let ir = ids.ir();
     let placements = ir.model.product_definitions.iter().map(|definition| {
         let placed = definition.occurrences.iter();
-        let placed = placed.filter_map(|occurrence| prototypes.get(occurrence.as_str()).copied());
+        let placed = placed.filter_map(|occurrence| {
+            ids.occurrences(occurrence.as_str(), StandardIndex)
+                .map(|record| record.prototype.as_str())
+        });
         (definition.id.as_str(), placed)
     });
     for cycle in keyed_cycles(placements).sets {

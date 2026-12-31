@@ -237,7 +237,7 @@ fn an_equator_reflected_class_1d_pcurve_reverses_the_latitude() {
     assert_eq!(
         shifted
             .reflected
-            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
+            .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints),
         Some([shift - scale, shift])
     );
     let at_u0 = super::super::sphere_great_circle_point(

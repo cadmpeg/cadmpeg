@@ -223,9 +223,9 @@ fn an_ellipse_from_semiaxes_keeps_each_point_at_the_shifted_parameter() {
 
 #[test]
 fn an_ellipse_from_source_radii_reads_the_order_before_scaling() {
+    use crate::scalar::FinitePoint3;
+    use crate::scalar::OrthonormalFrame3;
     use crate::scalar::PositiveReal;
-    use crate::units::FinitePoint3;
-    use crate::units::OrthonormalFrame3;
 
     let center = FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).expect("a finite center");
     let frame = OrthonormalFrame3::new(Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0))

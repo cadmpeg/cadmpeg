@@ -522,7 +522,7 @@ fn parameterized_tail_form_decodes_in_every_blend_carrier() {
     };
     let Some([0.25, 0.75]) = definition_payload_0
         .parameter_interval()
-        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+        .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
     else {
         panic!("expected a parameterized revision-gated extrusion")
     };

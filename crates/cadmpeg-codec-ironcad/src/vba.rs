@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The VBA project of a scene (`ironcad.md` §1.8).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_container::compound::CompoundSnapshot;
@@ -441,7 +443,7 @@ fn decrypt(stored: &str, key: u8) -> Option<Vec<u8>> {
     }
     let bytes = (0..stored.len())
         .step_by(2)
-        .map(|at| u8::from_str_radix(stored.get(at..at + 2)?, 16).ok())
+        .map(|at| u8::from_str_radix(stored.get(at..at.checked_add(2)?)?, 16).ok())
         .collect::<Option<Vec<u8>>>()?;
     let (&[seed, version, stored_key], payload) = bytes.split_first_chunk()?;
     if seed ^ version != 2 || seed ^ stored_key != key {
@@ -541,28 +543,34 @@ fn inflate_chunk(container: &[u8]) -> Option<Vec<u8>> {
         return None;
     }
     let header = cursor.u16_le()?;
-    if header >> 12 != 0b1011 || usize::from(header & 0x0fff) + 1 != cursor.remaining() {
+    if header >> 12 != 0b1011 || usize::from(header & 0x0fff).checked_add(1)? != cursor.remaining()
+    {
         return None;
     }
     let mut out = Vec::with_capacity(CHUNK);
     while !cursor.is_empty() {
         let flags = cursor.u8()?;
-        for bit in 0..8 {
+        for bit in 0_u32..8 {
             if cursor.is_empty() {
                 break;
             }
-            if flags >> bit & 1 == 0 {
+            if flags.checked_shr(bit)? & 1 == 0 {
                 out.push(cursor.u8()?);
             } else {
                 let token = usize::from(cursor.u16_le()?);
-                let offset_bits = usize::BITS - out.len().checked_sub(1)?.leading_zeros();
-                let length_bits = 16 - offset_bits.max(4);
-                let start = out.len().checked_sub((token >> length_bits) + 1)?;
-                let length = (token & ((1 << length_bits) - 1)) + 3;
-                if out.len() + length > CHUNK {
+                let offset_bits =
+                    usize::BITS.checked_sub(out.len().checked_sub(1)?.leading_zeros())?;
+                let length_bits = 16_u32.checked_sub(offset_bits.max(4))?;
+                let back = token.checked_shr(length_bits)?.checked_add(1)?;
+                let start = out.len().checked_sub(back)?;
+                let mask = 1_usize.checked_shl(length_bits)?.checked_sub(1)?;
+                let length = (token & mask).checked_add(3)?;
+                let next_len = out.len().checked_add(length)?;
+                if next_len > CHUNK {
                     return None;
                 }
-                for at in start..start + length {
+                let end = start.checked_add(length)?;
+                for at in start..end {
                     out.push(*out.get(at)?);
                 }
             }

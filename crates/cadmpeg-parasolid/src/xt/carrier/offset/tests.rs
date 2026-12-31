@@ -226,7 +226,7 @@ fn offset_inverse_continues_past_a_linear_support_boundary() {
             .try_map_control_points(|_, point| {
                 let mut point = point.get();
                 point.z = -1.0;
-                cadmpeg_ir::units::FinitePoint3::new(point).ok_or_else(|| {
+                cadmpeg_ir::scalar::FinitePoint3::new(point).ok_or_else(|| {
                     cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
                         "control_points contains a non-finite point".into(),
                     )
@@ -625,14 +625,11 @@ fn a_serialized_lane_on_an_offset_cylinder_continues_across_the_seam() {
     assert_eq!(periods, [Some(TAU), None]);
     assert_eq!(
         periods,
-        super::surface_parameter_periods_with_index(
-            &cadmpeg_ir::index::ModelIndex::new_model_only(&ir),
-            &offset
-        )
+        super::model_surface_periods(&cadmpeg_ir::index::ModelIndex::new_model_only(&ir), &offset)
     );
     let map = maps.get(&ir, &geometry).expect("an offset of a cylinder");
     let lane = [[TAU - 0.02, 0.001], [0.03, 0.002], [0.08, 0.003]]
-        .map(|pair| cadmpeg_ir::units::FiniteVector::new(pair).expect("finite"));
+        .map(|pair| cadmpeg_ir::scalar::FiniteVector::new(pair).expect("finite"));
     let side = super::intersection_side(
         Some((&offset, Some((map, periods)))),
         Some((&lane, &[0.0, 1.0, 2.0])),
@@ -654,10 +651,117 @@ fn a_serialized_lane_on_an_offset_cylinder_continues_across_the_seam() {
     }
 }
 
+/// A blend whose spine is `spine`.
+fn blend_along(spine: cadmpeg_ir::geometry::SolvedCurveGeometry) -> (CadIr, SurfaceId) {
+    use cadmpeg_ir::geometry::blends::BlendCrossSection;
+    let mut ir = crate::test_support::intersection::intersection_on_blend(
+        0.25,
+        Some(1),
+        BlendCrossSection::Circular,
+    )
+    .expect("the blend fixture");
+    let blend = SurfaceId::mint("test:model:blend-surf#0").expect("identity grammar");
+    ir.geometry.curves[1].geometry = cadmpeg_ir::geometry::CurveGeometry::Solved(spine);
+    (ir, blend)
+}
+
+#[test]
+fn a_serialized_lane_on_a_blend_with_a_closed_spine_continues_across_the_seam() {
+    use std::f64::consts::TAU;
+    let circle = cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        10.0,
+    )
+    .expect("a circle");
+    let (ir, blend) = blend_along(cadmpeg_ir::geometry::SolvedCurveGeometry::Circle(circle));
+    let geometry = ir
+        .geometry
+        .surfaces
+        .iter()
+        .find(|surface| surface.id == blend)
+        .map(|surface| surface.geometry.clone())
+        .expect("the blend");
+    assert_eq!(
+        super::SupportParameterMaps::default().periods(&ir, &geometry),
+        [Some(TAU), None]
+    );
+    assert_lane_near(
+        &continued_lane(
+            &ir,
+            &blend,
+            vec![
+                Point2::new(0.24, 0.1),
+                Point2::new(0.03, 0.0),
+                Point2::new(TAU - 0.02, 0.0),
+                Point2::new(TAU - 0.24, 0.1),
+            ],
+        ),
+        &[
+            Point2::new(0.24, 0.1),
+            Point2::new(0.03, 0.0),
+            Point2::new(-0.02, 0.0),
+            Point2::new(-0.24, 0.1),
+        ],
+    );
+}
+
+#[test]
+fn a_lane_on_a_blend_continues_across_the_ends_of_a_spline_spine_that_meet() {
+    let ring = [
+        [0.0, 0.0],
+        [10.0, 0.0],
+        [10.0, 10.0],
+        [0.0, 10.0],
+        [0.0, 0.0],
+    ]
+    .map(|[x, y]| Point3::new(x, y, 0.0));
+    let ring = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+        1,
+        vec![0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 4.0],
+        ring.to_vec(),
+        None,
+        false,
+    )
+    .expect("a closed spline");
+    let (ir, blend) = blend_along(cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(ring));
+    assert_lane_near(
+        &continued_lane(
+            &ir,
+            &blend,
+            vec![
+                Point2::new(0.2, 1.0),
+                Point2::new(3.9, 1.0),
+                Point2::new(3.5, 0.9),
+            ],
+        ),
+        &[
+            Point2::new(0.2, 1.0),
+            Point2::new(-0.1, 1.0),
+            Point2::new(-0.5, 0.9),
+        ],
+    );
+}
+
+#[test]
+fn a_blend_with_an_open_spine_has_no_parameter_period() {
+    let line = cadmpeg_ir::geometry::analytic::LineCurve::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    )
+    .expect("a line");
+    let (ir, blend) = blend_along(cadmpeg_ir::geometry::SolvedCurveGeometry::Line(line));
+    assert_eq!(
+        super::model_surface_periods(&cadmpeg_ir::index::ModelIndex::new_model_only(&ir), &blend),
+        [None, None]
+    );
+}
+
 fn continued_lane(ir: &CadIr, surface: &SurfaceId, mut uv: Vec<Point2>) -> Vec<Point2> {
     let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
     cadmpeg_ir::geometry::periods::unwrap_lane(
-        super::surface_parameter_periods_with_index(&index, surface),
+        super::model_surface_periods(&index, surface),
         &mut uv,
     );
     uv
@@ -768,4 +872,38 @@ fn a_derived_lane_on_an_analytic_support_unwraps_its_angles() {
     );
     assert!((lane[1].u - (2. * PI - 3.1)).abs() < 1e-12);
     assert_eq!(lane[1].v, -PI);
+}
+
+#[test]
+fn offset_parameter_maps_match_parameterization_support_at_depth_limit() {
+    use cadmpeg_ir::eval::swept::MAX_OFFSET_DEPTH;
+    use std::f64::consts::TAU;
+
+    let (mut ir, mut current) = offset_cylinder_model(0.0, None, 10.0, 1.0);
+    // offset_cylinder_model already added 1 offset over the cylinder.
+    for _ in 1..MAX_OFFSET_DEPTH {
+        (_, current) = push_offset(&mut ir, current, 0.5);
+    }
+    let at_limit = ir
+        .geometry
+        .surfaces
+        .iter()
+        .find(|surface| surface.id == current)
+        .unwrap()
+        .geometry
+        .clone();
+    let maps = super::SupportParameterMaps::default();
+    assert!(maps.get(&ir, &at_limit).is_some());
+    assert_eq!(maps.periods(&ir, &at_limit), [Some(TAU), None]);
+
+    let (over_limit, over_id) = push_offset(&mut ir, current, 0.5);
+    let maps = super::SupportParameterMaps::default();
+    let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+    assert_eq!(super::model_surface_periods(&index, &over_id), [None, None]);
+    assert_eq!(maps.periods(&ir, &over_limit), [None, None]);
+    assert_eq!(
+        maps.get(&ir, &over_limit),
+        None,
+        "SupportParameterMaps::get must stop at the same offset depth as parameterization_support"
+    );
 }

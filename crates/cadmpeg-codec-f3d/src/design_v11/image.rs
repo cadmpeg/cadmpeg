@@ -15,9 +15,9 @@ use cadmpeg_ir::design::ops::dressup::{Decal, DecalPlacement};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{FiniteReal, Fraction, Length, PositiveLength};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::Exactness;
 
 use super::body::{Source, MM_PER_CM};
@@ -37,10 +37,11 @@ pub(super) fn names(
     let mut stored = HashMap::<(&str, u32), Option<&str>>::new();
     let mut state = |id, record: u32, name| {
         if let Some(stream) = native_stream(id) {
-            stored
-                .entry((stream, record))
-                .and_modify(|known| *known = known.filter(|known| Some(*known) == name))
-                .or_insert(name);
+            cadmpeg_core::collections::insert_consistent_option(
+                &mut stored,
+                (stream, record),
+                name,
+            );
         }
     };
     for image in canvases {
@@ -110,7 +111,7 @@ pub(super) fn canvas(source: &mut Source<'_>) -> Option<FeatureOperation> {
     let origin = frame.origin().get();
     let u = *frame.u_axis().as_raw();
     let v = *frame.v_axis().as_raw();
-    let [a, b] = bounds.corners().map(cadmpeg_ir::units::FinitePoint2::get);
+    let [a, b] = bounds.corners().map(cadmpeg_ir::scalar::FinitePoint2::get);
     for (name, value) in [
         ("origin_x", origin.x),
         ("origin_y", origin.y),
@@ -147,6 +148,7 @@ pub(super) fn canvas(source: &mut Source<'_>) -> Option<FeatureOperation> {
     Some(FeatureOperation::Native {
         kind: cadmpeg_ir::codec_name!("f3d:Canvas"),
         marker: Some(TimelineMarker::ReferenceImage),
+        geometry: None,
         native_options: options,
         source_settings: NativeOptions::new(),
     })

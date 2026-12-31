@@ -6,6 +6,8 @@
 //! [`decode`] classifies every member, decodes the model root, and delegates
 //! occurrence-scoped graph composition to [`merge`].
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_asm::history::ExecutionAuthority;
 use cadmpeg_core::decode::{wave_ranges, ArenaClass, DecodeContext, DecodeDepth, Product};
 use cadmpeg_core::CodecError;
@@ -15,6 +17,7 @@ use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::ContainerSummary;
 
 use crate::container::ContainerScan;
+use crate::design::scope_histories::ScopeHistories;
 use crate::loss::F3dLossCode;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -22,7 +25,7 @@ mod archive;
 mod derives;
 mod member_keys;
 pub(crate) mod merge;
-pub(crate) mod native_ids;
+pub(crate) use crate::native_ids;
 mod session;
 
 pub use session::{F3zDecodedMember, F3zMember, F3zMemberKind, F3zSession};
@@ -140,7 +143,7 @@ pub(crate) fn inspect<'a>(
     notes.push(format!(
         "f3z archive: {member_count} document member(s); model root {model_root}"
     ));
-    Ok(ContainerSummary::classified(
+    Ok(ContainerSummary::new(
         classified.layers,
         cadmpeg_ir::ContainerKind::Zip,
         scan.entries.clone(),
@@ -399,6 +402,33 @@ struct FinalizeReads<'a, 's> {
     compact: bool,
 }
 
+fn with_member_walk<R>(
+    scan: &ContainerScan<'_>,
+    (scope_histories, history_owners): (
+        &ScopeHistories,
+        &std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
+    ),
+    source_fidelity: &cadmpeg_ir::SourceFidelity,
+    tails_index: &crate::design_v11::StateTailsIndex<'_>,
+    (pool, path): (
+        &std::sync::Arc<crate::archive_pool::HistoryArchivePool>,
+        &str,
+    ),
+    run: impl FnOnce(&crate::design_v11::Walk<'_>, &crate::design_v11::states::Tails<'_>) -> R,
+) -> R {
+    let sources = scan.history_brep_sources();
+    let empty_records = crate::design_v11::records::Records::default();
+    let held = crate::design_v11::states::HistoryBreps::from_scan(scan, &sources, &empty_records);
+    let walk = crate::design_v11::Walk {
+        histories: crate::design_v11::states::HistorySource::Standalone(&held),
+        scope_histories,
+        history_owners,
+        fidelity: source_fidelity,
+    };
+    let tails = tails_index.tails(|id| scope_histories.of(id));
+    crate::archive_pool::with_active_pool(pool, path, || run(&walk, &tails))
+}
+
 fn finalize_result(
     ctx: &DecodeContext<'_>,
     mut ir: cadmpeg_ir::CadIr,
@@ -487,12 +517,7 @@ fn finalize_result(
             let stated = renamed.get(&scoped).unwrap_or(&scoped);
             members.map(stated).unwrap_or_else(|| stated.clone())
         })?;
-        member_scope_histories.extend(
-            member
-                .scope_histories
-                .iter()
-                .map(|(id, history)| (map(id), map(history))),
-        );
+        member_scope_histories = member_scope_histories.joined(member.scope_histories.mapped(map));
         history_facts.merge_mapped(std::mem::take(&mut member.facts), map);
         for tail in &mut member.body_tails {
             tail.tail_id = map(&tail.tail_id);
@@ -501,13 +526,13 @@ fn finalize_result(
     }
     let depth = body.transfer.depth();
     let mut project = |ctx: &DecodeContext<'_>, walk: Option<&crate::design_v11::Walk<'_>>| {
-        cadmpeg_ir::design::projection::project_layer(
+        cadmpeg_ir::changes::projection::project_layer(
             ctx,
             &cadmpeg_ir::codec_id!("f3d"),
             &mut ir,
             &mut body.losses,
             |ir, losses| {
-                crate::design_v11::project_with_states(
+                crate::design_v11::project(
                     ctx,
                     token,
                     ir,
@@ -570,7 +595,7 @@ fn finalize_result(
         });
     let mut projected = match walked {
         Some(Ok(projection)) => projection?,
-        Some(Err(error @ CodecError::ResourceLimit(_))) => return Err(error),
+        Some(Err(error)) if error.is_fatal() => return Err(error),
         Some(Err(_)) | None => project(ctx, None)?,
     }
     .unwrap_or_default();
@@ -584,6 +609,7 @@ fn finalize_result(
             job_index: usize,
             ok: bool,
             head_consumed: std::collections::BTreeMap<(String, u64), cadmpeg_ir::ids::BodyId>,
+            head_working: std::collections::BTreeSet<cadmpeg_ir::ids::BodyId>,
             restated: crate::design_v11::Restated,
             losses: Vec<cadmpeg_ir::report::loss::LossNote>,
             marks: Vec<crate::design_v11::exactness::Mark>,
@@ -591,7 +617,7 @@ fn finalize_result(
         struct MemberHistoryJob {
             path: String,
             scope_index: usize,
-            scopes: std::collections::HashMap<String, String>,
+            scopes: ScopeHistories,
             owners: std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
             body_tails: Vec<crate::design::decode::body_reference_tails::TailBodyNodes>,
         }
@@ -629,11 +655,7 @@ fn finalize_result(
                 members.map(&scoped).unwrap_or(scoped)
             };
             let body_tails = member.body_tails;
-            let scopes: std::collections::HashMap<String, String> = member
-                .scope_histories
-                .iter()
-                .map(|(id, history)| (map(id), map(history)))
-                .collect();
+            let scopes = member.scope_histories.mapped(map);
             let owners = member
                 .history_owners
                 .iter()
@@ -710,30 +732,19 @@ fn finalize_result(
                 &job.path,
                 inner_workers,
                 |scan| {
-                    let sources = scan.history_brep_sources();
-                    let empty_records = crate::design_v11::records::Records::default();
-                    let held = crate::design_v11::states::HistoryBreps::from_scan(
+                    with_member_walk(
                         scan,
-                        &sources,
-                        &empty_records,
-                    );
-                    let walk = crate::design_v11::Walk {
-                        histories: crate::design_v11::states::HistorySource::Standalone(&held),
-                        scope_histories: &job.scopes,
-                        history_owners: &job.owners,
-                        fidelity: &source_fidelity,
-                    };
-                    let tails = tails_index.tails(|id| job.scopes.get(id).map(String::as_str));
-                    crate::archive_pool::with_active_pool(
-                        &session.archive.history_pool,
-                        &job.path,
-                        || {
+                        (&job.scopes, &job.owners),
+                        &source_fidelity,
+                        &tails_index,
+                        (&session.archive.history_pool, &job.path),
+                        |walk, tails| {
                             crate::design_v11::states::prepare_pending_projection(
                                 run_ctx,
                                 ir_ref,
                                 &records,
-                                &walk,
-                                (scope, &tails),
+                                walk,
+                                (scope, tails),
                                 (inner_workers, &shared_ids),
                                 crate::design_v11::states::PendingOptions {
                                     authority,
@@ -759,30 +770,19 @@ fn finalize_result(
             >|
              -> Result<crate::design_v11::states::PreparedScope, CodecError> {
                 let run_with_scan = |scan: &ContainerScan<'_>| {
-                    let sources = scan.history_brep_sources();
-                    let empty_records = crate::design_v11::records::Records::default();
-                    let held = crate::design_v11::states::HistoryBreps::from_scan(
+                    with_member_walk(
                         scan,
-                        &sources,
-                        &empty_records,
-                    );
-                    let walk = crate::design_v11::Walk {
-                        histories: crate::design_v11::states::HistorySource::Standalone(&held),
-                        scope_histories: &job.scopes,
-                        history_owners: &job.owners,
-                        fidelity: &source_fidelity,
-                    };
-                    let tails = tails_index.tails(|id| job.scopes.get(id).map(String::as_str));
-                    crate::archive_pool::with_active_pool(
-                        &session.archive.history_pool,
-                        &job.path,
-                        || {
+                        (&job.scopes, &job.owners),
+                        &source_fidelity,
+                        &tails_index,
+                        (&session.archive.history_pool, &job.path),
+                        |walk, tails| {
                             crate::design_v11::states::replay_spilled_pass1(
                                 receipt,
                                 ir_ref,
                                 &records,
-                                &walk,
-                                (scope, &tails),
+                                walk,
+                                (scope, tails),
                                 (workers, &shared_ids),
                                 scope_index,
                             )
@@ -817,12 +817,18 @@ fn finalize_result(
                         &mut job_losses,
                     )?;
                     projected.carried.extend(projection.carried);
-                    projected.line_endpoints += projection.projected_ends;
+                    projected.line_endpoints = projected
+                        .line_endpoints
+                        .checked_add(projection.projected_ends)
+                        .ok_or_else(|| {
+                            CodecError::malformed("F3Z projected line endpoint count overflow")
+                        })?;
                     projected.stated_outputs.extend(projection.stated_outputs);
                     pending_picks.push(CommittedMember {
                         job_index,
                         ok: true,
                         head_consumed: projection.head_consumed,
+                        head_working: projection.head_working,
                         restated: projection.restated,
                         losses: job_losses,
                         marks: projection.marks,
@@ -837,6 +843,7 @@ fn finalize_result(
                         job_index,
                         ok: false,
                         head_consumed: std::collections::BTreeMap::new(),
+                        head_working: std::collections::BTreeSet::new(),
                         restated: crate::design_v11::Restated::default(),
                         losses: job_losses,
                         marks: Vec::new(),
@@ -910,19 +917,11 @@ fn finalize_result(
             let job_weights: Vec<u64> = jobs
                 .iter()
                 .map(|job| {
-                    if let Some(archive::ClassifiedMember::Scanned {
-                        working_bytes: Some(bytes),
-                        ..
-                    }) = session.archive.members.get(job.path.as_str())
-                    {
-                        *bytes
-                    } else {
-                        stored_sizes
-                            .get(job.path.as_str())
-                            .copied()
-                            .and_then(|size| size.checked_mul(8))
-                            .unwrap_or(HEAVY_MEMBER_WORKING_BYTES)
-                    }
+                    session.member_working_bytes(
+                        &job.path,
+                        stored_sizes.get(job.path.as_str()).copied(),
+                        HEAVY_MEMBER_WORKING_BYTES,
+                    )
                 })
                 .collect();
             let max_light_wave = workers.min(8);
@@ -930,21 +929,32 @@ fn finalize_result(
             'member_waves: while committed < jobs.len() {
                 let (wave_end, outer_workers, inner_workers, inflight_weight) =
                     if job_weights[committed] >= HEAVY_MEMBER_WORKING_BYTES {
+                        let next_job = committed.checked_add(1).ok_or_else(|| {
+                            CodecError::malformed("F3Z member wave index overflow")
+                        })?;
                         let moderate_pair = job_weights[committed] < MODERATE_HEAVY_MEMBER_BYTES
-                            && committed + 1 < jobs.len()
-                            && job_weights[committed + 1] >= HEAVY_MEMBER_WORKING_BYTES
-                            && job_weights[committed + 1] < MODERATE_HEAVY_MEMBER_BYTES;
+                            && next_job < jobs.len()
+                            && job_weights[next_job] >= HEAVY_MEMBER_WORKING_BYTES
+                            && job_weights[next_job] < MODERATE_HEAVY_MEMBER_BYTES;
                         if moderate_pair {
-                            (
-                                committed + 2,
-                                2,
-                                (workers / 2).max(1),
-                                Some(MODERATE_HEAVY_MEMBER_BYTES * 2),
-                            )
+                            let wave_end = committed.checked_add(2).ok_or_else(|| {
+                                CodecError::malformed("F3Z member wave end overflow")
+                            })?;
+                            let inner = workers
+                                .checked_div(2)
+                                .ok_or_else(|| CodecError::malformed("F3Z worker count is zero"))?
+                                .max(1);
+                            let inflight =
+                                MODERATE_HEAVY_MEMBER_BYTES.checked_mul(2).ok_or_else(|| {
+                                    CodecError::malformed("F3Z inflight weight overflow")
+                                })?;
+                            (wave_end, 2, inner, Some(inflight))
                         } else {
                             let result = run_coordinator(&ir, committed, workers);
                             settle(&mut ir, &mut held, committed, result)?;
-                            committed += 1;
+                            committed = committed.checked_add(1).ok_or_else(|| {
+                                CodecError::malformed("F3Z committed member index overflow")
+                            })?;
                             continue;
                         }
                     } else {
@@ -953,8 +963,11 @@ fn finalize_result(
                             .take(max_light_wave)
                             .take_while(|&&weight| weight < HEAVY_MEMBER_WORKING_BYTES)
                             .count();
+                        let light_end = committed
+                            .checked_add(light)
+                            .ok_or_else(|| CodecError::malformed("F3Z light wave end overflow"))?;
                         let wave_count = wave_ranges(
-                            &job_weights[committed..committed + light],
+                            &job_weights[committed..light_end],
                             max_light_wave,
                             LIGHT_WAVE_WORKING_BYTES,
                             |&weight| weight,
@@ -964,17 +977,22 @@ fn finalize_result(
                         if wave_count < 2 {
                             let result = run_coordinator(&ir, committed, workers);
                             settle(&mut ir, &mut held, committed, result)?;
-                            committed += 1;
+                            committed = committed.checked_add(1).ok_or_else(|| {
+                                CodecError::malformed("F3Z committed member index overflow")
+                            })?;
                             continue;
                         }
                         let outer = wave_count.min(max_light_wave);
-                        let inner = (workers / outer).clamp(1, 4);
-                        (
-                            committed + wave_count,
-                            outer,
-                            inner,
-                            Some(LIGHT_WAVE_INFLIGHT_WEIGHT),
-                        )
+                        let inner = workers
+                            .checked_div(outer)
+                            .ok_or_else(|| {
+                                CodecError::malformed("F3Z light wave worker count is zero")
+                            })?
+                            .clamp(1, 4);
+                        let wave_end = committed
+                            .checked_add(wave_count)
+                            .ok_or_else(|| CodecError::malformed("F3Z light wave end overflow"))?;
+                        (wave_end, outer, inner, Some(LIGHT_WAVE_INFLIGHT_WEIGHT))
                     };
                 let wave: Vec<usize> = (committed..wave_end).collect();
                 #[cfg(test)]
@@ -995,7 +1013,7 @@ fn finalize_result(
                             ExecutionAuthority::SpeculativeWorker,
                         );
                         if local.resource_refusal().is_some()
-                            || matches!(result, Err(CodecError::ResourceLimit(_)))
+                            || matches!(&result, Err(error) if error.is_fatal())
                         {
                             return None;
                         }
@@ -1027,8 +1045,17 @@ fn finalize_result(
                             // Deterministically drop uncommitted later-index member payloads
                             // (highest index first) if ledger pressure persists, so dropped
                             // later members re-queue cleanly into subsequent parallel waves.
-                            let spill_threshold = (pool_ledger.budget_bytes() / 4) * 3;
-                            let evict_threshold = pool_ledger.budget_bytes() / 2;
+                            let spill_threshold = pool_ledger
+                                .budget_bytes()
+                                .checked_div(4)
+                                .and_then(|quarter| quarter.checked_mul(3))
+                                .ok_or_else(|| {
+                                    CodecError::malformed("F3Z spill threshold overflow")
+                                })?;
+                            let evict_threshold =
+                                pool_ledger.budget_bytes().checked_div(2).ok_or_else(|| {
+                                    CodecError::malformed("F3Z evict threshold overflow")
+                                })?;
                             for (_, pending) in &mut held {
                                 if pool_ledger.live_bytes() < spill_threshold {
                                     break;
@@ -1048,7 +1075,9 @@ fn finalize_result(
                             }
                             let result = run_coordinator(&ir, committed, workers);
                             settle(&mut ir, &mut held, committed, result)?;
-                            committed += 1;
+                            committed = committed.checked_add(1).ok_or_else(|| {
+                                CodecError::malformed("F3Z committed member index overflow")
+                            })?;
                         }
                         crate::design_v11::states::MemberOutcome::Complete(_) => {
                             let pre_checkpoint = ctx.checkpoint();
@@ -1063,7 +1092,9 @@ fn finalize_result(
                                     pending.set_pre_checkpoint(pre_checkpoint);
                                 }
                                 settle(&mut ir, &mut held, committed, res)?;
-                                committed += 1;
+                                committed = committed.checked_add(1).ok_or_else(|| {
+                                    CodecError::malformed("F3Z committed member index overflow")
+                                })?;
                             }
                         }
                     }
@@ -1083,30 +1114,19 @@ fn finalize_result(
             let settled = session
                 .archive
                 .with_member_history_scan(&session.scan, &job.path, workers, |scan| {
-                    let sources = scan.history_brep_sources();
-                    let empty_records = crate::design_v11::records::Records::default();
-                    let held = crate::design_v11::states::HistoryBreps::from_scan(
+                    with_member_walk(
                         scan,
-                        &sources,
-                        &empty_records,
-                    );
-                    let walk = crate::design_v11::Walk {
-                        histories: crate::design_v11::states::HistorySource::Standalone(&held),
-                        scope_histories: &job.scopes,
-                        history_owners: &job.owners,
-                        fidelity: &source_fidelity,
-                    };
-                    let tails = tails_index.tails(|id| job.scopes.get(id).map(String::as_str));
-                    crate::archive_pool::with_active_pool(
-                        &session.archive.history_pool,
-                        &job.path,
-                        || {
+                        (&job.scopes, &job.owners),
+                        &source_fidelity,
+                        &tails_index,
+                        (&session.archive.history_pool, &job.path),
+                        |walk, tails| {
                             crate::design_v11::states::add_owned_states_pending(
                                 ctx,
                                 &ir,
                                 &records,
-                                &walk,
-                                (scope, &tails),
+                                walk,
+                                (scope, tails),
                                 (workers, &shared_ids),
                                 (others, prepared),
                             )
@@ -1143,6 +1163,8 @@ fn finalize_result(
                         bound_move_faces: &projected.bound_move_faces,
                     },
                     head_consumed: &member.head_consumed,
+                    head_working: &member.head_working,
+                    placed_sources: &projected.placed_sources,
                 }
             })
             .collect();
@@ -1166,23 +1188,79 @@ fn finalize_result(
                 .note(&mut body.losses, &mut projected.incomplete, &mut cleared);
             cleared.extend(resolved);
         }
-        crate::design_v11::take_absent_limits(
-            &mut ir.design,
-            &mut projected.absent_limits,
-            &mut projected.marks,
-            &mut body.losses,
-        );
-        crate::design_v11::restate_incomplete(
+        crate::design_v11::finish_restating(
             &records,
-            &ir.design,
-            (&projected.incomplete, &mut projected.native_incomplete),
-            &cleared,
+            &mut ir.design,
+            &mut crate::design_v11::RestateState {
+                absent_limits: &mut projected.absent_limits,
+                marks: &mut projected.marks,
+                incomplete: &mut projected.incomplete,
+                native_incomplete: &mut projected.native_incomplete,
+                cleared: &mut cleared,
+            },
+            None,
+            true,
             &mut body.losses,
         );
-        crate::design_v11::restate_split_tool_faces(&ir.design, &mut body.losses);
-        crate::design_v11::restate_sketch_derivation_sources(&ir.design, &mut body.losses);
-        crate::design::decode::operands::native_profiles::charge_unheld_profiles(
+        crate::design_v11::lost_references::charge(
+            ctx,
+            &records.lost_references,
+            &projected.bound_move_faces,
             &ir.design.features,
+            &mut body.losses,
+        )?;
+    } else if root.is_some() {
+        let records = match projected.loaded_records.take() {
+            Some(loaded) => loaded,
+            None => ir
+                .native
+                .own(token)
+                .map(|namespace| crate::design_v11::records::Records::load(ctx, namespace))
+                .transpose()?
+                .unwrap_or_default(),
+        };
+        let empty_consumed = std::collections::BTreeMap::new();
+        let empty_working = std::collections::BTreeSet::new();
+        let requests: Vec<_> = projected
+            .member_scopes
+            .iter()
+            .map(
+                |(_, scope)| crate::design_v11::state_picks::ScopePickRequest {
+                    scope_definition: &scope.definition,
+                    inputs: crate::design_v11::state_picks::Inputs {
+                        scope_histories: &member_scope_histories,
+                        body_tails: &member_body_tails,
+                        bound_move_faces: &projected.bound_move_faces,
+                    },
+                    head_consumed: &empty_consumed,
+                    head_working: &empty_working,
+                    placed_sources: &projected.placed_sources,
+                },
+            )
+            .collect();
+        let mut cleared = std::collections::BTreeSet::new();
+        if !requests.is_empty() {
+            for picks in crate::design_v11::state_picks::resolve_scopes(
+                &mut ir,
+                &records,
+                &requests,
+                &ctx.policy().limits,
+            )? {
+                cleared.extend(picks.settle(&mut projected.marks, &mut body.losses));
+            }
+        }
+        crate::design_v11::finish_restating(
+            &records,
+            &mut ir.design,
+            &mut crate::design_v11::RestateState {
+                absent_limits: &mut projected.absent_limits,
+                marks: &mut projected.marks,
+                incomplete: &mut projected.incomplete,
+                native_incomplete: &mut projected.native_incomplete,
+                cleared: &mut cleared,
+            },
+            None,
+            true,
             &mut body.losses,
         );
     }
@@ -1215,7 +1293,7 @@ fn finalize_result(
         projected.marks,
         &projected.chosen_names,
     )?;
-    crate::decode::release_projection_inputs(ctx, token, &mut ir);
+    crate::decode::release_projection_inputs(ctx, token, &mut ir, &mut source_fidelity.annotations);
     if compact {
         crate::decode::compact_source_backed_native(token, &mut ir, &mut source_fidelity);
     }

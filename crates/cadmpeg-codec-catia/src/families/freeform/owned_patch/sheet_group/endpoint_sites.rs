@@ -7,7 +7,7 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::COINCIDENCE_TOLERANCE;
 
 use super::super::{curve_point, midpoint_of_ends, Patch, GAP_MM};
-use super::face_passes::{agreed_point, keep_agreeing_point, ANCHOR_AGREEMENT_MM};
+use super::face_passes::{keep_agreeing_point, one_point, ANCHOR_AGREEMENT_MM};
 
 // resource-cap: MAX_ENDPOINT_GAP_MM = N
 const MAX_ENDPOINT_GAP_MM: f64 = 0.005;
@@ -120,7 +120,7 @@ impl EndpointSites {
         let mut disputed = BTreeSet::new();
         for patch in &*patches {
             for side in &patch.sides {
-                let parameters = side.curve.full_knot_endpoints().endpoints();
+                let parameters = side.curve.full_knot_endpoints();
                 for (&(vertex, point), parameter) in side.vertices.iter().zip(parameters) {
                     let key = (patch.body, vertex);
                     if let Some(anchor) = anchors.get(&key) {
@@ -200,11 +200,8 @@ fn boundary_station(sites: &[Site]) -> Option<Point3> {
     {
         return None;
     }
-    let mut primary = sites.iter().filter(|site| site.primary);
-    let point = primary.next()?.point;
-    primary
-        .all(|site| site.point.distance(point) <= SAME_STATION_MM)
-        .then_some(point)
+    let primary = sites.iter().filter(|site| site.primary);
+    one_point(primary.map(|site| site.point), SAME_STATION_MM)
 }
 
 fn fit_boundary_vertex(point: Point3, ends: &[Point3]) -> Option<Point3> {
@@ -237,7 +234,10 @@ fn corroborate(sites: &[Site]) -> Option<Point3> {
         dual_primary || (same_edge && another_edge)
     };
     let primary = sites.iter().filter(|site| site.primary);
-    agreed_point(primary.filter(corroborated).map(|site| site.point))
+    one_point(
+        primary.filter(corroborated).map(|site| site.point),
+        ANCHOR_AGREEMENT_MM,
+    )
 }
 
 fn corroborate_affine(sites: &[Site]) -> Option<Point3> {
@@ -257,7 +257,10 @@ fn corroborate_affine(sites: &[Site]) -> Option<Point3> {
                 .any(|other| other.edge != site.edge && confirmed(other))
     };
     let affine = sites.iter().filter(|site| site.affine);
-    agreed_point(affine.filter(corroborated).map(|site| site.point))
+    one_point(
+        affine.filter(corroborated).map(|site| site.point),
+        ANCHOR_AGREEMENT_MM,
+    )
 }
 
 fn fit_affine_vertex(point: Point3, ends: &[Point3]) -> Option<Point3> {

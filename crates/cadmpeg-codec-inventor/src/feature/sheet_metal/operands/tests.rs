@@ -9,8 +9,8 @@ fn projected(fixture: &Fixture) -> Result<PlateOperands, PlateRefusal> {
         |reference| fixture.property(reference),
         Fixture::length,
         Fixture::direction,
-        cadmpeg_ir::units::UnitVector3::Z_AXIS,
-        cadmpeg_ir::units::UnitVector3::X_AXIS,
+        cadmpeg_ir::scalar::UnitVector3::Z_AXIS,
+        cadmpeg_ir::scalar::UnitVector3::X_AXIS,
     )
 }
 
@@ -64,7 +64,8 @@ fn the_unstated_bend_control_belongs_to_save_version_twenty() {
 
 #[test]
 fn off_axis_first_directions_refuse_an_orthogonal_attachment_frame() {
-    use cadmpeg_ir::{math::Vector3, units::UnitVector3};
+    use cadmpeg_ir::math::Vector3;
+    use cadmpeg_ir::scalar::UnitVector3;
     let fixture = Fixture::new();
     let first = UnitVector3::normalized(Vector3::new(3.0, 4.0, 0.0)).expect("first");
     let second = UnitVector3::normalized(Vector3::new(-4.0, 3.0, 0.0)).expect("second");
@@ -94,9 +95,9 @@ fn off_axis_first_directions_refuse_an_orthogonal_attachment_frame() {
 
 fn plate_with_directions(
     fixture: &Fixture,
-    plate_slot: cadmpeg_ir::units::UnitVector3,
-    first: cadmpeg_ir::units::UnitVector3,
-    second: Option<cadmpeg_ir::units::UnitVector3>,
+    plate_slot: cadmpeg_ir::scalar::UnitVector3,
+    first: cadmpeg_ir::scalar::UnitVector3,
+    second: Option<cadmpeg_ir::scalar::UnitVector3>,
 ) -> Result<PlateOperands, PlateRefusal> {
     plate(
         &fixture.plate,
@@ -109,15 +110,15 @@ fn plate_with_directions(
             34 => second,
             _ => Fixture::direction(r),
         },
-        cadmpeg_ir::units::UnitVector3::Z_AXIS,
-        cadmpeg_ir::units::UnitVector3::X_AXIS,
+        cadmpeg_ir::scalar::UnitVector3::Z_AXIS,
+        cadmpeg_ir::scalar::UnitVector3::X_AXIS,
     )
 }
 
 #[test]
 fn an_oblique_second_direction_with_a_positive_v_component_keeps_the_forward_side() {
     use cadmpeg_ir::math::Vector3;
-    use cadmpeg_ir::units::UnitVector3;
+    use cadmpeg_ir::scalar::UnitVector3;
     let fixture = Fixture::new();
     let run = |first: UnitVector3, second: Vector3| {
         plate_with_directions(
@@ -145,7 +146,8 @@ fn an_oblique_second_direction_with_a_positive_v_component_keeps_the_forward_sid
 
 #[test]
 fn attachment_directions_admit_v_axis_bend_lines_with_in_plane_second_direction() {
-    use cadmpeg_ir::{math::Vector3, units::UnitVector3};
+    use cadmpeg_ir::math::Vector3;
+    use cadmpeg_ir::scalar::UnitVector3;
     let fixture = Fixture::new();
     let run = |first: UnitVector3, second: Vector3| {
         plate_with_directions(
@@ -182,4 +184,27 @@ fn attachment_directions_admit_v_axis_bend_lines_with_in_plane_second_direction(
         run(y, *UnitVector3::Z_AXIS.as_raw()).expect_err("perpendicular to U"),
         PlateRefusal::SecondDirection
     );
+}
+
+#[test]
+fn attached_plate_admits_zero_inside_radius() {
+    use cadmpeg_ir::scalar::UnitVector3;
+    let fixture = Fixture::new();
+    let operands = plate(
+        &fixture.plate,
+        Some(&fixture.style),
+        |r| fixture.property(r),
+        |r| {
+            if r.index() == 25 {
+                Length::new(0.0)
+            } else {
+                Fixture::length(r)
+            }
+        },
+        Fixture::direction,
+        UnitVector3::Z_AXIS,
+        UnitVector3::X_AXIS,
+    )
+    .expect("zero inside radius");
+    assert_eq!(operands.inside_radius.get(), 0.0);
 }

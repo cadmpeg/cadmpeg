@@ -328,45 +328,19 @@ impl DesignMoveOperation {
 }
 
 /// Source Move transform-form code.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
 #[serde(try_from = "u32", into = "u32")]
+#[wire(repr = u32, start = 0, error_fmt = "form must be 0, 1, 2, 4, 5 or 6, not {value}")]
 pub enum DesignMoveForm {
     Form0,
     /// Source form 1.
     Form1,
     Form2,
+    #[wire(code = 4)]
     Form4,
     /// Source form 5.
     Form5,
     Form6,
-}
-
-impl TryFrom<u32> for DesignMoveForm {
-    type Error = String;
-    fn try_from(value: u32) -> Result<Self, Self::Error> {
-        match value {
-            0 => Ok(Self::Form0),
-            1 => Ok(Self::Form1),
-            2 => Ok(Self::Form2),
-            4 => Ok(Self::Form4),
-            5 => Ok(Self::Form5),
-            6 => Ok(Self::Form6),
-            _ => Err(format!("form must be 0, 1, 2, 4, 5 or 6, not {value}")),
-        }
-    }
-}
-
-impl From<DesignMoveForm> for u32 {
-    fn from(form: DesignMoveForm) -> Self {
-        match form {
-            DesignMoveForm::Form0 => 0,
-            DesignMoveForm::Form1 => 1,
-            DesignMoveForm::Form2 => 2,
-            DesignMoveForm::Form4 => 4,
-            DesignMoveForm::Form5 => 5,
-            DesignMoveForm::Form6 => 6,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -471,33 +445,18 @@ impl DesignDraftParting {
 }
 
 /// Source mode code of a two-sided `Draft`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
 #[serde(try_from = "u32", into = "u32")]
+#[wire(
+    repr = u32,
+    start = 2,
+    error_fmt = "two-sided Draft mode must be 2 or 3, not {value}"
+)]
 pub enum DesignDraftTwoSided {
     /// Mode 2: the second side has its own angle.
     TwoAngles,
     /// Mode 3: the second side has the first angle.
     Symmetric,
-}
-
-impl TryFrom<u32> for DesignDraftTwoSided {
-    type Error = String;
-    fn try_from(value: u32) -> Result<Self, Self::Error> {
-        match value {
-            2 => Ok(Self::TwoAngles),
-            3 => Ok(Self::Symmetric),
-            _ => Err(format!("two-sided Draft mode must be 2 or 3, not {value}")),
-        }
-    }
-}
-
-impl From<DesignDraftTwoSided> for u32 {
-    fn from(mode: DesignDraftTwoSided) -> Self {
-        match mode {
-            DesignDraftTwoSided::TwoAngles => 2,
-            DesignDraftTwoSided::Symmetric => 3,
-        }
-    }
 }
 
 #[cfg(test)]

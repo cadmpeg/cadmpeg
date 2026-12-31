@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub enum DeformableSurfaceData<R = f64, V = Vector3, P = Point3> {
     /// Mode-6 full embedded deformation payload.
     Full {
@@ -135,7 +135,7 @@ pub enum DeformableSurfaceData<R = f64, V = Vector3, P = Point3> {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub struct DeformableVectorFrame<R = f64, V = Vector3> {
     /// Four ordered vectors.
     pub vectors: [V; 4],
@@ -149,7 +149,7 @@ pub struct DeformableVectorFrame<R = f64, V = Vector3> {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub struct DeformableSurfaceFrame<R = f64, V = Vector3, P = Point3> {
     /// Four leading deformation vectors.
     pub leading_vectors: [V; 4],
@@ -190,7 +190,7 @@ pub struct DeformableSurfaceFrame<R = f64, V = Vector3, P = Point3> {
         bound = "R: JsonSchema + Serialize, V: JsonSchema + Serialize, P: JsonSchema + Serialize"
     )
 )]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub struct DeformableSurfaceConstruction<R = f64, V = Vector3, P = Point3> {
     /// Surface being deformed.
     pub support: SurfaceId,

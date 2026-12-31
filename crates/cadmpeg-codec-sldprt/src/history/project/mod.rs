@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Identities and document records read from Keywords histories.
 
+use crate::records::source_list;
 use crate::records::{Feature, FeatureContent, FeatureHistory};
 use cadmpeg_core::decode::unique_index;
 use cadmpeg_core::CodecError;
@@ -42,12 +43,30 @@ const FEATURE_REFERENCE_PROPERTIES: &[&str] = &[
     "BlockDefinition",
 ];
 
+/// The neutral identity text of the `kind` record that takes its key from a
+/// `native_kind` history record.
+fn neutral_identity(kind: &str, native_kind: &str, native_id: &str) -> String {
+    format!(
+        "sldprt:model:{kind}#{}",
+        history_key(native_kind, native_id)
+    )
+}
+
+/// The encoded key of a `native_kind` history record: the record's id without
+/// the prefix that names its kind.
+fn history_key<'a>(native_kind: &str, native_id: &'a str) -> EncodedNativeKey<'a> {
+    EncodedNativeKey(
+        native_id
+            .strip_prefix("sldprt:history:")
+            .and_then(|rest| rest.strip_prefix(native_kind))
+            .and_then(|rest| rest.strip_prefix('#'))
+            .unwrap_or(native_id),
+    )
+}
+
 pub(crate) fn neutral_feature_id(native_id: &str) -> Result<FeatureId, CodecError> {
-    let key = native_id
-        .strip_prefix("sldprt:history:feature#")
-        .unwrap_or(native_id);
-    let id = format!("sldprt:model:feature#{}", EncodedNativeKey(key));
-    FeatureId::mint(id).map_err(CodecError::malformed)
+    FeatureId::mint(neutral_identity("feature", "feature", native_id))
+        .map_err(CodecError::malformed)
 }
 
 pub(crate) fn source_lookup_key(source: FeatureSource) -> String {
@@ -82,13 +101,9 @@ pub(crate) fn project_notes(
         .flat_map(|history| &history.features)
         .filter(|feature| is_note(feature))
         .map(|feature| {
-            let native_id = feature
-                .id
-                .strip_prefix("sldprt:history:feature#")
-                .unwrap_or(&feature.id);
             let id = PmiId::mint(format!(
                 "sldprt:history:note#{}",
-                EncodedNativeKey(native_id)
+                history_key("feature", &feature.id)
             ))
             .map_err(|_| CodecError::malformed("invalid SLDPRT note ID"))?;
             let text = feature
@@ -123,13 +138,9 @@ pub(crate) fn custom_property_attributes(
             if !is_custom_property(feature) {
                 continue;
             }
-            let native_id = feature
-                .id
-                .strip_prefix("sldprt:history:feature#")
-                .unwrap_or(&feature.id);
             let id = format!(
                 "sldprt:history:custom-property#{}",
-                EncodedNativeKey(native_id)
+                history_key("feature", &feature.id)
             );
             let id = AttributeId::mint(id)
                 .map_err(|_| CodecError::malformed("invalid SLDPRT custom-property ID"))?;
@@ -204,28 +215,21 @@ pub(crate) fn incomplete_history_reference_features(
                 FeatureContent::Dimension(name) => !feature.parameters.contains_key(name.as_str()),
                 FeatureContent::Text(_) => false,
             });
-            let unresolved_dependency = FEATURE_REFERENCE_PROPERTIES
-                .iter()
-                .filter_map(|name| feature.properties.get(*name))
-                .flat_map(|value| {
-                    value.split(|character: char| {
-                        character == ',' || character == ';' || character.is_whitespace()
-                    })
-                })
-                .filter(|reference| !reference.is_empty())
-                .any(|reference| {
-                    FeatureSource::try_from(reference)
-                        .ok()
-                        .and_then(|reference| sources.get(&reference))
-                        .and_then(Option::as_ref)
-                        .is_none_or(|binding| binding.neutral == owner_id)
-                });
+            let unresolved_dependency = referenced_sources(&feature.properties).any(|reference| {
+                FeatureSource::try_from(reference)
+                    .ok()
+                    .and_then(|reference| sources.get(&reference))
+                    .and_then(Option::as_ref)
+                    .is_none_or(|binding| binding.neutral == owner_id)
+            });
             if duplicate_source
                 || (parent_requested && !parent_resolved)
                 || incomplete_content
                 || unresolved_dependency
             {
-                incomplete += 1;
+                incomplete = incomplete.checked_add(1).ok_or_else(|| {
+                    CodecError::malformed("SLDPRT incomplete feature count overflow")
+                })?;
             }
         }
     }
@@ -273,21 +277,14 @@ pub(crate) fn referenced_sources(
     FEATURE_REFERENCE_PROPERTIES
         .iter()
         .filter_map(|property| properties.get(*property))
-        .flat_map(|value| {
-            value.split(|character: char| {
-                character == ',' || character == ';' || character.is_whitespace()
-            })
-        })
-        .filter(|reference| !reference.is_empty())
+        .flat_map(|value| source_list(value))
 }
 
 pub(crate) fn neutral_configuration_id(native_id: &str) -> Result<ConfigurationId, CodecError> {
-    let key = native_id
-        .strip_prefix("sldprt:history:configuration#")
-        .unwrap_or(native_id);
-    ConfigurationId::mint(format!(
-        "sldprt:model:configuration#{}",
-        EncodedNativeKey(key)
+    ConfigurationId::mint(neutral_identity(
+        "configuration",
+        "configuration",
+        native_id,
     ))
     .map_err(|_| CodecError::malformed("invalid SLDPRT configuration ID"))
 }
@@ -323,10 +320,9 @@ pub(crate) fn neutral_parameter_id(
     feature: &Feature,
     ordinal: usize,
 ) -> Result<ParameterId, CodecError> {
-    let key = feature
-        .id
-        .strip_prefix("sldprt:history:feature#")
-        .unwrap_or(&feature.id);
-    let id = format!("sldprt:model:parameter#{}:{ordinal}", EncodedNativeKey(key));
+    let id = format!(
+        "{}:{ordinal}",
+        neutral_identity("parameter", "feature", &feature.id)
+    );
     ParameterId::mint(id).map_err(CodecError::malformed)
 }

@@ -13,7 +13,8 @@ use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+use cadmpeg_ir::products::{ProductDefinition, Storage};
+use cadmpeg_ir::ExternalDocument;
 
 use crate::design::configurations::{Configuration, ParameterCell};
 use crate::design::parameters::{Driven, Owner, Parameter, Value};
@@ -282,11 +283,11 @@ fn file_definition(id: &str) -> ProductDefinition {
 }
 
 #[test]
-fn member_stream_owners_are_withheld_and_root_stream_owners_are_retained() {
+fn owners_of_member_and_root_streams_are_retained() {
     let scope = "f3d:archive:product-definition#0";
     let owner = "f3d:member.f3d@model:component#child";
     let member_stream = "f3d:member.f3d@FusionAssetName[Active]/Design1/BulkStream.dat";
-    for (stream, owned) in [(member_stream, false), (STREAM, true)] {
+    for stream in [member_stream, STREAM] {
         let occurrence = cadmpeg_ir::ids::OccurrenceId::mint("f3d:model:occurrence#child").unwrap();
         let mut root = file_definition(scope);
         root.occurrences.push(occurrence.clone());
@@ -307,9 +308,7 @@ fn member_stream_owners_are_withheld_and_root_stream_owners_are_retained() {
                 cadmpeg_ir::ids::Identity::new(format!("{stream}:design-parameter-scope#{index}"))
                     .unwrap(),
             );
-            if owned {
-                feature.component = None;
-            }
+            feature.component = None;
         }
         let mut losses = Vec::new();
         super::settle_components(
@@ -322,20 +321,11 @@ fn member_stream_owners_are_withheld_and_root_stream_owners_are_retained() {
         for (feature, expected) in ir.design.features.iter().zip([scope, owner]) {
             assert_eq!(
                 feature.component.as_ref().map(ProductDefinitionId::as_str),
-                owned.then_some(expected),
+                Some(expected),
                 "{stream}"
             );
         }
-        if owned {
-            assert!(losses.is_empty());
-        } else {
-            assert_eq!(losses.len(), 1);
-            assert_eq!(
-                losses[0].code,
-                crate::loss::F3dLossCode::HistoryMemberComponentUnstated.kind()
-            );
-            assert!(losses[0].message.contains(owner));
-        }
+        assert!(losses.is_empty(), "{stream}");
     }
 }
 
@@ -1488,6 +1478,7 @@ fn an_owned_parameter_is_placed_by_its_owner_record() {
 
 mod active_configuration;
 mod definition_incomplete;
+mod derivation_sources;
 mod derived_contexts;
 pub(super) mod joint_origin_parameters;
 mod linked_items;

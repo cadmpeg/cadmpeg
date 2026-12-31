@@ -31,13 +31,16 @@ pub(super) fn is_attribute(attribute: &SourceAttribute) -> bool {
     attribute.id.as_str().starts_with(ATTRIBUTE_PREFIX)
 }
 
+/// The text that stands for the index in the name of a carrier's member.
+pub(crate) fn index_text(member: &str) -> Option<&str> {
+    member.strip_prefix("Config-")?.strip_suffix("-Properties")
+}
+
 fn namespace_index(section: Section<'_>) -> Option<u32> {
     let name = section.name()?;
     let index = match section {
-        Section::Block(_) => name
-            .strip_prefix("docProps/Config-")?
-            .strip_suffix("-Properties.xml")?,
-        Section::Compound(_) => name.strip_prefix("Config-")?.strip_suffix("-Properties")?,
+        Section::Block(_) => index_text(name.strip_prefix("docProps/")?.strip_suffix(".xml")?)?,
+        Section::Compound(_) => index_text(name)?,
     };
     super::canonical_decimal(index)
 }
@@ -75,6 +78,11 @@ pub(super) fn append(
         };
         match ctx.run_part(|| saved_properties::table(ctx, owner, &ROOT))? {
             Ok(mut table) => {
+                if table.utf16_damaged {
+                    losses.push(crate::container::utf16_damage_note(
+                        owner.source_stream().as_str(),
+                    ));
+                }
                 for (name, selection) in table.selections() {
                     match selection {
                         Selection::Property(property) if !property.formula => {
@@ -88,6 +96,16 @@ pub(super) fn append(
                         }
                         refused => losses.push(refusal(owner, name, &refused)),
                     }
+                }
+                for pid in table.unnamed_pids() {
+                    losses.push(
+                        SldprtLossCode::MetadataConfigurationPropertyValueUnsupported.note(
+                            format!(
+                                "Configuration-property {} PID {pid} has no dictionary name.",
+                                owner.source_stream().as_str()
+                            ),
+                        ),
+                    );
                 }
             }
             Err(error @ CodecError::NotImplemented(_)) => losses.push(

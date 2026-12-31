@@ -2,7 +2,7 @@
 //! History lookup for the linked scopes of one timeline item.
 
 use super::body_recipe_operands::{recipes_by_id, LastBodyLinks};
-use super::brep_source::{entity_in_brep_source, historical_brep_source};
+use super::brep_source::{faces_match_source, historical_brep_source, FaceMatch};
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistory};
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
@@ -15,6 +15,7 @@ pub(super) fn operand_brep_history_state_pair<'a>(
     histories: &'a [AsmHistory],
     state_id: i64,
     previous_state_id: i64,
+    primary_brep: Option<&str>,
 ) -> Option<(&'a AsmHistory, &'a AsmDeltaState, &'a AsmDeltaState)> {
     let faces = operand
         .references()
@@ -26,18 +27,14 @@ pub(super) fn operand_brep_history_state_pair<'a>(
     }
     for require_direct in [true, false] {
         let mut pairs = histories.iter().filter_map(|history| {
-            let pair = cadmpeg_f3d_native::history_records::states::state_pair_by(
+            let pair = cadmpeg_f3d_native::history_records::states::history_state_pair(
                 history,
                 state_id,
                 previous_state_id,
                 require_direct,
-                cadmpeg_f3d_native::history_records::states::transition_or_header_previous_state_id,
             )?;
             let source = historical_brep_source(&pair.2.id)?;
-            faces
-                .iter()
-                .all(|face| entity_in_brep_source(face.as_str(), source))
-                .then_some(pair)
+            faces_match_source(&faces, source, FaceMatch::All, primary_brep).then_some(pair)
         });
         if let Some(pair) = pairs.next() {
             return pairs.next().is_none().then_some(pair);

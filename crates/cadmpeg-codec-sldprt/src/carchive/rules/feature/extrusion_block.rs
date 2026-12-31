@@ -3,13 +3,14 @@
 //! block, the up-to-face block start, the block after a zero word, the
 //! 74-byte block, the 72-byte block and the block of an extrusion that ends at
 //! a vertex.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::dimension::DISPLAY;
 use super::{is76, isclass, objat, ver_or};
 use crate::carchive::reader::{bad, Reader, Res};
-use crate::layout::extrusion_drafted_compact_tail as compact_drafted_tail;
-use crate::layout::extrusion_drafted_second_slot_tail as second_slot_tail;
-use crate::layout::extrusion_drafted_short_tail as drafted_tail;
+use crate::carchive::start_blocks::{
+    DRAFTED_COMPACT, DRAFTED_LONG, DRAFTED_SECOND_SLOT, DRAFTED_SHORT,
+};
 use crate::layout::extrusion_start_block as extrusion_block_layout;
 
 const SHORT_BLOCK: usize = 72;
@@ -26,40 +27,25 @@ const SHORT_BLOCK_LEADS: [usize; 2] = [SHORT_BLOCK_LEAD, 0];
 const COMPACT_TAIL_SINCE: u32 = 10000;
 
 pub(super) fn drafted_tail_len(reader: &Reader<'_>) -> Res<Option<usize>> {
-    if ver_or(reader, 99999) >= COMPACT_TAIL_SINCE
-        && reader.zeros(
-            reader.p + compact_drafted_tail::LEADING_ZEROS,
-            compact_drafted_tail::FLAG,
-        )
-        && reader.pu32(reader.p + compact_drafted_tail::FLAG)? == compact_drafted_tail::FLAG_VALUE
-        && reader.zeros(
-            reader.p + compact_drafted_tail::TRAILING_ZEROS,
-            compact_drafted_tail::LEN - compact_drafted_tail::TRAILING_ZEROS,
-        )
-        && objat(reader, reader.p + compact_drafted_tail::LEN)
-        && isclass(
-            reader,
-            reader.p + compact_drafted_tail::LEN,
-            &["moFromEndSpec_c"],
-        )?
-    {
-        return Ok(Some(compact_drafted_tail::LEN));
+    let t = reader.slice(reader.p, DRAFTED_LONG.len);
+    if ver_or(reader, 99999) >= COMPACT_TAIL_SINCE && DRAFTED_COMPACT.at(t, 0) {
+        if let Some(at) = reader.p.checked_add(DRAFTED_COMPACT.len) {
+            if objat(reader, at) && isclass(reader, at, &["moFromEndSpec_c"])? {
+                return Ok(Some(DRAFTED_COMPACT.len));
+            }
+        }
     }
-    let t = reader.slice(reader.p, 34);
-    let sub = |a: usize, b: usize| t.get(a.min(t.len())..b.min(t.len())).unwrap_or(&[]);
-    let head = sub(drafted_tail::LEADING_ZEROS, drafted_tail::FLAG) == [0; 22]
-        && (sub(drafted_tail::FLAG, drafted_tail::TRAILING_ZEROS) == [1, 0, 0, 0]
-            || sub(drafted_tail::FLAG, drafted_tail::TRAILING_ZEROS) == [0, 0, 0, 0]);
-    if head && sub(26, 34) == [0; 8] {
-        return Ok(Some(34));
+    if DRAFTED_LONG.at(t, 0) {
+        return Ok(Some(DRAFTED_LONG.len));
     }
-    Ok((head
+    let Some(short_at) = reader.p.checked_add(DRAFTED_SHORT.len) else {
+        return Ok(None);
+    };
+    Ok((DRAFTED_SHORT.at(t, 0)
         && ver_or(reader, 99999) == EXTRUSION_OVERLAP_VERSION
-        && reader.pu32(reader.p + drafted_tail::FLAG)? == drafted_tail::FLAG_VALUE
-        && sub(drafted_tail::TRAILING_ZEROS, drafted_tail::LEN) == [0; 4]
-        && objat(reader, reader.p + drafted_tail::LEN)
-        && isclass(reader, reader.p + drafted_tail::LEN, &["moFromEndSpec_c"])?)
-    .then_some(drafted_tail::LEN))
+        && objat(reader, short_at)
+        && isclass(reader, short_at, &["moFromEndSpec_c"])?)
+    .then_some(DRAFTED_SHORT.len))
 }
 
 pub(super) fn drafted_block(reader: &mut Reader<'_>) -> Res<()> {
@@ -85,33 +71,32 @@ pub(crate) const EXTRUSION_OVERLAP_VERSION: u32 = 9000;
 /// bytes after the pointer slot, in a file of `swVersion` 9000: twenty zero bytes, u32 `1` and four
 /// zero bytes before a `moFromEndSpec_c` object. Later files end the block with the compact tail.
 pub(super) fn second_slot_tail_len(reader: &Reader<'_>) -> Res<Option<usize>> {
+    let Some(at) = reader.p.checked_add(DRAFTED_SECOND_SLOT.len) else {
+        return Ok(None);
+    };
+    let tail = reader.slice(reader.p, DRAFTED_SECOND_SLOT.len);
     Ok((ver_or(reader, 99999) == EXTRUSION_OVERLAP_VERSION
-        && reader.zeros(reader.p, second_slot_tail::FLAG)
-        && reader.pu32(reader.p + second_slot_tail::FLAG).ok()
-            == Some(second_slot_tail::FLAG_VALUE)
-        && reader.zeros(
-            reader.p + second_slot_tail::TRAILING_ZEROS,
-            second_slot_tail::LEN - second_slot_tail::TRAILING_ZEROS,
-        )
-        && isclass(
-            reader,
-            reader.p + second_slot_tail::LEN,
-            &["moFromEndSpec_c"],
-        )?)
-    .then_some(second_slot_tail::LEN))
+        && DRAFTED_SECOND_SLOT.at(tail, 0)
+        && isclass(reader, at, &["moFromEndSpec_c"])?)
+    .then_some(DRAFTED_SECOND_SLOT.len))
 }
 
 pub(super) fn face_block_start(reader: &Reader<'_>) -> Res<Option<usize>> {
-    if reader.eq(reader.p, &[0, 0, 1, 1, 0]) && objat(reader, reader.p + 5) {
+    if reader.eq(reader.p, &[0, 0, 1, 1, 0])
+        && reader.p.checked_add(5).is_some_and(|at| objat(reader, at))
+    {
         return Ok(Some(reader.p));
     }
     let Some(start) = reader.p.checked_sub(SHORT_BLOCK_LEAD) else {
         return Ok(None);
     };
+    let Some(obj_at) = start.checked_add(5) else {
+        return Ok(None);
+    };
     Ok((ver_or(reader, 99999) == EXTRUSION_OVERLAP_VERSION
         && reader.eq(start, &[0, 0, 1, 1, 0])
-        && objat(reader, start + 5)
-        && isclass(reader, start + 5, &["moSingleFaceRef_w"])?)
+        && objat(reader, obj_at)
+        && isclass(reader, obj_at, &["moSingleFaceRef_w"])?)
     .then_some(start))
 }
 
@@ -121,21 +106,23 @@ pub(super) fn drafted_block_start(reader: &Reader<'_>) -> Res<Option<usize>> {
         let Some(start) = reader.p.checked_sub(lead) else {
             continue;
         };
+        let Some(slot_at) = start.checked_add(extrusion_block_layout::POINTER_SLOT) else {
+            continue;
+        };
+        let Some(mark_at) = start.checked_add(4) else {
+            continue;
+        };
         if lead == SHORT_BLOCK_LEAD
             && (ver_or(reader, 99999) != EXTRUSION_OVERLAP_VERSION
                 || !reader.eq(start, &[0, 0, 1, 0])
-                || !objat(reader, start + extrusion_block_layout::POINTER_SLOT)
-                || !isclass(
-                    reader,
-                    start + extrusion_block_layout::POINTER_SLOT,
-                    &["moDisplayAngularDim_c"],
-                )?)
+                || !objat(reader, slot_at)
+                || !isclass(reader, slot_at, &["moDisplayAngularDim_c"])?)
         {
             continue;
         }
         if reader.zeros(start, DRAFTED_BLOCK_LEAD)
-            && reader.eq(start + 4, &[0, 1, 0, 0])
-            && objat(reader, start + extrusion_block_layout::POINTER_SLOT)
+            && reader.eq(mark_at, &[0, 1, 0, 0])
+            && objat(reader, slot_at)
             && found.replace(start).is_some()
         {
             return Err(bad("ambiguous drafted extrusion block start"));
@@ -159,19 +146,25 @@ const BLOCK74: usize = 74;
 /// Whether four zero bytes, then the 76-byte block of an extrusion and an object, follow at the reader,
 /// with no block at the reader itself.
 pub(super) fn block_after_zero_word(reader: &Reader<'_>) -> bool {
+    let (Some(at76), Some(at80)) = (reader.p.checked_add(4), reader.p.checked_add(80)) else {
+        return false;
+    };
     !is76(reader, reader.p)
         && reader.zeros(reader.p, 4)
-        && is76(reader, reader.p + 4)
-        && objat(reader, reader.p + 80)
+        && is76(reader, at76)
+        && objat(reader, at80)
 }
 
 /// A 74-byte extrusion block at the reader that ends at an object: the 76-byte block without its
 /// first two zero bytes. Moves the reader behind it and returns whether it was there.
 pub(super) fn block74_at(reader: &mut Reader<'_>) -> bool {
+    let Some(end) = reader.p.checked_add(BLOCK74) else {
+        return false;
+    };
     if crate::carchive::start_blocks::block74_at(reader.slice(reader.p, BLOCK74), 0)
-        && objat(reader, reader.p + BLOCK74)
+        && objat(reader, end)
     {
-        reader.p += BLOCK74;
+        reader.p = end;
         return true;
     }
     false
@@ -189,8 +182,11 @@ pub(super) fn vertex_block_at(reader: &mut Reader<'_>) -> bool {
     else {
         return false;
     };
-    if objat(reader, at + end) {
-        reader.p = at + end;
+    let Some(obj_at) = at.checked_add(end) else {
+        return false;
+    };
+    if objat(reader, obj_at) {
+        reader.p = obj_at;
         return true;
     }
     false
@@ -205,18 +201,29 @@ pub(super) fn short_block_behind(reader: &mut Reader<'_>) -> bool {
             continue;
         };
         if short_block_at(reader, start) {
-            reader.p = start + SHORT_BLOCK;
-            return true;
+            if let Some(end) = start.checked_add(SHORT_BLOCK) {
+                reader.p = end;
+                return true;
+            }
         }
     }
     false
 }
 
 fn short_block_at(reader: &Reader<'_>, start: usize) -> bool {
+    let (Some(at4), Some(at8), Some(at64), Some(at68), Some(end)) = (
+        start.checked_add(4),
+        start.checked_add(8),
+        start.checked_add(64),
+        start.checked_add(68),
+        start.checked_add(SHORT_BLOCK),
+    ) else {
+        return false;
+    };
     reader.eq(start, &[0, 0, 1, 0])
-        && reader.eq(start + 4, &[0, 1, 0, 0])
-        && reader.zeros(start + 8, 56)
-        && (reader.eq(start + 64, &[1, 0, 0, 0]) || reader.zeros(start + 64, 4))
-        && reader.zeros(start + 68, 4)
-        && objat(reader, start + SHORT_BLOCK)
+        && reader.eq(at4, &[0, 1, 0, 0])
+        && reader.zeros(at8, 56)
+        && (reader.eq(at64, &[1, 0, 0, 0]) || reader.zeros(at64, 4))
+        && reader.zeros(at68, 4)
+        && objat(reader, end)
 }

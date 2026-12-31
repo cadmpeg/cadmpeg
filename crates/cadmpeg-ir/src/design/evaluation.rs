@@ -19,8 +19,8 @@ use super::names::NameEntry;
 use super::refs::{EntityRef, Evaluated, Position, RecordRef};
 use super::selection::OccurrencePath;
 use super::state_chain;
+use crate::brep::Topology;
 use crate::design::ids::ConfigurationId;
-use crate::document::Topology;
 use crate::ids::{BodyId, Identity, OccurrenceId, ProductDefinitionId};
 use crate::transform::Transform;
 
@@ -125,7 +125,7 @@ pub enum StateBase {
     Evaluation(EvaluationId),
 }
 
-impl crate::document::records::RecordWeight for RecordRef {
+impl crate::arena_records::RecordWeight for RecordRef {
     const HEAVY: bool = false;
 }
 
@@ -141,11 +141,11 @@ pub struct StateDelta {
     /// The records the state inserts or replaces.
     pub records: Topology,
     /// The base's records the state does not hold.
-    #[serde(serialize_with = "crate::document::records::records")]
+    #[serde(serialize_with = "crate::arena_records::records")]
     pub removed: Vec<RecordRef>,
     /// The state's name table entries.
     #[serde(
-        serialize_with = "crate::document::records::serialize_pairs",
+        serialize_with = "crate::arena_records::serialize_pairs",
         deserialize_with = "cadmpeg_core::distinct_keys::pairs::deserialize"
     )]
     #[cfg_attr(
@@ -161,7 +161,7 @@ pub struct StateDelta {
     pub members: BTreeMap<OccurrenceId, Option<ProductDefinitionId>>,
     /// An instance's bodies, keyed by the instance's path.
     #[serde(
-        serialize_with = "crate::document::records::serialize_pairs",
+        serialize_with = "crate::arena_records::serialize_pairs",
         deserialize_with = "cadmpeg_core::distinct_keys::pairs::deserialize"
     )]
     #[cfg_attr(
@@ -172,7 +172,7 @@ pub struct StateDelta {
     /// A placed instance's placement in the state, only where it differs from
     /// the placement the state's configuration resolves to.
     #[serde(
-        serialize_with = "crate::document::records::serialize_pairs",
+        serialize_with = "crate::arena_records::serialize_pairs",
         deserialize_with = "cadmpeg_core::distinct_keys::pairs::deserialize"
     )]
     #[cfg_attr(
@@ -180,6 +180,23 @@ pub struct StateDelta {
         schemars(with = "std::collections::BTreeSet<(OccurrencePath, Option<Transform>)>")
     )]
     pub poses: BTreeMap<OccurrencePath, Option<Transform>>,
+}
+
+impl StateDelta {
+    /// The bodies of the base that the state does not hold.
+    #[doc(hidden)]
+    pub fn removed_bodies(&self) -> impl Iterator<Item = &BodyId> {
+        removed_bodies(&self.removed)
+    }
+}
+
+/// The bodies that `removed` names.
+#[doc(hidden)]
+pub fn removed_bodies(removed: &[RecordRef]) -> impl Iterator<Item = &BodyId> {
+    removed.iter().filter_map(|record| match record {
+        RecordRef::Body(body) => Some(body),
+        _ => None,
+    })
 }
 
 /// A state held in full: its records and its name table.

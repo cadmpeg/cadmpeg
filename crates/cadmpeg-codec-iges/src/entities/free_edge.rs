@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The points, vertices, curve and edge that state one free curve entity.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::geometry::{source_object, SourceSequences};
 use crate::directory::DirectoryEntry;
 use crate::ids::{Stem, Word};
@@ -9,8 +11,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry};
 use cadmpeg_ir::ids::{EdgeId, VertexId};
 use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector};
 use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector};
 use cadmpeg_ir::CadIr;
 
 #[derive(Clone, Copy)]
@@ -38,9 +40,20 @@ impl FreeEdge {
         geometry: CurveGeometry,
         span: FreeSpan,
     ) -> Result<Self, CodecError> {
+        Self::stage_with(ctx, operation, entry, geometry, span, Stem::tail)
+    }
+
+    pub(super) fn stage_with(
+        ctx: &DecodeContext<'_>,
+        operation: &'static str,
+        entry: &DirectoryEntry,
+        geometry: CurveGeometry,
+        span: FreeSpan,
+        end_stem: fn(&Stem, Word) -> Stem,
+    ) -> Result<Self, CodecError> {
         let stem = Stem::directory(entry.sequence);
         let end_records = |word: Word, position: FinitePoint3| {
-            let key = stem.tail(word);
+            let key = end_stem(&stem, word);
             let point = crate::ids::point(&key);
             let vertex = Vertex {
                 tolerance: span.tolerance,
@@ -66,8 +79,14 @@ impl FreeEdge {
                     .map_err(CodecError::malformed)?,
             )
         };
-        let ends = 1 + usize::from(end.is_some());
-        ctx.charge_entities(u64_from_index(2 * ends + 2), operation)?;
+        let ends = 1_usize
+            .checked_add(usize::from(end.is_some()))
+            .ok_or_else(|| CodecError::malformed("IGES free-edge end count overflows"))?;
+        let entity_count = ends
+            .checked_mul(2)
+            .and_then(|count| count.checked_add(2))
+            .ok_or_else(|| CodecError::malformed("IGES free-edge entity count overflows"))?;
+        ctx.charge_entities(u64_from_index(entity_count), operation)?;
         Ok(Self {
             stem,
             sequence: entry.sequence,

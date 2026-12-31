@@ -7,17 +7,20 @@ use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 
 fn decode(bytes: &[u8]) -> Option<NurbsSurface> {
-    a5_surface(
-        bytes,
-        ConsolidatedFrame {
-            pos: 0,
-            payload: 0,
-            end: bytes.len(),
-            header_token: 5,
-        },
-        &mut LaneRefusals::new(),
-        true,
-    )
+    crate::test_support::with_service_context(|ctx| {
+        a5_surface(
+            ctx,
+            bytes,
+            ConsolidatedFrame {
+                pos: 0,
+                payload: 0,
+                end: bytes.len(),
+                header_token: 5,
+            },
+            &mut LaneRefusals::new(),
+            true,
+        )
+    })
     .expect("bounded surface parser")
     .map(|surface| surface.geometry)
 }
@@ -111,4 +114,45 @@ fn owned_linear_knot_marker_preserves_cubic_ruled_geometry_on_either_axis() {
         bytes.pop();
         assert!(decode(&bytes).is_none());
     }
+}
+
+#[test]
+fn mode_05_unusable_weights_records_refusal() {
+    let mut bytes = vec![5, 9, 0x0e];
+    scalar(&mut bytes, 0.0);
+    scalar(&mut bytes, 1.0);
+    bytes.extend([5, 9, 0x0e]);
+    scalar(&mut bytes, 0.0);
+    scalar(&mut bytes, 1.0);
+    bytes.push(0x05);
+    for (x, y) in [(0.0, 0.0), (0.0, 1.0), (1.0, 0.0), (1.0, 1.0)] {
+        scalar(&mut bytes, x);
+        scalar(&mut bytes, y);
+        scalar(&mut bytes, 0.0);
+    }
+    for w in [1.0, 0.0, 1.0, 1.0] {
+        scalar(&mut bytes, w);
+    }
+    bytes.extend(a5_surface_tail());
+    let mut refusal = LaneRefusals::new();
+    let decoded = crate::test_support::with_service_context(|ctx| {
+        a5_surface(
+            ctx,
+            &bytes,
+            ConsolidatedFrame {
+                pos: 0,
+                payload: 0,
+                end: bytes.len(),
+                header_token: 5,
+            },
+            &mut refusal,
+            true,
+        )
+    })
+    .expect("bounded surface parser");
+    assert!(decoded.is_none());
+    assert!(
+        refusal.holds(super::super::A5_NURBS_SURFACE_PART, 0),
+        "failed mode 0x05 weight program must record a give-up"
+    );
 }

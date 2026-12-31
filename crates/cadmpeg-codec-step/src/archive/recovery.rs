@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Explicit default recovery of noncanonical ancillary ZIP declarations.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::{ids, loss::StepLossCode};
 use cadmpeg_container::{ArchiveSnapshot, EntryRecord, ZipCompression};
 use cadmpeg_core::{
     decode::{DecodeContext, View},
     CodecError,
 };
-use cadmpeg_ir::unknown::UnknownRecord;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 
 fn noncanonical(entry: &EntryRecord) -> bool {
     entry.uses_utf8_name_encoding()
@@ -52,8 +54,12 @@ pub(crate) fn retain(
             })?,
         )
         .ok_or_else(|| CodecError::malformed("ZIP declaration start is outside source"))?;
+        let byte_len = range
+            .end
+            .checked_sub(range.start)
+            .ok_or_else(|| CodecError::malformed("ZIP declaration range is inverted"))?;
         let bytes = view
-            .take(usize::try_from(range.end - range.start).map_err(|_| {
+            .take(usize::try_from(byte_len).map_err(|_| {
                 CodecError::malformed("ZIP declaration length exceeds address space")
             })?)
             .ok_or_else(|| CodecError::malformed("ZIP declaration end is outside source"))?;

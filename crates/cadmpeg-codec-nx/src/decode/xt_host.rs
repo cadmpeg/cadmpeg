@@ -5,19 +5,22 @@
 //! selection policy, and loss vocabulary. This module holds the state those
 //! phases share across one driver decode and implements [`XtHostHooks`] over it.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::dialect::DialectLayers;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, FaceId};
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::native::NativeToken;
-use cadmpeg_ir::queries::carrier_use::drop_unused_carriers;
+use cadmpeg_ir::queries::carrier_use::{drop_unused_carriers, CarrierArena};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Color;
-use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::AnnotationBuilder;
+use cadmpeg_ir::SourceMeta;
 use cadmpeg_parasolid::xt::attribute::attribute_facts_with_primary;
 use cadmpeg_parasolid::xt::driver::{XtHostHooks, XtSelection};
 use cadmpeg_parasolid::xt::graph::ParsedStreams;
@@ -44,6 +47,7 @@ use super::selection::{
     rmfastload_allows_terminal_lineage, rmfastload_selected_bodies, rmfastload_stream_indices,
     select_active_body, select_terminal_feature_bodies, withhold_plain_history_images,
     MODEL_BODY_RECORD_SELECTOR, RMFASTLOAD_MEMBERSHIP_SELECTOR,
+    TERMINAL_FEATURE_BODY_LINEAGE_SELECTOR,
 };
 use crate::loss::NxLossCode;
 use crate::native::model::{
@@ -74,6 +78,7 @@ pub(super) struct NxXtHost<'a, 'scan> {
     body_colors: BTreeMap<BodyId, Color>,
     face_colors: BTreeMap<FaceId, Option<Color>>,
     selection_applied: bool,
+    pruned_streams: bool,
     carriers_unpruned: bool,
     attributes: Vec<StreamAttributes>,
     groups: Vec<StreamGroups>,
@@ -104,6 +109,7 @@ impl<'a, 'scan> NxXtHost<'a, 'scan> {
             body_colors: BTreeMap::new(),
             face_colors: BTreeMap::new(),
             selection_applied: false,
+            pruned_streams: false,
             carriers_unpruned: false,
             attributes: Vec::new(),
             groups: Vec::new(),
@@ -166,10 +172,13 @@ impl<'a, 'scan> NxXtHost<'a, 'scan> {
             }
         }
         // The records whose face no stream holds.
-        unresolved += faces
+        let unplaced = faces
             .iter()
             .filter(|(name, color)| color.is_some() && !placed.contains(*name))
             .count();
+        unresolved = unresolved
+            .checked_add(unplaced)
+            .ok_or_else(|| CodecError::malformed("NX unresolved display color count overflow"))?;
         if unresolved != 0 {
             self.attach_losses
                 .push(NxLossCode::DisplayColorUnresolved.note(format!(
@@ -199,17 +208,22 @@ impl<'a, 'scan> NxXtHost<'a, 'scan> {
                 live.insert(stream.ordinal);
             }
         }
+        let (groups, withheld_groups): (Vec<_>, Vec<_>) = if self.pruned_streams {
+            std::mem::take(&mut self.groups)
+                .into_iter()
+                .partition(|stream| live.contains(&stream.ordinal))
+        } else {
+            (std::mem::take(&mut self.groups), Vec::new())
+        };
         let labels: BTreeMap<usize, String> = live
             .iter()
-            .map(|ordinal| (*ordinal, format!("s{ordinal}")))
+            .copied()
+            .chain(groups.iter().map(|stream| stream.ordinal))
+            .map(|ordinal| (ordinal, format!("s{ordinal}")))
             .collect();
         let (attributes, withheld): (Vec<_>, Vec<_>) = std::mem::take(&mut self.attributes)
             .into_iter()
             .partition(|stream| live.contains(&stream.ordinal));
-        let groups = std::mem::take(&mut self.groups)
-            .into_iter()
-            .filter(|stream| live.contains(&stream.ordinal))
-            .collect();
         let mut unresolved = attach_attributes(
             ir,
             annotations,
@@ -230,6 +244,12 @@ impl<'a, 'scan> NxXtHost<'a, 'scan> {
         attach_groups(ir, NX_PROFILES, &labels, groups, &BTreeMap::new())?;
         self.attach_losses
             .extend(crate::loss::attribute_fact_losses(&unresolved));
+        if !withheld_groups.is_empty() {
+            self.attach_losses.push(NxLossCode::AttributeRecordUnresolved.note(format!(
+                "Withheld Parasolid GROUP records from {} stream(s) whose bodies were pruned by active-body selection.",
+                withheld_groups.len()
+            )));
+        }
         Ok(())
     }
 }
@@ -307,8 +327,9 @@ impl XtHostHooks for NxXtHost<'_, '_> {
                 terminal_feature_body_ids(&emitted, &lineage.bindings, &lineage.statuses)
                     .filter(|selected| selected.len() < body_node_ids.len())
                     .and_then(|selected| {
-                        rmfastload_stream_indices(&selected)
-                            .map(|streams| (selected, streams, "terminal_feature_body_lineage"))
+                        rmfastload_stream_indices(&selected).map(|streams| {
+                            (selected, streams, TERMINAL_FEATURE_BODY_LINEAGE_SELECTOR)
+                        })
                     })
             }
             None => None,
@@ -416,6 +437,7 @@ impl XtHostHooks for NxXtHost<'_, '_> {
         if !membership_selection {
             let withheld = withhold_plain_history_images(ir, &self.scan.streams);
             if withheld != 0 {
+                self.pruned_streams = true;
                 self.carriers_unpruned = true;
                 self.selection_losses
                     .push(NxLossCode::PlainHistoryImagesWithheld.note(format!(
@@ -435,6 +457,7 @@ impl XtHostHooks for NxXtHost<'_, '_> {
             );
         }
         self.selection_applied = applied;
+        self.pruned_streams |= applied;
         self.carriers_unpruned |= applied;
         Ok(())
     }
@@ -447,7 +470,20 @@ impl XtHostHooks for NxXtHost<'_, '_> {
         unknowns: &mut Vec<UnknownRecord>,
     ) -> Result<(), CodecError> {
         if std::mem::take(&mut self.carriers_unpruned) {
-            drop_unused_carriers(ctx, ir, unknowns, |_| true)?;
+            let dropped = drop_unused_carriers(ctx, ir, &[], |_| true)?;
+            let count = |arena| dropped.iter().filter(|c| c.arena == arena).count();
+            let (surfaces, curves) = (count(CarrierArena::Surfaces), count(CarrierArena::Curves));
+            let (proc_surfaces, proc_curves) = (
+                count(CarrierArena::ProceduralSurfaces),
+                count(CarrierArena::ProceduralCurves),
+            );
+            if surfaces != 0 || curves != 0 || proc_surfaces != 0 || proc_curves != 0 {
+                self.attach_losses.push(
+                    NxLossCode::GeometryCarrierNotTransferred.note(format!(
+                        "{surfaces} surface carrier(s) and {curves} curve carrier(s) ({proc_surfaces} procedural surface(s), {proc_curves} procedural curve(s)) that no emitted face, edge, or construction references are not transferred."
+                    )),
+                );
+            }
         }
         let Some(model) = self.native_model.as_ref() else {
             return Err(CodecError::malformed("NX native model is not extracted"));

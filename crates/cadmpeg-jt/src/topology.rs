@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Topological dual-mesh reconstruction for JT compressed polygon meshes.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 // resource-cap: MAX_TOPOLOGY_ITEMS = 2
 const MAX_TOPOLOGY_ITEMS: usize = 1_000_000;
@@ -47,7 +48,7 @@ impl AttributeMaskContext {
     fn of(degree: NonZeroUsize) -> Option<Self> {
         Some(Self(match degree.get() {
             1 | 2 => 0,
-            3..=9 => u8::try_from(degree.get()).ok()? - 2,
+            3..=9 => u8::try_from(degree.get()).ok()?.checked_sub(2)?,
             _ => Self::COMBINED.0,
         }))
     }
@@ -101,20 +102,21 @@ impl Symbols<'_> {
         }
         let group = *self.groups.get(self.vertex_pos)?;
         let flags = u16::try_from(*self.flags.get(self.vertex_pos)?).ok()?;
-        self.vertex_pos += 1;
+        self.vertex_pos = self.vertex_pos.checked_add(1)?;
         Some((valence, group, flags))
     }
 
     fn degree(&mut self, context: usize) -> Option<i32> {
-        let value = *self.degrees.get(context)?.get(self.degree_pos[context])?;
-        self.degree_pos[context] += 1;
+        let pos = self.degree_pos.get_mut(context)?;
+        let value = *self.degrees.get(context)?.get(*pos)?;
+        *pos = pos.checked_add(1)?;
         Some(value)
     }
 
     fn split(&mut self) -> Option<(usize, usize)> {
         let face = usize::try_from(*self.split_faces.get(self.split_pos)?).ok()?;
         let position = usize::try_from(*self.split_positions.get(self.split_pos)?).ok()?;
-        self.split_pos += 1;
+        self.split_pos = self.split_pos.checked_add(1)?;
         (face > 0).then_some((face, position))
     }
 
@@ -150,14 +152,24 @@ impl Symbols<'_> {
                 } else {
                     low
                 };
-                (degree == 64 || mask >> degree == 0).then_some(mask)
+                (degree == 64 || mask.checked_shr(u32::try_from(degree).ok()?)? == 0)
+                    .then_some(mask)
             })() else {
                 return Ok(None);
             };
-            self.attribute_mask_pos[lane] += 1;
+            let Some(next_pos) = self.attribute_mask_pos[lane].checked_add(1) else {
+                return Ok(None);
+            };
+            self.attribute_mask_pos[lane] = next_pos;
             let mut result = ctx.alloc_filled(degree, false, "JT face attribute mask")?;
             for (bit, target) in result.iter_mut().enumerate() {
-                *target = mask & (1_u64 << bit) != 0;
+                let Some(bit_mask) = u32::try_from(bit)
+                    .ok()
+                    .and_then(|shift| 1_u64.checked_shl(shift))
+                else {
+                    return Ok(None);
+                };
+                *target = mask & bit_mask != 0;
             }
             return Ok(Some(result));
         }
@@ -179,14 +191,26 @@ impl Symbols<'_> {
                 return Ok(None);
             };
             let last = last.cast_unsigned();
-            if last >> used != 0 {
+            let Some(shifted) = u32::try_from(used)
+                .ok()
+                .and_then(|shift| last.checked_shr(shift))
+            else {
+                return Ok(None);
+            };
+            if shifted != 0 {
                 return Ok(None);
             }
         }
         let mut mask = ctx.alloc_filled(degree, false, "JT high-degree face attribute mask")?;
         for (bit, target) in mask.iter_mut().enumerate() {
             let word = words[bit / 32].cast_unsigned();
-            *target = word & (1_u32 << (bit % 32)) != 0;
+            let Some(bit_mask) = u32::try_from(bit % 32)
+                .ok()
+                .and_then(|shift| 1_u32.checked_shl(shift))
+            else {
+                return Ok(None);
+            };
+            *target = word & bit_mask != 0;
         }
         Ok(Some(mask))
     }
@@ -259,12 +283,22 @@ impl Decoder<'_> {
                     ))
                 })?;
         Some(match vertex.faces.len() {
-            3 if total < known * 6 => 0,
-            3 if total == known * 6 => 1,
-            3 => 2,
-            4 if total < known * 4 => 3,
-            4 if total == known * 4 => 4,
-            4 => 5,
+            3 => {
+                let target = known.checked_mul(6)?;
+                match total.cmp(&target) {
+                    std::cmp::Ordering::Less => 0,
+                    std::cmp::Ordering::Equal => 1,
+                    std::cmp::Ordering::Greater => 2,
+                }
+            }
+            4 => {
+                let target = known.checked_mul(4)?;
+                match total.cmp(&target) {
+                    std::cmp::Ordering::Less => 3,
+                    std::cmp::Ordering::Equal => 4,
+                    std::cmp::Ordering::Greater => 5,
+                }
+            }
             5 => 6,
             _ => 7,
         })
@@ -296,8 +330,8 @@ impl Decoder<'_> {
         }
         self.set_face_vertex(face, face_slot, vertex)?;
         let valence = self.vertices.get(vertex)?.faces.len();
-        let clockwise = (face_slot + degree - 1) % degree;
-        let counterclockwise = (face_slot + 1) % degree;
+        let clockwise = prev_slot(face_slot, degree)?;
+        let counterclockwise = next_slot(face_slot, degree)?;
         if let Some(neighbor) = self.faces[face].vertices[clockwise] {
             let shared = self
                 .vertices
@@ -305,10 +339,9 @@ impl Decoder<'_> {
                 .faces
                 .iter()
                 .position(|&v| v == Some(face))?;
-            let slot = (vertex_face_slot + 1) % valence;
+            let slot = next_slot(vertex_face_slot, valence)?;
             if self.vertices[vertex].faces[slot].is_none() {
-                let adjacent = (shared + self.vertices[neighbor].faces.len() - 1)
-                    % self.vertices[neighbor].faces.len();
+                let adjacent = prev_slot(shared, self.vertices[neighbor].faces.len())?;
                 if let Some(adjacent_face) = self.vertices[neighbor].faces[adjacent] {
                     self.set_vertex_face(vertex, slot, adjacent_face)?;
                 }
@@ -321,9 +354,9 @@ impl Decoder<'_> {
                 .faces
                 .iter()
                 .position(|&v| v == Some(face))?;
-            let slot = (vertex_face_slot + valence - 1) % valence;
+            let slot = prev_slot(vertex_face_slot, valence)?;
             if self.vertices[vertex].faces[slot].is_none() {
-                let adjacent = (shared + 1) % self.vertices[neighbor].faces.len();
+                let adjacent = next_slot(shared, self.vertices[neighbor].faces.len())?;
                 if let Some(adjacent_face) = self.vertices[neighbor].faces[adjacent] {
                     self.set_vertex_face(vertex, slot, adjacent_face)?;
                 }
@@ -451,7 +484,10 @@ impl Decoder<'_> {
             else {
                 return Ok(None);
             };
-            previous_slot = (previous_slot + degree - 1) % degree;
+            let Some(prev) = prev_slot(previous_slot, degree) else {
+                return Ok(None);
+            };
+            previous_slot = prev;
             let Some(neighbor) = self.faces[previous_face].vertices[previous_slot] else {
                 break;
             };
@@ -463,7 +499,9 @@ impl Decoder<'_> {
                 return Ok(None);
             };
             let next_degree = self.faces[next_face].vertices.len();
-            let next_slot = (found + next_degree - 1) % next_degree;
+            let Some(next_slot) = prev_slot(found, next_degree) else {
+                return Ok(None);
+            };
             if self
                 .add_vertex_to_face(vertex, slot, next_face, next_slot)
                 .is_none()
@@ -472,7 +510,10 @@ impl Decoder<'_> {
             }
             previous_face = next_face;
             previous_slot = next_slot;
-            slot += 1;
+            let Some(advanced) = slot.checked_add(1) else {
+                return Ok(None);
+            };
+            slot = advanced;
         }
         if slot == valence {
             return Ok(Some(()));
@@ -483,7 +524,10 @@ impl Decoder<'_> {
         };
         previous_face = first_face;
         previous_slot = vertex_slot_on_face;
-        slot = valence - 1;
+        let Some(last_slot) = valence.checked_sub(1) else {
+            return Ok(None);
+        };
+        slot = last_slot;
         while slot >= first_unresolved {
             let Some(next_face) = self.vertices[vertex].faces[slot] else {
                 break;
@@ -495,7 +539,10 @@ impl Decoder<'_> {
             else {
                 return Ok(None);
             };
-            previous_slot = (previous_slot + 1) % degree;
+            let Some(next) = next_slot(previous_slot, degree) else {
+                return Ok(None);
+            };
+            previous_slot = next;
             let Some(neighbor) = self.faces[previous_face].vertices[previous_slot] else {
                 break;
             };
@@ -506,7 +553,9 @@ impl Decoder<'_> {
             else {
                 return Ok(None);
             };
-            let next_slot = (found + 1) % self.faces[next_face].vertices.len();
+            let Some(next_slot) = next_slot(found, self.faces[next_face].vertices.len()) else {
+                return Ok(None);
+            };
             if self
                 .add_vertex_to_face(vertex, slot, next_face, next_slot)
                 .is_none()
@@ -518,7 +567,10 @@ impl Decoder<'_> {
             if slot == first_unresolved {
                 return Ok(Some(()));
             }
-            slot -= 1;
+            let Some(rewound) = slot.checked_sub(1) else {
+                return Ok(None);
+            };
+            slot = rewound;
         }
         for unresolved in first_unresolved..=slot {
             if self.activate_face(ctx, vertex, unresolved)?.is_none() {
@@ -545,7 +597,7 @@ impl Decoder<'_> {
             if distance >= 16 {
                 break;
             }
-            index -= 1;
+            index = index.checked_sub(1)?;
             let &face = self.active.get(index)?;
             let &removed = self.removed.get(face)?;
             if removed {
@@ -618,10 +670,16 @@ impl Decoder<'_> {
                     else {
                         return Ok(None);
                     };
-                    let mut attribute_slot = face.attributes.len() - 1;
+                    let Some(mut attribute_slot) = face.attributes.len().checked_sub(1) else {
+                        return Ok(None);
+                    };
                     for slot in 0..=vertex_slot {
                         if face.attribute_mask[slot] {
-                            attribute_slot = (attribute_slot + 1) % face.attributes.len();
+                            let Some(next_attr) = next_slot(attribute_slot, face.attributes.len())
+                            else {
+                                return Ok(None);
+                            };
+                            attribute_slot = next_attr;
                         }
                     }
                     Some(face.attributes[attribute_slot])
@@ -639,6 +697,21 @@ impl Decoder<'_> {
         }
         Ok(Some(polygons))
     }
+}
+
+fn prev_slot(slot: usize, len: usize) -> Option<usize> {
+    if len == 0 || slot >= len {
+        return None;
+    }
+    slot.checked_sub(1).or_else(|| len.checked_sub(1))
+}
+
+fn next_slot(slot: usize, len: usize) -> Option<usize> {
+    if len == 0 || slot >= len {
+        return None;
+    }
+    let next = slot.checked_add(1)?;
+    Some(if next == len { 0 } else { next })
 }
 
 /// Reconstructs output polygons from decoded JT topological dual-mesh symbol lanes.

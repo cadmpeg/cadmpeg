@@ -31,7 +31,7 @@ pub fn structure(ctx: &DecodeContext<'_>, member: View<'_>) -> Result<(), CodecE
 pub fn geometry(ctx: &DecodeContext<'_>, member: View<'_>) -> Result<(), CodecError> {
     crate::ol::decode(ctx, "geometry.ol", member)?;
     for exact in crate::ol::stored_exact_streams(ctx, member)? {
-        crate::gzip::expand(ctx, exact.stored)?;
+        cadmpeg_container::compression::inflate_gzip_member(ctx, exact.stored)?;
     }
     Ok(())
 }

@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Complete assembly placement frames from the bounded part payload.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
-use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::transform::Transform;
@@ -81,10 +83,7 @@ impl TryFrom<AssemblyPlacementWire> for AssemblyPlacement {
             .and_then(|s| s.parse::<u64>().ok());
         if ordinal != Some(wire.source_offset)
             || wire.source_entry != ENTRY_NAME
-            || wire
-                .source_offset
-                .checked_add(u64_from_index(frame.length))
-                .is_none()
+            || crate::om::checked_relocate(wire.source_offset, frame.length).is_none()
         {
             return Err("assembly placement source identity is inconsistent");
         }
@@ -130,28 +129,11 @@ fn matrix_atom(view: &mut View<'_>) -> Option<f64> {
                 _ => -1.0,
             }
         }
-        0x20..=0x3f | 0xa0..=0xbf => {
-            let mut bytes = view.array::<8>()?;
-            bytes[0] += 0x10;
-            // endian-exception: reconstructed-scalar
-            f64::from_be_bytes(bytes) / 4.0
+        _ => {
+            let atom = crate::om::pattern::PatternAtom::read(view.unread())?;
+            view.skip(atom.raw().len())?;
+            atom.value().get()
         }
-        0x40..=0x5f | 0xc0..=0xdf => {
-            let [first, second, third, fourth] = view.array::<4>()?;
-            let bytes = [
-                first - 0x10,
-                second,
-                third,
-                third,
-                third,
-                third,
-                third,
-                fourth,
-            ];
-            // endian-exception: reconstructed-scalar
-            f64::from_be_bytes(bytes) / 4.0
-        }
-        _ => return None,
     };
     value.is_finite().then_some(value)
 }
@@ -247,16 +229,14 @@ fn parse_frame(view: View<'_>) -> Option<ParsedFrame<'_>> {
 pub(in crate::native) fn assembly_placements(
     container: &Container<'_>,
 ) -> Result<(Vec<AssemblyPlacement>, Vec<u64>), CodecError> {
-    let mut entries = container
-        .entries
-        .iter()
-        .filter(|e| e.content() == EntryContent::PartPayload);
-    let Some(entry) = entries.next() else {
+    let Some(entry) = crate::om::unique_candidate(
+        container
+            .entries
+            .iter()
+            .filter(|e| e.content() == EntryContent::PartPayload),
+    ) else {
         return Ok((Vec::new(), Vec::new()));
     };
-    if entries.next().is_some() {
-        return Ok((Vec::new(), Vec::new()));
-    }
     let Some((offset, length)) = entry.file_span() else {
         return Ok((Vec::new(), Vec::new()));
     };
@@ -278,24 +258,24 @@ pub(in crate::native) fn assembly_placements(
     };
     let mut records = Vec::new();
     let mut refused = Vec::new();
-    for (relative, bytes) in payload.window().windows(MAGIC_VALUE.len()).enumerate() {
-        if bytes != MAGIC_VALUE {
-            continue;
-        }
-        let Some(candidate) = payload.child(start + relative, end) else {
+    for relative in crate::om::scan::prefix_matches(payload.window(), &MAGIC_VALUE) {
+        let candidate_start = start
+            .checked_add(relative)
+            .ok_or_else(|| CodecError::malformed("NX placement frame offset overflow"))?;
+        let Some(candidate) = payload.child(candidate_start, end) else {
             continue;
         };
         let frame = match parse_frame_outcome(candidate) {
             Some(FrameOutcome::Admitted(frame)) => frame,
             Some(FrameOutcome::Refused) => {
-                if let Some(source_offset) = offset.checked_add(u64_from_index(relative)) {
+                if let Some(source_offset) = crate::om::checked_relocate(offset, relative) {
                     refused.push(source_offset);
                 }
                 continue;
             }
             None => continue,
         };
-        let Some(source_offset) = offset.checked_add(u64_from_index(relative)) else {
+        let Some(source_offset) = crate::om::checked_relocate(offset, relative) else {
             continue;
         };
         let raw = candidate
@@ -342,9 +322,8 @@ fn placement_record<'a>(
         .range((entry, 0)..=(entry, placement.source_offset))
         .next_back()?;
     let record = (*record)?;
-    let frame_end = placement
-        .source_offset
-        .checked_add(u64_from_index(placement.raw_frame.len()))?;
+    let frame_end =
+        crate::om::checked_relocate(placement.source_offset, placement.raw_frame.len())?;
     (record_entry == entry && record.source_offset.checked_add(record.byte_len)? >= frame_end)
         .then_some(record)
 }

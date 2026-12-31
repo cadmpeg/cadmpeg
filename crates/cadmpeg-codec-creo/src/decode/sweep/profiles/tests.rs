@@ -140,9 +140,9 @@ fn profile_circle(center: [f64; 2], radius: f64, reversed: bool) -> super::Profi
             radius: cadmpeg_ir::scalar::Length::new(radius).expect("positive radius"),
         },
         reversed,
-        start: cadmpeg_ir::units::FinitePoint2::new(Point2::new(center[0] + radius, center[1]))
+        start: cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(center[0] + radius, center[1]))
             .expect("finite"),
-        end: cadmpeg_ir::units::FinitePoint2::new(Point2::new(center[0] + radius, center[1]))
+        end: cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(center[0] + radius, center[1]))
             .expect("finite"),
     }
 }
@@ -360,6 +360,35 @@ fn overflowing_profile_area_is_not_validated() {
     )
     .expect("construct the validated profile")
     .is_none());
+}
+
+#[test]
+fn small_profile_far_from_origin_keeps_its_signed_area() {
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::service();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
+        .expect("empty root admitted");
+    let edge = |start: [f64; 2], end: [f64; 2]| {
+        super::ProfileEntity::new(
+            &ctx,
+            SectionGeometry::line(Point2::new(start[0], start[1]), Point2::new(end[0], end[1]))
+                .expect("finite sketch line"),
+            false,
+        )
+        .expect("construct the profile entity")
+        .expect("profile entity")
+    };
+    let (x0, y0, size) = (2000.0, 0.0, 0.001);
+    let profile = vec![
+        edge([x0, y0], [x0 + size, y0]),
+        edge([x0 + size, y0], [x0 + size, y0 + size]),
+        edge([x0 + size, y0 + size], [x0, y0 + size]),
+        edge([x0, y0 + size], [x0, y0]),
+    ];
+    let area = super::extrusion_profile_signed_area(&profile)
+        .expect("small profile far from origin should keep nonzero area")
+        .get();
+    assert!((area - 1.0e-6).abs() < 1.0e-12, "area={area}");
 }
 
 #[test]

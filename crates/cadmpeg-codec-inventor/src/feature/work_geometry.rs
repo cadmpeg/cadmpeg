@@ -8,7 +8,8 @@ use cadmpeg_ir::design::construction::{AxisValue, FrameValue};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::{FinitePoint3, Tolerances, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::units::Tolerances;
 
 use super::node::{Node, NodeKind};
 use super::{PmDcFeatureProperty, PmDcFeaturePropertyKind};
@@ -19,7 +20,7 @@ pub(crate) const AXIS_NATIVE_KIND: &str = "WorkAxis";
 pub(crate) const POINT_NATIVE_KIND: &str = "WorkPoint";
 pub(crate) const FRAME_NATIVE_KIND: &str = "UserCoordinateSystem";
 
-fn position(origin: &[FiniteReal; 3]) -> Option<FinitePoint3> {
+pub(crate) fn position(origin: &[FiniteReal; 3]) -> Option<FinitePoint3> {
     FinitePoint3::new(point_mm(origin))
 }
 

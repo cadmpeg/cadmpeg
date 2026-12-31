@@ -3,6 +3,8 @@
 //! sets, the members of the part's own group, and the tree records no design
 //! record can state.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{hash_map::Entry, BTreeSet, HashMap, HashSet};
 use std::ops::ControlFlow;
 
@@ -77,6 +79,18 @@ impl Item<'_> {
             Item::Feature { entity_id, .. } => *entity_id,
             Item::Unread { member, .. } => member.entity_id,
             Item::Set(set) => set.container.entity_id,
+        }
+    }
+
+    /// The object record of a listed feature, for a member that is no set.
+    pub(super) fn object_record(&self) -> Option<&str> {
+        match self {
+            Item::Feature { record, .. } => Some(record),
+            Item::Unread { member, .. } => {
+                let target = member.target.as_ref()?;
+                Some(&target.object_record)
+            }
+            Item::Set(_) => None,
         }
     }
 
@@ -814,11 +828,20 @@ impl<'a> Walk<'a, '_> {
         depth: usize,
     ) -> Option<Item<'a>> {
         let Entry::Vacant(placement) = self.placed.entry(member.entity_id) else {
+            let Some(position) = index.checked_add(1) else {
+                self.unstated.push(Unstated {
+                    record: parent.object_record.clone(),
+                    reason: format!(
+                        "membership past usize::MAX for entity {} repeats an earlier placement",
+                        member.entity_id
+                    ),
+                });
+                return None;
+            };
             self.unstated.push(Unstated {
                 record: parent.object_record.clone(),
                 reason: format!(
-                    "membership at position {} for entity {} repeats an earlier placement",
-                    index + 1,
+                    "membership at position {position} for entity {} repeats an earlier placement",
                     member.entity_id
                 ),
             });
@@ -843,7 +866,7 @@ impl<'a> Walk<'a, '_> {
                 },
             };
         };
-        if depth == MAX_SET_DEPTH {
+        if depth >= MAX_SET_DEPTH {
             return unread("is a set below the deepest stated set");
         }
         Some(Item::Set(self.set(container, depth)))
@@ -899,11 +922,7 @@ impl<'a> Walk<'a, '_> {
                             .target
                             .as_ref()
                             .and_then(|target| target.class.as_ref())
-                            .is_some_and(|class| {
-                                class.name == classes::STORED_SOLID
-                                    || classes::BODY_FEATURES.contains(&class.name.as_str())
-                                    || classes::boolean(&class.name).is_some()
-                            })
+                            .is_some_and(|class| classes::makes_solid(&class.name))
                     })))
         {
             SetKind::Body
@@ -913,8 +932,16 @@ impl<'a> Walk<'a, '_> {
         let mut members = Vec::with_capacity(listed.len());
         let mut first_placements = true;
         for (index, member) in listed.iter().enumerate() {
-            members.extend(self.results(container, member, depth + 1));
-            let item = self.item(container, index, member, depth + 1);
+            let Some(child_depth) = depth.checked_add(1) else {
+                self.unstated.push(Unstated {
+                    record: container.object_record.clone(),
+                    reason: "set depth overflows usize".to_owned(),
+                });
+                first_placements = false;
+                continue;
+            };
+            members.extend(self.results(container, member, child_depth));
+            let item = self.item(container, index, member, child_depth);
             first_placements &= item.is_some();
             members.extend(item);
         }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! UTF-16LE text decoding.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::CodecError;
 
@@ -38,10 +39,32 @@ pub fn utf16le_lossy(bytes: &[u8]) -> String {
     lossy(utf16le_units(bytes))
 }
 
+/// The UTF-16LE text of `bytes`, and whether decoding replaced an odd trailing
+/// byte or an unpaired surrogate with U+FFFD.
+#[must_use]
+pub fn utf16le_checked(bytes: &[u8]) -> (String, bool) {
+    match utf16le(bytes) {
+        Some(text) => (text, false),
+        None => (utf16le_lossy(bytes), true),
+    }
+}
+
 /// Decodes `units` UTF-16LE code units, rejecting unpaired surrogates.
 pub fn utf16le_text(bytes: &[u8], units: usize, trim_nul: bool) -> Result<String, CodecError> {
     strict(counted_units(bytes, units, trim_nul)?)
         .ok_or_else(|| CodecError::malformed("invalid UTF-16LE surrogate sequence"))
+}
+
+/// Reads a `u32` code-unit count followed by that many UTF-16LE code units,
+/// rejecting unpaired surrogates and keeping any trailing NUL unit.
+pub fn utf16le_counted(view: &mut View<'_>) -> Result<String, CodecError> {
+    let count = view
+        .u32_le()
+        .ok_or_else(|| CodecError::malformed("truncated UTF-16LE unit count"))?;
+    let (units, bytes) = view
+        .take_counted(u64::from(count), 2)
+        .ok_or_else(|| CodecError::malformed("UTF-16LE unit count exceeds its payload"))?;
+    utf16le_text(bytes, units, false)
 }
 
 /// Decodes `units` UTF-16LE code units, replacing unpaired surrogates with
@@ -81,6 +104,18 @@ mod tests {
         assert_eq!(super::utf16le(&text[..5]), None);
         assert_eq!(super::utf16le(&text[..4]), None);
         assert_eq!(super::utf16le_lossy(&text[..5]), "A\u{fffd}");
+        assert_eq!(
+            super::utf16le_checked(&text),
+            ("A\u{1f600}".to_owned(), false)
+        );
+        assert_eq!(
+            super::utf16le_checked(&text[..5]),
+            ("A\u{fffd}".to_owned(), true)
+        );
+        assert_eq!(
+            super::utf16le_checked(&text[..4]),
+            ("A\u{fffd}".to_owned(), true)
+        );
     }
 
     #[test]

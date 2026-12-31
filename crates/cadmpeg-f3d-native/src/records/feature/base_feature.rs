@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Base features, the body references they carry and the results they state.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::native::bytes::NativeBytes;
+use cadmpeg_ir::transform::Transform;
 
 use crate::layout::base_feature_local_reference_field as local_field;
 use crate::records::serde_column::SliceColumn;
@@ -27,32 +30,12 @@ fn require_local_fields(fields: &[NativeBytes<[u8; 6]>]) -> Result<(), String> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, cadmpeg_derive::WireCode)]
 #[repr(u8)]
+#[wire(repr = u8, error = "mode must be 0 or 1")]
 pub enum DesignBaseFeatureCompactMode {
     Zero = 0,
     One = 1,
-}
-
-impl From<DesignBaseFeatureCompactMode> for u8 {
-    fn from(value: DesignBaseFeatureCompactMode) -> Self {
-        match value {
-            DesignBaseFeatureCompactMode::Zero => 0,
-            DesignBaseFeatureCompactMode::One => 1,
-        }
-    }
-}
-
-impl TryFrom<u8> for DesignBaseFeatureCompactMode {
-    type Error = &'static str;
-
-    fn try_from(value: u8) -> Result<Self, Self::Error> {
-        match value {
-            0 => Ok(Self::Zero),
-            1 => Ok(Self::One),
-            _ => Err("mode must be 0 or 1"),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -243,10 +226,34 @@ pub struct DesignMovedBody {
         deserialize_with = "deserialize_moved_transform"
     )]
     pub transform: Option<Located<SketchPlacementMatrix>>,
+    /// The placements that give the map where the paste object stores none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_move_placements"
+    )]
+    pub placements: Option<DesignMovePlacements>,
     /// The paste object stores no map, and the placements of the two
     /// occurrences that its body group names do not give one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unplaced: bool,
+}
+
+/// The placements in the root component of the two occurrences between which a
+/// body moves, in centimetres, each at the offset of its identity flag.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DesignMovePlacements {
+    pub target: Located<SketchPlacementMatrix>,
+    pub source: Located<SketchPlacementMatrix>,
+}
+
+impl DesignMovePlacements {
+    fn map(self) -> Option<Transform> {
+        let target = Transform::from_matrix(self.target.value.rows())?;
+        let source = Transform::from_matrix(self.source.value.rows())?;
+        target.try_inverse_affine().ok()?.compose(source).ok()
+    }
 }
 
 impl DesignMovedBody {
@@ -254,15 +261,38 @@ impl DesignMovedBody {
         Self {
             source,
             transform,
+            placements: None,
             unplaced: false,
+        }
+    }
+
+    pub fn between(source: Located<u64>, placements: DesignMovePlacements) -> Self {
+        Self {
+            placements: Some(placements),
+            ..Self::placed(source, None)
         }
     }
 
     pub fn unplaced(source: Located<u64>) -> Self {
         Self {
-            source,
-            transform: None,
             unplaced: true,
+            ..Self::placed(source, None)
+        }
+    }
+
+    /// The rows of the map from the frame of the source component to the frame
+    /// of the target component, in centimetres.
+    pub fn map(&self) -> Option<[[f64; 4]; 4]> {
+        if self.unplaced {
+            return None;
+        }
+        match self.placements {
+            Some(placements) => placements.map().map(Transform::rows),
+            None => Some(
+                self.transform
+                    .map_or(SketchPlacementMatrix::IDENTITY, |map| map.value)
+                    .rows(),
+            ),
         }
     }
 }
@@ -271,6 +301,11 @@ cadmpeg_core::named_optional_field!(
     deserialize_moved_transform,
     Located<SketchPlacementMatrix>,
     "transform"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_move_placements,
+    DesignMovePlacements,
+    "placements"
 );
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -629,23 +664,14 @@ pub enum DesignBaseFeatureResults {
 }
 
 impl DesignBaseFeatureResults {
-    fn len(&self) -> usize {
-        match self {
-            Self::WithoutRepeatedFields(bodies) => bodies.len(),
-            Self::WithRepeatedFields { rest, .. } => 1 + rest.len(),
-        }
-    }
-
-    fn at(&self, index: usize) -> &DesignBaseFeatureResultBody {
-        match self {
-            Self::WithoutRepeatedFields(bodies) => &bodies[index],
-            Self::WithRepeatedFields { first, .. } if index == 0 => &first.0,
-            Self::WithRepeatedFields { rest, .. } => &rest[index - 1].0,
-        }
-    }
-
     pub fn iter(&self) -> impl ExactSizeIterator<Item = &DesignBaseFeatureResultBody> {
-        (0..self.len()).map(|index| self.at(index))
+        let items: Vec<&DesignBaseFeatureResultBody> = match self {
+            Self::WithoutRepeatedFields(bodies) => bodies.iter().collect(),
+            Self::WithRepeatedFields { first, rest } => std::iter::once(&first.0)
+                .chain(rest.iter().map(|(body, _)| body))
+                .collect(),
+        };
+        items.into_iter()
     }
 }
 
@@ -1290,23 +1316,22 @@ impl DesignBaseFeatureConstruction {
     }
 
     pub fn body_entity_suffixes(&self) -> impl ExactSizeIterator<Item = u64> + '_ {
-        let count = match self {
+        let suffixes: Vec<u64> = match self {
             Self::BodySnapshot { bodies, .. }
             | Self::TimelineOwnedBodies { bodies, .. }
-            | Self::SuffixResultBodies { bodies, .. } => bodies.len(),
-            Self::BodyBasedOnFaces { .. } => 1,
-            Self::ResultBodies { bodies, .. } => bodies.len(),
-            Self::LegacyBodyBasedOnFaces { form, .. } => form.bodies().len(),
-        };
-        (0..count).map(move |index| match self {
-            Self::BodySnapshot { bodies, .. }
-            | Self::TimelineOwnedBodies { bodies, .. }
-            | Self::SuffixResultBodies { bodies, .. } => bodies[index].value,
-            Self::BodyBasedOnFaces { body, .. } => u64::from(body.value),
-            Self::ResultBodies { bodies, .. } => bodies.at(index).entity.value,
-            Self::LegacyBodyBasedOnFaces { form, .. } => {
-                u64::from(form.bodies()[index].entity.value)
+            | Self::SuffixResultBodies { bodies, .. } => {
+                bodies.iter().map(|body| body.value).collect()
             }
-        })
+            Self::BodyBasedOnFaces { body, .. } => vec![u64::from(body.value)],
+            Self::ResultBodies { bodies, .. } => {
+                bodies.iter().map(|body| body.entity.value).collect()
+            }
+            Self::LegacyBodyBasedOnFaces { form, .. } => form
+                .bodies()
+                .iter()
+                .map(|body| u64::from(body.entity.value))
+                .collect(),
+        };
+        suffixes.into_iter()
     }
 }

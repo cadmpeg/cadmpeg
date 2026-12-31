@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{design_findings, with};
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::surface::Form;
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::subd::{SubdEdge, SubdEdgeTag};
 
 #[test]

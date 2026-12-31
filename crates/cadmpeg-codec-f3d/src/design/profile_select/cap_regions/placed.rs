@@ -7,25 +7,27 @@
 //! along each edge of the start section. These curves bound the regions, one
 //! for each face of the start section.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashSet;
 use std::f64::consts::TAU;
 
 use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
 use cadmpeg_ir::design::ids::SketchEntityId;
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
-use cadmpeg_ir::math::planar::same_circle;
-use cadmpeg_ir::math::planar::segment::PlanarSegment;
+use cadmpeg_ir::numeric::planar::same_circle;
+use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::transform::Transform;
 
 use super::{
-    distance, edge_piece, face_cap, face_outlines_cover_caps, length, oriented_loops,
-    parallel_plane, push_polyline, HistoricalTopologyIndex, ParallelPlane, PlaneFrame, Step,
+    distance, edge_piece, face_cap, face_outlines_cover_caps, oriented_loops, parallel_plane,
+    push_polyline, HistoricalTopologyIndex, ParallelPlane, PlaneFrame, Step,
 };
 use crate::design::extrude_travel::ExtrudeTravel;
 use crate::design::geometry::{signed_polygon_area, ProfileGeometryWork};
 use crate::design::profile_select::ScopedExtrudeProfileResolution;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
-use crate::design::sketches::{Sketch, SketchFrame};
+use crate::design::sketches::Sketch;
 
 struct Curve<'a> {
     id: &'a SketchEntityId,
@@ -49,13 +51,13 @@ impl Run<'_> {
     }
 }
 
-fn placed_frame(frame: &SketchFrame, placement: Transform) -> Option<PlaneFrame> {
-    let placed = SketchFrame::new(
-        placement.apply_point(frame.origin.get())?.get(),
-        placement.apply_vector(frame.normal.get())?.get(),
-        placement.apply_vector(frame.u_axis.get())?.get(),
-    )?;
-    Some(PlaneFrame::of_frame(placed))
+/// The frame of the Sketch in the component of the Extrude.
+pub(super) fn frame(sketch: &Sketch, places: &DesignProfilePlaces) -> Option<PlaneFrame> {
+    let placement = places
+        .source
+        .placement_in(&places.own)
+        .filter(Transform::is_proper_rigid)?;
+    Some(PlaneFrame::of_frame(sketch.frame.moved(placement)?))
 }
 
 /// The regions that the start section of the new body shows, when each of the
@@ -73,11 +75,7 @@ pub(in crate::design::profile_select) fn new_body_regions(
     if (heights[1] - heights[0]).abs() <= tolerance {
         return None;
     }
-    let placement = places
-        .source
-        .placement_in(&places.own)
-        .filter(Transform::is_proper_rigid)?;
-    let frame = placed_frame(&sketch.frame, placement)?;
+    let frame = frame(sketch, places)?;
     let step = Step::of(resolution.histories, state_ids)?;
     let faces = &step.transition.topology.faces;
     if !faces.deleted.is_empty() || !faces.updated.is_empty() {
@@ -244,7 +242,7 @@ fn uses_along(
     tolerance: f64,
     work: &ProfileGeometryWork,
 ) -> Option<Vec<SketchProfileBoundaryUse>> {
-    let length = length(edge);
+    let length = edge.length();
     if length <= tolerance || !work.charge_walks(Some(curves.len())) {
         return None;
     }
@@ -326,12 +324,12 @@ fn runs<'a>(edge: &PlanarSegment, curve: &Curve<'a>, tolerance: f64) -> Vec<Run<
                 return vec![Run {
                     id: curve.id,
                     span: [0.0, f64::INFINITY],
-                    first: start_angle.rem_euclid(TAU),
+                    first: f64::rem_euclid(start_angle, TAU),
                     rate: turn / radius,
                 }];
             }
             let entry = if turn > 0.0 { a.min(b) } else { a.max(b) };
-            let offset = (turn * (entry - start_angle)).rem_euclid(TAU);
+            let offset = f64::rem_euclid(turn * (entry - start_angle), TAU);
             [offset, offset - TAU]
                 .into_iter()
                 .map(|offset| Run {

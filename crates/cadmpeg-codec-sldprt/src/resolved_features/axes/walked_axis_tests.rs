@@ -19,7 +19,7 @@ fn the_line_that_every_lane_holds_is_the_axis() {
     assert_eq!(Vector3::from(axis.direction), Vector3::new(0.0, 1.0, 0.0));
     assert_eq!(input.line, Some(2));
     assert_eq!(
-        input.axis_end.map(cadmpeg_ir::units::FinitePoint3::get),
+        input.axis_end.map(cadmpeg_ir::scalar::FinitePoint3::get),
         Some(Point3::new(10.0, 5.0, 20.0))
     );
 

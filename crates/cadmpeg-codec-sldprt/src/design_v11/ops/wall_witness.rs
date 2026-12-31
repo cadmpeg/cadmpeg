@@ -11,7 +11,7 @@ use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint2, UnitVector3};
 
 use super::super::names::class;
 use super::Reader;
@@ -49,20 +49,24 @@ pub(super) fn first_on_left(
     };
     let (start, end) = (place(*start), place(*end));
     let left = UnitVector3::normalized(normal.cross(end.vector_from(start)))?;
-    let faces = context.names.identities().iter().filter_map(|identity| {
-        let second = match identity.values[..] {
-            [class::THIN_OFFSET, producer, ..] if producer == source => false,
-            [class::FROM_SKETCH_ENTITY, producer, ..] if producer == source => true,
-            _ => return None,
-        };
-        let surface = context.surface_of(&identity.target)?;
-        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) = &surface.geometry else {
-            return None;
-        };
-        let along = plane.frame().axis().as_raw().dot(*left.as_raw());
-        let beside = (along.abs() - 1.0).abs() <= EPS_ACROSS;
-        beside.then(|| (second, height(plane.origin().get(), start, left)))
-    });
+    let faces = context
+        .identities_of_producer(source)
+        .iter()
+        .filter_map(|identity| {
+            let second = match identity.values[..] {
+                [class::THIN_OFFSET, ..] => false,
+                [class::FROM_SKETCH_ENTITY, ..] => true,
+                _ => return None,
+            };
+            let surface = context.surface_of(&identity.target)?;
+            let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) = &surface.geometry
+            else {
+                return None;
+            };
+            let along = plane.frame().axis().as_raw().dot(*left.as_raw());
+            let beside = (along.abs() - 1.0).abs() <= EPS_ACROSS;
+            beside.then(|| (second, height(plane.origin().get(), start, left)))
+        });
     side(faces, thicknesses)
 }
 

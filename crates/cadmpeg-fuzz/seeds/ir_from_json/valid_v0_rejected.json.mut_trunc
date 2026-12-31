@@ -45,4 +45,7 @@
     "pmi": [],
     "presentation_layers": [],
     "physical_materials": [],
-    "mass_pr
+    "mass_properties": [],
+    "rigid_bodies": [],
+    "colliders": [],
+    "articulations": [],

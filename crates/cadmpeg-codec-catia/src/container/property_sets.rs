@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed property-set parser for outer `CATPropertySets` streams (§3.3).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::bytes::find;
-use cadmpeg_core::decode::{bounded_len, index_from_u32, View};
+use cadmpeg_core::decode::{bounded_len, index_from_u32};
 
 use crate::layout::property_sets_header as header;
+use crate::wire::tokens::ByteOrder;
 
 /// Little-endian byte-order marker opening a `CATPropertySets` stream.
 const LITTLE_ENDIAN_MARKER: [u8; 3] = [0x01, 0x01, 0x00];
@@ -25,41 +27,6 @@ const MIN_LIST_ITEM_BYTES: usize = 5;
 /// Maximum list nesting depth.
 // resource-cap: MAX_LIST_DEPTH = 2
 const MAX_LIST_DEPTH: usize = 4;
-
-/// Integer byte order declared by the `CATPropertySets` header.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Endian {
-    Little,
-    Big,
-}
-
-impl Endian {
-    fn from_marker(bytes: &[u8]) -> Option<Self> {
-        let marker: [u8; 3] = bytes
-            .get(header::BYTE_ORDER..header::SET_COUNT)?
-            .try_into()
-            .ok()?;
-        match marker {
-            LITTLE_ENDIAN_MARKER => Some(Self::Little),
-            BIG_ENDIAN_MARKER => Some(Self::Big),
-            _ => None,
-        }
-    }
-
-    fn u16_at(self, data: &[u8], at: usize) -> Option<u16> {
-        match self {
-            Self::Little => View::u16_le_at(data, at),
-            Self::Big => View::u16_be_at(data, at),
-        }
-    }
-
-    fn u32_at(self, data: &[u8], at: usize) -> Option<u32> {
-        match self {
-            Self::Little => View::u32_le_at(data, at),
-            Self::Big => View::u32_be_at(data, at),
-        }
-    }
-}
 
 /// One typed property value inside a `CATPropertySets` stream.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -150,34 +117,31 @@ impl SummaryInformation {
 
 struct Reader<'a> {
     data: &'a [u8],
-    endian: Endian,
+    endian: ByteOrder,
     at: usize,
 }
 
 impl<'a> Reader<'a> {
     fn read_u8(&mut self) -> Option<u8> {
         let value = *self.data.get(self.at)?;
-        self.at += 1;
+        self.at = self.at.checked_add(1)?;
         Some(value)
     }
 
     fn read_u16(&mut self) -> Option<u16> {
         let value = self.endian.u16_at(self.data, self.at)?;
-        self.at += 2;
+        self.at = self.at.checked_add(2)?;
         Some(value)
     }
 
     fn read_u32(&mut self) -> Option<u32> {
         let value = self.endian.u32_at(self.data, self.at)?;
-        self.at += 4;
+        self.at = self.at.checked_add(4)?;
         Some(value)
     }
 
     fn read_bytes(&mut self, len: usize) -> Option<&'a [u8]> {
-        let end = self.at.checked_add(len)?;
-        let bytes = self.data.get(self.at..end)?;
-        self.at = end;
-        Some(bytes)
+        cadmpeg_core::bytes::take_at(self.data, &mut self.at, len)
     }
 
     fn read_utf8_u16(&mut self) -> Option<&'a str> {
@@ -209,7 +173,7 @@ impl<'a> Reader<'a> {
                 )?;
                 for _ in 0..count {
                     let elem_type = self.read_u32()?;
-                    self.read_value(elem_type, depth + 1)?;
+                    self.read_value(elem_type, depth.checked_add(1)?)?;
                 }
                 Some(PropertyValue::Skipped)
             }
@@ -237,7 +201,15 @@ pub(crate) fn parse_property_sets(data: &[u8]) -> Option<Vec<PropertySet<'_>>> {
     if data.len() < header::LEN {
         return None;
     }
-    let endian = Endian::from_marker(data)?;
+    let marker: [u8; 3] = data
+        .get(header::BYTE_ORDER..header::SET_COUNT)?
+        .try_into()
+        .ok()?;
+    let endian = match marker {
+        LITTLE_ENDIAN_MARKER => ByteOrder::Little,
+        BIG_ENDIAN_MARKER => ByteOrder::Big,
+        _ => return None,
+    };
     let raw_count = endian.u32_at(data, header::SET_COUNT)?;
     let remaining = data.len().checked_sub(header::LEN)?;
     let set_count = bounded_len(u64::from(raw_count), MIN_SET_HEADER_BYTES, remaining)?;
@@ -382,9 +354,9 @@ pub(crate) fn parse_save_version(data: &[u8]) -> Option<SaveVersion> {
 }
 
 fn tagged_ascii<'a>(data: &'a [u8], open: &[u8], close: &[u8]) -> Option<&'a str> {
-    let start = find(data, open)? + open.len();
-    let relative_end = find(&data[start..], close)?;
-    let value = data.get(start..start + relative_end)?;
+    let start = find(data, open)?.checked_add(open.len())?;
+    let relative_end = find(data.get(start..)?, close)?;
+    let value = data.get(start..start.checked_add(relative_end)?)?;
     value
         .is_ascii()
         .then(|| std::str::from_utf8(value).ok())

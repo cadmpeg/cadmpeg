@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::feature_body_outputs;
 use crate::native::features::holes::{SimpleHoleEndTreatment, SimpleHoleExtent, SimpleHoleForm};
 use crate::native::features::FeatureBooleanKind;
@@ -5,14 +7,15 @@ use crate::native::history::BodyWriterHistory;
 use crate::native::operation::{
     Block, BodyOperand, ChamferRecord, ChamferSize, Counterbore, Cylinder, DatumKind, Definition,
     DraftRecord, EdgeBlend, Extrude, FaceOperand, Hole, HoleChamfer, HoleExtent, HoleHead,
-    HolePosition, MirrorFeatureRecord, PrimitiveMode, Revolve, ShellRecord, Sphere, Sweep,
-    SymbolicThread, ThickenSide, WaveSource,
+    HolePosition, MirrorFeatureRecord, PatternRecord, PrimitiveMode, Revolve, ShellRecord, Sphere,
+    Sweep, SymbolicThread, ThickenSide, WaveSource,
 };
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::brep::ProceduralOwners;
 use cadmpeg_ir::design::construction::{AxisValue, FrameValue, PlaneValue};
-use cadmpeg_ir::document::{CadIr, ProceduralOwners};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
@@ -21,15 +24,16 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{BodyId, EdgeId, LoopId, ShellId, SurfaceId};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3, UnitVector3};
 use cadmpeg_ir::scalar::{
     FiniteReal, InteriorAngle, Length, NonZeroLength, PositiveAngle, PositiveLength,
 };
+use cadmpeg_ir::topology::parallel;
 use cadmpeg_ir::topology::{
     Body, BodyKind, ChildLists, Coedge, Face, FaceBoundary, Region, Sense, Shell,
 };
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::Tolerances;
-use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct SolidBodyIndex<'a> {
@@ -73,7 +77,7 @@ impl<'a> SolidBodyIndex<'a> {
 
     pub(super) fn connected_solid_body_faces(&self, body_id: &BodyId) -> Option<Vec<&'a Face>> {
         let body = self.bodies.get(body_id)?;
-        if body.kind != BodyKind::Solid {
+        if body.kind != BodyKind::Solid || body.transform.is_some() {
             return None;
         }
         let [region] = self.children.stated_body_regions(&body.id) else {
@@ -116,7 +120,6 @@ impl<'a> ProjectionArenas<'a> {
 pub(super) struct FeatureProjectionIndex<'a> {
     bodies: &'a [Body],
     solid_bodies: SolidBodyIndex<'a>,
-    first_surfaces: BTreeMap<&'a SurfaceId, &'a Surface>,
     last_surfaces: BTreeMap<&'a SurfaceId, &'a Surface>,
     sphere_surfaces: BTreeSet<&'a SurfaceId>,
     sole_faces: BTreeMap<&'a SurfaceId, Option<&'a Face>>,
@@ -125,10 +128,8 @@ pub(super) struct FeatureProjectionIndex<'a> {
 
 impl<'a> FeatureProjectionIndex<'a> {
     pub(super) fn new(arenas: ProjectionArenas<'a>) -> Self {
-        let mut first_surfaces = BTreeMap::new();
         let mut sphere_surfaces = BTreeSet::new();
         for surface in arenas.surfaces {
-            first_surfaces.entry(&surface.id).or_insert(surface);
             if matches!(
                 surface.geometry.solved(),
                 Some(SolvedSurfaceGeometry::Sphere(_))
@@ -136,7 +137,7 @@ impl<'a> FeatureProjectionIndex<'a> {
                 sphere_surfaces.insert(&surface.id);
             }
         }
-        let owners = ProceduralOwners::of_surfaces(arenas.surfaces);
+        let owners = ProceduralOwners::of(arenas.surfaces);
         let mut owned_procedurals = BTreeMap::<_, Vec<_>>::new();
         for (position, procedural) in arenas.procedural_surfaces.iter().enumerate() {
             if let Some(owner) = owners.get(procedural.id.as_str()) {
@@ -153,7 +154,6 @@ impl<'a> FeatureProjectionIndex<'a> {
         Self {
             bodies: arenas.bodies,
             solid_bodies: SolidBodyIndex::of_arenas(arenas),
-            first_surfaces,
             last_surfaces: last_surfaces(arenas.surfaces),
             sphere_surfaces,
             sole_faces,
@@ -569,20 +569,12 @@ pub(super) fn block_placement(
     let solid_bodies = &index.solid_bodies;
     let body = match outputs {
         [body] => body,
-        [] => {
-            let mut unique = None;
-            for candidate in index.bodies {
-                if solid_bodies
-                    .connected_solid_body_faces(&candidate.id)
-                    .is_some()
-                    && unique.replace(&candidate.id).is_some()
-                {
-                    return None;
-                }
-            }
-
-            unique?
-        }
+        [] => crate::om::unique_candidate(index.bodies.iter().filter_map(|candidate| {
+            solid_bodies
+                .connected_solid_body_faces(&candidate.id)
+                .is_some()
+                .then_some(&candidate.id)
+        }))?,
         _ => return None,
     };
     let faces = solid_bodies.connected_solid_body_faces(body)?;
@@ -596,30 +588,31 @@ pub(super) fn block_placement(
             continue;
         };
         let origin = plane_surface.origin().get();
+        let origin_vec = Vector3::new(origin.x, origin.y, origin.z);
         let normal = canonical_axis(*plane_surface.frame().axis(), angular_tolerance)?;
-        let offset = normal.dot(Vector3::new(origin.x, origin.y, origin.z));
+        let normal_unit = UnitVector3::normalized(normal)?;
 
-        let existing = bands.iter_mut().find_map(|band| {
-            let alignment = band.normal.dot(normal);
-            ((1.0 - alignment.abs()).abs() <= angular_tolerance).then_some((band, alignment))
+        let existing = bands.iter_mut().find(|band| {
+            UnitVector3::normalized(band.normal)
+                .and_then(|b| parallel::directions(b, normal_unit, angular_tolerance.sin()))
+                .is_some()
         });
 
-        if let Some((band, alignment)) = existing {
-            band.offsets
-                .push(if alignment < 0.0 { -offset } else { offset });
+        if let Some(band) = existing {
+            band.offsets.push(band.normal.dot(origin_vec));
         } else {
             bands.push(PlaneBand {
                 normal,
-                offsets: vec![offset],
+                offsets: vec![normal.dot(origin_vec)],
             });
         }
     }
     if bands.len() != 3
-        || (0..3).any(|first| {
-            (first + 1..3).any(|second| {
+        || [(0_usize, 1_usize), (0, 2), (1, 2)]
+            .into_iter()
+            .any(|(first, second)| {
                 bands[first].normal.dot(bands[second].normal).abs() > angular_tolerance
             })
-        })
     {
         return None;
     }
@@ -650,17 +643,13 @@ pub(super) fn block_placement(
         [2, 0, 1],
         [2, 1, 0],
     ];
-    let mut matched = None;
-    for permutation in permutations {
-        if (0..3).all(|axis| {
-            let band = extents[permutation[axis]];
-            ((band.maximum - band.minimum) - dimensions[axis]).abs() <= linear_tolerance
-        }) && matched.replace(permutation).is_some()
-        {
-            return None;
-        }
-    }
-    let permutation = matched?;
+    let permutation =
+        crate::om::unique_candidate(permutations.into_iter().filter(|permutation| {
+            (0..3).all(|axis| {
+                let band = extents[permutation[axis]];
+                ((band.maximum - band.minimum) - dimensions[axis]).abs() <= linear_tolerance
+            })
+        }))?;
     let mut ordered = permutation.map(|index| extents[index]);
     if ordered[0]
         .normal
@@ -703,26 +692,16 @@ pub(super) fn sphere_body_projection(
     let solid_bodies = &index.solid_bodies;
     let body = match outputs {
         [body] => body,
-        [] => {
-            let mut unique = None;
-            for candidate in index.bodies {
-                let Some(faces) = solid_bodies.connected_solid_body_faces(&candidate.id) else {
-                    continue;
-                };
-                let [face] = &faces[..] else {
-                    continue;
-                };
-
-                if !index.sphere_surfaces.contains(&face.surface) {
-                    continue;
-                }
-                if unique.replace(&candidate.id).is_some() {
-                    return None;
-                }
-            }
-
-            unique?
-        }
+        [] => crate::om::unique_candidate(index.bodies.iter().filter_map(|candidate| {
+            let faces = solid_bodies.connected_solid_body_faces(&candidate.id)?;
+            let [face] = &faces[..] else {
+                return None;
+            };
+            index
+                .sphere_surfaces
+                .contains(&face.surface)
+                .then_some(&candidate.id)
+        }))?,
         _ => return None,
     };
     let faces = solid_bodies.connected_solid_body_faces(body)?;
@@ -730,7 +709,7 @@ pub(super) fn sphere_body_projection(
         return None;
     };
 
-    let surface = index.first_surfaces.get(&face.surface)?;
+    let surface = index.last_surfaces.get(&face.surface)?;
     let Some(SolvedSurfaceGeometry::Sphere(sphere_surface)) = surface.geometry.solved() else {
         return None;
     };
@@ -851,6 +830,7 @@ pub(super) struct LabelSources<'a> {
     pub(super) mirror: MirrorFeatureRecord,
     pub(super) cylinder: Cylinder,
     pub(super) pattern: Option<crate::om::feature_constructions::ResolvedPattern>,
+    pub(super) pattern_record: Option<PatternRecord>,
     pub(super) thicken: Option<crate::om::feature_constructions::ResolvedThicken>,
 }
 
@@ -942,10 +922,12 @@ pub(super) fn label_definition(kind: &str, sources: LabelSources<'_>) -> Definit
         "Pattern Feature" => Definition::Pattern {
             geometry: false,
             resolved: sources.pattern,
+            repeats: sources.pattern_record,
         },
         "Pattern Geometry" => Definition::Pattern {
             geometry: true,
             resolved: sources.pattern,
+            repeats: None,
         },
         "Geometry Instance"
         | "Multi Instance Output"
@@ -953,6 +935,7 @@ pub(super) fn label_definition(kind: &str, sources: LabelSources<'_>) -> Definit
         | "Instance Feature" => Definition::Pattern {
             geometry: false,
             resolved: None,
+            repeats: None,
         },
         "CPROJ_CMB" => Definition::CombinedProjection {
             parameters: sources.native_parameters,
@@ -1056,15 +1039,6 @@ pub(super) fn stored_brep_definition(outputs: &[BodyId]) -> Option<Definition> {
     (!outputs.is_empty() && super::all_distinct(outputs)).then_some(Definition::StoredBrep)
 }
 
-pub(super) fn expressions_by_id(
-    expressions: &[crate::native::om::ParameterFormula],
-) -> BTreeMap<&str, &crate::native::om::ParameterFormula> {
-    expressions
-        .iter()
-        .map(|expression| (expression.id.as_str(), expression))
-        .collect()
-}
-
 pub(super) fn native_feature_parameters(
     uses: &[&crate::native::features::FeatureParameterUse],
     expressions_by_id: &BTreeMap<&str, &crate::native::om::ParameterFormula>,
@@ -1116,9 +1090,10 @@ pub(super) fn simple_hole_operations(
             continue;
         }
 
-        if !single_templates.contains(template.operation_label.as_str())
-            || !operation_positions.contains_key(template.operation_label.as_str())
-        {
+        if !single_templates.contains(template.operation_label.as_str()) {
+            continue;
+        }
+        if !operation_positions.contains_key(template.operation_label.as_str()) {
             return None;
         }
         ordered_templates.push(template);
@@ -1171,15 +1146,38 @@ pub(super) fn simple_hole_operations(
     Some(operations)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum HoleOperationKind {
+    SimpleBlind,
+    PlainThroughCounterbore,
+}
+
+impl HoleOperationKind {
+    fn matches(self, template: &crate::native::features::holes::FeatureSimpleHoleTemplate) -> bool {
+        match self {
+            Self::SimpleBlind => {
+                template.form == SimpleHoleForm::Simple
+                    && template.extent == SimpleHoleExtent::Blind
+            }
+            Self::PlainThroughCounterbore => {
+                template.form == SimpleHoleForm::Counterbored
+                    && template.extent == SimpleHoleExtent::Through
+                    && template.start_treatment == SimpleHoleEndTreatment::None
+                    && template.end_treatment == SimpleHoleEndTreatment::None
+            }
+        }
+    }
+}
+
 pub(super) fn selected_hole_operations(
     templates: &[crate::native::features::holes::FeatureSimpleHoleTemplate],
     operation_positions: &BTreeMap<&str, usize>,
-    accepts: impl Fn(&crate::native::features::holes::FeatureSimpleHoleTemplate) -> bool,
+    kind: HoleOperationKind,
 ) -> Option<Vec<String>> {
     let single_templates = single_template_operations(templates);
     let mut operations = Vec::new();
     for template in templates {
-        if !accepts(template) {
+        if !kind.matches(template) {
             continue;
         }
 
@@ -1206,33 +1204,11 @@ pub(super) fn selected_hole_operations(
     Some(operations)
 }
 
-pub(super) fn blind_hole_operations(
-    templates: &[crate::native::features::holes::FeatureSimpleHoleTemplate],
-    operation_positions: &BTreeMap<&str, usize>,
-) -> Option<Vec<String>> {
-    selected_hole_operations(templates, operation_positions, |template| {
-        template.form == crate::native::features::holes::SimpleHoleForm::Simple
-            && template.extent == crate::native::features::holes::SimpleHoleExtent::Blind
-    })
-}
-
-pub(super) fn counterbore_operations(
-    templates: &[crate::native::features::holes::FeatureSimpleHoleTemplate],
-    operation_positions: &BTreeMap<&str, usize>,
-) -> Option<Vec<String>> {
-    selected_hole_operations(templates, operation_positions, |template| {
-        template.form == crate::native::features::holes::SimpleHoleForm::Counterbored
-            && template.extent == crate::native::features::holes::SimpleHoleExtent::Through
-            && template.start_treatment
-                == crate::native::features::holes::SimpleHoleEndTreatment::None
-            && template.end_treatment
-                == crate::native::features::holes::SimpleHoleEndTreatment::None
-    })
-}
-
 #[derive(Default)]
 pub(super) struct HolePackageProjection {
-    pub(super) internal_operations: BTreeSet<String>,
+    /// Maps each absorbed internal `SIMPLE HOLE` operation label to its owning
+    /// `HOLE PACKAGE` operation label.
+    pub(super) internal_operations: BTreeMap<String, String>,
     pub(super) outputs: BTreeMap<String, Vec<BodyId>>,
     pub(super) diameters: BTreeMap<String, Length>,
     pub(super) chamfers: BTreeMap<String, ChamferSize>,
@@ -1319,12 +1295,11 @@ pub(super) fn hole_package_projection(
             .members
             .iter()
             .map(|member| &member.operation_label)
-            .any(|operation| projection.internal_operations.contains(operation))
+            .any(|operation| projection.internal_operations.contains_key(operation))
         {
             continue;
         }
         let mut requests_chamfer = true;
-        let mut requests_no_treatment = true;
         let mut complete_templates = true;
         for member in group.members.iter() {
             let Some(Some(template)) = templates_by_operation
@@ -1344,10 +1319,6 @@ pub(super) fn hole_package_projection(
                 == crate::native::features::holes::SimpleHoleEndTreatment::Chamfer
                 && template.end_treatment
                     == crate::native::features::holes::SimpleHoleEndTreatment::Chamfer;
-            requests_no_treatment &= template.start_treatment
-                == crate::native::features::holes::SimpleHoleEndTreatment::None
-                && template.end_treatment
-                    == crate::native::features::holes::SimpleHoleEndTreatment::None;
         }
         if !complete_templates {
             continue;
@@ -1382,51 +1353,39 @@ pub(super) fn hole_package_projection(
         {
             continue;
         }
-        if !requests_chamfer && !requests_no_treatment {
+        if !requests_chamfer {
             continue;
         }
-        let chamfer = if requests_chamfer {
-            let Some(chamfer) = group
-                .members
-                .first()
-                .map(|member| &member.operation_label)
-                .and_then(|operation| chamfers.get(operation))
-                .copied()
-            else {
-                continue;
-            };
-            if group
-                .members
-                .iter()
-                .map(|member| &member.operation_label)
-                .any(|operation| chamfers.get(operation).copied() != Some(chamfer))
-            {
-                continue;
-            }
-            Some(chamfer)
-        } else {
-            None
+        let Some(chamfer) = group
+            .members
+            .first()
+            .map(|member| &member.operation_label)
+            .and_then(|operation| chamfers.get(operation))
+            .copied()
+        else {
+            continue;
         };
+        if group
+            .members
+            .iter()
+            .map(|member| &member.operation_label)
+            .any(|operation| chamfers.get(operation).copied() != Some(chamfer))
+        {
+            continue;
+        }
         for member in group.members.iter() {
-            if projection
-                .internal_operations
-                .contains(&member.operation_label)
-            {
-                continue;
-            }
             projection
                 .internal_operations
-                .insert(member.operation_label.clone());
+                .entry(member.operation_label.clone())
+                .or_insert_with(|| use_.operation_label.clone());
         }
         insert_hole_output_body(&mut projection.outputs, &use_.operation_label, body);
         projection
             .diameters
             .insert(use_.operation_label.clone(), diameter);
-        if let Some(chamfer) = chamfer {
-            projection
-                .chamfers
-                .insert(use_.operation_label.clone(), chamfer);
-        }
+        projection
+            .chamfers
+            .insert(use_.operation_label.clone(), chamfer);
         let placements = axis_placements
             .entry(body)
             .or_insert_with(|| hole_axis_placements_for_body(geometry, body));
@@ -1481,9 +1440,13 @@ pub(super) fn insert_hole_output_body(
     outputs.insert(operation.to_owned(), vec![body.clone()]);
 }
 
-fn common_bore_radius(bores: &[CylindricalFaceWitness], operations: usize) -> Option<f64> {
+fn common_bore_radius(
+    bores: &[CylindricalFaceWitness],
+    operations: usize,
+    linear_tolerance: f64,
+) -> Option<f64> {
     let radius = bores.first()?.radius;
-    let agrees = |bore: &CylindricalFaceWitness| bore.radius.to_bits() == radius.to_bits();
+    let agrees = |bore: &CylindricalFaceWitness| (bore.radius - radius).abs() <= linear_tolerance;
     (bores.len() == operations && bores.iter().all(agrees)).then_some(radius)
 }
 
@@ -1514,7 +1477,8 @@ pub(super) fn hole_body_projection(
                 projection.placements.insert(operation.clone(), placement);
             }
         }
-        let Some(diameter) = common_bore_radius(&bores, operations.len())
+        let linear_tolerance = recognition_tolerances(&geometry.ir.tolerances).linear.get();
+        let Some(diameter) = common_bore_radius(&bores, operations.len(), linear_tolerance)
             .and_then(|radius| Length::new(radius * 2.0))
         else {
             sizes_complete = false;
@@ -1671,7 +1635,7 @@ pub(super) struct BlindBoreCylinderWitness {
 }
 
 pub(super) fn canonical_axis(
-    axis: cadmpeg_ir::units::UnitVector3,
+    axis: cadmpeg_ir::scalar::UnitVector3,
     angular_tolerance: f64,
 ) -> Option<Vector3> {
     let mut axis = *axis.to_unit_length_charted().as_raw();
@@ -1737,7 +1701,12 @@ pub(super) fn circular_loop_geometry(
         let axis = canonical_axis(*axis, angular_tolerance)?;
         if let Some((previous_center, previous_axis, previous_radius)) = witness {
             if (radius - previous_radius).abs() > linear_tolerance
-                || (1.0 - axis.dot(previous_axis).abs()) > angular_tolerance
+                || parallel::directions(
+                    UnitVector3::normalized(axis)?,
+                    UnitVector3::normalized(previous_axis)?,
+                    angular_tolerance.sin(),
+                )
+                .is_none()
                 || Vector3::new(
                     center.x - previous_center.x,
                     center.y - previous_center.y,
@@ -1806,7 +1775,12 @@ pub(super) fn cylindrical_face_witnesses(
             let (center, circle_axis, circle_radius) =
                 circular_loop_geometry(carriers, loop_id, linear_tolerance, angular_tolerance)?;
             if (circle_radius - radius).abs() > linear_tolerance
-                || (1.0 - axis.dot(circle_axis).abs()) > angular_tolerance
+                || parallel::directions(
+                    UnitVector3::normalized(axis)?,
+                    UnitVector3::normalized(circle_axis)?,
+                    angular_tolerance.sin(),
+                )
+                .is_none()
                 || Vector3::new(
                     center.x - origin.x,
                     center.y - origin.y,
@@ -1861,7 +1835,7 @@ pub(super) fn plane_annulus_witness(
     let tolerances = recognition_tolerances(&ir.tolerances);
     let linear_tolerance = tolerances.linear.get();
     let angular_tolerance = tolerances.angular.get();
-    let mut matches = 0;
+    let mut matches = 0_usize;
 
     for face in body_faces {
         if face.loops.boundary().is_none_or(|loops| loops.len() != 2) {
@@ -1881,7 +1855,10 @@ pub(super) fn plane_annulus_witness(
         let Some(normal) = canonical_axis(*normal, angular_tolerance) else {
             continue;
         };
-        if (1.0 - normal.dot(axis).abs()) > angular_tolerance
+        if UnitVector3::normalized(normal)
+            .zip(UnitVector3::normalized(axis))
+            .and_then(|(a, b)| parallel::directions(a, b, angular_tolerance.sin()))
+            .is_none()
             || (Vector3::new(
                 origin.x - line_origin.x,
                 origin.y - line_origin.y,
@@ -1906,7 +1883,10 @@ pub(super) fn plane_annulus_witness(
                 valid = false;
                 break;
             };
-            if (1.0 - circle_axis.dot(normal).abs()) > angular_tolerance
+            if UnitVector3::normalized(circle_axis)
+                .zip(UnitVector3::normalized(normal))
+                .and_then(|(a, b)| parallel::directions(a, b, angular_tolerance.sin()))
+                .is_none()
                 || (Vector3::new(
                     center.x - origin.x,
                     center.y - origin.y,
@@ -1943,7 +1923,10 @@ pub(super) fn plane_annulus_witness(
             && same_loop_edges(carriers, inner_boundary, inner_loop)
             && same_loop_edges(carriers, outer_boundary, outer_loop)
         {
-            matches += 1;
+            let Some(next_matches) = matches.checked_add(1) else {
+                return false;
+            };
+            matches = next_matches;
         }
     }
     matches == 1
@@ -1958,7 +1941,7 @@ pub(super) fn counterbore_cylinders(
     let Some(cylinders) = cylindrical_face_witnesses(ir, carriers, body_faces) else {
         return Ok(None);
     };
-    if cylinders.is_empty() || cylinders.len() % 2 != 0 {
+    if cylinders.is_empty() || !cylinders.len().is_multiple_of(2) {
         return Ok(None);
     }
     let tolerances = recognition_tolerances(&ir.tolerances);
@@ -1970,14 +1953,20 @@ pub(super) fn counterbore_cylinders(
         "nx counterbore cylinder candidates",
     )?;
     for (first_index, first) in cylinders.iter().enumerate() {
-        for (second_index, second) in cylinders.iter().enumerate().skip(first_index + 1) {
+        let next_start = first_index
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("counterbore cylinder index overflow"))?;
+        for (second_index, second) in cylinders.iter().enumerate().skip(next_start) {
             let (small, large) = if first.radius < second.radius {
                 (first, second)
             } else {
                 (second, first)
             };
             if large.radius - small.radius <= linear_tolerance
-                || (1.0 - small.axis.dot(large.axis).abs()) > angular_tolerance
+                || UnitVector3::normalized(small.axis)
+                    .zip(UnitVector3::normalized(large.axis))
+                    .and_then(|(a, b)| parallel::directions(a, b, angular_tolerance.sin()))
+                    .is_none()
                 || Vector3::new(
                     large.line_origin.x - small.line_origin.x,
                     large.line_origin.y - small.line_origin.y,
@@ -1989,27 +1978,26 @@ pub(super) fn counterbore_cylinders(
             {
                 continue;
             }
-            let mut common = None;
-            let mut multiple_common = false;
-            for (small_ordinal, small_station) in small.stations.iter().enumerate() {
-                for (large_ordinal, large_station) in large.stations.iter().enumerate() {
-                    if (small_station - large_station).abs() <= linear_tolerance
-                        && common
-                            .replace((small_ordinal, large_ordinal, *small_station))
-                            .is_some()
-                    {
-                        multiple_common = true;
-                    }
-                }
-            }
-            let Some((small_shared, large_shared, shared_station)) = common else {
+            let Some((small_shared, large_shared, shared_station)) =
+                crate::om::unique_candidate(small.stations.iter().enumerate().flat_map(
+                    |(small_ordinal, small_station)| {
+                        large.stations.iter().enumerate().filter_map(
+                            move |(large_ordinal, large_station)| {
+                                ((small_station - large_station).abs() <= linear_tolerance)
+                                    .then_some((small_ordinal, large_ordinal, *small_station))
+                            },
+                        )
+                    },
+                ))
+            else {
                 continue;
             };
-            if multiple_common {
-                continue;
-            }
-            let small_other = small.stations[1 - small_shared];
-            let large_other = large.stations[1 - large_shared];
+            let small_other = small.stations[1_usize
+                .checked_sub(small_shared)
+                .ok_or_else(|| CodecError::malformed("invalid counterbore station index"))?];
+            let large_other = large.stations[1_usize
+                .checked_sub(large_shared)
+                .ok_or_else(|| CodecError::malformed("invalid counterbore station index"))?];
             let depth = (large_other - shared_station).abs();
             if depth <= linear_tolerance
                 || (small_other - shared_station).abs() <= linear_tolerance
@@ -2111,8 +2099,18 @@ fn blind_bore_cylinder(
                 continue;
             };
             if (circle_radius - cylinder.radius).abs() > linear_tolerance
-                || (1.0 - circle_axis.dot(normal).abs()) > angular_tolerance
-                || (1.0 - normal.dot(cylinder.axis).abs()) > angular_tolerance
+                || parallel::directions(
+                    UnitVector3::normalized(circle_axis)?,
+                    UnitVector3::normalized(normal)?,
+                    angular_tolerance.sin(),
+                )
+                .is_none()
+                || parallel::directions(
+                    UnitVector3::normalized(normal)?,
+                    UnitVector3::normalized(cylinder.axis)?,
+                    angular_tolerance.sin(),
+                )
+                .is_none()
                 || Vector3::new(
                     center.x - cylinder.line_origin.x,
                     center.y - cylinder.line_origin.y,
@@ -2128,12 +2126,12 @@ fn blind_bore_cylinder(
             {
                 continue;
             }
-            cap_count += 1;
+            cap_count = cap_count.checked_add(1)?;
             cap_station = Some((station_ordinal, *station));
         }
     }
     let (cap_ordinal, cap_station) = cap_station.filter(|_| cap_count == 1)?;
-    let entry_ordinal = 1 - cap_ordinal;
+    let entry_ordinal = 1_usize.checked_sub(cap_ordinal)?;
     let entry_station = cylinder.stations[entry_ordinal];
     let depth = (cap_station - entry_station).abs();
     if !depth.is_finite() || depth <= linear_tolerance {
@@ -2187,15 +2185,12 @@ pub(super) fn hole_operations_by_body(
     }
 
     let solid_bodies = geometry.solid_bodies();
-    let mut selected = None;
-    for body in &ir.geometry.bodies {
-        if solid_bodies.connected_solid_body_faces(&body.id).is_some()
-            && selected.replace(body).is_some()
-        {
-            return None;
-        }
-    }
-    let body = selected?;
+    let body = crate::om::unique_candidate(
+        ir.geometry
+            .bodies
+            .iter()
+            .filter(|body| solid_bodies.connected_solid_body_faces(&body.id).is_some()),
+    )?;
 
     Some(BTreeMap::from([(body.id.clone(), operations.to_vec())]))
 }
@@ -2246,7 +2241,8 @@ pub(super) fn simple_hole_chamfers(
         let Some(bores) = cylindrical_face_witnesses(ir, carriers, &body_faces) else {
             return Ok(BTreeMap::new());
         };
-        let Some(bore_radius) = common_bore_radius(&bores, operations.len()) else {
+        let Some(bore_radius) = common_bore_radius(&bores, operations.len(), linear_tolerance)
+        else {
             return Ok(BTreeMap::new());
         };
         let mut cone_counts =
@@ -2270,39 +2266,30 @@ pub(super) fn simple_hole_chamfers(
                 return Ok(BTreeMap::new());
             }
 
-            let mut matching_bore = None;
-            let mut multiple_bores = false;
-            for (ordinal, bore) in bores.iter().enumerate() {
-                let bore_origin = bore.line_origin;
-                let bore_axis = bore.axis;
-                let dot = axis.dot(bore_axis);
-                if (1.0 - dot.abs()) > angular_tolerance {
-                    continue;
-                }
-                let delta = Vector3::new(
-                    origin.x - bore_origin.x,
-                    origin.y - bore_origin.y,
-                    origin.z - bore_origin.z,
-                );
-                if delta.cross(bore_axis).norm() <= linear_tolerance
-                    && matching_bore.replace(ordinal).is_some()
-                {
-                    multiple_bores = true;
-                }
-            }
-            let Some(bore_ordinal) = matching_bore else {
+            let Some(bore_ordinal) = crate::om::unique_candidate(
+                bores.iter().enumerate().filter_map(|(ordinal, bore)| {
+                    UnitVector3::normalized(*axis)
+                        .zip(UnitVector3::normalized(bore.axis))
+                        .and_then(|(a, b)| parallel::directions(a, b, angular_tolerance.sin()))?;
+                    let delta = Vector3::new(
+                        origin.x - bore.line_origin.x,
+                        origin.y - bore.line_origin.y,
+                        origin.z - bore.line_origin.z,
+                    );
+                    (delta.cross(bore.axis).norm() <= linear_tolerance).then_some(ordinal)
+                }),
+            ) else {
                 return Ok(BTreeMap::new());
             };
-            if multiple_bores {
-                return Ok(BTreeMap::new());
-            }
-            cone_counts[bore_ordinal] += 1;
+            cone_counts[bore_ordinal] = cone_counts[bore_ordinal]
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("simple-hole chamfer cone count overflow"))?;
 
             let mut radii = [None, None];
             let Some(loops) = face_two_loops(face) else {
                 return Ok(BTreeMap::new());
             };
-            let mut radius_count = 0;
+            let mut radius_count = 0_usize;
             for loop_id in loops {
                 for coedge in carriers.loop_coedges(loop_id) {
                     let Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve))) =
@@ -2317,7 +2304,9 @@ pub(super) fn simple_hole_chamfers(
                         return Ok(BTreeMap::new());
                     }
                     radii[radius_count] = Some(radius);
-                    radius_count += 1;
+                    radius_count = radius_count.checked_add(1).ok_or_else(|| {
+                        CodecError::malformed("simple-hole chamfer radius count overflow")
+                    })?;
                 }
             }
             let [Some(mut inner), Some(mut outer)] = radii else {
@@ -2326,7 +2315,7 @@ pub(super) fn simple_hole_chamfers(
             if inner.total_cmp(&outer).is_gt() {
                 std::mem::swap(&mut inner, &mut outer);
             }
-            if inner.to_bits() != bore_radius.to_bits() || outer <= inner {
+            if (inner - bore_radius).abs() > linear_tolerance || outer <= inner {
                 return Ok(BTreeMap::new());
             }
 
@@ -2334,7 +2323,7 @@ pub(super) fn simple_hole_chamfers(
             included_angles.push(half_angle * 2.0);
         }
         if cone_counts.iter().any(|count| *count != 2)
-            || outer_radii.len() != bores.len() * 2
+            || bores.len().checked_mul(2) != Some(outer_radii.len())
             || included_angles.len() != outer_radii.len()
         {
             return Ok(BTreeMap::new());
@@ -2380,13 +2369,11 @@ pub(super) fn unique_simple_hole_template(
     crate::native::features::holes::SimpleHoleEndTreatment,
     crate::native::features::holes::SimpleHoleEndTreatment,
 )> {
-    let mut candidates = payload_strings
-        .iter()
-        .copied()
-        .filter(|value| value.starts_with("Hole_"));
-    let candidate = candidates.next()?;
-    if candidates.next().is_some() {
-        return None;
-    }
+    let candidate = crate::om::unique_candidate(
+        payload_strings
+            .iter()
+            .copied()
+            .filter(|value| value.starts_with("Hole_")),
+    )?;
     crate::native::features::holes::parse_simple_hole_template(candidate)
 }

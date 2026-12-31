@@ -109,7 +109,7 @@ fn the_image_of_a_parameter_line_meets_the_line_parameter_at_its_knots_and_piece
 
 #[test]
 fn a_reversed_torus_form_reads_the_stated_parameters_of_its_points() {
-    use cadmpeg_ir::eval::decode::surface_point_solved;
+    use cadmpeg_ir::eval::decode::surface_point;
     use cadmpeg_ir::geometry::analytic::{CircleCurve, TorusSurface};
     use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 
@@ -133,7 +133,7 @@ fn a_reversed_torus_form_reads_the_stated_parameters_of_its_points() {
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default())
         .expect("an evaluation context");
     for (u, v) in [(0.0, 0.0), (0.7, 1.9), (-2.5, 2.8), (3.0, -0.4)] {
-        let point = surface_point_solved(&ctx, &reversed, u, v)
+        let point = surface_point(&ctx, &reversed, u, v)
             .expect("a point on the torus")
             .get();
         let height = point.vector_from(form.origin).dot(form.z);
@@ -187,8 +187,9 @@ fn a_cap_reaches_the_pole_that_the_sense_of_its_face_states() {
             (Sense::Reversed, 1, -FRAC_PI_2),
             (Sense::Reversed, -1, FRAC_PI_2),
         ] {
-            let (_, reach) =
+            let (_, reach, band_assumed) =
                 face_sides(&form, sense, &[parallel_loop(turn, 0.3)]).expect("one cap");
+            assert!(!band_assumed);
             assert_eq!(
                 reach,
                 [vec![], vec![pole]],
@@ -203,7 +204,9 @@ fn two_loops_of_a_torus_at_one_height_bound_the_whole_tube() {
     let form = circular_form(20.0, 5.0);
     for rise in [0.0, 1e-12, -1e-12] {
         let loops = [parallel_loop(1, 0.5), parallel_loop(-1, 0.5 + rise)];
-        let (shifts, _) = face_sides(&form, Sense::Forward, &loops).expect("one band");
+        let (shifts, _, band_assumed) =
+            face_sides(&form, Sense::Forward, &loops).expect("one band");
+        assert!(!band_assumed);
         assert_eq!(
             shifts,
             [Point2::new(0.0, 0.0), Point2::new(0.0, TAU)],
@@ -217,13 +220,26 @@ fn a_band_on_a_torus_lies_between_its_loops_for_either_parameter_frame() {
     for offset in [20.0, -20.0] {
         let form = circular_form(offset, 5.0);
         let loops = [parallel_loop(1, 0.5), parallel_loop(-1, 1.5)];
-        let (shifts, _) = face_sides(&form, Sense::Forward, &loops).expect("one band");
+        let (shifts, _, band_assumed) =
+            face_sides(&form, Sense::Forward, &loops).expect("one band");
+        assert!(!band_assumed);
         assert_eq!(shifts, [Point2::new(0.0, 0.0); 2], "offset {offset}");
-        let (shifts, _) = face_sides(&form, Sense::Reversed, &loops).expect("one band");
+        let (shifts, _, band_assumed) =
+            face_sides(&form, Sense::Reversed, &loops).expect("one band");
+        assert!(!band_assumed);
         assert_eq!(
             shifts,
             [Point2::new(0.0, TAU), Point2::new(0.0, 0.0)],
             "offset {offset}"
         );
     }
+}
+
+#[test]
+fn undecided_torus_ring_band_keeps_stated_band_and_flags_assumption() {
+    let form = circular_form(20.0, 5.0);
+    let loops = [parallel_loop(1, f64::NAN), parallel_loop(-1, 0.5)];
+    let (shifts, _, band_assumed) = face_sides(&form, Sense::Forward, &loops).expect("kept band");
+    assert_eq!(shifts, [Point2::new(0.0, 0.0); 2]);
+    assert!(band_assumed);
 }

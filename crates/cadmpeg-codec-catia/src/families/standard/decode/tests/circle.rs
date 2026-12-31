@@ -16,8 +16,8 @@ use cadmpeg_ir::ids::PointId;
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::Point;
-use cadmpeg_ir::units::FinitePoint3;
 
 #[test]
 fn standard_circle_without_an_admissible_plane_normal_retains_unknown_carrier() {
@@ -34,7 +34,7 @@ fn standard_circle_without_an_admissible_plane_normal_retains_unknown_carrier() 
         .map(|(index, position)| {
             Point::new(
                 PointId::mint(format!("catia:test:point#point-{index}")).expect("identity grammar"),
-                cadmpeg_ir::units::FinitePoint3::new(position)
+                cadmpeg_ir::scalar::FinitePoint3::new(position)
                     .expect("a finite position is a point"),
                 None,
             )

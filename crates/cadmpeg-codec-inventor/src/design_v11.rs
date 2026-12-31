@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The v11 history of an Inventor part.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{Construction, ConstructionInput};
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::evaluation::{CurrentState, Evaluation, EvaluationStatus};
+#[cfg(test)]
+use cadmpeg_ir::design::evaluation::Evaluation;
+use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
@@ -107,6 +109,36 @@ pub(crate) fn project(
     )
 }
 
+pub(in crate::design_v11) struct FinishIndex<'a> {
+    pub(in crate::design_v11) sources: HashMap<String, Option<&'a crate::feature::PmDcFeature>>,
+    pub(in crate::design_v11) features_by_key:
+        HashMap<(&'a str, u32), Option<&'a crate::feature::PmDcFeature>>,
+    pub(in crate::design_v11) patterns:
+        HashMap<String, Option<&'a crate::feature::PmDcPatternFeature>>,
+    pub(in crate::design_v11) properties:
+        HashMap<(&'a str, u32), Option<&'a crate::feature::PmDcFeatureProperty>>,
+    pub(in crate::design_v11) parameters: crate::design::ParameterIndex<'a>,
+    pub(in crate::design_v11) sketches: operations::selections::SketchData<'a>,
+}
+
+impl<'a> FinishIndex<'a> {
+    pub(in crate::design_v11) fn new(
+        features: &'a crate::feature::FeatureInventory,
+        parameters: &'a [crate::design::PmDcParameter],
+        read_parameters: &'a [crate::design::ReadParameter],
+        sketches: operations::selections::SketchData<'a>,
+    ) -> Self {
+        Self {
+            sources: crate::record_identity::records_by_id(&features.features),
+            features_by_key: crate::record_identity::record_index(&features.features),
+            patterns: crate::record_identity::records_by_id(&features.pattern_features),
+            properties: crate::record_identity::record_index(&features.properties),
+            parameters: crate::design::ParameterIndex::new(parameters, read_parameters),
+            sketches,
+        }
+    }
+}
+
 fn finish(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -119,44 +151,24 @@ fn finish(
     >,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
-    sheet_metal::project(ctx, ir, features, parameters, reads.parameters, losses)?;
-    operations::project(
-        ctx,
-        ir,
-        operations::Records {
-            features: &features.features,
-            patterns: &features.pattern_features,
-            properties: &features.properties,
-        },
-        parameters,
-        reads,
-        losses,
-    )?;
-    loft::project(
-        ctx,
-        ir,
-        features,
-        parameters,
-        reads,
-        selection_reads,
-        losses,
-    )?;
-    sweep::project(
-        ctx,
-        ir,
-        features,
-        parameters,
-        reads,
-        selection_reads,
-        losses,
-    )?;
-    sheet_metal::attachments::project(ir, features)?;
-    losses.extend(sheet_metal::feature_reliefs(
-        ir,
+    let arrangements = cadmpeg_ir::design::regions::Arrangements::default();
+    let curves = reads.sketches.curve_entities();
+    let index = FinishIndex::new(
         features,
         parameters,
         reads.parameters,
-    ));
+        operations::selections::SketchData {
+            sketches: &reads.sketches.sketches,
+            entities: curves.as_ref(),
+            arrangements: Some(&arrangements),
+        },
+    );
+    sheet_metal::project(ctx, ir, features, parameters, &index, losses)?;
+    operations::project(ctx, ir, &features.properties, reads.nodes, &index, losses)?;
+    loft::project(ctx, ir, features, &index, selection_reads, losses)?;
+    sweep::project(ctx, ir, &index, selection_reads, losses)?;
+    sheet_metal::attachments::project(ir, features, &index)?;
+    losses.extend(sheet_metal::feature_reliefs(ir, features, &index));
     place_current_bodies(ir);
     Ok(())
 }
@@ -178,6 +190,7 @@ fn members_before_rollback<'a>(
         .ok_or_else(|| CodecError::malformed("Inventor v11 rollback names no member"))
 }
 
+#[cfg(test)]
 pub(crate) fn validate_states(
     ir: &CadIr,
     limits: &cadmpeg_core::decode::ResourceLimits,

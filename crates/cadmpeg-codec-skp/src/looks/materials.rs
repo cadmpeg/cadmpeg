@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Material, texture, PBR channel, and per-face UV mapping emission.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ResourceDimension};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, BumpMap, TextureAssetId, TextureMap2d, TextureRef};
-use cadmpeg_ir::assets::{image_media_type, Asset, AssetContent, AssetData, AssetId};
+use cadmpeg_ir::assets::{
+    image_media_type, image_media_type_from_bytes, Asset, AssetContent, AssetData, AssetId,
+};
 use cadmpeg_ir::ids::AppearanceId;
 use cadmpeg_ir::native::NativeRecord;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
@@ -17,7 +21,6 @@ use serde_json::{Map, Value};
 
 use crate::ids;
 use crate::model::{Material, PbrProperties, Rgba, Texture, UvMapping, MM_PER_INCH};
-use crate::thumbnail::sniff_image_mime;
 
 use super::{bump, push_native, LooksTallies, IDENTITY_EPS};
 
@@ -459,7 +462,7 @@ impl<'a> MaterialEmitter<'a, '_> {
         let media_type = explicit_mime
             .filter(|s| !s.is_empty())
             .or_else(|| base_name.and_then(image_media_type))
-            .or_else(|| sniff_image_mime(bytes));
+            .or_else(|| image_media_type_from_bytes(bytes));
         let id = ids::texture_asset_id(mat_entity_id, asset_slot);
         let asset = if already_charged {
             let Some(data) = AssetData::new(bytes.to_vec()) else {

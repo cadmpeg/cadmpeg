@@ -91,6 +91,12 @@ impl CodecError {
         Self::Malformed(message.to_string())
     }
 
+    /// Whether the run failed and not the bytes: an I/O failure or a resource
+    /// refusal. A reader that contains the errors of one part passes it on.
+    pub const fn is_fatal(&self) -> bool {
+        matches!(self, Self::Io(_) | Self::ResourceLimit(_))
+    }
+
     /// Builds a truncation error at a qualified source location.
     pub const fn truncated(location: SourceLocation, operation: &'static str) -> Self {
         Self::Truncated {
@@ -100,16 +106,16 @@ impl CodecError {
     }
 }
 
-/// The value that `read` gives. `None` where the source is damaged. A resource
-/// limit is no damage and stays an error.
+/// The value that `read` gives. `None` where the source is damaged. An error
+/// that [stops the decode](CodecError::is_fatal) is no damage and stays one.
 ///
 /// # Errors
 ///
-/// Returns the [`CodecError::ResourceLimit`] of `read`.
+/// Returns a fatal error of `read`.
 pub fn readable<T>(read: Result<T, CodecError>) -> Result<Option<T>, CodecError> {
     match read {
         Ok(value) => Ok(Some(value)),
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+        Err(error) if error.is_fatal() => Err(error),
         Err(_) => Ok(None),
     }
 }
@@ -132,5 +138,19 @@ impl From<crate::text::NamedEntryError> for CodecError {
 impl From<DuplicateDialectLayer> for CodecError {
     fn from(DuplicateDialectLayer(layer): DuplicateDialectLayer) -> Self {
         Self::malformed(format_args!("duplicate dialect layer key: {layer:?}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{readable, CodecError};
+
+    #[test]
+    fn damage_reads_as_nothing_and_a_failed_read_stays_an_error() {
+        assert_eq!(readable(Ok(7)).unwrap(), Some(7));
+        let damaged = readable::<u32>(Err(CodecError::malformed("a wrong length")));
+        assert_eq!(damaged.unwrap(), None);
+        let failed = readable::<u32>(Err(CodecError::Io(std::io::Error::other("no device"))));
+        assert!(matches!(failed, Err(CodecError::Io(_))));
     }
 }

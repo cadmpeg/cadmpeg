@@ -4,6 +4,8 @@
 //! block, and the pick points of its one edge record
 //! (`docs/formats/sldprt.md` §2, sheet metal).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::sheet_classes::BEND_CLASS;
 use crate::sheet_classes::EDGE_FLANGE_CLASS;
 use std::collections::HashMap;
@@ -15,16 +17,19 @@ use super::component_paths::is_profile_feature_object;
 use super::lane_objects::{before, from_object};
 use super::selections::component_vector_markers;
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
-use crate::sole::unanimous;
+use crate::sole::{sole, unanimous};
 
 const EDGE_DATA_CLASS: &str = "moMultiEdgeFlangeDataPerEdge_c";
 const EDGE_GEOMETRY_CLASS: &str = "moLinearEdgeGeom_c";
 
-const BLOCK_CONSTANT: f64 = 0.5;
+const RELIEF_RATIO_FLOOR: f64 = 0.01;
+const RELIEF_RATIO_CEILING: f64 = 10.0;
+const BLOCK_ANGLE_FLOOR: f64 = 1e-3;
+const BLOCK_LENGTH_FLOOR: f64 = 1e-6;
 const BLOCK_LENGTH_CEILING: f64 = 0.1;
 const F64_BYTES: usize = 8;
 const BLOCK_ANGLE_AT: usize = 0;
-const BLOCK_CONSTANT_AT: usize = F64_BYTES;
+const RELIEF_RATIO_AT: usize = F64_BYTES;
 const BLOCK_LENGTH_AT: usize = 2 * F64_BYTES;
 const BLOCK_RADIUS_AT: usize = 3 * F64_BYTES;
 const BLOCK_WORDS_AT: usize = 4 * F64_BYTES;
@@ -33,6 +38,10 @@ const POSITION_WORD: usize = 2;
 const DATUM_WORD: usize = 8;
 const POSITION_INSIDE: u32 = 1;
 const POSITION_OUTSIDE: u32 = 2;
+const POSITION_AT_EDGE: u32 = 3;
+const POSITION_OUTER_SHARP: u32 = 6;
+/// The words of the bend block between its position word and its datum word that are zero.
+const ZERO_WORDS: std::ops::Range<usize> = 4..8;
 const DATUM_OUTER: u32 = 1;
 const DATUM_INNER: u32 = 0;
 
@@ -45,6 +54,9 @@ const POINT_LIMIT: f64 = 1000.0;
 pub(crate) enum Position {
     MaterialInside,
     MaterialOutside,
+    AtEdge,
+    /// The outer faces of the sheet and the flange meet at the picked edge, at each angle.
+    OuterSharp,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,8 +65,10 @@ pub(crate) enum Datum {
     InnerSharp,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Form {
+    /// The angle in radians through which the flange turns from the sheet.
+    pub(crate) turn: f64,
     pub(crate) position: Option<Position>,
     pub(crate) datum: Option<Datum>,
 }
@@ -140,7 +154,7 @@ fn agreed(
         .cloned()
         .collect::<Vec<_>>();
     let children_disagree = unanimous(readings.iter().map(|reading| &reading.bends)).is_none();
-    let bend = (!children_disagree && bends.len() == 1).then(|| bends[0].clone());
+    let bend = sole(&bends).filter(|_| !children_disagree).cloned();
     Reading {
         bend,
         bends,
@@ -177,22 +191,18 @@ fn lane_reading(
         }
     }
     let window = lane.native_payload.get(begin..end)?;
-    let bend = match bends.as_slice() {
-        [only] => Some(only.clone()),
-        _ => None,
-    };
+    let bend = sole(&bends).cloned();
     Some(Reading {
         bend,
         bends,
         children_disagree: false,
-        outline: match outlines.as_slice() {
-            [only] => Some(only.clone()),
-            [] => before(lane, begin)
+        outline: match outlines.split_first() {
+            Some((only, rest)) => sole(std::iter::once(only).chain(rest)).cloned(),
+            None => before(lane, begin)
                 .first()
                 .and_then(|source| *by_source.get(source)?)
                 .filter(|feature| is_profile_feature_object(feature))
                 .map(|feature| feature.id.clone()),
-            _ => None,
         },
         form: form(window),
         picks: picks(lane, begin, window),
@@ -200,9 +210,10 @@ fn lane_reading(
 }
 
 /// The form words of the one bend block of `window`: an f64 angle between
-/// zero and π, the f64 constant, two f64 lengths in metres, then u32 words of
-/// which the first is `0` or `1` and the second `0`. The two lengths are equal
-/// where the first word is `1`. Two such blocks state no form.
+/// zero and π, the f64 relief ratio, two f64 lengths in metres, then u32 words
+/// of which the first two are `0` or `1` and the fifth to the eighth are `0`.
+/// The two lengths are equal where the first word is `1`. Two such blocks
+/// state no form.
 fn form(window: &[u8]) -> Option<Form> {
     let mut found = None;
     for at in 0..window.len() {
@@ -217,29 +228,36 @@ fn form(window: &[u8]) -> Option<Form> {
 }
 
 fn form_at(window: &[u8], at: usize) -> Option<Form> {
-    let angle = View::f64_le_at(window, at + BLOCK_ANGLE_AT)?;
-    let constant = View::f64_le_at(window, at + BLOCK_CONSTANT_AT)?;
-    let length = View::f64_le_at(window, at + BLOCK_LENGTH_AT)?;
-    let radius = View::f64_le_at(window, at + BLOCK_RADIUS_AT)?;
-    let word = |index: usize| View::u32_le_at(window, at + BLOCK_WORDS_AT + index * WORD_BYTES);
-    let block = angle > 0.0
-        && angle < PI
-        && constant.to_bits() == BLOCK_CONSTANT.to_bits()
+    let angle = View::f64_le_at(window, at.checked_add(BLOCK_ANGLE_AT)?)?;
+    let ratio = View::f64_le_at(window, at.checked_add(RELIEF_RATIO_AT)?)?;
+    let length = View::f64_le_at(window, at.checked_add(BLOCK_LENGTH_AT)?)?;
+    let radius = View::f64_le_at(window, at.checked_add(BLOCK_RADIUS_AT)?)?;
+    let word = |index: usize| {
+        index
+            .checked_mul(WORD_BYTES)
+            .and_then(|offset| at.checked_add(BLOCK_WORDS_AT)?.checked_add(offset))
+            .and_then(|pos| View::u32_le_at(window, pos))
+    };
+    let block = (BLOCK_ANGLE_FLOOR..PI).contains(&angle)
+        && (RELIEF_RATIO_FLOOR..=RELIEF_RATIO_CEILING).contains(&ratio)
         && [length, radius]
             .iter()
-            .all(|value| *value > 0.0 && *value <= BLOCK_LENGTH_CEILING)
+            .all(|value| (BLOCK_LENGTH_FLOOR..=BLOCK_LENGTH_CEILING).contains(value))
         && match word(0)? {
             0 => true,
             1 => length.to_bits() == radius.to_bits(),
             _ => false,
         }
-        && word(1)? == 0;
+        && word(1)? <= 1
+        && ZERO_WORDS.map(word).all(|word| word == Some(0));
     if !block {
         return None;
     }
     let position = match word(POSITION_WORD)? {
         POSITION_INSIDE => Some(Position::MaterialInside),
         POSITION_OUTSIDE => Some(Position::MaterialOutside),
+        POSITION_AT_EDGE => Some(Position::AtEdge),
+        POSITION_OUTER_SHARP => Some(Position::OuterSharp),
         _ => None,
     };
     let datum = match word(DATUM_WORD)? {
@@ -247,7 +265,11 @@ fn form_at(window: &[u8], at: usize) -> Option<Form> {
         DATUM_INNER => Some(Datum::InnerSharp),
         _ => None,
     };
-    Some(Form { position, datum })
+    Some(Form {
+        turn: PI - angle,
+        position,
+        datum,
+    })
 }
 
 fn picks(lane: &FeatureInputLane, begin: usize, window: &[u8]) -> Option<Picks> {
@@ -270,11 +292,13 @@ fn picks(lane: &FeatureInputLane, begin: usize, window: &[u8]) -> Option<Picks> 
         return None;
     }
     let point = |index: usize| {
-        let at = geometry + POINTS_AT + index * POINT_BYTES;
+        let at = geometry
+            .checked_add(POINTS_AT)?
+            .checked_add(index.checked_mul(POINT_BYTES)?)?;
         let value = [
             View::f64_le_at(window, at)?,
-            View::f64_le_at(window, at + F64_BYTES)?,
-            View::f64_le_at(window, at + 2 * F64_BYTES)?,
+            View::f64_le_at(window, at.checked_add(F64_BYTES)?)?,
+            View::f64_le_at(window, at.checked_add(2 * F64_BYTES)?)?,
         ];
         value
             .iter()

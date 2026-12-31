@@ -19,8 +19,8 @@ use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{BodyId, CurveId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::{FinitePoint3, SumSquaresUnitVector3, UnitVector3};
 use cadmpeg_ir::topology::Sense;
-use cadmpeg_ir::units::{FinitePoint3, SumSquaresUnitVector3, UnitVector3};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::pointer;
@@ -30,7 +30,6 @@ use crate::xt::framing::{
     first_schema_declaration, fixed_record_boundary, fixed_record_frames, read_sequence_at,
     read_xmt, scanned_record_end, skip_sequence_at,
 };
-use crate::xt::grouping::group_pairs;
 use crate::xt::identity::XtIdScope;
 use crate::xt::node_kind::NodeKind;
 use crate::xt::record::FixedLayout;
@@ -426,28 +425,61 @@ impl Node {
 
     /// Decode FACE fields while accumulating every preceding large-index shift.
     pub fn face_fields(&self) -> Option<FaceFields> {
-        (self.kind == NodeKind::Face).then_some(())?;
-        let mut at = 8 + self.shift;
-        let attributes = pointer::read_at(&self.bytes, &mut at)?;
-        let tolerance = FiniteReal::new(View::f64_be_at(&self.bytes, at)?)?;
-        at += 8;
-        let refs = read_sequence_at::<5>(&self.bytes, &mut at)?;
-        let marker = *self.bytes.get(at)?;
+        let mut cursor = self.body_cursor(NodeKind::Face)?;
+        let [attributes] = cursor.targets::<1>()?;
+        let tolerance = cursor.real()?;
+        let refs = cursor.targets::<5>()?;
+        let marker = *cursor.bytes.get(cursor.at)?;
         let sense = if marker == b'-' {
             Sense::Reversed
         } else {
             Sense::Forward
         };
         Some(FaceFields {
-            attributes: XmtTarget::from_wire(attributes),
+            attributes,
             tolerance,
-            next_face: XmtTarget::from_wire(refs[0]),
-            loop_xmt: XmtTarget::from_wire(refs[2]),
-            shell: XmtTarget::from_wire(refs[3]),
-            surface: XmtTarget::from_wire(refs[4]),
+            next_face: refs[0],
+            loop_xmt: refs[2],
+            shell: refs[3],
+            surface: refs[4],
             sense,
             sense_stated: matches!(marker, b'+' | b'-'),
         })
+    }
+}
+
+pub(super) fn body_resolution_plausible(size: f64, linear: f64) -> bool {
+    (1.0..=1.0e6).contains(&size) && linear > 0.0 && linear <= 1.0e-2
+}
+
+struct BodyCursor<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl BodyCursor<'_> {
+    fn targets<const N: usize>(&mut self) -> Option<[Option<XmtTarget>; N]> {
+        read_sequence_at::<N>(self.bytes, &mut self.at).map(|refs| refs.map(XmtTarget::from_wire))
+    }
+
+    fn real(&mut self) -> Option<FiniteReal> {
+        let value = FiniteReal::new(View::f64_be_at(self.bytes, self.at)?)?;
+        self.at += 8;
+        Some(value)
+    }
+}
+
+impl Node {
+    fn body_cursor(&self, kind: NodeKind) -> Option<BodyCursor<'_>> {
+        (self.kind == kind).then_some(BodyCursor {
+            bytes: &self.bytes,
+            at: 8 + self.shift,
+        })
+    }
+
+    fn analytic_payload_shift(&self, kinds: &[NodeKind]) -> Option<usize> {
+        kinds.contains(&self.kind).then_some(())?;
+        self.common_header()?.1.checked_sub(19)
     }
 
     pub(crate) fn fixed_body_resolution(&self, stream: &[u8]) -> Option<(f64, u8)> {
@@ -464,11 +496,12 @@ impl Node {
             at += 1;
             pointer::read_at(bytes, &mut at)?;
             let body_type = *bytes.get(at)?;
-            matches!(body_type, 1 | 2 | 3 | 6).then_some(())?;
+            crate::records::stored_body_kind(body_type)
+                .is_some()
+                .then_some(())?;
             at += 2;
             skip_sequence_at(bytes, &mut at, 7)?;
-            ((1.0..=1.0e6).contains(&size) && linear > 0.0 && linear <= 1.0e-2)
-                .then_some((linear, body_type))
+            body_resolution_plausible(size, linear).then_some((linear, body_type))
         };
         let mut readings = (0..=BODY_LEADING_REFERENCES_MAX).filter_map(read);
         let reading = readings.next()?;
@@ -477,47 +510,41 @@ impl Node {
 
     /// Decode EDGE fields while accumulating every preceding large-index shift.
     pub fn edge_fields(&self) -> Option<EdgeFields> {
-        (self.kind == NodeKind::Edge).then_some(())?;
-        let mut at = 8 + self.shift;
-        let attributes = pointer::read_at(&self.bytes, &mut at)?;
-        let tolerance = FiniteReal::new(View::f64_be_at(&self.bytes, at)?)?;
-        at += 8;
-        let refs = read_sequence_at::<7>(&self.bytes, &mut at)?;
+        let mut cursor = self.body_cursor(NodeKind::Edge)?;
+        let [attributes] = cursor.targets::<1>()?;
+        let tolerance = cursor.real()?;
+        let refs = cursor.targets::<7>()?;
         Some(EdgeFields {
-            attributes: XmtTarget::from_wire(attributes),
+            attributes,
             tolerance,
-            fin: XmtTarget::from_wire(refs[0]),
-            curve: XmtTarget::from_wire(refs[3]),
+            fin: refs[0],
+            curve: refs[3],
         })
     }
 
     /// Decode SHELL references with cumulative large-index shifts.
     pub fn shell_fields(&self) -> Option<ShellFields> {
-        (self.kind == NodeKind::Shell).then_some(())?;
-        let mut at = 8 + self.shift;
-        let refs = read_sequence_at::<8>(&self.bytes, &mut at)?;
+        let refs = self.body_cursor(NodeKind::Shell)?.targets::<8>()?;
         Some(ShellFields {
-            attributes: XmtTarget::from_wire(refs[0]),
-            body: XmtTarget::from_wire(refs[1]),
-            next_shell: XmtTarget::from_wire(refs[2]),
-            first_face: XmtTarget::from_wire(refs[3]),
-            sentinel_0: XmtTarget::from_wire(refs[4]),
-            sentinel_1: XmtTarget::from_wire(refs[5]),
-            region: XmtTarget::from_wire(refs[6]),
-            last_face: XmtTarget::from_wire(refs[7]),
+            attributes: refs[0],
+            body: refs[1],
+            next_shell: refs[2],
+            first_face: refs[3],
+            sentinel_0: refs[4],
+            sentinel_1: refs[5],
+            region: refs[6],
+            last_face: refs[7],
         })
     }
 
     /// Decode LOOP references with cumulative large-index shifts.
     pub fn loop_fields(&self) -> Option<LoopFields> {
-        (self.kind == NodeKind::Loop).then_some(())?;
-        let mut at = 8 + self.shift;
-        let refs = read_sequence_at::<4>(&self.bytes, &mut at)?;
+        let refs = self.body_cursor(NodeKind::Loop)?.targets::<4>()?;
         Some(LoopFields {
-            attributes: XmtTarget::from_wire(refs[0]),
-            fin: XmtTarget::from_wire(refs[1]),
-            face: XmtTarget::from_wire(refs[2]),
-            next_loop: XmtTarget::from_wire(refs[3]),
+            attributes: refs[0],
+            fin: refs[1],
+            face: refs[2],
+            next_loop: refs[3],
         })
     }
 
@@ -587,14 +614,13 @@ impl Node {
 
     /// Decode VERTEX fields with cumulative large-index shifts.
     pub fn vertex_fields(&self) -> Option<VertexFields> {
-        (self.kind == NodeKind::Vertex).then_some(())?;
-        let mut at = 8 + self.shift;
-        let refs = read_sequence_at::<5>(&self.bytes, &mut at)?;
-        let tolerance = FiniteReal::new(View::f64_be_at(&self.bytes, at)?)?;
+        let mut cursor = self.body_cursor(NodeKind::Vertex)?;
+        let refs = cursor.targets::<5>()?;
+        let tolerance = cursor.real()?;
         Some(VertexFields {
-            attributes: XmtTarget::from_wire(refs[0]),
-            fin: XmtTarget::from_wire(refs[1]),
-            point: XmtTarget::from_wire(refs[4]),
+            attributes: refs[0],
+            fin: refs[1],
+            point: refs[4],
             tolerance,
         })
     }
@@ -630,9 +656,13 @@ impl Node {
         if self.kind != NodeKind::OffsetSurface {
             return None;
         }
-        self.reference_targets()
-            .into_iter()
-            .find_map(|(role, target)| (role == ReferenceRole::Surface).then_some(target))
+        let mut found = None;
+        self.visit_reference_targets(|role, target| {
+            if found.is_none() && role == ReferenceRole::Surface {
+                found = Some(target);
+            }
+        });
+        found
     }
 
     pub(crate) fn surface_refusal(&self) -> Option<crate::xt::carrier::SurfaceRefusal> {
@@ -643,16 +673,13 @@ impl Node {
         &self,
     ) -> Option<Result<cadmpeg_ir::geometry::SurfaceGeometry, crate::xt::carrier::SurfaceRefusal>>
     {
-        matches!(
-            self.kind,
-            NodeKind::Plane
-                | NodeKind::Cylinder
-                | NodeKind::Cone
-                | NodeKind::Sphere
-                | NodeKind::Torus
-        )
-        .then_some(())?;
-        let payload_shift = self.common_header()?.1.checked_sub(19)?;
+        let payload_shift = self.analytic_payload_shift(&[
+            NodeKind::Plane,
+            NodeKind::Cylinder,
+            NodeKind::Cone,
+            NodeKind::Sphere,
+            NodeKind::Torus,
+        ])?;
         Some(crate::xt::carrier::decode_surface_record(
             &self.bytes,
             self.kind,
@@ -662,96 +689,97 @@ impl Node {
 
     /// Decode this graph-owned fixed analytic curve carrier.
     pub fn curve_geometry(&self) -> Option<cadmpeg_ir::geometry::CurveGeometry> {
-        matches!(
-            self.kind,
-            NodeKind::Line | NodeKind::Circle | NodeKind::Ellipse
-        )
-        .then_some(())?;
-        let payload_shift = self.common_header()?.1.checked_sub(19)?;
+        let payload_shift =
+            self.analytic_payload_shift(&[NodeKind::Line, NodeKind::Circle, NodeKind::Ellipse])?;
         crate::xt::carrier::decode_curve_record(&self.bytes, self.kind, payload_shift)
     }
 
-    fn reference_targets(&self) -> Vec<(ReferenceRole, u32)> {
-        let references = match self.kind {
-            NodeKind::Shell => self.shell_fields().map_or_else(Vec::new, |fields| {
-                vec![
-                    (ReferenceRole::Body, fields.body),
-                    (ReferenceRole::Region, fields.region),
-                ]
-            }),
-            NodeKind::Face => self.face_fields().map_or_else(Vec::new, |fields| {
-                vec![(ReferenceRole::Surface, fields.surface)]
-            }),
-            NodeKind::Edge => self.edge_fields().map_or_else(Vec::new, |fields| {
-                vec![(ReferenceRole::Curve, fields.curve)]
-            }),
-            NodeKind::Fin => self.fin_fields().map_or_else(Vec::new, |fields| {
-                vec![(ReferenceRole::Curve, fields.curve_xmt)]
-            }),
-            NodeKind::Vertex => self.vertex_fields().map_or_else(Vec::new, |fields| {
-                vec![(ReferenceRole::Point, fields.point)]
-            }),
+    fn visit_reference_targets(&self, mut visit: impl FnMut(ReferenceRole, u32)) {
+        let mut emit = |role: ReferenceRole, target: Option<XmtTarget>| {
+            if let Some(target) = target {
+                visit(role, u32::from(target));
+            }
+        };
+        match self.kind {
+            NodeKind::Shell => {
+                if let Some(fields) = self.shell_fields() {
+                    emit(ReferenceRole::Body, fields.body);
+                    emit(ReferenceRole::Region, fields.region);
+                }
+            }
+            NodeKind::Face => {
+                if let Some(fields) = self.face_fields() {
+                    emit(ReferenceRole::Surface, fields.surface);
+                }
+            }
+            NodeKind::Edge => {
+                if let Some(fields) = self.edge_fields() {
+                    emit(ReferenceRole::Curve, fields.curve);
+                }
+            }
+            NodeKind::Fin => {
+                if let Some(fields) = self.fin_fields() {
+                    emit(ReferenceRole::Curve, fields.curve_xmt);
+                }
+            }
+            NodeKind::Vertex => {
+                if let Some(fields) = self.vertex_fields() {
+                    emit(ReferenceRole::Point, fields.point);
+                }
+            }
             NodeKind::BlendSurface => {
                 let Some((_, mut at)) = self.common_header() else {
-                    return Vec::new();
+                    return;
                 };
                 if self.bytes.get(at) != Some(&b'R') {
-                    return Vec::new();
+                    return;
                 }
                 at += 1;
-                read_sequence_at::<3>(&self.bytes, &mut at).map_or_else(Vec::new, |references| {
-                    vec![
-                        (ReferenceRole::Surface, XmtTarget::from_wire(references[0])),
-                        (ReferenceRole::Surface, XmtTarget::from_wire(references[1])),
-                        (ReferenceRole::Curve, XmtTarget::from_wire(references[2])),
-                    ]
-                })
+                if let Some(references) = read_sequence_at::<3>(&self.bytes, &mut at) {
+                    emit(ReferenceRole::Surface, XmtTarget::from_wire(references[0]));
+                    emit(ReferenceRole::Surface, XmtTarget::from_wire(references[1]));
+                    emit(ReferenceRole::Curve, XmtTarget::from_wire(references[2]));
+                }
             }
             NodeKind::OffsetSurface => {
                 let Some((_, mut at)) = self.common_header() else {
-                    return Vec::new();
+                    return;
                 };
                 if !matches!(self.bytes.get(at), Some(b'V' | b'I' | b'U'))
                     || !matches!(self.bytes.get(at + 1), Some(0 | 1))
                 {
-                    return Vec::new();
+                    return;
                 }
                 at += 2;
-                pointer::read_at(&self.bytes, &mut at).map_or_else(Vec::new, |reference| {
-                    vec![(ReferenceRole::Surface, XmtTarget::from_wire(reference))]
-                })
+                if let Some(reference) = pointer::read_at(&self.bytes, &mut at) {
+                    emit(ReferenceRole::Surface, XmtTarget::from_wire(reference));
+                }
             }
             NodeKind::TrimmedCurve => {
                 let Some((_, mut at)) = self.common_header() else {
-                    return Vec::new();
+                    return;
                 };
-                pointer::read_at(&self.bytes, &mut at).map_or_else(Vec::new, |reference| {
-                    vec![(ReferenceRole::Curve, XmtTarget::from_wire(reference))]
-                })
+                if let Some(reference) = pointer::read_at(&self.bytes, &mut at) {
+                    emit(ReferenceRole::Curve, XmtTarget::from_wire(reference));
+                }
             }
             NodeKind::SpCurve => {
                 let Some((_, mut at)) = self.common_header() else {
-                    return Vec::new();
+                    return;
                 };
-                read_sequence_at::<3>(&self.bytes, &mut at).map_or_else(Vec::new, |references| {
-                    vec![
-                        (ReferenceRole::Surface, XmtTarget::from_wire(references[0])),
-                        (ReferenceRole::Curve, XmtTarget::from_wire(references[1])),
-                        (ReferenceRole::Curve, XmtTarget::from_wire(references[2])),
-                    ]
-                })
+                if let Some(references) = read_sequence_at::<3>(&self.bytes, &mut at) {
+                    emit(ReferenceRole::Surface, XmtTarget::from_wire(references[0]));
+                    emit(ReferenceRole::Pcurve, XmtTarget::from_wire(references[1]));
+                    emit(ReferenceRole::Curve, XmtTarget::from_wire(references[2]));
+                }
             }
-            _ => Vec::new(),
-        };
-        references
-            .into_iter()
-            .filter_map(|(role, reference)| Some((role, u32::from(reference?))))
-            .collect()
+            _ => {}
+        }
     }
 }
 
 #[derive(Debug, Clone, Copy)]
-enum DecodedFin {
+pub(crate) enum DecodedFin {
     Edge(FinFields),
     VertexLoop(VertexLoopFinFields),
 }
@@ -787,8 +815,21 @@ enum ReferenceRole {
     Body,
     Point,
     Curve,
+    /// A 2D parameter-space curve slot (`SP_CURVE`'s `b_curve` reference).
+    /// Resolves against curve nodes during full-domain admission while staying
+    /// distinct from 3D curve references.
+    Pcurve,
     Region,
     Surface,
+}
+
+impl ReferenceRole {
+    fn lookup_key(self) -> Self {
+        match self {
+            Self::Pcurve => Self::Curve,
+            other => other,
+        }
+    }
 }
 
 /// A type-133 parameter restriction over a basis curve.
@@ -814,37 +855,28 @@ pub struct SurfaceCurve {
 }
 
 /// Admitted serialized offset-surface status discriminator.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    cadmpeg_derive::WireCode,
+)]
 #[serde(try_from = "char", into = "char")]
+#[wire(repr = char, error = "invalid offset-surface discriminator")]
 pub enum OffsetSurfaceDiscriminator {
     /// Standard serialized status.
+    #[wire(code = 'V')]
     V,
     /// Standard serialized status.
+    #[wire(code = 'I')]
     I,
     /// Standard serialized status.
+    #[wire(code = 'U')]
     U,
-}
-
-impl From<OffsetSurfaceDiscriminator> for char {
-    fn from(value: OffsetSurfaceDiscriminator) -> Self {
-        match value {
-            OffsetSurfaceDiscriminator::V => 'V',
-            OffsetSurfaceDiscriminator::I => 'I',
-            OffsetSurfaceDiscriminator::U => 'U',
-        }
-    }
-}
-
-impl TryFrom<char> for OffsetSurfaceDiscriminator {
-    type Error = &'static str;
-    fn try_from(value: char) -> Result<Self, Self::Error> {
-        match value {
-            'V' => Ok(Self::V),
-            'I' => Ok(Self::I),
-            'U' => Ok(Self::U),
-            _ => Err("invalid offset-surface discriminator"),
-        }
-    }
 }
 
 /// A type-60 offset surface referencing its support carrier.
@@ -930,6 +962,10 @@ pub fn composite_curves(stream: &[u8], layout: &dyn FixedLayout) -> Vec<Composit
     Graph::parse(stream, layout).composite_curves()
 }
 
+fn valid_intersection_references(references: [u32; 6]) -> bool {
+    references.iter().all(|reference| *reference != 0) && (references[0] > 1 || references[1] > 1)
+}
+
 impl Graph {
     /// Decode validated type-38 surface-intersection construction records.
     pub fn composite_curves(&self) -> Vec<CompositeCurve> {
@@ -950,20 +986,14 @@ impl Graph {
                 1
             };
             let references = [surface0, surface1, chart, start, end, intersection_data];
-            let chart_with_optional_terms =
-                references[2] > 1 && references[3..=4].iter().all(|reference| *reference >= 1);
-            let null_witness = references[2..=4].iter().all(|reference| *reference == 1);
-            (references.iter().all(|reference| *reference != 0)
-                && (chart_with_optional_terms || null_witness)
-                && (references[0] > 1 || references[1] > 1))
-                .then_some(CompositeCurve {
-                    xmt: node.xmt(),
-                    header_references: header.map(XmtTarget::from_wire),
-                    sense,
-                    references: references.map(XmtTarget::from_wire),
-                    pos: node.pos(),
-                    end: node.end(),
-                })
+            valid_intersection_references(references).then_some(CompositeCurve {
+                xmt: node.xmt(),
+                header_references: header.map(XmtTarget::from_wire),
+                sense,
+                references: references.map(XmtTarget::from_wire),
+                pos: node.pos(),
+                end: node.end(),
+            })
         }))
         .collect::<Vec<_>>()
     }
@@ -1010,19 +1040,14 @@ fn declared_composite_curve_at(
     };
     at += 1;
     let references = read_sequence_at::<6>(stream, &mut at)?;
-    let complete_witness = references[2..=4].iter().all(|reference| *reference > 1);
-    let null_witness = references[2..=4].iter().all(|reference| *reference == 1);
-    (references.iter().all(|reference| *reference != 0)
-        && (complete_witness || null_witness)
-        && (references[0] > 1 || references[1] > 1))
-        .then_some(CompositeCurve {
-            xmt,
-            header_references: header_references.map(XmtTarget::from_wire),
-            sense,
-            references: references.map(XmtTarget::from_wire),
-            pos,
-            end: at,
-        })
+    valid_intersection_references(references).then_some(CompositeCurve {
+        xmt,
+        header_references: header_references.map(XmtTarget::from_wire),
+        sense,
+        references: references.map(XmtTarget::from_wire),
+        pos,
+        end: at,
+    })
 }
 
 /// Decode validated type-56 rolling-ball blend surfaces.
@@ -1102,9 +1127,7 @@ impl Graph {
 }
 
 /// Whether `value` is the null real of the format.
-fn is_null_real(value: f64) -> bool {
-    value.to_bits() == crate::xt::driver::MISSING_TOLERANCE.to_bits()
-}
+use crate::records::fields::is_null_real;
 
 /// The profile bounds that a `SPUN_SURF` states with `start_param` and
 /// `end_param`: none where one is null or not finite, or where both are the
@@ -1306,13 +1329,12 @@ impl Graph {
             cadmpeg_core::decode::insert_unique(&mut candidates, (role, node.xmt()), node);
         }
         let mut required = BTreeSet::new();
-        for target in self
-            .nodes
-            .values()
-            .flat_map(Node::reference_targets)
-            .filter(|(_, xmt)| *xmt > 1)
-        {
-            required.insert(target);
+        for node in self.nodes.values() {
+            node.visit_reference_targets(|role, xmt| {
+                if xmt > 1 {
+                    required.insert((role.lookup_key(), xmt));
+                }
+            });
         }
         let mut changed = false;
         while let Some(target) = required.pop_first() {
@@ -1323,13 +1345,11 @@ impl Graph {
             if self.nodes.contains_key(&key) {
                 continue;
             }
-            for target in candidate
-                .reference_targets()
-                .into_iter()
-                .filter(|(_, xmt)| *xmt > 1)
-            {
-                required.insert(target);
-            }
+            candidate.visit_reference_targets(|role, xmt| {
+                if xmt > 1 {
+                    required.insert((role.lookup_key(), xmt));
+                }
+            });
 
             let bytes = candidate.bytes.clone();
             self.by_pos.insert(candidate.pos(), key);
@@ -1714,22 +1734,19 @@ impl Graph {
         selected
     }
 
+    pub(crate) fn decoded_fin_of(&self, xmt: u32) -> Option<DecodedFin> {
+        self.fin_cache.get(&xmt).copied()
+    }
+
     pub(crate) fn fin_fields_of(&self, xmt: u32) -> Option<FinFields> {
-        match self.fin_cache.get(&xmt)? {
-            DecodedFin::Edge(fields) => Some(*fields),
+        match self.decoded_fin_of(xmt)? {
+            DecodedFin::Edge(fields) => Some(fields),
             DecodedFin::VertexLoop(_) => None,
         }
     }
 
     pub(crate) fn opening_fin_fields(&self, fin: &FinFields) -> Option<FinFields> {
         self.fin_fields_of(u32::from(fin.opening_fin()?))
-    }
-
-    pub(crate) fn vertex_loop_fin_fields_of(&self, xmt: u32) -> Option<VertexLoopFinFields> {
-        match self.fin_cache.get(&xmt)? {
-            DecodedFin::VertexLoop(fields) => Some(*fields),
-            DecodedFin::Edge(_) => None,
-        }
     }
 
     fn fin_target_fields(&self, target: Option<XmtTarget>) -> Option<FinFields> {
@@ -1792,70 +1809,49 @@ impl Graph {
         matches.next().is_none().then_some(xmt)
     }
 
-    /// The curves that the edges, the fins and the blend spines name.
-    pub(crate) fn carried_curve_xmts(&self) -> BTreeSet<u32> {
+    fn curve_targets(&self, kinds: &[NodeKind]) -> BTreeSet<u32> {
         let mut references = BTreeSet::new();
-        for reference in self
-            .of_kind(NodeKind::Edge)
-            .filter_map(Node::edge_fields)
-            .filter_map(|fields| fields.curve.map(u32::from))
-            .filter(|reference| *reference > 1)
-        {
-            references.insert(reference);
-        }
-        for fields in self.fin_cache.values().filter_map(|decoded| match decoded {
-            DecodedFin::Edge(fields) => Some(fields),
-            DecodedFin::VertexLoop(_) => None,
-        }) {
-            if let Some(reference) = fields
-                .curve_xmt
-                .map(u32::from)
-                .filter(|reference| *reference > 1)
-            {
-                references.insert(reference);
-            }
-        }
-        for node in self.of_kind(NodeKind::BlendSurface) {
-            let Some((_, mut at)) = node.common_header() else {
-                continue;
-            };
-            if node.bytes.get(at) != Some(&b'R') {
+        for &kind in kinds {
+            if kind == NodeKind::Fin {
+                for decoded in self.fin_cache.values() {
+                    if let DecodedFin::Edge(fields) = decoded {
+                        if let Some(reference) = fields
+                            .curve_xmt
+                            .map(u32::from)
+                            .filter(|reference| *reference > 1)
+                        {
+                            references.insert(reference);
+                        }
+                    }
+                }
                 continue;
             }
-            at += 1;
-            if let Some(spine) = read_sequence_at::<3>(&node.bytes, &mut at)
-                .and_then(|items| items.get(2).copied())
-                .filter(|reference| *reference > 1)
-            {
-                references.insert(spine);
+            for node in self.of_kind(kind) {
+                node.visit_reference_targets(|role, target| {
+                    if role == ReferenceRole::Curve && target > 1 {
+                        references.insert(target);
+                    }
+                });
             }
         }
         references
     }
 
+    /// The curves that the edges, the fins and the blend spines name.
+    pub(crate) fn carried_curve_xmts(&self) -> BTreeSet<u32> {
+        self.curve_targets(&[NodeKind::Edge, NodeKind::Fin, NodeKind::BlendSurface])
+    }
+
     /// The curves of [`Self::carried_curve_xmts`] and the bases of the trimmed
     /// curves and the surface curves.
     pub(crate) fn referenced_curve_xmts(&self) -> BTreeSet<u32> {
-        let mut references = self.carried_curve_xmts();
-        for node in self.of_kind(NodeKind::TrimmedCurve) {
-            if let Some(reference) = node
-                .compact_tail_references::<1>()
-                .and_then(|items| items.first().copied())
-                .filter(|reference| *reference > 1)
-            {
-                references.insert(reference);
-            }
-        }
-        for node in self.of_kind(NodeKind::SpCurve) {
-            if let Some(reference) = node
-                .compact_tail_references::<3>()
-                .and_then(|items| items.get(2).copied())
-                .filter(|reference| *reference > 1)
-            {
-                references.insert(reference);
-            }
-        }
-        references
+        self.curve_targets(&[
+            NodeKind::Edge,
+            NodeKind::Fin,
+            NodeKind::BlendSurface,
+            NodeKind::TrimmedCurve,
+            NodeKind::SpCurve,
+        ])
     }
 
     pub(crate) fn unique_curve_edge_witness(&self, curve_xmt: u32) -> Option<CurveEdgeWitness> {
@@ -1880,12 +1876,12 @@ impl Graph {
     /// Return SHELL nodes whose ownership fields define a body shape.
     pub fn body_shape_shells(&self) -> impl Iterator<Item = &Node> + '_ {
         self.of_kind(NodeKind::Shell)
-            .filter(|shell| self.is_body_shape_shell(shell))
+            .filter(|shell| self.classify_shell(shell) == Ok(ShellRole::BodyShape))
     }
 
     pub(crate) fn projected_shells(&self) -> Vec<&Node> {
         self.of_kind(NodeKind::Shell)
-            .filter(|shell| self.is_body_shape_shell(shell) || self.is_region_owned_shell(shell))
+            .filter(|shell| self.classify_shell(shell).is_ok())
             .collect()
     }
 
@@ -1920,17 +1916,26 @@ impl Graph {
             .collect()
     }
 
-    fn is_region_owned_shell(&self, shell: &Node) -> bool {
+    fn classify_shell(&self, shell: &Node) -> Result<ShellRole, ShellDefect> {
         let Some(fields) = shell.shell_fields() else {
-            return false;
+            return Err(ShellDefect::Fields);
         };
-        fields.sentinel_0.is_none()
-            && fields.sentinel_1.is_none()
-            && fields.body.is_none()
-            && fields
-                .region
-                .is_some_and(|region| self.region_body(u32::from(region)).is_some())
-            && self.shell_face_count(shell).is_some()
+        if fields.sentinel_0.is_some() || fields.sentinel_1.is_some() {
+            return Err(ShellDefect::WireMembers);
+        }
+        let Some(region) = fields.region.filter(|target| u32::from(*target) != 0) else {
+            return Err(ShellDefect::Region);
+        };
+        let role = match fields.body {
+            Some(body) if u32::from(body) != 0 => ShellRole::BodyShape,
+            None if self.region_body(u32::from(region)).is_some() => ShellRole::RegionOwned,
+            _ => return Err(ShellDefect::Body),
+        };
+        if self.shell_face_count(shell).is_some() {
+            Ok(role)
+        } else {
+            Err(ShellDefect::FaceChain)
+        }
     }
 
     pub(crate) fn stated_face_count(&self) -> usize {
@@ -1959,13 +1964,15 @@ impl Graph {
         let mut first = None;
         let mut others = 0;
         for shell in self.of_kind(NodeKind::Shell) {
-            if self.is_body_shape_shell(shell) || self.is_region_owned_shell(shell) {
-                return None;
-            }
-            if first.is_none() {
-                first = Some((shell.xmt(), self.shell_defect(shell)));
-            } else {
-                others += 1;
+            match self.classify_shell(shell) {
+                Ok(_) => return None,
+                Err(defect) => {
+                    if first.is_none() {
+                        first = Some((shell.xmt(), defect));
+                    } else {
+                        others += 1;
+                    }
+                }
             }
         }
         Some(match first {
@@ -1976,21 +1983,6 @@ impl Graph {
             },
             None => ShellRefusal::Absent,
         })
-    }
-
-    fn shell_defect(&self, shell: &Node) -> ShellDefect {
-        let Some(fields) = shell.shell_fields() else {
-            return ShellDefect::Fields;
-        };
-        if fields.sentinel_0.is_some() || fields.sentinel_1.is_some() {
-            ShellDefect::WireMembers
-        } else if fields.region.is_none_or(|target| u32::from(target) == 0) {
-            ShellDefect::Region
-        } else if self.shell_owner_body(shell).is_none_or(|body| body == 0) {
-            ShellDefect::Body
-        } else {
-            ShellDefect::FaceChain
-        }
     }
 
     /// Return whether every body-shape face has a non-empty valid loop chain
@@ -2056,26 +2048,7 @@ impl Graph {
         face_xmt: u32,
         unpaired: UnpairedFinLink,
     ) -> Result<Vec<(u32, Vec<u32>)>, FaceLoopFailure> {
-        self.face_loop_rings_omitting(face_xmt, &BTreeSet::new(), unpaired)
-    }
-
-    pub(crate) fn face_loop_rings_omitting(
-        &self,
-        face_xmt: u32,
-        omitted: &BTreeSet<u32>,
-        unpaired: UnpairedFinLink,
-    ) -> Result<Vec<(u32, Vec<u32>)>, FaceLoopFailure> {
-        self.face_loop_rings_until(face_xmt, omitted, unpaired, None)
-    }
-
-    pub(crate) fn face_loop_rings_before(
-        &self,
-        face_xmt: u32,
-        stop_before: u32,
-        omitted: &BTreeSet<u32>,
-        unpaired: UnpairedFinLink,
-    ) -> Result<Vec<(u32, Vec<u32>)>, FaceLoopFailure> {
-        self.face_loop_rings_until(face_xmt, omitted, unpaired, Some(stop_before))
+        self.face_loop_rings_until(face_xmt, &BTreeSet::new(), unpaired, None)
     }
 
     pub(crate) fn loop_chain_predecessor(&self, face_xmt: u32, loop_xmt: u32) -> Option<u32> {
@@ -2100,7 +2073,7 @@ impl Graph {
         None
     }
 
-    fn face_loop_rings_until(
+    pub(crate) fn face_loop_rings_until(
         &self,
         face_xmt: u32,
         omitted: &BTreeSet<u32>,
@@ -2244,20 +2217,22 @@ impl Graph {
                 loop_xmt,
                 fin_xmt: current,
             };
-            if let Some(vertex_loop) = self.vertex_loop_fin_fields_of(current) {
-                if current != first || vertex_loop.loop_xmt.map(u32::from) != Some(loop_xmt) {
-                    return Err(invalid_fin);
+            let fields = match self.decoded_fin_of(current).ok_or(invalid_fin)? {
+                DecodedFin::VertexLoop(vertex_loop) => {
+                    if current != first || vertex_loop.loop_xmt.map(u32::from) != Some(loop_xmt) {
+                        return Err(invalid_fin);
+                    }
+                    if !self.has_vertex_target(vertex_loop.vertex) {
+                        return Err(FaceLoopFailure::UnresolvedLoopVertex {
+                            loop_xmt,
+                            fin_xmt: current,
+                            vertex_xmt: vertex_loop.vertex.map(u32::from),
+                        });
+                    }
+                    return Ok(ring);
                 }
-                if !self.has_vertex_target(vertex_loop.vertex) {
-                    return Err(FaceLoopFailure::UnresolvedLoopVertex {
-                        loop_xmt,
-                        fin_xmt: current,
-                        vertex_xmt: vertex_loop.vertex.map(u32::from),
-                    });
-                }
-                return Ok(ring);
-            }
-            let fields = self.fin_fields_of(current).ok_or(invalid_fin)?;
+                DecodedFin::Edge(fields) => fields,
+            };
             let vertex_resolves = self.has_vertex_target(fields.vertex)
                 || (fields.vertex.is_none()
                     && fields.forward.map(u32::from) == Some(current)
@@ -2395,39 +2370,32 @@ impl Graph {
     }
 
     pub(crate) fn isolated_fin_vertex(&self, fin_xmt: u32) -> Option<u32> {
-        if let Some(vertex_loop) = self.vertex_loop_fin_fields_of(fin_xmt) {
-            let vertex = vertex_loop.vertex.map(u32::from)?;
-            return self.has_vertex_target(vertex_loop.vertex).then_some(vertex);
+        match self.decoded_fin_of(fin_xmt)? {
+            DecodedFin::VertexLoop(vertex_loop) => {
+                let vertex = vertex_loop.vertex.map(u32::from)?;
+                self.has_vertex_target(vertex_loop.vertex).then_some(vertex)
+            }
+            DecodedFin::Edge(fields) => {
+                let vertex = fields.vertex.map(u32::from)?;
+                self.is_isolated_fin(&fields, fin_xmt).then_some(vertex)
+            }
         }
-        let fields = self.fin_fields_of(fin_xmt)?;
-        let vertex = fields.vertex.map(u32::from)?;
-        self.is_isolated_fin(&fields, fin_xmt).then_some(vertex)
     }
 
-    fn is_body_shape_shell(&self, shell: &Node) -> bool {
-        let Some(fields) = shell.shell_fields() else {
-            return false;
-        };
-        if fields.sentinel_0.is_some()
-            || fields.sentinel_1.is_some()
-            || fields.body.is_none_or(|target| u32::from(target) == 0)
-            || fields.region.is_none_or(|target| u32::from(target) == 0)
-        {
-            return false;
-        }
-
-        self.shell_face_count(shell).is_some()
-    }
-
-    fn shell_face_count(&self, shell: &Node) -> Option<usize> {
+    fn walk_shell_faces(&self, shell: &Node, mut collect: Option<&mut Vec<u32>>) -> Option<usize> {
         let fields = shell.shell_fields()?;
         if fields.last_face.is_some() {
-            (fields.last_face == fields.first_face).then_some(())?;
-            self.get_target(NodeKind::Face, fields.first_face)
-                .and_then(Node::face_fields)
-                .filter(|face| face.shell.map(u32::from) == Some(shell.xmt()))?;
-            let count = self.faces_by_shell.get(&shell.xmt()).map_or(0, Vec::len);
-            return (count != 0).then_some(count);
+            // The chains of the back faces and of the front faces of a sheet can start at two faces.
+            for head in [fields.first_face, fields.last_face] {
+                self.get_target(NodeKind::Face, head)
+                    .and_then(Node::face_fields)
+                    .filter(|face| face.shell.map(u32::from) == Some(shell.xmt()))?;
+            }
+            let faces = self.faces_by_shell.get(&shell.xmt())?;
+            if let Some(out) = collect.as_deref_mut() {
+                out.extend_from_slice(faces);
+            }
+            return (!faces.is_empty()).then_some(faces.len());
         }
 
         let mut face_xmt = fields.first_face;
@@ -2445,37 +2413,32 @@ impl Graph {
             if face.shell.map(u32::from) != Some(shell.xmt()) {
                 return None;
             }
+            if let Some(out) = collect.as_deref_mut() {
+                out.push(current);
+            }
             face_xmt = face.next_face;
+        }
+        if let Some(out) = collect {
+            out.sort_unstable_by(Ord::cmp);
         }
         (count != 0).then_some(count)
     }
 
+    fn shell_face_count(&self, shell: &Node) -> Option<usize> {
+        self.walk_shell_faces(shell, None)
+    }
+
     pub(crate) fn shell_face_xmts(&self, shell: &Node) -> Option<Vec<u32>> {
-        self.shell_face_count(shell)?;
         let mut faces = Vec::new();
-        let fields = shell.shell_fields()?;
-        if fields.last_face.is_some() {
-            faces.extend(
-                self.faces_by_shell
-                    .get(&shell.xmt())
-                    .into_iter()
-                    .flatten()
-                    .copied(),
-            );
-        } else {
-            let mut face_xmt = fields.first_face;
-            while let Some(target) = face_xmt {
-                let current = u32::from(target);
-                faces.push(current);
-                face_xmt = self
-                    .get(NodeKind::Face, current)
-                    .and_then(Node::face_fields)
-                    .and_then(|face| face.next_face);
-            }
-            faces.sort_unstable_by(Ord::cmp);
-        }
+        self.walk_shell_faces(shell, Some(&mut faces))?;
         Some(faces)
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ShellRole {
+    BodyShape,
+    RegionOwned,
 }
 
 /// Why no SHELL of a stream is projected.
@@ -2785,106 +2748,68 @@ pub fn body_node_ids(
     scope: &XtIdScope,
     kind: &str,
 ) -> Result<BTreeMap<BodyId, BTreeSet<u32>>, cadmpeg_core::CodecError> {
-    let mut body_xmts = BTreeSet::new();
+    let mut shells_by_body: BTreeMap<u32, Vec<&Node>> = BTreeMap::new();
     for shell in graph.body_shape_shells() {
         if let Some(body_xmt) = shell
             .shell_fields()
             .and_then(|fields| fields.body.map(u32::from))
         {
-            body_xmts.insert(body_xmt);
+            shells_by_body.entry(body_xmt).or_default().push(shell);
         }
     }
-    let shells_by_body = group_pairs(
-        graph
-            .of_kind(NodeKind::Shell)
-            .filter_map(|shell| Some((u32::from(shell.shell_fields()?.body?), shell.xmt()))),
-    );
-    let faces_by_shell = group_pairs(
-        graph
-            .of_kind(NodeKind::Face)
-            .filter_map(|face| Some((u32::from(face.face_fields()?.shell?), face))),
-    );
-    let loops_by_face = group_pairs(
-        graph
-            .of_kind(NodeKind::Loop)
-            .filter_map(|loop_| Some((u32::from(loop_.loop_fields()?.face?), loop_.xmt()))),
-    );
-    let fins_by_loop = group_pairs(graph.of_kind(NodeKind::Fin).filter_map(|fin| {
-        if fin.vertex_loop_fin_fields().is_some() {
-            return None;
-        }
-        let fields = fin.fin_fields()?;
-        Some((u32::from(fields.loop_xmt?), (fields.edge, fields.vertex)))
-    }));
-    let vertex_loop_fins_by_loop = group_pairs(graph.of_kind(NodeKind::Fin).filter_map(|fin| {
-        let fields = fin.vertex_loop_fin_fields()?;
-        Some((u32::from(fields.loop_xmt?), fields.vertex))
-    }));
-    let edges_by_xmt = group_pairs(graph.of_kind(NodeKind::Edge).map(|edge| (edge.xmt(), edge)));
-    let vertices_by_xmt = group_pairs(
-        graph
-            .of_kind(NodeKind::Vertex)
-            .map(|vertex| (vertex.xmt(), vertex)),
-    );
-    let children = |groups: &BTreeMap<u32, Vec<u32>>, parent: &u32| {
-        groups
-            .get(parent)
-            .into_iter()
-            .flatten()
-            .copied()
-            .collect::<Vec<_>>()
-    };
     let mut bodies = BTreeMap::new();
-    'body: for body_xmt in body_xmts {
-        let shells = children(&shells_by_body, &body_xmt);
-        let faces = shells
-            .iter()
-            .flat_map(|shell| faces_by_shell.get(shell).into_iter().flatten().copied())
-            .collect::<Vec<_>>();
-        let loops = faces
-            .iter()
-            .flat_map(|face| children(&loops_by_face, &face.xmt()))
-            .collect::<Vec<_>>();
+    'body: for (body_xmt, shells) in shells_by_body {
+        let mut ids = BTreeSet::new();
         let mut edge_xmts = BTreeSet::new();
         let mut vertex_xmts = BTreeSet::new();
-        for &(edge, vertex) in loops
-            .iter()
-            .flat_map(|loop_xmt| fins_by_loop.get(loop_xmt).into_iter().flatten())
-        {
-            let (Some(edge), Some(vertex)) = (edge, vertex) else {
+        for shell in shells {
+            let Some(face_xmts) = graph.shell_face_xmts(shell) else {
                 continue 'body;
             };
-            edge_xmts.insert(u32::from(edge));
-            vertex_xmts.insert(u32::from(vertex));
+            for face_xmt in face_xmts {
+                let Some(face) = graph.get(NodeKind::Face, face_xmt) else {
+                    continue 'body;
+                };
+                let Some(id) = face.u32_at(4) else {
+                    continue 'body;
+                };
+                ids.insert(id);
+                let Ok(rings) = graph.face_loop_rings(face_xmt) else {
+                    continue 'body;
+                };
+                for (_, ring) in rings {
+                    for fin_xmt in ring {
+                        match graph.decoded_fin_of(fin_xmt) {
+                            Some(DecodedFin::Edge(fields)) => {
+                                let (Some(edge), Some(vertex)) = (fields.edge, fields.vertex)
+                                else {
+                                    continue 'body;
+                                };
+                                edge_xmts.insert(u32::from(edge));
+                                vertex_xmts.insert(u32::from(vertex));
+                            }
+                            Some(DecodedFin::VertexLoop(fields)) => {
+                                if let Some(vertex) = fields.vertex.map(u32::from) {
+                                    if graph.resolved_vertex(vertex).is_some() {
+                                        vertex_xmts.insert(vertex);
+                                    }
+                                }
+                            }
+                            None => continue 'body,
+                        }
+                    }
+                }
+            }
         }
-        vertex_xmts.extend(
-            loops
-                .iter()
-                .flat_map(|loop_xmt| vertex_loop_fins_by_loop.get(loop_xmt).into_iter().flatten())
-                .filter_map(|vertex| vertex.map(u32::from))
-                .filter(|vertex| graph.resolved_vertex(*vertex).is_some()),
-        );
-        let mut ids = BTreeSet::new();
-        for face in faces {
-            let Some(id) = face.u32_at(4) else {
-                continue 'body;
-            };
-            ids.insert(id);
-        }
-        for (nodes_by_xmt, xmts) in [(&edges_by_xmt, edge_xmts), (&vertices_by_xmt, vertex_xmts)] {
-            let mut count = 0;
-            for node in xmts
-                .iter()
-                .flat_map(|xmt| nodes_by_xmt.get(xmt).into_iter().flatten())
-            {
-                count += 1;
+        for (node_kind, xmts) in [(NodeKind::Edge, edge_xmts), (NodeKind::Vertex, vertex_xmts)] {
+            for xmt in xmts {
+                let Some(node) = graph.get(node_kind, xmt) else {
+                    continue 'body;
+                };
                 let Some(id) = node.u32_at(4) else {
                     continue 'body;
                 };
                 ids.insert(id);
-            }
-            if count != xmts.len() {
-                continue 'body;
             }
         }
         bodies.insert(scope.id_from_display_kind::<BodyId>(kind, body_xmt)?, ids);

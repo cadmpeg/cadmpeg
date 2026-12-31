@@ -2,10 +2,10 @@
 
 use cadmpeg_core::json;
 
-use crate::test_support::decode;
 use crate::test_support::test_owned::{
     owned_test_file_with_global, parse_owned_entities, OwnedTestEntity,
 };
+use crate::test_support::{decode, iges_arena, record_where};
 
 const GLOBAL_V4: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,7Hproduct,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
 const GLOBAL_V5_0: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;";
@@ -64,7 +64,7 @@ fn fem_topology_entities(topologies: &[(i64, usize, &str)]) -> Vec<OwnedTestEnti
 fn assert_fem_topologies(global: &[u8], topologies: &[(i64, usize, &str)]) {
     let bytes = owned_test_file_with_global(&fem_topology_entities(topologies), global);
     let result = decode(bytes);
-    let fem = &result.ir().native.namespace_any("iges").unwrap().arenas()["fem_entities"];
+    let fem = crate::test_support::iges_arena(&result, "fem_entities");
     assert_eq!(fem.len(), topologies.len() + 1);
 
     for &(topology_type, node_count, element_type) in topologies {
@@ -89,14 +89,10 @@ fn assert_fem_topologies(global: &[u8], topologies: &[(i64, usize, &str)]) {
 
 fn assert_fem_namespace(global: &[u8]) {
     let result = decode_fem(global);
-    let native = result.ir().native.namespace_any("iges").unwrap();
-    let fem = &native.arenas()["fem_entities"];
+    let fem = iges_arena(&result, "fem_entities");
     assert_eq!(fem.len(), 6);
 
-    let node = fem
-        .iter()
-        .find(|record| record.fields().unwrap()["kind"] == "node")
-        .unwrap();
+    let node = record_where(fem, "kind", "node");
     assert_eq!(
         node.fields().unwrap()["source_entity"],
         "iges:entity:directory#1"
@@ -106,10 +102,7 @@ fn assert_fem_namespace(global: &[u8]) {
         json!([1.0, 2.0, 3.0])
     );
 
-    let element = fem
-        .iter()
-        .find(|record| record.fields().unwrap()["kind"] == "finite_element")
-        .unwrap();
+    let element = record_where(fem, "kind", "finite_element");
     assert_eq!(element.fields().unwrap()["topology_type"], 1);
     assert_eq!(element.fields().unwrap()["declared_node_count"], 1);
     assert_eq!(
@@ -121,10 +114,7 @@ fn assert_fem_namespace(global: &[u8]) {
         [66, 69, 65, 77]
     );
 
-    let displacement = fem
-        .iter()
-        .find(|record| record.fields().unwrap()["kind"] == "nodal_displacement_rotation")
-        .unwrap();
+    let displacement = record_where(fem, "kind", "nodal_displacement_rotation");
     assert_eq!(
         displacement.fields().unwrap()["case_descriptions"],
         json!(["iges:entity:directory#5"])
@@ -138,20 +128,14 @@ fn assert_fem_namespace(global: &[u8]) {
         json!([[0.01, 0.02, 0.03]])
     );
 
-    let nodal_results = fem
-        .iter()
-        .find(|record| record.fields().unwrap()["kind"] == "nodal_results")
-        .unwrap();
+    let nodal_results = record_where(fem, "kind", "nodal_results");
     assert_eq!(nodal_results.fields().unwrap()["expected_value_count"], 3);
     assert_eq!(
         nodal_results.fields().unwrap()["nodes"][0]["values"],
         json!([1.0, 2.0, 3.0])
     );
 
-    let element_results = fem
-        .iter()
-        .find(|record| record.fields().unwrap()["kind"] == "element_results")
-        .unwrap();
+    let element_results = record_where(fem, "kind", "element_results");
     assert_eq!(element_results.fields().unwrap()["expected_value_count"], 3);
     assert_eq!(
         element_results.fields().unwrap()["elements"][0]["element"],
@@ -166,10 +150,7 @@ fn assert_fem_namespace(global: &[u8]) {
         json!([4.0, 5.0, 6.0])
     );
 
-    let load = fem
-        .iter()
-        .find(|record| record.fields().unwrap()["kind"] == "nodal_load_constraint")
-        .unwrap();
+    let load = record_where(fem, "kind", "nodal_load_constraint");
     assert_eq!(load.fields().unwrap()["node"], "iges:entity:directory#1");
     assert_eq!(
         load.fields().unwrap()["case_references"],
@@ -216,10 +197,11 @@ fn finite_element_missing_node_keeps_its_declared_slot() {
         GLOBAL_V5_0,
     );
     let result = decode(bytes);
-    let element = result.ir().native.namespace_any("iges").unwrap().arenas()["fem_entities"]
-        .iter()
-        .find(|record| record.fields().unwrap()["kind"] == "finite_element")
-        .unwrap();
+    let element = record_where(
+        iges_arena(&result, "fem_entities"),
+        "kind",
+        "finite_element",
+    );
     assert_eq!(
         element.fields().unwrap()["nodes"],
         json!(["iges:entity:directory#1", null])
@@ -237,10 +219,7 @@ fn finite_element_additional_property_group_is_retained_on_generic_entity() {
         GLOBAL_V5_0,
     );
     let result = decode(bytes);
-    let entity = result.ir().native.namespace_any("iges").unwrap().arenas()["entities"]
-        .iter()
-        .find(|record| record.fields().unwrap()["directory_sequence"] == 5)
-        .unwrap();
+    let entity = record_where(iges_arena(&result, "entities"), "directory_sequence", 5);
     assert_eq!(
         entity.fields().unwrap()["property_links"],
         json!(["iges:entity:directory#3"])
@@ -260,8 +239,188 @@ fn incomplete_element_result_items_do_not_allocate_or_project_values() {
         GLOBAL_V5_0,
     );
     let result = decode(bytes);
-    let record = &result.ir().native.namespace_any("iges").unwrap().arenas()["fem_entities"][0];
+    let record = &crate::test_support::iges_arena(&result, "fem_entities")[0];
     assert_eq!(record.fields().unwrap()["kind"], "element_results");
+    assert!(record.fields().unwrap()["elements"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn overdeclared_fem_counts_charge_parameter_count_overdeclared() {
+    use cadmpeg_core::decode::DecodeDepth;
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+    use std::io::Cursor;
+
+    let cases = [
+        (
+            "136-with-etyp",
+            "nodes",
+            Some("holds 1 in whole or in part"),
+            vec![OwnedTestEntity::new(
+                136,
+                0,
+                "ELEMENT",
+                "00000000",
+                "136,1,5,1,4HBEAM;",
+            )],
+        ),
+        (
+            "136-after-count",
+            "nodes",
+            Some("holds 0 in whole or in part"),
+            vec![OwnedTestEntity::new(
+                136, 0, "ELEMENT", "00000000", "136,1,2;",
+            )],
+        ),
+        (
+            "136-no-etyp",
+            "nodes",
+            Some("holds 1 in whole or in part"),
+            vec![OwnedTestEntity::new(
+                136,
+                0,
+                "ELEMENT",
+                "00000000",
+                "136,1,5,1;",
+            )],
+        ),
+        (
+            "138",
+            "nodes",
+            None,
+            vec![OwnedTestEntity::new(138, 0, "DISP", "00000000", "138,2,1;")],
+        ),
+        (
+            "146",
+            "nodes",
+            None,
+            vec![OwnedTestEntity::new(
+                146,
+                3,
+                "NRESULT",
+                "00000000",
+                "146,0,0,0.0,3,2,1,1,1.0;",
+            )],
+        ),
+        (
+            "148",
+            "elements",
+            None,
+            vec![OwnedTestEntity::new(
+                148,
+                3,
+                "ERESULT",
+                "00000000",
+                "148,0,0,0.0,3,0,2,1,1,3,1,1,0,1,0,3,4.0,5.0,6.0;",
+            )],
+        ),
+        (
+            "418",
+            "case_references",
+            None,
+            vec![
+                OwnedTestEntity::new(418, 0, "CONSTRNT", "00000000", "418,3,1,3,5;"),
+                OwnedTestEntity::new(134, 0, "NODE", "00000000", "134,1.0,2.0,3.0,0;"),
+                OwnedTestEntity::new(
+                    212,
+                    0,
+                    "CASE",
+                    "00000100",
+                    "212,1,1,1,1,1,1.5707963267948966,0,0,0,0,0,0,1HA;",
+                ),
+            ],
+        ),
+    ];
+    let overdeclared = crate::loss::IgesLossCode::ParameterCountOverdeclared.kind();
+    for (label, list_field, expected_present, entities) in cases {
+        let bytes = owned_test_file_with_global(&entities, GLOBAL_V5_0);
+        for depth in [DecodeDepth::Design, DecodeDepth::Container] {
+            let result = crate::IgesCodec
+                .decode(
+                    &mut Cursor::new(bytes.clone()),
+                    &DecodeOptions {
+                        demand: depth.into(),
+                        ..DecodeOptions::default()
+                    },
+                )
+                .unwrap();
+            let report = result.report();
+            let losses: Vec<_> = report
+                .losses
+                .iter()
+                .filter(|loss| loss.code == overdeclared)
+                .collect();
+            assert_eq!(
+                losses.len(),
+                1,
+                "type {label} depth {depth:?}: {:?}",
+                report.losses
+            );
+            if let Some(needle) = expected_present {
+                assert!(
+                    losses[0].message.contains(needle),
+                    "type {label}: expected {needle:?} in {:?}",
+                    losses[0].message
+                );
+            }
+            let charged = super::codes_charged_to(report, 1);
+            assert_eq!(
+                charged
+                    .iter()
+                    .filter(|code| **code == overdeclared.local_code())
+                    .count(),
+                1,
+                "type {label} depth {depth:?}: {charged:?}"
+            );
+            if depth == DecodeDepth::Design {
+                let record = &crate::test_support::iges_arena(&result, "fem_entities")[0];
+                assert!(
+                    record.fields().unwrap()[list_field]
+                        .as_array()
+                        .unwrap()
+                        .is_empty(),
+                    "type {label} field {list_field} should be empty"
+                );
+            }
+        }
+        let mut strict = DecodeOptions::default();
+        strict.strictness.pinned = true;
+        let rejection = super::strict_rejection(bytes, &strict);
+        assert_eq!(
+            rejection.loss().code,
+            overdeclared,
+            "type {label}: {:#?}",
+            rejection.loss()
+        );
+    }
+}
+
+#[test]
+fn element_results_unreadable_nested_count_does_not_charge_overdeclared() {
+    let bytes = owned_test_file_with_global(
+        &[OwnedTestEntity::new(
+            148,
+            3,
+            "ERESULT",
+            "00000000",
+            "148,0,0,0.0,3,0,1,1,3,1,1,0,-1,0,3,4.0,5.0,6.0;",
+        )],
+        GLOBAL_V5_0,
+    );
+    let result = decode(bytes);
+    let overdeclared = crate::loss::IgesLossCode::ParameterCountOverdeclared.kind();
+    assert!(
+        !result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == overdeclared),
+        "unexpected overdeclared loss: {:?}",
+        result.report().losses
+    );
+    let record = &crate::test_support::iges_arena(&result, "fem_entities")[0];
     assert!(record.fields().unwrap()["elements"]
         .as_array()
         .unwrap()

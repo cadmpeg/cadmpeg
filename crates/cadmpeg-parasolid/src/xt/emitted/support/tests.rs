@@ -72,16 +72,20 @@ fn a_b_surface_support_evaluates_where_surface_point_does() {
     ));
     let pcurve = line(Point2::new(0.1, 0.2), Point2::new(0.7, 0.5));
     let on_surface = |u: f64, v: f64| {
-        crate::xt::emitted::evaluate::surface_point(&ctx, &surface, u, v)
-            .unwrap()
-            .unwrap()
-            .get()
+        crate::xt::emitted::evaluate::finite(cadmpeg_ir::eval::decode::surface_point(
+            &ctx, &surface, u, v,
+        ))
+        .unwrap()
+        .unwrap()
+        .get()
     };
     for t in [0.0, 0.37, 1.0] {
-        let uv = crate::xt::emitted::evaluate::pcurve_uv(&ctx, &pcurve, t)
-            .unwrap()
-            .unwrap()
-            .get();
+        let uv = crate::xt::emitted::evaluate::finite(cadmpeg_ir::eval::decode::pcurve_uv(
+            &ctx, &pcurve, t,
+        ))
+        .unwrap()
+        .unwrap()
+        .get();
         let expected = on_surface(uv.u, uv.v);
         let point = super::point_at(&ctx, &surface, &pcurve, t)
             .unwrap()
@@ -131,11 +135,13 @@ fn a_fit_resolves_a_ridge_narrower_than_its_samples() {
         (0..=20_011)
             .map(|i| f64::from(i) / 20_011.0)
             .map(|t| {
-                crate::xt::emitted::evaluate::curve_point(&ctx, &fitted, t)
-                    .unwrap()
-                    .unwrap()
-                    .get()
-                    .distance(on_support(t).unwrap().unwrap())
+                crate::xt::emitted::evaluate::finite(cadmpeg_ir::eval::decode::curve_point(
+                    &ctx, &fitted, t,
+                ))
+                .unwrap()
+                .unwrap()
+                .get()
+                .distance(on_support(t).unwrap().unwrap())
             })
             .fold(0.0, f64::max)
     };

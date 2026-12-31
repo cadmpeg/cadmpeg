@@ -9,7 +9,8 @@ use super::{
 use crate::geometry::nurbs::NurbsCurve;
 use crate::geometry::{Curve, CurveGeometry, PlacedCurve, SolvedCurveGeometry};
 use crate::math::Point3;
-use crate::topology::{IncreasingParameterInterval, Sense};
+use crate::scalar::IncreasingParameterInterval;
+use crate::topology::Sense;
 use crate::transform::Transform;
 
 const TURN: IncreasingParameterInterval = IncreasingParameterInterval::TURN;

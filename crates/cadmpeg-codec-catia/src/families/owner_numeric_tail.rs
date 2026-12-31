@@ -4,7 +4,7 @@
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use cadmpeg_ir::scalar::FiniteBinary32;
-use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use serde::{Deserialize, Serialize};
 
 /// Structurally decoded payload of a class-`0x62` consolidated owner packet.

@@ -2,22 +2,33 @@
 //! Selected faces of a `MoveFace` or `OffsetFaces` feature, from the transitions
 //! that move them and from the bounded-face recipes of the group members.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use crate::design::face_resolve::effective_faces;
 use crate::history::body_closures::stable_ref;
+use crate::history::face_boundaries::{
+    face_delta_across_state_chain, FaceDeltaSummary as FaceChanges,
+};
 use crate::history::face_motion::FaceMotion;
 use cadmpeg_f3d_native::history_records::surface_rows::{Carrier, StateRows};
-use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
+use cadmpeg_f3d_native::history_records::{
+    AsmDeltaState, AsmHistoricalCone, AsmHistoricalTopology, AsmHistory,
+};
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
-use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::parallel;
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::transform::Turn;
-use cadmpeg_ir::units::UnitVector3;
 use std::collections::{BTreeSet, HashSet};
 
 const FACE_MOTION_POSITION_TOLERANCE: f64 = 1.0e-6;
 const FACE_MOTION_DIRECTION_TOLERANCE: f64 = 1.0e-9;
+
+fn same_half_angle(before: &AsmHistoricalCone, after: &AsmHistoricalCone) -> bool {
+    (after.half_angle - before.half_angle).abs() <= FACE_MOTION_DIRECTION_TOLERANCE
+}
 
 fn same_direction(left: Vector3, right: Vector3) -> Option<bool> {
     let sense = parallel::directions(
@@ -39,21 +50,33 @@ fn row_follows(before: Carrier<'_>, after: Carrier<'_>, motion: &FaceMotion) -> 
             Carrier::Plane(before),
             Carrier::Plane(after),
         ) => {
-            let shift = after.origin.vector_from(before.origin);
-            same_direction(before.normal, after.normal) == Some(true)
-                && (shift - direction.get().scale(distance.get())).norm()
-                    <= FACE_MOTION_POSITION_TOLERANCE
+            let Some(normal) = before.normal.unit() else {
+                return false;
+            };
+            let shift = direction.get().scale(distance.get());
+            let plane_shift = shift.dot(normal);
+            plane_shift.abs() > FACE_MOTION_POSITION_TOLERANCE
+                && same_direction(before.normal, after.normal) == Some(true)
+                && close(after.origin.vector_from(before.origin).dot(normal) - plane_shift)
         }
         (FaceMotion::Transform { transform }, Carrier::Plane(before), Carrier::Plane(after)) => {
-            let (Some(origin), Some(normal)) = (
+            let (Some(origin), Some(normal), Some(unit_before), Some(unit_after)) = (
                 transform.apply_point(before.origin),
                 transform.apply_normal(before.normal),
+                before.normal.unit(),
+                after.normal.unit(),
             ) else {
                 return false;
             };
-            (after.origin.vector_from(before.origin).norm() > FACE_MOTION_POSITION_TOLERANCE
+            (after
+                .origin
+                .vector_from(before.origin)
+                .dot(unit_before)
+                .abs()
+                > FACE_MOTION_POSITION_TOLERANCE
                 || same_direction(before.normal, after.normal) == Some(false))
-                && origin.get().vector_from(after.origin).norm() <= FACE_MOTION_POSITION_TOLERANCE
+                && origin.get().vector_from(after.origin).dot(unit_after).abs()
+                    <= FACE_MOTION_POSITION_TOLERANCE
                 && same_direction(*normal.as_raw(), after.normal) == Some(true)
         }
         (
@@ -82,10 +105,15 @@ fn row_follows(before: Carrier<'_>, after: Carrier<'_>, motion: &FaceMotion) -> 
             Carrier::Cylinder(after),
         ) => {
             let shift = after.origin.vector_from(before.origin);
+            let expected = direction.get().scale(distance.get());
+            let residual = Vector3::new(
+                shift.x - expected.x,
+                shift.y - expected.y,
+                shift.z - expected.z,
+            );
             same_direction(before.axis, after.axis) == Some(true)
                 && close(after.radius - before.radius)
-                && (shift - direction.get().scale(distance.get())).norm()
-                    <= FACE_MOTION_POSITION_TOLERANCE
+                && residual.norm() <= FACE_MOTION_POSITION_TOLERANCE
         }
         (
             FaceMotion::Translate {
@@ -96,10 +124,15 @@ fn row_follows(before: Carrier<'_>, after: Carrier<'_>, motion: &FaceMotion) -> 
             Carrier::Cone(after),
         ) => {
             let shift = after.apex.vector_from(before.apex);
+            let expected = direction.get().scale(distance.get());
+            let residual = Vector3::new(
+                shift.x - expected.x,
+                shift.y - expected.y,
+                shift.z - expected.z,
+            );
             same_direction(before.axis, after.axis) == Some(true)
-                && close(after.half_angle - before.half_angle)
-                && (shift - direction.get().scale(distance.get())).norm()
-                    <= FACE_MOTION_POSITION_TOLERANCE
+                && same_half_angle(before, after)
+                && residual.norm() <= FACE_MOTION_POSITION_TOLERANCE
         }
         (FaceMotion::Transform { transform }, Carrier::Cone(before), Carrier::Cone(after)) => {
             let (Some(apex), Some(axis)) = (
@@ -112,7 +145,7 @@ fn row_follows(before: Carrier<'_>, after: Carrier<'_>, motion: &FaceMotion) -> 
                 || same_direction(before.axis, after.axis) == Some(false))
                 && apex.get().vector_from(after.apex).norm() <= FACE_MOTION_POSITION_TOLERANCE
                 && same_direction(axis.get(), after.axis) == Some(true)
-                && close(after.half_angle - before.half_angle)
+                && same_half_angle(before, after)
         }
         (FaceMotion::Offset { distance }, Carrier::Plane(before), Carrier::Plane(after)) => {
             let Some(normal) = before.normal.unit() else {
@@ -132,6 +165,18 @@ fn row_follows(before: Carrier<'_>, after: Carrier<'_>, motion: &FaceMotion) -> 
                 && after.origin.vector_from(before.origin).cross(axis).norm()
                     <= FACE_MOTION_POSITION_TOLERANCE
                 && close((after.radius - before.radius).abs() - distance.get().abs())
+        }
+        (FaceMotion::Offset { distance }, Carrier::Cone(before), Carrier::Cone(after)) => {
+            let Some(axis) = before.axis.unit() else {
+                return false;
+            };
+            // The apex moves along the axis, and the distance between the two
+            // surfaces is the part of that shift across them.
+            let shift = after.apex.vector_from(before.apex);
+            same_direction(before.axis, after.axis) == Some(true)
+                && close(after.half_angle - before.half_angle)
+                && shift.cross(axis).norm() <= FACE_MOTION_POSITION_TOLERANCE
+                && close((shift.dot(axis) * before.half_angle.sin()).abs() - distance.get().abs())
         }
         _ => false,
     }
@@ -232,9 +277,6 @@ fn moved_faces_and_blends(
         let blend = [before, after]
             .iter()
             .any(|carrier| matches!(carrier, Carrier::Cone(_)));
-        if blend && matches!(motion, FaceMotion::Offset { .. }) {
-            return None;
-        }
         if row_follows(before, after, motion) {
             moved.push(face);
             if blend {
@@ -333,9 +375,9 @@ fn deleted_faces(
 /// The faces that the transitions of a group change, by the part that each can
 /// have in the selection of its distinct members.
 struct GroupFit {
-    /// Faces that follow the motion, without the cones.
+    /// Faces that follow the motion, without the cones of [`Self::cones`].
     carried: BTreeSet<i64>,
-    /// Cones that follow the motion, as members or beside one.
+    /// Cones that follow a move, as members or beside one.
     cones: BTreeSet<i64>,
     /// Cylinders that a translation along their axis leaves unchanged.
     slid: BTreeSet<i64>,
@@ -357,18 +399,24 @@ impl GroupFit {
         let motion = &complete_motion(motion)?;
         let updated = moved_faces_and_blends(motion, &changes.updated, input, output)?;
         let deleted = deleted_faces(motion, changes, input, output)?;
-        let cones = updated
+        let mut carried = updated
+            .moved
+            .into_iter()
+            .chain(deleted.recreated)
+            .collect::<BTreeSet<_>>();
+        let mut cones = updated
             .blends
             .into_iter()
             .chain(deleted.recreated_cones)
             .collect::<BTreeSet<_>>();
+        if matches!(motion, FaceMotion::Offset { .. }) {
+            // A cone beside an offset face does not move across itself.
+            carried.append(&mut cones);
+        } else {
+            carried.retain(|face| !cones.contains(face));
+        }
         Some(Self {
-            carried: updated
-                .moved
-                .into_iter()
-                .chain(deleted.recreated)
-                .filter(|face| !cones.contains(face))
-                .collect(),
+            carried,
             cones,
             slid: updated.slid.into_iter().collect(),
             resting: deleted.resting.into_iter().collect(),
@@ -390,16 +438,25 @@ impl GroupFit {
     /// Whether a cone and another face can take the same member. Cones that
     /// number the missing members take them when the other faces are too few to.
     fn is_open(&self) -> bool {
-        let unchanged = !(self.slid.is_empty() && self.resting.is_empty());
-        let others = self.slid.len() + self.resting.len() + self.vanished.len();
-        self.missing().is_some_and(|missing| {
-            missing > 0
-                && self.cones.len() + others > missing
-                && (self.cones.len() != missing || others >= missing)
-                && !self.carried.is_empty()
-                && !self.cones.is_empty()
-                && (unchanged || self.cones.len() == missing && self.vanished.len() >= missing)
-        })
+        let unchanged = !self.slid.is_empty() || !self.resting.is_empty();
+        let others = self
+            .slid
+            .len()
+            .checked_add(self.resting.len())
+            .and_then(|count| count.checked_add(self.vanished.len()));
+        let Some(missing) = self.missing() else {
+            return false;
+        };
+        let more_than_missing = others
+            .and_then(|others| self.cones.len().checked_add(others))
+            .is_none_or(|total| total > missing);
+        let enough_others = others.is_none_or(|others| others >= missing);
+        missing > 0
+            && more_than_missing
+            && (self.cones.len() != missing || enough_others)
+            && !self.carried.is_empty()
+            && !self.cones.is_empty()
+            && (unchanged || self.cones.len() == missing && self.vanished.len() >= missing)
     }
 
     fn stated(&self) -> Option<Vec<i64>> {
@@ -509,37 +566,6 @@ fn shared_surface_selection(
         .then(|| moved.to_vec())
 }
 
-struct FaceChanges {
-    updated: BTreeSet<i64>,
-    deleted: BTreeSet<i64>,
-    inserted: BTreeSet<i64>,
-}
-
-impl FaceChanges {
-    fn updated(updated: &BTreeSet<i64>) -> Self {
-        Self {
-            updated: updated.clone(),
-            deleted: BTreeSet::new(),
-            inserted: BTreeSet::new(),
-        }
-    }
-}
-
-fn face_changes(
-    history: &AsmHistory,
-    state: &AsmDeltaState,
-    previous_state_id: i64,
-) -> Option<FaceChanges> {
-    let mut changes = FaceChanges::updated(&BTreeSet::new());
-    for transition in history.interval(state, previous_state_id)?.transitions() {
-        let faces = &transition.topology.faces;
-        changes.updated.extend(faces.updated.iter().copied());
-        changes.deleted.extend(faces.deleted.iter().copied());
-        changes.inserted.extend(faces.inserted.iter().copied());
-    }
-    Some(changes)
-}
-
 fn recipe_face_selection(
     members: &[u32],
     operands: &[&DesignFaceOperand],
@@ -609,26 +635,40 @@ fn kept_changes(
     (state, previous): (&AsmDeltaState, &AsmDeltaState),
     (input, output): (&AsmHistoricalTopology, &AsmHistoricalTopology),
 ) -> Option<FaceChanges> {
-    let mut changes = face_changes(history, state, previous.state_id)?;
+    let mut changes = face_delta_across_state_chain(history, state, previous.state_id)?;
     changes
         .updated
         .retain(|face| input.faces.contains(face) && output.faces.contains(face));
     Some(changes)
 }
 
-/// Whether the transitions leave the selection of the group open and `face` is
-/// none of its moved faces and candidates.
-pub(crate) fn open_group_excludes(
+/// What the transitions of a group show about one face.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GroupFace {
+    /// The face moves or is a candidate for a member.
+    Shown,
+    /// The selection is open, and the face is in none that the transitions show.
+    Excluded,
+    /// The transitions decide nothing about the face.
+    Undecided,
+}
+
+/// What the transitions of the group show about `face`.
+pub(crate) fn group_face(
     face: i64,
     members: &[u32],
     motion: &FaceMotion,
     history: &AsmHistory,
     states: (&AsmDeltaState, &AsmDeltaState),
     (input, output): (&AsmHistoricalTopology, &AsmHistoricalTopology),
-) -> bool {
-    kept_changes(history, states, (input, output))
-        .and_then(|changes| GroupFit::read(members, motion, &changes, input, output))
-        .is_some_and(|fit| fit.excludes(face))
+) -> GroupFace {
+    let fit = kept_changes(history, states, (input, output))
+        .and_then(|changes| GroupFit::read(members, motion, &changes, input, output));
+    match fit {
+        Some(fit) if fit.has(face) => GroupFace::Shown,
+        Some(fit) if fit.excludes(face) => GroupFace::Excluded,
+        _ => GroupFace::Undecided,
+    }
 }
 
 pub(crate) fn selected_in_topologies(

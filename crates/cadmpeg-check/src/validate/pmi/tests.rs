@@ -12,25 +12,26 @@ use cadmpeg_ir::design::names::NativeName;
 use cadmpeg_ir::design::parameter::{
     DesignParameter, Deviations, FitDeviations, LimitSide, Tolerance,
 };
+use cadmpeg_ir::design::parameter::{FitZone, LimitsAndFits};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, DrawingId, Sheet, Template};
+use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, Sheet, Template};
 use cadmpeg_ir::ids::CurveId;
+use cadmpeg_ir::ids::DrawingId;
 use cadmpeg_ir::ids::{PmiId, ProductDefinitionId};
 use cadmpeg_ir::pmi::modifiers::ToleranceModifier;
 use cadmpeg_ir::pmi::zones::{ToleranceProjection, ToleranceZone, ToleranceZoneForm};
 use cadmpeg_ir::pmi::{
-    AngleSelection, DimensionDisplay, DimensionModifier, FitZone, GeometricToleranceKind,
-    LimitsAndFits, MeasuredAlong, MeasuredIn, Movable, Placement, PmiAnnotation, PmiDefinition,
-    PmiDimension, PmiDimensionKind, PmiMagnitude, PmiQuantity, PmiTarget, PmiValue, Presentation,
-    PresentationForm, ViewElementRef,
+    AngleSelection, DimensionDisplay, DimensionModifier, GeometricToleranceKind, MeasuredAlong,
+    MeasuredIn, Movable, Placement, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind,
+    PmiMagnitude, PmiQuantity, PmiTarget, PmiValue, Presentation, PresentationForm, ViewElementRef,
 };
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::{FiniteVector, NonzeroVector};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FiniteVector, NonzeroVector};
 
 fn named(text: &str) -> NativeName {
     NativeName::text(
@@ -865,7 +866,18 @@ fn a_marked_annotation_with_a_dangling_target_keeps_the_finding() {
         face: cadmpeg_ir::ids::FaceId::mint("test:model:face#missing").expect("valid identity"),
     })];
     ir.model.pmi[0].unstated = Some(cadmpeg_ir::topology::Unstated::Members);
-    assert_errors(&mut ir, "pmi.unresolved-pmi-target", 1);
+    assert_no_pmi_errors(&mut ir);
+    let findings: Vec<_> = crate::validate::validate_neutral(&ir)
+        .expect("validate")
+        .findings
+        .into_iter()
+        .filter(|finding| {
+            finding.check == Check::ReferentialIntegrity
+                && finding.rule.as_str() == "referential_integrity.unresolved-typed-reference"
+                && finding.missing.as_deref() == Some("test:model:face#missing")
+        })
+        .collect();
+    assert_eq!(findings.len(), 1, "{findings:#?}");
 }
 
 #[test]
@@ -889,7 +901,17 @@ fn a_presentation_curve_and_asset_name_records() {
         Vec::new(),
         PmiDefinition::Presentation(missing),
     ));
-    assert_errors(&mut ir, "pmi.unresolved-curve", 1);
+    assert_no_pmi_errors(&mut ir);
+    let curve_missing: Vec<_> = crate::validate::validate_neutral(&ir)
+        .expect("validate")
+        .findings
+        .into_iter()
+        .filter(|finding| {
+            finding.rule.as_str() == "referential_integrity.unresolved-typed-reference"
+                && finding.missing.as_deref() == Some("test:geometry:curve#missing")
+        })
+        .collect();
+    assert_eq!(curve_missing.len(), 1, "{curve_missing:#?}");
 
     let mut ir = CadIr::empty();
     let mut missing = Presentation::new(None, None, Vec::new());
@@ -901,7 +923,17 @@ fn a_presentation_curve_and_asset_name_records() {
         Vec::new(),
         PmiDefinition::Presentation(missing),
     ));
-    assert_errors(&mut ir, "pmi.unresolved-asset", 1);
+    assert_no_pmi_errors(&mut ir);
+    let asset_missing: Vec<_> = crate::validate::validate_neutral(&ir)
+        .expect("validate")
+        .findings
+        .into_iter()
+        .filter(|finding| {
+            finding.rule.as_str() == "referential_integrity.unresolved-typed-reference"
+                && finding.missing.as_deref() == Some("test:model:asset#missing")
+        })
+        .collect();
+    assert_eq!(asset_missing.len(), 1, "{asset_missing:#?}");
 }
 
 #[test]
@@ -1129,7 +1161,7 @@ fn an_annotation_target_is_a_dimension_that_a_geometric_tolerance_tolerances() {
         (tolerance("on", vec![on("size")], Vec::new()), misplaced, 0),
         (
             tolerance("on", vec![on("absent")], Vec::new()),
-            "pmi.unresolved-pmi-target",
+            "referential_integrity.unresolved-typed-reference",
             1,
         ),
         (
@@ -1154,7 +1186,22 @@ fn an_annotation_target_is_a_dimension_that_a_geometric_tolerance_tolerances() {
         let mut ir = CadIr::empty();
         let size = dimension("size", PmiDimensionKind::Size, Vec::new());
         ir.model.pmi = vec![size, annotation];
-        assert_errors(&mut ir, rule, count);
+        if rule == "referential_integrity.unresolved-typed-reference" {
+            assert_no_pmi_errors(&mut ir);
+            let findings: Vec<_> = crate::validate::validate_neutral(&ir)
+                .expect("validate")
+                .findings
+                .into_iter()
+                .filter(|finding| {
+                    finding.check == Check::ReferentialIntegrity
+                        && finding.rule.as_str() == rule
+                        && finding.missing.as_deref() == Some("test:model:pmi#absent")
+                })
+                .collect();
+            assert_eq!(findings.len(), count, "{findings:#?}");
+        } else {
+            assert_errors(&mut ir, rule, count);
+        }
     }
 }
 
@@ -1344,7 +1391,7 @@ fn a_datum_target_names_a_datum_and_is_placed_rigidly_in_one_definition() {
             ..Movable::new()
         })
     };
-    let up = cadmpeg_ir::units::NonzeroVector::new([0.0, 0.0, 1.0]);
+    let up = cadmpeg_ir::scalar::NonzeroVector::new([0.0, 0.0, 1.0]);
     assert_no_pmi_errors(&mut target(Some("datum"), rigid, moves(up), true, 2));
     assert_no_pmi_errors(&mut target(None, rigid, moves(up), false, 1));
     assert_no_pmi_errors(&mut target(None, None, moves(None), false, 2));
@@ -1361,4 +1408,34 @@ fn a_datum_target_names_a_datum_and_is_placed_rigidly_in_one_definition() {
         ir.model.pmi[1].unstated = Some(cadmpeg_ir::topology::Unstated::Members);
         assert_no_pmi_errors(&mut ir);
     }
+}
+
+#[test]
+fn long_acyclic_placement_annotation_chain_validates_without_stack_overflow() {
+    let count = 30_000;
+    let mut ir = CadIr::empty();
+    let id = |index: usize| PmiId::mint(format!("test:model:pmi#{index}")).expect("valid identity");
+    for index in 0..count {
+        let placement = if index + 1 < count {
+            Placement::Annotation {
+                on: id(index + 1),
+                at: None,
+                rotation: None,
+            }
+        } else {
+            Placement::Plane {
+                plane: Transform::identity(),
+                at: None,
+                rotation: None,
+            }
+        };
+        let presentation = Presentation::new(None, Some(placement), Vec::new());
+        ir.model.pmi.push(PmiAnnotation::new(
+            id(index),
+            Vec::new(),
+            PmiDefinition::Presentation(presentation),
+        ));
+    }
+    let findings = pmi_errors(&mut ir);
+    assert!(findings.is_empty(), "{findings:#?}");
 }

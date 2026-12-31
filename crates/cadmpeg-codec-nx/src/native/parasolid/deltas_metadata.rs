@@ -253,22 +253,17 @@ pub(in crate::native) fn admit(
 ) -> Result<(), NativeConvertError> {
     let mut records = namespace
         .arena_as_for_decode::<ParasolidDeltasMetadata>(ctx, "parasolid_deltas_metadata")?;
-    records.sort_unstable_by_key(|record| (record.stream_ordinal, record.inflated_offset));
-    let mut previous: Option<(u32, u64)> = None;
-    for record in records {
-        if previous.is_some_and(|(stream, end)| {
-            stream == record.stream_ordinal && end > record.inflated_offset
-        }) {
-            return Err(NativeConvertError::InvalidCollection(
-                "duplicate or overlapping Deltas metadata".into(),
-            ));
-        }
-        previous = Some((
-            record.stream_ordinal,
-            record.inflated_offset + record.byte_len,
-        ));
-    }
-    Ok(())
+    super::check_non_overlapping_ranges(
+        &mut records,
+        |record| {
+            (
+                record.stream_ordinal,
+                record.inflated_offset,
+                record.byte_len,
+            )
+        },
+        "duplicate or overlapping Deltas metadata",
+    )
 }
 
 #[cfg(test)]

@@ -31,20 +31,20 @@ use cadmpeg_ir::design::options::SolidOutput;
 use cadmpeg_ir::design::parameter::{
     Deviations, ParameterDefinition, ParameterOwner, ParameterValue, Tolerance,
 };
+use cadmpeg_ir::design::parameter::{FitZone, LimitsAndFits};
 use cadmpeg_ir::design::program::{ParameterProgram, ProgramBody, Statement};
 use cadmpeg_ir::design::selection::{Anchor, OccurrencePath, Picks, Selection};
 use cadmpeg_ir::design::spreadsheet::Spreadsheet;
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
-use cadmpeg_ir::pmi::{FitZone, LimitsAndFits};
 use cadmpeg_ir::products::{
-    AngularGeneral, ExternalDocument, GeneralTolerance, LinearGeneral, LinearGeneralClass,
-    ProductDefinition, Storage,
+    AngularGeneral, GeneralTolerance, LinearGeneral, LinearGeneralClass, ProductDefinition, Storage,
 };
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveReal};
 use cadmpeg_ir::test_support::design::{document, feature, id, parameter, unresolved};
+use cadmpeg_ir::ExternalDocument;
 
 const LENGTH: ValueKind = ValueKind::Quantity(Quantity::LENGTH);
 
@@ -662,6 +662,22 @@ fn law_expressions_type_check() {
 }
 
 #[test]
+fn law_expressions_in_feature_overrides_are_checked() {
+    let mut ir = with_width();
+    let mut overridden = ir.design.features[0].definition.clone();
+    overridden.operation = equation_curve("t + 1[mm]");
+    let feature_id = ir.design.features[0].id.clone();
+    ir.design.configurations[0].overrides.features.insert(
+        feature_id,
+        cadmpeg_ir::design::configuration::FeatureStateOverride {
+            definition: Some(overridden),
+            ..cadmpeg_ir::design::configuration::FeatureStateOverride::new()
+        },
+    );
+    assert_finding(&ir, "design.expression-does-not-type-check");
+}
+
+#[test]
 fn a_through_path_resolves_from_the_referencing_scope() {
     use cadmpeg_ir::design::selection::{PathStep, StepRef};
     use cadmpeg_ir::products::Occurrence;
@@ -832,4 +848,62 @@ fn a_bend_equation_value_has_the_quantity_its_rule_yields() {
         BendQuantity::Native(NonBlankString::new("test:quantity").unwrap()),
         "bendangle",
     ));
+}
+
+#[test]
+fn a_sheet_metal_rule_expression_checks_its_occurrence_path_scope() {
+    use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
+    use cadmpeg_ir::products::Occurrence;
+    let mut ir = with_width();
+    let other = id::<ProductDefinitionId>("definition", "other");
+    let mut definition = ProductDefinition::new(other.clone(), Storage::Embedded);
+    definition.occurrences.push(id("occurrence", "nested"));
+    ir.model.product_definitions.push(definition);
+    ir.model
+        .product_definitions
+        .sort_by(|left, right| left.id.cmp(&right.id));
+    ir.model.occurrences.push(Occurrence::new(
+        id("occurrence", "nested"),
+        other.clone(),
+        None,
+    ));
+    let mut bolt = parameter("bolt", LENGTH);
+    bolt.scope = other;
+    ir.design.parameters.push(bolt);
+    ir.design
+        .parameters
+        .sort_by(|left, right| left.id.cmp(&right.id));
+    let reference = ParameterRef {
+        through: Some(OccurrencePath(vec![PathStep::new(StepRef::Occurrence(
+            id("occurrence", "nested"),
+        ))])),
+        ..ParameterRef::new(RefTarget::Parameter(id("parameter", "bolt")))
+    };
+    let mut rule = bend_rule(BendQuantity::KFactor, "0.44");
+    if let Some(BendAllowance::Equations(equations)) = &mut rule.allowance {
+        equations.ranges[0].value = Expression::Neutral(neutral("$0 / 1[mm]", &[reference]));
+    }
+    ir.design.sheet_metal_rules.push(rule);
+    assert_finding(&ir, "design.occurrence-path-step-not-occurrence-previous");
+}
+
+#[test]
+fn a_process_source_expression_rejects_repeated_unplaced_references() {
+    use cadmpeg_ir::design::dimension::ParamRef;
+    use cadmpeg_ir::process::groups::{ProcessDefinition, ProcessOwner, ProcessParameter};
+    let mut ir = with_width();
+    let target = ParamRef::Design(reference("width"));
+    let mut p = ProcessParameter::new(
+        id("process-parameter", "p"),
+        ProcessOwner::Setup(id("setup", "1")),
+        NonBlankString::new("p").unwrap(),
+        ProcessDefinition::Expression(Expression::Source {
+            dialect: ExpressionDialect::Fusion,
+            tokens: vec![ExpressionToken::Reference(target.clone())],
+            unplaced: vec![target],
+        }),
+    );
+    p.kind = Some(LENGTH);
+    ir.process.parameters.push(p);
+    assert_finding(&ir, "design.source-expression-repeats-unplaced-reference");
 }

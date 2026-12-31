@@ -5,13 +5,11 @@
 use crate::history::edge_operand_history::bind_edge_operand_history_candidates_with_notes;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::history_records::{
-    AsmDeltaState, AsmEntityVersion, AsmHistoricalCoedge, AsmHistoricalEdge,
-    AsmHistoricalPersistentSubentityTag, AsmHistoricalRelation, AsmHistoricalTopology,
+    AsmDeltaState, AsmEntityVersion, AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalRelation,
+    AsmHistoricalTopology,
 };
-use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
 use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
-use std::collections::HashMap;
 
 const TREATED: i64 = 31;
 const FACES: [i64; 2] = [10, 20];
@@ -22,15 +20,8 @@ fn topology(edges: &[(i64, &[i64], i64, i64)]) -> AsmHistoricalTopology {
         persistent_subentity_tags: FACES
             .into_iter()
             .zip(["first", "second"])
-            .map(|(entity_ref, token)| AsmHistoricalPersistentSubentityTag {
-                entity_kind: AsmHistoricalEntityKind::Face,
-                entity_ref,
-                selector: 1,
-                token: token.into(),
-                token_integer: 0,
-                discriminator: 0,
-                design_references: vec![23, 50].into(),
-                ordinal: 0,
+            .map(|(entity_ref, token)| {
+                crate::test_support::history::face_name_tag(entity_ref, token, &[23, 50])
             })
             .collect(),
         ..Default::default()
@@ -118,16 +109,14 @@ pub(super) fn bind_recipe_updating(
     updated: &[i64],
 ) -> (DesignEdgeOperand, Vec<String>) {
     let stream = "f3d:Design/BulkStream.dat";
-    let mut scope =
-        DesignParameterScope::try_empty(&format!("{stream}:design-parameter-scope#10"), kind, 10)
-            .unwrap();
-    scope
-        .try_edit(|draft| {
-            draft.history_state_id = Some(2);
-            draft.previous_history_state_id = Some(1);
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
+    let scope = crate::test_support::history::referencing_history_scope(
+        &format!("{stream}:design-parameter-scope#10"),
+        kind,
+        10,
+        2,
+        1,
+        vec![20, 30],
+    );
     let references = references
         .iter()
         .enumerate()
@@ -211,7 +200,8 @@ pub(super) fn bind_recipe_updating(
             offset: 32,
         }),
     };
-    let owners = HashMap::from([(scope.id.clone(), history.id.clone())]);
+    let owners =
+        crate::test_support::history::drafted_histories([(scope.id.clone(), history.id.clone())]);
     let (_, notes) = bind_edge_operand_history_candidates_with_notes(
         std::slice::from_mut(&mut operand),
         &[scope],
@@ -245,7 +235,11 @@ fn bind_without_clauses(
             crate::design::edge_resolve::resolved_edge_operand(&operand),
             operand.resolved_edge_slot
         );
-        (operand.clause_edge_slots, operand.resolved_edge_slot, notes)
+        (
+            operand.resolution.clause_edge_slots,
+            operand.resolution.resolved_edge_slot,
+            notes,
+        )
     };
     let fillet = read(DesignFeatureKind::Fillet);
     assert_eq!(read(DesignFeatureKind::Chamfer), fillet);
@@ -397,6 +391,7 @@ fn a_path_recipe_of_one_clause_binds_the_closed_edge_that_the_feature_keeps() {
             DesignFeatureKind::Sweep,
             DesignFeatureKind::Pipe,
             DesignFeatureKind::Loft,
+            DesignFeatureKind::PathPattern,
         ] {
             let (operand, notes) = bind_recipe(
                 kind,
@@ -418,6 +413,7 @@ fn a_path_recipe_without_clauses_binds_no_edge() {
         DesignFeatureKind::Sweep,
         DesignFeatureKind::Pipe,
         DesignFeatureKind::Loft,
+        DesignFeatureKind::PathPattern,
     ] {
         let (operand, notes) = bind_recipe(
             kind,

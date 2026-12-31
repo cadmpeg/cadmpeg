@@ -12,7 +12,7 @@ use super::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use crate::math::portable::Portable;
 use crate::math::{Point2, Point3};
 use crate::scalar::PositiveLength;
-use crate::units::{FinitePoint3, OrthonormalFrame3, UnitVector3};
+use crate::scalar::{FinitePoint3, OrthonormalFrame3, UnitVector3};
 
 /// The points of a surface with one constant parameter, over the other
 /// parameter `t` of the surface.

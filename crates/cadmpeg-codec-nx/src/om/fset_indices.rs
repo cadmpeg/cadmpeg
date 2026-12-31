@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Prefix-anchored FSET compact-index lanes, without a target namespace.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::compact::{CountedIndexMembers, LocatedCompactIndex};
 use super::core_reader::Reader;
@@ -8,7 +9,9 @@ use crate::layout::fset_parameter_prefix as prefix;
 use cadmpeg_core::CodecError;
 use std::num::NonZeroU8;
 
+const COUNT_OFFSET: usize = prefix::LEN + 1;
 const INDEX_START: usize = prefix::LEN + 2;
+const EMPTY_LANE_LEN: usize = prefix::LEN + 4;
 const SUFFIX: [u8; 3] = [0, 3, 0];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,13 +35,11 @@ impl FsetIndexLane {
     ) -> Result<Self, &'static str> {
         let parameter_class_index = NonZeroU8::new(parameter_class_index)
             .ok_or("parameter_class_index: requires a nonzero one-based index")?;
-        let mut at = source_offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(INDEX_START))
+        let mut at = crate::om::checked_relocate(source_offset, INDEX_START)
             .ok_or("source_offset: FSET prefix overflows")?;
         match &values {
             FsetIndexValues::Empty => {
-                source_offset
-                    .checked_add(cadmpeg_core::decode::u64_from_index(prefix::LEN + 4))
+                crate::om::checked_relocate(source_offset, EMPTY_LANE_LEN)
                     .ok_or("source_offset: empty FSET lane overflows")?;
             }
             FsetIndexValues::Counted(members) => {
@@ -93,21 +94,21 @@ impl FsetIndexLane {
         {
             return Ok(None);
         }
-        let Some(source_offset) = entry_offset.checked_add(cadmpeg_core::decode::u64_from_index(
-            record.payload_offset(),
-        )) else {
+        let Some(source_offset) = super::checked_relocate(entry_offset, record.payload_offset())
+        else {
             return Ok(None);
         };
-        if bytes.get(prefix::LEN..prefix::LEN + 4) == Some(&[0, 0, 3, 0]) {
+        if bytes.get(prefix::LEN..EMPTY_LANE_LEN) == Some(&[0, 0, 3, 0]) {
             return Ok(Self::new(class, source_offset, FsetIndexValues::Empty).ok());
         }
         if bytes.get(prefix::LEN) != Some(&1) {
             return Ok(None);
         }
-        let Some(count) = bytes
-            .get(prefix::LEN + 1)
+        let Some(member_count) = bytes
+            .get(COUNT_OFFSET)
             .copied()
-            .filter(|count| *count >= 2)
+            .and_then(|count| count.checked_sub(1))
+            .filter(|member_count| *member_count >= 1)
         else {
             return Ok(None);
         };
@@ -115,14 +116,13 @@ impl FsetIndexLane {
             bytes,
             at: INDEX_START,
         };
-        let mut members = Vec::with_capacity(usize::from(count - 1));
-        for _ in 1..count {
+        let mut members = Vec::with_capacity(usize::from(member_count));
+        for _ in 0..member_count {
             let at = r.at;
             let Some(atom) = r.compact() else {
                 return Ok(None);
             };
-            let Some(offset) = source_offset.checked_add(cadmpeg_core::decode::u64_from_index(at))
-            else {
+            let Some(offset) = super::checked_relocate(source_offset, at) else {
                 return Ok(None);
             };
             members.push(LocatedCompactIndex { atom, offset });

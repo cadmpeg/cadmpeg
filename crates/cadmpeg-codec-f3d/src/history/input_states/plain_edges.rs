@@ -3,6 +3,8 @@
 //! plane faces, each the only face in its plane, whose boundary edges are
 //! straight.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_f3d_native::history_records::face_points::VertexPositions;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::keyed_rows::sole_owners;
@@ -49,7 +51,12 @@ impl Side {
     }
 
     fn is_parallel_to(&self, other: &Self) -> bool {
-        1.0 - self.outward.dot(other.outward).abs() <= EPS_PARALLEL_NORMALS
+        crate::design::face_resolve::parallel_vectors(
+            self.outward,
+            other.outward,
+            EPS_PARALLEL_NORMALS,
+        )
+        .is_some()
     }
 
     fn shares_plane(&self, other: &Self) -> bool {
@@ -107,8 +114,12 @@ impl PlaneOrder {
 
 fn flat_spans(surface: &NurbsSurface) -> Vec<Vec<Point3>> {
     let grid = surface.control_grid();
-    let [rows, columns] =
-        [surface.u_degree(), surface.v_degree()].map(|degree| index_from_u32(degree) + 1);
+    let (Some(rows), Some(columns)) = (
+        index_from_u32(surface.u_degree()).checked_add(1),
+        index_from_u32(surface.v_degree()).checked_add(1),
+    ) else {
+        return Vec::new();
+    };
     let Some(last) = surface.v_count().checked_sub(columns) else {
         return Vec::new();
     };
@@ -339,7 +350,7 @@ impl<'a> PlainEdges<'a> {
 
     fn corners(&self, face: i64) -> Option<Vec<Point3>> {
         let edges = self.edges_of_face.get(&face)?;
-        let mut corners = Vec::with_capacity(edges.len().checked_mul(2).unwrap_or(edges.len()));
+        let mut corners = Vec::with_capacity(edges.len().checked_mul(2)?);
         for &edge in edges {
             let [one, other] = self.faces_of_edge.get(&edge)?.as_pair()?;
             if self

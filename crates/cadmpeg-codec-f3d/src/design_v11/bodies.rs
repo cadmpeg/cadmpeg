@@ -2,6 +2,8 @@
 //! Operations on whole bodies and on selected faces in the v11 design layer
 //! (§6.4, §6.5).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::design::construction::{Construction, ConstructionInput};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -17,9 +19,9 @@ use cadmpeg_ir::design::options::{
 use cadmpeg_ir::design::selection::SetSelection;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{FiniteReal, Length, NonZeroReal, PositiveLength};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::Exactness;
 
 use super::body::{Source, MM_PER_CM};
@@ -271,14 +273,25 @@ pub(super) fn modify(stored: &DesignModifyOperation, source: &mut Source<'_>) ->
             _ => None,
         }
     };
-    let breaks = (0..2 * listed.len())
-        .filter_map(|ordinal| {
-            let group = *references.get(1 + 2 * ordinal)?;
-            let following = references.get(2 + 2 * ordinal).copied();
+    let mut breaks = Vec::new();
+    if let Some(limit) = listed.len().checked_mul(2) {
+        for ordinal in 0..limit {
+            let Some(pair) = ordinal.checked_mul(2) else {
+                break;
+            };
+            let Some(group_index) = pair.checked_add(1) else {
+                break;
+            };
+            let Some(&group) = references.get(group_index) else {
+                break;
+            };
+            let following = pair.checked_add(2).and_then(|i| references.get(i).copied());
             let held = member(group);
-            (held.is_none() || held != following).then_some(group)
-        })
-        .collect::<Vec<_>>();
+            if held.is_none() || held != following {
+                breaks.push(group);
+            }
+        }
+    }
     if !breaks.is_empty() {
         source.assume(
             F3dLossCode::FeatureModifyTableAssumed,
@@ -432,12 +445,19 @@ pub(super) fn offset_faces(
     source: &mut Source<'_>,
 ) -> FeatureOperation {
     const FACES: &str = "the offset faces";
-    let faces = match source.read.bound_move_faces(source.feature) {
+    let group = source.group(DesignOperandRole::ROLE_0X10);
+    let moved = source
+        .read
+        .bound_move_faces(source.feature)
+        .filter(|picks| {
+            group.is_none_or(|group| !source.read.members_state(source.scope, group, picks))
+        });
+    let faces = match moved {
         Some(picks) => {
             source.bound_move_faces = true;
             source.selection(picks, FACES)
         }
-        None => match source.group(DesignOperandRole::ROLE_0X10) {
+        None => match group {
             Some(group) => source.members(Some(group), FACES),
             None => {
                 let records = source

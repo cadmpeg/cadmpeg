@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Chamfer set records that a parameter-owned `Chamfer` scope names in its prefix.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::fixed_parameters::DesignFixedChamferParameters;
 use serde::{Deserialize, Serialize};
 
@@ -214,25 +216,49 @@ impl ChamferSetLayout {
         const REFERENCE: u64 = 11;
         const REQUIRED: u64 = 3 * REFERENCE;
         const VALUES: u64 = 4 + 1 + 4 + 2 + 1;
+        const BASE: u64 =
+            cadmpeg_core::decode::u64_from_index(crate::layout::chamfer_set_head::LEN)
+                + REQUIRED
+                + VALUES;
+        const NULLABLE_TOTALS: [u64; 5] = [
+            BASE + 4,
+            BASE + 3 + REFERENCE,
+            BASE + 2 + 2 * REFERENCE,
+            BASE + 1 + 3 * REFERENCE,
+            BASE + 4 * REFERENCE,
+        ];
+        const NULLABLE_PLUS_ONE: [u64; 5] = [
+            BASE + 5,
+            BASE + 4 + REFERENCE,
+            BASE + 3 + 2 * REFERENCE,
+            BASE + 2 + 3 * REFERENCE,
+            BASE + 1 + 4 * REFERENCE,
+        ];
+        const NULLABLE_PLUS_TWO: [u64; 5] = [
+            BASE + 6,
+            BASE + 5 + REFERENCE,
+            BASE + 4 + 2 * REFERENCE,
+            BASE + 3 + 3 * REFERENCE,
+            BASE + 2 + 4 * REFERENCE,
+        ];
         let (angle, second) = match set.spec {
             DesignChamferSetSpec::EqualDistance { .. } => (false, false),
             DesignChamferSetSpec::TwoDistances { .. } => (false, true),
             DesignChamferSetSpec::DistanceAngle { .. } => (true, false),
         };
-        let nullable = [
+        let present = [
             angle,
             second,
             set.group_record_index.is_some(),
             set.face_group_record_index.is_some(),
         ]
-        .map(|present| if present { REFERENCE } else { 1 })
         .into_iter()
-        .sum::<u64>();
-        cadmpeg_core::decode::u64_from_index(crate::layout::chamfer_set_head::LEN)
-            + REQUIRED
-            + VALUES
-            + nullable
-            + u64::from(self.reversal_byte)
-            + u64::from(self.item_byte)
+        .filter(|&present| present)
+        .count();
+        match (self.reversal_byte, self.item_byte) {
+            (false, false) => NULLABLE_TOTALS[present],
+            (true, false) | (false, true) => NULLABLE_PLUS_ONE[present],
+            (true, true) => NULLABLE_PLUS_TWO[present],
+        }
     }
 }

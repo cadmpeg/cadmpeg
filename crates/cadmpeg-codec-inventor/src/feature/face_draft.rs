@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Face Draft features
 //! ([spec §13.15](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/inventor.md#1315-face-draft)).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -205,7 +206,7 @@ pub(crate) fn native_losses(nodes: Nodes<'_>) -> Vec<LossNote> {
         .values()
         .filter(|operation| match operation {
             Operation::Draft { faces, hold, .. } => {
-                matches!(faces, FaceRead::Native(_))
+                super::face_selection::has_native_face(faces)
                     || matches!(hold, DraftHold::Edges(EdgeRead::Native(_)))
             }
             _ => false,

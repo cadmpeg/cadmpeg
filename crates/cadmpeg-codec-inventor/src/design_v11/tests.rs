@@ -534,7 +534,7 @@ fn a_work_item_datum_states_its_inputs_and_shown_state() {
     use cadmpeg_ir::design::ops::datum::DatumElement;
     use cadmpeg_ir::design::selection::{PickTarget, Picks};
     use cadmpeg_ir::math::Point3;
-    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+    use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
     let origin = || FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("origin");
     let plane = |key: &str, ordinal: u64| {

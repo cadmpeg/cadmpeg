@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 fn opaque_owner(id: u32, selector: u32, offset: usize) -> SegmentRow {
     SegmentRow::Opaque(FeatureOpaqueSegment {
+        construction: false,
         kind: 58,
         directions: [Some(0); 3],
         point_ids: [None, Some(301)],
@@ -30,12 +31,14 @@ fn definition(circles: bool, selector: u32) -> FeatureDefinition {
     let rows = if circles {
         vec![
             SegmentRow::Circle(FeatureCircleSegment {
+                construction: false,
                 center_id: 301,
                 radius_ref: 303,
                 external_id: 41,
                 offset: 400,
             }),
             SegmentRow::Circle(FeatureCircleSegment {
+                construction: false,
                 center_id: 302,
                 radius_ref: 304,
                 external_id: 52,
@@ -59,7 +62,6 @@ fn definition(circles: bool, selector: u32) -> FeatureDefinition {
         variables: None,
         segments: Some(FeatureSegmentTable {
             declared_count: 2,
-            has_elided_prototype: false,
             entity_ref: None,
             rows: rows.into_iter().collect(),
             offset: 360,
@@ -108,10 +110,6 @@ fn definition(circles: bool, selector: u32) -> FeatureDefinition {
 }
 
 fn emit(definition: &FeatureDefinition) -> Vec<SectionEntity> {
-    emit_with_solved(definition, &BTreeSet::new())
-}
-
-fn emit_with_solved(definition: &FeatureDefinition, solved: &BTreeSet<u32>) -> Vec<SectionEntity> {
     let scan = crate::container::scan_bytes_ok(crate::test_support::build_prt("conic-owner", &[]));
     let mut ir = cadmpeg_ir::document::CadIr::empty();
     let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
@@ -120,12 +118,13 @@ fn emit_with_solved(definition: &FeatureDefinition, solved: &BTreeSet<u32>) -> V
     let unique: BTreeSet<_> = table.rows.unique_ids().collect();
     let ambiguous = table.rows.ids().filter(|id| !unique.contains(id)).collect();
     let empty_ids = BTreeSet::new();
-    let empty_profiles = BTreeSet::new();
     let empty_geometries = BTreeMap::new();
     let empty_solved_geometries = BTreeMap::new();
     let mut losses = Vec::new();
     let mut source_carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
-    let (entities, profiles) = crate::decode::with_service_context(|ctx| {
+    let super::entities::SectionEntitiesOutput {
+        entities, profiles, ..
+    } = crate::decode::with_service_context(|ctx| {
         transfer_section_entities(
             ctx,
             SectionEntityTransfer {
@@ -140,7 +139,6 @@ fn emit_with_solved(definition: &FeatureDefinition, solved: &BTreeSet<u32>) -> V
                 unique_saved_ids: &empty_ids,
                 ambiguous_segment_ids: &ambiguous,
                 complete_segment_table: table.is_complete(),
-                solved,
                 retained_circle_source: None,
                 segment_geometries: &empty_solved_geometries,
                 resolved_segment_geometries: &empty_solved_geometries,
@@ -150,7 +148,6 @@ fn emit_with_solved(definition: &FeatureDefinition, solved: &BTreeSet<u32>) -> V
                 reference_line_geometries: &empty_geometries,
                 materialized_saved_section_external_ids: &empty_ids,
                 profiles: Vec::new(),
-                profile_entities: &empty_profiles,
                 losses: &mut losses,
                 source_carriers: &mut source_carriers,
             },
@@ -172,6 +169,7 @@ fn unplaced_section_keeps_local_line_and_reports_missing_model_curve() {
         ..crate::test_support::blank_section()
     });
     let segment = FeatureSegment {
+        construction: false,
         kind: FeatureSegmentKind::Line([1, 2]),
         directions: [None; 3],
         center_id: None,
@@ -197,38 +195,37 @@ fn unplaced_section_keeps_local_line_and_reports_missing_model_curve() {
     let sketch = mint::<SketchId>("creo:model:sketch#71");
     let mut losses = Vec::new();
     let mut carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
-    let (entities, _) = crate::decode::with_service_context(|ctx| {
-        transfer_section_entities(
-            ctx,
-            SectionEntityTransfer {
-                scan: &scan,
-                ir: &mut ir,
-                annotations: &mut cadmpeg_ir::AnnotationBuilder::new(),
-                definition: &definition,
-                transform: None,
-                sketch_id: &sketch,
-                segments: &[&segment],
-                unique_segment_ids: &unique,
-                unique_saved_ids: &empty_ids,
-                ambiguous_segment_ids: &empty_ids,
-                complete_segment_table: true,
-                solved: &empty_ids,
-                retained_circle_source: None,
-                segment_geometries: &geometries,
-                resolved_segment_geometries: &geometries,
-                circle_geometries: &empty_geometries,
-                point_geometries: &empty_geometries,
-                centered_line_geometries: &empty_geometries,
-                reference_line_geometries: &empty_geometries,
-                materialized_saved_section_external_ids: &empty_ids,
-                profiles: Vec::new(),
-                profile_entities: &BTreeSet::new(),
-                losses: &mut losses,
-                source_carriers: &mut carriers,
-            },
-        )
-    })
-    .expect("transfer section");
+    let super::entities::SectionEntitiesOutput { entities, .. } =
+        crate::decode::with_service_context(|ctx| {
+            transfer_section_entities(
+                ctx,
+                SectionEntityTransfer {
+                    scan: &scan,
+                    ir: &mut ir,
+                    annotations: &mut cadmpeg_ir::AnnotationBuilder::new(),
+                    definition: &definition,
+                    transform: None,
+                    sketch_id: &sketch,
+                    segments: &[&segment],
+                    unique_segment_ids: &unique,
+                    unique_saved_ids: &empty_ids,
+                    ambiguous_segment_ids: &empty_ids,
+                    complete_segment_table: true,
+                    retained_circle_source: None,
+                    segment_geometries: &geometries,
+                    resolved_segment_geometries: &geometries,
+                    circle_geometries: &empty_geometries,
+                    point_geometries: &empty_geometries,
+                    centered_line_geometries: &empty_geometries,
+                    reference_line_geometries: &empty_geometries,
+                    materialized_saved_section_external_ids: &empty_ids,
+                    profiles: Vec::new(),
+                    losses: &mut losses,
+                    source_carriers: &mut carriers,
+                },
+            )
+        })
+        .expect("transfer section");
     assert!(entities
         .iter()
         .any(|entity| matches!(entity.geometry, SectionGeometry::Line { .. })));
@@ -264,6 +261,7 @@ pub(in crate::decode) fn authored_conic_incidence() -> Vec<SectionRelation> {
             &definition,
             &sketch,
             Some(&geometry),
+            None,
         )
     })
     .expect("retain source-backed incidence")
@@ -284,12 +282,21 @@ fn complete_conic_owners_emit_conic_for_every_uninterpreted_selector() {
 }
 
 #[test]
-fn a_conic_of_the_solved_entity_table_is_no_construction_geometry() {
-    let construction: Vec<_> = emit_with_solved(&definition(false, 0), &BTreeSet::from([41]))
+fn conic_rows_state_the_stored_class_without_solved_membership() {
+    let mut definition = definition(false, 0);
+    definition
+        .segments
+        .as_mut()
+        .expect("segtab_ptr")
+        .rows
+        .edit_opaque(|rows| {
+            rows.first_mut().expect("first row").construction = true;
+        });
+    let construction: Vec<_> = emit(&definition)
         .iter()
-        .map(|entity| (entity.id.as_str().ends_with("41"), entity.construction))
+        .map(|entity| entity.construction)
         .collect();
-    assert_eq!(construction, [(true, false), (false, true)]);
+    assert_eq!(construction, [Some(true), Some(false)]);
 }
 
 #[test]
@@ -345,6 +352,7 @@ fn explicit_circle_owner_still_allows_source_backed_concentric_constraint() {
             &definition,
             &sketch,
             Some(&geometry),
+            None,
         )
     })
     .expect("explicit circular owner control");

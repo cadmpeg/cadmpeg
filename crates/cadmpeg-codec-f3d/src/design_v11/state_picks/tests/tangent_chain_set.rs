@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The stored members of a tangent chain, a rule that states no seed.
 
+use crate::design::scope_histories::ScopeHistories;
+use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::dressup::ShellFeature;
 use cadmpeg_ir::design::selection::{Members, PickTarget, Picked, SetSelection, Witness};
 
@@ -17,10 +19,15 @@ fn witness(z: f64) -> Witness {
     .unwrap()
 }
 
-fn chained_shell(heights: &[f64]) -> FeatureOperation {
-    let faces = heights
+/// A face of the set has its slot in its native name.
+fn chained_shell(held: &[(i64, f64)]) -> FeatureOperation {
+    let faces = held
         .iter()
-        .map(|&z| Picked {
+        .map(|&(slot, z)| Picked {
+            native: Some(NativeName {
+                codec: cadmpeg_ir::codec_id!("f3d"),
+                value: NativeNameValue::Integers(vec![0, slot]),
+            }),
             witness: Some(witness(z)),
             ..Picked::new(PickTarget::Native { within: None })
         })
@@ -36,7 +43,12 @@ fn chained_shell(heights: &[f64]) -> FeatureOperation {
     })))
 }
 
-fn removed(held: [(i64, f64); 2], groups: &[(u32, [u32; 2])]) -> (Vec<Bound>, Vec<LossNote>) {
+/// The removed faces of a Shell whose set names the faces of `held`, and whose
+/// groups each select the faces at the slots beside their members.
+fn removed(
+    held: [(i64, f64); 2],
+    groups: &[(u32, [u32; 2], [i64; 2])],
+) -> (Vec<Bound>, Vec<LossNote>) {
     let box_id = FeatureId::mint("f3d:model:feature#box-extrude").unwrap();
     let extrude = feature(
         box_id.as_str(),
@@ -46,7 +58,7 @@ fn removed(held: [(i64, f64); 2], groups: &[(u32, [u32; 2])]) -> (Vec<Bound>, Ve
     let shell = feature(
         "f3d:model:feature#shell-1",
         Some(&format!("{STREAM}:design-parameter-scope#{SCOPE}")),
-        chained_shell(&held.map(|(_, z)| z)),
+        chained_shell(&held),
     );
     let topology = Topology {
         faces: vec![
@@ -71,12 +83,12 @@ fn removed(held: [(i64, f64); 2], groups: &[(u32, [u32; 2])]) -> (Vec<Bound>, Ve
         .to_vec(),
     )];
     records.design_parameter_scopes.push(shell_scope);
-    for (ordinal, (record, members)) in (0..).zip(groups) {
+    for (ordinal, (record, members, slots)) in (0..).zip(groups) {
         let mut stored = group(ordinal, *record, members, DesignOperandRole::ROLE_0X10);
         stored.selected = Some(DesignGroupSelection {
             entity: DesignGroupEntity::Face,
             state_id: 1,
-            slots: held.map(|(slot, _)| slot).to_vec(),
+            slots: slots.to_vec(),
             member_slots: vec![None, None],
             inferred: false,
             member_evidence: Vec::new(),
@@ -90,7 +102,7 @@ fn removed(held: [(i64, f64); 2], groups: &[(u32, [u32; 2])]) -> (Vec<Bound>, Ve
         &records,
         &definition,
         &Inputs {
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             body_tails: &[],
             bound_move_faces: &BTreeSet::new(),
         },
@@ -119,9 +131,18 @@ fn removed(held: [(i64, f64); 2], groups: &[(u32, [u32; 2])]) -> (Vec<Bound>, Ve
 }
 
 #[test]
-fn a_chain_without_a_seed_resolves_each_face_through_its_stored_geometry() {
-    for held in [[(2, -1.0), (3, 4.0)], [(2, 4.0), (3, -1.0)]] {
-        let (faces, losses) = removed(held, &[(200, [201, 202])]);
+fn a_chain_without_a_seed_resolves_each_face_through_its_slot() {
+    let one = &[(200, [201, 202], [2, 3])][..];
+    let two = &[(200, [201, 202], [2, 3]), (210, [211, 212], [2, 3])][..];
+    for (held, groups) in [
+        ([(2, -1.0), (3, 4.0)], one),
+        ([(2, 4.0), (3, -1.0)], one),
+        // One geometry of two faces does not confuse their slots.
+        ([(2, 4.0), (3, 4.0)], one),
+        // The slot is stated, so a second group of the scope hides nothing.
+        ([(2, -1.0), (3, 4.0)], two),
+    ] {
+        let (faces, losses) = removed(held, groups);
         assert_eq!(faces.len(), 2);
         for (slot, z) in held {
             let face = FaceId::mint(format!("f3d:brep:entity#{slot}")).unwrap();
@@ -136,11 +157,8 @@ fn a_chain_without_a_seed_resolves_each_face_through_its_stored_geometry() {
 }
 
 #[test]
-fn a_chain_without_a_seed_in_a_scope_with_two_joint_groups_stays_native_and_is_charged() {
-    let (faces, losses) = removed(
-        [(2, -1.0), (3, 4.0)],
-        &[(200, [201, 202]), (210, [211, 212])],
-    );
+fn a_chain_without_a_seed_whose_faces_no_group_selects_stays_native_and_is_charged() {
+    let (faces, losses) = removed([(2, -1.0), (3, 4.0)], &[(200, [201, 202], [5, 6])]);
     assert!(faces.iter().all(|(_, resolved)| resolved.is_none()));
     let unresolved: Vec<_> = losses
         .iter()

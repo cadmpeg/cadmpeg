@@ -21,11 +21,11 @@ use cadmpeg_ir::geometry::{
     SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
-    BodyId, CurveId, EdgeId, Identity, IdentityKeyTail, PcurveId, ProceduralCurveId,
-    ProceduralSurfaceId, SurfaceId, VertexId,
+    BodyId, CurveId, EdgeId, Identity, IdentityKeyTail, PcurveId, PointId, ProceduralCurveId,
+    ProceduralSurfaceId, ShellId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::topology::shell_components::{Join, ShellArenas};
-use cadmpeg_ir::topology::{BodyKind, Coedge, Edge, EdgeCarrier, Loop, Shell};
+use cadmpeg_ir::topology::{BodyKind, Coedge, Edge, EdgeCarrier, Loop, Shell, Vertex};
 
 use super::super::construction::{
     curve_has_record, surface_has_record, CarrierId, SurfaceCurveRecord, SurfaceRecord,
@@ -192,7 +192,8 @@ fn detached_constructions(
         })
         .map(|procedural| procedural.id.clone())
         .collect();
-    let kinds: BTreeMap<CurveId, String> = ir
+    let records = TopologyRecords::new(&ir.geometry);
+    let kinds: BTreeMap<CurveId, &'static str> = ir
         .geometry
         .curves
         .iter()
@@ -202,7 +203,7 @@ fn detached_constructions(
                 cache: Some(_),
             } if naming.contains(construction) => Some((
                 curve.id.clone(),
-                describe::procedural_curve_kind(ir, construction),
+                describe::procedural_curve_kind(&records, construction),
             )),
             _ => None,
         })
@@ -220,7 +221,7 @@ fn detached_constructions(
             reduced.push(ReducedProcedural {
                 carrier: CarrierFamily::Curve,
                 id: curve.id.to_string(),
-                construction: kind.clone(),
+                construction: (*kind).to_owned(),
             });
         }
     }
@@ -308,17 +309,18 @@ pub(super) fn without_opaque_carriers(ir: Cow<'_, CadIr>) -> OpaqueRewrite<'_> {
                 .procedural_construction()
                 .is_some_and(|construction| opaque.curve_constructions.contains(construction))
         });
+        let records = TopologyRecords::new(&ir.geometry);
         let derived: Vec<OmittedCarrier> = derived_surfaces
             .map(|surface| OmittedCarrier {
                 carrier: CarrierFamily::Surface,
                 id: surface.id.to_string(),
-                kind: describe::surface_kind(&ir, &surface.geometry),
+                kind: describe::surface_kind(&records, &surface.geometry),
                 reason: OmissionReason::NoRecordFamily,
             })
             .chain(derived_curves.map(|curve| OmittedCarrier {
                 carrier: CarrierFamily::Curve,
                 id: curve.id.to_string(),
-                kind: describe::curve_kind(&ir, &curve.geometry),
+                kind: describe::curve_kind(&records, &curve.geometry),
                 reason: OmissionReason::NoRecordFamily,
             }))
             .collect();
@@ -329,15 +331,10 @@ pub(super) fn without_opaque_carriers(ir: Cow<'_, CadIr>) -> OpaqueRewrite<'_> {
             .filter(|face| opaque.surfaces.contains(&face.surface))
             .map(|face| OmittedFace {
                 face: face.id.to_string(),
-                kind: ir
-                    .geometry
-                    .surfaces
-                    .iter()
-                    .find(|surface| surface.id == face.surface)
-                    .map_or_else(
-                        || "unresolved".to_owned(),
-                        |surface| describe::surface_kind(&ir, &surface.geometry),
-                    ),
+                kind: records.surfaces(face.surface.as_str()).map_or_else(
+                    || "unresolved".to_owned(),
+                    |surface| describe::surface_kind(&records, &surface.geometry),
+                ),
             })
             .collect();
         let edges: Vec<EdgeId> = ir
@@ -435,6 +432,7 @@ fn omit_faces(ir: &mut CadIr, surfaces: &BTreeSet<SurfaceId>) -> OpaqueOmission 
     if left_out.faces.is_empty() {
         return OpaqueOmission::default();
     }
+    let mut used: BTreeSet<ShellId> = model.shells.iter().map(|shell| shell.id.clone()).collect();
     ShellArenas {
         faces: &mut model.faces,
         loops: &model.loops,
@@ -446,11 +444,15 @@ fn omit_faces(ir: &mut CadIr, surfaces: &BTreeSet<SurfaceId>) -> OpaqueOmission 
     .split_shells(
         Join::EdgeOrVertex,
         |shell| left_out.opened_shells.contains(&shell.id),
-        |shell, ordinal, _| {
+        |shell, mut ordinal, _| loop {
             let tail = IdentityKeyTail::empty()
                 .dash(cadmpeg_ir::identity_key!("component"))
                 .dash(ordinal);
-            Identity::from(shell).with_key_tail(&tail).into()
+            let id = ShellId::from(Identity::from(shell).with_key_tail(&tail));
+            if used.insert(id.clone()) {
+                break id;
+            }
+            ordinal += 1;
         },
     );
     let mut sheet_bodies = Vec::new();
@@ -495,10 +497,20 @@ fn omit_faces(ir: &mut CadIr, surfaces: &BTreeSet<SurfaceId>) -> OpaqueOmission 
         .chain(edges.iter().flat_map(Edge::vertices))
         .filter(|vertex| !used_vertices.contains(vertex))
         .collect();
-    let vertices = model.vertices.len();
-    model
+    let removed_vertices: Vec<Vertex> = model
         .vertices
-        .retain(|vertex| !omitted_vertices.contains(&vertex.id));
+        .extract_if(.., |vertex| omitted_vertices.contains(&vertex.id))
+        .collect();
+    let used_points: BTreeSet<&PointId> =
+        model.vertices.iter().map(|vertex| &vertex.point).collect();
+    let omitted_points: BTreeSet<&PointId> = removed_vertices
+        .iter()
+        .map(|vertex| &vertex.point)
+        .filter(|point| !used_points.contains(point))
+        .collect();
+    model
+        .points
+        .retain(|point| !omitted_points.contains(&point.id));
     let used_pcurves: BTreeSet<&PcurveId> = pcurves(&model.coedges, &model.loops).collect();
     let omitted_pcurves: BTreeSet<&PcurveId> = pcurves(&left_out.coedges, &left_out.loops)
         .filter(|pcurve| !used_pcurves.contains(pcurve))
@@ -514,7 +526,7 @@ fn omit_faces(ir: &mut CadIr, surfaces: &BTreeSet<SurfaceId>) -> OpaqueOmission 
             .map(|body| body.id.to_string())
             .collect(),
         omitted_edges: edges.len(),
-        omitted_vertices: vertices - model.vertices.len(),
+        omitted_vertices: removed_vertices.len(),
         omitted_pcurve_uses: left_out
             .coedges
             .iter()
@@ -530,4 +542,49 @@ fn pcurves<'a>(coedges: &'a [Coedge], loops: &'a [Loop]) -> impl Iterator<Item =
         .flat_map(|coedge| &coedge.pcurves)
         .chain(loops.iter().flat_map(Loop::vertex_pcurves))
         .map(|use_| &use_.pcurve)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_shell_id_skips_existing_component_shell() {
+        let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
+        let shell_id = ir.geometry.shells[0].id.clone();
+        let region_id = ir.geometry.shells[0].region.clone();
+        let colliding = ShellId::from(
+            Identity::from(&shell_id).with_key_tail(
+                &IdentityKeyTail::empty()
+                    .dash(cadmpeg_ir::identity_key!("component"))
+                    .dash(1usize),
+            ),
+        );
+        ir.geometry
+            .shells
+            .push(Shell::new(colliding.clone(), region_id));
+        ir.geometry.regions[0].push_shell(colliding);
+
+        // Two opposite faces share no edge or vertex; omitting the remaining four splits the shell.
+        let keep = [
+            ir.geometry.faces[0].id.clone(),
+            ir.geometry.faces[1].id.clone(),
+        ];
+        let omitted_surfaces: BTreeSet<SurfaceId> = ir
+            .geometry
+            .faces
+            .iter()
+            .filter(|face| !keep.contains(&face.id))
+            .map(|face| face.surface.clone())
+            .collect();
+        omit_faces(&mut ir, &omitted_surfaces);
+
+        let ids: Vec<&str> = ir.geometry.shells.iter().map(|s| s.id.as_str()).collect();
+        let unique: BTreeSet<&str> = ids.iter().copied().collect();
+        assert_eq!(
+            ids.len(),
+            unique.len(),
+            "duplicate shell IDs emitted: {ids:?}"
+        );
+    }
 }

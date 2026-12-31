@@ -521,7 +521,7 @@ fn patch_outcome(decoded: Option<&DecodeResult>) -> Option<Result<Vec<u8>, Strin
     let mut edited = result.ir().clone();
     let moved = edited.geometry.points[0].position().get();
     edited.geometry.points[0].set_position(
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             moved.x + 1.0,
             moved.y,
             moved.z,
@@ -955,7 +955,7 @@ fn an_edit_survives_the_patch_writer() {
                 };
                 let moved = point.position().get();
                 point.set_position(
-                    cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                    cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
                         moved.x + MUTATION_MM,
                         moved.y,
                         moved.z,
@@ -1149,7 +1149,7 @@ fn a_point_only_patch_writes_dependent_line_parameters() {
             let point = &mut ir.geometry.points[0];
             let moved = point.position().get();
             point.set_position(
-                cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
                     moved.x + MUTATION_MM,
                     moved.y,
                     moved.z,

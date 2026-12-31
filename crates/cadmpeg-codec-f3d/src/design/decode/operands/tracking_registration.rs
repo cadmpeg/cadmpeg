@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Registration admission for construction tracking wrappers and carriers.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 use crate::metastream::MetaStream;
 use cadmpeg_f3d_native::records::entity_header::SegmentTypeData;
 use cadmpeg_f3d_native::records::references::DesignClassTag;
@@ -20,34 +21,21 @@ pub(super) struct Registry {
     entities: HashSet<(usize, u64)>,
 }
 
-const TYPES: [(&str, u32, &str, Kind); 3] = [
-    (
-        "335CC7BD-BBE5-40AA-9E8C-5EC99D427A3A",
-        0,
-        "5C069ACB-169F-4555-9792-815B4671DDA0",
-        Kind::Wrapper,
-    ),
-    (
-        "2DEE34BE-FA70-4D54-979C-164D86FDA786",
-        2,
-        "70F5E801-1E8E-436E-8A09-36487F8A2859",
-        Kind::Carrier,
-    ),
-    (
-        "2DF7DA30-A4E4-4260-AFD1-D9C7154CB44B",
-        0,
-        "872045B4-F653-4691-9752-ABC7684834BF",
-        Kind::TrailingTransform,
-    ),
+use crate::design::registrations::{
+    Registration, PLACEMENT_TRACKING_FLAG, TRACKING_CARRIER, TRACKING_WRAPPER,
+};
+
+const TYPES: [(Registration, Kind); 3] = [
+    (TRACKING_WRAPPER, Kind::Wrapper),
+    (TRACKING_CARRIER, Kind::Carrier),
+    (PLACEMENT_TRACKING_FLAG, Kind::TrailingTransform),
 ];
 
 fn registration(row: &SegmentTypeData) -> Option<Kind> {
     TYPES
         .into_iter()
-        .find(|(guid, version, base, _)| {
-            row.is_registered_as((guid, *version, "EntityTracking")) && row.has_base(base)
-        })
-        .map(|(.., kind)| kind)
+        .find(|(reg, _)| reg.matches(row))
+        .map(|(_, kind)| kind)
 }
 
 impl Registry {
@@ -100,7 +88,10 @@ impl Registry {
         else {
             return false;
         };
-        let Some(next) = self.meta.records.get(index + 1) else {
+        let Some(next) = index
+            .checked_add(1_usize)
+            .and_then(|next| self.meta.records.get(next))
+        else {
             return false;
         };
         let Some(ordinal) = transform.following_class_tag.dynamic_ordinal() else {

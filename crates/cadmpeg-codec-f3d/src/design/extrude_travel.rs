@@ -3,9 +3,9 @@
 //!
 //! [`Numbers`] and [`StoredSides`] read the stored form with the parameter of
 //! each number. [`ExtrudeTravel`] is what the readers of history need of it.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use crate::design::face_resolve::design_angle;
-use crate::design::parameters::design_length;
+use crate::design::parameters::{design_angle, design_length};
 use crate::design::sketches::SketchFrame;
 use cadmpeg_f3d_native::records::feature::extrude::{
     DesignExtrudeExtent, DesignExtrudeMeasurement, DesignExtrudeOperation, DesignExtrudePrologue,
@@ -24,7 +24,7 @@ use cadmpeg_ir::design::options::SymmetricMeasure;
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::math::{Point3, Vector3};
 
-const MM_PER_CM: f64 = 10.0;
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as MM_PER_CM;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ExtrudeTravel {
@@ -168,15 +168,21 @@ pub(crate) fn profile_and_bodies_read<'a>(
     operation: DesignExtrudeOperation,
     groups: impl Iterator<Item = &'a DesignConstructionOperandGroup>,
 ) -> bool {
-    let (mut profiles, mut bodies) = (0_usize, 0_usize);
+    let mut profiles = 0_u8;
+    let mut has_body = false;
     for group in groups {
         match group.role() {
-            DesignOperandRole::PROFILE => profiles += 1,
-            DesignOperandRole::BODIES_A | DesignOperandRole::BODIES_B => bodies += 1,
+            DesignOperandRole::PROFILE => {
+                profiles = match profiles {
+                    0 => 1,
+                    _ => 2,
+                };
+            }
+            DesignOperandRole::BODIES_A | DesignOperandRole::BODIES_B => has_body = true,
             _ => {}
         }
     }
-    profiles == 1 && (operation == DesignExtrudeOperation::NewBody || bodies != 0)
+    profiles == 1 && (operation == DesignExtrudeOperation::NewBody || has_body)
 }
 
 pub(crate) fn start_group_unclosed<'a>(
@@ -229,6 +235,7 @@ impl<'a> LimitGroups<'a> {
                     | DesignExtrudeExtent::TwoSidedDistance
                     | DesignExtrudeExtent::TwoSidedThroughAll
                     | DesignExtrudeExtent::TwoSidedDistanceThroughAll
+                    | DesignExtrudeExtent::TwoSidedThroughAllDistance
                     | DesignExtrudeExtent::SymmetricDistance
                     | DesignExtrudeExtent::SymmetricThroughAll
                     | DesignExtrudeExtent::OneSidedThroughNext
@@ -345,7 +352,9 @@ impl<P> Numbers<P> {
             };
             let agrees = |value: f64| {
                 let value = if magnitude { value.abs() } else { value };
-                lane.is_none_or(|lane| (lane - value).abs() <= eps)
+                lane.is_none_or(|lane| {
+                    crate::design::constraints::scalar_close_at(lane, value, eps)
+                })
             };
             match held(role, quantity) {
                 Held::Absent => lane.map(|value| Stored {
@@ -516,6 +525,9 @@ impl<'a, P> StoredSides<'a, P> {
             Some(Form::TwoSidedDistanceThroughAll) => {
                 between(by_distance, through, along(), Sides::Two)
             }
+            Some(Form::TwoSidedThroughAllDistance) => {
+                Self::through_all_and_distance(numbers, stored)
+            }
             Some(Form::TwoSidedDistanceToFace | Form::TwoSidedDistanceToFaceControlOne) => {
                 between(by_distance, target(limits.end(), 1), along(), Sides::Two)
             }
@@ -574,6 +586,27 @@ impl<'a, P> StoredSides<'a, P> {
             Some(Form::OneSidedThroughAll) => {
                 between(Some(stored), StoredEnd::Origin, through, Sides::One)
             }
+        }
+    }
+
+    /// The first side goes through all along the travel. The second side ends at
+    /// `AgainstDistance` against the profile normal, which can lie on the side of
+    /// the travel.
+    fn through_all_and_distance(numbers: &'a Numbers<P>, stored: bool) -> Self {
+        let number = numbers.against.as_ref();
+        let sign = if stored { -1.0 } else { 1.0 };
+        let same = number.is_some_and(|number| sign * number.value < 0.0);
+        Self {
+            reversed: Some(stored),
+            extent: StoredExtent::Between {
+                start: StoredEnd::Distance {
+                    number,
+                    sign,
+                    side: 1,
+                },
+                end: StoredEnd::ThroughAll,
+                sides: if same { Sides::Same } else { Sides::Two },
+            },
         }
     }
 
@@ -720,7 +753,6 @@ pub(crate) fn read<'a>(
             Sides::Second | Sides::Ahead { .. } => TravelSides::Unread,
             Sides::Same => {
                 let near = near.distance().map_or(0.0, |distance| -distance);
-                let far = far.distance().unwrap_or(0.0);
                 start = match (start, reversed) {
                     (TravelStart::ProfilePlane, Some(reversed)) => {
                         TravelStart::Offset(if reversed { -near } else { near })
@@ -730,7 +762,10 @@ pub(crate) fn read<'a>(
                 let drafted = drafted(0)
                     .zip(drafted(1))
                     .map(|(first, second)| first || second);
-                TravelSides::One(distance(far - near, drafted))
+                TravelSides::One(match far {
+                    StoredEnd::ThroughAll => TravelEnd::ThroughAll,
+                    _ => distance(far.distance().unwrap_or(0.0) - near, drafted),
+                })
             }
         },
     };

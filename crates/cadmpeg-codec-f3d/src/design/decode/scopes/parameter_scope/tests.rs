@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::reference_table_ends_at;
+use super::{reference_table_ends_at, unread_records_loss};
+use crate::loss::F3dLossCode;
 use crate::test_support::{indexed_header, lp_utf16};
+use std::collections::BTreeSet;
 
 fn marked_named_scope(
     kind: &str,
@@ -138,12 +140,90 @@ fn parameter_scope_chunked_parallel_matches_single_stream_parse() {
             super::PrereqMode::FullDesign,
             &[entry],
         )
-        .unwrap();
+        .unwrap()
+        .decoded;
         serial.scopes.sort_by(|a, b| a.id.cmp(&b.id));
         assert_eq!(parallel.scopes.len(), 72);
         assert_eq!(parallel.scopes, serial.scopes);
         assert_eq!(parallel.losses, serial.losses);
     });
+}
+
+/// A Position of the first stream has a joined path, and one of the second
+/// stream a path that each scope can have.
+#[test]
+fn a_joined_position_path_takes_no_budget_of_a_scope_in_a_later_stream() {
+    use crate::test_support::manifest_fixture::write_synthetic_manifests;
+    use crate::test_support::position::{append_identity_locator_paths, fixture, OCCURRENCE_KEY};
+    use crate::test_support::zip_fixture::with_scan;
+    use std::io::{Cursor, Write};
+    let keys = [OCCURRENCE_KEY; 32];
+    let streams: [(&str, &[&[&str]]); 2] = [
+        ("Design1", &[&keys, &keys]),
+        ("FusionDesignSegmentType2", &[&keys]),
+    ];
+    let stored = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    write_synthetic_manifests(&mut zip, stored);
+    let mut rows = Vec::new();
+    for (stream, paths) in streams {
+        let (mut bytes, _, mut types) = fixture(&[Some([[1.0; 4]; 4])]);
+        append_identity_locator_paths(&mut bytes, &mut types, 6, paths);
+        zip.start_file(
+            format!("FusionAssetName[Active]/{stream}/BulkStream.dat"),
+            stored,
+        )
+        .unwrap();
+        zip.write_all(&bytes).unwrap();
+        let meta = format!("f3d:FusionAssetName[Active]/{stream}/MetaStream.dat");
+        let position = types.get(500_u64).unwrap();
+        let entities = [(1, position), (500, position)]
+            .into_iter()
+            .chain((700..706_u64).filter_map(|entity| Some((entity, types.get(entity)?))));
+        for (ordinal, (entity, (guid, version))) in entities.enumerate() {
+            let at = u64::try_from(ordinal).unwrap();
+            rows.push(crate::design::test_support::segment_type(
+                format!("{meta}:design-type#{at}"),
+                at,
+                guid,
+                version,
+                vec![entity],
+            ));
+        }
+    }
+    let archive = zip.finish().unwrap().into_inner();
+    let read = with_scan(&archive, |scan| {
+        let sources = super::ParameterScopeSources {
+            types: &rows,
+            ..Default::default()
+        };
+        let mut read = Vec::new();
+        for limit in (0..256 * 1024).step_by(1024) {
+            let mut policy = cadmpeg_core::decode::DecodePolicy::service();
+            policy.limits.max_retained_bytes = limit;
+            crate::test_support::with_decode_policy(&policy, |ctx| {
+                let scopes = super::decode_parameter_scopes(ctx, scan, &sources)
+                    .unwrap()
+                    .scopes;
+                let paths = scopes.iter().map(|scope| {
+                    let positions = scope.captured_positions.as_ref()?;
+                    Some(positions.rows[0].path_index)
+                });
+                read.push(paths.collect::<Vec<_>>());
+            });
+        }
+        read.dedup();
+        read
+    });
+    assert_eq!(
+        read,
+        [
+            [None, None],
+            [Some(None), None],
+            [Some(None), Some(Some(0))],
+            [Some(Some(0)), Some(Some(0))]
+        ]
+    );
 }
 
 #[test]
@@ -176,6 +256,49 @@ fn a_frame_length_inside_a_payload_does_not_make_two_envelopes_differ() {
         compare(|set| set.tangent_chain = !set.tangent_chain),
         super::EnvelopeComparison::Different
     ));
+}
+
+/// The body group of a Scale can read by the shared readers alone. That does not
+/// change which of two envelopes is kept.
+#[test]
+fn two_scale_envelopes_compare_by_the_layout_beside_a_plain_group() {
+    use cadmpeg_f3d_native::records::feature::body_ops::{
+        DesignScaleFactors, DesignScaleOperation,
+    };
+    use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+    let scale = |assumed_layout, assumed_beside_plain_group| {
+        let operation = DesignScaleOperation {
+            body_group_record_index: 102,
+            further_body_group_record_indices: Vec::new(),
+            center_record_index: 105,
+            center_position: None,
+            factors: DesignScaleFactors::Uniform {
+                factor: cadmpeg_ir::scalar::PositiveReal::new(2.0).unwrap(),
+                offset: 40,
+            },
+            matrix_offset: None,
+            assumed_layout,
+            assumed_beside_plain_group,
+        };
+        let payload = DesignScopePayload::Scale(Some(operation));
+        DesignParameterScope::try_empty("stream:scope", payload, 100).unwrap()
+    };
+    for (left, right, expected) in [
+        (
+            scale(false, true),
+            scale(true, true),
+            super::EnvelopeComparison::Equivalent,
+        ),
+        (
+            scale(true, false),
+            scale(true, true),
+            super::EnvelopeComparison::Different,
+        ),
+    ] {
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let compared = super::compare_scope_variant_payloads(&ctx, &left, &right).unwrap();
+        assert_eq!(compared, expected);
+    }
 }
 
 #[test]
@@ -228,5 +351,24 @@ fn another_stored_distance_makes_two_extrude_envelopes_differ() {
                 "{name} {other:?}"
             );
         }
+    }
+}
+
+#[test]
+fn the_loss_of_unread_records_names_each_of_them() {
+    let loss = |family, records: &[u32]| {
+        let records = records.iter().copied().collect::<BTreeSet<_>>();
+        unread_records_loss(family, &records, "BulkStream.dat")
+    };
+    assert_eq!(
+        loss("Extrude", &[42, 40, 41]).map(|loss| loss.message).as_deref(),
+        Some("3 Extrude record(s) of BulkStream.dat have no admitted scope frame; their features are not read. Records: 40, 41, 42.")
+    );
+    assert_eq!(loss("Extrude", &[]).map(|loss| loss.message), None);
+    for (family, code) in [
+        ("Extrude", F3dLossCode::FeatureScopeEnvelopeUnparsed),
+        ("Position", F3dLossCode::PositionEnvelopeUnparsed),
+    ] {
+        assert_eq!(loss(family, &[40]).map(|loss| loss.code), Some(code.kind()));
     }
 }

@@ -31,7 +31,7 @@ fn model_entity_wins_when_native_id_collides() {
     let mut findings = Vec::new();
     check_annotations(
         &ctx,
-        cadmpeg_ir::native::view::NativeView::new(&ir, None),
+        cadmpeg_ir::document::native_view::NativeView::new(&ir, None),
         &builder.build(),
         &all_ids,
         &mut findings,
@@ -183,7 +183,7 @@ fn native_annotation_paths_report_only_unresolvable_paths() {
     let mut findings = Vec::new();
     check_annotations(
         &ctx,
-        cadmpeg_ir::native::view::NativeView::new(&ir, None),
+        cadmpeg_ir::document::native_view::NativeView::new(&ir, None),
         &annotations,
         &all_ids,
         &mut findings,
@@ -230,7 +230,7 @@ fn many_native_annotation_paths_parse_their_record_once() {
     let mut findings = Vec::new();
     check_annotations(
         &ctx,
-        cadmpeg_ir::native::view::NativeView::new(&ir, None),
+        cadmpeg_ir::document::native_view::NativeView::new(&ir, None),
         &annotations,
         &all_ids,
         &mut findings,
@@ -289,7 +289,12 @@ fn a_field_path_of_a_stub_names_its_id_or_a_link_that_it_holds() {
     let ir = unit_cube().unwrap();
     let face = ir.geometry.faces[0].id.as_str().to_owned();
     let stub = |id: &str, links| {
-        cadmpeg_ir::unknown::UnknownRecord::retained(id.try_into().unwrap(), 0, vec![1], links)
+        cadmpeg_ir::native::unknown::UnknownRecord::retained(
+            id.try_into().unwrap(),
+            0,
+            vec![1],
+            links,
+        )
     };
     let stubs = [
         stub("test:source:unknown#linked", vec![face]),
@@ -311,7 +316,10 @@ fn a_field_path_of_a_stub_names_its_id_or_a_link_that_it_holds() {
         let mut findings = Vec::new();
         check_annotations(
             &ctx,
-            cadmpeg_ir::native::view::NativeView::new(&ir, Some(("test", &stubs, &[0, 1]))),
+            cadmpeg_ir::document::native_view::NativeView::new(
+                &ir,
+                Some(("test", &stubs, &[0, 1])),
+            ),
             &builder.build(),
             &all_ids,
             &mut findings,
@@ -327,7 +335,7 @@ fn cube_with_vertex_state() -> (cadmpeg_ir::CadIr, cadmpeg_ir::design::ids::Eval
     };
     let mut ir = unit_cube().expect("valid unit cube fixture");
     let id = cadmpeg_ir::design::ids::EvaluationId::mint("test:design:evaluation#1").unwrap();
-    let mut records = cadmpeg_ir::document::Topology::default();
+    let mut records = cadmpeg_ir::brep::Topology::default();
     records.vertices.push(ir.geometry.vertices[0].clone());
     ir.design.evaluations.push(Evaluation {
         content: Some(StateContent {
@@ -522,7 +530,7 @@ fn validate_annotations_streams_deltas_with_identical_findings_and_charges() {
         let id =
             cadmpeg_ir::design::ids::EvaluationId::mint(format!("test:design:evaluation#{idx}"))
                 .unwrap();
-        let mut records = cadmpeg_ir::document::Topology::default();
+        let mut records = cadmpeg_ir::brep::Topology::default();
         records.vertices.push(vertex.clone());
         if idx == 0 {
             let mut duplicate = vertex.clone();

@@ -43,7 +43,7 @@ fn a_field_stores_a_list_or_one_reference() {
     assert_eq!(links(19, &[0x05, 0x85]), Some(vec![Entity(4)]));
     assert_eq!(
         links(19, &[0x7f, 0x81, 0x83, 0x85, 0x86, 0x83, 0x87, 0x88]),
-        Some(vec![])
+        None
     );
 }
 
@@ -168,4 +168,24 @@ fn a_record_after_an_unread_one_states_nothing() {
         .map(|record| record.object.is_some())
         .collect::<Vec<_>>();
     assert_eq!(stated, [false, true, false, false]);
+}
+
+#[test]
+fn a_truncated_binary64_display_property_is_rejected() {
+    let mut run = Run::in_form(19, false, &[]);
+    run.typed_identity(1, &[0x81]).head("Pad", 10);
+    run.typed_identity(2, &[0x81]).integer("Memo", 1);
+    run.open_objects();
+    run.raw(&[0x00, 0xfe, 0xfe]).name("Pad").raw(&[0xfe, 0xfe]);
+    run.selector(0)
+        .selector(1)
+        .name("VPGlobal")
+        .raw(&[0x87, 0xe6, 1, 2, 3, 4]);
+    let streams = RunStreams::of(&run.bytes);
+    let runs = streams.runs();
+    let design = runs[0].records().expect("design records");
+    assert!(design
+        .records
+        .iter()
+        .all(|record| record.display.is_empty()));
 }

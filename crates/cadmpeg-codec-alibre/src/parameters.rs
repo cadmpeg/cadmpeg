@@ -3,10 +3,11 @@
 //! assembly with the constraint values that they drive (`alibre.md` §4.4 and
 //! §5.2.1).
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::taken_names::TakenNames;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::expr::Expression;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
@@ -87,28 +88,46 @@ pub(crate) fn of_assembly(
         .map(|parameter| assembly_id(parameter.record))
         .collect();
     let equations = equation::read(&model.parameters, &ids, tolerances)?;
-    let mut unowned = BTreeSet::new();
+    let owners: Vec<Option<FeatureId>> = model
+        .parameters
+        .iter()
+        .map(|parameter| {
+            model
+                .constraints
+                .iter()
+                .filter(|constraint| constraint.parameter == Some(parameter.record))
+                .find_map(&joint)
+        })
+        .collect();
+    let mut taken: BTreeMap<Option<FeatureId>, TakenNames> = BTreeMap::new();
+    for (parameter, owner) in model.parameters.iter().zip(&owners) {
+        if !parameter.name.trim().is_empty() {
+            taken
+                .entry(owner.clone())
+                .or_default()
+                .keep(parameter.name.as_str());
+        }
+    }
     let mut stated = Vec::new();
-    for ((parameter, id), equation) in model.parameters.iter().zip(ids).zip(equations) {
+    for (((parameter, id), equation), owner) in
+        model.parameters.iter().zip(ids).zip(equations).zip(owners)
+    {
         let expression = equation::expression(parameter, equation, losses);
-        let owner = model
-            .constraints
-            .iter()
-            .filter(|constraint| constraint.parameter == Some(parameter.record))
-            .find_map(&joint)
-            .map(ParameterOwner::Feature);
-        let numbered = (owner.is_none() && !unowned.insert(parameter.name.as_str()))
-            || parameter.name.trim().is_empty();
+        let names = taken.entry(owner.clone()).or_default();
+        let blank = parameter.name.trim().is_empty();
+        let numbered = blank || (owner.is_none() && !names.take(parameter.name.as_str()));
         let mut design = design_parameter(
             parameter,
             id,
             scope.clone(),
-            owner,
+            owner.map(ParameterOwner::Feature),
             expression,
             model.display_units,
         )?;
         if numbered {
-            let number = format!("{}#{}", parameter.name.trim(), parameter.record);
+            let base = parameter.name.trim();
+            let mut next = u64::from(parameter.record);
+            let number = names.take_numbered(&mut next, |record| format!("{base}#{record}"));
             let stored = std::mem::replace(&mut design.name, NonBlankString::new(number));
             if let Some(name) = stored {
                 design.source_settings.insert(

@@ -30,7 +30,6 @@ use crate::design::selection::OccurrencePath;
 use crate::document::{CadIr, Design, Model, Process};
 use crate::ids::ProductDefinitionId;
 use crate::physics::solver::SolverValue;
-use crate::pmi::{PmiDefinition, PmiDimensionKind, PmiTarget};
 use crate::presentation::{PresentationItem, PresentationLayer};
 use crate::process::state::ProcessBase;
 use crate::queries::effective::PathResolver;
@@ -50,11 +49,10 @@ pub struct States {
 /// targets of appearance bindings, attributes, PMI, presentation layers,
 /// physics and solver records, and what a view or a projection group shows.
 /// `$visit` takes the id of the record that holds the target and the target,
-/// borrowed with `$mutability`; `$definition_targets` lists the targets of a
-/// PMI definition, and `$layer_items` visits the items of a layer, with the
-/// same borrow.
+/// borrowed with `$mutability`; `$targets` names the `PmiDefinition` accessor,
+/// and `$layer_items` visits the items of a layer, with the same borrow.
 macro_rules! instance_targets {
-    ($model:expr, $visit:ident, $definition_targets:ident, $layer_items:ident $(, $mutability:tt)?) => {{
+    ($model:expr, $visit:ident, $targets:ident, $layer_items:ident $(, $mutability:tt)?) => {{
         let model = $model;
         for record in & $($mutability)? model.appearance_bindings {
             $visit.visit(record.id.as_str(), & $($mutability)? record.target);
@@ -67,7 +65,7 @@ macro_rules! instance_targets {
             for target in & $($mutability)? annotation.targets {
                 $visit.visit(owner, target);
             }
-            for target in $definition_targets(& $($mutability)? annotation.definition) {
+            for target in annotation.definition.$targets() {
                 $visit.visit(owner, target);
             }
         }
@@ -121,7 +119,7 @@ pub fn each_target(
     visit: impl FnMut(&str, Option<&OccurrencePath>, &Option<StateRef>),
 ) {
     let mut visit = TargetReader(visit);
-    instance_targets!(model, visit, definition_targets, layer_items);
+    instance_targets!(model, visit, instance_targets, layer_items);
 }
 
 pub(crate) fn each_target_state_mut(
@@ -129,7 +127,7 @@ pub(crate) fn each_target_state_mut(
     visit: impl FnMut(&str, Option<&OccurrencePath>, &mut Option<StateRef>),
 ) {
     let mut visit = TargetWriter(visit);
-    instance_targets!(model, visit, definition_targets_mut, layer_items_mut, mut);
+    instance_targets!(model, visit, instance_targets_mut, layer_items_mut, mut);
 }
 
 struct TargetReader<F>(F);
@@ -169,7 +167,7 @@ pub fn each_target_entity(
     visit: impl FnMut(&str, &serde_json::Value, Option<&OccurrencePath>, &Option<StateRef>),
 ) -> Result<(), serde_json::Error> {
     let mut visit = TargetEntityReader { visit, error: None };
-    instance_targets!(model, visit, definition_targets, layer_items);
+    instance_targets!(model, visit, instance_targets, layer_items);
     match visit.error {
         Some(error) => Err(error),
         None => Ok(()),
@@ -273,7 +271,7 @@ pub(crate) fn place_in_states<'s>(
         },
         result: Ok(()),
     };
-    instance_targets!(model, visit, definition_targets_mut, layer_items_mut, mut);
+    instance_targets!(model, visit, instance_targets_mut, layer_items_mut, mut);
     visit.result
 }
 
@@ -295,44 +293,6 @@ impl CadIr {
             None => held(id),
             Some(_) => None,
         })
-    }
-}
-
-fn definition_targets(definition: &PmiDefinition) -> Vec<&InstanceTarget<PmiTarget>> {
-    match definition {
-        PmiDefinition::DatumTarget { basis, .. } => basis.iter().collect(),
-        PmiDefinition::GeometricTolerance { zones, .. } => zones
-            .iter()
-            .flat_map(|zone| &zone.projections)
-            .flat_map(crate::pmi::zones::ToleranceProjection::targets)
-            .collect(),
-        PmiDefinition::Dimension(dimension) => match &dimension.dimension {
-            PmiDimensionKind::CurveLength { path } => path.iter().collect(),
-            _ => Vec::new(),
-        },
-        PmiDefinition::Datum { .. }
-        | PmiDefinition::DatumSystem { .. }
-        | PmiDefinition::Note { .. }
-        | PmiDefinition::Presentation(_) => Vec::new(),
-    }
-}
-
-fn definition_targets_mut(definition: &mut PmiDefinition) -> Vec<&mut InstanceTarget<PmiTarget>> {
-    match definition {
-        PmiDefinition::DatumTarget { basis, .. } => basis.iter_mut().collect(),
-        PmiDefinition::GeometricTolerance { zones, .. } => zones
-            .iter_mut()
-            .flat_map(|zone| &mut zone.projections)
-            .flat_map(|projection| projection.boundaries.iter_mut().chain(&mut projection.end))
-            .collect(),
-        PmiDefinition::Dimension(dimension) => match &mut dimension.dimension {
-            PmiDimensionKind::CurveLength { path } => path.iter_mut().collect(),
-            _ => Vec::new(),
-        },
-        PmiDefinition::Datum { .. }
-        | PmiDefinition::DatumSystem { .. }
-        | PmiDefinition::Note { .. }
-        | PmiDefinition::Presentation(_) => Vec::new(),
     }
 }
 
@@ -439,20 +399,18 @@ impl<'a> Reach<'a> {
 
 impl States {
     pub fn new(design: &Design) -> Self {
-        let containers: BTreeMap<&str, &Container> = design
-            .containers
-            .iter()
-            .map(|container| (container.id().as_str(), container))
-            .collect();
-        let rollbacks = design
-            .containers
-            .iter()
-            .filter_map(|container| {
-                container
-                    .rollback_position()
-                    .map(|position| (container.id().as_str().to_owned(), position))
-            })
-            .collect();
+        let mut containers: BTreeMap<&str, &Container> = BTreeMap::new();
+        let mut rollbacks: BTreeMap<String, Position> = BTreeMap::new();
+        for container in &design.containers {
+            let id = container.id().as_str();
+            if containers.contains_key(id) {
+                continue;
+            }
+            containers.insert(id, container);
+            if let Some(position) = container.rollback_position() {
+                rollbacks.insert(id.to_owned(), position);
+            }
+        }
         let arrangements: std::collections::HashSet<_> = design
             .arrangements
             .iter()

@@ -5,8 +5,8 @@ use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::keyed_rows::{unique_rows, KeyedRows};
 use cadmpeg_f3d_native::history_records::surface_rows::StateRows;
 use cadmpeg_f3d_native::history_records::{
-    AsmHistoricalCurveAxis, AsmHistoricalEdgeSample, AsmHistoricalOptionalCarrierBinding,
-    AsmHistoricalTopology,
+    AsmHistoricalCurveAxis, AsmHistoricalCylinder, AsmHistoricalEdgeSample,
+    AsmHistoricalOptionalCarrierBinding, AsmHistoricalSurfaceAxis, AsmHistoricalTopology,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
 
@@ -45,8 +45,13 @@ pub(super) struct CylinderAxis {
 }
 
 impl CylinderAxis {
+    fn line(self) -> cadmpeg_ir::design::sketch_measure::Straight {
+        straight(self.origin, self.direction)
+    }
+
     pub(super) fn distance(self, point: Point3) -> f64 {
-        point.vector_from(self.origin).cross(self.direction).norm()
+        self.line()
+            .distance(Vector3::new(point.x, point.y, point.z))
     }
 
     pub(super) fn clears(self, radius: f64, point: Point3) -> bool {
@@ -58,7 +63,7 @@ impl CylinderAxis {
     }
 
     pub(super) fn position(self, point: Point3) -> f64 {
-        point.vector_from(self.origin).dot(self.direction)
+        self.line().along(Vector3::new(point.x, point.y, point.z))
     }
 
     pub(super) fn has_radius(self, radius: f64) -> bool {
@@ -69,7 +74,11 @@ impl CylinderAxis {
         let normal = normal.unit().filter(|_| finite(origin))?;
         Some(
             perpendicular(normal, self.direction)
-                && (self.origin.vector_from(origin).dot(normal).abs() - radius).abs()
+                && (straight(origin, normal)
+                    .along(Vector3::new(self.origin.x, self.origin.y, self.origin.z))
+                    .abs()
+                    - radius)
+                    .abs()
                     <= super::fillet_blends::FILLET_BLEND_RADIUS_TOLERANCE,
         )
     }
@@ -138,43 +147,42 @@ fn finite(point: Point3) -> bool {
     point.x.is_finite() && point.y.is_finite() && point.z.is_finite()
 }
 
-fn unique<V: Copy>(rows: &FastMap<i64, Option<V>>, slot: i64) -> Option<V> {
-    rows.get(&slot).copied().flatten()
+pub(super) fn blend_spine_for_carrier(
+    carrier: i64,
+    cylinders: &KeyedRows<'_, AsmHistoricalCylinder>,
+    axes: &KeyedRows<'_, AsmHistoricalSurfaceAxis>,
+    has_radius: bool,
+) -> Option<BlendSpine> {
+    match cylinders.at_most_one(carrier) {
+        Ok(Some(cylinder)) => cylinder
+            .axis
+            .unit()
+            .map(|direction| BlendSpine::Line { direction }),
+        Ok(None) => axes.sole(carrier).and_then(|axis| {
+            if has_radius && finite(axis.origin) {
+                axis.direction.unit().map(|direction| BlendSpine::Circle {
+                    origin: axis.origin,
+                    direction,
+                })
+            } else {
+                None
+            }
+        }),
+        Err(_) => None,
+    }
 }
 
 pub(super) fn blend_spines(result: &AsmHistoricalTopology) -> FastMap<i64, BlendSpine> {
-    let cylinders = unique_rows(
-        result
-            .surface_cylinders
-            .iter()
-            .map(|row| (row.surface, row.axis)),
-    );
-    let axes = unique_rows(
-        result
-            .surface_axes
-            .iter()
-            .map(|row| (row.surface, (row.origin, row.direction))),
-    );
-    let radii = unique_rows(
-        result
-            .surface_radii
-            .iter()
-            .map(|row| (row.surface, row.radius)),
-    );
+    let cylinders = KeyedRows::new(&result.surface_cylinders);
+    let axes = KeyedRows::new(&result.surface_axes);
+    let radii = KeyedRows::new(&result.surface_radii);
     let mut spines = FastMap::with_capacity_and_hasher(
         result.surfaces.len(),
         std::hash::BuildHasherDefault::default(),
     );
     for &surface in &result.surfaces {
-        let spine = match (cylinders.get(&surface), unique(&axes, surface)) {
-            (Some(Some(axis)), _) => axis.unit().map(|direction| BlendSpine::Line { direction }),
-            (None, Some((origin, axis))) if unique(&radii, surface).is_some() && finite(origin) => {
-                axis.unit()
-                    .map(|direction| BlendSpine::Circle { origin, direction })
-            }
-            _ => None,
-        };
-        if let Some(spine) = spine {
+        let has_radius = radii.sole(surface).is_some();
+        if let Some(spine) = blend_spine_for_carrier(surface, &cylinders, &axes, has_radius) {
             spines.insert(surface, spine);
         }
     }
@@ -206,6 +214,13 @@ impl<'a> EdgeRows<'a> {
         let tangent = self.samples.sole(edge).and_then(|sample| sample.tangent);
         EdgeGeometry { axis, tangent }
     }
+}
+
+fn straight(origin: Point3, direction: Vector3) -> cadmpeg_ir::design::sketch_measure::Straight {
+    cadmpeg_ir::design::sketch_measure::Straight::new(
+        Vector3::new(origin.x, origin.y, origin.z),
+        direction,
+    )
 }
 
 fn parallel(left: Vector3, right: Vector3) -> bool {
@@ -241,7 +256,8 @@ impl BlendSpine {
             } => {
                 parallel(axis, direction)
                     && perpendicular(tangent, direction)
-                    && origin.vector_from(centre).cross(direction).norm()
+                    && straight(centre, direction)
+                        .distance(Vector3::new(origin.x, origin.y, origin.z))
                         <= BLEND_SPINE_POSITION_TOLERANCE
             }
         }

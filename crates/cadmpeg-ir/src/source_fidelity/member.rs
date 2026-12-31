@@ -9,10 +9,10 @@ use std::sync::Arc;
 use cadmpeg_core::CodecError;
 
 use super::{duplicate_record, SourceFidelity};
-use crate::codec::member::Moved;
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::{ProductDefinitionId, UnknownId};
 use crate::provenance::{SourceOwner, StreamName};
+use crate::source_fidelity::Moved;
 
 impl SourceFidelity {
     /// Applies `identity` to the identities of the annotated and the retained

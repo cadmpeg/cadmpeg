@@ -19,8 +19,8 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3, UnitVector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, UnitVector3};
 
 use super::conics::{plane_conic, E5Arc};
 use super::expand_knots;
@@ -471,10 +471,14 @@ impl Profiles<'_> {
             0x78 => jet_curve(payload, refusal).map(native),
             0x82 => nurbs_curve(payload, refusal).map(native),
             0x96 => allow_surface_profile.then(|| {
-                self.surface_profile(ctx, &parse_pcurve_payload(class, payload)?, refusal)
+                self.surface_profile(
+                    ctx,
+                    &parse_pcurve_payload(class, payload, Some(refusal))?,
+                    refusal,
+                )
             })?,
             0x97 | 0x98 | 0xa0 | 0xaa => {
-                let pcurve = parse_pcurve_payload(class, payload)?;
+                let pcurve = parse_pcurve_payload(class, payload, Some(refusal))?;
                 self.plane_profile(&pcurve, refusal).or_else(|| {
                     allow_surface_profile.then(|| self.surface_profile(ctx, &pcurve, refusal))?
                 })
@@ -557,7 +561,12 @@ impl Profiles<'_> {
             super::decode::e5_lift_pcurve_at(ctx, pcurve, surface, parameter)
                 .map(|point| point.map(<[f64; 3]>::from))
         };
-        let (curve, error) = match fit_profile([lo, hi], lift, PROFILE_FIT_TARGET_MM) {
+        let seeds: Vec<f64> = match &pcurve.kind {
+            E5PcurveKind::Jet { sites, .. } => sites.iter().map(|s| s.knot.get()).collect(),
+            E5PcurveKind::Nurbs { knots, .. } => knots.iter().map(|k| k.get()).collect(),
+            _ => Vec::new(),
+        };
+        let (curve, error) = match fit_profile([lo, hi], &seeds, lift, PROFILE_FIT_TARGET_MM) {
             Ok(fitted) => fitted?,
             Err(limit) => {
                 self.limit.replace(Some(limit));
@@ -612,13 +621,14 @@ fn jet_curve(payload: &[u8], refusal: &mut LaneRefusals) -> Option<NurbsCurve> {
     }
     let axis = read_nurbs_axis(&mut view)?;
     let count = axis.knots.len();
-    let interior = axis.multiplicities.get(1..count.checked_sub(1)?)?;
     if axis.degree != DEGREE
         || axis.word != 0
-        || count < 2
-        || axis.multiplicities.first() != Some(&6)
-        || axis.multiplicities.last() != Some(&6)
-        || interior.iter().any(|multiplicity| *multiplicity != 3)
+        || !crate::nurbs::is_quintic_jet(
+            axis.knots.iter().copied(),
+            &axis.multiplicities,
+            false,
+            &[3],
+        )
     {
         return None;
     }

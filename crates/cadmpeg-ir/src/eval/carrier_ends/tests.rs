@@ -135,7 +135,7 @@ fn raw_nurbs_domain_is_not_treated_as_edge_trim() {
             .geometry
             .parameter_domain(&cadmpeg_core::decode::test_support::service_decode_context())
             .unwrap()
-            .map(crate::topology::IncreasingParameterInterval::endpoints),
+            .map(crate::scalar::IncreasingParameterInterval::endpoints),
         Some([0.0, 1.0])
     );
     assert!(pcurve_parameter_ranges(

@@ -3,6 +3,8 @@
 //!
 //! `siemens_nx.md` §7.1 "**The operation chain.**" states it.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::bytes::find;
@@ -26,21 +28,23 @@ impl<'a> ObjectStarts<'a> {
     /// that many distinct object ids follow.
     pub(super) fn read(section: &'a [u8]) -> Option<Self> {
         let mut best: Option<(usize, usize, usize)> = None;
-        for alignment in 0..4 {
+        for alignment in 0_usize..4_usize {
             let words: Vec<u32> = section
                 .get(alignment..)?
                 .chunks_exact(4)
                 .filter_map(|word| View::u32_le_at(word, 0))
                 .collect();
-            let mut first = 0;
+            let mut first = 0_usize;
             for at in 1..words.len() {
-                if words[first] != 0 && words[at - 1] <= words[at] {
+                let prev = at.checked_sub(1_usize)?;
+                if words[first] != 0 && words[prev] <= words[at] {
                     continue;
                 }
-                let run = at - first;
+                let run = at.checked_sub(first)?;
                 if let Some(ids) = ids_after(&words, at, run) {
                     if best.is_none_or(|(count, ..)| ids > count) {
-                        best = Some((ids, alignment + 4 * first, run));
+                        let table_offset = first.checked_mul(4_usize)?.checked_add(alignment)?;
+                        best = Some((ids, table_offset, run));
                     }
                 }
                 first = at;
@@ -49,7 +53,8 @@ impl<'a> ObjectStarts<'a> {
         let (_, table, run) = best?;
         let starts = (0..run)
             .map(|index| {
-                let offset = index_from_u32(View::u32_le_at(section, table + 4 * index)?);
+                let entry = index.checked_mul(4_usize)?.checked_add(table)?;
+                let offset = index_from_u32(View::u32_le_at(section, entry)?);
                 OBJECT_BASE
                     .checked_add(offset)
                     .filter(|start| *start <= section.len())
@@ -59,8 +64,9 @@ impl<'a> ObjectStarts<'a> {
     }
 
     pub(super) fn object(&self, index: usize) -> Option<&'a [u8]> {
+        let next = index.checked_add(1_usize)?;
         self.section
-            .get(*self.starts.get(index)?..*self.starts.get(index + 1)?)
+            .get(*self.starts.get(index)?..*self.starts.get(next)?)
     }
 
     pub(super) fn containing(&self, offset: usize) -> Option<usize> {
@@ -77,7 +83,9 @@ fn ids_after(words: &[u32], at: usize, run: usize) -> Option<usize> {
     if count == 0 || count > run {
         return None;
     }
-    let ids = words.get(at + 1..at.checked_add(1)?.checked_add(count)?)?;
+    let start = at.checked_add(1_usize)?;
+    let end = start.checked_add(count)?;
+    let ids = words.get(start..end)?;
     let distinct: BTreeSet<_> = ids.iter().collect();
     (distinct.len() == count).then_some(count)
 }
@@ -85,14 +93,14 @@ fn ids_after(words: &[u32], at: usize, run: usize) -> Option<usize> {
 /// Skips one number: `01..7f`, or `80..9f`, `a0..bf` or `c0..df` with one, two
 /// or three more bytes.
 fn skip_number(bytes: &[u8], at: &mut usize) -> Option<()> {
-    let width = match bytes.get(*at)? {
+    let width: usize = match bytes.get(*at)? {
         0x01..=0x7f => 1,
         0x80..=0x9f => 2,
         0xa0..=0xbf => 3,
         0xc0..=0xdf => 4,
         _ => return None,
     };
-    *at += width;
+    *at = at.checked_add(width)?;
     Some(())
 }
 
@@ -144,10 +152,7 @@ pub(crate) fn operation_places(
         })
         .collect::<Option<BTreeMap<_, _>>>()?;
     let linked: BTreeSet<usize> = links.values().filter_map(|target| *target).collect();
-    let mut starts = links.keys().filter(|index| !linked.contains(index));
-    let (Some(first), None) = (starts.next(), starts.next()) else {
-        return None;
-    };
+    let first = super::unique_candidate(links.keys().filter(|index| !linked.contains(index)))?;
     let mut places = BTreeMap::new();
     let mut next = Some(*first);
     while let Some(index) = next {

@@ -122,7 +122,7 @@ fn close(left: [f64; 3], right: [f64; 3]) -> bool {
         .all(|(left, right)| (left - right).abs() <= PLACED)
 }
 
-fn coordinates(vector: &cadmpeg_ir::units::UnitVector3) -> [f64; 3] {
+fn coordinates(vector: &cadmpeg_ir::scalar::UnitVector3) -> [f64; 3] {
     let vector = vector.as_raw();
     [vector.x, vector.y, vector.z]
 }

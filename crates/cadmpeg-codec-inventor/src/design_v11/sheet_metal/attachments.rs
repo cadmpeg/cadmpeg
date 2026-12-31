@@ -124,9 +124,31 @@ pub(crate) fn definition<'a>(
     }))))
 }
 
-pub(crate) fn project(ir: &mut CadIr, inventory: &FeatureInventory) -> Result<(), CodecError> {
-    let sources = crate::record_identity::record_index(&inventory.features);
-    let properties = crate::record_identity::record_index(&inventory.properties);
+pub(in crate::design_v11) fn project(
+    ir: &mut CadIr,
+    inventory: &FeatureInventory,
+    index: &crate::design_v11::FinishIndex<'_>,
+) -> Result<(), CodecError> {
+    let sources = &index.features_by_key;
+    let properties = &index.properties;
+    let mut features_by_ref = std::collections::HashMap::<String, usize>::new();
+    for (position, feature) in ir.design.features.iter().enumerate() {
+        if !matches!(
+            feature.definition.operation,
+            FeatureOperation::Native { .. }
+                | FeatureOperation::Unresolved {
+                    family: cadmpeg_ir::design::feature::OperationFamily::SheetMetal,
+                    ..
+                }
+        ) {
+            continue;
+        }
+        if let Some(native_ref) = &feature.native_ref {
+            features_by_ref
+                .entry(native_ref.as_str().to_owned())
+                .or_insert(position);
+        }
+    }
     for parent in &inventory.sheet_metal_flanges {
         let token = parent.identity.segment_token.as_str();
         let Some(source) = parent
@@ -139,21 +161,7 @@ pub(crate) fn project(ir: &mut CadIr, inventory: &FeatureInventory) -> Result<()
         else {
             continue;
         };
-        let Some(index) = ir.design.features.iter().position(|feature| {
-            feature
-                .native_ref
-                .as_ref()
-                .map(cadmpeg_ir::ids::Identity::as_str)
-                == Some(source.id().as_str())
-                && matches!(
-                    feature.definition.operation,
-                    FeatureOperation::Native { .. }
-                        | FeatureOperation::Unresolved {
-                            family: cadmpeg_ir::design::feature::OperationFamily::SheetMetal,
-                            ..
-                        }
-                )
-        }) else {
+        let Some(&position) = features_by_ref.get(source.id().as_str()) else {
             continue;
         };
         let Some(operation) = definition(parent, source, |reference| {
@@ -165,7 +173,7 @@ pub(crate) fn project(ir: &mut CadIr, inventory: &FeatureInventory) -> Result<()
         else {
             continue;
         };
-        let feature = &mut ir.design.features[index];
+        let feature = &mut ir.design.features[position];
         feature.definition.operation = operation;
         feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
     }

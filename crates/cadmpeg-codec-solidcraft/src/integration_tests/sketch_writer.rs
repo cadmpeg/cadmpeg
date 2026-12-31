@@ -375,7 +375,7 @@ fn a_blind_extrude_is_a_positive_distance_on_its_side() {
 fn a_fixed_direction_along_the_sketch_normal_is_a_side_of_the_sketch() {
     use cadmpeg_ir::design::construction::Construction;
     use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
-    use cadmpeg_ir::units::UnitVector3;
+    use cadmpeg_ir::scalar::UnitVector3;
 
     let along = |direction| {
         let mut ir = plate();
@@ -515,6 +515,138 @@ fn inactive_unsupported_constraint_is_skipped_and_active_is_refused() {
     assert!(encode(&ir).is_ok());
 }
 
+#[test]
+fn native_solidcraft_constraint_round_trips() {
+    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+    let doc = json!({
+        "format": "solidcraft/87",
+        "name": "NativeConstraint",
+        "units": "mm",
+        "params": [],
+        "features": [{
+            "id": 1,
+            "name": "Sketch1",
+            "suppressed": false,
+            "type": "sketch",
+            "plane": {"type": "origin", "name": "XY"},
+            "sketch": {
+                "points": [
+                    {"id": "p1", "pos": [0.0, 0.0]},
+                    {"id": "p2", "pos": [10.0, 0.0]},
+                    {"id": "p3", "pos": [10.0, 10.0]},
+                    {"id": "p4", "pos": [0.0, 10.0]}
+                ],
+                "curves": [
+                    {"id": "c1", "type": "line", "a": 0, "b": 1},
+                    {"id": "c2", "type": "line", "a": 1, "b": 2},
+                    {"id": "c3", "type": "line", "a": 2, "b": 3},
+                    {"id": "c4", "type": "line", "a": 3, "b": 0}
+                ],
+                "constraints": [
+                    {"id": "k1", "type": "arc_length", "c": 0, "value": 10.0}
+                ]
+            }
+        }]
+    });
+    let ir = crate::test_support::design_ir(&doc);
+    let plan = crate::test_support::encoder()
+        .plan(
+            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
+        )
+        .expect("solidcraft native constraint should regenerate without freezing");
+    let mut out = Vec::new();
+    plan.write_to(&mut out).unwrap();
+    let written: serde_json::Value = cadmpeg_core::serde_erase::json::from_slice(&out).unwrap();
+    assert_eq!(written["features"][0]["type"], "sketch");
+    assert_eq!(
+        written["features"][0]["sketch"]["constraints"][0]["type"],
+        "arc_length"
+    );
+}
+
+#[test]
+fn opaque_solidcraft_constraints_round_trip_with_fields_and_flags() {
+    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+    let doc = json!({
+        "format": "solidcraft/87",
+        "name": "OpaqueConstraints",
+        "units": "mm",
+        "params": [],
+        "features": [{
+            "id": 1,
+            "name": "Sketch1",
+            "suppressed": false,
+            "type": "sketch",
+            "plane": {"type": "origin", "name": "XY"},
+            "sketch": {
+                "points": [
+                    {"id": "p1", "pos": [0.0, 0.0]},
+                    {"id": "p2", "pos": [10.0, 0.0]},
+                    {"id": "p3", "pos": [0.0, 10.0]},
+                    {"id": "p4", "pos": [5.0, 0.0]}
+                ],
+                "curves": [
+                    {"id": "c1", "type": "line", "a": 0, "b": 1, "infinite": true},
+                    {"id": "c2", "type": "line", "a": 0, "b": 2, "infinite": true},
+                    {"id": "c3", "type": "line", "a": 0, "b": 1}
+                ],
+                "constraints": [
+                    {"id": "k1", "type": "arc_length", "c": 2, "value": 10.0, "driven": true, "text": "arc"},
+                    {"id": "k2", "type": "angle", "a": 0, "b": 1, "value": 1.0, "flip": true},
+                    {"id": "k3", "type": "equal", "a": 0, "b": 1},
+                    {"id": "k4", "type": "length", "l": 0, "value": 10.0},
+                    {"id": "k5", "type": "midpoint", "l": 0, "p": 3}
+                ]
+            }
+        }]
+    });
+    let ir = crate::test_support::design_ir(&doc);
+    let plan = crate::test_support::encoder()
+        .plan(
+            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
+        )
+        .expect("opaque solidcraft constraints should round-trip");
+    let mut out = Vec::new();
+    plan.write_to(&mut out).unwrap();
+    let written: serde_json::Value = cadmpeg_core::serde_erase::json::from_slice(&out).unwrap();
+    let constraints = written["features"][0]["sketch"]["constraints"]
+        .as_array()
+        .unwrap();
+    let arc = constraints
+        .iter()
+        .find(|c| c["type"] == "arc_length")
+        .unwrap();
+    assert_eq!(arc["driven"], true);
+    assert_eq!(arc["text"], "arc");
+    assert!(arc.get("c").is_some());
+    let ang = constraints.iter().find(|c| c["type"] == "angle").unwrap();
+    assert_eq!(ang["flip"], true);
+    assert!(ang.get("a").is_some() && ang.get("b").is_some());
+    assert!(constraints
+        .iter()
+        .any(|c| c["type"] == "equal" && c.get("a").is_some() && c.get("b").is_some()));
+    assert!(constraints
+        .iter()
+        .any(|c| c["type"] == "length" && c.get("l").is_some()));
+    assert!(constraints
+        .iter()
+        .any(|c| c["type"] == "midpoint" && c.get("l").is_some() && c.get("p").is_some()));
+
+    let mut missing_fields = ir.clone();
+    missing_fields.design.sketch_constraints[0]
+        .native_options
+        .remove(&cadmpeg_ir::codec_name!("solidcraft:operand_fields"));
+    assert!(
+        crate::test_support::encoder()
+            .plan(
+                EncodeInput::new(&missing_fields, None)
+                    .with_target(TargetRequest::Explicit("solidcraft:json-v87")),
+            )
+            .is_err(),
+        "arc_length without operand_fields must be refused instead of guessing c"
+    );
+}
+
 pub(super) fn scenario_c1_ir() -> cadmpeg_ir::document::CadIr {
     scenario_c_ir_inner(false)
 }
@@ -645,7 +777,7 @@ fn scenario_c_ir_inner(fillet: bool) -> cadmpeg_ir::document::CadIr {
         let pick = Picked {
             witness: Some(Witness {
                 point: Some(
-                    cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                    cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
                         8.0, 5.0, 45.0,
                     ))
                     .unwrap(),
@@ -685,7 +817,7 @@ fn scenario_c_ir_inner(fillet: bool) -> cadmpeg_ir::document::CadIr {
         let outer = Picked {
             witness: Some(Witness {
                 point: Some(
-                    cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                    cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
                         20.0, 5.0, 45.0,
                     ))
                     .unwrap(),
@@ -1097,10 +1229,10 @@ pub(super) fn shell_ir() -> CadIr {
         Picks::Named(
             Members::new(vec![Picked {
                 witness: Some(Witness {
-                    point: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                    point: cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
                         10.0, 10.0, 20.0,
                     )),
-                    direction: Some(cadmpeg_ir::units::UnitVector3::Z_AXIS),
+                    direction: Some(cadmpeg_ir::scalar::UnitVector3::Z_AXIS),
                     ..Witness::default()
                 }),
                 ..Picked::new(PickTarget::Entity(TopoName::Generated {
@@ -1304,7 +1436,7 @@ pub(super) fn reversed_plane_ir() -> CadIr {
     use cadmpeg_ir::design::ops::swept::{ExtrudeDirection, ExtrudeOrigin};
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::scalar::Length;
-    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+    use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
     let mut ir = scenario_a_ir();
     let FeatureOperation::Extrude(extrude) = &mut ir.design.features[1].definition.operation else {
         panic!()
@@ -1432,7 +1564,7 @@ pub(super) fn isolated_fillet_ir() -> CadIr {
         Anchor, Members, PickTarget, Picked, Picks, Selection, Witness,
     };
     use cadmpeg_ir::math::Point3;
-    use cadmpeg_ir::units::FinitePoint3;
+    use cadmpeg_ir::scalar::FinitePoint3;
     let source = json!({"format":"solidcraft/87", "name":"Fillets", "units":"mm", "params":[], "features":[
         {"id":1,"name":"Box","type":"box","corner":[0,0,0],"length":"20 mm","width":"20 mm","height":"20 mm","operation":"new_body"},
         {"id":2,"name":"Vertical","type":"fillet","edges":[[0,0,10]],"radius":"3 mm"},
@@ -1480,7 +1612,7 @@ fn a_partial_turn_reads_back_about_its_axis() {
     use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::ops::shared::{Limit, Span};
-    use cadmpeg_ir::units::UnitVector3;
+    use cadmpeg_ir::scalar::UnitVector3;
     let written = generate(&partial_revolve_ir());
     let mut constructed = written.clone();
     let sketch = &mut constructed["features"][0]["sketch"];
@@ -1527,7 +1659,7 @@ fn a_profile_centred_on_its_axis_turns_along_it() {
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::ops::shared::{Limit, Span};
     use cadmpeg_ir::scalar::Angle;
-    use cadmpeg_ir::units::UnitVector3;
+    use cadmpeg_ir::scalar::UnitVector3;
     let circle = json!({"points":[{"id":"c","pos":[0.0,10.0]}],
         "curves":[{"id":"circle","type":"circle","c":0,"r":5.0}],"constraints":[]});
     let square = json!({
@@ -1575,7 +1707,7 @@ fn revolve_two_sided_and_flipped_axes_keep_right_hand_sides() {
     use cadmpeg_ir::design::ops::shared::{Limit, Span};
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::scalar::Angle;
-    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+    use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
     let mut ir = partial_revolve_ir();
     let angle = |v| Dimension::Literal(Angle::new(v).unwrap());
     let FeatureOperation::Revolve(revolve) = &mut ir.design.features[1].definition.operation else {

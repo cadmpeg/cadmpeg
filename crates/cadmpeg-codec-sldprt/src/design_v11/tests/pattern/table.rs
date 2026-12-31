@@ -21,7 +21,7 @@ use super::super::super::states::booleans;
 use super::super::{
     assert_no_design_findings, no_ids, objects, part_with_history, timeline_feature,
 };
-use crate::carchive::reader::{TablePatternData, TablePatternSkipped};
+use crate::carchive::reader::{TablePatternData, TablePatternSkipped, TableReference};
 use crate::carchive::PatternSeeds as SeedList;
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::datums::{AxesFrame, Datums};
@@ -165,7 +165,7 @@ fn a_table_pattern_states_seeds_ordered_points_coordinate_system_and_reference()
         points: vec![[0.032, -0.014], [0.058, 0.021], [0.011, 0.047]],
         coordinate_system: Some(24),
         reference_point: [0.012, 0.016, 0.008],
-        has_selected_reference_point: false,
+        reference: TableReference::Centroid,
         skipped_instances: TablePatternSkipped::Rows(Vec::new()),
     };
     let TableRun {
@@ -267,7 +267,7 @@ fn a_table_pattern_reports_selected_reference_skipped_instances_and_unresolved_f
         points: vec![[0.02, 0.01], [0.05, 0.01]],
         coordinate_system: Some(24),
         reference_point: [0.009, 0.011, 0.008],
-        has_selected_reference_point: true,
+        reference: TableReference::Unread,
         skipped_instances: TablePatternSkipped::Rows(Vec::new()),
     };
     let TableRun {
@@ -296,7 +296,7 @@ fn a_table_pattern_reports_selected_reference_skipped_instances_and_unresolved_f
         points: vec![[0.02, 0.01], [0.05, 0.01]],
         coordinate_system: Some(24),
         reference_point: [0.009, 0.011, 0.008],
-        has_selected_reference_point: false,
+        reference: TableReference::Centroid,
         skipped_instances: TablePatternSkipped::Unread,
     };
     let TableRun {
@@ -323,7 +323,7 @@ fn a_table_pattern_reports_selected_reference_skipped_instances_and_unresolved_f
         points: vec![[0.02, 0.01]],
         coordinate_system: Some(24),
         reference_point: [0.009, 0.011, 0.008],
-        has_selected_reference_point: false,
+        reference: TableReference::Centroid,
         skipped_instances: TablePatternSkipped::Rows(Vec::new()),
     };
     let TableRun {
@@ -378,7 +378,7 @@ fn a_table_pattern_reports_unread_when_walked_data_or_csys_is_missing() {
         points: vec![[0.02, 0.01]],
         coordinate_system: Some(999),
         reference_point: [0.01, 0.01, 0.005],
-        has_selected_reference_point: false,
+        reference: TableReference::Centroid,
         skipped_instances: TablePatternSkipped::Rows(Vec::new()),
     };
     let TableRun {
@@ -418,14 +418,14 @@ fn a_table_pattern_preserves_configuration_specific_losses() {
         points: vec![[0.045, 0.015], [0.075, 0.015]],
         coordinate_system: Some(24),
         reference_point: [0.015, 0.015, 0.010],
-        has_selected_reference_point: false,
+        reference: TableReference::Centroid,
         skipped_instances: TablePatternSkipped::Rows(Vec::new()),
     };
     let other_table = TablePatternData {
         points: vec![[0.045, 0.015], [0.075, 0.015]],
         coordinate_system: Some(24),
         reference_point: [0.010, 0.012, 0.010],
-        has_selected_reference_point: true,
+        reference: TableReference::Unread,
         skipped_instances: TablePatternSkipped::Unread,
     };
 
@@ -652,14 +652,14 @@ fn a_table_pattern_emits_configuration_override_when_xy_row_differs() {
         points: vec![[0.045, 0.015], [0.075, 0.015], [0.040, 0.045]],
         coordinate_system: Some(24),
         reference_point: [0.015, 0.015, 0.010],
-        has_selected_reference_point: false,
+        reference: TableReference::Centroid,
         skipped_instances: TablePatternSkipped::Rows(Vec::new()),
     };
     let shifted_table = TablePatternData {
         points: vec![[0.045, 0.015], [0.082, 0.015], [0.040, 0.045]],
         coordinate_system: Some(24),
         reference_point: [0.015, 0.015, 0.010],
-        has_selected_reference_point: false,
+        reference: TableReference::Centroid,
         skipped_instances: TablePatternSkipped::Rows(Vec::new()),
     };
 
@@ -998,6 +998,7 @@ fn a_configuration_only_unread_boolean_does_not_overwrite_a_known_base_boolean()
             evaluations: Vec::new(),
             configuration: Some(&default_id),
             current: (&start, &[]),
+            current_status: cadmpeg_ir::design::evaluation::EvaluationStatus::Current,
             faces: &ir.geometry.faces,
             alone: HashSet::from([rev_id]),
         },
@@ -1159,7 +1160,7 @@ fn a_table_pattern_retains_supported_frames_across_configurations_when_another_l
         points: vec![[0.045, 0.015], [0.075, 0.015]],
         coordinate_system: Some(24),
         reference_point: [0.015, 0.015, 0.010],
-        has_selected_reference_point: false,
+        reference: TableReference::Centroid,
         skipped_instances: TablePatternSkipped::Rows(Vec::new()),
     };
     let walked = WalkedPatterns::from([
@@ -1576,8 +1577,8 @@ fn multi_configuration_circular_pattern_unstated_axis_does_not_report_axis_unrea
     use cadmpeg_ir::geometry::analytic::CylinderSurface;
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
     use cadmpeg_ir::ids::{FaceId, ShellId, SurfaceId};
+    use cadmpeg_ir::scalar::UnitVector3;
     use cadmpeg_ir::topology::{Face, FaceLoops, Sense};
-    use cadmpeg_ir::units::UnitVector3;
 
     let history = concat!(
         r#"<Keywords Name="Part"><Sketch Name="Sketch1" id="8"/>"#,
@@ -1801,7 +1802,7 @@ fn multi_configuration_settled_swept_boolean_does_not_remain_unread() {
         points: vec![[0.01, 0.02]],
         coordinate_system: Some(30),
         reference_point: [0.0, 0.0, 0.0],
-        has_selected_reference_point: false,
+        reference: TableReference::Centroid,
         skipped_instances: TablePatternSkipped::Rows(Vec::new()),
     };
     let walked = WalkedPatterns::from([(lane_id, vec![seed_list(Some(table))])]);
@@ -1874,6 +1875,7 @@ fn multi_configuration_settled_swept_boolean_does_not_remain_unread() {
             evaluations: Vec::new(),
             configuration: Some(&default_id),
             current: (&start, &[]),
+            current_status: cadmpeg_ir::design::evaluation::EvaluationStatus::Current,
             faces: &ir.geometry.faces,
             alone: HashSet::from([rev_id.clone()]),
         },
@@ -1901,4 +1903,5 @@ fn multi_configuration_settled_swept_boolean_does_not_remain_unread() {
         .contains("the coordinate system frame of a table-driven pattern"));
 }
 
+mod reference;
 mod skipped;

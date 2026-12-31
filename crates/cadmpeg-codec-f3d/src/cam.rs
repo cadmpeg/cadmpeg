@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Manufacture workspace definitions from Iron.Document XML.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 
@@ -85,7 +87,7 @@ fn read_entry(
             losses.append(&mut part_losses);
             Ok(())
         }
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+        Err(error) if error.is_fatal() => Err(error),
         Err(error) => {
             losses.push(
                 F3dLossCode::CamDocumentUnreadable
@@ -96,10 +98,7 @@ fn read_entry(
     }
 }
 
-fn owned(ctx: &DecodeContext<'_>, text: &str) -> Result<String, CodecError> {
-    ctx.retain_bytes(u64_from_index(text.len()), "retain CAM text")?;
-    Ok(text.to_owned())
-}
+const CAM_TEXT: &str = "retain CAM text";
 
 fn xml(node: XmlNode<'_>) -> &str {
     &node.document().input_text()[node.range()]
@@ -121,15 +120,17 @@ impl Place<'_> {
     ) -> Result<ManufacturingSource, CodecError> {
         let range = document.source_range(node.range());
         let member = match self.archive_member {
-            Some(archive_member) => owned(ctx, &format!("{archive_member}/{}", self.entry))?,
-            None => owned(ctx, self.entry)?,
+            Some(archive_member) => {
+                ctx.retain_text(&format!("{archive_member}/{}", self.entry), CAM_TEXT)?
+            }
+            None => ctx.retain_text(self.entry, CAM_TEXT)?,
         };
         Ok(ManufacturingSource {
             exactness: cadmpeg_ir::Exactness::ByteExact,
             member,
             start: u64_from_index(range.start),
             end: u64_from_index(range.end),
-            native_xml: owned(ctx, xml(node))?,
+            native_xml: ctx.retain_text(xml(node), CAM_TEXT)?,
         })
     }
 
@@ -319,19 +320,19 @@ fn parameters<'a>(
         .filter(|child| child.has_tag_name("Parameter"))
         .map(|parameter| {
             Ok(ManufacturingParameter {
-                name: owned(ctx, parameter.attribute("name").unwrap_or(""))?,
-                value: owned(ctx, parameter_value(*parameter))?,
+                name: ctx.retain_text(parameter.attribute("name").unwrap_or(""), CAM_TEXT)?,
+                value: ctx.retain_text(parameter_value(*parameter), CAM_TEXT)?,
                 unit: parameter
                     .attribute("expression")
                     .and_then(expression_unit)
-                    .map(|text| owned(ctx, text))
+                    .map(|text| ctx.retain_text(text, CAM_TEXT))
                     .transpose()?,
                 kind: parameter
                     .attribute("type")
                     .or_else(|| parameter.attribute("kind"))
-                    .map(|text| owned(ctx, text))
+                    .map(|text| ctx.retain_text(text, CAM_TEXT))
                     .transpose()?,
-                native_xml: owned(ctx, xml(*parameter))?,
+                native_xml: ctx.retain_text(xml(*parameter), CAM_TEXT)?,
             })
         })
         .collect()
@@ -364,8 +365,8 @@ fn selections<'a>(
             continue;
         }
         result.push(ManufacturingSelection {
-            kind: owned(ctx, child.tag_name().name())?,
-            native_xml: owned(ctx, xml(*child))?,
+            kind: ctx.retain_text(child.tag_name().name(), CAM_TEXT)?,
+            native_xml: ctx.retain_text(xml(*child), CAM_TEXT)?,
         });
     }
     if !result.is_empty() {
@@ -376,6 +377,33 @@ fn selections<'a>(
         )));
     }
     Ok(result)
+}
+
+fn warn_conflicting_parameters(
+    parameters: &[ManufacturingParameter],
+    place: impl std::fmt::Display,
+    losses: &mut Vec<LossNote>,
+) {
+    let mut first = BTreeMap::<&str, (&str, Option<&str>)>::new();
+    let mut reported = std::collections::BTreeSet::<&str>::new();
+    for parameter in parameters {
+        if parameter.name.is_empty() {
+            continue;
+        }
+        let entry = (parameter.value.as_str(), parameter.unit.as_deref());
+        match first.get(parameter.name.as_str()) {
+            None => {
+                first.insert(parameter.name.as_str(), entry);
+            }
+            Some(&seen) if seen != entry && reported.insert(parameter.name.as_str()) => {
+                losses.push(F3dLossCode::CamParameterConflict.note(format!(
+                    "{place}: parameter {:?} appears with conflicting values; the first entry is kept",
+                    parameter.name
+                )));
+            }
+            Some(_) => {}
+        }
+    }
 }
 
 fn value<'a>(parameters: &'a [ManufacturingParameter], name: &str) -> Option<&'a str> {
@@ -540,6 +568,7 @@ fn parse(
     let mut tool_numbers = BTreeMap::<String, Vec<(usize, NativeId)>>::new();
     for node in document.descendants().filter(|node| index.is_setup(*node)) {
         let parameters = parameters(ctx, &index, node, losses)?;
+        warn_conflicting_parameters(&parameters, index.place(node), losses);
         let id = place.identity(node, "cam_setup")?;
         if parameters.iter().any(|parameter| parameter.name.is_empty()) {
             losses.push(F3dLossCode::CamSetupUnreadable.note(format!(
@@ -550,7 +579,9 @@ fn parse(
         setups.insert(node.range().start, id.clone());
         target.setups.push(ManufacturingSetup {
             id,
-            name: record_name(node).map(|text| owned(ctx, text)).transpose()?,
+            name: record_name(node)
+                .map(|text| ctx.retain_text(text, CAM_TEXT))
+                .transpose()?,
             stock: stock(&parameters),
             wcs: wcs(&parameters),
             model_refs: selections(ctx, &index, node, losses)?,
@@ -563,6 +594,7 @@ fn parse(
         .filter(|node| node.has_tag_name("tool"))
     {
         let parameters = tools::parameters(ctx, &index, node, losses)?;
+        warn_conflicting_parameters(&parameters, index.place(node), losses);
         let id = place.identity(node, "cam_tool")?;
         if parameters.iter().any(|parameter| parameter.name.is_empty()) {
             losses.push(F3dLossCode::CamToolUnreadable.note(format!(
@@ -665,13 +697,14 @@ fn parse(
         for descriptor in frame.into_iter().chain(path) {
             parameters.extend(self::parameters(ctx, &index, descriptor, losses)?);
         }
+        warn_conflicting_parameters(&parameters, index.place(node), losses);
         if parameters.iter().any(|parameter| parameter.name.is_empty()) {
             losses.push(F3dLossCode::CamOperationUnreadable.note(format!(
                 "{}: the operation contains an unnamed parameter; its source XML is retained",
                 index.place(node)
             )));
         }
-        let strategy = owned(ctx, node.attribute("strategy").unwrap_or(""))?;
+        let strategy = ctx.retain_text(node.attribute("strategy").unwrap_or(""), CAM_TEXT)?;
         if family(&strategy) == ManufacturingStrategy::Other {
             losses.push(F3dLossCode::CamRecordFormUnread.note(format!(
                 "{}: strategy {strategy:?} is not one the format states; the operation keeps its strategy name and source XML",
@@ -727,7 +760,9 @@ fn parse(
             id: place.identity(node, "cam_operation")?,
             setup,
             order: *order,
-            name: record_name(node).map(|text| owned(ctx, text)).transpose()?,
+            name: record_name(node)
+                .map(|text| ctx.retain_text(text, CAM_TEXT))
+                .transpose()?,
             family: family(&strategy),
             strategy,
             tool,

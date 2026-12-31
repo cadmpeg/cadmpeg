@@ -2,14 +2,16 @@
 //! The boundary that a stored sweep definition implies, and its comparison
 //! with a kernel body (`ironcad.md` §6.3).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::HashMap;
 use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::regions::linear_form::Side as AxisSide;
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::eval::decode::{curve_point, outer_refusal};
 use cadmpeg_ir::eval::{
     finite_or_refusal, nurbs_surface_parameter_and_partials_near_point_cached,
@@ -20,9 +22,9 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, VertexId};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::topology::{BodyKind, Edge, EdgeCarrier, Sense};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 /// The distance up to which a stored definition and the kernel body agree.
 const AGREEMENT_MM: f64 = 1.0e-4;
@@ -324,7 +326,8 @@ impl Ring {
     fn holds(&self, point: Point3) -> bool {
         let from = point.vector_from(self.center);
         let height = from.dot(self.axis);
-        let across = (from - self.axis.scale(height)).norm();
+        let proj = self.axis.scale(height);
+        let across = Vector3::new(from.x - proj.x, from.y - proj.y, from.z - proj.z).norm();
         height.portable_hypot(across - self.radius) <= AGREEMENT_MM
     }
 }
@@ -381,11 +384,8 @@ impl Outline {
                 (0..chords).map(move |at| segment.at(f64::from(at) / f64::from(chords)).0)
             })
             .collect();
-        let area: f64 = polygon
-            .iter()
-            .zip(polygon.iter().cycle().skip(1))
-            .map(|(a, b)| a[0].mul_add(b[1], -(b[0] * a[1])))
-            .sum();
+        let area = cadmpeg_ir::numeric::planar::polygon_area_twice(&polygon)
+            .map_or(f64::NAN, cadmpeg_ir::scalar::FiniteReal::get);
         let side = area.signum();
         Self {
             sides: segments
@@ -807,7 +807,7 @@ fn nurbs_at(
     let [du, dv] = match partials {
         Some(partials) => partials,
         None => match finite_or_refusal(outer_refusal(nurbs_surface_partials(
-            ctx, surface, uv.u, uv.v,
+            ctx, surface, uv.u, uv.v, None,
         ))?)? {
             Some(partials) => [partials.du, partials.dv],
             None => return Ok(None),

@@ -33,54 +33,18 @@ const PART_LIST_FIELDS: [BorrowedField<'static>; 5] = [
     variable("entries", DataType::Pointer, 1001),
 ];
 
-const BODY: [BorrowedField<'static>; 30] = [
-    scalar("highest_node_id", DataType::Integer),
-    pointer("attributes_features", 1019),
-    pointer("attribute_chains", 70),
-    pointer("surface", 1006),
-    pointer("curve", 1008),
-    pointer("point", 29),
-    pointer("key", 102),
-    scalar("res_size", DataType::Real),
-    scalar("res_linear", DataType::Real),
-    pointer("ref_instance", 11),
-    pointer("next", 12),
-    pointer("previous", 12),
-    scalar("state", DataType::Byte),
-    pointer("owner", 1040),
-    scalar("body_type", DataType::Byte),
-    scalar("nom_geom_state", DataType::Byte),
-    pointer("shell", 13),
-    pointer("boundary_surface", 1006),
-    pointer("boundary_curve", 1008),
-    pointer("boundary_point", 29),
-    pointer("region", 19),
-    pointer("edge", 16),
-    pointer("vertex", 18),
-    pointer("boundary_mesh", 1006),
-    scalar("index_map_offset", DataType::Integer),
-    pointer("index_map", 82),
-    pointer("node_id_index_map", 82),
-    pointer("schema_embedding_map", 82),
-    pointer("child", 12),
-    scalar("lowest_node_id", DataType::Integer),
+/// Positions in `v30100::BODY`. Schema 26105 has no `mesh`, `polyline`,
+/// `boundary_polyline`, or `mesh_offset_data`, and it stores `boundary_mesh`
+/// after `vertex`.
+const BODY_AT: [usize; 30] = [
+    0, 1, 2, 3, 4, 5, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 24, 25, 26, 22, 27, 28,
+    29, 30, 31, 32,
 ];
 
-const WORLD: [BorrowedField<'static>; 16] = [
-    pointer("assembly", 10),
-    pointer("attribute", 81),
-    pointer("body", 12),
-    pointer("transform", 100),
-    pointer("surface", 1006),
-    pointer("curve", 1008),
-    pointer("point", 29),
-    scalar("alive", DataType::Logical),
-    pointer("attrib_def", 80),
-    pointer("attdef_list", 74),
-    scalar("highest_id", DataType::Integer),
-    scalar("current_id", DataType::Integer),
-    pointer("mesh", 1006),
-    scalar("index_map_offset", DataType::Integer),
-    pointer("index_map", 82),
-    pointer("schema_embedding_map", 82),
-];
+const BODY: [BorrowedField<'static>; 30] = super::select_fields(&super::v30100::BODY, &BODY_AT);
+
+/// Positions in `v30100::WORLD`. Schema 26105 stores `mesh` after
+/// `current_id` and has no `polyline` or `mesh_offset_data`.
+const WORLD_AT: [usize; 16] = [0, 1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 7, 14, 15, 16];
+
+const WORLD: [BorrowedField<'static>; 16] = super::select_fields(&super::v30100::WORLD, &WORLD_AT);

@@ -2,7 +2,7 @@
 //! Decode-owner unit tests.
 
 use crate::xt::carrier::blend::{
-    bernstein_product, closest_nurbs_curve_parameter_with_budget, closest_pcurve_parameters,
+    closest_nurbs_curve_parameter_with_budget, closest_pcurve_parameters,
     homogeneous_residual_distance, real_polynomial_roots,
 };
 use cadmpeg_ir::geometry::nurbs::{bezier::homogeneous_spans, NurbsCurve};
@@ -184,6 +184,26 @@ fn polynomial_root_isolation_retains_repeated_real_roots() {
     for (actual, expected) in roots.iter().zip([-2.0, 0.5, 1.0]) {
         assert!((actual - expected).abs() < 1.0e-10, "{actual}");
     }
+
+    let linear = real_polynomial_roots(&[-0.5, 1.0]).expect("linear");
+    assert_eq!(linear.len(), 1);
+    assert!((linear[0] - 0.5).abs() < 1.0e-12, "{linear:?}");
+    assert!(real_polynomial_roots(&[3.0]).expect("constant").is_empty());
+
+    // x^32 * (x + 2) * (x - 4) * (x + 1/2) * (x - 1/4). Thirty-seven
+    // coefficients spill the 34-value stack. The roots outside [-1, 1] come
+    // back as reciprocals of the reversed polynomial, and the root at 0 stays.
+    let mut wide = [0.0; 37];
+    wide[32..].copy_from_slice(&[1.0, -1.75, -8.625, -1.75, 1.0]);
+    let wide_roots = real_polynomial_roots(&wide).expect("wide");
+    for expected in [-2.0, -0.5, 0.0, 0.25, 4.0] {
+        assert!(
+            wide_roots
+                .iter()
+                .any(|root| (root - expected).abs() < 1.0e-8),
+            "{wide_roots:?} missing {expected}"
+        );
+    }
 }
 
 #[test]
@@ -246,44 +266,4 @@ fn pcurve_bezier_extraction_preserves_rational_knot_spans() {
             }
         }
     });
-}
-
-#[test]
-fn a_bernstein_product_is_bit_for_bit_the_sum_over_its_index_pairs() {
-    let real = |index: usize| f64::from(u32::try_from(index).unwrap());
-    let binomial = |n: usize, k: usize| {
-        let k = k.min(n - k);
-        (1..=k).fold(1.0, |value, index| {
-            value * real(n - k + index) / real(index)
-        })
-    };
-    let controls = |degree: usize, phase: f64| -> Vec<f64> {
-        (0..=degree)
-            .map(|index| (phase + 1.7 * real(index)).sin() / 3.0)
-            .collect()
-    };
-    for first_degree in [0, 1, 2, 3, 5, 9, 40] {
-        for second_degree in [0, 1, 2, 4, 7, 30] {
-            let first = controls(first_degree, 0.3);
-            let second = controls(second_degree, 1.1);
-            let degree = first_degree + second_degree;
-            let expected: Vec<u64> = (0..=degree)
-                .map(|index| {
-                    (index.saturating_sub(second_degree)..=index.min(first_degree))
-                        .map(|at| {
-                            first[at]
-                                * second[index - at]
-                                * binomial(first_degree, at)
-                                * binomial(second_degree, index - at)
-                                / binomial(degree, index)
-                        })
-                        .sum::<f64>()
-                        .to_bits()
-                })
-                .collect();
-            let product = bernstein_product(&first, &second).unwrap();
-            let product: Vec<u64> = product.into_iter().map(f64::to_bits).collect();
-            assert_eq!(product, expected, "{first_degree} {second_degree}");
-        }
-    }
 }

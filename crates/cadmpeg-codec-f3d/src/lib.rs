@@ -77,7 +77,7 @@
 //! knots, weights, and UV parameters keep their native scale. Inspect
 //! [`cadmpeg_ir::report::decode::DecodeReport::losses`] before consuming
 //! decoded data. Unmapped passthrough carrier bytes remain attached as
-//! [`cadmpeg_ir::unknown::UnknownRecord`] values.
+//! [`cadmpeg_ir::native::unknown::UnknownRecord`] values.
 
 mod act;
 pub(crate) mod archive_pool;
@@ -101,12 +101,14 @@ mod loss;
 mod manifest;
 mod materials;
 mod metastream;
+mod native_ids;
 mod paramesh;
 mod record_ids;
 mod report;
 mod repro;
 mod scan;
 mod scene;
+mod small_list;
 mod tree;
 mod tsm;
 mod validate;
@@ -121,8 +123,9 @@ use cadmpeg_ir::codec::write::{
     target::{Catalog, ResolvedWrite},
     EditSupport, EncodeInput, EncoderBackend, ExportBody,
 };
-use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
+use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::ContainerSummary;
 
@@ -164,7 +167,7 @@ impl F3dCodec {
             ctx.with_arena(&arena, |ctx| f3z::decode_input_with(ctx, token, root, true))?;
         drop(arena);
         CodecBackend::record_codec_digests(&self, ctx, token, &mut decoded)?;
-        cadmpeg_ir::codec::DecodeResult::from_decoded_with(
+        cadmpeg_ir::codec::DecodeResult::from_decoded(
             ctx,
             decoded,
             <Self as CodecBackend>::FORMAT,

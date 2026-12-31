@@ -92,7 +92,7 @@ fn unique_label(data: &[u8], label: &[u8]) -> Option<usize> {
 fn counted_array<'a>(data: &'a [u8], label: &[u8]) -> Option<(usize, u32, View<'a>)> {
     let offset = unique_label(data, label)?;
     let count_offset = offset.checked_add(label.len())?;
-    let (count, begin) = crate::psb::complete_compact_int(data, count_offset)?;
+    let (count, begin) = crate::psb::compact_int(data, count_offset)?;
     let mut view = View::over_retained(data);
     view.seek(begin)?;
     Some((offset, count, view))
@@ -107,7 +107,9 @@ fn type_count(data: &[u8]) -> Option<usize> {
     let mut preceding = None;
     for &token in types.window() {
         let width = match token {
-            0xe4..=0xe6 if preceding == Some(b'C') => usize::from(token - 0xe3),
+            0xe4..=0xe6 if preceding == Some(b'C') => {
+                crate::psb::repeat_run(std::slice::from_ref(&token), 0, |_, _| None)?.0
+            }
             0xe4..=0xe6 => return None,
             _ => 1,
         };
@@ -308,10 +310,7 @@ fn model_slots(
 pub(crate) fn unit_length_name(data: &[u8]) -> Option<String> {
     let offset = unique_label(data, STRINGS)?;
     let count_offset = offset.checked_add(STRINGS.len())?;
-    if data.get(count_offset) != Some(&0xf8) {
-        return None;
-    }
-    let (count, mut cursor) = crate::psb::complete_compact_int(data, count_offset.checked_add(1)?)?;
+    let (count, mut cursor) = crate::psb::array_count_at(data, count_offset)?;
     let count = usize::try_from(count).ok()?;
     let mut names = Vec::new();
     for _ in 0..count {

@@ -24,7 +24,9 @@ fn a_counted_group_of_two_centered_ellipses_is_concentric() {
 fn an_equal_relation_of_two_ellipses_stays_native() {
     let first = ellipse("generated:test:ellipse#first", Point2::new(1.0, 2.0));
     let second = ellipse("generated:test:ellipse#second", Point2::new(5.0, 2.0));
-    assert!(exact_atomic_constraint(SketchConstraintKind::Equal, &[&first, &second]).is_none());
+    assert!(
+        exact_atomic_constraint(SketchConstraintKind::Equal, &[&first, &second], 0.0).is_none()
+    );
 }
 
 #[test]

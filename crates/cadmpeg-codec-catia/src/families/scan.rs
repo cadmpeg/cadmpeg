@@ -5,7 +5,10 @@
 //! selects the E5 record stream, counts the `a9 03` records, and identifies
 //! the storage [`Variant`] from the family grammars.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::HashSet;
 use std::ops::Deref;
 
@@ -31,6 +34,7 @@ pub(crate) struct FamilyScan<'a> {
     pub(crate) e5_records: Option<E5RecordStream>,
     pub(crate) edge_blocks: EdgeBlockCache,
     pub(crate) point_run: PointRunSolid,
+    inventory: RefCell<Option<crate::object_graph::InventoryScan>>,
 }
 
 impl<'a> Deref for FamilyScan<'a> {
@@ -79,6 +83,7 @@ impl<'a> FamilyScan<'a> {
             e5_records,
             edge_blocks: EdgeBlockCache::default(),
             point_run,
+            inventory: RefCell::new(None),
         };
         let stores_none = match scan.variant {
             Variant::Unknown => {
@@ -92,6 +97,22 @@ impl<'a> FamilyScan<'a> {
             scan.variant = Variant::NoGeometryStore;
         }
         Ok(scan)
+    }
+
+    pub(crate) fn inventory_extents(
+        &self,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<[crate::checked::Extents<usize>; 3], CodecError> {
+        let mut slot = self.inventory.borrow_mut();
+        let inventory = match slot.as_ref() {
+            Some(inventory) => inventory,
+            None => slot.insert(crate::object_graph::InventoryScan::read(ctx, &self.data)?),
+        };
+        Ok(inventory.framed_extents())
+    }
+
+    pub(crate) fn take_inventory(&self) -> Option<crate::object_graph::InventoryScan> {
+        self.inventory.borrow_mut().take()
     }
 
     pub(crate) fn e5_stream(&self) -> (&[u8], impl Fn(usize) -> usize + '_) {
@@ -448,11 +469,16 @@ pub(crate) fn admitted_nested_spine_variant(
 
 pub(crate) fn notes(scan: &FamilyScan) -> Vec<String> {
     let mut notes = Vec::new();
+    let outer_dir_end =
+        match u64::from(scan.outer_dir_offset).checked_add(u64::from(scan.outer_dir_length)) {
+            Some(end) => end.to_string(),
+            None => "overflow".to_owned(),
+        };
     let outer = format!(
         "outer V5_CFV2 container: directory offset {} + length {} = {} (file size {}); document kind: {}; variant: {}",
         scan.outer_dir_offset,
         scan.outer_dir_length,
-        u64::from(scan.outer_dir_offset) + u64::from(scan.outer_dir_length),
+        outer_dir_end,
         scan.data.len(),
         scan.document_kind.as_str(),
         scan.variant.description(),

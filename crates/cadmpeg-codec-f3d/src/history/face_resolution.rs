@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Draft, pattern, split, thread, and legacy face resolution.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::body_closures::stable_ref;
 use super::brep_source::{
     active_brep_face_matches_source, entity_in_brep_source, historical_brep_source,
@@ -8,6 +10,7 @@ use super::brep_source::{
 use super::face_boundaries::face_boundary_contexts_for_slots;
 use super::topology_cache::TopologyQueryCache;
 use super::{EPS_HISTORY_CYCLIC_POINT_SUBSEQUENCE_E12, EPS_HISTORY_SURFACE_RADIUS_E9};
+use crate::design::decode::own_reference::precedes_closing_table;
 use cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex;
 use cadmpeg_f3d_native::history_records::fast_map::FastSet;
 use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory};
@@ -82,14 +85,14 @@ pub(super) fn plane_turns(
 ) -> bool {
     let normal = |topology: &AsmHistoricalTopology| match draft_surface_geometry(topology, face) {
         Some(DraftSurfaceGeometry::Plane { normal, .. }) => {
-            cadmpeg_ir::units::UnitVector3::normalized(normal)
+            cadmpeg_ir::scalar::UnitVector3::normalized(normal)
         }
         _ => None,
     };
     normal(preceding)
         .zip(normal(result))
         .is_some_and(|(before, after)| {
-            cadmpeg_ir::geometry::parallel::directions(
+            cadmpeg_ir::topology::parallel::directions(
                 before,
                 after,
                 super::EPS_HISTORY_PARALLEL_DIRECTIONS_E7,
@@ -350,6 +353,7 @@ pub(super) fn grouped_reference_face_candidate<S: BuildHasher>(
         || !crate::design::decode::dimension_frames::is_grouped_recipe_reference_frame(
             &operand.recipe_prefix_bytes,
         )
+        || precedes_closing_table(&operand.recipe_prefix_bytes)
     {
         return None;
     }
@@ -502,47 +506,38 @@ pub(super) fn cyclic_point_subsequence(
         let dz = left.z - right.z;
         dx.mul_add(dx, dy.mul_add(dy, dz * dz)) <= EPS_HISTORY_CYCLIC_POINT_SUBSEQUENCE_E12
     };
-    let matches_orientation = |candidate: &[cadmpeg_ir::math::Point3]| {
+    let matches_orientation = |reverse: bool| {
+        let first = if reverse {
+            candidate.last()
+        } else {
+            candidate.first()
+        };
+        let Some(first) = first else {
+            return false;
+        };
         construction.iter().enumerate().any(|(start, point)| {
-            if !coincident(&candidate[0], point) {
+            if !coincident(first, point) {
                 return false;
             }
-            let mut cursor = start;
-            candidate.iter().skip(1).all(|target| {
-                let limit = start + construction.len();
-                while cursor < limit {
-                    cursor += 1;
-                    if coincident(target, &construction[cursor % construction.len()]) {
-                        return true;
-                    }
-                }
-                false
-            })
+            let mut next = construction
+                .iter()
+                .cycle()
+                .skip(start)
+                .skip(1)
+                .take(construction.len());
+            let mut step =
+                |target: &cadmpeg_ir::math::Point3| next.any(|point| coincident(target, point));
+            if reverse {
+                candidate.iter().rev().skip(1).all(&mut step)
+            } else {
+                candidate.iter().skip(1).all(&mut step)
+            }
         })
     };
     if candidate.is_empty() || candidate.len() > construction.len() {
         return false;
     }
-    if matches_orientation(candidate) {
-        return true;
-    }
-    let reversed_matches = construction.iter().enumerate().any(|(start, point)| {
-        if !coincident(&candidate[candidate.len() - 1], point) {
-            return false;
-        }
-        let mut cursor = start;
-        candidate.iter().rev().skip(1).all(|target| {
-            let limit = start + construction.len();
-            while cursor < limit {
-                cursor += 1;
-                if coincident(target, &construction[cursor % construction.len()]) {
-                    return true;
-                }
-            }
-            false
-        })
-    });
-    reversed_matches
+    matches_orientation(false) || matches_orientation(true)
 }
 
 #[derive(Debug, PartialEq)]

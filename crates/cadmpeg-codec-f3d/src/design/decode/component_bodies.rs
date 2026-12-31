@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Join live Body-container membership to component definitions.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 
 use cadmpeg_f3d_native::records::body_ownership::roster::{
     names_once, owner_links, roster_links, OwnerRoster, OWNER_BASE_GUID, OWNER_GUID, ROSTER_GUID,
 };
 use cadmpeg_f3d_native::records::body_ownership::{
-    back_reference_proof, membership, terminal_membership_for_bodies, BodyOwnership,
+    back_reference_proof, membership, terminal_membership_for_bodies, BodyOwnership, Membership,
     CONTAINER_BASE_GUID, CONTAINER_GUID,
 };
 use cadmpeg_f3d_native::records::entity_header::SegmentTypeData;
@@ -45,20 +47,20 @@ impl OwnerResolution {
     }
 }
 
-pub(crate) fn ownership_type(data: &SegmentTypeData) -> bool {
-    [
-        CONTAINER_GUID,
-        cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID,
-        cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID,
-    ]
-    .iter()
-    .any(|guid| data.is_type(guid))
-}
-
-pub(crate) fn roster_type(data: &SegmentTypeData) -> bool {
-    [OWNER_GUID, ROSTER_GUID]
-        .iter()
-        .any(|guid| data.is_type(guid))
+/// Charges the map that [`crate::metastream::sole_types`] makes of `rows`.
+pub(crate) fn charge_type_index<'a>(
+    ctx: &DecodeContext<'_>,
+    rows: impl Iterator<Item = &'a SegmentTypeData>,
+    what: &'static str,
+) -> Result<(), CodecError> {
+    let entry = std::mem::size_of::<(u64, &SegmentTypeData)>();
+    for row in rows {
+        let bytes = row.entities.len().checked_mul(entry).ok_or_else(|| {
+            CodecError::malformed("F3D type row entities exceed the address space")
+        })?;
+        ctx.retain_bytes(cadmpeg_core::decode::u64_from_index(bytes), what)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn supported_container(data: &SegmentTypeData) -> bool {
@@ -67,6 +69,36 @@ pub(crate) fn supported_container(data: &SegmentTypeData) -> bool {
 
 fn container_owner(data: &SegmentTypeData) -> bool {
     data.is_registered_as((OWNER_GUID, 1, "Fusion")) && data.has_base(OWNER_BASE_GUID)
+}
+
+/// The body list at the end of the Body container `record`, and its start.
+fn container_list<'a, 't>(
+    record: &'a [u8],
+    lookup: impl Fn(u64) -> Option<&'t SegmentTypeData>,
+) -> Option<(usize, Membership<'a>)> {
+    let start = terminal_membership_for_bodies(record, |body| {
+        lookup(body).is_some_and(|data| {
+            data.is_type(cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID)
+        })
+    })?;
+    Some((start, membership(record.get(start..)?)?))
+}
+
+/// Whether the Body container that the owner record `owner` names is read,
+/// names that owner record, and lists no body. `record` gives the bytes and the
+/// type of a record.
+pub(crate) fn owner_container_is_empty<'a>(
+    owner: u64,
+    record: impl Fn(u64) -> Option<(&'a [u8], &'a SegmentTypeData)>,
+) -> bool {
+    let list = || {
+        let (bytes, _) = record(owner).filter(|(_, data)| container_owner(data))?;
+        let (container, _) = owner_links(bytes)?;
+        let (bytes, _) = record(container).filter(|(_, data)| supported_container(data))?;
+        let (_, list) = container_list(bytes, |body| record(body).map(|(_, data)| data))?;
+        (list.component == owner).then_some(list)
+    };
+    list().is_some_and(|list| list.bodies().next().is_none())
 }
 
 fn owner_roster(data: &SegmentTypeData) -> bool {
@@ -162,7 +194,7 @@ fn join_rosters(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
     frames: &[super::meta::DesignPrimaryFrame<'_>],
-    registered: &BTreeMap<u64, Option<&SegmentTypeData>>,
+    registered: &FastMap<u64, &SegmentTypeData>,
     named: Vec<(u64, BodyOwnership)>,
     result: &mut BTreeMap<u64, OwnerResolution>,
 ) -> bool {
@@ -182,19 +214,7 @@ fn join_rosters(
     {
         return false;
     }
-    let mut joined: BTreeMap<u64, Option<&SegmentTypeData>> = BTreeMap::new();
-    for data in meta.types.iter().filter(|data| roster_type(data)) {
-        for entity in data.entities.values() {
-            cadmpeg_core::decode::insert_unique(&mut joined, *entity, data);
-        }
-    }
-    let lookup = |entity| {
-        registered
-            .get(&entity)
-            .or_else(|| joined.get(&entity))
-            .copied()
-            .flatten()
-    };
+    let lookup = |entity| registered.get(&entity).copied();
     let rosters = owner_rosters(bytes, meta, frames);
     let links = frames
         .iter()
@@ -258,14 +278,7 @@ pub(crate) fn release_contested_roster_owners(
                 owner.component_for(binding.entity_suffix)?,
             ))
         });
-        components
-            .entry(body)
-            .and_modify(|entry| {
-                if *entry != component {
-                    *entry = None;
-                }
-            })
-            .or_insert(component);
+        cadmpeg_core::collections::insert_consistent_option(&mut components, body, component);
     }
     let contested = bindings
         .iter()
@@ -389,22 +402,13 @@ fn owners_with_frames(
         .sum::<usize>();
     let mut admitted_containers = 0_usize;
     let mut complete = true;
-    let mut registered: BTreeMap<u64, Option<&SegmentTypeData>> = BTreeMap::new();
-    for data in meta.types.iter().filter(|data| ownership_type(data)) {
-        for entity in data.entities.values() {
-            if !registered.contains_key(entity) {
-                ctx.retain_bytes(
-                    cadmpeg_core::decode::u64_from_index(std::mem::size_of::<(
-                        u64,
-                        Option<&SegmentTypeData>,
-                    )>()),
-                    "Fusion component ownership type index",
-                )?;
-            }
-            cadmpeg_core::decode::insert_unique(&mut registered, *entity, data);
-        }
-    }
-    let lookup = |entity| registered.get(&entity).copied().flatten();
+    charge_type_index(
+        ctx,
+        meta.types.iter(),
+        "Fusion component ownership type index",
+    )?;
+    let registered = crate::metastream::sole_types(&meta.types);
+    let lookup = |entity| registered.get(&entity).copied();
     let mut named = Vec::new();
     let mut container_frames: BTreeMap<u64, Option<&[u8]>> = BTreeMap::new();
     for frame in frames {
@@ -413,24 +417,21 @@ fn owners_with_frames(
         }
         let record = &bytes[frame.start..frame.end];
         cadmpeg_core::decode::insert_unique(&mut container_frames, frame.entity_id, record);
-        let Some(start) = terminal_membership_for_bodies(record, |body| {
-            lookup(body).is_some_and(|data| {
-                data.is_type(cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID)
-            })
-        }) else {
+        let Some((start, join)) = container_list(record, lookup) else {
             complete = false;
             continue;
         };
-        let tail = &record[start..];
-        let Some(join) = membership(tail) else {
-            complete = false;
-            continue;
-        };
-        admitted_containers += 1;
+        admitted_containers = admitted_containers
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("F3D container count overflow"))?;
         for (ordinal, body) in join.bodies().enumerate() {
+            let Some(offset) = frame.start.checked_add(start) else {
+                complete = false;
+                continue;
+            };
             let Some(owner) = join.proof(
                 frame.entity_id,
-                cadmpeg_core::decode::u64_from_index(frame.start + start),
+                cadmpeg_core::decode::u64_from_index(offset),
                 ordinal,
             ) else {
                 complete = false;

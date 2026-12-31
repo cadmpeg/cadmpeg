@@ -2,6 +2,8 @@
 //! The displayed feature control frame of a source tolerance
 //! (`catia.md` §7.3.1).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::{u64_from_index, unique_index, DecodeContext, View};
@@ -19,7 +21,7 @@ const LEADER: &str = "DrwLeader";
 /// The tail symbol of a leader that applies the tolerance all around.
 const ALL_AROUND_TAIL: i32 = 1;
 /// The millimetres in each unit that a drawing displays.
-const SCALES: [f64; 2] = [1.0, 25.4];
+const SCALES: [f64; 2] = [1.0, cadmpeg_ir::design::units::UnitSymbol::In.canonical().0];
 const SEPARATE_REQUIREMENT: &str = "SEP REQT";
 
 /// One run of a formatted text.
@@ -172,7 +174,7 @@ impl Conditions {
             _ => None,
         };
         Some(Self {
-            material: match material >> 24 {
+            material: match material.checked_shr(24)? {
                 0 | 8 => None,
                 9 => Some(Material::Maximum),
                 10 => Some(Material::Least),

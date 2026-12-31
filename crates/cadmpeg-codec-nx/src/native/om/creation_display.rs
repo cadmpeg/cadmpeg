@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Class-selected creation-display rows and their optional target resolutions.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::{rmfastload_target_object_id, RmFastLoadObjectId};
 use crate::container::Container;
+use crate::om::column_row::scan::{linked_rows, target_rows};
 use crate::om::column_row::{IndexRow, LinkedRow, TargetRow};
 use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
+use RmCreationDisplayDataEncoding::{Linked, Target};
 
 mod borrowed_wires;
 mod wire;
@@ -61,15 +65,18 @@ fn push_relation(
 }
 
 fn finalize_relations(
-    mut relations: Vec<RmCreationDisplayDataRelation>,
+    relations: Vec<RmCreationDisplayDataRelation>,
 ) -> Result<Vec<RmCreationDisplayDataRelation>, CodecError> {
-    relations.sort_by_key(|left| left.encoding.offset());
-    for (ordinal, relation) in relations.iter_mut().enumerate() {
-        relation.ordinal = u32::try_from(ordinal)
-            .map_err(|_| CodecError::malformed("NX creation display ordinal overflows u32"))?;
-        relation.id = format!("nx:rm-creation-display-data-relations:relation#{ordinal}");
-    }
-    Ok(relations)
+    super::finalize_rm_records(
+        relations,
+        |relation| relation.encoding.offset(),
+        "nx:rm-creation-display-data-relations:relation#",
+        "NX creation display ordinal overflows u32",
+        |relation, ordinal, id| {
+            relation.ordinal = ordinal;
+            relation.id = id;
+        },
+    )
 }
 
 pub(in crate::native) fn rm_creation_display_data_relations(
@@ -101,7 +108,8 @@ pub(in crate::native) fn rm_creation_display_data_relations(
         };
         let entry_index = entry.index();
         let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
-        let source_base = entry_offset + cadmpeg_core::decode::u64_from_index(record_area_offset);
+        let source_base = crate::om::checked_relocate(entry_offset, record_area_offset)
+            .ok_or_else(|| CodecError::malformed("NX creation display source base overflows"))?;
         for row in crate::om::column_row::scan::index_rows(record_area) {
             if row.indices()[3].atom.value() != class_ordinal {
                 continue;
@@ -117,41 +125,48 @@ pub(in crate::native) fn rm_creation_display_data_relations(
                 &entry.name,
             );
         }
-        for row in crate::om::column_row::scan::linked_rows(record_area) {
-            if row.indices()[2].atom.value() != class_ordinal {
+        let rows = linked_rows(record_area)
+            .into_iter()
+            .map(|r| {
+                (
+                    r.indices()[2].atom.value(),
+                    r.target_index().atom.value(),
+                    r.into_absolute(source_base).map(|row| Linked {
+                        row,
+                        target_object_id: None,
+                    }),
+                )
+            })
+            .chain(target_rows(record_area).into_iter().map(|r| {
+                (
+                    r.indices()[2].atom.value(),
+                    r.target_index().atom.value(),
+                    r.into_absolute(source_base).map(|row| Target {
+                        row,
+                        target_object_id: None,
+                    }),
+                )
+            }));
+        for (class_index, target_index, encoding) in rows {
+            if class_index != class_ordinal {
                 continue;
             }
-            let Some(row) = row.into_absolute(source_base) else {
+            let Some(mut encoding) = encoding else {
                 continue;
             };
-            let target_object_id =
-                rmfastload_target_object_id(object_ids, row.target_index().atom.value());
-            push_relation(
-                &mut relations,
-                RmCreationDisplayDataEncoding::Linked {
-                    row,
-                    target_object_id,
-                },
-                entry_index,
-                definition.offset,
-                &entry.name,
-            );
-        }
-        for row in crate::om::column_row::scan::target_rows(record_area) {
-            if row.indices()[2].atom.value() != class_ordinal {
-                continue;
+            let target = rmfastload_target_object_id(object_ids, target_index);
+            if let Linked {
+                target_object_id, ..
             }
-            let Some(row) = row.into_absolute(source_base) else {
-                continue;
-            };
-            let target_object_id =
-                rmfastload_target_object_id(object_ids, row.target_index().atom.value());
+            | Target {
+                target_object_id, ..
+            } = &mut encoding
+            {
+                *target_object_id = target;
+            }
             push_relation(
                 &mut relations,
-                RmCreationDisplayDataEncoding::Target {
-                    row,
-                    target_object_id,
-                },
+                encoding,
                 entry_index,
                 definition.offset,
                 &entry.name,

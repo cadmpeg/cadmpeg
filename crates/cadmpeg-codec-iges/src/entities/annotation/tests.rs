@@ -77,7 +77,7 @@ fn malformed_flag_note_width_sum_refuses_without_overflow() {
     let mut note_entry = leader_entry(0);
     note_entry.sequence = 3;
     note_entry.entity_type = 212;
-    let entries = BTreeMap::from([(3, &note_entry)]);
+    let entries = crate::directory::seq_index([&note_entry]);
     let record = |sequence, values: Vec<TokenValue>| {
         ParameterRecord::from_test_tokens(
             sequence,
@@ -122,7 +122,7 @@ fn malformed_flag_note_width_sum_refuses_without_overflow() {
 #[test]
 fn decode_preserves_general_note_text_runs_and_new_note_control_codes() {
     let result = decode(text_annotation_file());
-    let annotations = &result.ir().native.namespace_any("iges").unwrap().arenas()["annotations"];
+    let annotations = crate::test_support::iges_arena(&result, "annotations");
     assert_eq!(annotations.len(), 2);
     assert_eq!(annotations[0].fields().unwrap()["kind"], "general_note");
     assert_eq!(
@@ -163,25 +163,13 @@ fn decode_preserves_general_note_text_runs_and_new_note_control_codes() {
         ),
         33
     );
-    assert_eq!(
-        result
-            .report()
-            .losses
-            .iter()
-            .map(|loss| loss.code.clone())
-            .filter(|code| *code != IgesLossCode::NoteWidthNotStated.kind())
-            .collect::<Vec<_>>(),
-        [
-            IgesLossCode::NoteMirrorNotStated.kind(),
-            IgesLossCode::NoteVerticalTextNotStated.kind(),
-        ]
-    );
+    crate::test_support::assert_lossless(&result);
 }
 
 #[test]
 fn decode_accepts_and_retains_v5_0_kanji_general_note() {
     let result = decode(v5_0_kanji_general_note_file("34413B7A"));
-    let annotations = &result.ir().native.namespace_any("iges").unwrap().arenas()["annotations"];
+    let annotations = crate::test_support::iges_arena(&result, "annotations");
     assert_eq!(
         cadmpeg_core::json!(crate::test_support::native_bytes(
             &annotations[0].fields().unwrap()["strings"][0]["text"]
@@ -390,7 +378,7 @@ fn sectioned_area_curve_coplanarity_uses_model_space_geometry() {
         };
         let boundary = entry(1, 100);
         let island = entry(3, 100);
-        let entries = BTreeMap::from([(1, &boundary), (3, &island)]);
+        let entries = crate::directory::seq_index([&boundary, &island]);
         let record_values = [
             TokenValue::Integer(230),
             TokenValue::Integer(1),
@@ -495,8 +483,7 @@ fn leader_entry(form: i64) -> DirectoryEntry {
 fn a_dimension_record_links_a_note_of_each_admitted_form() {
     for form in [0, 6, 7, 8] {
         let result = decode(dimension_forms_file_with_note_form(form));
-        let annotations =
-            &result.ir().native.namespace_any("iges").unwrap().arenas()["annotations"];
+        let annotations = crate::test_support::iges_arena(&result, "annotations");
         let mut dimensions = 0;
         for annotation in annotations {
             let fields = annotation.fields().unwrap();
@@ -573,4 +560,46 @@ fn type212_with_valid_noncanonical_use_flag_retains_note_and_refuses_undefined_f
         invalid.report().losses
     );
     assert!(invalid.ir().model.pmi.is_empty());
+}
+
+#[test]
+fn iges_4_0_point_dimension_rejects_type_106_form_63_enclosure() {
+    let global_v4 = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,7Hproduct,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
+    let result = decode(owned_test_file_with_global(
+        &[
+            OwnedTestEntity::new(
+                212,
+                0,
+                "NOTE",
+                "00010100",
+                "212,1,4,20.0,4.0,1,1.5707963267948966,0.0,0,0,0.0,0.0,0.0,4HTEST;",
+            ),
+            OwnedTestEntity::new(
+                214,
+                1,
+                "LEAD",
+                "00010100",
+                "214,3,0.1,0.1,0.0,0.0,0.0,1.0,1.0,2.0,2.0;",
+            ),
+            OwnedTestEntity::new(
+                106,
+                63,
+                "ENCL",
+                "00010100",
+                "106,1,4,0.0,0.0,0.0,1.0,0.0,1.0,1.0,0.0,0.0,0.0;",
+            ),
+            OwnedTestEntity::new(220, 0, "PTDIM", "00000100", "220,1,3,5;"),
+        ],
+        global_v4,
+    ));
+    let annotations = iges_arena(&result, "annotations");
+    let ptdim = annotations
+        .iter()
+        .find(|item| item.id() == "iges:presentation:annotation#D7")
+        .expect("point dimension native record");
+    assert!(
+        ptdim.fields().unwrap()["enclosure"].is_null(),
+        "expected enclosure to be rejected in IGES 4.0: {:#?}",
+        ptdim.fields().unwrap()
+    );
 }

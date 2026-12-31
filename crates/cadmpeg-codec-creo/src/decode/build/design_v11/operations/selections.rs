@@ -7,7 +7,7 @@ use cadmpeg_ir::design::construction::{
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::NameKind;
 use cadmpeg_ir::design::selection::{
-    Anchor, MemberOrder, OrderedSelection, PickTarget, Picked, Picks, Selection,
+    Anchor, MemberOrder, NativeOwner, OrderedSelection, PickTarget, Picked, Picks, Selection,
 };
 use cadmpeg_ir::ids::{EdgeId, FaceId};
 
@@ -90,37 +90,86 @@ fn by_ids<O: MemberOrder>(
     }
 }
 
+/// An entity the model no longer names keeps the feature that made it.
+fn input_pick(
+    kind: NameKind,
+    owner: &FeatureId,
+    id: u32,
+    holder: &FeatureId,
+    stated: &Stated<'_>,
+) -> Picked {
+    let pick = stated.names.pick(kind, id, holder);
+    if !matches!(pick.target, PickTarget::Native { .. }) {
+        return pick;
+    }
+    Picked {
+        native: pick.native,
+        ..Picked::new(PickTarget::Native {
+            within: Some(NativeOwner::Feature(owner.clone())),
+        })
+    }
+}
+
+fn operand_selection<T, O: MemberOrder>(
+    value: &Operand<T>,
+    kind: NameKind,
+    entity_id: impl Fn(&T) -> Option<u32>,
+    native_prefix: Option<&str>,
+    holder: &FeatureId,
+    stated: &Stated<'_>,
+) -> Option<Selection<O>> {
+    Some(match value {
+        Operand::Current { entities, native } => {
+            by_ids(entities.iter().map(entity_id), kind, native, holder, stated)
+        }
+        Operand::Generated { entities, native } => by_ids(
+            entities.iter().map(|(_, id)| Some(*id)),
+            kind,
+            native.as_str(),
+            holder,
+            stated,
+        ),
+        Operand::Input { entities } => named(
+            entities
+                .iter()
+                .map(|(owner, id)| input_pick(kind, owner, *id, holder, stated))
+                .collect(),
+        )
+        .unwrap_or_else(unread),
+        Operand::Partial { ids, native } => by_ids(
+            ids.iter().map(|id| Some(*id)),
+            kind,
+            native.as_str(),
+            holder,
+            stated,
+        ),
+        Operand::Native(native) => match native_prefix {
+            Some(prefix) => by_ids(
+                std::iter::once(crate::identity::numbered_identity(native, prefix)),
+                kind,
+                native,
+                holder,
+                stated,
+            ),
+            None => unread_record(native),
+        },
+        Operand::Unread => return None,
+    })
+}
+
 pub(super) fn edges<O: MemberOrder>(
     value: &Edges,
     holder: &FeatureId,
     stated: &Stated<'_>,
 ) -> Option<Selection<O>> {
-    let id = |edge: &EdgeId| crate::identity::numbered_identity(edge.as_str(), names::EDGE);
-    Some(match value {
-        Operand::Current { entities, native } => by_ids(
-            entities.iter().map(id),
-            NameKind::Edge,
-            native,
-            holder,
-            stated,
-        ),
-        Operand::Generated { entities, native } => by_ids(
-            entities.iter().map(|(_, id)| Some(*id)),
-            NameKind::Edge,
-            native.as_str(),
-            holder,
-            stated,
-        ),
-        Operand::Partial { ids, native } => by_ids(
-            ids.iter().map(|id| Some(*id)),
-            NameKind::Edge,
-            native.as_str(),
-            holder,
-            stated,
-        ),
-        Operand::Native(native) => unread_record(native),
-        Operand::Unread => return None,
-    })
+    operand_selection(
+        value,
+        NameKind::Edge,
+        |edge: &EdgeId| crate::identity::numbered_identity(edge.as_str(), names::EDGE),
+        None,
+        holder,
+        stated,
+    )
 }
 
 pub(super) fn faces<O: MemberOrder>(
@@ -128,36 +177,12 @@ pub(super) fn faces<O: MemberOrder>(
     holder: &FeatureId,
     stated: &Stated<'_>,
 ) -> Option<Selection<O>> {
-    let id = |face: &FaceId| crate::identity::numbered_identity(face.as_str(), names::FACE);
-    Some(match value {
-        Operand::Current { entities, native } => by_ids(
-            entities.iter().map(id),
-            NameKind::Face,
-            native,
-            holder,
-            stated,
-        ),
-        Operand::Generated { entities, native } => by_ids(
-            entities.iter().map(|(_, id)| Some(*id)),
-            NameKind::Face,
-            native.as_str(),
-            holder,
-            stated,
-        ),
-        Operand::Partial { ids, native } => by_ids(
-            ids.iter().map(|id| Some(*id)),
-            NameKind::Face,
-            native.as_str(),
-            holder,
-            stated,
-        ),
-        Operand::Native(native) => by_ids(
-            std::iter::once(crate::identity::numbered_identity(native, names::SURFACE)),
-            NameKind::Face,
-            native,
-            holder,
-            stated,
-        ),
-        Operand::Unread => return None,
-    })
+    operand_selection(
+        value,
+        NameKind::Face,
+        |face: &FaceId| crate::identity::numbered_identity(face.as_str(), names::FACE),
+        Some(names::SURFACE),
+        holder,
+        stated,
+    )
 }

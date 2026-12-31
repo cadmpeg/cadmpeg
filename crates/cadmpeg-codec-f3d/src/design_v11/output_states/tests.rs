@@ -1,30 +1,34 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_ir::design::ids::ConfigurationId;
 
 use super::*;
 use crate::design::feature_project::paste_copy::tests::paste_scope;
+use crate::design_v11::records::BodySlotIndex;
 use crate::test_support::stored_states::{base, body, document, id};
-use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::feature::derived_base::DesignDerivedBaseSource;
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::identity::Located;
 
 fn slots(feature: &str, count: usize) -> LossNote {
     F3dLossCode::FeatureOutputBodyUnbound.note(format!(
         "{feature} has {count} affected body slot(s) without a unique active body in its BREP namespace."
-    ))
+    )).about(feature).with_tally(count)
 }
 
 /// [`slots`] once the state after the feature gives some of its slots.
 fn unstated(feature: &str, count: usize) -> LossNote {
     F3dLossCode::FeatureOutputBodyUnbound.note(format!(
         "{feature} has {count} affected body slot(s) without a unique active body in its BREP namespace and without a body in the stored state after the feature."
-    ))
+    )).about(feature).with_tally(count)
 }
 
 fn binding(feature: &str) -> LossNote {
     F3dLossCode::FeatureOutputBodyUnbound.note(format!(
         "{feature} has a Base Feature body binding without a unique active body in its BREP namespace."
-    ))
+    )).about(feature)
 }
 
 /// `losses` once the states of `ir` withdraw what they give of `unbound`, the
@@ -79,6 +83,12 @@ fn a_slot_whose_body_the_state_after_the_feature_holds_is_not_reported() {
         let left = noted(&held, unbound, &[], &[slots(feature, keys.len())]);
         assert_eq!(left, Vec::from_iter(expected), "{keys:?}");
     }
+    let unbound = Unbound::Derived {
+        changed: bodies(&["a", "c"]),
+        inserted: Vec::new(),
+    };
+    let left = noted(&held, unbound, &[], &[slots(feature, 2)]);
+    assert_eq!(left, [unstated(feature, 1)]);
     // A slot whose id is not known has no body in the states.
     let unbound = Unbound::Slots(bodies(&["a"]));
     let left = noted(&held, unbound, &[], &[slots(feature, 2)]);
@@ -135,14 +145,9 @@ fn only_the_loss_of_the_feature_is_withdrawn() {
         slots(&format!("{feature}2"), 1),
         same_text,
     ];
-    let losses = [
-        &others[..],
-        &[
-            slots(feature.as_str(), 1),
-            slots(&format!("xref part: {feature}"), 1),
-        ],
-    ]
-    .concat();
+    let mut of_member = slots(feature.as_str(), 1);
+    of_member.message.insert_str(0, "xref part: ");
+    let losses = [&others[..], &[slots(feature.as_str(), 1), of_member]].concat();
     assert_eq!(
         noted(&held, Unbound::Slots(bodies(&["a"])), &[], &losses),
         others
@@ -172,7 +177,14 @@ fn read(
         .iter()
         .map(|(suffix, key)| ((stream.clone(), *suffix), Some(body(key))))
         .collect();
-    let mut found = unbound(&records, &scope, &Tails::new(), &pairs).remove(&id("base"))?;
+    let mut found = unbound(
+        &records,
+        &scope,
+        &Tails::new(),
+        &pairs,
+        &ScopeHistories::default(),
+    )
+    .remove(&id("base"))?;
     let Reported { id: of, unbound } = found.pop()?;
     assert!(found.is_empty() && of == id("base"));
     Some(unbound)
@@ -194,6 +206,70 @@ fn the_records_give_the_unbound_slots_of_a_feature() {
     assert_eq!(found, bodies(&["a"]));
     extrude.history_inferred = true;
     assert!(read(extrude, &[], &[]).is_none());
+}
+
+#[test]
+fn the_records_give_the_consumed_bodies_of_a_derived_base() {
+    for kind in ["Derived Base Feature", "DerivedBaseFeature"] {
+        let mut derived = DesignParameterScope::try_empty(
+            "f3d:Design/BulkStream.dat:design-parameter-scope#11",
+            DesignFeatureKind::native(kind),
+            11,
+        )
+        .unwrap();
+        assert!(read(derived.clone(), &[], &[]).is_none());
+        derived.unbound_outputs = bodies(&["a"]);
+        let Some(Unbound::Derived { changed, inserted }) = read(derived.clone(), &[], &[]) else {
+            panic!("expected the bodies")
+        };
+        assert_eq!((changed, inserted), (bodies(&["a"]), Vec::new()));
+        let located = |value| Located { value, offset: 0 };
+        derived.derived_base_source = Some(DesignDerivedBaseSource {
+            parameter_body: located(1),
+            result_body: located(7),
+            owner_record: located(9),
+            source_body: located(2),
+            result_repeat_offset: 0,
+            snapshot: None,
+        });
+        let found = read(derived, &[], &[]);
+        assert!(matches!(found, Some(Unbound::Slots(_))));
+    }
+}
+
+#[test]
+fn a_body_that_a_derived_base_revises_is_not_one_that_it_inserts() {
+    let history =
+        crate::test_support::history::state_pair("f3d:BREP.part.smbh:asm-history#1", 11, 10);
+    let mut derived = DesignParameterScope::try_empty(
+        "f3d:Design/BulkStream.dat:design-parameter-scope#11",
+        DesignFeatureKind::native("Derived Base Feature"),
+        11,
+    )
+    .unwrap();
+    crate::test_support::history::set_history_state(&mut derived, 11);
+    derived.unbound_outputs = bodies(&["3", "4"]);
+    let mut slots = BodySlotIndex::build(&[history], &[], &[], None);
+    // A state before the pair inserts body 3, and the scope revises it.
+    slots.histories[0].states[0].inserted = vec![3];
+    slots.histories[0].states[1].inserted = vec![4];
+    let records = Records {
+        body_slots: slots,
+        ..Default::default()
+    };
+    let bound = |history: &str| {
+        crate::test_support::history::settled_histories([(derived.id.clone(), history.to_owned())])
+    };
+    for (histories, expected) in [
+        (ScopeHistories::default(), &["4"][..]),
+        (bound("f3d:BREP.part.smbh:asm-history#1"), &["4"][..]),
+        (bound("f3d:BREP.other.smbh:asm-history#2"), &[][..]),
+    ] {
+        assert_eq!(
+            inserted_outputs(&records, &derived, &histories),
+            bodies(expected)
+        );
+    }
 }
 
 #[test]
@@ -243,7 +319,13 @@ fn left_of_tapped(
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     let tails = crate::design_v11::StateTailsIndex::new(&records)
         .tails(|id| Some(histories[usize::from(id != of_hole)]));
-    let unbound = unbound(&records, &scope, &tails, &PairBodies::new());
+    let unbound = unbound(
+        &records,
+        &scope,
+        &tails,
+        &PairBodies::new(),
+        &ScopeHistories::default(),
+    );
     StatedOutputs::read(&ctx, &ir, &scope, &unbound, &BTreeSet::new()).note(&mut losses);
     losses
 }

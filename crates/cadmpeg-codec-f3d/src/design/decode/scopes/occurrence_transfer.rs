@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Read component paste relations without requiring a neutral occurrence join.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::component_context::{context_owner, paired_owner};
 use super::derived_instance::{paired_after, relations, StepReference};
 use super::shared_frames::{rigid_transform_at, zeros};
@@ -151,7 +153,7 @@ impl PrefixReader<'_> {
             PasteKind::Copy => copy_prefix::COMPANION_REFERENCE,
             PasteKind::Cut => cut_prefix::REMOVAL_REFERENCE,
         };
-        let first_at = start.checked_add(first_reference + shift)?;
+        let first_at = start.checked_add(first_reference)?.checked_add(shift)?;
         self.view.seek(start.checked_add(indexed_header::LEN)?)?;
         skip_empty_prologue(&mut self.view)?;
         let padding = first_at.checked_sub(self.view.position())?;
@@ -159,7 +161,7 @@ impl PrefixReader<'_> {
             return None;
         }
         zeros(&mut self.view, padding)?;
-        self.prefix.progress += 1;
+        self.prefix.progress = self.prefix.progress.checked_add(1)?;
         match kind {
             PasteKind::Copy => {
                 self.reference()?;
@@ -181,7 +183,7 @@ impl PrefixReader<'_> {
         self.view.seek(after_key)?;
         self.valid &= kind == PasteKind::Cut || key == ZERO_GUID;
         self.prefix.occurrence_key = Some(key);
-        self.prefix.progress += 1;
+        self.prefix.progress = self.prefix.progress.checked_add(1)?;
         self.constant(&[0; 3])?;
         self.prefix.table_at = Some(self.view.position());
         self.constant(&1_u32.to_le_bytes())?;
@@ -199,13 +201,13 @@ impl PrefixReader<'_> {
         let target =
             local_reference_target(self.view.take(width)?, 0, typed).filter(|index| *index != 0);
         self.valid &= target.is_some();
-        self.prefix.progress += 1;
+        self.prefix.progress = self.prefix.progress.checked_add(1)?;
         Some(PrefixReference { target })
     }
 
     fn constant(&mut self, expected: &[u8]) -> Option<()> {
         self.valid &= self.view.take(expected.len())? == expected;
-        self.prefix.progress += 1;
+        self.prefix.progress = self.prefix.progress.checked_add(1)?;
         Some(())
     }
 
@@ -214,7 +216,7 @@ impl PrefixReader<'_> {
     /// placement unread and the prefix valid.
     fn placement(&mut self) -> Option<(Option<SketchPlacementMatrix>, Option<usize>)> {
         let flag = self.view.u8()?;
-        self.prefix.progress += 1;
+        self.prefix.progress = self.prefix.progress.checked_add(1)?;
         let placement = match flag {
             1 => (Some(SketchPlacementMatrix::IDENTITY), None),
             0 => {
@@ -231,7 +233,7 @@ impl PrefixReader<'_> {
             }
             _ => return None,
         };
-        self.prefix.progress += 1;
+        self.prefix.progress = self.prefix.progress.checked_add(1)?;
         Some(placement)
     }
 }
@@ -315,7 +317,7 @@ pub(crate) fn occurrence_transfer_intent(
     let start = usize::try_from(scope.byte_offset()).ok();
     let scope_table_at = usize::try_from(scope.reference_count_offset()).ok();
     let prefix_end = scope_table_at
-        .and_then(|table_at| table_at.checked_add(4 + TYPED_LOCAL_REFERENCE_LEN))
+        .and_then(|table_at| table_at.checked_add(const { 4 + TYPED_LOCAL_REFERENCE_LEN }))
         .map(|end| end.min(bytes.len()));
     let prefix_bytes = prefix_end.and_then(|end| bytes.get(..end));
     let prefix = start
@@ -420,8 +422,7 @@ fn relation_targets(
     let nonzero =
         |(target, _): StepReference<'_>| u32::try_from(target).ok().filter(|target| *target != 0);
     let relation = sole(relations(bytes, records, index, scope_at, |step| {
-        step.is_settled()
-            && nonzero(step.carrier).is_some()
+        nonzero(step.carrier).is_some()
             && nonzero(step.middle).is_some()
             && nonzero(step.scope)
                 .is_some_and(|scope| expected_scope.is_none_or(|expected| expected == scope))
@@ -470,29 +471,34 @@ fn placement_carrier(
     ) {
         return None;
     }
-    let mut carriers = records
+    let mut found = None;
+    for &carrier_at in records
         .offsets(relation.occurrence_record_index)
         .iter()
         .take_while(|&&carrier_at| carrier_at < relation.byte_offset)
-        .filter_map(|carrier_at| {
-            let mut carrier = View::over_retained(bytes);
-            carrier.seek(carrier_at.checked_add(indexed_header::LEN)?)?;
-            zeros(&mut carrier, 8)?;
-            if carrier.u8()? != 1 || carrier.u32_le()? != 1 {
-                return None;
-            }
-            let component = reference(&mut carrier).filter(|&component| {
-                is(component, COMPONENT_GUID)
-                    && records
-                        .first_at_or_after(0, component)
-                        .is_some_and(|component_at| component_at < relation.byte_offset)
-            });
-            Some(PlacementCarrier {
-                component: component.map(u64::from),
-            })
+    {
+        let start = carrier_at.checked_add(indexed_header::LEN)?;
+        let mut carrier = View::over_retained(bytes);
+        if carrier.seek(start).is_none() || zeros(&mut carrier, 8).is_none() {
+            continue;
+        }
+        if carrier.u8() != Some(1) || carrier.u32_le() != Some(1) {
+            continue;
+        }
+        let component = reference(&mut carrier).filter(|&component| {
+            is(component, COMPONENT_GUID)
+                && records
+                    .first_at_or_after(0, component)
+                    .is_some_and(|component_at| component_at < relation.byte_offset)
         });
-    let carrier = carriers.next()?;
-    carriers.next().is_none().then_some(carrier)
+        let next = PlacementCarrier {
+            component: component.map(u64::from),
+        };
+        if found.replace(next).is_some() {
+            return None;
+        }
+    }
+    found
 }
 
 fn component_owner(
@@ -555,11 +561,12 @@ fn cut_source(
 ) -> Option<CutSource> {
     let removal_record_index = prefix.removal_record_index?;
     let occurrence_key = prefix.occurrence_key.as_deref()?;
+    let after_target = target.byte_offset.checked_add(1)?;
     let found = records
         .offsets(removal_record_index)
         .iter()
         .copied()
-        .filter(|at| (target.byte_offset + 1..scope_at).contains(at))
+        .filter(|at| (after_target..scope_at).contains(at))
         .filter_map(|removal_at| {
             let paired = paired_after(bytes, records, removal_at, removal_record_index)?;
             let record = bytes.get(removal_at..paired)?;
@@ -611,16 +618,17 @@ fn cut_source_world_placement(
         let end = records
             .next_offset(at.checked_add(indexed_header::LEN)?)
             .unwrap_or(bytes.len());
-        if !matches!(end - at, 97 | 225) || u64::try_from(at).ok()? < scope.paired_byte_offset() {
+        let len = end.checked_sub(at)?;
+        if !matches!(len, 97 | 225) || u64::try_from(at).ok()? < scope.paired_byte_offset() {
             continue;
         }
         let mut view = View::over_retained(bytes.get(..end)?);
-        view.seek(at + wide::ZERO_RUN_28)?;
-        if zeros(&mut view, wide::PREFIX_WORD - wide::ZERO_RUN_28).is_none()
+        view.seek(at.checked_add(wide::ZERO_RUN_28)?)?;
+        if zeros(&mut view, const { wide::PREFIX_WORD - wide::ZERO_RUN_28 }).is_none()
             || view.u32_le() != Some(3)
             || zeros(
                 &mut view,
-                wide::NONZERO_RECORD_REFERENCE - wide::ZERO_RUN_13,
+                const { wide::NONZERO_RECORD_REFERENCE - wide::ZERO_RUN_13 },
             )
             .is_none()
             || reference(&mut view).is_none()
@@ -630,7 +638,8 @@ fn cut_source_world_placement(
         let matrix = match view.u8() {
             Some(1) => SketchPlacementMatrix::IDENTITY,
             Some(0) => {
-                let Some(matrix) = rigid_transform_at(bytes, at + wide::TRANSFORM) else {
+                let Some(matrix) = rigid_transform_at(bytes, at.checked_add(wide::TRANSFORM)?)
+                else {
                     continue;
                 };
                 view.take(128)?;
@@ -653,3 +662,6 @@ fn cut_source_world_placement(
     }
     found
 }
+
+#[cfg(test)]
+mod tests;

@@ -14,15 +14,14 @@
 //! (`export:dependency.cycle-broken`). A Fusion user parameter holds no
 //! tolerance, so a fit is written as none (`export:fit.dropped`).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::taken_names::TakenNames;
-use cadmpeg_ir::codec::write::{
-    dependency_cycle_broken, edit_dropped, fit_dropped, parameter_flattened, parameter_renamed,
-    record_residual_unavailable, value_unwritable,
-};
-use cadmpeg_ir::design::dimension::{Dimension, ParameterRef};
+use cadmpeg_ir::codec::write::ListedExportLoss;
+use cadmpeg_ir::design::dimension::ParameterRef;
 use cadmpeg_ir::design::expr::Expression;
 use cadmpeg_ir::design::expr_eval::{cache_value, Value};
 use cadmpeg_ir::design::ids::ParameterId;
@@ -96,16 +95,14 @@ pub(super) struct RecordLiteral {
 
 impl RecordLiteral {
     fn of(parameter: &DesignParameter, form: Form) -> Option<Self> {
-        let Some(NativeOption::Text(Dimension::Literal(text))) = parameter
+        let text = parameter
             .source_settings
             .get(crate::design_v11::parameters::LITERAL)
-        else {
-            return None;
-        };
-        let node = crate::design_v11::parameters::literal(text.as_str(), parameter.kind.as_ref())?;
+            .and_then(NativeOption::literal_text)?;
+        let node = crate::design_v11::parameters::literal(text, parameter.kind.as_ref())?;
         let canonical = expression::evaluate(&node, &|_| None).filter(|value| value.is_finite())?;
         Some(Self {
-            text: text.as_str().to_owned(),
+            text: text.to_owned(),
             value: form.database(canonical),
         })
     }
@@ -210,6 +207,18 @@ pub(in crate::writer::generate) struct NativeParameters {
     losses: Vec<LossNote>,
 }
 
+impl<'a> DestinationParameter<'a> {
+    fn unowned(index: u32, name: &'a str, expression: &'a str, evaluated: f64) -> Self {
+        Self {
+            index,
+            owner: None,
+            name,
+            expression,
+            evaluated,
+        }
+    }
+}
+
 impl NativeParameters {
     pub(in crate::writer::generate) fn destinations(&self) -> DestinationParameters<'_> {
         self.placed
@@ -217,13 +226,12 @@ impl NativeParameters {
             .map(|(id, placed)| {
                 (
                     id.clone(),
-                    DestinationParameter {
-                        index: placed.index,
-                        owner: None,
-                        name: &placed.name,
-                        expression: &placed.expression,
-                        evaluated: placed.evaluated,
-                    },
+                    DestinationParameter::unowned(
+                        placed.index,
+                        &placed.name,
+                        &placed.expression,
+                        placed.evaluated,
+                    ),
                 )
             })
             .chain(self.appended.destinations(&self.indices))
@@ -290,14 +298,14 @@ impl Form {
     /// centimetres, angles in radians).
     fn database(self, canonical: f64) -> f64 {
         match self {
-            Self::Length => canonical / 10.0,
+            Self::Length => canonical / crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE,
             Self::Angle | Self::Real => canonical,
         }
     }
 
     fn canonical(self, database: f64) -> f64 {
         match self {
-            Self::Length => database * 10.0,
+            Self::Length => database * crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE,
             Self::Angle | Self::Real => database,
         }
     }
@@ -391,9 +399,9 @@ fn plan_beside(target: &CadIr, definition: &ProductDefinitionId, held: &Held) ->
     );
     let driven = driven_candidates
         .iter()
-        .enumerate()
-        .map(|(position, (parameter, form))| {
-            let name = names.of(candidates.len() + position);
+        .zip(names.after(candidates.len()))
+        .map(|((parameter, form), name)| {
+            let name = name.as_str();
             DrivenParameter {
                 source: parameter.id.clone(),
                 name: name.to_owned(),
@@ -560,57 +568,57 @@ fn plan_beside(target: &CadIr, definition: &ProductDefinitionId, held: &Held) ->
         "a Fusion user parameter holds only a length, an angle or a number",
         omitted_kind,
     ));
-    losses.extend(parameter_flattened(
+    losses.extend(ListedExportLoss::ParameterFlattened.note(
         "F3D",
         "states these parameters by their cached values: Fusion has no established form for their expressions",
         flattened,
     ));
-    losses.extend(parameter_flattened(
+    losses.extend(ListedExportLoss::ParameterFlattened.note(
         "F3D",
         "omits these parameters: their expressions have no established Fusion form and they hold no cached value",
         unwritten,
     ));
-    losses.extend(parameter_flattened(
+    losses.extend(ListedExportLoss::ParameterFlattened.note(
         "F3D",
         "states these parameters by their cached values: their expressions reference parameters the file does not write",
         flattened_dependents,
     ));
-    losses.extend(parameter_flattened(
+    losses.extend(ListedExportLoss::ParameterFlattened.note(
         "F3D",
         "omits these parameters: their expressions reference parameters the file does not write, and they hold no cached value",
         unwritten_dependents,
     ));
-    losses.extend(value_unwritable(
+    losses.extend(ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "omits these parameters: their expressions evaluate to no finite number, and a Fusion parameter holds its value",
         unbounded,
     ));
-    losses.extend(value_unwritable(
+    losses.extend(ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "writes these parameters in their canonical unit: their value in their own unit is no finite number",
         restated,
     ));
-    losses.extend(parameter_renamed(
+    losses.extend(ListedExportLoss::ParameterRenamed.note(
         "F3D",
         "renames these parameters to legal, unique Fusion names",
         renamed,
     ));
-    losses.extend(value_unwritable(
+    losses.extend(ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "writes these parameters as user parameters without their owners: a Fusion user parameter is bound to no container or attribute",
         unbound,
     ));
-    losses.extend(value_unwritable(
+    losses.extend(ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "writes these parameters without their diameter or radius display presentation: a Fusion user parameter holds no display flag",
         displayed,
     ));
-    losses.extend(dependency_cycle_broken(
+    losses.extend(ListedExportLoss::DependencyCycleBroken.note(
         "F3D",
         "does not write the expressions of these parameters, each of which closes a cycle of parameter references, which Fusion cannot hold",
         broken,
     ));
-    losses.extend(fit_dropped(
+    losses.extend(ListedExportLoss::FitDropped.note(
         "F3D",
         "writes these parameters without their fits: a Fusion user parameter holds no tolerance",
         fits,
@@ -725,7 +733,11 @@ pub(in crate::writer::generate) fn native_or_neutral(
         };
         let name = match &parameter.name {
             Some(name) if name.as_str() != record.name() => {
-                let name = held.taken.unique(&legal_name(name.as_str()), "_", 2);
+                let name = held.taken.unique(
+                    &cadmpeg_ir::codec::taken_names::legal_identifier(name.as_str(), reserved),
+                    "_",
+                    2,
+                );
                 edits.names.insert(record.id.clone(), name.clone());
                 name
             }
@@ -833,29 +845,28 @@ pub(in crate::writer::generate) fn native_or_neutral(
         }
     }
     let (form, last_ordinal, mut losses) = user_form(native, &edits).map_err(Failure::design)?;
-    losses.extend(parameter_renamed(
+    losses.extend(ListedExportLoss::ParameterRenamed.note(
         "F3D",
         "renames these parameters to legal, unique Fusion names",
         renamed,
     ));
     losses.extend(unplaced);
-    losses.extend(edit_dropped(
-        EntityKind::DesignParameter,
+    losses.extend(ListedExportLoss::EditDropped(EntityKind::DesignParameter).note(
         "F3D",
         "writes these parameter records, which the design does not state: a record or a configuration column of the written Design stream can name them",
         removed,
     ));
-    losses.extend(value_unwritable(
+    losses.extend(ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "cannot write the stated expression or value of these parameters",
         unwritable,
     ));
-    losses.extend(value_unwritable(
+    losses.extend(ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "keeps the stored unit of these parameters where the design states another",
         units,
     ));
-    losses.extend(value_unwritable(
+    losses.extend(ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "writes these parameters without their diameter or radius display presentation: a Fusion user parameter holds no display flag",
         displayed,
@@ -947,13 +958,13 @@ fn user_form<'a>(
             comment: edits.comments.get(&record.id).map(String::as_str),
         });
     }
-    let losses = value_unwritable(
+    let losses = ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "writes these owned parameters as user parameters, each at the next source ordinal after those of the user parameters: the written Design stream holds no parameter owner",
         owned,
     )
     .into_iter()
-    .chain(record_residual_unavailable(
+    .chain(ListedExportLoss::RecordResidualUnavailable.note(
         "F3D",
         &format!(
             "writes these parameters, whose records store no family discriminator, with family discriminator {}: the value the other parameter records share, or 0 where they share none",
@@ -1001,13 +1012,12 @@ impl ParameterPlan {
             .map(|(parameter, &index)| {
                 (
                     parameter.source.clone(),
-                    DestinationParameter {
+                    DestinationParameter::unowned(
                         index,
-                        owner: None,
-                        name: &parameter.name,
-                        expression: &parameter.expression,
-                        evaluated: parameter.evaluated,
-                    },
+                        &parameter.name,
+                        &parameter.expression,
+                        parameter.evaluated,
+                    ),
                 )
             })
             .collect()
@@ -1128,21 +1138,23 @@ impl ParameterPlan {
             "a driven parameter is written as the parameter of the dimension it drives, and no written dimension binds these",
             untaken.iter().map(|parameter| parameter.source.to_string()),
         ));
-        losses.extend(parameter_renamed(
-            "F3D",
-            "renames these driven parameters to legal, unique Fusion names",
-            taken
-                .iter()
-                .filter_map(|parameter| parameter.unheld.renamed.clone()),
-        ));
-        losses.extend(value_unwritable(
+        losses.extend(
+            ListedExportLoss::ParameterRenamed.note(
+                "F3D",
+                "renames these driven parameters to legal, unique Fusion names",
+                taken
+                    .iter()
+                    .filter_map(|parameter| parameter.unheld.renamed.clone()),
+            ),
+        );
+        losses.extend(ListedExportLoss::ValueUnwritable.note(
             "F3D",
             "writes these driven parameters as parameters of their dimensions without their owners: the parameter of a Fusion dimension is bound to no container or attribute",
             taken
                 .iter()
                 .filter_map(|parameter| parameter.unheld.unbound.clone()),
         ));
-        losses.extend(value_unwritable(
+        losses.extend(ListedExportLoss::ValueUnwritable.note(
             "F3D",
             "writes these driven parameters without their diameter or radius display presentation: the record of a Fusion parameter holds no display flag",
             taken
@@ -1403,13 +1415,14 @@ struct Names(Vec<String>);
 
 impl Names {
     fn new(candidates: &[(&DesignParameter, Form)], mut taken: TakenNames) -> Self {
-        let bases = candidates
-            .iter()
-            .enumerate()
-            .map(|(position, (parameter, _))| {
+        let bases = (1_usize..)
+            .zip(candidates)
+            .map(|(number, (parameter, _))| {
                 parameter.name.as_ref().map_or_else(
-                    || format!("p{}", position + 1),
-                    |name| legal_name(name.as_str()),
+                    || format!("p{number}"),
+                    |name| {
+                        cadmpeg_ir::codec::taken_names::legal_identifier(name.as_str(), reserved)
+                    },
                 )
             })
             .collect::<Vec<_>>();
@@ -1427,21 +1440,8 @@ impl Names {
     fn of(&self, position: usize) -> &str {
         &self.0[position]
     }
-}
 
-fn legal_name(name: &str) -> String {
-    let mut legal = name
-        .chars()
-        .map(|character| {
-            if character.is_ascii_alphanumeric() || character == '_' {
-                character
-            } else {
-                '_'
-            }
-        })
-        .collect::<String>();
-    if reserved(&legal) || legal.starts_with(|character: char| character.is_ascii_digit()) {
-        legal.insert(0, '_');
+    fn after(&self, start: usize) -> &[String] {
+        self.0.get(start..).unwrap_or(&[])
     }
-    legal
 }

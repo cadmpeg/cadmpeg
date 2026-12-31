@@ -8,6 +8,7 @@ use super::feature_states::{last_states, FeatureStates, StateIndex};
 use super::recipe_index::RecipeTopologyCache;
 use super::topology_cache::{TopologyQueryCache, VertexBoundaryIndex};
 use super::WORK_POINT_POSITION_TOLERANCE;
+use crate::design::scope_histories::HistoryDraft;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::face_points::VertexPositions;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
@@ -17,7 +18,6 @@ use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
 use cadmpeg_f3d_native::records::feature::work_geometry::DesignVertexResolution;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
-use std::collections::HashMap;
 
 const NO_VERTEX: &str =
     "a vertex operand selects no unique common vertex in the preceding history state";
@@ -82,7 +82,7 @@ fn datum_states(
     scopes: &[cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
     timelines: &[cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline],
     histories: &[AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
 ) -> FastMap<usize, DatumStates> {
     use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
 
@@ -119,7 +119,7 @@ pub(super) fn prepare_vertex_recipe_history(
     scopes: &mut [cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
     timelines: &[cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline],
     histories: &[AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
 ) -> (VertexRecipePlan, Vec<(usize, usize, VertexRecipeJob)>) {
     let datum_states = datum_states(scopes, timelines, histories, scope_histories);
     let mut point_targets = Vec::new();
@@ -145,9 +145,12 @@ pub(super) fn prepare_vertex_recipe_history(
         let checked_only = scope.work_plane_reference().is_none();
         if let Some(construction) = scope.work_point_construction_mut() {
             let solved_position = Point3::new(
-                construction.position[0].get() * 10.0,
-                construction.position[1].get() * 10.0,
-                construction.position[2].get() * 10.0,
+                construction.position[0].get()
+                    * crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE,
+                construction.position[1].get()
+                    * crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE,
+                construction.position[2].get()
+                    * crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE,
             );
             for (recipe_index, recipe) in construction.rule.vertex_recipes_mut().enumerate() {
                 recipe.resolution = None;
@@ -343,7 +346,7 @@ pub(crate) fn bind_vertex_recipe_history(
     scopes: &mut [cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
     timelines: &[cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline],
     histories: &[AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
 ) -> Result<Vec<LossNote>, CodecError> {
     let (plan, jobs) = prepare_vertex_recipe_history(scopes, timelines, histories, scope_histories);
     let batches = super::binding_histories::visit_histories_with_topology(
@@ -362,12 +365,10 @@ pub(crate) fn bind_vertex_recipe_history(
 pub(super) fn input_state(
     scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
     histories: &[AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
 ) -> Option<(StateIndex, i64)> {
-    if !scope_histories.contains_key(&scope.id) {
-        return None;
-    }
-    let held = histories_of_scope(&scope.id, scope_histories, histories);
+    let bound = scope_histories.of(&scope.id)?;
+    let held = histories_of_scope(Some(bound), histories);
     let (history, _, previous) = scope_state_pair(scope, held)?;
     let index = history_state_indexes(histories, history, previous)?;
     Some((index, previous.state_id))
@@ -383,7 +384,7 @@ pub(super) fn prepare_edge_treatment_vertex_history<'a>(
     operands: &'a mut [cadmpeg_f3d_native::records::feature::work_geometry::DesignEdgeTreatmentVertexOperand],
     scopes: &[cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
     histories: &[AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
 ) -> Vec<(usize, usize, VertexHistoryJob<'a>)> {
     let mut jobs = Vec::new();
     for (position, operand) in operands.iter_mut().enumerate() {
@@ -452,7 +453,7 @@ pub(crate) fn bind_edge_treatment_vertex_history(
     operands: &mut [cadmpeg_f3d_native::records::feature::work_geometry::DesignEdgeTreatmentVertexOperand],
     scopes: &[cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
     histories: &[AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let jobs = prepare_edge_treatment_vertex_history(operands, scopes, histories, scope_histories);
     let results = super::binding_histories::visit_histories_with_topology(
@@ -521,9 +522,9 @@ pub(super) fn three_point_plane_matches(
         return false;
     };
     let origin = Point3::new(
-        transform[0][3] * 10.0,
-        transform[1][3] * 10.0,
-        transform[2][3] * 10.0,
+        transform[0][3] * crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE,
+        transform[1][3] * crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE,
+        transform[2][3] * crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE,
     );
     let Some(normal) = Vector3::new(transform[0][2], transform[1][2], transform[2][2]).unit()
     else {
@@ -540,7 +541,18 @@ pub(super) fn three_point_plane_matches(
         .iter()
         .flat_map(|point| [point.x.abs(), point.y.abs(), point.z.abs()])
         .fold(1.0_f64, f64::max);
-    (normal.dot(point_normal).abs() - 1.0).abs() <= WORK_POINT_POSITION_TOLERANCE
+    let (Some(normal_unit), Some(point_normal_unit)) = (
+        cadmpeg_ir::scalar::UnitVector3::normalized(normal),
+        cadmpeg_ir::scalar::UnitVector3::normalized(point_normal),
+    ) else {
+        return false;
+    };
+    cadmpeg_ir::topology::parallel::directions(
+        normal_unit,
+        point_normal_unit,
+        WORK_POINT_POSITION_TOLERANCE,
+    )
+    .is_some()
         && points.iter().all(|point| {
             point.vector_from(origin).dot(normal).abs() <= WORK_POINT_POSITION_TOLERANCE * scale
         })

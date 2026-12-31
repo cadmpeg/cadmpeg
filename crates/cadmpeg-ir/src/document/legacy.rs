@@ -38,7 +38,7 @@ pub(super) fn omitted_arena_refusal(message: &str) -> Option<String> {
     ))
 }
 
-pub(super) fn omitted_arena_hint(key: &str) -> String {
+pub(crate) fn omitted_arena_hint(key: &str) -> String {
     if EARLIER_DESIGN_ARENAS.contains(&key) {
         format!(
             "; `model.{key}` is a design arena in a document that an earlier build of wire {IR_VERSION} \

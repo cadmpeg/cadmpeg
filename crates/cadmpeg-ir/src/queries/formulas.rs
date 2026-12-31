@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use cadmpeg_core::graph::{cycles, dependency_order};
 
 use super::resolve::ParameterRecords;
-use crate::design::configuration::{Overrides, ParameterCaches, Stated};
+use crate::design::configuration::{Overrides, ParameterCaches, ParameterLookup, Stated};
 use crate::design::dimension::ParameterRef;
 use crate::design::expr::Node;
 use crate::design::expr_eval::{cache_value, evaluate, kind_value};

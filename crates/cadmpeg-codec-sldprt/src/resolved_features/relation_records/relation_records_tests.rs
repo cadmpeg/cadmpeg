@@ -13,9 +13,11 @@ use crate::records::FeatureInputScalarRole;
 use crate::records::{
     Feature, FeatureHistory, FeatureInputClass, FeatureInputLane, FeatureInputName,
 };
+use crate::sole::sole;
 use crate::test_support::history::bare_lane;
 use crate::test_support::history::history;
 use crate::test_support::records::{history_feature, input_name};
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 
 mod compound_dimensions;
 mod dynamic_relations;
@@ -460,7 +462,7 @@ fn token_form_lane_opening(opening: &[u8], relation: u16, parameter: u16) -> Fea
     };
     let name = |bytes: &mut Vec<u8>, name: &str| {
         bytes.extend_from_slice(&(0x8000 | NAME_CLASS).to_le_bytes());
-        bytes.extend_from_slice(&[0xff, 0xfe, 0xff]);
+        bytes.extend_from_slice(&STRING_MARKER);
         bytes.push(u8::try_from(name.encode_utf16().count()).unwrap());
         for unit in name.encode_utf16() {
             bytes.extend_from_slice(&unit.to_le_bytes());
@@ -658,7 +660,7 @@ fn linear_handle_driver<'a>(
         .filter(|class| class.offset > first.offset && relation_family(&class.name).is_some())
         .map(|class| class.offset)
         .min();
-    let mut candidates = scalars.windows(2).filter_map(|pair| {
+    let candidates = scalars.windows(2).filter_map(|pair| {
         let display = pair[0];
         let driving = pair[1];
         let declared_handle = lane.classes.iter().any(|class| {
@@ -687,8 +689,7 @@ fn linear_handle_driver<'a>(
             && in_relation)
             .then_some(driving)
     });
-    let first = candidates.next();
-    first.filter(|_| candidates.next().is_none())
+    sole(candidates)
 }
 
 #[test]

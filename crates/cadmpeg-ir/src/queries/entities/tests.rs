@@ -6,7 +6,7 @@ use serde::Serialize;
 use serde_json::Value as Json;
 
 use super::{ids, reach_in_blocks, reached, select, ExtentIndex};
-use crate::document::Topology;
+use crate::brep::Topology;
 use crate::ids::BodyId;
 use crate::schema::ArenaRecord;
 use crate::string_values::string_values;

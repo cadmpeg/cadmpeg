@@ -1,21 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The two forms of a shape set as sources of one sequence of values.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::fmt::Display;
 
 use cadmpeg_core::decode::{bounded_len, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::{FiniteBinary32, FiniteReal};
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, FiniteVector3};
 
 use super::{TextOrientation, TextShapeKind};
+
+// resource-cap: MAX_BSPLINE_DEGREE = 2
+pub(super) const MAX_BSPLINE_DEGREE: u32 = 64;
 
 pub(super) trait RecordSource {
     /// The name of the form in error texts.
     const FORM: &'static str;
-    /// The longest knot vector that a parameter curve keeps when its poles
-    /// and degree ask for a shorter one.
-    const KEPT_PCURVE_KNOTS: usize;
 
     /// A count of elements that each store `reals` real and `integers` integer
     /// values. An element that stores no value takes at least one place.
@@ -28,13 +30,45 @@ pub(super) trait RecordSource {
     fn flag(&mut self, label: &str) -> Result<bool, CodecError>;
     /// A code that selects the kind of a record.
     fn code(&mut self, label: &str) -> Result<u8, CodecError>;
+    /// A non-negative code that selects a curve or surface family.
+    fn family_code(&mut self, label: &str) -> Result<u64, CodecError> {
+        self.code(label).map(u64::from)
+    }
     /// The one-based index of one of `rows`, or zero.
     fn optional_index(&mut self, label: &str, rows: usize) -> Result<usize, CodecError>;
     /// The one-based index of one of `rows`.
-    fn index(&mut self, label: &str, rows: usize) -> Result<usize, CodecError>;
+    fn index(&mut self, label: &str, rows: usize) -> Result<usize, CodecError> {
+        match self.optional_index(label, rows)? {
+            0 => Err(CodecError::malformed(format_args!(
+                "{} {label} index is zero",
+                Self::FORM
+            ))),
+            index => Ok(index),
+        }
+    }
+    /// Reads `count` records passing each one-based index (`1..=count`).
+    fn read_indexed<T>(
+        &mut self,
+        count: usize,
+        mut read: impl FnMut(&mut Self, usize) -> Result<T, CodecError>,
+    ) -> Result<Vec<T>, CodecError> {
+        let mut records = Vec::new();
+        for index in 1..=count {
+            records.push(read(self, index)?);
+        }
+        Ok(records)
+    }
+    /// Reads `count` records sequentially.
+    fn read_many<T>(
+        &mut self,
+        count: usize,
+        mut read: impl FnMut(&mut Self) -> Result<T, CodecError>,
+    ) -> Result<Vec<T>, CodecError> {
+        self.read_indexed(count, |source, _| read(source))
+    }
     fn degree(&mut self, label: &str) -> Result<u32, CodecError>;
-    /// A knot of a B-spline of `degree` with its multiplicity.
-    fn knot(&mut self, degree: u32) -> Result<(FiniteReal, usize), CodecError>;
+    /// A knot of a B-spline with its multiplicity.
+    fn knot(&mut self) -> Result<(FiniteReal, usize), CodecError>;
     fn location_power(&mut self) -> Result<i64, CodecError>;
     fn normal(&mut self, label: &str) -> Result<FiniteVector3, CodecError>;
     /// The marker between the nodes and the deflection of an indexed polygon.
@@ -62,20 +96,18 @@ pub(super) trait RecordSource {
         ))
     }
 
+    fn real3(&mut self, label: &str) -> Result<[FiniteReal; 3], CodecError> {
+        Ok([self.real(label)?, self.real(label)?, self.real(label)?])
+    }
+
     fn point3(&mut self, label: &str) -> Result<FinitePoint3, CodecError> {
-        Ok(FinitePoint3::from_coordinates(
-            self.real(label)?,
-            self.real(label)?,
-            self.real(label)?,
-        ))
+        let [x, y, z] = self.real3(label)?;
+        Ok(FinitePoint3::from_coordinates(x, y, z))
     }
 
     fn vector3(&mut self, label: &str) -> Result<FiniteVector3, CodecError> {
-        Ok(FiniteVector3::from_components(
-            self.real(label)?,
-            self.real(label)?,
-            self.real(label)?,
-        ))
+        let [x, y, z] = self.real3(label)?;
+        Ok(FiniteVector3::from_components(x, y, z))
     }
 }
 
@@ -84,6 +116,17 @@ pub(super) trait RecordSource {
 pub(super) struct TextLexer<'a> {
     rest: &'a str,
 }
+
+const SHAPE_KINDS: [(&str, TextShapeKind); 8] = [
+    ("Co", TextShapeKind::Compound),
+    ("CS", TextShapeKind::CompSolid),
+    ("So", TextShapeKind::Solid),
+    ("Sh", TextShapeKind::Shell),
+    ("Fa", TextShapeKind::Face),
+    ("Wi", TextShapeKind::Wire),
+    ("Ed", TextShapeKind::Edge),
+    ("Ve", TextShapeKind::Vertex),
+];
 
 const SECTIONS: [&str; 8] = [
     "Locations",
@@ -304,8 +347,14 @@ impl<'a> BinaryCursor<'a> {
             .iter()
             .position(|byte| *byte == b'\n')
             .ok_or_else(|| CodecError::malformed(format_args!("unterminated {label}")))?;
-        let line = self.take(length + 1, label)?;
-        std::str::from_utf8(&line[..length])
+        let line_len = length
+            .checked_add(1)
+            .ok_or_else(|| Self::truncated(label))?;
+        let line = self.take(line_len, label)?;
+        let line_bytes = line
+            .strip_suffix(b"\n")
+            .ok_or_else(|| Self::truncated(label))?;
+        std::str::from_utf8(line_bytes)
             .map_err(|_| CodecError::malformed(format_args!("non-UTF-8 {label}")))
     }
 
@@ -393,7 +442,6 @@ impl<'a> BinaryCursor<'a> {
 
 impl RecordSource for TextLexer<'_> {
     const FORM: &'static str = "text B-rep";
-    const KEPT_PCURVE_KNOTS: usize = 2_000_000;
 
     fn elements(
         &mut self,
@@ -401,7 +449,10 @@ impl RecordSource for TextLexer<'_> {
         reals: usize,
         integers: usize,
     ) -> Result<usize, CodecError> {
-        self.declared(label, (reals + integers).max(1))
+        let width = reals.checked_add(integers).ok_or_else(|| {
+            CodecError::malformed(format_args!("{label} element width overflows"))
+        })?;
+        self.declared(label, width.max(1))
     }
 
     fn bounded(&self, label: &str, count: usize, reals: usize) -> Result<(), CodecError> {
@@ -426,30 +477,25 @@ impl RecordSource for TextLexer<'_> {
             .map_err(|_| CodecError::malformed(format_args!("invalid {label}")))
     }
 
+    fn family_code(&mut self, label: &str) -> Result<u64, CodecError> {
+        u64::try_from(self.integer(label)?)
+            .map_err(|_| CodecError::malformed(format_args!("invalid {label}")))
+    }
+
     fn optional_index(&mut self, label: &str, rows: usize) -> Result<usize, CodecError> {
         self.count(label, rows)
     }
 
-    fn index(&mut self, label: &str, rows: usize) -> Result<usize, CodecError> {
-        match self.count(label, rows)? {
-            0 => Err(CodecError::malformed(format_args!("{label} index is zero"))),
-            index => Ok(index),
-        }
-    }
-
     fn degree(&mut self, label: &str) -> Result<u32, CodecError> {
-        u32::try_from(self.count(label, 64)?)
+        let cap = usize::try_from(MAX_BSPLINE_DEGREE)
+            .map_err(|_| CodecError::Malformed("B-rep degree exceeds usize".into()))?;
+        u32::try_from(self.count(label, cap)?)
             .map_err(|_| CodecError::Malformed("B-rep integer exceeds u32".into()))
     }
 
-    fn knot(&mut self, degree: u32) -> Result<(FiniteReal, usize), CodecError> {
+    fn knot(&mut self) -> Result<(FiniteReal, usize), CodecError> {
         let knot = self.finite_real("B-spline knot")?;
         let multiplicity = self.integer("B-spline knot multiplicity")?;
-        if multiplicity > i64::from(degree) + 1 {
-            return Err(CodecError::Malformed(
-                "B-spline knot multiplicity limit exceeded".into(),
-            ));
-        }
         let multiplicity = usize::try_from(multiplicity)
             .map_err(|_| CodecError::Malformed("negative B-spline knot multiplicity".into()))?;
         Ok((knot, multiplicity))
@@ -473,21 +519,11 @@ impl RecordSource for TextLexer<'_> {
     }
 
     fn shape_kind(&mut self) -> Result<TextShapeKind, CodecError> {
-        Ok(match self.next("TShape kind")? {
-            "Ve" => TextShapeKind::Vertex,
-            "Ed" => TextShapeKind::Edge,
-            "Wi" => TextShapeKind::Wire,
-            "Fa" => TextShapeKind::Face,
-            "Sh" => TextShapeKind::Shell,
-            "So" => TextShapeKind::Solid,
-            "CS" => TextShapeKind::CompSolid,
-            "Co" => TextShapeKind::Compound,
-            token => {
-                return Err(CodecError::malformed(format_args!(
-                    "invalid TShape kind {token:?}"
-                )));
-            }
-        })
+        let token = self.next("TShape kind")?;
+        SHAPE_KINDS
+            .iter()
+            .find_map(|&(tag, kind)| (tag == token).then_some(kind))
+            .ok_or_else(|| CodecError::malformed(format_args!("invalid TShape kind {token:?}")))
     }
 
     fn point_representation(&mut self) -> Result<Option<(u8, FiniteReal)>, CodecError> {
@@ -597,7 +633,6 @@ pub(super) fn binary_orientation(value: i32) -> Result<TextOrientation, CodecErr
 
 impl RecordSource for BinaryCursor<'_> {
     const FORM: &'static str = "binary";
-    const KEPT_PCURVE_KNOTS: usize = 1_000_000;
 
     fn elements(
         &mut self,
@@ -605,14 +640,23 @@ impl RecordSource for BinaryCursor<'_> {
         reals: usize,
         integers: usize,
     ) -> Result<usize, CodecError> {
-        self.count(
-            format_args!("binary {label}"),
-            (8 * reals + 4 * integers).max(1),
-        )
+        let real_bytes = reals.checked_mul(8).ok_or_else(|| {
+            CodecError::malformed(format_args!("binary {label} element width overflows"))
+        })?;
+        let int_bytes = integers.checked_mul(4).ok_or_else(|| {
+            CodecError::malformed(format_args!("binary {label} element width overflows"))
+        })?;
+        let width = real_bytes.checked_add(int_bytes).ok_or_else(|| {
+            CodecError::malformed(format_args!("binary {label} element width overflows"))
+        })?;
+        self.count(format_args!("binary {label}"), width.max(1))
     }
 
     fn bounded(&self, label: &str, count: usize, reals: usize) -> Result<(), CodecError> {
-        self.fits(count, 8 * reals, format_args!("binary {label}"))
+        let width = reals.checked_mul(8).ok_or_else(|| {
+            CodecError::malformed(format_args!("binary {label} element width overflows"))
+        })?;
+        self.fits(count, width, format_args!("binary {label}"))
     }
 
     fn real(&mut self, label: &str) -> Result<FiniteReal, CodecError> {
@@ -631,24 +675,21 @@ impl RecordSource for BinaryCursor<'_> {
         binary_index(self, format_args!("binary {label}"), rows)
     }
 
-    fn index(&mut self, label: &str, rows: usize) -> Result<usize, CodecError> {
-        match self.optional_index(label, rows)? {
-            0 => Err(CodecError::malformed(format_args!(
-                "binary {label} index is zero"
-            ))),
-            index => Ok(index),
-        }
-    }
-
     fn degree(&mut self, label: &str) -> Result<u32, CodecError> {
-        let degree = self
-            .view
-            .u16_le()
-            .ok_or_else(|| Self::truncated(format_args!("binary {label}")))?;
-        Ok(u32::from(degree))
+        let degree = u32::from(
+            self.view
+                .u16_le()
+                .ok_or_else(|| Self::truncated(format_args!("binary {label}")))?,
+        );
+        if degree > MAX_BSPLINE_DEGREE {
+            return Err(CodecError::malformed(format_args!(
+                "binary {label} exceeds {MAX_BSPLINE_DEGREE}"
+            )));
+        }
+        Ok(degree)
     }
 
-    fn knot(&mut self, _degree: u32) -> Result<(FiniteReal, usize), CodecError> {
+    fn knot(&mut self) -> Result<(FiniteReal, usize), CodecError> {
         Ok((
             self.finite_f64("binary B-spline knot")?,
             self.non_negative("binary B-spline knot multiplicity")?,
@@ -668,21 +709,11 @@ impl RecordSource for BinaryCursor<'_> {
     }
 
     fn shape_kind(&mut self) -> Result<TextShapeKind, CodecError> {
-        Ok(match self.u8("binary TShape kind")? {
-            0 => TextShapeKind::Compound,
-            1 => TextShapeKind::CompSolid,
-            2 => TextShapeKind::Solid,
-            3 => TextShapeKind::Shell,
-            4 => TextShapeKind::Face,
-            5 => TextShapeKind::Wire,
-            6 => TextShapeKind::Edge,
-            7 => TextShapeKind::Vertex,
-            other => {
-                return Err(CodecError::malformed(format_args!(
-                    "invalid binary TShape kind {other}"
-                )));
-            }
-        })
+        let code = self.u8("binary TShape kind")?;
+        SHAPE_KINDS
+            .get(usize::from(code))
+            .map(|&(_, kind)| kind)
+            .ok_or_else(|| CodecError::malformed(format_args!("invalid binary TShape kind {code}")))
     }
 
     fn point_representation(&mut self) -> Result<Option<(u8, FiniteReal)>, CodecError> {

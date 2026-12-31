@@ -24,8 +24,6 @@ fn a_stored_edge_operand_keeps_the_edges_that_its_recipe_clauses_bind() {
     operand.clause_edge_slots = vec![12, 14];
     operand.two_clause_edge_slot.0 = Some(12);
     let stored = json::to_value(&operand).unwrap();
-    let owned = super::DesignEdgeOperandDraft::from(operand.clone());
-    assert_eq!(stored, json::to_value(&owned).unwrap());
     let restored: super::DesignEdgeOperand = json::from_value(stored).unwrap();
     assert_eq!(restored, operand);
     assert_eq!(restored.two_clause_edge_slot.0, Some(12));

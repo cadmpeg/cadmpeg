@@ -245,3 +245,70 @@ fn surface_constant_replacements_and_four_byte_images_keep_all_stored_bits() {
         assert_eq!(positional(short), Err(Refusal::Envelope));
     }
 }
+
+#[test]
+fn tilted_active_datum_plane_is_retained_without_frame_outline_loss() {
+    let angle = 0.6_f64;
+    let (sine, cosine) = angle.sin_cos();
+    let u_axis = [cosine, 0.0, sine];
+    let v_axis = [0.0, 1.0, 0.0];
+    let normal = [-sine, 0.0, cosine];
+    let origin = [-1.0, 0.0, 2.0];
+    let [u0, v0, u1, v1] = [-2.0, -3.0, 4.0, 5.0];
+    let corners = [[u0, v0], [u0, v1], [u1, v0], [u1, v1]].map(|[a, b]| {
+        std::array::from_fn::<_, 3, _>(|i| origin[i] + a * u_axis[i] + b * v_axis[i])
+    });
+    let lo = std::array::from_fn::<_, 3, _>(|i| {
+        corners.iter().map(|p| p[i]).fold(f64::INFINITY, f64::min)
+    });
+    let hi = std::array::from_fn::<_, 3, _>(|i| {
+        corners
+            .iter()
+            .map(|p| p[i])
+            .fold(f64::NEG_INFINITY, f64::max)
+    });
+    let env = [u0, v0, u1, v1, lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]];
+    let mat = [
+        u_axis[0], v_axis[0], normal[0], u_axis[1], v_axis[1], normal[1], u_axis[2], v_axis[2],
+        normal[2], origin[0], origin[1], origin[2],
+    ];
+    let mut payload = b"srf_array\0\xf8\x01".to_vec();
+    payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0x01, 0]);
+    payload.extend(scalars(&env));
+    payload.push(0xe3);
+    payload.extend(scalars(&mat));
+    payload.extend([0xe1, 0xe3]);
+    let mut losses = Vec::new();
+    let planes = crate::datum::planes_and_frames(&payload, &mut losses);
+    assert!(losses.is_empty(), "unexpected losses: {losses:?}");
+    assert_eq!(planes.len(), 1);
+    match &planes[0] {
+        crate::datum::ActiveDatumPlane::Tilted(stored) => {
+            assert_eq!(stored.row.id, 7);
+            assert_eq!(stored.frame.origin(), origin);
+            assert_eq!(stored.frame.axis(), normal);
+            assert_eq!(stored.frame.ref_direction(), u_axis);
+        }
+        crate::datum::ActiveDatumPlane::AxisAligned(_) => {
+            panic!("expected tilted active datum plane")
+        }
+    }
+    assert!(crate::datum::planes(&payload, &mut Vec::new()).is_empty());
+
+    // A tilted active datum plane whose outline disagrees with its frame still fails.
+    let mut bad_payload = b"srf_array\0\xf8\x01".to_vec();
+    bad_payload.extend_from_slice(&[8, 0x22, 4, 0x01, 0x01, 0]);
+    let mut bad_env = env;
+    bad_env[9] += 1.0;
+    bad_payload.extend(scalars(&bad_env));
+    bad_payload.push(0xe3);
+    bad_payload.extend(scalars(&mat));
+    bad_payload.extend([0xe1, 0xe3]);
+    let mut bad_losses = Vec::new();
+    assert!(crate::datum::planes_and_frames(&bad_payload, &mut bad_losses).is_empty());
+    assert_eq!(bad_losses.len(), 1);
+    assert_eq!(
+        bad_losses[0].code,
+        crate::loss::CreoLossCode::ConstructionPlaneUnread.kind()
+    );
+}

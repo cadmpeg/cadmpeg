@@ -24,7 +24,7 @@ use crate::design_v11::body::tests::{
     work_plane, Document, Stated, STREAM,
 };
 use crate::test_support::design_type_row;
-use crate::test_support::extrusion::prologue;
+use crate::test_support::extrusion::{prologue, shifted_mut};
 use cadmpeg_f3d_native::records::feature::input_state::DesignInputEntity;
 use cadmpeg_f3d_native::records::feature::path_features::pipe::BODY_GUID;
 use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
@@ -68,16 +68,11 @@ fn to(extent: DesignExtrudeExtent) -> Form {
 
 fn stored(form: Form) -> DesignExtrudeScope {
     let mut stored = prologue(form.extent, form.start);
-    let DesignExtrudePrologue::ReferenceAware {
-        operation,
-        direction_reversed,
-        ..
-    } = &mut stored
-    else {
+    let Some(common) = shifted_mut(&mut stored) else {
         panic!("the prologue of a new body is reference aware");
     };
-    *operation = form.operation;
-    *direction_reversed = form.reversed;
+    common.operation = form.operation;
+    common.direction_reversed = form.reversed;
     DesignExtrudeScope {
         extrude_prologue: Some(stored),
         ..DesignExtrudeScope::default()
@@ -515,6 +510,26 @@ fn a_body_target_names_the_operand_and_the_faces_that_it_selects() {
     };
     assert_eq!(terms[0].seeds.as_slice().len(), 1);
     assert!(resolved.as_slice()[0].witness.is_some());
+}
+
+/// A body of several faces is one target, not a set of target faces.
+#[test]
+fn a_body_of_several_faces_is_one_target() {
+    let mut document = over_face(to(DesignExtrudeExtent::OneSidedToFace), UP, false);
+    document.records.design_face_operands.clear();
+    let mut body = group(1, 120, &[121], DesignOperandRole::ROLE_0X5);
+    body.selected = Some(DesignGroupSelection {
+        entity: DesignGroupEntity::Face,
+        state_id: 4,
+        member_slots: Vec::new(),
+        slots: vec![7, 8],
+        inferred: false,
+        member_evidence: Vec::new(),
+    });
+    let stated = document.groups([body]).stated();
+    let (faces, _) = target(limits(&stated).1);
+    assert_eq!(names(faces), [121]);
+    assert!(!stated.lost("the entities that a group selects"));
 }
 
 #[test]
@@ -975,6 +990,7 @@ fn a_profile_that_the_states_show_has_an_exactness() {
             profile: Some(DesignSelectedProfile::Entities(vec![rim.clone()])),
             axis: None,
             axis_sense: None,
+            axis_stored: false,
             inferred,
         });
         let stated = document.stated();
@@ -986,6 +1002,7 @@ fn a_profile_that_the_states_show_has_an_exactness() {
             profile: Some(DesignSelectedProfile::Sketch(sketch)),
             axis: None,
             axis_sense: None,
+            axis_stored: false,
             inferred,
         });
         assert!(document.stated().marks.is_empty());
@@ -1070,6 +1087,7 @@ fn a_profile_group_of_a_face_and_a_sketch_operand_names_both() {
                     profile: Some(DesignSelectedProfile::Sketch(sketch.clone())),
                     axis: None,
                     axis_sense: None,
+                    axis_stored: false,
                     inferred: false,
                 });
             let stated = document.stated();
@@ -1102,6 +1120,7 @@ fn an_unread_member_beside_a_sketch_operand_is_a_native_pick() {
         profile: Some(DesignSelectedProfile::Sketch(sketch.clone())),
         axis: None,
         axis_sense: None,
+        axis_stored: false,
         inferred: false,
     });
     let stated = document.stated();
@@ -1184,6 +1203,7 @@ fn an_unsettled_reading_of_an_extrusion_is_charged() {
         Extent::TwoSidedDistance,
         Extent::SymmetricDistance,
         Extent::TwoSidedDistanceThroughAll,
+        Extent::TwoSidedThroughAllDistance,
         Extent::TwoSidedThroughAllToFace,
     ] {
         assert!(charged(&held(extent), auxiliary), "{extent:?}");
@@ -1644,20 +1664,22 @@ fn an_unread_extent_names_each_number_that_it_holds() {
     let mut stored = stored(DISTANCE);
     stored.extrude_prologue = Some(DesignExtrudePrologue::LegacyShifted {
         operation_prefix_marker_offset: None,
-        operation: DesignExtrudeOperation::NewBody,
-        operation_offset: 1,
-        direction_face_extend_values: [9, 9],
-        side_extent_discriminators: [9, 9],
-        side_extent_discriminator_offsets: [2, 3],
+        common: cadmpeg_f3d_native::records::feature::extrude::ExtrudeShiftedCommon {
+            operation: DesignExtrudeOperation::NewBody,
+            operation_offset: 1,
+            direction_face_extend_values: [9, 9],
+            side_extent_discriminators: [9, 9],
+            side_extent_discriminator_offsets: [2, 3],
+            direction_face_extend_offsets: [4, 5],
+            direction_reversed: false,
+            direction_reversed_offset: 6,
+            solid_operation: true,
+            solid_operation_offset: 7,
+            start: DesignExtrudeStart::ProfilePlane,
+            start_offset: 8,
+        },
         extent: None,
         distance_tail: None,
-        direction_face_extend_offsets: [4, 5],
-        direction_reversed: false,
-        direction_reversed_offset: 6,
-        solid_operation: true,
-        solid_operation_offset: 7,
-        start: DesignExtrudeStart::ProfilePlane,
-        start_offset: 8,
     });
     let document = length(with(extrusion(stored)), "AlongDistance", 12.0);
     let stated = length(document, "Side1Offset", 0.0).stated();
@@ -1685,12 +1707,14 @@ mod plane_targets;
 mod point_limits;
 mod profile_face;
 pub(in crate::design_v11) mod profile_place;
+mod separate_sketches;
 mod side_controls;
 mod sketch_operands;
 mod spatial_profile;
 mod symmetric_measure;
 mod tapered_through_all;
 mod target_place;
+mod through_all_and_distance;
 mod turned_component;
 
 #[test]

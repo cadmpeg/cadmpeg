@@ -179,6 +179,7 @@ fn canonical_literal(node: &Node<ParameterRef>) -> Result<String, String> {
 // Degrees. SolidCraft rejects zero angular spans up to this limit.
 const MIN_SPAN_DEG: f64 = 1.0e-9;
 // Degrees. SolidCraft divides a full turn by the count instead of count minus one.
+// Tighter than history::FULL_TURN_ROUNDING (1e-9 rad) so bound angles near TAU stay parameterized; literal and bound spans match in sketch and body patterns.
 const FULL_TURN_BAND_DEG: f64 = 1.0e-9;
 // SolidCraft rejects a pattern step from this length on.
 const STEP_BOUND_MM: f64 = 1.0e9;
@@ -199,6 +200,17 @@ pub(super) fn turn_degrees(angle: f64) -> Option<f64> {
 /// over `step`, puts its copies on places of their own.
 pub(super) fn parts_copies(count: Option<u32>, step: f64) -> bool {
     (step != 0.0 || count == Some(1)) && step.abs() < STEP_BOUND_MM
+}
+
+/// The extent of a linear pattern of `value` millimetres, written along the
+/// direction in which it is positive: the caller turns its direction where
+/// `value` is negative.
+pub(super) fn positive_extent(value: f64, parameter: Option<String>) -> String {
+    match parameter {
+        Some(text) if value < 0.0 => format!("-({text})"),
+        Some(text) => text,
+        None => format!("{} mm", value.abs()),
+    }
 }
 
 /// The total angle, in radians, that the record of a circular pattern states

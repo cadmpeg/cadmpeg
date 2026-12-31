@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Validation of fillet radius groups, fillet sets, and fillet operand groups.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::{design_stream, push_constant_finding, Ctx};
 use crate::design;
@@ -112,7 +113,7 @@ pub(super) fn validate_fillet_radius_groups<'a>(
                     let explicit_pair_order = scope
                         .and_then(|scope| scope.fillet_sets())
                         .is_some_and(|list| {
-                            list.sets.iter().any(|set| {
+                            list.treating_sets().iter().any(|set| {
                                 set.group_record_index == assignment.group_record_index
                                     && matches!(
                                         set.law,
@@ -165,7 +166,7 @@ pub(super) fn validate_fillet_radius_groups<'a>(
             && scope
                 .and_then(|scope| scope.fillet_sets())
                 .is_none_or(|list| {
-                    list.sets
+                    list.treating_sets()
                         .iter()
                         .filter(|set| set.group_record_index == assignment.group_record_index)
                         .all(|set| {
@@ -221,35 +222,23 @@ pub(super) fn validate_fillet_sets<'a>(
                 })
                 .is_some_and(|parameter| parameter.source_kind() == kind)
         };
-        let compact_frame = |set: &records::feature::fillet_set::DesignFilletSet| {
-            usize::try_from(set.frame_length) == Ok(crate::layout::fillet_set_compact_constant::LEN)
-        };
-        let flags_admitted = (list.form
-            != records::feature::fillet_set::DesignFilletSetListForm::Compact
-            || list.rolling_ball_corner)
-            && list.sets.iter().all(|set| {
-                set.curvature_continuity.is_some()
-                    == (set.tangent_chain.is_some() && !compact_frame(set))
-            });
-        let valid = flags_admitted
-            && list.sets.iter().all(|set| {
-                let options_valid = set.options_match_law()
-                    && set.frame_length_matches_law()
-                    && (!set.has_implicit_ordinal() || list.sets.len() == 1);
-                let mut owners = HashSet::new();
-                options_valid
-                    && set
-                        .law
-                        .owner_roles()
-                        .chain(
-                            set.tangency_weight_owner_record_index
-                                .map(|owner| (owner, "TangencyWeight")),
-                        )
-                        .all(|(owner, kind)| owners.insert(owner) && owned_kind(owner, kind))
-                    && scope.names_record(set.group_record_index)
-            })
-            && design::design_feature_family(&scope.kind())
-                == Some(design::DesignFeatureFamily::Fillet);
+        let valid = list.sets.iter().all(|set| {
+            let options_valid = set.options_match_law()
+                && set.frame_length_matches_law()
+                && (!set.has_implicit_ordinal() || list.sets.len() == 1);
+            let mut owners = HashSet::new();
+            options_valid
+                && set
+                    .law
+                    .owner_roles()
+                    .chain(
+                        set.tangency_weight_owner_record_index
+                            .map(|owner| (owner, "TangencyWeight")),
+                    )
+                    .all(|(owner, kind)| owners.insert(owner) && owned_kind(owner, kind))
+                && scope.names_record(set.group_record_index)
+        }) && design::design_feature_family(&scope.kind())
+            == Some(design::DesignFeatureFamily::Fillet);
         if !valid {
             push_constant_finding(
                 findings,
@@ -259,7 +248,7 @@ pub(super) fn validate_fillet_sets<'a>(
             );
         } else if list.supports_set_law_projection() {
             assigned_groups.extend(
-                list.sets
+                list.treating_sets()
                     .iter()
                     .map(|set| (native_stream, set.group_record_index)),
             );
@@ -271,12 +260,12 @@ pub(super) fn validate_fillet_sets<'a>(
 /// Whether a Mirror scope owns an operand group of this role: faces or
 /// bodies to mirror, the mirror plane, or the `0x10` selection run.
 pub(super) fn mirror_group_role_admitted(role: DesignOperandRole) -> bool {
-    matches!(
+    super::construction_operands::is_face_family_role(
+        crate::design::DesignFeatureFamily::Mirror,
         role,
-        DesignOperandRole::BODIES_A
-            | DesignOperandRole::ROLE_0X5
-            | DesignOperandRole::BODIES_B
-            | DesignOperandRole::ROLE_0X10
+    ) || matches!(
+        role,
+        DesignOperandRole::BODIES_A | DesignOperandRole::ROLE_0X10
     )
 }
 
@@ -296,9 +285,9 @@ pub(super) fn mirror_operand_recipe_admitted(
 }
 
 pub(super) fn revolve_face_group_role_admitted(role: DesignOperandRole) -> bool {
-    matches!(
+    super::construction_operands::is_face_family_role(
+        crate::design::DesignFeatureFamily::Revolve,
         role,
-        DesignOperandRole::ROLE_0X21 | DesignOperandRole::ROLE_0X5
     )
 }
 
@@ -306,7 +295,7 @@ pub(super) fn revolve_profile_face_admitted(
     role: DesignOperandRole,
     kind: records::recipes::ConstructionRecipeKind,
 ) -> bool {
-    role == DesignOperandRole::PROFILE
+    super::construction_operands::is_revolve_profile_role(role)
         && kind == records::recipes::ConstructionRecipeKind::BoundedFace
 }
 
@@ -336,6 +325,8 @@ pub(super) fn validate_fillet_operand_groups<'a>(
     let native = ctx.native;
     let scopes_by_index = &ctx.scopes_by_index;
     let edges = design::decode::operands::fillets::edge_operand_keys(&native.design_edge_operands);
+    let groups_of_scope =
+        design::scope_members::ScopeGroups::of(&native.design_construction_operand_groups);
     let owners = native
         .design_parameter_owners
         .iter()
@@ -346,8 +337,8 @@ pub(super) fn validate_fillet_operand_groups<'a>(
     for candidate in &native.design_construction_operand_groups {
         let stream = design_stream(&candidate.id);
         let key = (stream, candidate.scope_record_index);
-        let count = counts.entry(key).or_insert((0usize, 0usize));
-        count.0 += 1;
+        let count = counts.entry(key).or_insert((Some(0_usize), Some(0_usize)));
+        count.0 = count.0.and_then(|value| value.checked_add(1));
         if !candidate.members().is_empty()
             && candidate.members().iter().all(|member| {
                 edges.contains(&(
@@ -357,7 +348,7 @@ pub(super) fn validate_fillet_operand_groups<'a>(
                 ))
             })
         {
-            count.1 += 1;
+            count.1 = count.1.and_then(|value| value.checked_add(1));
             fixed.insert((key, candidate.record_index));
         }
     }
@@ -397,7 +388,7 @@ pub(super) fn validate_fillet_operand_groups<'a>(
             fillet_radius_group_records.contains(&(native_stream, group.record_index));
         let has_parameter_owner = owners.contains(&key);
         let sole_compact_group_shape = scope.is_some_and(|scope| {
-            group_count == 1
+            group_count == Some(1)
                 && group
                     .members()
                     .iter()
@@ -536,7 +527,7 @@ pub(super) fn validate_fillet_operand_groups<'a>(
                                 .count()
                                 == 1
                         })
-                    && ((fixed_edge_group_count == fixed.groups.len() && is_fixed_edge_group)
+                    && ((fixed_edge_group_count == Some(fixed.groups.len()) && is_fixed_edge_group)
                         || (fixed.groups.len() == 1
                             && (sole_compact_group_shape || in_selection_pair)))
             });
@@ -544,14 +535,14 @@ pub(super) fn validate_fillet_operand_groups<'a>(
             && scope.is_some_and(|scope| {
                 design::decode::operands::fillets::fixed_fillet_assignment_is_unresolved(
                     scope,
-                    &native.design_construction_operand_groups,
+                    &groups_of_scope,
                     &edges,
                 )
             });
         let retained_set_list = scope.is_some_and(|scope| {
             design::decode::operands::fillets::fillet_set_list_is_unadmitted(
                 scope,
-                &native.design_construction_operand_groups,
+                &groups_of_scope,
                 &native.design_fillet_radius_groups,
                 &native.design_parameter_owners,
             )

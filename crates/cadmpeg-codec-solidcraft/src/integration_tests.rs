@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Codec-wide inspect and decode over code-built designs.
 
+use std::collections::BTreeMap;
 use std::io::Cursor;
 
 use cadmpeg_core::decode::InspectOptions;
@@ -9,7 +10,10 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::refs::Member;
+use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_test_support::appearance::{shown_color, stated_color};
 use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
 use cadmpeg_test_support::EditableDecodeResult;
@@ -317,7 +321,21 @@ fn primitives_carry_their_evaluated_dimensions_and_placement() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    assert_eq!(result.ir().design.names.entries().len(), 1);
+    assert_eq!(result.ir().design.names.entries().len(), 2);
+    assert!(result
+        .ir()
+        .design
+        .names
+        .entries()
+        .keys()
+        .any(|entity| { matches!(entity, cadmpeg_ir::design::refs::EntityRef::Body(_)) }));
+    assert!(result
+        .ir()
+        .design
+        .names
+        .entries()
+        .keys()
+        .any(|entity| { matches!(entity, cadmpeg_ir::design::refs::EntityRef::Face(_)) }));
 }
 
 #[test]
@@ -909,11 +927,49 @@ fn components_occurrences_and_joints_form_the_product_structure() {
     assert_eq!(motion["offset"]["z"], literal(2.0));
     let codes = loss_codes(&bytes);
     assert!(codes.contains(&"solidcraft/assembly.joint-unresolved".to_owned()));
-    assert!(codes.contains(&"solidcraft/assembly.links-undecoded".to_owned()));
+    assert!(codes.contains(&"solidcraft/assembly.motion-undecoded".to_owned()));
 }
 
 #[test]
-fn named_views_are_retained_and_a_hidden_occurrence_is_hidden() {
+fn a_definition_outside_the_root_span_does_not_assign_a_component() {
+    let part = ProductDefinitionId::try_from("solidcraft:design:product#other").unwrap();
+    let mut ir = CadIr::empty();
+    ir.model
+        .product_definitions
+        .push(ProductDefinition::new(part.clone(), Storage::Embedded));
+    ir.design.scopes.push(DesignScope::new(part));
+    let document = json!({
+        "format": "solidcraft/57",
+        "name": "Box",
+        "units": "mm",
+        "params": [],
+        "features": [{
+            "id": 1, "name": "Block", "suppressed": false, "type": "box",
+            "corner": [0, 0, 0], "length": "4", "width": "4", "height": "4",
+            "operation": "new_body"
+        }]
+    });
+    let object = document.as_object().unwrap();
+    crate::test_support::with_context(|ctx| {
+        let mut losses = Vec::new();
+        let defaults = crate::migrate::MigratedDefaults::default();
+        crate::history::decode(
+            ctx,
+            object,
+            &defaults,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &mut ir,
+            &mut losses,
+        )
+        .unwrap();
+    });
+    assert!(ir.model.product_definitions.len() > 1);
+    assert!(ir.design.features[0].component.is_none());
+}
+
+#[test]
+fn a_named_view_is_a_camera_and_a_hidden_occurrence_is_hidden() {
     let mut document = box_document("solidcraft/57");
     document["named_views"] = json!([
         {"name": "Front", "target": [1.0, 2.0, 3.0], "yaw": 0.0, "pitch": 0.0, "distance": 10.0, "fov": 0.0}
@@ -933,7 +989,12 @@ fn named_views_are_retained_and_a_hidden_occurrence_is_hidden() {
         retained.contains("solidcraft:native:section#named_views"),
         "{retained}"
     );
-    assert!(loss_codes(&bytes).contains(&"solidcraft/document.section-undecoded".to_owned()));
+    let view = &model["saved_views"][0];
+    assert_eq!(view["name"], "Front");
+    assert_eq!(
+        view["camera"]["target"],
+        json!({"x": 1.0, "y": 2.0, "z": 3.0})
+    );
     let hidden = model["occurrences"]
         .as_array()
         .unwrap()
@@ -1154,6 +1215,7 @@ mod joints;
 mod looks;
 mod occurrences;
 mod parameters;
+mod records;
 mod repeated_ids;
 mod replay;
 mod suppressed_body;
@@ -1196,6 +1258,28 @@ fn a_sweep_carries_its_orientation_twist_and_scale_and_keeps_rails_native() {
     assert_eq!(controls["scaling"]["value"]["value"]["end"], literal(0.5));
     assert_eq!(value(3)["kind"], "native");
     assert_eq!(value(4)["kind"], "native");
+}
+
+#[test]
+fn a_sweep_without_orientation_leaves_it_unstated() {
+    let path = json!({"id": 1, "name": "Path", "suppressed": false, "type": "sketch",
+        "plane": {"type": "origin", "name": "XZ"},
+        "sketch": {"points": [{"id": "origin", "pos": [0.0, 0.0], "fixed": true},
+                              {"id": "p1", "pos": [0.0, 0.0]}, {"id": "p2", "pos": [0.0, 30.0]}],
+                   "curves": [{"id": "l1", "type": "line", "a": 1, "b": 2}], "constraints": []}});
+    let section = json!({"id": 2, "name": "Section", "suppressed": false, "type": "sketch",
+        "plane": {"type": "origin", "name": "XY"},
+        "sketch": {"points": [{"id": "origin", "pos": [0.0, 0.0], "fixed": true},
+                              {"id": "c", "pos": [0.0, 0.0]}],
+                   "curves": [{"id": "c1", "type": "circle", "c": 1, "r": 2.0}], "constraints": []}});
+    let document = json!({"format": "solidcraft/57", "name": "Sweeps", "units": "mm", "params": [],
+        "features": [path, section,
+            {"id": 3, "name": "Sweep3", "suppressed": false,
+             "type": "sweep", "sketch": 2, "profiles": {"type": "all"}, "path_sketch": 1,
+             "path": ["l1"], "operation": "new_body"}]});
+    let features = features(&serde_json::to_vec(&document).unwrap());
+    let controls = &features[2]["definition"]["operation"]["value"]["controls"];
+    assert!(controls["orientation"].is_null(), "{controls}");
 }
 
 #[test]

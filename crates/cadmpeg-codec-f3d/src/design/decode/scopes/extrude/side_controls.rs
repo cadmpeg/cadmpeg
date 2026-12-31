@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The control fields beside the side extents of an Extrude (§3.1).
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::{index_from_u64, u64_from_index, View};
 
@@ -18,14 +19,22 @@ const DISTANCE: u32 = 1;
 const TO_TARGET: u32 = 2;
 const THROUGH_ALL: u32 = 4;
 const THROUGH_ALL_CONTROL: u32 = 2;
+/// The target option with which control word 2 of a through-all first side is
+/// settled before a distance second side (§3.1).
+const THEN_DISTANCE_TARGET_OPTION: u32 = 1;
 const THROUGH_ALL_PREFIX: u16 = 1;
 const SECOND_PREFIX: usize = tapered_all::ZERO_RUN_2 - tapered_all::SECOND_SIDE_EXTENT;
 const SECOND_CONTROL: usize = tapered_all::SECOND_CONTROL - tapered_all::SECOND_SIDE_EXTENT;
 const SECOND_FIELDS_END: usize = extent_pair::SECOND_SIDE_EXTENT + SECOND_CONTROL + 4;
 
-pub(super) const fn last_words(reference_len: usize) -> [usize; 2] {
-    [SECOND_FIELDS_END + 2, SECOND_FIELDS_END + reference_len + 1]
-}
+pub(super) const MARKED_LAST_WORDS: [usize; 2] = [
+    SECOND_FIELDS_END + 2,
+    SECOND_FIELDS_END + crate::design::decode::scopes::shared_frames::MARKED_REFERENCE_LEN + 1,
+];
+pub(super) const TYPED_LAST_WORDS: [usize; 2] = [
+    SECOND_FIELDS_END + 2,
+    SECOND_FIELDS_END + cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN + 1,
+];
 
 const LEGACY_LANES: [usize; 2] = [
     Shifted::PROFILE_LANE[1] - Shifted::PROFILE_LANE[0],
@@ -71,27 +80,10 @@ struct SidePair {
 
 impl SidePair {
     fn of(prologue: DesignExtrudePrologue) -> Option<Self> {
-        let (DesignExtrudePrologue::ReferenceAware {
-            direction_face_extend_values: [direction, _],
-            side_extent_discriminators: extents,
-            side_extent_discriminator_offsets: offsets,
-            ..
-        }
-        | DesignExtrudePrologue::ShiftedReferenceAware {
-            direction_face_extend_values: [direction, _],
-            side_extent_discriminators: extents,
-            side_extent_discriminator_offsets: offsets,
-            ..
-        }
-        | DesignExtrudePrologue::LegacyShifted {
-            direction_face_extend_values: [direction, _],
-            side_extent_discriminators: extents,
-            side_extent_discriminator_offsets: offsets,
-            ..
-        }) = prologue
-        else {
-            return None;
-        };
+        let common = prologue.shifted()?;
+        let [direction, _] = common.direction_face_extend_values;
+        let extents = common.side_extent_discriminators;
+        let offsets = common.side_extent_discriminator_offsets;
         let distance = offsets[1].checked_sub(offsets[0])?;
         let legacy = matches!(prologue, DesignExtrudePrologue::LegacyShifted { .. });
         let legacy_lane = legacy
@@ -114,10 +106,14 @@ impl SidePair {
         !self.legacy_lane && matches!(self.direction, 2 | 3) && self.extents[1] != TO_TARGET
     }
 
-    fn settles_through_all_control(self) -> bool {
+    fn settles_through_all_control(self, target_option: Option<u32>) -> bool {
         match self.direction {
             1 => true,
-            2 => matches!(self.extents, [DISTANCE | THROUGH_ALL, THROUGH_ALL]),
+            2 => match self.extents {
+                [DISTANCE | THROUGH_ALL, THROUGH_ALL] => true,
+                [THROUGH_ALL, DISTANCE] => target_option == Some(THEN_DISTANCE_TARGET_OPTION),
+                _ => false,
+            },
             _ => false,
         }
     }
@@ -217,8 +213,9 @@ pub(crate) fn settled_side_controls(
 ) -> [bool; 3] {
     let pair = SidePair::of(prologue);
     let extents = pair.map_or([0; 2], |pair| pair.extents);
-    let controlled =
-        spelling == SideSpelling::Plain && pair.is_some_and(SidePair::settles_through_all_control);
+    let target_option = prologue.distance_tail().map(|tail| tail.target_option);
+    let controlled = spelling == SideSpelling::Plain
+        && pair.is_some_and(|pair| pair.settles_through_all_control(target_option));
     let word = |extent: u32, control: u32| {
         control == 0 || (controlled && side_control_admitted(extent, control))
     };

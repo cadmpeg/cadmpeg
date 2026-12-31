@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use super::shared_frames::{
     exact_fixed_scalar, extrude_operation_at, marked_record_reference, rigid_transform_at,
 };
@@ -37,18 +39,23 @@ pub(super) fn decode(
         (compact::OPERATION, compact::PLACEMENT, false, false),
         (shifted::OPERATION, shifted::PLACEMENT, false, false),
         (typed::OPERATION, typed::PLACEMENT, true, false),
-        (typed::OPERATION - 1, typed::PLACEMENT - 1, true, true),
+        (
+            const { typed::OPERATION - 1 },
+            const { typed::PLACEMENT - 1 },
+            true,
+            true,
+        ),
     ]
     .into_iter()
     .filter_map(|(operation_at, reference_at, is_typed, prefix_assumed)| {
         let operation = extrude_operation_at(data, operation_at)?;
-        (data.get(operation_at + 4) == Some(&1)).then_some(())?;
+        (data.get(operation_at.checked_add(4_usize)?) == Some(&1)).then_some(())?;
         let reference = |ordinal: usize| {
             if is_typed {
-                let (target, guid) = cadmpeg_f3d_native::bytes::typed_local_reference(
-                    data,
-                    reference_at + ordinal * 51,
-                )?;
+                let at = ordinal
+                    .checked_mul(51_usize)
+                    .and_then(|offset| reference_at.checked_add(offset))?;
+                let (target, guid) = cadmpeg_f3d_native::bytes::typed_local_reference(data, at)?;
                 let expected = [
                     "7B6C3C2D-4096-4E6D-B225-699E8C2D9355",
                     "D91D429C-1BB5-4640-B49F-69AF14F463E9",
@@ -56,21 +63,20 @@ pub(super) fn decode(
                 ][ordinal];
                 (guid == expected).then_some(target)
             } else {
-                marked_record_reference(data, reference_at + ordinal * 11)
+                let at = ordinal
+                    .checked_mul(11_usize)
+                    .and_then(|offset| reference_at.checked_add(offset))?;
+                marked_record_reference(data, at)
             }
         };
         let targets = [reference(0)?, reference(1)?, reference(2)?];
+        let stride = if is_typed { 153_usize } else { 33_usize };
+        let frame_at = reference_at.checked_add(stride)?;
         (targets == suffix
             && targets[0] != targets[1]
             && targets[0] != targets[2]
             && targets[1] != targets[2])
-            .then_some((
-                operation,
-                operation_at,
-                targets,
-                reference_at + 3 * if is_typed { 51 } else { 11 },
-                prefix_assumed,
-            ))
+            .then_some((operation, operation_at, targets, frame_at, prefix_assumed))
     });
     let (
         operation,
@@ -82,21 +88,25 @@ pub(super) fn decode(
     if forms.next().is_some() {
         return None;
     }
-    let marker = data.get(frame_at + marked_frame::IDENTITY).copied();
-    let unmarked = rigid_transform_at(data, frame_at + unmarked_frame::MATRIX);
+    let marker = data
+        .get(frame_at.checked_add(marked_frame::IDENTITY)?)
+        .copied();
+    let unmarked_at = frame_at.checked_add(unmarked_frame::MATRIX)?;
+    let marked_at = frame_at.checked_add(marked_frame::MATRIX)?;
+    let unmarked = rigid_transform_at(data, unmarked_at);
     let (transform, transform_at, local_frame_assumption) = if let Some(matrix) = unmarked {
         (
             matrix,
-            Some(frame_at + unmarked_frame::MATRIX),
+            Some(unmarked_at),
             (marker == Some(1)).then_some(DesignSphereLocalFrameAssumption::Framing),
         )
     } else if marker == Some(1) {
         (SketchPlacementMatrix::IDENTITY, None, None)
     } else {
-        match rigid_transform_at(data, frame_at + marked_frame::MATRIX) {
+        match rigid_transform_at(data, marked_at) {
             Some(matrix) => (
                 matrix,
-                Some(frame_at + marked_frame::MATRIX),
+                Some(marked_at),
                 (marker != Some(0)).then_some(DesignSphereLocalFrameAssumption::Framing),
             ),
             None => (
@@ -166,6 +176,6 @@ pub(super) fn decode(
         diameter_record_index,
         diameter_offset,
         operation,
-        operation_offset: u64_from_index(start + operation_at),
+        operation_offset: u64_from_index(start.checked_add(operation_at)?),
     })
 }

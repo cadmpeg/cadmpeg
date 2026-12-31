@@ -92,7 +92,7 @@ pub(crate) fn inspect<'a>(
         )],
         None => Vec::new(),
     };
-    Ok(ContainerSummary::classified(
+    Ok(ContainerSummary::new(
         DialectLayers::of(matched),
         kind,
         entries,

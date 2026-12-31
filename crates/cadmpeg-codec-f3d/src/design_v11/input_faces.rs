@@ -1,18 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Face witnesses in the input state after stored base geometry.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use cadmpeg_core::decode::{insert_unique, DecodeContext, ResourceLimits};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::evaluation::CurrentState;
 use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
+use cadmpeg_ir::design::scope::at_most_one;
 use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks};
-use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::geometry::{parallel, InlineSurface, SolvedSurfaceGeometry, Surface};
+use cadmpeg_ir::document::Design;
+use cadmpeg_ir::geometry::{InlineSurface, SolvedSurfaceGeometry, Surface};
 use cadmpeg_ir::ids::BodyId;
-use cadmpeg_ir::queries::state_view::StateChains;
+use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::queries::state_view::{
+    evaluation_holds, is_usable_chain, is_usable_root, StateChains,
+};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::topology::parallel;
 use cadmpeg_ir::topology::{Body, Face, Region, Shell};
 use cadmpeg_ir::units::Tolerances;
 use cadmpeg_ir::CadIr;
@@ -38,6 +46,11 @@ pub(super) fn resolve(
                 return None;
             }
             match &found.definition.operation {
+                FeatureOperation::Stored {
+                    bodies: Some(bodies),
+                    origin: StoredOrigin::Linked(_),
+                    ..
+                } if bodies.is_empty() => None,
                 FeatureOperation::Stored {
                     bodies: Some(bodies),
                     origin: StoredOrigin::Base {} | StoredOrigin::Linked(_),
@@ -77,21 +90,23 @@ pub(super) fn resolve(
                             .and_then(|witness| witness.surface.as_ref())
                             .is_some()))
         });
+        let configuration = ir
+            .design
+            .scopes
+            .iter()
+            .find(|held| held.definition == scope.definition)
+            .and_then(|held| held.active_configuration.as_ref());
         let eval_index = if needs_state {
-            let mut evaluations = ir
-                .design
-                .evaluations
-                .iter()
-                .enumerate()
-                .filter(|(_, eval)| {
-                    eval.scope == scope.definition
-                        && eval.of
-                            == Evaluated::State(Position::After(Member::Feature(base.clone())))
-                });
-            match (evaluations.next(), evaluations.next()) {
-                (Some((eval_idx, _)), None) => Some(eval_idx),
-                _ => None,
-            }
+            // Usable-state lookup: only current evaluations for the scope's
+            // active configuration may supply resolved face witnesses.
+            let evaluations = ir.design.evaluations.iter().enumerate();
+            at_most_one(evaluations.filter(|(_, eval)| {
+                eval.of == Evaluated::State(Position::After(Member::Feature(base.clone())))
+                    && evaluation_holds(&scope.definition, configuration, eval)
+            }))
+            .ok()
+            .flatten()
+            .map(|(eval_idx, _)| eval_idx)
         } else {
             None
         };
@@ -104,12 +119,18 @@ pub(super) fn resolve(
         .iter()
         .any(|(_, _, _, eval_index)| eval_index.is_some())
         .then(|| FaceStates::new(ir));
+    let configuration = ir
+        .design
+        .scopes
+        .iter()
+        .find(|held| held.definition == scope.definition)
+        .and_then(|held| held.active_configuration.as_ref());
     let mut resolved_updates = Vec::with_capacity(updates.len());
     for (index, feature, bodies, eval_index) in updates {
         let state = eval_index.and_then(|idx| {
-            resolver
-                .as_mut()
-                .and_then(|r| r.resolve(idx, &ctx.policy().limits))
+            resolver.as_mut().and_then(|r| {
+                r.resolve(idx, &scope.definition, configuration, &ctx.policy().limits)
+            })
         });
         let FeatureOperation::Thread(thread) = &ir.design.features[index].definition.operation
         else {
@@ -169,54 +190,23 @@ struct FaceState<'a> {
 impl<'a> FaceState<'a> {
     #[cfg(test)]
     fn from_topology(topology: &'a Topology) -> Self {
-        let mut bodies =
-            FastMap::with_capacity_and_hasher(topology.bodies.len(), FastBuildHasher::default());
-        for body in &topology.bodies {
-            bodies.insert(body.id.as_str(), body);
-        }
-        let mut faces = Vec::with_capacity(topology.faces.len());
-        let mut face_unique =
-            FastMap::with_capacity_and_hasher(topology.faces.len(), FastBuildHasher::default());
-        for face in &topology.faces {
-            faces.push(face);
-            insert_unique(&mut face_unique, face.id.as_str(), face);
-        }
-        let mut surfaces =
-            FastMap::with_capacity_and_hasher(topology.surfaces.len(), FastBuildHasher::default());
-        for surface in &topology.surfaces {
-            insert_unique(&mut surfaces, surface.id.as_str(), surface);
-        }
-        Self {
-            bodies,
-            owners: topology.body_owners(),
-            faces,
-            face_unique,
-            surfaces,
-        }
+        let root = CurrentState {
+            bodies: topology.bodies.iter().map(|body| body.id.clone()).collect(),
+            ..CurrentState::new(
+                Position::After(Member::Feature(
+                    FeatureId::mint("f3d:test:feature#root").unwrap(),
+                )),
+                cadmpeg_ir::design::evaluation::EvaluationStatus::Current,
+            )
+        };
+        Self::from_chain(topology, Some(&root), std::iter::empty())
     }
 
-    fn owner_body(&self, face: &Face) -> Option<&'a Body> {
-        let body_id = self.owners.of_face(face)?;
-        self.bodies.get(body_id.as_str()).copied()
-    }
-}
-
-struct FaceStates<'a> {
-    geometry: &'a Topology,
-    chains: StateChains<'a, &'a CurrentState>,
-}
-
-impl<'a> FaceStates<'a> {
-    fn new(ir: &'a CadIr) -> Self {
-        Self {
-            geometry: &ir.geometry,
-            chains: ir.state_chains(),
-        }
-    }
-
-    fn resolve(&mut self, index: usize, limits: &ResourceLimits) -> Option<FaceState<'a>> {
-        let chain = self.chains.chain(index, limits).ok()?;
-
+    fn from_chain(
+        geometry: &'a Topology,
+        root: Option<&CurrentState>,
+        deltas: impl Iterator<Item = &'a cadmpeg_ir::design::evaluation::StateDelta>,
+    ) -> Self {
         let mut bodies: FastMap<&'a str, &'a Body> =
             FastMap::with_hasher(FastBuildHasher::default());
         let mut regions: FastMap<&'a str, &'a Region> =
@@ -229,24 +219,17 @@ impl<'a> FaceStates<'a> {
         let mut surfaces: FastMap<&'a str, &'a Surface> =
             FastMap::with_hasher(FastBuildHasher::default());
 
-        if let Some(current) = chain.root {
+        if let Some(current) = root {
             if !current.bodies.is_empty() {
-                let geom = self.geometry;
-                let mut body_ids: FastSet<&'a str> = FastSet::with_capacity_and_hasher(
-                    current.bodies.len(),
-                    FastBuildHasher::default(),
-                );
-                for id in &current.bodies {
-                    body_ids.insert(id.as_str());
-                }
-                for body in &geom.bodies {
+                let body_ids: FastSet<&str> = current.bodies.iter().map(BodyId::as_str).collect();
+                for body in &geometry.bodies {
                     if body_ids.contains(body.id.as_str()) {
                         bodies.insert(body.id.as_str(), body);
                     }
                 }
                 let mut shell_ids: FastSet<&'a str> =
                     FastSet::with_hasher(FastBuildHasher::default());
-                for region in &geom.regions {
+                for region in &geometry.regions {
                     if bodies.contains_key(region.body.as_str()) {
                         regions.insert(region.id.as_str(), region);
                         for shell in region.stated_shells() {
@@ -254,7 +237,7 @@ impl<'a> FaceStates<'a> {
                         }
                     }
                 }
-                for shell in &geom.shells {
+                for shell in &geometry.shells {
                     if regions.contains_key(shell.region.as_str())
                         || shell_ids.contains(shell.id.as_str())
                     {
@@ -263,7 +246,7 @@ impl<'a> FaceStates<'a> {
                 }
                 let mut surface_ids: FastSet<&'a str> =
                     FastSet::with_hasher(FastBuildHasher::default());
-                for face in &geom.faces {
+                for face in &geometry.faces {
                     if shells.contains_key(face.shell.as_str()) {
                         if faces.insert(face.id.as_str(), face).is_none() {
                             face_order.push(face.id.as_str());
@@ -271,7 +254,7 @@ impl<'a> FaceStates<'a> {
                         surface_ids.insert(face.surface.as_str());
                     }
                 }
-                for surface in &geom.surfaces {
+                for surface in &geometry.surfaces {
                     if surface_ids.contains(surface.id.as_str()) {
                         surfaces.insert(surface.id.as_str(), surface);
                     }
@@ -281,20 +264,20 @@ impl<'a> FaceStates<'a> {
 
         let mut stored_faces = FastMap::<&str, Option<()>>::default();
         let mut stored_surfaces = FastMap::<&str, Option<()>>::default();
-        if chain.root.is_some() {
-            for face in &self.geometry.faces {
+        if root.is_some() {
+            for face in &geometry.faces {
                 if faces.contains_key(face.id.as_str()) {
                     insert_unique(&mut stored_faces, face.id.as_str(), ());
                 }
             }
-            for surface in &self.geometry.surfaces {
+            for surface in &geometry.surfaces {
                 if surfaces.contains_key(surface.id.as_str()) {
                     insert_unique(&mut stored_surfaces, surface.id.as_str(), ());
                 }
             }
         }
 
-        for delta in chain.deltas() {
+        for delta in deltas {
             for removed in &delta.removed {
                 let id = removed.id();
                 bodies.remove(id);
@@ -338,24 +321,67 @@ impl<'a> FaceStates<'a> {
                 }
             }
         }
-        let mut surface_unique =
-            FastMap::with_capacity_and_hasher(surfaces.len(), FastBuildHasher::default());
-        for (id, surface) in surfaces {
-            let val = (stored_surfaces.get(id) != Some(&None)).then_some(surface);
-            surface_unique.insert(id, val);
-        }
-
+        let surface_unique = surfaces
+            .into_iter()
+            .map(|(id, surface)| {
+                (
+                    id,
+                    (stored_surfaces.get(id) != Some(&None)).then_some(surface),
+                )
+            })
+            .collect();
         let owners = cadmpeg_ir::topology::owners::BodyOwners::from_refs(
             regions.values().copied(),
             shells.values().copied(),
         );
-        Some(FaceState {
+        Self {
             bodies,
             owners,
             faces: ordered_faces,
             face_unique,
             surfaces: surface_unique,
-        })
+        }
+    }
+
+    fn owner_body(&self, face: &Face) -> Option<&'a Body> {
+        let body_id = self.owners.of_face(face)?;
+        self.bodies.get(body_id.as_str()).copied()
+    }
+}
+
+struct FaceStates<'a> {
+    design: &'a Design,
+    geometry: &'a Topology,
+    chains: StateChains<'a, &'a CurrentState>,
+}
+
+impl<'a> FaceStates<'a> {
+    fn new(ir: &'a CadIr) -> Self {
+        Self {
+            design: &ir.design,
+            geometry: &ir.geometry,
+            chains: ir.state_chains(),
+        }
+    }
+
+    fn resolve(
+        &mut self,
+        index: usize,
+        scope: &cadmpeg_ir::ids::ProductDefinitionId,
+        configuration: Option<&cadmpeg_ir::design::ids::ConfigurationId>,
+        limits: &ResourceLimits,
+    ) -> Option<FaceState<'a>> {
+        let chain = self.chains.chain(index, limits).ok()?;
+        if !is_usable_chain(scope, configuration, &chain, |current| {
+            is_usable_root(self.design, scope, configuration, current)
+        }) {
+            return None;
+        }
+        Some(FaceState::from_chain(
+            self.geometry,
+            chain.root,
+            chain.deltas(),
+        ))
     }
 }
 
@@ -393,18 +419,9 @@ fn retain_resolved_witness_indexed(pick: &mut Picked, state: &FaceState<'_>, bod
                 return None;
             }
             let surface = (*state.surfaces.get(face.surface.as_str())?)?;
-            match surface.geometry.solved()? {
-                SolvedSurfaceGeometry::Plane(value) => Some(InlineSurface::Plane(*value)),
-                SolvedSurfaceGeometry::Cylinder(value) => Some(InlineSurface::Cylinder(*value)),
-                SolvedSurfaceGeometry::Cone(value) => Some(InlineSurface::Cone(*value)),
-                SolvedSurfaceGeometry::Sphere(value) => Some(InlineSurface::Sphere(*value)),
-                SolvedSurfaceGeometry::Torus(value) => Some(InlineSurface::Torus(*value)),
-                SolvedSurfaceGeometry::Nurbs(value) => Some(InlineSurface::Nurbs(value.clone())),
-                SolvedSurfaceGeometry::Polygonal(value) => {
-                    Some(InlineSurface::Polygonal(value.clone()))
-                }
-                _ => None,
-            }
+            let solved = surface.geometry.solved()?;
+            let flat = solved.flattened();
+            InlineSurface::from_solved(flat.as_deref().unwrap_or(solved))
         })
         .collect::<Option<Vec<_>>>();
     let Some(surfaces) = surfaces else {
@@ -459,9 +476,15 @@ fn resolve_pick_indexed(
         return false;
     };
     let body_filter: FastSet<&str> = bodies.iter().map(BodyId::as_str).collect();
-    let mut considered = 0usize;
-    let mut skipped = 0usize;
-    let mut matching = 0usize;
+    let bump = |count: &mut usize| {
+        debug_assert!(*count < usize::MAX);
+        if let Some(next) = count.checked_add(1_usize) {
+            *count = next;
+        }
+    };
+    let mut considered = 0_usize;
+    let mut skipped = 0_usize;
+    let mut matching = 0_usize;
     let mut matched = None;
     for face in &state.faces {
         let Some(body) = state
@@ -470,12 +493,12 @@ fn resolve_pick_indexed(
         else {
             continue;
         };
-        considered += 1;
+        bump(&mut considered);
         if body
             .transform
             .is_some_and(|transform| transform != cadmpeg_ir::transform::Transform::identity())
         {
-            skipped += 1;
+            bump(&mut skipped);
             continue;
         }
         let matches = state
@@ -483,9 +506,12 @@ fn resolve_pick_indexed(
             .get(face.surface.as_str())
             .and_then(|slot| *slot)
             .and_then(|surface| surface.geometry.solved())
-            .is_some_and(|surface| same_surface(witness, surface, tolerances));
+            .is_some_and(|solved| {
+                let flat = solved.flattened();
+                same_surface(witness, flat.as_deref().unwrap_or(solved), tolerances)
+            });
         if matches {
-            matching += 1;
+            bump(&mut matching);
             matched = Some(face.id.clone());
         }
     }
@@ -510,7 +536,7 @@ fn same_surface(
     tolerances: &Tolerances,
 ) -> bool {
     let linear = tolerances.linear.get();
-    let angular = tolerances.angular.get().sin();
+    let angular = tolerances.angular.get().portable_sin();
     match (witness, surface) {
         (InlineSurface::Cylinder(left), SolvedSurfaceGeometry::Cylinder(right)) => {
             (left.radius().get() - right.radius().get()).abs() <= linear

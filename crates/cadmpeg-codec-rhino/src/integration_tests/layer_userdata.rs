@@ -269,6 +269,17 @@ fn unstamped_layer_carries_the_parent_link_typed_loss_code() {
     let layer = layer_record(archive, &[0xde, 0xad]);
 
     let unstamped = decode(document_with_stamp(archive, layer.clone(), None));
+    assert_eq!(
+        unstamped
+            .ir()
+            .native
+            .namespace_any("rhino")
+            .unwrap()
+            .arenas()["layers"]
+            .len(),
+        1,
+        "unstamped V8 layer must remain decoded instead of misaligning at rendering attributes"
+    );
     assert!(
         unstamped.report().losses.iter().any(|loss| {
             loss.code == crate::loss::RhinoLossCode::SourceWriterStampUnverified.kind()

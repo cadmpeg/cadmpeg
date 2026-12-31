@@ -2,6 +2,7 @@
 use super::super::tests::line_edge_records;
 use super::*;
 use cadmpeg_asm::test_support::sab::record;
+use cadmpeg_ir::math::Point3;
 
 fn sample(records: &[Record]) -> Option<EdgeGeometry> {
     let by_index = records
@@ -623,13 +624,45 @@ fn spline_revision_refuses_unproven_carriers() {
     refuses(&|spec| spec.construction = "off_int_cur");
     refuses(&|spec| spec.fit = Some(1.0e-4));
     refuses(&|spec| spec.fit = None);
-    refuses(&|spec| spec.closure = 2);
     refuses(&|spec| {
         spec.end = spec.start;
     });
     refuses(&|spec| {
         spec.poles.pop();
     });
+}
+
+#[test]
+fn periodic_spline_revisions_sample_only_strict_subintervals_of_their_domain() {
+    let mut spec = quadratic([0.5, 1.5]);
+    spec.closure = 2;
+    let value = revision_of(&spline_records(&spec)).expect("periodic subinterval");
+    assert_spline_geometry(
+        &value,
+        quadratic_point(0.5),
+        quadratic_point(1.5),
+        quadratic_point(1.0),
+        quadratic_derivative(1.0),
+    );
+    let mut reversed = quadratic([-1.5, -0.5]);
+    reversed.closure = 2;
+    reversed.edge_reversed = true;
+    reversed.start = quadratic_point(1.5);
+    reversed.end = quadratic_point(0.5);
+    let rev_value = revision_of(&spline_records(&reversed)).expect("reversed periodic subinterval");
+    assert_spline_geometry(
+        &rev_value,
+        quadratic_point(1.5),
+        quadratic_point(0.5),
+        quadratic_point(1.0),
+        quadratic_derivative(1.0).map(|v| -v),
+    );
+    let mut full = quadratic([0.0, 2.0]);
+    full.closure = 2;
+    assert!(revision_of(&spline_records(&full)).is_none());
+    let mut outside = quadratic([0.5, 2.5]);
+    outside.closure = 2;
+    assert!(revision_of(&spline_records(&outside)).is_none());
 }
 
 #[test]
@@ -659,4 +692,140 @@ fn a_fitted_procedural_cache_samples_its_approximation_within_the_fit_tolerance(
         sampled(&spline_records(&quadratic([0.5, 1.5]))).map(|(_, flag)| flag),
         Some(false)
     );
+}
+
+#[test]
+fn line_refuses_nonfinite_parameter_interval() {
+    let mut records = line_edge_records();
+    records[0].tokens.with_mut(|tokens| {
+        tokens[4] = Token::Double(f64::NAN);
+    });
+    assert!(sample(&records).is_none());
+}
+
+#[test]
+fn selected_samples_ellipse_edge_revision() {
+    let half = std::f64::consts::FRAC_PI_2;
+    let mut records = ellipse_records(&circle(
+        [0.0, half],
+        false,
+        [3.0, 2.0, 3.0],
+        [1.0, 4.0, 3.0],
+    ));
+    records.push(record(
+        7,
+        "ATTRIB_CUSTOM-attrib",
+        vec![
+            Token::Ref(-1),
+            Token::Long(-1),
+            Token::Ref(-1),
+            Token::Ref(-1),
+            Token::Ref(1),
+            Token::Str("INV_NMX_MATCHED_ATTRIB".to_owned()),
+            Token::Long(1),
+            Token::Long(44),
+            Token::Long(1),
+            Token::Long(10),
+            Token::Long(-1),
+            Token::Long(20),
+            Token::Long(0),
+        ],
+    ));
+    let key = EdgeKey {
+        item: 5,
+        source: 10,
+    };
+    let selector = Selector {
+        edge: key,
+        generator: 1,
+        key: 20,
+    };
+    let names = HashMap::from([(
+        key,
+        Some(EdgeName {
+            generator: 1,
+            family: "INV_NMX_GEN_TAG".to_owned(),
+            associative_id: 1,
+            role: 10,
+        }),
+    )]);
+    let by_index = super::super::records_by_index(&records);
+    let matches = super::super::MatchedOwners::of(&records, 44, 0, |owner| {
+        by_index
+            .get(&owner)
+            .is_some_and(|record| super::super::is_edge(record))
+    });
+    let subtypes = SubtypeTable::from_records(&records);
+    let sampled = selected(
+        &crate::native::test_ctx(),
+        &by_index,
+        &matches,
+        &subtypes,
+        &[selector],
+        &names,
+    )
+    .expect("no resource refusal");
+    assert_eq!(sampled.get(&key).map(|(_, fitted)| *fitted), Some(false));
+}
+
+#[test]
+fn selected_preserves_fitted_flag_for_procedural_spline_edge() {
+    let mut spec = quadratic([0.5, 1.5]);
+    spec.construction = "off_int_cur";
+    spec.fit = Some(1.0e-4);
+    let mut records = spline_records(&spec);
+    records.push(record(
+        7,
+        "ATTRIB_CUSTOM-attrib",
+        vec![
+            Token::Ref(-1),
+            Token::Long(-1),
+            Token::Ref(-1),
+            Token::Ref(-1),
+            Token::Ref(1),
+            Token::Str("INV_NMX_MATCHED_ATTRIB".to_owned()),
+            Token::Long(1),
+            Token::Long(44),
+            Token::Long(1),
+            Token::Long(10),
+            Token::Long(-1),
+            Token::Long(20),
+            Token::Long(0),
+        ],
+    ));
+    let key = EdgeKey {
+        item: 5,
+        source: 10,
+    };
+    let selector = Selector {
+        edge: key,
+        generator: 1,
+        key: 20,
+    };
+    let names = HashMap::from([(
+        key,
+        Some(EdgeName {
+            generator: 1,
+            family: "INV_NMX_GEN_TAG".to_owned(),
+            associative_id: 1,
+            role: 10,
+        }),
+    )]);
+    let by_index = super::super::records_by_index(&records);
+    let matches = super::super::MatchedOwners::of(&records, 44, 0, |owner| {
+        by_index
+            .get(&owner)
+            .is_some_and(|record| super::super::is_edge(record))
+    });
+    let subtypes = SubtypeTable::from_records(&records);
+    let sampled = selected(
+        &crate::native::test_ctx(),
+        &by_index,
+        &matches,
+        &subtypes,
+        &[selector],
+        &names,
+    )
+    .expect("no resource refusal");
+    assert_eq!(sampled.get(&key).map(|(_, fitted)| *fitted), Some(true));
 }

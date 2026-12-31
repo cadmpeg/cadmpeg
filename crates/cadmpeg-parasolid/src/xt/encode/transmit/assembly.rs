@@ -14,7 +14,8 @@ use std::collections::BTreeMap;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::BodyId;
 
-use super::{metres, node, Sink, Sources, NULL_REAL};
+use super::{metres, node, Sink, Sources};
+use crate::records::fields::NULL_REAL;
 use crate::records::node_type as kind;
 use crate::xt::encode::parts::{PartStructure, PartTarget};
 

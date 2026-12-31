@@ -3,6 +3,8 @@
 //! references and payloads, opened through the decode's companion source
 //! (spec §8.4).
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{CompanionLoad, DecodeContext, View};
@@ -10,7 +12,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::GivenUpPart;
 
-use crate::text::syntax::{Layer, MetaItem, MetaValue};
+use crate::text::syntax::{Layer, MetaValue};
 use crate::usdz::Package;
 
 #[derive(Debug)]
@@ -153,19 +155,27 @@ fn sublayer_assets(layer: &Layer) -> impl Iterator<Item = &str> {
     })
 }
 
-fn asset_paths(layer: &Layer) -> Vec<String> {
-    let mut out: Vec<String> = sublayer_assets(layer).map(str::to_owned).collect();
-    for prim in &layer.prims {
-        prim.visit_metadata(&mut |metadata| metadata_assets(metadata, &mut out));
+/// Visits every external asset path named by `layer`'s `subLayers`,
+/// `references`, and `payload` metadata with its arc kind token.
+pub(crate) fn visit_asset_paths(layer: &Layer, mut visit: impl FnMut(&'static str, &str)) {
+    for asset in sublayer_assets(layer) {
+        visit("subLayers", asset);
     }
-    out
-}
-
-fn metadata_assets(metadata: &[MetaItem], out: &mut Vec<String>) {
-    for item in metadata {
-        if let MetaValue::References(items) | MetaValue::Payloads(items) = &item.value {
-            out.extend(items.iter().filter_map(|item| item.asset.clone()));
-        }
+    for prim in &layer.prims {
+        prim.visit_metadata(&mut |metadata| {
+            for item in metadata {
+                let (arc, items) = match &item.value {
+                    MetaValue::References(items) => ("references", items),
+                    MetaValue::Payloads(items) => ("payload", items),
+                    _ => continue,
+                };
+                for reference in items {
+                    if let Some(asset) = &reference.asset {
+                        visit(arc, asset);
+                    }
+                }
+            }
+        });
     }
 }
 
@@ -209,8 +219,12 @@ fn member<'p, 'a>(
         .then_some((*index, package, name))
 }
 
+fn format_member_id(file: Option<&str>, name: &str) -> String {
+    format!("{}[{name}]", file.unwrap_or(""))
+}
+
 fn member_id(from: &Loaded, name: &str) -> String {
-    format!("{}[{name}]", from.file.as_deref().unwrap_or(""))
+    format_member_id(from.file.as_deref(), name)
 }
 
 fn identity(
@@ -260,17 +274,33 @@ pub(crate) fn load<'a>(
 ) -> Result<Layers<'a>, CodecError> {
     let mut layers = Layers::single(root);
     let mut packages: Vec<Package<'a>> = Vec::new();
+    let mut by_id: BTreeMap<String, usize> = BTreeMap::new();
+    if let Some(root_id) = ctx.root_companion_id() {
+        layers.all[0].id = Some(root_id.clone());
+        by_id.insert(root_id, 0);
+    }
     if let Some(package) = package {
         layers.all[0].member = Some((0, package.root_name.clone()));
+        let root_id = member_id(&layers.all[0], &package.root_name);
+        layers.all[0].id.get_or_insert_with(|| root_id.clone());
+        by_id.insert(root_id, 0);
         packages.push(package);
     }
-    let mut by_id: BTreeMap<String, usize> = BTreeMap::new();
+    let mut assets = Vec::new();
     let mut next = 0;
     while let Some(loaded) = layers.all.get(next) {
-        let assets = asset_paths(&loaded.layer);
+        assets.clear();
+        visit_asset_paths(&loaded.layer, |_, asset| assets.push(asset.to_owned()));
         let mut resolved = BTreeMap::new();
-        for asset in assets {
-            if resolved.contains_key(&asset) || asset.contains('[') {
+        for asset in assets.drain(..) {
+            if resolved.contains_key(&asset) {
+                continue;
+            }
+            if asset.contains('[') {
+                layers.unavailable.insert(
+                    asset,
+                    "package-relative asset paths are not supported".to_owned(),
+                );
                 continue;
             }
             let Some(loaded) = layers.all.get(next) else {
@@ -316,17 +346,19 @@ pub(crate) fn load<'a>(
                 }
             };
             ctx.charge_entities(1, "usd_companion_layer")?;
+            let index = layers.all.len();
             let member = match source.package {
                 Some(package) => {
                     let name = package.root_name.clone();
+                    by_id.insert(format_member_id(named.file.as_deref(), &name), index);
+                    let package_index = packages.len();
                     packages.push(package);
-                    Some((packages.len() - 1, name))
+                    Some((package_index, name))
                 }
                 None => named.member,
             };
             layers.losses.extend(source.losses);
             layers.given_up.extend(source.given_up);
-            let index = layers.all.len();
             by_id.insert(named.id.clone(), index);
             resolved.insert(asset, index);
             layers.all.push(Loaded {
@@ -341,7 +373,9 @@ pub(crate) fn load<'a>(
         if let Some(loaded) = layers.all.get_mut(next) {
             loaded.assets = resolved;
         }
-        next += 1;
+        next = next
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("layer index overflows"))?;
     }
     layers.packages = packages;
     Ok(layers)

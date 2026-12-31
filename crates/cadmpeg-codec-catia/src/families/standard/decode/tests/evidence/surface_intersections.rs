@@ -34,7 +34,7 @@ fn standard_planar_spline_edge_solves_line_and_retains_intersection_construction
     {
         ir.geometry.points.push(Point::new(
             PointId::mint(format!("catia:test:point#p{index}")).expect("identity grammar"),
-            cadmpeg_ir::units::FinitePoint3::new(position).expect("a finite position is a point"),
+            cadmpeg_ir::scalar::FinitePoint3::new(position).expect("a finite position is a point"),
             None,
         ));
     }
@@ -127,7 +127,7 @@ fn standard_sphere_plane_spline_edge_derives_unbounded_circle_carrier() {
         .map(|(index, position)| {
             Point::new(
                 PointId::mint(format!("catia:test:point#point-{index}")).expect("identity grammar"),
-                cadmpeg_ir::units::FinitePoint3::new(position)
+                cadmpeg_ir::scalar::FinitePoint3::new(position)
                     .expect("a finite position is a point"),
                 None,
             )
@@ -199,7 +199,7 @@ fn standard_cylinder_plane_spline_edge_derives_ellipse_carrier() {
         .map(|(index, position)| {
             Point::new(
                 PointId::mint(format!("catia:test:point#point-{index}")).expect("identity grammar"),
-                cadmpeg_ir::units::FinitePoint3::new(position)
+                cadmpeg_ir::scalar::FinitePoint3::new(position)
                     .expect("a finite position is a point"),
                 None,
             )
@@ -283,7 +283,7 @@ fn standard_spline_retains_a_procedural_rolling_ball_support() {
                 Point::new(
                     PointId::mint(format!("catia:test:point#point-{index}"))
                         .expect("identity grammar"),
-                    cadmpeg_ir::units::FinitePoint3::new(position)
+                    cadmpeg_ir::scalar::FinitePoint3::new(position)
                         .expect("a finite position is a point"),
                     None,
                 )
@@ -374,7 +374,7 @@ fn standard_intersection_entity_limit_refuses_before_procedural_curve_creation()
                 Point::new(
                     PointId::mint(format!("catia:test:point#point-{index}"))
                         .expect("identity grammar"),
-                    cadmpeg_ir::units::FinitePoint3::new(position)
+                    cadmpeg_ir::scalar::FinitePoint3::new(position)
                         .expect("a finite position is a point"),
                     None,
                 )
@@ -437,7 +437,7 @@ fn same_surface_spline_requires_an_exact_ruled_surface_generator() {
                 Point::new(
                     PointId::mint(format!("catia:test:point#point-{index}"))
                         .expect("identity grammar"),
-                    cadmpeg_ir::units::FinitePoint3::new(position)
+                    cadmpeg_ir::scalar::FinitePoint3::new(position)
                         .expect("a finite position is a point"),
                     None,
                 )
@@ -545,7 +545,7 @@ fn a_plane_along_the_axis_cuts_a_cylinder_in_a_line() {
         for (index, end) in ends.into_iter().enumerate() {
             ir.geometry.points.push(Point::new(
                 PointId::mint(format!("catia:test:point#{index}")).expect("point id"),
-                cadmpeg_ir::units::FinitePoint3::new(end).expect("an end"),
+                cadmpeg_ir::scalar::FinitePoint3::new(end).expect("an end"),
                 None,
             ));
         }
@@ -596,7 +596,7 @@ fn equal_intersecting_cylinders_have_conic_sections_at_oblique_angles() {
         for (index, sign) in [1.0, -1.0].into_iter().enumerate() {
             ir.geometry.points.push(Point::new(
                 PointId::mint(format!("catia:test:point#{index}")).expect("point id"),
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(
                     major.x * expected_radius * sign,
                     0.0,
                     major.z * expected_radius * sign,

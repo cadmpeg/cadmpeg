@@ -7,21 +7,19 @@
 use std::collections::BTreeSet;
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{FrameValue, PlaneValue};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::ids::{EdgeId, FaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{
     Angle, InteriorAngle, Length, NonZeroLength, PositiveAngle, PositiveLength, PositiveReal,
 };
-use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
-use cadmpeg_ir::units::{Tolerances, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3};
+use cadmpeg_ir::units::Tolerances;
 
-use super::build::units::{
-    scale_finite_point3, scale_length, scale_nonzero_length, scale_positive_length,
-};
+use super::build::units::scale_checked;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Profile {
@@ -45,6 +43,10 @@ pub(super) enum Operand<I> {
     Generated {
         entities: Vec<(FeatureId, u32)>,
         native: NonBlankString,
+    },
+    /// Stored or inferred input entities, each with the feature that made it.
+    Input {
+        entities: Vec<(FeatureId, u32)>,
     },
     Partial {
         ids: Vec<u32>,
@@ -75,7 +77,11 @@ impl<I> Operand<I> {
     pub(super) fn producers(&self) -> impl Iterator<Item = &FeatureId> {
         match self {
             Self::Generated { entities, .. } => entities.as_slice(),
-            Self::Current { .. } | Self::Partial { .. } | Self::Native(_) | Self::Unread => &[],
+            Self::Current { .. }
+            | Self::Input { .. }
+            | Self::Partial { .. }
+            | Self::Native(_)
+            | Self::Unread => &[],
         }
         .iter()
         .map(|(feature, _)| feature)
@@ -129,7 +135,7 @@ pub(super) struct Extrude {
     pub(super) extent: Option<ExtrudeExtent>,
     pub(super) measured_from_section: bool,
     pub(super) effect: Effect,
-    pub(super) solid: Option<bool>,
+    pub(super) solid: Option<cadmpeg_ir::design::options::BodyForm>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -138,13 +144,19 @@ pub(super) struct RevolutionAxis {
     pub(super) direction: NonzeroVector3,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum RevolveAngle {
+    OneSided(PositiveAngle),
+    Symmetric(PositiveAngle),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Revolve {
     pub(super) profile: Profile,
     pub(super) axis: Option<RevolutionAxis>,
-    pub(super) angle: Option<PositiveAngle>,
+    pub(super) angle: Option<RevolveAngle>,
     pub(super) effect: Effect,
-    pub(super) solid: Option<bool>,
+    pub(super) solid: Option<cadmpeg_ir::design::options::BodyForm>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -181,6 +193,31 @@ pub(super) struct Hole {
     pub(super) diameter: Option<PositiveLength>,
     pub(super) depth: Option<NonZeroLength>,
     pub(super) flat_bottom: bool,
+    pub(super) extent: HoleExtent,
+}
+
+/// What a hole states about its depth.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum HoleExtent {
+    /// A stored dimension gives the depth, or no depth is known.
+    Stored,
+    /// The depth is measured on the generated geometry.
+    Measured,
+    /// The depth is the assumed length row of the section of the hole.
+    SectionLength,
+    /// The hole goes through all; a measured depth is context only.
+    ThroughAll,
+}
+
+impl Hole {
+    pub(super) fn depth_loss(&self) -> Option<crate::loss::CreoLossCode> {
+        self.depth?;
+        match self.extent {
+            HoleExtent::Stored | HoleExtent::ThroughAll => None,
+            HoleExtent::Measured => Some(crate::loss::CreoLossCode::FeatureHoleDepthComputed),
+            HoleExtent::SectionLength => Some(crate::loss::CreoLossCode::FeatureHoleLengthInferred),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -193,7 +230,6 @@ pub(super) struct Round {
 pub(super) struct Chamfer {
     pub(super) edges: Edges,
     pub(super) distance: Option<PositiveLength>,
-    pub(super) distance_from_dimension: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -344,6 +380,7 @@ pub(super) enum Operation {
     Intersect,
     Mirror,
     TreeNode(TreeNode),
+    ClassStep(super::feature_history::class_steps::ClassStep),
     Helix(Helix),
     CurveEquation {
         frame: Option<CoordinateFrame>,
@@ -357,108 +394,169 @@ impl Operation {
     pub(super) fn read(
         mut stored: Self,
         length_scale_mm: Option<PositiveReal>,
-    ) -> Result<Self, CodecError> {
+    ) -> (Self, Vec<&'static str>) {
+        let mut dropped = Vec::new();
         let Some(scale) = length_scale_mm else {
-            return Ok(stored);
+            return (stored, dropped);
         };
         match &mut stored {
-            Self::DatumPlane(Some(frame)) => scale_finite_point3(&mut frame.origin, scale)?,
-            Self::CoordinateSystem(Some(frame)) | Self::CurveEquation { frame: Some(frame) } => {
-                scale_finite_point3(&mut frame.origin, scale)?;
+            Self::DatumPlane(frame) => {
+                if let Some(placed) = frame {
+                    if scale_checked(&mut placed.origin, scale).is_err() {
+                        *frame = None;
+                        dropped.push("datum plane origin");
+                    }
+                }
             }
-            Self::Extrude(extrude) => match &mut extrude.extent {
-                Some(ExtrudeExtent::OneSided(length) | ExtrudeExtent::Symmetric(length)) => {
-                    scale_nonzero_length(length, scale)?;
+            Self::CoordinateSystem(frame) | Self::CurveEquation { frame } => {
+                if let Some(placed) = frame {
+                    if scale_checked(&mut placed.origin, scale).is_err() {
+                        *frame = None;
+                        dropped.push("frame origin");
+                    }
                 }
-                Some(ExtrudeExtent::TwoSided { first, second }) => {
-                    scale_nonzero_length(first, scale)?;
-                    scale_nonzero_length(second, scale)?;
+            }
+            Self::Extrude(extrude) => {
+                let overflowed = match &mut extrude.extent {
+                    Some(ExtrudeExtent::OneSided(length) | ExtrudeExtent::Symmetric(length)) => {
+                        scale_checked(length, scale).is_err()
+                    }
+                    Some(ExtrudeExtent::TwoSided { first, second }) => {
+                        scale_checked(first, scale).is_err()
+                            || scale_checked(second, scale).is_err()
+                    }
+                    Some(ExtrudeExtent::ThroughAll) | None => false,
+                };
+                if overflowed {
+                    extrude.extent = None;
+                    dropped.push("extrude extent");
                 }
-                Some(ExtrudeExtent::ThroughAll) | None => {}
-            },
+            }
             Self::Wall { thickness, .. } => {
-                if let Some(thickness) = thickness {
-                    scale_nonzero_length(thickness, scale)?;
+                if let Some(length) = thickness {
+                    if scale_checked(length, scale).is_err() {
+                        *thickness = None;
+                        dropped.push("wall thickness");
+                    }
                 }
             }
             Self::Revolve(revolve) => {
                 if let Some(axis) = &mut revolve.axis {
-                    scale_finite_point3(&mut axis.origin, scale)?;
+                    if scale_checked(&mut axis.origin, scale).is_err() {
+                        revolve.axis = None;
+                        dropped.push("revolve axis origin");
+                    }
                 }
             }
             Self::Hole(hole) => {
-                for placement in &mut hole.placements {
-                    match placement {
+                hole.placements.retain_mut(|placement| {
+                    let ok = match placement {
                         HolePlacement::Directed { position, .. } => {
-                            scale_finite_point3(position, scale)?;
+                            scale_checked(position, scale).is_ok()
                         }
-                        HolePlacement::Axis { origin, .. } => scale_finite_point3(origin, scale)?,
+                        HolePlacement::Axis { origin, .. } => scale_checked(origin, scale).is_ok(),
+                    };
+                    if !ok {
+                        dropped.push("hole placement");
                     }
-                }
+                    ok
+                });
                 if let HoleForm::Counterbore { diameter, depth } = &mut hole.form {
-                    for length in diameter.iter_mut().chain(depth) {
-                        scale_positive_length(length, scale)?;
+                    if let Some(length) = diameter {
+                        if scale_checked(length, scale).is_err() {
+                            *diameter = None;
+                            dropped.push("counterbore diameter");
+                        }
+                    }
+                    if let Some(length) = depth {
+                        if scale_checked(length, scale).is_err() {
+                            *depth = None;
+                            dropped.push("counterbore depth");
+                        }
                     }
                 }
                 if let Some(diameter) = &mut hole.diameter {
-                    scale_positive_length(diameter, scale)?;
+                    if scale_checked(diameter, scale).is_err() {
+                        hole.diameter = None;
+                        dropped.push("hole diameter");
+                    }
                 }
                 if let Some(depth) = &mut hole.depth {
-                    scale_nonzero_length(depth, scale)?;
+                    if scale_checked(depth, scale).is_err() {
+                        hole.depth = None;
+                        dropped.push("hole depth");
+                    }
                 }
             }
-            Self::Round(Round {
-                radius: Some(length),
-                ..
-            })
-            | Self::Chamfer(Chamfer {
-                distance: Some(length),
-                ..
-            })
-            | Self::Shell {
-                thickness: Some(length),
-                ..
+            Self::Round(Round { radius, .. }) => {
+                if let Some(length) = radius {
+                    if scale_checked(length, scale).is_err() {
+                        *radius = None;
+                        dropped.push("round radius");
+                    }
+                }
             }
-            | Self::Thicken(Thicken {
-                offset: Some((length, _)),
-                ..
-            }) => scale_positive_length(length, scale)?,
-            Self::Helix(helix) => match &mut helix.axis {
-                HelixAxis::Placed {
-                    origin,
-                    radius,
-                    pitch,
-                    ..
-                } => {
-                    scale_finite_point3(origin, scale)?;
-                    scale_positive_length(radius, scale)?;
-                    scale_nonzero_length(pitch, scale)?;
+            Self::Chamfer(Chamfer { distance, .. }) => {
+                if let Some(length) = distance {
+                    if scale_checked(length, scale).is_err() {
+                        *distance = None;
+                        dropped.push("chamfer distance");
+                    }
                 }
-                HelixAxis::Native { radius, rise } => {
-                    scale_positive_length(radius, scale)?;
-                    scale_length(rise, scale)?;
+            }
+            Self::Shell { thickness, .. } => {
+                if let Some(length) = thickness {
+                    if scale_checked(length, scale).is_err() {
+                        *thickness = None;
+                        dropped.push("shell thickness");
+                    }
                 }
-            },
+            }
+            Self::Thicken(Thicken { offset, .. }) => {
+                if let Some((length, _)) = offset {
+                    if scale_checked(length, scale).is_err() {
+                        *offset = None;
+                        dropped.push("thicken offset");
+                    }
+                }
+            }
+            Self::Helix(helix) => {
+                let overflowed = match &mut helix.axis {
+                    HelixAxis::Placed {
+                        origin,
+                        radius,
+                        pitch,
+                        ..
+                    } => {
+                        scale_checked(origin, scale).is_err()
+                            || scale_checked(radius, scale).is_err()
+                            || scale_checked(pitch, scale).is_err()
+                    }
+                    HelixAxis::Native { radius, rise } => {
+                        scale_checked(radius, scale).is_err() || scale_checked(rise, scale).is_err()
+                    }
+                };
+                if overflowed {
+                    stored = Self::Native {
+                        kind: "helix".to_owned(),
+                    };
+                    dropped.push("helix axis");
+                }
+            }
             Self::Sketch(_)
-            | Self::DatumPlane(None)
-            | Self::CoordinateSystem(None)
             | Self::StoredGeometry
-            | Self::Round(_)
-            | Self::Chamfer(_)
             | Self::Draft { .. }
-            | Self::Thicken(_)
-            | Self::Shell { .. }
             | Self::Merge { .. }
             | Self::Fill(_)
             | Self::Flange { .. }
             | Self::BoundaryBlend
             | Self::Intersect
             | Self::Mirror
+            | Self::ClassStep(_)
             | Self::TreeNode(_)
-            | Self::CurveEquation { .. }
             | Self::Native { .. } => {}
         }
-        Ok(stored)
+        (stored, dropped)
     }
 
     pub(super) fn producers(&self) -> Vec<&FeatureId> {

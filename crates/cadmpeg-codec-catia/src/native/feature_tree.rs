@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Compact record classes and the feature-tree membership of the part root,
 //! bodies, and geometrical sets.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::entity_record::CatiaEntityRecord;
 use super::paired_records::PairedRecords;
@@ -212,14 +213,29 @@ impl CatiaFeatureContainer {
         if self.unsegmented_payload_offset.is_some() {
             return false;
         }
-        let mut lists = 0usize;
-        let mut tools = 0usize;
-        let mut planes = 0usize;
+        let mut lists = 0_usize;
+        let mut tools = 0_usize;
+        let mut planes = 0_usize;
         for segment in &self.segments {
             match (segment.name.as_str(), &segment.value) {
-                (FEATURE_LIST_FIELD, CatiaSegmentValue::List(_)) => lists += 1,
-                ("MainTool", CatiaSegmentValue::Token(_)) => tools += 1,
-                ("_ReferencePlanes", CatiaSegmentValue::List(_)) => planes += 1,
+                (FEATURE_LIST_FIELD, CatiaSegmentValue::List(_)) => {
+                    let Some(next) = lists.checked_add(1) else {
+                        return false;
+                    };
+                    lists = next;
+                }
+                ("MainTool", CatiaSegmentValue::Token(_)) => {
+                    let Some(next) = tools.checked_add(1) else {
+                        return false;
+                    };
+                    tools = next;
+                }
+                ("_ReferencePlanes", CatiaSegmentValue::List(_)) => {
+                    let Some(next) = planes.checked_add(1) else {
+                        return false;
+                    };
+                    planes = next;
+                }
                 _ => {}
             }
         }
@@ -294,13 +310,11 @@ fn class_from_entry(
     token: CatiaFieldToken,
     entry: &CatiaCatalogEntry,
 ) -> Result<CatiaCompactClass, CodecError> {
-    retain_text(ctx, &entry.id)?;
-    retain_text(ctx, &entry.value)?;
     Ok(CatiaCompactClass {
         token,
         ordinal: entry.ordinal,
-        entry: entry.id.clone(),
-        name: entry.value.clone(),
+        entry: ctx.retain_text(&entry.id, RETAIN_TREE)?,
+        name: ctx.retain_text(&entry.value, RETAIN_TREE)?,
     })
 }
 
@@ -353,7 +367,7 @@ pub(crate) enum FieldValue<'b> {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct NamedFields<'a> {
     fields: Vec<(&'a str, FieldValue<'a>)>,
-    links: BTreeMap<&'a str, usize>,
+    links: BTreeMap<&'a str, Option<usize>>,
     identities: BTreeMap<&'a str, u32>,
     complete: bool,
 }
@@ -371,7 +385,7 @@ impl<'a> NamedFields<'a> {
 
     pub(crate) fn of(payload: &'a [u8], catalog: &'a CatiaCatalog) -> Self {
         let mut stored = payload_fields(payload, catalog);
-        let mut links = BTreeMap::new();
+        let mut links = BTreeMap::<&'a str, Option<usize>>::new();
         let mut identities = BTreeMap::new();
         let fields = stored
             .by_ref()
@@ -379,7 +393,8 @@ impl<'a> NamedFields<'a> {
                 let name = field_name(catalog, field.token)?;
                 let linked = linked_tokens(&field.value);
                 if linked != 0 {
-                    *links.entry(name).or_default() += linked;
+                    let total = links.entry(name).or_insert(Some(0_usize));
+                    *total = total.and_then(|count| count.checked_add(linked));
                 }
                 if let Value::List(list) = &field.value {
                     let only = list.members().next().filter(|_| list.len == 1);
@@ -440,10 +455,8 @@ impl<'a> NamedFields<'a> {
     }
 
     pub(crate) fn field_of(&self, name: &str, of: &str) -> Option<u32> {
-        match self.one(name)? {
-            FieldValue::FieldOf { entity, name } if *name == of && *entity != 0 => Some(*entity),
-            _ => None,
-        }
+        self.selected_field(name)
+            .and_then(|(entity, field)| (field == of).then_some(entity))
     }
 
     pub(crate) fn selected_field(&self, name: &str) -> Option<(u32, &'a str)> {
@@ -472,9 +485,10 @@ impl<'a> NamedFields<'a> {
         }
     }
 
-    pub(crate) fn links(&self, name: &str) -> usize {
-        let links = self.one(name).and_then(|_| self.links.get(name));
-        links.copied().unwrap_or_default()
+    pub(crate) fn links(&self, name: &str) -> Option<usize> {
+        self.one(name).map_or(Some(0), |_| {
+            self.links.get(name).copied().unwrap_or(Some(0))
+        })
     }
 
     pub(crate) fn members(&self, name: &str) -> Vec<Option<u32>> {
@@ -603,8 +617,8 @@ pub(crate) fn derive(
                     };
                     retain::<CatiaFeatureTarget>(ctx)?;
                     Ok(Some(CatiaFeatureTarget {
-                        entity_record: retain_text(ctx, &entity.id)?,
-                        object_record: retain_text(ctx, &object.id)?,
+                        entity_record: ctx.retain_text(&entity.id, RETAIN_TREE)?,
+                        object_record: ctx.retain_text(&object.id, RETAIN_TREE)?,
                         class: match entity.compact_class.as_ref() {
                             Some(class) => Some(design_class(class)),
                             None => inline_class(ctx, entity, catalog)?,
@@ -654,16 +668,16 @@ pub(crate) fn derive(
                         CatiaSegmentValue::FieldOf {
                             record: reference(&entity)?,
                             tag: selected,
-                            entry: retain_text(ctx, &selected_entry.id)?,
-                            name: retain_text(ctx, &selected_entry.value)?,
+                            entry: ctx.retain_text(&selected_entry.id, RETAIN_TREE)?,
+                            name: ctx.retain_text(&selected_entry.value, RETAIN_TREE)?,
                         }
                     }
                 };
                 segments.push(CatiaCompactSegment {
                     payload_offset: u64_from_index(field.offset),
                     tag: field.token,
-                    entry: retain_text(ctx, &entry.id)?,
-                    name: retain_text(ctx, &entry.value)?,
+                    entry: ctx.retain_text(&entry.id, RETAIN_TREE)?,
+                    name: ctx.retain_text(&entry.value, RETAIN_TREE)?,
                     value,
                 });
             }
@@ -684,14 +698,29 @@ pub(crate) fn derive(
 
 fn part_root_shape(payload: &[u8], catalog: &CatiaCatalog) -> bool {
     let mut fields = payload_fields(payload, catalog);
-    let mut lists = 0usize;
-    let mut tools = 0usize;
-    let mut planes = 0usize;
+    let mut lists = 0_usize;
+    let mut tools = 0_usize;
+    let mut planes = 0_usize;
     for field in fields.by_ref() {
         match (field_name(catalog, field.token), field.value) {
-            (Some(FEATURE_LIST_FIELD), Value::List(_)) => lists += 1,
-            (Some("MainTool"), Value::Entity(_)) => tools += 1,
-            (Some("_ReferencePlanes"), Value::List(_)) => planes += 1,
+            (Some(FEATURE_LIST_FIELD), Value::List(_)) => {
+                let Some(next) = lists.checked_add(1) else {
+                    return false;
+                };
+                lists = next;
+            }
+            (Some("MainTool"), Value::Entity(_)) => {
+                let Some(next) = tools.checked_add(1) else {
+                    return false;
+                };
+                tools = next;
+            }
+            (Some("_ReferencePlanes"), Value::List(_)) => {
+                let Some(next) = planes.checked_add(1) else {
+                    return false;
+                };
+                planes = next;
+            }
             _ => {}
         }
     }
@@ -771,8 +800,8 @@ fn inline_class(
         return Ok(None);
     };
     Ok(Some(CatiaDesignClass {
-        entry: retain_text(ctx, &entry.id)?,
-        name: retain_text(ctx, &entry.value)?,
+        entry: ctx.retain_text(&entry.id, RETAIN_TREE)?,
+        name: ctx.retain_text(&entry.value, RETAIN_TREE)?,
     }))
 }
 
@@ -783,7 +812,10 @@ fn inline_class_entry<'c>(
 ) -> Option<&'c CatiaCatalogEntry> {
     let (_, class) = (body.first() == Some(&0x03)).then(|| field_at(body, 1, catalog))??;
     let (entry, end) = field_at(body, class, catalog)?;
-    let identity = (body.get(end) == Some(&0xea)).then(|| View::u32_le_at(body, end + 1))??;
+    if body.get(end) != Some(&0xea) {
+        return None;
+    }
+    let identity = View::u32_le_at(body, end.checked_add(1)?)?;
     (identity == entity_id).then_some(entry)
 }
 
@@ -808,11 +840,6 @@ pub(crate) fn object_payload<'b>(
 
 fn retain<T>(ctx: &DecodeContext<'_>) -> Result<(), CodecError> {
     ctx.retain_bytes(u64_from_index(std::mem::size_of::<T>()), RETAIN_TREE)
-}
-
-fn retain_text(ctx: &DecodeContext<'_>, value: &str) -> Result<String, CodecError> {
-    ctx.retain_bytes(u64_from_index(value.len()), RETAIN_TREE)?;
-    Ok(value.to_owned())
 }
 
 #[cfg(test)]

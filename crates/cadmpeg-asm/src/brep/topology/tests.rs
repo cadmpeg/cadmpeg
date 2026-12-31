@@ -559,19 +559,20 @@ fn inspected_face(
     let brep = ctx
         .scratch(bytes.len(), |scratch| {
             let format = crate::asm_format!("inventor");
-            match table {
-                Some(table) => crate::brep::inspect_with_source_table(
-                    scratch,
-                    records,
-                    bytes,
-                    (None, table),
-                    "stream",
+            crate::brep::inspect(
+                scratch,
+                records,
+                crate::brep::DecodeOptions {
+                    header: None,
+                    source_bytes: Some(bytes),
+                    subtypes: match table {
+                        Some(table) => crate::brep::SubtypeSource::Table(table),
+                        None => crate::brep::SubtypeSource::Auto,
+                    },
+                    stream: "stream",
                     format,
-                ),
-                None => crate::brep::inspect_with_source(
-                    scratch, records, bytes, None, "stream", format,
-                ),
-            }
+                },
+            )
         })
         .expect("the inspection runs")
         .expect("the inspection fits its allowance");
@@ -658,7 +659,7 @@ fn history_pcurve_use_has_no_invented_parameter_interval() {
     };
     let records = [
         record(0, "face", &[-1, -1, -1, -1, 1]),
-        record(1, "loop", &[-1, -1, -1, -1, 2]),
+        record(1, "loop", &[-1, -1, -1, -1, 2, 0]),
         record(2, "coedge", &[-1, -1, -1, 2, 2, -1, 3, -1, 1, 4]),
         record(3, "edge", &[-1; 9]),
         record(4, "pcurve", &[]),
@@ -740,8 +741,8 @@ fn history_reaches_cacheless_helix_constructions_from_face_and_wire_edges() {
     };
     let records = [
         ref_record(0, "face", &[-1, -1, -1, -1, 1]),
-        ref_record(1, "loop", &[-1, -1, -1, -1, 2]),
-        ref_record(2, "coedge", &[-1, -1, -1, 2, 2, 2, 3]),
+        ref_record(1, "loop", &[-1, -1, -1, -1, 2, 0]),
+        ref_record(2, "coedge", &[-1, -1, -1, 2, 2, 2, 3, -1, 1]),
         edge,
         curve,
     ];
@@ -839,8 +840,8 @@ fn a_cacheless_helix_with_a_zero_axis_states_the_radial_plane_normal_and_counts_
         };
         let records = [
             ref_record(0, "face", &[-1, -1, -1, -1, 1]),
-            ref_record(1, "loop", &[-1, -1, -1, -1, 2]),
-            ref_record(2, "coedge", &[-1, -1, -1, 2, 2, 2, 3]),
+            ref_record(1, "loop", &[-1, -1, -1, -1, 2, 0]),
+            ref_record(2, "coedge", &[-1, -1, -1, 2, 2, 2, 3, -1, 1]),
             edge,
             curve,
         ];
@@ -1345,10 +1346,9 @@ fn cacheless_plane_cylinder_intcurve_recovers_exact_circle_ellipse_and_line() {
     else {
         panic!("expected solved NURBS curve for plane-cylinder circle");
     };
-    let mid =
-        cadmpeg_ir::eval::decode::curve_point_solved(adm, solved, std::f64::consts::FRAC_PI_4)
-            .unwrap()
-            .get();
+    let mid = cadmpeg_ir::eval::decode::curve_point(adm, solved, std::f64::consts::FRAC_PI_4)
+        .unwrap()
+        .get();
     let s = std::f64::consts::FRAC_1_SQRT_2 * 10.0;
     assert!((mid.x - s).abs() < 1e-6 && (mid.y - s).abs() < 1e-6 && (mid.z - 20.0).abs() < 1e-6);
 
@@ -1372,10 +1372,9 @@ fn cacheless_plane_cylinder_intcurve_recovers_exact_circle_ellipse_and_line() {
     else {
         panic!("expected solved NURBS ellipse");
     };
-    let mid =
-        cadmpeg_ir::eval::decode::curve_point_solved(adm, solved, std::f64::consts::FRAC_PI_4)
-            .unwrap()
-            .get();
+    let mid = cadmpeg_ir::eval::decode::curve_point(adm, solved, std::f64::consts::FRAC_PI_4)
+        .unwrap()
+        .get();
     assert!((mid.x - s).abs() < 1e-6 && (mid.y - s).abs() < 1e-6 && (mid.z + s).abs() < 1e-6);
 
     let (out, carriers, reach) = two_face_shared_edge_walk(
@@ -1392,7 +1391,7 @@ fn cacheless_plane_cylinder_intcurve_recovers_exact_circle_ellipse_and_line() {
     else {
         panic!("expected solved NURBS ruling line");
     };
-    let mid = cadmpeg_ir::eval::decode::curve_point_solved(adm, solved, 1.0)
+    let mid = cadmpeg_ir::eval::decode::curve_point(adm, solved, 1.0)
         .unwrap()
         .get();
     assert!((mid.x).abs() < 1e-6 && (mid.y - 10.0).abs() < 1e-6 && (mid.z - 10.0).abs() < 1e-6);
@@ -1525,7 +1524,7 @@ fn cacheless_two_cylinder_intcurve_fits_approximation_and_names_edge() {
     )
     .unwrap();
     let adm: cadmpeg_ir::eval::admission::EvaluationAdmission<'_, '_> = (&ctx).into();
-    let mid = cadmpeg_ir::eval::decode::curve_point_solved(adm, solved, 0.5 * length)
+    let mid = cadmpeg_ir::eval::decode::curve_point(adm, solved, 0.5 * length)
         .unwrap()
         .get();
     assert!(mid.x > 0.0 && mid.y > 0.0);
@@ -1615,10 +1614,10 @@ fn a_fit_without_a_surface_pair_states_its_distance_from_the_parameter_curve() {
     let [approximated] = out.approximated_procedural_curve_edges.as_slice() else {
         panic!("expected one fitted edge");
     };
-    let interval = turn / 32.0;
-    // The slope of a parabola through three points of the circle is off by
-    // R h² / 3 at an end and by R h² / 6 at an inner point.
-    let distance = 100.0 * interval.powi(3) / 16.0;
+    let segment = turn / f64::from(SEGMENTS);
+    // Sampling every knot of the degree-1 polyline places the smooth fitted
+    // curve on each vertex, so the midpoint residual is the chord sagitta.
+    let distance = 100.0 * segment.powi(2) / 8.0;
     assert!(
         (approximated.max_residual - distance).abs() < 1e-5,
         "{} is not {distance}",

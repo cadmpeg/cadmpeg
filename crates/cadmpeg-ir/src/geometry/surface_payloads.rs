@@ -14,7 +14,6 @@ use super::lofts::{
     ScaledCompoundLoftConstruction, ScaledCompoundLoftShape,
 };
 use super::procedural_curves::CompoundComponent;
-use super::procedural_curves::DirectedParameterRange;
 use super::procedural_surfaces::ExactSpline;
 use super::procedural_surfaces::TaperSurfaceKind;
 use super::revision_forms::RevisionSurfaceForm;
@@ -25,10 +24,11 @@ use super::OffsetAsm;
 use crate::geometry::pcurve::PcurveGeometry;
 use crate::ids::{CurveId, SurfaceId};
 use crate::math::{Point3, Vector3};
+use crate::scalar::DirectedParameterRange;
 use crate::scalar::FiniteReal;
-use crate::topology::IncreasingParameterInterval;
-use crate::units::{DirectionAboveEpsilon, FiniteVector, UnitVector3};
-use crate::units::{FinitePoint3, FiniteVector3};
+use crate::scalar::IncreasingParameterInterval;
+use crate::scalar::{DirectionAboveEpsilon, FiniteVector, UnitVector3};
+use crate::scalar::{FinitePoint3, FiniteVector3};
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -1504,7 +1504,7 @@ impl ExactSurfacePayload {
         let revision = matches!(asm, Some(ExactSpline::Revision { .. }));
         let parameter_ranges = match parameter_ranges {
             Some(ranges) if !revision => Some(
-                FiniteReal::grid(ranges)
+                FiniteReal::admit(ranges)
                     .filter(|ranges| ranges.iter().all(ordered))
                     .ok_or(INVALID)?,
             ),
@@ -1624,7 +1624,7 @@ impl TryFrom<CompoundSurfacePayloadWire> for CompoundSurfacePayload {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub enum LoftClosure<R = f64> {
     /// The surface is open.
     Open {},
@@ -1656,7 +1656,7 @@ pub enum LoftClosure<R = f64> {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub enum LoftLayout<R = f64> {
     /// Pre-revision loft record.
     Legacy {
@@ -2315,7 +2315,8 @@ impl VertexBlendSurfacePayload {
                             normal.norm() > f64::EPSILON
                         }
                         VertexBlendBoundaryGeometry::Circle { .. }
-                        | VertexBlendBoundaryGeometry::Pcurve { .. } => true,
+                        | VertexBlendBoundaryGeometry::Pcurve { .. }
+                        | VertexBlendBoundaryGeometry::Exact { .. } => true,
                     })
             })
             .ok_or(ProceduralGeometryError::Payload(
@@ -2667,11 +2668,13 @@ impl ExactSurfacePayload {
     }
 
     pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
-        match &mut self.asm {
-            Some(ExactSpline::Legacy { cache, .. }) => Some(LegacyCacheSlot::Optional(cache)),
-            Some(ExactSpline::Revision { .. }) => None,
-            None => Some(LegacyCacheSlot::Optional(&mut self.cache)),
-        }
+        use super::legacy_cache::AsmCacheSlot;
+        let asm_slot = match &mut self.asm {
+            Some(ExactSpline::Legacy { cache, .. }) => AsmCacheSlot::Legacy(cache),
+            Some(ExactSpline::Revision { .. }) => AsmCacheSlot::Revision,
+            None => AsmCacheSlot::Absent,
+        };
+        super::legacy_cache::asm_legacy_cache_slot(asm_slot, &mut self.cache)
     }
 }
 
@@ -2693,11 +2696,13 @@ impl OffsetSurfaceConstruction {
     }
 
     pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
-        match &mut self.asm {
-            Some(OffsetAsm::Legacy { cache, .. }) => Some(LegacyCacheSlot::Optional(cache)),
-            Some(_) => None,
-            None => Some(LegacyCacheSlot::Optional(&mut self.cache)),
-        }
+        use super::legacy_cache::AsmCacheSlot;
+        let asm_slot = match &mut self.asm {
+            Some(OffsetAsm::Legacy { cache, .. }) => AsmCacheSlot::Legacy(cache),
+            Some(_) => AsmCacheSlot::Revision,
+            None => AsmCacheSlot::Absent,
+        };
+        super::legacy_cache::asm_legacy_cache_slot(asm_slot, &mut self.cache)
     }
 }
 

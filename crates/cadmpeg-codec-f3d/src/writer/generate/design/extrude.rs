@@ -5,6 +5,8 @@
 //! the rows of an extrude after the shared rows of [`super::item`], and the
 //! names of its result.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::collections::HashMap;
 
 use cadmpeg_ir::design::dimension::Dimension;
@@ -14,6 +16,9 @@ use cadmpeg_ir::design::ops::swept::Extrude;
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId};
+use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::topology::Sense;
 
 use super::expression;
@@ -26,7 +31,7 @@ use profile::{ProfileLoop, ProfileRegion};
 
 pub(super) mod profile;
 
-const MM_PER_CM: f64 = 10.0;
+use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE as MM_PER_CM;
 
 #[derive(Debug)]
 pub(super) struct ExtrudePlan<'a> {
@@ -42,6 +47,7 @@ pub(super) struct ExtrudePlan<'a> {
     pub(super) reversed: bool,
     pub(super) along: OwnedParameter,
     pub(super) taper: OwnedParameter,
+    pub(super) assumed_solid: bool,
     pub(super) result: Option<ExtrudeResult<'a>>,
 }
 
@@ -66,14 +72,13 @@ pub(super) fn entries(
 ) -> impl Iterator<Item = (&ProfileLoop, usize)> {
     profile.iter().flat_map(move |profile_loop| {
         let count = profile_loop.entries.len();
-        (0..count).map(move |step| {
-            let at = if reversed {
-                (count - step) % count
-            } else {
-                step
-            };
-            (profile_loop, at)
-        })
+        let forward = 0..(if reversed { 0 } else { count });
+        let backward_head = (reversed && count > 0).then_some(0).into_iter();
+        let backward_tail = (1..(if reversed { count } else { 1 })).rev();
+        forward
+            .chain(backward_head)
+            .chain(backward_tail)
+            .map(move |at| (profile_loop, at))
     })
 }
 
@@ -99,17 +104,19 @@ pub(super) fn plan<'a>(
         linear,
     } = rows.profiled(&extrude.profile, extrude.loops)?;
     let (amount, against) = amount(extrude)?;
-    let reversed = direction(extrude, planned)? ^ against;
-    let sign = if reversed { -1.0 } else { 1.0 };
-    let distance = match amount {
+    let base_reversed = direction(extrude, planned)? ^ against;
+    let raw_distance = match amount {
         Amount::Literal(distance) => distance,
         Amount::Parameter(parameter) => parameters
             .length(parameter)
             .ok_or("its depth parameter is not written as a length")?,
     };
-    if distance.is_nan() || distance <= 0.0 {
+    if !raw_distance.is_finite() || raw_distance == 0.0 {
         return Err("its extent is not one-sided blind");
     }
+    let reversed = base_reversed ^ (raw_distance < 0.0);
+    let distance = raw_distance.abs();
+    let sign = if reversed { -1.0 } else { 1.0 };
     new_solid(&extrude.output)?;
     let result = body
         .map(|body| {
@@ -136,7 +143,7 @@ pub(super) fn plan<'a>(
     let taper_literal = expression::quantity_literal(0.0, Some(UnitSymbol::Deg))
         .ok_or("its taper has no Fusion literal")?;
     let along = match amount {
-        Amount::Literal(distance) => parameters.owned(
+        Amount::Literal(_) => parameters.owned(
             ordinal,
             expression::quantity_literal(sign * distance, Some(UnitSymbol::Mm))
                 .ok_or("its depth has no Fusion literal")?,
@@ -144,7 +151,7 @@ pub(super) fn plan<'a>(
             sign * distance / MM_PER_CM,
             false,
         ),
-        Amount::Parameter(parameter) if reversed => {
+        Amount::Parameter(parameter) if base_reversed => {
             let named = parameters
                 .name(parameter)
                 .ok_or("its depth parameter is not written as a length")?;
@@ -154,7 +161,7 @@ pub(super) fn plan<'a>(
                 ordinal,
                 negated,
                 UnitSymbol::Mm,
-                -distance / MM_PER_CM,
+                -raw_distance / MM_PER_CM,
                 true,
             )
         }
@@ -166,7 +173,13 @@ pub(super) fn plan<'a>(
                         .name(parameter)
                         .ok_or("its depth parameter is not written as a length")?
                         .to_owned();
-                    parameters.owned(ordinal, named, UnitSymbol::Mm, distance / MM_PER_CM, true)
+                    parameters.owned(
+                        ordinal,
+                        named,
+                        UnitSymbol::Mm,
+                        raw_distance / MM_PER_CM,
+                        true,
+                    )
                 }
             }
         }
@@ -182,6 +195,7 @@ pub(super) fn plan<'a>(
         reversed,
         along,
         taper,
+        assumed_solid: extrude.output.body.is_none() && result.is_none(),
         result,
     })
 }
@@ -194,8 +208,14 @@ fn direction(extrude: &Extrude, sketch: &PlannedSketch<'_>) -> Result<bool, &'st
         Some(Dimension::Literal(reversed)) => Some(reversed),
         _ => None,
     };
+    // Refuse any native option rather than inspecting foreign codec keys
+    // (foreign_codec_semantics) or letting geometry-altering options such as
+    // `fcstd:FaceMakerClass` or `f3d:Side1WallThickness` pass as a note.
+    if !extrude.native_options.is_empty() {
+        return Err("its native option is not established");
+    }
     reversed
-        .filter(|_| extrude.options().next().is_none() && extrude.native_options.is_empty())
+        .filter(|_| extrude.options().next().is_none())
         .ok_or("its direction, start or draft is not established")
 }
 
@@ -287,12 +307,12 @@ impl<'a, 'p> Faces<'a, 'p> {
                 scale(v_axis, v * MM_PER_CM),
             ))
         };
-        let parallel = |a: [f64; 3], b: [f64; 3]| (dot(a, b) - 1.0).abs() <= self.angular;
+        let along = |a: [f64; 3], b: [f64; 3]| parallel(a, b, self.angular) == Some(Sense::Forward);
         let across = |a: [f64; 3], b: [f64; 3]| dot(a, b).abs() <= self.angular;
         let cap = |outward: [f64; 3], offset: f64| {
             self.one(|shape| match shape {
                 Shape::Plane { origin, normal: n } => {
-                    parallel(n, outward) && (dot(origin, normal) - offset).abs() <= self.linear
+                    along(n, outward) && (dot(origin, normal) - offset).abs() <= self.linear
                 }
                 Shape::Cylinder { .. } | Shape::Other => false,
             })
@@ -315,19 +335,22 @@ impl<'a, 'p> Faces<'a, 'p> {
             let offset = sub(a, b);
             dot(offset, offset).sqrt() <= self.linear
         };
-        let between = |face: &FaceId, [a, b]: [[f64; 3]; 2]| {
+        let between = |face: &FaceId, [a, b]: [[f64; 3]; 2], middle: Option<[f64; 3]>| {
             on_start_cap.get(face).is_some_and(|shared| {
                 shared.iter().any(|edge| {
-                    self.bodies.ends.get(edge).is_some_and(|&[p, q]| {
+                    let ends_match = self.bodies.ends.get(edge).is_some_and(|&[p, q]| {
                         (near(p, a) && near(q, b)) || (near(p, b) && near(q, a))
-                    })
+                    });
+                    ends_match
+                        && middle
+                            .is_none_or(|mid| self.bodies.edge_covers_point(edge, mid, self.linear))
                 })
             })
         };
         let mut sides = Vec::new();
         for (profile_loop, at) in entries(profile, reversed) {
             let curve = sketch.curves.get(profile_loop.entries[at].curve)?;
-            let (shaped, ends) = match curve.geometry {
+            let (shaped, ends, middle) = match curve.geometry {
                 CurveGeometry::Line { start, end } => {
                     let (a, b) = (model(start)?, model(end)?);
                     let shaped = self.all(|shape| match shape {
@@ -338,34 +361,51 @@ impl<'a, 'p> Faces<'a, 'p> {
                         }
                         Shape::Cylinder { .. } | Shape::Other => false,
                     });
-                    (shaped, Some([a, b]))
+                    (shaped, Some([a, b]), None)
                 }
                 CurveGeometry::Circle { center, radius } => {
-                    (self.on_cylinder(model(center)?, radius, normal), None)
+                    (self.on_cylinder(model(center)?, radius, normal), None, None)
                 }
                 CurveGeometry::Arc {
                     center,
                     start,
                     end,
                     radius,
-                    ..
-                } => (
-                    self.on_cylinder(model(center)?, radius, normal),
-                    Some([model(start)?, model(end)?]),
-                ),
+                    angles,
+                } => {
+                    let [cu, cv] = *sketch.points.get(center)?;
+                    let hi = if angles[1] < angles[0] {
+                        angles[1] + std::f64::consts::TAU
+                    } else {
+                        angles[1]
+                    };
+                    let (sin, cos) = f64::midpoint(angles[0], hi).portable_sin_cos();
+                    let mid = add(
+                        scale(u_axis, (cu + radius * cos) * MM_PER_CM),
+                        scale(v_axis, (cv + radius * sin) * MM_PER_CM),
+                    );
+                    (
+                        self.on_cylinder(model(center)?, radius, normal),
+                        Some([model(start)?, model(end)?]),
+                        Some(mid),
+                    )
+                }
             };
             let side = if let [only] = shaped[..] {
                 only
             } else {
                 let ends = ends?;
-                unique(shaped.into_iter().filter(|face| between(face, ends)))?
+                unique(
+                    shaped
+                        .into_iter()
+                        .filter(|face| between(face, ends, middle)),
+                )?
             };
             sides.push(side);
         }
         let mut all = sides.clone();
         all.extend([start_cap, end_cap]);
-        let distinct = all.iter().collect::<std::collections::BTreeSet<_>>().len();
-        if distinct != all.len() || all.len() != self.shapes.len() {
+        if !one_face_each(&all, self.shapes.len()) {
             return None;
         }
         let links = sides
@@ -413,13 +453,32 @@ impl<'a, 'p> Faces<'a, 'p> {
                 axis,
                 radius: r,
             } => {
-                (dot(axis, normal).abs() - 1.0).abs() <= self.angular
+                parallel(axis, normal, self.angular).is_some()
                     && distance_to_axis(center, origin, axis) <= self.linear
                     && (r - radius).abs() <= self.linear
             }
             Shape::Plane { .. } | Shape::Other => false,
         })
     }
+}
+
+/// The sense of two parallel directions within `angular` radians.
+pub(super) fn parallel(left: [f64; 3], right: [f64; 3], angular: f64) -> Option<Sense> {
+    let unit = |[x, y, z]: [f64; 3]| UnitVector3::normalized(Vector3::new(x, y, z));
+    let sine = if angular >= std::f64::consts::FRAC_PI_2 {
+        1.0
+    } else {
+        angular.max(0.0).sin()
+    };
+    cadmpeg_ir::topology::parallel::directions(unit(left)?, unit(right)?, sine)
+}
+
+pub(super) fn one_face_each(named: &[&FaceId], stored: usize) -> bool {
+    let distinct = named
+        .iter()
+        .collect::<std::collections::BTreeSet<_>>()
+        .len();
+    distinct == named.len() && named.len() == stored
 }
 
 pub(super) fn unique<T>(mut items: impl Iterator<Item = T>) -> Option<T> {
@@ -530,9 +589,7 @@ pub(super) fn name_result<'f>(
     native: &mut cadmpeg_f3d_native::native::F3dNative,
 ) -> Result<(), cadmpeg_core::CodecError> {
     use cadmpeg_core::CodecError;
-    use cadmpeg_f3d_native::records::sketch_links::{
-        DesignPersistentIdText, PersistentDesignLink, PersistentSubentityTag,
-    };
+    use cadmpeg_f3d_native::records::sketch_links::{DesignPersistentIdText, PersistentDesignLink};
     use cadmpeg_ir::attributes::AttributeTarget;
     let identity = super::base_feature::persistent_id(preceding)?;
     let reference = i64::try_from(identity)
@@ -546,21 +603,13 @@ pub(super) fn name_result<'f>(
         ordinal: 0,
     });
     for (token, face) in faces {
-        let text = token.to_string();
-        native
-            .persistent_subentity_tags
-            .push(PersistentSubentityTag {
-                id: format!("f3d:generated:{family}-face#{identity}.{token}"),
-                target: AttributeTarget::Face(face.clone()),
-                selector: i64::try_from(text.len())
-                    .map_err(|_| CodecError::NotImplemented("face token".into()))?,
-                token: cadmpeg_core::text::NonBlankString::new(text)
-                    .ok_or_else(|| CodecError::Malformed("face token".into()))?,
-                token_integer: 0,
-                discriminator: 0,
-                design_references: vec![reference],
-                ordinal: 0,
-            });
+        super::base_feature::push_face_tag(
+            native,
+            format!("f3d:generated:{family}-face#{identity}.{token}"),
+            face,
+            token,
+            reference,
+        )?;
     }
     Ok(())
 }

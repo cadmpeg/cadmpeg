@@ -133,6 +133,38 @@ fn fit_word(
 }
 
 #[test]
+fn a_retired_spine_generation_is_evicted_and_a_later_insert_caches() {
+    use crate::xt::emitted::blend_fit::SOLVED_SPINE_BYTES;
+
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let replay = ReplaySolves::default();
+    let calls = Cell::new(0);
+    let bytes = SOLVED_SPINE_BYTES / 3;
+    replay.next_state();
+    for word in 0..2 {
+        replay
+            .shared
+            .spines
+            .remember(&ctx, word, bytes, &calls)
+            .unwrap();
+    }
+    let filled = calls.get();
+    replay.next_state();
+    replay
+        .shared
+        .spines
+        .remember(&ctx, 2, bytes, &calls)
+        .unwrap();
+    replay
+        .shared
+        .spines
+        .remember(&ctx, 2, bytes, &calls)
+        .unwrap();
+    assert_eq!(calls.get(), filled + 1);
+}
+
+#[test]
 fn a_full_budget_evicts_the_entries_of_the_least_recent_state() {
     let arena = DecodeArena::new();
     let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
@@ -554,9 +586,24 @@ fn support_deviation_and_endpoint_memo_invalidation() {
     let ok_ctx = DecodeContext::new(&arena, &ok_policy, DecodeDepth::Design);
     let key1 = endpoint_key(&ir);
     assert_eq!(s1.cached_support_endpoint_check(&ok_ctx, &key1), None);
-    s1.record_support_endpoint_check(&ok_ctx, key1, 0b11);
+    let ((), trace) = ok_ctx.record_trace(|| {
+        ok_ctx.admit_optional(0, 1, "endpoint-check").unwrap();
+    });
+    s1.record_support_endpoint_check(&ok_ctx, key1, 0b11, trace);
     assert_eq!(s1.cached_support_endpoint_check(&ok_ctx, &key1), Some(0b11));
     assert_eq!(s2.cached_support_endpoint_check(&ok_ctx, &key1), Some(0b11));
+    let zero_entity_policy = DecodePolicy {
+        limits: ResourceLimits {
+            max_entities: 0,
+            ..ResourceLimits::default()
+        },
+    };
+    let tight_ctx = DecodeContext::new(&arena, &zero_entity_policy, DecodeDepth::Design);
+    assert_eq!(
+        s2.cached_support_endpoint_check(&tight_ctx, &key1),
+        None,
+        "cached endpoint check must reject when ctx cannot afford its recorded trace"
+    );
 
     let mut ir_tol = ir.clone();
     ir_tol.tolerances.linear = PositiveLength::new(ir.tolerances.linear.get() * 2.0).unwrap();
@@ -617,7 +664,8 @@ fn support_deviation_and_endpoint_memo_invalidation() {
     assert!(refused_ctx.retain_bytes(1, "fuse").is_err());
     assert!(refused_ctx.resource_refusal().is_some());
     assert_eq!(s2.cached_support_endpoint_check(&refused_ctx, &key1), None);
-    s2.record_support_endpoint_check(&refused_ctx, key_tol, 0b01);
+    let ((), refused_trace) = refused_ctx.record_trace(|| {});
+    s2.record_support_endpoint_check(&refused_ctx, key_tol, 0b01, refused_trace);
     assert_eq!(s2.cached_support_endpoint_check(&ok_ctx, &key_tol), None);
 }
 
@@ -786,8 +834,8 @@ fn torus_parameter_frame_reversed_separates_key_sink_and_endpoint_mask() {
 
     let torus_surface = |parameter_frame_reversed: bool| {
         SolvedSurfaceGeometry::Torus(TorusSurface::with_parameter_frame_reversed(
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
-            cadmpeg_ir::units::OrthonormalFrame3::new(
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+            cadmpeg_ir::scalar::OrthonormalFrame3::new(
                 Vector3::new(0.0, 0.0, 1.0),
                 Vector3::new(1.0, 0.0, 0.0),
             )
@@ -819,7 +867,7 @@ fn torus_parameter_frame_reversed_separates_key_sink_and_endpoint_mask() {
         .unwrap();
         ir.geometry.curves.push(Curve {
             parameter_range: Some(
-                cadmpeg_ir::topology::IncreasingParameterInterval::new([0.0, 0.5]).unwrap(),
+                cadmpeg_ir::scalar::IncreasingParameterInterval::new([0.0, 0.5]).unwrap(),
             ),
             ..Curve::new(
                 curve_id,
@@ -954,4 +1002,392 @@ fn torus_parameter_frame_reversed_separates_key_sink_and_endpoint_mask() {
         .unwrap(),
         0
     );
+}
+
+#[test]
+fn rejected_lookup_point_chart_does_not_update_used_or_steer_eviction() {
+    let key_word = |word: u64| {
+        let mut key = CompactInputKey::default();
+        key.add([word].into_iter()).unwrap();
+        key
+    };
+    let point_chart_bytes_payload = |bytes: usize| -> PointChartSolve {
+        let len = bytes / std::mem::size_of::<f64>();
+        Some(Arc::from(vec![0.0_f64; len]))
+    };
+
+    let arena = DecodeArena::new();
+    let generous = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let tight_policy = DecodePolicy {
+        limits: ResourceLimits {
+            max_entities: 0,
+            ..ResourceLimits::default()
+        },
+    };
+    let tight = DecodeContext::new(&arena, &tight_policy, DecodeDepth::Design);
+    let solves = ReplaySolves::default();
+    let payload = point_chart_bytes_payload(3 * 1024 * 1024);
+
+    let ((), trace_a) = generous.record_trace(|| {
+        generous.charge_entities(1, "point chart A").unwrap();
+    });
+    let ((), trace_b) = generous.record_trace(|| {});
+    let key_a = key_word(1);
+    let key_b = key_word(2);
+    let key_c = key_word(3);
+    solves.store_point_chart(&generous, key_a, payload.clone(), trace_a);
+    solves.store_point_chart(&generous, key_b, payload.clone(), trace_b);
+
+    solves.next_state();
+    assert!(solves.lookup_point_chart(&tight, &key_a).is_none());
+    let used_a = read_lock(&solves.shared.point_charts)
+        .entries
+        .get(&key_a)
+        .unwrap()
+        .used
+        .load(Ordering::Relaxed);
+    let used_b = read_lock(&solves.shared.point_charts)
+        .entries
+        .get(&key_b)
+        .unwrap()
+        .used
+        .load(Ordering::Relaxed);
+    assert_eq!(used_a, 0, "rejected lookup_point_chart must not bump used");
+    assert_eq!(used_b, 0);
+
+    // Accepted lookup bumps used so A survives instead of B.
+    let state_2 = solves
+        .shared
+        .point_chart_budget
+        .state
+        .load(Ordering::Relaxed);
+    assert_eq!(state_2, 1);
+    assert!(solves.lookup_point_chart(&generous, &key_b).is_some());
+    assert_eq!(
+        read_lock(&solves.shared.point_charts)
+            .entries
+            .get(&key_b)
+            .unwrap()
+            .used
+            .load(Ordering::Relaxed),
+        state_2
+    );
+
+    let ((), trace_c) = generous.record_trace(|| {});
+    solves.store_point_chart(&generous, key_c, payload, trace_c);
+    let entries = read_lock(&solves.shared.point_charts);
+    assert!(!entries.entries.contains_key(&key_a));
+    assert!(entries.entries.contains_key(&key_b));
+    assert!(entries.entries.contains_key(&key_c));
+}
+
+#[test]
+fn rejected_lookup_intersection_support_uv_does_not_update_used() {
+    use crate::xt::carrier::intersection::{SupportUv, SupportUvLane};
+    use cadmpeg_ir::scalar::FiniteVector;
+
+    let key_word = |word: u64| {
+        let mut key = CompactInputKey::default();
+        key.add([word].into_iter()).unwrap();
+        key
+    };
+    let support_uv_bytes_payload = |bytes: usize| -> (SupportUv, usize) {
+        let count = bytes / std::mem::size_of::<[f64; 2]>();
+        let lane =
+            SupportUvLane::from_checked(vec![FiniteVector::new([0.0, 0.0]).unwrap(); count], count)
+                .expect("valid lane");
+        ([Some(lane), None], 1)
+    };
+
+    for reject_via_can_charge in [true, false] {
+        let arena = DecodeArena::new();
+        let generous = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+        let tight_policy = DecodePolicy {
+            limits: ResourceLimits {
+                max_entities: 0,
+                ..ResourceLimits::default()
+            },
+        };
+        let tight = DecodeContext::new(&arena, &tight_policy, DecodeDepth::Design);
+        let solves = ReplaySolves::default();
+        let payload = support_uv_bytes_payload(384 * 1024);
+
+        let ((), trace_a) = generous.record_trace(|| {
+            if !reject_via_can_charge {
+                generous.charge_entities(1, "support uv A").unwrap();
+            }
+        });
+        let ((), trace_b) = generous.record_trace(|| {});
+        let key_a = key_word(11);
+        let key_b = key_word(12);
+        let key_c = key_word(13);
+        solves.store_intersection_support_uv(&generous, key_a, payload.clone(), trace_a);
+        solves.store_intersection_support_uv(&generous, key_b, payload.clone(), trace_b);
+
+        solves.next_state();
+        let hit = if reject_via_can_charge {
+            solves.lookup_intersection_support_uv(&generous, &key_a, |_| false)
+        } else {
+            solves.lookup_intersection_support_uv(&tight, &key_a, |_| true)
+        };
+        assert!(hit.is_none());
+        let used_a = read_lock(&solves.shared.intersection_support_uvs)
+            .entries
+            .get(&key_a)
+            .unwrap()
+            .used
+            .load(Ordering::Relaxed);
+        assert_eq!(
+            used_a, 0,
+            "rejected lookup (can_charge_reject={reject_via_can_charge}) must not bump used"
+        );
+
+        // Accepted lookup on B bumps B's used so C evicts rejected-read A.
+        assert!(solves
+            .lookup_intersection_support_uv(&generous, &key_b, |_| true)
+            .is_some());
+        let ((), trace_c) = generous.record_trace(|| {});
+        solves.store_intersection_support_uv(&generous, key_c, payload, trace_c);
+        let entries = read_lock(&solves.shared.intersection_support_uvs);
+        assert!(!entries.entries.contains_key(&key_a));
+        assert!(entries.entries.contains_key(&key_b));
+        assert!(entries.entries.contains_key(&key_c));
+    }
+}
+
+#[test]
+fn rejected_solve_guarded_does_not_update_used() {
+    let key_word = |word: u64| {
+        let mut key = CompactInputKey::default();
+        key.add([word].into_iter()).unwrap();
+        key
+    };
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let solves = ReplaySolves::default();
+    let key = key_word(77);
+    let memo = &solves.shared.point_charts;
+    let budget = &solves.shared.point_chart_budget;
+    let val = budget
+        .solve_guarded(
+            (&ctx, None),
+            (&[memo], memo),
+            Some(key),
+            |_, _| true,
+            || Ok::<_, ()>(Some(Arc::from(vec![1.0_f64]))),
+            |_| Some(8),
+        )
+        .unwrap();
+    assert!(val.is_some());
+
+    solves.next_state();
+    let res = budget
+        .solve_guarded(
+            (&ctx, None),
+            (&[memo], memo),
+            Some(key),
+            |_, _| false,
+            || Ok::<_, ()>(None),
+            |_| Some(0),
+        )
+        .unwrap();
+    assert!(res.is_none());
+    let used = read_lock(memo)
+        .entries
+        .get(&key)
+        .unwrap()
+        .used
+        .load(Ordering::Relaxed);
+    assert_eq!(used, 0, "rejected solve_guarded must not bump used");
+}
+
+#[test]
+fn duplicate_store_point_chart_and_support_uv_do_not_evict_or_latch_exhausted() {
+    use crate::xt::carrier::intersection::{SupportUv, SupportUvLane};
+    use cadmpeg_ir::scalar::FiniteVector;
+
+    let key_word = |word: u64| {
+        let mut key = CompactInputKey::default();
+        key.add([word].into_iter()).unwrap();
+        key
+    };
+    let point_chart_bytes_payload = |bytes: usize| -> PointChartSolve {
+        let len = bytes / std::mem::size_of::<f64>();
+        Some(Arc::from(vec![0.0_f64; len]))
+    };
+    let support_uv_bytes_payload = |bytes: usize| -> (SupportUv, usize) {
+        let count = bytes / std::mem::size_of::<[f64; 2]>();
+        let lane =
+            SupportUvLane::from_checked(vec![FiniteVector::new([0.0, 0.0]).unwrap(); count], count)
+                .expect("valid lane");
+        ([Some(lane), None], 1)
+    };
+
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+
+    // 1. store_point_chart: duplicate publication must not evict older generation.
+    {
+        let solves = ReplaySolves::default();
+        let p4 = point_chart_bytes_payload(4 * 1024 * 1024);
+        let p3 = point_chart_bytes_payload(3 * 1024 * 1024);
+        let ((), t1) = ctx.record_trace(|| {});
+        let ((), t2) = ctx.record_trace(|| {});
+        let ((), t3) = ctx.record_trace(|| {});
+        let key_old = key_word(1);
+        let key_cur = key_word(2);
+        solves.store_point_chart(&ctx, key_old, p4, t1);
+        solves.next_state();
+        solves.store_point_chart(&ctx, key_cur, p3.clone(), t2);
+        solves.store_point_chart(&ctx, key_cur, p3, t3);
+        let entries = read_lock(&solves.shared.point_charts);
+        assert!(entries.entries.contains_key(&key_old));
+        assert!(entries.entries.contains_key(&key_cur));
+    }
+
+    // 2. store_point_chart: duplicate publication in full state must not latch exhausted.
+    {
+        let solves = ReplaySolves::default();
+        let p4 = point_chart_bytes_payload(4 * 1024 * 1024);
+        let p3 = point_chart_bytes_payload(3 * 1024 * 1024);
+        let ((), t1) = ctx.record_trace(|| {});
+        let ((), t2) = ctx.record_trace(|| {});
+        let ((), t3) = ctx.record_trace(|| {});
+        solves.store_point_chart(&ctx, key_word(1), p4, t1);
+        solves.store_point_chart(&ctx, key_word(2), p3.clone(), t2);
+        assert_eq!(lock(&solves.shared.point_chart_budget.held).exhausted, None);
+        solves.store_point_chart(&ctx, key_word(2), p3, t3);
+        assert_eq!(lock(&solves.shared.point_chart_budget.held).exhausted, None);
+    }
+
+    // 3. store_intersection_support_uv: duplicate publication must not evict or latch exhausted.
+    {
+        let solves = ReplaySolves::default();
+        let p512 = support_uv_bytes_payload(512 * 1024);
+        let p384 = support_uv_bytes_payload(384 * 1024);
+        let ((), t1) = ctx.record_trace(|| {});
+        let ((), t2) = ctx.record_trace(|| {});
+        let ((), t3) = ctx.record_trace(|| {});
+        solves.store_intersection_support_uv(&ctx, key_word(1), p512, t1);
+        solves.next_state();
+        solves.store_intersection_support_uv(&ctx, key_word(2), p384.clone(), t2);
+        solves.store_intersection_support_uv(&ctx, key_word(2), p384, t3);
+        assert!(read_lock(&solves.shared.intersection_support_uvs)
+            .entries
+            .contains_key(&key_word(1)));
+    }
+    {
+        let solves = ReplaySolves::default();
+        let p512 = support_uv_bytes_payload(512 * 1024);
+        let p384 = support_uv_bytes_payload(384 * 1024);
+        let ((), t1) = ctx.record_trace(|| {});
+        let ((), t2) = ctx.record_trace(|| {});
+        let ((), t3) = ctx.record_trace(|| {});
+        solves.store_intersection_support_uv(&ctx, key_word(1), p512, t1);
+        solves.store_intersection_support_uv(&ctx, key_word(2), p384.clone(), t2);
+        solves.store_intersection_support_uv(&ctx, key_word(2), p384, t3);
+        assert_eq!(
+            lock(&solves.shared.intersection_support_uv_budget.held).exhausted,
+            None
+        );
+    }
+}
+
+#[test]
+fn try_warm_chart_arc_shared_skips_in_flight_warms_cold_and_propagates_refusal() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::Barrier;
+
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let solves = ReplaySolves::default();
+    let key_of = |tag: u64| {
+        let mut key = CompactInputKey::default();
+        key.add([tag].into_iter()).unwrap();
+        key
+    };
+    let in_flight_key = key_of(1);
+    let cold_key = key_of(2);
+    let refused_key = key_of(3);
+
+    // 1. An in-flight key is skipped without blocking.
+    let started = Barrier::new(2);
+    let release = Barrier::new(2);
+    let warm_ran = AtomicBool::new(false);
+    let worker_ran = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        let solves_ref = &solves;
+        let in_flight_ref = &in_flight_key;
+        let started_ref = &started;
+        let release_ref = &release;
+        let worker_ran_ref = &worker_ran;
+        let handle = scope.spawn(move || {
+            let arena = DecodeArena::new();
+            let policy = DecodePolicy::service();
+            let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+            solves_ref.chart_arc_shared(&ctx, Some(*in_flight_ref), || {
+                worker_ran_ref.fetch_add(1, Ordering::Relaxed);
+                started_ref.wait();
+                release_ref.wait();
+                Ok(None)
+            })
+        });
+        started.wait();
+        let warmed = solves
+            .try_warm_chart_arc_shared(&ctx, &in_flight_key, || {
+                warm_ran.store(true, Ordering::Relaxed);
+                Ok(None)
+            })
+            .expect("skipping in-flight must not fail");
+        assert!(!warmed);
+        assert!(!warm_ran.load(Ordering::Relaxed));
+        release.wait();
+        assert!(handle.join().unwrap().unwrap().is_none());
+    });
+    assert_eq!(worker_ran.load(Ordering::Relaxed), 1);
+
+    // 2. A cold key is warmed once, then skipped on repeat warm and hit with 0 runs.
+    let calls = AtomicUsize::new(0);
+    assert!(solves
+        .try_warm_chart_arc_shared(&ctx, &cold_key, || {
+            calls.fetch_add(1, Ordering::Relaxed);
+            Ok(None)
+        })
+        .unwrap());
+    assert!(!solves
+        .try_warm_chart_arc_shared(&ctx, &cold_key, || {
+            calls.fetch_add(1, Ordering::Relaxed);
+            Ok(None)
+        })
+        .unwrap());
+    assert!(solves
+        .chart_arc_shared(&ctx, Some(cold_key), || {
+            calls.fetch_add(1, Ordering::Relaxed);
+            Ok(None)
+        })
+        .unwrap()
+        .is_none());
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+
+    // 3. A resource refusal propagates and is not cached.
+    let tight_arena = DecodeArena::new();
+    let mut tight_policy = DecodePolicy::service();
+    tight_policy.limits = ResourceLimits {
+        max_entities: 1,
+        ..tight_policy.limits
+    };
+    let (tight_ctx, _) = DecodeContext::from_root_bytes(&[], &tight_arena, &tight_policy).unwrap();
+    let err = solves
+        .try_warm_chart_arc_shared(&tight_ctx, &refused_key, || {
+            tight_ctx.charge_entities(2, "warm refusal")?;
+            Ok(None)
+        })
+        .expect_err("refusal must propagate");
+    assert!(matches!(err, CodecError::ResourceLimit(_)));
+    let mut stored_key = refused_key;
+    stored_key.add([1].into_iter()).unwrap();
+    assert!(!read_lock(&solves.shared.charts)
+        .entries
+        .contains_key(&stored_key));
 }

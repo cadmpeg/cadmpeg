@@ -257,6 +257,7 @@ fn null_keys_beside_a_base_feature(binding: Option<(u64, bool)>) -> Vec<bool> {
     design.ir.design.features[0].definition.operation = FeatureOperation::Native {
         kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), "Base Feature").expect("a codec name"),
         marker: None,
+        geometry: None,
         native_options: BTreeMap::from([(
             cadmpeg_ir::codec_name!("f3d:body_entity_suffixes"),
             NativeOption::List(vec![suffix]),
@@ -569,6 +570,7 @@ fn consumed_pair_with(
     let mut head_consumed = BTreeMap::new();
     crate::test_support::with_decode_context(|ctx| {
         let reader = Reader {
+            pose_gap: &mut None,
             workers: 1,
             projected_ends: 0,
             ctx,
@@ -586,6 +588,7 @@ fn consumed_pair_with(
             digests: crate::design_v11::states::DigestCache::default(),
             losses: &mut losses,
             head_consumed: &mut head_consumed,
+            head_working: &mut BTreeSet::new(),
             inferred: &mut BTreeSet::new(),
         };
         reader
@@ -660,6 +663,7 @@ fn with_reader<T>(
         cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
     );
     read(&Reader {
+        pose_gap: &mut None,
         workers,
         projected_ends: 0,
         ctx,
@@ -677,6 +681,7 @@ fn with_reader<T>(
         digests: crate::design_v11::states::DigestCache::default(),
         losses,
         head_consumed: &mut BTreeMap::new(),
+        head_working: &mut BTreeSet::new(),
         inferred: &mut BTreeSet::new(),
     })
 }
@@ -911,7 +916,7 @@ fn parallel_walks_retry_the_same_history_at_the_entity_limit() {
 }
 
 #[test]
-fn parallel_walks_match_serial_when_reach_shrinks_mid_wave() {
+fn parallel_walks_keep_readable_histories_when_a_head_is_unreadable() {
     let bytes = crate::test_support::history_stream::DesignScale {
         states: 4,
         bodies: 4,
@@ -927,8 +932,185 @@ fn parallel_walks_match_serial_when_reach_shrinks_mid_wave() {
     let serial = run(1);
     assert!(serial[0].is_ok());
     assert!(serial[1].is_err());
+    // An unreadable head on history 1 is a history-local failure, not a
+    // scope-wide carry stop, so unrelated histories 2..12 are still read.
+    assert!(serial[2..].iter().all(Result::is_ok));
     for workers in [2, 4, 8] {
         assert_eq!(run(workers), serial);
+    }
+}
+
+#[test]
+fn parallel_walks_match_serial_when_carry_stop_shrinks_reach_mid_wave() {
+    // `states: 3` puts `state = 2` (`2 % TOOL_BODY_PERIOD == 2`) at the head,
+    // so step 0 (4 -> 3) restores the deleted tool body and its `xplan` surface.
+    let plain_bytes = crate::test_support::history_stream::DesignScale {
+        states: 3,
+        bodies: 3,
+        faces_per_body: 1,
+        updates_per_state: 1,
+    }
+    .history_smbh();
+    let mut unknown_bytes = plain_bytes.clone();
+    let mut replaced = 0_usize;
+    for i in 0..unknown_bytes.len().saturating_sub(5) {
+        if &unknown_bytes[i..i + 5] == b"plane" {
+            unknown_bytes[i..i + 5].copy_from_slice(b"xplan");
+            replaced += 1;
+        }
+    }
+    assert!(replaced > 0, "expected plane surfaces in history fixture");
+
+    let run_with_design = |design: &Design, sources: &[&[u8]], workers: usize| {
+        let count = sources.len();
+        let current = design
+            .ir
+            .resolved_current_state(&design.scope.definition, &design.scope.at)
+            .unwrap();
+        let histories = sources
+            .iter()
+            .map(|bytes| History {
+                blob: HistoryBlob {
+                    stream: "BREP.x",
+                    width: RefWidth::Eight,
+                    namespace: None,
+                    history_boundary: 0,
+                    source: BlobSource::Bytes(bytes),
+                },
+                name: "BREP.x",
+                space: "f3d:brep:".to_owned(),
+                states: BTreeMap::new(),
+            })
+            .collect::<Vec<_>>();
+        let held = vec![BTreeSet::new(); count];
+        let consumed = (0..count).map(|_| Consumed::default()).collect::<Vec<_>>();
+        let heads = vec![Some(4); count];
+        let wants = [
+            vec![Some(want(3, &[])); count],
+            vec![Some(want(2, &[])); count],
+        ];
+        let planned_wants = PlannedWants {
+            timelines: (0..count)
+                .map(|i| {
+                    ConsumedTimeline::try_new(u32::try_from(i).unwrap(), &BTreeMap::new()).unwrap()
+                })
+                .collect(),
+            rows: wants
+                .iter()
+                .map(|row| {
+                    row.iter()
+                        .map(|want| want.as_ref().map(|w| RankedWant::empty(w.state)))
+                        .collect()
+                })
+                .collect(),
+        };
+        let current_view = ScopeCurrentView::from_resolved(&current);
+        let fidelity = no_fidelity();
+        let shared_ids = crate::design_v11::states::SharedDocumentIds::new(
+            cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
+        );
+        crate::test_support::with_decode_policy(&DecodePolicy::desktop(), |ctx| {
+            let mut losses = Vec::new();
+            let reader = Reader {
+                pose_gap: &mut None,
+                workers,
+                projected_ends: 0,
+                ctx,
+                ir: &design.ir,
+                fidelity: &fidelity,
+                scope: &design.scope,
+                tails: &Tails::new(),
+                owned: &crate::design_v11::states::owned::Items::default(),
+                unread: &mut BTreeMap::new(),
+                pairs: &std::collections::HashMap::new(),
+                bindings: &[],
+                body_states: &BTreeSet::new(),
+                evidence: crate::design_v11::states::unchanged::Evidence::default(),
+                shared_ids: &shared_ids,
+                digests: crate::design_v11::states::DigestCache::default(),
+                losses: &mut losses,
+                head_consumed: &mut BTreeMap::new(),
+                head_working: &mut BTreeSet::new(),
+                inferred: &mut BTreeSet::new(),
+            };
+            reader
+                .reads(
+                    &histories,
+                    &held,
+                    &heads,
+                    &consumed,
+                    &planned_wants,
+                    &current_view,
+                )
+                .unwrap()
+        })
+    };
+
+    // Probe one walk of `unknown_bytes` to collect unknown record ids from step 0.
+    let mut design = design(&["a", "b"], "b", Vec::new());
+    let probe = run_with_design(&design, &[&unknown_bytes], 1);
+    let probe_walk = probe[0].as_ref().expect("probe walk succeeds");
+    let mut conflicts = Vec::new();
+    if let Some(crate::design_v11::states::steps::Change::Stepped(_, target)) =
+        probe_walk.steps.changes.first()
+    {
+        if let Some(source) = &target.source {
+            for unknown in &source.unknowns {
+                conflicts.push(UnknownRecord::retained(
+                    unknown.id().clone(),
+                    0,
+                    vec![0xFF, 0xEE, 0xDD],
+                    Vec::new(),
+                ));
+            }
+        }
+    }
+    assert!(
+        !conflicts.is_empty(),
+        "expected unknown records from xplan surfaces at step 0"
+    );
+    // Attach ids into `design.ir.native` via a throwaway `SourceFidelity` so
+    // `native(id)` is true while `Reader.fidelity` has no retained bytes for them.
+    let mut throwaway = no_fidelity();
+    crate::test_support::with_decode_context(|ctx| {
+        throwaway
+            .attach_native_unknown_records(&mut design.ir, "f3d", conflicts, ctx)
+            .expect("attach native unknown ids");
+    });
+
+    let mut sources: Vec<&[u8]> = vec![&plain_bytes; 12];
+    sources[1] = &unknown_bytes;
+    let summarize = |workers| {
+        run_with_design(&design, &sources, workers)
+            .into_iter()
+            .map(|walk| {
+                walk.map(|w| {
+                    (
+                        w.read.head,
+                        w.steps.changes.len(),
+                        w.steps.stops_at,
+                        w.steps.stops_chain,
+                    )
+                })
+            })
+            .collect::<Vec<_>>()
+    };
+    let serial = summarize(1);
+    assert_eq!(serial[0], Ok((4, 2, None, false)));
+    assert!(
+        matches!(serial[1], Ok((4, 1, Some(0), true))),
+        "history 1 must trigger CarryStop at item 0, got {:?}",
+        serial[1]
+    );
+    assert!(
+        serial[2..]
+            .iter()
+            .all(|entry| matches!(entry, Ok((4, 1, None, false)))),
+        "CarryStop must shrink Reach so histories 2..12 truncate at item 0, got {:?}",
+        &serial[2..]
+    );
+    for workers in [2, 4, 8] {
+        assert_eq!(summarize(workers), serial, "workers={workers}");
     }
 }
 

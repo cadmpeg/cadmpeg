@@ -1,8 +1,7 @@
 //! Behavioral tests for the standard spine parsers.
 
 use crate::families::standard::fbb::{
-    parse_edge_tables, parse_trim_chain, parse_vertex_table, rows_cover_trims,
-    selected_standard_run, EdgeTables,
+    parse_edge_tables, parse_trim_chain, rows_cover_trims, selected_standard_run, EdgeTables,
 };
 use crate::trim_packet::TrimRecord;
 use crate::trim_packet::{chain_budget, trim_record};
@@ -23,7 +22,7 @@ impl Spine {
         crate::test_support::with_service_context(|ctx| {
             let run = selected_standard_run(ctx, bytes).expect("bounded run selection")?;
             let tables = parse_edge_tables(bytes, run.after_faces())?;
-            let vertices = parse_vertex_table(bytes, tables.vertex_table)?.len();
+            let vertices = tables.vertices(bytes)?.len();
             let trims = parse_trim_chain(
                 bytes,
                 run.face_start(),

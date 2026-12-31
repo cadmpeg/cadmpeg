@@ -10,10 +10,11 @@
 
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::selection::{Picks, SetSelection};
-use cadmpeg_ir::geometry::{parallel, SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::parallel;
 
 use super::super::names::class;
 use super::Reader;
@@ -58,24 +59,31 @@ pub(super) fn solid(
     let NativeNameValue::Integers(list) = &pick.native.as_ref()?.value else {
         return None;
     };
-    let heights = |of: &dyn Fn(&[u32]) -> bool| {
-        let identities = reader.context.names.identities().iter();
-        let faces = identities.filter(|identity| of(&identity.values));
-        faces
-            .map(|identity| height(reader, &identity.target, travel))
-            .collect::<Vec<_>>()
-    };
-    let target = heights(&|values| {
-        values
-            .iter()
-            .copied()
-            .map(i64::from)
-            .eq(list.iter().copied())
-    });
-    let caps = heights(&|values| {
-        matches!(values, [class::END_FACE | class::END_FACE_3INT, producer, _, _, end, ..]
-            if *producer == source && *end == END_CAP)
-    });
+    let target = reader
+        .context
+        .names
+        .identities()
+        .iter()
+        .filter(|identity| {
+            identity
+                .values
+                .iter()
+                .copied()
+                .map(i64::from)
+                .eq(list.iter().copied())
+        })
+        .map(|identity| height(reader, &identity.target, travel))
+        .collect::<Vec<_>>();
+    let caps = reader
+        .context
+        .identities_of_producer(source)
+        .iter()
+        .filter(|identity| {
+            matches!(identity.values[..], [class::END_FACE | class::END_FACE_3INT, _, _, _, end, ..]
+                if end == END_CAP)
+        })
+        .map(|identity| height(reader, &identity.target, travel))
+        .collect::<Vec<_>>();
     let beyond = apart(one_height(&target)?, one_height(&caps)?, distance)?;
     Some(Offset {
         beyond,

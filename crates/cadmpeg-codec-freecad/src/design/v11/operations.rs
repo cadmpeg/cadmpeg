@@ -25,6 +25,7 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::construction::{
     kinds, AxisValue, Construction, ConstructionInput, FrameValue, InputReference, InputRole,
     PlaneValue, PostStep, Relation, Subject,
@@ -34,8 +35,8 @@ use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::names::{NameKind, NativeName, NativeNameValue};
-use cadmpeg_ir::design::ops::shared::{Limit, Span};
+use cadmpeg_ir::design::names::NameKind;
+use cadmpeg_ir::design::ops::shared::{Limit, LinearLayout, LinearRun, Span};
 use cadmpeg_ir::design::ops::sketch::{Sketch, SketchPlane};
 use cadmpeg_ir::design::ops::swept::{
     Extrude, ExtrudeDirection, ExtrudeDraft, ExtrudeOrigin, HelixTaper, HoleDraft, Revolve,
@@ -52,13 +53,12 @@ use cadmpeg_ir::design::selection::{
     Anchor, DatumPart, MemberOrder, Members, NativeOwner, OrderedSelection, PickTarget, Picked,
     Picks, PrincipalEntity, RuleTerm, Selection, SelectionRule,
 };
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::reference::ReferenceRule;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::reference::ReferenceRule;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
 
 use super::bindings;
 use super::sketches::{
@@ -133,13 +133,56 @@ fn unread<O: MemberOrder>(native: Option<&str>, anchor: &Anchor) -> Selection<O>
 
 fn name_pick(object: &str, part: Option<&str>) -> Option<Picked> {
     let name = part.map_or_else(|| object.to_owned(), |part| format!("{object}.{part}"));
-    Some(pick(
-        PickTarget::Native { within: None },
-        Some(NativeName {
-            codec: cadmpeg_ir::codec_id!("fcstd"),
-            value: NativeNameValue::Text(NonBlankString::new(name)?),
+    crate::facts::native_pick(None, &name)
+}
+
+fn geometry_limit<Q>(
+    selection: &ReadSelection,
+    offset: Option<Length>,
+    offset_name: &str,
+    stating: &Stating<'_>,
+    on_plane: impl FnOnce(Construction<kinds::Plane>, Length, &str) -> Construction<kinds::Plane>,
+) -> Limit<Q> {
+    let offset = offset.filter(|value| value.get() != 0.0);
+    match stating.end_plane(selection) {
+        Some(plane) => Limit::ToPlane(match offset {
+            Some(value) => on_plane(plane, value, offset_name),
+            None => plane,
         }),
-    ))
+        None => Limit::ToGeometry {
+            target: stating.ordered_selection(selection),
+            offset: offset.map(|value| {
+                LimitOffset::Translated(stating.dimension(offset_name, value, value.get()))
+            }),
+            extend: None,
+            far: None,
+        },
+    }
+}
+
+/// The span of a feature that runs to both sides of its sketch, where the limit
+/// is an amount or the whole part.
+fn extent_span<S, Q: Clone>(
+    extent: &crate::design::operand::ReadExtent<S>,
+    mut limit: impl FnMut(&S, bool, &mut Vec<&'static str>) -> Limit<Q>,
+    dropped: &mut Vec<&'static str>,
+) -> Option<Span<Q>> {
+    use crate::design::operand::ReadExtent;
+    match extent {
+        ReadExtent::OneSided(side) => Some(Span::one_side(limit(side, false, dropped))),
+        ReadExtent::TwoSided { first, second } => Some(Span::between(
+            limit(second, true, dropped),
+            limit(first, false, dropped),
+        )),
+        ReadExtent::Symmetric(side) => match limit(side, false, dropped) {
+            Limit::Amount(amount) => Some(Span::symmetric(amount, SymmetricMeasure::Total)),
+            Limit::ThroughAll => Some(Span::each_side(Limit::ThroughAll)),
+            _ => {
+                dropped.push("mirrored termination");
+                None
+            }
+        },
+    }
 }
 
 fn picked(
@@ -183,6 +226,17 @@ pub(super) fn index<'a>(
     }
     result
 }
+/// One or two linear runs. A second run repeats the first run (`seed_only`
+/// false), which is how both `PartDesign` patterns and Draft arrays state it.
+pub(super) fn linear_layout(first: LinearRun, second: Option<LinearRun>) -> LinearLayout {
+    let seed_only = second.as_ref().map(|_| Dimension::Literal(false));
+    LinearLayout {
+        second,
+        seed_only,
+        ..LinearLayout::new(first)
+    }
+}
+
 pub(super) fn dimension<T>(
     feature: &FeatureId,
     parameters: &Parameters<'_>,
@@ -211,15 +265,16 @@ fn flag(
     name: &str,
     value: bool,
 ) -> Dimension<bool> {
-    parameters
+    let candidates = parameters
         .get(&(feature, name))
         .into_iter()
         .flatten()
         .copied()
-        .find(|p| matches!(p.value, Some(ParameterValue::Boolean(v)) if v == value))
-        .map_or(Dimension::Literal(value), |p| {
-            Dimension::Parameter(p.id.clone())
-        })
+        .filter_map(|p| match p.value {
+            Some(ParameterValue::Boolean(v)) => Some((&p.id, v)),
+            _ => None,
+        });
+    super::sketches::bind_flag(candidates, value)
 }
 
 pub(super) struct Context<'a> {
@@ -274,10 +329,16 @@ pub(super) fn project<'a>(
         | ReadOperation::Spreadsheet
         | ReadOperation::Body(_)
         | ReadOperation::Stored => return None,
-        ReadOperation::FeatureBase(source) => copy::base(source, stating, losses),
+        ReadOperation::FeatureBase(source) => {
+            copy::extract(Some(source), "BaseFeature", None, stating, losses)
+        }
         ReadOperation::Import(read) => copy::import(read, feature),
-        ReadOperation::Refine(source) => copy::refine(source, stating, losses),
-        ReadOperation::Reverse(source) => copy::reverse(source, stating, losses),
+        ReadOperation::Refine(source) => {
+            copy::extract(copy::whole(source), "Source", None, stating, losses)
+        }
+        ReadOperation::Reverse(source) => {
+            copy::extract(copy::whole(source), "Source", Some(true), stating, losses)
+        }
         ReadOperation::Binder(read) => copy::binder(read, feature, stating, losses),
         ReadOperation::Clone(read) => {
             copy::clone(read.copy.as_ref().ok()?, feature, stating, losses)
@@ -767,11 +828,10 @@ impl Stating<'_> {
             },
         ) = (sketch, &link.line)
         {
-            let native = NativeName {
-                codec: cadmpeg_ir::codec_id!("fcstd"),
-                value: NativeNameValue::Text(NonBlankString::new(name.to_owned())?),
-            };
-            return Some(pick(PickTarget::SketchEntity(entity.clone()), Some(native)));
+            return Some(pick(
+                PickTarget::SketchEntity(entity.clone()),
+                crate::facts::native_name(name),
+            ));
         }
         let frame = match target {
             ReadTarget::Datum(feature) if self.context.is_frame(feature) => Some(feature),
@@ -914,4 +974,189 @@ pub(super) fn plane(origin: FinitePoint3, normal: UnitVector3) -> PlaneValue {
 
 fn axis_frame(origin: FinitePoint3, axis: UnitVector3) -> Option<FrameValue> {
     FrameValue::from_axes(origin, axis, ReferenceRule::FREECAD_AXIS.direction(axis))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use cadmpeg_core::text::NonBlankString;
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+    use cadmpeg_ir::design::ops::shared::{PatternLayout, Spacing};
+    use cadmpeg_ir::design::parameter::{
+        DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
+    };
+    use cadmpeg_ir::design::selection::Anchor;
+    use cadmpeg_ir::ids::ProductDefinitionId;
+    use cadmpeg_ir::scalar::{FinitePoint3, FiniteReal, UnitVector3};
+
+    use crate::design::pattern::{
+        ReadLayout, ReadLinear, ReadPattern, ReadPolar, ReadReference, ReadSeeds, ReadSpacing,
+    };
+
+    use super::super::sketches::{Scope, StoredSketches, Targets};
+    use super::super::text_outlines::TextOutlines;
+    use super::super::Source;
+    use super::{pattern, Context, Parameters, Stating};
+
+    fn parameter(name: &str, number: f64, feature: &FeatureId) -> DesignParameter {
+        let scope = ProductDefinitionId::mint("fcstd:model:product_definition#doc").unwrap();
+        let id = ParameterId::mint(format!(
+            "fcstd:design:parameter#{name}{}",
+            number.to_string().replace('.', "p")
+        ))
+        .unwrap();
+        DesignParameter {
+            name: NonBlankString::new(name.to_owned()),
+            owner: Some(ParameterOwner::Feature(feature.clone())),
+            value: FiniteReal::new(number).map(ParameterValue::Number),
+            ..DesignParameter::new(id, scope, ParameterDefinition::Unset)
+        }
+    }
+
+    fn project(
+        feature: &FeatureId,
+        parameters: &Parameters<'_>,
+        layout: ReadLayout,
+    ) -> Option<FeatureOperation> {
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let source = Source::of(&[], &[], crate::persistence::Vocabulary::Objects);
+        let stored = StoredSketches::default();
+        let grouped = BTreeSet::new();
+        let scope = Scope {
+            ctx: &ctx,
+            parameters: HashMap::new(),
+            by_object: HashMap::new(),
+            stored: &stored,
+            source: &source,
+            objects: &[],
+            bodies: HashMap::new(),
+            grouped: &grouped,
+            containers: &[],
+            attached_geometry: None,
+        };
+        let targets = Targets::default();
+        let texts = TextOutlines::default();
+        let geometry = cadmpeg_ir::brep::Topology::default();
+        let features = BTreeMap::new();
+        let stated = BTreeSet::new();
+        let current = BTreeSet::new();
+        let unproduced = BTreeSet::new();
+        let bodies = BTreeMap::new();
+        let context = Context {
+            parameters,
+            sketches: BTreeMap::new(),
+            source: &source,
+            features: &features,
+            stated_features: &stated,
+            current_features: &current,
+            unproduced_features: &unproduced,
+            bodies: &bodies,
+            scope: &scope,
+            targets: &targets,
+            texts: &texts,
+            geometry: &geometry,
+            occurrences: &[],
+            definitions: &[],
+        };
+        let stating = Stating {
+            feature,
+            object: "Pattern",
+            anchor: Anchor::Current,
+            context: &context,
+            named_only: Cell::new(false),
+            unread_line: Cell::new(false),
+        };
+        let read = ReadPattern {
+            seeds: ReadSeeds::WholeShape {
+                base: None,
+                originals: Vec::new(),
+                join: false,
+            },
+            layout,
+            mode_is_read: true,
+        };
+        pattern::state(&read, &stating, &mut Vec::new()).map(|(operation, _)| operation)
+    }
+
+    fn literal_span<Q>(spacing: &Spacing<Q>) -> bool {
+        matches!(
+            spacing,
+            Spacing::Span {
+                span: Some(Dimension::Literal(_)),
+                ..
+            }
+        )
+    }
+
+    #[test]
+    fn polar_angle_does_not_bind_a_degree_number() {
+        let feature = FeatureId::mint("fcstd:design:feature#Polar").unwrap();
+        let angle = parameter("Angle", 90.0, &feature);
+        let mut parameters = Parameters::new();
+        parameters.insert((&feature, "Angle"), vec![&angle]);
+        let operation = project(
+            &feature,
+            &parameters,
+            ReadLayout::Single(crate::design::pattern::ReadStage::Polar(ReadPolar {
+                origin: FinitePoint3::ZERO,
+                direction: UnitVector3::Z_AXIS,
+                reference: ReadReference::Vector,
+                reversed: false,
+                count: 4,
+                count_name: Some("Occurrences"),
+                spacing: FiniteReal::new(90.0).map(ReadSpacing::Extent),
+            })),
+        )
+        .expect("polar pattern");
+        let FeatureOperation::Pattern(pattern) = &operation else {
+            panic!("pattern operation");
+        };
+        let PatternLayout::Circular(layout) = &pattern.layout else {
+            panic!("circular layout");
+        };
+        assert!(
+            literal_span(&layout.angular.spacing),
+            "Angle 90 does not equal the radian spacing, so the spacing stays a literal"
+        );
+    }
+
+    #[test]
+    fn linear_length_does_not_bind_an_earlier_mismatched_length() {
+        let feature = FeatureId::mint("fcstd:design:feature#Linear").unwrap();
+        let short = parameter("Length", 5.0, &feature);
+        let long = parameter("Length", 20.0, &feature);
+        let mut parameters = Parameters::new();
+        parameters.insert((&feature, "Length"), vec![&short, &long]);
+        let operation = project(
+            &feature,
+            &parameters,
+            ReadLayout::Single(crate::design::pattern::ReadStage::Linear(ReadLinear {
+                direction: Some(UnitVector3::X_AXIS),
+                reference: ReadReference::Vector,
+                reversed: false,
+                count: 3,
+                count_name: Some("Occurrences"),
+                offset_name: Some("Length"),
+                spacing: FiniteReal::new(20.0).map(ReadSpacing::Extent),
+            })),
+        )
+        .expect("linear pattern");
+        let FeatureOperation::Pattern(pattern) = &operation else {
+            panic!("pattern operation");
+        };
+        let PatternLayout::Linear(layout) = &pattern.layout else {
+            panic!("linear layout");
+        };
+        assert!(
+            literal_span(&layout.first.run.spacing),
+            "the first Length is 5 and the spacing is 20, so the spacing stays a literal"
+        );
+    }
 }

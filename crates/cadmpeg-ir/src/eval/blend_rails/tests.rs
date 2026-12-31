@@ -6,16 +6,18 @@ use std::collections::HashSet;
 use std::f64::consts::{FRAC_PI_2, PI};
 
 use super::{BlendEdge, BlendRails, Proof, Unproven};
+use crate::brep::Topology;
 use crate::design::ops::shared::Interpolation;
-use crate::document::Topology;
 use crate::geometry::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, PlaneSurface, SphereSurface, TorusSurface,
 };
 use crate::geometry::nurbs::NurbsCurve;
 use crate::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use crate::ids::FaceId;
-use crate::math::{interpolate, Point3, Vector3};
-use crate::topology::{EdgeCarrier, ParameterInterval};
+use crate::math::{Point3, Vector3};
+use crate::scalar::interpolate;
+use crate::scalar::ParameterInterval;
+use crate::topology::EdgeCarrier;
 
 pub(super) const RESOLUTION: f64 = 1.0e-5;
 pub(super) const LENGTH: f64 = 10.0;

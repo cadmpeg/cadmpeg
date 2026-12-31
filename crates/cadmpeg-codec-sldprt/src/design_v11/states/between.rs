@@ -4,7 +4,10 @@
 //! Feature records name persistent PMARK IDs. The linked main line supplies
 //! their regeneration order and the deltas to replay from the partition.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 mod caps;
+pub(in crate::design_v11) use caps::edge_samples;
 mod hole_start;
 mod join;
 mod radius_law;
@@ -25,6 +28,7 @@ use cadmpeg_core::decode::{
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::{AnnotationBuilder, Annotations, FieldName};
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::configuration::DesignConfiguration;
 use cadmpeg_ir::design::evaluation::{
     BaseChain, Evaluation, EvaluationStatus, HeldChain, HeldState, StateBase,
@@ -36,7 +40,7 @@ use cadmpeg_ir::design::names::{NameEntry, NativeName, NativeNameValue, TopoName
 use cadmpeg_ir::design::ops::sketch::{Planar, Sketch, SketchEntity};
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, FaceId, Identity, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_parasolid::deltas::replay::{
@@ -264,6 +268,21 @@ fn stored_inputs<'a>(
     stored.into_iter()
 }
 
+/// Those of `features` whose input state is in none of `evaluations`, so that no face stands in it.
+pub(in crate::design_v11) fn unstored_inputs<'a>(
+    timeline: &ContainerId,
+    features: &'a [Feature],
+    evaluations: impl Iterator<Item = &'a Evaluation>,
+) -> impl Iterator<Item = &'a FeatureId> {
+    let states = evaluations.map(|evaluation| &evaluation.of).collect();
+    let held = features.iter();
+    let held = held.map(|feature| (&feature.id, feature.is_stateless()));
+    let stored = stored_inputs(timeline, &held.collect::<Vec<_>>(), &states);
+    let stored = stored.collect::<HashSet<_>>();
+    let ids = features.iter().map(|feature| &feature.id);
+    ids.filter(move |id| !stored.contains(id))
+}
+
 pub(in crate::design_v11) fn current_faces<'a>(
     identities: &'a [NativeIdentity<FaceId>],
     makers: &'a HashMap<&'a FaceId, usize>,
@@ -337,7 +356,7 @@ pub(in crate::design_v11) fn blend_edge_geometry_losses(
         if missing == 0 {
             continue;
         }
-        total_edges += missing;
+        total_edges = total_edges.checked_add(missing)?;
         let mut reasons = Vec::new();
         for &reason in by_feature.get(&feature.id).copied().unwrap_or(&[]) {
             if !reasons.contains(&reason) {
@@ -603,12 +622,18 @@ pub(in crate::design_v11) fn states(
         inputs.extend(stored_inputs(scope.timeline, &features, &states).cloned());
     }
     between.settle(scope.active, latest.evaluations, &inputs);
-    between.records += between
+    let added = between
         .evaluations
         .iter()
         .filter_map(|evaluation| evaluation.content.as_ref())
-        .map(|content| content.delta.names.len())
-        .sum::<usize>();
+        .try_fold(0_usize, |acc, content| {
+            acc.checked_add(content.delta.names.len())
+        })
+        .ok_or_else(|| CodecError::malformed("state record count overflow"))?;
+    between.records = between
+        .records
+        .checked_add(added)
+        .ok_or_else(|| CodecError::malformed("state record count overflow"))?;
     Ok(between)
 }
 
@@ -880,14 +905,7 @@ impl Reader<'_, '_> {
                 prefix,
             )
         };
-        self.replay_written(
-            end,
-            &line,
-            (&primary, partition.payload.len()),
-            &mut joined,
-            read,
-            output,
-        )?;
+        self.replay_written(end, &line, &primary, &mut joined, read, output)?;
         Ok(joined.unread)
     }
 
@@ -904,36 +922,18 @@ impl Reader<'_, '_> {
         self.replay_written(
             end,
             line,
-            (primary, 0),
+            primary,
             joined,
             |ctx, written, mark, prefix| Ok(read(ctx, written.records()?, mark, prefix)),
             output,
         )
     }
 
-    fn state_concurrency(&self, primary_bytes: usize) -> (usize, usize, usize) {
-        if self.workers <= 1 {
-            return (self.workers, 1, 1);
-        }
-        if primary_bytes > HEAVY_PRIMARY_PARTITION_BYTES {
-            let workers = self.workers.min(HEAVY_STATE_WORKERS);
-            let capacity = (workers + LOOKAHEAD_STATES)
-                .min(HEAVY_PENDING_STATES)
-                .min(MAX_PENDING_STATES);
-            (workers, capacity, HEAVY_DONE_STATES_CAP)
-        } else {
-            let capacity = (self.workers + LOOKAHEAD_STATES)
-                .min(MEDIUM_PENDING_STATES)
-                .min(MAX_PENDING_STATES);
-            (self.workers, capacity, MEDIUM_DONE_STATES_CAP)
-        }
-    }
-
     fn replay_written(
         &self,
         end: &End<'_>,
         line: &MainLine<'_>,
-        (primary, primary_bytes): (&PrimaryRecords<'_>, usize),
+        primary: &PrimaryRecords<'_>,
         joined: &mut Joined,
         read: impl Fn(&DecodeContext<'_>, Written, u32, &Prefix) -> Result<ReadResult, TransmitError>
             + Sync,
@@ -950,7 +950,17 @@ impl Reader<'_, '_> {
             }
         };
         let initial_empty = scout.state().is_empty();
-        let (workers, capacity, done_cap) = self.state_concurrency(primary_bytes);
+        let (workers, capacity, done_cap) = if self.workers <= 1 {
+            (self.workers, 1, 1)
+        } else {
+            (
+                self.workers,
+                self.workers
+                    .checked_add(LOOKAHEAD_STATES)
+                    .map_or(MAX_PENDING_STATES, |n| n.min(MAX_PENDING_STATES)),
+                64,
+            )
+        };
         if joined.states.len() <= 1 || workers <= 1 {
             return self.replay_from(
                 (end, line, primary),
@@ -1197,8 +1207,13 @@ impl Reader<'_, '_> {
                 .annotations
                 .append(annotations.in_delta(&id, |record| held.contains(record)))
                 .map_err(CodecError::from)?;
+            let records_len = topology_len(&content.delta.records)
+                .ok_or_else(|| CodecError::malformed("state record count overflow"))?;
+            let total_len = records_len
+                .checked_add(content.delta.removed.len())
+                .ok_or_else(|| CodecError::malformed("state record count overflow"))?;
             self.ctx.charge_entities(
-                u64_from_index(topology_len(&content.delta.records) + content.delta.removed.len()),
+                u64_from_index(total_len),
                 "admit SLDPRT stored state records",
             )?;
             output.between.evaluations.push(Evaluation {
@@ -1265,16 +1280,16 @@ impl Reader<'_, '_> {
         }
         let at = Evaluated::State(Position::After(Member::Feature(feature.clone())));
         found.corner_solids.extend(self.broken_corner(index, state));
+        let lookup = resolved::StateLookup::new(state, identities);
         for next in self.features.iter().skip(index).skip(1) {
             let corners = self
                 .corner_breaks
                 .get(&next.id)
                 .filter(|_| !next.is_stateless());
-            let resolution = resolved::resolve_operation(
+            let resolution = resolved::resolve_operation_in(
                 self.ctx,
                 corners.unwrap_or(&next.definition.operation),
-                state,
-                identities,
+                &lookup,
             )?;
             if corners.is_some() {
                 if let (Some((operation, derived)), false) =
@@ -1504,13 +1519,7 @@ const LOOKAHEAD_STATES: usize = 2;
 // resource-cap: MAX_STATE_WORKERS = N
 const MAX_STATE_WORKERS: usize = 12;
 // resource-cap: MAX_PENDING_STATES = N
-const MAX_PENDING_STATES: usize = 16;
-const HEAVY_PRIMARY_PARTITION_BYTES: usize = 2 * 1024 * 1024;
-const HEAVY_STATE_WORKERS: usize = 12;
-const HEAVY_PENDING_STATES: usize = 14;
-const MEDIUM_PENDING_STATES: usize = 14;
-const HEAVY_DONE_STATES_CAP: usize = 64;
-const MEDIUM_DONE_STATES_CAP: usize = 64;
+const MAX_PENDING_STATES: usize = 14;
 const DONE_RESULTS_BYTES_CAP: usize = 64 * 1024 * 1024;
 const PENDING_WRITTEN_BYTES_CAP: usize = 40 * 1024 * 1024;
 
@@ -1538,7 +1547,11 @@ impl Ahead<'_, '_, '_> {
             return Some((err_index, error));
         }
         let index = self.next;
-        self.next += 1;
+        let Some(next_idx) = self.next.checked_add(1) else {
+            self.scout = None;
+            return None;
+        };
+        self.next = next_idx;
         self.changed |= !delta.is_empty();
         let mark = delta.target().identifier();
         if !self.pending.remove(&mark) || !self.changed {
@@ -1611,8 +1624,12 @@ impl Ahead<'_, '_, '_> {
             shared.jobs.retain(|job| {
                 let keep = job.index >= index;
                 if !keep {
-                    dropped_bytes += job.written_bytes;
-                    dropped_jobs += 1;
+                    if let Some(next) = dropped_bytes.checked_add(job.written_bytes) {
+                        dropped_bytes = next;
+                    }
+                    if let Some(next) = dropped_jobs.checked_add(1) {
+                        dropped_jobs = next;
+                    }
                 }
                 keep
             });
@@ -1627,10 +1644,17 @@ impl Ahead<'_, '_, '_> {
                     .fetch_sub(dropped_jobs, Ordering::Relaxed);
             }
             let mut kept = shared.done.split_off(&index);
-            let mut dropped_done_bytes: usize = shared.done.values().map(|(_, bytes)| *bytes).sum();
+            let mut dropped_done_bytes = 0_usize;
+            for (_, bytes) in shared.done.values() {
+                if let Some(next) = dropped_done_bytes.checked_add(*bytes) {
+                    dropped_done_bytes = next;
+                }
+            }
             let ready = if self.issued.contains(&index) {
                 kept.remove(&index).map(|(outcome, bytes)| {
-                    dropped_done_bytes += bytes;
+                    if let Some(next) = dropped_done_bytes.checked_add(bytes) {
+                        dropped_done_bytes = next;
+                    }
                     outcome
                 })
             } else {
@@ -1708,14 +1732,16 @@ enum WaitStep {
     RunLocal,
 }
 
-fn outcome_approx_bytes(outcome: &Outcome) -> usize {
+fn outcome_approx_bytes(outcome: &Outcome) -> Option<usize> {
     let Some((Ok(Ok(read)), _)) = outcome else {
-        return 0;
+        return Some(0);
     };
-    topology_len(&read.held.records) * 256
-        + read.held.names.len() * 128
-        + read.annotations.provenance.len() * 128
-        + read.losses.len() * 128
+    let records = topology_len(&read.held.records)?;
+    records
+        .checked_mul(256)?
+        .checked_add(read.held.names.len().checked_mul(128)?)?
+        .checked_add(read.annotations.provenance.len().checked_mul(128)?)?
+        .checked_add(read.losses.len().checked_mul(128)?)
 }
 
 #[derive(Default)]
@@ -1781,7 +1807,10 @@ impl Queue {
             {
                 shared.pending_workers = shared.pending_workers.saturating_sub(1);
             }
-            shared.active_workers += 1;
+            let Some(next) = shared.active_workers.checked_add(1) else {
+                return;
+            };
+            shared.active_workers = next;
         }
         let _active = ActiveWorker(self);
         let _failing = Failing(self);
@@ -1821,7 +1850,7 @@ impl Queue {
                     .ok()
                     .map(|result| (result, local.take_trace()))
             };
-            let approx_bytes = outcome_approx_bytes(&outcome);
+            let approx_bytes = outcome_approx_bytes(&outcome).unwrap_or(DONE_RESULTS_BYTES_CAP);
             {
                 let mut shared = lock(&self.shared);
                 if approx_bytes > 0 {

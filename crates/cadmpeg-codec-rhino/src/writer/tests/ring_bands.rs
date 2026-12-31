@@ -10,13 +10,14 @@ use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::analytic::CylinderSurface;
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::procedural_curves::{
-    CompoundComponent, CompoundCurveConstruction, DirectedParameterRange, ProceduralCurveDefinition,
+    CompoundComponent, CompoundCurveConstruction, ProceduralCurveDefinition,
 };
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralCurve, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, LoopId, PcurveId, ProceduralCurveId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::topology::{Edge, FaceLoops, PcurveUse, Sense};
 use cadmpeg_ir::CadIr;
 
@@ -521,4 +522,85 @@ fn assert_band_along_is_not_a_ring(direction: Point2) {
 fn non_ring_trims_are_not_treated_as_torus_rings() {
     assert_band_along_is_not_a_ring(Point2::new(1.0, 0.01));
     assert_band_along_is_not_a_ring(Point2::new(0.5, 0.0));
+}
+
+#[test]
+fn cylinder_band_seam_uses_edge_tolerance_for_off_axis_circle() {
+    let cylinder = SolvedSurfaceGeometry::Cylinder(
+        CylinderSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            MAJOR,
+        )
+        .expect("a cylinder"),
+    );
+    let mut ir = band_between(
+        cylinder,
+        [0.0, MAJOR + 5.0e-5, 0.0],
+        [MINOR, MAJOR, 0.0],
+        false,
+    );
+    for edge in &mut ir.geometry.edges {
+        edge.tolerance = cadmpeg_ir::scalar::PositiveLength::new(1.0e-4);
+    }
+    let (_, losses) = written(&ir);
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.contains(&RhinoLossCode::WriterSeamEdgeAdded.kind().to_string())),
+        "expected cylinder band seam edge to be added using edge tolerance: {losses:#?}"
+    );
+}
+
+#[test]
+fn sphere_single_loop_cap_extends_domain_to_enclosed_pole() {
+    use crate::writer::convert::{ring_band::sphere_cap_hull, CoedgePcurve, PcurveForm};
+    use cadmpeg_ir::geometry::nurbs::homogeneous::HomogeneousSpline;
+    use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+    use cadmpeg_ir::geometry::periods::sphere_pole_cap;
+
+    let v = FRAC_PI_2 * 0.5;
+    let north = sphere_pole_cap([TAU, 0.0], [v, v], true, 1.0e-9 * TAU);
+    assert_eq!(north, Some([v, FRAC_PI_2]));
+    let south = sphere_pole_cap([-TAU, 0.0], [v, v], true, 1.0e-9 * TAU);
+    assert_eq!(south, Some([-FRAC_PI_2, v]));
+    let reversed = sphere_pole_cap([TAU, 0.0], [v, v], false, 1.0e-9 * TAU);
+    assert_eq!(reversed, Some([-FRAC_PI_2, v]));
+
+    let sphere = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
+        cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            10.0,
+        )
+        .expect("sphere"),
+    ));
+    let line = NurbsCurve::from_lanes(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![Point3::new(0.0, v, 0.0), Point3::new(TAU, v, 0.0)],
+        None,
+        false,
+    )
+    .expect("line");
+    let pcurves = vec![(
+        "c0".to_owned(),
+        Some(CoedgePcurve {
+            id: "p0".to_owned(),
+            form: PcurveForm::Stated(HomogeneousSpline::from(&line)),
+            directed: true,
+            fit_tolerance: None,
+        }),
+    )];
+    let hull = sphere_cap_hull(
+        &sphere,
+        Sense::Forward,
+        &pcurves,
+        std::slice::from_ref(&(0..1)),
+    )
+    .expect("cap hull");
+    assert_eq!(hull.0, [0.0, TAU]);
+    assert_eq!(hull.1, [v, FRAC_PI_2]);
 }

@@ -23,7 +23,7 @@ use std::io::{Seek, Write};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext};
 use cadmpeg_core::xml::{push_xml, XmlPlace};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::{edit_dropped, evaluation_stale, NativeDispositions};
+use cadmpeg_ir::codec::write::{ListedExportLoss, NativeDispositions};
 use cadmpeg_ir::native::NativeNamespace;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::EntityKind;
@@ -85,6 +85,30 @@ fn recover(error: CodecError) -> Result<(), CodecError> {
     }
 }
 
+fn read_arena_each<'a, T: DeserializeOwned>(
+    ctx: &DecodeContext<'_>,
+    namespace: &'a NativeNamespace,
+    arena: &str,
+) -> Result<Vec<(&'a str, Option<T>)>, CodecError> {
+    let ids = namespace
+        .arenas()
+        .get(arena)
+        .into_iter()
+        .flatten()
+        .map(cadmpeg_ir::native::NativeRecord::id);
+    let mut read = Vec::new();
+    for (id, record) in ids.zip(namespace.arena_iter_as_for_decode::<T>(ctx, arena)) {
+        match record {
+            Ok(record) => read.push((id, Some(record))),
+            Err(error) => {
+                recover(error.into())?;
+                read.push((id, None));
+            }
+        }
+    }
+    Ok(read)
+}
+
 fn read_arena<T: DeserializeOwned + Send>(
     ctx: &DecodeContext<'_>,
     namespace: &NativeNamespace,
@@ -96,21 +120,12 @@ fn read_arena<T: DeserializeOwned + Send>(
     }) {
         return Ok((read, Vec::new()));
     }
-    let ids = namespace
-        .arenas()
-        .get(arena)
-        .into_iter()
-        .flatten()
-        .map(cadmpeg_ir::native::NativeRecord::id);
     let mut read = Vec::new();
     let mut unreadable = Vec::new();
-    for (id, record) in ids.zip(namespace.arena_iter_as_for_decode::<T>(ctx, arena)) {
+    for (id, record) in read_arena_each::<T>(ctx, namespace, arena)? {
         match record {
-            Ok(record) => read.push(record),
-            Err(error) => {
-                recover(error.into())?;
-                unreadable.push(id.to_owned());
-            }
+            Some(record) => read.push(record),
+            None => unreadable.push(id.to_owned()),
         }
     }
     Ok((read, unreadable))
@@ -168,21 +183,28 @@ fn write_seekable(
     dropped.extend(unreadable_properties);
 
     write_archive(ctx, output, &written.xml, entries, &physical_ledger)?;
-    let mut losses = edit_dropped(
-        EntityKind::DesignFeature,
-        "FCStd",
-        "holds these records of the retained Document.xml as the source stores them, without \
+    let mut losses = ListedExportLoss::EditDropped(EntityKind::DesignFeature)
+        .note(
+            "FCStd",
+            "holds these records of the retained Document.xml as the source stores them, without \
          their edits",
-        dropped.iter().cloned(),
-    )
-    .into_iter()
-    .collect::<Vec<_>>();
-    losses.extend(evaluation_stale(
+            dropped.iter().cloned(),
+        )
+        .into_iter()
+        .collect::<Vec<_>>();
+    losses.extend(ListedExportLoss::EvaluationStale.note(
         "FCStd",
         "writes input edits of these objects, or removes payload entry names from them, beside \
          their stored shapes, and their schema-2 declarations hold no recompute mark",
         written.stale,
     ));
+    for id in written.omitted_text {
+        losses.push(
+            crate::loss::FreecadLossCode::WriterRecordOmitted.note(format!(
+                "FCStd export omits control characters in {id}: XML has no form for them"
+            )),
+        );
+    }
     let notes = vec![
         format!(
             "semantic FCStd archive written for {} (SchemaVersion={} FileVersion={})",
@@ -279,6 +301,7 @@ struct WrittenDocument {
     stale: BTreeSet<String>,
     unheld: BTreeSet<String>,
     omitted_properties: Vec<String>,
+    omitted_text: Vec<String>,
     members: HashSet<String>,
 }
 
@@ -290,6 +313,7 @@ impl WrittenDocument {
         held: &HashSet<&str>,
         stale: BTreeSet<String>,
         unheld: Unheld,
+        omitted_text: Vec<String>,
     ) -> Self {
         let (objects, extensions) = declarations;
         let none = BTreeSet::new();
@@ -302,6 +326,7 @@ impl WrittenDocument {
             stale,
             unheld: unheld.emptied,
             omitted_properties: unheld.omitted,
+            omitted_text,
             members: unheld.members,
         }
     }
@@ -418,7 +443,10 @@ fn written_document(
     };
     let mut writable = properties.to_vec();
     let mut kept = BTreeSet::new();
-    for _ in 0..4 {
+    // Each property transitions at most twice (edited -> stored -> kept), plus one final check.
+    let max_rounds = 2 * properties.len() + 1;
+    for _ in 0..max_rounds {
+        let before = (stored.len(), kept.len());
         let patch = patch_document(ctx, source, &writable, &kept)?;
         if fall_back(&mut writable, &mut stored, &mut kept, patch.unwritten) {
             continue;
@@ -453,6 +481,7 @@ fn written_document(
             )?;
             let unheld =
                 Unheld::split(properties, originals, &unheld, (&kept, &left_out), &removed);
+            let omitted_text = kept_omitted_text(patch.omitted_text, &left_out);
             return Ok(WrittenDocument::read_back_as(
                 written.xml,
                 &written.graph,
@@ -460,9 +489,13 @@ fn written_document(
                 &held,
                 written.stale,
                 unheld,
+                omitted_text,
             ));
         }
         fall_back(&mut writable, &mut stored, &mut kept, differing);
+        if (stored.len(), kept.len()) == before {
+            break;
+        }
     }
     stored_document(
         ctx,
@@ -471,6 +504,13 @@ fn written_document(
         &held,
         &removed,
     )
+}
+
+fn kept_omitted_text(omitted_text: Vec<String>, left_out: &BTreeSet<String>) -> Vec<String> {
+    omitted_text
+        .into_iter()
+        .filter(|id| !left_out.contains(id))
+        .collect()
 }
 
 struct Written {
@@ -609,11 +649,9 @@ fn without_properties(
     if removed.is_empty() {
         return Ok(None);
     }
-    edits.sort_by_key(|(range, _)| range.start);
-    let mut output = xml.to_owned();
-    for (range, replacement) in edits.into_iter().rev() {
-        output.replace_range(range, &replacement);
-    }
+    let output = splice_text(xml, edits).map_err(|_| {
+        CodecError::malformed("overlapping or invalid property removal range in FCStd XML")
+    })?;
     Ok(Some((output, removed)))
 }
 
@@ -687,6 +725,7 @@ fn stored_document(
                     held,
                     stale,
                     unheld,
+                    patch.omitted_text,
                 ));
             }
         }
@@ -697,6 +736,7 @@ fn stored_document(
         stale: BTreeSet::new(),
         unheld: BTreeSet::new(),
         omitted_properties: Vec::new(),
+        omitted_text: Vec::new(),
         members: HashSet::new(),
     })
 }
@@ -996,24 +1036,25 @@ fn patch_object_touches(
             let Some(object) = node.attribute("name").and_then(|name| by_name.get(name)) else {
                 continue;
             };
-            if object.attributes.get("Touched").map(String::as_str) != Some("1")
-                || node.attribute("Touched") == Some("1")
+            if !object.is_touched()
+                || node
+                    .attribute("Touched")
+                    .and_then(|value| value.parse::<i64>().ok())
+                    .is_some_and(|value| value != 0)
             {
                 continue;
             }
             if let Some(attribute) = node.attribute_node("Touched") {
-                let range = attribute.range_value();
-                edits.push((range.start, range.end, "1"));
+                edits.push((attribute.range_value(), "1".to_owned()));
             } else {
                 let insert = node.range().start + 1 + node.tag_name().name().len();
-                edits.push((insert, insert, " Touched=\"1\""));
+                edits.push((insert..insert, " Touched=\"1\"".to_owned()));
             }
         }
     }
-    let mut output = source.to_owned();
-    for (start, end, replacement) in edits.into_iter().rev() {
-        output.replace_range(start..end, replacement);
-    }
+    let output = splice_text(source, edits).map_err(|_| {
+        CodecError::malformed("overlapping or invalid Touched attribute edit in FCStd XML")
+    })?;
     Ok(Some(output))
 }
 
@@ -1022,6 +1063,7 @@ struct PatchedProperties {
     changed_inputs: HashSet<String>,
     edited: BTreeSet<String>,
     unwritten: BTreeSet<String>,
+    omitted_text: Vec<String>,
 }
 
 fn patch_document(
@@ -1030,24 +1072,23 @@ fn patch_document(
     properties: &[PropertyRecord],
     kept: &BTreeSet<String>,
 ) -> Result<PatchedProperties, CodecError> {
-    let mut ordered = properties
-        .iter()
-        .filter(|property| !kept.contains(&property.id))
-        .collect::<Vec<_>>();
-    ordered.sort_by_key(|property| property.xml.start());
     let mut patched = PatchedProperties {
-        xml: String::with_capacity(source.len()),
+        xml: String::new(),
         changed_inputs: HashSet::new(),
         edited: BTreeSet::new(),
         unwritten: BTreeSet::new(),
+        omitted_text: Vec::new(),
     };
-    let mut cursor = 0usize;
-    for property in ordered {
-        let Some((start, end)) = retained_span(source, property, cursor) else {
+    let mut edits = Vec::new();
+    for property in properties
+        .iter()
+        .filter(|property| !kept.contains(&property.id))
+    {
+        let Some((start, end)) = retained_span(source, property) else {
             patched.unwritten.insert(property.id.clone());
             continue;
         };
-        let serialized = match serialize_property(ctx, property) {
+        let (serialized, dropped_text) = match serialize_property(ctx, property) {
             Ok(serialized) => serialized,
             Err(error) => {
                 recover(error)?;
@@ -1055,24 +1096,40 @@ fn patch_document(
                 continue;
             }
         };
+        if dropped_text {
+            patched.omitted_text.push(property.id.clone());
+        }
         if serialized != property.xml.text() {
             patched.edited.insert(property.id.clone());
             if crate::mutation::requires_recompute(property) {
                 patched.changed_inputs.insert(property.owner.clone());
             }
         }
-        patched.xml.push_str(&source[cursor..start]);
-        patched.xml.push_str(&serialized);
-        cursor = end;
+        edits.push((start..end, serialized));
     }
-    patched.xml.push_str(&source[cursor..]);
+    patched.xml = splice_text(source, edits)
+        .map_err(|_| CodecError::malformed("overlapping or invalid property edit in FCStd XML"))?;
     Ok(patched)
 }
 
-fn retained_span(source: &str, property: &PropertyRecord, cursor: usize) -> Option<(usize, usize)> {
+fn splice_text(
+    source: &str,
+    edits: impl IntoIterator<Item = (std::ops::Range<usize>, String)>,
+) -> Result<String, cadmpeg_core::bytes::SpliceError> {
+    let mut splices = edits
+        .into_iter()
+        .map(|(range, replacement)| cadmpeg_core::bytes::Splice {
+            range,
+            with: std::borrow::Cow::Owned(replacement.into_bytes()),
+        })
+        .collect::<Vec<_>>();
+    cadmpeg_core::bytes::splice_str(source, &mut splices)
+}
+
+fn retained_span(source: &str, property: &PropertyRecord) -> Option<(usize, usize)> {
     let start = usize::try_from(property.xml.start()).ok()?;
     let end = usize::try_from(property.xml.end()).ok()?;
-    (start >= cursor && source.get(start..end) == Some(property.xml.text())).then_some((start, end))
+    (source.get(start..end) == Some(property.xml.text())).then_some((start, end))
 }
 
 const DOCUMENT_XML: &str = "FreeCAD document XML tree";
@@ -1096,14 +1153,13 @@ fn parse_retained<'input>(
 fn serialize_property(
     ctx: &DecodeContext<'_>,
     property: &PropertyRecord,
-) -> Result<String, CodecError> {
+) -> Result<(String, bool), CodecError> {
     let wrapped = format!("<Root>{}</Root>", property.xml.text());
     let parsed = parse_retained(ctx, &wrapped, RETAINED_PROPERTY)?;
     validate_property_wrapper(&parsed, property)?;
     if matches!(property.body, PropertyBody::Unreadable(_)) {
-        return Ok(property.xml.text().to_owned());
+        return Ok((property.xml.text().to_owned(), false));
     }
-    let mut replacement = property.xml.text().to_owned();
 
     let source_ranges = parsed
         .root_element()
@@ -1123,8 +1179,10 @@ fn serialize_property(
         )));
     }
     let mut edits = Vec::new();
+    let mut dropped = false;
     for (value, (start, end)) in property.values().iter().zip(source_ranges) {
-        let serialized = serialize_value(ctx, value)?;
+        let (serialized, value_dropped) = serialize_value(ctx, value)?;
+        dropped |= value_dropped;
         if serialized == value.raw_xml {
             continue;
         }
@@ -1134,19 +1192,19 @@ fn serialize_property(
                 property.id, value.order
             )));
         }
-        edits.push((start, end, serialized));
+        edits.push((start..end, serialized));
     }
-    edits.sort_by_key(|(start, _, _)| *start);
-    if edits.windows(2).any(|pair| pair[0].1 > pair[1].0) {
-        return Err(CodecError::NotImplemented(format!(
+    let replacement = splice_text(property.xml.text(), edits).map_err(|error| match error {
+        cadmpeg_core::bytes::SpliceError::Overlap => CodecError::NotImplemented(format!(
             "overlapping edits in nested FCStd property {}",
             property.id
-        )));
-    }
-    for (start, end, serialized) in edits.into_iter().rev() {
-        replacement.replace_range(start..end, &serialized);
-    }
-    Ok(replacement)
+        )),
+        _ => CodecError::malformed(format_args!(
+            "invalid value edit range in FCStd property {}",
+            property.id
+        )),
+    })?;
+    Ok((replacement, dropped))
 }
 
 fn validate_property_wrapper(
@@ -1180,7 +1238,10 @@ fn validate_property_wrapper(
     Ok(())
 }
 
-fn serialize_value(ctx: &DecodeContext<'_>, value: &ValueRecord) -> Result<String, CodecError> {
+fn serialize_value(
+    ctx: &DecodeContext<'_>,
+    value: &ValueRecord,
+) -> Result<(String, bool), CodecError> {
     let wrapped = format!("<Root>{}</Root>", value.raw_xml);
     let parsed = parse_retained(ctx, &wrapped, RETAINED_VALUE)?;
     let original = parsed
@@ -1199,7 +1260,7 @@ fn serialize_value(ctx: &DecodeContext<'_>, value: &ValueRecord) -> Result<Strin
         && original_attributes == value.attributes
         && original_text == value.text
     {
-        return Ok(value.raw_xml.clone());
+        return Ok((value.raw_xml.clone(), false));
     }
     if original.children().any(|node| node.is_element()) {
         return Err(CodecError::NotImplemented(format!(
@@ -1208,26 +1269,27 @@ fn serialize_value(ctx: &DecodeContext<'_>, value: &ValueRecord) -> Result<Strin
         )));
     }
     let mut serialized = String::new();
+    let mut dropped = false;
     serialized.push('<');
     serialized.push_str(&value.tag);
     for (name, content) in &value.attributes {
         serialized.push(' ');
         serialized.push_str(name);
         serialized.push_str("=\"");
-        push_xml(&mut serialized, content, XmlPlace::Attribute);
+        dropped |= push_xml(&mut serialized, content, XmlPlace::Attribute);
         serialized.push('"');
     }
     match &value.text {
         Some(text) => {
             serialized.push('>');
-            push_xml(&mut serialized, text, XmlPlace::Content);
+            dropped |= push_xml(&mut serialized, text, XmlPlace::Content);
             serialized.push_str("</");
             serialized.push_str(&value.tag);
             serialized.push('>');
         }
         None => serialized.push_str("/>"),
     }
-    Ok(serialized)
+    Ok((serialized, dropped))
 }
 
 #[cfg(test)]

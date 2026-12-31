@@ -4,7 +4,7 @@
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
-use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
+use cadmpeg_ir::design::ops::sheet_metal::{BendAllowance, SheetMetalKind};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions, Thickness, WallSide};
 
 use crate::test_support::{kind_document, variable_table, Member2d, Operand, ProfileFrame, Slot};
@@ -346,6 +346,210 @@ fn an_unread_thickness_without_a_rule_marks_the_feature_incomplete() {
         Some(cadmpeg_ir::topology::Unstated::Members)
     );
     assert_eq!(codes(&result), [UNREAD, ASSUMED, UNREAD]);
+}
+
+fn control_slots() -> Vec<(usize, Slot)> {
+    let mut slots = full_slots();
+    slots.extend([
+        (292, Slot::Double(57.0)),
+        (320, Slot::Double(44.0)),
+        (460, Slot::Double(79.0)),
+        (488, Slot::Double(79.0)),
+        (572, Slot::Double(80.0)),
+        (628, Slot::Double(0.0)),
+    ]);
+    slots
+}
+
+#[test]
+fn base_contour_methods_keep_the_selected_value_without_changing_folded_operands() {
+    for (method, at, name, expected) in [
+        (0, 264, "neutral_factor", 0.25),
+        (1, 656, "bend_deduction", 12.0),
+        (2, 684, "bend_allowance", 12.0),
+    ] {
+        let mut slots = control_slots();
+        slots.retain(|(after, _)| *after != 628 && *after != at);
+        slots.push((628, Slot::Double(f64::from(method))));
+        slots.push((at, Slot::Double(if method == 0 { 0.25 } else { 0.012 })));
+        let result = decode(&open_profile(), &slots);
+        let options = options(&result);
+        assert_eq!(integer(options, "bend_method"), Some(i64::from(method)));
+        if method == 0 {
+            let Some(NativeOption::Real(Dimension::Literal(value))) = options
+                .iter()
+                .find(|(key, _)| key.as_str() == "solidedge:neutral_factor")
+                .map(|(_, value)| value)
+            else {
+                panic!("expected a factor");
+            };
+            assert!((value.get() - expected).abs() <= EPS_VALUE);
+        } else {
+            assert!((length(options, name).unwrap() - expected).abs() <= EPS_VALUE);
+        }
+        let FeatureOperation::SheetMetal(sheet) =
+            &result.ir().design.features[0].definition.operation
+        else {
+            panic!("expected sheet metal");
+        };
+        assert!(matches!(
+            sheet.kind,
+            SheetMetalKind::ContourFlange {
+                extent: Some(_),
+                rule: None,
+                ..
+            }
+        ));
+        match &sheet.allowance {
+            Some(BendAllowance::KFactor(Dimension::Literal(factor))) => {
+                assert_eq!(method, 0);
+                assert!((factor.get() - expected).abs() <= EPS_VALUE);
+            }
+            Some(BendAllowance::Equations(_)) => assert_ne!(method, 0),
+            other => panic!("expected the bend allowance of method {method}: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn base_contour_miter_states_both_end_sets_and_refuses_unknown_angle_kinds() {
+    for position in [6, 29, 30] {
+        for kind in [78, 79, 99] {
+            let mut slots = control_slots();
+            slots.retain(|(after, _)| ![320, 460].contains(after));
+            slots.extend([
+                (320, Slot::Double(f64::from(position))),
+                (348, Slot::Double(77.0)),
+                (376, Slot::Double(76.0)),
+                (404, Slot::Double(1.0)),
+                (432, Slot::Double(2.0)),
+                (460, Slot::Double(f64::from(kind))),
+                (516, Slot::Double(0.5)),
+                (544, Slot::Double(0.25)),
+            ]);
+            let result = decode(&open_profile(), &slots);
+            let options = options(&result);
+            assert_eq!(
+                integer(options, "miter_position"),
+                Some(i64::from(position))
+            );
+            assert_eq!(integer(options, "miter_type_1"), Some(77));
+            assert_eq!(
+                options
+                    .keys()
+                    .any(|key| key.as_str() == "solidedge:miter_angle_1"),
+                kind != 99
+            );
+            assert_eq!(
+                result.ir().design.features[0].unstated,
+                Some(cadmpeg_ir::topology::Unstated::Members)
+            );
+            assert!(codes(&result).iter().any(|code| code == UNREAD));
+        }
+    }
+}
+
+#[test]
+fn base_contour_bad_method_or_selected_operand_keeps_the_neutral_factor_and_extent() {
+    for (at, slot) in [
+        (628, Slot::Double(99.0)),
+        (628, Slot::Empty),
+        (656, Slot::Empty),
+    ] {
+        let mut slots = control_slots();
+        slots.retain(|(after, _)| *after != 628 && *after != at);
+        slots.extend([(628, Slot::Double(1.0)), (656, Slot::Double(0.01))]);
+        slots.retain(|(after, _)| *after != at);
+        slots.push((at, slot));
+        let members = open_profile();
+        let result = decode_with(
+            &Operand::Profile(&XZ, &members),
+            &slots,
+            &[(
+                "CustomPropertyVariableInfo",
+                variable_table(3, &[(4, 0.002), (8, 0.44), (13, 0.0)]),
+            )],
+        );
+        let options = options(&result);
+        assert!((length(options, "extent_distance").unwrap() - 40.0).abs() <= EPS_VALUE);
+        assert!(options
+            .keys()
+            .any(|key| key.as_str() == "solidedge:neutral_factor"));
+        assert!(codes(&result).iter().any(|code| code == UNREAD));
+    }
+}
+
+#[test]
+fn base_contour_document_method_requires_both_corresponding_variable_relations() {
+    use crate::test_support::kinds::kind_document_bound;
+    let members = open_profile();
+    let slots = control_slots();
+    let streams = [(
+        "CustomPropertyVariableInfo",
+        variable_table(3, &[(4, 0.002), (8, 0.33), (13, 0.0)]),
+    )];
+    for target in [1008, 9999] {
+        let result = crate::test_support::decode(kind_document_bound(
+            "JMBaseContourFlangeFunction",
+            &Operand::Profile(&XZ, &members),
+            &slots,
+            &streams,
+            &[(628, 1013), (264, target)],
+        ));
+        let FeatureOperation::SheetMetal(sheet) =
+            &result.ir().design.features[0].definition.operation
+        else {
+            panic!("expected sheet metal");
+        };
+        let SheetMetalKind::ContourFlange { rule, .. } = &sheet.kind else {
+            panic!("expected contour flange");
+        };
+        assert_eq!(rule.is_some(), target == 1008);
+        assert_eq!(sheet.allowance.is_some(), target != 1008);
+    }
+}
+
+#[test]
+fn base_contour_without_miter_keeps_inactive_cut_type_without_loss() {
+    let mut slots = control_slots();
+    slots.retain(|(after, _)| *after != 572);
+    slots.push((572, Slot::Double(1500.0)));
+    let result = decode(&open_profile(), &slots);
+    assert_eq!(integer(options(&result), "miter_position"), Some(44));
+    assert_eq!(integer(options(&result), "miter_cut_type"), Some(1500));
+    assert!(!codes(&result).iter().any(|code| code == UNREAD));
+}
+
+#[test]
+fn base_contour_rejects_unknown_miter_codes_and_keeps_the_code() {
+    for (at, name) in [
+        (348, "miter_type_1"),
+        (376, "miter_type_2"),
+        (404, "miter_side_1"),
+        (432, "miter_side_2"),
+        (572, "miter_cut_type"),
+        (292, "contour_code"),
+    ] {
+        let mut slots = control_slots();
+        slots.retain(|(after, _)| ![320, 572, 460, 488].contains(after));
+        slots.extend([
+            (320, Slot::Double(6.0)),
+            (348, Slot::Double(77.0)),
+            (376, Slot::Double(77.0)),
+            (404, Slot::Double(1.0)),
+            (432, Slot::Double(2.0)),
+            (460, Slot::Double(79.0)),
+            (488, Slot::Double(78.0)),
+            (516, Slot::Double(0.5)),
+            (544, Slot::Double(0.25)),
+            (572, Slot::Double(80.0)),
+        ]);
+        slots.retain(|(after, _)| *after != at);
+        slots.push((at, Slot::Double(999.0)));
+        let result = decode(&open_profile(), &slots);
+        assert_eq!(integer(options(&result), name), Some(999));
+        assert!(codes(&result).iter().any(|code| code == UNREAD));
+    }
 }
 
 #[test]

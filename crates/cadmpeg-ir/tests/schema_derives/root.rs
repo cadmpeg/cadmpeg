@@ -9,15 +9,15 @@ use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::annotations::{FieldName, NonEmptyMap};
 use cadmpeg_ir::assets::AssetData;
 use cadmpeg_ir::container::ContainerSummary;
-use cadmpeg_ir::document::SourceMeta;
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{BodyId, HistoricalBodyId, Identity};
 use cadmpeg_ir::report::decode::DecodeReport;
 use cadmpeg_ir::report::export::ExportReport;
-use cadmpeg_ir::units::{
+use cadmpeg_ir::scalar::{
     OrthogonalPlaneFrame, PerpendicularUnitPlaneFrame, RightHandedUnitCoordinateFrame,
 };
+use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{
     cadir_json_schema, CadIr, Exactness, SourceObjectAssociation, StreamName, IR_VERSION,
 };

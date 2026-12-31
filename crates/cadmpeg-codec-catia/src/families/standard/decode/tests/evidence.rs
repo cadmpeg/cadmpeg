@@ -247,7 +247,7 @@ fn standard_spline_uses_identity_bound_native_support_pcurves() {
                 Point::new(
                     PointId::mint(format!("catia:test:point#point-{index}"))
                         .expect("identity grammar"),
-                    cadmpeg_ir::units::FinitePoint3::new(position)
+                    cadmpeg_ir::scalar::FinitePoint3::new(position)
                         .expect("a finite position is a point"),
                     None,
                 )
@@ -302,7 +302,7 @@ fn native_support_pcurves_bind_standard_edge_endpoints() {
         .map(|(index, position)| {
             Point::new(
                 PointId::mint(format!("catia:test:point#point-{index}")).expect("identity grammar"),
-                cadmpeg_ir::units::FinitePoint3::new(position)
+                cadmpeg_ir::scalar::FinitePoint3::new(position)
                     .expect("a finite position is a point"),
                 None,
             )
@@ -376,7 +376,7 @@ fn native_support_pcurves_bind_standard_edge_endpoints() {
 
     points.push(Point::new(
         PointId::mint("catia:test:point#ambiguous-start".to_string()).expect("identity grammar"),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
             .expect("a finite position is a point"),
         None,
     ));
@@ -438,7 +438,7 @@ fn limit_curve_binding_retains_correlated_edge_candidates() {
                 Point::new(
                     PointId::mint(format!("catia:test:point#point-{index}"))
                         .expect("identity grammar"),
-                    cadmpeg_ir::units::FinitePoint3::new(position)
+                    cadmpeg_ir::scalar::FinitePoint3::new(position)
                         .expect("a finite position is a point"),
                     None,
                 )
@@ -541,7 +541,7 @@ fn limit_curve_point_search_bound_skips_the_curve_with_a_loss() {
                 Point::new(
                     PointId::mint(format!("catia:test:point#point-{index}"))
                         .expect("identity grammar"),
-                    cadmpeg_ir::units::FinitePoint3::new(position)
+                    cadmpeg_ir::scalar::FinitePoint3::new(position)
                         .expect("a finite position is a point"),
                     None,
                 )
@@ -624,7 +624,7 @@ fn standard_line_edge_accepts_a_finite_nonzero_distance() {
     {
         ir.geometry.points.push(Point::new(
             PointId::mint(format!("catia:test:point#p{index}")).expect("identity grammar"),
-            cadmpeg_ir::units::FinitePoint3::new(position).expect("a finite position is a point"),
+            cadmpeg_ir::scalar::FinitePoint3::new(position).expect("a finite position is a point"),
             None,
         ));
     }
@@ -665,7 +665,7 @@ fn witnessed_cylinder_circle_edge_uses_complementary_angular_range() {
     brep[..3].copy_from_slice(&[0x00, 0x33, 0x33]);
     brep[27..31].copy_from_slice(&(-2.0f32).to_le_bytes());
     let axis = Vector3::new(0.0, 0.0, 1.0);
-    let reference = cadmpeg_ir::geometry::derive_reference_direction(axis);
+    let reference = cadmpeg_ir::scalar::reference::derive_reference_direction(axis);
     let range = crate::test_support::with_service_context(|ctx| {
         standard_circle_param_range(
             ctx,

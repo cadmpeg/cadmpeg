@@ -353,8 +353,8 @@ fn open_solid_area_skips_flux_but_a_sheet_centroid_reads_it() {
     let target = DeclaredTarget::Bodies {
         bodies: vec![ir.geometry.bodies[0].id.clone()],
     };
-    let point =
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(1.0, 1.0, 0.0)).unwrap();
+    let point = cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(1.0, 1.0, 0.0))
+        .unwrap();
     declare(&mut ir, target.clone(), 1.0);
     ir.model.declared_measures[0].quantity = DeclaredQuantity::SolidCentroid { value: point };
     ir.model.declared_measures.push(DeclaredMeasure::new(

@@ -17,12 +17,14 @@ use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::selection::{
     Anchor, Members, NativeOwner, PickTarget, Picked, Picks, Selection,
 };
-use cadmpeg_ir::geometry::{parallel, SolvedSurfaceGeometry};
+use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::units::UnitVector3;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, Tolerances};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::topology::parallel;
+use cadmpeg_ir::units::Tolerances;
 
 use super::super::read::Read;
 use super::super::typed::named;
@@ -46,6 +48,7 @@ type Named = (FeatureId, Option<String>);
 #[derive(Default)]
 pub(super) struct Losses {
     pub(super) unread: Vec<Named>,
+    disagreed: Vec<Named>,
     constructed_axis: Vec<Named>,
     angled_axis: Vec<Named>,
     support_assumed: Vec<Named>,
@@ -59,6 +62,11 @@ impl Losses {
                 "user datums state neither what they follow nor their geometry: the decoder \
                  reads neither from their records",
                 &self.unread,
+            ),
+            (
+                SldprtLossCode::DesignDatumUnresolved,
+                "user datums read frame records that disagreed or could not be settled",
+                &self.disagreed,
             ),
             (
                 SldprtLossCode::DesignDatumPlaneAxisConstructed,
@@ -134,8 +142,15 @@ pub(super) fn read(mut reader: Reader<'_>) -> Option<FeatureOperation> {
     let datum = || (reader.feature.id.clone(), reader.feature.name.clone());
     let losses = &mut reader.out.datums;
     let silent = states_nothing(&element);
+    let frame_disagreed = read.datums.planes.get(&record.id).is_some_and(|plane| {
+        plane.frame_form == crate::resolved_features::datums::PlaneDataForm::Disagreed
+    });
     if silent {
-        losses.unread.push(datum());
+        if frame_disagreed {
+            losses.disagreed.push(datum());
+        } else {
+            losses.unread.push(datum());
+        }
     }
     if let Some(plane) = read
         .datums
@@ -193,7 +208,10 @@ pub(super) fn read(mut reader: Reader<'_>) -> Option<FeatureOperation> {
 /// relations, where the archive walk read them and each names an entity.
 fn placing(reader: &mut Reader<'_>, references: &[WalkedPlaneReference]) -> Vec<ConstructionInput> {
     let named = references.iter().map(|reference| {
-        let entity = reader.vertex_entity(reference.entity.as_ref()?, None)?;
+        let entity = match (&reference.entity, &reference.line) {
+            (None, Some(line)) => reader.sketch_line(line)?,
+            (entity, _) => reader.vertex_entity(entity.as_ref()?, None)?,
+        };
         Some((reference.relation?, entity))
     });
     let Some(named) = named.collect::<Option<Vec<_>>>() else {
@@ -211,6 +229,12 @@ fn placing(reader: &mut Reader<'_>, references: &[WalkedPlaneReference]) -> Vec<
             PlaneRelation::Parallel => (Relation::Parallel, None),
             PlaneRelation::Perpendicular => (Relation::Perpendicular, None),
             PlaneRelation::Tangent => (Relation::Tangent, None),
+            PlaneRelation::DimensionAngle => {
+                let Some(angle) = reader.named_size("D1", &ANGLE, Angle::new) else {
+                    return Vec::new();
+                };
+                (Relation::Angle, Some(ScalarDimension::Angle(angle)))
+            }
             PlaneRelation::Angle(angle) => {
                 let Some(angle) = plane_angle(reader, angle) else {
                     return Vec::new();
@@ -717,7 +741,7 @@ pub(super) fn resolved<K: ConstructionKind>(value: K::Value) -> Construction<K> 
 #[cfg(test)]
 mod tests {
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::units::UnitVector3;
+    use cadmpeg_ir::scalar::UnitVector3;
 
     use super::{moves_after, support_moved, support_of, Support};
 

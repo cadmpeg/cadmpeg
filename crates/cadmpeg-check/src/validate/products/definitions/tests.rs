@@ -8,18 +8,19 @@ use cadmpeg_core::text::NonBlankString;
 
 use crate::validate::design::fixture;
 use cadmpeg_ir::design::configuration::OccurrenceOverride;
+use cadmpeg_ir::design::nested_override::{NestedOverride, RepresentationRef};
 use cadmpeg_ir::design::refs::ConfigurationRef;
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{
-    ExternalDocument, GeneratedFrom, InstanceBodies, ListedContent, MemberAction, MemberRule,
-    NestedOverride, Occurrence, ProductDefinition, Representation, RepresentationContent,
-    RepresentationMember, RepresentationRef, Storage,
+    GeneratedFrom, InstanceBodies, ListedContent, MemberAction, MemberRule, Occurrence,
+    ProductDefinition, Representation, RepresentationContent, RepresentationMember, Storage,
 };
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::test_support::design::id;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::ExternalDocument;
 
 fn occurrence(key: &str) -> OccurrenceId {
     id("occurrence", key)
@@ -285,6 +286,33 @@ fn a_representation_lists_a_body_that_a_stored_state_gives_the_definition() {
         found(&ir, "products.representation-names-no-body-definition"),
         error_on("sub", "definition")
     );
+}
+
+#[test]
+fn an_absent_listed_record_is_reported_once_under_its_products_rule() {
+    let gone: BodyId = id("body", "gone");
+    let mut ir = with_simplified();
+    let listed = listed_mut(&mut ir, "part");
+    listed.bodies.push(gone.clone());
+    listed.occurrences.push(occurrence("gone"));
+    let findings = crate::validate::validate_neutral(&ir).unwrap().findings;
+    for (missing, rule) in [
+        (
+            gone.as_str(),
+            "products.representation-names-no-body-definition",
+        ),
+        (
+            occurrence("gone").as_str(),
+            "products.representation-names-no-occurrence-definition",
+        ),
+    ] {
+        let rules: Vec<_> = findings
+            .iter()
+            .filter(|finding| finding.missing.as_deref() == Some(missing))
+            .map(|finding| finding.rule.as_str())
+            .collect();
+        assert_eq!(rules, [rule]);
+    }
 }
 
 #[test]

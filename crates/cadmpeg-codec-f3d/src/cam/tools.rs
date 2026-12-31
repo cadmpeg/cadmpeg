@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{owned, xml, Index, XmlNode};
+use super::{xml, Index, XmlNode, CAM_TEXT};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::records::cam::ManufacturingParameter;
@@ -36,14 +36,14 @@ pub(super) fn parameters<'a>(
     for child in std::iter::once(node).chain(documented) {
         for attribute in child.attributes() {
             parameters.push(ManufacturingParameter {
-                name: owned(
-                    ctx,
+                name: ctx.retain_text(
                     &format!("{}.{}", child.tag_name().name(), attribute.name()),
+                    CAM_TEXT,
                 )?,
-                value: owned(ctx, attribute.value())?,
+                value: ctx.retain_text(attribute.value(), CAM_TEXT)?,
                 unit: None,
                 kind: None,
-                native_xml: owned(ctx, start_tag(child))?,
+                native_xml: ctx.retain_text(start_tag(child), CAM_TEXT)?,
             });
         }
     }

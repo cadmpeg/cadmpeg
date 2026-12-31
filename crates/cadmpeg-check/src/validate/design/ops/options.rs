@@ -16,25 +16,56 @@ use cadmpeg_ir::scalar::{Angle, Length};
 
 use cadmpeg_ir::queries::design::{DesignRecords, MemberKey};
 
+fn check_profile_or_path<O: cadmpeg_ir::design::selection::MemberOrder>(
+    site: Site<'_, '_>,
+    field: &str,
+    noun: &str,
+    selection: &cadmpeg_ir::design::selection::Selection<O>,
+    rules: &[cadmpeg_ir::report::check::RuleName; 2],
+    allowed: impl Fn(Class) -> bool,
+    findings: &mut Vec<Finding>,
+) {
+    let mut emit = |rule: &cadmpeg_ir::report::check::RuleName,
+                    message: std::fmt::Arguments<'_>| {
+        error(
+            findings,
+            site.entity,
+            cadmpeg_ir::report::check::Ruled { rule, message },
+        );
+    };
+    if picks::is_empty(selection) {
+        emit(
+            &rules[0],
+            format_args!("{field} holds no pick; a {noun} holds at least one or is Unread"),
+        );
+    }
+    if let Some(class) = picks::refused(selection, allowed) {
+        emit(
+            &rules[1],
+            format_args!("{field} picks {class}, which no {noun} is made of"),
+        );
+    }
+}
+
 pub(super) fn check_profile(
     site: Site<'_, '_>,
     field: &str,
     profile: &ProfileRef,
     findings: &mut Vec<Finding>,
 ) {
-    if picks::is_empty(profile) {
-        error(
-            findings,
-            site.entity,
-            cadmpeg_ir::rule!(
-                "design.holds-no-pick-profile-holds-least",
-                "{field} holds no pick; a profile holds at least one or is Unread"
-            ),
-        );
-    }
-    let allowed = |class: Class| {
+    use cadmpeg_ir::report::check::Check;
+    use cadmpeg_ir::rule_name;
+    let rules = [
+        (
+            Check::Design,
+            rule_name!("design.holds-no-pick-profile-holds-least"),
+        )
+            .1,
+        (Check::Design, rule_name!("design.picks-no-profile-made")).1,
+    ];
+    let ok = |c| {
         matches!(
-            class,
+            c,
             Class::Sketch
                 | Class::SketchRegion
                 | Class::SketchEntity
@@ -45,16 +76,7 @@ pub(super) fn check_profile(
                 )
         )
     };
-    if let Some(class) = picks::refused(profile, allowed) {
-        error(
-            findings,
-            site.entity,
-            cadmpeg_ir::rule!(
-                "design.picks-no-profile-made",
-                "{field} picks {class}, which no profile is made of"
-            ),
-        );
-    }
+    check_profile_or_path(site, field, "profile", profile, &rules, ok, findings);
 }
 
 pub(super) fn check_path(
@@ -63,19 +85,19 @@ pub(super) fn check_path(
     path: &PathRef,
     findings: &mut Vec<Finding>,
 ) {
-    if picks::is_empty(path) {
-        error(
-            findings,
-            site.entity,
-            cadmpeg_ir::rule!(
-                "design.holds-no-pick-path-holds-least",
-                "{field} holds no pick; a path holds at least one or is Unread"
-            ),
-        );
-    }
-    let allowed = |class: Class| {
+    use cadmpeg_ir::report::check::Check;
+    use cadmpeg_ir::rule_name;
+    let rules = [
+        (
+            Check::Design,
+            rule_name!("design.holds-no-pick-path-holds-least"),
+        )
+            .1,
+        (Check::Design, rule_name!("design.picks-no-path-made")).1,
+    ];
+    let ok = |c| {
         matches!(
-            class,
+            c,
             Class::Sketch
                 | Class::SketchEntity
                 | Class::SpatialSketchEntity
@@ -83,16 +105,7 @@ pub(super) fn check_path(
                 | Class::Name(NameKind::Edge | NameKind::Curve)
         )
     };
-    if let Some(class) = picks::refused(path, allowed) {
-        error(
-            findings,
-            site.entity,
-            cadmpeg_ir::rule!(
-                "design.picks-no-path-made",
-                "{field} picks {class}, which no path is made of"
-            ),
-        );
-    }
+    check_profile_or_path(site, field, "path", path, &rules, ok, findings);
 }
 
 #[derive(Clone, Copy)]
@@ -432,12 +445,8 @@ pub(super) fn check_limit<Q>(
         return;
     };
     let allowed = |class: Class| {
-        matches!(
-            class,
-            Class::Name(NameKind::Face | NameKind::Surface | NameKind::Body)
-                | Class::FeatureResult
-                | Class::ContainerResult
-        )
+        picks::is_body(class)
+            || matches!(class, Class::Name(kind) if picks::is_plane(Class::Name(kind)))
     };
     if let Some(class) = picks::refused(target, allowed) {
         error(

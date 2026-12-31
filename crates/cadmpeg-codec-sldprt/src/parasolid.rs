@@ -6,8 +6,11 @@
 //! `SCH_<modeller>_<schema>_<format>` token. Outer blocks may carry direct
 //! streams or zlib-compressed streams inside a transmit wrapper. Stream
 //! descriptions identify partition, deltas, and feature-profile payloads.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use cadmpeg_container::compression::{inflate_zlib_exact_owned, inflate_zlib_member};
+use cadmpeg_container::compression::{
+    inflate_zlib_exact_owned, inflate_zlib_member_probe, ZlibMemberProbe,
+};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec, View, WorkBudget};
 use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
@@ -44,7 +47,7 @@ pub(crate) enum StreamCarrier {
 }
 
 /// Work allowed to the legacy zlib probe per byte of the outer payload. Each
-/// zlib candidate charges the payload bytes after it.
+/// zlib candidate charges the input bytes the inflater consumed.
 pub(crate) const PROBE_WORK_PER_PAYLOAD_BYTE: usize = 16;
 
 #[derive(Debug)]
@@ -85,7 +88,7 @@ pub(crate) fn extract_streams_in_section(
             return Ok(direct);
         }
     }
-    let dedup = !section.is_some_and(crate::parasolid::is_local_bodies_section);
+    let dedup = section.is_none_or(|s| !crate::parasolid::is_local_bodies_section(s));
     extract_streams_with_offsets_mode(payload, ctx, dedup)
 }
 
@@ -163,11 +166,12 @@ fn extract_streams_with_offsets_mode(
     }
 
     // Preserve older nested wrappers that do not carry the chained-section
-    // prefix. Try each zlib member; the first that inflates to a `PS\0\0`-leading
-    // stream is the embedded body. zlib headers are `78 01` / `78 9c` / `78 da`.
-    // Each candidate charges the payload bytes after it; the probe stops at
-    // `PROBE_WORK_PER_PAYLOAD_BYTE` times the payload length and reports the
-    // stop. A payload too large to state that limit is reported unprobed.
+    // prefix. Try each zlib member; one that inflates to a `PS\0\0`-leading
+    // stream is an embedded body. zlib headers are `78 01` / `78 9c` / `78 da`.
+    // Each candidate charges the input bytes the inflater consumed; the probe
+    // stops at `PROBE_WORK_PER_PAYLOAD_BYTE` times the payload length and
+    // reports the stop. A payload too large to state that limit is reported
+    // unprobed.
     let Some(probe_limit) = payload.len().checked_mul(PROBE_WORK_PER_PAYLOAD_BYTE) else {
         return Ok(ExtractedStreams {
             streams: out,
@@ -185,34 +189,51 @@ fn extract_streams_with_offsets_mode(
         });
     };
     for i in memchr::memchr_iter(0x78, &payload[..probe_end]) {
-        if matches!(payload[i + 1], 0x01 | 0x9c | 0xda) {
-            if !work.charge_by(payload.len() - i) {
-                probe_capped = true;
-                break;
-            }
-            let inner = match readable(inflate_zlib_member(
-                ctx,
-                View::over_retained(&payload[i..]),
-                ExpandSpec::Unknown,
-            ))? {
-                Some((view, consumed)) if view.window().starts_with(b"PS\0\0") => {
-                    if let Some(header) = stream_header(view.window())? {
+        let Some(&next_byte) = i.checked_add(1).and_then(|at| payload.get(at)) else {
+            continue;
+        };
+        if !matches!(next_byte, 0x01 | 0x9c | 0xda) {
+            continue;
+        }
+        match inflate_zlib_member_probe(
+            ctx,
+            View::over_retained(&payload[i..]),
+            ExpandSpec::Unknown,
+        )? {
+            ZlibMemberProbe::Ok { inflated, consumed } => {
+                let end = i
+                    .checked_add(consumed)
+                    .ok_or_else(|| CodecError::malformed("Parasolid zlib stream end overflow"))?;
+                let admitted = if inflated.starts_with(b"PS\0\0") {
+                    if let Some(header) = stream_header(&inflated)? {
                         Some(ExtractedStream {
                             offset: i,
-                            carrier: StreamCarrier::Zlib(i..i + consumed),
+                            carrier: StreamCarrier::Zlib(i..end),
                             payload: ctx
-                                .retained_copy(view.window(), "retain Parasolid zlib candidate")?,
+                                .retained_copy(&inflated, "retain Parasolid zlib candidate")?,
                             header,
                         })
                     } else {
                         None
                     }
+                } else {
+                    None
+                };
+                let charged = work.charge_by(consumed.max(1));
+                if let Some(stream) = admitted {
+                    if !stream_payload_present(&out, &stream.payload) {
+                        out.push(stream);
+                    }
                 }
-                _ => None,
-            };
-            if let Some(stream) = inner {
-                if !stream_payload_present(&out, &stream.payload) {
-                    out.push(stream);
+                if !charged {
+                    probe_capped = true;
+                    break;
+                }
+            }
+            ZlibMemberProbe::Invalid { consumed } => {
+                if !work.charge_by(consumed.max(2)) {
+                    probe_capped = true;
+                    break;
                 }
             }
         }
@@ -252,10 +273,9 @@ fn stream_payload_present(streams: &[ExtractedStream], payload: &[u8]) -> bool {
 }
 
 fn has_wrapped_prefix(payload: &[u8]) -> bool {
+    const CHAIN_MAGIC_END: usize = chain_section_hdr::MAGIC + WRAPPED_PAYLOAD_MAGIC.len();
     payload.starts_with(&WRAPPED_PAYLOAD_MAGIC)
-        || payload
-            .get(chain_section_hdr::MAGIC..chain_section_hdr::MAGIC + WRAPPED_PAYLOAD_MAGIC.len())
-            == Some(&WRAPPED_PAYLOAD_MAGIC)
+        || payload.get(chain_section_hdr::MAGIC..CHAIN_MAGIC_END) == Some(&WRAPPED_PAYLOAD_MAGIC)
 }
 
 fn single_wrapped_stream(
@@ -263,12 +283,18 @@ fn single_wrapped_stream(
     magic_at: usize,
     ctx: &DecodeContext<'_>,
 ) -> Result<Wrapped, CodecError> {
-    let frame_at = magic_at + WRAPPED_PAYLOAD_MAGIC.len();
-    let Some(frame) = ZlibFrame::at(payload, frame_at)
-        .filter(|frame| !frame.is_empty() && frame.member.end <= payload.len())
-    else {
+    let Some(frame_at) = magic_at.checked_add(WRAPPED_PAYLOAD_MAGIC.len()) else {
         return Ok(Wrapped::None);
     };
+    let Some(frame) = ZlibFrame::at(payload, frame_at) else {
+        return Ok(Wrapped::Unread(magic_at..payload.len()));
+    };
+    if frame.is_empty() {
+        return Ok(Wrapped::None);
+    }
+    if frame.member.end > payload.len() {
+        return Ok(Wrapped::Unread(magic_at..payload.len()));
+    }
     let member_end = frame.member.end;
     match inflate_kernel_frame(ctx, payload, &frame)? {
         Some(bytes) => extracted_stream(
@@ -289,20 +315,21 @@ fn chained_wrapped_stream(
     magic_at: usize,
     ctx: &DecodeContext<'_>,
 ) -> Result<Wrapped, CodecError> {
+    const MIN_CHAIN_LEN: usize = WRAPPED_PAYLOAD_MAGIC.len() + chain_frame_hdr::LEN;
     let Some(chain_len_at) = magic_at.checked_sub(chain_section_hdr::MAGIC) else {
         return Ok(Wrapped::None);
     };
     let Some(chain_len) = View::u32_le_at(payload, chain_len_at).and_then(as_usize) else {
         return Ok(Wrapped::None);
     };
-    if chain_len < WRAPPED_PAYLOAD_MAGIC.len() + chain_frame_hdr::LEN {
+    if chain_len < MIN_CHAIN_LEN {
         return Ok(Wrapped::None);
     }
     let Some(section_end) = magic_at.checked_add(chain_len) else {
         return Ok(Wrapped::None);
     };
     if section_end > payload.len() {
-        return Ok(Wrapped::None);
+        return Ok(Wrapped::Unread(chain_len_at..payload.len()));
     }
 
     let Some(mut frame_at) = magic_at.checked_add(WRAPPED_PAYLOAD_MAGIC.len()) else {
@@ -334,8 +361,11 @@ fn chained_wrapped_stream(
     let mut frame_outputs = Vec::with_capacity(frames.len());
     let mut first_frame = None;
     let helpers = cadmpeg_core::parallelism::available_helpers();
-    let parallel_workers = (1 + helpers)
-        .min(cadmpeg_core::parallelism())
+    let parallel_workers = helpers
+        .checked_add(1)
+        .map_or_else(cadmpeg_core::parallelism, |w| {
+            w.min(cadmpeg_core::parallelism())
+        })
         .min(frames.len());
     let start_serial = if frames.len() >= 4 && parallel_workers > 1 {
         let inflated = ctx.fork_prefix(parallel_workers, &frames, |fork_ctx, (_, frame)| {
@@ -433,7 +463,7 @@ impl ZlibFrame {
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.uncompressed_size == 0 || self.member.is_empty()
+        self.uncompressed_size == 0 && self.member.is_empty()
     }
 
     /// The offset after the member, where the next frame starts.
@@ -522,8 +552,13 @@ fn append_lossy_utf8(output: &mut String, mut bytes: &[u8]) {
                 output.push(char::REPLACEMENT_CHARACTER);
                 let invalid = error
                     .error_len()
-                    .unwrap_or(bytes.len() - error.valid_up_to());
-                let Some(remaining) = bytes.get(error.valid_up_to() + invalid..) else {
+                    .or_else(|| bytes.len().checked_sub(error.valid_up_to()))
+                    .unwrap_or(1);
+                let Some(remaining) = error
+                    .valid_up_to()
+                    .checked_add(invalid)
+                    .and_then(|at| bytes.get(at..))
+                else {
                     break;
                 };
                 bytes = remaining;

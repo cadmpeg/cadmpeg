@@ -2,7 +2,7 @@
 
 use crate::sole::sole_in;
 
-use super::scalars::FeatureObjectNames;
+use super::scalars::named_lanes;
 use crate::records::{FeatureHistory, FeatureInputLane};
 
 pub(crate) fn bind(
@@ -16,12 +16,13 @@ pub(crate) fn bind(
             .flat_map(|history| &history.features)
             .map(|feature| feature.name.clone()),
     );
+    let named = named_lanes(lanes);
     for history in histories {
         let mut bindings = Vec::new();
         for owner in &history.features {
             if owner.properties.contains_key("Profile")
-                || !owner.input_class.as_deref().is_some_and(|class| {
-                    crate::carchive::rules::feature::PROFILE_OWNERS.contains(&class)
+                || owner.input_class.as_deref().is_none_or(|class| {
+                    !crate::carchive::rules::feature::PROFILE_OWNERS.contains(&class)
                 })
                 || !unique_names.contains(&owner.name)
             {
@@ -29,8 +30,8 @@ pub(crate) fn bind(
             }
             let mut profile = None;
             let mut valid = true;
-            for lane in lanes {
-                if FeatureObjectNames::new(&lane.names).of(owner).is_none() {
+            for &(lane, ref object_names) in &named {
+                if object_names.of(owner).is_none() {
                     continue;
                 }
                 if lane

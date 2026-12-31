@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Read the derivation records of the sketches: the projections, inclusions
 //! and intersections of model geometry, and the sketch records they made.
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::HashMap;
 
@@ -71,24 +72,25 @@ fn any_reference(payload: &[u8], cursor: &mut usize) -> Option<u32> {
 
 fn u8_at(payload: &[u8], cursor: &mut usize) -> Option<u8> {
     let value = *payload.get(*cursor)?;
-    *cursor += 1;
+    *cursor = cursor.checked_add(1)?;
     Some(value)
 }
 
 fn u32_at(payload: &[u8], cursor: &mut usize) -> Option<u32> {
     let value = View::u32_le_at(payload, *cursor)?;
-    *cursor += 4;
+    *cursor = cursor.checked_add(4)?;
     Some(value)
 }
 
 fn f64_at(payload: &[u8], cursor: &mut usize) -> Option<f64> {
     let value = View::f64_le_at(payload, *cursor)?;
-    *cursor += 8;
+    *cursor = cursor.checked_add(8)?;
     Some(value)
 }
 
 fn parse_derivation(payload: &[u8], version: u32) -> Option<Parsed> {
-    let zero_run = |at: usize| payload.get(at..at + 10) == Some(&[0; 10][..]);
+    let zero_run =
+        |at: usize| at.checked_add(10).and_then(|end| payload.get(at..end)) == Some(&[0; 10][..]);
     let (flag_at, mut cursor) = match version {
         1 if zero_run(prefix_v1::ZERO_RUN) => (prefix_v1::PROJECTION_FLAG, prefix_v1::LEN),
         3 if zero_run(prefix_v3::ZERO_RUN)
@@ -126,12 +128,12 @@ fn parse_derivation(payload: &[u8], version: u32) -> Option<Parsed> {
         return None;
     }
     if View::u32_le_at(payload, cursor) == Some(epoch) {
-        cursor += 4;
+        cursor = cursor.checked_add(4)?;
     }
     any_reference(payload, &mut cursor)?;
-    match payload.get(cursor..cursor + 3)? {
-        [0, 0, _] => cursor += 2,
-        [1, 0, 0] | [1, 1, 0 | 1] => cursor += 3,
+    match payload.get(cursor..cursor.checked_add(3)?)? {
+        [0, 0, _] => cursor = cursor.checked_add(2)?,
+        [1, 0, 0] | [1, 1, 0 | 1] => cursor = cursor.checked_add(3)?,
         _ => return None,
     }
     any_reference(payload, &mut cursor)?;
@@ -165,7 +167,7 @@ fn parse_result_map(payload: &[u8]) -> Option<Vec<Option<u32>>> {
     for _ in 0..count {
         any_reference(payload, &mut cursor)?;
         let result = View::u64_le_at(payload, cursor)?;
-        cursor += 8;
+        cursor = cursor.checked_add(8)?;
         results.push(match result {
             u64::MAX => None,
             index => Some(u32::try_from(index).ok()?),
@@ -207,9 +209,11 @@ fn decode_stream(
                 results,
                 resolved_source: None,
                 resolved_sketch_source: None,
+                datum_source: None,
                 sibling_candidates: Vec::new(),
                 sibling_occurrence_records: Vec::new(),
                 assumed_source: None,
+                source_places: None,
             })
         })();
         match decoded {

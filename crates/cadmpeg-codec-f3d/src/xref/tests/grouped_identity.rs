@@ -7,6 +7,8 @@ const GUID: &str = "11111111-2222-4333-8444-555555555555";
 const EXTERNAL_ROLE: &str =
     "11111111-2222-4333-8444-555555555555_urn:adsk.wipprod:fs.file:vf.part?version=1";
 
+const OCCURRENCE: &str = "66666666-7777-8888-9999-aaaaaaaaaaaa";
+
 fn grouped_carrier(class_tag: &str, role: &str, after_role: u8, repeats_identity: bool) -> Vec<u8> {
     let identity = 0x1122_3344_5566_7788_u64.to_le_bytes();
     let mut bytes = Vec::new();
@@ -25,7 +27,7 @@ fn grouped_carrier(class_tag: &str, role: &str, after_role: u8, repeats_identity
     target(&mut bytes);
     bytes.extend([0, after_role, 0, 0, 0, 0, 1, 0, 0, 0]);
     push_lp_utf16(&mut bytes, GUID);
-    push_lp_utf16(&mut bytes, GUID);
+    push_lp_utf16(&mut bytes, OCCURRENCE);
     bytes.extend([0, 1]);
     if repeats_identity {
         bytes.extend(identity);
@@ -57,5 +59,15 @@ fn a_grouped_identity_carrier_reads_under_any_class_tag() {
             .map(|placement| (placement.link_names.as_slice(), placement.transform))
             .collect::<Vec<_>>();
         assert_eq!(read, [(&[role.to_owned()][..], None)], "class {class_tag}");
+        let key = super::super::placement_occurrence_key(&bytes)
+            .unwrap()
+            .expect("an occurrence key");
+        assert_eq!(key.value.as_str(), OCCURRENCE);
+        assert_eq!(
+            super::super::assumes_occurrence_key(&bytes).unwrap(),
+            !repeats_identity,
+            "class {class_tag}"
+        );
+        assert_eq!(key.offset, 321 + 2 * (role.len() - 36), "class {class_tag}");
     }
 }

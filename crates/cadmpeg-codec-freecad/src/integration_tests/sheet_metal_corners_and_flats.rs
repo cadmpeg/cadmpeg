@@ -279,6 +279,36 @@ fn a_flat_pattern_that_a_later_feature_builds_on_stays_in_its_body() {
 }
 
 #[test]
+fn driven_zero_corner_relief_offset_reports_operand_not_transferred() {
+    for offset in ["XOffset", "YOffset"] {
+        let bytes = rewrite_entry(&recipe("1.1.4-S05a"), "Document.xml", |data| {
+            let text = std::str::from_utf8(data).expect("UTF-8");
+            let marker = r#"<Object name="CornerRelief""#;
+            let (before, rest) = text.split_once(marker).expect("CornerRelief object");
+            let (body, after) = rest.split_once("</Object>").expect("end CornerRelief");
+            let (prop_start, prop_rest) = body
+                .split_once(r#"<ExpressionEngine count="0">"#)
+                .expect("empty ExpressionEngine on CornerRelief");
+            let (_, prop_end) = prop_rest
+                .split_once("</ExpressionEngine>")
+                .expect("end ExpressionEngine");
+            let driven = format!(
+                r#"<ExpressionEngine count="1"><Expression path="{offset}" expression="Size - Size"/></ExpressionEngine>"#
+            );
+            format!("{before}{marker}{prop_start}{driven}{prop_end}</Object>{after}").into_bytes()
+        });
+        let decoded = decode_bytes(bytes);
+        let messages = decoded.messages("feature.operand-not-transferred");
+        assert!(
+            messages
+                .iter()
+                .any(|message| message.contains("expression of the relief offset")),
+            "driven zero {offset} must report expression of the relief offset; messages={messages:?}"
+        );
+    }
+}
+
+#[test]
 fn a_flat_pattern_is_a_result_beside_its_body() {
     for file in ["1.1.4-S05a", "1.1.4-S13d"] {
         let decoded = decode(file);

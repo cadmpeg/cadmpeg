@@ -53,7 +53,7 @@ pub(crate) fn decode_configurations(
         let bytes = scan.entry_bytes(&entry.name)?;
         match decode_configuration_document(ctx, &entry.name, bytes) {
             Ok(document) => documents.push(document),
-            Err(error) if super::decode::record::is_fatal(&error) => return Err(error),
+            Err(error) if error.is_fatal() => return Err(error),
             Err(error) => {
                 let cause = cadmpeg_ir::unknown::part::Cause::Unreadable.of(&error);
                 given_up.extend(scan.give_up_entry(ctx, &entry.name, cause, error)?);
@@ -126,6 +126,25 @@ pub(crate) fn root_document(documents: &[DesignConfiguration], table_id: &str) -
     };
     let (index, _) = candidates.pop()?;
     candidates.is_empty().then_some(index)
+}
+
+pub(crate) fn apply_cell_updates<'a>(
+    parameters: &mut BTreeMap<ParameterId, OwnParameter>,
+    updates: impl IntoIterator<Item = (&'a ParameterId, Option<&'a str>, Option<&'a CellValue>)>,
+    clear_missing: bool,
+) {
+    for (id, expression, value) in updates {
+        let Some(parameter) = parameters.get_mut(id) else {
+            continue;
+        };
+        if let Some(text) = expression {
+            parameter.cell.expression.clear();
+            parameter.cell.expression.push_str(text);
+        }
+        if clear_missing || value.is_some() {
+            parameter.cell.value = value.cloned();
+        }
+    }
 }
 
 pub(crate) struct ConfigurationTargets<'a> {

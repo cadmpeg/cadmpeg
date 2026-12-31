@@ -2,6 +2,8 @@
 
 use super::*;
 use crate::test_support::{indexed_header, lp_utf16};
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::identity::RecordedValue;
 
 fn placed(bound: Option<(Bound, &DesignPlacementConstruction)>) -> DesignCoilPlacement {
     match bound {
@@ -228,10 +230,20 @@ fn a_long_coil_matrix_lies_in_the_frame_of_its_placement_construction() {
                     .sum()
             })
         });
-        let (placed, _) = supported_long_frame(&long, std::slice::from_ref(&placement))
-            .expect("the composed frame");
-        assert_eq!(placed.rows(), expected);
-        assert!(supported_long_frame(&long, &[]).is_none());
+        let mut placed_scope = long.clone();
+        assert!(matches!(
+            place_stored_matrix(&mut placed_scope, std::slice::from_ref(&placement)),
+            LongSupport::Placed(_)
+        ));
+        assert_eq!(
+            placed_scope.coil_transform().unwrap().transform.rows(),
+            expected
+        );
+        let mut unplaced = long;
+        assert!(matches!(
+            place_stored_matrix(&mut unplaced, &[]),
+            LongSupport::Absent
+        ));
     }
 }
 
@@ -244,7 +256,6 @@ fn version_four_placement() -> DesignPlacementConstruction {
 #[test]
 fn a_matrix_beside_an_extent_word_needs_the_frame_of_its_support() {
     use cadmpeg_f3d_native::records::feature::coil::DesignCoilExtent;
-    use cadmpeg_f3d_native::records::identity::RecordedValue;
 
     let (_, scope, _, _) = fixture();
     let placement = version_four_placement();
@@ -265,7 +276,10 @@ fn a_matrix_beside_an_extent_word_needs_the_frame_of_its_support() {
             });
         }
         let support = place_stored_matrix(&mut scope, placements);
-        assert_eq!(support.is_some(), !placements.is_empty());
+        assert_eq!(
+            matches!(support, LongSupport::Placed(_)),
+            !placements.is_empty()
+        );
         scope.coil_transform().map(|frame| frame.transform.rows())
     };
     let extent = DesignCoilExtent::RevolutionsPitch;
@@ -320,6 +334,48 @@ fn version_four_coils_bind_the_placement_after_their_support_selection() {
         assert!(read(&bytes, &flipped).is_none());
         let sixteen = version_sixteen_placement();
         assert!(read(&bytes, &sixteen).is_none());
+    }
+}
+
+#[test]
+fn a_version_four_coil_without_the_prefix_word_is_four_bytes_shorter() {
+    let (bytes, scope, header, _) = fixture();
+    let placement = version_four_placement();
+    let eight = vec![100, 41, 300, 301, 302, 303, 304, 305];
+    let ten = vec![100, 41, 300, 301, 302, 303, 304, 305, 306, 307];
+    for (frame_length, references, operation) in [
+        (422, eight.clone(), DesignExtrudeOperation::NewBody),
+        (423, eight.clone(), DesignExtrudeOperation::NewBody),
+        (433, eight.clone(), DesignExtrudeOperation::NewBody),
+        (1182, eight, DesignExtrudeOperation::NewBody),
+        (444, ten, DesignExtrudeOperation::Cut),
+    ] {
+        let read = |frame_length: u64, operation_at: Option<u64>| {
+            let mut scope = version_twelve(scope.clone(), frame_length, references.clone());
+            let start = scope.byte_offset();
+            if let DesignScopePayloadMut::CoilPrimitive(slot) = scope.payload_mut() {
+                slot.get_or_insert_with(Default::default).operation =
+                    operation_at.map(|offset| RecordedValue {
+                        value: operation,
+                        offset: start + offset,
+                    });
+            }
+            resolved_placement(
+                &bytes,
+                &scope,
+                std::slice::from_ref(&header),
+                std::slice::from_ref(&placement),
+            )
+            .map(|(bound, _)| match bound {
+                Bound::Placement(placement) => placement.transform().rows(),
+                Bound::Frame(frame) => frame.transform.rows(),
+            })
+        };
+        let rows = crate::test_support::placement_construction::GRAMMAR_FRAME_ROWS;
+        assert_eq!(read(frame_length, Some(22)), Some(rows));
+        assert_eq!(read(frame_length, Some(26)), None);
+        assert_eq!(read(frame_length, None), None);
+        assert_eq!(read(frame_length + 4, Some(22)), None);
     }
 }
 
@@ -391,6 +447,8 @@ fn an_inferred_axis_is_charged_only_where_its_frame_places_the_coil() {
     ];
     let mut flipped = inferred(1, 0);
     flipped.fields.z_flip.value = 1;
+    let mut unknown_version = inferred(1, 0);
+    unknown_version.type_version = 7;
     let mut second = inferred(1, 0);
     second.record_index = 101;
     let mut plain = version_four_placement();
@@ -399,12 +457,35 @@ fn an_inferred_axis_is_charged_only_where_its_frame_places_the_coil() {
     let both = vec![100, 41, 300, 101, 302, 303, 304, 305];
     let elsewhere = vec![100, 300, 301, 302, 41, 303, 304, 305];
     let beside = vec![100, 101, 300, 301, 41, 303, 304, 305];
-    for (references, placements, placed, charged) in [
-        (used.clone(), vec![inferred(1, 0)], true, true),
-        (used, vec![flipped], false, false),
-        (both, vec![inferred(1, 0), second], false, false),
-        (elsewhere, vec![inferred(1, 0)], false, false),
-        (beside, vec![inferred(1, 0), plain], true, false),
+    let inferred_code = F3dLossCode::CoilInferredAxisAssumed.kind();
+    let refused_code = F3dLossCode::CoilSupportRefusedAssumed.kind();
+    for (references, placements, placed, expected_loss) in [
+        (
+            used.clone(),
+            vec![inferred(1, 0)],
+            true,
+            Some(inferred_code),
+        ),
+        (
+            used.clone(),
+            vec![flipped],
+            false,
+            Some(refused_code.clone()),
+        ),
+        (
+            used,
+            vec![unknown_version],
+            false,
+            Some(refused_code.clone()),
+        ),
+        (
+            both,
+            vec![inferred(1, 0), second],
+            false,
+            Some(refused_code),
+        ),
+        (elsewhere, vec![inferred(1, 0)], false, None),
+        (beside, vec![inferred(1, 0), plain], true, None),
     ] {
         let label = format!("{references:?}");
         let mut scope = version_twelve(scope.clone(), 578, references);
@@ -422,10 +503,9 @@ fn an_inferred_axis_is_charged_only_where_its_frame_places_the_coil() {
             assert_eq!(rows, local, "{label}");
         }
         let codes = losses.into_iter().map(|loss| loss.code).collect::<Vec<_>>();
-        let code = F3dLossCode::CoilInferredAxisAssumed.kind();
         assert_eq!(
             codes,
-            charged.then_some(code).into_iter().collect::<Vec<_>>(),
+            expected_loss.into_iter().collect::<Vec<_>>(),
             "{label}"
         );
     }
@@ -458,9 +538,11 @@ fn supported_long_frame_cancels_large_translations_without_overflow() {
     matrix.value = support.try_into().unwrap();
     placement.fields.matrix = Some(matrix);
     assert!(super::super::checked_solved_frame(&placement).is_some());
-    let (placed, _) = supported_long_frame(&scope, std::slice::from_ref(&placement))
-        .expect("canceling translations must compose finitely");
-    let rows = placed.rows();
+    assert!(matches!(
+        place_stored_matrix(&mut scope, std::slice::from_ref(&placement)),
+        LongSupport::Placed(_)
+    ));
+    let rows = scope.coil_transform().unwrap().transform.rows();
     assert!(
         (rows[0][3] - 1.65e308).abs() < 1.0e295,
         "got {}",
@@ -481,8 +563,14 @@ fn a_long_coil_in_a_reflected_support_frame_has_no_placement() {
             transform_offset: 77,
         });
     }
-    assert!(supported_long_frame(&long, std::slice::from_ref(&placement)).is_some());
+    let mut placed_scope = long.clone();
+    assert!(matches!(
+        place_stored_matrix(&mut placed_scope, std::slice::from_ref(&placement)),
+        LongSupport::Placed(_)
+    ));
     let reflected = crate::test_support::placement_construction::reflected(placement);
-    let placed = supported_long_frame(&long, std::slice::from_ref(&reflected));
-    assert_eq!(placed.map(|(frame, _)| frame), None);
+    assert!(matches!(
+        place_stored_matrix(&mut long, std::slice::from_ref(&reflected)),
+        LongSupport::Absent
+    ));
 }

@@ -147,7 +147,10 @@ fn fillet_operands_omit_an_edge_set_whose_items_are_all_empty() {
     let read = read_two(&source, &properties).expect("the first set closes the fillet");
     assert_eq!(read.len(), 1);
     assert_eq!(read[0].radius.get(), 2.0);
-    assert_eq!(empty_sets(&source, property_by_reference(&properties)), 1);
+    assert_eq!(
+        edge_set_summary(&source, property_by_reference(&properties)).0,
+        1
+    );
 }
 
 #[test]
@@ -155,24 +158,25 @@ fn fillet_operands_keep_the_listed_items_of_a_partly_empty_set() {
     let (source, properties) = two_set_fixture(&[vec![9], vec![]]);
     let read = read_two(&source, &properties).expect("partly empty set");
     assert_eq!(read.len(), 2);
-    assert_eq!(empty_sets(&source, property_by_reference(&properties)), 0);
     assert_eq!(
-        listed_set_forms(&source, property_by_reference(&properties)),
-        vec![false, true]
+        edge_set_summary(&source, property_by_reference(&properties)),
+        (0, vec![false, true], true)
     );
     let collection =
         property_by_reference(&properties)(reference(10)).expect("second edge collection");
     assert_eq!(
-        crate::feature::edge_selection::historical::listed_sources(
+        crate::feature::edge_selection::historical::sources(
             collection,
-            property_by_reference(&properties)
+            property_by_reference(&properties),
+            crate::feature::edge_selection::historical::EmptyItems::Skip,
         ),
         Some(vec![(reference(12), 9)])
     );
     assert_eq!(
-        crate::feature::edge_selection::historical::selection_sources(
+        crate::feature::edge_selection::historical::sources(
             collection,
-            property_by_reference(&properties)
+            property_by_reference(&properties),
+            crate::feature::edge_selection::historical::EmptyItems::Reject,
         ),
         None
     );
@@ -193,8 +197,10 @@ fn fillet_operands_refuse_a_fillet_without_listed_edges() {
         read_two(&source, &properties).err(),
         Some(NativeReason::EmptyItems)
     );
-    assert_eq!(empty_sets(&source, property_by_reference(&properties)), 2);
-    assert!(listed_set_forms(&source, property_by_reference(&properties)).is_empty());
+    assert_eq!(
+        edge_set_summary(&source, property_by_reference(&properties)),
+        (2, Vec::new(), true)
+    );
 }
 
 fn change(property: &mut PmDcFeatureProperty, edit: impl FnOnce(&mut PmDcFeaturePropertyKind)) {
@@ -408,5 +414,45 @@ fn a_segment_major_10_fillet_requires_ten_slots_and_null_slots_1_and_9() {
     assert_eq!(
         read(&source, &properties, 2.5, false).err(),
         Some(NativeReason::Continuity)
+    );
+}
+
+#[test]
+fn corner_round_native_loss_emits_only_corner_round_code() {
+    let corner_note = native_loss(NativeReason::Radius, true).expect("corner round loss");
+    assert_eq!(
+        corner_note.code.local_code(),
+        "feature.sheet-metal-corner-round-operands-native"
+    );
+    assert!(native_loss(NativeReason::EmptyItems, true).is_some());
+    assert!(native_loss(NativeReason::EmptyItems, false).is_none());
+
+    let fillet_note = native_loss(NativeReason::Radius, false).expect("fillet loss");
+    assert_eq!(
+        fillet_note.code.local_code(),
+        "feature.fillet-operands-native"
+    );
+
+    let source = crate::feature::tests::test_feature(100, 16, &[]);
+    let label =
+        crate::feature::tests::test_label(100, 1, crate::feature::CORNER_ROUND_CLASS_ID, &[42]);
+    let inventory = crate::feature::FeatureInventory {
+        features: vec![source.clone()],
+        labels: vec![label.clone()],
+        ..crate::feature::FeatureInventory::default()
+    };
+    let node = crate::feature::node::Node::feature(&source.identity, source.id(), 0, Some(&label))
+        .expect("node");
+    let nodes = [node];
+    let nodes = crate::feature::node::Nodes {
+        nodes: &nodes,
+        operations: &crate::feature::operation::NO_OPERATIONS,
+    };
+    let kinds = crate::feature::sheet_metal::native_kind_losses(&inventory, nodes);
+    assert!(
+        kinds.iter().all(|loss| {
+            loss.code.local_code() != "feature.sheet-metal-corner-round-operands-native"
+        }),
+        "native_kind_losses must not double-count corner rounds: {kinds:?}"
     );
 }

@@ -56,8 +56,8 @@ fn paired_inputs_select_their_own_complete_independent_rows() {
         |r| fixture.property(r),
         Fixture::length,
         Fixture::direction,
-        cadmpeg_ir::units::UnitVector3::Z_AXIS,
-        cadmpeg_ir::units::UnitVector3::X_AXIS,
+        cadmpeg_ir::scalar::UnitVector3::Z_AXIS,
+        cadmpeg_ir::scalar::UnitVector3::X_AXIS,
     )
     .expect("operands");
     let selection = EdgeRead::Generated {
@@ -91,15 +91,15 @@ fn paired_inputs_select_their_own_complete_independent_rows() {
         ),
     ]);
     let sample = crate::feature::edge_selection::geometry::EdgeGeometry {
-        start: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0))
+        start: cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0))
             .expect("start"),
-        end: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(8.0, 0.0, 0.0))
+        end: cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(8.0, 0.0, 0.0))
             .expect("end"),
-        interior: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        interior: cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             4.0, 0.0, 0.0,
         ))
         .expect("middle"),
-        tangent: cadmpeg_ir::units::UnitVector3::X_AXIS,
+        tangent: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
     };
     let inventory = FeatureInventory {
         features: vec![fixture.plate, fixture.bend],

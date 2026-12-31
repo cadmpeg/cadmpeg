@@ -4,6 +4,8 @@
 //! parameter that the feature owns. A count parameter is an integer only when
 //! a count dimension binds it and no real dimension does.
 
+#![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
+
 use std::cell::Cell;
 use std::collections::BTreeSet;
 
@@ -14,7 +16,7 @@ use serde_json::Value;
 
 use super::expr::{expression_text, Formula, Kind, Scope};
 use super::make;
-use super::RUN_FIELDS;
+use super::{pattern_keys, RUN_FIELDS};
 
 const BIND_TOLERANCE: f64 = 1.0e-9;
 
@@ -157,9 +159,13 @@ pub(super) fn count_dimension(
     value: &Value,
     integers: &BTreeSet<String>,
 ) -> Option<Dimension<u32>> {
-    let number = scope.eval_json(value, Kind::Unitless)?.round();
-    if !(1.0..=f64::from(u32::MAX)).contains(&number) {
+    let raw = scope.eval_json(value, Kind::Unitless)?;
+    let number = raw.round();
+    if !raw.is_finite() || !(1.0..=f64::from(u32::MAX)).contains(&number) {
         return None;
+    }
+    if (raw - number).abs() > BIND_TOLERANCE {
+        scope.note_rounded_count();
     }
     let count = format!("{number:.0}").parse::<u32>().ok()?;
     let link = link(scope, value, Kind::Unitless)
@@ -185,7 +191,11 @@ pub(super) fn integer_names(scope: &Scope, features: &[Value]) -> BTreeSet<Strin
         match feature.get("type").and_then(Value::as_str) {
             Some("pattern") => {
                 if let Some(pattern) = feature.get("pattern") {
-                    for key in RUN_FIELDS.iter().map(|run| run.count).chain(["count"]) {
+                    for key in RUN_FIELDS
+                        .iter()
+                        .map(|run| run.count)
+                        .chain([pattern_keys::COUNT])
+                    {
                         if let Some(name) = count_name(scope, pattern.get(key)) {
                             counts.insert(name);
                         }
@@ -202,6 +212,24 @@ pub(super) fn integer_names(scope: &Scope, features: &[Value]) -> BTreeSet<Strin
                             reals.insert(name);
                         }
                     }
+                }
+            }
+            Some("cell_grid") => {
+                if let Some(name) = count_name(scope, feature.get("sides")) {
+                    counts.insert(name);
+                }
+                for key in ["stagger", "snap_inset", "seed", "irregularity"] {
+                    if let Some(name) = unitless_name(scope, feature.get(key)) {
+                        reals.insert(name);
+                    }
+                }
+            }
+            Some("tab_slot") => {
+                if let Some(name) = count_name(scope, feature.get("count")) {
+                    counts.insert(name);
+                }
+                if let Some(name) = unitless_name(scope, feature.get("seed")) {
+                    reals.insert(name);
                 }
             }
             Some("coil") => {
@@ -255,6 +283,12 @@ pub(super) struct BodyNames {
 }
 
 impl BodyNames {
+    /// Reserves body names from implicit `BodyN` allocation without
+    /// registering a maker or blocking explicit `body_names`.
+    pub(super) fn reserve_names(&mut self, names: impl IntoIterator<Item = String>) {
+        self.counter.reserve_names(names);
+    }
+
     /// The selection of the bodies `names` lists, each as the result of the
     /// feature that makes it. It keeps the names as native text where one does
     /// not say one feature with one body.
@@ -265,9 +299,18 @@ impl BodyNames {
         });
         let named = targets.collect::<Option<_>>().and_then(make::named);
         named.or_else(|| {
-            self.unread.set(self.unread.get() + 1);
+            if let Some(next) = self.unread.get().checked_add(1) {
+                self.unread.set(next);
+            }
             make::unread(Value::from(names).to_string())
         })
+    }
+
+    /// Records one unread body selection.
+    pub(super) fn note_unread(&self) {
+        if let Some(next) = self.unread.get().checked_add(1) {
+            self.unread.set(next);
+        }
     }
 
     /// The count of the unread selections since the last call.
@@ -303,6 +346,9 @@ impl BodyNames {
                 "move" => {
                     let copy = record.get("copy").and_then(Value::as_bool) == Some(true);
                     self.counter.step_untracked(copy);
+                    if copy {
+                        self.counter.step_explicit(id, explicit_body_names(record));
+                    }
                 }
                 "pattern" | "mirror" => {
                     let list = |key: &str| {
@@ -315,6 +361,7 @@ impl BodyNames {
                         list("features").iter().filter_map(Value::as_u64).collect();
                     self.counter
                         .step_pattern(!list("bodies").is_empty(), &seeds);
+                    self.counter.step_explicit(id, explicit_body_names(record));
                 }
                 _ => {}
             }
@@ -507,6 +554,54 @@ mod tests {
         ] {
             assert_eq!(after(record.clone()).maker("Body2"), Some(4), "{record}");
         }
+    }
+
+    #[test]
+    fn explicit_body_names_on_copies_resolve_without_resuming_counter() {
+        let after = |record: Value| {
+            let features = json!([
+                {"id": 1, "type": "box", "operation": "new_body"},
+                record,
+                {"id": 4, "type": "box", "operation": "new_body"}
+            ]);
+            body_names(features.as_array().unwrap())
+        };
+        for (record, expected_name) in [
+            (
+                json!({"id": 3, "type": "pattern", "bodies": ["Body1"], "body_names": ["Copy1"]}),
+                "Copy1",
+            ),
+            (
+                json!({"id": 3, "type": "mirror", "bodies": ["Body1"], "body_names": ["Mirrored"]}),
+                "Mirrored",
+            ),
+            (
+                json!({"id": 3, "type": "move", "bodies": ["Body1"], "copy": true, "body_names": ["Moved"]}),
+                "Moved",
+            ),
+        ] {
+            let names = after(record.clone());
+            assert_eq!(names.maker(expected_name), Some(3), "{record}");
+            assert_eq!(names.maker("Body2"), None, "{record}");
+        }
+        // Multiple explicit copy names on one feature are not a sole maker.
+        let multi = after(json!({
+            "id": 3,
+            "type": "pattern",
+            "bodies": ["Body1"],
+            "body_names": ["CopyA", "CopyB"]
+        }));
+        assert_eq!(multi.maker("CopyA"), None);
+        assert_eq!(multi.maker("CopyB"), None);
+        // Move without copy ignores body_names.
+        let non_copy = after(json!({
+            "id": 3,
+            "type": "move",
+            "bodies": ["Body1"],
+            "body_names": ["Ignored"]
+        }));
+        assert_eq!(non_copy.maker("Ignored"), None);
+        assert_eq!(non_copy.maker("Body2"), Some(4));
     }
 
     #[test]
