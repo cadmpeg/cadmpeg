@@ -21,10 +21,12 @@ use super::nurbs::{
     translated_nurbs_curve,
 };
 use super::pcurves::{add_extrusion_pcurve, SweptPcurve};
+#[cfg(test)]
+use super::profiles::resolved_sketch_profiles;
 use super::profiles::{
     arc_axis_sign, extrusion_cap_pcurve, extrusion_side_uvs, line_pcurve,
-    ordered_extrusion_profiles, oriented_arc_range, resolved_sketch_profiles, ProfileEntity,
-    ProfileGeometry,
+    ordered_extrusion_profiles, oriented_arc_range, resolved_sketch_profiles_with_reason,
+    ProfileEntity, ProfileGeometry,
 };
 use crate::container::ContainerScan;
 use crate::decode::analytic::edges::nurbs_intrinsic_parameter_range;
@@ -117,6 +119,11 @@ fn sketch_profiles_cover_generated_extrusion_sides(
     feature_id: u32,
     section: &Section,
 ) -> bool {
+    let curve_entity_set: BTreeSet<&str> = section
+        .curves
+        .iter()
+        .map(|curve| curve.stored.id.as_str())
+        .collect();
     let mut profile_entity_set = BTreeSet::<&str>::new();
     let mut profile_count = 0_usize;
     for entity_use in section.profiles.iter().flatten() {
@@ -144,16 +151,22 @@ fn sketch_profiles_cover_generated_extrusion_sides(
                 "sketch_entity",
                 external_id,
             );
-            let Some(matched) = profile_entity_set.get(entity.as_str()) else {
-                continue;
-            };
-            if !generated_profile_entry_is_admissible(
+            let admissible = generated_profile_entry_is_admissible(
                 feature_id,
                 table,
                 entry,
                 GENERATED_EXTRUSION_SIDE_KINDS,
                 &scan.surfaces.rows,
-            ) {
+            );
+            let Some(matched) = profile_entity_set.get(entity.as_str()) else {
+                // An open inner chain dropped from `section.profiles` still lives in
+                // `section.curves`; if it owns a generated side surface, refuse the body.
+                if admissible && curve_entity_set.contains(entity.as_str()) {
+                    return false;
+                }
+                continue;
+            };
+            if !admissible {
                 continue;
             }
             let Some(next_count) = expected_count.checked_add(1) else {
@@ -324,20 +337,21 @@ fn extrusion_plan(
         SectionGeometry::circle(Point2::new(u, v), Length::new(radius)?).ok()
     });
     let profiles = if let Some(circle) = circle {
-        ProfileEntity::new(ctx, circle, false)?.map(|entity| vec![vec![entity]])
+        ProfileEntity::new(ctx, circle, false)?
+            .map(|entity| vec![vec![entity]])
+            .ok_or_else(|| "a section profile is not a closed chain of resolved curves".to_owned())
     } else if source_carriers.section(&sketch_id).is_some_and(|section| {
         sketch_profiles_cover_generated_extrusion_sides(scan, feature_id, section)
     }) {
-        resolved_sketch_profiles(ctx, source_carriers, &sketch_id, 1)?
+        resolved_sketch_profiles_with_reason(ctx, source_carriers, &sketch_id, 1)?
     } else {
         return Ok(Err(
             "the section profiles are not the curves of the generated side surfaces".to_owned(),
         ));
     };
-    let Some(profiles) = profiles else {
-        return Ok(Err(
-            "a section profile is not a closed chain of resolved curves".to_owned(),
-        ));
+    let profiles = match profiles {
+        Ok(profiles) => profiles,
+        Err(reason) => return Ok(Err(reason)),
     };
     let mut refusal = LaneRefusals::new();
     let Some(profiles) = ordered_extrusion_profiles(ctx, profiles, &mut refusal)? else {

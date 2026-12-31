@@ -1845,14 +1845,8 @@ impl<'h> SpecState<'h> {
         if probe_limit == 0 || self.workers <= 1 {
             return;
         }
-        let spec_workers = self.workers.min(4);
-        let window_cap = match spec_workers {
-            0 => 0,
-            1 => 2,
-            2 => 4,
-            3 => 6,
-            _ => 8,
-        };
+        let spec_workers = self.workers;
+        let window_cap = spec_workers.checked_mul(4).map_or(64, |n| n.clamp(16, 64));
         let mut seen: FastSet<usize> = FastSet::default();
         let mut items: Vec<(usize, usize, &'h AsmDeltaState, &'h AsmDeltaState)> = Vec::new();
         for &(before, state) in candidates {
@@ -1949,6 +1943,7 @@ impl<'h> SpecState<'h> {
                         ))
                     });
                 let mut prev_topo: Option<(usize, AsmHistoricalTopology)> = None;
+                let mut closures = WalkedClosures::default();
                 for &(before_rank, after_rank, before, state) in chunk {
                     if chunk_probe.exhausted() {
                         break;
@@ -2009,6 +2004,12 @@ impl<'h> SpecState<'h> {
                                         ok = false;
                                         break;
                                     }
+                                    closures.pass(
+                                        Some(std::ptr::from_ref(&state_slice[step_prev]).addr()),
+                                        std::ptr::from_ref(&state_slice[step_curr]).addr(),
+                                        step_tr,
+                                        &topo,
+                                    );
                                 }
                             } else {
                                 ok = false;
@@ -2031,8 +2032,49 @@ impl<'h> SpecState<'h> {
                     {
                         continue;
                     }
+                    let before_ptr = std::ptr::from_ref(before).addr();
+                    let state_ptr = std::ptr::from_ref(state).addr();
+                    let [lost, gained] = [true, false].map(|deleted| {
+                        super::body_closures::changed_topology_family_refs(
+                            &transition.topology,
+                            deleted,
+                        )
+                    });
+                    let (deleted_bodies, undo, inserted_bodies) =
+                        if lost.is_empty() && gained.is_empty() {
+                            closures.pass(Some(before_ptr), state_ptr, transition, &right_topo);
+                            (None, None, None)
+                        } else {
+                            closures.hold(before_ptr, &left_topo);
+                            let del_bodies = if lost.is_empty() {
+                                None
+                            } else {
+                                closures
+                                    .bodies_touching(before_ptr, &left_topo, &[&lost])
+                                    .and_then(|touched| touched.into_iter().next())
+                            };
+                            let undo = closures.pass_with_undo(
+                                Some(before_ptr),
+                                state_ptr,
+                                transition,
+                                &right_topo,
+                            );
+                            let ins_bodies = if gained.is_empty() {
+                                None
+                            } else {
+                                closures
+                                    .bodies_touching(state_ptr, &right_topo, &[&gained])
+                                    .and_then(|touched| touched.into_iter().next())
+                            };
+                            (del_bodies, undo, ins_bodies)
+                        };
+                    let mut field_sorted = [None; 22];
+                    let forward = undo.as_ref().and_then(|_| closures.held_forward(state_ptr));
                     let mut sides: [Option<SpecSide>; 2] = [None, None];
-                    for deleted in [false, true] {
+                    for (deleted, changed, holder_topo, bodies_opt) in [
+                        (false, &gained, &right_topo, inserted_bodies),
+                        (true, &lost, &left_topo, deleted_bodies),
+                    ] {
                         if chunk_probe.exhausted() {
                             break;
                         }
@@ -2040,15 +2082,37 @@ impl<'h> SpecState<'h> {
                             revs.touched = false;
                         }
                         let before_side = chunk_probe.consumed();
-                        let touch = step_touch_with_pair(
-                            history,
-                            (before, state, transition),
-                            (Some(&left_topo), Some(&right_topo)),
-                            deleted,
-                            &chunk_probe,
-                            None,
-                            &mut chunk_revs,
-                        );
+                        let touch = if changed.is_empty() {
+                            Some(CachedStateTouch::NoChange)
+                        } else if !charge_slots(holder_topo, &chunk_probe, None) {
+                            None
+                        } else {
+                            eval_touch_bodies(changed, bodies_opt, &chunk_probe, |bodies| {
+                                let revs =
+                                    chunk_revs.get_or_insert_with(|| Revisions::new(history));
+                                if let (Some(forward), Some(undo)) = (forward, undo.as_ref()) {
+                                    let mut memo: FastMap<i64, bool> = FastMap::default();
+                                    changed_bodies_with_cached_closures(
+                                        (history, before, state),
+                                        (&left_topo, &right_topo),
+                                        (forward, undo, &mut field_sorted),
+                                        bodies,
+                                        &mut memo,
+                                        (&chunk_probe, None),
+                                        revs,
+                                    )
+                                } else {
+                                    changed_bodies(
+                                        history,
+                                        (before, state),
+                                        (&left_topo, &right_topo),
+                                        bodies,
+                                        &chunk_probe,
+                                        revs,
+                                    )
+                                }
+                            })
+                        };
                         if chunk_probe.exhausted() {
                             break;
                         }
@@ -2066,7 +2130,7 @@ impl<'h> SpecState<'h> {
                     }
                     prev_topo = Some((after_rank, right_topo));
                     out.push((
-                        std::ptr::from_ref(state).addr(),
+                        state_ptr,
                         SpecTransition {
                             before_rank,
                             attr_only: None,
@@ -2098,6 +2162,7 @@ fn collect_group(
     let mut tails = Vec::new();
     let mut revision_maps = FastMap::default();
     let mut touch_cache = FastMap::default();
+    let mut cached_closures = WalkedClosures::default();
     let mut active: Option<(usize, Option<SlidingTopologies<'_>>)> = None;
     let mut active_spec: Option<SpecState<'_>> = None;
     for &(history_index, body, change) in jobs {
@@ -2105,7 +2170,10 @@ fn collect_group(
         let unique_history = unique_histories[history_index];
         let (_, window) = match active.as_mut() {
             Some(entry) if entry.0 == history_index => entry,
-            _ => active.insert((history_index, SlidingTopologies::new(history))),
+            _ => {
+                cached_closures = WalkedClosures::default();
+                active.insert((history_index, SlidingTopologies::new(history)))
+            }
         };
         if workers > 1
             && active_spec
@@ -2118,7 +2186,7 @@ fn collect_group(
             TouchStore::Window {
                 cache: &mut touch_cache,
                 window,
-                closures: None,
+                closures: Some(&mut cached_closures),
             }
         } else {
             TouchStore::Local(&mut touch_cache)
@@ -2270,18 +2338,19 @@ fn interior_gap<'h>(
         })
         .collect::<BTreeMap<_, _>>();
     let order = history.states_oldest_first()?;
-    if let Some(spec) = spec_state.as_deref_mut() {
+    let mut upcoming: Vec<(&'h AsmDeltaState, &'h AsmDeltaState)> = Vec::new();
+    let mut upcoming_ranks: Vec<usize> = Vec::new();
+    if unique_history && spec_state.is_some() {
         let last_placed_rank = order.iter().rposition(|&index| {
             history
                 .states()
                 .get(index)
                 .is_some_and(|state| placed.contains_key(&state.state_id))
         });
-        let mut upcoming: Vec<(&'h AsmDeltaState, &'h AsmDeltaState)> = Vec::new();
         let mut in_gap = false;
         let mut prev_state: Option<&'h AsmDeltaState> = None;
         if let Some(last_rank) = last_placed_rank {
-            for &index in &order[..=last_rank] {
+            for (rank, &index) in order[..=last_rank].iter().enumerate() {
                 let Some(state) = history.states().get(index) else {
                     break;
                 };
@@ -2292,25 +2361,20 @@ fn interior_gap<'h>(
                 }
                 if in_gap {
                     if let (Some(before), Some(tr)) = (prev_state, state.transition.as_ref()) {
-                        if tr.previous_state_id == Some(before.state_id) {
+                        if tr.previous_state_id == Some(before.state_id) && !tr.geometry_unchanged {
                             upcoming.push((before, state));
+                            upcoming_ranks.push(rank);
                         }
                     }
                 }
                 prev_state = Some(state);
             }
         }
-        if !upcoming.is_empty() {
-            let cache_ref: &TouchCache = match touch_store {
-                TouchStore::Local(cache) | TouchStore::Window { cache, .. } => cache,
-                TouchStore::Layered { local, .. } => local,
-            };
-            spec.prefetch(cache_ref, &upcoming, work.remaining());
-        }
     }
+    let mut upcoming_cursor = 0_usize;
     let mut anchor = None;
     let mut pending = None;
-    for index in order {
+    for (rank, index) in order.into_iter().enumerate() {
         let state = history.states().get(index)?;
         if let Some(feature) = placed.get(&state.state_id) {
             if pending.is_some() {
@@ -2329,9 +2393,36 @@ fn interior_gap<'h>(
         else {
             continue;
         };
+        while upcoming_cursor < upcoming_ranks.len() && upcoming_ranks[upcoming_cursor] < rank {
+            upcoming_cursor = upcoming_cursor
+                .checked_add(1)
+                .unwrap_or(upcoming_ranks.len());
+        }
         let changed = inverted
             .and_then(|index| index.changed_after(previous, state, slot, work))
             .unwrap_or_else(|| {
+                if unique_history {
+                    if let Some(spec) = spec_state.as_deref_mut() {
+                        let state_ptr = std::ptr::from_ref(state).addr();
+                        if upcoming_ranks.get(upcoming_cursor) == Some(&rank)
+                            && touch_store.get_cached(state, false).is_none()
+                            && !spec.cache.contains_key(&state_ptr)
+                            && work.remaining() > 0
+                        {
+                            let cache_ref: &TouchCache = match touch_store {
+                                TouchStore::Local(cache) | TouchStore::Window { cache, .. } => {
+                                    cache
+                                }
+                                TouchStore::Layered { local, .. } => local,
+                            };
+                            spec.prefetch(
+                                cache_ref,
+                                &upcoming[upcoming_cursor..],
+                                work.remaining(),
+                            );
+                        }
+                    }
+                }
                 changed_after_with_store_spec(
                     history,
                     unique_history,
@@ -2639,13 +2730,26 @@ fn step_touch_with_pair<'h>(
     if changed.is_empty() {
         return Some(CachedStateTouch::NoChange);
     }
-    let holder_state = if deleted { before } else { after };
     let holder = if deleted { left } else { right }?;
     if !charge_slots(holder, work, None) {
         return None;
     }
+    let before_ptr = std::ptr::from_ref(before).addr();
+    let after_ptr = std::ptr::from_ref(after).addr();
     let holder_bodies = closures
-        .and_then(|slot| bodies_touching_with_slot(slot, holder_state, holder, &changed))
+        .and_then(|slot| {
+            if deleted {
+                if slot.held(before_ptr).is_none() && slot.held(after_ptr).is_some() {
+                    return None;
+                }
+                bodies_touching_with_slot(slot, before, holder, &changed)
+            } else {
+                if slot.held(after_ptr).is_none() && slot.held(before_ptr).is_some() {
+                    slot.pass(Some(before_ptr), after_ptr, transition, holder);
+                }
+                bodies_touching_with_slot(slot, after, holder, &changed)
+            }
+        })
         .or_else(|| {
             super::body_closures::bodies_touching(holder, &[&changed])
                 .and_then(|touched| touched.into_iter().next())
@@ -2767,8 +2871,9 @@ fn same_body_cached(
     revisions: &mut Revisions<'_>,
 ) -> bool {
     let closure = |topology: &AsmHistoricalTopology, u: Option<&ClosureUndo>| {
-        let slots = cache.body_closure_with_undo(u, topology, body)?;
-        if !charge_tracked(work, work_units(slots.len()), failed) {
+        let (slots, raw_walk_count) =
+            cache.body_closure_with_undo_and_walk_count(u, topology, body)?;
+        if !charge_tracked(work, work_units(raw_walk_count), failed) {
             return None;
         }
         Some(slots)

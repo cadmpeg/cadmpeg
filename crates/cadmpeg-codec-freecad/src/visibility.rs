@@ -8,7 +8,7 @@ use cadmpeg_ir::tessellation::Meshed;
 
 use crate::brep::ShapePayloadMeta;
 use crate::gui::Graph;
-use crate::native::{parse_bool, PropertyRecord};
+use crate::native::{property_bool_word, PropertyRecord};
 
 pub(crate) fn project(
     ir: &mut CadIr,
@@ -39,7 +39,7 @@ pub(crate) fn project(
                 .values
                 .first()
                 .filter(|value| value.tag == "Bool")?;
-            Some((*object, parse_bool(value.attributes.get("value")?)?))
+            Some((*object, property_bool_word(value.attributes.get("value")?)?))
         })
         .collect::<HashMap<_, _>>();
     let hidden_objects = application_hidden(properties, &visible);

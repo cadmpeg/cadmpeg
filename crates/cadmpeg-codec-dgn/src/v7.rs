@@ -18,20 +18,20 @@ const TCB_MIN_WTF: u16 = 630;
 /// Maximum word-to-follow count accepted for an initial TCB record.
 const TCB_MAX_WTF: u16 = 2048;
 /// ISFF end-of-file sentinel word.
-const EOF_SENTINEL: u16 = 0xFFFF;
+pub(crate) const EOF_SENTINEL: u16 = 0xFFFF;
 /// Element type identifier for the Terminal Control Block (TCB).
-const ELEMENT_TYPE_TCB: u8 = 9;
+pub(crate) const ELEMENT_TYPE_TCB: u8 = 9;
 /// Element type identifier for the level symbology / color table.
-const ELEMENT_TYPE_COLOR_TABLE: u8 = 5;
+pub(crate) const ELEMENT_TYPE_COLOR_TABLE: u8 = 5;
 /// Maximum recognized ISFF element type number during header validation.
 // resource-cap: MAX_KNOWN_ELEMENT_TYPE = 1
 const MAX_KNOWN_ELEMENT_TYPE: u8 = 111;
 /// Upper bound on element headers scanned during one decode.
 // resource-cap: MAX_V7_ELEMENTS = 4
-const MAX_V7_ELEMENTS: usize = 500_000;
+pub(crate) const MAX_V7_ELEMENTS: usize = 500_000;
 /// Upper bound on work units spent scanning V7 element framing.
 // resource-cap: MAX_V7_SCAN_WORK = 4
-const MAX_V7_SCAN_WORK: usize = 1_000_000;
+pub(crate) const MAX_V7_SCAN_WORK: usize = 1_000_000;
 
 /// TCB offset of the `subunits_per_master` middle-endian 32-bit integer.
 const TCB_OFF_SUB_PER_MASTER: usize = 1112;
@@ -126,15 +126,87 @@ pub(crate) fn is_v7(prefix: &[u8]) -> bool {
 }
 
 /// Computes `(words_to_follow + 2) * 2` without overflow.
-fn element_byte_len(wtf: u16) -> Option<usize> {
+pub(crate) fn element_byte_len(wtf: u16) -> Option<usize> {
     (usize::from(wtf)).checked_add(2)?.checked_mul(2)
 }
 
 /// Reads an ISFF middle-endian (PDP-11 / VAX word-swapped) 32-bit unsigned integer.
-fn read_me_u32(bytes: &[u8], offset: usize) -> Option<u32> {
+pub(crate) fn read_me_u32(bytes: &[u8], offset: usize) -> Option<u32> {
     let hi = View::u16_le_at(bytes, offset)?;
     let lo = View::u16_le_at(bytes, offset.checked_add(2)?)?;
     Some((u32::from(hi) << 16) | u32::from(lo))
+}
+
+/// Reads an ISFF middle-endian (PDP-11 / VAX word-swapped) 32-bit signed integer.
+pub(crate) fn read_me_i32(bytes: &[u8], offset: usize) -> Option<i32> {
+    read_me_u32(bytes, offset).map(u32::cast_signed)
+}
+
+/// Working-unit conversion parameters derived from the V7 TCB.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct V7WorkingUnits {
+    pub(crate) mm_per_master: f64,
+    pub(crate) uor_per_master: f64,
+    pub(crate) mm_per_uor: f64,
+    pub(crate) global_origin_uor: [f64; 3],
+    pub(crate) unit_label_recognized: bool,
+    pub(crate) scale_valid: bool,
+}
+
+impl V7WorkingUnits {
+    /// Converts a stored element UOR coordinate point into canonical CADIR millimeters.
+    pub(crate) fn point_uor_to_mm(&self, uor: [f64; 3]) -> [f64; 3] {
+        [
+            (uor[0] - self.global_origin_uor[0]) * self.mm_per_uor,
+            (uor[1] - self.global_origin_uor[1]) * self.mm_per_uor,
+            (uor[2] - self.global_origin_uor[2]) * self.mm_per_uor,
+        ]
+    }
+
+    /// Converts a stored element UOR distance/radius/length into canonical CADIR millimeters.
+    pub(crate) fn length_uor_to_mm(&self, uor: f64) -> f64 {
+        uor * self.mm_per_uor
+    }
+}
+
+/// Resolves TCB master-unit label and UOR scale into canonical millimeter conversion factors.
+///
+/// Falls back honestly to `1.0` mm/master unit when the label is absent/unrecognized or
+/// `sub_per_master * uor_per_sub == 0`.
+pub(crate) fn resolve_working_units(tcb: &V7Tcb) -> V7WorkingUnits {
+    let (mm_per_master, unit_label_recognized) = match tcb
+        .master_unit_label
+        .as_deref()
+        .map(|label| label.trim().to_ascii_uppercase())
+        .as_deref()
+    {
+        Some("MM") => (1.0, true),
+        Some("CM") => (10.0, true),
+        Some("M") => (1_000.0, true),
+        Some("KM") => (1_000_000.0, true),
+        Some("UM") => (0.001, true),
+        Some("IN") => (25.4, true),
+        Some("FT") => (304.8, true),
+        Some("YD") => (914.4, true),
+        Some("MI") => (1_609_344.0, true),
+        _ => (1.0, false),
+    };
+    let product = f64::from(tcb.sub_per_master) * f64::from(tcb.uor_per_sub);
+    let (uor_per_master, scale_valid) = if product > 0.0 && product.is_finite() {
+        (product, true)
+    } else {
+        (1.0, false)
+    };
+    let mm_per_uor = mm_per_master / uor_per_master;
+    let global_origin_uor = tcb.global_origin_uor.unwrap_or([0.0, 0.0, 0.0]);
+    V7WorkingUnits {
+        mm_per_master,
+        uor_per_master,
+        mm_per_uor,
+        global_origin_uor,
+        unit_label_recognized,
+        scale_valid,
+    }
 }
 
 /// Converts a VAX D-float (4 little-endian 16-bit words) into an IEEE-754 `f64`.
@@ -226,7 +298,7 @@ pub(crate) fn parse_tcb(root: View<'_>) -> Option<V7Tcb> {
     })
 }
 
-fn is_graphic_element(etype: u8) -> bool {
+pub(crate) fn is_graphic_element(etype: u8) -> bool {
     matches!(
         etype,
         2 | 3

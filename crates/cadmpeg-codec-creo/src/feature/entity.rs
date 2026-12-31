@@ -391,12 +391,9 @@ pub(crate) fn loop_boundary_surface(
             .filter(|table| table.feature_id == entry.feature_id)
             .flat_map(|table| table.entries.iter().map(move |row| (table, row)))
     };
-    let mut heads = owned().filter(|(_, row)| row.loop_head_id() == Some(head));
-    let (_, head_row) = heads.next()?;
-    if heads.next().is_some() {
-        return None;
-    }
-    let mut uses = owned().filter(|(_, row)| {
+    let heads = owned().filter(|(_, row)| row.loop_head_id() == Some(head));
+    let (_, head_row) = cadmpeg_core::decode::exactly_one(heads)?;
+    let uses = owned().filter(|(_, row)| {
         matches!(
             row.payload,
             EntryPayload::Related(RelatedPayload {
@@ -406,10 +403,7 @@ pub(crate) fn loop_boundary_surface(
             }) if entity == head_row.entity_id
         )
     });
-    let (table, surface_row) = uses.next()?;
-    if uses.next().is_some() {
-        return None;
-    }
+    let (table, surface_row) = cadmpeg_core::decode::exactly_one(uses)?;
     table
         .contains_surface_id(surface_row.entity_id)
         .then_some(surface_row.entity_id)

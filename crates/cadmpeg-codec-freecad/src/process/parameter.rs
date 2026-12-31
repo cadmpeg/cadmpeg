@@ -152,9 +152,13 @@ impl Stored {
             ("Enumeration", []) => {
                 let selected = Enumeration::of(property)?;
                 if selected.has_own_entries() {
-                    Self::text(selected.label()?.to_owned())
+                    match selected.label() {
+                        Some(label) => Self::text(label.to_owned()),
+                        None if selected.index.is_none() => Self::integer(selected.signed_index()?),
+                        None => None,
+                    }
                 } else {
-                    Self::integer(source::integer(property)?)
+                    Self::integer(selected.signed_index()?)
                 }
             }
             ("String" | "File" | "FileIncluded" | "Font", []) => {

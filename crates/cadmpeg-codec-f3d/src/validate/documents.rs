@@ -3,13 +3,14 @@
 //! document.
 
 use super::native_edge_recipe_faces;
+use crate::design::scope_histories::HistoryDraft;
 use crate::design_v11::records::ByDocument;
 use crate::history;
 use cadmpeg_f3d_native::history_records::AsmHistory;
 use cadmpeg_f3d_native::ids::document_prefix;
 use cadmpeg_f3d_native::native;
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct DocumentHistories<'a> {
     runs: ByDocument<'a, AsmHistory>,
@@ -64,9 +65,9 @@ impl<'a> DocumentHistories<'a> {
         Ok(documents.into_values().flatten().collect())
     }
 
-    pub(super) fn scope_histories(&self, native: &native::F3dNative) -> HashMap<String, String> {
+    pub(super) fn scope_histories(&self, native: &native::F3dNative) -> HistoryDraft {
         let bind = |histories: &[AsmHistory]| {
-            history::scope_histories::bind_scope_histories(
+            history::scope_histories::read(
                 &native.design_parameter_scopes,
                 &native.design_body_bindings,
                 &native.design_body_recipe_operands,
@@ -83,11 +84,7 @@ impl<'a> DocumentHistories<'a> {
                     continue;
                 }
                 let own = bind(&self.runs.of(document));
-                bound.retain(|scope, _| document_prefix(scope) != *document);
-                bound.extend(
-                    own.into_iter()
-                        .filter(|(scope, _)| document_prefix(scope) == *document),
-                );
+                bound.replace(own, |scope| document_prefix(scope) == *document);
             }
         }
         bound
@@ -98,7 +95,9 @@ impl<'a> DocumentHistories<'a> {
 mod tests {
     use super::*;
     use crate::history::edge_operand_history::bind_edge_operand_history_candidates;
-    use crate::test_support::history::{edge_operand, history, history_scope, linked_state};
+    use crate::test_support::history::{
+        drafted_histories, edge_operand, history, history_scope, linked_state,
+    };
     use cadmpeg_f3d_native::history_records::{AsmHistoricalPickTags, AsmHistoricalTopology};
     use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
     use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
@@ -140,11 +139,12 @@ mod tests {
             ));
             operands.push(edge_operand(&stream, 20));
         }
-        let scope_histories = scopes
-            .iter()
-            .zip(&histories)
-            .map(|(scope, history)| (scope.id.clone(), history.id.clone()))
-            .collect();
+        let scope_histories = drafted_histories(
+            scopes
+                .iter()
+                .zip(&histories)
+                .map(|(scope, history)| (scope.id.clone(), history.id.clone())),
+        );
         let bound = DocumentHistories::new(&histories)
             .bind(
                 operands,
