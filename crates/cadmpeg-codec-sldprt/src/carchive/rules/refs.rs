@@ -773,3 +773,20 @@ pub(crate) fn counted_words_end(r: &Reader<'_>) -> Option<usize> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod zero_lead_tests {
+    use super::counted_words_end;
+    use crate::test_support::carchive::read_with;
+
+    #[test]
+    fn a_count_of_256_words_keeps_its_low_zero_byte() {
+        let mut bytes = vec![0; 8];
+        bytes.extend(256_u16.to_le_bytes());
+        for word in 0..256_u32 {
+            bytes.extend((word + 1).to_le_bytes());
+        }
+        let end = read_with(&bytes, None, |reader| counted_words_end(reader));
+        assert_eq!(end, Some(bytes.len()));
+    }
+}

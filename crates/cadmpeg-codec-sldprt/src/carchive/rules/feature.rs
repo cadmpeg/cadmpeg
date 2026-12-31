@@ -9989,3 +9989,21 @@ fn note_imported_mesh(r: &mut Reader<'_>, head: &V) {
         r.mesh_sources.push((number, MeshSource::Held));
     }
 }
+
+#[cfg(test)]
+mod zero_lead_tests {
+    use super::cut_item_property_count;
+    use crate::test_support::carchive::read_with;
+    use cadmpeg_test_support::bytes::push_fields;
+
+    #[test]
+    fn a_cut_list_item_of_256_properties_keeps_its_low_zero_byte() {
+        let mut bytes = Vec::new();
+        push_fields(&mut bytes, "u32:1");
+        bytes.extend([0; 8]);
+        let words = bytes.len();
+        push_fields(&mut bytes, "u32:256 ff fe ff 00");
+        let found = read_with(&bytes, None, |reader| cut_item_property_count(reader, true));
+        assert_eq!(found.expect("the count"), Some((words, 256)));
+    }
+}
