@@ -614,7 +614,7 @@ pub(crate) fn store_scales<'a>(
             readings.entry(name).or_default().push((lane, Some(scale)));
         }
     }
-    let mut votes = StreamVotes::new(active);
+    let votes = StreamVotes::new(active);
     for (name, readings) in readings {
         let Some(scale) = votes.settle(name.as_str(), &readings) else {
             continue;

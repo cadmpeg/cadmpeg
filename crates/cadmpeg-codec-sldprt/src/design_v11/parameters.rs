@@ -370,7 +370,7 @@ impl<'a> Decoded<'a> {
         Some(Typed {
             kind,
             value: Some(value),
-            assumed: scalars.iter().all(from_lane),
+            assumed: scalars.iter().all(|scalar| from_lane(scalar)),
             by_scalar: true,
         })
     }

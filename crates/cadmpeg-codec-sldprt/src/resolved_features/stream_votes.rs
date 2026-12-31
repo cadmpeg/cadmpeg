@@ -101,7 +101,7 @@ impl StreamVotes {
 
     pub(crate) fn loss(&self) -> Option<LossNote> {
         let assumed = self.assumed.borrow();
-        let assumed = NamedCount::of(&assumed);
+        let assumed = NamedCount::of(assumed.iter());
         (!assumed.is_empty()).then(|| {
             crate::loss::SldprtLossCode::FeatureStreamReadingAssumed.note(format!(
                 "{} feature value(s) ({assumed}) differ between the feature-input streams, and \
@@ -140,7 +140,7 @@ mod tests {
         let differ = [(first, Some(5)), (second, Some(7))];
         for (active, value, assumed) in [(Some(0), 5, false), (Some(1), 7, false), (None, 5, true)]
         {
-            let mut votes = StreamVotes::new(active);
+            let votes = StreamVotes::new(active);
             assert_eq!(votes.settle("value", &differ), Some(value));
             assert_eq!(votes.loss().is_some(), assumed);
         }
@@ -152,7 +152,7 @@ mod tests {
         let [first, second] = &lanes;
         let unread = [(first, Some(5)), (second, None)];
         for (active, value) in [(Some(0), Some(5)), (Some(1), None), (None, None)] {
-            let mut votes = StreamVotes::new(active);
+            let votes = StreamVotes::new(active);
             assert_eq!(votes.settle("value", &unread), value);
             assert!(votes.loss().is_none());
         }

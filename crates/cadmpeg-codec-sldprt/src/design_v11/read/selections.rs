@@ -28,7 +28,6 @@ use crate::resolved_features::scalars::FeatureObjects;
 use crate::resolved_features::selections::{component_vector_at, component_vector_markers};
 use crate::resolved_features::setbacks::{self, DraftPoints, MeasuredLength};
 use crate::resolved_features::side_generators::LaneTagClasses;
-use crate::resolved_features::stream_votes::StreamVotes;
 use crate::resolved_features::terminations::{compact_surface_selection_value, WalkedFace};
 use crate::sole;
 use crate::word::{class_tag_at, class_tag_before};
@@ -1388,6 +1387,7 @@ fn owned_curves<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::resolved_features::stream_votes::StreamVotes;
     use cadmpeg_test_support::bytes::push_fields;
 
     /// `docs/formats/sldprt.md`, "Sketch objects": a profile feature can name a sketch object that
