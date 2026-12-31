@@ -348,8 +348,8 @@ pub(super) fn compare_surfaces(
     if comparison.pairs().is_empty() {
         return diagnostics;
     }
-    let left_bodies = body_surfaces(&left.ir, a);
-    let right_bodies = body_surfaces(&right.ir, b);
+    let left_bodies = body_surfaces(left.ir(), a);
+    let right_bodies = body_surfaces(right.ir(), b);
     for index in 0..comparison.pairs().len() {
         let pair = &comparison.pairs()[index];
         let (Some(body_a), Some(body_b)) = (left_bodies.get(pair.a()), right_bodies.get(pair.b()))
@@ -374,8 +374,8 @@ pub(super) fn compare_surfaces(
         };
         let pair_a = pair.a().to_owned();
         let pair_b = pair.b().to_owned();
-        let mesh_a = mesh(&left.ir, body_a.body, &body_a.faces, tessellation);
-        let mesh_b = mesh(&right.ir, body_b.body, &body_b.faces, tessellation);
+        let mesh_a = mesh(left.ir(), body_a.body, &body_a.faces, tessellation);
+        let mesh_b = mesh(right.ir(), body_b.body, &body_b.faces, tessellation);
         record_faults(&mut diagnostics, &pair_a, &pair_b, "a", &mesh_a);
         record_faults(&mut diagnostics, &pair_a, &pair_b, "b", &mesh_b);
         let (Ok(mesh_a), Ok(mesh_b)) = (&mesh_a, &mesh_b) else {
@@ -391,8 +391,8 @@ pub(super) fn compare_surfaces(
             + mesh_b.chord
             + mesh_a.deviation
             + mesh_b.deviation
-            + left.ir.tolerances.linear.get()
-            + right.ir.tolerances.linear.get()
+            + left.ir().tolerances.linear.get()
+            + right.ir().tolerances.linear.get()
             + options.relative_floor() * diag;
         comparison.record_surface_distance(index, distance, tolerance);
     }

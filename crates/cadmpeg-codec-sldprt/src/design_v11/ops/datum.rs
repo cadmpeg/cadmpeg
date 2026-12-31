@@ -168,7 +168,8 @@ pub(super) fn read(mut reader: Reader<'_>) -> Option<FeatureOperation> {
                         .filter(|_| support != Some(Support::Contradicted))
                         .and_then(|list| reader.named_face(&list))
                         .or_else(|| {
-                            let WalkedFace { list, foreign } = read.plane_foreign_face(record)?;
+                            let WalkedFace { list, foreign, .. } =
+                                read.plane_foreign_face(record)?;
                             reader.foreign(&list, foreign.as_ref()?)
                         });
                     if let Some(picks) = super::picks::named(std::iter::once(face)) {

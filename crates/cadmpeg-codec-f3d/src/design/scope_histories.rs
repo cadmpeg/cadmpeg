@@ -171,7 +171,8 @@ mod tests {
             &timelines,
             &ordinals(&scopes, &timelines),
             &BodyRows::new(&[]),
-        );
+        )
+        .producers;
         let produced = producers
             .iter()
             .map(|producer| producer.scope.record_index)

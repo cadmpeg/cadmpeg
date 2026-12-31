@@ -217,6 +217,7 @@ impl StatedOutputs {
                     return true;
                 };
                 // The label of an archive member can stand before the feature.
+                // message-text: the text gets the new number of slots
                 if let Some((head, _)) = loss.message.rsplit_once(" has ") {
                     loss.message = format!("{head} has {remaining}{UNSTATED_SLOTS}");
                 }
