@@ -5,7 +5,10 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use cadmpeg_ir::numeric::planar::encloses;
+use cadmpeg_ir::numeric::planar::rings::{
+    loop_crosses_itself, loop_lies_inside, loops_cross, polygon_sides,
+};
+use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::convert::f64_from_index;
@@ -22,7 +25,7 @@ use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PointId, RegionId, ShellId, SurfaceId,
     VertexId,
 };
-use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{DirectedParameterRange, FinitePoint3, PositiveLength, PositiveReal};
 use cadmpeg_ir::topology::shell_volume::{mean_and_spread, ShellVolume};
@@ -123,7 +126,10 @@ impl PreparedSegment {
 struct PreparedLoop {
     segments: Vec<PreparedSegment>,
     signed_area: f64,
-    polygon_uv: Vec<[f64; 2]>,
+    polygon_uv: Vec<Point2>,
+    /// The distance within which two sides of `polygon_uv` only touch: the
+    /// closing tolerance, or the farthest a curve leaves its chord.
+    contact: f64,
 }
 
 impl PreparedLoop {
@@ -181,15 +187,15 @@ fn signed_polygon_area_uv(poly: &[[f64; 2]]) -> f64 {
     0.5 * sum
 }
 
-fn mean_uv(poly: &[[f64; 2]]) -> [f64; 2] {
+fn mean_uv(poly: &[Point2]) -> [f64; 2] {
     if poly.is_empty() {
         return [0.0, 0.0];
     }
     let mut su = 0.0;
     let mut sv = 0.0;
     for p in poly {
-        su += p[0];
-        sv += p[1];
+        su += p.u;
+        sv += p.v;
     }
     let count = f64_from_index(poly.len()).unwrap_or(1.0);
     [su / count, sv / count]
@@ -220,6 +226,7 @@ fn validate_and_prepare_loops(input: &TrimmedFaceInput<'_>) -> Result<Vec<Prepar
             return Err(format!("loop {lp_idx} is empty"));
         }
         let mut prepared = Vec::with_capacity(loop_segs.len());
+        let mut contact = uv_close_tol;
         for seg_spec in loop_segs {
             let cons = input
                 .cons_by_name
@@ -268,10 +275,21 @@ fn validate_and_prepare_loops(input: &TrimmedFaceInput<'_>) -> Result<Vec<Prepar
 
             let mut uv_samples = Vec::with_capacity(LOOP_SAMPLE_STEPS);
             let denom = f64_from_index(LOOP_SAMPLE_STEPS).unwrap_or(1.0);
+            let parameter =
+                |step: f64| seg_spec.t_start + (seg_spec.t_end - seg_spec.t_start) * (step / denom);
+            let at = |step: f64| {
+                polynomial::eval_cons_and_deriv(cons.knots, cons.segments, parameter(step))
+                    .map(|(uv, _)| uv)
+            };
             for step in 0..LOOP_SAMPLE_STEPS {
-                let frac = f64_from_index(step).unwrap_or(0.0) / denom;
-                let t = seg_spec.t_start + (seg_spec.t_end - seg_spec.t_start) * frac;
-                let (uv, _) = polynomial::eval_cons_and_deriv(cons.knots, cons.segments, t)?;
+                let step = f64_from_index(step).unwrap_or(0.0);
+                let [uv, middle, next] = [at(step)?, at(step + 0.5)?, at(step + 1.0)?];
+                let [from, middle, to] = [uv, middle, next].map(Point2::from);
+                let chord = PlanarSegment::Line {
+                    start: from,
+                    end: to,
+                };
+                contact = contact.max(chord.distance(middle));
                 uv_samples.push(uv);
             }
 
@@ -319,10 +337,15 @@ fn validate_and_prepare_loops(input: &TrimmedFaceInput<'_>) -> Result<Vec<Prepar
         if !signed_area.is_finite() || signed_area.abs() <= EPS_MIN_AREA * uv_span * uv_span {
             return Err(format!("loop {lp_idx} has degenerate zero UV area"));
         }
+        let polygon_uv: Vec<Point2> = polygon_uv.into_iter().map(Point2::from).collect();
+        if loop_crosses_itself(&polygon_sides(&polygon_uv), contact) {
+            return Err(format!("loop {lp_idx} crosses itself"));
+        }
         prepared_loops.push(PreparedLoop {
             segments: prepared,
             signed_area,
             polygon_uv,
+            contact,
         });
     }
 
@@ -447,15 +470,27 @@ pub(crate) fn try_lower_trimmed_face(
             outer_idx = idx;
         }
     }
+    let sides: Vec<_> = prepared_loops
+        .iter()
+        .map(|lp| polygon_sides(&lp.polygon_uv))
+        .collect();
+    let outer = &prepared_loops[outer_idx];
     for (idx, lp) in prepared_loops.iter().enumerate() {
         if idx == outer_idx {
             continue;
         }
-        let sample = lp.polygon_uv[0];
-        if !encloses(prepared_loops[outer_idx].polygon_uv.iter().copied(), sample) {
+        let contact = lp.contact.max(outer.contact);
+        if !loop_lies_inside(&sides[idx], &sides[outer_idx], contact) {
             return Ok(Err(format!(
                 "loop {idx} is not contained inside outer loop {outer_idx}"
             )));
+        }
+        for (other, holed) in prepared_loops.iter().enumerate().skip(idx + 1) {
+            if other != outer_idx
+                && loops_cross(&sides[idx], &sides[other], lp.contact.max(holed.contact))
+            {
+                return Ok(Err(format!("loops {idx} and {other} cross")));
+            }
         }
     }
 

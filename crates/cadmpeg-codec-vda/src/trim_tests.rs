@@ -729,6 +729,24 @@ fn emits_honest_fallback_losses_for_open_loop_missing_cons_and_bad_top() {
 }
 
 #[test]
+fn refuses_a_trimming_loop_that_crosses_itself() {
+    let mut body = planar_surf_stmt("S1", [0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]);
+    body.push_str(&linear_cons_stmt("C1", "S1", [0.1, 0.1], [0.9, 0.9]));
+    body.push_str(&linear_cons_stmt("C2", "S1", [0.9, 0.9], [0.9, 0.1]));
+    body.push_str(&linear_cons_stmt("C3", "S1", [0.9, 0.1], [0.1, 0.7]));
+    body.push_str(&linear_cons_stmt("C4", "S1", [0.1, 0.7], [0.1, 0.1]));
+    body.push_str("F1 = FACE / S1, 1, 4, C1, 0.0, 1.0, C2, 0.0, 1.0, C3, 0.0, 1.0, C4, 0.0, 1.0\n");
+
+    let decoded = decode(&vda_wrap(&body));
+    assert_clean_neutral(decoded.ir());
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| VdaLossCode::FaceTrimmingNotTransferred.matches(loss)));
+}
+
+#[test]
 fn rejects_non_manifold_third_face_top_join_cleanly() {
     let mut body = String::new();
     body.push_str(&quad_face_vda(

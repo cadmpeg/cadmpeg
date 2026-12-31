@@ -12,9 +12,12 @@ use cadmpeg_ir::design::ops::sketch::{
     SketchPlane, SketchSolve, SolveState,
 };
 use cadmpeg_ir::design::options::NativeOptions;
+use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::encloses;
+use cadmpeg_ir::numeric::planar::rings::{loop_crosses_itself, loops_meet, polygon_sides};
+use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, PositiveLength, UnitVector3};
 
 use crate::eval::{Mat2D, Mat4};
@@ -41,27 +44,25 @@ pub(crate) enum Loop2D {
 }
 
 impl Loop2D {
-    pub(crate) fn bbox(&self) -> [f64; 4] {
+    /// The sides of the loop.
+    fn sides(&self) -> Vec<PlanarSegment> {
         match self {
-            Self::Circle { center, radius } => [
-                center[0] - radius,
-                center[1] - radius,
-                center[0] + radius,
-                center[1] + radius,
-            ],
-            Self::Polygon { vertices } => {
-                let mut min_x = vertices[0][0];
-                let mut min_y = vertices[0][1];
-                let mut max_x = min_x;
-                let mut max_y = min_y;
-                for v in &vertices[1..] {
-                    min_x = min_x.min(v[0]);
-                    min_y = min_y.min(v[1]);
-                    max_x = max_x.max(v[0]);
-                    max_y = max_y.max(v[1]);
-                }
-                [min_x, min_y, max_x, max_y]
-            }
+            Self::Circle { center, radius } => PositiveLength::new(*radius)
+                .map(|radius| PlanarSegment::Arc {
+                    center: Point2::from(*center),
+                    radius,
+                    start_angle: 0.0,
+                    end_angle: std::f64::consts::TAU,
+                })
+                .into_iter()
+                .collect(),
+            Self::Polygon { vertices } => polygon_sides(
+                &vertices
+                    .iter()
+                    .copied()
+                    .map(Point2::from)
+                    .collect::<Vec<_>>(),
+            ),
         }
     }
 
@@ -198,6 +199,14 @@ pub(crate) fn polygon_regions(
         }
     }
 
+    // A loop that passes through itself bounds no region.
+    if raw_loops
+        .iter()
+        .any(|lp| loop_crosses_itself(&lp.sides(), AXIS_TOL))
+    {
+        return None;
+    }
+
     if raw_loops.len() == 1 {
         let mut outer = raw_loops.into_iter().next()?;
         outer.ensure_ccw();
@@ -208,64 +217,42 @@ pub(crate) fn polygon_regions(
     }
 
     // Reject crossing edges between distinct loops.
-    for i in 0..raw_loops.len() {
-        for j in i.checked_add(1)?..raw_loops.len() {
-            if loops_cross(&raw_loops[i], &raw_loops[j]) {
-                return None;
-            }
+    let sides: Vec<_> = raw_loops.iter().map(Loop2D::sides).collect();
+    for (i, first) in sides.iter().enumerate() {
+        if sides
+            .iter()
+            .skip(i.checked_add(1)?)
+            .any(|second| loops_meet(first, second, AXIS_TOL))
+        {
+            return None;
         }
     }
 
-    // Determine nesting depth and immediate parent loop (smallest enclosing loop).
     let areas: Vec<f64> = raw_loops.iter().map(Loop2D::abs_area).collect();
-    let mut depths = vec![0usize; raw_loops.len()];
-    let mut parents: Vec<Option<usize>> = vec![None; raw_loops.len()];
-
-    for (i, inner) in raw_loops.iter().enumerate() {
-        let probe = inner.sample_point();
-        let mut best_parent: Option<(usize, f64)> = None;
-        for (j, outer) in raw_loops.iter().enumerate() {
-            if i == j {
-                continue;
-            }
-            if areas[j] > areas[i] && outer.contains_point(probe) {
-                depths[i] = depths[i].checked_add(1)?;
-                if best_parent.is_none_or(|(_, best_area)| areas[j] < best_area) {
-                    best_parent = Some((j, areas[j]));
-                }
-            }
-        }
-        parents[i] = best_parent.map(|(idx, _)| idx);
-    }
-
-    let mut region_index_for_loop: Vec<Option<usize>> = vec![None; raw_loops.len()];
-    let mut regions: Vec<Region2D> = Vec::new();
-    for (i, lp) in raw_loops.iter().enumerate() {
-        if depths[i] & 1 == 0 {
-            let mut outer = lp.clone();
+    let nesting = Nesting::new(raw_loops.len(), |outer, inner| {
+        areas[outer] > areas[inner]
+            && raw_loops[outer].contains_point(raw_loops[inner].sample_point())
+    });
+    let regions: Vec<Region2D> = nesting
+        .alternating()
+        .map(|(outer, holes)| {
+            let mut outer = raw_loops[outer].clone();
             outer.ensure_ccw();
-            region_index_for_loop[i] = Some(regions.len());
-            regions.push(Region2D {
+            Region2D {
                 outer,
-                holes: Vec::new(),
-            });
-        }
-    }
-    for (i, lp) in raw_loops.iter().enumerate() {
-        if depths[i] & 1 == 1 {
-            let parent_idx = parents[i]?;
-            let reg_idx = region_index_for_loop[parent_idx]?;
-            let mut hole = lp.clone();
-            hole.ensure_cw();
-            regions[reg_idx].holes.push(hole);
-        }
-    }
+                holes: holes
+                    .iter()
+                    .map(|&hole| {
+                        let mut hole = raw_loops[hole].clone();
+                        hole.ensure_cw();
+                        hole
+                    })
+                    .collect(),
+            }
+        })
+        .collect();
 
-    if regions.is_empty() {
-        None
-    } else {
-        Some(regions)
-    }
+    (!regions.is_empty()).then_some(regions)
 }
 
 /// Checks that all sibling regions are strictly disjoint (no shared boundary
@@ -552,108 +539,10 @@ pub(crate) fn signed_area(vertices: &[[f64; 2]]) -> f64 {
     sum * 0.5
 }
 
-fn bboxes_overlap(a: [f64; 4], b: [f64; 4]) -> bool {
-    a[0] <= b[2] + AXIS_TOL
-        && a[2] >= b[0] - AXIS_TOL
-        && a[1] <= b[3] + AXIS_TOL
-        && a[3] >= b[1] - AXIS_TOL
-}
-
 fn loops_disjoint(a: &Loop2D, b: &Loop2D) -> bool {
-    if !bboxes_overlap(a.bbox(), b.bbox()) {
-        return true;
-    }
-    if loops_cross(a, b) {
-        return false;
-    }
-    !a.contains_point(b.sample_point()) && !b.contains_point(a.sample_point())
-}
-
-fn loops_cross(a: &Loop2D, b: &Loop2D) -> bool {
-    match (a, b) {
-        (
-            Loop2D::Circle {
-                center: ca,
-                radius: ra,
-            },
-            Loop2D::Circle {
-                center: cb,
-                radius: rb,
-            },
-        ) => {
-            let d = dist_sq(*ca, *cb).sqrt();
-            d <= ra + rb + AXIS_TOL && d + AXIS_TOL >= (ra - rb).abs()
-        }
-        (Loop2D::Polygon { vertices: va }, Loop2D::Polygon { vertices: vb }) => {
-            for i in 0..va.len() {
-                let Some(ni) = next_wrap(i, va.len()) else {
-                    return true;
-                };
-                for j in 0..vb.len() {
-                    let Some(nj) = next_wrap(j, vb.len()) else {
-                        return true;
-                    };
-                    if segments_intersect(va[i], va[ni], vb[j], vb[nj]) {
-                        return true;
-                    }
-                }
-            }
-            false
-        }
-        (Loop2D::Circle { center, radius }, Loop2D::Polygon { vertices })
-        | (Loop2D::Polygon { vertices }, Loop2D::Circle { center, radius }) => {
-            for i in 0..vertices.len() {
-                let Some(ni) = next_wrap(i, vertices.len()) else {
-                    return true;
-                };
-                let d_sq = point_segment_dist_sq(*center, vertices[i], vertices[ni]);
-                if d_sq <= (radius + AXIS_TOL) * (radius + AXIS_TOL) {
-                    return true;
-                }
-            }
-            false
-        }
-    }
-}
-
-fn point_segment_dist_sq(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
-    let abx = b[0] - a[0];
-    let aby = b[1] - a[1];
-    let len_sq = abx * abx + aby * aby;
-    if len_sq <= GEOM_TOL {
-        return dist_sq(p, a);
-    }
-    let t = (((p[0] - a[0]) * abx + (p[1] - a[1]) * aby) / len_sq).clamp(0.0, 1.0);
-    let cx = a[0] + t * abx;
-    let cy = a[1] + t * aby;
-    dist_sq(p, [cx, cy])
-}
-
-fn segments_intersect(a1: [f64; 2], a2: [f64; 2], b1: [f64; 2], b2: [f64; 2]) -> bool {
-    let o1 = orient(a1, a2, b1);
-    let o2 = orient(a1, a2, b2);
-    let o3 = orient(b1, b2, a1);
-    let o4 = orient(b1, b2, a2);
-    if ((o1 > AXIS_TOL && o2 < -AXIS_TOL) || (o1 < -AXIS_TOL && o2 > AXIS_TOL))
-        && ((o3 > AXIS_TOL && o4 < -AXIS_TOL) || (o3 < -AXIS_TOL && o4 > AXIS_TOL))
-    {
-        return true;
-    }
-    (o1.abs() <= AXIS_TOL && on_segment(a1, b1, a2))
-        || (o2.abs() <= AXIS_TOL && on_segment(a1, b2, a2))
-        || (o3.abs() <= AXIS_TOL && on_segment(b1, a1, b2))
-        || (o4.abs() <= AXIS_TOL && on_segment(b1, a2, b2))
-}
-
-fn orient(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
-    (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
-}
-
-fn on_segment(a: [f64; 2], p: [f64; 2], b: [f64; 2]) -> bool {
-    p[0] <= a[0].max(b[0]) + AXIS_TOL
-        && p[0] >= a[0].min(b[0]) - AXIS_TOL
-        && p[1] <= a[1].max(b[1]) + AXIS_TOL
-        && p[1] >= a[1].min(b[1]) - AXIS_TOL
+    !loops_meet(&a.sides(), &b.sides(), AXIS_TOL)
+        && !a.contains_point(b.sample_point())
+        && !b.contains_point(a.sample_point())
 }
 
 #[cfg(test)]
@@ -663,6 +552,28 @@ mod tests {
         square_region, Loop2D,
     };
     use crate::eval::{Mat2D, Mat4};
+
+    #[test]
+    fn a_polygon_that_crosses_itself_bounds_no_region() {
+        let pts = [[0.0, 0.0], [10.0, 10.0], [10.0, 0.0], [0.0, 8.0]];
+        let identity = Mat4::IDENTITY.planar_xy_transform().expect("xy");
+        assert!(polygon_regions(&pts, None, &identity).is_none());
+    }
+
+    #[test]
+    fn a_pinched_polygon_keeps_its_region() {
+        let pts = [
+            [0.0, 0.0],
+            [4.0, 0.0],
+            [2.0, 2.0],
+            [4.0, 4.0],
+            [0.0, 4.0],
+            [2.0, 2.0],
+        ];
+        let identity = Mat4::IDENTITY.planar_xy_transform().expect("xy");
+        let regions = polygon_regions(&pts, None, &identity).expect("region");
+        assert_eq!(regions.len(), 1);
+    }
 
     #[test]
     fn polygon_with_hole_orients_outer_ccw_and_hole_cw() {

@@ -17,6 +17,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::LoopId;
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::numeric::planar::rings::{loop_lies_inside, polygon_sides};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{Face, FaceBoundary, FaceLoops, Loop, Sense};
 use cadmpeg_ir::CadIr;
@@ -264,14 +265,6 @@ fn joined(chains: &[Vec<Point2>], reversed: bool) -> Option<Vec<Point2>> {
     (gap(polygon.last()?, polygon.first()?) <= allowed).then_some(polygon)
 }
 
-/// The sides of the closed `polygon`.
-fn sides(polygon: &[Point2]) -> impl Iterator<Item = (Point2, Point2)> + '_ {
-    polygon
-        .iter()
-        .copied()
-        .zip(polygon.iter().copied().cycle().skip(1))
-}
-
 /// Twice the area that the closed `polygon` encloses.
 fn doubled_area(polygon: &[Point2]) -> f64 {
     cadmpeg_ir::numeric::planar::polygon_area_twice(polygon)
@@ -279,54 +272,9 @@ fn doubled_area(polygon: &[Point2]) -> f64 {
         .abs()
 }
 
-fn side_of(from: Point2, to: Point2, point: Point2) -> f64 {
-    (to.u - from.u) * (point.v - from.v) - (to.v - from.v) * (point.u - from.u)
-}
-
-fn on_side(from: Point2, to: Point2, point: Point2) -> bool {
-    side_of(from, to, point) == 0.0
-        && (from.u.min(to.u)..=from.u.max(to.u)).contains(&point.u)
-        && (from.v.min(to.v)..=from.v.max(to.v)).contains(&point.v)
-}
-
-fn inside(polygon: &[Point2], point: Point2) -> bool {
-    sides(polygon)
-        .filter(|(from, to)| {
-            (from.v > point.v) != (to.v > point.v)
-                && point.u < (to.u - from.u) * (point.v - from.v) / (to.v - from.v) + from.u
-        })
-        .count()
-        % 2
-        == 1
-}
-
-/// Whether every side of `other` lies in `polygon`, allowing boundary contact.
+/// Whether `other` lies in `polygon`; a touch is allowed.
 fn encloses(polygon: &[Point2], other: &[Point2]) -> bool {
-    let mut has_interior = false;
-    for (start, end) in sides(other) {
-        for (from, to) in sides(polygon) {
-            let across = |a: f64, b: f64| (a < 0.0 && b > 0.0) || (a > 0.0 && b < 0.0);
-            if on_side(start, end, from) && from != start && from != end {
-                return false;
-            }
-            if across(side_of(from, to, start), side_of(from, to, end))
-                && across(side_of(start, end, from), side_of(start, end, to))
-            {
-                return false;
-            }
-        }
-        let middle = Point2::new(start.u.midpoint(end.u), start.v.midpoint(end.v));
-        for point in [start, middle] {
-            if sides(polygon).any(|(from, to)| on_side(from, to, point)) {
-                continue;
-            }
-            if !inside(polygon, point) {
-                return false;
-            }
-            has_interior = true;
-        }
-    }
-    has_interior
+    loop_lies_inside(&polygon_sides(other), &polygon_sides(polygon), 0.0)
 }
 
 #[cfg(test)]

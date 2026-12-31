@@ -7,7 +7,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use cadmpeg_ir::numeric::planar::encloses;
+use cadmpeg_ir::numeric::planar::{holes_nest_once, polygon_boundaries_intersect};
 use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::DecodeContext;
@@ -16,15 +16,15 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId, LoopId};
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::{Coedge, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Sense};
 use cadmpeg_ir::transform::Transform;
 
 use crate::csg_brep::{apply_dir, apply_pt, build_cylinder_brep, ExactBrepBuilder, PlanarHoleLoop};
 use crate::curves::{decode_profile_2d, Profile2D};
 use crate::geom_math::{
-    axis2_placement_2d, axis2_placement_any, cross, cross_2d, direction_3d, normalize,
-    points_close_2d, scale, signed_area_2d, strip_closing_duplicate_2d, sub, Vec2, Vec3,
+    axis2_placement_2d, axis2_placement_any, cross, direction_3d, normalize, points_close_2d,
+    scale, signed_area_2d, strip_closing_duplicate_2d, sub, Vec2, Vec3,
 };
 use crate::parse::{EntityGraph, EntityRecord};
 
@@ -730,9 +730,6 @@ pub(crate) fn validate_and_normalize_profile(profile: &mut Profile2D) -> bool {
     if outer_area < 0.0 {
         profile.outer.reverse();
     }
-    if ring_has_self_intersection(&profile.outer) {
-        return false;
-    }
     let mut clean_voids = Vec::with_capacity(profile.voids.len());
     for mut v in std::mem::take(&mut profile.voids) {
         clean_ring(&mut v);
@@ -746,25 +743,19 @@ pub(crate) fn validate_and_normalize_profile(profile: &mut Profile2D) -> bool {
         if area > 0.0 {
             v.reverse();
         }
-        if ring_has_self_intersection(&v) {
-            return false;
-        }
-        if !ring_strictly_inside(&v, &profile.outer) {
-            return false;
-        }
         clean_voids.push(v);
     }
-    // Check voids are pairwise non-overlapping and non-intersecting.
-    for i in 0..clean_voids.len() {
-        let start = i.checked_add(1).unwrap_or(clean_voids.len());
-        for j in start..clean_voids.len() {
-            if rings_intersect(&clean_voids[i], &clean_voids[j])
-                || encloses(clean_voids[j].iter().copied(), clean_voids[i][0])
-                || encloses(clean_voids[i].iter().copied(), clean_voids[j][0])
-            {
-                return false;
-            }
-        }
+    // The outer ring is first; each ring is simple and the voids nest once in it.
+    let rings: Vec<Vec<Point2>> = std::iter::once(&profile.outer)
+        .chain(&clean_voids)
+        .map(|ring| ring.iter().copied().map(Point2::from).collect())
+        .collect();
+    if !rings
+        .iter()
+        .all(|ring| !polygon_boundaries_intersect(ring, ring, SEG_EPS, true))
+        || !holes_nest_once(&rings, 0, SEG_EPS)
+    {
+        return false;
     }
     profile.voids = clean_voids;
     true
@@ -780,76 +771,4 @@ fn clean_ring(pts: &mut Vec<Vec2>) {
     }
     strip_closing_duplicate_2d(&mut out);
     *pts = out;
-}
-
-fn ring_strictly_inside(inner: &[Vec2], outer: &[Vec2]) -> bool {
-    if !inner.iter().all(|&p| encloses(outer.iter().copied(), p)) {
-        return false;
-    }
-    !rings_intersect(inner, outer)
-}
-
-fn ring_has_self_intersection(poly: &[Vec2]) -> bool {
-    let n = poly.len();
-    if n < 4 {
-        return false;
-    }
-    for i in 0..n {
-        let i_next = i.checked_add(1).and_then(|v| v.checked_rem(n)).unwrap_or(0);
-        let start_j = i.checked_add(2).unwrap_or(n);
-        for j in start_j..n {
-            let j_next = j.checked_add(1).and_then(|v| v.checked_rem(n)).unwrap_or(0);
-            if j_next == i {
-                continue;
-            }
-            if segs_intersect_or_touch(poly[i], poly[i_next], poly[j], poly[j_next]) {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-fn rings_intersect(a: &[Vec2], b: &[Vec2]) -> bool {
-    let na = a.len();
-    let nb = b.len();
-    for i in 0..na {
-        let inx = i
-            .checked_add(1)
-            .and_then(|v| v.checked_rem(na))
-            .unwrap_or(0);
-        for j in 0..nb {
-            let jnx = j
-                .checked_add(1)
-                .and_then(|v| v.checked_rem(nb))
-                .unwrap_or(0);
-            if segs_intersect_or_touch(a[i], a[inx], b[j], b[jnx]) {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-fn segs_intersect_or_touch(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> bool {
-    let o1 = cross_2d(a, b, c);
-    let o2 = cross_2d(a, b, d);
-    let o3 = cross_2d(c, d, a);
-    let o4 = cross_2d(c, d, b);
-    if (o1 > SEG_EPS && o2 < -SEG_EPS || o1 < -SEG_EPS && o2 > SEG_EPS)
-        && (o3 > SEG_EPS && o4 < -SEG_EPS || o3 < -SEG_EPS && o4 > SEG_EPS)
-    {
-        return true;
-    }
-    (o1.abs() <= SEG_EPS && on_seg(a, b, c))
-        || (o2.abs() <= SEG_EPS && on_seg(a, b, d))
-        || (o3.abs() <= SEG_EPS && on_seg(c, d, a))
-        || (o4.abs() <= SEG_EPS && on_seg(c, d, b))
-}
-
-fn on_seg(a: Vec2, b: Vec2, p: Vec2) -> bool {
-    p[0] >= a[0].min(b[0]) - SEG_EPS
-        && p[0] <= a[0].max(b[0]) + SEG_EPS
-        && p[1] >= a[1].min(b[1]) - SEG_EPS
-        && p[1] <= a[1].max(b[1]) + SEG_EPS
 }

@@ -8,9 +8,9 @@ use super::composite::{
 };
 use super::curve_uses::range_ends_at;
 use super::geometry::{
-    curve_is_line, linear_nurbs_points, linear_samples, planar_polylines_intersect,
-    plane_coordinates, source_object, BoundaryEndpoint, BoundaryVertexDerivation,
-    BoundaryVertexSourceEndpoint, DeclaredInterval, ProjectionOutcome,
+    curve_is_line, linear_nurbs_points, linear_samples, plane_coordinates, source_object,
+    BoundaryEndpoint, BoundaryVertexDerivation, BoundaryVertexSourceEndpoint, DeclaredInterval,
+    ProjectionOutcome,
 };
 use super::{affine_parameter_map, directrix_file_interval, point_position, pointer};
 use crate::directory::{DirectoryEntry, UseFlag};
@@ -44,7 +44,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, PointId, SurfaceId, VertexId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::numeric::planar::encloses;
+use cadmpeg_ir::numeric::planar::{holes_nest_once, polygons_bound_separate_areas};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::FinitePoint3;
@@ -1296,26 +1296,25 @@ impl SimpleRing {
         Ok(Self(points))
     }
 
-    fn first(&self) -> [f64; 2] {
-        self.0[0]
-    }
-
     fn interior(&self) -> &[[f64; 2]] {
         self.0.split_last().map_or(&[], |(_, rest)| rest)
     }
 
-    fn points(&self) -> &[[f64; 2]] {
-        &self.0
+    /// The corners, the first not repeated.
+    fn corners(&self) -> Vec<Point2> {
+        self.interior().iter().copied().map(Point2::from).collect()
     }
 }
 
-fn planar_point_is_strictly_inside(point: [f64; 2], ring: &SimpleRing) -> bool {
-    for segment in ring.points().windows(2) {
-        if super::geometry::planar_segments_contain_point(point, [segment[0], segment[1]]) {
-            return false;
-        }
-    }
-    encloses(ring.interior().iter().copied(), point)
+/// The corners of each ring, with the distance within which all of them meet.
+fn corners_and_contact<'a>(
+    rings: impl Iterator<Item = &'a SimpleRing> + Clone,
+) -> (Vec<Vec<Point2>>, f64) {
+    let contact = rings
+        .clone()
+        .map(|ring| super::geometry::planar_contact(ring.interior()))
+        .fold(0.0_f64, f64::max);
+    (rings.map(SimpleRing::corners).collect(), contact)
 }
 
 fn linear_boundary_ring_points(
@@ -1359,34 +1358,13 @@ fn linear_boundary_rings(
 }
 
 fn rings_are_disjoint(rings: &[SimpleRing]) -> bool {
-    for (left_index, left) in rings.iter().enumerate() {
-        let Some(rest) = left_index.checked_add(1).and_then(|next| rings.get(next..)) else {
-            continue;
-        };
-        for right in rest {
-            if planar_polylines_intersect(left.points(), right.points())
-                || planar_point_is_strictly_inside(left.first(), right)
-                || planar_point_is_strictly_inside(right.first(), left)
-            {
-                return false;
-            }
-        }
-    }
-    true
+    let (rings, contact) = corners_and_contact(rings.iter());
+    polygons_bound_separate_areas(&rings, contact)
 }
 
 fn inner_boundaries_are_disjoint_and_inside(outer: &SimpleRing, inners: &[SimpleRing]) -> bool {
-    for inner in inners {
-        if planar_polylines_intersect(outer.points(), inner.points()) {
-            return false;
-        }
-        for point in inner.interior() {
-            if !planar_point_is_strictly_inside(*point, outer) {
-                return false;
-            }
-        }
-    }
-    rings_are_disjoint(inners)
+    let (rings, contact) = corners_and_contact(std::iter::once(outer).chain(inners));
+    holes_nest_once(&rings, 0, contact)
 }
 
 fn linear_boundary_relationship_is_valid(

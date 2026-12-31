@@ -21,7 +21,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{BodyId, CurveId, EdgeId, FaceId, PointId, SurfaceId, VertexId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::numeric::planar::{polygon_is_simple, segments_intersect};
+use cadmpeg_ir::numeric::planar::polygon_is_simple;
 use cadmpeg_ir::numeric::point_plane::PointPlane;
 use cadmpeg_ir::queries::carrier_display::CarrierRef;
 use cadmpeg_ir::report::loss::LossNote;
@@ -52,7 +52,7 @@ pub(crate) fn curve_is_line(curve: &Curve) -> bool {
 }
 
 /// The distance within which two planar points of these coordinates meet.
-fn planar_contact(points: &[[f64; 2]]) -> f64 {
+pub(super) fn planar_contact(points: &[[f64; 2]]) -> f64 {
     let scale = points.iter().flatten().map(|value| value.abs());
     16.0 * f64::EPSILON * scale.fold(0.0_f64, f64::max)
 }
@@ -64,16 +64,6 @@ pub(super) fn planar_polyline_has_self_intersection(points: &[[f64; 2]]) -> bool
     };
     let corners = ring.iter().map(|&point| point.into()).collect::<Vec<_>>();
     points.len() >= 3 && !polygon_is_simple(&corners, planar_contact(points))
-}
-
-pub(super) fn planar_polylines_intersect(first: &[[f64; 2]], second: &[[f64; 2]]) -> bool {
-    first.windows(2).any(|a| {
-        second.windows(2).any(|b| {
-            let contact = planar_contact(&[a[0], a[1], b[0], b[1]]);
-            let [a, b, c, d] = [a[0], a[1], b[0], b[1]].map(Point2::from);
-            segments_intersect(a, b, c, d, contact)
-        })
-    })
 }
 
 pub(super) fn closed_polyline_has_duplicate<T>(
@@ -207,10 +197,6 @@ pub(super) fn admit_planar_pairs(budget: &cadmpeg_core::decode::WorkBudget, poin
     points
         .checked_mul(points)
         .is_some_and(|pairs| budget.charge_if_affordable(pairs))
-}
-
-pub(super) fn planar_segments_contain_point(point: [f64; 2], segment: [[f64; 2]; 2]) -> bool {
-    planar_point_on_segment(point, segment[0], segment[1])
 }
 
 pub(super) fn plane_coordinates(

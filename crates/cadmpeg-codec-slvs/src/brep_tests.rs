@@ -399,6 +399,45 @@ AddCurve\n\n",
 }
 
 #[test]
+fn refuses_a_trim_loop_that_crosses_itself() {
+    let mut out = b"\xb1\xb2\xb3SolveSpaceREVa\n\n".to_vec();
+    let mut text = String::new();
+    let corners = [
+        [0.0, 0.0, 0.0],
+        [20.0, 20.0, 0.0],
+        [20.0, 0.0, 0.0],
+        [0.0, 14.0, 0.0],
+    ];
+    let mut trims = Vec::new();
+    for (handle, (&from, &to)) in (1..).zip(corners.iter().zip(corners.iter().cycle().skip(1))) {
+        push_line_curve(&mut text, handle, from, to, 1, 0);
+        trims.push((handle, false, from, to));
+    }
+    push_quad_surface(
+        &mut text,
+        1,
+        0x0080_8080,
+        0x8003_0020,
+        [
+            [0.0, 0.0, 0.0],
+            [0.0, 20.0, 0.0],
+            [20.0, 0.0, 0.0],
+            [20.0, 20.0, 0.0],
+        ],
+        &trims,
+    );
+    out.extend_from_slice(text.as_bytes());
+
+    let report = decode_slvs(&out);
+    assert!(report.ir().geometry.faces.is_empty());
+    assert!(report
+        .report()
+        .losses
+        .iter()
+        .any(|loss| SlvsLossCode::SurfacePending.matches(loss)));
+}
+
+#[test]
 fn reports_pending_losses_for_unsupported_surface_and_curve_records() {
     let mut out = b"\xb1\xb2\xb3SolveSpaceREVa\n\n".to_vec();
     out.extend_from_slice(

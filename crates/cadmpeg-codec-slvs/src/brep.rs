@@ -5,7 +5,10 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use cadmpeg_ir::numeric::planar::encloses;
+use cadmpeg_ir::numeric::planar::rings::{
+    loop_crosses_itself, loop_lies_inside, loops_cross, polygon_sides,
+};
+use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::convert::f64_from_index;
@@ -214,6 +217,7 @@ struct PreparedTrimSeg {
     p_end: [f64; 3],
     t_range: [f64; 2],
     uv_samples: Vec<[f64; 2]>,
+    contact: f64,
 }
 
 impl PreparedTrimSeg {
@@ -229,6 +233,9 @@ struct PreparedLoop {
     segments: Vec<PreparedTrimSeg>,
     uv_polygon: Vec<[f64; 2]>,
     signed_area: f64,
+    /// The distance within which two sides of `uv_polygon` only touch: the
+    /// farthest a curve leaves its chord.
+    contact: f64,
 }
 
 impl PreparedLoop {
@@ -1210,6 +1217,7 @@ fn build_surface_loops(
         let denom = f64_from_index(CURVE_SAMPLE_STEPS).unwrap_or(1.0);
         let mut uv_samples = Vec::with_capacity(CURVE_SAMPLE_STEPS.checked_add(1).unwrap_or(9));
         let mut seed = None;
+        let mut contact = PCURVE_LINEAR_UV_TOL;
         for step in 0..=CURVE_SAMPLE_STEPS {
             let u = f64_from_index(step).unwrap_or(0.0) / denom;
             let frac = if sense == Sense::Forward { u } else { 1.0 - u };
@@ -1229,6 +1237,21 @@ fn build_surface_loops(
                 ));
             }
             seed = Some(uv);
+            if let Some(&from) = uv_samples.last() {
+                let middle = (u - 0.5 / denom).clamp(0.0, 1.0);
+                let frac = if sense == Sense::Forward {
+                    middle
+                } else {
+                    1.0 - middle
+                };
+                let (middle, _) =
+                    patch.project_point(curve.eval(t_lo + (t_hi - t_lo) * frac), seed);
+                let chord = PlanarSegment::Line {
+                    start: Point2::from(from),
+                    end: Point2::from(uv),
+                };
+                contact = contact.max(chord.distance(Point2::from(middle)));
+            }
             uv_samples.push(uv);
         }
 
@@ -1240,6 +1263,7 @@ fn build_surface_loops(
             p_end,
             t_range,
             uv_samples,
+            contact,
         });
     }
 
@@ -1326,7 +1350,12 @@ fn build_surface_loops(
         if area.abs() <= MIN_UV_AREA {
             return Err("TrimBy loop has near-zero UV area".to_owned());
         }
+        let contact = chain.iter().map(|seg| seg.contact).fold(0.0, f64::max);
+        if loop_crosses_itself(&uv_sides(&uv_polygon), contact) {
+            return Err("TrimBy loop crosses itself".to_owned());
+        }
         loops.push(PreparedLoop {
+            contact,
             segments: chain,
             uv_polygon,
             signed_area: area,
@@ -1334,6 +1363,16 @@ fn build_surface_loops(
     }
 
     Ok(loops)
+}
+
+fn uv_sides(polygon: &[[f64; 2]]) -> Vec<PlanarSegment> {
+    polygon_sides(
+        &polygon
+            .iter()
+            .copied()
+            .map(Point2::from)
+            .collect::<Vec<_>>(),
+    )
 }
 
 fn classify_loops(loops: &[PreparedLoop]) -> Option<(usize, [f64; 2])> {
@@ -1349,13 +1388,21 @@ fn classify_loops(loops: &[PreparedLoop]) -> Option<(usize, [f64; 2])> {
             outer_idx = i;
         }
     }
+    let sides: Vec<_> = loops.iter().map(|lp| uv_sides(&lp.uv_polygon)).collect();
+    let outer = &loops[outer_idx];
     for (i, lp) in loops.iter().enumerate() {
         if i == outer_idx {
             continue;
         }
-        let probe = lp.uv_polygon.first().copied()?;
-        if !encloses(loops[outer_idx].uv_polygon.iter().copied(), probe) {
+        if !loop_lies_inside(&sides[i], &sides[outer_idx], lp.contact.max(outer.contact)) {
             return None;
+        }
+        for (other, holed) in loops.iter().enumerate().skip(i.checked_add(1)?) {
+            if other != outer_idx
+                && loops_cross(&sides[i], &sides[other], lp.contact.max(holed.contact))
+            {
+                return None;
+            }
         }
     }
     let interior = mean_uv(&loops[outer_idx].uv_polygon);

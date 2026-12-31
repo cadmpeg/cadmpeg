@@ -6,12 +6,13 @@
 use cadmpeg_ir::numeric::planar::encloses;
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::numeric::planar::rings::{loop_crosses_itself, polygon_sides};
 use cadmpeg_ir::scalar::FinitePoint3;
 
 use crate::geom_math::{
-    cross, cross_2d, dot, ear_clip_2d, ear_clip_holed, fallback_x_for_z, normalize,
-    orthonormal_xy_from_z, signed_area_2d, strip_closing_duplicate_2d, sub, RawMesh, Vec2, Vec3,
+    cross, dot, ear_clip_2d, ear_clip_holed, fallback_x_for_z, normalize, orthonormal_xy_from_z,
+    signed_area_2d, strip_closing_duplicate_2d, sub, RawMesh, Vec2, Vec3,
 };
 
 const PLANE_CLIP_EPS: f64 = 1e-6;
@@ -367,7 +368,9 @@ pub(crate) fn clip_mesh_by_polygonal_bounded_half_space(
     if area < 0.0 {
         poly.reverse();
     }
-    if has_self_intersection_2d(&poly) {
+    let corners: Vec<Point2> = poly.iter().copied().map(Point2::from).collect();
+    let sides = polygon_sides(&corners);
+    if loop_crosses_itself(&sides, POLY_INTERSECT_EPS) {
         return Err("PolygonalBoundary is self-intersecting");
     }
 
@@ -380,7 +383,10 @@ pub(crate) fn clip_mesh_by_polygonal_bounded_half_space(
     // the cut reduces directly to an unbounded half-space clip.
     let all_inside = mesh.vertices.iter().all(|v| {
         let p2 = proj_2d([v.x, v.y, v.z]);
-        encloses(poly.iter().copied(), p2) || point_on_polygon_edge_2d(p2, &poly)
+        encloses(poly.iter().copied(), p2)
+            || sides
+                .iter()
+                .any(|side| side.distance(Point2::from(p2)) <= PLANE_CLIP_EPS)
     });
     if all_inside {
         return clip_mesh_by_half_space(mesh, plane_pt, keep_normal, off_outline);
@@ -819,60 +825,4 @@ fn slice_mesh_into_filled_triangles(
             Some([pa, pb, pc])
         })
         .collect()
-}
-
-fn point_on_polygon_edge_2d(p: Vec2, poly: &[Vec2]) -> bool {
-    let n = poly.len();
-    for i in 0..n {
-        let next = i.checked_add(1).and_then(|v| v.checked_rem(n)).unwrap_or(0);
-        let a = poly[i];
-        let b = poly[next];
-        if cross_2d(a, b, p).abs() <= PLANE_CLIP_EPS {
-            let min_x = a[0].min(b[0]) - PLANE_CLIP_EPS;
-            let max_x = a[0].max(b[0]) + PLANE_CLIP_EPS;
-            let min_y = a[1].min(b[1]) - PLANE_CLIP_EPS;
-            let max_y = a[1].max(b[1]) + PLANE_CLIP_EPS;
-            if p[0] >= min_x && p[0] <= max_x && p[1] >= min_y && p[1] <= max_y {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-fn has_self_intersection_2d(poly: &[Vec2]) -> bool {
-    let n = poly.len();
-    if n < 4 {
-        return false;
-    }
-    for i in 0..n {
-        let i_next = i.checked_add(1).and_then(|v| v.checked_rem(n)).unwrap_or(0);
-        let a = poly[i];
-        let b = poly[i_next];
-        for j in (i.checked_add(2).unwrap_or(n))..n {
-            let j_next = j.checked_add(1).and_then(|v| v.checked_rem(n)).unwrap_or(0);
-            if j_next == i {
-                continue;
-            }
-            if segments_intersect_2d(a, b, poly[j], poly[j_next]) {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-fn segments_intersect_2d(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> bool {
-    let o1 = cross_2d(a, b, c);
-    let o2 = cross_2d(a, b, d);
-    let o3 = cross_2d(c, d, a);
-    let o4 = cross_2d(c, d, b);
-    if (o1 > POLY_INTERSECT_EPS && o2 < -POLY_INTERSECT_EPS
-        || o1 < -POLY_INTERSECT_EPS && o2 > POLY_INTERSECT_EPS)
-        && (o3 > POLY_INTERSECT_EPS && o4 < -POLY_INTERSECT_EPS
-            || o3 < -POLY_INTERSECT_EPS && o4 > POLY_INTERSECT_EPS)
-    {
-        return true;
-    }
-    false
 }
