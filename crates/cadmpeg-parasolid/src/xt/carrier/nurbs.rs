@@ -25,8 +25,9 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::unknown::part::Cause;
 
 use crate::records::PrimaryRecords;
+use crate::xmt::past_escape;
 use crate::xmt::NonNullXmt;
-use crate::xt::framing::{past_escape, read_xmt_width as read_xmt};
+use crate::xt::framing::read_xmt_width as read_xmt;
 use crate::xt::lane::{
     array_record_at, curve_payload_at, inline_vertex_payload_at, surface_payload_at, ArrayValues,
     Payload,

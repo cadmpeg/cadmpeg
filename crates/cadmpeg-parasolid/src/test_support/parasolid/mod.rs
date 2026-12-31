@@ -3,6 +3,7 @@
 //! Synthetic Parasolid stream and B-rep body byte builders for crate tests.
 
 use crate::records::fields::{NULL_REAL, NULL_REAL_BYTES};
+use crate::xmt::past_escape;
 pub mod construction_curve;
 pub mod wide;
 
@@ -1024,7 +1025,9 @@ fn fixture_vertex_owner_offsets(bytes: &[u8]) -> Vec<usize> {
         if bytes.get(off..off + 2) != Some(&[0, 0x12]) {
             continue;
         }
-        let p = off + 2 + usize::from(bytes.get(off + 2) == Some(&0xff));
+        let Some(p) = past_escape(bytes, off + 2) else {
+            continue;
+        };
         for (tolerance, owner_at, tripled) in [(16, 24, false), (21, 29, true)] {
             if bytes.get(p + tolerance..p + tolerance + NULL_REAL_BYTES.len())
                 != Some(NULL_REAL_BYTES.as_slice())

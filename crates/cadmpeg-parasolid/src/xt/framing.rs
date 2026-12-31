@@ -12,6 +12,7 @@
 #![deny(clippy::disallowed_methods)]
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::xmt::past_escape;
 use cadmpeg_core::decode::View;
 
 use crate::pointer;
@@ -43,11 +44,6 @@ impl FixedRecordFrame {
     pub(crate) fn end(self) -> usize {
         self.end
     }
-}
-
-/// The offset after `at`, past the `0xff` escape byte that can stand there.
-pub(crate) fn past_escape(stream: &[u8], at: usize) -> Option<usize> {
-    at.checked_add(usize::from(stream.get(at) == Some(&0xff)))
 }
 
 /// The offsets where the identity of the record at `pos` can start: after the

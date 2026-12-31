@@ -37,6 +37,7 @@ use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::scalar::{FinitePoint3, IncreasingParameterInterval};
 use cadmpeg_ir::topology::edge_balance::Boundaries;
+use cadmpeg_ir::topology::owners::curves_of_edges;
 use cadmpeg_ir::topology::shell_components::{Join, ShellArenas};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex,
@@ -1624,12 +1625,10 @@ pub(crate) fn emit_topology(
             edges_against_source.insert(xmt);
         }
     }
-    let mut edge_curves_by_id: Lookup<EdgeId, CurveId> = Lookup::default();
-    for edge in &ir.geometry.edges {
-        if let Some(curve) = edge.curve() {
-            edge_curves_by_id.insert(edge.id.clone(), curve.clone());
-        }
-    }
+    let edge_curves_by_id: Lookup<EdgeId, CurveId> = curves_of_edges(&ir.geometry.edges)
+        .into_iter()
+        .map(|(edge, curve)| (edge.clone(), curve.clone()))
+        .collect();
     let mut faces: BTreeMap<u32, FaceId> = BTreeMap::new();
     let mut face_surfaces_by_xmt: Lookup<u32, &SurfaceId> = Lookup::default();
     let mut pending_faces: Vec<PendingFace> = Vec::new();

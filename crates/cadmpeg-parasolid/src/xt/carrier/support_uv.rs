@@ -19,6 +19,7 @@ use super::nurbs_fit::{fit_nurbs_surface_parameter, fit_nurbs_surface_parameter_
 use super::offset::{
     coarse_model_surface_parameters,
     continue_surface_intersection_parameters_with_index_and_seeds_and_budget_and_grid_cache,
+    offset_surface_parameters_for_fit,
     offset_surface_parameters_with_tolerance_with_index_and_budget,
     refine_offset_surface_parameters_with_index_and_budget, support_parameter_map_with_index,
     support_surface_parameters, surface_parameter_domain_with_index,
@@ -60,7 +61,6 @@ use cadmpeg_ir::topology::owners::{curves_of_edges, surfaces_of_loops};
 use cadmpeg_ir::AnnotationBuilder;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 #[cfg(test)]
-use std::ops::ControlFlow;
 
 /// Maximum serialized support-UV lane length admitted by one model record.
 // resource-cap: MAX_SUPPORT_UV_SAMPLES = 2
@@ -1142,7 +1142,7 @@ pub(crate) fn complete_support_uv_with_budget_and_endpoint_witnesses(
     let mut lane_geometry_exhausted = false;
     let mut first_wave = true;
     let mut deferred = false;
-    let stored_lanes = loose_lanes(ir, (pending, raises), geometry_budget, workers)?;
+    let stored_lanes = loose_lanes(ir, (pending, raises), geometry_budget)?;
     let stored_lanes = if support_uv_budget_exhausted(support_budget) {
         Vec::new()
     } else {
@@ -1181,7 +1181,6 @@ pub(crate) fn complete_support_uv_with_budget_and_endpoint_witnesses(
                 lane_work: (lane_work, lane_work),
                 read_opposite_lane: !first_wave,
                 deferred: &mut deferred,
-                workers,
             },
             support_budget,
             geometry_budget,
@@ -1200,13 +1199,7 @@ pub(crate) fn complete_support_uv_with_budget_and_endpoint_witnesses(
         }
         first_wave = false;
     }
-    restore_lanes_without_a_better_one(
-        ir,
-        (pending, raises),
-        stored_lanes,
-        geometry_budget,
-        workers,
-    )?;
+    restore_lanes_without_a_better_one(ir, (pending, raises), stored_lanes, geometry_budget)?;
     Ok(lane_geometry_exhausted)
 }
 
@@ -1239,8 +1232,8 @@ fn loose_lanes(
     ir: &CadIr,
     (pending, raises): (&[PendingExt11SupportUv], &CompletionLedger),
     geometry_budget: &GeometryWorkBudget<'_>,
-    workers: usize,
 ) -> Result<Vec<StatedLane>, cadmpeg_core::CodecError> {
+    let workers = geometry_budget.workers();
     let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
     let lanes = spine_lanes(&index, pending, |_| true);
     let checks = evaluate_in_order(
@@ -1296,8 +1289,8 @@ fn restore_lanes_without_a_better_one(
     (pending, raises): (&[PendingExt11SupportUv], &CompletionLedger),
     mut stored: Vec<StatedLane>,
     geometry_budget: &GeometryWorkBudget<'_>,
-    workers: usize,
 ) -> Result<(), cadmpeg_core::CodecError> {
+    let workers = geometry_budget.workers();
     if stored.is_empty() {
         return Ok(());
     }
@@ -2002,7 +1995,6 @@ struct SupportUvAttempts<'inputs, 'd> {
     lane_work: (SupportUvLaneWork, SupportUvLaneWork),
     read_opposite_lane: bool,
     deferred: &'inputs mut bool,
-    workers: usize,
 }
 
 fn pending_intersection<'m, 'o>(
@@ -2097,8 +2089,8 @@ fn complete_support_uv_wave(
         lane_work: (lane_work, coupled_lane_work),
         read_opposite_lane,
         deferred,
-        workers,
     } = support_uv_attempts;
+    let workers = geometry_budget.workers();
 
     let mut lane_geometry_exhausted = false;
     let geometry_exhausted = geometry_budget.exhausted();
@@ -2170,7 +2162,6 @@ fn complete_support_uv_wave(
             &wave,
             &tasks,
             (support_budget, geometry_budget, lane_work),
-            workers,
             &mut sinks,
         )?;
         lane_geometry_exhausted |= sinks.lane_geometry_exhausted;
@@ -2196,28 +2187,29 @@ fn complete_support_uv_wave(
         support_uv_attempts
             .blend_tracker
             .flush_coupled(coupled_geometry_budget);
-        lane_geometry_exhausted |= complete_coupled_support_uv_tracking(
-            (!read_opposite_lane, ir, pending),
-            (
-                coupled_support_budget,
-                coupled_geometry_budget,
-                coupled_lane_work,
-            ),
-            workers,
-            failed_coupled_attempts,
-            (endpoint_witnesses, raises),
-            |procedural_id| {
-                support_uv_attempts
-                    .blend_tracker
-                    .note_completed(procedural_id);
-            },
-        )?;
+        let coupled = || {
+            complete_coupled_support_uv_tracking(
+                (!read_opposite_lane, ir, pending),
+                (
+                    coupled_support_budget,
+                    coupled_geometry_budget,
+                    coupled_lane_work,
+                ),
+                failed_coupled_attempts,
+                (endpoint_witnesses, raises),
+                |procedural_id| {
+                    support_uv_attempts
+                        .blend_tracker
+                        .note_completed(procedural_id);
+                },
+            )
+        };
+        lane_geometry_exhausted |= coupled_geometry_budget.with_workers(workers, coupled)?;
     }
     Ok(lane_geometry_exhausted)
 }
 
 #[cfg(test)]
-const SPECULATIVE_LANES_PER_WORKER: usize = 32;
 
 struct WaveModel<'w, 'i> {
     ir: &'w CadIr,
@@ -2393,9 +2385,9 @@ fn complete_lane_tasks(
     wave: &WaveModel<'_, '_>,
     tasks: &[LaneTask<'_>],
     (support_budget, parent, lane_work): (&WorkBudget, &GeometryWorkBudget<'_>, SupportUvLaneWork),
-    workers: usize,
     sinks: &mut WaveSinks<'_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
+    let workers = parent.workers();
     let slice = parent.slice_limit(lane_work.slice);
     attempt_in_order_conflict_aware(
         (parent.ctx, workers),
@@ -2456,47 +2448,6 @@ fn complete_lane_tasks(
             Ok(TakeOutcome::Committed)
         },
     )
-}
-
-#[cfg(test)]
-pub(super) fn attempt_in_order<'t, T: Sync, B: Sync, R: Send>(
-    (ctx, workers): (&DecodeContext<'_>, usize),
-    tasks: &'t [T],
-    grids: &mut BlendGrids,
-    ahead: impl Fn() -> Option<B>,
-    speculate: impl Fn(&DecodeContext<'_>, &B, &BlendGrids, &'t T) -> Option<R> + Sync,
-    mut take: impl FnMut(
-        &mut BlendGrids,
-        &'t T,
-        Option<Forked<R>>,
-    ) -> Result<ControlFlow<()>, cadmpeg_core::CodecError>,
-) -> Result<(), cadmpeg_core::CodecError> {
-    let projections = super::geometry_work::projections::Projections::current();
-    for batch in tasks.chunks(SPECULATIVE_LANES_PER_WORKER * workers.max(1)) {
-        let batch_workers = workers.min(batch.len() / 2);
-        let forks = match (batch_workers > 1 && batch.len() >= 8)
-            .then(&ahead)
-            .flatten()
-        {
-            Some(inputs) => {
-                let batch_grids = &*grids;
-                ctx.fork_each(batch_workers, batch, |fork, task| {
-                    super::geometry_work::projections::Projections::scoped(
-                        projections.as_ref(),
-                        || speculate(fork, &inputs, batch_grids, task),
-                    )
-                })
-            }
-            None => Vec::new(),
-        };
-        let mut forks = forks.into_iter();
-        for task in batch {
-            if take(grids, task, forks.next())?.is_break() {
-                return Ok(());
-            }
-        }
-    }
-    Ok(())
 }
 
 pub(super) enum TakeOutcome {
@@ -3303,25 +3254,14 @@ fn attempt_support_uv_lane(
                                 }
                             }
                             if parameters.is_none() {
-                                parameters = if let Some(seed) = seed {
-                                    refine_offset_surface_parameters_with_index_and_budget(
-                                        model_index,
-                                        surface_id,
-                                        *point,
-                                        seed,
-                                        solve_tolerance,
-                                        geometry_budget,
-                                    )?
-                                } else {
-                                    offset_surface_parameters_with_tolerance_with_index_and_budget(
-                                        model_index,
-                                        surface_id,
-                                        *point,
-                                        None,
-                                        Some(solve_tolerance),
-                                        geometry_budget,
-                                    )?
-                                };
+                                parameters = offset_surface_parameters_for_fit(
+                                    model_index,
+                                    surface_id,
+                                    *point,
+                                    seed,
+                                    solve_tolerance,
+                                    geometry_budget,
+                                )?;
                             }
                             if parameters.is_none() {
                                 parameters = blend_surface_parameters_for_fit_with_grid_and_budget(
@@ -4040,7 +3980,6 @@ fn complete_coupled_support_uv(
     ir: &mut CadIr,
     pending: &[PendingExt11SupportUv],
     budgets: (&WorkBudget, &GeometryWorkBudget<'_>, SupportUvLaneWork),
-    workers: usize,
     failed_attempts: &mut BTreeMap<
         ProceduralCurveId,
         [Option<cadmpeg_ir::geometry::procedural_curves::SupportPcurve>; 2],
@@ -4050,7 +3989,6 @@ fn complete_coupled_support_uv(
     complete_coupled_support_uv_tracking(
         (defer_blend_sides, ir, pending),
         budgets,
-        workers,
         failed_attempts,
         sinks,
         |_| {},
@@ -4060,7 +3998,6 @@ fn complete_coupled_support_uv(
 fn complete_coupled_support_uv_tracking(
     (defer_blend_sides, ir, pending): (bool, &mut CadIr, &[PendingExt11SupportUv]),
     budgets: (&WorkBudget, &GeometryWorkBudget<'_>, SupportUvLaneWork),
-    workers: usize,
     failed_attempts: &mut BTreeMap<
         ProceduralCurveId,
         [Option<cadmpeg_ir::geometry::procedural_curves::SupportPcurve>; 2],
@@ -4193,7 +4130,7 @@ fn complete_coupled_support_uv_tracking(
     let slice = geometry_budget.slice_limit(lane_work.slice);
     let parent = geometry_budget;
     attempt_in_order_conflict_aware(
-        (parent.ctx, workers),
+        (parent.ctx, parent.workers()),
         &tasks,
         &mut BlendGrids::new(),
         || {
@@ -4710,7 +4647,6 @@ pub fn attach_completed_intersection_pcurves_for_stream_with_budget(
     annotations: &mut AnnotationBuilder,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let workers = geometry_budget.workers();
     let IntersectionStream {
         graph,
         scope,
@@ -4736,7 +4672,6 @@ pub fn attach_completed_intersection_pcurves_for_stream_with_budget(
         annotations,
         (validated_endpoint_witnesses, raises),
         geometry_budget,
-        workers,
     )?;
     Ok(())
 }
@@ -4750,14 +4685,12 @@ pub fn attach_completed_intersection_pcurves_for_model_with_budget(
     proofs: (&EndpointWitnesses, &CompletionLedger),
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let workers = geometry_budget.workers();
     attach_completed_intersection_pcurves_for_sources_with_budget(
         ir,
         sources,
         annotations,
         proofs,
         geometry_budget,
-        workers,
     )?;
     Ok(())
 }
@@ -4768,8 +4701,8 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
     annotations: &mut AnnotationBuilder,
     proofs: (&EndpointWitnesses, &CompletionLedger),
     geometry_budget: &GeometryWorkBudget<'_>,
-    workers: usize,
 ) -> Result<(), cadmpeg_core::CodecError> {
+    let workers = geometry_budget.workers();
     let (validated_endpoint_witnesses, raises) = proofs;
     let mut sources_by_prefix = HashMap::<String, Vec<usize>, FastBuildHasher>::default();
     for (source_index, source) in sources.iter().enumerate() {
@@ -5757,7 +5690,6 @@ pub fn complete_coupled_support_uv_with_geometry_budget_for_test(
             &geometry_budget,
             SupportUvLaneWork::default(),
         ),
-        cadmpeg_core::parallelism(),
         &mut failed_attempts,
         (&mut BTreeMap::new(), &CompletionLedger::default()),
     )

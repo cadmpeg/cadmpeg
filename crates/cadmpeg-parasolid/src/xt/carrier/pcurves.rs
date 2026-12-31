@@ -18,6 +18,7 @@ use super::geometry_work::MAX_ADAPTIVE_GEOMETRY_WORK;
 use super::geometry_work::{GeometryWorkBudget, MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK};
 use super::nurbs_fit::fit_nurbs_surface_parameter;
 use super::offset::{
+    offset_surface_parameters_for_fit,
     offset_surface_parameters_with_tolerance_with_index_and_budget,
     refine_offset_surface_parameters_with_index_and_budget, surface_parameter_domain_with_index,
 };
@@ -1234,7 +1235,6 @@ pub fn complete_intersection_pcurves_from_opposite_charts_with_budget(
         &phase,
         &tasks,
         (transfer_budget, geometry_budget),
-        workers,
         &mut TransferSinks {
             ledger,
             blend_contacts: BTreeMap::new(),
@@ -1303,12 +1303,11 @@ fn complete_transfer_tasks<'a>(
     phase: &TransferPhase<'_, 'a>,
     tasks: &[TransferTask<'a>],
     (transfer_budget, geometry_budget): (&TransferBudget<'_>, &GeometryWorkBudget<'_>),
-    workers: usize,
     sinks: &mut TransferSinks<'_, 'a>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let slice = geometry_budget.slice_limit(MAX_TRANSFER_LANE_GEOMETRY_WORK);
     let projections = Projections::current();
-    let workers = workers.max(1);
+    let workers = geometry_budget.workers().max(1);
     attempt_in_order_conflict_aware(
         (geometry_budget.ctx, workers),
         tasks,
@@ -4532,38 +4531,24 @@ pub(super) fn surface_parameters_for_fit_with_index_and_budget_and_grid_cache(
             )? {
                 return Ok(Some(parameters));
             }
-            let offset = match seed {
-                Some(seed) => {
-                    let local = refine_offset_surface_parameters_with_index_and_budget(
-                        index,
-                        surface,
-                        point,
-                        seed,
-                        tolerance,
-                        geometry_budget,
-                    )?;
-                    if local.is_some() {
-                        local
-                    } else {
-                        offset_surface_parameters_with_tolerance_with_index_and_budget(
-                            index,
-                            surface,
-                            point,
-                            Some(seed),
-                            Some(tolerance),
-                            geometry_budget,
-                        )?
-                    }
-                }
-                None => offset_surface_parameters_with_tolerance_with_index_and_budget(
+            let mut offset = offset_surface_parameters_for_fit(
+                index,
+                surface,
+                point,
+                seed,
+                tolerance,
+                geometry_budget,
+            )?;
+            if offset.is_none() && seed.is_some() {
+                offset = offset_surface_parameters_with_tolerance_with_index_and_budget(
                     index,
                     surface,
                     point,
-                    None,
+                    seed,
                     Some(tolerance),
                     geometry_budget,
-                )?,
-            };
+                )?;
+            }
             if offset.is_some() {
                 return Ok(offset);
             }

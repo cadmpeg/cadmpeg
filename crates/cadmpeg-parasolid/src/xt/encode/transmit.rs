@@ -15,6 +15,7 @@
 //! [`CodecError::NotImplemented`].
 
 use cadmpeg_ir::index::records::TopologyRecords;
+use cadmpeg_lower::joined_knots::knot_runs;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1980,14 +1981,9 @@ fn write_edges(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecErr
     for edge in &sources.ir.geometry.edges {
         let xmt = need(&sources.indices.edges, &edge.id, "edge")?;
         let fins = need_fins(&sources.fins.edges, &edge.id)?;
-        let curve = match (&edge.carrier, sources.edge_trims.get(&edge.id)) {
-            (_, Some(trimmed)) => trimmed.xmt,
-            (
-                cadmpeg_ir::topology::EdgeCarrier::Curve(curve)
-                | cadmpeg_ir::topology::EdgeCarrier::Bounded(curve, _),
-                None,
-            ) => need(&sources.indices.curves, curve, "curve")?,
-            _ => 1,
+        let curve = match sources.edge_trims.get(&edge.id) {
+            Some(trimmed) => trimmed.xmt,
+            None => optional_xmt(&sources.indices.curves, edge.carrier.curve(), "curve")?,
         };
         let tolerance = tolerance(edge.tolerance, sources.profile);
         let on_curve = sources.links.on_carrier(xmt);
@@ -2882,8 +2878,10 @@ fn metres_vec(value: cadmpeg_ir::math::Point3, profile: &EmitterProfile<'_>) -> 
 }
 
 fn unique_knots(knots: &[f64]) -> Result<Vec<(f64, u16)>, CodecError> {
-    super::length::unique_knots(knots)
+    let (distinct, runs) = knot_runs(knots);
+    distinct
         .into_iter()
+        .zip(runs)
         .map(|(knot, multiplicity)| {
             Ok((
                 knot,

@@ -619,9 +619,16 @@ pub fn lease_workers(
     solves: Option<&ReplaySolves>,
     requested: usize,
 ) -> (Option<WorkerLease<'_>>, usize) {
-    let permit = solves
-        .filter(|_| requested > 1)
-        .map(|shared| shared.fit_workers(requested));
+    let lease = |count| solves.map(|shared| shared.fit_workers(count));
+    lease_from(requested, lease)
+}
+
+/// [`lease_workers`] from the budget that `lease` draws from.
+pub(crate) fn lease_from<'a>(
+    requested: usize,
+    lease: impl FnOnce(usize) -> Option<WorkerLease<'a>>,
+) -> (Option<WorkerLease<'a>>, usize) {
+    let permit = Some(requested).filter(|&count| count > 1).and_then(lease);
     let workers = permit.as_ref().map_or(requested, WorkerLease::count).max(1);
     (permit, workers)
 }

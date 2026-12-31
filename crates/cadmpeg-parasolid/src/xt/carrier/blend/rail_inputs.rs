@@ -12,25 +12,25 @@ use cadmpeg_ir::geometry::{
     CurveGeometry,
 };
 use cadmpeg_ir::identity_hash::FastBuildHasher;
-use cadmpeg_ir::ids::{CurveId, FaceId, SurfaceId};
+use cadmpeg_ir::ids::{CurveId, EdgeId, FaceId, SurfaceId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::owners::loops_from_faces;
+use cadmpeg_ir::topology::{Coedge, Face, Loop};
 use std::collections::HashMap;
 
 pub(crate) type Samples<'a> = HashMap<&'a SurfaceId, Vec<Point3>, FastBuildHasher>;
 
 /// The distinct corner points of the faces on each wanted surface, in the
-/// order of the coedges. `corner` sees every corner with its face.
-fn walk_corner_points<'a>(
-    ir: &'a cadmpeg_ir::CadIr,
-    index: &ModelIndex<'a>,
+/// order of the coedges. `ends_of` gives the points at the ends of an edge.
+/// `corners` sees those of each coedge with its face.
+pub(crate) fn walk_corner_points<'a>(
+    (faces, loops, coedges): (&'a [Face], &'a [Loop], &'a [Coedge]),
+    ends_of: impl Fn(&EdgeId) -> Option<[Option<Point3>; 2]>,
     want: impl Fn(&SurfaceId) -> bool,
-    mut corner: impl FnMut(&'a FaceId, Point3),
+    mut corners: impl FnMut(&'a FaceId, [Option<Point3>; 2]),
 ) -> Samples<'a> {
-    let faces: HashMap<&'a FaceId, (&'a FaceId, &'a SurfaceId), FastBuildHasher> = ir
-        .geometry
-        .faces
+    let faces: HashMap<&'a FaceId, (&'a FaceId, &'a SurfaceId), FastBuildHasher> = faces
         .iter()
         .filter(|face| want(&face.surface))
         .map(|face| (&face.id, (&face.id, &face.surface)))
@@ -39,24 +39,17 @@ fn walk_corner_points<'a>(
     if faces.is_empty() {
         return ordered;
     }
-    let loop_faces = loops_from_faces(&faces, &ir.geometry.loops);
-    for coedge in &ir.geometry.coedges {
+    let loop_faces = loops_from_faces(&faces, loops);
+    for coedge in coedges {
         let Some(&(face, surface)) = loop_faces.get(&coedge.owner_loop) else {
             continue;
         };
-        let Some(edge) = index.edges(coedge.edge.as_str(), StandardIndex) else {
+        let Some(ends) = ends_of(&coedge.edge) else {
             continue;
         };
         let points = ordered.entry(surface).or_default();
-        for vertex in [edge.start(), edge.end()].into_iter().flatten() {
-            let Some(point) = index
-                .vertices(vertex.as_str(), StandardIndex)
-                .and_then(|vertex| index.points(vertex.point.as_str(), StandardIndex))
-                .map(|point| point.position().get())
-            else {
-                continue;
-            };
-            corner(face, point);
+        corners(face, ends);
+        for point in ends.into_iter().flatten() {
             if !points.contains(&point) {
                 points.push(point);
             }
@@ -65,12 +58,33 @@ fn walk_corner_points<'a>(
     ordered
 }
 
+/// The points at the ends of the edges of `index`, for [`walk_corner_points`].
+fn indexed_ends<'i>(
+    index: &'i ModelIndex<'_>,
+) -> impl Fn(&EdgeId) -> Option<[Option<Point3>; 2]> + 'i {
+    move |id| {
+        let edge = index.edges(id.as_str(), StandardIndex)?;
+        Some([edge.start(), edge.end()].map(|vertex| {
+            let vertex = index.vertices(vertex?.as_str(), StandardIndex)?;
+            index
+                .points(vertex.point.as_str(), StandardIndex)
+                .map(|point| point.position().get())
+        }))
+    }
+}
+
 pub(crate) fn settled_blend_points_for_surfaces<'a>(
     ir: &'a cadmpeg_ir::CadIr,
     index: &ModelIndex<'a>,
     want: impl Fn(&SurfaceId) -> bool,
 ) -> Samples<'a> {
-    walk_corner_points(ir, index, want, |_, _| {})
+    let geometry = &ir.geometry;
+    walk_corner_points(
+        (&geometry.faces, &geometry.loops, &geometry.coedges),
+        indexed_ends(index),
+        want,
+        |_, _| {},
+    )
 }
 
 /// The corner points of [`settled_blend_points_for_surfaces`], and the same
@@ -81,9 +95,18 @@ pub(crate) fn surface_corner_points<'a>(
     want: impl Fn(&SurfaceId) -> bool,
 ) -> (Samples<'a>, Samples<'a>) {
     let mut face_points: HashMap<&'a FaceId, Vec<Point3>, FastBuildHasher> = HashMap::default();
-    let coedge_order = walk_corner_points(ir, index, want, |face, point| {
-        face_points.entry(face).or_default().push(point);
-    });
+    let geometry = &ir.geometry;
+    let coedge_order = walk_corner_points(
+        (&geometry.faces, &geometry.loops, &geometry.coedges),
+        indexed_ends(index),
+        want,
+        |face, ends| {
+            face_points
+                .entry(face)
+                .or_default()
+                .extend(ends.into_iter().flatten());
+        },
+    );
     let mut face_order = Samples::default();
     for face in &ir.geometry.faces {
         if let Some(points) = face_points.get(&face.id) {

@@ -13,8 +13,8 @@ use std::ops::Range;
 
 use cadmpeg_core::decode::View;
 
+use crate::xmt::past_escape;
 use crate::xmt::NonNullXmt;
-use crate::xt::framing::past_escape;
 use crate::xt::framing::read_xmt_width as xmt_at;
 
 #[derive(Debug, Clone, Copy)]

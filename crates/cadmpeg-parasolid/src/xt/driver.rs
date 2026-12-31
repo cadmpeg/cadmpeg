@@ -622,15 +622,8 @@ impl StreamCarriers {
 fn acquire_fit_workers<'a>(
     host: &'a XtHost<'_>,
 ) -> (Option<cadmpeg_core::parallelism::WorkerLease<'a>>, usize) {
-    let max_workers = cadmpeg_core::parallelism();
-    let permit = max_workers
-        .checked_sub(1)
-        .filter(|&extra| extra > 0)
-        .and_then(|extra| host.hooks.fit_workers(extra));
-    let workers = permit
-        .as_ref()
-        .map_or(max_workers, |permit| 1 + permit.count());
-    (permit, workers)
+    let lease = |count| host.hooks.fit_workers(count);
+    lease_from(cadmpeg_core::parallelism(), lease)
 }
 
 fn with_projection_host<R>(host: &XtHost<'_>, run: impl FnOnce(&XtProjectionHost<'_>) -> R) -> R {
@@ -2578,24 +2571,24 @@ fn set_point_chart_parameters(
         let solves = pass.host.hooks.replay_solves();
         let budget = &budgets.point_chart_geometry_budget;
         let (permit, workers) = acquire_fit_workers(pass.host);
-        let workers = workers.min(charts.len());
-        let solved = solve_shared_chart_batch(
-            solves,
-            &index,
-            &state.ir.geometry.surfaces,
-            &charts,
-            |stream_chart| {
-                let supports = stream_chart.supports.map(|support| {
-                    support.and_then(|xmt| carriers.surfaces_by_xmt.get(&u32::from(xmt)))
-                });
-                match supports {
-                    [Some(first), Some(second)] => Some(([first, second], &stream_chart.chart)),
-                    _ => None,
-                }
-            },
-            budget,
-            workers,
-        )?;
+        let solved = budget.with_workers(workers, || {
+            solve_shared_chart_batch(
+                solves,
+                &index,
+                &state.ir.geometry.surfaces,
+                &charts,
+                |stream_chart| {
+                    let supports = stream_chart.supports.map(|support| {
+                        support.and_then(|xmt| carriers.surfaces_by_xmt.get(&u32::from(xmt)))
+                    });
+                    match supports {
+                        [Some(first), Some(second)] => Some(([first, second], &stream_chart.chart)),
+                        _ => None,
+                    }
+                },
+                budget,
+            )
+        })?;
         drop(permit);
         for (stream_chart, solved_item) in charts.into_iter().zip(solved) {
             match solved_item.parameters {

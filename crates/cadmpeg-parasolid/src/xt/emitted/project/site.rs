@@ -6,6 +6,7 @@ type HashMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::identity_hash::
 type HashSet<T> = std::collections::HashSet<T, cadmpeg_ir::identity_hash::FastBuildHasher>;
 
 use super::super::evaluate::finite;
+use crate::xt::carrier::blend::rail_inputs::walk_corner_points;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::decode;
@@ -2251,6 +2252,8 @@ struct BlendStaticContext<'a> {
     edges: HashMap<&'a cadmpeg_ir::ids::EdgeId, &'a cadmpeg_ir::topology::Edge>,
     coedges: HashMap<&'a cadmpeg_ir::ids::CoedgeId, &'a cadmpeg_ir::topology::Coedge>,
     loops: HashMap<&'a cadmpeg_ir::ids::LoopId, &'a cadmpeg_ir::topology::Loop>,
+    loop_records: &'a [cadmpeg_ir::topology::Loop],
+    coedge_records: &'a [cadmpeg_ir::topology::Coedge],
     surface_positions: HashMap<cadmpeg_ir::ids::SurfaceId, usize>,
     procedural_positions: &'a HashMap<cadmpeg_ir::ids::ProceduralSurfaceId, usize>,
     sweep_patches: std::sync::OnceLock<
@@ -2325,6 +2328,8 @@ impl<'a> BlendStaticContext<'a> {
             edges,
             coedges,
             loops,
+            loop_records: brep_loops,
+            coedge_records: brep_coedges,
             surface_positions,
             procedural_positions,
             sweep_patches: std::sync::OnceLock::new(),
@@ -2405,7 +2410,7 @@ impl<'a> BlendStaticContext<'a> {
             let margin = bounds(self.vertex_points.values().copied())
                 .map_or(0.0, |[low, high]| low.distance(high))
                 + 2.0 * largest_radius;
-            surfaces
+            let sweeps: Vec<_> = surfaces
                 .iter()
                 .filter_map(|surface| {
                     let SurfaceGeometry::Procedural {
@@ -2421,27 +2426,33 @@ impl<'a> BlendStaticContext<'a> {
                     else {
                         return None;
                     };
-                    let face_vertices: Vec<_> = faces
-                        .iter()
-                        .filter(|face| face.surface == surface.id)
-                        .flat_map(|face| face.loops.stated())
-                        .filter_map(|loop_id| match &self.loops.get(loop_id)?.boundary {
-                            cadmpeg_ir::topology::LoopBoundary::Ring(ring) => Some(ring.coedges()),
-                            cadmpeg_ir::topology::LoopBoundary::Vertex { .. } => None,
-                        })
-                        .flatten()
-                        .filter_map(|coedge| self.edges.get(&self.coedges.get(coedge)?.edge))
-                        .flat_map(|edge| edge.vertices())
-                        .filter_map(|vertex| self.vertex_points.get(vertex).copied())
-                        .collect();
+                    Some((&surface.id, sweep))
+                })
+                .collect();
+            let swept: HashSet<_> = sweeps.iter().map(|&(id, _)| id).collect();
+            let corners = walk_corner_points(
+                (faces, self.loop_records, self.coedge_records),
+                |id| {
+                    let edge = self.edges.get(id)?;
+                    Some(
+                        [edge.start(), edge.end()]
+                            .map(|vertex| self.vertex_points.get(vertex?).copied()),
+                    )
+                },
+                |id| swept.contains(id),
+                |_, _| {},
+            );
+            sweeps
+                .into_iter()
+                .filter_map(|(id, sweep)| {
                     let directrix = self.curves.get(sweep.directrix())?.solved()?;
                     let patch = linear_sweep_patch(
                         &rolled_directrix(directrix, largest_radius),
                         sweep.direction().get(),
-                        &face_vertices,
+                        corners.get(id).map_or(&[][..], Vec::as_slice),
                         margin,
                     )?;
-                    Some((surface.id.clone(), patch))
+                    Some((id.clone(), patch))
                 })
                 .collect()
         })

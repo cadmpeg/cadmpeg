@@ -133,12 +133,6 @@ fn lane_fields(kind: u16) -> &'static [&'static str] {
     }
 }
 
-fn count(node: &Node<'_>, name: &str) -> Option<usize> {
-    usize::try_from(node.integer(name)?)
-        .ok()
-        .filter(|count| *count > 0)
-}
-
 fn surface_descriptor(node: &Node<'_>) -> Option<SurfaceDescriptor> {
     let u_knot_type = node.byte("u_knot_type")?;
     let v_knot_type = node.byte("v_knot_type")?;
@@ -169,25 +163,27 @@ fn surface_descriptor(node: &Node<'_>) -> Option<SurfaceDescriptor> {
 }
 
 fn curve_descriptor(node: &Node<'_>) -> Option<CurveDescriptor> {
-    let dimension = node.short("vertex_dim")?;
     let knot_type = node.byte("knot_type")?;
-    (matches!(dimension, 2..=4) && super::valid_knot_type(knot_type)).then_some(())?;
-    let reference = |name: &str| NonNullXmt::try_from(node.pointer(name)?).ok();
+    let raw = crate::geometry::nurbs::read_curve_fields(*node)?;
+    let counted = raw.vertex_count > 0 && raw.distinct > 0;
+    (matches!(raw.vertex_dim, 2..=4) && super::valid_knot_type(knot_type) && counted)
+        .then_some(())?;
+    let reference = |index: u32| NonNullXmt::try_from(index).ok();
     Some(CurveDescriptor {
         basis: CurveBasis {
-            degree: node.short("degree")?,
-            poles: count(node, "n_vertices")?,
-            dimension,
-            rational: Some(node.logical("rational")?),
-            distinct: count(node, "n_knots")?,
+            degree: raw.degree,
+            poles: raw.vertex_count,
+            dimension: raw.vertex_dim,
+            rational: Some(raw.rational),
+            distinct: raw.distinct,
             knot_type,
-            periodic: node.logical("periodic")?,
+            periodic: raw.periodic,
         },
-        vertices: Some(node.pointer("bspline_vertices")?),
+        vertices: Some(raw.vertices),
         references: CurveDescriptorReferences::Status([
-            reference("bspline_vertices")?,
-            reference("knot_mult")?,
-            reference("knots")?,
+            reference(raw.vertices)?,
+            reference(raw.mult)?,
+            reference(raw.knots)?,
         ]),
     })
 }

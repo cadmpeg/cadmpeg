@@ -39,8 +39,9 @@ use crate::records::fields::{is_null_real, NULL_REAL};
 use chart_samples::{ChartPreamble, ChartSamples, SourceChartData};
 use native_parameters::PointChart;
 
+use crate::xmt::past_escape;
 use crate::xmt::{NonNullXmt, XmtTarget};
-use crate::xt::framing::{identity_starts, past_escape, read_xmt_width as read_xmt};
+use crate::xt::framing::{identity_starts, read_xmt_width as read_xmt};
 use crate::xt::node_kind::NodeKind;
 use crate::xt::record::{limit_term_use, FixedLayout, RecordStarts};
 use crate::xt::topology::{self, CompositeCurve};

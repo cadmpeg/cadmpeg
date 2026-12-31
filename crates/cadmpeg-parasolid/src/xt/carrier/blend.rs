@@ -39,7 +39,7 @@ use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{FinitePoint2, FiniteVector3, UnitVector3};
-use cadmpeg_ir::topology::owners::loops_from_faces;
+use cadmpeg_ir::topology::owners::surfaces_of_loops;
 use cadmpeg_ir::transform::Turn;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::{BuildHasher, Hash};
@@ -5757,14 +5757,7 @@ fn reverse_lanes(
             });
         }
     }
-    let faces: HashMap<_, _, FastBuildHasher> = ir
-        .geometry
-        .faces
-        .iter()
-        .filter(|face| uses.contains_key(&face.surface))
-        .map(|face| (&face.id, &face.surface))
-        .collect();
-    let loops = loops_from_faces(&faces, &ir.geometry.loops);
+    let loops = surfaces_of_loops(&ir.geometry.faces, &ir.geometry.loops);
     for coedge in &ir.geometry.coedges {
         if let Some((_, used)) = loops
             .get(&coedge.owner_loop)

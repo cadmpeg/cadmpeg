@@ -19,8 +19,8 @@ use crate::records::node_type;
 use crate::records::PrimaryRecords;
 use crate::stream;
 use crate::stream::{DescriptionKind, TransmitForm, NODE_SEQUENCE_TERMINATOR};
+use crate::xmt::past_escape;
 use crate::xmt::{NonNullXmt, XmtTarget};
-use crate::xt::framing::past_escape;
 
 use super::attribute_action::AttributeAction;
 use super::attribute_nodes;

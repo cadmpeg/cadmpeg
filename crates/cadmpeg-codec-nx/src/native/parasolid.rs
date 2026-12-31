@@ -4,6 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::native::bytes::NativeBytes;
+use cadmpeg_parasolid::records::node_type;
 
 use crate::parasolid::{Stream, StreamKind};
 use cadmpeg_core::CodecError;
@@ -374,14 +375,16 @@ impl TryFrom<ParasolidDeltasRecordWire> for ParasolidDeltasRecord {
         {
             return Err("invalid Deltas projection identity, references, or range");
         }
+        if node_type::name(wire.kind) != Some(wire.family.as_str()) {
+            return Err("unrecognized Deltas record family");
+        }
         let family = match (
             wire.kind,
-            wire.family.as_str(),
             wire.region_type,
             wire.group_selector,
             wire.group_linked_reference_status,
         ) {
-            (19, "REGION", Some(region_type), None, None) => RecordFamily::Region {
+            (node_type::REGION, Some(region_type), None, None) => RecordFamily::Region {
                 fields: cadmpeg_parasolid::deltas::region::RegionFields::from_wire(
                     wire.node_id,
                     wire.references,
@@ -389,7 +392,7 @@ impl TryFrom<ParasolidDeltasRecordWire> for ParasolidDeltasRecord {
                 )
                 .ok_or("invalid REGION references")?,
             },
-            (90, "GROUP", None, Some(selector), Some(linked_reference_status)) => {
+            (node_type::GROUP, None, Some(selector), Some(linked_reference_status)) => {
                 RecordFamily::Group {
                     references: wire
                         .references

@@ -43,10 +43,7 @@ pub(crate) fn locate<'a>(
     nodes: &Nodes<'a>,
     first_fin: Node<'a>,
 ) -> Option<(Node<'a>, u32, Option<[f64; 2]>)> {
-    let other = first_fin
-        .pointer("other")
-        .filter(|index| *index > 1)
-        .and_then(|index| nodes.get(&index).copied());
+    let other = ptr(first_fin, "other").and_then(|index| nodes.get(&index).copied());
     [Some(first_fin), other]
         .into_iter()
         .flatten()

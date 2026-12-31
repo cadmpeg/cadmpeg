@@ -584,7 +584,6 @@ fn a_coupled_blend_lane_admits_the_tolerance_of_its_spine_cache() {
                 &geometry_budget,
                 super::SupportUvLaneWork::default(),
             ),
-            cadmpeg_core::parallelism(),
             &mut BTreeMap::new(),
             (&mut BTreeMap::new(), &ledger),
         )

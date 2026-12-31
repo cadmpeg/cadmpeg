@@ -10,8 +10,8 @@ use crate::records::node_type::{
     UNICODE_VALUES, VECTOR_VALUES,
 };
 use crate::records::{DataType, PrimaryRecords};
+use crate::xmt::past_escape;
 use crate::xmt::NonNullXmt;
-use crate::xt::framing::past_escape;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::printable::PrintableString;
 use cadmpeg_core::CodecError;

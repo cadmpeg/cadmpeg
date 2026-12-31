@@ -7,6 +7,7 @@ use super::{
     base, node_type, positive, read_definition, AssumedFieldLists, AssumedSchema, BaseVersion,
     BorrowedField, DataType, SchemaBase, SchemaField, SchemaPlan,
 };
+use crate::xmt::past_escape;
 use crate::xmt::NonNullXmt;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
@@ -710,11 +711,9 @@ fn skip_repeated_marker(
     {
         return true;
     }
-    let at = view.position();
-    match view.u8() {
-        Some(0xff) => true,
-        _ => view.seek(at).is_some(),
-    }
+    let mut next = *view;
+    let escape = next.take(1).and_then(|byte| past_escape(byte, 0));
+    view.skip(escape.unwrap_or(0)).is_some()
 }
 
 /// Consume one transmitted field's bytes.
