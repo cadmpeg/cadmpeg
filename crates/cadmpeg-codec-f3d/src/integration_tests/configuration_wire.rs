@@ -1060,7 +1060,7 @@ fn an_authored_active_description_lost_on_v11_readback_is_charged() {
     );
     assert!(
         losses.iter().any(|loss| {
-            loss.message.contains("CADIR v11")
+            loss.message.contains("in CADIR")
                 && loss.message.contains(".description")
                 && loss.message.contains("Blue")
         }),
