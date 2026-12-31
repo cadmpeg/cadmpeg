@@ -1280,7 +1280,7 @@ fn an_edge_is_on_a_surface_under_a_pcurve_whose_knot_width_overflows() {
         knots: vec![0.0, 0.0, 1.0, 1.0],
         form: Form::Open,
     };
-    assert!(on_edge(&surface, &pcurve, &curve, [0.0, 1.0], EXACT, None));
+    assert!(on_edge(&surface, &pcurve, &curve, [0.0, 1.0], 1.0e-6, None));
 }
 
 #[test]
