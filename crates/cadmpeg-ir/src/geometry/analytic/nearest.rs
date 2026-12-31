@@ -120,6 +120,47 @@ impl SolvedSurfaceGeometry {
         }
     }
 
+    /// The point that [`Self::foot`] gives, and the unit normal there on the
+    /// side of `du × dv` of the surface's parameters, which is the side that an
+    /// offset distance is measured to. A cone takes the side of
+    /// [`Self::normal_at`].
+    #[must_use]
+    pub fn foot_and_normal(
+        &self,
+        point: Point3,
+        nappe: Option<Nappe>,
+    ) -> Option<(FinitePoint3, UnitVector3)> {
+        let foot = self.foot(point, nappe)?;
+        Some((foot, self.parameter_normal_at(foot.get())?))
+    }
+
+    fn parameter_normal_at(&self, foot: Point3) -> Option<UnitVector3> {
+        match self {
+            Self::Sphere(sphere) if sphere.radius().get() < 0.0 => {
+                self.normal_at(foot).map(UnitVector3::negated)
+            }
+            Self::Torus(torus) => {
+                let normal = self.normal_at(foot)?;
+                // On the sheet whose ring radius is negative, `du` runs the
+                // other way.
+                let inner = RevolvedForm::of(self)?.on_inner_sheet(foot);
+                Some(if inner == torus.parameter_frame_reversed() {
+                    normal
+                } else {
+                    normal.negated()
+                })
+            }
+            Self::Transformed(placed) if placed.transform().is_proper_rigid() => {
+                let inverse = placed.transform().try_inverse_affine().ok()?;
+                let normal = placed
+                    .basis()
+                    .parameter_normal_at(inverse.apply_point(foot)?.get())?;
+                UnitVector3::normalized(placed.transform().apply_vector(*normal.as_raw())?.get())
+            }
+            _ => self.normal_at(foot),
+        }
+    }
+
     /// The unit normal at a point of a surface of which
     /// [`Self::signed_distance`] gives the distance, to the side on which the
     /// distance is positive.
@@ -204,6 +245,14 @@ impl RevolvedForm {
             across if across <= EPS_ON_AXIS * largest => 0.0,
             across => across,
         };
+        // A point within rounding of the center of a sphere or of the tube of a
+        // torus has no nearest direction.
+        if let RevolvedProfile::Circular { offset, radius } = self.profile {
+            let center = sheet_center(offset, radius, height, across);
+            if (across - center).portable_hypot(height) <= EPS_ON_AXIS * largest {
+                return None;
+            }
+        }
         let foot = self.meridian_foot(height, across, nappe);
         let center = self.origin.translated(self.z, foot.height);
         FinitePoint3::new(if across > 0.0 {
@@ -242,6 +291,16 @@ impl RevolvedForm {
                 from_center + self.z.scale(height)
             }
         })
+    }
+
+    /// Whether `point` of a torus lies on the sheet that the tube on the other
+    /// side of the axis sweeps.
+    fn on_inner_sheet(&self, point: Point3) -> bool {
+        let RevolvedProfile::Circular { offset, radius } = self.profile else {
+            return false;
+        };
+        let (height, radial) = self.height_and_radial(point);
+        sheet_center(offset, radius, height, radial.norm()) < 0.0
     }
 
     fn height_and_radial(&self, point: Point3) -> (f64, Vector3) {

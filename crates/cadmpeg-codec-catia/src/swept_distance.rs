@@ -12,6 +12,7 @@ use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::numeric::minimum::{narrowed, Minimum};
+use cadmpeg_ir::numeric::planar::circle;
 use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
 use crate::display_mesh::TopologyIndex;
@@ -345,41 +346,21 @@ fn offset_point(
 
 fn arc_distance([start, middle, end]: [Point3; 3], point: Point3) -> f64 {
     let ends = point.distance(start).min(point.distance(end));
-    let [chord, whole] = [middle.vector_from(start), end.vector_from(start)];
-    let normal = chord.cross(whole);
-    let area = normal.dot(normal);
-    if area == 0.0 {
+    let Some((center, normal, radius)) = circle::through_3d(start, middle, end) else {
         return ends.min(point.distance(middle));
-    }
-    let term_a = whole.cross(normal).scale(chord.dot(chord));
-    let term_b = normal.cross(chord).scale(whole.dot(whole));
-    let to_center = Vector3::new(
-        term_a.x + term_b.x,
-        term_a.y + term_b.y,
-        term_a.z + term_b.z,
-    )
-    .scale(0.5 / area);
-    let radius = to_center.dot(to_center).sqrt();
-    let normal = normal.scale(1.0 / area.sqrt());
-    let first = to_center.scale(-1.0 / radius);
+    };
+    let normal = *normal.as_raw();
+    let center = center.get();
+    let first = start.vector_from(center).scale(1.0 / radius);
     let second = normal.cross(first);
-    let offset = point.vector_from(start);
-    let from = Vector3::new(
-        offset.x - to_center.x,
-        offset.y - to_center.y,
-        offset.z - to_center.z,
-    );
+    let from = point.vector_from(center);
     let turn = |vector: Vector3| {
         f64::rem_euclid(
             vector.dot(second).atan2(vector.dot(first)),
             std::f64::consts::TAU,
         )
     };
-    let span_end = Vector3::new(
-        whole.x - to_center.x,
-        whole.y - to_center.y,
-        whole.z - to_center.z,
-    );
+    let span_end = end.vector_from(center);
     if turn(from) > turn(span_end) {
         return ends;
     }

@@ -824,7 +824,8 @@ fn foot(
         | SolvedSurfaceGeometry::Cylinder(_)
         | SolvedSurfaceGeometry::Sphere(_)
         | SolvedSurfaceGeometry::Torus(_)
-        | SolvedSurfaceGeometry::Cone(_) => {
+        | SolvedSurfaceGeometry::Cone(_)
+        | SolvedSurfaceGeometry::Transformed(_) => {
             Ok(evaluate::analytic_surface_foot_solved(support, point)
                 .map(|(contact, _)| (to3(contact), None)))
         }

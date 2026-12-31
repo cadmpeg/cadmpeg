@@ -45,6 +45,7 @@ use crate::families::standard::records::{
 use crate::nurbs::LaneRefusals;
 use crate::wire::records::vertex_table;
 use cadmpeg_ir::math::array::{cross, sub};
+use cadmpeg_ir::numeric::planar::circle;
 
 pub(super) const CARRIER_TOL: f64 = 2.0e-3;
 const NEWELL_PARALLEL: f64 = 1.0e-6;
@@ -447,34 +448,17 @@ pub(super) fn collinear(row: &[[f64; 3]]) -> bool {
 }
 
 fn fit_circle_curve(row: &[[f64; 3]]) -> Option<CurveForm> {
-    let a = *row.first()?;
-    let b = *row.get(row.len().checked_div(2)?)?;
-    let c = *row.last()?;
-    let ab = sub(b, a);
-    let ac = sub(c, a);
-    let normal = cross(ab, ac);
-    let nn = cadmpeg_ir::math::array::dot(normal, normal);
-    if nn <= 1.0e-18 {
-        return None;
-    }
-    let ab2 = cadmpeg_ir::math::array::dot(ab, ab);
-    let ac2 = cadmpeg_ir::math::array::dot(ac, ac);
-    let term = [
-        ab2 * ac[0] - ac2 * ab[0],
-        ab2 * ac[1] - ac2 * ab[1],
-        ab2 * ac[2] - ac2 * ab[2],
-    ];
-    let crossed = cross(term, normal);
-    let center = [
-        a[0] + crossed[0] / (2.0 * nn),
-        a[1] + crossed[1] / (2.0 * nn),
-        a[2] + crossed[2] / (2.0 * nn),
-    ];
-    let radius = distance(a, center);
+    let point = |index: usize| row.get(index).map(|&[x, y, z]| Point3::new(x, y, z));
+    let (center, _, radius) = circle::through_3d(
+        point(0)?,
+        point(row.len().checked_div(2)?)?,
+        point(row.len().checked_sub(1)?)?,
+    )?;
+    let center = center.get();
     if radius <= CARRIER_TOL {
         return None;
     }
-    circle_form(row, center, radius)
+    circle_form(row, [center.x, center.y, center.z], radius)
 }
 
 fn face_loops(

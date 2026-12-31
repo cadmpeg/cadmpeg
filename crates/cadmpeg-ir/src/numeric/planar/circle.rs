@@ -5,9 +5,9 @@
 //! two, so that a small circle far from the origin keeps its digits.
 
 use crate::math::portable::Portable;
-use crate::math::{power_of_two_product, Point2};
+use crate::math::{power_of_two_product, Point2, Point3};
 use crate::scalar::power_of_two_bound;
-use crate::scalar::FinitePoint2;
+use crate::scalar::{FinitePoint2, FinitePoint3, UnitVector3};
 
 /// The share of rounding in the products of coordinates below which points
 /// count as collinear.
@@ -29,6 +29,26 @@ pub fn through(a: Point2, b: Point2, c: Point2) -> Option<(FinitePoint2, f64)> {
         0.5 * bu.mul_add(c2, -(cu * b2)) / cross,
     ];
     chart.circle(center, center[0].portable_hypot(center[1]))
+}
+
+/// The center, the unit normal and the radius of the circle through three
+/// points of space. The normal is that of the turn from `a` over `b` to `c`.
+/// `None` where they are collinear or two of them are equal.
+#[must_use]
+pub fn through_3d(a: Point3, b: Point3, c: Point3) -> Option<(FinitePoint3, UnitVector3, f64)> {
+    let [ab, ac] = [b.vector_from(a), c.vector_from(a)];
+    let (along, length) = UnitVector3::normalized_with_length(ab)?;
+    let normal =
+        UnitVector3::normalized(along.as_raw().cross(*UnitVector3::normalized(ac)?.as_raw()))?;
+    let (along, across) = (*along.as_raw(), normal.as_raw().cross(*along.as_raw()));
+    let (center, radius) = through(
+        Point2::new(0.0, 0.0),
+        Point2::new(length.get(), 0.0),
+        Point2::new(ac.dot(along), ac.dot(across)),
+    )?;
+    let center = center.get();
+    let center = a.translated(along, center.u).translated(across, center.v);
+    Some((FinitePoint3::new(center)?, normal, radius))
 }
 
 /// The center and the radius of the circle `|p|² = 2 c·p + d` with the least
@@ -103,8 +123,8 @@ impl Chart {
 
 #[cfg(test)]
 mod tests {
-    use super::{fitted, through};
-    use crate::math::Point2;
+    use super::{fitted, through, through_3d};
+    use crate::math::{Point2, Point3, Vector3};
     use crate::scalar::FinitePoint2;
 
     fn on_circle(center: Point2, radius: f64, angle: f64) -> Point2 {
@@ -175,5 +195,21 @@ mod tests {
         assert_eq!(through(point(0.0), point(1.0), Point2::new(0.1, 7.0)), None);
         assert_eq!(fitted(&[point(0.0), point(0.0)]), None);
         assert_eq!(fitted(&[]), None);
+    }
+
+    #[test]
+    fn a_circle_of_space_keeps_its_center_normal_and_radius_at_every_scale() {
+        for scale in [1.0, 1.0e70, 1.0e-70] {
+            let at = |u: f64, v: f64| Point3::new(3.0 * scale + u * scale, 2.0 * scale, v * scale);
+            let (center, normal, radius) =
+                through_3d(at(5.0, 0.0), at(0.0, 5.0), at(-5.0, 0.0)).expect("circle");
+            assert!(center.get().distance(at(0.0, 0.0)) <= 1e-12 * scale);
+            assert_eq!(*normal.as_raw(), Vector3::new(0.0, -1.0, 0.0));
+            assert!((radius / scale - 5.0).abs() <= 1e-12);
+        }
+        let on_line = |t: f64| Point3::new(t, 1.0e-15 * t * (2.0 - t), 0.0);
+        assert_eq!(through_3d(on_line(0.0), on_line(1.0), on_line(2.0)), None);
+        let start = Point3::new(1.0, 2.0, 3.0);
+        assert_eq!(through_3d(start, start, Point3::new(2.0, 2.0, 3.0)), None);
     }
 }

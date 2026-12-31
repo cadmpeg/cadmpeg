@@ -6,6 +6,7 @@
 //! other curves use the extremum search.
 
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::numeric::polynomial::{quadratic_roots, Coefficient};
 
 use crate::canonical::curve::{CurveChart, CurveShape};
 use crate::context::Eval;
@@ -127,26 +128,6 @@ pub(crate) fn curve_box(
     })
 }
 
-fn quadratic_roots([a, b, c]: [f64; 3]) -> [Option<f64>; 2] {
-    let scale = a.abs().max(b.abs()).max(c.abs());
-    if scale == 0.0 || !scale.is_finite() {
-        return [None; 2];
-    }
-    let [a, b, c] = [a, b, c].map(|value| value / scale);
-    if a == 0.0 {
-        return [if b == 0.0 { None } else { Some(-c / b) }, None];
-    }
-    let discriminant = b.mul_add(b, -4.0 * a * c);
-    if discriminant < 0.0 {
-        return [None; 2];
-    }
-    let q = -0.5 * (b + discriminant.sqrt().copysign(b));
-    if q == 0.0 {
-        return [Some(0.0), None];
-    }
-    [Some(q / a), Some(c / q)]
-}
-
 const CUBIC_ROUNDOFF_FACTOR: f64 = 128.0;
 
 fn cubic_box(
@@ -205,7 +186,8 @@ fn cubic_box(
             numeric_error = numeric_error.max(
                 scale * parameter_error * CUBIC_ROUNDOFF_FACTOR * (a.abs() + b.abs() + c.abs()),
             );
-            for root in quadratic_roots([a, b, c]).into_iter().flatten() {
+            let [a, b, c] = [a, b, c].map(Coefficient::single);
+            for root in quadratic_roots(a, b, c) {
                 if root > 0.0 && root < 1.0 {
                     aabb.include(chart.point(eval, width.mul_add(root, span[0]))?);
                 }
@@ -459,15 +441,5 @@ mod tests {
             assert!((found.aabb.max[axis] - range.max).abs() < 1.0e-12, "{axis}");
         }
         assert!(swept < 2 * one_axis, "{swept} {one_axis}");
-    }
-
-    #[test]
-    fn a_quadratic_of_far_apart_magnitudes_keeps_both_roots() {
-        let mut roots: Vec<f64> = super::quadratic_roots([1.0e-200, 0.0, -1.0e200])
-            .into_iter()
-            .flatten()
-            .collect();
-        roots.sort_by(f64::total_cmp);
-        assert_eq!(roots, [-1.0e200, 1.0e200]);
     }
 }

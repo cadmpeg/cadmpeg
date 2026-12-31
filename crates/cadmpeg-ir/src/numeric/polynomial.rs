@@ -1022,4 +1022,69 @@ mod tests {
                 (root.value - root.error..=root.value + root.error).contains(expected_root)
             })));
     }
+
+    fn exact<const N: usize>(coefficients: [f64; N]) -> Vec<f64> {
+        let coefficients = coefficients.map(|value| BoundedCoefficient { value, bound: 0.0 });
+        real_polynomial_roots(&coefficients)
+            .iter()
+            .map(|root| root.value)
+            .collect()
+    }
+
+    #[test]
+    fn a_leading_coefficient_inside_its_bound_states_no_root() {
+        let roots = real_polynomial_roots(&[
+            BoundedCoefficient::summed(-1.0, 1.0),
+            BoundedCoefficient::summed(1.0, 1.0),
+            BoundedCoefficient::summed(1.0e-17, 1.0),
+        ]);
+        assert_eq!(roots.len(), 1);
+        assert_eq!(roots[0].value, 1.0);
+        assert_eq!(exact([6.0, -5.0, 1.0]), [2.0, 3.0]);
+    }
+
+    #[test]
+    fn polynomial_root_isolation_retains_repeated_real_roots() {
+        let roots = exact([-1.0, 3.5, -3.0, -0.5, 1.0]);
+        assert_eq!(roots.len(), 3, "{roots:?}");
+        for (actual, expected) in roots.iter().zip([-2.0, 0.5, 1.0]) {
+            assert!((actual - expected).abs() < 1.0e-10, "{actual}");
+        }
+        assert_eq!(exact([-0.5, 1.0]), [0.5]);
+        assert!(exact([3.0]).is_empty());
+
+        // x^32 * (x + 2) * (x - 4) * (x + 1/2) * (x - 1/4). The roots lie
+        // inside and outside [-1, 1], and the root at 0 has multiplicity 32.
+        let mut wide = [0.0; 37];
+        wide[32..].copy_from_slice(&[1.0, -1.75, -8.625, -1.75, 1.0]);
+        let wide_roots = exact(wide);
+        for expected in [-2.0, -0.5, 0.0, 0.25, 4.0] {
+            assert!(
+                wide_roots
+                    .iter()
+                    .any(|root| (root - expected).abs() < 1.0e-8),
+                "{wide_roots:?} missing {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_quadratic_of_far_apart_magnitudes_keeps_both_roots() {
+        let roots = super::quadratic_roots(
+            Coefficient::single(1.0e-200),
+            Coefficient::single(0.0),
+            Coefficient::single(-1.0e200),
+        );
+        assert_eq!(roots.as_slice(), [-1.0e200, 1.0e200]);
+    }
+
+    #[test]
+    fn a_small_leading_coefficient_keeps_the_roots_that_it_states() {
+        // (1e-30 t - 1) (t - 2) (t + 3)
+        let roots = exact([6.0, -1.0, -1.0 - 6.0e-30, 1.0e-30]);
+        for (actual, expected) in roots.iter().zip([-3.0, 2.0, 1.0e30]) {
+            assert!((actual / expected - 1.0).abs() < 1.0e-12, "{roots:?}");
+        }
+        assert_eq!(roots.len(), 3, "{roots:?}");
+    }
 }

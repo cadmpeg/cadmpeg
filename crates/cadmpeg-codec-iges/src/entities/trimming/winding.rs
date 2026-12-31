@@ -19,7 +19,8 @@ use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::period::whole_periods;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::numeric::polynomial::{quadratic_roots, Coefficient};
+use cadmpeg_ir::scalar::{power_of_two_bound, scale_power_of_two, FiniteReal};
 use cadmpeg_ir::topology::Sense;
 
 use super::{knot_domains, BoundaryItem, BOUNDARY_GAP_FRACTION};
@@ -297,30 +298,36 @@ fn quadratic_stationary(net: &[[f64; 4]], axis: usize) -> [Option<f64>; 2] {
     let &[first, middle, last] = net else {
         return [None, None];
     };
-    let power = |bernstein: [f64; 3]| {
-        [
-            bernstein[0],
-            2.0 * (bernstein[1] - bernstein[0]),
-            2.0f64.mul_add(-bernstein[1], bernstein[0]) + bernstein[2],
-        ]
+    // A common factor of the homogeneous coordinates states the same curve. A
+    // factor near one keeps the products below in range.
+    let largest = net
+        .iter()
+        .flatten()
+        .fold(0.0_f64, |largest, value| largest.max(value.abs()));
+    let Some(exponent) = power_of_two_bound(largest).and_then(i32::checked_neg) else {
+        return [None, None];
     };
-    let weight = power([first[3], middle[3], last[3]]);
-    let value = power([first[axis], middle[axis], last[axis]]);
+    let power = |lane: usize| {
+        let [start, control, end] = [first[lane], middle[lane], last[lane]]
+            .map(|value| scale_power_of_two(value, exponent).map(FiniteReal::get));
+        let (start, control, end) = (start?, control?, end?);
+        Some([
+            start,
+            2.0 * (control - start),
+            2.0f64.mul_add(-control, start) + end,
+        ])
+    };
+    let (Some(weight), Some(value)) = (power(3), power(axis)) else {
+        return [None, None];
+    };
     let constant = value[1].mul_add(weight[0], -value[0] * weight[1]);
     let linear = 2.0 * value[2].mul_add(weight[0], -value[0] * weight[2]);
     let quadratic = value[2].mul_add(weight[1], -value[1] * weight[2]);
-    let roots = if quadratic == 0.0 {
-        [(linear != 0.0).then(|| -constant / linear), None]
-    } else {
-        let discriminant = linear.mul_add(linear, -4.0 * quadratic * constant);
-        if discriminant < 0.0 {
-            [None, None]
-        } else {
-            let q = -0.5 * (linear + discriminant.sqrt().copysign(linear));
-            [Some(q / quadratic), (q != 0.0).then(|| constant / q)]
-        }
-    };
-    roots.map(|root| root.filter(|parameter| *parameter > 0.0 && *parameter < 1.0))
+    let [quadratic, linear, constant] = [quadratic, linear, constant].map(Coefficient::single);
+    let mut roots = quadratic_roots(quadratic, linear, constant)
+        .into_iter()
+        .filter(|parameter| *parameter > 0.0 && *parameter < 1.0);
+    [roots.next(), roots.next()]
 }
 
 fn turn_of(points: &[[f64; 2]], axis: usize, length: f64) -> Option<Turn> {

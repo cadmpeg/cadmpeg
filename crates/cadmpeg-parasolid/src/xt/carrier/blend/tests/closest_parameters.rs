@@ -3,7 +3,7 @@
 
 use crate::xt::carrier::blend::{
     closest_nurbs_curve_parameter_with_budget, closest_pcurve_parameters,
-    homogeneous_residual_distance, real_polynomial_roots,
+    homogeneous_residual_distance,
 };
 use cadmpeg_ir::geometry::nurbs::{bezier::homogeneous_spans, NurbsCurve};
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
@@ -177,36 +177,6 @@ fn periodic_nurbs_inversion_lifts_the_continuation_phase() {
 }
 
 #[test]
-fn polynomial_root_isolation_retains_repeated_real_roots() {
-    let roots = real_polynomial_roots(&[-1.0, 3.5, -3.0, -0.5, 1.0]).expect("finite quartic roots");
-
-    assert_eq!(roots.len(), 3);
-    for (actual, expected) in roots.iter().zip([-2.0, 0.5, 1.0]) {
-        assert!((actual - expected).abs() < 1.0e-10, "{actual}");
-    }
-
-    let linear = real_polynomial_roots(&[-0.5, 1.0]).expect("linear");
-    assert_eq!(linear.len(), 1);
-    assert!((linear[0] - 0.5).abs() < 1.0e-12, "{linear:?}");
-    assert!(real_polynomial_roots(&[3.0]).expect("constant").is_empty());
-
-    // x^32 * (x + 2) * (x - 4) * (x + 1/2) * (x - 1/4). Thirty-seven
-    // coefficients spill the 34-value stack. The roots outside [-1, 1] come
-    // back as reciprocals of the reversed polynomial, and the root at 0 stays.
-    let mut wide = [0.0; 37];
-    wide[32..].copy_from_slice(&[1.0, -1.75, -8.625, -1.75, 1.0]);
-    let wide_roots = real_polynomial_roots(&wide).expect("wide");
-    for expected in [-2.0, -0.5, 0.0, 0.25, 4.0] {
-        assert!(
-            wide_roots
-                .iter()
-                .any(|root| (root - expected).abs() < 1.0e-8),
-            "{wide_roots:?} missing {expected}"
-        );
-    }
-}
-
-#[test]
 fn coincident_pcurve_interval_retains_seed_and_boundaries() {
     crate::test_support::with_decode_context(|geometry_ctx| {
         let pcurve = PcurveGeometry::Nurbs {
@@ -266,18 +236,6 @@ fn pcurve_bezier_extraction_preserves_rational_knot_spans() {
             }
         }
     });
-}
-
-#[test]
-fn a_leading_coefficient_of_rounding_noise_states_no_root() {
-    let roots = real_polynomial_roots(&[-1.0, 1.0, 1.0e-17]).expect("finite coefficients");
-    assert_eq!(roots, [1.0]);
-}
-
-#[test]
-fn exact_coefficients_keep_exact_roots() {
-    let roots = real_polynomial_roots(&[6.0, -5.0, 1.0]).expect("finite coefficients");
-    assert_eq!(roots, [2.0, 3.0]);
 }
 
 #[test]

@@ -12,7 +12,6 @@ use super::offset::{
 };
 use crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use crate::xt::emitted::replay_solves::ReplaySolves;
-#[cfg(any(test, feature = "test-support"))]
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::canal::{canal_parameters, section_turn};
 use cadmpeg_ir::eval::edge_range::parameter_in_closed_turn;
@@ -38,6 +37,8 @@ use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+#[cfg(any(test, feature = "test-support"))]
+use cadmpeg_ir::numeric::polynomial::{real_polynomial_roots, BoundedCoefficient};
 use cadmpeg_ir::scalar::{FinitePoint2, FiniteVector3, UnitVector3};
 use cadmpeg_ir::topology::owners::loops_from_faces;
 use cadmpeg_ir::transform::Turn;
@@ -4748,45 +4749,17 @@ fn projected_contact_parameters_with_index_and_budget(
                 )?
             }
         }
-        Some(SolvedSurfaceGeometry::Cone(cone)) => cone_generator_foot_parameters(cone, center),
         geometry => geometry
             .and_then(|geometry| {
-                cadmpeg_ir::eval::analytic_surface_parameters_solved(geometry, center)
+                // The parameters of a point beside a cone or a spindle torus
+                // are those of the nearest point of the surface.
+                let foot = geometry
+                    .nearest_point(center)
+                    .map_or(center, cadmpeg_ir::scalar::FinitePoint3::get);
+                cadmpeg_ir::eval::analytic_surface_parameters_solved(geometry, foot)
             })
             .map(Point2::from),
     })
-}
-
-fn cone_generator_foot_parameters(
-    cone: &cadmpeg_ir::geometry::analytic::ConeSurface,
-    point: Point3,
-) -> Option<Point2> {
-    use cadmpeg_ir::math::portable::Portable;
-
-    let origin = cone.origin().get();
-    let axis = *cone.frame().axis().as_raw();
-    let reference = *cone.frame().reference().as_raw();
-    let transverse = axis.cross(reference);
-    let offset = Vector3::new(point.x - origin.x, point.y - origin.y, point.z - origin.z);
-    let (x, y, height) = (
-        offset.dot(reference),
-        offset.dot(transverse),
-        offset.dot(axis),
-    );
-    let ratio = cone.ratio().get();
-    let angle = (y / ratio).portable_atan2(x);
-    let radial = x.hypot(y / ratio);
-    let radius = cone.radius().get();
-    let (sine, cosine) = cone.half_angle().get().portable_sin_cos();
-    let along = height * cosine * cosine + (radial - radius) * sine * cosine;
-    // `along` is `cosine` times the generator parameter whose local radius is
-    // `radius + parameter * sine`. A non-positive cosine or local radius is
-    // past the apex and has no generator foot.
-    if cosine <= 0.0 || radius * cosine + along * sine <= 0.0 {
-        return None;
-    }
-    let parameters = Point2::new(angle, along);
-    parameters.is_finite().then_some(parameters)
 }
 
 fn blend_surface_contact_direction_with_budget(
@@ -5008,6 +4981,18 @@ fn closest_periodic_analytic_curve_parameter_with_budget(
     let x = delta.dot(reference);
     let y = delta.dot(transverse);
     let scale = major_radius.max(minor_radius).max(x.abs()).max(y.abs());
+    if !scale.is_finite() {
+        return None;
+    }
+    // The magnitudes that each dot product adds, so that a coefficient made of
+    // their rounding reads as zero.
+    let terms = |direction: Vector3| {
+        ((delta.x * direction.x).abs()
+            + (delta.y * direction.y).abs()
+            + (delta.z * direction.z).abs())
+            / scale
+    };
+    let (x_terms, y_terms) = (terms(reference), terms(transverse));
     let (major_radius, minor_radius, x, y) = (
         major_radius / scale,
         minor_radius / scale,
@@ -5015,18 +5000,21 @@ fn closest_periodic_analytic_curve_parameter_with_budget(
         y / scale,
     );
     let difference = minor_radius * minor_radius - major_radius * major_radius;
+    let squares = minor_radius * minor_radius + major_radius * major_radius;
+    let quadratic_terms = 2.0 * (squares + major_radius * x_terms);
     let coefficients = [
-        -minor_radius * y,
-        2.0 * (difference + major_radius * x),
-        0.0,
-        2.0 * (major_radius * x - difference),
-        minor_radius * y,
+        BoundedCoefficient::summed(-minor_radius * y, minor_radius * y_terms),
+        BoundedCoefficient::summed(2.0 * (difference + major_radius * x), quadratic_terms),
+        BoundedCoefficient::summed(0.0, 0.0),
+        BoundedCoefficient::summed(2.0 * (major_radius * x - difference), quadratic_terms),
+        BoundedCoefficient::summed(minor_radius * y, minor_radius * y_terms),
     ];
-    let constant_distance = coefficients.iter().all(|coefficient| *coefficient == 0.0);
-    let roots = real_polynomial_roots(&coefficients)?;
-    let parameters = roots
-        .into_iter()
-        .map(|root| 2.0 * root.atan())
+    let constant_distance = coefficients
+        .iter()
+        .all(|coefficient| coefficient.value.abs() <= coefficient.bound);
+    let parameters = real_polynomial_roots(&coefficients)
+        .iter()
+        .map(|root| 2.0 * root.value.atan())
         .chain([0.0, std::f64::consts::PI])
         .chain(constant_distance.then_some(anchor))
         .map(|parameter| nearest_turn(parameter, anchor, std::f64::consts::TAU));
@@ -5042,215 +5030,6 @@ fn closest_periodic_analytic_curve_parameter_with_budget(
     }
     closest_parameter_candidates(candidates, Some(anchor))
         .and_then(|parameters| parameters.into_iter().next())
-}
-
-pub(crate) fn real_polynomial_roots(coefficients: &[f64]) -> Option<Vec<f64>> {
-    if coefficients
-        .iter()
-        .any(|coefficient| !coefficient.is_finite())
-    {
-        return None;
-    }
-    let mut roots = polynomial_roots_in_unit_interval(coefficients)?;
-    let reversed = coefficients.iter().rev().copied().collect::<Vec<_>>();
-    let reversed_roots = polynomial_roots_in_unit_interval(&reversed)?;
-    roots.extend(
-        reversed_roots
-            .into_iter()
-            .filter(|root| *root != 0.0)
-            .map(f64::recip),
-    );
-    roots.sort_by(f64::total_cmp);
-    roots.dedup_by(|first, second| {
-        (*first - *second).abs() <= 256.0 * f64::EPSILON * first.abs().max(second.abs()).max(1.0)
-    });
-    Some(roots)
-}
-
-/// Coefficients or roots. The first 34 values stay on the stack, which covers
-/// a degree-15 polynomial and its critical points. A longer list spills once.
-struct UnitPoly {
-    stack: [f64; 34],
-    len: usize,
-    heap: Vec<f64>,
-}
-
-impl UnitPoly {
-    fn new() -> Self {
-        Self {
-            stack: [0.0; 34],
-            len: 0,
-            heap: Vec::new(),
-        }
-    }
-
-    fn push(&mut self, value: f64) -> Option<()> {
-        if self.heap.is_empty() {
-            if self.len < self.stack.len() {
-                self.stack[self.len] = value;
-                self.len += 1;
-                return Some(());
-            }
-            self.heap.try_reserve(self.len.checked_add(1)?).ok()?;
-            self.heap.extend_from_slice(&self.stack[..self.len]);
-        } else {
-            self.heap.try_reserve(1).ok()?;
-        }
-        self.heap.push(value);
-        Some(())
-    }
-
-    fn as_slice(&self) -> &[f64] {
-        if self.heap.is_empty() {
-            &self.stack[..self.len]
-        } else {
-            self.heap.as_slice()
-        }
-    }
-
-    fn as_mut_slice(&mut self) -> &mut [f64] {
-        if self.heap.is_empty() {
-            &mut self.stack[..self.len]
-        } else {
-            self.heap.as_mut_slice()
-        }
-    }
-
-    fn into_vec(self) -> Vec<f64> {
-        if self.heap.is_empty() {
-            self.stack[..self.len].to_vec()
-        } else {
-            self.heap
-        }
-    }
-}
-
-fn polynomial_roots_in_unit_interval(coefficients: &[f64]) -> Option<Vec<f64>> {
-    let mut end = coefficients.len();
-    while end > 0 && coefficients[end - 1] == 0.0 {
-        end -= 1;
-    }
-    if end <= 1 {
-        return Some(Vec::new());
-    }
-    let degree = end - 1;
-    let scale = coefficients[..end]
-        .iter()
-        .fold(0.0_f64, |scale, coefficient| scale.max(coefficient.abs()));
-    if !scale.is_finite() || scale == 0.0 {
-        return Some(Vec::new());
-    }
-    let mut norm = UnitPoly::new();
-    for coefficient in &coefficients[..end] {
-        norm.push(*coefficient / scale)?;
-    }
-    if degree == 1 {
-        let root = -norm.as_slice()[0] / norm.as_slice()[1];
-        if !root.is_finite() {
-            return None;
-        }
-        return Some(if (-1.0..=1.0).contains(&root) {
-            vec![root]
-        } else {
-            Vec::new()
-        });
-    }
-    let mut derivative = UnitPoly::new();
-    for (index, coefficient) in norm.as_slice().iter().enumerate().skip(1) {
-        derivative.push(*coefficient * cadmpeg_core::convert::f64_from_index(index)?)?;
-    }
-    let mut critical = UnitPoly::new();
-    for root in polynomial_roots_in_unit_interval(derivative.as_slice())? {
-        critical.push(root)?;
-    }
-    {
-        let values = critical.as_mut_slice();
-        values.sort_by(f64::total_cmp);
-        let mut kept = 0usize;
-        for index in 0..values.len() {
-            if kept == 0
-                || (values[kept - 1] - values[index]).abs()
-                    > 64.0 * f64::EPSILON * values[kept - 1].abs().max(values[index].abs()).max(1.0)
-            {
-                values[kept] = values[index];
-                kept += 1;
-            }
-        }
-        if critical.heap.is_empty() {
-            critical.len = kept;
-        } else {
-            critical.heap.truncate(kept);
-        }
-    }
-    let value = |parameter| polynomial_value(norm.as_slice(), parameter);
-    let tolerance = |parameter: f64| {
-        256.0
-            * f64::EPSILON
-            * norm
-                .as_slice()
-                .iter()
-                .rev()
-                .fold(0.0, |bound, coefficient| {
-                    bound * parameter.abs() + coefficient.abs()
-                })
-    };
-    let mut roots = UnitPoly::new();
-    for &root in critical.as_slice() {
-        if value(root).abs() <= tolerance(root) {
-            roots.push(root)?;
-        }
-    }
-    let mut partitions = UnitPoly::new();
-    partitions.push(-1.0)?;
-    for &root in critical.as_slice() {
-        partitions.push(root)?;
-    }
-    partitions.push(1.0)?;
-    for window in partitions.as_slice().windows(2) {
-        let [mut lower, mut upper] = *window else {
-            continue;
-        };
-        let mut lower_value = value(lower);
-        let upper_value = value(upper);
-        if lower_value.abs() <= tolerance(lower) {
-            roots.push(lower)?;
-            continue;
-        }
-        if upper_value.abs() <= tolerance(upper) {
-            roots.push(upper)?;
-            continue;
-        }
-        if lower_value.is_sign_positive() == upper_value.is_sign_positive() {
-            continue;
-        }
-        for _ in 0..128 {
-            let middle = lower + (upper - lower) * 0.5;
-            if middle == lower || middle == upper {
-                break;
-            }
-            let middle_value = value(middle);
-            if middle_value.abs() <= tolerance(middle) {
-                lower = middle;
-                upper = middle;
-                break;
-            }
-            if middle_value.is_sign_positive() == lower_value.is_sign_positive() {
-                lower = middle;
-                lower_value = middle_value;
-            } else {
-                upper = middle;
-            }
-        }
-        roots.push(lower + (upper - lower) * 0.5)?;
-    }
-    Some(roots.into_vec())
-}
-
-fn polynomial_value(coefficients: &[f64], parameter: f64) -> f64 {
-    coefficients
-        .iter()
-        .rev()
-        .fold(0.0, |value, coefficient| value * parameter + coefficient)
 }
 
 pub(crate) fn closest_nurbs_curve_parameter_with_budget(
