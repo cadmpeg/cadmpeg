@@ -16,6 +16,7 @@ use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve};
 use cadmpeg_ir::geometry::nurbs::{KnotVector, NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
 use cadmpeg_ir::geometry::InlineCurve;
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::segment::on_circle;
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
@@ -776,7 +777,7 @@ fn read_rounded_rectangle(payload: &[u8], ab: usize) -> Result<Shape2d, ShapeErr
     let push_corner = |segs: &mut Vec<ShapeSegment>, cx: f64, cy: f64, t0: f64, t1: f64| {
         let center = norm.point(cx, cy);
         let curve = if (rx - ry).abs() <= CIRCLE_REL_TOL * rx.max(ry) {
-            let base = norm.x_axis[1].atan2(norm.x_axis[0]);
+            let base = norm.x_axis[1].portable_atan2(norm.x_axis[0]);
             Curve2d::Arc {
                 center,
                 radius: 0.5 * (rx + ry),
@@ -1289,9 +1290,8 @@ fn fillet_arc(
     let u_in = [v_in[0] / d_in, v_in[1] / d_in];
     let u_out = [v_out[0] / d_out, v_out[1] / d_out];
     let dot = (u_in[0] * u_out[0] + u_in[1] * u_out[1]).clamp(-1.0, 1.0);
-    let half_angle = 0.5 * dot.acos();
-    let sin_h = half_angle.sin();
-    let cos_h = half_angle.cos();
+    let half_angle = 0.5 * dot.portable_acos();
+    let (sin_h, cos_h) = half_angle.portable_sin_cos();
     if sin_h < COLLINEAR_TOL || cos_h < COLLINEAR_TOL {
         return None;
     }
@@ -1317,8 +1317,8 @@ fn fillet_arc(
         return None;
     }
     let center = add(cur.pos, scale(bis, (radius / sin_h) / bis_len));
-    let a0 = (p_start[1] - center[1]).atan2(p_start[0] - center[0]);
-    let a1 = (p_end[1] - center[1]).atan2(p_end[0] - center[0]);
+    let a0 = (p_start[1] - center[1]).portable_atan2(p_start[0] - center[0]);
+    let a1 = (p_end[1] - center[1]).portable_atan2(p_end[0] - center[0]);
     let ccw_delta = positive_delta(a0, a1);
     let (start_rad, end_rad) = if ccw_delta <= std::f64::consts::PI {
         (a0, a0 + ccw_delta)
