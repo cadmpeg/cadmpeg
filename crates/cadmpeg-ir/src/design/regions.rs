@@ -375,6 +375,14 @@ impl Curve {
         }
     }
 
+    /// Whether two parameters of the curve are at most `reach` apart along it,
+    /// also across the seam of a closed curve.
+    fn one_cut(&self, first: f64, second: f64, reach: f64) -> bool {
+        let (low, high) = (first.min(second), first.max(second));
+        self.arc_gap(low, high) <= reach
+            || (self.closed() && self.arc_gap(high, low + TAU) <= reach)
+    }
+
     fn domain(&self) -> [f64; 2] {
         match self {
             Self::Line { .. } => [0.0, 1.0],
@@ -1074,6 +1082,7 @@ impl Arrangement {
         let curve = &self.curves[index];
         let around = self.boxes[index];
         let mut nodes = Nodes::default();
+        let mut ends = self.short.iter().flatten().copied().collect::<Vec<_>>();
         let mut lost = false;
         let mut left = MAX_CROSSING_WORK / self.curves.len();
         let last = self
@@ -1090,26 +1099,26 @@ impl Arrangement {
             let mut work = allowed;
             lost |= !curve.meet(other, self.near, &mut work, &mut nodes);
             left -= allowed - work;
-            nodes.points.extend(other.ends().into_iter().flatten());
+            ends.extend(other.ends().into_iter().flatten());
         }
         let Nodes {
-            points: mut nodes,
+            points: mut crossings,
             touches,
         } = nodes;
-        nodes.extend(
-            self.short
-                .iter()
-                .flatten()
-                .chain(self.extra_cuts.iter())
-                .copied(),
-        );
-        if let Some(ends) = curve.ends() {
-            nodes.retain(|node| ends.iter().all(|own| distance(*own, *node) > end));
-        }
-        let mut found = curve.parameters_of(&nodes, self.near).unwrap_or_else(|| {
-            lost = true;
-            Vec::new()
-        });
+        crossings.extend(&self.extra_cuts);
+        let mut parameters_of = |mut nodes: Vec<Point2>| {
+            if let Some(own) = curve.ends() {
+                nodes.retain(|node| own.iter().all(|own| distance(*own, *node) > end));
+            }
+            curve.parameters_of(&nodes, self.near).unwrap_or_else(|| {
+                lost = true;
+                Vec::new()
+            })
+        };
+        let ends = parameters_of(ends);
+        let mut found = parameters_of(crossings);
+        found.retain(|crossing| ends.iter().all(|at| !curve.one_cut(*crossing, *at, end)));
+        found.extend(ends);
         found.sort_by(f64::total_cmp);
         let mut cuts: Vec<f64> = Vec::new();
         for parameter in found {

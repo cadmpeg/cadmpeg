@@ -65,6 +65,18 @@ pub(in crate::design_v11) struct Row {
     pub(in crate::design_v11) size: Option<String>,
 }
 
+impl Row {
+    /// The curve and the piece of its carrier that the row relates, both of the sketch.
+    pub(in crate::design_v11) fn piece(&self) -> Option<[SketchEntityId; 2]> {
+        let [(first, Place::Own(curve)), (second, Place::Own(piece))] = &self.operands[..] else {
+            return None;
+        };
+        let states =
+            self.code == INTERSECTION && states_offset(self.code, [*first, *second].into_iter());
+        states.then(|| [curve.clone(), piece.clone()])
+    }
+}
+
 /// What the rows state.
 #[derive(Debug, Default)]
 pub(in crate::design_v11) struct Stated {
@@ -622,6 +634,26 @@ mod tests {
     fn model() -> Operand<Planar> {
         let pick = Picked::new(PickTarget::Native { within: None });
         Operand::Model(Box::new(Selection::one(Anchor::Input, pick)))
+    }
+
+    #[test]
+    fn a_row_of_two_splines_names_the_piece_second() {
+        let row = |code, kind| Row {
+            relation: mint("sldprt:model:sketch-constraint#test:0"),
+            owner: mint("sldprt:model:feature#test:0"),
+            code,
+            operands: ["curve", "piece"]
+                .map(|name| (kind, Place::Own(entity(name))))
+                .to_vec(),
+            size: None,
+        };
+        let spline = ArrayKind::Spline;
+        assert_eq!(
+            row(INTERSECTION, spline).piece(),
+            Some([entity("curve"), entity("piece")])
+        );
+        assert_eq!(row(9, spline).piece(), None);
+        assert_eq!(row(INTERSECTION, ArrayKind::Point).piece(), None);
     }
 
     #[test]

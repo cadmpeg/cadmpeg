@@ -7,9 +7,12 @@
 //! Compound File Binary (CFB) containers by their `Dgn~H` / `Dgn^H` /
 //! `Dgn~Mf` / `Dgn-Md` directory entries without colliding with other CFB CAD
 //! formats. It inspects container layout, extracts V7 working units and global
-//! origin, decompresses bounded V8 header and model-header streams, reads OLE
-//! summary metadata and `CF_DIB` thumbnails, and reports explicit pending
-//! losses for undecoded graphic elements and model tables.
+//! origin, decodes and lowers standard V7 ISFF color tables, levels, graphic
+//! elements (lines, line strings, shapes, ellipses, arcs, text, text nodes,
+//! complex chains/shapes, cells, and B-spline curves), decompresses bounded V8
+//! header and model-header streams, reads OLE summary metadata and `CF_DIB`
+//! thumbnails, and reports explicit pending losses for unsupported or
+//! undecoded graphic elements and model tables.
 //!
 //! <!-- generated: capability dgn -->
 //! Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#bentley-microstation-dgn)).
@@ -19,6 +22,8 @@ mod decode;
 mod dialect;
 mod loss;
 mod v7;
+mod v7_elements;
+mod v7_lower;
 mod v8;
 
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -65,3 +70,5 @@ impl CodecBackend for DgnCodec {
 mod integration_tests;
 #[cfg(test)]
 mod test_support;
+#[cfg(test)]
+mod v7_tests;

@@ -379,6 +379,33 @@ fn selections<'a>(
     Ok(result)
 }
 
+fn warn_conflicting_parameters(
+    parameters: &[ManufacturingParameter],
+    place: impl std::fmt::Display,
+    losses: &mut Vec<LossNote>,
+) {
+    let mut first = BTreeMap::<&str, (&str, Option<&str>)>::new();
+    let mut reported = std::collections::BTreeSet::<&str>::new();
+    for parameter in parameters {
+        if parameter.name.is_empty() {
+            continue;
+        }
+        let entry = (parameter.value.as_str(), parameter.unit.as_deref());
+        match first.get(parameter.name.as_str()) {
+            None => {
+                first.insert(parameter.name.as_str(), entry);
+            }
+            Some(&seen) if seen != entry && reported.insert(parameter.name.as_str()) => {
+                losses.push(F3dLossCode::CamParameterConflict.note(format!(
+                    "{place}: parameter {:?} appears with conflicting values; the first entry is kept",
+                    parameter.name
+                )));
+            }
+            Some(_) => {}
+        }
+    }
+}
+
 fn value<'a>(parameters: &'a [ManufacturingParameter], name: &str) -> Option<&'a str> {
     parameters
         .iter()
@@ -541,6 +568,7 @@ fn parse(
     let mut tool_numbers = BTreeMap::<String, Vec<(usize, NativeId)>>::new();
     for node in document.descendants().filter(|node| index.is_setup(*node)) {
         let parameters = parameters(ctx, &index, node, losses)?;
+        warn_conflicting_parameters(&parameters, index.place(node), losses);
         let id = place.identity(node, "cam_setup")?;
         if parameters.iter().any(|parameter| parameter.name.is_empty()) {
             losses.push(F3dLossCode::CamSetupUnreadable.note(format!(
@@ -566,6 +594,7 @@ fn parse(
         .filter(|node| node.has_tag_name("tool"))
     {
         let parameters = tools::parameters(ctx, &index, node, losses)?;
+        warn_conflicting_parameters(&parameters, index.place(node), losses);
         let id = place.identity(node, "cam_tool")?;
         if parameters.iter().any(|parameter| parameter.name.is_empty()) {
             losses.push(F3dLossCode::CamToolUnreadable.note(format!(
@@ -668,6 +697,7 @@ fn parse(
         for descriptor in frame.into_iter().chain(path) {
             parameters.extend(self::parameters(ctx, &index, descriptor, losses)?);
         }
+        warn_conflicting_parameters(&parameters, index.place(node), losses);
         if parameters.iter().any(|parameter| parameter.name.is_empty()) {
             losses.push(F3dLossCode::CamOperationUnreadable.note(format!(
                 "{}: the operation contains an unnamed parameter; its source XML is retained",

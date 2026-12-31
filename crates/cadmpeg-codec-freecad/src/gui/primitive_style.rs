@@ -33,9 +33,7 @@ impl PrimitiveSize {
     pub(super) fn from_source(value: Option<&str>) -> Self {
         match value {
             None => Self::Absent,
-            Some(text) => text
-                .parse::<f64>()
-                .ok()
+            Some(text) => crate::native::parse_finite(text)
                 .and_then(cadmpeg_ir::scalar::FiniteReal::new)
                 .map_or(Self::NonFinite, Self::Admitted),
         }

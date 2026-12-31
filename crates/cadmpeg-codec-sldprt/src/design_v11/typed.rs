@@ -261,6 +261,10 @@ pub(super) fn project<'a>(
         merged: &sketches.merged,
         helper_points: &sketches.helper_points,
         point_records: &sketches.point_records,
+        pieces: {
+            let pieces = sketches.rows.iter().filter_map(ops::outside::Row::piece);
+            pieces.map(|[_, piece]| piece).collect()
+        },
         helper_curves: &sketches.helpers.curves,
         deleted: &sketches.deleted,
         slots: &stated.row_relations.slots,

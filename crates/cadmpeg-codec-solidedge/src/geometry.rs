@@ -3,12 +3,12 @@
 
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_parasolid::geometry::nurbs::{self, BCurve};
-use cadmpeg_parasolid::geometry::Analytic;
+use cadmpeg_parasolid::geometry::{analytic_of, Analytic};
 use cadmpeg_parasolid::records::node_type as kind;
 use cadmpeg_parasolid::records::primary::Node;
 use cadmpeg_parasolid::xt::project::fin_trim_use_range;
 
-use crate::carrier::{analytic, referenced, Nodes};
+use crate::carrier::{referenced, Nodes};
 
 /// The node that ends the chain of trims from `node`, and whether `node` runs
 /// against it.
@@ -45,7 +45,7 @@ pub(crate) fn trim_limits(node: Node<'_>) -> Option<[f64; 2]> {
 }
 
 pub(crate) fn curve(nodes: &Nodes<'_>, node: Node<'_>) -> Option<CurveGeometry> {
-    if let Some(Analytic::Curve(curve)) = analytic(node) {
+    if let Some(Analytic::Curve(curve)) = analytic_of(node) {
         return Some(curve);
     }
     if node.kind() == kind::INTERSECTION {

@@ -517,6 +517,11 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
             reader.out.thin_corners.push(reader.feature.id.clone());
         }
     }
+    if record.input_class.as_deref() == Some(GUSSET_CLASS) {
+        let shape = reader.kept_dimensions().into_iter();
+        native_options.extend(shape.filter(|(name, _)| name.as_str() != "sldprt:D1"));
+        reader.out.gussets.push(reader.feature.id.clone());
+    }
     let travel = sketch
         .as_ref()
         .zip(direction.as_ref())
@@ -577,6 +582,8 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
 }
 
 const EPS_NAMED_DIRECTION_SIDE: f64 = 1.0e-6;
+
+const GUSSET_CLASS: &str = "moGusset_c";
 
 const THIN_CUT: &str = "moCutThin_c";
 
