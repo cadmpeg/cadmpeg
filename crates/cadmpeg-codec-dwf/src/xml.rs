@@ -163,7 +163,7 @@ impl DwfResource {
             || self
                 .href
                 .as_deref()
-                .is_some_and(|href| has_extension(&href, "w2d"))
+                .is_some_and(|href| has_extension(href, "w2d"))
     }
 
     pub(crate) fn is_w3d(&self) -> bool {
@@ -177,7 +177,7 @@ impl DwfResource {
             || self
                 .href
                 .as_deref()
-                .is_some_and(|href| has_extension(&href, "w3d"))
+                .is_some_and(|href| has_extension(href, "w3d"))
     }
 
     pub(crate) fn is_thumbnail(&self) -> bool {
