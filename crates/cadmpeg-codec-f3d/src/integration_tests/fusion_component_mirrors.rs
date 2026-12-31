@@ -5,10 +5,17 @@ use std::io::Cursor;
 
 use cadmpeg_core::decode::DecodePolicy;
 use cadmpeg_ir::design::container::Container;
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::refs::{Evaluated, Position};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::{Codec, DecodeOptions};
 
+use crate::layout::{
+    derived_base_mirror_companion as presentation, derived_base_source_pair_prefix as source_pair,
+};
 use crate::test_support::assembly_fixture::{f3d_without_brep, f3z_archive, XREF_ROLE};
+use crate::test_support::native_fixture::f3d_native;
+use crate::test_support::zip_fixture::with_member;
 use crate::F3dCodec;
 
 const MIRROR: usize = 11;
@@ -143,4 +150,152 @@ fn the_states_of_mirrored_components_cost_no_other_state_at_a_larger_limit() {
         counts.iter().all(|count| count + 1 >= alone),
         "{counts:?} of {alone} states in a decode that admits {above} entities"
     );
+}
+
+/// The first of the two scopes of the Mirror. Its result is body 889.
+const FIRST: Scope = Scope {
+    record: 779,
+    start: 98_019,
+    presentation: 98_683,
+};
+/// The second scope. Its result is body 902.
+const SECOND: Scope = Scope {
+    record: 840,
+    start: 104_699,
+    presentation: 105_363,
+};
+
+struct Scope {
+    record: u32,
+    start: usize,
+    presentation: usize,
+}
+
+fn local(record: u64) -> Vec<u8> {
+    [&[1][..], &record.to_le_bytes(), &[0, 0]].concat()
+}
+
+/// The Mirror with its second scope in the source-pair form, whose result body
+/// only a history holds. The scopes of `ownerless` do not repeat their owner.
+fn with_a_source_pair(ownerless: &[&Scope]) -> CadIr {
+    const OWNER: u64 = 704;
+    const NO_COMPONENT: u64 = 703;
+    const SOURCE_BODY: u64 = 621;
+    const PARAMETER_BODY: u64 = 880;
+    const RESULT_BODY: u64 = 902;
+    const RESULT_NODE: u64 = 907;
+    const RESULT_NODE_HIDDEN: usize = 116_551;
+    const RESULT_CONTAINER_LIST: usize = 100_175;
+    const EXTRUDE_BODY_RUNS: usize = 84_198;
+    const EXTRUDE_NODE: u64 = 703;
+
+    let archive = with_member(
+        include_bytes!("../../../../corpus/f3d/mirror_two_components.f3d"),
+        "FusionAssetName[Active]/FusionDesignSegmentType1/BulkStream.dat",
+        |payload| {
+            let mut payload = payload.to_vec();
+            let mut replace = |at: usize, stored: &[u8], bytes: &[u8]| {
+                let field = &mut payload[at..at + stored.len()];
+                assert_eq!(field, stored, "byte {at}");
+                field.copy_from_slice(bytes);
+            };
+            for scope in ownerless {
+                replace(
+                    scope.presentation + presentation::OWNER_REFERENCE,
+                    &local(OWNER),
+                    &local(NO_COMPONENT),
+                );
+            }
+            let one = 1_u32.to_le_bytes();
+            let none = 0_u32.to_le_bytes();
+            let one_body = |body| [&one[..], &local(body)].concat();
+            replace(
+                RESULT_CONTAINER_LIST,
+                &one_body(RESULT_BODY),
+                &one_body(PARAMETER_BODY),
+            );
+            replace(RESULT_NODE_HIDDEN, &[0], &[1]);
+            // The created and the consumed bodies of a later Extrude.
+            replace(
+                EXTRUDE_BODY_RUNS,
+                &[one_body(EXTRUDE_NODE), none.to_vec()].concat(),
+                &[none.to_vec(), one_body(RESULT_NODE)].concat(),
+            );
+            let pair = SECOND.start + source_pair::SOURCE_PAIR_COUNT;
+            let bytes = [
+                &one[..],
+                &local(SOURCE_BODY),
+                &local(RESULT_BODY),
+                &[source_pair::TERMINATOR_VALUE],
+            ]
+            .concat();
+            payload[pair..pair + bytes.len()].copy_from_slice(&bytes);
+            payload
+        },
+    );
+    F3dCodec
+        .decode(&mut Cursor::new(&archive), &DecodeOptions::default())
+        .expect("decode the edited file")
+        .ir()
+        .clone()
+}
+
+fn snapshot_slot(ir: &CadIr) -> Option<i64> {
+    let native = f3d_native(ir);
+    let scope = native
+        .design_parameter_scopes
+        .iter()
+        .find(|scope| scope.record_index == SECOND.record)
+        .expect("the source-pair scope");
+    let source = scope.derived_base_source.as_ref();
+    let snapshot = source.expect("a source pair").snapshot.as_ref();
+    snapshot.map(|snapshot| snapshot.body_slot)
+}
+
+/// The one derived base feature of the design, which stands at `scope`.
+fn derived_base<'a>(ir: &'a CadIr, scope: &Scope) -> &'a Feature {
+    let derived = ir
+        .design
+        .features
+        .iter()
+        .filter(|feature| feature.id.as_str().contains("Derived%20Base%20Feature"))
+        .collect::<Vec<_>>();
+    let [feature] = derived[..] else {
+        panic!("one derived base feature: {derived:#?}");
+    };
+    let record = format!(":{}", scope.record);
+    assert!(feature.id.as_str().ends_with(&record), "{}", feature.id);
+    feature
+}
+
+#[test]
+fn a_scope_that_names_its_body_keeps_it_beside_a_source_pair_scope_off_the_timeline() {
+    let ir = with_a_source_pair(&[&SECOND]);
+    assert_eq!(snapshot_slot(&ir), None);
+
+    let feature = derived_base(&ir, &FIRST);
+    let FeatureOperation::Stored {
+        bodies: Some(bodies),
+        ..
+    } = &feature.definition.operation
+    else {
+        panic!("a stored operation with bodies: {feature:#?}");
+    };
+    let [body] = &bodies[..] else {
+        panic!("the one body that the record names: {bodies:?}");
+    };
+    let owner = ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.bodies.contains(body))
+        .expect("the component of the body");
+    assert_eq!(feature.component.as_ref(), Some(&owner.id));
+}
+
+#[test]
+fn a_source_pair_scope_on_the_timeline_keeps_the_snapshot_of_its_body() {
+    let ir = with_a_source_pair(&[&FIRST, &SECOND]);
+    derived_base(&ir, &SECOND);
+    assert_eq!(snapshot_slot(&ir), Some(1));
 }
