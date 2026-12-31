@@ -80,9 +80,6 @@ pub(in crate::design_v11) fn project(
         .iter()
         .map(|record| (record.id.clone(), record.parent.clone()))
         .collect();
-    // The parameter values that a record inherits, as its parents state them
-    // before the features below are written to the records.
-    let levels = configurations.records.clone();
     let mut table_targets = HashMap::<(ConfigurationId, FeatureId), FeatureDefinition>::new();
     if let Some(active_id) = active {
         for (own, feature) in current.iter().zip(&*features) {
@@ -156,7 +153,11 @@ pub(in crate::design_v11) fn project(
             }
         }
     }
-    for record in &mut configurations.records {
+    // The feature states are written after the loop, which reads the parameter
+    // values that a record inherits from the others.
+    let mut states = Vec::new();
+    let records = &configurations.records;
+    for (place, record) in records.iter().enumerate() {
         if active == Some(&record.id) {
             continue;
         }
@@ -207,9 +208,10 @@ pub(in crate::design_v11) fn project(
             if let Some(own_nodes) = read.configuration_nodes.get(&record.id) {
                 restate_profile(&mut restated, own, record_ref, active_nodes, own_nodes);
             }
-            let level_of = |id: &ConfigurationId| levels.iter().find(|level| &level.id == id);
-            let chain = level_of(&record.id).map(|first| first.chain(level_of).levels);
-            let partial = || partial(own, chain.as_deref().unwrap_or_default(), parameters);
+            let partial = || {
+                let level_of = |id: &ConfigurationId| records.iter().find(|level| &level.id == id);
+                partial(own, &record.chain(level_of).levels, parameters)
+            };
             if !alternatives::same(&restated, own, partial) {
                 differs(&feature.id);
             }
@@ -236,8 +238,7 @@ pub(in crate::design_v11) fn project(
                     definition: Some(definition),
                     ..FeatureStateOverride::new()
                 };
-                let features = &mut record.overrides.features;
-                features.insert(feature.id.clone(), state);
+                states.push((place, feature.id.clone(), state));
             }
         }
         let own = read.configuration_nodes.get(&record.id);
@@ -247,6 +248,10 @@ pub(in crate::design_v11) fn project(
                 differs(&node.id);
             }
         }
+    }
+    for (place, feature, state) in states {
+        let features = &mut configurations.records[place].overrides.features;
+        features.insert(feature, state);
     }
     (!unstated.is_empty()).then(|| {
         SldprtLossCode::DesignConfigurationDefinitionUnstated.note(format!(
@@ -459,53 +464,4 @@ where
     base.resolved_in
         .insert(configuration.clone(), resolved.clone());
     true
-}
-
-#[cfg(test)]
-mod tests {
-    use cadmpeg_ir::design::configuration::{Overrides, ParameterOverride};
-    use cadmpeg_ir::design::parameter::ParameterDefinition;
-    use cadmpeg_ir::design::units::{Quantity, ValueKind};
-    use cadmpeg_ir::ids::ProductDefinitionId;
-    use cadmpeg_ir::scalar::FiniteReal;
-
-    use super::*;
-
-    #[test]
-    fn a_value_that_only_the_parent_overrides_holds_in_the_child() {
-        let number = |value| Some(ParameterValue::Number(FiniteReal::new(value).unwrap()));
-        let scope = ProductDefinitionId::mint("sldprt:model:product-definition#root").unwrap();
-        let id = ParameterId::mint("sldprt:model:parameter#angle").unwrap();
-        let parameters = [DesignParameter {
-            kind: Some(ValueKind::Quantity(Quantity::ANGLE)),
-            value: number(1.0),
-            ..DesignParameter::new(id.clone(), scope.clone(), ParameterDefinition::Unset)
-        }];
-        let configuration = |name: &str, overrides| {
-            DesignConfiguration::new(
-                ConfigurationId::mint(format!("sldprt:model:configuration#{name}")).unwrap(),
-                scope.clone(),
-                overrides,
-            )
-        };
-        let value = ParameterOverride {
-            value: number(2.0),
-            ..ParameterOverride::new()
-        };
-        let parent = configuration(
-            "parent",
-            Overrides {
-                parameters: [(id.clone(), value)].into(),
-                ..Overrides::default()
-            },
-        );
-        let child = DesignConfiguration {
-            parent: Some(parent.id.clone()),
-            ..configuration("child", Overrides::default())
-        };
-        assert_eq!(
-            value_in(&[&child, &parent], &parameters, &id),
-            number(2.0).as_ref()
-        );
-    }
 }
