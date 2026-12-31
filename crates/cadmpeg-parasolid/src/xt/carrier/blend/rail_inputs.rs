@@ -58,19 +58,15 @@ pub(crate) fn walk_corner_points<'a>(
     ordered
 }
 
-/// The points at the ends of the edges of `index`, for [`walk_corner_points`].
-fn indexed_ends<'i>(
-    index: &'i ModelIndex<'_>,
-) -> impl Fn(&EdgeId) -> Option<[Option<Point3>; 2]> + 'i {
-    move |id| {
-        let edge = index.edges(id.as_str(), StandardIndex)?;
-        Some([edge.start(), edge.end()].map(|vertex| {
-            let vertex = index.vertices(vertex?.as_str(), StandardIndex)?;
-            index
-                .points(vertex.point.as_str(), StandardIndex)
-                .map(|point| point.position().get())
-        }))
-    }
+/// The points at the ends of the edge `id`, for [`walk_corner_points`].
+fn edge_ends(index: &ModelIndex<'_>, id: &EdgeId) -> Option<[Option<Point3>; 2]> {
+    let edge = index.edges(id.as_str(), StandardIndex)?;
+    Some([edge.start(), edge.end()].map(|vertex| {
+        let vertex = index.vertices(vertex?.as_str(), StandardIndex)?;
+        index
+            .points(vertex.point.as_str(), StandardIndex)
+            .map(|point| point.position().get())
+    }))
 }
 
 pub(crate) fn settled_blend_points_for_surfaces<'a>(
@@ -81,7 +77,7 @@ pub(crate) fn settled_blend_points_for_surfaces<'a>(
     let geometry = &ir.geometry;
     walk_corner_points(
         (&geometry.faces, &geometry.loops, &geometry.coedges),
-        indexed_ends(index),
+        |id| edge_ends(index, id),
         want,
         |_, _| {},
     )
@@ -98,7 +94,7 @@ pub(crate) fn surface_corner_points<'a>(
     let geometry = &ir.geometry;
     let coedge_order = walk_corner_points(
         (&geometry.faces, &geometry.loops, &geometry.coedges),
-        indexed_ends(index),
+        |id| edge_ends(index, id),
         want,
         |face, ends| {
             face_points

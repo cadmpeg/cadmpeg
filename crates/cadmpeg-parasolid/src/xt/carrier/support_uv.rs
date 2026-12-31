@@ -19,9 +19,7 @@ use super::nurbs_fit::{fit_nurbs_surface_parameter, fit_nurbs_surface_parameter_
 use super::offset::{
     coarse_model_surface_parameters,
     continue_surface_intersection_parameters_with_index_and_seeds_and_budget_and_grid_cache,
-    offset_surface_parameters_for_fit,
-    offset_surface_parameters_with_tolerance_with_index_and_budget,
-    refine_offset_surface_parameters_with_index_and_budget, support_parameter_map_with_index,
+    offset_surface_parameters_for_fit, support_parameter_map_with_index,
     support_surface_parameters, surface_parameter_domain_with_index,
 };
 use super::pcurves::{
@@ -60,8 +58,6 @@ use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, FiniteVector3};
 use cadmpeg_ir::topology::owners::{curves_of_edges, surfaces_of_loops};
 use cadmpeg_ir::AnnotationBuilder;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
-#[cfg(test)]
-
 /// Maximum serialized support-UV lane length admitted by one model record.
 // resource-cap: MAX_SUPPORT_UV_SAMPLES = 2
 pub const MAX_SUPPORT_UV_SAMPLES: usize = 1_024;
@@ -1127,7 +1123,6 @@ pub(crate) fn complete_support_uv_with_budget_and_endpoint_witnesses(
         endpoint_witnesses,
         lane_work,
     } = scope;
-    let workers = geometry_budget.workers();
     let mut failed_attempts = BTreeMap::<(ProceduralCurveId, usize), FailedLaneAttempt>::new();
     let mut failed_coupled_attempts = BTreeMap::<
         ProceduralCurveId,
@@ -2208,8 +2203,6 @@ fn complete_support_uv_wave(
     }
     Ok(lane_geometry_exhausted)
 }
-
-#[cfg(test)]
 
 struct WaveModel<'w, 'i> {
     ir: &'w CadIr,

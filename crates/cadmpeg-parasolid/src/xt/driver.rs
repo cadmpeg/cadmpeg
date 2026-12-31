@@ -86,6 +86,7 @@ use crate::xt::carrier::support_uv::{
 use crate::xt::carrier::swept::scale_is_section_radius;
 use crate::xt::emitted::carrier::run_charts_through_vertices;
 use crate::xt::emitted::project::BoundedChart;
+use crate::xt::emitted::replay_solves::lease_from;
 use crate::xt::give_up::{give_up_record, give_up_unread, PartStream, PendingParts};
 use crate::xt::graph::{ParsedStreams, StreamView};
 use crate::xt::identity::{XtAnnotationSite, XtIdScope, XtIdentityKind, XtProfiles, XtScopeRole};

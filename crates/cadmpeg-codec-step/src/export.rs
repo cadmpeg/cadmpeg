@@ -2105,7 +2105,10 @@ impl<'a> Builder<'a> {
         if self.unwritten_geometry_carriers.is_empty() {
             return;
         }
-        let edge_curves = curves_of_edges(&self.ir.geometry.edges);
+        let edge_curves: FastMap<&str, &str> = curves_of_edges(&self.ir.geometry.edges)
+            .into_iter()
+            .map(|(edge, curve)| (edge.as_str(), curve.as_str()))
+            .collect();
         let used_surfaces = self.used_surfaces();
         let curve_written = |curve: &str| {
             self.curve_refs
