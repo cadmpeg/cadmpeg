@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::container::{ContainerEntry, ContainerRole, EntryStorage, VerbatimLabel};
 use cadmpeg_core::decode::{u64_from_index, View, WorkBudget};
+use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::DgnLossCode;
@@ -174,23 +175,25 @@ impl V7WorkingUnits {
 /// Falls back honestly to `1.0` mm/master unit when the label is absent/unrecognized or
 /// `sub_per_master * uor_per_sub == 0`.
 pub(crate) fn resolve_working_units(tcb: &V7Tcb) -> V7WorkingUnits {
-    let (mm_per_master, unit_label_recognized) = match tcb
+    let master_unit = match tcb
         .master_unit_label
         .as_deref()
         .map(|label| label.trim().to_ascii_uppercase())
         .as_deref()
     {
-        Some("MM") => (1.0, true),
-        Some("CM") => (10.0, true),
-        Some("M") => (1_000.0, true),
-        Some("KM") => (1_000_000.0, true),
-        Some("UM") => (0.001, true),
-        Some("IN") => (25.4, true),
-        Some("FT") => (304.8, true),
-        Some("YD") => (914.4, true),
-        Some("MI") => (1_609_344.0, true),
-        _ => (1.0, false),
+        Some("MM") => Some(UnitSymbol::Mm),
+        Some("CM") => Some(UnitSymbol::Cm),
+        Some("M") => Some(UnitSymbol::M),
+        Some("KM") => Some(UnitSymbol::Km),
+        Some("UM") => Some(UnitSymbol::Um),
+        Some("IN") => Some(UnitSymbol::In),
+        Some("FT") => Some(UnitSymbol::Ft),
+        Some("YD") => Some(UnitSymbol::Yd),
+        Some("MI") => Some(UnitSymbol::Mi),
+        _ => None,
     };
+    let (mm_per_master, unit_label_recognized) =
+        master_unit.map_or((1.0, false), |unit| (unit.canonical().0, true));
     let product = f64::from(tcb.sub_per_master) * f64::from(tcb.uor_per_sub);
     let (uor_per_master, scale_valid) = if product > 0.0 && product.is_finite() {
         (product, true)
