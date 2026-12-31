@@ -561,6 +561,7 @@ fn type_scalars_from_archive(
     let patterns = std::mem::take(&mut walk.pattern_seeds);
     let value_offsets = scalar_value_offsets(&walk, lane);
     losses.extend(parameters_without_scalars(&walk, &value_offsets, section));
+    losses.extend(equal_circle_sizes(&walk, section));
     let object_ids = scalar_archive_object_ids(&walk);
     for (scalar, at) in lane.scalars.iter_mut().zip(&value_offsets) {
         scalar.archive_object_id = object_ids.get(at).copied();
@@ -766,6 +767,7 @@ fn parameters_without_scalars(
         .filter(|parameter| {
             ArchiveParameterClass::from_class_name(&parameter.class).is_some()
                 && !scanned.contains(&u64_from_index(parameter.value_at))
+                && !parameter.is_equal_circle_size()
         })
         .map(|parameter| match &parameter.name {
             crate::carchive::reader::V::Str(name) => format!("{name:?} at {}", parameter.at),
@@ -777,6 +779,25 @@ fn parameters_without_scalars(
             "the archive walk of {section} reads {} parameters that the scan of its named \
              scalars does not take, and no feature gets their values: {missed}",
             missed.count()
+        ))
+    })
+}
+
+/// The note for the parameters that belong to no feature: the sizes that the equal-circle
+/// relations of the sketches hold for themselves.
+fn equal_circle_sizes(walk: &crate::carchive::Walk, section: &str) -> Option<LossNote> {
+    let sizes = walk
+        .parameters
+        .iter()
+        .filter(|parameter| parameter.is_equal_circle_size())
+        .map(|parameter| format!("the one at {}", parameter.at));
+    let sizes = NamedCount::of(sizes);
+    (!sizes.is_empty()).then(|| {
+        SldprtLossCode::FeatureInputParameterUnowned.note(format!(
+            "the archive walk of {section} reads {} parameters that belong to no feature, \
+             because each is the size that an equal-circle relation of a sketch holds for \
+             itself, with no name and no object identifier: {sizes}",
+            sizes.count()
         ))
     })
 }

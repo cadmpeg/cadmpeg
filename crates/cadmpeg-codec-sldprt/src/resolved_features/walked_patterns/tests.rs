@@ -8,6 +8,7 @@ use crate::carchive::PatternSeeds;
 fn parameter(class: &str, name: &str, value: f64) -> ParameterRecord {
     ParameterRecord {
         class: Arc::from(class),
+        holder: None,
         name: V::Str(name.to_owned()),
         value,
         at: 0,

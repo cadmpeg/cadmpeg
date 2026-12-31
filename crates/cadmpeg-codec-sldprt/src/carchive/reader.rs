@@ -351,6 +351,8 @@ pub(crate) struct Trace {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ParameterRecord {
     pub(crate) class: Arc<str>,
+    /// The class of the object that writes the parameter in place; `None` where it stands alone.
+    pub(crate) holder: Option<Arc<str>>,
     pub(crate) name: V,
     pub(crate) value: f64,
     pub(crate) at: usize,
@@ -358,6 +360,23 @@ pub(crate) struct ParameterRecord {
     /// The object identifier after the trailer's zero byte and tolerance
     /// pointer (§2.3); `None` where the rule reads no identifier.
     pub(crate) object_id: Option<u32>,
+}
+
+/// The class of the relation that gives two circles of a sketch one size.
+const EQUAL_CIRCLE_CLASS: &str = "sgSameCircleDim";
+
+/// The object identifier of a parameter that has none.
+const NO_OBJECT_ID: u32 = u32::MAX;
+
+impl ParameterRecord {
+    /// Whether the parameter is the size that an equal-circle relation holds for itself
+    /// (`docs/formats/sldprt.md` §2): its name pointer is null and it has no object identifier,
+    /// so it is no dimension of a feature.
+    pub(crate) fn is_equal_circle_size(&self) -> bool {
+        self.holder.as_deref() == Some(EQUAL_CIRCLE_CLASS)
+            && self.object_id == Some(NO_OBJECT_ID)
+            && matches!(&self.name, V::Ptr(name) if name.is_null())
+    }
 }
 
 /// The class of the projection of a split line, whose end the reader keeps.

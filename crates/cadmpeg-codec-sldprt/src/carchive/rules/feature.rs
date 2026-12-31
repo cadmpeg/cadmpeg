@@ -3903,8 +3903,10 @@ fn record(
     object_id: Option<u32>,
 ) {
     if let Some(t) = entry {
+        let holder = r.open.iter().rev().nth(1).map(|(class, _)| class.clone());
         r.parameters.push(ParameterRecord {
             class: t.class.clone(),
+            holder,
             name: name.clone(),
             value: val.as_f64().unwrap_or(f64::NAN),
             at: t.at,

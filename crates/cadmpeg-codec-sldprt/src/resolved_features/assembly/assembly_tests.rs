@@ -126,6 +126,60 @@ fn a_length_behind_the_compact_header_is_no_count() {
     ));
 }
 
+const NO_NAME: &str = "00 00";
+const A_NAME: &str = "04 80 ff fe ff 01 41 00";
+
+/// The codes that a stream charges for its one length parameter, which a sketch relation of
+/// `class` writes in place with `name` and the object identifier `object`.
+fn relation_parameter_codes(class: &str, name: &str, object: u32) -> [bool; 2] {
+    let mut stream = 9_u32.to_le_bytes().to_vec();
+    stream.extend_from_slice(&[0, 0]);
+    stream.extend(declaration(class));
+    push_fields(&mut stream, "00*4 07 80");
+    push_fields(&mut stream, name);
+    push_fields(
+        &mut stream,
+        "00*4 00 00 00 40 ff*4 00*4 ff fe ff 00 00 00 f64:0.002",
+    );
+    let mut trailer = parameter_trailer();
+    trailer[3..7].copy_from_slice(&object.to_le_bytes());
+    stream.extend_from_slice(&trailer);
+    let (_, losses) = lanes_of(&sldprt_with_resolved_features(&stream));
+    [
+        SldprtLossCode::FeatureInputParameterUnowned,
+        SldprtLossCode::FeatureInputParameterWithoutScalar,
+    ]
+    .map(|code| charged(&losses, code))
+}
+
+#[test]
+fn the_size_of_an_equal_circle_relation_belongs_to_no_feature() {
+    assert_eq!(
+        relation_parameter_codes("sgSameCircleDim", NO_NAME, u32::MAX),
+        [true, false]
+    );
+}
+
+#[test]
+fn a_nameless_parameter_of_another_form_stays_a_loss() {
+    assert_eq!(
+        relation_parameter_codes("sgSameCircleDim", NO_NAME, 12),
+        [false, true]
+    );
+    assert_eq!(
+        relation_parameter_codes("sgPntPntDist", NO_NAME, u32::MAX),
+        [false, true]
+    );
+}
+
+#[test]
+fn a_named_parameter_of_an_equal_circle_relation_keeps_its_scalar() {
+    assert_eq!(
+        relation_parameter_codes("sgSameCircleDim", A_NAME, 12),
+        [false, false]
+    );
+}
+
 #[test]
 fn a_stopped_archive_walk_charges_a_loss_and_keeps_the_identifiers_it_read() {
     let (lanes, losses) = lanes_of(&sldprt_with_stopped_archive_walk());

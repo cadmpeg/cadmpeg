@@ -194,6 +194,9 @@ pub(crate) enum SldprtLossCode {
     /// The archive walk reads a length, angle, scaler or integer parameter
     /// that the scan of the named scalars does not take.
     FeatureInputParameterWithoutScalar,
+    /// The archive walk reads a parameter that belongs to no feature: the
+    /// size that an equal-circle relation of a sketch holds for itself.
+    FeatureInputParameterUnowned,
     FeatureInputClassMapUnreconciled,
     FeatureInputMapCountUnstated,
     /// The file states no `swVersion` that selects the object layouts of a
@@ -836,6 +839,7 @@ impl SldprtLossCode {
             Self::FeatureDetailCabinetTailUnresolved => "feature.detail-cabinet-tail-unresolved",
             Self::FeatureInputArchiveWalkStopped => "feature.input-archive-walk-stopped",
             Self::FeatureInputParameterWithoutScalar => "feature.input-parameter-without-scalar",
+            Self::FeatureInputParameterUnowned => "feature.input-parameter-unowned",
             Self::FeatureInputClassMapUnreconciled => "feature.input-class-map-unreconciled",
             Self::FeatureInputMapCountUnstated => "feature.input-map-count-unstated",
             Self::FeatureInputArchiveVersionUnstated => "feature.input-archive-version-unstated",
@@ -1694,7 +1698,8 @@ impl SldprtLossCode {
             | Self::DesignParameterClassUnread
             | Self::HistoryRollbackMarkClassInferred
             | Self::HistoryXmlNormalised
-            | Self::HistorySummaryIgnored => Severity::Info,
+            | Self::HistorySummaryIgnored
+            | Self::FeatureInputParameterUnowned => Severity::Info,
         }
     }
 
@@ -2032,7 +2037,8 @@ impl SldprtLossCode {
             | Self::ContainerNoncanonical
             | Self::ContainerBodyCountMismatch
             | Self::ContainerXmlUtf16Damaged
-            | Self::HistoryRollbackMarkClassInferred => LossTaxonomy::DecodeDiagnostic,
+            | Self::HistoryRollbackMarkClassInferred
+            | Self::FeatureInputParameterUnowned => LossTaxonomy::DecodeDiagnostic,
             Self::HistoryApplicationNotTransferred
             | Self::HistoryApplicationNestingCut
             | Self::HistoryXmlNormalised
@@ -2371,6 +2377,7 @@ mod tests {
                 "feature.input-support-face-retained",
                 "feature.input-archive-walk-stopped",
                 "feature.input-parameter-without-scalar",
+                "feature.input-parameter-unowned",
                 "feature.input-class-map-unreconciled",
                 "feature.input-map-count-unstated",
                 "feature.input-archive-version-unstated",
