@@ -102,7 +102,11 @@ pub fn break_stream_chain(bytes: &mut [u8], name: &str) {
         .flat_map(u16::to_le_bytes)
         .collect::<Vec<_>>();
     let encoded_length = u16::try_from(encoded.len()).expect("a directory name is short");
-    let entries = (0..bytes.len().saturating_sub(128))
+    let last = bytes
+        .len()
+        .checked_sub(128)
+        .expect("a compound file holds a directory entry");
+    let entries = (0..last)
         .filter(|&at| {
             bytes[at..at + encoded.len()] == encoded[..]
                 && bytes[at + 64..at + 66] == encoded_length.to_le_bytes()

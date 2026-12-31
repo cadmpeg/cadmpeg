@@ -427,7 +427,7 @@ fn apply_manifest_scene(
             if let Some(rgba) = pbr.base_color {
                 let judged = Color::with_alpha_or_opaque(rgba[0], rgba[1], rgba[2], rgba[3]);
                 if judged.is_none_or(|(_, alpha_refused)| alpha_refused) {
-                    refused_colors = refused_colors.saturating_add(1);
+                    refused_colors += 1;
                 }
                 if let Some((color, _)) = judged {
                     appearance.base_color = Some(color);
