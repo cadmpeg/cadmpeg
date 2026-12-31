@@ -9,13 +9,13 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::numeric::planar::segment::{loop_winding, PlanarSegment};
 use cadmpeg_ir::numeric::planar::{
-    circle_intersections, circle_touch, line_circle_intersections, line_circle_touch,
+    circle_intersections, circle_touch, line_circle_contacts, LineCircleContacts,
 };
 use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 
 use crate::decode::analytic::pcurves::unique_oriented_native_pcurve;
-use crate::uniqueness::exactly_one;
+use cadmpeg_core::decode::exactly_one;
 
 use super::{
     parameter_points_agree, proved_circle_loop_parameters, vectors_are_parallel, FaceBoundary,
@@ -130,10 +130,11 @@ fn segment_arc_crosses(start: [f64; 2], end: [f64; 2], arc: &CircularArc) -> boo
                 .any(|allowed| parameter_points_agree(point, *allowed))
             && arc_side(arc, point) != PointSide::Outside
     };
-    line_circle_intersections(start, end, center, radius).map_or_else(
-        || line_circle_touch(start, end, center, radius, contact).is_some_and(crosses),
-        |crossings| crossings.into_iter().any(crosses),
-    )
+    match line_circle_contacts(start, end, center, radius, contact) {
+        LineCircleContacts::None => false,
+        LineCircleContacts::Touch(parameter, point) => crosses((parameter, point)),
+        LineCircleContacts::Crossings(crossings) => crossings.into_iter().any(crosses),
+    }
 }
 
 fn arcs_cross(first: &CircularArc, second: &CircularArc) -> bool {

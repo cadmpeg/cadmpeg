@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! History-module unit tests.
 
+use crate::design::scope_histories::HistoryDraft;
 use crate::history::face_operand_history::bind_face_operand_history_candidates;
 use crate::test_support::operand_group_frame;
 use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
-use std::collections::HashMap;
 
 #[test]
 fn thread_face_group_uses_first_reference_transition_candidates() {
@@ -227,7 +227,7 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
             std::slice::from_ref(&group),
             &[],
             std::slice::from_ref(&history),
-            &HashMap::new(),
+            &HistoryDraft::default(),
         )
     })
     .unwrap();
@@ -316,7 +316,7 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
             std::slice::from_ref(&group),
             &[],
             std::slice::from_ref(&cylinder_history),
-            &HashMap::new(),
+            &HistoryDraft::default(),
         )
     })
     .unwrap();
@@ -335,7 +335,7 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
             std::slice::from_ref(&group),
             &[],
             std::slice::from_ref(&cylinder_history),
-            &HashMap::new(),
+            &HistoryDraft::default(),
         )
     })
     .unwrap();
@@ -361,7 +361,7 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
             std::slice::from_ref(&group),
             &[],
             &[ambiguous_geometry_history],
-            &HashMap::new(),
+            &HistoryDraft::default(),
         )
     })
     .unwrap();
@@ -383,7 +383,7 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
             &[unrelated_group],
             &[],
             &[history],
-            &HashMap::new(),
+            &HistoryDraft::default(),
         )
     })
     .unwrap();
@@ -669,7 +669,10 @@ fn delete_face_resolves_deleted_bounded_face_candidates_and_rejects_kept_ones() 
             make_state(7, vec![10, 20], None),
         ],
     );
-    let scope_histories = HashMap::from([(scope.id.clone(), changed_history.id.clone())]);
+    let scope_histories = crate::test_support::history::drafted_histories([(
+        scope.id.clone(),
+        changed_history.id.clone(),
+    )]);
     let mut resolved = vec![operand.clone()];
     crate::test_support::with_decode_context(|decode_ctx| {
         bind_face_operand_history_candidates(

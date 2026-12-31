@@ -134,10 +134,10 @@ pub(crate) fn scan(
             );
             continue;
         };
-        let mut frames = systems
+        let frames = systems
             .iter()
             .filter(|frame| frame.surface_id == row.id && frame.row_offset == row.offset);
-        let local_system = frames.next().filter(|_| frames.next().is_none()).cloned();
+        let local_system = cadmpeg_core::decode::exactly_one(frames).cloned();
         result.push(BoundaryPlane {
             row: row.clone(),
             parameter: parameter.clone(),

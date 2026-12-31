@@ -1141,7 +1141,7 @@ mod tests {
                 curve_id,
             )
             .expect("compose the non-visible identity");
-            let scanned = crate::uniqueness::exactly_one(
+            let scanned = cadmpeg_core::decode::exactly_one(
                 ir.geometry
                     .curves
                     .iter()

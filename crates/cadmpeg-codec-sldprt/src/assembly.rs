@@ -25,10 +25,9 @@ use cadmpeg_core::error::readable;
 use cadmpeg_core::text::decimal_number;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Decoded;
-use cadmpeg_ir::design::container::{Container, Folder, OrderedKind};
+use cadmpeg_ir::design::container::Folder;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::ContainerId;
-use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::ids::{IdentityKey, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition};
@@ -889,24 +888,9 @@ fn state_joints(decoded: &mut Decoded, joints: Vec<Feature>) -> Result<(), Codec
         &cadmpeg_ir::identity_namespace!("sldprt", "model", "container"),
         cadmpeg_ir::identity_key!("timeline"),
     ));
-    let container = Container::Ordered {
-        id: id.clone(),
-        name: None,
-        kind: OrderedKind::Timeline,
-        members: joints
-            .iter()
-            .map(|feature| Member::Feature(feature.id.clone()))
-            .collect(),
-        folders: vec![Folder::new(0, last)],
-        rollback: None,
-        placement: None,
-    };
     let ir = &mut decoded.ir;
-    ir.design.containers.push(container);
-    ir.design.features.extend(joints);
-    let scope = ir.scope_entry(&root);
-    scope.roots.push(id);
-    scope.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+    ir.add_scope_timeline(&root, id, joints, vec![Folder::new(0, last)], None);
+    ir.scope_entry(&root).unstated = Some(cadmpeg_ir::topology::Unstated::Members);
     Ok(())
 }
 

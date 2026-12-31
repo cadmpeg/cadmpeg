@@ -112,7 +112,16 @@ fn decodes_baseline_board_assembly_into_valid_cadir() {
             .attributes
             .get(&cadmpeg_core::nonblank_const!("idx.solid_body_count"))
             .map(String::as_str),
-        Some("4")
+        Some("3")
+    );
+    assert_eq!(
+        source
+            .attributes
+            .get(&cadmpeg_core::nonblank_const!(
+                "idx.subtracted_cutout_count"
+            ))
+            .map(String::as_str),
+        Some("1")
     );
 
     // 3 product definitions: root assembly + board + IC
@@ -142,14 +151,16 @@ fn decodes_baseline_board_assembly_into_valid_cadir() {
     assert_eq!(rows[1], [1.0, 0.0, 0.0, 30.0]);
     assert_eq!(rows[2], [0.0, 0.0, 1.0, 1.6]);
 
-    // 4 solid bodies: board prism (6 faces), hole cylinder (3 faces), keepout prism (6 faces), IC prism (6 faces)
-    assert_eq!(ir.geometry.bodies.len(), 4);
+    // 3 solid bodies: board prism with subtracted cylindrical bore (7 faces),
+    // keepout prism (6 faces), IC prism (6 faces).
+    assert_eq!(ir.geometry.bodies.len(), 3);
     assert!(ir.geometry.bodies.iter().all(|b| b.kind == BodyKind::Solid));
-    assert_eq!(ir.geometry.faces.len(), 6 + 3 + 6 + 6);
+    assert_eq!(ir.geometry.faces.len(), 7 + 6 + 6);
 
-    // Explicit losses for cutout boolean subtraction and keepout DRC semantics,
-    // and NO incremental transaction loss for SendInformation.
-    assert!(report
+    // The full-depth mounting hole subtracts cleanly into the host board solid,
+    // clearing CutoutBooleanPending. Keepout DRC semantics remain unmodeled,
+    // and NO incremental transaction loss is emitted for SendInformation.
+    assert!(!report
         .losses
         .iter()
         .any(|l| IdxLossCode::CutoutBooleanPending.matches(l)));

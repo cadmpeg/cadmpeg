@@ -67,7 +67,7 @@ fn entries(view: &mut View<'_>, class: u32) -> Option<Vec<u32>> {
 
 pub(crate) fn read(payload: &[u8], body: &[u8]) -> Option<Vec<u32>> {
     let class = labelled_class(payload)?;
-    let mut candidates = find_iter(body, b"\xf8").filter_map(|offset| {
+    let candidates = find_iter(body, b"\xf8").filter_map(|offset| {
         let mut view = View::over_retained(body);
         view.seek(offset)?;
         let header = array_header(&mut view, canonical_identifier).ok()?;
@@ -75,8 +75,7 @@ pub(crate) fn read(payload: &[u8], body: &[u8]) -> Option<Vec<u32>> {
         view.seek(offset)?;
         Some(entries(&mut view, class))
     });
-    let ids = candidates.next()??;
-    candidates.next().is_none().then_some(ids)
+    cadmpeg_core::decode::exactly_one(candidates)?
 }
 
 #[cfg(test)]
