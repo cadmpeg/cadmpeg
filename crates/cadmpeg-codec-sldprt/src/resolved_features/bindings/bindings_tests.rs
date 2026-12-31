@@ -579,3 +579,17 @@ fn a_scalar_of_a_feature_without_markers_names_none() {
     finalize_lane_bindings(std::slice::from_ref(&history), &mut lane, linear).unwrap();
     assert_eq!(lane.scalars[0].operands[0].entity_ref, None);
 }
+
+#[test]
+fn a_sketch_of_another_element_name_owns_its_detached_run() {
+    let other = NativeFeature {
+        xml_tag: "Feature".into(),
+        ..user_sketch("second", 4, 1, "Sketch2")
+    };
+    let history = history(vec![user_sketch("first", 3, 0, "Sketch1"), other]);
+    let lane = handle_lane(12_000, 11_000, &[("a", 100), ("b", 9000)]);
+    assert_eq!(
+        detached_owners(&history, &HashSet::new(), lane),
+        [Some("first".to_owned()), Some("second".to_owned())]
+    );
+}

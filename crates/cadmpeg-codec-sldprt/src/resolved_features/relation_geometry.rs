@@ -25,6 +25,7 @@ use super::relation_records::{
     relation_uses_dynamic_operands, relation_uses_solver_points, CircleHandleDrivers,
 };
 use super::roster::SketchRelationEntities;
+use super::scalars::name_values;
 use super::sketch_lists::record_markers;
 use super::transforms::{
     is_compact_sketch, marker_entities, sketch_entity_locus_points, sketch_frame_marker_transform,
@@ -2652,7 +2653,7 @@ fn repeats_relation(
 
 pub(crate) struct LaneIds<'a> {
     scalars: HashMap<&'a str, [&'a FeatureInputScalar; 2]>,
-    names: HashMap<&'a str, [&'a str; 2]>,
+    names: HashMap<&'a str, &'a str>,
 }
 
 impl<'a> LaneIds<'a> {
@@ -2675,11 +2676,7 @@ impl<'a> LaneIds<'a> {
                     .iter()
                     .map(|scalar| (scalar.id.as_str(), scalar)),
             ),
-            names: first_and_last(
-                lane.names
-                    .iter()
-                    .map(|name| (name.id.as_str(), name.value.as_str())),
-            ),
+            names: name_values(lane),
         }
     }
 
@@ -2691,12 +2688,8 @@ impl<'a> LaneIds<'a> {
         self.scalars.get(id).map(|[_, last]| *last)
     }
 
-    fn first_name(&self, id: &str) -> Option<&'a str> {
-        self.names.get(id).map(|[first, _]| *first)
-    }
-
-    fn last_name(&self, id: &str) -> Option<&'a str> {
-        self.names.get(id).map(|[_, last]| *last)
+    fn name(&self, id: &str) -> Option<&'a str> {
+        self.names.get(id).copied()
     }
 }
 
@@ -2821,14 +2814,14 @@ pub(super) fn relation_display_scalar_for_parameter<'a>(
     }) {
         return None;
     }
-    let first_name = ids.first_name(&first.name)?;
+    let first_name = ids.name(&first.name)?;
     let first_kind = first.operands.first().map(|operand| operand.kind)?;
     let mut entity_indices = HashSet::new();
     for scalar in &scalars {
         let [operand] = scalar.operands.as_slice() else {
             return None;
         };
-        let name = ids.first_name(&scalar.name)?;
+        let name = ids.name(&scalar.name)?;
         if scalar.role != FeatureInputScalarRole::Display
             || operand.kind != first_kind
             || operand.kind != relation.operands[0].kind
@@ -2894,7 +2887,7 @@ fn relation_parameter_by_driving_name<'a>(
         .chain(relation.scalar_refs().iter().map(String::as_str))
         .filter_map(|scalar| ids.last_scalar(scalar))
         .filter(|scalar| scalar.role == FeatureInputScalarRole::Driving)
-        .filter_map(|scalar| ids.last_name(&scalar.name));
+        .filter_map(|scalar| ids.name(&scalar.name));
     let name = unanimous(driving_names)?;
     let [parameter] = named.named(relation, name)? else {
         return None;
@@ -2908,7 +2901,7 @@ pub(super) fn relation_parameter_by_display_name<'a>(
     named: &RelationParameters<'a>,
 ) -> Option<&'a Parameter> {
     let display_scalar = relation_display_scalar_for_parameter(relation, ids)?;
-    let name = ids.last_name(&display_scalar.name)?;
+    let name = ids.name(&display_scalar.name)?;
     let named = named.named(relation, name)?.iter();
     let parameter = unanimous_by(named, |other, first| other.id == first.id)?;
     relation_parameter_matches_display_scalar(parameter, relation.family, display_scalar)
@@ -2941,6 +2934,44 @@ mod relation_geometry_tests {
     use cadmpeg_ir::math::Point2;
     use cadmpeg_test_support::ids::mint;
     use std::collections::HashMap;
+
+    /// A parameter holds a bare angle in degrees, and the stored scalar holds
+    /// radians.
+    #[test]
+    fn a_bare_angle_parameter_matches_its_display_scalar_in_degrees() {
+        let parameter = crate::design_read::parameters::Parameter {
+            id: mint("test:model:parameter#angle"),
+            owner: None,
+            ordinal: 0,
+            name: "D1".into(),
+            expression: "45".into(),
+            display: None,
+            value: Some(crate::design_read::parameters::ParameterValue::Integer(45)),
+            dependencies: Vec::new(),
+            properties: std::collections::BTreeMap::new(),
+            pmi: None,
+            native_ref: None,
+        };
+        let scalar = FeatureInputScalar {
+            id: "scalar".into(),
+            parent: "lane#test".into(),
+            feature_ref: None,
+            ordinal: 0,
+            offset: 0,
+            object_id: Some(0),
+            name: "angle".into(),
+            value: cadmpeg_ir::scalar::FiniteReal::new(std::f64::consts::FRAC_PI_4),
+            role: FeatureInputScalarRole::Display,
+            operands: Vec::new(),
+            archive_class: None,
+            archive_object_id: None,
+        };
+        assert!(super::relation_parameter_matches_display_scalar(
+            &parameter,
+            FeatureInputRelationFamily::Angle,
+            &scalar
+        ));
+    }
 
     #[test]
     fn indexed_geometry_refs_match_only_canonical_exact_ids() {

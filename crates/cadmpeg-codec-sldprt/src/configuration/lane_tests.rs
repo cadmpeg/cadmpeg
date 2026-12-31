@@ -716,3 +716,40 @@ fn an_offset_plane_inherits_a_reference_through_other_offset_planes() {
     });
     assert_eq!(references, [of("second"), of("first"), None, None]);
 }
+
+/// A configuration writes an angle as a bare number of degrees.
+#[test]
+fn a_bare_configuration_angle_is_in_degrees() {
+    use crate::design_read::parameters::{Parameter, ParameterValue};
+    use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
+
+    let mut read = crate::design_read::DesignRead::default();
+    let id = mint::<ParameterId>("test:model:parameter#angle");
+    read.parameters.push(Parameter {
+        id: id.clone(),
+        owner: Some(mint::<FeatureId>("test:model:feature#chamfer")),
+        ordinal: 0,
+        name: "Angle".into(),
+        expression: "45deg".into(),
+        display: None,
+        value: Some(ParameterValue::Angle(
+            cadmpeg_ir::scalar::Angle::new(std::f64::consts::FRAC_PI_4).unwrap(),
+        )),
+        dependencies: Vec::new(),
+        properties: BTreeMap::new(),
+        pmi: None,
+        native_ref: None,
+    });
+    let configuration = mint::<ConfigurationId>("test:model:configuration#default");
+    read.values.insert(
+        configuration.clone(),
+        BTreeMap::from([(id.clone(), ParameterValue::Integer(90))]),
+    );
+
+    align_configuration_parameter_kinds(&mut read);
+
+    let ParameterValue::Angle(angle) = read.values[&configuration][&id] else {
+        panic!("an angle");
+    };
+    assert!((angle.get() - std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
+}

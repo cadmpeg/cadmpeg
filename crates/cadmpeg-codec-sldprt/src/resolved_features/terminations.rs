@@ -1424,7 +1424,7 @@ pub(crate) fn enrich_history_sweep_profiles(
             .iter()
             .filter(|(_, names)| names.has_candidate(feature))
             .map(|(lane, names)| {
-                let read = || {
+                let mut read = || {
                     let section =
                         section::section(lane, section::reference_span(feature, lane, names)?)?;
                     preferred |= section.preferred;

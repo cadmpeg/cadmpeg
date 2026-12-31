@@ -31,7 +31,7 @@ pub(in crate::design_v11) fn project_from(
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let datums = crate::resolved_features::datums::Datums::default();
     let read = crate::design_read::DesignRead {
-        nodes: crate::node_read::read(histories, &datums, lanes).unwrap(),
+        nodes: crate::node_read::read(histories, &datums, lanes, &Default::default()).unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, parameter_histories)
             .unwrap(),
         ..Default::default()

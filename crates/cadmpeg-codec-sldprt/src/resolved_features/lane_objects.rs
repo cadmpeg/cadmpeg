@@ -53,11 +53,7 @@ fn first_names(lane: &FeatureInputLane) -> HashMap<u32, usize> {
 /// The value of the one scalar named `name` that `lane` holds for `feature`.
 /// Two such scalars with different values state none.
 pub(super) fn scalar(lane: &FeatureInputLane, feature: &Feature, name: &str) -> Option<f64> {
-    let names = lane
-        .names
-        .iter()
-        .map(|entry| (entry.id.as_str(), entry.value.as_str()))
-        .collect::<HashMap<_, _>>();
+    let names = super::scalars::name_values(lane);
     let mut found: Option<u64> = None;
     for record in &lane.scalars {
         if record.feature_ref.as_deref() != Some(feature.id.as_str())

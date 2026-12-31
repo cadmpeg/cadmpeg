@@ -811,12 +811,7 @@ impl<'l> LaneForms<'l, '_> {
             .map(|class| class.offset)
             .collect::<Vec<_>>();
         relation_class_offsets.sort_unstable();
-        let mut names_by_id = HashMap::<&str, &str>::new();
-        for name in &lane.names {
-            names_by_id
-                .entry(name.id.as_str())
-                .or_insert(name.value.as_str());
-        }
+        let names_by_id = super::scalars::name_values(lane);
         let mut token_relations = TokenRelations::new(lane);
         let mut groups = Vec::<RelationGroup<'_>>::new();
         for (scalar_index, scalar) in lane.scalars.iter().enumerate() {

@@ -420,12 +420,7 @@ pub(crate) fn synthesize_display_relation_parameters<'a>(
     }
 
     for lane in lane_refs {
-        let mut names_by_id = HashMap::<&str, &str>::new();
-        for name in &lane.names {
-            names_by_id
-                .entry(name.id.as_str())
-                .or_insert(name.value.as_str());
-        }
+        let names_by_id = super::scalars::name_values(lane);
         let ids = LaneIds::new(lane);
         for relation in &lane.relation_instances {
             if relation.parameter_scalar_ref().is_some()

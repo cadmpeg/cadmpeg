@@ -74,6 +74,7 @@ pub(crate) fn read_fixture_for(ir: CadIr) -> (CadIr, DesignRead) {
         histories,
         &crate::resolved_features::datums::Datums::default(),
         &native.feature_input_lanes,
+        &Default::default(),
     )
     .unwrap();
     let sketch_id = mint::<SketchId>("sldprt:model:sketch#test");

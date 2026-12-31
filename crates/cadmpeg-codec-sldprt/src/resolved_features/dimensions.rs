@@ -3,7 +3,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::curve_cells::{curve_body, wide_curve_body, ArcTail, CurveHead, Locus};
-use super::grid::{native_cell, quantize, GridCoordinate, GridPoint, QUANTUM};
+use super::grid::{native_cell, quantize, GridCoordinate, QUANTUM};
 use crate::sole::sole;
 use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::decode::unique_index;

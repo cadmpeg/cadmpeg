@@ -179,3 +179,66 @@ fn direct_compact_selected_axis_and_siblings_accept_equal_endpoints() {
         Some([2, 2])
     );
 }
+
+/// The stored radial ordinal counts all markers of the feature in offset order,
+/// so a marker without coordinates ahead of the centre counts too.
+#[test]
+fn a_compact_circle_counts_every_marker_of_its_feature_to_its_radial_point() {
+    use crate::records::SketchInputKind;
+    use crate::test_support::sketch_records::lane_marker;
+
+    let mut payload = vec![0; 30];
+    for at in [0, 10, 20] {
+        payload[at..at + 5].copy_from_slice(&[0xff, 0xff, 0x07, 0x00, 0x01]);
+    }
+    let circle_at = payload.len();
+    let mut record = vec![0; 131];
+    let mut put = |at: usize, bytes: &[u8]| record[at..at + bytes.len()].copy_from_slice(bytes);
+    put(0, &[0xff, 0xff, 0x07, 0x00, 0x01]);
+    put(5, &[0xff; 8]);
+    put(13, &1u32.to_le_bytes());
+    put(19, &[0x04, 0x00, 0x02, 0x00]);
+    put(23, &1u16.to_le_bytes());
+    put(25, &1u16.to_le_bytes());
+    put(31, &[0x04]);
+    put(42, &2u16.to_le_bytes());
+    put(44, &2u16.to_le_bytes());
+    put(46, &1u32.to_le_bytes());
+    put(50, &(-1.0f64).to_le_bytes());
+    put(58, &1u32.to_le_bytes());
+    for at in [64, 68, 72, 76] {
+        put(at, &(-2i32).to_le_bytes());
+    }
+    put(112, &4u16.to_le_bytes());
+    put(114, &[0xff, 0xff, 0x01, 0x00]);
+    put(118, &11u16.to_le_bytes());
+    put(120, b"sgCircleDim");
+    payload.extend_from_slice(&record);
+
+    let point = |id: &str, ordinal: u32, offset: usize, place| {
+        lane_marker(
+            id,
+            "sketch",
+            ordinal,
+            u64::try_from(offset).unwrap(),
+            SketchInputKind::Point,
+            place,
+        )
+    };
+    let unplaced = point("unplaced", 0, 0, None);
+    let center = point("center", 1, 10, Some([0.0, 0.0]));
+    let radial = point("radial", 2, 20, Some([3.0, 4.0]));
+    let circle = lane_marker(
+        "circle",
+        "sketch",
+        3,
+        u64::try_from(circle_at).unwrap(),
+        SketchInputKind::LineOrCircle,
+        None,
+    );
+    let markers = [&unplaced, &center, &radial, &circle];
+    assert_eq!(
+        super::super::compact_legacy_profile_full_circle(&payload, &circle, &markers),
+        Some(([0.0, 0.0], 5.0))
+    );
+}

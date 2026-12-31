@@ -1007,6 +1007,7 @@ fn copied_about(
             &native.feature_histories,
             &datums,
             &native.feature_input_lanes,
+            &Default::default(),
         )
         .unwrap(),
         parameters: crate::history::parameters::project_parameters(
@@ -1504,6 +1505,7 @@ fn face_roster(
             &native.feature_histories,
             &datums,
             &native.feature_input_lanes,
+            &Default::default(),
         )
         .unwrap(),
         parameters: crate::history::parameters::project_parameters(

@@ -50,8 +50,13 @@ impl Part {
     fn stated(&self) -> crate::design_read::DesignRead {
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         crate::design_read::DesignRead {
-            nodes: crate::node_read::read(&self.native.feature_histories, &self.datums, &[])
-                .unwrap(),
+            nodes: crate::node_read::read(
+                &self.native.feature_histories,
+                &self.datums,
+                &[],
+                &Default::default(),
+            )
+            .unwrap(),
             parameters: crate::history::parameters::project_parameters(
                 &ctx,
                 &self.native.feature_histories,
@@ -770,7 +775,8 @@ fn a_plane_through_a_sketch_point_names_the_point() {
     let native = crate::test_support::native::sldprt_native(&ir);
     let histories = &native.feature_histories;
     let lanes = &native.feature_input_lanes;
-    let mut nodes = crate::node_read::read(histories, &Datums::default(), lanes).unwrap();
+    let mut nodes =
+        crate::node_read::read(histories, &Datums::default(), lanes, &Default::default()).unwrap();
     let sketch = SketchId::mint("synthetic:test:sketch#one").unwrap();
     let mut records = histories[0].features.iter();
     let record = records.find(|record| record.name == "Sketch1").unwrap();

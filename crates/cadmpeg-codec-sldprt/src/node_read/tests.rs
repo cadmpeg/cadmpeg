@@ -22,7 +22,13 @@ fn a_profile_that_no_record_holds_keeps_its_source() {
         let mut feature = classed_feature("feature", 9, Some(class));
         let profile = cadmpeg_core::nonblank_literal!("Profile");
         feature.properties.insert(profile, "77".into());
-        let nodes = read(&[history(vec![feature])], &Datums::default(), &[]).unwrap();
+        let nodes = read(
+            &[history(vec![feature])],
+            &Datums::default(),
+            &[],
+            &Default::default(),
+        )
+        .unwrap();
         assert_eq!(nodes[0].role, role, "{class}");
     }
 }

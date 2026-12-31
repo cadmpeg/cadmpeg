@@ -181,6 +181,7 @@ fn enriched(histories: &mut [FeatureHistory], lanes: &[FeatureInputLane]) -> Vec
         &cadmpeg_core::decode::test_support::service_decode_context(),
         histories,
         lanes,
+        &Default::default(),
         &mut losses,
     )
     .unwrap();

@@ -196,6 +196,7 @@ impl<'a> Decoded<'a> {
         histories: &'a [FeatureHistory],
         lanes: &[FeatureInputLane],
         exact: &ExactProfiles,
+        votes: &StreamVotes,
     ) {
         let lane_objects = lanes
             .iter()

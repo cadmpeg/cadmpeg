@@ -168,7 +168,13 @@ fn a_fill_pattern_does_not_keep_the_dimensions_of_its_sketch() {
         let histories = &native.feature_histories;
         let datums = crate::resolved_features::datums::Datums::default();
         let mut read = crate::design_read::DesignRead {
-            nodes: crate::node_read::read(histories, &datums, &native.feature_input_lanes).unwrap(),
+            nodes: crate::node_read::read(
+                histories,
+                &datums,
+                &native.feature_input_lanes,
+                &Default::default(),
+            )
+            .unwrap(),
             parameters: crate::history::parameters::project_parameters(&context, histories)
                 .unwrap(),
             ..Default::default()

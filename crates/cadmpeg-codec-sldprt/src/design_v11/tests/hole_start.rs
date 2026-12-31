@@ -245,7 +245,7 @@ fn project_hole<'a>(
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let datums = crate::resolved_features::datums::Datums::default();
     let mut stated = crate::design_read::DesignRead {
-        nodes: crate::node_read::read(histories, &datums, &lanes).unwrap(),
+        nodes: crate::node_read::read(histories, &datums, &lanes, &Default::default()).unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, histories).unwrap(),
         ..Default::default()
     };

@@ -1061,7 +1061,13 @@ fn typed_timeline_with<'a>(
     let ctx = service_decode_context();
     let datums = crate::resolved_features::datums::Datums::default();
     let read = crate::design_read::DesignRead {
-        nodes: crate::node_read::read(&native.feature_histories, &datums, lanes).unwrap(),
+        nodes: crate::node_read::read(
+            &native.feature_histories,
+            &datums,
+            lanes,
+            &Default::default(),
+        )
+        .unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
             .unwrap(),
         ..Default::default()

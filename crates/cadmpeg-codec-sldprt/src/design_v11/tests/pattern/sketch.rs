@@ -67,6 +67,7 @@ fn a_sketch_pattern_projects_stated_point_picks_and_a_resolved_reference() {
         &native.feature_histories,
         &datums,
         &native.feature_input_lanes,
+        &Default::default(),
     )
     .unwrap();
     let sketch_id = SketchId::mint("synthetic:test:sketch#pattern").unwrap();
