@@ -65,11 +65,15 @@ pub(super) fn state(
         }
     }
     if !assumed.is_empty() {
-        losses.push(F3dLossCode::FeatureExtrudeTargetWordAssumed.note(format!(
-            "Extrude {} assumes that {} where the profile meets the target (DR-329).",
-            source.feature,
-            assumed.join(" and ")
-        )));
+        losses.push(
+            F3dLossCode::FeatureExtrudeTargetWordAssumed
+                .note(format!(
+                    "Extrude {} assumes that {} where the profile meets the target (DR-329).",
+                    source.feature,
+                    assumed.join(" and ")
+                ))
+                .with_entity(source.feature.as_str()),
+        );
     }
 }
 

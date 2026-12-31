@@ -67,17 +67,17 @@ impl LengthUnitSpec {
                 canonical_label: "UNIT_CM",
             }),
             "UNIT_M" | "M" | "METER" | "METRE" => Some(Self {
-                to_mm: 1_000.0,
+                to_mm: UnitSymbol::M.canonical().0,
                 symbol: UnitSymbol::M,
                 canonical_label: "UNIT_M",
             }),
             "UNIT_UM" | "UNIT_MICRON" | "UM" | "MICRON" => Some(Self {
-                to_mm: 0.001,
+                to_mm: UnitSymbol::Um.canonical().0,
                 symbol: UnitSymbol::Um,
                 canonical_label: "UNIT_UM",
             }),
             "UNIT_INCH" | "UNIT_IN" | "INCH" | "IN" => Some(Self {
-                to_mm: 25.4,
+                to_mm: UnitSymbol::In.canonical().0,
                 symbol: UnitSymbol::In,
                 canonical_label: "UNIT_INCH",
             }),
@@ -87,7 +87,7 @@ impl LengthUnitSpec {
                 canonical_label: "UNIT_MIL",
             }),
             "UNIT_FOOT" | "UNIT_FT" | "FOOT" | "FT" => Some(Self {
-                to_mm: 304.8,
+                to_mm: UnitSymbol::Ft.canonical().0,
                 symbol: UnitSymbol::Ft,
                 canonical_label: "UNIT_FOOT",
             }),

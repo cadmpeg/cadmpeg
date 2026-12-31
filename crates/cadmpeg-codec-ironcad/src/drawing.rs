@@ -211,14 +211,7 @@ pub(crate) fn decode(
 }
 
 fn drawing_units(payload: &[u8], losses: &mut Vec<LossNote>) -> Option<UnitSystem> {
-    let parsed = units::scene_units(payload);
-    if parsed.units.is_none()
-        && parsed.conflicts.is_empty()
-        && parsed.unrecognized.len() == 1
-        && parsed.unrecognized[0].contains("holds no unit entry")
-    {
-        return None;
-    }
+    let parsed = units::scene_units(payload)?;
     for note in parsed.unrecognized {
         losses.push(IronCadLossCode::UnitsUnrecognized.note(format!("`{DOCUMENT_DATA}`: {note}")));
     }

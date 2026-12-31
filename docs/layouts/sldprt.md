@@ -6301,7 +6301,7 @@ Parsed by:
 | 0 | 4 | `first_flag` | `u32` | little | spec | Equals the second flag, except that it is 0 where the second flag is 1. |
 | 4 | 4 | `side_flag` | `u32` | little | spec | 1 places the thickness along the profile's oriented normal; 0 places it against the normal. |
 | 8 | 4 | `one_first` | `u32` | little | spec | The other two words are · value `1` |
-| 12 | 4 | `one_second` | `u32` | little | spec | The other two words are · value `1` |
+| 12 | 4 | `one_second` | `u32` | little | spec | 1, or 0x101 where its second byte is a flag. |
 | 16 | 5 | `zero_run` | `bytes[5]` | little | spec | words, five zero bytes, an f64, a u16 `0`, an f64 and sixteen zero bytes · value `[0, 0, 0, 0, 0]` |
 | 21 | 8 | `first_gap` | `f64` | little | spec | words, five zero bytes, an f64, a u16 `0`, an f64 and sixteen zero bytes |
 | 29 | 2 | `gap_separator` | `bytes[2]` | little | spec | words, five zero bytes, an f64, a u16 `0`, an f64 and sixteen zero bytes · value `[0, 0]` |
@@ -7511,6 +7511,19 @@ Parsed by:
 | 12 | 4 | `version` | `u32` | little | spec | A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, eight zero bytes and the point |
 | 16 | 8 | `zeros` | `bytes[8]` | little | spec | A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, eight zero bytes and the point |
 | 24 | 24 | `point` | `f64[3]` | little | spec | A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, eight zero bytes and the point |
+
+## `loft_group_member_tail`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 142 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/loft.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 66 | `zeros_first` | `bytes[66]` | n/a | spec | 142 bytes stand between them: 66 zero bytes, the five bytes `02 00 00 00 02` and 71 zero bytes |
+| 66 | 5 | `words` | `bytes[5]` | n/a | spec | 142 bytes stand between them: 66 zero bytes, the five bytes `02 00 00 00 02` and 71 zero bytes · value `[2, 0, 0, 0, 2]` |
+| 71 | 71 | `zeros_last` | `bytes[71]` | n/a | spec | 142 bytes stand between them: 66 zero bytes, the five bytes `02 00 00 00 02` and 71 zero bytes |
 
 ## Not tabulated
 

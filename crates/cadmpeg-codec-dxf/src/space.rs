@@ -113,20 +113,21 @@ impl DrawingUnits {
 
     /// Conversion factor from drawing units to canonical `cadmpeg-ir` millimetres.
     pub(crate) const fn mm_scale(self) -> f64 {
+        use cadmpeg_ir::design::units::UnitSymbol::{Cm, Ft, In, Km, Mi, Mm, Um, Yd, M};
         match self {
-            Self::Unstated | Self::Millimeters => 1.0,
-            Self::Inches => 25.4,
-            Self::Feet => 304.8,
-            Self::Miles => 1_609_344.0,
-            Self::Centimeters => 10.0,
-            Self::Meters => 1_000.0,
-            Self::Kilometers => 1_000_000.0,
+            Self::Unstated | Self::Millimeters => Mm.canonical().0,
+            Self::Inches => In.canonical().0,
+            Self::Feet => Ft.canonical().0,
+            Self::Miles => Mi.canonical().0,
+            Self::Centimeters => Cm.canonical().0,
+            Self::Meters => M.canonical().0,
+            Self::Kilometers => Km.canonical().0,
             Self::Microinches => 2.54e-5,
             Self::Mils => 0.0254,
-            Self::Yards => 914.4,
+            Self::Yards => Yd.canonical().0,
             Self::Angstroms => MM_PER_ANGSTROM,
             Self::Nanometers => MM_PER_NANOMETER,
-            Self::Microns => 1.0e-3,
+            Self::Microns => Um.canonical().0,
             Self::Decimeters => 100.0,
             Self::Decameters => 10_000.0,
             Self::Hectometers => 100_000.0,
