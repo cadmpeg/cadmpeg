@@ -108,8 +108,7 @@ pub(in crate::native) fn rm_creation_display_data_relations(
         };
         let entry_index = entry.index();
         let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
-        let source_base = entry_offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(record_area_offset))
+        let source_base = crate::om::checked_relocate(entry_offset, record_area_offset)
             .ok_or_else(|| CodecError::malformed("NX creation display source base overflows"))?;
         for row in crate::om::column_row::scan::index_rows(record_area) {
             if row.indices()[3].atom.value() != class_ordinal {
