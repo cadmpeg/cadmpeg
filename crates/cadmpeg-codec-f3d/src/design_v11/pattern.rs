@@ -139,10 +139,11 @@ pub(crate) fn type_sketch_counts(
 }
 
 pub(super) fn has_role(parameter: &DesignParameter, role: &str) -> bool {
-    matches!(
-        parameter.source_settings.get(&cadmpeg_ir::codec_name!("f3d:role")),
-        Some(NativeOption::Text(Dimension::Literal(name))) if name.as_str() == role
-    )
+    parameter
+        .source_settings
+        .get(&cadmpeg_ir::codec_name!("f3d:role"))
+        .and_then(NativeOption::literal_text)
+        == Some(role)
 }
 
 fn type_count(parameter: &mut DesignParameter, places: &HashMap<String, OwnerPlace>) -> bool {

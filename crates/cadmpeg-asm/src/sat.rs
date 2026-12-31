@@ -25,7 +25,7 @@
 use cadmpeg_core::bytes::take_at;
 use std::borrow::Cow;
 
-use crate::kernel_header::{KernelFamily, KernelHeader};
+use crate::kernel_header::{KernelFamily, KernelHeader, FIRST_TERMINATOR_SAVE_FORMAT};
 use crate::sab::{Record, Token};
 use crate::stream_error::{StreamError, StreamFailure, StreamFormat};
 use cadmpeg_core::decode::DecodeContext;
@@ -483,8 +483,6 @@ fn header_extension(bytes: &[u8], pos: &mut usize) -> Result<Option<String>, Str
 const FIRST_UNITS_LINE_SAVE_FORMAT: u32 = 200;
 
 const FIRST_ASM_SAVE_FORMAT: u32 = 10_000;
-
-const FIRST_TERMINATOR_SAVE_FORMAT: u32 = 106;
 
 fn push_diagnostic(
     diagnostics: &mut Vec<StreamDiagnostic>,

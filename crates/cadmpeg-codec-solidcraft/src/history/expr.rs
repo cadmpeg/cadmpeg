@@ -30,7 +30,7 @@ pub(super) enum Kind {
     Angle,
 }
 
-const DEGREE: f64 = PI / 180.0;
+const DEGREE: f64 = UnitSymbol::Deg.canonical().0;
 // resource-cap: MAX_DEPTH = 2
 const MAX_DEPTH: usize = 64;
 // resource-cap: MAX_REFERENCES = 2

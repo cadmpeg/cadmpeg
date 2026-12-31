@@ -19,7 +19,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
-use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{Evaluation, StateBase};
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::{EvaluationId, FeatureId};
@@ -512,11 +511,13 @@ fn creates_only(operation: &FeatureOperation) -> bool {
     let FeatureOperation::Place(place) = operation else {
         return false;
     };
-    place.source_settings.iter().any(|(name, value)| {
-        name.as_str() == "f3d:item_kind"
-            && matches!(value, NativeOption::Text(Dimension::Literal(kind))
-                if matches!(kind.as_str(), "NewComponent" | "CopyPaste"))
-    })
+    matches!(
+        place
+            .source_settings
+            .get("f3d:item_kind")
+            .and_then(NativeOption::literal_text),
+        Some("NewComponent" | "CopyPaste")
+    )
 }
 
 /// The occurrences of the document that the tables of a scope can name.

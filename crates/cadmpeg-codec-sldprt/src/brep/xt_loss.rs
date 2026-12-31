@@ -15,6 +15,7 @@ pub(super) fn xt_loss(fact: &XtLoss) -> LossNote {
         XtLoss::PrimaryEdgeUnresolved { .. }
         | XtLoss::PrimaryNodeUnresolved { .. }
         | XtLoss::PrimaryFramingStopped { .. }
+        | XtLoss::PrimaryUserFieldsUnread { .. }
         | XtLoss::WireTopologyNotTransferred { .. }
         | XtLoss::CoedgeCurveUnresolved { .. }
         | XtLoss::CoedgeCurveOwnerAbsent { .. }
