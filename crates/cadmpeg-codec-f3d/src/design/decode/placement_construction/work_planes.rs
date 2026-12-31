@@ -489,11 +489,14 @@ fn decode_constructed_plane_entities(
     Ok(out)
 }
 
+/// The name that one plane entity states, where it states one.
+type StatedName = Option<String>;
+
 /// The display name of each plane scope, or `None` for a scope whose entities
 /// state different names.
 fn feature_names(
     entities: &[ConstructedPlaneEntity],
-) -> std::collections::BTreeMap<(String, u32), Option<Option<String>>> {
+) -> std::collections::BTreeMap<(String, u32), Option<StatedName>> {
     let mut out = std::collections::BTreeMap::new();
     for entity in entities
         .iter()
@@ -580,7 +583,7 @@ pub(crate) fn bind_constructed_planes(
         let Some(stream) = native_stream(&scope.id) else {
             continue;
         };
-        let mut matched: Option<&Option<Option<String>>> = None;
+        let mut matched: Option<&Option<StatedName>> = None;
         for ((entry_name, feature_rec), candidate) in &decoded {
             if *feature_rec == scope.record_index
                 && cadmpeg_f3d_native::ids::native_scope_matches(stream, entry_name)

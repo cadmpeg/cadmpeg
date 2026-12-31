@@ -152,7 +152,7 @@ fn append_work_plane_frame(
 
 fn feature_names(
     scan: &crate::container::ContainerScan,
-) -> std::collections::BTreeMap<(String, u32), Option<Option<String>>> {
+) -> std::collections::BTreeMap<(String, u32), Option<super::StatedName>> {
     super::feature_names(
         &super::decode_constructed_plane_entities(scan, &[], &mut super::UnreadPlanes::default())
             .unwrap(),
