@@ -1375,9 +1375,15 @@ fn read_constraint_row(
         return Ok(());
     };
     let broken = row.get_bool("IsBroken").unwrap_or(false);
+    let mut notes = Vec::new();
     let result = acc.with_refs(ir, |refs| {
-        constraints::decode_constraint_row(refs, &raw_id, &value, broken)
+        constraints::decode_constraint_row(refs, &raw_id, &value, broken, &mut notes)
     });
+    losses.extend(
+        notes
+            .into_iter()
+            .map(|note| Shapr3dLossCode::SketchRowUnreadable.note(format!("{subject}: {note}"))),
+    );
     emit_constraint(&subject, result, ir, losses);
     Ok(())
 }

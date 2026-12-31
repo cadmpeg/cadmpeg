@@ -129,6 +129,7 @@ Two layouts exist:
   - `ConstraintConcentricCirclesOrArcs`, `ConstraintEqualRadiusCirclesOrArcs`, `ConstraintSymmetryArcOrCircle`, `ConstraintSymmetryLineLine`, and `ConstraintSymmetryPointPoint` are retained as native sketch relations.
   - `ConstraintParameters` stores cached solver parameter values (referenced by `SketchArcs.{RadiusID,StartAngleID,EndAngleID}`), and `ConstraintVisuals` stores display label offsets `(LabelOffsetX, LabelOffsetY)`.
   - Legacy tables whose semantics are unsettled (`ConstraintAngleBetweenCurves`, `ConstraintDistanceBetweenPointAndLine`, `ConstraintEqualLengthLines`, `ConstraintMidpointOnLine`, `ConstraintParallelLine`, `ConstraintPointOnArc`, `ConstraintTangentLineAndLine`, `ConstraintTangentSplineOnCurve`) emit `shapr3d:sketch.constraint-unverified` when a row decodes to a neutral relation.
+- An end flag or a `distanceType` that does not read takes `false` or `2`, and a tangent contact that names no sketch point is not stated. Each of these cases gets `shapr3d:sketch.row-unreadable`.
 - Auxiliary sketch tables:
   - `ConstraintVisualMementos(ConstraintID, SketchID, Data)` stores display label offsets (`offsetX`, `offsetY`, optional `offsetRelativeTo`).
   - `HistorySketchConstraints` carries constraint descriptors (including parametric `expressionNodeID` links); `HistorySketchDescriptorOrder` stores descriptor order; `HistorySketchPointCoincidences` stores coincidence descriptors; `SketchPatternCurveTracking` tracks patterned curves against their constraint descriptor.

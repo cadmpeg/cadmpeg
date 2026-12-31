@@ -83,3 +83,73 @@ fn a_legacy_constraint_reports_the_value_that_it_cannot_read() {
     ));
     assert!(charged(&distance, Shapr3dLossCode::SketchRowUnreadable));
 }
+
+#[test]
+fn a_json_constraint_reports_each_value_that_it_assumes_or_drops() {
+    let l1 = r#"{"type":0,"start":{"id":1,"x":0.0,"y":0.0},"end":{"id":2,"x":0.01,"y":0.0}}"#;
+    let l2 = r#"{"type":0,"start":{"id":3,"x":0.0,"y":0.01},"end":{"id":4,"x":0.01,"y":0.02}}"#;
+    let constraint = |rowid: u64, id: &'static str, data: &'static str| {
+        (
+            rowid,
+            vec![
+                Field::Text(id),
+                Field::Int(400),
+                Field::Text(data),
+                Field::Int(0),
+            ],
+        )
+    };
+    let curve = |rowid: u64, data: &'static str| {
+        (
+            rowid,
+            vec![
+                Field::Int(i64::try_from(rowid).unwrap()),
+                Field::Int(400),
+                Field::Text(data),
+                Field::Int(0),
+            ],
+        )
+    };
+    let decoded = decode_tables_with_page_size(
+        16_384,
+        &[
+            TableData {
+                name: "SketchControllers",
+                sql: CTRL_SQL,
+                without_rowid: false,
+                rows: vec![controller_row(1, Field::Int(400), "Assumed", 0, 0.0)],
+            },
+            TableData {
+                name: "SketchCurves",
+                sql: super::CURVES_SQL,
+                without_rowid: false,
+                rows: vec![curve(1, l1), curve(2, l2)],
+            },
+            TableData {
+                name: "Constraints",
+                sql: super::CONSTR_SQL,
+                without_rowid: false,
+                rows: vec![
+                    constraint(
+                        1,
+                        "d",
+                        r#"{"type":3,"point1":1,"point2":3,"distance":0.01}"#,
+                    ),
+                    constraint(2, "a", r#"{"type":0,"curve1":1,"curve2":2,"angle":0.785}"#),
+                    constraint(
+                        3,
+                        "t",
+                        r#"{"type":11,"curve1":1,"curve2":2,"sharedPoint1":98,"sharedPoint2":99}"#,
+                    ),
+                ],
+            },
+        ],
+    );
+    let notes = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == Shapr3dLossCode::SketchRowUnreadable.kind())
+        .count();
+    assert_eq!(notes, 4, "{:?}", decoded.report().losses);
+}

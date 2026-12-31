@@ -112,8 +112,20 @@ fn decode_row(
             let value = row_f64(row, "Angle")
                 .and_then(angle_dim_from_rad_f64)
                 .ok_or_else(|| "invalid Angle".to_owned())?;
-            let p1_end = row.get_bool("PointOfCurve1IsEndPoint").unwrap_or(false);
-            let p2_end = row.get_bool("PointOfCurve2IsEndPoint").unwrap_or(false);
+            let mut at_end = |column: &str, note: &'static str| {
+                row.get_bool(column).unwrap_or_else(|| {
+                    notes.push(note);
+                    false
+                })
+            };
+            let p1_end = at_end(
+                "PointOfCurve1IsEndPoint",
+                "PointOfCurve1IsEndPoint does not read; the start of the curve is assumed",
+            );
+            let p2_end = at_end(
+                "PointOfCurve2IsEndPoint",
+                "PointOfCurve2IsEndPoint does not read; the start of the curve is assumed",
+            );
             // Reversing curve1 leaves the counterclockwise angle equal to reversing curve2.
             Ok(constraints::build_angle_lines(
                 refs,
