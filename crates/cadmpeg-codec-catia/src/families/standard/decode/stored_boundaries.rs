@@ -13,10 +13,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::topology::edge_balance::kind_of_closed_parts;
 use cadmpeg_ir::topology::BodyKind;
 
 use super::point_table::{unordered, BoundTable, PointBits, SpineRows, StoredPositions};
-use crate::face_groups::kind_of_closed_groups;
 use crate::families::standard::topology::StandardTopology;
 use crate::visualization_table::VisualizationTables;
 use cadmpeg_ir::disjoint_set;
@@ -646,7 +646,7 @@ impl RowUses {
         }
         let bounded = closes.len();
         let closed = closes.values().filter(|closed| **closed).count();
-        Some(kind_of_closed_groups(closed, bounded))
+        Some(kind_of_closed_parts(closed, bounded))
     }
 }
 

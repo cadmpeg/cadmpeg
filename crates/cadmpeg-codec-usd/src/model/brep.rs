@@ -32,6 +32,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3, HypotDirection2, UnitVector3};
 use cadmpeg_ir::tessellation::Meshed;
+use cadmpeg_ir::topology::edge_balance::kind_of_closed_parts;
 use cadmpeg_ir::topology::{
     radial_rings, AnchoredVertexUse, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop,
     LoopBoundary, LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex,
@@ -441,15 +442,7 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
             regions.push(vec![shell]);
         }
     }
-    let sheets = regions
-        .len()
-        .checked_sub(solids)
-        .ok_or_else(|| "region count shrank below solid count".to_owned())?;
-    out.kind = Some(match (solids, sheets) {
-        (0, _) => BodyKind::Sheet,
-        (_, 0) => BodyKind::Solid,
-        _ => BodyKind::General,
-    });
+    out.kind = Some(kind_of_closed_parts(solids, regions.len()));
 
     let mut curve_refs: BTreeSet<(u8, usize)> = BTreeSet::new();
     let catalog_key = |catalog: Catalog| match catalog {

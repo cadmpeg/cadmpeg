@@ -75,6 +75,17 @@ impl FromIterator<Sense> for SenseUses {
     }
 }
 
+/// The kind of a body of `parts` separate parts, `closed` of which close: a
+/// sheet where none does, a solid where all do, and general otherwise.
+#[must_use]
+pub const fn kind_of_closed_parts(closed: usize, parts: usize) -> BodyKind {
+    match closed {
+        0 => BodyKind::Sheet,
+        _ if closed == parts => BodyKind::Solid,
+        _ => BodyKind::General,
+    }
+}
+
 /// The kind of a body: without a face it is a wire, with faces and wire edges
 /// or free vertices it is general, with faces that close it is a solid, and
 /// otherwise it is a sheet.

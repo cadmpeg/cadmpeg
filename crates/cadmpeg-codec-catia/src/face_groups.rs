@@ -9,6 +9,7 @@ use std::hash::Hash;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::disjoint_set;
+use cadmpeg_ir::topology::edge_balance::kind_of_closed_parts;
 use cadmpeg_ir::topology::BodyKind;
 
 pub(crate) struct FaceGroups {
@@ -56,21 +57,13 @@ pub(crate) fn face_groups<E: Copy + Eq + Hash>(
     let kind = if branched {
         BodyKind::General
     } else {
-        kind_of_closed_groups(closed, count)
+        kind_of_closed_parts(closed, count)
     };
     Ok(FaceGroups {
         labels,
         count,
         kind,
     })
-}
-
-pub(crate) fn kind_of_closed_groups(closed: usize, groups: usize) -> BodyKind {
-    match closed {
-        0 => BodyKind::Sheet,
-        _ if closed == groups => BodyKind::Solid,
-        _ => BodyKind::General,
-    }
 }
 
 #[cfg(test)]
