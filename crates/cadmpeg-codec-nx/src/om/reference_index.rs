@@ -55,13 +55,7 @@ impl ReferenceIndexToken {
     }
 
     pub(crate) fn value(self) -> u32 {
-        match self.0 {
-            Encoding::Direct(value) | Encoding::PayloadByte([_, value]) => u32::from(value),
-            Encoding::Compact([high, low]) => (u32::from(high & 0x0f) << 8) | u32::from(low),
-            Encoding::Word([_, high, low]) | Encoding::PayloadWord([_, high, low]) => {
-                (u32::from(high) << 8) | u32::from(low)
-            }
-        }
+        super::state_index::index_token_value(self.raw())
     }
 
     pub(crate) fn byte_len(self) -> u8 {

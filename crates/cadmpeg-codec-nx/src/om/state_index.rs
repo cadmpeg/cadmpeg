@@ -21,6 +21,24 @@ pub(super) fn index_token_width(first: u8) -> Option<usize> {
     }
 }
 
+/// The integer of a whole index token: the low bits of its marker over the
+/// bytes that follow it. A one-byte token is its own value, and the markers
+/// `90` and `f1` carry no bits.
+pub(super) fn index_token_value(raw: &[u8]) -> u32 {
+    let Some((&marker, rest)) = raw.split_first() else {
+        return 0;
+    };
+    let high = match marker {
+        _ if rest.is_empty() => marker,
+        0x90 | 0xf1 => 0,
+        0xc0..=0xdf => marker & 0x1f,
+        _ => marker & 0x0f,
+    };
+    rest.iter().fold(u32::from(high), |value, &byte| {
+        (value << 8) | u32::from(byte)
+    })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct StateIndexToken(IndexBytes);
 
@@ -50,22 +68,7 @@ impl StateIndexToken {
     }
 
     pub(crate) fn value(self) -> u32 {
-        match self.0 {
-            IndexBytes::Direct(value) => u32::from(value),
-            IndexBytes::Compact([marker, value]) => {
-                (u32::from(marker & 0x0f) << 8) | u32::from(value)
-            }
-            IndexBytes::Word([_, a, b]) => (u32::from(a) << 8) | u32::from(b),
-            IndexBytes::Packed([marker, a, b]) => {
-                (u32::from(marker & 0x0f) << 16) | (u32::from(a) << 8) | u32::from(b)
-            }
-            IndexBytes::Extended([marker, a, b, c]) => {
-                (u32::from(marker & 0x1f) << 24)
-                    | (u32::from(a) << 16)
-                    | (u32::from(b) << 8)
-                    | u32::from(c)
-            }
-        }
+        index_token_value(self.raw())
     }
 
     /// The object number that the token states. The one-byte form is one more

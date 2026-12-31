@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::bytes::find;
 use cadmpeg_core::decode::{index_from_u32, View};
 
+use super::compact::long_number_width;
 use super::model_objects::{read_model_ref, ModelRef};
 
 /// The start of the first object, from the start of its section.
@@ -93,12 +94,9 @@ fn ids_after(words: &[u32], at: usize, run: usize) -> Option<usize> {
 /// Skips one number: `01..7f`, or `80..9f`, `a0..bf` or `c0..df` with one, two
 /// or three more bytes.
 fn skip_number(bytes: &[u8], at: &mut usize) -> Option<()> {
-    let width: usize = match bytes.get(*at)? {
+    let width = match *bytes.get(*at)? {
         0x01..=0x7f => 1,
-        0x80..=0x9f => 2,
-        0xa0..=0xbf => 3,
-        0xc0..=0xdf => 4,
-        _ => return None,
+        lead => long_number_width(lead)?,
     };
     *at = at.checked_add(width)?;
     Some(())
