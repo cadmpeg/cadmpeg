@@ -26,7 +26,7 @@ use crate::datum::definitions::{self, agree, Row};
 use crate::datum::entities;
 use crate::decode::source_carriers::SourceUnitCarriers;
 use crate::loss::CreoLossCode;
-use crate::uniqueness::exactly_one;
+use cadmpeg_core::decode::exactly_one;
 use crate::vecmath::{cross, dot, sub};
 use cadmpeg_ir::design::names::NameKind;
 

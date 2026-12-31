@@ -2,7 +2,7 @@
 //! Feature-owned datum entities in `ActEntity`.
 
 use super::definitions::{packed, Cursor};
-use crate::uniqueness::exactly_one;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_core::bytes::find_iter;
 
 const GROUP: &[u8] = b"\xe2";
