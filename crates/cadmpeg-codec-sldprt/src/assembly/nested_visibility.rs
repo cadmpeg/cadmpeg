@@ -8,6 +8,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::declaration::declaration_at;
+use crate::word::{class_tag_at, LONG_TAG_WORD};
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -23,8 +24,6 @@ use super::AssemblyProjection;
 /// Marker that opens a framed string.
 const STRING_MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
 const FOUR_SET: [u8; 4] = [0xff; 4];
-/// The bit of an object tag that marks a reference to a declared class.
-const CLASS_REFERENCE_BIT: u16 = 0x8000;
 /// The most components on one path.
 // resource-cap: MAX_PATH = 2
 const MAX_PATH: u32 = 64;
@@ -141,11 +140,8 @@ impl<'a> Archive<'a> {
                 classes.insert(last, class);
                 Some((class, body))
             } else {
-                let body = at.checked_add(2);
-                word(bytes, at)
-                    .filter(|tag| tag & CLASS_REFERENCE_BIT != 0)
-                    .and_then(|tag| classes.get(&u32::from(tag & !CLASS_REFERENCE_BIT)))
-                    .zip(body)
+                class_tag_at(bytes, at)
+                    .and_then(|(index, body)| classes.get(&index).zip(Some(body)))
                     .filter(|(class, body)| opens(bytes, *body, class, &classes))
                     .map(|(class, body)| (*class, body))
             };
@@ -171,7 +167,7 @@ impl<'a> Archive<'a> {
     fn is_short(&self) -> bool {
         self.objects
             .last_key_value()
-            .is_none_or(|(last, _)| *last < u32::from(CLASS_REFERENCE_BIT - 1))
+            .is_none_or(|(last, _)| *last < u32::from(LONG_TAG_WORD))
     }
 
     /// The object of `class` that `at` states, in place or by its index, and
@@ -277,9 +273,8 @@ fn opens(bytes: &[u8], at: usize, class: &[u8], classes: &Classes<'_>) -> bool {
         LIST => View::u32_le_at(bytes, at).is_some_and(|count| count != 0 && count < MAX_PATH),
         CONTEXT | CHAIN => starts_with(bytes, at, &[0, 0]),
         FEATURE | FEATURE_OBJECT => word(bytes, at).is_some_and(|word| word != 0),
-        STATE_OWNER => word(bytes, at)
-            .filter(|tag| tag & CLASS_REFERENCE_BIT != 0)
-            .and_then(|tag| classes.get(&u32::from(tag & !CLASS_REFERENCE_BIT)))
+        STATE_OWNER => class_tag_at(bytes, at)
+            .and_then(|(index, _)| classes.get(&index))
             .is_some_and(|class| *class == STATE),
         _ => true,
     }

@@ -54,7 +54,8 @@ use crate::container::ContainerScan;
 use crate::declaration::{declarations, Declaration};
 use crate::framed_string::{text_range, MARKER as STRING_MARKER};
 use crate::word::{
-    class_tag_at, is_class_token, word_at, Word, CLASS_TAG_BIT, LONG_TAG_WORD, TAG_LEN,
+    class_tag_at, class_tag_before, is_class_token, word_at, Word, CLASS_TAG_BIT, LONG_TAG_WORD,
+    TAG_LEN,
 };
 
 const WALKED_CONFIGURATION_COUNT: CoverageKey =
@@ -998,16 +999,12 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
         let considered = occurrences[first..].len().min(MAX_OPENING_OCCURRENCES);
         self.charge(u64_from_index(considered))?;
         for &at in occurrences[first..].iter().take(MAX_OPENING_OCCURRENCES) {
-            let Some(tag_at) = at.checked_sub(2).filter(|&tag_at| tag_at > body) else {
+            let Some((tagged, _)) =
+                class_tag_before(payload, at).filter(|&(_, start)| start > body)
+            else {
                 continue;
             };
-            let Some(word) = View::u16_le_at(payload, tag_at) else {
-                continue;
-            };
-            if !is_class_token(word) {
-                continue;
-            }
-            let shift = sub(i64::from(word & !CLASS_TAG_BIT), index)?;
+            let shift = sub(i64::from(tagged), index)?;
             let named = add(index, shift)?;
             if (NEG_LARGEST_MOVE_DOWN..=LARGEST_MOVE_UP).contains(&shift)
                 && named >= 0
@@ -1161,12 +1158,13 @@ fn declared_first_index(payload: &[u8]) -> Option<i64> {
         .ok()?
         .checked_mul(DECLARATION_INDICES)?;
     while at.checked_add(MARKED_STRING_LEN)? <= payload.len() {
-        let word = View::u16_le_at(payload, at)?;
-        let marker_start = at.checked_add(2)?;
-        let marker_end = marker_start.checked_add(STRING_MARKER.len())?;
-        if is_class_token(word) && payload.get(marker_start..marker_end) == Some(&STRING_MARKER[..])
-        {
-            let first = i64::from(word & !CLASS_TAG_BIT).checked_sub(before)?;
+        let tagged = class_tag_at(payload, at).filter(|&(_, end)| {
+            end.checked_add(STRING_MARKER.len())
+                .and_then(|stop| payload.get(end..stop))
+                == Some(&STRING_MARKER[..])
+        });
+        if let Some((index, _)) = tagged {
+            let first = i64::from(index).checked_sub(before)?;
             return (0..=HIGHEST_DECLARED_FIRST_INDEX)
                 .contains(&first)
                 .then_some(first);

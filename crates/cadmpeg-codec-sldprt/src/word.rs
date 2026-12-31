@@ -57,6 +57,15 @@ pub(crate) fn class_tag_at(bytes: &[u8], at: usize) -> Option<(u32, usize)> {
     Some((tag.index, tag.end))
 }
 
+/// The map index of the class tag that ends at `end`, in either form, and where the tag starts.
+pub(crate) fn class_tag_before(bytes: &[u8], end: usize) -> Option<(u32, usize)> {
+    [LONG_TAG_LEN, TAG_LEN].into_iter().find_map(|len| {
+        let start = end.checked_sub(len)?;
+        let (index, stop) = class_tag_at(bytes, start)?;
+        (stop == end).then_some((index, start))
+    })
+}
+
 /// The map index that the back-reference at `at` names, and where the reference ends: a non-zero number with its top
 /// bit clear.
 pub(crate) fn back_ref_at(bytes: &[u8], at: usize) -> Option<(u32, usize)> {
@@ -98,6 +107,11 @@ fn tag_bytes(index: u32, short_bit: u16, long_bit: u32) -> Vec<u8> {
 /// Whether `word` is a class tag in its short form: bit 15 set, and not the word that opens a declaration.
 pub(crate) fn is_class_token(word: u16) -> bool {
     word & CLASS_TAG_BIT != 0 && word != u16::MAX
+}
+
+/// The map index of the short class tag `word`, for a place whose layout holds one u16.
+pub(crate) fn short_class_index(word: u16) -> Option<u16> {
+    is_class_token(word).then_some(word & !CLASS_TAG_BIT)
 }
 
 /// Whether `w` can open an object: the first word of a declaration, of a class tag or of its long form.

@@ -9,7 +9,9 @@
 
 use super::references::WRAPPER_SUFFIX;
 use super::surface_words::CLOSED_CLASSES;
-use crate::word::{self, tag_at, word_at, Word, CLASS_TAG_BIT, LONG_TAG_WORD, TAG_LEN};
+use crate::word::{
+    self, short_class_index, tag_at, word_at, Word, CLASS_TAG_BIT, LONG_TAG_WORD, TAG_LEN,
+};
 use cadmpeg_core::text::lower_hex;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
@@ -2444,10 +2446,10 @@ impl<'b> Reader<'b> {
                         continue;
                     }
                 }
-            } else if word & CLASS_TAG_BIT != 0
-                && at.checked_add(TWO_TAGS).is_some_and(|end| end <= to)
+            } else if let Some(index) = short_class_index(word)
+                .filter(|_| at.checked_add(TWO_TAGS).is_some_and(|end| end <= to))
             {
-                let class = self.known.get(&u32::from(word & !CLASS_TAG_BIT)).cloned();
+                let class = self.known.get(&u32::from(index)).cloned();
                 let next_at = at.checked_add(TAG_LEN).ok_or(Stop::End(at))?;
                 let next = View::u16_le_at(bytes, next_at).ok_or(Stop::End(at))?;
                 if let Some(class) = class.filter(|class| self.opens_object(at, class, next)) {
@@ -2743,8 +2745,7 @@ impl<'b> Reader<'b> {
                 .get(&tag.index)
                 .cloned()
                 .ok_or_else(|| bad(format!("unknown long class index {}", tag.index)))?
-        } else if w & CLASS_TAG_BIT != 0 {
-            let index = u32::from(w & !CLASS_TAG_BIT);
+        } else if let Some(index) = short_class_index(w).map(u32::from) {
             match self.known.get(&index).cloned() {
                 Some(class) => class,
                 None => self

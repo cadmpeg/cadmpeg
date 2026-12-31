@@ -80,7 +80,7 @@ use crate::records::{FeatureInputLane, SketchInputEntity, SketchInputKind};
 use crate::sole;
 use crate::sole::sole;
 use crate::stored::NATIVE_TO_IR;
-use crate::word::{class_tag_at, CLASS_TAG_BIT};
+use crate::word::{class_tag_at, short_class_index, CLASS_TAG_BIT};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
@@ -845,7 +845,7 @@ impl ExactProfiles {
             return Some(class);
         }
         let token = View::u16_le_at(payload, end.checked_sub(2)?)?;
-        let index = is_class_token(token).then_some(token & !CLASS_TAG_BIT)?;
+        let index = short_class_index(token)?;
         self.walks
             .get(lane)?
             .known_tags

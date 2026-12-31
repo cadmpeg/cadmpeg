@@ -20,7 +20,7 @@ use crate::records::{
 };
 use crate::sole::{sole, unanimous};
 use crate::stored::finite_f64;
-use crate::word::CLASS_TAG_BIT;
+use crate::word::short_class_index;
 
 /// The bytes of a class declaration before its name: the `ff ff 01 00`
 /// marker and the u16 name length.
@@ -515,7 +515,7 @@ fn relation_token(
         .checked_sub(prefix::PARAMETER_CLASS_TOKEN)?;
     let token = View::u16_le_at(payload, start.checked_add(prefix::RELATION_CLASS_TOKEN)?)?;
     let zero = View::u32_le_at(payload, start.checked_add(prefix::ZERO)?)?;
-    (is_class_token(token) && zero == 0).then_some(token & !CLASS_TAG_BIT)
+    short_class_index(token).filter(|_| zero == 0)
 }
 
 /// The slot of a sketch dimension's relation object that a class takes (§2).
@@ -624,7 +624,7 @@ fn slot<'a>(payload: &[u8], declarations: &HashMap<u64, &'a str>, name: u64) -> 
         .ok()?
         .checked_sub(prefix::LEN - prefix::PARAMETER_CLASS_TOKEN)?;
     let token = View::u16_le_at(payload, start)?;
-    is_class_token(token).then_some(Slot::Token(token & !CLASS_TAG_BIT))
+    short_class_index(token).map(Slot::Token)
 }
 
 fn stated(

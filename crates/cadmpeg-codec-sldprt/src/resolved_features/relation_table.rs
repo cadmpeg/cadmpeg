@@ -348,7 +348,7 @@ pub(crate) fn handle_cells(payload: &[u8], mut offset: usize) -> (Vec<RowOperand
                 };
                 (HandleTag::Wide(tag.raw), tag.end)
             }
-            tag if tag & CLASS_TAG_BIT != 0 => {
+            tag if is_class_token(tag) => {
                 let Some(next) = offset.checked_add(2) else {
                     break;
                 };

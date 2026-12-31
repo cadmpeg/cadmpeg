@@ -4,7 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::sole::sole;
-use crate::word::CLASS_TAG_BIT;
+use crate::word::{class_tag_at, CLASS_TAG_BIT};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Bound;
 
@@ -357,9 +357,11 @@ impl<'a> Vectors<'a> {
         if let Some(&(name, end)) = self.declarations.get(&at) {
             return Some((HopClass::Declared(name), end));
         }
-        let tag = self.u16_at(at).filter(|&tag| is_class_token(tag))?;
-        let index = Some(tag & !CLASS_TAG_BIT).filter(|&index| index != NO_CLASS)?;
-        Some((HopClass::Tag(index), at.checked_add(2)?))
+        let (index, end) = class_tag_at(&self.lane.native_payload, at)?;
+        let index = u16::try_from(index)
+            .ok()
+            .filter(|&index| index != NO_CLASS)?;
+        Some((HopClass::Tag(index), end))
     }
 
     fn hop(&self, at: usize) -> Option<Hop<'a>> {

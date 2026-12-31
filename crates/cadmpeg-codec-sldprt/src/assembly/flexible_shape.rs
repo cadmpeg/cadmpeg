@@ -7,6 +7,7 @@
 //! new entity, and a display mesh of the instance.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::word::class_tag_before;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{index_from_u32, DecodeContext, View, WorkBudget};
@@ -37,8 +38,6 @@ const SHAPE_NAME_INFIX: &str = "-_flexible";
 const STRING_MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
 /// Marker that opens a class declaration.
 const NEW_CLASS: [u8; 2] = [0xff, 0xff];
-/// The bit of an object tag that marks a reference to a declared class.
-const CLASS_REFERENCE_BIT: u16 = 0x8000;
 /// The first character of the display state name that ends a component record.
 const DISPLAY_STATE_LEAD: char = '<';
 /// The kind word of a reference to an edge.
@@ -469,9 +468,7 @@ fn reference_tag(before: &[u8]) -> Option<usize> {
             .starts_with(&NEW_CLASS)
             .then_some(start);
     }
-    let start = before.len().checked_sub(2)?;
-    let tag = View::u16_le_at(before, start)?;
-    (tag & CLASS_REFERENCE_BIT != 0 && tag != u16::MAX).then_some(start)
+    class_tag_before(before, before.len()).map(|(_, start)| start)
 }
 
 /// The one circle in the record of a reference: its mark, then the center,

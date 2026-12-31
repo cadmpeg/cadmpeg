@@ -1360,11 +1360,11 @@ fn type_one_list(
         if tag == 0 {
             return Some(TypeOneList::Spline);
         }
-        if tag & CLASS_TAG_BIT == 0 {
+        let Some((index, _)) = class_tag_at(payload, list) else {
             return Some(TypeOneList::Other);
-        }
+        };
         Some(
-            match classes.and_then(|classes| classes.get(&(tag & !CLASS_TAG_BIT))) {
+            match classes.and_then(|classes| classes.get(&u16::try_from(index).ok()?)) {
                 Some(name) if SPLINE_LIST_CLASSES.contains(&name.as_bytes()) => TypeOneList::Spline,
                 Some(_) => TypeOneList::Other,
                 None => TypeOneList::Unresolved,
