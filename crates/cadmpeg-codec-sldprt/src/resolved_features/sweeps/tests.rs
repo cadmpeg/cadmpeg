@@ -197,8 +197,12 @@ fn input_along(mut lane: FeatureInputLane, spatial: bool, circular: bool) -> Inp
 }
 
 fn apply(input: &mut Input) -> Vec<LossNote> {
+    read(input).0
+}
+
+fn read(input: &mut Input) -> (Vec<LossNote>, HashMap<String, SweepPath>) {
     let mut losses = Vec::new();
-    sweeps(
+    let paths = sweeps(
         &input.nodes,
         std::slice::from_ref(&input.history),
         std::slice::from_ref(&input.lane),
@@ -210,7 +214,7 @@ fn apply(input: &mut Input) -> Vec<LossNote> {
         &mut losses,
         &|_| None,
     );
-    losses
+    (losses, paths)
 }
 
 #[test]
@@ -221,8 +225,8 @@ fn two_stored_wire_contacts_charge_the_retained_path() {
     let (_, _, options) = operand(&mut payload, false, false);
     payload.truncate(options + 105);
     input.lane.native_payload = payload.into();
-    let losses = apply(&mut input);
-    assert!(charged(&losses, SldprtLossCode::FeatureSweepPathRetained));
+    let (_, paths) = read(&mut input);
+    assert!(matches!(paths["sweep"], SweepPath::Retained(_)));
     assert!(input.entities.is_empty());
 }
 
@@ -239,7 +243,7 @@ fn configuration_geometry_must_agree_before_global_path_binding() {
     let point = sketch.point(2).unwrap();
     other.native_payload[point + 82..point + 90].copy_from_slice(&0.010f64.to_le_bytes());
     let mut losses = Vec::new();
-    sweeps(
+    let paths = sweeps(
         &input.nodes,
         &[input.history],
         &[input.lane, other],
@@ -252,7 +256,7 @@ fn configuration_geometry_must_agree_before_global_path_binding() {
         &|_| None,
     );
     assert!(input.spatial_entities.is_empty());
-    assert!(charged(&losses, SldprtLossCode::FeatureSweepPathRetained));
+    assert!(matches!(paths["sweep"], SweepPath::Retained(_)));
 }
 
 #[test]
@@ -264,10 +268,6 @@ fn an_existing_path_is_not_replaced() {
     *path = true;
     assert!(apply(&mut input).is_empty());
     assert!(input.entities.is_empty());
-}
-
-fn charged(losses: &[LossNote], code: SldprtLossCode) -> bool {
-    losses.iter().any(|note| note.code == code.kind())
 }
 
 fn other_configuration(lane: &FeatureInputLane) -> FeatureInputLane {
@@ -314,7 +314,6 @@ fn a_configuration_path_that_differs_in_its_last_digits_is_the_same_path() {
             &mut losses,
             &|_| None,
         );
-        assert!(!charged(&losses, SldprtLossCode::FeatureSweepPathRetained));
         assert!(matches!(
             paths["sweep"],
             SweepPath::Planar(_) | SweepPath::Spatial(_)

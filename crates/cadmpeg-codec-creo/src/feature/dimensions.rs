@@ -4,7 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use crate::psb::{array_header, complete_compact, consume_if, expect, framing};
+use crate::psb::{self, array_header, complete_compact, consume_if, expect, framing};
 use cadmpeg_core::bytes::{find_from, find_iter};
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::scalar::PositiveReal;
@@ -90,8 +90,8 @@ pub(crate) fn dimensions_with_losses(
     base: usize,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Vec<ModelDimension> {
-    let mut fields = find_iter(payload, DIM_ARRAY_FIELD);
-    let (Some(field), None) = (fields.next(), fields.next()) else {
+    let fields = find_iter(payload, DIM_ARRAY_FIELD);
+    let Some(field) = cadmpeg_core::decode::exactly_one(fields) else {
         return Vec::new();
     };
     match slots_with_error(payload, field) {
@@ -116,10 +116,8 @@ pub(crate) fn element_spans(payload: &[u8]) -> Option<Vec<ElementSpan>> {
 }
 
 pub(crate) fn array_elements(payload: &[u8]) -> Option<Vec<(ElementSpan, Option<ModelDimension>)>> {
-    let mut fields = find_iter(payload, DIM_ARRAY_FIELD);
-    let (Some(field), None) = (fields.next(), fields.next()) else {
-        return None;
-    };
+    let fields = find_iter(payload, DIM_ARRAY_FIELD);
+    let field = cadmpeg_core::decode::exactly_one(fields)?;
     slots_with_error(payload, field).ok()
 }
 
@@ -159,11 +157,10 @@ fn sole_dimension_of_kind(
     feature_id: u32,
     kind: u32,
 ) -> Option<PositiveReal> {
-    let mut owned = dimensions
+    let owned = dimensions
         .iter()
         .filter(|row| row.feature_id == Some(feature_id) && row.dim_type == kind);
-    let row = owned.next()?;
-    owned.next().is_none().then_some(())?;
+    let row = cadmpeg_core::decode::exactly_one(owned)?;
     PositiveReal::new(row.value?)
 }
 
@@ -373,11 +370,7 @@ fn attribute_values(view: &mut View<'_>, count: usize) -> Option<()> {
 }
 
 fn optional_token(view: &mut View<'_>) -> Option<()> {
-    match view.unread() {
-        [0xf1 | 0xf3, ..] => view.skip(1),
-        [0xf4, 0x04, ..] => view.skip(2),
-        _ => Some(()),
-    }
+    psb::skip_wrapper(view, &[0xf1, 0xf3], &[0x04])
 }
 
 fn value(view: &mut View<'_>) -> Option<f64> {
@@ -389,8 +382,8 @@ fn value(view: &mut View<'_>) -> Option<f64> {
             view.skip(1)?;
             let mut raw = 0.5_f64.to_be_bytes();
             let low = usize::from(head).checked_add(1)?;
-            raw.get_mut(8_usize.checked_sub(low)?..)?
-                .copy_from_slice(view.take(low)?);
+            cadmpeg_core::bytes::overwrite(&mut raw, 8_usize.checked_sub(low)?, view.take(low)?)
+                .ok()?;
             // endian-exception: reconstructed-scalar
             Some(f64::from_be_bytes(raw))
         }

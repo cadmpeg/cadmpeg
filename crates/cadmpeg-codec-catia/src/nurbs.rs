@@ -203,7 +203,7 @@ impl LaneRefusals {
             .collect()
     }
 
-    fn give_up(
+    pub(crate) fn give_up(
         &mut self,
         frame: SourceFrame<'_>,
         cause: cadmpeg_ir::unknown::part::Cause,
@@ -256,10 +256,10 @@ impl LaneRefusals {
     pub(crate) fn push_counted(
         &mut self,
         code: crate::loss::CatiaLossCode,
-        count: usize,
+        count: u64,
         message: impl Into<String>,
     ) {
-        self.notes.push(code.note_count(count, message));
+        self.notes.push(code.note(message).with_count(count));
     }
 
     pub(crate) fn push_bounded(&mut self, kind: BoundedScanKind, count: usize, limit: usize) {
@@ -308,27 +308,21 @@ impl LaneRefusals {
     }
 
     pub(crate) fn push_referenced_rolling_construction(&mut self, source_offset: usize) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::GeometryRollingConstructionReadingInferred.note(format!(
+        self.push_note(crate::loss::CatiaLossCode::GeometryRollingConstructionReadingInferred, format!(
                 "At source offset {source_offset}, inferred a rolling chart from the eight resolved construction references; construction controls and reference roles remain unassigned."
-            )),
-        );
+            ));
     }
 
     pub(crate) fn push_rolling_offset_reading(&mut self, source_offset: usize) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::GeometryRollingOffsetReadingInferred.note(format!(
+        self.push_note(crate::loss::CatiaLossCode::GeometryRollingOffsetReadingInferred, format!(
                 "At source offset {source_offset}, inferred offset signs from the native rolling result rails at each support layer."
-            )),
-        );
+            ));
     }
 
     pub(crate) fn push_pcurve_terminal_reading(&mut self, source_offset: usize, control: u32) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::GeometryPcurveTerminalReadingInferred.note(format!(
+        self.push_note(crate::loss::CatiaLossCode::GeometryPcurveTerminalReadingInferred, format!(
                 "At source offset {source_offset}, retained the stored padded pcurve with terminal control {control}; the control's geometric role remains unassigned."
-            )),
-        );
+            ));
     }
 
     pub(crate) fn push_ruled_sheet_extension(
@@ -344,12 +338,10 @@ impl LaneRefusals {
         } else {
             "inferred"
         };
-        self.notes.push(
-            crate::loss::CatiaLossCode::GeometryRuledSheetExtended.note(format!(
+        self.push_note(crate::loss::CatiaLossCode::GeometryRuledSheetExtended, format!(
                 "For emitted sheet face at source offset {face}, {reading} ruled V window [{}, {}] from stored window [{}, {}]; largest extension {max_extension_mm:.9} mm.",
                 recovered[0], recovered[1], original[0], original[1],
-            )),
-        );
+            ));
     }
 
     /// Takes back the notes of [`Self::push_pcurve_circle_plane_mismatch`] for
@@ -363,10 +355,9 @@ impl LaneRefusals {
     }
 
     pub(crate) fn push_body_selection_unresolved(&mut self) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::TopologyBodySelectionUnresolved.note(
-                "The stored visible-body list did not resolve uniquely to body allocations; decoded rosters remain available as neutral subsets.",
-            ),
+        self.push_note(
+            crate::loss::CatiaLossCode::TopologyBodySelectionUnresolved,
+            "The stored visible-body list did not resolve uniquely to body allocations; decoded rosters remain available as neutral subsets.",
         );
     }
 
@@ -387,26 +378,27 @@ impl LaneRefusals {
         &mut self,
         error: &cadmpeg_ir::annotations::AnnotationIdentityCollision,
     ) {
-        self.notes
-            .push(crate::loss::CatiaLossCode::SourceAnnotationCollision.note(format!("{error}")));
+        self.push_note(
+            crate::loss::CatiaLossCode::SourceAnnotationCollision,
+            format!("{error}"),
+        );
     }
 
     pub(crate) fn push_zero_entity_candidates_bounded(&mut self, limit: usize) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::TopologyZeroEntityCandidatesBounded.note(format!(
+        self.push_note(
+            crate::loss::CatiaLossCode::TopologyZeroEntityCandidatesBounded,
+            format!(
                 "The zero-entity endpoint candidate search reached its bound of {limit} \
                  operations; the endpoint-pair or endpoint-locus candidates it cut short are not \
                  retained."
-            )),
+            ),
         );
     }
 
     pub(crate) fn push_owned_patch_sense_inferred(&mut self, count: usize) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::TopologyOwnedPatchSenseInferred.note(format!(
+        self.push_note(crate::loss::CatiaLossCode::TopologyOwnedPatchSenseInferred, format!(
                 "Inferred the face sense of {count} non-rolling-ball sheet faces from their roster member bits and carrier chart parity."
-            )),
-        );
+            ));
     }
 
     pub(crate) fn push_sampled_endpoint_station_inferred(
@@ -444,9 +436,9 @@ impl LaneRefusals {
         flags: [u8; 3],
         continuation: &[f64],
     ) {
-        self.notes.push(crate::loss::CatiaLossCode::GeometrySurfaceExtrapolationNotTransferred.note(format!(
+        self.push_note(crate::loss::CatiaLossCode::GeometrySurfaceExtrapolationNotTransferred, format!(
             "For surface record at offset {source}, extrapolation descriptors {descriptors:?}, flags {flags:?}, and continuation values {continuation:?} remain outside the neutral NURBS carrier."
-        )));
+        ));
     }
 
     pub(crate) fn push_surface_parameters_not_transferred(
@@ -464,21 +456,21 @@ impl LaneRefusals {
     }
 
     pub(crate) fn push_plane_bounds_not_transferred(&mut self, face: usize, bounds: [[f64; 2]; 2]) {
-        self.notes.push(crate::loss::CatiaLossCode::GeometryPlaneBoundsNotTransferred.note(format!(
+        self.push_note(crate::loss::CatiaLossCode::GeometryPlaneBoundsNotTransferred, format!(
             "The plane carrier for emitted native face {face} retains its origin and axes; native chart bounds {bounds:?} are omitted from the neutral plane support."
-        )));
+        ));
     }
 
     pub(crate) fn push_surface_weights_inferred(&mut self, source: usize) {
-        self.notes.push(crate::loss::CatiaLossCode::GeometrySurfaceWeightsInferred.note(format!(
+        self.push_note(crate::loss::CatiaLossCode::GeometrySurfaceWeightsInferred, format!(
             "For the rational A5 surface at offset {source}, interpreted extended row controls as reflected-column masks and command-05 leading repeats; these control meanings are inferred."
-        )));
+        ));
     }
 
     pub(crate) fn push_surface_weight_grid_inferred(&mut self, source: usize) {
-        self.notes.push(crate::loss::CatiaLossCode::GeometrySurfaceWeightGridInferred.note(format!(
+        self.push_note(crate::loss::CatiaLossCode::GeometrySurfaceWeightGridInferred, format!(
             "NURBS surface at offset {source} uses an unmarked weight grid or terminal suffix 01 00 01 00 07 01."
-        )));
+        ));
     }
 
     pub(crate) fn push_nurbs_interiors_inferred(
@@ -496,48 +488,43 @@ impl LaneRefusals {
             let interior = degree
                 .checked_sub(2)
                 .map_or_else(|| "unknown".to_owned(), |value| value.to_string());
-            self.notes.push(code.note(format!(
+            self.push_note(code, format!(
                 "NURBS surface at offset {source} expands a degree-{degree} multi-span axis with interior multiplicity {interior}."
-            )));
+            ));
         }
     }
 
     pub(crate) fn push_plane_pcurve_projected(&mut self, source: usize, gap: f64) {
-        self.notes.push(crate::loss::CatiaLossCode::GeometryPlanePcurveProjected.note(format!(
+        self.push_note(crate::loss::CatiaLossCode::GeometryPlanePcurveProjected, format!(
             "Projected the class-18 model curve at offset {source} onto its compatible plane. Positive rational weights bound the lift discrepancy by the largest control-point distance, {gap:.9} mm."
-        )));
+        ));
     }
 
     pub(crate) fn push_parameter_map_pcurve_accuracy(&mut self, source: usize, tolerance: f64) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::GeometryParameterMapAccuracyInferred.note(format!(
+        self.push_note(crate::loss::CatiaLossCode::GeometryParameterMapAccuracyInferred, format!(
                 "Interpreted class-25 fit tolerance {tolerance} as a model-space bound in mm for the stored plane pcurve at offset {source}; retained its class-20 geometry and the class-18 model curve."
-            )),
-        );
+            ));
     }
 
     pub(crate) fn push_surface_copy_assumed(&mut self, source: usize) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::GeometrySurfaceCopyAssumed.note(format!(
+        self.push_note(
+            crate::loss::CatiaLossCode::GeometrySurfaceCopyAssumed,
+            format!(
                 "Applied an affine class-3d copy transform to the base surface at offset {source}."
-            )),
+            ),
         );
     }
 
     pub(crate) fn push_surface_copy_unresolved(&mut self, source: usize) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::GeometrySurfaceCopyUnresolved.note(format!(
+        self.push_note(crate::loss::CatiaLossCode::GeometrySurfaceCopyUnresolved, format!(
                 "The class-3d surface copy at offset {source} is not transferred: its base is not a spline surface."
-            )),
-        );
+            ));
     }
 
     pub(crate) fn push_face_roster_unresolved(&mut self, source: usize) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::TopologyFaceRosterUnresolved.note(format!(
+        self.push_note(crate::loss::CatiaLossCode::TopologyFaceRosterUnresolved, format!(
                 "The face roster of the body record at offset {source} does not resolve. Its face senses and body membership are not transferred."
-            )),
-        );
+            ));
     }
 
     pub(crate) fn push_directrix_curve_fitted(
@@ -548,61 +535,49 @@ impl LaneRefusals {
         max_error_mm: f64,
         surface_kind: &'static str,
     ) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::GeometryDirectrixCurveFitted.note(format!(
+        self.push_note(crate::loss::CatiaLossCode::GeometryDirectrixCurveFitted, format!(
                 "Fitted the non-exact {role} on a {surface_kind} carrier at {locator_kind} {locator}; measured max distance {max_error_mm:.6} mm."
-            )),
-        );
+            ));
     }
 
     pub(crate) fn push_conic_branch_bounds_inferred(&mut self, source: usize, gap: f64) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::GeometryConicBranchBoundsInferred.note(format!(
+        self.push_note(crate::loss::CatiaLossCode::GeometryConicBranchBoundsInferred, format!(
                 "For conic support at offset {source}, used agreeing cylinder AABB-center azimuth witnesses and inferred the ellipse branch with smaller extrema discrepancy in each contradicting incident face box; largest stored-box excess {gap:.9} mm."
-            )),
-        );
+            ));
     }
 
     pub(crate) fn push_circle_branch_bounds_inferred(&mut self, source: usize, gap: f64) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::GeometryConicBranchBoundsInferred.note(format!(
+        self.push_note(crate::loss::CatiaLossCode::GeometryConicBranchBoundsInferred, format!(
                 "For conic edge support at offset {source}, selected the unambiguous branch whose extrema exceed incident face bounds beyond the standard roundoff allowance; raw stored-box excess {gap:.9} mm."
-            )),
-        );
+            ));
     }
 
     pub(crate) fn push_sphere_meridian_inferred(&mut self, source: usize) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::GeometryConicBranchBoundsInferred.note(format!(
+        self.push_note(crate::loss::CatiaLossCode::GeometryConicBranchBoundsInferred, format!(
                 "For the great circle at offset {source} between two faces of one sphere, used the plane that the boxes of both faces give."
-            )),
-        );
+            ));
     }
 
     pub(crate) fn push_conic_branch_unresolved(&mut self, edges: u64) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::GeometryConicBranchUnresolved
-                .note(format!(
-                    "{edges} standard circular or elliptic edge(s) keep the full carrier without an interval: no stored witness selects one of the two arcs between the endpoints."
-                ))
-                .with_count(edges),
+        self.push_counted(
+            crate::loss::CatiaLossCode::GeometryConicBranchUnresolved,
+            edges,
+            format!(
+                "{edges} standard circular or elliptic edge(s) keep the full carrier without an interval: no stored witness selects one of the two arcs between the endpoints."
+            ),
         );
     }
 
     pub(crate) fn push_antipodal_semicircle_inferred(&mut self, source: usize) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::GeometryAntipodalSemicircleInferred.note(format!(
+        self.push_note(crate::loss::CatiaLossCode::GeometryAntipodalSemicircleInferred, format!(
                 "For antipodal circular edge support at offset {source}, adjacent-face bounds did not distinguish the two semicircles; assigned the positive semicircle from loop ordering."
-            )),
-        );
+            ));
     }
 
     pub(crate) fn push_plane_normal_inferred(&mut self, target: u32, pos: usize) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::GeometryPlaneNormalInferred.note(format!(
+        self.push_note(crate::loss::CatiaLossCode::GeometryPlaneNormalInferred, format!(
                 "For standard plane surface {target:#x} at offset {pos}, inferred the axis-aligned normal sign from zero-thickness face bounds relative to the part AABB center."
-            )),
-        );
+            ));
     }
 
     pub(crate) fn push_allocation_reference_reading(
@@ -624,35 +599,27 @@ impl LaneRefusals {
         let selected = target(end.or(start));
         let start = target(start);
         let end = target(end);
-        self.notes.push(
-            crate::loss::CatiaLossCode::SourceAllocationReferenceReadingInferred.note(format!(
+        self.push_note(crate::loss::CatiaLossCode::SourceAllocationReferenceReadingInferred, format!(
                 "Logical source {source}, allocation record at byte {record}: selected {reading} target {selected} for reference {value}; slot-start target {start}, allocation-end target {end}."
-            )),
-        );
+            ));
     }
 
     pub(crate) fn push_unresolved_5f_carrier(&mut self, tag: u64) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::GeometryUnresolvedCarriers.note(format!(
+        self.push_note(crate::loss::CatiaLossCode::GeometryUnresolvedCarriers, format!(
                 "Left standard face carrier {tag:#x} unknown because its class-0x5f face node does not name one surface."
-            )),
-        );
+            ));
     }
 
     pub(crate) fn push_repeated_owner_slot_inferred(&mut self, rows: usize) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::TopologyRepeatedOwnerSlotInferred.note(format!(
+        self.push_note(crate::loss::CatiaLossCode::TopologyRepeatedOwnerSlotInferred, format!(
                 "Selected the second owner face of {rows} standard edge row(s) that repeat one face without one opposite run through the points of the row."
-            )),
-        );
+            ));
     }
 
     pub(crate) fn push_coincident_vertex_fan_inferred(&mut self, vertices: usize) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::TopologyCoincidentVertexFanInferred.note(format!(
+        self.push_note(crate::loss::CatiaLossCode::TopologyCoincidentVertexFanInferred, format!(
                 "Told {vertices} standard vertex row(s) that share a stored coordinate apart by the faces around each vertex."
-            )),
-        );
+            ));
     }
 
     pub(crate) fn push_table_vertex_tolerance_relaxed(
@@ -660,27 +627,21 @@ impl LaneRefusals {
         vertices: usize,
         tolerance_mm: f64,
     ) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::TopologyTableVertexToleranceRelaxed.note(format!(
+        self.push_note(crate::loss::CatiaLossCode::TopologyTableVertexToleranceRelaxed, format!(
                 "Selected {vertices} standard vertex coordinate(s) from visualization-point entries within the widened {tolerance_mm} mm tolerance."
-            )),
-        );
+            ));
     }
 
     pub(crate) fn push_stored_boundary_open(&mut self, faces: usize) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::TopologyStoredBoundaryOpen.note(format!(
+        self.push_note(crate::loss::CatiaLossCode::TopologyStoredBoundaryOpen, format!(
                 "Transferred {faces} standard face(s) without a loop, because their edge rows and their display boundary do not close."
-            )),
-        );
+            ));
     }
 
     pub(crate) fn push_boundary_run_row_inferred(&mut self, runs: usize) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::TopologyBoundaryRunRowInferred.note(format!(
+        self.push_note(crate::loss::CatiaLossCode::TopologyBoundaryRunRowInferred, format!(
                 "Gave {runs} display boundary run(s) the only standard edge row between their ends, although the points between the ends differ."
-            )),
-        );
+            ));
     }
 
     pub(crate) fn push_nested_spine_withheld(
@@ -689,43 +650,33 @@ impl LaneRefusals {
         faces: usize,
         cause: &str,
     ) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::TopologyE5NestedSpineWithheld.note(format!(
+        self.push_note(crate::loss::CatiaLossCode::TopologyE5NestedSpineWithheld, format!(
                 "The E5 result is incomplete and has {e5_faces} face(s). The nested FBB population decodes {faces} face(s) that are withheld, because {cause}."
-            )),
-        );
+            ));
     }
 
     pub(crate) fn push_empty_trim_packet_assumed(&mut self, faces: usize) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::TopologyEmptyTrimPacketAssumed.note(format!(
+        self.push_note(crate::loss::CatiaLossCode::TopologyEmptyTrimPacketAssumed, format!(
                 "Read {faces} trim packet(s) without handles as standard faces without display triangles."
-            )),
-        );
+            ));
     }
 
     pub(crate) fn push_boundary_direction_assumed(&mut self, boundaries: usize) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::TopologyBoundaryDirectionAssumed.note(format!(
+        self.push_note(crate::loss::CatiaLossCode::TopologyBoundaryDirectionAssumed, format!(
                 "{boundaries} standard face boundary(ies) close in both directions and no stored use directs them; each runs with its first edge row."
-            )),
-        );
+            ));
     }
 
     pub(crate) fn push_axial_line_sign_assumed(&mut self, source_offset: usize) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::TopologyBoundaryDirectionAssumed.note(format!(
+        self.push_note(crate::loss::CatiaLossCode::TopologyBoundaryDirectionAssumed, format!(
                 "The axial parameter line at byte {source_offset} omits its direction sign and carrier bounds admit both readings; the positive direction was assumed."
-            )),
-        );
+            ));
     }
 
     pub(crate) fn push_surface_wrapper_assumed(&mut self, source_offset: usize, class: u8) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::GeometrySurfaceWrapperAssumed.note(format!(
+        self.push_note(crate::loss::CatiaLossCode::GeometrySurfaceWrapperAssumed, format!(
                 "The class-{class:02x} surface wrapper at byte {source_offset} does not match a documented grammar; its first reference was followed."
-            )),
-        );
+            ));
     }
 
     pub(crate) fn push_planar_circle_vertex_refined(
@@ -733,27 +684,21 @@ impl LaneRefusals {
         vertices: usize,
         max_displacement_mm: f64,
     ) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::GeometryPlanarCircleVertexRefined.note(format!(
+        self.push_note(crate::loss::CatiaLossCode::GeometryPlanarCircleVertexRefined, format!(
                 "Snapped {vertices} planar circle-circle intersection vertex/vertices from stored `05 08 01` positions; maximum displacement {max_displacement_mm:.9} mm."
-            )),
-        );
+            ));
     }
 
     pub(crate) fn push_revolution_winding_pcurves_dropped(&mut self, uses: usize) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::GeometryRevolutionWindingPcurvesDropped.note(format!(
+        self.push_note(crate::loss::CatiaLossCode::GeometryRevolutionWindingPcurvesDropped, format!(
                 "Discarded {uses} non-planar coedge pcurve use(s) after revolution wire winding flipped their edge arc intervals."
-            )),
-        );
+            ));
     }
 
     pub(crate) fn push_closed_shell_solid_inferred(&mut self, solids: usize) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::TopologyClosedShellSolidInferred.note(format!(
+        self.push_note(crate::loss::CatiaLossCode::TopologyClosedShellSolidInferred, format!(
                 "Promoted {solids} closed manifold owned-patch shell(s) to solid body kind without an explicit native body-kind enum."
-            )),
-        );
+            ));
     }
 
     pub(crate) fn push_sheet_boundary_recovery(
@@ -770,13 +715,13 @@ impl LaneRefusals {
             crate::loss::CatiaLossCode::GeometryParameterMapAccuracyInferred => "Interpreted the parameter-map fit tolerance as a model-space bound in mm for corroborated planar shared-edge lifts, added the model gap, and retained the inferred bound as edge accuracy",
             _ => return,
         };
-        self.notes.push(code.note(format!("{choice} on {faces} emitted sheet faces; largest sampled discrepancy {max_gap_mm:.9} mm.")));
+        self.push_note(code, format!("{choice} on {faces} emitted sheet faces; largest sampled discrepancy {max_gap_mm:.9} mm."));
     }
 
     pub(crate) fn push_rolling_ball_rails_adjusted(&mut self, faces: usize, max_shift_mm: f64) {
-        self.notes.push(crate::loss::CatiaLossCode::GeometryRollingBallRailsAdjusted.note(format!(
+        self.push_note(crate::loss::CatiaLossCode::GeometryRollingBallRailsAdjusted, format!(
             "Fitted {faces} rolling-ball sheet faces after moving rail points onto the construction radius. The largest rail-point movement was {max_shift_mm} mm."
-        )));
+        ));
     }
 
     /// Push `note` unless the notes hold an equal one.
@@ -826,23 +771,22 @@ impl LaneRefusals {
         limit: usize,
         unit: &str,
     ) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::TopologySheetPatchSearchBounded.note(format!(
+        self.push_note(crate::loss::CatiaLossCode::TopologySheetPatchSearchBounded, format!(
                 "The {search} reached its work bound of {limit} {unit}. Later candidates were skipped."
-            )),
-        );
+            ));
     }
 
     pub(crate) fn push_object_head_form_assumed(&mut self, assumed_heads: usize) {
         if assumed_heads == 0 {
             return;
         }
-        self.notes.push(
-            crate::loss::CatiaLossCode::HistoryObjectHeadFormAssumed.note(format!(
+        self.push_note(
+            crate::loss::CatiaLossCode::HistoryObjectHeadFormAssumed,
+            format!(
                 "{assumed_heads} object head(s) have two readings, and no other head of the \
                  document settles the form; they are read as the form of most other heads, or \
                  else as marked heads.",
-            )),
+            ),
         );
     }
 
@@ -850,12 +794,13 @@ impl LaneRefusals {
         if unread == 0 {
             return;
         }
-        self.notes.push(
-            crate::loss::CatiaLossCode::HistoryEntityTablesUnread.note(format!(
+        self.push_note(
+            crate::loss::CatiaLossCode::HistoryEntityTablesUnread,
+            format!(
                 "{unread} entity table(s) before an object graph have no single reading of their \
                  entity identities; the graph keeps its object records without the entities, \
                  and the features that the entities define are absent.",
-            )),
+            ),
         );
     }
 
@@ -863,59 +808,63 @@ impl LaneRefusals {
     pub(crate) fn push_b5_cone_offset(&mut self, surface_object_id: u32) {
         let object = cadmpeg_core::decode::index_from_u32(surface_object_id);
         if self.charged.insert(("b5-cone-offset", object)) {
-            self.notes.push(
-                crate::loss::CatiaLossCode::GeometryB5ConeOffsetNotTransferred.note(format!(
+            self.push_note(
+                crate::loss::CatiaLossCode::GeometryB5ConeOffsetNotTransferred,
+                format!(
                     "B5 surface #{surface_object_id} is a cone that a class-30 record offsets from \
                      another surface. The cone is transferred without its offset construction."
-                )),
+                ),
             );
         }
     }
 
     pub(crate) fn push_planar_boundary_bounded(&mut self, first_loop: &str, points: usize) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::TopologyPlanarBoundaryBounded.note(format!(
+        self.push_note(
+            crate::loss::CatiaLossCode::TopologyPlanarBoundaryBounded,
+            format!(
                 "The planar face with loop {first_loop} states {points} boundary points, past \
                  the bound of {} points for classifying loops by containment; its outer and \
                  inner loops stay unclassified.",
                 crate::boundary_roles::MAX_PLANAR_BOUNDARY_POINTS
-            )),
+            ),
         );
     }
 
     pub(crate) fn push_b5_graph_ambiguous(&mut self, graphs: usize) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::TopologyB5GraphAmbiguous.note(format!(
+        self.push_note(
+            crate::loss::CatiaLossCode::TopologyB5GraphAmbiguous,
+            format!(
                 "One object stream holds {graphs} B5 topology graphs and does not state which one \
                  is the part. None of them is selected."
-            )),
+            ),
         );
     }
 
     pub(crate) fn push_b5_implicit_pcurves_ambiguous(&mut self, count: usize) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::TopologyB5GraphAmbiguous.note_count(
-                count,
-                format!(
-                    "{count} implicit B5 pcurve(s) bind to more than one surface and were dropped."
-                ),
+        self.push_counted(
+            crate::loss::CatiaLossCode::TopologyB5GraphAmbiguous,
+            cadmpeg_core::decode::u64_from_index(count),
+            format!(
+                "{count} implicit B5 pcurve(s) bind to more than one surface and were dropped."
             ),
         );
     }
 
     pub(crate) fn push_surface_resolution_bounded(&mut self, passes: usize) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::TopologyObjectStreamWorkSliceExhausted.note(format!(
+        self.push_note(
+            crate::loss::CatiaLossCode::TopologyObjectStreamWorkSliceExhausted,
+            format!(
                 "The surfaces of one object stream name each other in a chain that the bound \
                  of {passes} passes over its records does not resolve; the surfaces after the \
                  bound stay unresolved."
-            )),
+            ),
         );
     }
 
     pub(crate) fn push_standard_search_bounded(&mut self, detail: impl std::fmt::Display) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::TopologyStandardSearchBounded.note(detail.to_string()),
+        self.push_note(
+            crate::loss::CatiaLossCode::TopologyStandardSearchBounded,
+            detail.to_string(),
         );
     }
 
@@ -928,11 +877,10 @@ impl LaneRefusals {
     }
 
     pub(crate) fn push_solver(&mut self, record: impl std::fmt::Display, detail: &str) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::GeometryAnalyticPayloadInvalid.note(format!(
-                "A CATIA carrier record states lanes the reader cannot lower: {record} {detail}"
-            )),
-        );
+        let note = crate::loss::CatiaLossCode::GeometryAnalyticPayloadInvalid.note(format!(
+            "A CATIA carrier record states lanes the reader cannot lower: {record} {detail}"
+        ));
+        self.push_once(note);
     }
 
     pub(crate) fn push_offset_supports_unbound(&mut self, source_offsets: &[usize]) {
@@ -959,30 +907,33 @@ impl LaneRefusals {
     }
 
     pub(crate) fn push_offset_result_class_disagrees(&mut self, source_offset: usize) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::GeometryOffsetResultClassDisagrees.note(format!(
+        self.push_note(
+            crate::loss::CatiaLossCode::GeometryOffsetResultClassDisagrees,
+            format!(
                 "The offset surface record at byte {source_offset} names a result record of \
                  another class than it states. The surface is the offset of its support."
-            )),
+            ),
         );
     }
 
     pub(crate) fn push_free_curve_limits(&mut self, source_offset: usize) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::GeometryParameterRangeInvalid.note(format!(
+        self.push_note(
+            crate::loss::CatiaLossCode::GeometryParameterRangeInvalid,
+            format!(
                 "The limits of the spline record at source offset {source_offset} do not \
                  select an increasing range of its knots. Its curve has no wire edge."
-            )),
+            ),
         );
     }
 
     fn push_range(&mut self, record: impl std::fmt::Display, range: [f64; 2]) {
-        self.notes.push(
-            crate::loss::CatiaLossCode::GeometryParameterRangeInvalid.note(format!(
+        self.push_note(
+            crate::loss::CatiaLossCode::GeometryParameterRangeInvalid,
+            format!(
                 "A CATIA record states a parameter range the reader refuses: \
              {record} states [{}, {}]",
                 range[0], range[1]
-            )),
+            ),
         );
     }
 }
@@ -1538,6 +1489,48 @@ pub(crate) fn canonical_periodic_range(range: [f64; 2]) -> Option<[f64; 2]> {
         IncreasingParameterInterval::TURN,
         EPS_PERIODIC_SWEEP,
     )
+}
+
+/// Checks whether `knots` rise strictly and are finite, and `multiplicities`
+/// have length matching `knots`, multiplicity 6 at both ends, and every
+/// interior multiplicity in `interior`. A single-site jet is admitted only when
+/// `allow_single` is true.
+pub(crate) fn is_quintic_jet(
+    knots: impl IntoIterator<Item = f64>,
+    multiplicities: &[u32],
+    allow_single: bool,
+    interior: &[u32],
+) -> bool {
+    let min_sites = if allow_single { 1 } else { 2 };
+    let count = multiplicities.len();
+    if count < min_sites {
+        return false;
+    }
+    let mut previous: Option<f64> = None;
+    let mut seen = 0_usize;
+    for (index, knot) in knots.into_iter().enumerate() {
+        if !knot.is_finite() || previous.is_some_and(|prev| knot <= prev) {
+            return false;
+        }
+        let Some(&multiplicity) = multiplicities.get(index) else {
+            return false;
+        };
+        let is_end = index == 0 || index.checked_add(1) == Some(count);
+        let ok = if is_end {
+            multiplicity == 6
+        } else {
+            interior.contains(&multiplicity)
+        };
+        if !ok {
+            return false;
+        }
+        previous = Some(knot);
+        let Some(next) = seen.checked_add(1) else {
+            return false;
+        };
+        seen = next;
+    }
+    seen == count
 }
 
 /// Convert degree-5 position/first/second-derivative knot jets into an exact

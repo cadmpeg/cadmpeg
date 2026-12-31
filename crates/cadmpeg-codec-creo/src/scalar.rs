@@ -403,20 +403,7 @@ pub(crate) fn decode_in_lane(
             // endian-exception: reconstructed-scalar
             Some((f64::from_be_bytes(raw), end))
         }
-        0x76 | 0xb3 => {
-            let start = offset.checked_add(1)?;
-            let end = offset.checked_add(7)?;
-            let tail = data.get(start..end)?;
-            let mut raw = [0; 8];
-            raw[..2].copy_from_slice(if data[offset] == 0x76 {
-                &[0x3f, 0xeb]
-            } else {
-                &[0xbf, 0xe0]
-            });
-            raw[2..].copy_from_slice(tail);
-            // endian-exception: reconstructed-scalar
-            Some((f64::from_be_bytes(raw), end))
-        }
+        head @ (0x76 | 0xb3) => ieee7_dict(data, offset, dict_head(head)?),
         0xe8 if offset.checked_add(1).and_then(|next| data.get(next)) == Some(&0) => {
             Some((1.0, offset.checked_add(2)?))
         }
@@ -493,13 +480,8 @@ pub(crate) fn decode_in_surface_row_lane(
             offset.checked_add(7)?,
         ));
     }
-    if let Some(high) = match data.get(offset) {
-        Some(0x73) => Some(0x3fe8),
-        Some(0xa7) => Some(0xbfd3),
-        Some(0xbb) => Some(0xbfe8),
-        _ => None,
-    } {
-        return ieee7_dict(data, offset, high);
+    if let Some(&head @ (0x73 | 0xa7 | 0xbb)) = data.get(offset) {
+        return ieee7_dict(data, offset, dict_head(head)?);
     }
     if let Some(high) = match data.get(offset) {
         Some(0xd1) => Some(0x3fff),
@@ -591,6 +573,26 @@ pub(crate) fn positive_dict_head(prefix: u8) -> Option<u16> {
     }
 }
 
+pub(crate) fn decode_positive_dict_head_or_continuation(
+    body: &[u8],
+    offset: usize,
+) -> Option<(f64, usize)> {
+    let prefix = *body.get(offset)?;
+    if let Some(head) = positive_dict_head(prefix) {
+        return ieee7_dict(body, offset, head);
+    }
+    // wrapping-exception: DICT prefix remapping reconstructs the low IEEE byte modulo 256
+    let byte_1 = prefix.wrapping_sub(0x8b);
+    ieee7_with_prefix(
+        body,
+        offset,
+        if byte_1 >= 0x80 { 0x3f } else { 0x40 },
+        byte_1,
+    )
+}
+
+pub(crate) const DICT_A4_HEAD: u16 = 0xbfc0;
+
 pub(crate) fn dict_head(prefix: u8) -> Option<u16> {
     if let Some(head) = positive_dict_head(prefix) {
         return Some(head);
@@ -650,7 +652,7 @@ pub(crate) fn decode_two_chart_first_coordinate(
     cache: &ScalarCache,
 ) -> Option<(f64, usize)> {
     if data.get(offset) == Some(&0x32) {
-        return ieee8(data, offset, 0xbc);
+        return grouped_lattice_literal(data, offset);
     }
     decode_tabulated_cylinder_first_coordinate(data, offset, cache)
 }
@@ -662,13 +664,9 @@ pub(crate) fn decode_two_chart_second_coordinate(
     data: &[u8],
     offset: usize,
 ) -> Option<(f64, usize)> {
-    let head = match *data.get(offset)? {
-        0x4f => 0x3fc1,
-        0x50 => 0x3fc2,
-        0x57 => 0x3fca,
-        _ => return None,
-    };
-    ieee7_dict(data, offset, head)
+    let head = *data.get(offset)?;
+    matches!(head, 0x4f | 0x50 | 0x57).then_some(())?;
+    ieee7_dict(data, offset, dict_head(head)?)
 }
 
 fn decode_second_coordinate_lane(
@@ -878,10 +876,8 @@ pub(crate) fn decode_saved_conic_local_system_prefix(
         *value = decoded;
         cursor = next;
     }
-    let end = cursor.checked_add(3)?;
-    (body.get(cursor..end) == Some(&[0x18, 0xe5, 0x0f])).then_some(())?;
+    (cadmpeg_core::bytes::take_at(body, &mut cursor, 3)? == [0x18, 0xe5, 0x0f]).then_some(())?;
     values[5..9].copy_from_slice(&[0.0, 0.0, 0.0, 1.0]);
-    cursor = end;
     for value in values.iter_mut().skip(9) {
         let (decoded, next) = decode_tabulated_cylinder_first_frame_coordinate(body, cursor, cache)
             .or_else(|| decode_in_row_lane(body, cursor, cache))?;
@@ -1034,8 +1030,18 @@ impl CompactFrameAxes {
     }
 }
 
+const X_POSITIVE_Y_PLANE_IMAGE: [u8; 8] = [0x18, 0x0f, 0x18, 0xe5, 0x0f, 0xe4, 0x18, 0xe4];
+
+fn support_compact_xz_signs(body: &[u8]) -> Option<(f64, f64)> {
+    let &[0x18, 0xe4, axis, 0x18, 0x0f, 0x18, reference, 0x18, 0xe4] = body.get(..9)? else {
+        return None;
+    };
+    let axis_sign = signed_unit_token(axis)?;
+    let reference_sign = signed_unit_token(reference)?;
+    (axis_sign == -reference_sign).then_some((axis_sign, reference_sign))
+}
+
 fn decode_inline_compact_image(body: &[u8]) -> Option<(CompactFrameAxes, f64, f64, usize)> {
-    const X_POSITIVE_Y_IMAGE: &[u8] = &[0x18, 0x0f, 0x18, 0xe5, 0x0f, 0xe4, 0x18, 0xe4];
     if body.len() >= 7 {
         if body[1] == 0x18 && body[2] == 0xe5 && body[4] == 0x18 && body[5] == 0xe5 {
             let reference_sign = signed_unit_token(body[0])?;
@@ -1071,21 +1077,14 @@ fn decode_inline_compact_image(body: &[u8]) -> Option<(CompactFrameAxes, f64, f6
             ));
         }
     }
-    if let [0x18, 0xe4, axis, 0x18, 0x0f, 0x18, reference, 0x18, 0xe4, ..] = body {
-        let axis_sign = signed_unit_token(*axis)?;
-        let reference_sign = signed_unit_token(*reference)?;
-        return (axis_sign == -reference_sign).then_some((
-            CompactFrameAxes::XZ,
-            reference_sign,
-            axis_sign,
-            9,
-        ));
+    if let Some((axis_sign, reference_sign)) = support_compact_xz_signs(body) {
+        return Some((CompactFrameAxes::XZ, reference_sign, axis_sign, 9));
     }
-    body.starts_with(X_POSITIVE_Y_IMAGE).then_some((
+    body.starts_with(&X_POSITIVE_Y_PLANE_IMAGE).then_some((
         CompactFrameAxes::XY,
         1.0,
         1.0,
-        X_POSITIVE_Y_IMAGE.len(),
+        X_POSITIVE_Y_PLANE_IMAGE.len(),
     ))
 }
 
@@ -1500,11 +1499,7 @@ fn decode_support_frame_productions(
         }
         return Ok(None);
     }
-    let mut variants = variants.into_iter();
-    Ok(match (variants.next(), variants.next()) {
-        (Some(variant), None) => Some(variant),
-        _ => None,
-    })
+    Ok(cadmpeg_core::decode::exactly_one(variants.into_iter()))
 }
 
 // resource-cap: MAX_PLANE_SUPPORT_LANE_VARIANTS = 4
@@ -1854,10 +1849,8 @@ fn decode_positional_torus_local_system_slots(
             (1.0, next_cursor)
         } else if token == 0x10 {
             (-1.0, next_cursor)
-        } else if token == 0x19 {
-            ieee8(body, cursor, 0x3c)?
-        } else if token == 0x32 {
-            ieee8(body, cursor, 0xbc)?
+        } else if matches!(token, 0x19 | 0x32) {
+            grouped_lattice_literal(body, cursor)?
         } else if token == 0x41 {
             ieee8(body, cursor, 0xbf)?
         } else if let Some(head) = positive_dict_head(token) {
@@ -2179,7 +2172,7 @@ fn plane_rotation_direction(
 ) -> Option<(f64, usize)> {
     match *body.get(offset)? {
         0x41 | 0x45 | 0x71 | 0xb9 => decode_plane_support_coordinate(body, offset, slot, cache),
-        0xa4 => ieee7_dict(body, offset, 0xbfc0),
+        0xa4 => ieee7_dict(body, offset, DICT_A4_HEAD),
         head => {
             let dict = dict_head(head)?;
             ieee7_dict(body, offset, dict)
@@ -2331,12 +2324,7 @@ fn decode_support_compact_plane_support(
     cache: &ScalarCache,
 ) -> Option<([f64; 12], usize)> {
     let (prefix_len, lane, matrix) =
-        if let Some(&[0x18, 0xe4, a, 0x18, 0x0f, 0x18, c, 0x18, 0xe4]) = body.get(..9) {
-            let parameter_sign = match (a, c) {
-                (0x0f, 0x10) => -1.0,
-                (0x10, 0x0f) => 1.0,
-                _ => return None,
-            };
+        if let Some((_, parameter_sign)) = support_compact_xz_signs(body) {
             (
                 9,
                 PlaneOriginLane::Compact(0.0),
@@ -2355,9 +2343,9 @@ fn decode_support_compact_plane_support(
                 PlaneOriginLane::Compact(0.0),
                 [0.0, first_y, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, second_z],
             )
-        } else if body.starts_with(&[0x18, 0x0f, 0x18, 0xe5, 0x0f, 0xe4, 0x18, 0xe4]) {
+        } else if body.starts_with(&X_POSITIVE_Y_PLANE_IMAGE) {
             (
-                8,
+                X_POSITIVE_Y_PLANE_IMAGE.len(),
                 PlaneOriginLane::Support,
                 [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0],
             )
@@ -2657,12 +2645,10 @@ fn rotation_pcurve_literal(body: &[u8], cursor: usize) -> Option<(f64, usize)> {
     Some((value, view.read_len()))
 }
 
-fn grouped_lattice_literal(data: &[u8], offset: usize) -> Option<(f64, usize)> {
+pub(crate) fn grouped_lattice_literal(data: &[u8], offset: usize) -> Option<(f64, usize)> {
     let mut view = View::over_retained(data).child(offset, data.len())?;
     let head = view.u8()?;
-    let mut raw = [0_u8; 8];
-    decode_grouped_ieee(head, &mut view, &mut raw)?;
-    let value = be_f64(raw);
+    let value = decode_grouped_ieee_f64(head, &mut view)?;
     value
         .is_finite()
         .then_some((value, offset.checked_add(view.read_len())?))
@@ -2699,10 +2685,9 @@ pub(crate) fn decode_cylinder_rotation_prefix(
 
 fn surface_row_tiny_literal(data: &[u8], offset: usize) -> Option<(f64, usize)> {
     match *data.get(offset)? {
-        0x1a | 0x1b | 0x1f | 0x20 | 0x33 | 0x34 | 0x38 | 0x39 => {
+        0x1a | 0x1b | 0x1f | 0x20 | 0x33 | 0x34 | 0x36 | 0x38 | 0x39 => {
             grouped_lattice_literal(data, offset)
         }
-        0x36 => ieee7(data, offset, 0xbc),
         0x37 => ieee8(data, offset, 0x3c),
         0x00 => {
             let mut view = View::over_retained(data);
@@ -2808,7 +2793,7 @@ pub(crate) fn decode_stateful_scalar_run(
         return value.is_finite().then_some((value, 1, end));
     }
     if matches!(kind, StatefulScalarKind::Pcurve) && token == 0xa4 {
-        let (value, end) = ieee7_dict(body, cursor, 0xbfc0)?;
+        let (value, end) = ieee7_dict(body, cursor, DICT_A4_HEAD)?;
         return value.is_finite().then_some((value, 1, end));
     }
     if matches!(kind, StatefulScalarKind::Pcurve) {
@@ -2950,9 +2935,7 @@ pub(crate) fn decode_stateful_scalar_run(
 pub(crate) fn pcurve_chart_coordinate(body: &[u8], cursor: usize) -> Option<(f64, usize)> {
     match *body.get(cursor)? {
         0x41 => ieee8(body, cursor, 0xbf),
-        0x58 => ieee7_dict(body, cursor, 0x3fcc),
-        0x59 => ieee7_dict(body, cursor, 0x3fcd),
-        0x5a => ieee7_dict(body, cursor, 0x3fcf),
+        head @ 0x58..=0x5a => ieee7_dict(body, cursor, dict_head(head)?),
         _ => None,
     }
 }
@@ -3089,7 +3072,7 @@ pub(crate) fn decode(data: &[u8], offset: usize) -> Option<(f64, usize)> {
         0x71 => ieee8(data, offset, 0x3f),
         0x2d => ieee8(data, offset, 0xc0),
         0x6a => ieee7(data, offset, 0x40),
-        0x5e => ieee7_with_prefix(data, offset, 0x3f, 0xd3),
+        0x5e => ieee7_dict(data, offset, positive_dict_head(0x5e)?),
         0xa3 => ieee7(data, offset, 0xc0),
         0xb9 | 0xd1 | 0xd3 | 0xde | 0xdf | 0xaf | 0xb0 | 0xb1 | 0xbf => ieee7(data, offset, 0xbf),
         0x41 | 0x4b | 0x66 | 0x67 | 0x68 | 0x77 | 0x82..=0x8f => ieee7(data, offset, 0x3f),
@@ -3107,8 +3090,7 @@ fn ieee_prefixed<const TAIL: usize>(
     let tail = data.get(start..end)?;
     let mut raw = [0; 8];
     raw[..prefix.len()].copy_from_slice(prefix);
-    let prefix_end = prefix.len().checked_add(TAIL)?;
-    raw.get_mut(prefix.len()..prefix_end)?.copy_from_slice(tail);
+    cadmpeg_core::bytes::overwrite(&mut raw, prefix.len(), tail).ok()?;
     Some((be_f64(raw), end))
 }
 
@@ -3198,7 +3180,7 @@ pub(crate) fn frame_scalar(head: u8, view: &mut View<'_>) -> Option<f64> {
         0x18 => {}
         0x19..=0x4a => decode_grouped_ieee(head, view, &mut raw)?,
         0xa4 => {
-            raw[..2].copy_from_slice(&0xbfc0_u16.to_be_bytes());
+            raw[..2].copy_from_slice(&DICT_A4_HEAD.to_be_bytes());
             raw[2..].copy_from_slice(view.take(6)?);
         }
         0x4b..=0xdf => {
@@ -3240,6 +3222,20 @@ pub(crate) fn grouped_ieee_variant(head: u8) -> Option<(u8, u8)> {
     ))
 }
 
+pub(crate) fn grouped_ieee_width(head: u8) -> Option<usize> {
+    Some(match grouped_ieee_variant(head)?.1 {
+        0 => 8,
+        1 | 2 => 3,
+        3 => 4,
+        _ => 7,
+    })
+}
+
+/// Whether `head` is variant 3 of the `19..4a` grouped lattice, which states no value.
+pub(crate) fn grouped_ieee_is_unvalued(head: u8) -> bool {
+    matches!(grouped_ieee_variant(head), Some((_, 3)))
+}
+
 pub(crate) fn decode_grouped_ieee(head: u8, view: &mut View<'_>, raw: &mut [u8; 8]) -> Option<()> {
     let (lead, variant) = grouped_ieee_variant(head)?;
     raw[0] = lead;
@@ -3256,6 +3252,12 @@ pub(crate) fn decode_grouped_ieee(head: u8, view: &mut View<'_>, raw: &mut [u8; 
         _ => return None,
     }
     Some(())
+}
+
+pub(crate) fn decode_grouped_ieee_f64(head: u8, view: &mut View<'_>) -> Option<f64> {
+    let mut raw = [0_u8; 8];
+    decode_grouped_ieee(head, view, &mut raw)?;
+    Some(be_f64(raw))
 }
 
 /// Decode `N` consecutive named-prototype scalar slots using the §9.1

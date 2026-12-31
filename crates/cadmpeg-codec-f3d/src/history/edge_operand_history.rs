@@ -26,6 +26,7 @@ use super::treatment_candidates::{
 use super::treatment_index::TreatmentCache;
 use crate::design::decode::own_reference::precedes_closing_table;
 use crate::design::edge_resolve::shared_edge::primary_side_shared_edge;
+use crate::design::scope_histories::HistoryDraft;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::same_axis_line;
@@ -34,14 +35,14 @@ use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology, 
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::topology::historical_context::DesignEdgeRecipeReferenceContext;
 use cadmpeg_ir::scalar::UnitVector3;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 pub(crate) fn bind_edge_operand_history_candidates(
     operands: &mut [cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand],
     scopes: &[cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
     recipes: &[cadmpeg_f3d_native::records::recipes::ConstructionRecipe],
     histories: &[AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
 ) -> Result<
     Vec<cadmpeg_f3d_native::records::topology::historical_context::AsmFaceBoundary>,
     cadmpeg_core::CodecError,
@@ -85,7 +86,7 @@ pub(super) fn prepare_edge_operand_history<'s, 'o>(
     scopes: &'s [cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
     recipes: &'s [cadmpeg_f3d_native::records::recipes::ConstructionRecipe],
     histories: &[AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
 ) -> Result<Option<PreparedEdgeOperandHistory<'s, 'o>>, cadmpeg_core::CodecError>
 where
     's: 'o,
@@ -143,7 +144,7 @@ where
         let is_loft = crate::design::design_feature_family(&scope.kind())
             == Some(crate::design::DesignFeatureFamily::Loft);
         let bound = scope_histories
-            .get(&scope.id)
+            .of(&scope.id)
             .and_then(|name| lookup.named(name));
         let Some(state_id) = scope.history_state_id() else {
             if is_loft {
@@ -364,7 +365,7 @@ impl EdgeOperandPlan<'_> {
         operands: &mut [cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand],
         scopes: &[cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
         histories: &[AsmHistory],
-        scope_histories: &HashMap<String, String>,
+        scope_histories: &HistoryDraft,
     ) -> Result<
         (
             Vec<cadmpeg_f3d_native::records::topology::historical_context::AsmFaceBoundary>,
@@ -419,7 +420,7 @@ pub(crate) fn bind_edge_operand_history_candidates_with_notes(
     scopes: &[cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
     recipes: &[cadmpeg_f3d_native::records::recipes::ConstructionRecipe],
     histories: &[AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
 ) -> Result<
     (
         Vec<cadmpeg_f3d_native::records::topology::historical_context::AsmFaceBoundary>,
@@ -2087,7 +2088,7 @@ fn bind_cross_history_pattern_direction_edges(
         Option<&cadmpeg_f3d_native::records::feature::scope::DesignParameterScope>,
     >,
     histories: &[AsmHistory],
-    scope_histories: &HashMap<String, String>,
+    scope_histories: &HistoryDraft,
 ) -> Result<(), cadmpeg_core::CodecError> {
     use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
     let eligible: Vec<usize> = operands
@@ -2143,7 +2144,7 @@ fn bind_cross_history_pattern_direction_edges(
         else {
             continue;
         };
-        let own_history = scope_histories.get(&scope.id).map(String::as_str);
+        let own_history = scope_histories.of(&scope.id);
         let mut matches = terminals.iter().filter(|(history, _, _, topology)| {
             if own_history == Some(history.id.as_str()) {
                 return false;

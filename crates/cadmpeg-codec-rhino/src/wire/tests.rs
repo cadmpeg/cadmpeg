@@ -69,7 +69,7 @@ fn open_uuid_list_reports_unsupported_version_at_body_start() {
     payload.extend(0_i32.to_le_bytes());
     let chunk = crate::test_support::test_dump::long_chunk(archive, super::ANONYMOUS, &payload);
     let mut reader = BoundedReader::new(&chunk, 0, chunk.len()).expect("reader");
-    let err = open_uuid_list(&mut reader, archive, "UUID list").expect_err("bad major");
+    let err = open_uuid_list(&mut reader, archive, "UUID list", 1 << 16).expect_err("bad major");
     assert!(
         matches!(err, FramingError::Unsupported { offset: 12, .. }),
         "{err:?}"

@@ -148,13 +148,19 @@ pub(crate) fn revolution_operation_of(
     if matches!(class, Some("moRevCut_c" | "moRevCutThin_c")) {
         return Some(BooleanOp::Cut);
     }
-    unanimous(lane_names.iter().filter_map(|(lane, names)| {
-        let name = names.of(record)?;
-        revolution_operation(
-            class,
-            feature_operation_code(lane, name, class, form_padding)?,
-        )
-    }))
+    unanimous(
+        lane_names
+            .iter()
+            .filter(|(_, names)| names.has_candidate(record))
+            .map(|(lane, names)| {
+                let name = names.of(record)?;
+                revolution_operation(
+                    class,
+                    feature_operation_code(lane, name, class, form_padding)?,
+                )
+            }),
+    )
+    .flatten()
 }
 
 pub(crate) fn sweep_joins(
@@ -194,29 +200,21 @@ fn complete_long_zero_operation_trailer(payload: &[u8], trailer: usize) -> bool 
         })
 }
 
-fn complete_compact_operation_trailer(payload: &[u8], trailer: usize) -> bool {
+fn compact_operation_trailer(payload: &[u8], trailer: usize, zero_continuation: bool) -> bool {
     trailer
         .checked_add(compact_tr::LEN)
         .and_then(|end| payload.get(trailer..end))
         .is_some_and(|frame| {
-            View::u16_le_at(frame, compact_tr::MARKER) == Some(1)
-                && View::u16_le_at(frame, compact_tr::REFERENCE)
+            let continuation_and_ref = if zero_continuation {
+                View::u16_le_at(frame, compact_tr::CONTINUATION_WORD) == Some(0)
+                    && View::u16_le_at(frame, compact_tr::REFERENCE)
+                        .is_some_and(|reference| reference != 0)
+            } else {
+                View::u16_le_at(frame, compact_tr::REFERENCE)
                     .is_some_and(|reference| (1..0x7fff).contains(&reference))
-                && frame[compact_tr::ZERO_AFTER_REFERENCE..compact_tr::FINAL_TOKEN] == [0; 12]
-                && View::u16_le_at(frame, compact_tr::FINAL_TOKEN).is_some_and(|token| token != 0)
-                && frame[compact_tr::ZERO_TAIL..compact_tr::LEN] == [0; 4]
-        })
-}
-
-fn zero_continuation_compact_trailer(payload: &[u8], trailer: usize) -> bool {
-    trailer
-        .checked_add(compact_tr::LEN)
-        .and_then(|end| payload.get(trailer..end))
-        .is_some_and(|frame| {
-            View::u16_le_at(frame, compact_tr::CONTINUATION_WORD) == Some(0)
+            };
+            continuation_and_ref
                 && View::u16_le_at(frame, compact_tr::MARKER) == Some(1)
-                && View::u16_le_at(frame, compact_tr::REFERENCE)
-                    .is_some_and(|reference| reference != 0)
                 && frame[compact_tr::ZERO_AFTER_REFERENCE..compact_tr::FINAL_TOKEN] == [0; 12]
                 && View::u16_le_at(frame, compact_tr::FINAL_TOKEN).is_some_and(|token| token != 0)
                 && frame[compact_tr::ZERO_TAIL..compact_tr::LEN] == [0; 4]
@@ -319,8 +317,8 @@ fn inline_operation_fields(
                         && suffix[22..24] != [0, 0])
             });
     let terminated = terminated
-        || (include_compact && complete_compact_operation_trailer(&lane.native_payload, trailer))
-        || zero_continuation_compact_trailer(&lane.native_payload, trailer)
+        || (include_compact && compact_operation_trailer(&lane.native_payload, trailer, false))
+        || compact_operation_trailer(&lane.native_payload, trailer, true)
         || complete_long_zero_operation_trailer(&lane.native_payload, trailer)
         || boundary_operation_trailer(&lane.native_payload, name_offset, trailer);
     if bytes[sparse_tr::ZERO_HEADER..sparse_tr::FAMILY] != [0; 4]
@@ -367,7 +365,7 @@ fn inline_join_has_class_scope(
     let Some(trailer) = name.end() else {
         return false;
     };
-    !complete_compact_operation_trailer(&lane.native_payload, trailer)
+    !compact_operation_trailer(&lane.native_payload, trailer, false)
         || trailer
             .checked_add(compact_tr::CONTINUATION_WORD)
             .and_then(|at| View::u16_le_at(&lane.native_payload, at))
@@ -395,30 +393,38 @@ fn lane_operation(
     if ambiguous_thin_join_operation(record, lane_names) {
         return None;
     }
-    let mut operations = lane_names.iter().filter_map(|(lane, names)| {
+    let mut operations = Vec::new();
+    for (lane, names) in lane_names {
+        if !names.has_candidate(record) {
+            continue;
+        }
         let name = names.of(record)?;
         if default_join && inline_operation_fields(lane, name, false).is_none() {
-            return None;
+            continue;
         }
-        if let Some(operation) = feature_inline_operation(lane, name).filter(|operation| {
-            *operation != BooleanOp::Join || inline_join_has_class_scope(record, lane, name)
-        }) {
-            return Some((operation, false));
-        }
-        if default_join {
-            return None;
-        }
-        let class = record.input_class.as_deref();
-        extrusion_operation(
-            class,
-            feature_operation_code(lane, name, class, form_padding)?,
-        )
-    });
-    let (first, mut assumed) = operations.next()?;
+        let operation = if let Some(operation) =
+            feature_inline_operation(lane, name).filter(|operation| {
+                *operation != BooleanOp::Join || inline_join_has_class_scope(record, lane, name)
+            }) {
+            Some((operation, false))
+        } else if default_join {
+            None
+        } else {
+            let class = record.input_class.as_deref();
+            feature_operation_code(lane, name, class, form_padding)
+                .and_then(|code| extrusion_operation(class, code))
+        };
+        operations.push(operation);
+    }
+    let (first, mut assumed) = operations.first().cloned().flatten()?;
     operations
-        .all(|(operation, lane_assumed)| {
-            assumed &= lane_assumed;
-            operation == first
+        .into_iter()
+        .all(|entry| match entry {
+            Some((operation, lane_assumed)) => {
+                assumed &= lane_assumed;
+                operation == first
+            }
+            None => false,
         })
         .then_some((first, assumed))
 }
@@ -435,10 +441,20 @@ pub(crate) fn extrusion_form_11_cut(
     if class != Some("moICE_c") {
         return false;
     }
-    let mut codes = lane_names.iter().filter_map(|(lane, names)| {
-        feature_operation_code(lane, names.of(record)?, class, form_padding)
-    });
-    codes.next() == Some(11) && codes.all(|code| code == 11)
+    let mut saw_lane = false;
+    for (lane, names) in lane_names {
+        if !names.has_candidate(record) {
+            continue;
+        }
+        saw_lane = true;
+        let Some(name) = names.of(record) else {
+            return false;
+        };
+        if feature_operation_code(lane, name, class, form_padding) != Some(11) {
+            return false;
+        }
+    }
+    saw_lane
 }
 
 pub(crate) fn extrusion_operation_of(

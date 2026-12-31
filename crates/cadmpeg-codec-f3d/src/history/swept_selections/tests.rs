@@ -179,6 +179,27 @@ fn a_group_holds_the_faces_that_its_operand_selects_in_the_input_state() {
     assert_eq!(bound(whole, None, sketch(1), &[]).group, None);
 }
 
+/// An inferred face profile gives one face to each member in member order, so
+/// each face is the pick of its member.
+#[test]
+fn an_inferred_face_is_the_face_of_its_member() {
+    let faces = |slots| PlanarProfileRef::historical_faces(4, slots, vec![GROUP.into()]).unwrap();
+    let members = |inferred, slots| {
+        let profiled = bound_under(inferred, faces(slots), None, sketch(1), &[]);
+        profiled.group.unwrap().member_slots
+    };
+    assert_eq!(members(true, vec![7]), [Some(7)]);
+    assert_eq!(members(false, vec![7]), [None]);
+    assert_eq!(members(true, vec![7, 9]), [None]);
+}
+
+#[test]
+fn an_inferred_face_set_does_not_replace_the_face_that_a_member_states() {
+    let assigned = |own: &[Option<i64>]| assigned_slots(own.to_vec(), &[7, 9]);
+    assert_eq!(assigned(&[None, Some(9)]), [Some(7), Some(9)]);
+    assert_eq!(assigned(&[Some(9), None]), [Some(9), None]);
+}
+
 #[test]
 fn a_dropped_group_states_no_faces() {
     for drops in [true, false] {

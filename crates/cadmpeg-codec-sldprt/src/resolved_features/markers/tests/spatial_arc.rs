@@ -94,7 +94,14 @@ fn sketch(
         references: Vec::new(),
         repeats: None,
     }];
-    let (_, entities) = spatial_sketches(&mut nodes, &[history(vec![record])], &[lane], None);
+    let mut losses = Vec::new();
+    let (_, entities) = spatial_sketches(
+        &mut nodes,
+        &[history(vec![record])],
+        &[lane],
+        None,
+        &mut losses,
+    );
     (entities, identifier)
 }
 

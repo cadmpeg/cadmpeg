@@ -2,10 +2,10 @@
 
 # MJCF open items
 
-### MJCF-01. Reading bodies, joints, and geometry
+### MJCF-01. External files, closed loops, and MuJoCo-compiled checks
 
-**Question.** Which CADIR records state an MJCF model?
+**Question.** Which remaining MJCF features require multi-file or simulator-level lowering?
 
-**Known.** The XML reference of MuJoCo defines each element and its defaults. Bodies with joints map to occurrences with motion joints, `inertial` to mass properties, `geom` to colliders and tessellations, `equality/joint` to a linear coupling, and `actuator` to drives. The compiler derives values that the text leaves out: the masses of geometry, the frames of `fromto`, and the classes of `default`.
+**Known.** Single-file decoding lowers `<compiler>` (including `inertiafromgeom` and `inertiagrouprange`), `<option>`, nested `<default>` classes with `childclass` propagation, `<asset>` materials (including `emission`) and inline meshes, `<worldbody>` body trees (with `pos`, `quat`, `euler`, `axisangle`, `xyaxes`, `zaxis`), `<inertial>` (`diaginertia` and `fullinertia`), analytic `inertiafromgeom` derivation (primitives, `fromto`, and closed inline meshes), `<camera>` saved views, `<site>` datum frames, `<geom>` primitives (`box`, `sphere`, `capsule`, `cylinder`, `ellipsoid`, `plane`, inline `mesh`, and `fromto`), `<joint>`/`<freejoint>`, linear `<equality><joint>` couplings, `<equality><weld>` and `<equality><connect>` closed-loop constraints, `<tendon><fixed>`, `<contact><exclude>`/`<pair>`, `<sensor>` metadata, and `<actuator>` drives with `<keyframe>` initial controls.
 
-**Need.** A decoder that resolves `default`, `include`, `compiler`, and mesh files, checked against the compiled model of MuJoCo.
+**Need.** Multi-file `<include>` and external `<mesh file="..."/>` resolution, spatial `<tendon><spatial>` routing, `<equality><distance>`/`<flex>`/`<tendon>` constraints, heightfield/SDF geom lowering, and verification against compiled MuJoCo models.

@@ -1893,6 +1893,7 @@ modules = [
     "src/sketches/relations.rs",
     "src/sketches/relations/dimensions.rs",
     "src/sketches/relations/geometric.rs",
+    "src/sketches/relations/operands.rs",
     "src/sketches/relations/origin_proxy.rs",
     "src/slots.rs",
     "src/sp_curve.rs",

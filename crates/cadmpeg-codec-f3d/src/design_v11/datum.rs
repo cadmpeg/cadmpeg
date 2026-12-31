@@ -20,6 +20,7 @@ use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{Members, OrderedSelection, PickTarget, Picked, Picks};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::Tolerances;
 
@@ -181,7 +182,6 @@ fn offset_parent_witness(
     distance: f64,
 ) -> Option<cadmpeg_ir::design::selection::Witness> {
     use cadmpeg_ir::geometry::{analytic::PlaneSurface, InlineSurface};
-    use cadmpeg_ir::math::Vector3;
     let normal = Vector3::from(plane.normal);
     let origin = plane.origin.get().translated(normal, -distance);
     let surface = PlaneSurface::try_new(origin, normal, Vector3::from(plane.x_axis)).ok()?;
@@ -299,6 +299,45 @@ fn parent_origin_entity(
     Some((entity, elsewhere.map(|(_, context)| context)))
 }
 
+/// The origin plane or earlier work plane whose persistent identity the entity
+/// selection at `record` stores: its origin, its normal, and its pick.
+pub(super) fn selected_plane(
+    source: &Source<'_>,
+    record: u32,
+    identity: u64,
+) -> Option<(Point3, Vector3, Picked)> {
+    use crate::design::decode::meta::OriginEntity;
+
+    if let Some((entity @ OriginEntity::Plane(plane), context)) =
+        parent_origin_entity(source, identity)
+    {
+        let mut normal = [0.0; 3];
+        *normal.get_mut(2_usize.checked_sub(plane)?)? = 1.0;
+        return Some((
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(normal[0], normal[1], normal[2]),
+            Picked {
+                context,
+                ..read::origin_pick(record, entity)
+            },
+        ));
+    }
+    let plane = source
+        .read
+        .work_plane_for_identity(source.scope, identity)
+        .filter(|plane| plane.record_index != source.scope.record_index)?;
+    let id = crate::record_ids::neutral_feature_id(plane);
+    if !source.read.precedes_if_ordered(&id, source.feature) {
+        return None;
+    }
+    let frame = work_plane(plane, &source.read.tolerances)?;
+    let mut pick = source.read.datum(plane)?;
+    if plane.product_owner != source.scope.product_owner {
+        pick.context = source.read.datum_context(plane, source.component);
+    }
+    Some((frame.origin.get(), Vector3::from(frame.normal), pick))
+}
+
 /// The origin plane, earlier work plane, or planar sketch frame that the
 /// placement path of an offset work plane names. The one bound input selection
 /// of the plane is that path (see [`offset_table_path`]): a persistent entity
@@ -310,11 +349,9 @@ fn parent_origin_entity(
 /// tolerance (for a sketch-profile parent, within linear tolerance along the
 /// normal). `None` otherwise.
 fn offset_known_parent(source: &Source<'_>, distance: f64) -> Option<Picked> {
-    use crate::design::decode::meta::OriginEntity;
     use cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInput;
     use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
     use cadmpeg_ir::math::portable::Portable;
-    use cadmpeg_ir::math::{Point3, Vector3};
 
     let mut selections = source
         .scope
@@ -349,39 +386,7 @@ fn offset_known_parent(source: &Source<'_>, distance: f64) -> Option<Picked> {
                 return None;
             }
             let (parent_origin, parent_normal, pick) =
-                if let Some((entity @ OriginEntity::Plane(plane), context)) =
-                    parent_origin_entity(source, selection.primary_identity)
-                {
-                    let mut normal = [0.0; 3];
-                    *normal.get_mut(2_usize.checked_sub(plane)?)? = 1.0;
-                    (
-                        Point3::new(0.0, 0.0, 0.0),
-                        Vector3::new(normal[0], normal[1], normal[2]),
-                        Picked {
-                            context,
-                            ..read::origin_pick(record, entity)
-                        },
-                    )
-                } else {
-                    let parent_scope = source
-                        .read
-                        .work_plane_for_identity(source.scope, selection.primary_identity)
-                        .filter(|parent| parent.record_index != source.scope.record_index)?;
-                    let parent_id = crate::record_ids::neutral_feature_id(parent_scope);
-                    if !source.read.precedes_if_ordered(&parent_id, source.feature) {
-                        return None;
-                    }
-                    let parent_frame = work_plane(parent_scope, &tolerances)?;
-                    let mut pick = source.read.datum(parent_scope)?;
-                    if parent_scope.product_owner != source.scope.product_owner {
-                        pick.context = source.read.datum_context(parent_scope, source.component);
-                    }
-                    (
-                        parent_frame.origin.get(),
-                        Vector3::from(parent_frame.normal),
-                        pick,
-                    )
-                };
+                selected_plane(source, record, selection.primary_identity)?;
             let offset = parent_normal.scale(distance);
             let delta = Vector3::new(
                 origin.x - parent_origin.x - offset.x,
@@ -926,7 +931,6 @@ enum Turn {
 
 fn frame_turn(source: &Source<'_>, axis: usize, normal: usize, angle: f64) -> Turn {
     use cadmpeg_ir::math::portable::Portable;
-    use cadmpeg_ir::math::Vector3;
     use std::f64::consts::PI;
     let unit = |ordinal: usize| {
         let mut components = [0.0; 3];

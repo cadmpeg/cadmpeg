@@ -5,7 +5,7 @@ use cadmpeg_core::decode::tree::XmlDocument;
 use cadmpeg_core::CodecError;
 
 use super::property_value::validate_gui_property;
-use crate::native::{parse_bool, GuiPropertyRecord, GuiStateRecord, GuiViewProviderRecord};
+use crate::native::{parse_int_flag, GuiPropertyRecord, GuiStateRecord, GuiViewProviderRecord};
 
 fn value_copy_bound_error(context: impl std::fmt::Display) -> CodecError {
     CodecError::malformed(format_args!("{context} exceeds the value XML copy bound"))
@@ -58,7 +58,7 @@ pub(super) fn append_native_provider(
             })
             .transpose()?,
         name: name.to_owned(),
-        expanded: provider.attribute("expanded").and_then(parse_bool),
+        expanded: provider.attribute("expanded").and_then(parse_int_flag),
         order,
         raw_xml: crate::persistence::source_xml(xml, provider).to_owned(),
     });
