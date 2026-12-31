@@ -2608,7 +2608,7 @@ Spec §Extrusion feature objects · layout: byte offsets · size: 36 B
 Offsets from the end of the scale's `moPMarkRecord_c`. The scaled bodies follow the body count.
 
 Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+- `crates/cadmpeg-codec-sldprt/src/stored.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -3265,7 +3265,7 @@ Spec §11.3 · layout: byte offsets · size: 13 B
 Offsets are from the end of the name tail.
 
 Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/assembly/mates.rs`
+- `crates/cadmpeg-codec-sldprt/src/stored.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -7314,7 +7314,7 @@ Unstated regions:
 Spec §11.9 · layout: byte offsets · size: 33 B
 
 Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/assembly/listed/components.rs`
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/frame.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -7327,7 +7327,7 @@ Parsed by:
 Spec §11.9 · layout: byte offsets · size: 105 B
 
 Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/assembly/listed/components.rs`
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/frame.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -7590,6 +7590,19 @@ Parsed by:
 | 12 | 4 | `version` | `u32` | little | spec | A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, eight zero bytes and the point |
 | 16 | 8 | `zeros` | `bytes[8]` | little | spec | A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, eight zero bytes and the point |
 | 24 | 24 | `point` | `f64[3]` | little | spec | A file of `swVersion` 11000 writes two i32 `-12345`, u32 `0`, the version, eight zero bytes and the point |
+
+## `modeled_thread_method_block`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 74 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/thread.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 28 | `zero_lead` | `bytes[28]` | little | spec | 28 zero bytes, the thread method |
+| 28 | 4 | `method` | `u32` | little | spec | Method `0` cuts the profile out of the body, and method `1` adds the profile to the body |
+| 32 | 42 | `zero_tail` | `bytes[42]` | little | spec | and 42 zero bytes |
 
 ## `loft_group_member_tail`
 

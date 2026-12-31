@@ -6,7 +6,6 @@
 use std::collections::{BTreeMap, HashMap};
 
 use serde::de::DeserializeOwned;
-use serde_json::Value as Json;
 
 use super::configured::Levels;
 use crate::design::configuration::{
@@ -99,26 +98,14 @@ impl Design {
             return Err(EditError::Unstated(scope.as_str().to_owned()));
         }
         let base = base.map(|record| &record.active_arrangements);
-        let mut in_force: Vec<&Arrangement> = Vec::new();
-        for named in chain
-            .iter()
-            .map(|level| &level.active_arrangements)
-            .chain(base)
-        {
-            for id in named {
-                let Some(arrangement) = self
-                    .arrangements
-                    .iter()
-                    .find(|candidate| &candidate.id == id)
-                else {
-                    continue;
-                };
-                if !in_force.iter().any(|held| held.replaces(arrangement)) {
-                    if arrangement.unstated.is_some() {
-                        return Err(EditError::Unstated(id.as_str().to_owned()));
-                    }
-                    in_force.push(arrangement);
-                }
+        let in_force = crate::design::configuration::active_arrangements(chain, base, |id| {
+            self.arrangements
+                .iter()
+                .find(|candidate| &candidate.id == id)
+        });
+        for arrangement in &in_force {
+            if arrangement.unstated.is_some() {
+                return Err(EditError::Unstated(arrangement.id.as_str().to_owned()));
             }
         }
         Ok(in_force)
@@ -132,17 +119,10 @@ pub(crate) struct ParameterRecords<'a> {
 
 impl<'a> ParameterRecords<'a> {
     pub(crate) fn new(parameters: &'a [DesignParameter], programs: &'a [ParameterProgram]) -> Self {
-        let mut records = Self {
-            parameters: HashMap::with_capacity(parameters.len()),
-            programs: HashMap::with_capacity(programs.len()),
-        };
-        for parameter in parameters {
-            records.parameters.entry(&parameter.id).or_insert(parameter);
+        ParameterRecords {
+            parameters: crate::queries::design::first_by(parameters, |p| &p.id, |_, p| p),
+            programs: crate::queries::design::first_by(programs, |p| &p.id, |_, p| p),
         }
-        for program in programs {
-            records.programs.entry(&program.id).or_insert(program);
-        }
-        records
     }
 }
 
@@ -265,10 +245,11 @@ impl CadIr {
         configuration: Option<&ConfigurationId>,
         use_active_fallback: bool,
     ) -> Result<Option<T>, EditError> {
-        let (parameter, negated) = match dimension {
-            Dimension::Literal(value) => return Ok(Some(value.clone())),
-            Dimension::Parameter(parameter) => (parameter, false),
-            Dimension::Negated(parameter) => (parameter, true),
+        let Some((parameter, negated)) = dimension.binding() else {
+            return Ok(match dimension {
+                Dimension::Literal(value) => Some(value.clone()),
+                _ => None,
+            });
         };
         let record = self.design_parameter(parameter)?;
         let scope = &record.scope;
@@ -418,37 +399,8 @@ fn cache_as<T: DeserializeOwned>(
     cache: &ParameterValue,
     negated: bool,
 ) -> Result<T, EditError> {
-    let refusal = |reason: String| EditError::DimensionValue {
+    Dimension::<T>::from_cache(cache, negated).map_err(|reason| EditError::DimensionValue {
         parameter: parameter.clone(),
         reason,
-    };
-    let json = match (cache, negated) {
-        (ParameterValue::Number(value), false) => Json::from(value.get()),
-        (ParameterValue::Number(value), true) => Json::from(-value.get() + 0.0),
-        (ParameterValue::Integer(value), false) => Json::from(*value),
-        (ParameterValue::Boolean(value), negated) => Json::from(*value != negated),
-        (ParameterValue::Text(text), false) => {
-            let forms = [
-                Json::from(text.as_str()),
-                cadmpeg_core::json!({ "kind": text }),
-                cadmpeg_core::json!({ "kind": "native", "value": text }),
-            ];
-            let mut last = None;
-            for form in forms {
-                match cadmpeg_core::serde_erase::from_json_value::<T>(&form) {
-                    Ok(value) => return Ok(value),
-                    Err(error) => last = Some(error),
-                }
-            }
-            return Err(refusal(
-                last.map_or_else(String::new, |error| error.to_string()),
-            ));
-        }
-        (ParameterValue::Integer(_) | ParameterValue::Text(_), true) => {
-            return Err(refusal(
-                "a negated binding takes a quantity or a Boolean".into(),
-            ));
-        }
-    };
-    cadmpeg_core::serde_erase::from_json_value(&json).map_err(|error| refusal(error.to_string()))
+    })
 }

@@ -16,7 +16,7 @@ use super::scalars::FeatureObjects;
 use crate::layout::split_body_single_input_head as head;
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureHistory, FeatureInputClass, FeatureInputLane};
-use crate::word::CLASS_TAG_BIT;
+use crate::word::short_class_index;
 use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 
 #[cfg(test)]
@@ -78,7 +78,7 @@ fn tagged_pair(payload: &[u8], at: usize) -> Option<u16> {
     const TAG_INDEX_CEILING: u16 = 0x7fff - DECLARATION_INDICES - 1;
     const MARKER_END: usize = 4 + STRING_MARKER.len();
     let tag = View::u16_le_at(payload, at)?;
-    if tag & CLASS_TAG_BIT == 0 || (tag & !CLASS_TAG_BIT) > TAG_INDEX_CEILING {
+    if short_class_index(tag).is_none_or(|index| index > TAG_INDEX_CEILING) {
         return None;
     }
     let handle = View::u16_le_at(payload, at.checked_add(2_usize)?)?;
@@ -92,7 +92,9 @@ fn complete_document(
     at: usize,
     tag: u16,
 ) -> Result<bool, CodecError> {
-    let index = u32::from(tag & !CLASS_TAG_BIT);
+    let Some(index) = short_class_index(tag).map(u32::from) else {
+        return Ok(false);
+    };
     let handle_index = index
         .checked_add(u32::from(DECLARATION_INDICES))
         .ok_or_else(|| CodecError::malformed("split-body handle index overflow"))?;

@@ -9,9 +9,8 @@
 
 use super::references::WRAPPER_SUFFIX;
 use super::surface_words::CLOSED_CLASSES;
-use crate::word::{
-    self, word_at, Word, CLASS_TAG_BIT, LONG_CLASS_TAG_BIT, LONG_TAG_LEN, LONG_TAG_WORD, TAG_LEN,
-};
+use crate::stored::ScaleCenter;
+use crate::word::{self, short_class_index, tag_at, word_at, Word, LONG_TAG_WORD, TAG_LEN};
 use cadmpeg_core::text::lower_hex;
 use cadmpeg_ir::scalar::Angle;
 use std::collections::{BTreeMap, HashMap};
@@ -24,7 +23,8 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec, ResourceLi
 use super::layered_map::LayeredMap;
 use crate::archive::clipped;
 use crate::axis_tail::AxisTail;
-use crate::declaration::declaration_at;
+use crate::declaration::{declaration_at, declaration_head};
+use crate::layout::mfc_new_class_header as header;
 use crate::layout::stream_end_trailer;
 use crate::sole::sole;
 use cadmpeg_core::mfc_string::{text_range, MARKER as STRING_MARKER};
@@ -168,31 +168,6 @@ impl Scale {
     /// zero, a subnormal number and a number that is not finite are no factor.
     pub(crate) fn is_stated(factors: [f64; 3]) -> bool {
         factors.into_iter().all(f64::is_normal)
-    }
-}
-
-/// The point a `moScale_c` object scales about, by its center word
-/// (sldprt.md §2.3).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ScaleCenter {
-    Centroid,
-    Origin,
-}
-
-impl ScaleCenter {
-    pub(crate) fn from_word(word: u32) -> Option<Self> {
-        match word {
-            0 => Some(Self::Centroid),
-            1 => Some(Self::Origin),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn property(self) -> &'static str {
-        match self {
-            Self::Centroid => "Centroid",
-            Self::Origin => "Origin",
-        }
     }
 }
 
@@ -633,7 +608,15 @@ pub(crate) struct WalkedThread {
     pub(crate) axis: [f64; 6],
     pub(crate) start: Option<Vec<Vec<u32>>>,
     pub(crate) end: WalkedThreadEnd,
+    pub(crate) method: Option<WalkedThreadMethod>,
     pub(crate) face: Option<Vec<u32>>,
+}
+
+/// How a modeled thread changes the body with its profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WalkedThreadMethod {
+    Cut,
+    Add,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2116,6 +2099,20 @@ impl<'b> Reader<'b> {
         }
     }
 
+    /// Reads a form that the bytes can fail to have: `Ok(None)` puts the reader back where the form
+    /// started. An error passes on.
+    pub(crate) fn form<T>(
+        &mut self,
+        read: impl FnOnce(&mut Self) -> Res<Option<T>>,
+    ) -> Res<Option<T>> {
+        let snapshot = self.snapshot();
+        let found = read(self)?;
+        if found.is_none() {
+            self.restore(snapshot);
+        }
+        Ok(found)
+    }
+
     pub(crate) fn look_ahead<T>(&mut self, read: impl FnOnce(&mut Self) -> T) -> T {
         let snapshot = self.snapshot();
         let seen = read(self);
@@ -2496,26 +2493,23 @@ impl<'b> Reader<'b> {
                     at = end;
                     continue;
                 }
-            } else if word == LONG_TAG_WORD
-                && at.checked_add(LONG_TAG_LEN).is_some_and(|end| end <= to)
-            {
-                let index_at = at.checked_add(TAG_LEN).ok_or(Stop::End(at))?;
-                let index = View::u32_le_at(bytes, index_at).ok_or(Stop::End(at))?;
-                if index & LONG_CLASS_TAG_BIT == 0 {
-                    if (1..self.counter).contains(&index) {
-                        at = at.checked_add(LONG_TAG_LEN).ok_or(Stop::End(at))?;
+            } else if word == LONG_TAG_WORD {
+                if let Some(tag) = tag_at(bytes, at).filter(|tag| tag.end <= to) {
+                    if !tag.class {
+                        if (1..self.counter).contains(&tag.index) {
+                            at = tag.end;
+                            continue;
+                        }
+                    } else if let Some(class) = self.known.get(&tag.index).cloned() {
+                        self.count_skipped_object(class, at)?;
+                        at = tag.end;
                         continue;
                     }
-                } else if let Some(class) = self.known.get(&(index & !LONG_CLASS_TAG_BIT)).cloned()
-                {
-                    self.count_skipped_object(class, at)?;
-                    at = at.checked_add(LONG_TAG_LEN).ok_or(Stop::End(at))?;
-                    continue;
                 }
-            } else if word & CLASS_TAG_BIT != 0
-                && at.checked_add(TWO_TAGS).is_some_and(|end| end <= to)
+            } else if let Some(index) = short_class_index(word)
+                .filter(|_| at.checked_add(TWO_TAGS).is_some_and(|end| end <= to))
             {
-                let class = self.known.get(&u32::from(word & !CLASS_TAG_BIT)).cloned();
+                let class = self.known.get(&u32::from(index)).cloned();
                 let next_at = at.checked_add(TAG_LEN).ok_or(Stop::End(at))?;
                 let next = View::u16_le_at(bytes, next_at).ok_or(Stop::End(at))?;
                 if let Some(class) = class.filter(|class| self.opens_object(at, class, next)) {
@@ -2558,7 +2552,7 @@ impl<'b> Reader<'b> {
                 declaration_at(self.b, after_tag).is_some_and(|found| found.is_distinct())
             }
             Word::String => true,
-            Word::Tag => self.known.contains_key(&u32::from(next & !CLASS_TAG_BIT)),
+            Word::Tag => self.tagged_class_at(after_tag).is_some(),
             Word::Small | Word::Data if next != 0 && class.ends_with(REFERENCE_CLASS_SUFFIX) => {
                 let named = self.objs.get(&u32::from(next));
                 named.is_some_and(|named| named.starts_with(COMPONENT_CLASS_PREFIX))
@@ -2665,15 +2659,12 @@ impl<'b> Reader<'b> {
     pub(crate) fn take_tagged_object(&mut self) -> Res<()> {
         self.check_depth_stop()?;
         let at = self.p;
-        let word = self.pu16(at)?;
         let class = self
-            .known
-            .get(&u32::from(word & !CLASS_TAG_BIT))
-            .filter(|_| word & CLASS_TAG_BIT != 0 && word != NEW_CLASS_WORD)
+            .tagged_class_at(at)
             .cloned()
             .ok_or_else(|| bad(format!("no class tag at {at}")))?;
         self.count_skipped_object(class, at)?;
-        self.skip(TAG_LEN);
+        self.p = self.tag_end(at);
         Ok(())
     }
 
@@ -2765,6 +2756,21 @@ impl<'b> Reader<'b> {
         text_range(self.b, self.p).ok_or(Stop::End(self.p))
     }
 
+    /// The class that the declaration at `at` names, leaving the reader at the object's body. The
+    /// name is taken as written: a name of no known class stops the walk where it opens.
+    pub(crate) fn declared_class(&mut self, at: usize) -> Res<Arc<str>> {
+        let (_, name) = declaration_head(self.b, at).ok_or(Stop::End(at))?;
+        self.p = at
+            .checked_add(header::LEN)
+            .and_then(|start| start.checked_add(name.len()))
+            .ok_or(Stop::End(at))?;
+        Ok(name
+            .iter()
+            .map(|&byte| char::from(byte))
+            .collect::<String>()
+            .into())
+    }
+
     pub(crate) fn ptr(&mut self, want: Option<&[&str]>) -> Res<Ptr> {
         self.check_depth_stop()?;
         let w = self.u16()?;
@@ -2781,50 +2787,30 @@ impl<'b> Reader<'b> {
             return Ok(Ptr::Null);
         }
         self.last_tag = Some((at, w));
-        let opens_object = if w == LONG_TAG_WORD {
-            self.pu32(self.p)? & LONG_CLASS_TAG_BIT != 0
-        } else {
-            w & CLASS_TAG_BIT != 0
-        };
-        if opens_object {
+        if tag_at(self.b, at).is_some_and(|tag| tag.class) {
             self.check_object_depth()?;
         }
         let class: Arc<str> = if w == 0xffff {
-            self.u16()?;
-            let n = usize::from(self.u16()?);
-            let start = self.p;
-            let end = start.checked_add(n).ok_or(Stop::End(start))?;
-            let bytes = &self.b[start.min(self.b.len())..end.min(self.b.len())];
-            let class: Arc<str> = bytes
-                .iter()
-                .map(|&byte| char::from(byte))
-                .collect::<String>()
-                .into();
-            self.p = end;
-            self.note_declared_opening(self.counter, end);
+            let class = self.declared_class(at)?;
+            self.note_declared_opening(self.counter, self.p);
             self.known.insert(self.counter, class.clone());
             self.bump_counter()?;
             class
         } else if w == LONG_TAG_WORD {
-            let v = self.u32()?;
-            if v & LONG_CLASS_TAG_BIT == 0 {
-                self.note_ref_pointer(v)?;
+            self.u32()?;
+            let tag = tag_at(self.b, at).ok_or(Stop::End(at))?;
+            if !tag.class {
+                self.note_ref_pointer(tag.index)?;
                 return Ok(Ptr::Ref {
-                    index: v,
-                    class: self.objs.get(&v).cloned(),
+                    index: tag.index,
+                    class: self.objs.get(&tag.index).cloned(),
                 });
             }
             self.known
-                .get(&(v & !LONG_CLASS_TAG_BIT))
+                .get(&tag.index)
                 .cloned()
-                .ok_or_else(|| {
-                    bad(format!(
-                        "unknown long class index {}",
-                        v & !LONG_CLASS_TAG_BIT
-                    ))
-                })?
-        } else if w & CLASS_TAG_BIT != 0 {
-            let index = u32::from(w & !CLASS_TAG_BIT);
+                .ok_or_else(|| bad(format!("unknown long class index {}", tag.index)))?
+        } else if let Some(index) = short_class_index(w).map(u32::from) {
             match self.known.get(&index).cloned() {
                 Some(class) => class,
                 None => self

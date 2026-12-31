@@ -151,6 +151,7 @@ pub(super) fn project_allowing(
                 wrapped: &[],
                 bodies: &[],
             },
+            held_wrapped: &[],
             body_modifiers: &[],
             local_body_owners: &[],
             length: None,

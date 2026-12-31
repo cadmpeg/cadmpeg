@@ -501,13 +501,12 @@ pub(crate) fn piece_ends(
         DecodedCurve::Leaf { geometry, .. } => geometry,
     };
     let domain = match geometry {
-        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => {
-            match cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs) {
-                Some(domain) => domain.endpoints(),
-                None => return Ok(None),
-            }
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Circle(_)) => [0.0, TAU],
+        CurveGeometry::Solved(
+            solved @ (SolvedCurveGeometry::Nurbs(_) | SolvedCurveGeometry::Circle(_)),
+        ) => match solved.closed_traversal_range() {
+            Some(domain) => domain.endpoints(),
+            None => return Ok(None),
+        },
         _ => return Ok(None),
     };
     let point = |parameter| -> Result<Option<Point3>, CodecError> {

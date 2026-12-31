@@ -1516,13 +1516,18 @@ For a shorter record, the decoder also makes these tests:
   with its whole ellipse.
 - A line that is perpendicular to an arc or a circle passes through the centre.
 - Two curves whose tangency their circles, lines and ellipses do not decide
-  have parallel tangents at an end that they share.
+  have parallel tangents at an end that they share. The ends of the line of a
+  reference plane are not compared, because they have no meaning.
 
 A shorter record stays unread in `sketch.relations-unread` when the saved
 geometry does not decide the relation, when the table gives no point for the
 number on that curve, when the point number and the selector of a 46-byte
-record do not agree, when a zero byte is not zero, or when an operand is not a
-curve of the sketch.
+record do not agree, or when a zero byte is not zero. One of the two operands of
+a shorter shared-point, alignment, point-on-curve or pair record can be a
+topology proxy, whose embedded curve then takes the place of the sketch curve as
+stated below. A record with another operand that is not a curve of the sketch
+stays unread, and so does a shorter orientation record that does not name a line
+of the sketch.
 
 A `CLSID_JFilletCns2d` object has 62 bytes linking two curves through one
 tangent arc:
@@ -1566,8 +1571,8 @@ When every source identifier in a `CLSID_JOffsetCns2d` record names a
 `0xC8 0x04 vv 0x41 0x06`, `0xC8 0x02 vv 0x46 0x02`, `0xC8 0x02 vv 0x42 0x00`,
 `0xC8 0x02 vv 0x42 0xFF`, `0xC8 0x04 vv 0x49 0x00`, `0xC8 0x04 vv 0x48 0x00` to
 `0xC8 0x04 vv 0x48 0x03` or `0xC8 0x0B vv 0x07 0x00` at offset 16 (or 20 when flags bit `0x80000000` is
-set) and one unique embedded 2D line, circle or arc marker (`0x02 0xC0 0x13
-0x4E 0x2D ...`, `0x02 0x80 0xD2 0x2A 0x90 ...` or `0x02 0x00 0x0A 0x65 0x9D
+set, with bit `0x80` of `vv` set) and one unique embedded 2D line, circle or arc
+marker (`0x02 0xC0 0x13 0x4E 0x2D ...`, `0x02 0x80 0xD2 0x2A 0x90 ...` or `0x02 0x00 0x0A 0x65 0x9D
 ...` followed by centre `f64` pair, radius `f64`, direction byte `0`/`1`, and
 start/end angle `f64` pair), the decoder compares each destination sketch curve
 with its projected curve. When every pair matches its destination curve within tolerance
@@ -1608,10 +1613,12 @@ projected curve to one sketch curve at distance zero:
 | 5 | elliptical arc |
 
 The source proxy has one of the tags above and one embedded 2D marker. The
-decoder states the link as it states a pair of source kind `1` with a zero
-distance. The decoder assumes that a full circle can have kind `4`. No embedded
-marker of an ellipse or a spline is known, so a link from such a source stays
-unread. Another kind, another length and another value after offset 20 stay
+source proxy of a link or of an offset pair can also have a variant byte of an
+older save, with one of the tags of the relation operands below. Such a record
+charges `sketch.proxy-tag-assumed`. The decoder states the link as it states a
+pair of source kind `1` with a zero distance. The decoder assumes that a full
+circle can have kind `4`. No embedded marker of an ellipse or a spline is known,
+so a link from such a source stays unread. Another kind, another length and another value after offset 20 stay
 unread.
 
 The `0xC8 0x04 vv 0x41 0x06` projected-profile-curve
@@ -1750,6 +1757,19 @@ fifth byte has no effect on the embedded curve in these saves is an assumption
 (DR-5922). The decoder reads such a proxy only when it holds one valid embedded
 marker, and charges `sketch.proxy-tag-assumed`.
 
+Older saves also store a variant byte below `0x80`: `00` in the tags with the
+kinds `04` and `0B`, and `01` in the tags with the kind `02`. The shorter
+relation records name proxies with these variants. The current relation records
+and the `LinkCns` and offset records can name them too. The embedded marker and
+its values have the same layout as with a variant of `0x80` or more. The decoder
+reads the embedded curve of a proxy with any variant below `0x80` when the tag is
+one of the table, with a fifth byte of either column, and the proxy holds exactly
+one valid embedded marker. It charges `sketch.proxy-tag-assumed` for each
+relation, link or offset that uses such a proxy. The moniker nodes and the source
+slots of these variants are not known. Thus the relation states a reference plane
+or a coordinate system with an older variant as its embedded curve and not as the
+resolved source, and a dimension to such a proxy stays unread (DR-5922).
+
 The relations use the embedded curve in this way:
 
 - `CLSID_JPointOn2d`: the keypoint of the curve at offset 8 lies on the
@@ -1757,7 +1777,10 @@ The relations use the embedded curve in this way:
 - `CLSID_JKeyPoint2d`, `CLSID_JAlignHz2d` and `CLSID_JAlignVt2d`: the selector
   of the proxy operand names a point of the embedded curve. On a line, `0x1` is
   the first point, `0x2` is the second point and `0x20` is the middle. The
-  selectors of a circle and an arc are those of a sketch curve.
+  selectors of a circle and an arc are those of a sketch curve. In a shorter
+  record, the point number names the point of the embedded line by the table of
+  the shorter records: `0` is the first point, `1` is the second point and `2` is
+  the middle. This applies also to a reference plane seen edge-on.
 - `CLSID_JParallel2d`, `CLSID_JPerpendicular2d` and `CLSID_JTangent2d`: the
   relation holds between the sketch curve and the embedded curve. A line that
   is perpendicular to a circle passes through its centre.
@@ -1772,7 +1795,10 @@ These uses of the embedded curve are an assumption (DR-4523):
   to a reference plane stays unread, because the ends of its line have no
   meaning.
 - `CLSID_JPointOn2d`: the proxy is the curve at offset 8, and the selector names
-  a point of its embedded curve that lies on the sketch curve at offset 12.
+  a point of its embedded curve that lies on the sketch curve at offset 12. In a
+  shorter record, the point number at offset 16 names that point.
+- A point number of a shorter record on an embedded arc or circle: it names the
+  point that it names on a sketch arc or circle.
 - `CLSID_JIntersect2d`: one or both intersecting curves are embedded curves. The
   keypoint lies on both curves.
 - `CLSID_JSymmetric2d`: one or both mirrored curves are embedded curves. A

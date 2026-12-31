@@ -523,3 +523,24 @@ fn only_reference_geometry_and_unplaced_records_make_no_body_before_a_sweep() {
         )]));
     }
 }
+
+#[test]
+fn only_an_operation_name_makes_a_surface_feature_a_sheet_extrusion() {
+    let mut list = b"\xe3\x07\xf6\xf8\x01\xf7\x2d\xfb\xe3\xf7\x2e\
+\x14\x05\x05Extrude 1\0\x14\x14\x00"
+        .to_vec();
+    for (class, selects) in [(0x2d, false), (0x70, true)] {
+        *list.get_mut(6).expect("the array class") = class;
+        *list.get_mut(10).expect("the entry class") = class + 1;
+        let mut scan = crate::container::scan_bytes_ok(crate::test_support::build_prt(
+            "names",
+            &[("MdlRefInfo", list.clone())],
+        ));
+        assert_eq!(scan.features.reference_names.len(), 1);
+        scan.features.rows.push(crate::test_support::feature_row(
+            5,
+            Some(SchemaClass::Surface),
+        ));
+        assert_eq!(super::feature_is_sheet_extrusion(&scan, 5), selects);
+    }
+}

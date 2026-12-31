@@ -1508,18 +1508,16 @@ fn spine_domain(
         .map_err(EvaluationFailure::from)?
         .ok_or(EvaluationFailure::NoValue)?;
     Ok(match curve.geometry.solved() {
-        Some(SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_)) => {
-            Some(([0.0, std::f64::consts::TAU], true, true))
-        }
-        Some(solved @ SolvedCurveGeometry::Nurbs(nurbs)) => {
-            match crate::geometry::nurbs::nurbs_curve_parameter_domain(nurbs) {
-                Some(domain) => {
-                    let domain = domain.endpoints();
-                    Some((domain, false, spine_closes(admission, solved, domain)?))
-                }
-                None => None,
+        Some(solved @ (SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_))) => solved
+            .closed_traversal_range()
+            .map(|domain| (domain.endpoints(), true, true)),
+        Some(solved @ SolvedCurveGeometry::Nurbs(_)) => match solved.closed_traversal_range() {
+            Some(domain) => {
+                let domain = domain.endpoints();
+                Some((domain, false, spine_closes(admission, solved, domain)?))
             }
-        }
+            None => None,
+        },
         _ => None,
     })
 }
@@ -1770,7 +1768,13 @@ fn sweep_foot(
                     let closed = nurbs.periodic() || spine_closes(admission, curve, domain)?;
                     (domain, closed)
                 }
-                _ => ([0.0, std::f64::consts::TAU], true),
+                _ => (
+                    curve
+                        .closed_traversal_range()
+                        .ok_or(EvaluationFailure::NoValue)?
+                        .endpoints(),
+                    true,
+                ),
             };
             let interval =
                 ParameterInterval::new(domain).map_err(|_| EvaluationFailure::NoValue)?;

@@ -279,19 +279,15 @@ impl<'a> CompoundIndex<'a> {
                 return Ok([*first, *last]);
             }
         }
-        match solved_curve(&curve.geometry) {
-            Some(SolvedCurveGeometry::Nurbs(nurbs)) => knot_domain(nurbs),
-            Some(SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_)) => {
-                Some([0.0, TAU])
-            }
-            _ => None,
-        }
-        .ok_or_else(|| {
-            format!(
-                "component {} states no parameter interval",
-                curve.id.as_str()
-            )
-        })
+        solved_curve(&curve.geometry)
+            .and_then(SolvedCurveGeometry::closed_traversal_range)
+            .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
+            .ok_or_else(|| {
+                format!(
+                    "component {} states no parameter interval",
+                    curve.id.as_str()
+                )
+            })
     }
 
     pub(super) fn joined_nurbs(
