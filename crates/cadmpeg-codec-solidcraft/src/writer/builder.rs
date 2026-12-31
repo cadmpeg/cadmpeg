@@ -4207,6 +4207,28 @@ mod tests {
     }
 
     #[test]
+    fn a_face_origin_decides_no_split_side_on_a_plane_across_the_cut() {
+        let face = |origin: [f64; 3]| Witness {
+            surface: Some(cadmpeg_ir::geometry::InlineSurface::Plane(
+                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                    cadmpeg_ir::math::Point3::new(origin[0], origin[1], origin[2]),
+                    cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                    cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+                )
+                .unwrap(),
+            )),
+            ..witness_at(origin)
+        };
+        for origin in [[20.0, 25.0, 10.0], [20.0, 5.0, 10.0]] {
+            let ir = split_plate(split_name("SplitFace1", None, Some(1)), Some(face(origin)));
+            assert!(matches!(
+                document(&ir, Encoding::Json, None),
+                Err(CodecError::NotImplemented(_))
+            ));
+        }
+    }
+
+    #[test]
     fn split_side_inference_refuses_without_a_decisive_witness() {
         let on_plane = split_plate(
             split_name("SplitFace1", None, Some(1)),

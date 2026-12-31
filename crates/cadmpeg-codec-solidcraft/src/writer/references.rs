@@ -13,6 +13,7 @@ use cadmpeg_ir::design::names::{GenerationRole, Generator, NameKind, SplitSide, 
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{PickTarget, Picked, Witness};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::ids::VertexId;
 use cadmpeg_ir::scalar::reference::ReferenceRule;
 use cadmpeg_ir::scalar::UnitVector3;
@@ -439,6 +440,12 @@ fn resolve_split_face(
     Ok(parent)
 }
 
+fn no_witness_point() -> CodecError {
+    CodecError::NotImplemented(
+        "SolidCraft split side is not stated and the pick has no witness point".into(),
+    )
+}
+
 fn split_role(
     lineage: &Lineage,
     pick: &Picked,
@@ -464,11 +471,23 @@ fn split_role(
             "SolidCraft split side is not stated".into(),
         ));
     }
-    let Some(witness) = pick.witness.as_ref().and_then(|witness| witness.point) else {
-        return Err(CodecError::NotImplemented(
-            "SolidCraft split side is not stated and the pick has no witness point".into(),
-        ));
+    let Some(sample) = pick.witness.as_ref() else {
+        return Err(no_witness_point());
     };
+    let Some(witness) = sample.point else {
+        return Err(no_witness_point());
+    };
+    let beside_the_cut = sample.surface.as_ref().is_none_or(|surface| {
+        matches!(surface, InlineSurface::Plane(plane)
+            if dot(vec3(*plane.frame().axis()), meta.plane_normal).abs()
+                >= 1.0 - FACE_ALIGNMENT_TOLERANCE)
+    });
+    if !beside_the_cut {
+        return Err(CodecError::NotImplemented(
+            "SolidCraft split witness is the origin of a surface that reaches across the splitting plane"
+                .into(),
+        ));
+    }
     let witness = point(witness);
     let signed = dot(sub(witness, meta.plane_origin), meta.plane_normal);
     if !signed.is_finite() || signed.abs() <= SPLIT_SIDE_SEPARATION {
