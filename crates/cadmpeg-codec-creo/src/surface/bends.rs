@@ -35,12 +35,7 @@ impl Envelope {
         scalar::fill_scalar_runs(&mut values, &mut slot, &mut cursor, 10, &run)?;
         let [lower, axial_lower, _, axial_upper, x0, y0, z0, x1, y1, z1] = values;
         (axial_lower != axial_upper).then_some(())?;
-        view.seek(cursor)?;
-        if view.u8() == Some(psb::token::ENTITY_REF) {
-            cursor = psb::reference_id(body, cursor.checked_add(1_usize)?)
-                .ok()?
-                .1;
-        }
+        let cursor = psb::skip_entity_ref(body, cursor)?;
         Some(Self {
             angular: [lower, upper],
             axial: [axial_lower, axial_upper],
@@ -177,17 +172,12 @@ pub(super) fn named_frame(
     let envelope = Envelope::bend(&parameter.body, cache)?;
     (envelope.end == parameter.body.len()).then_some(())?;
     let (u, axis) = scalar::rotation_plane_axes(slots.as_raw())?;
-    let m = slots.get();
+    let [.., origin] = local_system_lanes(slots.get());
     Some(
         super::cylinder_frame_readers::CylinderRotationFrame::from_frame((|| {
             let radius = radius?;
-            let frame = PositionalCylinderFrame::new(
-                [m[9], m[10], m[11]],
-                axis,
-                u,
-                radius,
-                Some(envelope.height()),
-            )?;
+            let frame =
+                PositionalCylinderFrame::new(origin, axis, u, radius, Some(envelope.height()))?;
             envelope.agrees(&frame).then_some(frame)
         })()),
     )

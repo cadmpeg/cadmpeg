@@ -145,7 +145,7 @@ pub(in crate::native) fn feature_fset_index_lanes(
     collect_operation_records(
         container,
         "fset-index-lane",
-        |_section, record, entry_offset, id, operation_label| {
+        |_section, record, entry_offset, _, (id, operation_label)| {
             Ok(
                 FsetIndexLane::read(record.payload_view(), entry_offset)?.map(|lane| {
                     FeatureFsetIndexLane {

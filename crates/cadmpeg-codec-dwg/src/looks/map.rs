@@ -457,6 +457,7 @@ pub(crate) fn apply(
     let mut ltype_records = Vec::new();
     let mut media_records = Vec::new();
     let mut external_pointclouds = 0_usize;
+    let mut unresolved_color_books: BTreeSet<u64> = BTreeSet::new();
     let mut camera_views = BTreeSet::new();
 
     // First pass: collect CAMERA view handles.
@@ -984,6 +985,9 @@ pub(crate) fn apply(
                             continue;
                         }
                         let look = resolve_common_look(db, &rec.common, &layers, &dbcolors);
+                        if look.as_ref().is_some_and(|l| l.color_book_unresolved) {
+                            unresolved_color_books.insert(rec.handle);
+                        }
                         let owner_def = def_index.owner_def_for_record(rec);
                         let lbl = "IMAGE";
                         let w = img.image_size[0];
@@ -1065,6 +1069,9 @@ pub(crate) fn apply(
                     }
                     LooksObject::Underlay(ul) => {
                         let look = resolve_common_look(db, &rec.common, &layers, &dbcolors);
+                        if look.as_ref().is_some_and(|l| l.color_book_unresolved) {
+                            unresolved_color_books.insert(rec.handle);
+                        }
                         let owner_def = def_index.owner_def_for_record(rec);
                         if ul.clip_verts.len() >= 2 {
                             let expanded = expand_clip_2d(&ul.clip_verts, ul.clip_verts.len() == 2);
@@ -1121,6 +1128,9 @@ pub(crate) fn apply(
                     }
                     LooksObject::Ole(ole) => {
                         let look = resolve_common_look(db, &rec.common, &layers, &dbcolors);
+                        if look.as_ref().is_some_and(|l| l.color_book_unresolved) {
+                            unresolved_color_books.insert(rec.handle);
+                        }
                         if !ole.payload.is_empty() {
                             let media_type = if ole.payload.starts_with(&CFB_MAGIC) {
                                 "application/x-ole-storage"
@@ -1302,6 +1312,12 @@ pub(crate) fn apply(
             "{external_pointclouds} point cloud reference(s) point to external files not embedded in the drawing"
         )));
     }
+    if !unresolved_color_books.is_empty() {
+        losses.push(DwgLossCode::ColorBookUnresolved.note(format!(
+            "{} entity color-book handle lookup(s) matched no DBCOLOR object",
+            unresolved_color_books.len()
+        )));
+    }
 
     crate::looks::push_native_arena(token, ir, "looks_styles", style_records)?;
     crate::looks::push_native_arena(token, ir, "looks_lighting", light_records)?;
@@ -1316,7 +1332,13 @@ pub(crate) fn apply(
 /// state stays on `PresentationLayer::visible`; only the entity's own
 /// `invisible` bit marks the item hidden so objects are never dropped or
 /// falsely hidden through layer `"0"`.
-pub(crate) fn bind_all_appearances(db: &DwgDatabase, display_only: &BTreeSet<u64>, ir: &mut CadIr) {
+pub(crate) fn bind_all_appearances(
+    db: &DwgDatabase,
+    display_only: &BTreeSet<u64>,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) {
+    let mut unresolved_color_books: BTreeSet<u64> = BTreeSet::new();
     let def_index = crate::owners::DefinitionIndex::build(db, display_only);
     let layers = layer_lookup(db);
     let dbcolors: HashMap<u64, DwgColor> = collect_dbcolors(&db.objects).into_iter().collect();
@@ -1441,6 +1463,9 @@ pub(crate) fn bind_all_appearances(db: &DwgDatabase, display_only: &BTreeSet<u64
         let Some(look) = resolve_common_look(db, &rec.common, &layers, &dbcolors) else {
             continue;
         };
+        if look.color_book_unresolved {
+            unresolved_color_books.insert(rec.handle);
+        }
         let visible = (ent.invisible & 1) == 0;
         let layer = ent.layer.and_then(|h| layers.get(&h).copied());
         let owner_h = ent.owner.unwrap_or(0);
@@ -1489,6 +1514,9 @@ pub(crate) fn bind_all_appearances(db: &DwgDatabase, display_only: &BTreeSet<u64
         let Some(look) = resolve_common_look(db, &rec.common, &layers, &dbcolors) else {
             continue;
         };
+        if look.color_book_unresolved {
+            unresolved_color_books.insert(rec.handle);
+        }
         let visible = (ent.invisible & 1) == 0;
         let layer = ent.layer.and_then(|h| layers.get(&h).copied());
         let owner_h = ent.owner.unwrap_or(0);
@@ -1531,6 +1559,9 @@ pub(crate) fn bind_all_appearances(db: &DwgDatabase, display_only: &BTreeSet<u64
         let Some(look) = resolve_common_look(db, &rec.common, &layers, &dbcolors) else {
             continue;
         };
+        if look.color_book_unresolved {
+            unresolved_color_books.insert(rec.handle);
+        }
         let visible = (ent.invisible & 1) == 0;
         let layer = ent.layer.and_then(|h| layers.get(&h).copied());
         let owner_h = ent.owner.unwrap_or(0);
@@ -1575,6 +1606,9 @@ pub(crate) fn bind_all_appearances(db: &DwgDatabase, display_only: &BTreeSet<u64
             let Some(look) = resolve_common_look(db, &rec.common, &layers, &dbcolors) else {
                 continue;
             };
+            if look.color_book_unresolved {
+                unresolved_color_books.insert(rec.handle);
+            }
             let visible = (ent.invisible & 1) == 0;
             let suffix = pmi.id.as_str().rsplit_once('#').map_or("", |(_, s)| s);
             let binding_id = appearance_binding_id_for_kind("pmi", suffix);
@@ -1600,6 +1634,12 @@ pub(crate) fn bind_all_appearances(db: &DwgDatabase, display_only: &BTreeSet<u64
         .appearance_bindings
         .sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
     ir.model.appearance_bindings.dedup_by(|a, b| a.id == b.id);
+    if !unresolved_color_books.is_empty() {
+        losses.push(DwgLossCode::ColorBookUnresolved.note(format!(
+            "{} entity color-book handle lookup(s) matched no DBCOLOR object",
+            unresolved_color_books.len()
+        )));
+    }
 }
 
 fn appearance_binding_id_for_kind(
@@ -2002,7 +2042,8 @@ mod tests {
             PmiDefinition::Presentation(Presentation::new(None, None, Vec::new())),
         ));
 
-        bind_all_appearances(&db, &display_only, &mut ir);
+        let mut losses = Vec::new();
+        bind_all_appearances(&db, &display_only, &mut ir, &mut losses);
 
         // Verify Global, ByLayer, and ByBlock materials did not mask colors.
         for mh in [0x0D, 0x0E, 0x0F] {
@@ -2096,6 +2137,124 @@ mod tests {
                 Some([0x11, 0x22, 0x33, 0xFF])
             );
         }
+        ctx.finish_session().unwrap();
+    }
+
+    #[test]
+    fn unresolved_color_book_handle_reports_loss() {
+        use crate::dialect::DwgVersion;
+        use crate::looks::types::RasterImageObject;
+        use crate::model::{DwgDatabase, ObjectPayload, ObjectRecord};
+        use crate::record::{CommonData, CommonEntityData};
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let mut db = DwgDatabase::new(DwgVersion::Ac1032, 30);
+        let rec = ObjectRecord {
+            key: ObjectKey::Handle(0x42),
+            handle: 0x42,
+            type_code: 500,
+            is_entity: true,
+            common: CommonData::Entity(Box::new(CommonEntityData {
+                handle: 0x42,
+                color: DwgColor {
+                    flag: 0x40,
+                    ..DwgColor::default()
+                },
+                color_book_handle: Some(0x9999),
+                ..CommonEntityData::default()
+            })),
+            payload: ObjectPayload::Slice(Box::new(LooksObject::RasterImage(Box::new(
+                RasterImageObject {
+                    is_wipeout: false,
+                    class_version: 0,
+                    origin: [0.0, 0.0, 0.0],
+                    uvec: [1.0, 0.0, 0.0],
+                    vvec: [0.0, 1.0, 0.0],
+                    image_size: [10.0, 10.0],
+                    imagedef_handle: None,
+                    display_props: 0,
+                    clipping: false,
+                    brightness: 50,
+                    contrast: 50,
+                    fade: 0,
+                    reactor_handle: None,
+                    clip_mode: false,
+                    clip_boundary_type: 0,
+                    clip_verts: Vec::new(),
+                },
+            )))),
+            unconsumed_bits: 0,
+        };
+        db.push_object(&ctx, rec).unwrap();
+        let mut ir = CadIr::empty();
+        let mut losses = Vec::new();
+        let token = cadmpeg_ir::codec::Codec::native_token(&crate::DwgCodec);
+        apply(
+            &ctx,
+            token,
+            &db,
+            None,
+            &BTreeSet::new(),
+            &mut ir,
+            &mut losses,
+        )
+        .unwrap();
+        let code = crate::loss::DwgLossCode::ColorBookUnresolved.note("").code;
+        assert!(
+            losses.iter().any(|l| l.code == code),
+            "expected color-book.unresolved loss, got: {losses:?}"
+        );
+        ctx.finish_session().unwrap();
+    }
+
+    #[test]
+    fn bind_all_appearances_unresolved_color_book_reports_loss() {
+        use crate::dialect::DwgVersion;
+        use crate::model::{DwgDatabase, ObjectPayload, ObjectRecord};
+        use crate::record::{CommonData, CommonEntityData};
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let mut db = DwgDatabase::new(DwgVersion::Ac1032, 30);
+        db.push_object(
+            &ctx,
+            ObjectRecord {
+                key: ObjectKey::Handle(0x42),
+                handle: 0x42,
+                type_code: 19,
+                is_entity: true,
+                common: CommonData::Entity(Box::new(CommonEntityData {
+                    handle: 0x42,
+                    color: DwgColor {
+                        flag: 0x40,
+                        ..DwgColor::default()
+                    },
+                    color_book_handle: Some(0x9999),
+                    ..CommonEntityData::default()
+                })),
+                payload: ObjectPayload::Unparsed,
+                unconsumed_bits: 0,
+            },
+        )
+        .unwrap();
+        let mut ir = CadIr::empty();
+        ir.geometry.bodies.push(Body::new(
+            ids::body_id(ObjectKey::Handle(0x42)),
+            BodyKind::Wire,
+        ));
+        let mut losses = Vec::new();
+        bind_all_appearances(&db, &BTreeSet::new(), &mut ir, &mut losses);
+        assert!(
+            losses.iter().any(|l| {
+                l.code.namespace() == "dwg" && l.code.local_code() == "color-book.unresolved"
+            }),
+            "expected color-book.unresolved from bind_all_appearances, got: {losses:?}"
+        );
         ctx.finish_session().unwrap();
     }
 

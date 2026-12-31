@@ -385,13 +385,14 @@ pub(super) fn decode_scope_images(
     }
     let decals =
         crate::design::decode::decal::decode_decal_images(scan, scopes, &prereqs.design_types)?;
+    let canvas = crate::design::decode::canvas::decode_canvas_images(scan, scopes)?;
     project_scope_images(
         &ScopeImages {
             ctx,
             scan,
             scopes,
             timeline_scopes: &crate::design::features::scope_ids(scopes, timelines),
-            canvas: &crate::design::decode::canvas::decode_canvas_images(scan, scopes)?,
+            canvas: &canvas,
             decal: &decals,
             geometry_assets,
         },
@@ -524,14 +525,12 @@ impl Histories {
 
 /// The loss of the BREP streams whose history binding exceeded its work cap.
 fn unbound_histories_loss(streams: &NamedRecords) -> Option<LossNote> {
-    (!streams.is_empty()).then(|| {
-        F3dLossCode::HistoryBindingWorkExceeded.note_records(
+    F3dLossCode::HistoryBindingWorkExceeded.note_records_if_any(
             streams,
             &format!(
                 "ASM history stream(s) keep their bulletin boards and history records without historical topology because binding exceeded the local work cap MAX_HISTORY_BINDING_WORK ({MAX_HISTORY_BINDING_WORK} decoded history records)."
             ),
         )
-    })
 }
 
 const HEAVY_HISTORY_BYTES: u64 = 8 << 20;
@@ -2943,14 +2942,12 @@ fn extend_related_design_records(
     let indices = scope_related_indices(&design.design_parameter_scopes);
     append_related_record_headers(scan, &mut design.design_record_headers, &indices)?;
     let mut profile_losses = Vec::new();
-    if !unread_companions.is_empty() {
-        profile_losses.push(
-            crate::loss::F3dLossCode::ParameterCompanionUnread.note_records(
-                &unread_companions,
-                "parameter companion record(s) could not be read; their dimension data is absent.",
-            ),
-        );
-    }
+    profile_losses.extend(
+        crate::loss::F3dLossCode::ParameterCompanionUnread.note_records_if_any(
+            &unread_companions,
+            "parameter companion record(s) could not be read; their dimension data is absent.",
+        ),
+    );
     for scope in design.design_parameter_scopes.iter_mut().filter(|scope| {
         scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::MoveFace
     }) {

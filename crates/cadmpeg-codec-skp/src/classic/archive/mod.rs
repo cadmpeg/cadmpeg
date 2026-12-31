@@ -17,6 +17,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::bytes::{assemble_f64_le, assemble_u16_le, assemble_u32_le, assemble_u64_le};
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext, View};
+use cadmpeg_core::mfc_string;
 use cadmpeg_core::CodecError;
 
 use super::objects::{RawInstanceKind, RawObject, RawSlot, SkippedCounts};
@@ -524,7 +525,7 @@ impl<'ctx, 'a> Archive<'ctx, 'a> {
     }
 
     fn has_utf16_marker(&self) -> bool {
-        self.view.unread().starts_with(&[0xFF, 0xFE, 0xFF])
+        self.view.unread().starts_with(&mfc_string::MARKER)
     }
 
     fn truncated(&self, what: &str) -> WalkError {
@@ -537,10 +538,13 @@ impl<'ctx, 'a> Archive<'ctx, 'a> {
 
     pub(super) fn cstring(&mut self) -> Result<String, WalkError> {
         let marker = self.array::<3>()?;
-        if marker != [0xFF, 0xFE, 0xFF] {
+        if marker != mfc_string::MARKER {
             return self.fail("expected UTF-16LE CString marker");
         }
-        let count = self.read_cstring_len()?;
+        let count = mfc_string::unit_count(&mut self.view)
+            .ok()
+            .and_then(|count| usize::try_from(count).ok())
+            .ok_or_else(|| self.truncated("CString length"))?;
         let byte_len = count.checked_mul(2).ok_or_else(|| WalkError::Stop {
             offset: self.view.position(),
             context: self.context_label.clone(),
@@ -570,19 +574,6 @@ impl<'ctx, 'a> Archive<'ctx, 'a> {
             text.push(ch.unwrap_or(char::REPLACEMENT_CHARACTER));
         }
         Ok(text)
-    }
-
-    fn read_cstring_len(&mut self) -> Result<usize, WalkError> {
-        let len_u8 = self.u8()?;
-        if len_u8 < 0xFF {
-            return Ok(usize::from(len_u8));
-        }
-        let len_u16 = self.u16()?;
-        if len_u16 < 0xFFFF {
-            return Ok(usize::from(len_u16));
-        }
-        let len_u32 = self.u32()?;
-        Ok(index_from_u32(len_u32))
     }
 
     pub(super) fn alloc_slot(&mut self, slot: RawSlot) -> Result<u32, WalkError> {

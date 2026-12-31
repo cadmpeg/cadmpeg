@@ -83,12 +83,14 @@ impl CsysDescriptor {
         let mut bytes = prefix.to_vec();
         bytes.extend_from_slice(identity.as_str().as_bytes());
         bytes.extend_from_slice(suffix);
-        let parsed = Self::read(&bytes)
-            .ok_or("prefix/identity/suffix must contain one maximal descriptor identity")?;
-        if parsed.prefix != prefix || &parsed.identity != identity || parsed.suffix != suffix {
-            return Err("prefix/identity/suffix disagree with the maximal identity run");
-        }
-        Ok(parsed)
+        super::check_wire(
+            Self::read(&bytes),
+            |parsed| {
+                parsed.prefix == prefix && &parsed.identity == identity && parsed.suffix == suffix
+            },
+            "prefix/identity/suffix must contain one maximal descriptor identity",
+            "prefix/identity/suffix disagree with the maximal identity run",
+        )
     }
 
     pub(crate) fn prefix(&self) -> &[u8] {
@@ -114,11 +116,9 @@ impl LocatedCsysDescriptor {
         descriptor: CsysDescriptor,
         source_offset: u64,
     ) -> Result<Self, &'static str> {
-        let identity_source_offset = source_offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(
-                descriptor.prefix.len(),
-            ))
-            .ok_or("source_offset overflows identity_source_offset")?;
+        let identity_source_offset =
+            crate::om::checked_relocate(source_offset, descriptor.prefix.len())
+                .ok_or("source_offset overflows identity_source_offset")?;
         Ok(Self {
             descriptor,
             source_offset,

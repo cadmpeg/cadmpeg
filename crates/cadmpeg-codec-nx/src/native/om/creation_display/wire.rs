@@ -72,18 +72,24 @@ impl From<RmCreationDisplayDataRelation> for RmCreationDisplayDataRelationWire {
         let source_offset = value.encoding.offset();
         let (first_index, raw_first_index, first_index_source_offset, encoding, target_object_id) =
             match value.encoding {
-                RmCreationDisplayDataEncoding::Index(row) => (
-                    Some(row.first_index().atom.value()),
-                    Some(row.first_index().atom.raw().to_vec()),
-                    Some(row.first_index().offset),
-                    RmCreationDisplayDataEncodingWire::Index {
-                        indices: row.indices().map(|index| index.atom.value()),
-                        raw_indices: row.indices().map(|index| index.atom.raw().to_vec().into()),
-                        index_source_offsets: row.indices().map(|index| index.offset),
-                        flag: u8::from(row.flag()),
-                    },
-                    None,
-                ),
+                RmCreationDisplayDataEncoding::Index(row) => {
+                    let (indices, raw_indices, index_source_offsets) =
+                        super::super::column_row::wire::index_columns(&row.indices(), |atom| {
+                            atom.raw().to_vec().into()
+                        });
+                    (
+                        Some(row.first_index().atom.value()),
+                        Some(row.first_index().atom.raw().to_vec()),
+                        Some(row.first_index().offset),
+                        RmCreationDisplayDataEncodingWire::Index {
+                            indices,
+                            raw_indices,
+                            index_source_offsets,
+                            flag: u8::from(row.flag()),
+                        },
+                        None,
+                    )
+                }
                 RmCreationDisplayDataEncoding::Linked {
                     row,
                     target_object_id,
@@ -179,7 +185,7 @@ impl TryFrom<RmCreationDisplayDataRelationWire> for RmCreationDisplayDataRelatio
                     ),
                     fields.discriminator,
                     fields.flag,
-                    fields.target_fields(),
+                    (&fields.target, fields.mode),
                     ((), [(), (), ()]),
                     wire.source_offset,
                     "source_offset",
@@ -197,7 +203,8 @@ impl TryFrom<RmCreationDisplayDataRelationWire> for RmCreationDisplayDataRelatio
                 target_object_id,
             ) => {
                 let row = build_target_row(
-                    fields.target_fields(),
+                    &fields.target,
+                    fields.mode,
                     ((), [(), (), ()]),
                     wire.source_offset,
                     "source_offset",
