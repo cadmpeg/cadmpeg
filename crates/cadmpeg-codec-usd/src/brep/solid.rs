@@ -863,22 +863,26 @@ pub(crate) fn decode(packed: &Packed) -> Result<Decoded, Fault> {
     let shells_of = ranges(&packed.region_shell_count)?;
     let regions_of = ranges(&packed.region_count)?;
     // A carrier for an element past the arrays of the file has no face or edge.
-    let strays = packed.exact.faces.range(surfaces.len()..).count()
-        + packed
-            .exact
-            .edges
-            .range(packed.edge_vertices.len()..)
-            .count();
+    let carriers = packed
+        .exact
+        .faces
+        .range(surfaces.len()..)
+        .count()
+        .checked_add(
+            packed
+                .exact
+                .edges
+                .range(packed.edge_vertices.len()..)
+                .count(),
+        )
+        .and_then(|strays| strays.checked_add(packed.exact.unread))
+        .ok_or_else(|| Fault::unread("carrier counter overflows"))?;
     let mut out = Decoded {
         untransferred: packed
             .wire_edge_count
             .checked_add(packed.shell_point.iter().filter(|point| **point).count())
             .ok_or_else(|| Fault::unread("untransferred counter overflows"))?,
-        carriers: packed
-            .exact
-            .unread
-            .checked_add(strays)
-            .ok_or_else(|| Fault::unread("carrier counter overflows"))?,
+        carriers,
         ..Decoded::default()
     };
 
