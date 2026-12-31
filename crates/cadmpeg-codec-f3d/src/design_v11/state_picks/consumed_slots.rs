@@ -69,13 +69,7 @@ impl<'a> ConsumedSlots<'a> {
                 .holds_working_body(prefix, brep_source?)
                 .then_some(OmittedBody::AssumedWorking);
         }
-        let mut matching = pool
-            .slot_candidates(kind, slot)?
-            .iter()
-            .copied()
-            .filter(|&idx| {
-                entity_matches_slot(pool.entity_str(kind, idx), prefix, brep_source, slot)
-            });
+        let mut matching = states.slot_matching_indices(prefix, brep_source, kind, slot);
         let (Some(entity), None) = (matching.next(), matching.next()) else {
             return None;
         };
