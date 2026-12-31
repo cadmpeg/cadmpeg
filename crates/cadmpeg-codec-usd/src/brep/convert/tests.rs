@@ -4,7 +4,7 @@ mod seam_turns;
 mod seamless_bands;
 
 use super::{
-    closes, elliptic_arc, evaluate, hyperbolic_arc, inverse, mapped_pcurve, nurbs_only,
+    closes, elliptic_arc, evaluate, hyperbolic_arc, inverse, mapped_pcurve, nurbs_only, on_edge,
     on_pole_circle, project, projected_nurbs_pcurve, projected_pcurve, revolved, surface_domain,
     surface_point, traced, ParamMap, TraceTolerance,
 };
@@ -1247,4 +1247,38 @@ fn loop_winding_keeps_precision_far_from_origin() {
         reversed < 0.0 && (reversed + 2.0e-6).abs() < 1.0e-9,
         "got {reversed}"
     );
+}
+
+#[test]
+fn an_edge_is_on_a_surface_under_a_pcurve_whose_knot_width_overflows() {
+    let surface = NurbsSurfaceRecord {
+        u_order: 2,
+        v_order: 2,
+        u_count: 2,
+        v_count: 2,
+        u_form: Form::Open,
+        v_form: Form::Open,
+        points: vec![
+            [0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+        ],
+        weights: vec![1.0; 4],
+        u_knots: vec![0.0, 0.0, 1.0, 1.0],
+        v_knots: vec![0.0, 0.0, 1.0, 1.0],
+    };
+    let wide = vec![-1.0e308, -1.0e308, 1.0e308, 1.0e308];
+    let pcurve = NurbsCurveRecord {
+        knots: wide,
+        ..line_pcurve([0.0, 0.0], [1.0, 0.0])
+    };
+    let curve = NurbsCurveRecord {
+        order: 2,
+        points: vec![[0.0; 3], [1.0, 0.0, 0.0]],
+        weights: vec![1.0, 1.0],
+        knots: vec![0.0, 0.0, 1.0, 1.0],
+        form: Form::Open,
+    };
+    assert!(on_edge(&surface, &pcurve, &curve, [0.0, 1.0], EXACT, None));
 }
