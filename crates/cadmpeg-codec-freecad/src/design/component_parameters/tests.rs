@@ -305,7 +305,8 @@ fn linked_object_labels_referenced_by_formulas_project_as_scope_parameters() {
 
 #[test]
 fn dynamic_component_uses_pre_parsed_values_without_reparsing_raw_xml() {
-    use crate::native::{PropertyBody, PropertyFamily, PropertyRecord, RetainedXml, ValueRecord};
+    use crate::native::{PropertyBody, PropertyRecord, RetainedXml, ValueRecord};
+    use crate::property_type::PropertyFamily;
     use std::collections::BTreeMap;
     let property = PropertyRecord {
         id: "fcstd:native:property#VarSet:Length".to_owned(),

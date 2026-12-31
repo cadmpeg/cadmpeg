@@ -787,7 +787,8 @@ mod tests {
     };
     use cadmpeg_ir::CadIr;
 
-    use crate::native::{PropertyBody, PropertyFamily, PropertyRecord, RetainedXml, ValueRecord};
+    use crate::native::{PropertyBody, PropertyRecord, RetainedXml, ValueRecord};
+    use crate::property_type::PropertyFamily;
     use cadmpeg_brep::topology_transfer::TopologyOccurrence;
 
     #[test]

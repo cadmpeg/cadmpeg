@@ -5,6 +5,7 @@
 use super::axis::SectionAxis;
 use super::equations_coordinate::approximately_equal;
 use crate::vecmath::points_agree_within;
+use crate::vecmath::EPS_RADIUS_AGREEMENT;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -29,7 +30,6 @@ use crate::decode::sketch_transfer::profiles::chain_uses;
 
 const EPS_POINT_NONZERO: f64 = 1.0e-12;
 const EPS_ARC_PARAMETER_ANGLE: f64 = 1.0e-6;
-const EPS_RADIUS_AGREEMENT: f64 = 1.0e-9;
 const EPS_DENOMINATOR_NONZERO: f64 = 1.0e-12;
 const EPS_SECTION_FRAME_ORTHONORMAL: f64 = 1.0e-9;
 const EPS_PARAMETER_AGREEMENT: f64 = 1.0e-9;

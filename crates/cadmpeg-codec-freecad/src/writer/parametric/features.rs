@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::property_type::LinkForm;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::CodecError;
@@ -234,7 +235,7 @@ impl Sweep {
                 "Profile",
                 "App::PropertyLinkSub",
                 vec![value(
-                    "LinkSub",
+                    LinkForm::LinkSub.root(),
                     &[("value", profile.to_owned()), ("count", "0".into())],
                     vec![],
                 )],

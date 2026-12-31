@@ -1343,3 +1343,21 @@ fn labelled_sheet_alias_matching_a_unit_symbol_reports_stale_disagreement() {
         )
     );
 }
+
+#[test]
+fn a_varset_value_of_each_quantity_type_that_states_a_number_is_read() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="1"><Object name="VarSet" type="App::VarSet"/></Objects>
+<ObjectData Count="1">
+ <Object name="VarSet"><Properties Count="3">
+  <Property name="Feed" type="App::PropertySpeed" group="Base" doc="" attr="0" ro="0" hide="0"><Float value="25"/></Property>
+  <Property name="Weight" type="App::PropertyMass" group="Base" doc="" attr="0" ro="0" hide="0"><Float value="3"/></Property>
+  <Property name="Ratio" type="App::PropertyQuantity" group="Base" doc="" attr="0" ro="0" hide="0"><Float value="1.5"/></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let (ir, _) = decode_with_losses(document);
+    for name in ["Feed", "Weight", "Ratio"] {
+        let read = parameter(&ir, &format!("fcstd:design:parameter#VarSet:{name}"));
+        assert!(read.value.is_some(), "{name}: {read:?}");
+    }
+}

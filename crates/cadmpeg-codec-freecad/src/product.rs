@@ -7,6 +7,7 @@ use crate::native::document_definition_id;
 use crate::native::frame::FiniteFrame;
 use crate::native::joint::JointRecord;
 use crate::placement::{own_placement_matrix, placement_components, placement_matrix};
+use crate::property_type::{LinkForm, PLACEMENT_LIST_TAG};
 use crate::real_list;
 use cadmpeg_core::error::readable;
 use cadmpeg_core::serde_erase::json;
@@ -339,7 +340,7 @@ pub(crate) fn transfer(
                     placement_value(scale_property(&owned, true), &mut placeable, &mut deferred)?
                         .flatten();
                 let element_transforms = placement_value(
-                    stored(&owned, "PlacementList", |property| {
+                    stored(&owned, PLACEMENT_LIST_TAG, |property| {
                         parse_placement_list(property, entries)
                     }),
                     &mut placeable,
@@ -499,7 +500,7 @@ fn dropped_element_names(
     Ok(xml
         .root_element()
         .children()
-        .filter(|root| root.has_tag_name("LinkList"))
+        .filter(|root| root.has_tag_name(LinkForm::LinkList.root()))
         .flat_map(|root| root.children())
         .filter(|child| child.has_tag_name("Link"))
         .filter_map(|child| child.attribute("value"))

@@ -10,9 +10,9 @@ use super::copies::{vector, Refusal};
 use super::{bool_value, single_link, single_parsed_value};
 use crate::enumeration::Enumeration;
 use crate::native::frame::FiniteFrame;
-use crate::native::{parse_finite, property, ObjectRecord, ProductNodeRecord, PropertyRecord};
-
-pub(crate) const EPS_FULL_TURN_DEGREES: f64 = 1.0e-9;
+use crate::native::{
+    parse_finite, property, ObjectRecord, ProductNodeRecord, PropertyRecord, FULL_TURN_RAD,
+};
 
 const ORTHO: &str = "ortho";
 const POLAR: &str = "polar";
@@ -91,7 +91,7 @@ fn is_bound(owned: &[&PropertyRecord], path: &str) -> bool {
 }
 
 pub(crate) fn is_full_turn(degrees: f64) -> bool {
-    (degrees - 360.0).abs() <= EPS_FULL_TURN_DEGREES
+    (degrees - 360.0).abs() <= FULL_TURN_RAD.to_degrees()
 }
 
 pub(crate) fn read_ortho<E>(
@@ -411,7 +411,7 @@ impl CopyLayout {
 
     fn turns_back_a_full_turn(&self) -> bool {
         matches!(self, Self::Polar { degrees, .. }
-            if (degrees + 360.0).abs() <= EPS_FULL_TURN_DEGREES)
+            if (degrees + 360.0).abs() <= FULL_TURN_RAD.to_degrees())
     }
 
     pub(crate) fn index(&self, position: usize) -> Option<Vec<i32>> {

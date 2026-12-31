@@ -8,9 +8,10 @@ use cadmpeg_core::CodecError;
 
 use crate::native::{
     unique_child_element, DynamicPropertyMeta, ExtensionRecord, LinkTarget, LinkTargetWire,
-    ObjectRecord, PropertyFamily, PropertyRecord, ValueRecord,
+    ObjectRecord, PropertyRecord, ValueRecord,
 };
-use crate::property_type::{is_xlink_type, link_form, property_family, LinkForm};
+use crate::property_type::PropertyFamily;
+use crate::property_type::{is_xlink_type, link_form, property_family, LinkForm, STRING_TAG};
 
 // resource-cap: MAX_OBJECTS = 2
 const MAX_OBJECTS: usize = 1_000_000;
@@ -689,7 +690,11 @@ fn parse_properties(
         };
         if name == "Label"
             && type_name == "App::PropertyString"
-            && values.iter().filter(|value| value.tag == "String").count() > 1
+            && values
+                .iter()
+                .filter(|value| value.tag == STRING_TAG)
+                .count()
+                > 1
         {
             losses.push(
                 crate::loss::FreecadLossCode::PersistencePropertyRepeated.note(format!(

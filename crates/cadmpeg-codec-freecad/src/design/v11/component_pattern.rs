@@ -54,8 +54,7 @@ pub(super) fn parameters(
     if patterns.is_empty() {
         return Ok(parameters);
     }
-    let (mut existing, mut existing_owned) =
-        component_parameters::seed_existing(reads.iter().chain(existing_minted));
+    let mut stated = component_parameters::Stated::of(reads.iter().chain(existing_minted));
     let by_id = objects
         .iter()
         .map(|object| (object.id().as_str(), object))
@@ -98,7 +97,7 @@ pub(super) fn parameters(
             };
             component_parameters::push_bound_parameter(
                 &mut parameters,
-                (&mut existing, &mut existing_owned),
+                &mut stated,
                 object,
                 Some(owner.clone()),
                 path,
@@ -109,8 +108,7 @@ pub(super) fn parameters(
     }
     component_parameters::append_referenced(
         &mut parameters,
-        &mut existing,
-        &mut existing_owned,
+        &mut stated,
         objects,
         properties,
         reads,
@@ -431,7 +429,7 @@ mod tests {
             owner: owner.to_owned(),
             name: name.to_owned(),
             type_name: type_name.to_owned(),
-            family: crate::native::PropertyFamily::Unknown,
+            family: crate::property_type::PropertyFamily::Unknown,
             status: None,
             order,
             body: PropertyBody::Persisted {

@@ -4,7 +4,8 @@
 use crate::native::sole_named_property;
 #[cfg(test)]
 use crate::native::EntryRecord;
-use crate::native::{native_id, ObjectRecord, PropertyFamily, PropertyRecord};
+use crate::native::{native_id, ObjectRecord, PropertyRecord};
+use crate::property_type::PropertyFamily;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::native::NativeToken;
@@ -56,7 +57,7 @@ pub(crate) fn set_value_attribute(
                 property_id
             )));
         }
-        if matches!(attribute, "file" | "File") {
+        if crate::persistence::names_side_entry(&property.type_name, attribute) {
             return Err(CodecError::NotImplemented(format!(
                 "editing FCStd property {property_id} changes its link or side-entry graph"
             )));

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact dimension measurements from persisted reference geometry.
 
+use crate::property_type::{BOOL_TAG, FLOAT_TAG};
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 
@@ -254,7 +255,7 @@ fn measure_views(
             continue;
         }
         let rotation = property(properties, object, "Rotation")
-            .and_then(|property| attribute(property, "Float"))
+            .and_then(|property| attribute(property, FLOAT_TAG))
             .and_then(crate::native::parse_finite);
         views.insert(
             object.to_owned(),
@@ -532,7 +533,7 @@ fn is_false(properties: &Properties<'_>, owner: &str, name: &str) -> bool {
     if property.type_name != "App::PropertyBool" {
         return false;
     }
-    let Some(value) = property.sole_value("Bool") else {
+    let Some(value) = property.sole_value(BOOL_TAG) else {
         return false;
     };
     value.attributes.len() == 1
@@ -550,9 +551,8 @@ fn is_false(properties: &Properties<'_>, owner: &str, name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::is_false;
-    use crate::native::{
-        ObjectRecord, PropertyBody, PropertyFamily, PropertyRecord, RetainedXml, ValueRecord,
-    };
+    use crate::native::{ObjectRecord, PropertyBody, PropertyRecord, RetainedXml, ValueRecord};
+    use crate::property_type::PropertyFamily;
     use cadmpeg_core::decode::View;
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, View as DrawingView};
@@ -1006,7 +1006,7 @@ Ed\n\
                 owner: "o".to_owned(),
                 name: "Perspective".to_owned(),
                 type_name: "App::PropertyBool".to_owned(),
-                family: crate::native::PropertyFamily::Unknown,
+                family: crate::property_type::PropertyFamily::Unknown,
                 status: None,
                 order: 0,
                 body: PropertyBody::Persisted {

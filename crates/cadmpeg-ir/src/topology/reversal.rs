@@ -8,6 +8,16 @@ use crate::identity_hash::FastBuildHasher;
 use crate::scalar::{DirectedParameterRange, UnitVector3};
 
 impl Sense {
+    /// The sense of a use that a record flags as reversed or not.
+    #[must_use]
+    pub const fn from_reversed(reversed: bool) -> Self {
+        if reversed {
+            Self::Reversed
+        } else {
+            Self::Forward
+        }
+    }
+
     /// The other sense.
     #[must_use]
     pub const fn reversed(self) -> Self {

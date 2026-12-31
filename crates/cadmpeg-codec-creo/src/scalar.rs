@@ -1304,8 +1304,10 @@ pub(crate) fn valid_equal_scale_orthogonal_directions(first: [f64; 3], second: [
         && first_magnitude > EPS_PLANE_LAYOUT_NONZERO
         && second_magnitude > EPS_PLANE_LAYOUT_NONZERO
         && (first_magnitude - second_magnitude).abs() <= EPS_PLANE_LAYOUT_RELATIVE * scale
-        && crate::vecmath::dot(first, second).abs()
-            <= EPS_PLANE_LAYOUT_RELATIVE * first_magnitude * second_magnitude
+        && cadmpeg_ir::math::Vector3::from(first).is_perpendicular_to(
+            cadmpeg_ir::math::Vector3::from(second),
+            EPS_PLANE_LAYOUT_RELATIVE,
+        )
 }
 
 fn plane_support_layout(values: &[f64; 12], saw_zero_slot_prefix: bool) -> PlaneSupportFrameLayout {

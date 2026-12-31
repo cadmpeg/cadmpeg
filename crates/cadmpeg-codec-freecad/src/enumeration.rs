@@ -2,6 +2,7 @@
 //! The stored form of an `App::PropertyEnumeration`: the index of the selected
 //! entry, and the entries where the file states a list of its own.
 
+use crate::property_type::INTEGER_TAG;
 use std::fmt;
 
 use roxmltree::Node;
@@ -13,6 +14,7 @@ use crate::native::{stored_index, stored_property, PropertyRecord, ValueRecord};
 pub(crate) struct Enumeration<'a> {
     /// `None` where `FreeCAD` states that nothing is selected.
     pub(crate) index: Option<usize>,
+    signed: Option<i64>,
     /// The raw `Integer/@value` text, retained for signed and literal selection readers.
     raw: Option<&'a str>,
     entries: Option<&'a [ValueRecord]>,
@@ -25,8 +27,10 @@ impl<'a> Enumeration<'a> {
         }
         let (selected, list) = property.values().split_first()?;
         let raw = selected.attributes.get("value").map(String::as_str);
+        let signed = raw.and_then(stored_index);
         Some(Self {
-            index: raw.and_then(|value| value.parse().ok()),
+            index: signed.and_then(|index| usize::try_from(index).ok()),
+            signed,
             raw,
             entries: list.split_first().map(|(_, entries)| entries),
         })
@@ -43,7 +47,7 @@ impl<'a> Enumeration<'a> {
 
     /// The signed integer index of the selected entry.
     pub(crate) fn signed_index(&self) -> Option<i64> {
-        stored_index(self.raw?)
+        self.signed
     }
 
     /// Whether the file states the entries, so that a built-in list does not apply.
@@ -130,7 +134,7 @@ pub(crate) fn check(property: Node<'_, '_>) -> Result<(), EnumerationFault> {
     let mut values = elements(property);
     let integer = values
         .next()
-        .filter(|value| value.has_tag_name("Integer"))
+        .filter(|value| value.has_tag_name(INTEGER_TAG))
         .ok_or(EnumerationFault::Integer)?;
     if elements(integer).next().is_some() {
         return Err(EnumerationFault::NestedInteger);
@@ -147,11 +151,12 @@ pub(crate) fn check(property: Node<'_, '_>) -> Result<(), EnumerationFault> {
     if marked != list.is_some() {
         return Err(EnumerationFault::Carriers);
     }
-    let index: i64 = integer
-        .attribute("value")
-        .ok_or(EnumerationFault::NoIndex)?
-        .parse()
-        .map_err(|_| EnumerationFault::Index)?;
+    let index = stored_index(
+        integer
+            .attribute("value")
+            .ok_or(EnumerationFault::NoIndex)?,
+    )
+    .ok_or(EnumerationFault::Index)?;
     let Some(list) = list else {
         return Ok(());
     };

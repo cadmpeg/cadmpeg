@@ -8,6 +8,7 @@ mod plan;
 mod records;
 mod sketch;
 
+use crate::property_type::{LinkForm, PART_SHAPE_TAG};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
@@ -204,10 +205,16 @@ fn stored_base(
             STORED_SHAPE,
             "Shape",
             "Part::PropertyPartShape",
-            vec![FcstdPropertyValue::attribute("Part", "file", &file)],
+            vec![FcstdPropertyValue::attribute(PART_SHAPE_TAG, "file", &file)],
         )?
         .add_side_entry(file, shape)?;
-    let link = || vec![FcstdPropertyValue::attribute("Link", "value", STORED_SHAPE)];
+    let link = || {
+        vec![FcstdPropertyValue::attribute(
+            LinkForm::Link.root(),
+            "value",
+            STORED_SHAPE,
+        )]
+    };
     builder
         .add_object(BASE_FEATURE, "PartDesign::FeatureBase")?
         .add_dependency(BASE_FEATURE, STORED_SHAPE)?

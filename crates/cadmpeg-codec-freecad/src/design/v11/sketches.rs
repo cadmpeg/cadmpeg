@@ -8,6 +8,7 @@
 //! relations from those rows. Each design record keeps the id of the
 //! decoded record it restates.
 
+use crate::property_type::STRING_TAG;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -1675,7 +1676,7 @@ fn origins(scope: &Scope<'_>) -> HashMap<String, PickTarget> {
             let role = scope
                 .source
                 .property(object, "Role")
-                .and_then(|property| property.sole_value("String")?.attributes.get("value"))
+                .and_then(|property| property.sole_value(STRING_TAG)?.attributes.get("value"))
                 .map_or(object, String::as_str);
             let entity = [
                 ("XY_Plane", PrincipalEntity::XyPlane),

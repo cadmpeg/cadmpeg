@@ -464,7 +464,8 @@ impl<'a> Reader<'a> {
 pub(crate) mod tests {
     use super::{parse_mesh, parse_points};
     use crate::layout::mesh_kernel_side_entry_header as mesh_hdr;
-    use crate::native::{PropertyBody, PropertyFamily, PropertyRecord, RetainedXml};
+    use crate::native::{PropertyBody, PropertyRecord, RetainedXml};
+    use crate::property_type::PropertyFamily;
     use crate::test_support::test_archive::{archive_entries, decode_entries};
     use crate::FcstdCodec;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -805,6 +806,9 @@ pub(crate) mod tests {
             .into_iter()
             .find(|property| property.name == "Payload")
             .expect("property");
-        assert_eq!(property.family, crate::native::PropertyFamily::Unknown);
+        assert_eq!(
+            property.family,
+            crate::property_type::PropertyFamily::Unknown
+        );
     }
 }

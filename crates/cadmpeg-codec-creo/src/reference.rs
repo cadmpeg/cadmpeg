@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::vecmath::EPS_RADIUS_AGREEMENT;
 use cadmpeg_core::bytes::find_in;
 
 use crate::scalar::{self, ScalarCache};
@@ -14,7 +15,6 @@ use cadmpeg_ir::scalar::{FiniteReal, PositiveLength, PositiveReal};
 
 const EPS_ELLIPSE_FRAME_ORTHONORMAL: f64 = 1.0e-9;
 const EPS_ENDPOINT_AGREEMENT: f64 = 1.0e-9;
-const EPS_RADIUS_AGREEMENT: f64 = 1.0e-9;
 const EPS_PLANE_RESIDUAL: f64 = 1.0e-9;
 const EPS_EQUAL_RADII_RELATIVE: f64 = 1.0e-12;
 const EPS_ORIENTATION_NONZERO: f64 = 1.0e-12;

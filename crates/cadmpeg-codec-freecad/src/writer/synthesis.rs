@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Schema-4 export from neutral bodies and product structure.
 
+use crate::property_type::{LinkForm, PART_SHAPE_TAG, PLACEMENT_TAG};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -77,7 +78,7 @@ pub(super) fn group(
         "Group",
         "App::PropertyLinkList",
         vec![value(
-            "LinkList",
+            LinkForm::LinkList.root(),
             &[("count", children.len().to_string())],
             children
                 .iter()
@@ -137,7 +138,7 @@ pub(super) fn origin(
         "OriginFeatures",
         "App::PropertyLinkList",
         vec![value(
-            "LinkList",
+            LinkForm::LinkList.root(),
             &[("count", links.len().to_string())],
             links,
         )],
@@ -165,7 +166,7 @@ pub(super) fn placement(
         object,
         property,
         "App::PropertyPlacement",
-        vec![value("PropertyPlacement", &attributes, vec![])],
+        vec![value(PLACEMENT_TAG, &attributes, vec![])],
     )?;
     Ok(())
 }
@@ -348,7 +349,7 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
             &name,
             "Shape",
             "Part::PropertyPartShape",
-            vec![FcstdPropertyValue::attribute("Part", "file", &file)],
+            vec![FcstdPropertyValue::attribute(PART_SHAPE_TAG, "file", &file)],
         )?;
         builder.add_side_entry(file, written.bytes)?;
         if let Some(transform) = body.transform {

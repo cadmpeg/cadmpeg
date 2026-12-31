@@ -49,7 +49,7 @@ use crate::brep::ShapePayloadMeta;
 use crate::enumeration::Enumeration;
 use crate::loss::FreecadLossCode;
 use crate::native::{EntryRecord, ObjectRecord, PropertyBody, PropertyRecord};
-use crate::property_type::{link_form, property_type, LinkForm};
+use crate::property_type::{link_form, property_type, LinkForm, ValueKind};
 
 macro_rules! required {
     ($value:expr) => {
@@ -854,7 +854,7 @@ fn dependency_link(
     if property.name == "BaseAttachment" && attachment_owners.contains(object.id().as_str()) {
         return false;
     }
-    property.family == crate::native::PropertyFamily::Link
+    property.family == crate::property_type::PropertyFamily::Link
         && !property.type_name.ends_with("Hidden")
 }
 
@@ -1279,11 +1279,7 @@ fn append_operation_parameters(
     let owner = feature_id(object)?;
     let helix = helix_values(object, properties);
     let class_names = sheet_metal::parameter_names(properties);
-    let mut known = reads[reads_start..]
-        .iter()
-        .filter(|parameter| parameter.owner.as_ref() == Some(&owner))
-        .map(|parameter| parameter.name.clone())
-        .collect::<std::collections::HashSet<_>>();
+    let mut known = component_parameters::Stated::of(&reads[reads_start..]);
     for property in properties.iter().copied().filter(|property| {
         NAMES.contains(&property.name.as_str())
             || class_names.contains(&property.name.as_str())
@@ -1361,7 +1357,7 @@ fn append_operation_parameters(
         {
             continue;
         }
-        if known.contains(&property.name) {
+        if known.holds(&owner, &property.name) {
             continue;
         }
         let Some((value, literal)) = scalar_literal(property) else {
@@ -1392,7 +1388,7 @@ fn append_operation_parameters(
         if HELIX_SETTINGS.contains(&property.name.as_str()) {
             parameter.value = Some(StoredValue::Real(value));
         }
-        known.insert(property.name.clone());
+        known.claim(parameter.id.clone(), Some(&owner), &property.name);
         reads.push(parameter);
     }
     let is_bag = is_property_bag(object, properties);
@@ -1412,15 +1408,14 @@ fn append_operation_parameters(
                         }
                     )))
         }) {
-            if known.contains(&property.name) {
+            if known.holds(&owner, &property.name) {
                 continue;
             }
             let Some((value, fallback_text)) = dynamic_value(property, losses) else {
                 continue;
             };
             let (engine, expression) = bound_expression(properties, &property.name, fallback_text);
-            known.insert(property.name.clone());
-            reads.push(component_parameters::build_stored_parameter(
+            let parameter = component_parameters::build_stored_parameter(
                 object,
                 Some(owner.clone()),
                 property,
@@ -1428,7 +1423,9 @@ fn append_operation_parameters(
                 Some(value),
                 expression,
                 engine.as_deref(),
-            )?);
+            )?;
+            known.claim(parameter.id.clone(), Some(&owner), &property.name);
+            reads.push(parameter);
         }
     }
     Ok(())
@@ -1507,7 +1504,7 @@ fn native_geometry(
 ) -> Option<cadmpeg_ir::design::feature::NativeGeometry> {
     use cadmpeg_ir::design::feature::NativeGeometry;
 
-    use crate::native::PropertyFamily;
+    use crate::property_type::PropertyFamily;
 
     if dropped.shape_owners.contains(object.id().as_str()) {
         return Some(NativeGeometry::Unread);
@@ -2814,9 +2811,9 @@ fn parse_constraints(
                         );
                     }
                     if let Some((native_ref, _)) = &expression {
-                        parameter_properties.insert(
-                            cadmpeg_core::nonblank_literal!("expression_native_ref"),
-                            native_ref.to_owned(),
+                        component_parameters::refer_to_expression(
+                            &mut parameter_properties,
+                            native_ref,
                         );
                     }
                     let expression = match expression {
@@ -3644,16 +3641,16 @@ fn singular_operand<'a>(
     link.object().map(|_| property)
 }
 
-fn value_tag(type_name: &str, tags: &[&str]) -> Option<&'static str> {
-    property_type(type_name)?
-        .root
-        .filter(|root| tags.contains(root))
-}
-
 /// The number of an `Integer` or `Float` value and the text that states it.
 fn scalar_literal(property: &PropertyRecord) -> Option<(FiniteReal, &str)> {
-    let tag = value_tag(&property.type_name, &["Integer", "Float"])?;
-    let text = crate::facts::attribute(property, tag)?;
+    let spec = property_type(&property.type_name)?;
+    if !matches!(
+        spec.value,
+        ValueKind::Integer | ValueKind::Enumeration | ValueKind::Number | ValueKind::Quantity(_)
+    ) {
+        return None;
+    }
+    let text = crate::facts::attribute(property, spec.root?)?;
     Some((FiniteReal::new(crate::native::parse_finite(text)?)?, text))
 }
 
@@ -3670,20 +3667,22 @@ fn direct_parsed_value<T>(
 }
 
 fn scalar_text<T>(property: &PropertyRecord, use_value: impl FnOnce(&str) -> T) -> Option<T> {
-    let tag = value_tag(
-        &property.type_name,
-        &[
-            "Bool",
-            "Integer",
-            "Float",
-            "BoolList",
-            "String",
-            "FileIncluded",
-            "Path",
-            "Uuid",
-        ],
-    )?;
-    crate::facts::attribute(property, tag).map(use_value)
+    let spec = property_type(&property.type_name)?;
+    if !matches!(
+        spec.value,
+        ValueKind::Boolean
+            | ValueKind::Integer
+            | ValueKind::Enumeration
+            | ValueKind::Number
+            | ValueKind::Quantity(_)
+            | ValueKind::BoolList
+            | ValueKind::Text
+            | ValueKind::PersistentObject
+            | ValueKind::FileIncluded
+    ) {
+        return None;
+    }
+    crate::facts::attribute(property, spec.root?).map(use_value)
 }
 
 fn native_parameters(properties: &[&PropertyRecord]) -> BTreeMap<NonBlankString, String> {
@@ -4360,7 +4359,8 @@ pub(crate) fn is_design_object(kind: &str) -> bool {
 #[cfg(test)]
 mod direct_value_tests {
     use super::string_property_value;
-    use crate::native::{PropertyBody, PropertyFamily, PropertyRecord, RetainedXml};
+    use crate::native::{PropertyBody, PropertyRecord, RetainedXml};
+    use crate::property_type::PropertyFamily;
 
     #[test]
     fn an_unreadable_property_has_no_value() {

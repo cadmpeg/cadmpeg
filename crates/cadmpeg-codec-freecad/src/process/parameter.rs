@@ -22,11 +22,11 @@ use cadmpeg_ir::transform::Transform;
 use super::source::{self, Graph};
 use crate::design::cell_content::formula::{self, Kind, Path, Python, Reference, Scope, Value};
 use crate::design::neutral::{self, stored_unit, Assigned, Operand, Operands};
-use crate::design::v11::parameters::{property_kind, property_python, property_quantity};
+use crate::design::v11::parameters::{property_kind, property_python};
 use crate::enumeration::Enumeration;
 use crate::loss::FreecadLossCode;
 use crate::native::{id_key, ObjectRecord, PropertyRecord};
-use crate::property_type::{link_form, LinkForm};
+use crate::property_type::{link_form, property_quantity, property_type, LinkForm, ValueKind};
 
 const COMPUTED: [&str; 10] = [
     "OpStartDepth",
@@ -130,6 +130,7 @@ impl Stored {
 
     fn of(graph: &Graph<'_>, property: &PropertyRecord, sub: &[&str]) -> Option<Self> {
         let name = property.type_name.strip_prefix("App::Property")?;
+        let stated = property_type(&property.type_name).map_or(ValueKind::Other, |spec| spec.value);
         match (name, sub) {
             ("VectorDistance" | "Position", [axis]) => Self::quantity(
                 source::component(property, axis)?,
@@ -141,7 +142,7 @@ impl Stored {
             ("Placement", ["Base", axis]) => {
                 Self::quantity(source::base(property, axis)?, Unit::from(UnitSymbol::Mm))
             }
-            ("Bool", []) => {
+            (_, []) if stated == ValueKind::Boolean => {
                 let flag = source::flag(property)?;
                 Some(Self {
                     kind: ValueKind::Boolean,
@@ -150,7 +151,7 @@ impl Stored {
                     unit: Unit::default(),
                 })
             }
-            ("Enumeration", []) => {
+            (_, []) if stated == ValueKind::Enumeration => {
                 let selected = Enumeration::of(property)?;
                 if selected.has_own_entries() {
                     match selected.label() {
@@ -162,13 +163,13 @@ impl Stored {
                     Self::integer(selected.signed_index()?)
                 }
             }
-            ("String" | "File" | "FileIncluded" | "Font", []) => {
+            (_, []) if matches!(stated, ValueKind::Text | ValueKind::FileIncluded) => {
                 Self::text(source::value(property)?.to_owned())
             }
-            ("StringList", []) => Self::text(source::strings(property).join("\n")),
-            ("Integer" | "IntegerConstraint" | "Percent", []) => {
-                Self::integer(source::integer(property)?)
+            (_, []) if stated == ValueKind::StringList => {
+                Self::text(source::strings(property).join("\n"))
             }
+            (_, []) if stated == ValueKind::Integer => Self::integer(source::integer(property)?),
             (_, [])
                 if matches!(
                     link_form(&property.type_name),
@@ -187,9 +188,9 @@ impl Stored {
                         .join("\n"),
                 )
             }
-            (name, []) => {
-                let unit =
-                    named_unit(property).or_else(|| property_quantity(name).map(stored_unit))?;
+            (_, []) => {
+                let unit = named_unit(property)
+                    .or_else(|| property_quantity(&property.type_name).map(stored_unit))?;
                 Self::quantity(source::number(property)?, unit)
             }
             _ => None,

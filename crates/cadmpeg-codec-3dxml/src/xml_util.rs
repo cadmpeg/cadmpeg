@@ -53,30 +53,36 @@ pub(crate) fn parse_line_color(line_attrs: Node<'_, '_>) -> ColorParse {
     parse_surface_color(line_attrs)
 }
 
-pub(crate) fn parse_line_width(line_attrs: Node<'_, '_>) -> Option<f64> {
-    let from_attr = attr_non_empty(line_attrs, "width")
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum WidthParse {
+    Absent,
+    Width(f64),
+    /// A width is stated and none of them is a positive number.
+    Invalid,
+}
+
+pub(crate) fn parse_line_width(line_attrs: Node<'_, '_>) -> WidthParse {
+    let attribute = attr_non_empty(line_attrs, "width")
         .or_else(|| attr_non_empty(line_attrs, "thickness"))
-        .or_else(|| attr_non_empty(line_attrs, "lineWidth"))
-        .and_then(|s| s.parse::<f64>().ok())
-        .filter(|v| v.is_finite() && *v > 0.0);
-    if from_attr.is_some() {
-        return from_attr;
+        .or_else(|| attr_non_empty(line_attrs, "lineWidth"));
+    let children = line_attrs
+        .children()
+        .filter(|child| {
+            child.is_element()
+                && matches!(
+                    child.tag_name().name(),
+                    "LineWidth" | "Thickness" | "Width" | "LineThickness"
+                )
+        })
+        .filter_map(|child| attr_non_empty(child, "value").or_else(|| trimmed_text(child)));
+    let mut stated = attribute.into_iter().chain(children).peekable();
+    if stated.peek().is_none() {
+        return WidthParse::Absent;
     }
-    for child in line_attrs.children().filter(Node::is_element) {
-        if matches!(
-            child.tag_name().name(),
-            "LineWidth" | "Thickness" | "Width" | "LineThickness"
-        ) {
-            if let Some(val) = attr_non_empty(child, "value")
-                .or_else(|| trimmed_text(child))
-                .and_then(|s| s.parse::<f64>().ok())
-                .filter(|v| v.is_finite() && *v > 0.0)
-            {
-                return Some(val);
-            }
-        }
-    }
-    None
+    stated
+        .filter_map(|text| text.parse::<f64>().ok())
+        .find(|width| width.is_finite() && *width > 0.0)
+        .map_or(WidthParse::Invalid, WidthParse::Width)
 }
 
 pub(crate) fn parse_rgba_color_node(node: Node<'_, '_>) -> ColorParse {

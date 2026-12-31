@@ -546,7 +546,7 @@ pub(super) fn read_legacy_draft_array(
             let angle = required!(super::scalar_named(properties, "Angle"));
             if count > 1
                 && (angle.get() <= 0.0
-                    || angle.get() > 360.0 + crate::product::array_layout::EPS_FULL_TURN_DEGREES)
+                    || angle.get() > 360.0 + crate::native::FULL_TURN_RAD.to_degrees())
             {
                 return Ok(None);
             }

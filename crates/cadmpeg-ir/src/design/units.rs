@@ -454,16 +454,30 @@ impl CssLengthUnit {
     #[must_use]
     pub fn from_suffix(suffix: &str) -> Option<Self> {
         [
-            ("px", Self::Px),
-            ("mm", Self::Mm),
-            ("cm", Self::Cm),
-            ("in", Self::In),
-            ("pt", Self::Pt),
-            ("pc", Self::Pc),
-            ("q", Self::Q),
+            Self::Px,
+            Self::Mm,
+            Self::Cm,
+            Self::In,
+            Self::Pt,
+            Self::Pc,
+            Self::Q,
         ]
         .into_iter()
-        .find_map(|(name, unit)| suffix.eq_ignore_ascii_case(name).then_some(unit))
+        .find(|unit| suffix.eq_ignore_ascii_case(unit.suffix()))
+    }
+
+    /// The suffix that names the unit, in lower case.
+    #[must_use]
+    pub const fn suffix(self) -> &'static str {
+        match self {
+            Self::Px => "px",
+            Self::Mm => "mm",
+            Self::Cm => "cm",
+            Self::In => "in",
+            Self::Pt => "pt",
+            Self::Pc => "pc",
+            Self::Q => "q",
+        }
     }
 
     /// Millimetres per unit.

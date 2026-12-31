@@ -215,8 +215,7 @@ impl<'a> Wanted<'a> {
     fn emit(
         self,
         out: &mut Vec<StoredParameter>,
-        existing: &mut HashSet<ParameterId>,
-        existing_owned: &mut HashSet<(FeatureId, String)>,
+        stated: &mut Stated,
         owned: impl Fn(&ObjectRecord) -> &'a [&'a PropertyRecord],
         is_array: impl Fn(&ObjectRecord) -> bool,
         is_owned: impl Fn(&ObjectRecord) -> bool,
@@ -238,7 +237,7 @@ impl<'a> Wanted<'a> {
             let name = path.join(".");
             push_bound_parameter(
                 out,
-                (existing, existing_owned),
+                stated,
                 need.object,
                 owner,
                 &name,
@@ -267,10 +266,7 @@ pub(in crate::design) fn build_stored_parameter(
     })?;
     let mut properties = BTreeMap::new();
     if let Some(engine) = engine {
-        properties.insert(
-            cadmpeg_core::nonblank_literal!("expression_native_ref"),
-            engine.to_owned(),
-        );
+        refer_to_expression(&mut properties, engine);
     }
     Ok(StoredParameter {
         id: parameter_id(object, ParameterPlace::Property(name))?,
@@ -284,9 +280,20 @@ pub(in crate::design) fn build_stored_parameter(
     })
 }
 
+/// Records that the parameter takes its expression from the engine `engine`.
+pub(in crate::design) fn refer_to_expression(
+    properties: &mut BTreeMap<NonBlankString, String>,
+    engine: &str,
+) {
+    properties.insert(
+        cadmpeg_core::nonblank_literal!("expression_native_ref"),
+        engine.to_owned(),
+    );
+}
+
 pub(in crate::design) fn push_bound_parameter(
     out: &mut Vec<StoredParameter>,
-    (existing, existing_owned): (&mut HashSet<ParameterId>, &mut HashSet<(FeatureId, String)>),
+    stated: &mut Stated,
     object: &ObjectRecord,
     owner: Option<FeatureId>,
     name: &str,
@@ -294,13 +301,8 @@ pub(in crate::design) fn push_bound_parameter(
     binding: Option<(&str, &str)>,
 ) -> Result<(), CodecError> {
     let id = parameter_id(object, ParameterPlace::Property(name))?;
-    if !existing.insert(id) {
+    if !stated.claim(id, owner.as_ref(), name) {
         return Ok(());
-    }
-    if let Some(ref owner_id) = owner {
-        if !existing_owned.insert((owner_id.clone(), name.to_owned())) {
-            return Ok(());
-        }
     }
     let (engine, expression) = match binding {
         Some((engine, expression)) => (Some(engine), expression.to_owned()),
@@ -318,18 +320,46 @@ pub(in crate::design) fn push_bound_parameter(
     Ok(())
 }
 
-pub(in crate::design) fn seed_existing<'a>(
-    reads: impl IntoIterator<Item = &'a StoredParameter>,
-) -> (HashSet<ParameterId>, HashSet<(FeatureId, String)>) {
-    let mut existing = HashSet::new();
-    let mut existing_owned = HashSet::new();
-    for parameter in reads {
-        existing.insert(parameter.id.clone());
-        if let Some(owner) = parameter.owner.as_ref() {
-            existing_owned.insert((owner.clone(), parameter.name.clone()));
+/// The parameters stated so far. One is stated once per identity, and once
+/// per name of its owner.
+#[derive(Default)]
+pub(in crate::design) struct Stated {
+    ids: HashSet<ParameterId>,
+    names: HashSet<(FeatureId, String)>,
+}
+
+impl Stated {
+    pub(in crate::design) fn of<'a>(
+        parameters: impl IntoIterator<Item = &'a StoredParameter>,
+    ) -> Self {
+        let mut stated = Self::default();
+        for parameter in parameters {
+            stated.claim(
+                parameter.id.clone(),
+                parameter.owner.as_ref(),
+                &parameter.name,
+            );
         }
+        stated
     }
-    (existing, existing_owned)
+
+    /// Whether `owner` has a parameter named `name`.
+    pub(in crate::design) fn holds(&self, owner: &FeatureId, name: &str) -> bool {
+        self.names.contains(&(owner.clone(), name.to_owned()))
+    }
+
+    /// Records the parameter, and whether it is the first of its identity and name.
+    pub(in crate::design) fn claim(
+        &mut self,
+        id: ParameterId,
+        owner: Option<&FeatureId>,
+        name: &str,
+    ) -> bool {
+        let new_id = self.ids.insert(id);
+        let new_name =
+            owner.is_none_or(|owner| self.names.insert((owner.clone(), name.to_owned())));
+        new_id && new_name
+    }
 }
 
 pub(super) fn append<'a>(
@@ -353,7 +383,7 @@ pub(super) fn append<'a>(
         crate::native::is_python_proxy(object, owned, &["Part::FeaturePython"], "Draft", "_Array")
             || crate::product::copies::is_draft_path_array(object, owned)
     };
-    let (mut existing, mut existing_owned) = seed_existing(reads.iter());
+    let mut stated = Stated::of(reads.iter());
     let mut wanted = Wanted::default();
     let is_target = |object: &ObjectRecord| is_feature(object) || is_draft_array(object);
     wanted.collect(
@@ -366,23 +396,17 @@ pub(super) fn append<'a>(
         is_target,
         true,
     )?;
-    wanted.emit(
-        reads,
-        &mut existing,
-        &mut existing_owned,
-        owned,
-        is_draft_array,
-        |object| is_feature(object) || body_members.contains_key(object.id().as_str()),
-    )
+    wanted.emit(reads, &mut stated, owned, is_draft_array, |object| {
+        is_feature(object) || body_members.contains_key(object.id().as_str())
+    })
 }
 
 /// Collects parameters on `targets` referenced by spreadsheet cells in `reads`
-/// or `ExpressionEngine` bindings anywhere in `objects`, deduplicating by both
-/// `ParameterId` and `(owner, name)`.
+/// or `ExpressionEngine` bindings anywhere in `objects`, once each by
+/// [`Stated`].
 pub(in crate::design) fn append_referenced<'a>(
     out: &mut Vec<StoredParameter>,
-    existing: &mut HashSet<ParameterId>,
-    existing_owned: &mut HashSet<(FeatureId, String)>,
+    stated: &mut Stated,
     objects: &'a [ObjectRecord],
     properties: &'a [PropertyRecord],
     reads: &[StoredParameter],
@@ -407,7 +431,7 @@ pub(in crate::design) fn append_referenced<'a>(
         |object| targets.contains(object.id().as_str()),
         false,
     )?;
-    wanted.emit(out, existing, existing_owned, owned, |_| true, |_| true)
+    wanted.emit(out, stated, owned, |_| true, |_| true)
 }
 
 #[cfg(test)]

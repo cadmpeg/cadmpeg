@@ -7,6 +7,7 @@ pub(crate) mod frame;
 pub(crate) mod joint;
 pub(crate) mod object_identity;
 
+use crate::property_type::PropertyFamily;
 use cadmpeg_container::compression::inflate_exact_into;
 use cadmpeg_container::MemberPath;
 use cadmpeg_core::serde_erase::json;
@@ -2292,7 +2293,7 @@ impl PropertyRecord {
         // `persistence` reports the strings after the first.
         self.values()
             .iter()
-            .find(|value| value.tag == "String")?
+            .find(|value| value.tag == crate::property_type::STRING_TAG)?
             .attributes
             .get("value")
             .map(String::as_str)
@@ -2343,7 +2344,11 @@ impl PropertyRecord {
     }
 
     pub(crate) fn sole_flag(&self) -> Option<bool> {
-        property_bool_word(self.sole_value("Bool")?.attributes.get("value")?)
+        property_bool_word(
+            self.sole_value(crate::property_type::BOOL_TAG)?
+                .attributes
+                .get("value")?,
+        )
     }
 
     pub(crate) fn links(&self) -> &[Option<LinkTarget>] {
@@ -2489,42 +2494,6 @@ impl TryFrom<PropertyRecordWire> for PropertyRecord {
             xml: RetainedXml::try_new(wire.raw_xml, wire.byte_start, wire.byte_end)?,
         })
     }
-}
-
-/// Format-level property value families.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum PropertyFamily {
-    /// Boolean, integer, or floating scalar.
-    Scalar,
-    /// Unit-bearing quantity.
-    Quantity,
-    /// Enumeration value and option table.
-    Enumeration,
-    /// Two-, three-, or four-component vector.
-    Vector,
-    /// Matrix value.
-    Matrix,
-    /// Placement or transform value.
-    Placement,
-    /// Text, path, UUID, or byte-string value.
-    String,
-    /// Key/value map.
-    Map,
-    /// Ordered list.
-    List,
-    /// Object, subobject, or external link.
-    Link,
-    /// Expression bindings.
-    Expression,
-    /// Embedded or external file reference.
-    File,
-    /// Exact geometry, mesh, or point carrier.
-    Geometry,
-    /// Inert serialized Python value.
-    PythonObject,
-    /// Type without a settled family mapping.
-    Unknown,
 }
 
 /// One logical archive entry and its graph ownership.

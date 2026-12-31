@@ -4,9 +4,9 @@ use super::super::operand::{Links, ReadProfile};
 use super::super::{preceding_profile_feature_dependencies, ProfileFeatureOrder};
 use crate::design::names::Names;
 use crate::native::{
-    LinkTarget, LinkTargetWire, ObjectRecord, PropertyBody, PropertyFamily, PropertyRecord,
-    RetainedXml,
+    LinkTarget, LinkTargetWire, ObjectRecord, PropertyBody, PropertyRecord, RetainedXml,
 };
+use crate::property_type::PropertyFamily;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::collections::{BTreeSet, HashMap, HashSet};

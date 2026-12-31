@@ -33,14 +33,7 @@ impl LengthUnit {
     pub(crate) const fn user_units_factor(self) -> Option<f64> {
         match self {
             Self::User | Self::Absolute(CssLengthUnit::Px) => Some(1.0),
-            Self::Absolute(CssLengthUnit::Mm) => Some(CSS_DPI / MM_PER_INCH),
-            Self::Absolute(CssLengthUnit::Cm) => {
-                Some(CSS_DPI * CssLengthUnit::Cm.mm() / MM_PER_INCH)
-            }
-            Self::Absolute(CssLengthUnit::In) => Some(CSS_DPI),
-            Self::Absolute(CssLengthUnit::Pt) => Some(CSS_DPI / 72.0),
-            Self::Absolute(CssLengthUnit::Pc) => Some(CSS_DPI / 6.0),
-            Self::Absolute(CssLengthUnit::Q) => Some(CSS_DPI * CssLengthUnit::Q.mm() / MM_PER_INCH),
+            Self::Absolute(unit) => Some(CSS_DPI * unit.mm() / MM_PER_INCH),
             Self::Percent | Self::Unsupported => None,
         }
     }
@@ -53,13 +46,7 @@ impl LengthUnit {
     pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::User => "user",
-            Self::Absolute(CssLengthUnit::Px) => "px",
-            Self::Absolute(CssLengthUnit::Mm) => "mm",
-            Self::Absolute(CssLengthUnit::Cm) => "cm",
-            Self::Absolute(CssLengthUnit::In) => "in",
-            Self::Absolute(CssLengthUnit::Pt) => "pt",
-            Self::Absolute(CssLengthUnit::Pc) => "pc",
-            Self::Absolute(CssLengthUnit::Q) => "q",
+            Self::Absolute(unit) => unit.suffix(),
             Self::Percent => "%",
             Self::Unsupported => "relative",
         }
