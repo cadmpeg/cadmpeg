@@ -3,6 +3,7 @@
 //! into neutral CADIR topology arenas.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+mod bounds;
 pub(crate) mod compress;
 mod compressed;
 mod compressed_geom;
@@ -96,6 +97,9 @@ fn loss_to_note(loss: BodyLoss) -> LossNote {
         BodyLoss::SurfaceUnsupported(msg) => PrcLossCode::GeometrySurfaceUnsupported.note(msg),
         BodyLoss::PcurveUnsupported(msg) => PrcLossCode::GeometryPcurveUnsupported.note(msg),
         BodyLoss::FaceIncomplete(msg) => PrcLossCode::GeometryFaceIncomplete.note(msg),
+        BodyLoss::OrientationUnstated(msg) => {
+            PrcLossCode::GeometryFaceOrientationUnstated.note(msg)
+        }
         BodyLoss::LoopMalformed(msg) => PrcLossCode::GeometryLoopMalformed.note(msg),
         BodyLoss::TopologyMalformed(msg) => PrcLossCode::GeometryTopologyMalformed.note(msg),
         BodyLoss::WireAdjusted(msg) => PrcLossCode::GeometryWireAdjusted.note(msg),

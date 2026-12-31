@@ -24,6 +24,7 @@ use cadmpeg_ir::topology::{
     LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
 
+use super::bounds;
 use super::curves::{carrier_is_reversed, carrier_range, conic_range, surface_curve, CurveLowerer};
 use super::input::{BodyBuildContext, BodyInput, BodyLoss};
 use super::lift::{self, pcurve_domain, Lifted, Support};
@@ -38,7 +39,7 @@ const CLOSED_WIRE_GAP: f64 = 1.0e-6;
 pub(crate) fn assemble_body(
     ctx: &DecodeContext<'_>,
     build: &BodyBuildContext,
-    input: BodyInput,
+    mut input: BodyInput,
     topology: &mut Topology,
     losses: &mut Vec<BodyLoss>,
 ) -> Result<Option<BodyId>, CodecError> {
@@ -70,6 +71,7 @@ pub(crate) fn assemble_body(
         .iter()
         .map(|surface| carrier_uv_map(surface, scale))
         .collect();
+    let rectangles = bounds::frame(&mut input, &surface_uv_maps);
     let mut surface_losses = Vec::new();
     let mut curve_losses = Vec::new();
     let mut surf_lowerer = SurfaceLowerer {
@@ -128,6 +130,47 @@ pub(crate) fn assemble_body(
     let resolved_surfaces = surf_lowerer.surface_ids;
     curve_lowerer.surfaces_resolved = &resolved_surfaces;
     losses.append(&mut surface_losses);
+
+    let surfaces_by_id: HashMap<&SurfaceId, &Surface> =
+        local_surfaces.iter().map(|s| (&s.id, s)).collect();
+    let procedural_by_id: HashMap<_, _> = local_proc_surfaces.iter().map(|p| (&p.id, p)).collect();
+    // What parameter curves are evaluated on, for the surfaces that allow it.
+    let support_of = |id: &SurfaceId| match &surfaces_by_id.get(id)?.geometry {
+        SurfaceGeometry::Procedural { construction, .. } => {
+            match procedural_by_id.get(construction).map(|p| p.definition()) {
+                Some(jet @ ProceduralSurfaceDefinition::RollingBallJet(_)) => {
+                    Some(Support::Jet(jet))
+                }
+                _ => None,
+            }
+        }
+        geometry @ SurfaceGeometry::Solved(_) => Some(Support::Surface(geometry)),
+    };
+
+    // Faces without loops take their boundary from their rectangle.
+    for rectangle in &rectangles {
+        let support = resolved_surfaces
+            .get(rectangle.surface)
+            .and_then(Option::as_ref)
+            .and_then(&support_of);
+        let built = match (support, surface_uv_maps.get(rectangle.surface)) {
+            (Some(support), Some(&map)) => {
+                let mut boundary = bounds::Boundary {
+                    vertices: &mut input.vertices,
+                    edges: &mut input.edges,
+                    faces: &mut input.faces,
+                };
+                bounds::bound(ctx, &mut boundary, rectangle, &support, map, scale)?
+            }
+            _ => false,
+        };
+        if !built {
+            losses.push(BodyLoss::FaceIncomplete(format!(
+                "{prefix}: face #{} states no loop, and no boundary is built for its part of the surface",
+                rectangle.face
+            )));
+        }
+    }
 
     // Build points and vertices.
     let mut local_points = Vec::with_capacity(input.vertices.len());
@@ -203,10 +246,6 @@ pub(crate) fn assemble_body(
             }
         }
     }
-    let surfaces_by_id: HashMap<&SurfaceId, &Surface> =
-        local_surfaces.iter().map(|s| (&s.id, s)).collect();
-    let procedural_by_id: HashMap<_, _> = local_proc_surfaces.iter().map(|p| (&p.id, p)).collect();
-
     // An edge that no built face uses bounds nothing and is not lowered.
     let bounding: HashSet<usize> = input
         .faces
@@ -242,19 +281,9 @@ pub(crate) fn assemble_body(
                 else {
                     continue;
                 };
-                let Some(surface) = surfaces_by_id.get(sid) else {
+                let (Some(surface), Some(support)) = (surfaces_by_id.get(sid), support_of(sid))
+                else {
                     continue;
-                };
-                let support = match &surface.geometry {
-                    SurfaceGeometry::Procedural { construction, .. } => {
-                        match procedural_by_id.get(construction).map(|p| p.definition()) {
-                            Some(jet @ ProceduralSurfaceDefinition::RollingBallJet(_)) => {
-                                Support::Jet(jet)
-                            }
-                            _ => continue,
-                        }
-                    }
-                    geometry @ SurfaceGeometry::Solved(_) => Support::Surface(geometry),
                 };
                 let Some(lifted) = lift::lift(ctx, &support, &geometry)? else {
                     continue;

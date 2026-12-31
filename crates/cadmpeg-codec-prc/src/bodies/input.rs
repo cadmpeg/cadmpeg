@@ -128,6 +128,9 @@ pub(crate) struct FaceInput {
     pub(crate) same_sense: bool,
     pub(crate) tolerance: Option<f64>,
     pub(crate) name: Option<String>,
+    /// The trim domain the face states, in the declared parameters of its
+    /// surface.
+    pub(crate) trim: Option<[[f64; 2]; 2]>,
     /// Index into `loops` when explicitly classified by the source.
     pub(crate) outer_loop: Option<usize>,
     pub(crate) loops: Vec<LoopInput>,
@@ -495,6 +498,8 @@ pub(crate) enum BodyLoss {
     PcurveUnsupported(String),
     /// A face had no surface or no boundary on an unbounded surface.
     FaceIncomplete(String),
+    /// Faces state no orientation in their shell.
+    OrientationUnstated(String),
     /// A loop could not be ordered or had invalid coedge references.
     LoopMalformed(String),
     /// A body or shell carried an unsupported or empty topology item.

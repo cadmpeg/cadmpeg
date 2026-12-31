@@ -122,14 +122,6 @@ pub(crate) fn lift(
         let Some(surface) = surface.solved() else {
             return Ok(None);
         };
-        if let SolvedSurfaceGeometry::Plane(plane) = surface {
-            if let Some(curve) = lift_nurbs_on_plane(nurbs, plane, domain) {
-                return Ok(Some(Lifted::Solved {
-                    geometry: SolvedCurveGeometry::Nurbs(curve),
-                    range: domain,
-                }));
-            }
-        }
         let ends = [
             pcurve_uv(ctx, pcurve, domain[0]),
             pcurve_uv(ctx, pcurve, domain[1]),
@@ -137,6 +129,14 @@ pub(crate) fn lift(
         if let [Ok(start), Ok(end)] = ends {
             if let Some(found) = isoline(ctx, surface, nurbs, [start.get(), end.get()])? {
                 return Ok(Some(found));
+            }
+        }
+        if let SolvedSurfaceGeometry::Plane(plane) = surface {
+            if let Some(curve) = lift_nurbs_on_plane(nurbs, plane, domain) {
+                return Ok(Some(Lifted::Solved {
+                    geometry: SolvedCurveGeometry::Nurbs(curve),
+                    range: domain,
+                }));
             }
         }
     }

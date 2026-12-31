@@ -17,13 +17,17 @@ use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::ids::{BodyId, VertexId};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::topology::{BodyKind, Sense};
+use cadmpeg_ir::topology::{BodyKind, Coedge, Edge, LoopBoundary, Sense};
 use cadmpeg_ir::CadIr;
 
 use crate::loss::PrcLossCode;
-use crate::model::common::{Domain, Interval, Parameterization, Transform3d, UvParameterization};
+use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
+
+use crate::model::common::{
+    Domain, Interval, Parameterization, SurfacePlane, Transform3d, UvParameterization,
+};
 use crate::model::geom::MathFn3d;
 use crate::model::geom::{
     BaseTopology, Blend03Station, Curve, IntersectionCrossing, PlainGeomTables, Surface, TopoBody,
@@ -219,6 +223,7 @@ fn box_body(scale_in: f64) -> BodyInput {
             same_sense: true,
             tolerance: Some(1.0e-6),
             name: Some(format!("f{si}")),
+            trim: None,
             outer_loop: Some(0),
             loops: vec![LoopInput {
                 vertex_only: None,
@@ -1004,6 +1009,7 @@ fn lowers_rational_nurbs_blend03_intersection_wire_and_scale_fallback() {
                 same_sense: true,
                 tolerance: None,
                 name: None,
+                trim: None,
                 outer_loop: None,
                 loops: Vec::new(),
             },
@@ -1013,6 +1019,7 @@ fn lowers_rational_nurbs_blend03_intersection_wire_and_scale_fallback() {
                 same_sense: true,
                 tolerance: None,
                 name: None,
+                trim: None,
                 outer_loop: None,
                 loops: Vec::new(),
             },
@@ -1061,6 +1068,7 @@ fn loss_codes_match_expected_descriptors() {
         PrcLossCode::GeometrySurfaceUnsupported,
         PrcLossCode::GeometryPcurveUnsupported,
         PrcLossCode::GeometryFaceIncomplete,
+        PrcLossCode::GeometryFaceOrientationUnstated,
         PrcLossCode::GeometryLoopMalformed,
         PrcLossCode::GeometryTopologyMalformed,
         PrcLossCode::GeometryWireAdjusted,
@@ -1084,33 +1092,49 @@ fn polyline_spline(points: [[f64; 3]; 3]) -> Curve {
 }
 
 /// Lowers one face on the last surface of `tables`, in units of 10 mm.
-fn lower_one_face(mut tables: PlainGeomTables) -> (Topology, Vec<LossNote>) {
-    tables.topo_items = vec![
-        TopoItem::Face {
+fn lower_one_face(tables: PlainGeomTables) -> (Topology, Vec<LossNote>) {
+    lower_loopless_faces(tables, None, &[1])
+}
+
+/// Lowers one face without loops for each entry of `orientations`, all on the
+/// last surface of `tables` and in one shell, in units of 10 mm.
+fn lower_loopless_faces(
+    mut tables: PlainGeomTables,
+    trim_domain: Option<Domain>,
+    orientations: &[u8],
+) -> (Topology, Vec<LossNote>) {
+    let surface = u32::try_from(tables.surfaces.len()).ok();
+    tables.topo_items = orientations
+        .iter()
+        .map(|_| TopoItem::Face {
             base: BaseTopology::default(),
-            surface: u32::try_from(tables.surfaces.len()).ok(),
-            trim_domain: None,
+            surface,
+            trim_domain,
             tolerance: None,
             outer_loop_index: None,
             loops: Vec::new(),
-        },
-        TopoItem::Shell {
-            base: BaseTopology::default(),
-            is_closed: false,
-            faces: vec![(Some(1), 1)],
-        },
-        TopoItem::Connex {
-            base: BaseTopology::default(),
-            shells: vec![Some(2)],
-        },
-    ];
+        })
+        .collect();
+    let faces = u32::try_from(orientations.len()).unwrap();
+    tables.topo_items.push(TopoItem::Shell {
+        base: BaseTopology::default(),
+        is_closed: false,
+        faces: (1..=faces)
+            .map(Some)
+            .zip(orientations.iter().copied())
+            .collect(),
+    });
+    tables.topo_items.push(TopoItem::Connex {
+        base: BaseTopology::default(),
+        shells: vec![Some(faces + 1)],
+    });
     let topo_ctx = TopoContext {
         bodies: vec![TopoBody::BrepData {
             base: BaseTopology::default(),
             serial_id: 154,
             bbox_behavior: 0,
             bbox: None,
-            connex_refs: vec![Some(3)],
+            connex_refs: vec![Some(faces + 2)],
         }],
         plain_tables: tables,
         ..TopoContext::default()
@@ -1283,6 +1307,358 @@ fn a_parameter_curve_on_a_stated_radius_blend_exchanges_its_parameters() {
         .map(|p| [p.u, p.v])
         .collect();
     assert_eq!(ends, [[0.0, 0.25], [1.0, 0.75]]);
+}
+
+fn on_surface(surface: Surface) -> PlainGeomTables {
+    PlainGeomTables {
+        surfaces: vec![surface],
+        ..PlainGeomTables::default()
+    }
+}
+
+fn uv(low: [f64; 2], high: [f64; 2]) -> UvParameterization {
+    UvParameterization {
+        swap_uv: false,
+        domain: Domain {
+            min: low,
+            max: high,
+        },
+        u_coeff_a: 1.0,
+        v_coeff_a: 1.0,
+        u_coeff_b: 0.0,
+        v_coeff_b: 0.0,
+    }
+}
+
+fn plane(domain: Domain, u_coeff_a: f64) -> Surface {
+    Surface::Plane(SurfacePlane {
+        content: Default::default(),
+        transform: Transform3d::default(),
+        domain,
+        u_coeff_a,
+        v_coeff_a: 1.0,
+        u_coeff_b: 0.0,
+        v_coeff_b: 0.0,
+    })
+}
+
+fn cylinder(low: [f64; 2], high: [f64; 2]) -> Surface {
+    Surface::Cylinder {
+        content: Default::default(),
+        transform: None,
+        uv: uv(low, high),
+        radius: 1.0,
+    }
+}
+
+fn sphere(low: [f64; 2], high: [f64; 2]) -> Surface {
+    Surface::Sphere {
+        content: Default::default(),
+        transform: None,
+        uv: uv(low, high),
+        radius: 1.0,
+    }
+}
+
+fn torus(high: [f64; 2]) -> Surface {
+    Surface::Torus {
+        content: Default::default(),
+        transform: None,
+        uv: uv([0.0, 0.0], high),
+        major_radius: 5.0,
+        minor_radius: 1.0,
+    }
+}
+
+fn position(topo: &Topology, vertex: &VertexId) -> [f64; 3] {
+    let vertex = topo.vertices.iter().find(|v| v.id == *vertex).unwrap();
+    let point = topo.points.iter().find(|p| p.id == vertex.point).unwrap();
+    let p = point.position().get();
+    [p.x, p.y, p.z]
+}
+
+/// The coedges of a loop with their edges, in loop order.
+fn ring<'a>(topo: &'a Topology, boundary: &LoopBoundary) -> Vec<(&'a Coedge, &'a Edge)> {
+    let LoopBoundary::Ring(ring) = boundary else {
+        return Vec::new();
+    };
+    ring.coedges()
+        .iter()
+        .map(|id| {
+            let coedge = topo.coedges.iter().find(|c| c.id == *id).unwrap();
+            let edge = topo.edges.iter().find(|e| e.id == coedge.edge).unwrap();
+            (coedge, edge)
+        })
+        .collect()
+}
+
+/// The height, radius and turning direction about `z` of every loop that is
+/// one circle.
+fn circles(topo: &Topology) -> Vec<[f64; 3]> {
+    let mut found = Vec::new();
+    for boundary in &topo.loops {
+        let ring = ring(topo, &boundary.boundary);
+        let [(coedge, edge)] = ring[..] else {
+            continue;
+        };
+        let curve = topo
+            .curves
+            .iter()
+            .find(|c| Some(&c.id) == edge.curve())
+            .unwrap();
+        let CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)) = &curve.geometry else {
+            panic!("a circle");
+        };
+        let sense = if coedge.sense == Sense::Forward {
+            1.0
+        } else {
+            -1.0
+        };
+        found.push([
+            circle.center().get().z,
+            circle.radius().get(),
+            circle.frame().axis().as_raw().z * sense,
+        ]);
+    }
+    found.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    found
+}
+
+/// The vertices a loop passes, in traversal order.
+fn corners(topo: &Topology, boundary: &LoopBoundary) -> Vec<[f64; 3]> {
+    ring(topo, boundary)
+        .into_iter()
+        .map(|(coedge, edge)| {
+            let vertex = if coedge.sense == Sense::Forward {
+                edge.start()
+            } else {
+                edge.end()
+            };
+            position(topo, vertex.unwrap())
+        })
+        .collect()
+}
+
+fn signed_area_xy(points: &[[f64; 3]]) -> f64 {
+    let twice: f64 = points
+        .iter()
+        .zip(points.iter().cycle().skip(1))
+        .map(|(a, b)| a[0] * b[1] - b[0] * a[1])
+        .sum();
+    0.5 * twice
+}
+
+fn assert_close(actual: &[[f64; 3]], expected: &[[f64; 3]]) {
+    assert_eq!(actual.len(), expected.len(), "{actual:?}");
+    for (a, e) in actual.iter().zip(expected) {
+        for k in 0..3 {
+            assert!((a[k] - e[k]).abs() < 1.0e-9, "{actual:?} {expected:?}");
+        }
+    }
+}
+
+fn assert_bounded(topo: &Topology, losses: &[LossNote]) {
+    assert!(losses.is_empty(), "{losses:?}");
+    assert!(topo.faces[0].loops.boundary().is_some());
+    assert_eq!(geometry_findings(topo.clone()), Vec::<String>::new());
+}
+
+#[test]
+fn a_cylinder_face_without_loops_is_bounded_by_the_circles_of_its_domain() {
+    let tables = on_surface(cylinder([0.0, 0.0], [TAU, 2.0]));
+    for (orientation, outward) in [(1, 1.0), (0, -1.0)] {
+        let (topo, losses) = lower_loopless_faces(tables.clone(), None, &[orientation]);
+        assert_bounded(&topo, &losses);
+        assert_eq!((topo.loops.len(), topo.edges.len()), (2, 2));
+        assert_close(
+            &circles(&topo),
+            &[[0.0, 10.0, outward], [20.0, 10.0, -outward]],
+        );
+    }
+}
+
+#[test]
+fn the_trim_domain_of_a_face_without_loops_bounds_it() {
+    let own = Domain {
+        min: [0.0, 0.0],
+        max: [9.0, 9.0],
+    };
+    let trim = Domain {
+        min: [1.0, 2.0],
+        max: [3.0, 5.0],
+    };
+    // A negative coefficient mirrors the parameters, not the face.
+    for (u_coeff_a, x) in [(1.0, [10.0, 30.0]), (-1.0, [-30.0, -10.0])] {
+        for (orientation, turn) in [(1, 1.0), (0, -1.0)] {
+            let tables = on_surface(plane(own, u_coeff_a));
+            let (topo, losses) = lower_loopless_faces(tables, Some(trim), &[orientation]);
+            assert_bounded(&topo, &losses);
+            assert_eq!((topo.loops.len(), topo.edges.len()), (1, 4));
+            assert!(topo.curves.iter().all(|c| matches!(
+                c.geometry,
+                CurveGeometry::Solved(SolvedCurveGeometry::Line(_))
+            )));
+            let passed = corners(&topo, &topo.loops[0].boundary);
+            let area = signed_area_xy(&passed);
+            assert!((area - turn * 600.0).abs() < 1.0e-9, "{area}");
+            let mut sorted = passed;
+            sorted.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+            assert_close(
+                &sorted,
+                &[
+                    [x[0], 20.0, 0.0],
+                    [x[0], 50.0, 0.0],
+                    [x[1], 20.0, 0.0],
+                    [x[1], 50.0, 0.0],
+                ],
+            );
+        }
+    }
+}
+
+/// The positions of the loops that are one vertex.
+fn poles(topo: &Topology) -> Vec<[f64; 3]> {
+    topo.loops
+        .iter()
+        .filter_map(|l| match &l.boundary {
+            LoopBoundary::Vertex { vertex, .. } => Some(position(topo, vertex)),
+            LoopBoundary::Ring(_) => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_side_of_a_band_that_is_one_point_is_a_vertex_loop() {
+    // The radius is 10 mm at the base and falls to zero at a height of 10 mm.
+    let cone = Surface::Cone {
+        content: Default::default(),
+        transform: None,
+        uv: uv([0.0, 0.0], [TAU, 1.0]),
+        bottom_radius: 1.0,
+        semi_angle: -FRAC_PI_4,
+    };
+    let (topo, losses) = lower_one_face(on_surface(cone));
+    assert_bounded(&topo, &losses);
+    assert_close(&circles(&topo), &[[0.0, 10.0, 1.0]]);
+    assert_close(&poles(&topo), &[[0.0, 0.0, 10.0]]);
+
+    let (topo, losses) = lower_one_face(on_surface(sphere([0.0, 0.0], [TAU, FRAC_PI_2])));
+    assert_bounded(&topo, &losses);
+    assert_close(&circles(&topo), &[[0.0, 10.0, 1.0]]);
+    assert_close(&poles(&topo), &[[0.0, 0.0, 10.0]]);
+}
+
+#[test]
+fn a_face_without_loops_over_a_whole_sphere_or_torus_needs_none() {
+    for surface in [
+        sphere([0.0, -FRAC_PI_2], [TAU, FRAC_PI_2]),
+        torus([TAU, TAU]),
+    ] {
+        let (topo, losses) = lower_one_face(on_surface(surface));
+        assert_bounded(&topo, &losses);
+        assert!(topo.loops.is_empty() && topo.vertices.is_empty());
+    }
+}
+
+#[test]
+fn a_part_of_a_sphere_or_torus_is_bounded_by_arcs() {
+    let (topo, losses) = lower_one_face(on_surface(torus([TAU, PI])));
+    assert_bounded(&topo, &losses);
+    assert_eq!((topo.loops.len(), topo.edges.len()), (2, 2));
+
+    let (topo, losses) = lower_one_face(on_surface(torus([PI, FRAC_PI_2])));
+    assert_bounded(&topo, &losses);
+    assert_eq!((topo.loops.len(), topo.edges.len()), (1, 4));
+
+    // A lune of a sphere: two meridians between the poles.
+    let lune = sphere([0.0, -FRAC_PI_2], [FRAC_PI_2, FRAC_PI_2]);
+    let (topo, losses) = lower_one_face(on_surface(lune));
+    assert_bounded(&topo, &losses);
+    assert_eq!(
+        (topo.loops.len(), topo.edges.len(), topo.vertices.len()),
+        (1, 2, 2)
+    );
+}
+
+#[test]
+fn a_part_of_a_spline_surface_is_bounded_by_its_isoparameters() {
+    let flat = Surface::Nurbs {
+        content: Default::default(),
+        is_rational: false,
+        degree_u: 1,
+        degree_v: 1,
+        count_u: 2,
+        count_v: 2,
+        control_points: vec![
+            [0.0, 0.0, 0.0, 1.0],
+            [0.0, 4.0, 0.0, 1.0],
+            [4.0, 0.0, 0.0, 1.0],
+            [4.0, 4.0, 0.0, 1.0],
+        ],
+        knots_u: vec![0.0, 0.0, 4.0, 4.0],
+        knots_v: vec![0.0, 0.0, 4.0, 4.0],
+        knot_type: 0,
+        surface_form: 0,
+    };
+    let (topo, losses) = lower_one_face(on_surface(flat.clone()));
+    assert_bounded(&topo, &losses);
+    assert!(topo.loops.is_empty());
+
+    let trim = Domain {
+        min: [1.0, 1.0],
+        max: [2.0, 3.0],
+    };
+    let (topo, losses) = lower_loopless_faces(on_surface(flat), Some(trim), &[1]);
+    assert_bounded(&topo, &losses);
+    assert_eq!((topo.loops.len(), topo.edges.len()), (1, 4));
+    let area = signed_area_xy(&corners(&topo, &topo.loops[0].boundary));
+    assert!((area - 200.0).abs() < 1.0e-9, "{area}");
+}
+
+#[test]
+fn a_rectangle_with_no_buildable_boundary_stays_a_loss() {
+    let open = on_surface(cylinder([0.0, -12_345.0], [TAU, 12_345.0]));
+    let ball = PlainGeomTables {
+        curves: vec![
+            polyline_spline([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [3.0, 0.0, 0.0]]),
+            polyline_spline([[0.0, 0.0, 2.0], [1.0, 0.0, 2.0], [3.0, 2.0, 0.0]]),
+        ],
+        surfaces: vec![Surface::Blend01 {
+            content: Default::default(),
+            transform: None,
+            uv: UvParameterization::default(),
+            center_curve: Some(1),
+            origin_curve: Some(2),
+            tangent_curve: None,
+        }],
+        ..PlainGeomTables::default()
+    };
+    let trim = Domain {
+        min: [0.0, 0.0],
+        max: [1.0, 1.0],
+    };
+    for (tables, trim) in [(open, None), (ball, Some(trim))] {
+        let (topo, losses) = lower_loopless_faces(tables, trim, &[1]);
+        assert!(topo.loops.is_empty());
+        assert_eq!(
+            losses
+                .iter()
+                .filter(|n| PrcLossCode::GeometryFaceIncomplete.matches(n))
+                .count(),
+            1,
+            "{losses:?}"
+        );
+    }
+}
+
+#[test]
+fn faces_of_unstated_orientation_are_counted_once_for_their_body() {
+    let whole = on_surface(sphere([0.0, -FRAC_PI_2], [TAU, FRAC_PI_2]));
+    let (topo, losses) = lower_loopless_faces(whole, None, &[2, 2]);
+    assert_eq!(topo.faces.len(), 2);
+    assert!(topo.faces.iter().all(|f| f.sense == Sense::Forward));
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert!(PrcLossCode::GeometryFaceOrientationUnstated.matches(&losses[0]));
 }
 
 #[test]
