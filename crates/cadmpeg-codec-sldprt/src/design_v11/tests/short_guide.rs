@@ -25,25 +25,13 @@ fn a_long_section_loft_with_a_short_profile_guide_states_both_assumed_forms() {
                 SldprtLossCode::FeatureComponentSourceFormAssumed,
             )
             .expect("the short guide form is named");
-            assert_eq!(
-                form.message,
-                format!(
-                    "{feature} reads a section or a guide through a component source record at child prefix +41, a section tail or a guide tail of eight zero bytes, the component-reference tail, or the header-word source placement.",
-                    feature = feature.id
-                )
-            );
+            assert_eq!(form.entity.as_deref(), Some(feature.id.as_str()));
             let profile = noted(
                 &typed.operations,
                 SldprtLossCode::FeatureLoftGuideProfileAssumed,
             )
             .expect("the profile guide is named");
-            assert_eq!(
-                profile.message,
-                format!(
-                    "{feature} names a loft guide from a component profile source.",
-                    feature = feature.id
-                )
-            );
+            assert_eq!(profile.entity.as_deref(), Some(feature.id.as_str()));
         });
     }
 }

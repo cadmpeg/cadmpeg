@@ -855,7 +855,7 @@ fn stored_loft(reader: &mut Reader<'_>) -> Option<(Vec<Section>, Vec<Guide>)> {
     }
     if !unread.is_empty() {
         let clause = format!(
-            "keeps {} of its {} sections unread: {}",
+            "the loft keeps {} of its {} sections unread: {}",
             unread.len(),
             records.len(),
             unread.join("; ")
