@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{anyhow, Result as AnyResult};
 use cadmpeg_core::decode::{DecodeDemand, NativeDemand, ResourceLimits};
 use cadmpeg_ir::codec::write::{
-    target::TargetRequest, EditSupport, EncodeError, EncodeInput, Encoder, ExportPlan,
-    MissingStateForm, OutputNames, Outputs,
+    target::TargetRequest, CadirEncoder, EditSupport, EncodeError, EncodeInput, Encoder,
+    ExportPlan, MissingStateForm, OutputNames, Outputs,
 };
 use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::report::{
@@ -22,7 +22,7 @@ use cadmpeg_registry::{ForcedInput, Format, InputCatalog};
 use crate::application::artifact_store::{
     self, FileDestination, PayloadSpool, ReportDestination, SidecarPersistOutcome,
 };
-use crate::application::document::{DocumentEdit, LoadOrigin, LoadedDocument};
+use crate::application::document::{Content, DocumentEdit, LoadedDocument};
 use crate::application::refusal::{ApplicationError, ConversionRefusal, RefusalStage};
 use crate::application::validators::check_loaded;
 use crate::loader;
@@ -488,24 +488,19 @@ impl OpenedConversion {
                 .with_load(&self.document)
         };
         let emitted = if matches!(self.destination, ResolvedDestination::Stdout) {
-            let plan = cadmpeg_ir::codec::write::CadirEncoder
-                .plan_stream(input.with_bounds_clean(self.document.bounds_clean))
-                .map_err(plan_error)?;
-            emit_cadir_stdout(plan, &self.document.origin)
+            let plan = CadirEncoder.plan_stream(input).map_err(plan_error)?;
+            emit_cadir_stdout(plan, &self.document.content)
         } else {
             let mut input = input.with_borrowed_annotations();
             if let Some(spool) = &self.spool {
-                input = input.with_spool(spool, self.document.rendering.as_ref());
+                input = input.with_spool(spool);
             }
-            let plan = cadmpeg_registry::build_encoder(Format::Cadir)
-                .plan(input)
-                .map_err(plan_error)?;
+            let plan = CadirEncoder.plan(input).map_err(plan_error)?;
             emit_export_plan(
                 plan,
                 Format::Cadir,
                 &self.destination,
-                &self.document.origin,
-                self.spool,
+                &self.document.content,
             )
         };
         let emission = emitted
@@ -717,7 +712,7 @@ impl<'a> PreparedConversion<'a> {
             input = input.with_stem(stem);
         }
         if let Some(spool) = &self.spool {
-            input = input.with_spool(spool, self.document.rendering.as_ref());
+            input = input.with_spool(spool);
         }
         let planned = self.encoder.plan(input);
         let validation = match checked {
@@ -759,7 +754,7 @@ impl<'a> PreparedConversion<'a> {
     }
 
     fn output_names(&self) -> Result<Option<OutputNames>, ApplicationError> {
-        let definitions = self.encoder.output_definitions(&self.document.ir);
+        let definitions = self.encoder.output_definitions(self.document.ir());
         if definitions.len() < 2 {
             return Ok(None);
         }
@@ -834,7 +829,7 @@ impl<'a> PlannedConversion<'a> {
             return None;
         };
         if self.prepared.selection.format == Format::Cadir
-            && self.prepared.document.origin.fidelity().is_some()
+            && self.prepared.document.fidelity().is_some()
         {
             cadmpeg_ir::decode_sidecar_path(path)
         } else {
@@ -847,8 +842,7 @@ impl<'a> PlannedConversion<'a> {
             self.plan,
             self.prepared.selection.format,
             &self.prepared.destination,
-            &self.prepared.document.origin,
-            self.prepared.spool,
+            &self.prepared.document.content,
         )
     }
 }
@@ -900,9 +894,9 @@ const STDOUT_BUFFER_BYTES: usize = 2 * 1024 * 1024;
 
 pub(crate) fn emit_cadir_stdout(
     plan: cadmpeg_ir::codec::write::CadirStreamPlan<'_>,
-    origin: &LoadOrigin,
+    content: &Content,
 ) -> AnyResult<ExportEmission> {
-    let needs_sidecar = origin.fidelity().is_some();
+    let needs_sidecar = content.fidelity().is_some();
     let stdout = io::stdout().lock();
     let mut writer = BufWriter::with_capacity(STDOUT_BUFFER_BYTES, stdout);
     let report = plan.write_to(&mut writer)?;
@@ -921,25 +915,24 @@ pub(crate) fn emit_export_plan(
     mut plan: ExportPlan,
     format: Format,
     destination: &ResolvedDestination,
-    origin: &LoadOrigin,
-    spool: Option<PayloadSpool>,
+    content: &Content,
 ) -> AnyResult<ExportEmission> {
-    let needs_sidecar = format == Format::Cadir && origin.fidelity().is_some();
+    let needs_sidecar = format == Format::Cadir && content.fidelity().is_some();
     match destination {
         ResolvedDestination::File(path) => {
             let annotations_unchanged = plan.annotations_unchanged();
             let annotations = plan.take_annotations();
             let sidecar_annotations = annotations.as_ref().or_else(|| {
                 annotations_unchanged
-                    .then(|| origin.fidelity().map(|fidelity| &fidelity.annotations))
+                    .then(|| content.fidelity().map(|fidelity| &fidelity.annotations))
                     .flatten()
             });
-            let (report, written) = artifact_store::write_plan_atomic(path, plan, spool)?;
+            let (report, written) = artifact_store::write_plan_atomic(path, plan)?;
             let sidecar = match written.iter().find(|file| &file.path == path) {
                 Some(file) if format == Format::Cadir => artifact_store::persist_decode_sidecar(
                     path,
                     &file.sha256,
-                    origin,
+                    content,
                     sidecar_annotations,
                 )?,
                 Some(_) | None => SidecarPersistOutcome::Absent,
@@ -950,11 +943,6 @@ pub(crate) fn emit_export_plan(
             })
         }
         ResolvedDestination::Stdout => {
-            if plan.spooled().is_some() {
-                return Err(anyhow!(
-                    "the plan wrote its payload to a spool, which standard output does not take"
-                ));
-            }
             let stdout = io::stdout().lock();
             let mut writer = BufWriter::with_capacity(STDOUT_BUFFER_BYTES, stdout);
             let report = plan.write_to(&mut writer)?;

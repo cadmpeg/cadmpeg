@@ -1,11 +1,11 @@
 use crate::classification::PrincipalPlane;
-use crate::framed_string::MARKER as STRING_MARKER;
 use crate::records::{Feature, FeatureInputLane, FeatureInputName, FeatureSource, ObjectId};
 use crate::resolved_features::curves::{sketch_plane_frames, SketchPlaneUAxisSource};
 use crate::resolved_features::datums::{Datums, Plane, PlaneFace};
 use crate::resolved_features::stream_votes::StreamVotes;
 use crate::test_support::history::history;
 use crate::test_support::records::history_feature;
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::Length;

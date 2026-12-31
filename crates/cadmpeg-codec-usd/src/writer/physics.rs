@@ -526,16 +526,17 @@ impl Plan {
             );
         }
         let mut unwritten_inertias = Vec::new();
-        let densities: BTreeMap<_, _> = model
+        let material_records: BTreeMap<_, _> = model
             .physical_materials
             .iter()
-            .filter_map(|material| Some((&material.id, material.density?)))
+            .map(|material| (&material.id, material))
             .collect();
         let mut lines = |mass: &MassProperties| {
-            let density = mass.density.or_else(|| {
-                let material = mass.material.as_ref();
-                densities.get(material?).copied()
-            });
+            let material = mass
+                .material
+                .as_ref()
+                .and_then(|id| material_records.get(id).copied());
+            let density = cadmpeg_ir::physics::effective_density(mass, material);
             mass_lines(
                 mass,
                 density,
@@ -1103,7 +1104,7 @@ fn finite_floats<const N: usize>(values: [f64; N]) -> Option<String> {
         .then(|| floats(&values.map(normalize_zero)))
 }
 
-impl Writer<'_, '_> {
+impl Writer<'_> {
     fn emit_joint_float(&mut self, line_prefix: &str, value: f64) {
         match finite_float(value) {
             Some(text) => self.out.line(&format!("{line_prefix}{text}")),

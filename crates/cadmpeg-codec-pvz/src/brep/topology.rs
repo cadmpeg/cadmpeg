@@ -18,10 +18,10 @@ use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::eval::end_order::{
     clamped_edge_tolerance, sense_from_arc_length, EndMisses, EndOrder,
 };
-use cadmpeg_ir::math::array::{add, cross, distance, dot, norm, scale, sub};
+use cadmpeg_ir::math::array::{cross, distance, dot, norm, scale, sub};
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::topology::shell_volume::turn_about;
+use cadmpeg_ir::topology::shell_volume::{mean_and_spread, turn_about};
 use cadmpeg_ir::topology::Sense;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -663,10 +663,9 @@ fn orient(
 ) -> Result<(), CodecError> {
     let singular = &topology.singular_edges;
     let uses = edge_uses(model, faces);
-    let shared = uses.iter().filter_map(|list| match list.as_slice() {
-        [(a, along_a), (b, along_b)] => Some((*a, *b, along_a == along_b)),
-        _ => None,
-    });
+    let shared = uses
+        .iter()
+        .filter_map(|list| disjoint_set::opposed_pair(list.iter().copied()));
     let stated: Vec<Option<bool>> = faces.iter().map(|face| Some(face.reversed)).collect();
     let components = disjoint_set::flips(&stated, shared);
     let (partners, contested) = coincident_partners(model, &uses, singular, budget);
@@ -675,12 +674,14 @@ fn orient(
         else {
             return None;
         };
-        let apart = *along_a == (*along_b == *same);
-        let (left, right) = (components.groups[*a], components.groups[*b]);
+        // A partner of the opposite direction counts its use the other way.
+        let pair = [(*a, *along_a), (*b, *along_b == *same)];
+        let (a, b, apart) = disjoint_set::opposed_pair(pair)?;
+        let (left, right) = (components.groups[a], components.groups[b]);
         (left != right).then_some((
             left,
             right,
-            apart != (components.flipped[*a] != components.flipped[*b]),
+            apart != (components.flipped[a] != components.flipped[b]),
         ))
     });
     let bodies = disjoint_set::flips(&vec![None; faces.len()], linked);
@@ -1199,7 +1200,7 @@ fn join_vertices(
     }
     let mut vertex_of_root: Vec<Option<usize>> = vec![None; parent.len()];
     let mut slot_vertex = vec![0; parent.len()];
-    let mut members: Vec<Vec<Vec3>> = Vec::new();
+    let mut members: Vec<Vec<Point3>> = Vec::new();
     for slot in 0..parent.len() {
         let root = disjoint_set::root(&mut parent, slot);
         let vertex = *vertex_of_root[root].get_or_insert_with(|| {
@@ -1209,7 +1210,8 @@ fn join_vertices(
         });
         slot_vertex[slot] = vertex;
         if let (Some(point), Some(list)) = (points[slot], members.get_mut(vertex)) {
-            list.push(point);
+            let [x, y, z] = point;
+            list.push(Point3::new(x, y, z));
         }
     }
     let placed: Vec<bool> = members.iter().map(|list| !list.is_empty()).collect();
@@ -1217,7 +1219,8 @@ fn join_vertices(
         if let (Some(false), Some(image), Some(list)) =
             (placed.get(*vertex), image, members.get_mut(*vertex))
         {
-            list.push(*image);
+            let [x, y, z] = *image;
+            list.push(Point3::new(x, y, z));
         }
     }
     topology.unplaced = members
@@ -1228,19 +1231,10 @@ fn join_vertices(
     let mut positions = Vec::new();
     let mut spread = Vec::new();
     for list in &members {
-        let count = cadmpeg_core::convert::f64_from_index(list.len())
-            .unwrap_or(1.0)
-            .max(1.0);
-        let mean = scale(
-            list.iter().fold([0.0; 3], |sum, point| add(sum, *point)),
-            count.recip(),
-        );
-        spread.push(
-            list.iter()
-                .map(|point| distance(*point, mean))
-                .fold(0.0, f64::max),
-        );
-        positions.push(mean);
+        // An unplaced vertex has no point and stands at the origin.
+        let (mean, farthest) = mean_and_spread(list).unwrap_or((Point3::new(0.0, 0.0, 0.0), 0.0));
+        positions.push([mean.x, mean.y, mean.z]);
+        spread.push(farthest);
     }
     topology.slot_vertex = slot_vertex;
     topology.vertices = positions;

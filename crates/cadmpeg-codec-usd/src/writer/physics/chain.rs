@@ -135,7 +135,7 @@ impl Chain<'_> {
     }
 }
 
-impl Writer<'_, '_> {
+impl Writer<'_> {
     /// Writes the joints and the links of `chain`. `false` where the first
     /// frame has no place.
     pub(super) fn chain(&mut self, chain: &Chain<'_>, names: &mut Names) -> bool {

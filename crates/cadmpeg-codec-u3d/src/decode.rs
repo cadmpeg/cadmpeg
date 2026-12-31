@@ -54,8 +54,8 @@ const AFFINE_HOMOGENEOUS_TOL: f64 = 1.0e-5;
 
 /// Decodes a standalone U3D stream or 3D PDF container into neutral [`CadIr`].
 pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
-    let opened = container::open(ctx, root)?;
-    let mut losses = opened.losses;
+    let mut opened = container::open(ctx, root)?;
+    let mut losses = std::mem::take(&mut opened.losses);
     let mut attributes = BTreeMap::new();
     let mut declared: Vec<(NonBlankString, String)> = Vec::new();
     let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), false));
@@ -71,7 +71,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         container_label.to_owned(),
     );
 
-    if let Some(pdf_header) = &opened.pdf_header {
+    if let Some(pdf_header) = opened.pdf_header() {
         insert_attribute(
             &mut attributes,
             cadmpeg_core::nonblank_const!("u3d.pdf_version"),
@@ -103,11 +103,11 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 ));
             }
         }
-        if !opened.unsupported_streams.is_empty() {
+        if !opened.unsupported_streams().is_empty() {
             insert_attribute(
                 &mut attributes,
                 cadmpeg_core::nonblank_const!("u3d.pdf_unsupported_stream_count"),
-                opened.unsupported_streams.len().to_string(),
+                opened.unsupported_streams().len().to_string(),
             );
         }
         if opened.failed_stream_count > 0 {
@@ -117,32 +117,32 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 opened.failed_stream_count.to_string(),
             );
         }
-        if !opened.annotations.is_empty() {
+        if !opened.annotations().is_empty() {
             insert_attribute(
                 &mut attributes,
                 cadmpeg_core::nonblank_const!("u3d.pdf_annotation_count"),
-                opened.annotations.len().to_string(),
+                opened.annotations().len().to_string(),
             );
         }
-        if !opened.views.is_empty() {
+        if !opened.views().is_empty() {
             insert_attribute(
                 &mut attributes,
                 cadmpeg_core::nonblank_const!("u3d.pdf_view_count"),
-                opened.views.len().to_string(),
+                opened.views().len().to_string(),
             );
         }
-        if !opened.callouts.is_empty() {
+        if !opened.callouts().is_empty() {
             insert_attribute(
                 &mut attributes,
                 cadmpeg_core::nonblank_const!("u3d.pdf_callout_count"),
-                opened.callouts.len().to_string(),
+                opened.callouts().len().to_string(),
             );
         }
-        if opened.unresolved_link_count > 0 {
+        if opened.unresolved_link_count() > 0 {
             insert_attribute(
                 &mut attributes,
                 cadmpeg_core::nonblank_const!("u3d.pdf_unresolved_link_count"),
-                opened.unresolved_link_count.to_string(),
+                opened.unresolved_link_count().to_string(),
             );
         }
     }
@@ -304,17 +304,25 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             .map_or(1.0, |m| m * 1000.0);
         pdf_views::apply_pdf_views_and_nodes(
             ctx,
-            &opened.views,
+            opened.views(),
             primary_scale_to_mm,
             &mut ir,
             &mut losses,
         )?;
-        if !opened.callouts.is_empty() {
-            losses.push(U3dLossCode::PmiSemanticsUnavailable.note(format!(
-                "3D PDF carries {} graphic-only callout annotation(s); no semantic PMI requirement is inferred",
-                opened.callouts.len()
-            )));
+        if let Some(note) = opened
+            .pdf
+            .as_ref()
+            .and_then(cadmpeg_pdf::PdfExtraction::graphic_annotation_note)
+        {
+            losses.push(U3dLossCode::PmiSemanticsUnavailable.note(note));
         }
+        losses.extend(
+            opened
+                .pdf
+                .iter()
+                .flat_map(cadmpeg_pdf::PdfExtraction::attachment_notes)
+                .map(|note| U3dLossCode::PdfAttachmentNotDecoded.note(note)),
+        );
         if has_compressed_faces {
             losses.push(U3dLossCode::CompressedContinuationPending.note(
                 "U3D arithmetic-coded CLOD Base Mesh Continuation face indices are pending decode",
@@ -372,7 +380,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                     .note("U3D extension or unrecognized block types were skipped"),
             );
         }
-    } else if has_model_content || !opened.views.is_empty() {
+    } else if has_model_content || !opened.views().is_empty() {
         body.source_holds(ArenaClass::Model);
     }
 
@@ -381,6 +389,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         attributes,
     ));
     body.losses.extend(losses);
+    body.transfer = DecodeTransfer::at(ctx.depth(), ir.has_transferred_geometry());
     Ok(Decoded {
         ir,
         body,

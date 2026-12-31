@@ -2,6 +2,7 @@
 //! Measured body geometry across an `FCStd` patch write, compared without
 //! entity identities.
 
+use cadmpeg_ir::display::DisplayIndex;
 use std::io::Cursor;
 use std::path::Path;
 
@@ -396,7 +397,10 @@ fn authored_uniform_appearance_binds_every_box_edge_and_vertex() {
         .find(|appearance| appearance.id == body_binding.appearance)
         .unwrap();
     assert_eq!(body_appearance.base_color, Some(body_color));
-    assert_eq!(geometry.bodies[0].color, Some(body_color));
+    assert_eq!(
+        DisplayIndex::of(decoded.ir()).color(&geometry.bodies[0].id),
+        Some(body_color)
+    );
 
     let edge_targets = geometry
         .edges

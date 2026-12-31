@@ -1,5 +1,5 @@
 |{
-  "ir_version": "12",
+  "ir_version": "11",
   "fragment": false,
   "scope": {
     "model": true,
@@ -1055,7 +1055,6 @@
     "assets": [],
     "product_definitions": [],
     "occurrences": [],
-    "saved_views": [],
     "drawings": [],
     "tessellations": [],
     "appearances": [],
@@ -1073,7 +1072,7 @@
     "declared_measures": [],
     "point_clouds": []
   },
-  "design": {"scopes": [], "containers": [], "features": [], "sketches": [], "sketch_entities": [], "sketch_constraints": [], "spatial_sketches": [], "spatial_sketch_entities": [], "spatial_sketch_constraints": [], "parameters": [], "programs": [], "publications": [], "spreadsheets": [], "sheet_metal_rules": [], "configurations": [], "arrangements": [], "evaluations": [], "names": [], "welds": [], "cable_routes": [], "motion_studies": [], "motion_traces": [], "contact_sets": [], "configuration_rules": []},
+  "design": {"scopes": [], "containers": [], "features": [], "sketches": [], "sketch_entities": [], "sketch_constraints": [], "spatial_sketches": [], "spatial_sketch_entities": [], "spatial_sketch_constraints": [], "parameters": [], "programs": [], "publications": [], "spreadsheets": [], "sheet_metal_rules": [], "configurations": [], "arrangements": [], "evaluations": [], "names": []},
   "process": {
     "features": [],
     "groups": [],

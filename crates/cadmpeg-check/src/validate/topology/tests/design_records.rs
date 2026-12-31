@@ -68,8 +68,8 @@ fn an_attribute_resolves_a_design_configuration_and_parameter() {
     assert_eq!(
         missing(Home::Neither),
         [
-            "references missing parameter `test:design:parameter#mass`",
             "references missing configuration `test:design:configuration#large`",
+            "references missing parameter `test:design:parameter#mass`",
         ]
     );
 }
@@ -118,7 +118,7 @@ fn missing_state_face(stated: bool) -> Vec<String> {
         .findings
         .into_iter()
         .map(|finding| finding.message)
-        .filter(|message| message.starts_with("references missing"))
+        .filter(|message| message.starts_with("references missing face"))
         .collect()
 }
 

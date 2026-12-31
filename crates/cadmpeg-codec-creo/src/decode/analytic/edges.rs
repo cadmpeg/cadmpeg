@@ -534,9 +534,7 @@ pub(in crate::decode) fn conic_frame(geometry: &CurveGeometry) -> Option<ConicFr
         _ => return None,
     };
     (dot(normal, x_axis).abs() <= EPS_AGREE).then_some(())?;
-    let y_axis = normalize(<[f64; 3]>::from(
-        Vector3::from(normal).cross(Vector3::from(x_axis)),
-    ))?;
+    let y_axis = normalize(crate::vecmath::cross(normal, x_axis))?;
     scales
         .iter()
         .all(|scale| *scale > 0.0 && scale.is_finite())
@@ -832,13 +830,13 @@ pub(in crate::decode) fn circle_interval_in_cylinder_frames(
         let origin = frame.frame().origin();
         let n = frame.frame().axis();
         let u = frame.frame().ref_direction();
-        let v = <[f64; 3]>::from(Vector3::from(n).cross(Vector3::from(u)));
+        let v = crate::vecmath::cross(n, u);
         let sine = if tolerances.angle_eps >= std::f64::consts::FRAC_PI_2 {
             1.0
         } else {
             tolerances.angle_eps.sin()
         };
-        (Vector3::from(n).cross(Vector3::from(axis)).norm() <= sine).then_some(())?;
+        (Vector3::from(crate::vecmath::cross(n, axis)).norm() <= sine).then_some(())?;
         let radius = frame.radius().get();
         let scale = points
             .into_iter()

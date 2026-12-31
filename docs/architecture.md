@@ -1,6 +1,6 @@
 # cadmpeg architecture
 
-cadmpeg decodes native CAD formats into `CadIr` version 12 with a companion source-fidelity sidecar, then validates, measures, diffs, edits, or exports the result.
+cadmpeg decodes native CAD formats into `CadIr` version 11 with a companion source-fidelity sidecar, then validates, measures, diffs, edits, or exports the result.
 
 - [CADIR document model](cad-ir.md): document layers, identity, units, and JSON Schema.
 - [Dialect definitions](../crates/cadmpeg-registry/docs/dialects.toml): format dialect identities.
@@ -35,11 +35,11 @@ The `convert` command orchestrates four steps:
 3. **Planning:** matches the target dialect and checks coverage against the plan's `ArenaCoverage` (`Complete` or `Declared`). Validation errors in covered arenas emit `export:record.invalid`.
 4. **Refusal gates:** `--reject-errors` refuses writes when `export:record.invalid` is emitted and also refuses checks halted by `resource_limit` at stage `check`.
 
-CADIR JSON loads through `CadIr::read`, which requires exact `ir_version` `"12"`, applies defined repairs, and reports any losses.
+CADIR JSON loads through `CadIr::read`, which requires exact `ir_version` `"11"`, applies defined repairs, and reports any losses.
 
 ## Parametric compilation model
 
-cadmpeg compiles parametric CAD design history from one native format into an editable target file in another native format through `CadIr` version 12. Five design constraints govern this pipeline.
+cadmpeg compiles parametric CAD design history from one native format into an editable target file in another native format through `CadIr` version 11. Five design constraints govern this pipeline.
 
 1. **Kernel-free compiler architecture.** cadmpeg embeds no solid-modeling B-rep kernel and never automates or instruments vendor CAD applications. Decoders extract feature trees, sketches, constraints, expressions, configurations, and persistent topological references into `CadIr`. Target writers translate those construction programs into the target format's native design language. The target CAD application builds new B-rep geometry and resolves attachments when it reopens and rebuilds the file.
 2. **Symbolic references and stored historical states.** Target writers map CADIR persistent references into the target format's reference rules. When lowering needs geometric context from an intermediate step, the writer queries decoded historical states in `design.evaluations` instead of running a B-rep kernel to recreate intermediate bodies.
@@ -99,7 +99,7 @@ Codecs with a geometry-depth fast path skip design work below `Design`:
 
 | Field | Description |
 | --- | --- |
-| `ir_version`, `command`, `generator` | Wire version (`"12"`), invoking subcommand name, and binary identifier. |
+| `ir_version`, `command`, `generator` | Wire version (`"11"`), invoking subcommand name, and binary identifier. |
 | `status` | `"ok"`, `"refused"`, or `"failed"`, which exit `0`, `1`, and `2`. |
 | `error` | The message of an operational failure of `dump`, `convert`, or `edit` that has no typed refusal. |
 | `refusal` | `null` on success, or `{ stage, code, message, dialects?, target?, resource?, depth? }`. |
@@ -110,7 +110,7 @@ Resource refusals report `code: "resource_limit"` with `resource: { dimension, r
 
 ```json
 {
-  "ir_version": "12",
+  "ir_version": "11",
   "command": "convert",
   "generator": "cadmpeg",
   "status": "failed",
@@ -167,7 +167,7 @@ Replaying or patching retained records marked `untyped` emits `export:source.car
 | --- | --- |
 | `cadmpeg` | CLI orchestration, conversion workflow, inspection, querying, and output dispatch. |
 | `cadmpeg-registry` | Codec registration, content detection, `resolve_and_inspect_with`, output catalog, compiled dialect registries, composed validation, and repro bundles. |
-| `cadmpeg-ir` | `CadIr` v12 data model, diff, codec/encoder traits, reports, and source-fidelity sidecars. |
+| `cadmpeg-ir` | `CadIr` v11 data model, diff, codec/encoder traits, reports, and source-fidelity sidecars. |
 | `cadmpeg-check` | Validation of a `CadIr` document, the `ModelDraft` builders that codecs admit through, and the `Editor` session that validates each edit. It depends on no codec. |
 | `cadmpeg-lower` | Lowering that every writer shares: freeze boundaries, parameter tables, edits of retained sources, and restated edge ranges, parameter-space curves, and subset curves. It depends on no codec. The sealed `Encoder` contract stays in `cadmpeg-ir`. |
 | `cadmpeg-measure` | Geometric measurement oracle and ID-free geometric diffing. |
@@ -178,6 +178,7 @@ Replaying or patching retained records marked `untyped` emits `export:source.car
 | `cadmpeg-container` | Budgeted ZIP, CFB, and compression primitives, and the read outcome of each CFB stream. |
 | `cadmpeg-asm` | Shared ShapeManager (ASM) and Spatial ACIS header, SAB/SAT framing, B-rep, and patch primitives. |
 | `cadmpeg-parasolid` | Shared Parasolid schema tokens, dialect identity, XMT pointers, neutral-binary record and Deltas grammar, fixed-record layout, carrier and topology model, neutral IR projection, decode driver, and stream emitter. |
+| `cadmpeg-pdf` | Bounded PDF object, cross-reference, filter, and empty-password security handler reader, with the 3D annotations, views, and embedded files that the PRC and U3D codecs read. |
 | `cadmpeg-protein` | Schema-driven decoder for Autodesk Protein appearance/material packages. |
 | `cadmpeg-layout-tables` | Typed access to generated binary layout tables. |
 | `cadmpeg-test-features` | Dependency features that let a per-crate test build reuse a workspace build. It has no code and is not a workspace member. |

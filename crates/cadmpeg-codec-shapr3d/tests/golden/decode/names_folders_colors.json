@@ -2,10 +2,7 @@
   "ir": {
     "design": {
       "arrangements": [],
-      "cable_routes": [],
-      "configuration_rules": [],
       "configurations": [],
-      "contact_sets": [],
       "containers": [
         {
           "kind": "ordered",
@@ -55,8 +52,6 @@
           "name": "Import 1"
         }
       ],
-      "motion_studies": [],
-      "motion_traces": [],
       "names": [],
       "parameters": [],
       "programs": [],
@@ -82,8 +77,7 @@
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
-      "spreadsheets": [],
-      "welds": []
+      "spreadsheets": []
     },
     "fragment": false,
     "geometry": {
@@ -1677,7 +1671,7 @@
         }
       ]
     },
-    "ir_version": "12",
+    "ir_version": "11",
     "model": {
       "appearance_bindings": [
         {
@@ -1784,7 +1778,6 @@
         }
       ],
       "rigid_bodies": [],
-      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -1928,78 +1921,6 @@
   "source_fidelity": {
     "annotations": {
       "exactness": {
-        "shapr3d:i5:crv#0": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:i5:crv#1": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:i5:crv#10": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:i5:crv#11": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:i5:crv#2": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:i5:crv#3": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:i5:crv#4": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:i5:crv#5": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:i5:crv#6": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:i5:crv#7": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:i5:crv#8": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:i5:crv#9": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
         "shapr3d:i5:parasolid#0": {
           "entity": "derived",
           "fields": {
@@ -2127,93 +2048,9 @@
           "fields": {},
           "kind": "entity"
         },
-        "shapr3d:i5:pt#0": {
-          "fields": {
-            "position": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:i5:pt#1": {
-          "fields": {
-            "position": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:i5:pt#2": {
-          "fields": {
-            "position": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:i5:pt#3": {
-          "fields": {
-            "position": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:i5:pt#4": {
-          "fields": {
-            "position": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:i5:pt#5": {
-          "fields": {
-            "position": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:i5:pt#6": {
-          "fields": {
-            "position": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:i5:pt#7": {
-          "fields": {
-            "position": "derived"
-          },
-          "kind": "fields"
-        },
         "shapr3d:i5:region#3": {
           "fields": {
             "body": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:i5:surf#0": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:i5:surf#1": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:i5:surf#2": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:i5:surf#3": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:i5:surf#4": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
-        },
-        "shapr3d:i5:surf#5": {
-          "fields": {
-            "geometry": "derived"
           },
           "kind": "fields"
         }

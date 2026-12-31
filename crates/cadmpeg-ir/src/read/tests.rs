@@ -233,6 +233,33 @@ fn an_id_restated_with_different_values_keeps_no_copy() {
     assert_eq!(read.document.native_unknowns("cadir").unwrap().len(), 2);
 }
 
+/// §3.6: the arenas that a release added inside version 11.
+#[test]
+fn an_added_arena_is_omitted_while_empty_and_read_in_each_spelling() {
+    let added = [
+        ("model", "saved_views"),
+        ("design", "welds"),
+        ("design", "cable_routes"),
+        ("design", "motion_studies"),
+        ("design", "motion_traces"),
+        ("design", "contact_sets"),
+        ("design", "configuration_rules"),
+    ];
+    let (ir, mut value) = wire();
+    for (home, arena) in added {
+        assert!(value[home].get(arena).is_none(), "{home}.{arena}");
+    }
+    let omitted = read(value.to_string().as_bytes());
+    assert_eq!(omitted.document, ir);
+    assert!(omitted.report.is_empty(), "{:?}", omitted.report);
+    for (home, arena) in added {
+        value[home][arena] = json!([]);
+    }
+    let stated = read(value.to_string().as_bytes());
+    assert_eq!(stated.document, ir);
+    assert!(stated.report.is_empty(), "{:?}", stated.report);
+}
+
 #[test]
 fn removed_view_presentations_are_ignored_with_a_report() {
     let (ir, mut value) = wire();
@@ -318,14 +345,12 @@ fn text_that_stops_being_json_keeps_every_record_read_before_it() {
 
 #[test]
 fn another_version_other_units_and_no_object_refuse_the_read() {
-    for version in ["10", "11"] {
-        let (_, mut value) = wire();
-        value["ir_version"] = json!(version);
-        assert!(matches!(
-            CadIr::read(value.to_string().as_bytes(), &ReadOptions::default()),
-            Err(ReadFailure::Version(_))
-        ));
-    }
+    let (_, mut value) = wire();
+    value["ir_version"] = json!("10");
+    assert!(matches!(
+        CadIr::read(value.to_string().as_bytes(), &ReadOptions::default()),
+        Err(ReadFailure::Version(_))
+    ));
     let (_, mut value) = wire();
     value.as_object_mut().unwrap().remove("units");
     assert!(matches!(

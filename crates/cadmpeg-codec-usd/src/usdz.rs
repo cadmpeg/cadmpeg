@@ -4,14 +4,16 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use cadmpeg_container::{ArchiveSnapshot, PackageEvidence};
+use cadmpeg_container::{
+    push_central_header, push_end_of_central_directory, push_local_header, ArchiveSnapshot,
+    PackageEvidence, RawZipMember,
+};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
 pub(crate) mod source;
 
-const LOCAL_HEADER_MAGIC: &[u8; 4] = b"PK\x03\x04";
 const LAYER_EXTENSIONS: [&str; 3] = [".usda", ".usdc", ".usd"];
 const DATA_ALIGNMENT: usize = 64;
 pub(crate) const ROOT_MEMBER: &str = "root.usda";
@@ -90,10 +92,6 @@ pub(crate) fn member_name(root_name: &str, asset: &str) -> Option<String> {
 }
 
 fn u16_le(out: &mut Vec<u8>, value: u16) {
-    out.extend_from_slice(&value.to_le_bytes());
-}
-
-fn u32_le(out: &mut Vec<u8>, value: u32) {
     out.extend_from_slice(&value.to_le_bytes());
 }
 
@@ -216,18 +214,21 @@ fn package_by(
             continue;
         };
         let crc = crc32fast::hash(data);
-        out.extend_from_slice(LOCAL_HEADER_MAGIC);
-        u16_le(&mut out, VERSION_NEEDED);
-        u16_le(&mut out, 0);
-        u16_le(&mut out, 0);
-        u16_le(&mut out, 0);
-        u16_le(&mut out, 0);
-        u32_le(&mut out, crc);
-        u32_le(&mut out, member.size);
-        u32_le(&mut out, member.size);
-        u16_le(&mut out, member.name_len);
-        u16_le(&mut out, member.padding_len);
-        out.extend_from_slice(name.as_bytes());
+        let record = RawZipMember {
+            name,
+            made_by: VERSION_NEEDED,
+            version_needed: VERSION_NEEDED,
+            flags: 0,
+            method: 0,
+            mod_date: 0,
+            crc32: crc,
+            compressed: member.size,
+            expanded: member.size,
+            extra_len: member.padding_len,
+            external_attrs: 0,
+            offset: end,
+        };
+        push_local_header(&mut out, &record, member.name_len);
         if member.padding_len > 0 {
             if let Some(filler) = member.padding_len.checked_sub(PADDING_HEADER_LEN) {
                 u16_le(&mut out, PADDING_ID);
@@ -239,38 +240,14 @@ fn package_by(
         }
         out.extend_from_slice(data);
         debug_assert_eq!(u32::try_from(out.len()).ok(), Some(member.end));
-        entries.push((name, member.name_len, member.size, crc, end));
+        entries.push((record, member.name_len));
         (end, central_len, count) = (member.end, member.central_len, member.count);
     }
     let central_start = end;
-    for (name, name_len, size, crc, offset) in entries {
-        out.extend_from_slice(b"PK\x01\x02");
-        u16_le(&mut out, VERSION_NEEDED);
-        u16_le(&mut out, VERSION_NEEDED);
-        u16_le(&mut out, 0);
-        u16_le(&mut out, 0);
-        u16_le(&mut out, 0);
-        u16_le(&mut out, 0);
-        u32_le(&mut out, crc);
-        u32_le(&mut out, size);
-        u32_le(&mut out, size);
-        u16_le(&mut out, name_len);
-        u16_le(&mut out, 0);
-        u16_le(&mut out, 0);
-        u16_le(&mut out, 0);
-        u16_le(&mut out, 0);
-        u32_le(&mut out, 0);
-        u32_le(&mut out, offset);
-        out.extend_from_slice(name.as_bytes());
+    for (record, name_len) in entries {
+        push_central_header(&mut out, &record, name_len);
     }
-    out.extend_from_slice(b"PK\x05\x06");
-    u16_le(&mut out, 0);
-    u16_le(&mut out, 0);
-    u16_le(&mut out, count);
-    u16_le(&mut out, count);
-    u32_le(&mut out, central_len);
-    u32_le(&mut out, central_start);
-    u16_le(&mut out, 0);
+    push_end_of_central_directory(&mut out, count, central_len, central_start);
     (out, left_out)
 }
 

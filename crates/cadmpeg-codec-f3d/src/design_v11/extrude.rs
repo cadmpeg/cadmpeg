@@ -472,7 +472,7 @@ fn profile_kind(profile: &OrderedSelection, source: &Source<'_>) -> (ProfileKind
             })
             .collect();
         let curves = source.read.planar_curves(&ids?)?;
-        wall_sides(&curves)
+        wall_sides(&curves, source.read.tolerances.linear.get())
     };
     let (others, own): (Vec<_>, Vec<_>) = picks
         .iter()
@@ -750,7 +750,7 @@ fn extent_word(prologue: DesignExtrudePrologue) -> Option<u32> {
 
 fn unstated_measure_message(feature: &cadmpeg_ir::design::ids::FeatureId) -> String {
     format!(
-        "Extrude {feature} leaves the symmetric span's measure unstated: the native record stores no symmetric measurement convention."
+        "Extrude {feature} leaves the symmetric span's measure unstated: the native record stores no symmetric measurement convention. The profile and face searches assume one (DR-78)."
     )
 }
 
@@ -906,7 +906,7 @@ fn to_group(
     let limited = other_component::FaceLimit::Side(side);
     other_component::state(group, limited, &mut target, native_options, source);
     let offset = offset.and_then(|offset| {
-        let turn = facing(group, source).map(|(cosine, _)| (cosine * sense.sign).signum());
+        let turn = facing(group, source).map(|(outward, normal)| (outward.dot(normal) * sense.sign).signum());
         match turn.and_then(|turn| offset.length(turn)) {
             Some(distance) => {
                 if !sense.settled {
@@ -995,7 +995,7 @@ fn keep_offset(
     source.unread.push("the side of a target offset");
 }
 
-fn facing(group: &Group, source: &Source<'_>) -> Option<(f64, bool)> {
+fn facing(group: &Group, source: &Source<'_>) -> Option<(Vector3, Vector3)> {
     const EPS_FACING: f64 = 1e-9;
     let outward = Vector3::from(source.read.face_plane(source.scope, group)?.normal);
     let normal = source.read.profile_normal_at_bodies(source.scope)?;
@@ -1003,9 +1003,7 @@ fn facing(group: &Group, source: &Source<'_>) -> Option<(f64, bool)> {
     if cosine.abs() <= EPS_FACING {
         return None;
     }
-    let parallel =
-        crate::design::face_resolve::parallel_vectors(outward, normal, EPS_PARALLEL).is_some();
-    Some((cosine, parallel))
+    Some((outward, normal))
 }
 
 fn starts_at_an_offset(
@@ -1099,10 +1097,24 @@ fn origin(
         });
     };
     let offset = stored.and_then(|offset| match facing {
-        Some((cosine, false)) => {
-            Length::new(offset.value / (cosine * sign)).map(Dimension::Literal)
+        Some((outward, normal)) => {
+            if crate::design::face_resolve::parallel_vectors(outward, normal, EPS_PARALLEL)
+                .is_some()
+            {
+                let cosine = outward.dot(normal);
+                offset.length((cosine * sign).signum())
+            } else {
+                let length = Length::new(offset.value)?;
+                crate::history::extrude_face_offset::along_travel(
+                    length,
+                    outward,
+                    normal.scale(sign),
+                    EPS_PARALLEL,
+                )
+                .map(Dimension::Literal)
+            }
         }
-        facing => offset.length(facing.map_or(1.0, |(cosine, _)| (cosine * sign).signum())),
+        None => offset.length(1.0),
     });
     let mut faces = source.members(Some(group), START);
     let limited = other_component::FaceLimit::Start;

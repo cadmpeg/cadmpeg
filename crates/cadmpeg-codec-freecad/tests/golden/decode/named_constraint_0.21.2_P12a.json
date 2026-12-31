@@ -2,10 +2,7 @@
   "ir": {
     "design": {
       "arrangements": [],
-      "cable_routes": [],
-      "configuration_rules": [],
       "configurations": [],
-      "contact_sets": [],
       "containers": [
         {
           "kind": "ordered",
@@ -133,8 +130,6 @@
           "native_ref": "fcstd:native:object#Sketch"
         }
       ],
-      "motion_studies": [],
-      "motion_traces": [],
       "names": [],
       "parameters": [
         {
@@ -1417,19 +1412,12 @@
           "native_ref": "fcstd:native:object#Parameters",
           "row_heights": []
         }
-      ],
-      "welds": []
+      ]
     },
     "fragment": false,
     "geometry": {
       "bodies": [
         {
-          "color": {
-            "a": 1.0,
-            "b": 0.8,
-            "g": 0.8,
-            "r": 0.8
-          },
           "id": "fcstd:model:body#Body:Shape:PartShape.brp:34%40location1",
           "kind": "solid",
           "visible": true
@@ -2852,7 +2840,7 @@
         }
       ]
     },
-    "ir_version": "12",
+    "ir_version": "11",
     "model": {
       "appearance_bindings": [
         {
@@ -3634,7 +3622,6 @@
         }
       ],
       "rigid_bodies": [],
-      "saved_views": [],
       "solver_settings": [],
       "tessellations": []
     },

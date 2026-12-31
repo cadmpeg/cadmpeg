@@ -135,7 +135,7 @@ impl<'a> Walker<'a> {
                             if head == 0xe7 {
                                 self.size()?
                             } else {
-                                usize::from(head.checked_sub(0xe3)?)
+                                crate::psb::repeat_run(&[head], 0, |_, _| None)?.0
                             }
                         }
                         _ => {

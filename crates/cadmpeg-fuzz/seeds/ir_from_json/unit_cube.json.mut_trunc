@@ -1,5 +1,5 @@
 {
-  "ir_version": "12",
+  "ir_version": "11",
   "fragment": false,
   "scope": {
     "model": true,
@@ -485,7 +485,3 @@
           "end": "synthetic:cube:vertex#0"
         }
       },
-      {
-        "id": "synthetic:cube:edge#4",
-        "carrier": {
-          "curve

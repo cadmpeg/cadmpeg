@@ -1,5 +1,5 @@
 {
-  "ir_version": "12",
+  "ir_version": "11",
   "fragment": false,
   "scope": {
     "model": true,
@@ -45,7 +45,4 @@
     "pmi": [],
     "presentation_layers": [],
     "physical_materials": [],
-    "mass_properties": [],
-    "rigid_bodies": [],
-    "colliders": [],
-    "articulations": [],
+    "mass_p

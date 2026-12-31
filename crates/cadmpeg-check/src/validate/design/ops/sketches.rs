@@ -517,10 +517,7 @@ fn check_entity<S: Space>(
             .is_some_and(|other| S::sketch(&other.sketch) == sketch)
     };
     let mut refuse = |message: Ruled<'_>| error(findings, id, message);
-    let curve = match &entity.definition {
-        EntityDefinition::Free(curve) => Some(curve),
-        EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-    };
+    let curve = entity.definition.solved_curve();
     if curve.is_some_and(S::minor_exceeds_major) {
         refuse(cadmpeg_ir::rule!(
             "design.ellipse-second-radius-exceeds-first",

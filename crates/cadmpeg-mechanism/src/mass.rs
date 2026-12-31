@@ -208,7 +208,7 @@ pub(crate) struct Stated<'ir> {
     bodies: BTreeMap<&'ir BodyId, &'ir MassProperties>,
     occurrences: BTreeMap<&'ir OccurrenceId, &'ir MassProperties>,
     definitions: BTreeMap<&'ir ProductDefinitionId, &'ir MassProperties>,
-    materials: BTreeMap<&'ir str, PositiveReal>,
+    materials: BTreeMap<&'ir str, &'ir cadmpeg_ir::physics::PhysicalMaterial>,
 }
 
 impl<'ir> Stated<'ir> {
@@ -222,7 +222,7 @@ impl<'ir> Stated<'ir> {
                 .model
                 .physical_materials
                 .iter()
-                .filter_map(|material| Some((material.id.as_str(), material.density?)))
+                .map(|material| (material.id.as_str(), material))
                 .collect(),
         };
         for record in &ir.model.mass_properties {
@@ -245,14 +245,15 @@ impl<'ir> Stated<'ir> {
         let Some(record) = record else {
             return Properties::default();
         };
-        let material = record.material.as_ref();
+        let material = record
+            .material
+            .as_ref()
+            .and_then(|id| self.materials.get(id.as_str()).copied());
         Properties {
             mass: record.mass,
             center: record.center_of_mass,
             inertia: record.inertia.clone(),
-            density: record
-                .density
-                .or_else(|| self.materials.get(material?.as_str()).copied()),
+            density: cadmpeg_ir::physics::effective_density(record, material),
         }
     }
 

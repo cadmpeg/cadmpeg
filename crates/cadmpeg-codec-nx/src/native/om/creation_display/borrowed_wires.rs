@@ -29,12 +29,16 @@ enum EncodingView {
 impl From<&RmCreationDisplayDataEncoding> for EncodingView {
     fn from(value: &RmCreationDisplayDataEncoding) -> Self {
         match value {
-            RmCreationDisplayDataEncoding::Index(row) => Self::Index {
-                flag: u8::from(row.flag()),
-                indices: row.indices().map(|index| index.atom.value()),
-                raw_indices: row.indices().map(|index| RawCompactIndex(index.atom)),
-                index_source_offsets: row.indices().map(|index| index.offset),
-            },
+            RmCreationDisplayDataEncoding::Index(row) => {
+                let (indices, raw_indices, index_source_offsets) =
+                    super::super::column_row::wire::index_columns(&row.indices(), RawCompactIndex);
+                Self::Index {
+                    flag: u8::from(row.flag()),
+                    indices,
+                    raw_indices,
+                    index_source_offsets,
+                }
+            }
             RmCreationDisplayDataEncoding::Linked { row, .. } => Self::Linked {
                 fields: LinkedRowEncodingWire::from_borrowed(row),
             },

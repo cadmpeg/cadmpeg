@@ -103,6 +103,14 @@ fn a_row_states_its_oblique_cylinder() {
 }
 
 #[test]
+fn a_full_turn_that_both_limits_pad_is_admitted() {
+    let limits = [-1.0e-9, 1.0, TAU + 1.0e-9, 4.0];
+    assert!(row_frame(&row(limits, OUTLINE, OBLIQUE, 5.0)).is_some());
+    let limits = [0.0, 1.0, TAU + 1.0e-6, 4.0];
+    assert!(row_frame(&row(limits, OUTLINE, OBLIQUE, 5.0)).is_none());
+}
+
+#[test]
 fn an_outline_that_is_not_the_bounding_box_refuses_the_row() {
     for slot in 0..6 {
         let mut outline = OUTLINE;

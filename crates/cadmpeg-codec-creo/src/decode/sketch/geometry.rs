@@ -3,6 +3,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::axis::SectionAxis;
+use super::equations_coordinate::approximately_equal;
 use crate::vecmath::points_agree_within;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -144,8 +145,7 @@ pub(in crate::decode) fn resolved_section_reference_line_geometry(
         else {
             return None;
         };
-        let scale = first.abs().max(second.abs()).max(1.0);
-        ((first - second).abs() <= EPS_PARAMETER_AGREEMENT * scale)
+        approximately_equal(first, second)
             .then(|| section_axis_aligned_reference_line(fixed_coordinate, first))
             .flatten()
     })()
@@ -578,6 +578,7 @@ pub(in crate::decode) fn saved_section_entity_geometry(
             else {
                 return None;
             };
+            let [.., [origin_x, origin_y, _]] = crate::vecmath::local_system_lanes(frame.get());
             let first_axis = [frame[0], frame[1]];
             let second_axis = [frame[3], frame[4]];
             let first_length = first_axis[0].hypot(first_axis[1]);
@@ -608,8 +609,7 @@ pub(in crate::decode) fn saved_section_entity_geometry(
                         let (Some(first), Some(second)) = (first, second) else {
                             return false;
                         };
-                        let scale = first.abs().max(second.abs()).max(1.0);
-                        (first - second).abs() <= EPS_PARAMETER_AGREEMENT * scale
+                        approximately_equal(first, second)
                     });
             let bounds = match conic.parameters {
                 [Some(start), Some(end)]
@@ -641,7 +641,7 @@ pub(in crate::decode) fn saved_section_entity_geometry(
             Some((
                 conic.entity_id,
                 SectionGeometry::ellipse(
-                    Point2::new(frame[9], frame[10]),
+                    Point2::new(origin_x, origin_y),
                     Angle::new(axes.angle)?,
                     [Length::new(axes.radii[0])?, Length::new(axes.radii[1])?],
                     match axes.range {

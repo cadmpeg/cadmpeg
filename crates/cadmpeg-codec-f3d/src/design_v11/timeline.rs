@@ -31,7 +31,6 @@ use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::ids::IdentityKeyTail;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -347,31 +346,22 @@ fn folders(
 ) -> Vec<Folder> {
     let mut runs = Vec::new();
     for group in groups {
-        let placed = group
+        let mut placed = group
             .members
             .iter()
             .filter_map(|member| positions.get(&u64::from(*member)).copied())
             .collect::<Vec<_>>();
-        let (Some(first), Some(last)) = (
-            placed.iter().map(|(first, _)| *first).min(),
-            placed.iter().map(|(_, last)| *last).max(),
-        ) else {
-            continue;
-        };
-        let Some(held) = placed.iter().try_fold(0_usize, |acc, &(first, last)| {
-            let span = last.checked_sub(first)?.checked_add(1_usize)?;
-            acc.checked_add(span)
-        }) else {
+        placed.sort_unstable();
+        let (Some(&(first, _)), Some(&(_, last))) = (placed.first(), placed.last()) else {
             continue;
         };
         let (Ok(first), Ok(last)) = (u32::try_from(first), u32::try_from(last)) else {
             continue;
         };
         if placed.len() != group.members.len()
-            || last
-                .checked_sub(first)
-                .and_then(|span| usize::try_from(span).ok())
-                != held.checked_sub(1_usize)
+            || placed
+                .windows(2)
+                .any(|pair| pair[0].1.checked_add(1_usize) != Some(pair[1].0))
         {
             losses.push(F3dLossCode::HistoryTimelineGroupUnread.note(format!(
                 "timeline {id}: the members of group {} are no run of its items; they stand in no folder",
@@ -644,10 +634,7 @@ fn derived_timeline_identity(
     record: Option<u64>,
 ) -> cadmpeg_ir::ids::Identity {
     let (namespace, encoded) = cadmpeg_f3d_native::ids::derived(source, namespace);
-    let encoded = IdentityKeyTail::percent_encode(&encoded);
-    let key = cadmpeg_ir::ids::IdentityKey::from(encoded.as_str().len())
-        .then(cadmpeg_ir::identity_key!(":"))
-        .with_tail(&encoded);
+    let key = cadmpeg_f3d_native::ids::length_prefixed(&encoded);
     let key = match record {
         Some(record) => key.colon(record),
         None => key,

@@ -26,6 +26,14 @@ use crate::sole::sole;
 use self::objects::Objects;
 use self::selections::Hops;
 
+/// A parameter object that the input stream of a feature holds under a dimension name.
+pub(super) struct NamedScalar<'a> {
+    lane: &'a FeatureInputLane,
+    object: Option<u32>,
+    /// The bits of the value of a length.
+    length: Option<u64>,
+}
+
 pub(super) struct Read<'a> {
     pub(super) histories: &'a [FeatureHistory],
     pub(super) lanes: &'a [FeatureInputLane],
@@ -39,7 +47,7 @@ pub(super) struct Read<'a> {
     fillets: VariableFilletObjects<'a>,
     holes: OnceCell<HashMap<String, HoleData>>,
     objects_by_lane: HashMap<&'a str, FeatureObjects<'a, 'a>>,
-    named_lengths: HashMap<(&'a str, &'a str), Vec<(&'a FeatureInputLane, u64)>>,
+    named_scalars: HashMap<(&'a str, &'a str), Vec<NamedScalar<'a>>>,
 }
 
 impl<'a> Read<'a> {
@@ -56,25 +64,29 @@ impl<'a> Read<'a> {
             .iter()
             .map(|lane| (lane.id.as_str(), FeatureObjects::new(histories, lane)))
             .collect();
-        let mut named_lengths =
-            HashMap::<(&'a str, &'a str), Vec<(&'a FeatureInputLane, u64)>>::new();
+        let mut named_scalars = HashMap::<(&'a str, &'a str), Vec<NamedScalar<'a>>>::new();
         for lane in lanes {
             let names = name_values(lane);
             for scalar in &lane.scalars {
-                if scalar.archive_class != Some(records::ArchiveParameterClass::Length) {
-                    continue;
-                }
-                let (Some(feature), Some(&name), Some(value)) = (
+                let (Some(feature), Some(&name)) = (
                     scalar.feature_ref.as_deref(),
                     names.get(scalar.name.as_str()),
-                    scalar.value,
                 ) else {
                     continue;
                 };
-                named_lengths
+                named_scalars
                     .entry((feature, name))
                     .or_default()
-                    .push((lane, value.get().to_bits()));
+                    .push(NamedScalar {
+                        lane,
+                        object: scalar.object_id,
+                        length: scalar
+                            .value
+                            .filter(|_| {
+                                scalar.archive_class == Some(records::ArchiveParameterClass::Length)
+                            })
+                            .map(|value| value.get().to_bits()),
+                    });
             }
         }
         Self {
@@ -90,7 +102,7 @@ impl<'a> Read<'a> {
             fillets: VariableFilletObjects::new(histories, lanes),
             holes: OnceCell::new(),
             objects_by_lane,
-            named_lengths,
+            named_scalars,
         }
     }
 
@@ -98,10 +110,8 @@ impl<'a> Read<'a> {
         self.objects_by_lane.get(lane.id.as_str())
     }
 
-    pub(super) fn named_lengths(
-        &self,
-    ) -> &HashMap<(&'a str, &'a str), Vec<(&'a FeatureInputLane, u64)>> {
-        &self.named_lengths
+    pub(super) fn named_scalars(&self) -> &HashMap<(&'a str, &'a str), Vec<NamedScalar<'a>>> {
+        &self.named_scalars
     }
 
     pub(super) fn tag_classes(&self) -> &crate::resolved_features::side_generators::LaneTagClasses {
@@ -129,11 +139,8 @@ impl<'a> Read<'a> {
     }
 
     pub(super) fn children(&self, owner: &records::Feature) -> Vec<&'a records::Feature> {
-        let children = match owner.properties.get("DissectableChildren") {
-            Some(children) => children
-                .split(',')
-                .filter_map(|source| source.trim().parse().ok())
-                .collect(),
+        let children = match owner.dissectable_children() {
+            Some(children) => children.filter_map(|source| source.parse().ok()).collect(),
             None => self.walked_children(owner),
         };
         children

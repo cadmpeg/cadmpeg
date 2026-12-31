@@ -1791,7 +1791,12 @@ complete twelve-slot `local_sys f9 04 03` body and exactly one `half_angle`
 defines the carrier of its uniquely associated first surface row: columns zero,
 one, and two are the reference, transverse, and signed axis directions of a
 right-handed orthonormal frame, slots nine through eleven are the apex, and the
-positive finite `half_angle` in `(0, pi/2)` is the cone half-angle.
+finite `half_angle` with an absolute value in `(0, pi/2)` is the cone
+half-angle. A named `half_angle` stores a DICT scalar or a lattice scalar
+`19..4a` of §9.1: `28 <tail7>` gives `3f <tail7>`, and `41 <tail7>` gives
+`bf <tail7>`. A lattice scalar whose value is no cone half-angle still ends its
+field, and defines no cone. The points of a type-25 surface below give the
+meaning of a negative half-angle.
 Other cylinder and cone prototypes require a positional construction or feature
 placement.
 
@@ -6069,7 +6074,22 @@ an independent body has new-body semantics. Prior material exists only after
 an unsuppressed feature has a body output or an unsuppressed earlier sweep has
 new-body semantics. A hole,
 round, chamfer, or joining sweep without a body output does not establish a
-body for subsequent Boolean classification.
+body for subsequent Boolean classification. A feature of root schema class 923,
+926, 931, 949, or 979 is reference geometry and establishes no body, also when
+its definition is unread. Any other feature with an unread operation can have
+made a body, so a `prot` sweep after it joins. An import, a thicken, and a flat
+sheet wall can have made a body also when their body output is unread. The same
+holds for a sweep whose Boolean effect is unread, unless its class is 916, which
+removes material. A class-942 sheet extrusion makes a quilt. It establishes no
+body for a `prot` sweep, also when its sheet body is an output.
+
+A geometry generator with neither a row nor an operation has no stored place
+in the history. When no other feature before a `prot` sweep can have made a
+body and the identifier of every such generator is greater than that of the
+sweep, the sweep creates a new body. Assumption: a generator with a greater
+identifier follows the sweep. This path charges
+`creo/feature.first-body-assumed`. A generator with a smaller identifier can
+have made a body.
 
 In a class-916 or class-917 positional feature row, feature form `1` selects a
 linear section sweep and feature form `2` selects a rotational section sweep.
@@ -6667,6 +6687,13 @@ left-handed basis states no frame. The twelve-slot local system of this frame
 is the x axis, the y axis, the normal, and the origin. The body
 `0f 18 e6 0f 18 10 18 e6` is the x axis `[1, 0, 0]`, the y axis `[0, 0, -1]`,
 the normal `[0, 1, 0]`, and the origin `[0, 0, 0]`.
+A section-location body outside these forms is twelve §9.1 `frame_scalar`
+slots with `e4..e6` repeat runs: a row-major matrix and then the origin. Its
+columns are the same x axis, y axis, and normal. They must form a right-handed
+orthonormal basis within `1e-9`. This form states directions that are not
+parallel to a model axis. The twelve-slot language can also consume such a
+body. If it then gives a different complete right-handed frame, the body
+states no frame.
 The four consecutive triples are the local x axis, local y axis, local z axis,
 and origin. A frame belongs to the record that encloses it. The
 `place_rec_ptr` placement record opens with its own `local_sys` field. The
@@ -6677,8 +6704,9 @@ section coordinates into the model. When a definition contains exactly one
 complete section-location `local_sys`, its local z axis and origin define the
 section-plane equation. A `transf` field in the enclosing feature's placement
 array does not compete with the section-location field when the complete array
-states no type-20 copy row. A type-20 row in any of the definition's transform
-arrays, or an array that cannot be read, keeps the copy placement unresolved,
+states no type-20 copy row. One type-20 row in the definition's own `trf_arr`
+arrays moves the section location as stated below for a copy. More than one
+such row, or an array that cannot be read, keeps the copy placement unresolved,
 also when the array has no `transf` field. A placement record nested inside the same
 schema record has its own owner and does not veto that section field.
 A placement-record frame or a frame of another owner
@@ -6702,8 +6730,8 @@ x direction, and normal. The y direction follows the frame convention
 `y = normal × x`. All directions must form an orthonormal frame. A section
 location and a datum definition that both state frames must agree. A plane
 equation or an envelope point box alone supplies neither the section origin
-nor its in-plane turn. Feature placement and copy-transform records require
-their own owner join. The loss `section.frame-unresolved` identifies a refused
+nor its in-plane turn. The placement and the copy transform of the enclosing
+feature apply as the next paragraphs state. The loss `section.frame-unresolved` identifies a refused
 section and the missing or contradictory frame fields.
 
 An enclosing positional feature record stores its identifier, model fields
@@ -6713,10 +6741,40 @@ row states a type, a key, an index, and a transform. A row of type 20 (`14`) in
 that array marks a copy; the same bytes outside the array do not. The section
 replays that follow a feature share its placement until the next feature record
 or the next `feat_id` with `ref_model_info`.
-The copy's section frame requires the enclosing feature transform. A section
-with neither a placement header nor a labelled section location also requires that
-transform. These forms retain the
-feature placement body separately and leave its section placement unresolved.
+The placement body `P` and the transform `M` of the type-20 row hold a
+row-major matrix and then an origin, as the section location `L` does. The
+matrix of `P` or `M` can be a reflection. The section location of a copy holds
+the frame of the source section, and `M` moves it into the model:
+
+- The origin of the copied section is `M` applied to the origin of `L`.
+- Its x axis and y axis are the linear part of `M` applied to those of `L`.
+- Its normal is the cross product of the two moved axes. Under a reflection it
+  is opposite to the moved normal of `L`.
+
+`P` states the result a second time. Its columns are the moved x axis, y axis,
+and normal. Its origin is the moved origin, or a point on the moved normal
+through that origin when the feature starts off the sketch plane; the sketch
+keeps the origin that `M` and `L` give. `P` must agree in both axes, in the
+moved normal, and in the in-plane origin within relative tolerance `1e-9`. A
+placement that disagrees leaves the section unplaced. For a copy, the same
+holds for an unreadable `P`, an array with an unreadable row or more than one
+type-20 row, and an absent section location. The hidden plane that
+the section names is the plane of the source section: its chart agrees with `L`,
+before `M` moves it.
+
+A labelled feature definition states the same three frames by name: `P` is
+`place_rec_ptr.local_sys`, `M` is the type-20 row of `trf_arr`, and `L` is the
+section-location `local_sys`. The same rule applies. A definition with no
+`place_rec_ptr.local_sys`, or with more than one, leaves the copy unplaced.
+
+A section with neither a placement header nor a labelled section location also
+shares the placement of its enclosing feature. When that feature is not a copy,
+`P` must agree with `L` by the same rule, and `L` is the section frame.
+
+A nameless section location follows a class reference `f7 <ref>` or a compound
+byte `e2`. Both forms need the four successor fields. An `e2` that is the
+second byte of a class reference is not a compound byte. Two such records in
+one definition compete and leave the section unplaced.
 
 A rank-two local system supplies an in-plane reference equation through
 its origin when its local-x and local-z axes are nonzero and perpendicular.

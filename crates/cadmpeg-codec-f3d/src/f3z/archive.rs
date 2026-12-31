@@ -3,7 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeCheckpoint, DecodeContext};
 use cadmpeg_core::dialect::DialectLayers;
@@ -140,18 +140,20 @@ fn merge_identity_field(
     if conflicts.contains(&key) {
         return;
     }
-    match (stored.as_ref(), incoming) {
-        (Some(previous), Some(value)) if previous != &value => {
-            let name = message_name(path, paths.iter().copied());
-            losses.push(F3dLossCode::XrefArchiveIdentityDisagrees.note(format!(
-                "{name}: conflicting {field} identities {previous:?} and {value:?}; the member supplies its own {field}"
-            )));
-            *stored = None;
-            conflicts.insert(key);
-        }
-        (None, value) => *stored = value,
-        _ => {}
+    if let Err((previous, value)) = crate::xref::merge_identity_value(stored, incoming) {
+        let name = message_name(path, paths.iter().copied());
+        losses.push(F3dLossCode::XrefArchiveIdentityDisagrees.note(format!(
+            "{name}: conflicting {field} identities {previous:?} and {value:?}; the member supplies its own {field}"
+        )));
+        *stored = None;
+        conflicts.insert(key);
     }
+}
+
+pub(super) fn estimate_working_bytes(stored_size: Option<u64>, fallback: u64) -> u64 {
+    stored_size
+        .and_then(|size| size.checked_mul(8))
+        .unwrap_or(fallback)
 }
 
 pub(super) struct ArchiveSession {
@@ -181,6 +183,20 @@ pub(super) enum ClassifiedMember {
 }
 
 impl ArchiveSession {
+    /// The Design assets of the documents in the archive, in lowercase, or
+    /// `None` where the asset of a document is not known.
+    pub(super) fn held_assets(&self) -> Option<BTreeSet<String>> {
+        self.members
+            .values()
+            .map(|member| match member {
+                ClassifiedMember::Scanned { asset, .. } => {
+                    asset.as_deref().map(str::to_ascii_lowercase)
+                }
+                ClassifiedMember::Unreadable(_) => None,
+            })
+            .collect()
+    }
+
     pub(super) fn member_checkpoint(&self, path: &str) -> Result<&DecodeCheckpoint, CodecError> {
         match self.members.get(path) {
             Some(ClassifiedMember::Scanned { checkpoint, .. }) => Ok(checkpoint.as_ref()),
@@ -524,13 +540,7 @@ pub(super) fn classify_members<'a>(
                 max_inflight_weight: Some(CLASSIFY_INFLIGHT_WEIGHT),
             },
             &member_paths,
-            |&path| {
-                stored_sizes
-                    .get(path)
-                    .copied()
-                    .and_then(|size| size.checked_mul(8))
-                    .unwrap_or(1 << 20)
-            },
+            |&path| estimate_working_bytes(stored_sizes.get(path).copied(), 1 << 20),
             |local, &member_path| {
                 let (opened, result) = classify_one(local, member_path);
                 if local.resource_refusal().is_some()

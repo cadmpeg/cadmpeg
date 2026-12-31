@@ -14,14 +14,21 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::is_class_token;
+use crate::brep::stored_face::stored_faces;
+use crate::carchive::reader::WalkedEndTarget;
 use crate::carchive::start_blocks::plain_block_at;
 use crate::carchive::start_blocks::zeros_at;
 use crate::carchive::start_blocks::BLOCK_ANCHOR;
 use crate::carchive::start_blocks::WORD_BLOCK_LEN;
 use crate::design_read::WalkedStartTags;
-use cadmpeg_core::decode::View;
+use crate::records::FeatureInputLane;
+use crate::sole::sole;
+use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
-use std::collections::BTreeMap;
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::geometry::analytic::PlaneSurface;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ops::Bound;
 
 const START_PROFILE_PLANE: u32 = 0;
 const START_OFFSET: u32 = 5;
@@ -164,7 +171,82 @@ impl WalkedStartTags {
             ends: exact.by_lane(|walk| &walk.end_specs),
             starts: exact.by_lane(|walk| &walk.starts),
             types: exact.by_lane(|walk| &walk.start_types),
+            planes: HashMap::new(),
         }
+    }
+
+    /// The same objects, with the plane of each flat face of another document
+    /// that an end names.
+    pub(crate) fn with_face_planes(
+        mut self,
+        ctx: &DecodeContext<'_>,
+        lanes: &[FeatureInputLane],
+    ) -> Result<Self, CodecError> {
+        for lane in lanes {
+            let planes = self.face_planes(ctx, lane)?;
+            if !planes.is_empty() {
+                self.planes.insert(lane.id.clone(), planes);
+            }
+        }
+        Ok(self)
+    }
+
+    /// The planes of the stored faces in `lane`, by the marker of the
+    /// reference that each one follows.
+    ///
+    /// A stored face belongs to a marker where it is the only one before the
+    /// next object that the walk read. A marker that no such object follows
+    /// has none.
+    fn face_planes(
+        &self,
+        ctx: &DecodeContext<'_>,
+        lane: &FeatureInputLane,
+    ) -> Result<HashMap<usize, PlaneSurface>, CodecError> {
+        let mut bounds = BTreeSet::new();
+        let mut markers = BTreeSet::new();
+        for end in self.ends(&lane.id) {
+            bounds.extend([end.header, end.end]);
+            let references = end.references.iter().flatten().flatten();
+            for target in end.target.iter().chain(references) {
+                match target {
+                    WalkedEndTarget::Face {
+                        marker, foreign, ..
+                    } => {
+                        bounds.insert(*marker);
+                        if foreign.is_some() {
+                            markers.insert(*marker);
+                        }
+                    }
+                    WalkedEndTarget::Vertex { at, .. } => {
+                        bounds.insert(*at);
+                    }
+                    WalkedEndTarget::Plane(_) | WalkedEndTarget::Body(_) => {}
+                }
+            }
+        }
+        let types = self.types.get(&lane.id).into_iter().flatten();
+        bounds.extend(types.map(|(at, _)| *at));
+        let mut planes = HashMap::new();
+        for marker in markers {
+            let after = (Bound::Excluded(marker), Bound::Unbounded);
+            let stored = bounds
+                .range(after)
+                .next()
+                .and_then(|end| lane.native_payload.get(marker..*end))
+                .and_then(|record| sole(stored_faces(record)));
+            if let Some(face) = stored {
+                if let Some(plane) = face.plane(ctx)? {
+                    planes.insert(marker, plane);
+                }
+            }
+        }
+        Ok(planes)
+    }
+
+    /// The plane of the flat face of another document whose reference has its
+    /// marker at `marker`.
+    pub(crate) fn plane(&self, lane: &str, marker: usize) -> Option<PlaneSurface> {
+        self.planes.get(lane)?.get(&marker).copied()
     }
 
     pub(crate) fn lane(&self, lane: &str) -> &[u16] {

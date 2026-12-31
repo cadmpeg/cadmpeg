@@ -170,13 +170,15 @@ fn tessellation_triangle_groups_and_texture_assignments_validate() {
             .count()
     };
     assert_eq!(errors_for("synthetic:test:tessellation#valid-groups"), 0);
-    assert_eq!(errors_for("synthetic:test:tessellation#missing-texture"), 1);
+    assert_eq!(errors_for("synthetic:test:tessellation#missing-texture"), 0);
     assert_eq!(
         report
             .findings
             .iter()
-            .filter(|finding| finding.rule.as_str()
-                == "geometry_payloads.references-missing-tessellation-texture-asset")
+            .filter(|finding| {
+                finding.entity.as_deref() == Some("synthetic:test:tessellation#missing-texture")
+                    && finding.rule.as_str() == "referential_integrity.unresolved-typed-reference"
+            })
             .count(),
         1
     );

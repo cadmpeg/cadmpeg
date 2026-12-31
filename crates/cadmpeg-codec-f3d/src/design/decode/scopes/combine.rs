@@ -74,13 +74,14 @@ impl MiddleLists {
         if !derived {
             return Self::Unstated;
         }
-        let mut versions = class_types
-            .values()
-            .filter(|row| row.is_type(COMBINE_BASE_TYPE_GUID))
-            .map(|row| row.version);
-        match (versions.next(), versions.next()) {
-            (Some(1), None) => Self::Two,
-            (Some(2), None) => Self::Three,
+        match crate::metastream::sole_type_version(
+            class_types
+                .values()
+                .map(|row| (row.module.as_str(), row.type_guid.as_str(), row.version)),
+            (COMBINE_BASE_TYPE_GUID, None),
+        ) {
+            Some(1) => Self::Two,
+            Some(2) => Self::Three,
             _ => Self::Unstated,
         }
     }
@@ -794,8 +795,7 @@ impl UnconfirmedConsumption {
             records
                 .iter()
                 .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(", ")
+                .collect::<crate::loss::named_records::NamedRecords>()
         };
         match (&self.tools[..], &self.companion_selections[..]) {
             ([], []) => None,

@@ -15,7 +15,7 @@ use serde::Serialize;
 use crate::declaration::{declaration_at, declarations};
 use crate::layout::mate_side_mark as side_mark;
 use crate::sole::sole;
-use crate::word::{is_class_token, CLASS_TAG_BIT};
+use crate::word::class_tag_before;
 
 use super::{is_instance_text, name_tail, operand_head};
 use super::{markers, string_at, Head, NEW_CLASS};
@@ -206,11 +206,10 @@ impl SideReader {
                 name: name.clone(),
             });
         }
-        let start = end.checked_sub(2)?;
-        let tag = View::u16_le_at(bytes, start).filter(|tag| is_class_token(*tag))?;
+        let (index, start) = class_tag_before(bytes, end)?;
         Some(Tag::Reference {
             start,
-            index: tag & !CLASS_TAG_BIT,
+            index: u16::try_from(index).ok()?,
         })
     }
 }

@@ -2227,12 +2227,12 @@ fn independent_bodies<'a>(
         return Err(ambiguous());
     }
     let groups = assembly_body_groups(ir, assembly)?;
-    let mut owners = BTreeMap::new();
-    for product in groups.values() {
-        for id in &product.bodies {
-            owners.insert(id, &product.id);
-        }
-    }
+    let listed: std::collections::HashMap<_, _> =
+        cadmpeg_ir::products::first_listing(groups.values().copied(), |product| &product.bodies);
+    let mut owners: BTreeMap<_, _> = listed
+        .into_iter()
+        .map(|(body, product)| (body, &product.id))
+        .collect();
     let mut current = BTreeMap::new();
     for scope in &design.scopes {
         if !assembly.components.contains_key(&scope.definition)
