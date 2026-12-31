@@ -375,6 +375,20 @@ impl<'curve> CurveInverter<'curve> {
         Ok(Search::Witness(None))
     }
 
+    /// Whether the exact point at `parameter` lies within `tolerance` of
+    /// `point`. `None` where the curve gives no point there.
+    fn within(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        point: Point3,
+        tolerance: f64,
+        parameter: FiniteReal,
+    ) -> Result<Option<bool>, ResourceLimit> {
+        Ok(self
+            .position(ctx, parameter)?
+            .map(|position| position.distance(point) <= tolerance))
+    }
+
     fn newton(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -399,36 +413,18 @@ impl<'curve> CurveInverter<'curve> {
                     pos_fast.z - point.z,
                 );
                 if residual.norm() <= tolerance * (1.0 + NEWTON_FAST_VERIFY_MARGIN) {
-                    let Some(exact_pos) = self.position(ctx, parameter)? else {
-                        return Ok(Search::Witness(None));
+                    return match self.within(ctx, point, tolerance, parameter)? {
+                        Some(false) => self
+                            .newton_exact_polish(ctx, point, tolerance, parameter, window, upper),
+                        found => Ok(Search::Witness((found == Some(true)).then_some(parameter))),
                     };
-                    let exact_residual = Vector3::new(
-                        exact_pos.x - point.x,
-                        exact_pos.y - point.y,
-                        exact_pos.z - point.z,
-                    );
-                    if exact_residual.norm() <= tolerance {
-                        return Ok(Search::Witness(Some(parameter)));
-                    }
-                    return self
-                        .newton_exact_polish(ctx, point, tolerance, parameter, window, upper);
                 }
                 let Some(next) = inversion_step(parameter, residual, tangent, window) else {
                     return Ok(Search::Witness(None));
                 };
                 if next == parameter {
-                    let Some(exact_pos) = self.position(ctx, parameter)? else {
-                        return Ok(Search::Witness(None));
-                    };
-                    let exact_residual = Vector3::new(
-                        exact_pos.x - point.x,
-                        exact_pos.y - point.y,
-                        exact_pos.z - point.z,
-                    );
-                    if exact_residual.norm() <= tolerance {
-                        return Ok(Search::Witness(Some(parameter)));
-                    }
-                    return Ok(Search::Witness(None));
+                    let found = self.within(ctx, point, tolerance, parameter)?;
+                    return Ok(Search::Witness((found == Some(true)).then_some(parameter)));
                 }
                 parameter = next;
                 continue;
