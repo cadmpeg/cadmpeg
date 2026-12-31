@@ -822,7 +822,7 @@ struct CadirProbe {
 
 impl CadirProbe {
     fn of(document: &LoadedDocument) -> Result<Self> {
-        let ir = &document.ir;
+        let ir = document.ir();
         let census = ir.census();
         let len = |count| ArenaLen(cadmpeg_core::decode::u64_from_index(count));
         let arenas = |home| {

@@ -952,7 +952,7 @@ pub(in super::super) fn transfer_positional_spline_replays(
             ctx,
             ir,
             annotations,
-            id,
+            id.clone(),
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
             CarrierRecord {
                 section: section.name(),
@@ -966,7 +966,7 @@ pub(in super::super) fn transfer_positional_spline_replays(
         if inherited_extents {
             losses.push(crate::loss::CreoLossCode::SplineRowExtentsAssumed.note(format!(
                 "Spline surface {} assumes omitted array extents from the preceding complete spline row", row.id
-            )));
+            )).with_entity(id.as_str()));
         }
         add_transferred(&mut transferred, 1)?;
     }

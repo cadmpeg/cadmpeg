@@ -78,6 +78,9 @@ pub struct Connector {
     pub frame: Transform,
     pub member_root: Option<ProductDefinitionId>,
     pub origin: Option<OperandContainer>,
+    /// The feature of the `JointOrigin` scope that the reference of a connector
+    /// with a root path names.
+    pub joint_origin: Option<String>,
 }
 
 const ORIGIN_OBJECT: &str = "00000000-0000-0000-0000-000000000000";
@@ -181,6 +184,7 @@ impl ScopeJoint {
                 frame: Transform::identity(),
                 member_root: None,
                 origin: None,
+                joint_origin: None,
             }),
             sense: None,
             refused: false,
@@ -211,7 +215,7 @@ rewrite_enum!(JointForm; {
 });
 rewrite_scalar!(ScopeMotion);
 rewrite_scalar!(DesignJointFrameSense);
-rewrite_record!(Connector; {operand, frame, member_root, origin});
+rewrite_record!(Connector; {operand, frame, member_root, origin, joint_origin});
 rewrite_record!(Operand; {container, object, subelements});
 rewrite_enum!(OperandContainer; {
     Root,

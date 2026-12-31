@@ -86,7 +86,7 @@ pub mod jet_section;
 /// The step from a point to two surface conditions and a plane.
 pub mod normal_pair;
 
-mod analytic_partials;
+pub mod analytic_partials;
 mod basis;
 mod bezier;
 pub mod canal;
@@ -133,7 +133,10 @@ mod witness;
 use admission::EvaluationRefusal;
 use analytic_partials::{analytic_surface_partials, analytic_surface_second_partials};
 use basis::fill_bspline_basis;
-pub use basis::{de_boor_blend, differentiate_window_const, ClampedBezierUnit, SpanBasis};
+pub use basis::{
+    de_boor_blend, differentiate_window_const, fill_bspline_basis_with_partials, ClampedBezierUnit,
+    SpanBasis,
+};
 use contact_track::{variable_blend_contact_track, ContactTrack, TrackOrder};
 use depth::{ModelEvaluationDepthGuard, ModelEvaluationIdentity};
 use jet_section::rolling_ball_jet_section;
@@ -5288,6 +5291,21 @@ fn model_curve_parameter_near_point_with_tolerance(
                     procedural.definition(),
                 );
             }
+            ProceduralCurveDefinition::TolerantIntersection {
+                construction: intersection,
+                parameterization: Some(parameterization),
+                ..
+            } => {
+                return tolerant_intersection_parameter_near_point(
+                    ctx,
+                    index,
+                    curve_id,
+                    (intersection, parameterization),
+                    point,
+                    seed,
+                    tolerance,
+                );
+            }
             _ => {}
         }
     }
@@ -5310,32 +5328,26 @@ fn model_curve_parameter_near_point_with_tolerance(
             ctx, index, curve_id, offset, point, seed, tolerance,
         );
     }
-    if !matches!(&curve.geometry, CurveGeometry::Procedural { .. }) {
-        let Some(seed) = FiniteReal::new(seed) else {
-            return Ok(None);
-        };
-        let Some(geometry) = curve.geometry.solved() else {
-            return Ok(None);
-        };
-        return direct_curve_parameter_near_point(ctx, geometry, point, seed, tolerance)
-            .map_err(Into::into);
-    }
-    let Some(construction) = curve.geometry.procedural_construction() else {
+    let (Some(seed), Some(geometry)) = (FiniteReal::new(seed), curve.geometry.solved()) else {
         return Ok(None);
     };
-    let Some(procedural) =
-        index.procedural_curves(construction.as_str(), crate::index::StandardIndex)
-    else {
-        return Ok(None);
-    };
-    let crate::geometry::procedural_curves::ProceduralCurveDefinition::TolerantIntersection {
-        construction: intersection,
-        parameterization: Some(parameterization),
-        ..
-    } = procedural.definition()
-    else {
-        return Ok(None);
-    };
+    direct_curve_parameter_near_point(ctx, geometry, point, seed, tolerance).map_err(Into::into)
+}
+
+/// The parameter of the point of a tolerant intersection nearest `point`. The
+/// supports give it, as they give the points of the curve; a cache does not.
+fn tolerant_intersection_parameter_near_point(
+    ctx: &DecodeContext<'_>,
+    index: &crate::index::ModelIndex<'_>,
+    curve_id: &crate::ids::CurveId,
+    (intersection, parameterization): (
+        &crate::geometry::intersection_curves::TolerantIntersectionConstruction,
+        &crate::geometry::intersection_curves::TolerantIntersectionParameterization,
+    ),
+    point: Point3,
+    seed: f64,
+    tolerance: NonNegativeLength,
+) -> Result<Option<FiniteReal>, CodecError> {
     let supports = intersection.supports();
     let own_tolerance = NonNegativeLength::from_assigned_real(intersection.tolerance());
     let admitted_tolerance = if own_tolerance.get() < tolerance.get() {
@@ -8115,8 +8127,6 @@ fn advance_by_periods(
     parameter: FiniteReal,
     mut evaluated: PcurveEvaluation,
 ) -> Option<PcurveEvaluation> {
-    use crate::geometry::pcurve::PcurveNurbsPoles;
-
     let Ok(point) = evaluated.point else {
         return Some(evaluated);
     };
@@ -8130,19 +8140,12 @@ fn advance_by_periods(
     let [start, end] =
         [degree, count].map(|index| knots.get(index).copied().and_then(FiniteReal::new));
     let (start, end) = (start?, end?);
-    let weights = match poles {
-        PcurveNurbsPoles::Polynomial { .. } => None,
-        PcurveNurbsPoles::Rational { points } => {
-            Some(scratch.collect(points.iter().map(|pole| Some(pole.weight.get())))?)
-        }
+    let weights = if poles.weight_at(0).is_some() {
+        Some(scratch.collect((0..poles.count()).map(|index| poles.weight_at(index)))?)
+    } else {
+        None
     };
-    let pole = |index: usize| {
-        match poles {
-            PcurveNurbsPoles::Polynomial { points } => points.get(index).copied(),
-            PcurveNurbsPoles::Rational { points } => points.get(index).map(|pole| pole.point),
-        }
-        .map(planar_pole)
-    };
+    let pole = |index: usize| poles.point_at(index).map(planar_pole);
     let mut ends = [[0.0; 2]; 2];
     for (corner, parameter) in ends.iter_mut().zip([start, end]) {
         let reached = nurbs_pcurve_point_with(
@@ -8559,28 +8562,16 @@ fn pcurve_uv_unsettled(
                 nurbs.periodic(),
                 parameter,
             )?;
-            let weights = match poles {
-                crate::geometry::pcurve::PolarNurbsPoles::Polynomial { .. } => None,
-                crate::geometry::pcurve::PolarNurbsPoles::Rational { poles } => {
-                    Some(scratch.collect(poles.iter().map(|pole| Some(pole.weight.get())))?)
-                }
-            };
-            let radial_at = |index: usize| match poles {
-                crate::geometry::pcurve::PolarNurbsPoles::Polynomial { poles } => {
-                    poles.get(index).map(|pole| pole.radial)
-                }
-                crate::geometry::pcurve::PolarNurbsPoles::Rational { poles } => {
-                    poles.get(index).map(|pole| pole.radial)
-                }
-            };
-            let axial_at = |index: usize| match poles {
-                crate::geometry::pcurve::PolarNurbsPoles::Polynomial { poles } => {
-                    poles.get(index).map(|pole| pole.axial)
-                }
-                crate::geometry::pcurve::PolarNurbsPoles::Rational { poles } => {
-                    poles.get(index).map(|pole| pole.axial)
-                }
-            };
+            let weights =
+                if poles.weight_at(0).is_some() {
+                    Some(scratch.collect((0..poles.count()).map(|index| {
+                        poles.weight_at(index).map(crate::scalar::NonZeroReal::get)
+                    }))?)
+                } else {
+                    None
+                };
+            let radial_at = |index: usize| poles.pole_at(index).map(|(radial, _)| *radial);
+            let axial_at = |index: usize| poles.pole_at(index).map(|(_, axial)| *axial);
             let radial = nurbs_pcurve_differential_with(
                 scratch,
                 nurbs.degree(),
@@ -8792,20 +8783,12 @@ fn pcurve_uv_unsettled(
                     }
                 }
             }
-            let weights = match poles {
-                crate::geometry::pcurve::PcurveNurbsPoles::Polynomial { .. } => None,
-                crate::geometry::pcurve::PcurveNurbsPoles::Rational { points } => {
-                    Some(scratch.collect(points.iter().map(|pole| Some(pole.weight.get())))?)
-                }
+            let weights = if poles.weight_at(0).is_some() {
+                Some(scratch.collect((0..poles.count()).map(|index| poles.weight_at(index)))?)
+            } else {
+                None
             };
-            let pole = |index: usize| match poles {
-                crate::geometry::pcurve::PcurveNurbsPoles::Polynomial { points } => {
-                    points.get(index).copied().map(planar_pole)
-                }
-                crate::geometry::pcurve::PcurveNurbsPoles::Rational { points } => {
-                    points.get(index).map(|pole| planar_pole(pole.point))
-                }
-            };
+            let pole = |index: usize| poles.point_at(index).map(planar_pole);
             let evaluated = if point_only {
                 nurbs_pcurve_point_with(
                     scratch,

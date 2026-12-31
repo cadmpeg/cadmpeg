@@ -1,16 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The `superseded` mark of the own component-path poses of external occurrences.
+//! The `superseded` mark of the component-path poses of external occurrences and
+//! of the occurrences several placements inside them.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Bound::Excluded;
 
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::design::components::paths::{carriers_by_record, follow_chain, passes_sourced_frame};
 use crate::design::components::LocalComponentSources;
 use crate::loss::F3dLossCode;
+use crate::xref::operation_pose::LastOperations;
 use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
 use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::xref::XrefReference;
 
 pub(crate) fn mark(
@@ -63,6 +69,101 @@ pub(crate) fn mark(
                     pose.carrier_record_index, source.carrier_record_index
                 )));
             }
+        }
+    }
+}
+
+/// The records of the timeline steps of each Design stream, by native scope.
+#[derive(Debug, Default)]
+pub(crate) struct TimelineSteps(BTreeMap<String, BTreeSet<u64>>);
+
+impl TimelineSteps {
+    /// The timeline names its items at every decode depth. The scopes add the
+    /// steps of a stream whose timeline does not decode.
+    pub(crate) fn new(
+        timelines: &[DesignFeatureTimeline],
+        scopes: &[DesignParameterScope],
+    ) -> Self {
+        let mut steps = BTreeMap::<String, BTreeSet<u64>>::new();
+        for timeline in timelines {
+            if let Some(stream) = native_stream(timeline.id()) {
+                let items = timeline.frame().items().iter().map(|item| item.value);
+                steps.entry(stream.to_owned()).or_default().extend(items);
+            }
+        }
+        for scope in scopes {
+            if let Some(stream) = native_stream(&scope.id) {
+                let step = u64::from(scope.record_index);
+                steps.entry(stream.to_owned()).or_default().insert(step);
+            }
+        }
+        Self(steps)
+    }
+
+    /// Whether a step of `stream` lies strictly between two records.
+    fn between(&self, stream: &str, first: u64, last: u64) -> bool {
+        first < last
+            && self.0.get(stream).is_some_and(|steps| {
+                steps
+                    .range((Excluded(first), Excluded(last)))
+                    .next()
+                    .is_some()
+            })
+    }
+}
+
+/// Reads the last operation of each external occurrence with component paths
+/// that go several placements inside it, and marks the poses that it supersedes.
+pub(crate) fn mark_nested_paths(
+    scan: &crate::container::ContainerScan<'_>,
+    references: &mut [XrefReference],
+    timelines: &[DesignFeatureTimeline],
+    scopes: &[DesignParameterScope],
+) -> Result<(), CodecError> {
+    if !references.iter().any(|reference| {
+        reference.current_pose.is_some() && !reference.nested_contained_poses.is_empty()
+    }) {
+        return Ok(());
+    }
+    let operations = LastOperations::read(scan)?;
+    state_last_operations(
+        references,
+        &operations,
+        &TimelineSteps::new(timelines, scopes),
+    );
+    Ok(())
+}
+
+pub(crate) fn state_last_operations(
+    references: &mut [XrefReference],
+    operations: &LastOperations,
+    steps: &TimelineSteps,
+) {
+    for reference in references
+        .iter_mut()
+        .filter(|reference| !reference.nested_contained_poses.is_empty())
+    {
+        let (Some(source), Some(current)) =
+            (&reference.placement_source, &mut reference.current_pose)
+        else {
+            continue;
+        };
+        current.last_operation_record_index =
+            operations.of(&source.stream, source.carrier_record_index);
+        let stream = source.stream.as_str();
+        let marks = reference
+            .nested_contained_poses
+            .iter()
+            .map(|pose| {
+                reference
+                    .superseding_operation(pose)
+                    .is_some_and(|operation| {
+                        !steps.between(stream, operation, pose.carrier_record_index)
+                    })
+            })
+            .collect::<Vec<_>>();
+        for (pose, superseded) in reference.nested_contained_poses.iter_mut().zip(marks) {
+            pose.superseded = superseded;
         }
     }
 }

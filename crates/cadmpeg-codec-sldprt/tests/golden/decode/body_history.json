@@ -588,7 +588,8 @@
             "namespace": "sldprt"
           }
         },
-        "message": "extrudes without a resolved profile sketch or region selection: sldprt:model:feature#247:0",
+        "entity": "sldprt:model:feature#247:0",
+        "message": "sldprt:model:feature#247:0: the decoder does not resolve the profile of an extrude",
         "severity": "warning"
       },
       {
@@ -658,12 +659,6 @@
           "entity": "derived",
           "fields": {},
           "kind": "entity"
-        },
-        "sldprt:brep:surf#0": {
-          "fields": {
-            "geometry": "derived"
-          },
-          "kind": "fields"
         },
         "sldprt:model:feature#247:0": {
           "fields": {

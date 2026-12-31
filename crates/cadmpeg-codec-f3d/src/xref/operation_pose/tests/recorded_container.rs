@@ -108,6 +108,7 @@ fn projected_at(record: Rows, chain: &[Link], overruled: bool) -> (Vec<Transform
                 carrier_record_index: 900,
                 frame_bytes: Vec::new().into(),
                 transform: Some(centimetres(affine(record)).try_into().unwrap()),
+                last_operation_record_index: None,
                 superseded: !overruled,
             });
         }

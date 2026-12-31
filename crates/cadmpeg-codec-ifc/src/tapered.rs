@@ -57,11 +57,11 @@ pub(crate) fn decode_extruded_area_solid_tapered(
         Ok(p) => p,
         Err(e) => return TaperedOutcome::Invalid(e),
     };
-    let start_prep = match prepare_profile_mesh_data(start_prof) {
+    let start_prep = match prepare_profile_mesh_data(start_prof, &graph.off_outline) {
         Ok(p) => p,
         Err(e) => return TaperedOutcome::Invalid(e),
     };
-    let mut end_prep = match prepare_profile_mesh_data(end_prof) {
+    let mut end_prep = match prepare_profile_mesh_data(end_prof, &graph.off_outline) {
         Ok(p) => p,
         Err(e) => return TaperedOutcome::Invalid(e),
     };
@@ -222,11 +222,11 @@ pub(crate) fn decode_revolved_area_solid_tapered(
         Ok(p) => p,
         Err(e) => return TaperedOutcome::Invalid(e),
     };
-    let start_prep = match prepare_profile_mesh_data(start_prof) {
+    let start_prep = match prepare_profile_mesh_data(start_prof, &graph.off_outline) {
         Ok(p) => p,
         Err(e) => return TaperedOutcome::Invalid(e),
     };
-    let mut end_prep = match prepare_profile_mesh_data(end_prof) {
+    let mut end_prep = match prepare_profile_mesh_data(end_prof, &graph.off_outline) {
         Ok(p) => p,
         Err(e) => return TaperedOutcome::Invalid(e),
     };

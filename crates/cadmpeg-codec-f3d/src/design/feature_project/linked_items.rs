@@ -28,7 +28,7 @@ pub(super) fn followers(
         Some(_) => scope
             .history_state_id()
             .is_some_and(|state| scope.previous_history_state_id() != Some(state)),
-        None => stateless && edits_bodies(&item.kind()),
+        None => stateless,
     };
     linked
         .into_iter()
@@ -46,25 +46,6 @@ fn places_linked_scopes_itself(kind: &DesignFeatureKind) -> bool {
             | DesignFeatureKind::CopyPasteBodies
             | DesignFeatureKind::CopyPaste
             | DesignFeatureKind::ComponentInsert
-    )
-}
-
-fn edits_bodies(kind: &DesignFeatureKind) -> bool {
-    !matches!(
-        kind,
-        DesignFeatureKind::Sketch
-            | DesignFeatureKind::Assemble
-            | DesignFeatureKind::AsBuilt
-            | DesignFeatureKind::MotionLink
-            | DesignFeatureKind::GeometricRelationship
-            | DesignFeatureKind::JointOrigin
-            | DesignFeatureKind::CoordinateSystem
-            | DesignFeatureKind::WorkPlane
-            | DesignFeatureKind::WorkAxis
-            | DesignFeatureKind::WorkPoint
-            | DesignFeatureKind::Canvas
-            | DesignFeatureKind::Decal
-            | DesignFeatureKind::Native(_)
     )
 }
 
@@ -111,8 +92,7 @@ pub(crate) fn release_parts<'a, 'h>(
         }
         for (_, key, _) in &*members {
             if order.leaders.remove(key).is_some() {
-                // discarded-value: a linked scope with an item has a position.
-                let _ = order.positions.remove(key);
+                order.released.extend(order.positions.remove_entry(key));
             }
         }
     }

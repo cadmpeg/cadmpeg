@@ -8,7 +8,8 @@
 
 use super::instance::{read_status_instance, StatusInstance};
 use super::{
-    base, positive, read_definition, BaseVersion, SchemaBase, SchemaPlan, UnestablishedBase,
+    base, node_type, positive, read_definition, BaseVersion, SchemaBase, SchemaPlan,
+    UnestablishedBase,
 };
 use crate::records::deltas::partition_prefix::PartitionPrefixState;
 use crate::records::deltas::pmark_state::PmarkState;
@@ -534,6 +535,29 @@ impl<'s> DeltasRecords<'s> {
             return Ok(false);
         }
         Ok(prefix(&mut view, header.embedded)?.is_some())
+    }
+
+    /// Whether `source` reads to its end and neither a node nor a map entry of it is a BODY.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when an established declaration is missing for a framed node.
+    pub fn states_no_body(source: &'s [u8]) -> Result<bool, CodecError> {
+        let read = Self::read(source)?;
+        let names_body = |event: &Event| match event.content() {
+            EventContent::Instance(instance) => {
+                instance.definition().plan().kind == node_type::BODY
+            }
+            EventContent::Metadata(Metadata::Map { entries, .. }) => {
+                entries.iter().any(|entry| entry.kind() == node_type::BODY)
+            }
+            EventContent::Header(_)
+            | EventContent::PartitionPrefix(_)
+            | EventContent::Metadata(
+                Metadata::Pmark(_) | Metadata::Terminator { .. } | Metadata::FinalTerminator,
+            ) => false,
+        };
+        Ok(*read.end() == DeltasEnd::Complete && !read.events().iter().any(names_body))
     }
 
     /// Frame one Deltas stream.

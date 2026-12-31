@@ -11,9 +11,8 @@ use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 
 use crate::design::dimensions::{
-    concentric_circle_separation, counted_role_relation_at_tolerance,
-    line_angle_matches_at_tolerance, reflected_geometry_matches_at_tolerance,
-    spatial_state_zero_group_relation,
+    concentric_circle_separation, counted_role_relation_at_tolerance, line_angle_matches,
+    reflected_geometry_matches_at_tolerance, spatial_state_zero_group_relation,
 };
 use crate::design::sketches::{
     SketchConstraintDefinition, SketchEntity, SketchGeometry, SpatialSketchConstraintDefinition,
@@ -145,19 +144,19 @@ fn line_angle_tolerance_scales_with_linear_tolerance_and_caps() {
         .unwrap(),
     );
 
-    assert!(line_angle_matches_at_tolerance(
+    assert!(line_angle_matches(
         &base.geometry,
         &slightly_off.geometry,
         expected,
         TEST_TOL
     ));
-    assert!(!line_angle_matches_at_tolerance(
+    assert!(!line_angle_matches(
         &base.geometry,
         &slightly_off.geometry,
         expected,
         0.0
     ));
-    assert!(!line_angle_matches_at_tolerance(
+    assert!(!line_angle_matches(
         &base.geometry,
         &far_off.geometry,
         expected,

@@ -523,7 +523,7 @@ fn spooled_canonical_json_multi_arena_document_parity_1_vs_8_workers() {
         super::with_test_workers(workers, || {
             let (rendering, measured) =
                 crate::document_digest::spooled_canonical_json(&ir, &MemorySpool).expect("spooled");
-            let content_digest = rendering.content_digest().clone();
+            let content_digest = rendering.content_digest.clone();
             let payload = rendering.into_payload();
             let payload_digest = payload.sha256().clone();
             let mut bytes = Vec::new();

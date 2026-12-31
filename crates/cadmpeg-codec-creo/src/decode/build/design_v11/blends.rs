@@ -111,7 +111,7 @@ pub(in crate::decode::build) fn settle(
                     RoundDimensionRadius::Constant(_) if distance.is_some() => {
                         losses.push(CreoLossCode::FeatureChamferDistanceAssumed.note(format!(
                             "Chamfer {} reads its equal stored distances as setbacks on both faces; the dimension scheme is unread", record.id
-                        )));
+                        )).with_entity(record.id.as_str()));
                     }
                     RoundDimensionRadius::Constant(_) | RoundDimensionRadius::NotPresent => {}
                 }
@@ -174,7 +174,7 @@ fn settle_edges(
             if inferred {
                 losses.push(CreoLossCode::FeatureBlendEdgesInferred.note(format!(
                     "Blend {holder} assumes replaced edges {ids:?} from removed boundaries on two distinct faces, no inserted use, and no new edge shared by those faces"
-                )));
+                )).with_entity(holder.as_str()));
             }
             selection
         }
