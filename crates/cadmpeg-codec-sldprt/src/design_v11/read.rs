@@ -14,7 +14,6 @@ use cadmpeg_ir::units::Tolerances;
 use crate::classification::{native_object_class, FeatureClass, NativeClassKind};
 use crate::history::classify::joins_by_default;
 use crate::records::classify;
-use crate::records::is_sketch;
 use crate::records::{self, FeatureHistory, FeatureInputLane, HistoryFeatures};
 use crate::resolved_features::datums::Datums;
 use crate::resolved_features::feature_sources::FeatureIndex;
@@ -147,7 +146,7 @@ impl<'a> Read<'a> {
         children
             .into_iter()
             .filter_map(|source| self.record_of_source(source))
-            .filter(|child| is_sketch(child))
+            .filter(|child| classify(child) == Some(FeatureClass::Sketch))
             .collect()
     }
 
@@ -168,7 +167,8 @@ impl<'a> Read<'a> {
     pub(super) fn profile(&self, owner: &records::Feature) -> Option<&str> {
         if owner.properties.contains_key("Profile") {
             let profile = self.property_record(owner, "Profile")?;
-            return (is_sketch(profile)).then_some(profile.id.as_str());
+            return (classify(profile) == Some(FeatureClass::Sketch))
+                .then_some(profile.id.as_str());
         }
         if let [profile] = self.children(owner)[..] {
             return Some(&profile.id);
@@ -229,7 +229,7 @@ impl<'a> Read<'a> {
                     .checked_sub(hole.source_ordinal())
                     .is_some_and(|after| (1..=2).contains(&after))
             })
-            .filter(|record| is_sketch(record));
+            .filter(|record| classify(record) == Some(FeatureClass::Sketch));
         match (after.next(), after.next(), after.next()) {
             (Some(first), Some(second), None) if first.id == profile.id => Some(second),
             (Some(first), Some(second), None) if second.id == profile.id => Some(first),
@@ -251,7 +251,7 @@ impl<'a> Read<'a> {
                 .filter(|history| history.id == hole.parent)
                 .flat_map(|history| &history.features)
                 .filter(|record| record.ordinal.checked_add(1) == Some(hole.ordinal))
-                .filter(|record| is_sketch(record)),
+                .filter(|record| classify(record) == Some(FeatureClass::Sketch)),
         )
     }
 

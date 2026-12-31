@@ -2848,12 +2848,7 @@ fn relation_parameter_matches_display_scalar(
                 same_dimension_angle(value.get(), scalar_value.get())
             }
             Some(ParameterValue::Real(value)) => {
-                same_dimension_angle(value.get().to_radians(), scalar_value.get())
-            }
-            Some(ParameterValue::Integer(value)) => {
-                crate::history::parameters::eval::exact_integer_f64(*value).is_some_and(|value| {
-                    same_dimension_angle(value.to_radians(), scalar_value.get())
-                })
+                same_dimension_angle(value.get(), scalar_value.get())
             }
             _ => false,
         },

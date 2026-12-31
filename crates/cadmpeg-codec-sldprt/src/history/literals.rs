@@ -94,16 +94,11 @@ pub(crate) fn format_length_number(value: Length) -> String {
     finite_literal(value.get())
 }
 
-/// The angle of a dimension number that states no unit.
-pub(crate) fn degrees(number: f64) -> Option<Angle> {
-    Angle::new(number.to_radians())
-}
-
 pub(crate) fn parse_angle_rad(value: &str) -> Option<Angle> {
     let (number, unit, _) = strip_unit(value.trim())?;
     let number = number.trim().parse::<f64>().ok()?;
     match unit {
-        UnitSymbol::Deg => degrees(number),
+        UnitSymbol::Deg => Angle::new(number.to_radians()),
         UnitSymbol::Rad => Angle::new(number),
         _ => None,
     }

@@ -27,7 +27,6 @@ use crate::classification::{native_object_class, NativeClassKind};
 use crate::design_read::nodes::Node;
 use crate::history::classify::HistoryMetadata;
 use crate::records::is_dissected_profile_feature;
-use crate::records::is_sketch;
 use crate::records::{FeatureInputLane, SketchInputEntity, SketchInputKind, SketchInputLink};
 use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::decode::index_from_u64;
@@ -265,7 +264,7 @@ fn represented_sketch_features(
         }
         let objects = FeatureObjects::among(features.iter().copied(), lane);
         for (start, end, feature) in objects.intervals() {
-            if !is_sketch(feature) {
+            if feature.xml_tag != "Sketch" {
                 continue;
             }
             let start = u64_from_index(start);
@@ -299,7 +298,7 @@ pub(crate) fn bind_unresolved_detached_sketch_objects(
     for feature in histories
         .iter()
         .flat_map(|history| &history.features)
-        .filter(|feature| is_sketch(feature) && !unresolved.contains(feature.id.as_str()))
+        .filter(|feature| feature.xml_tag == "Sketch" && !unresolved.contains(feature.id.as_str()))
     {
         represented.insert(feature.id.clone());
     }
@@ -452,7 +451,7 @@ fn repeats_a_sketch(
             .filter(|history| history.id == feature.parent)
             .flat_map(|history| &history.features)
             .filter(|other| {
-                is_sketch(other)
+                other.xml_tag == "Sketch"
                     && other.name == base
                     && crate::history::bind::repeats_sketch_record(feature, other)
             })
@@ -512,7 +511,7 @@ pub(super) fn bind_detached_legacy_sketch_objects(
     let mut owners = histories
         .iter()
         .flat_map(|history| &history.features)
-        .filter(|feature| is_sketch(feature))
+        .filter(|feature| feature.xml_tag == "Sketch")
         .filter(|feature| {
             native_object_class(feature.input_class.as_deref().unwrap_or_default())
                 != NativeClassKind::OriginProfileFeature

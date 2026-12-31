@@ -4,6 +4,7 @@
 use super::is_class_token;
 use super::scalars::{FeatureObjectNames, FeatureObjects};
 use super::stream_votes::{Reading, StreamVotes};
+use crate::classification::FeatureClass;
 use crate::history::classify::{extrude_feature_op, joins_by_default};
 use crate::layout::extrusion_boundary_operation_trailer as boundary_tr;
 use crate::layout::extrusion_compact_operation_trailer as compact_tr;
@@ -11,7 +12,7 @@ use crate::layout::extrusion_narrow_boundary_operation_trailer as narrow_boundar
 use crate::layout::extrusion_sparse_long_zero_operation_trailer as sparse_long_tr;
 use crate::layout::extrusion_sparse_operation_trailer as sparse_tr;
 use crate::layout::mfc_new_class_header as class_hdr;
-use crate::records::is_sketch;
+use crate::records::classify;
 use crate::records::ObjectId;
 use crate::records::{Feature, FeatureInputLane, FeatureInputName};
 use crate::sole::{sole, unanimous};
@@ -558,7 +559,7 @@ fn split_line_source_sketch<'a>(
     let source = feature.source_value()?;
     sole(history_features.iter().filter(|candidate| {
         candidate.parent == feature.parent
-            && is_sketch(candidate)
+            && classify(candidate) == Some(FeatureClass::Sketch)
             && candidate.input_class.as_deref() == Some("moProfileFeature_c")
             && candidate.parameters == feature.parameters
             && candidate

@@ -13,7 +13,6 @@ use crate::carchive::PatternSeeds;
 use crate::container::{configuration_index, is_configuration, ContainerScan};
 use crate::declaration::schema_one_declarations;
 use crate::loss::SldprtLossCode;
-use crate::records::is_sketch;
 use crate::records::{
     self, FeatureInputComponentPathEntry, FeatureInputEdgeSelection, FeatureInputLane,
     FeatureInputSurfaceSelection,
@@ -1179,7 +1178,7 @@ fn collect_lane_sketch_plane_markers(
     let objects = FeatureObjects::new(histories, lane);
     let mut markers = Vec::new();
     for feature in histories.iter().flat_map(|history| &history.features) {
-        if !is_sketch(feature) {
+        if feature.xml_tag != "Sketch" {
             continue;
         }
         if lane

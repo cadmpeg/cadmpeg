@@ -35,7 +35,7 @@ use crate::records::{
     FeatureInputLane, FeatureInputOperandKind, FeatureInputScalarRole, SketchInputEntity,
     SketchInputKind,
 };
-use crate::sole::{same_ends, sole, unanimous_by};
+use crate::sole::{same_ends, sole, sole_in, unanimous_by};
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::disjoint_set;
@@ -2264,7 +2264,7 @@ pub(super) fn coordinate_circle_radius(
         else {
             continue;
         };
-        let points = [first, second, third, fourth, fifth, sixth];
+        let mut points = [first, second, third, fourth, fifth, sixth];
         let mut axes = [points.map(|point| point[0]), points.map(|point| point[1])];
         let mut counts = [1usize; 2];
         for (axis, count) in axes.iter_mut().zip(&mut counts) {
@@ -2279,14 +2279,13 @@ pub(super) fn coordinate_circle_radius(
         }
         let (u_min, u_max) = (axes[0][0], axes[0][counts[0].checked_sub(1)?]);
         let (v_min, v_max) = (axes[1][0], axes[1][counts[1].checked_sub(1)?]);
-        let same = |left: &[f64; 2], right: &[f64; 2]| {
-            same_dimension_length(left[0], right[0]) && same_dimension_length(left[1], right[1])
-        };
-        let point_count = points
-            .iter()
-            .enumerate()
-            .filter(|(index, point)| !points.iter().take(*index).any(|other| same(point, other)))
-            .count();
+        points.sort_unstable_by(|left, right| {
+            left[0]
+                .total_cmp(&right[0])
+                .then_with(|| left[1].total_cmp(&right[1]))
+        });
+        let point_count =
+            1_usize.checked_add(points.windows(2).filter(|pair| pair[0] != pair[1]).count())?;
         let complete_grid = point_count == 6 && counts[0].checked_mul(counts[1]) == Some(6);
         let centered = same_dimension_length(center_u - u_min, u_max - center_u)
             && same_dimension_length(center_v - v_min, v_max - center_v);
@@ -2653,14 +2652,18 @@ pub(super) fn compact_legacy_profile_full_circle(
         {
             return None;
         }
-        Some(radial_index)
+        Some((offset, radial_index))
     })();
-    let radial_index = eligibility?;
+    let (offset, radial_index) = eligibility?;
     let points = point_roster(markers, circle);
     let center = points.first()?;
-    // The ordinal counts every marker of the feature, placed or not.
-    let roster = feature_roster(markers.iter().copied(), circle.feature_ref.as_deref());
-    circle_between(center, roster.get(radial_index)?)
+    let feature_start = usize::try_from(center.offset()).ok()?;
+    let radial_offset =
+        sketch_marker_offsets(payload, feature_start..offset.checked_add(1)?).nth(radial_index)?;
+    let radial = sole_in(&points, |marker| {
+        usize::try_from(marker.offset()).ok() == Some(radial_offset)
+    })?;
+    circle_between(center, radial)
 }
 
 pub(super) fn legacy_profile_radial_circle(

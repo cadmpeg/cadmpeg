@@ -831,11 +831,11 @@ pub(crate) fn align_configuration_parameter_kinds(read: &mut DesignRead) -> Name
             }
             (ParameterValue::Angle(_), ParameterValue::Integer(integer)) => {
                 exact_integer_f64(*integer)
-                    .and_then(crate::history::literals::degrees)
+                    .and_then(Angle::new)
                     .map(ParameterValue::Angle)
             }
             (ParameterValue::Angle(_), ParameterValue::Real(real)) => {
-                crate::history::literals::degrees(real.get()).map(ParameterValue::Angle)
+                Some(ParameterValue::Angle(Angle::from_assigned_real(*real)))
             }
             (ParameterValue::Real(_), ParameterValue::Integer(integer)) => {
                 exact_integer_f64(*integer)

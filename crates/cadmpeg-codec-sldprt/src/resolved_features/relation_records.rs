@@ -15,7 +15,6 @@ use crate::classification::FeatureInputRelationFamily;
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::layout::feature_input_scalar_class_prefix as class_prefix;
 use crate::layout::feature_input_shifted_scalar_trailer as shifted_trailer;
-use crate::records::is_sketch;
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
     ArchiveParameterClass, FeatureInputClass, FeatureInputLane, FeatureInputOperand,
@@ -582,7 +581,7 @@ pub(super) fn relation_instances(
     let sketch_features = histories
         .iter()
         .flat_map(|history| &history.features)
-        .filter(|feature| is_sketch(feature))
+        .filter(|feature| feature.xml_tag.eq_ignore_ascii_case("Sketch"))
         .map(|feature| feature.id.as_str())
         .collect::<HashSet<_>>();
     let intervals = feature_intervals(histories, lane);

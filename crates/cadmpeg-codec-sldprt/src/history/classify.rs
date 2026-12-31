@@ -5,7 +5,6 @@ use crate::classification::{
     classify_type_token, classify_xml_element, native_object_class, FeatureClass, NativeClassKind,
     PrincipalPlane, TreeNodeRole,
 };
-use crate::records::is_sketch;
 use crate::records::{classify, principal_plane_with_siblings};
 use crate::records::{Feature, FeatureContent};
 use crate::sole::{sole, unanimous};
@@ -513,7 +512,7 @@ pub(crate) fn joins_by_default<'a>(
                 candidate
                     .source_id
                     .is_some_and(|earlier| id(earlier) < id(source))
-                    && is_sketch(candidate)
+                    && classify(candidate) == Some(FeatureClass::Sketch)
                     && candidate.input_class.as_deref() != Some("moOriginProfileFeature_c")
             })
         })
