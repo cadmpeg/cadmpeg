@@ -333,7 +333,11 @@ fn from_kernel(
     let mut ir = new_ir_with_attributes(classification, kernel, doc_meta.attributes)?;
     if let Some(header) = kernel.map(|kernel| &kernel.header.metadata) {
         if let Some(scale) = header.scale {
-            if (scale - HEADER_SCALE_TO_MM).abs() > HEADER_SCALE_TOLERANCE {
+            if !cadmpeg_ir::design::units::UnitSymbol::Cm.matches_canonical_scale(
+                scale,
+                HEADER_SCALE_TOLERANCE,
+                0.0,
+            ) {
                 losses.push(AlibreLossCode::HeaderScaleUnverified.note(format!(
                     "the SAB_DATA header scale is {scale}, not the {HEADER_SCALE_TO_MM} millimetres per unit the decoder reads every length in; lengths may be off by the ratio"
                 )));

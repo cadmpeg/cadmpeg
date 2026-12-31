@@ -58,23 +58,32 @@ pub(crate) const MIN_CURVE_EXTENT: f64 = 1e-9;
 const CONFORMAL_AXIS_TOL: f64 = 1e-6;
 
 /// Millimeters per inch (exact international inch).
-pub(crate) const MM_PER_INCH: f64 = 25.4;
+pub(crate) const MM_PER_INCH: f64 = cadmpeg_ir::design::units::UnitSymbol::In.canonical().0;
 
 /// Millimeters per XPS/CSS 96-DPI device-independent pixel.
-pub(crate) const XPS_PX_TO_MM: f64 = 25.4 / 96.0;
+pub(crate) const XPS_PX_TO_MM: f64 = MM_PER_INCH / 96.0;
 
 /// Converts a DWF/XPS unit token into millimeters per source unit.
 pub(crate) fn unit_to_mm(name: &str) -> Option<f64> {
+    use cadmpeg_ir::design::units::UnitSymbol;
     let lower = name.trim().to_ascii_lowercase();
     match lower.as_str() {
-        "mm" | "millimeter" | "millimeters" | "millimetre" | "millimetres" => Some(1.0),
-        "cm" | "centimeter" | "centimeters" | "centimetre" | "centimetres" => Some(10.0),
-        "m" | "meter" | "meters" | "metre" | "metres" => Some(1000.0),
-        "km" | "kilometer" | "kilometers" | "kilometre" | "kilometres" => Some(1_000_000.0),
-        "um" | "micron" | "microns" | "micrometer" | "micrometers" => Some(0.001),
-        "in" | "inch" | "inches" => Some(MM_PER_INCH),
-        "ft" | "foot" | "feet" => Some(MM_PER_INCH * 12.0),
-        "yd" | "yard" | "yards" => Some(MM_PER_INCH * 36.0),
+        "mm" | "millimeter" | "millimeters" | "millimetre" | "millimetres" => {
+            Some(UnitSymbol::Mm.canonical().0)
+        }
+        "cm" | "centimeter" | "centimeters" | "centimetre" | "centimetres" => {
+            Some(UnitSymbol::Cm.canonical().0)
+        }
+        "m" | "meter" | "meters" | "metre" | "metres" => Some(UnitSymbol::M.canonical().0),
+        "km" | "kilometer" | "kilometers" | "kilometre" | "kilometres" => {
+            Some(UnitSymbol::Km.canonical().0)
+        }
+        "um" | "micron" | "microns" | "micrometer" | "micrometers" => {
+            Some(UnitSymbol::Um.canonical().0)
+        }
+        "in" | "inch" | "inches" => Some(UnitSymbol::In.canonical().0),
+        "ft" | "foot" | "feet" => Some(UnitSymbol::Ft.canonical().0),
+        "yd" | "yard" | "yards" => Some(UnitSymbol::Yd.canonical().0),
         "pt" | "point" | "points" => Some(MM_PER_INCH / 72.0),
         "px" | "pixel" | "pixels" => Some(XPS_PX_TO_MM),
         _ => None,

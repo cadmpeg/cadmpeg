@@ -20,7 +20,8 @@ use super::mesh_decode::{decode_faces, decode_normals, decode_points, transform_
 use super::tree::{Object, SegmentTree};
 use super::walk::Shell;
 
-pub(super) const MILLIMETRES_PER_METRE: f64 = 1000.0;
+pub(super) const MILLIMETRES_PER_METRE: f64 =
+    cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get();
 // resource-cap: MAX_INSTANCE_CHAIN = 4
 const MAX_INSTANCE_CHAIN: usize = 8;
 

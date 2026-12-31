@@ -65,7 +65,10 @@ pub(super) fn symbol(name: &str) -> Option<UnitSymbol> {
 
 pub(super) fn unit(name: &str) -> Option<(Kind, f64)> {
     if name == "mil" {
-        return Some((Kind::Length, 0.0254));
+        return Some((
+            Kind::Length,
+            cadmpeg_ir::design::units::UnitSymbol::In.canonical().0 / 1_000.0,
+        ));
     }
     let (size, quantity) = symbol(name)?.canonical();
     match quantity {

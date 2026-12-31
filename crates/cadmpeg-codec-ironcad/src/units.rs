@@ -143,7 +143,7 @@ fn unit_of_scale(scale: f64, quantity: Quantity) -> Option<UnitSymbol> {
         }
         // A stored length scale is in metres.
         let scale = if quantity == Quantity::Length {
-            scale * 1_000.0
+            scale * cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get()
         } else {
             scale
         };

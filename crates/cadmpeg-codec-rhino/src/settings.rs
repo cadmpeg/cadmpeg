@@ -385,7 +385,9 @@ pub(crate) enum UnitSystem {
 
 impl UnitSystem {
     pub(crate) fn custom(meters_per_unit: f64, name: String) -> Option<Self> {
-        let millimeters_per_unit = MillimeterScale::new(meters_per_unit * 1000.0)?;
+        let millimeters_per_unit = MillimeterScale::new(
+            meters_per_unit * cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get(),
+        )?;
         Some(Self::Custom(CustomUnit {
             meters_per_unit: PositiveReal::new(meters_per_unit)?,
             millimeters_per_unit,

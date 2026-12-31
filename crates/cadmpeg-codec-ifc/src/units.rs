@@ -40,7 +40,7 @@ impl Default for UnitFactors {
     fn default() -> Self {
         // ISO 16739-1 SI base units when unit assignment is absent.
         Self {
-            length_to_mm: 1_000.0,
+            length_to_mm: cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get(),
             angle_to_rad: 1.0,
             area_to_mm2: cadmpeg_ir::physics::SQUARE_MM_PER_SQUARE_M,
             volume_to_mm3: cadmpeg_ir::physics::CUBIC_MM_PER_CUBIC_M,
@@ -265,7 +265,7 @@ fn resolve_si_unit(rec: &crate::parse::EntityRecord) -> Option<(String, f64, Opt
     let scale = si_prefix_scale(prefix)?;
     match (unit_type, name) {
         ("LENGTHUNIT", "METRE") => {
-            let to_mm = scale * 1_000.0;
+            let to_mm = scale * cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get();
             if !to_mm.is_finite() || to_mm <= 0.0 {
                 return None;
             }
@@ -281,11 +281,12 @@ fn resolve_si_unit(rec: &crate::parse::EntityRecord) -> Option<(String, f64, Opt
             Some(("LENGTHUNIT".to_owned(), to_mm, sym))
         }
         ("AREAUNIT", "SQUARE_METRE") => {
-            let to_mm2 = (scale * 1_000.0) * (scale * 1_000.0);
+            let to_mm2 = (scale * cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get())
+                * (scale * cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get());
             (to_mm2.is_finite() && to_mm2 > 0.0).then(|| ("AREAUNIT".to_owned(), to_mm2, None))
         }
         ("VOLUMEUNIT", "CUBIC_METRE") => {
-            let edge_mm = scale * 1_000.0;
+            let edge_mm = scale * cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get();
             let to_mm3 = edge_mm * edge_mm * edge_mm;
             (to_mm3.is_finite() && to_mm3 > 0.0).then(|| ("VOLUMEUNIT".to_owned(), to_mm3, None))
         }

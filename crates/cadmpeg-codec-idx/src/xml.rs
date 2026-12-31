@@ -82,7 +82,7 @@ impl LengthUnitSpec {
                 canonical_label: "UNIT_INCH",
             }),
             "UNIT_MIL" | "UNIT_THOU" | "MIL" | "THOU" => Some(Self {
-                to_mm: 0.0254,
+                to_mm: UnitSymbol::In.canonical().0 / 1_000.0,
                 symbol: UnitSymbol::In,
                 canonical_label: "UNIT_MIL",
             }),

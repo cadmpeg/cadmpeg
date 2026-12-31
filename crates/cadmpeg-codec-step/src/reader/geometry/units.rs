@@ -466,7 +466,11 @@ fn describe_length_unit_inner(
             ),
         };
         if si_name.as_deref() == Some("METRE") {
-            if let Some(factor) = prefix_scale.and_then(|p| PositiveReal::new(p * 1000.0)) {
+            if let Some(factor) = prefix_scale.and_then(|p| {
+                PositiveReal::new(
+                    p * cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get(),
+                )
+            }) {
                 return Ok((
                     StepLengthUnitDecl::Si {
                         source_entity: source_entity.to_owned(),

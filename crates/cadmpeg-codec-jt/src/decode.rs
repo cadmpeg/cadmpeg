@@ -62,7 +62,7 @@ use crate::loss::JtLossCode;
 // resource-cap: MAX_JT_SCENE_VISITS = 4
 const MAX_JT_SCENE_VISITS: usize = 1 << 16;
 
-const DEFAULT_MM_PER_UNIT: f64 = 1000.0;
+const DEFAULT_MM_PER_UNIT: f64 = cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get();
 
 #[derive(Clone, Copy)]
 struct SegmentSlice {

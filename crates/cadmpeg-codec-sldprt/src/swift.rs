@@ -44,7 +44,7 @@ const SWIFT_RENDERED_LENGTH_SCALES_MM: &[f64] = &[
     EPS_SWIFT_RENDERED_NOMINAL_E7,
     UnitSymbol::Nm.canonical().0,
     UnitSymbol::Um.canonical().0,
-    0.0254,
+    UnitSymbol::In.canonical().0 / 1_000.0,
     UnitSymbol::Mm.canonical().0,
     UnitSymbol::Cm.canonical().0,
     UnitSymbol::In.canonical().0,

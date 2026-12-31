@@ -28,7 +28,7 @@ pub(crate) const MAX_FBX_CAMERAS: usize = 1_024;
 const MAX_CAMERA_PARENT_DEPTH: usize = 256;
 
 /// Millimeters per inch for `FilmWidth` / `FilmHeight` conversion.
-const INCH_TO_MM: f64 = 25.4;
+const INCH_TO_MM: f64 = cadmpeg_ir::design::units::UnitSymbol::In.canonical().0;
 
 /// Default full-frame vertical sensor height (mm) when `FocalLength` is specified alone.
 const DEFAULT_SENSOR_HEIGHT_MM: f64 = 24.0;

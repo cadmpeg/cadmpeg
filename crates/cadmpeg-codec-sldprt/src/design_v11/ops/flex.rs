@@ -17,7 +17,7 @@ use crate::carchive::flex::WalkedFlex;
 
 /// The kind of a bend.
 const BEND: u32 = 20200;
-const NATIVE_TO_IR: f64 = 1000.0;
+const NATIVE_TO_IR: f64 = cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get();
 /// How far the axes by rows can lie from those by columns, and from a right-handed frame.
 const EPS_FLEX_AXES: f64 = 1.0e-6;
 /// How far a dimension can lie from the trim that the object stores, in millimetres.

@@ -138,7 +138,8 @@ fn number(text: &str) -> Option<(f64, &str)> {
 }
 
 fn dual_unit_matches(primary: f64, secondary: f64, decimals: usize, scale: f64) -> bool {
-    const MM_PER_INCH: f64 = cadmpeg_ir::design::units::UnitSymbol::In.canonical().0;
+    use cadmpeg_ir::design::units::UnitSymbol;
+    const MM_PER_INCH: f64 = UnitSymbol::In.canonical().0;
     if decimals > 15 {
         return false;
     }
@@ -149,12 +150,14 @@ fn dual_unit_matches(primary: f64, secondary: f64, decimals: usize, scale: f64) 
         return false;
     };
     let tolerance = 0.5 * 10.0_f64.powi(negative) + VALUE_TOLERANCE;
-    let expected = if (scale - 1.0).abs() <= VALUE_TOLERANCE {
-        primary / MM_PER_INCH
-    } else if (scale - MM_PER_INCH).abs() <= VALUE_TOLERANCE {
-        primary * MM_PER_INCH
-    } else {
-        return false;
+    let expected = match UnitSymbol::from_canonical_scale(
+        &[UnitSymbol::Mm, UnitSymbol::In],
+        scale,
+        VALUE_TOLERANCE,
+    ) {
+        Some(UnitSymbol::Mm) => primary / MM_PER_INCH,
+        Some(_) => primary * MM_PER_INCH,
+        None => return false,
     };
     (secondary - expected).abs() <= tolerance
 }
