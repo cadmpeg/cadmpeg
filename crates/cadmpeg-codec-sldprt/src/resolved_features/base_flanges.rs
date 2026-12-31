@@ -276,7 +276,7 @@ mod tests {
             ((0, 1), Side::Forward),
             ((0, 0), Side::Reversed),
         ] {
-            let flanges = read(&[sheet()], &[stream(words)]);
+            let flanges = read(&[sheet()], &[stream(words)], &Default::default());
             assert_eq!(
                 flanges,
                 vec![BaseFlange {
@@ -297,7 +297,7 @@ mod tests {
         let mut payload = flagged.native_payload.to_vec();
         payload[70 + 13] = 1;
         flagged.native_payload = payload.into();
-        let flanges = read(&[sheet()], &[flagged]);
+        let flanges = read(&[sheet()], &[flagged], &Default::default());
         assert_eq!(flanges[0].side, Some(Side::Reversed));
         assert!(flanges[0].flag_unread);
     }
@@ -306,21 +306,24 @@ mod tests {
     fn a_flange_with_no_template_before_it_adds_to_the_sheet() {
         let mut history = sheet();
         history.features[1].input_class = Some("moEdgeFlange_c".into());
-        let flanges = read(&[history], &[stream((0, 1))]);
+        let flanges = read(&[history], &[stream((0, 1))], &Default::default());
         assert_eq!(flanges[0].template, None);
         assert!(flanges[0].attached);
         assert_eq!(flanges[0].side, Some(Side::Forward));
-        assert!(!read(&[sheet()], &[])[0].attached);
+        assert!(!read(&[sheet()], &[], &Default::default())[0].attached);
     }
 
     #[test]
     fn a_flag_pair_outside_the_stated_forms_states_no_side() {
-        let flanges = read(&[sheet()], &[stream((1, 0))]);
+        let flanges = read(&[sheet()], &[stream((1, 0))], &Default::default());
         assert_eq!(flanges.len(), 1);
         assert_eq!(flanges[0].side, None);
         assert_eq!(flanges[0].profile.as_deref(), Some("profile"));
         for words in [(2, 1), (1, 2)] {
-            assert_eq!(read(&[sheet()], &[stream(words)])[0].side, None);
+            assert_eq!(
+                read(&[sheet()], &[stream(words)], &Default::default())[0].side,
+                None
+            );
         }
     }
 
@@ -328,7 +331,7 @@ mod tests {
     fn an_unknown_object_before_the_flange_ends_the_profile_search() {
         let mut history = sheet();
         history.features.remove(2);
-        let flanges = read(&[history], &[stream((0, 1))]);
+        let flanges = read(&[history], &[stream((0, 1))], &Default::default());
         assert_eq!(flanges[0].template, None);
         assert_eq!(flanges[0].profile, None);
         assert_eq!(flanges[0].side, Some(Side::Forward));
@@ -336,7 +339,11 @@ mod tests {
 
     #[test]
     fn lanes_that_disagree_on_the_side_keep_the_objects_that_they_share() {
-        let flanges = read(&[sheet()], &[stream((0, 1)), stream((0, 0))]);
+        let flanges = read(
+            &[sheet()],
+            &[stream((0, 1)), stream((0, 0))],
+            &Default::default(),
+        );
         assert_eq!(
             flanges,
             vec![BaseFlange {

@@ -284,7 +284,12 @@ fn history() -> FeatureHistory {
 }
 
 fn stored_lanes(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> Option<LoftOperands> {
-    operands(&histories[0].features[5], histories, lanes)
+    operands(
+        &histories[0].features[5],
+        histories,
+        lanes,
+        &Default::default(),
+    )
 }
 
 fn read_lanes(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> LoftOperands {
@@ -311,6 +316,7 @@ pub(crate) fn operands_long_sections_short_guide(
         loft,
         histories,
         &[lane_of("lane#7", &record, 0, &[], source)],
+        &Default::default(),
     )
     .expect("the lane holds the loft")
 }

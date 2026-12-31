@@ -273,3 +273,15 @@ fn document_confirmation_propagates_a_depth_stop() {
     assert_eq!(limit.dimension, ResourceDimension::RecursionDepth);
     assert!(ctx.resource_refusal().is_none());
 }
+
+#[test]
+fn lanes_that_give_different_heads_state_no_head() {
+    let mut other_record = record();
+    other_record[head::M_VALUE..head::SUFFIX].copy_from_slice(&24u32.to_le_bytes());
+    let mut other = split_lane(Some(other_record), None);
+    other.id = "other".into();
+    let mut histories = vec![history("history", vec![feature("split")])];
+    let losses = enriched(&mut histories, &[split_lane(Some(record()), None), other]);
+    assert_eq!(property(&histories[0].features[0], "SplitBodyMValue"), None);
+    assert_eq!(count(&losses, SldprtLossCode::SplitBodyHeadUnread), 1);
+}

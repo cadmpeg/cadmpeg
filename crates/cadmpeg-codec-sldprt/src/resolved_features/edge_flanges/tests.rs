@@ -111,7 +111,7 @@ fn lane(position: u32, datum: u32) -> FeatureInputLane {
 }
 
 fn only(lanes: &[FeatureInputLane]) -> EdgeFlange {
-    let mut flanges = read(&[sheet()], lanes);
+    let mut flanges = read(&[sheet()], lanes, &Default::default());
     assert_eq!(flanges.len(), 1);
     flanges.remove(0)
 }
@@ -204,7 +204,9 @@ fn the_one_profile_feature_of_the_window_is_the_outline() {
             ));
             lane.names.push(child(source, 100 + u64::from(source)));
         }
-        read(&[history], &[lane]).remove(0).outline
+        read(&[history], &[lane], &Default::default())
+            .remove(0)
+            .outline
     };
     assert_eq!(outlines(&[]), None);
     assert_eq!(outlines(&[7]).as_deref(), Some("sketch-7"));
@@ -229,7 +231,9 @@ fn the_profile_feature_directly_before_the_flange_is_its_outline() {
         }
         lane.names.push(child(9, 20));
         lane.names.push(child(10, 5));
-        read(&[history], &[lane]).remove(0).outline
+        read(&[history], &[lane], &Default::default())
+            .remove(0)
+            .outline
     };
     assert_eq!(outline("moProfileFeature_c").as_deref(), Some("before"));
     assert_eq!(outline("moSMBaseFlange_c"), None);
@@ -264,7 +268,7 @@ fn lanes_that_disagree_on_the_bend_block_keep_the_shared_child_and_the_picks() {
 
 #[track_caller]
 fn assert_disputed_children(history: FeatureHistory, lanes: &[FeatureInputLane], bends: &[&str]) {
-    let flanges = read(&[history], lanes);
+    let flanges = read(&[history], lanes, &Default::default());
     assert_eq!(flanges[0].bend, None);
     assert_eq!(flanges[0].bends, bends);
     assert!(flanges[0].form.is_some());

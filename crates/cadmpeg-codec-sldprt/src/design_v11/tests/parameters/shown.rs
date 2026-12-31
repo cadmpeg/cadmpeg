@@ -78,3 +78,29 @@ fn a_length_from_the_equation_manager_charges_no_displayed_length() {
     let managed = Some(0.002);
     assert_eq!(wall_of(&[Some(0.027)], managed, false), (length, false));
 }
+
+#[test]
+fn lanes_that_show_different_lengths_state_none() {
+    let ir = part_with_history(
+        br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature" id="8"><Dimension Name="Wall">2</Dimension></Sketch></Keywords>"#,
+        &[("moProfileFeature_c", "Sketch1", 8)],
+    );
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let histories = &native.feature_histories;
+    let mut lanes = vec![native.feature_input_lanes[0].clone(); 2];
+    lanes[1].id = "other".into();
+    let read = crate::history::parameters::project_parameters(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        histories,
+    )
+    .unwrap();
+    let objects = crate::resolved_features::scalars::FeatureObjects::new(histories, &lanes[0]);
+    let span = objects.span(&histories[0].features[0]).unwrap();
+    let mut exact = ExactProfiles::default();
+    walk_of(&mut exact, &lanes[0].id).displayed = vec![(span.start, Some(0.002))];
+    walk_of(&mut exact, &lanes[1].id).displayed = vec![(span.start, Some(0.027))];
+    let configurations = std::collections::HashMap::default();
+    let mut decoded = Decoded::new(&read, &lanes, &configurations);
+    decoded.hold_displayed_dimensions(histories, &lanes, &exact);
+    assert!(decoded.shown.is_empty());
+}

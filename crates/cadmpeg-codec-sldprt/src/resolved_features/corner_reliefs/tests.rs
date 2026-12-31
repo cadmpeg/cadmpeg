@@ -118,7 +118,7 @@ fn changed(lane: &FeatureInputLane, at: usize, bytes: &[u8]) -> FeatureInputLane
 }
 
 fn only(lanes: &[FeatureInputLane]) -> CornerRelief {
-    let mut reliefs = read(&[history()], lanes);
+    let mut reliefs = read(&[history()], lanes, &Default::default());
     assert_eq!(reliefs.len(), 1);
     reliefs.remove(0)
 }

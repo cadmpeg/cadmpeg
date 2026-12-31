@@ -24,7 +24,7 @@ const FULL_TAIL_VERSION: u32 = 10000;
 /// First `swVersion` whose block tail carries the optional last word.
 const EXTENDED_TAIL_VERSION: u32 = 11000;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Inputs {
     reference_cells: [(u16, u16); 2],
     controls: [u32; 6],

@@ -5148,6 +5148,7 @@ fn project_design_history(
         &mut parameter_projection,
         lanes,
         part.version,
+        &stream_votes::StreamVotes::new(part.active),
     );
     crate::resolved_features::parameters::enrich_history_parameters(
         &mut parameter_projection,
