@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::super::swept_surface_parameters_with_index_and_budget;
+use super::super::{model_surface_foot, swept_surface_parameters_with_index_and_budget};
 use crate::test_support::inversion::invert_surface_point;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
@@ -181,5 +181,44 @@ fn an_unseeded_point_on_a_revolved_radial_line_inverts() {
     let (ir, revolution, _) = revolution_model_with_profile(SolvedCurveGeometry::Line(radial));
     for uv in [Point2::new(1.0, 0.5), Point2::new(-2.0, 3.0)] {
         invert(&ir, &revolution, uv, None).expect("the point inverts");
+    }
+}
+
+/// At the seed the radius is so small that the first step goes 4096 turns past
+/// the angle of the point.
+#[test]
+fn a_step_beside_the_axis_keeps_the_angle_in_the_turn_of_its_seed() {
+    const ANGLE: f64 = 1.0;
+    let slant = LineCurve::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(
+            std::f64::consts::FRAC_1_SQRT_2,
+            0.0,
+            std::f64::consts::FRAC_1_SQRT_2,
+        ),
+    )
+    .expect("line");
+    let (ir, revolution, _) = revolution_model_with_profile(SolvedCurveGeometry::Line(slant));
+    let beside_axis = ANGLE.sin() / (4096.0 * std::f64::consts::TAU + ANGLE);
+    for turn in [0.0, 2.0 * std::f64::consts::TAU] {
+        let seed = Point2::new(turn, beside_axis);
+        let found = invert_surface_point(
+            &ir,
+            &revolution,
+            Point2::new(ANGLE, 1.0),
+            Some(seed),
+            FIT_TOLERANCE,
+            |index, surface, point, seed, _, budget| {
+                let foot =
+                    model_surface_foot(index, surface, point, seed.expect("a seed"), None, budget)?;
+                Ok(foot.map(|(parameters, _)| parameters))
+            },
+        )
+        .expect("the search ends");
+        assert!(
+            (found.u - (turn + ANGLE)).abs() <= FIT_TOLERANCE,
+            "{found:?}"
+        );
+        assert!((found.v - 1.0).abs() <= FIT_TOLERANCE, "{found:?}");
     }
 }

@@ -3489,38 +3489,6 @@ fn attempt_support_uv_lane(
     Ok(solution)
 }
 
-/// The number of periods from which on a solved parameter is a stray of the
-/// solver and not a turn of the curve. The whole periods cost it digits.
-const STRAY_PERIODS: f64 = 1024.0;
-
-/// Bring each sample of a solved lane that lies more than [`STRAY_PERIODS`]
-/// periods out into the first period, and state whether there was one. A sample
-/// keeps the rounding of its far value, so such a lane has to be compared with
-/// its whole chart.
-fn return_stray_samples(periods: [Option<f64>; 2], uv: &mut [Point2]) -> bool {
-    let mut returned = false;
-    for sample in uv {
-        for (value, period) in [(&mut sample.u, periods[0]), (&mut sample.v, periods[1])] {
-            let Some(period) = period.filter(|period| period.is_finite() && *period > 0.0) else {
-                continue;
-            };
-            if !value.is_finite() || value.abs() <= period * STRAY_PERIODS {
-                continue;
-            }
-            // The evaluation reads an angle through its sine and cosine. Whole
-            // multiples of the rounded period would move the point.
-            *value = if period == std::f64::consts::TAU {
-                let (sine, cosine) = value.sin_cos();
-                sine.atan2(cosine)
-            } else {
-                value.rem_euclid(period)
-            };
-            returned = true;
-        }
-    }
-    returned
-}
-
 fn solved_lane_solution(
     model_index: &cadmpeg_ir::index::ModelIndex<'_>,
     task: &LaneTask<'_>,
@@ -3542,8 +3510,6 @@ fn solved_lane_solution(
         off_edge_boundaries,
     } = lane;
     let periods = model_surface_periods(model_index, surface_id);
-    let all_parameters_certified =
-        !return_stray_samples(periods, &mut uv) && all_parameters_certified;
     unwrap_lane(periods, &mut uv);
     let mut endpoint_values = [None, None];
     let reproduces_chart = if !support_uv_spans_chart(&uv, points) {

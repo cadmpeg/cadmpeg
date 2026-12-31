@@ -1,3 +1,3 @@
 ### Fixed
 
-- Parasolid: a solved support parameter that lies many periods out comes back into the first period, and its lane is compared with the whole chart.
+- Parasolid: the search for a point on a sweep stays in one period around its start. An angle no longer ends up to 1e14 out, where its rounding alone moves the point.
