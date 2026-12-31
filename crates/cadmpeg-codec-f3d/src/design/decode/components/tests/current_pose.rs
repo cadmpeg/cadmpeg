@@ -96,7 +96,7 @@ fn a_local_component_path_carrier_supplies_a_local_occurrence_pose() {
         magic,
     )
     .unwrap();
-    let mut ambiguous = crate::loss::named_records::NamedRecords::default();
+    let mut ambiguous = cadmpeg_core::text::NamedCount::default();
     super::super::bind_current_poses(&mut occurrences, &[pose.clone(), other], &mut ambiguous);
     assert!(super::super::ambiguous_current_poses_loss(&ambiguous).is_none());
     let current = occurrences[0].current_pose.as_ref().expect("current pose");
@@ -122,7 +122,7 @@ fn a_local_component_path_carrier_supplies_a_local_occurrence_pose() {
     super::super::bind_current_poses(&mut twice, &[pose, second], &mut ambiguous);
     assert_eq!(
         ambiguous,
-        crate::loss::named_records::NamedRecords::from_iter([twice[0].id.as_str()])
+        cadmpeg_core::text::NamedCount::from_iter([twice[0].id.as_str()])
     );
     assert_eq!(
         super::super::ambiguous_current_poses_loss(&ambiguous)

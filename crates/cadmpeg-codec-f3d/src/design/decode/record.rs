@@ -2,8 +2,9 @@
 //! Contain errors at a bounded Design record.
 
 use crate::container::ContainerScan;
-use crate::loss::{named_records::NamedRecords, F3dLossCode};
+use crate::loss::F3dLossCode;
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext};
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::at_offset::PartsAtOffset;
@@ -186,7 +187,7 @@ pub(crate) fn recover_each<K: std::fmt::Display, R, T>(
     mut read: impl FnMut(R) -> Result<Option<T>, CodecError>,
 ) -> Result<Vec<T>, CodecError> {
     let mut out = Vec::new();
-    let mut unread = NamedRecords::default();
+    let mut unread = NamedCount::default();
     let mut cause = None;
     for (name, record) in records {
         let record = contain(read(record), |error| {

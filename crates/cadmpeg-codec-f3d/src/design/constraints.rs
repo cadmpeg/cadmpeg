@@ -8,8 +8,8 @@ use crate::design::sketches::{
     CircularStep, NativeOperandField, SketchCircularPattern, SketchCircularPatternInstance,
     SketchConstraint, SketchGeometry, SketchNativeOperand,
 };
-use crate::loss::named_records::NamedRecords;
 use cadmpeg_core::convert::f64_from_index;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::scalar::scalar_close;
 
@@ -1153,7 +1153,7 @@ pub(crate) fn fixed_point_losses(
         })
         .filter_map(|constraint| constraint.native_ref.as_deref())
         .collect::<std::collections::BTreeSet<_>>();
-    let mut counts = std::collections::BTreeMap::<&str, [NamedRecords; 3]>::new();
+    let mut counts = std::collections::BTreeMap::<&str, [NamedCount; 3]>::new();
     for (point, entity) in fixed_points(points, entities) {
         let projected = entity.is_some() || stated.contains(point.id.as_str());
         counts.entry(stream(point)).or_default()[usize::from(!projected)].push(&point.id);

@@ -11,9 +11,9 @@ use cadmpeg_ir::scalar::FiniteReal;
 
 use crate::container::ContainerScan;
 use crate::design::assembly::OPERAND_PATH_LOCATOR_TYPE_GUID;
-use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
 use crate::metastream::RecordIndex;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_f3d_native::records::entity_header::{SegmentTypeData, DESIGN_MODULE_FUSION};
 use cadmpeg_f3d_native::records::feature::assembly_features::{
     DERIVED_INSTANCE_RELATION_TYPE_GUID, OCCURRENCE_PLACEMENT_TYPE_GUID,
@@ -135,12 +135,12 @@ impl Segment<'_> {
 /// The numbers of groups and steps that are read with an assumption (DR-4065C).
 #[derive(Default)]
 struct Assumed {
-    rows: NamedRecords,
-    inline_types: NamedRecords,
-    member_bytes: NamedRecords,
-    step_flags: NamedRecords,
-    refused: NamedRecords,
-    unregistered: NamedRecords,
+    rows: NamedCount,
+    inline_types: NamedCount,
+    member_bytes: NamedCount,
+    step_flags: NamedCount,
+    refused: NamedCount,
+    unregistered: NamedCount,
 }
 
 impl Assumed {

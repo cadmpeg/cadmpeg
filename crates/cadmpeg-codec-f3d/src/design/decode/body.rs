@@ -14,10 +14,11 @@ use crate::design::RECIPES;
 use crate::layout::indexed_design_record_header;
 use crate::layout::snapshot_body_map_plain_prefix as snapshot_prefix;
 use crate::layout::snapshot_body_map_plain_tail as snapshot_tail;
-use crate::loss::{named_records::NamedRecords, F3dLossCode};
+use crate::loss::F3dLossCode;
 use crate::metastream::next_indexed_record_offset;
 use cadmpeg_asm::brep::records::BodyNativeKey;
 use cadmpeg_core::decode::{bounded_len, index_from_u32, u64_from_index, View};
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::{take_reference, typed_local_reference, TYPED_LOCAL_REFERENCE_LEN};
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
@@ -1037,7 +1038,7 @@ fn flagged_selection_loss(stream: &str, edited: Option<&[BodyMapRecord]>) -> Opt
     Some(
         F3dLossCode::FlaggedBaseFeatureBodySelected.note(format!(
             "Design stream `{stream}` has only empty modern body maps and a `Base Feature` result-body frame with flag byte 1; its snapshot body maps select the model bodies: body entities {}.",
-            entities.iter().collect::<crate::loss::named_records::NamedRecords>()
+            entities.iter().collect::<cadmpeg_core::text::NamedCount>()
         )),
     )
 }
@@ -1761,7 +1762,7 @@ fn browser_node_visibility(
         return Ok(HashMap::new());
     };
     let (out, ambiguous) = node_visibility(&nodes, &presentations);
-    let mut unassigned = NamedRecords::default();
+    let mut unassigned = NamedCount::default();
     for entity in ambiguous.iter().filter(|entity| mapped.contains(entity)) {
         unassigned.push(&format!("{entry_name}: {entity}"));
     }

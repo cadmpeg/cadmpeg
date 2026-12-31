@@ -2316,11 +2316,12 @@ impl ColorCache {
         self.overflow.insert(key, value);
     }
 
-    fn keys(&self) -> impl Iterator<Item = &(u64, StyleDomain)> {
+    fn iter(&self) -> impl Iterator<Item = (&(u64, StyleDomain), &CachedColor)> {
         self.inline
             .iter()
-            .filter_map(|slot| slot.as_ref().map(|(key, _)| key))
-            .chain(self.overflow.keys())
+            .flatten()
+            .map(|entry| (&entry.0, &entry.1))
+            .chain(&self.overflow)
     }
 }
 

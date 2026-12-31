@@ -3,7 +3,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::loss::{named_records::NamedRecords, F3dLossCode};
+use crate::loss::F3dLossCode;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::{
     entity_header::DesignFeatureTimeline,
@@ -114,7 +115,7 @@ impl<'a> ParameterRoles<'a> {
     /// when the parameter names an owner or is read as a dimension. A detached
     /// parameter belongs to the document and has no owner to name.
     pub(crate) fn settle(&self, parameters: &mut [DesignParameter]) -> Option<LossNote> {
-        let mut assumed = NamedRecords::default();
+        let mut assumed = NamedCount::default();
         for parameter in parameters {
             if let Some(dimension) = self.is_dimension(parameter) {
                 parameter.set_dimension(dimension);

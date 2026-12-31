@@ -47,7 +47,6 @@ use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, GivenUpRecord, 
 
 use crate::brep::{self, Brep};
 use crate::container::{self, BrepFacts, ContainerScan, KernelFraming};
-use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
 use crate::materials;
 use crate::xref::{DocumentKind, DocumentType};
@@ -55,6 +54,7 @@ use crate::xref_compose::insertion_frame::InsertionFrames;
 use cadmpeg_asm::kernel_header::BinaryHeader;
 use cadmpeg_asm::sab;
 use cadmpeg_asm::stream_error::StreamFailure;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_f3d_native::records::feature::scope_joint::ScopeJoint;
 
 fn index_selected_body_key(
@@ -181,7 +181,7 @@ impl<'a> DimensionCompanionSources<'a> {
 fn unresolved_dimension_companions(
     sources: &DimensionCompanionSources<'_>,
     sketches: &crate::design::sketches::Sketches,
-) -> NamedRecords {
+) -> NamedCount {
     use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 
     let mut parameters = FastMap::default();
@@ -324,7 +324,7 @@ fn retain_native_arenas(
     native.remove_if_empty(token);
 }
 
-fn report_unresolved_dimension_companions(report: &mut DecodeBody, companions: &NamedRecords) {
+fn report_unresolved_dimension_companions(report: &mut DecodeBody, companions: &NamedCount) {
     push_named(
         &mut report.losses,
         F3dLossCode::DimensionCompanionUntyped,
@@ -336,7 +336,7 @@ fn report_unresolved_dimension_companions(report: &mut DecodeBody, companions: &
 fn report_unresolved_configuration_rules(
     report: &mut DecodeBody,
     configurations: &[cadmpeg_f3d_native::records::configuration::DesignConfiguration],
-    unbound_roots: &NamedRecords,
+    unbound_roots: &NamedCount,
 ) {
     push_named(
         &mut report.losses,
@@ -357,17 +357,13 @@ fn report_unresolved_configuration_rules(
             F3dLossCode::ConfigurationMemberUnassigned,
             format_args!(
                 "{count} Design configuration JSON member(s) were retained without assigned neutral configuration semantics. Records: {}.",
-                documents.iter().map(String::as_str).collect::<NamedRecords>()
+                documents.iter().map(String::as_str).collect::<NamedCount>()
             ),
         );
     }
 }
 
-fn report_untyped_material_distances(
-    report: &mut DecodeBody,
-    count: usize,
-    textures: &NamedRecords,
-) {
+fn report_untyped_material_distances(report: &mut DecodeBody, count: usize, textures: &NamedCount) {
     if count != 0 {
         push_loss_vec(
             &mut report.losses,
@@ -381,29 +377,29 @@ fn report_untyped_material_distances(
 
 #[derive(Debug, Default, PartialEq, Eq)]
 struct DesignProjectionGaps {
-    unresolved_body_bindings: NamedRecords,
-    history_only_body_bindings: NamedRecords,
-    assumed_reference_image_flags: NamedRecords,
-    unresolved_parameter_owners: NamedRecords,
-    untyped_parameter_units: NamedRecords,
-    native_sketch_relations: NamedRecords,
-    native_equal_ellipses: NamedRecords,
-    withheld_equal_ellipse_groups: NamedRecords,
-    one_operand_offset_frames: NamedRecords,
-    native_dimensions: NamedRecords,
-    assumed_unit_sketch_placements: NamedRecords,
-    unprojected_sketch_placements: NamedRecords,
-    unprojected_sketch_points: NamedRecords,
-    unprojected_sketch_curves: NamedRecords,
-    unprojected_sketch_surfaces: NamedRecords,
+    unresolved_body_bindings: NamedCount,
+    history_only_body_bindings: NamedCount,
+    assumed_reference_image_flags: NamedCount,
+    unresolved_parameter_owners: NamedCount,
+    untyped_parameter_units: NamedCount,
+    native_sketch_relations: NamedCount,
+    native_equal_ellipses: NamedCount,
+    withheld_equal_ellipse_groups: NamedCount,
+    one_operand_offset_frames: NamedCount,
+    native_dimensions: NamedCount,
+    assumed_unit_sketch_placements: NamedCount,
+    unprojected_sketch_placements: NamedCount,
+    unprojected_sketch_points: NamedCount,
+    unprojected_sketch_curves: NamedCount,
+    unprojected_sketch_surfaces: NamedCount,
     ownerless_sketch_geometry: [usize; 3],
-    unprojected_sketch_texts: NamedRecords,
-    unprojected_sketch_text_styles: NamedRecords,
-    unprojected_sketch_relations: NamedRecords,
-    unprojected_sketch_pattern_states: NamedRecords,
-    unprojected_sketch_flags: NamedRecords,
-    unprojected_dimensions: NamedRecords,
-    unrepaired_lost_edge_references: NamedRecords,
+    unprojected_sketch_texts: NamedCount,
+    unprojected_sketch_text_styles: NamedCount,
+    unprojected_sketch_relations: NamedCount,
+    unprojected_sketch_pattern_states: NamedCount,
+    unprojected_sketch_flags: NamedCount,
+    unprojected_dimensions: NamedCount,
+    unrepaired_lost_edge_references: NamedCount,
     unplaced_linked_scopes:
         Vec<crate::design::feature_project::reverse_normal::UnplacedLinkedScope>,
 }
@@ -526,9 +522,9 @@ fn design_projection_gaps(
         })
         .filter_map(|entity| entity.native_ref.as_deref())
         .collect::<std::collections::HashSet<_>>();
-    let mut native_sketch_relations = NamedRecords::default();
-    let mut native_equal_ellipses = NamedRecords::default();
-    let mut native_dimensions = NamedRecords::default();
+    let mut native_sketch_relations = NamedCount::default();
+    let mut native_equal_ellipses = NamedCount::default();
+    let mut native_dimensions = NamedCount::default();
     for constraint in &sketches.constraints {
         let crate::design::sketches::SketchConstraintDefinition::Native {
             native_kind,
@@ -650,8 +646,8 @@ fn design_projection_gaps(
         }
     }
 
-    let mut unprojected_sketch_relations = NamedRecords::default();
-    let mut unprojected_sketch_pattern_states = NamedRecords::default();
+    let mut unprojected_sketch_relations = NamedCount::default();
+    let mut unprojected_sketch_pattern_states = NamedCount::default();
     for relation in &native.sketch_relations {
         if projected_constraint_refs.contains(relation.id.as_str()) {
             continue;
@@ -845,7 +841,7 @@ fn design_projection_gaps(
                 })
                 .collect::<std::collections::HashSet<_>>();
             native.design_parameters.iter().fold(
-                NamedRecords::default(),
+                NamedCount::default(),
                 |mut unprojected, parameter| {
                     let stream = cadmpeg_f3d_native::ids::native_stream(&parameter.id)
                         .unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM);
@@ -896,7 +892,7 @@ const UNTYPED_UNITS: &str =
 fn push_named(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     code: F3dLossCode,
-    records: &NamedRecords,
+    records: &NamedCount,
     finding: &str,
 ) {
     losses.extend(code.note_records_if_any(records, finding));
@@ -940,7 +936,7 @@ pub(crate) fn refresh_parameter_unit_loss(
                 .map(cadmpeg_ir::ids::Identity::as_str)
         })
         .collect::<std::collections::HashSet<_>>();
-    let mut untyped = NamedRecords::default();
+    let mut untyped = NamedCount::default();
     for parameter in cadmpeg_f3d_native::native::iter_parameters(ctx, namespace) {
         let parameter = parameter?;
         if !typed.contains(parameter.id.as_str())
@@ -1093,7 +1089,7 @@ pub(crate) fn report_unstated_embosses(
             )
         })
         .map(|feature| feature.id.as_str())
-        .collect::<NamedRecords>();
+        .collect::<NamedCount>();
     push_named(
         losses,
         F3dLossCode::FeatureScopePayloadUninterpreted,
@@ -1137,7 +1133,7 @@ fn report_design_projection_gaps(
         .iter()
         .filter(|history| history.binding_budget_exceeded)
         .map(|history| history.id.as_str())
-        .collect::<NamedRecords>();
+        .collect::<NamedCount>();
     push_named(
         &mut report.losses,
         F3dLossCode::HistoryBindingBudgetExceeded,
@@ -1172,7 +1168,7 @@ fn report_design_projection_gaps(
                     .is_some_and(|construction| construction.instance_search_cap() == Some(cap))
             })
             .map(|scope| scope.id.as_str())
-            .collect::<NamedRecords>();
+            .collect::<NamedCount>();
         push_named(
             &mut report.losses,
             F3dLossCode::FeaturePatternInstanceSearchCapped,
@@ -1198,7 +1194,7 @@ fn report_design_projection_gaps(
                 recipe_search_skips
                     .iter()
                     .map(|(operand, _)| *operand)
-                    .collect::<NamedRecords>(),
+                    .collect::<NamedCount>(),
             ),
         );
     }
@@ -1284,7 +1280,7 @@ fn report_design_projection_gaps(
                 && scope.payload().is_uninterpreted()
         })
         .map(|scope| scope.id.as_str())
-        .collect::<NamedRecords>();
+        .collect::<NamedCount>();
     push_named(
         &mut report.losses,
         F3dLossCode::FeatureScopePayloadUninterpreted,
@@ -1449,9 +1445,9 @@ fn try_decode_text_model(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
     given_up: &mut Vec<GivenUpPart>,
-) -> Result<Option<(BrepFacts, Brep, NamedRecords)>, CodecError> {
+) -> Result<Option<(BrepFacts, Brep, NamedCount)>, CodecError> {
     let mut parts: Vec<(BrepFacts, Brep)> = Vec::new();
-    let mut undecoded = NamedRecords::default();
+    let mut undecoded = NamedCount::default();
     for name in container::text_brep_names(scan) {
         let bytes = scan.entry_bytes(name)?;
         let framed = match scan.text_breps.get(name) {
@@ -1685,7 +1681,7 @@ pub(crate) fn saved_free_edge_bodies_loss(
             cadmpeg_asm::brep::emit::is_saved_free_edge_body(&body.id) && !owned.contains(&body.id)
         })
         .map(|body| body.id.as_str())
-        .collect::<NamedRecords>();
+        .collect::<NamedCount>();
     F3dLossCode::SavedFreeEdgeBodyUnowned.note_records_if_any(
             &unowned,
             "saved free-edge bodies have no product-definition owner; their component placement is not assigned.",
@@ -1777,7 +1773,7 @@ impl<'a> F3dDecodeSession<'a> {
         primary_model_brep: &BrepFacts,
         mut brep: Brep,
         body_visibilities: Vec<cadmpeg_f3d_native::records::bodies::BodyVisibility>,
-        undecoded_candidates: &NamedRecords,
+        undecoded_candidates: &NamedCount,
         session_state: DecodeSessionState,
     ) -> Result<(Self, SessionPath), CodecError> {
         let DecodeSessionState {
@@ -2651,7 +2647,7 @@ impl<'a> F3dDecodeSession<'a> {
                 })
             })
             .map(|link| link.id().as_str())
-            .collect::<NamedRecords>();
+            .collect::<NamedCount>();
         push_named(
             &mut self.report.losses,
             F3dLossCode::ActComponentLinkUnresolved,
@@ -2898,12 +2894,12 @@ impl<'a> F3dDecodeSession<'a> {
             }
             FinalizePath::Bodyless(mut inputs) => {
                 let unresolved_companions = match &design {
-                    _ if !history => NamedRecords::default(),
+                    _ if !history => NamedCount::default(),
                     DesignState::Projected(design) => unresolved_dimension_companions(
                         &DimensionCompanionSources::new(&prereqs, design),
                         &self.sketches,
                     ),
-                    DesignState::Absent => NamedRecords::default(),
+                    DesignState::Absent => NamedCount::default(),
                 };
                 let xref = prereqs.store(&mut self.native);
                 let projected = match design {
@@ -3684,7 +3680,7 @@ fn decode_scanned_document<'a>(
         let mut past_tags = Vec::new();
         let mut body_visibilities = Vec::new();
         let mut decoded_brep_count = 0usize;
-        let mut undecoded_candidates = NamedRecords::default();
+        let mut undecoded_candidates = NamedCount::default();
         let all_body_visibility = match all_body_visibility {
             Some(vis) => vis,
             None => crate::design::decode::body::decode_all_body_visibility(scan)?,
@@ -3957,7 +3953,7 @@ fn project_inline_meshes(
     native: &mut F3dNative,
     report: &mut DecodeBody,
 ) -> Result<usize, CodecError> {
-    let mut unread = NamedRecords::default();
+    let mut unread = NamedCount::default();
     let decoded = crate::design::decode::inline_mesh::decode_inline_meshes(ctx, scan, &mut unread);
     report.losses.extend(F3dLossCode::MeshInlineUndecoded.note_records_if_any(
             &unread,
@@ -4383,7 +4379,7 @@ fn report_xref_placement_failures(report: &mut DecodeBody, table: &crate::xref::
                 .is_some_and(crate::xref::legacy_placement_metadata_native)
         })
         .map(|reference| reference.id.as_str())
-        .collect::<NamedRecords>();
+        .collect::<NamedCount>();
     push_named(
         &mut report.losses,
         F3dLossCode::XrefPlacementMetadataNative,
@@ -6783,7 +6779,7 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> cadmpeg_ir::report::loss::LossNote {
 
 /// The loss of the Design-referenced BREP `blobs` that the decoder does not
 /// read.
-fn undecoded_blobs_loss(blobs: &NamedRecords) -> Option<cadmpeg_ir::report::loss::LossNote> {
+fn undecoded_blobs_loss(blobs: &NamedCount) -> Option<cadmpeg_ir::report::loss::LossNote> {
     F3dLossCode::BrepBlobUndecoded.note_records_if_any(
         blobs,
         "Design-referenced BREP blob(s) could not be decoded.",
@@ -7116,7 +7112,7 @@ pub(crate) fn resolve_face_appearance_bindings(
 
     let mut faces_by_guid = BTreeMap::<&str, Vec<&cadmpeg_ir::ids::FaceId>>::new();
     let mut guid_by_face = BTreeMap::<&cadmpeg_ir::ids::FaceId, &str>::new();
-    let mut malformed = NamedRecords::default();
+    let mut malformed = NamedCount::default();
     for attribute in &ir.model.attributes {
         let AttributeTarget::Face(face) = &attribute.target.entity else {
             continue;
@@ -7181,17 +7177,17 @@ pub(crate) fn resolve_face_appearance_bindings(
     let mut new_bindings = Vec::new();
     let mut colors = Vec::new();
     let mut losses = Vec::new();
-    let mut unresolved = NamedRecords::default();
-    let mut own_body = NamedRecords::default();
-    let mut assumed = NamedRecords::default();
-    let mut colorless = NamedRecords::default();
-    let mut several = NamedRecords::default();
-    let mut assumed_tokens = NamedRecords::default();
+    let mut unresolved = NamedCount::default();
+    let mut own_body = NamedCount::default();
+    let mut assumed = NamedCount::default();
+    let mut colorless = NamedCount::default();
+    let mut several = NamedCount::default();
+    let mut assumed_tokens = NamedCount::default();
     for (face_guid, entries) in entries_by_guid {
         let Some(faces) = faces_by_guid.get(face_guid) else {
             continue;
         };
-        let mut unselected = NamedRecords::default();
+        let mut unselected = NamedCount::default();
         for face in faces {
             let place = places.get(*face).copied();
             let choice = FaceChoice::for_face(&entries, place.and_then(|(_, body)| body), shown);
@@ -7337,7 +7333,7 @@ pub(crate) fn unread_face_appearance_loss(
         F3dLossCode::FaceAppearanceUnread.note(format!(
             "{} face(s) have an appearance entry that is not read: the version of its record, its library, its selector, or another member has no known form, or its colour differs from that of its appearance (DR-4320). {bound} of them take the appearance of another entry. The entries remain in the source image. Records: {}.",
             faces.len(),
-            faces.iter().map(|face| face.as_str()).collect::<NamedRecords>()
+            faces.iter().map(|face| face.as_str()).collect::<NamedCount>()
         ))
     })
 }
@@ -7355,7 +7351,7 @@ fn apply_body_opacities(
                 .is_some_and(cadmpeg_f3d_native::records::bodies::BodyDisplay::is_assumed)
         })
         .map(|visibility| visibility.body.as_str())
-        .collect::<NamedRecords>();
+        .collect::<NamedCount>();
     losses.extend(F3dLossCode::BodyDisplayAssumed.note_records_if_any(
             &assumed,
             &format!(
@@ -7373,7 +7369,7 @@ fn apply_body_opacities(
         return losses;
     }
     let display = cadmpeg_ir::display::DisplayIndex::of(ir);
-    let mut transparent = NamedRecords::default();
+    let mut transparent = NamedCount::default();
     let mut faded = |id: &cadmpeg_ir::ids::Identity, opacity: f64| {
         let color = display.stated(id)?.color?;
         if color.a() < 1.0 {
@@ -7408,13 +7404,13 @@ fn apply_body_opacities(
             faces
                 .iter()
                 .map(|(at, _)| ir.geometry.faces[*at].id.as_str())
-                .collect::<NamedRecords>()
+                .collect::<NamedCount>()
         )));
     }
     for (at, color) in faces {
         ir.geometry.faces[at].color = Some(color);
     }
-    let mut colorless = NamedRecords::default();
+    let mut colorless = NamedCount::default();
     for (at, color) in bodies {
         match color {
             Some(color) => ir.geometry.bodies[at].color = Some(color),

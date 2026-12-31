@@ -171,6 +171,12 @@ impl Default for NamedCount {
     }
 }
 
+impl<S: std::fmt::Display> FromIterator<S> for NamedCount {
+    fn from_iter<I: IntoIterator<Item = S>>(names: I) -> Self {
+        Self::of(names)
+    }
+}
+
 impl std::fmt::Display for NamedCount {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.separated(", ").fmt(formatter)

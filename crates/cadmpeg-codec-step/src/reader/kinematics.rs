@@ -4,7 +4,7 @@
 //! and Domain Model XML actuation metadata (`#5568`).
 
 use crate::metadata_field::parse_fields;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;

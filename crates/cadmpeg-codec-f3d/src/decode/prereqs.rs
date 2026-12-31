@@ -9,8 +9,8 @@ use cadmpeg_core::{decode::DecodeContext, CodecError};
 
 use crate::container::{self, BrepFacts, ContainerScan};
 use crate::design::decode::parameters::UnparsedParameterRecords;
-use crate::loss::named_records::NamedRecords;
 use crate::xref::XrefTable;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_f3d_native::native::F3dNative;
 use cadmpeg_f3d_native::records::{
     bodies::{DesignBodyBinding, DesignBodyMember},
@@ -50,10 +50,10 @@ pub(super) struct ProductPrereqs {
     pub(super) design_owner_record_headers: Vec<DesignRecordHeader>,
     pub(super) design_parameter_owners: Vec<DesignParameterOwner>,
     pub(super) design_component_occurrences: Vec<DesignComponentOccurrence>,
-    pub(super) design_superseded_component_occurrences: NamedRecords,
+    pub(super) design_superseded_component_occurrences: NamedCount,
     pub(super) design_component_paths:
         Vec<cadmpeg_f3d_native::records::component_path::DesignComponentPath>,
-    pub(super) design_ambiguous_current_poses: NamedRecords,
+    pub(super) design_ambiguous_current_poses: NamedCount,
     pub(super) design_component_occurrence_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(super) design_parameter_scopes: Vec<DesignParameterScope>,
     pub(super) design_persistent_identities: std::collections::HashMap<
@@ -84,7 +84,7 @@ pub(super) struct ProductPrereqs {
         Vec<cadmpeg_f3d_native::records::feature::timeline_group::DesignTimelineGroup>,
     pub(super) design_record_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(super) design_component_naming_spaces: Vec<DesignComponentNamingSpace>,
-    pub(super) design_unbound_component_naming_spaces: NamedRecords,
+    pub(super) design_unbound_component_naming_spaces: NamedCount,
     pub(super) design_body_bindings: Vec<DesignBodyBinding>,
     pub(super) design_body_members: Vec<DesignBodyMember>,
     pub(super) history_retained_allowance: u64,

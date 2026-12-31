@@ -13,8 +13,8 @@ use cadmpeg_ir::unknown::part::{Cause, GivenUpRecord};
 
 use crate::container::ContainerScan;
 use crate::design::decode::record::{GivenUpFrame, RecordFrame};
-use crate::loss::named_records::NamedRecords;
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets, RecordIndex};
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::property_block::{PropertyBlock, PropertyValue};
 use cadmpeg_f3d_native::records::scene::ROOT_INSTANCE_NAME;
@@ -55,10 +55,10 @@ const TYPED_ROLE_UNIT_LIMIT: usize = 256;
 
 pub(crate) struct DecodedComponentOccurrences {
     pub(crate) occurrences: Vec<DesignComponentOccurrence>,
-    pub(crate) superseded: NamedRecords,
+    pub(crate) superseded: NamedCount,
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) given_up: Vec<GivenUpFrame>,
-    pub(crate) ambiguous_current_poses: NamedRecords,
+    pub(crate) ambiguous_current_poses: NamedCount,
     pub(crate) paths: Vec<cadmpeg_f3d_native::records::component_path::DesignComponentPath>,
 }
 
@@ -67,10 +67,10 @@ pub(crate) fn decode_component_occurrences(
     scan: &ContainerScan,
 ) -> Result<DecodedComponentOccurrences, CodecError> {
     let mut occurrences = Vec::new();
-    let mut superseded = NamedRecords::default();
+    let mut superseded = NamedCount::default();
     let mut losses = Vec::new();
     let mut given_up = Vec::new();
-    let mut ambiguous_current_poses = NamedRecords::default();
+    let mut ambiguous_current_poses = NamedCount::default();
     let mut paths = Vec::new();
     let mut components = None;
     for entry in scan
@@ -196,7 +196,7 @@ pub(crate) fn decode_component_occurrences(
         losses.extend(unadmitted_paths_loss(unadmitted_paths.len(), &scope));
         losses.extend(admitted.losses);
         given_up.extend(admitted.given_up);
-        superseded.append(&admitted.superseded);
+        superseded.append(&mut admitted.superseded);
         bind_current_poses(
             &mut stream_occurrences,
             &poses,
@@ -223,7 +223,7 @@ struct AdmittedOccurrences {
     recognized: std::collections::BTreeSet<(u64, u64)>,
     losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     given_up: Vec<GivenUpFrame>,
-    superseded: NamedRecords,
+    superseded: NamedCount,
 }
 
 #[cfg(test)]
@@ -476,7 +476,7 @@ fn unregistered_source_loss(
 pub(crate) fn bind_current_poses(
     occurrences: &mut [DesignComponentOccurrence],
     poses: &[crate::xref::LocalComponentPathPose],
-    ambiguous: &mut NamedRecords,
+    ambiguous: &mut NamedCount,
 ) {
     for occurrence in occurrences {
         let matching = poses
@@ -534,7 +534,7 @@ fn unadmitted_paths_loss(count: usize, scope: &str) -> Option<cadmpeg_ir::report
 }
 
 pub(crate) fn ambiguous_current_poses_loss(
-    occurrences: &NamedRecords,
+    occurrences: &NamedCount,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
     crate::loss::F3dLossCode::LocalOccurrenceCurrentPoseAmbiguous.note_records_if_any(
             occurrences,
@@ -558,8 +558,8 @@ fn admit_occurrence_envelopes(
     occurrences: &mut Vec<DesignComponentOccurrence>,
     primary: &std::collections::BTreeSet<(u64, u64)>,
     typed_primary: &std::collections::BTreeSet<(u64, u64)>,
-) -> NamedRecords {
-    let mut superseded = NamedRecords::default();
+) -> NamedCount {
+    let mut superseded = NamedCount::default();
     occurrences.retain(|occurrence| {
         let index = if occurrence.owner_type_guid.is_some() || occurrence.lacks_attribute_run() {
             typed_primary
@@ -598,7 +598,7 @@ where
         let ids = dropped
             .iter()
             .map(|occurrence| occurrence.id.as_str())
-            .collect::<crate::loss::named_records::NamedRecords>();
+            .collect::<cadmpeg_core::text::NamedCount>();
         let why = why(&ids.to_string());
         for occurrence in dropped {
             match (self.frame)(occurrence) {
@@ -851,13 +851,13 @@ fn unregistered_leading_flag_loss(
         crate::loss::F3dLossCode::LocalOccurrenceTypeUnregistered.note(format!(
             "{} leading-flag local component-occurrence frame(s) are read as occurrences although the occurrence-placement type row does not register their record: {}.",
             unregistered.len(),
-            unregistered.iter().collect::<crate::loss::named_records::NamedRecords>()
+            unregistered.iter().collect::<cadmpeg_core::text::NamedCount>()
         ))
     })
 }
 
 pub(crate) fn superseded_occurrences_loss(
-    superseded: &NamedRecords,
+    superseded: &NamedCount,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
     crate::loss::F3dLossCode::LocalOccurrenceEnvelopeSuperseded.note_records_if_any(
             superseded,
@@ -1930,8 +1930,8 @@ fn record_name(scope: &str, record: u64) -> String {
 fn stream_records(
     components: &std::collections::BTreeMap<String, StreamComponents>,
     of: impl Fn(&StreamComponents) -> &[u64],
-) -> NamedRecords {
-    let mut names = NamedRecords::default();
+) -> NamedCount {
+    let mut names = NamedCount::default();
     for (scope, components) in components {
         for record in of(components) {
             names.push(&record_name(scope, *record));
@@ -1962,7 +1962,7 @@ pub(crate) fn revised_definitions_loss(
 }
 
 pub(crate) fn unbound_naming_spaces_loss(
-    components: &NamedRecords,
+    components: &NamedCount,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
     crate::loss::F3dLossCode::ComponentNamingSpaceUnbound.note_records_if_any(
         components,
@@ -1971,7 +1971,7 @@ pub(crate) fn unbound_naming_spaces_loss(
 }
 
 pub(crate) fn reference_contexts_loss(
-    components: &NamedRecords,
+    components: &NamedCount,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
     crate::loss::F3dLossCode::ComponentReferenceContextAssumed.note_records_if_any(
         components,
@@ -2004,7 +2004,7 @@ pub(crate) fn ambiguous_roots_loss(
 pub(crate) fn ambiguous_cluster_roots_loss(
     components: &std::collections::BTreeMap<String, StreamComponents>,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    let mut records = NamedRecords::default();
+    let mut records = NamedCount::default();
     for (scope, stream) in components {
         let mut seen = std::collections::BTreeSet::new();
         for root in stream.roots.values() {
@@ -3200,7 +3200,7 @@ mod tests {
             let loss = super::superseded_occurrences_loss(&superseded).unwrap();
             assert_eq!(
                 superseded,
-                super::NamedRecords::from_iter([other.id.as_str()])
+                super::NamedCount::from_iter([other.id.as_str()])
             );
             assert_eq!(
                 loss.code,
@@ -3229,7 +3229,7 @@ mod tests {
             1
         );
         assert!(unique.is_empty());
-        assert!(super::superseded_occurrences_loss(&super::NamedRecords::default()).is_none());
+        assert!(super::superseded_occurrences_loss(&super::NamedCount::default()).is_none());
     }
 
     #[test]

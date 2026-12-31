@@ -395,7 +395,7 @@ pub(crate) fn browser_node_entities(
 ) -> Result<cadmpeg_f3d_native::history_records::fast_map::FastMap<String, u64>, CodecError> {
     let nodes = browser_nodes(bytes, meta, primary_frames, &mut Vec::new())?;
     let mut entities = cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
-    let mut ambiguous = crate::loss::named_records::NamedRecords::default();
+    let mut ambiguous = cadmpeg_core::text::NamedCount::default();
     let mut dropped = cadmpeg_f3d_native::history_records::fast_map::FastSet::default();
     for node in nodes {
         let key = node.guid.to_ascii_lowercase();

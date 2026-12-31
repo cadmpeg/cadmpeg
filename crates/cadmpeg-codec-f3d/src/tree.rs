@@ -26,8 +26,8 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::{Transform, TransformError};
 use cadmpeg_ir::ExternalDocument;
 
-use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_f3d_native::records::feature::scope_joint::{OperandContainer, ScopeJoint};
 use cadmpeg_f3d_native::records::scene::{DisplayPose, SceneBinding};
 
@@ -493,9 +493,9 @@ pub(crate) struct Owned {
 
 #[derive(Default)]
 struct OwnLosses {
-    partial: NamedRecords,
+    partial: NamedCount,
     shared_references: usize,
-    shared_names: NamedRecords,
+    shared_names: NamedCount,
 }
 
 fn definition_placements<'a>(

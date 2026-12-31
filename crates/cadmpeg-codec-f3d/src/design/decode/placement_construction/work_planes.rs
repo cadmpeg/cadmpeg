@@ -6,8 +6,8 @@
 use cadmpeg_core::bytes::take_at;
 use std::collections::HashMap;
 
-use crate::loss::named_records::NamedRecords;
 use cadmpeg_core::collections::insert_consistent;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_f3d_native::bytes::property_block::PropertyBlock;
 use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
 use cadmpeg_f3d_native::records::feature::scope::{
@@ -332,8 +332,8 @@ struct ConstructedPlaneEntity {
 
 #[derive(Default)]
 struct OriginSplit {
-    not_origin: NamedRecords,
-    unknown: NamedRecords,
+    not_origin: NamedCount,
+    unknown: NamedCount,
 }
 
 impl OriginSplit {
@@ -353,7 +353,7 @@ impl OriginSplit {
 struct UnreadPlanes {
     refused_type: OriginSplit,
     unreadable_body: OriginSplit,
-    unscoped_named: NamedRecords,
+    unscoped_named: NamedCount,
 }
 
 impl UnreadPlanes {

@@ -28,7 +28,7 @@ pub(in crate::f3z) fn resolve(
     if ctx.depth() != DecodeDepth::Design || !ctx.wants(Product::ModelingHistory) {
         return Ok(Followed::default());
     }
-    let mut unread = crate::loss::named_records::NamedRecords::default();
+    let mut unread = cadmpeg_core::text::NamedCount::default();
     let derives = readable(decode_external_derives(scan, &mut unread))?.unwrap_or_default();
     if derives.is_empty() {
         return Ok(Followed {

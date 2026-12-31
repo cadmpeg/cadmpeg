@@ -664,7 +664,7 @@ fn walk_feature_in_scope(
         let slots = assumed
             .iter()
             .map(i64::to_string)
-            .collect::<crate::loss::named_records::NamedRecords>();
+            .collect::<cadmpeg_core::text::NamedCount>();
         losses.push(code.note(format!(
             "feature {}: the input state omits the slots {slots} of its operands; they are assumed to belong to {owner} that the input state omits too, and the picks name the entities of the other slots",
             feature.id

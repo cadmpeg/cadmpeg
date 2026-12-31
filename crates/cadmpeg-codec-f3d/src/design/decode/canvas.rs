@@ -48,7 +48,7 @@ pub(crate) fn project_canvas_images(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Vec<Asset>, CodecError> {
     let mut assets = Vec::new();
-    let mut unresolved = crate::loss::named_records::NamedRecords::default();
+    let mut unresolved = cadmpeg_core::text::NamedCount::default();
     for image in images {
         let Some(_) = scopes.iter().find(|scope| {
             scope.record_index == image.scope_record_index

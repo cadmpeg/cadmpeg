@@ -4,9 +4,9 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE;
-use crate::loss::named_records::NamedRecords;
 use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::decode::{u64_from_index, unique_index};
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_f3d_native::bytes::{empty_prologue_end, zeros_in, Utf16Controls};
 use cadmpeg_f3d_native::bytes::{lp_utf16_bounded, lp_utf16_bounded_view};
 use cadmpeg_f3d_native::records::identity::located_references;
@@ -418,7 +418,7 @@ fn decode_sketch_visibilities_with_frames(
         .partition::<Vec<_>, _>(|frame| {
             frame.design_type.version == CURRENT_SKETCH_CONTAINER_VERSION
         });
-    let mut unread = std::collections::BTreeMap::<u32, NamedRecords>::new();
+    let mut unread = std::collections::BTreeMap::<u32, NamedCount>::new();
     for frame in others {
         let version = unread.entry(frame.design_type.version).or_default();
         version.push(&frame.entity_id.to_string());
@@ -466,9 +466,7 @@ fn decode_sketch_visibilities_with_frames(
         } else {
             format!(
                 "sketches {} list it",
-                names
-                    .iter()
-                    .collect::<crate::loss::named_records::NamedRecords>()
+                names.iter().collect::<cadmpeg_core::text::NamedCount>()
             )
         }
     };
@@ -2029,7 +2027,7 @@ pub(crate) fn decode_sketch_relations(
         let scope = ids::native_scope(&entry.name);
         let bytes = scan.entry_bytes(&entry.name)?;
         let mut framed_offsets = std::collections::HashSet::new();
-        let mut final_ones = NamedRecords::default();
+        let mut final_ones = NamedCount::default();
         if let Some(meta) = metadata_for_bulk_stream(scan, &entry.name)? {
             for frame in scan_design_primary_frames(scan, &entry.name, &meta)? {
                 let design_type = frame.design_type;
@@ -2127,7 +2125,7 @@ fn decode_sketch_relation_or_give_up(
     record: &DesignRecordHeader,
     payload: &[u8],
     (type_guid, version): (&str, u32),
-    (final_ones, given_up): (&mut NamedRecords, &mut Vec<GivenUpFrame>),
+    (final_ones, given_up): (&mut NamedCount, &mut Vec<GivenUpFrame>),
 ) -> Result<(), CodecError> {
     let previous = out.len();
     let result = decode_admitted_sketch_relation(out, stream, record, payload, type_guid, version)
@@ -4171,12 +4169,12 @@ fn decode_sketch_curve_identities_with_frames(
     let groups = collect_sketch_geometry_groups(bytes, meta, stream, frames)?;
     let base_version = sketch_curve_base_version(meta);
     let mut unlisted = Vec::new();
-    let mut unread_members = NamedRecords::default();
-    let mut open_construction = NamedRecords::default();
-    let mut assumed_spline_layout = NamedRecords::default();
-    let mut typed_reference_curves = NamedRecords::default();
-    let mut unread_fixed = NamedRecords::default();
-    let mut other_colour = <[NamedRecords; 2]>::default();
+    let mut unread_members = NamedCount::default();
+    let mut open_construction = NamedCount::default();
+    let mut assumed_spline_layout = NamedCount::default();
+    let mut typed_reference_curves = NamedCount::default();
+    let mut unread_fixed = NamedCount::default();
+    let mut other_colour = <[NamedCount; 2]>::default();
     let mut out = Vec::new();
     for frame in frames {
         let payload = &bytes[frame.start..frame.end];

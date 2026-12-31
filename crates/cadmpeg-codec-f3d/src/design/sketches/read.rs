@@ -15,7 +15,7 @@ use crate::design::dimensions::{DimensionConstraintInputs, TypedFrameConflicts};
 use crate::design::features::Feature;
 use crate::design::sketch_project::SketchProjectInputs;
 use crate::design::sketch_project::{SpatialProfileSearch, SPATIAL_PROFILE_SEARCH_WORK};
-use crate::loss::named_records::NamedRecords;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::dimensions::{
     DesignDimensionAnnotationFrame, DesignDimensionLocusGroup, DesignDimensionLocusPair,
@@ -128,7 +128,7 @@ pub(crate) fn read(
     let (planar, entities) = planar_res?;
     let spatial = spatial_res?;
     losses.extend(spatial.losses);
-    let mut assumed = BTreeMap::<&str, NamedRecords>::new();
+    let mut assumed = BTreeMap::<&str, NamedCount>::new();
     for sketch in planar.iter().filter(|sketch| sketch.origin.is_none()) {
         let record = sketch.native_ref.as_deref();
         assumed
@@ -186,7 +186,7 @@ pub(crate) fn read(
         })
         .filter_map(|constraint| constraint.native_ref.as_deref())
         .collect::<BTreeSet<_>>();
-    let mut unprojected = BTreeMap::<&str, [NamedRecords; 2]>::new();
+    let mut unprojected = BTreeMap::<&str, [NamedCount; 2]>::new();
     for curve in sources
         .curves
         .iter()

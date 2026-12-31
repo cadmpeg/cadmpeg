@@ -3252,7 +3252,7 @@ fn tails_assumed(
         }
         losses.push(F3dLossCode::HistoryStateTailAssumed.note(format!(
             "scope {definition}: no timeline position joins the states {} of {}, which it stores after state {state} of feature {feature}. They are the states of scopes that the timeline does not list, or of items whose scope tail is not read; the current state is taken to hold their change.",
-            later.iter().collect::<crate::loss::named_records::NamedRecords>(),
+            later.iter().collect::<cadmpeg_core::text::NamedCount>(),
             history.blob.stream
         )));
     }
@@ -3491,9 +3491,7 @@ fn stop_note(
     (!features.is_empty()).then(|| {
         code.note(format!(
             "scope {definition}: the states after features {} are {outcome}: {}.",
-            features
-                .iter()
-                .collect::<crate::loss::named_records::NamedRecords>(),
+            features.iter().collect::<cadmpeg_core::text::NamedCount>(),
             stop.reason
         ))
     })
@@ -3773,7 +3771,7 @@ fn inherited_bodies(definition: &ProductDefinitionId, inherited: &BTreeSet<&str>
     out
 }
 
-fn join<'a>(items: impl IntoIterator<Item = &'a str>) -> crate::loss::named_records::NamedRecords {
+fn join<'a>(items: impl IntoIterator<Item = &'a str>) -> cadmpeg_core::text::NamedCount {
     items.into_iter().collect()
 }
 

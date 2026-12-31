@@ -15,7 +15,7 @@ use super::{
     IDENTITY_ROWS,
 };
 use crate::layout::operation_table_header as header;
-use crate::loss::named_records::NamedRecords;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID;
 use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
 
@@ -534,7 +534,7 @@ pub(super) fn carrier_index(body: &[u8]) -> Option<u64> {
 #[derive(Default)]
 pub(crate) struct OperationTables {
     pub(crate) poses: BTreeMap<(String, Vec<u64>), Option<OperationPose>>,
-    pub(crate) native: NamedRecords,
+    pub(crate) native: NamedCount,
 }
 
 /// Visits each operation table of the Design streams of `scan`: its stream, its

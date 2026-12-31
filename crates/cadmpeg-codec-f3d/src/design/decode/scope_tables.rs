@@ -17,8 +17,9 @@ use cadmpeg_core::CodecError;
 use super::sketch::SKETCH_CONTAINER_TYPE_GUID;
 use crate::container::ContainerScan;
 use crate::layout::indexed_design_record_header as header;
-use crate::loss::{named_records::NamedRecords, F3dLossCode};
+use crate::loss::F3dLossCode;
 use crate::metastream::{MetaStream, RegisteredTypes};
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_f3d_native::bytes::{lp_utf16_bounded, take_reference};
 use cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
@@ -261,7 +262,7 @@ fn union<K: Ord, V: PartialEq>(
     tables: Vec<(u64, Option<BTreeMap<K, V>>)>,
     stream: &str,
     label: &str,
-    unread: &mut NamedRecords,
+    unread: &mut NamedCount,
 ) -> BTreeMap<K, V> {
     let mut out = BTreeMap::new();
     let mut failed = false;
@@ -291,7 +292,7 @@ fn segment_tables(
     meta: &MetaStream,
     bytes: &[u8],
     stream: &str,
-    unread: &mut NamedRecords,
+    unread: &mut NamedCount,
 ) -> Result<SegmentTables, CodecError> {
     let mut out = SegmentTables::default();
     let rows = meta
@@ -362,7 +363,7 @@ pub(super) fn segment_linked_scopes(
     meta: &MetaStream,
     bytes: &[u8],
 ) -> Result<BTreeMap<u32, Vec<u32>>, CodecError> {
-    let mut unread = NamedRecords::default();
+    let mut unread = NamedCount::default();
     Ok(segment_tables(meta, bytes, "", &mut unread)?.linked)
 }
 
@@ -373,7 +374,7 @@ pub(crate) fn attach(
     losses: &mut Vec<LossNote>,
 ) -> Result<HashMap<String, PersistentIdentities>, CodecError> {
     let mut streams = HashMap::<String, SegmentTables>::new();
-    let mut unread = NamedRecords::default();
+    let mut unread = NamedCount::default();
     for entry in scan
         .entries
         .iter()

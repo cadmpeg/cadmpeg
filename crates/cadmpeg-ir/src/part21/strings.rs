@@ -2,9 +2,10 @@
 //! ISO 10303-21 string escape decoding and canonical encoding.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::text::{hex_array, hex_number};
+
 /// How an octet above the ASCII range that stands in a string without an escape
 /// reads. The edition of the exchange text fixes it.
-use cadmpeg_core::text::{hex_array, hex_number};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DirectText {
     /// One ISO 8859-1 character for each octet, as salvage: the first two

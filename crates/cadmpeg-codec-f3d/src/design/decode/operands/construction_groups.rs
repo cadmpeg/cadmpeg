@@ -22,11 +22,11 @@ use crate::layout::{
     construction_operand_extended_path_prefix as extended_path,
     indexed_design_record_header as indexed_header, split_body_compact_group_prefix as split_group,
 };
-use crate::loss::named_records::NamedRecords;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{index_from_u32, View};
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::bytes::{lp_ascii_filtered_view, take_reference};
@@ -1113,9 +1113,9 @@ pub(crate) fn decode_construction_operand_identities(
     scan: &ContainerScan,
     groups: &[DesignConstructionOperandGroup],
     headers: &OperandHeaderIndex,
-) -> Result<(Vec<DesignConstructionOperandIdentity>, NamedRecords), CodecError> {
+) -> Result<(Vec<DesignConstructionOperandIdentity>, NamedCount), CodecError> {
     let mut registries = HashMap::new();
-    let mut untyped = NamedRecords::default();
+    let mut untyped = NamedCount::default();
     let mut out = Vec::new();
     for group in groups {
         let Some(stream) = native_stream(&group.id) else {
@@ -1163,7 +1163,7 @@ pub(crate) fn decode_construction_operand_identities(
 }
 
 pub(crate) fn untyped_tracking_path_loss(
-    groups: &NamedRecords,
+    groups: &NamedCount,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
     crate::loss::F3dLossCode::ConstructionTrackingPathUntyped.note_records_if_any(
         groups,

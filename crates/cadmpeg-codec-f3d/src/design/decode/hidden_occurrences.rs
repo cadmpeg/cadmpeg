@@ -9,8 +9,8 @@ use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::CodecError;
 
 use crate::container::ContainerScan;
-use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_f3d_native::records::entity_header::SegmentType;
 use cadmpeg_f3d_native::records::feature::assembly_features::{
     DesignComponentOccurrence, OCCURRENCE_PLACEMENT_TYPE_GUID,
@@ -240,14 +240,14 @@ pub(crate) fn carrier_records<'a>(
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct HiddenBinding {
     /// Records that name no occurrence of the model.
-    native: NamedRecords,
+    native: NamedCount,
     /// Records whose hidden occurrence is not the last one of the path.
-    order_assumed: NamedRecords,
+    order_assumed: NamedCount,
 }
 
 impl HiddenBinding {
     pub(crate) fn losses(&self) -> Vec<LossNote> {
-        let note = |records: &NamedRecords, code: F3dLossCode, message: &str| {
+        let note = |records: &NamedCount, code: F3dLossCode, message: &str| {
             code.note_records_if_any(records, message)
         };
         [

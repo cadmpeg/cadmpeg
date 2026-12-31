@@ -487,7 +487,7 @@ fn component_naming_space_binds_component_entity_to_context_uuid() {
             .expect("definition selects the local namespace");
         assert_eq!(
             decoded.reference_contexts,
-            crate::loss::named_records::NamedRecords::from_iter([
+            cadmpeg_core::text::NamedCount::from_iter([
                 "component 17 of FusionAssetName[Active]/Design1/BulkStream.dat"
             ])
         );

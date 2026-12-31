@@ -17,8 +17,8 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
 use crate::design::components::ComponentInserts;
-use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::feature::{
@@ -1126,22 +1126,22 @@ pub(crate) fn project_assembly_joints_with_paths(
         }),
     );
     let mut joints = BTreeMap::<String, ScopeJoint>::new();
-    let mut unprojected = NamedRecords::default();
-    let mut partial_alignments = NamedRecords::default();
+    let mut unprojected = NamedCount::default();
+    let mut partial_alignments = NamedCount::default();
     let mut undecoded_motions = std::collections::BTreeSet::new();
-    let mut undecoded_motion_joints = NamedRecords::default();
-    let mut unread_motion_joints = NamedRecords::default();
-    let mut paired_joints = NamedRecords::default();
-    let mut root_contexts = NamedRecords::default();
-    let mut unprojected_members = NamedRecords::default();
-    let mut resting_joints = NamedRecords::default();
-    let mut malformed_rest_joints = NamedRecords::default();
-    let mut native_angular_limits = NamedRecords::default();
-    let mut assumed_active = NamedRecords::default();
-    let mut native_states = NamedRecords::default();
-    let mut assumed_connector_operands = NamedRecords::default();
-    let mut assumed_additional_owner_motion = NamedRecords::default();
-    let mut assumed_path_words = NamedRecords::default();
+    let mut undecoded_motion_joints = NamedCount::default();
+    let mut unread_motion_joints = NamedCount::default();
+    let mut paired_joints = NamedCount::default();
+    let mut root_contexts = NamedCount::default();
+    let mut unprojected_members = NamedCount::default();
+    let mut resting_joints = NamedCount::default();
+    let mut malformed_rest_joints = NamedCount::default();
+    let mut native_angular_limits = NamedCount::default();
+    let mut assumed_active = NamedCount::default();
+    let mut native_states = NamedCount::default();
+    let mut assumed_connector_operands = NamedCount::default();
+    let mut assumed_additional_owner_motion = NamedCount::default();
+    let mut assumed_path_words = NamedCount::default();
     for scope in scopes {
         let Some(stream) = native_stream(&scope.id) else {
             continue;

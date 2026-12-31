@@ -24,7 +24,6 @@ use super::archive::ClassifiedMember;
 use super::{F3zDecodedMember, F3zSession};
 use crate::container::ContainerScan;
 use crate::decode::joint_descent::{rebind_joint_descent, JointRebind};
-use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
 use crate::tree::{pose_below, InstanceTree, OwnerRecords};
 use crate::xref::operation_pose::agree;
@@ -32,6 +31,7 @@ use crate::xref::{self, XrefTable};
 use crate::xref_compose::own_path::{
     carrier_name, own_pose, path_pose, OwnPlaced, OwnPoseRecords, PathPose,
 };
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_f3d_native::records::feature::scope_joint::{OperandContainer, ScopeJoint};
 use cadmpeg_f3d_native::records::xref::XrefReference;
 
@@ -987,8 +987,8 @@ pub(super) fn charge_placement_bound_joints(
         losses.push(F3dLossCode::AssemblyMemberJointPlacementBound.note(format!(
             "assembly joint {} names an operand of the root of member {definition} through placement {}; placement(s) {} of that member have no corresponding joint",
             joint.id,
-            bound.into_iter().collect::<crate::loss::named_records::NamedRecords>(),
-            missed.iter().collect::<crate::loss::named_records::NamedRecords>()
+            bound.into_iter().collect::<cadmpeg_core::text::NamedCount>(),
+            missed.iter().collect::<cadmpeg_core::text::NamedCount>()
         )));
     }
     losses
@@ -1469,7 +1469,7 @@ fn place_contained_poses_in_members_cached(
             .filter(|&position| in_scope(position))
             .collect::<Vec<_>>()
     };
-    let mut superseded = NamedRecords::default();
+    let mut superseded = NamedCount::default();
     let references = table
         .references
         .iter()
@@ -1499,11 +1499,11 @@ fn place_contained_poses_in_members_cached(
         })
         .collect::<Vec<_>>();
     let mut placed = Vec::new();
-    let mut disagreeing = NamedRecords::default();
-    let mut contained_placed = NamedRecords::default();
+    let mut disagreeing = NamedCount::default();
+    let mut contained_placed = NamedCount::default();
     let mut bound = BTreeSet::new();
     let mut bound_nested = BTreeSet::new();
-    let mut assumed_present = NamedRecords::default();
+    let mut assumed_present = NamedCount::default();
     let mut bound_owned = BTreeSet::new();
     let mut own_counts = OwnPoseRecords::default();
     let mut own_placed = Vec::new();
@@ -1840,7 +1840,7 @@ fn place_contained_poses_in_members_cached(
         .filter(|(id, ordinal, _)| !bound.contains(&(*id, *ordinal)))
         .map(|(id, _, pose)| carrier_name(id, pose.carrier_record_index))
         .collect::<Vec<_>>();
-    let mut superseded_paths = NamedRecords::default();
+    let mut superseded_paths = NamedCount::default();
     for reference in references
         .iter()
         .map(std::ops::Deref::deref)
@@ -1854,7 +1854,7 @@ fn place_contained_poses_in_members_cached(
             }
         }
     }
-    let unbound = unbound.iter().map(String::as_str).collect::<NamedRecords>();
+    let unbound = unbound.iter().map(String::as_str).collect::<NamedCount>();
     for reference in references
         .iter()
         .map(std::ops::Deref::deref)
@@ -1874,7 +1874,7 @@ fn place_contained_poses_in_members_cached(
     let mut left_identity = 0usize;
     let mut posed = Vec::with_capacity(placed.len());
     let mut implied = Vec::new();
-    let mut moved_inside = NamedRecords::default();
+    let mut moved_inside = NamedCount::default();
     let stated = placed
         .iter()
         .map(|(position, _)| (*position, boundary_index))

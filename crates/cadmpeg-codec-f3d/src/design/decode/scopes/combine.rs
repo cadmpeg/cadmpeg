@@ -795,7 +795,7 @@ impl UnconfirmedConsumption {
             records
                 .iter()
                 .map(ToString::to_string)
-                .collect::<crate::loss::named_records::NamedRecords>()
+                .collect::<cadmpeg_core::text::NamedCount>()
         };
         match (&self.tools[..], &self.companion_selections[..]) {
             ([], []) => None,

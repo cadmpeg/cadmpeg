@@ -2731,7 +2731,7 @@ where
     }
     if !unresolved_textures.is_empty() {
         let known = || unresolved_textures.iter().map(String::as_str);
-        let mut names = crate::loss::named_records::NamedRecords::default();
+        let mut names = cadmpeg_core::text::NamedCount::default();
         for path in known() {
             names.push(&crate::xref::message_name(path, known()));
         }

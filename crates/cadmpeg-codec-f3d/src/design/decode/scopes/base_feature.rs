@@ -1045,7 +1045,7 @@ pub(super) fn timeline_owned_base_feature(
             owners
                 .iter()
                 .map(|owner| owner.record.to_string())
-                .collect::<crate::loss::named_records::NamedRecords>(),
+                .collect::<cadmpeg_core::text::NamedCount>(),
             owner.record
         )));
         if let DesignBaseFeatureConstruction::TimelineOwnedBodies {

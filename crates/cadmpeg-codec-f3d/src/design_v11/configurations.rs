@@ -147,7 +147,7 @@ pub(crate) fn linked_features_unstated(
         F3dLossCode::ConfigurationOverrideUnstated.note(format!(
             "{} linked feature(s) take the suppression of a timeline item that a configuration cell toggles, and their rows state it only for the item: {}",
             unstated.len(),
-            unstated.iter().collect::<crate::loss::named_records::NamedRecords>()
+            unstated.iter().collect::<cadmpeg_core::text::NamedCount>()
         ))
     })
 }
@@ -208,37 +208,37 @@ pub(crate) fn project(
             F3dLossCode::ConfigurationReferencedDesignUnscoped,
             unscoped.len(),
             "configuration row(s) of documents with no design scope of their own are not stated in the design",
-            unscoped.iter().collect::<crate::loss::named_records::NamedRecords>(),
+            unscoped.iter().collect::<cadmpeg_core::text::NamedCount>(),
         ),
         (
             F3dLossCode::ConfigurationScopeWithoutActiveRow,
             inactive.len(),
             "configuration row(s) of scopes whose active row does not resolve are not stated in the design",
-            inactive.iter().collect::<crate::loss::named_records::NamedRecords>(),
+            inactive.iter().collect::<cadmpeg_core::text::NamedCount>(),
         ),
         (
             F3dLossCode::ConfigurationOverrideUnstated,
             omitted.unstated.len(),
             "configuration cell(s) set a parameter or feature the design does not state, so their rows omit them",
-            omitted.unstated.iter().collect::<crate::loss::named_records::NamedRecords>(),
+            omitted.unstated.iter().collect::<cadmpeg_core::text::NamedCount>(),
         ),
         (
             F3dLossCode::ConfigurationOverrideValueUnprojected,
             omitted.uncached.len(),
             "configuration cell(s) cache a value the design does not state, so their overrides state only the expression",
-            omitted.uncached.iter().collect::<crate::loss::named_records::NamedRecords>(),
+            omitted.uncached.iter().collect::<cadmpeg_core::text::NamedCount>(),
         ),
         (
             F3dLossCode::ConfigurationPropertyUnprojected,
             omitted.properties.len(),
             "configuration propert(ies) the design does not state, so their rows omit them",
-            omitted.properties.iter().collect::<crate::loss::named_records::NamedRecords>(),
+            omitted.properties.iter().collect::<cadmpeg_core::text::NamedCount>(),
         ),
         (
             F3dLossCode::ConfigurationPartNumberNameAssumed,
             omitted.named.len(),
             "configuration row(s) have an empty part-number cell, which is read as the row name",
-            omitted.named.iter().collect::<crate::loss::named_records::NamedRecords>(),
+            omitted.named.iter().collect::<cadmpeg_core::text::NamedCount>(),
         ),
     ] {
         if count != 0 {

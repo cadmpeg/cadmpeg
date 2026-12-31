@@ -127,7 +127,7 @@ fn decide_beside_unread(
         .collect();
     let tables = OperationTables {
         poses,
-        native: crate::loss::named_records::NamedRecords::default(),
+        native: cadmpeg_core::text::NamedCount::default(),
     };
     let mut losses = Vec::new();
     let token = cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec);

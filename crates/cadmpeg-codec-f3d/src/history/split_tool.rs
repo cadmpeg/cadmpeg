@@ -10,9 +10,9 @@ use super::fallback_face::Withdrawals;
 use super::selection::{
     coincident_mirror_plane_in_topology, mirror_planes_coincident, HistoricalMirrorPlane,
 };
-use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex;
 use cadmpeg_f3d_native::history_records::face_points::{FaceBoundaries, VertexPositions};
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
@@ -139,7 +139,7 @@ fn tool_faces(
 
 fn tool_faces_loss(operand: &str, faces: &[i64]) -> LossNote {
     let slots = faces.iter().map(i64::to_string).collect::<Vec<_>>();
-    let slots = slots.iter().map(String::as_str).collect::<NamedRecords>();
+    let slots = slots.iter().map(String::as_str).collect::<NamedCount>();
     F3dLossCode::FeatureFaceRecipeOwnNameAssumed.note(format!(
         "Face operand {operand} selects {} preceding face(s) as the tool of its Split, those that repeat every name of the first prefix operand of its recipe and lie in the plane in which the step cuts a body (DR-878): {slots}.",
         slots.count()

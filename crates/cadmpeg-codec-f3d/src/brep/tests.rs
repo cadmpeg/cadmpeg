@@ -451,9 +451,9 @@ fn body_key_retention_preserves_derived_links_for_reachable_targets() {
                 unix_microseconds: cadmpeg_ir::scalar::FiniteReal::new(3.0).unwrap(),
             },
         ],
-        sketch_region_bodies_omitted: crate::loss::named_records::NamedRecords::default(),
+        sketch_region_bodies_omitted: cadmpeg_core::text::NamedCount::default(),
         ordinal_blobs: std::collections::BTreeSet::new(),
-        contested_selectors: crate::loss::named_records::NamedRecords::default(),
+        contested_selectors: cadmpeg_core::text::NamedCount::default(),
         framing_losses: Vec::new(),
     };
 

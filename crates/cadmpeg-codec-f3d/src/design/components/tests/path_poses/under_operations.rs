@@ -300,7 +300,7 @@ fn project_with_tables(
         token,
         OperationTables {
             poses,
-            native: crate::loss::named_records::NamedRecords::default(),
+            native: cadmpeg_core::text::NamedCount::default(),
         },
         components,
         &ir,

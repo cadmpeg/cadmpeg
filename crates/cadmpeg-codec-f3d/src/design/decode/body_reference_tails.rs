@@ -12,8 +12,8 @@ use crate::layout::body_reference_persistent_pair as persistent_pair;
 use crate::layout::body_reference_tail_prefix as fixed_prefix;
 use crate::layout::recipe_selection_v2_prefix as recipe_v2;
 use crate::layout::recipe_selection_v3_prefix as recipe_v3;
-use crate::loss::named_records::NamedRecords;
 use crate::metastream::{primary_record_frames, PrimaryRecordFrame};
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_f3d_native::bytes::{
     is_guid_relaxed, lp_ascii_filtered_view, lp_utf16_bounded, take_reference,
 };
@@ -33,7 +33,7 @@ const BASE_GUID: &str = "6144EA59-3ACA-4172-9F14-A6531E94D69B";
 pub(crate) struct DecodedTails {
     pub(crate) records: Vec<DesignBodyReferenceTail>,
     /// The records without an admitted frame.
-    pub(crate) unparsed: NamedRecords,
+    pub(crate) unparsed: NamedCount,
     pub(crate) nodes: Vec<TailBodyNodes>,
     pub(crate) given_up: Vec<crate::design::decode::record::GivenUpFrame>,
 }
@@ -300,7 +300,7 @@ pub(crate) fn decode(
 ) -> Result<DecodedTails, CodecError> {
     let mut result = DecodedTails {
         records: Vec::new(),
-        unparsed: NamedRecords::default(),
+        unparsed: NamedCount::default(),
         nodes: Vec::new(),
         given_up: Vec::new(),
     };

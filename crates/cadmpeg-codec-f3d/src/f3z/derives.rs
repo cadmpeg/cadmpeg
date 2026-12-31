@@ -23,9 +23,9 @@ use crate::design::decode::external_derive::{
     decode_external_derives, DesignExternalDerive, EXTERNAL_DERIVE_TYPE,
 };
 use crate::design_v11::derived_context::{derived_origin, source_selection, LinkSource};
-use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
 use crate::xref::message_name;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_f3d_native::records::feature::derived_base::is_derived_base_kind;
 
 pub(super) mod single;
@@ -42,7 +42,7 @@ pub(super) struct Followed {
     documents: BTreeMap<String, Vec<(DesignExternalDerive, String)>>,
     identities: BTreeMap<String, ExternalDocument>,
     merged: BTreeMap<String, (ProductDefinitionId, String)>,
-    pub(super) unread: NamedRecords,
+    pub(super) unread: NamedCount,
 }
 
 impl Followed {
@@ -82,7 +82,7 @@ fn read_document(
     ctx: &DecodeContext<'_>,
     session: &F3zSession<'_>,
     path: &str,
-    unread: &mut NamedRecords,
+    unread: &mut NamedCount,
 ) -> Result<Option<Document>, CodecError> {
     let read = session
         .archive
@@ -144,7 +144,7 @@ fn locate(
     cache: &mut BTreeMap<String, Option<Document>>,
     candidates: &[String],
     guid: &str,
-    unread: &mut NamedRecords,
+    unread: &mut NamedCount,
 ) -> Result<Option<String>, CodecError> {
     let mut matching = Vec::new();
     for path in candidates {

@@ -25,10 +25,12 @@ struct ClassOffsetLayout {
 }
 
 pub(crate) const fn type_id(hex: &str) -> [u8; 16] {
-    let Some(bytes) = hex_array(hex.as_bytes()) else {
-        panic!("a type ID is 32 hexadecimal digits");
-    };
-    bytes
+    let bytes = hex_array(hex.as_bytes());
+    assert!(bytes.is_some(), "a type ID is 32 hexadecimal digits");
+    match bytes {
+        Some(bytes) => bytes,
+        None => [0; 16],
+    }
 }
 
 const BOTH: &[u8] = &[10, 12, 13];

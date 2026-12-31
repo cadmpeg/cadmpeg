@@ -590,7 +590,7 @@ pub(crate) fn unite(
                         others
                             .iter()
                             .map(|other| shown(other))
-                            .collect::<crate::loss::named_records::NamedRecords>()
+                            .collect::<cadmpeg_core::text::NamedCount>()
                     ),
                 };
                 format!(

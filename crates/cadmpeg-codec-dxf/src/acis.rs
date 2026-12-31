@@ -3,9 +3,10 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::text::{hex_byte, hex_number};
+
 /// Error returned when a hex-encoded binary chunk is malformed or overflows
 /// the caller's byte cap.
-use cadmpeg_core::text::{hex_byte, hex_number};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HexError {
     OddLength,

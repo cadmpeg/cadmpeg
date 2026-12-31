@@ -269,8 +269,7 @@ impl<'a> Destination<'a> {
         ids.dedup();
         F3dLossCode::WriterConfigurationReadBackUnread.note(format!(
             "the F3D write cannot read the written configuration records ({error}): {}",
-            ids.iter()
-                .collect::<crate::loss::named_records::NamedRecords>()
+            ids.iter().collect::<cadmpeg_core::text::NamedCount>()
         ))
     }
 

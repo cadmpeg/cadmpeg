@@ -192,7 +192,7 @@ fn skipped_loss(records: &[SkippedMotion], code: F3dLossCode, what: &str) -> Opt
         return None;
     }
     let named = records.iter().fold(
-        crate::loss::named_records::NamedRecords::default(),
+        cadmpeg_core::text::NamedCount::default(),
         |mut acc, record| {
             acc.push(&format!("{}#{}", record.stream, record.record_index));
             acc
@@ -260,11 +260,11 @@ pub(crate) fn assumed_motion_loss(
         }
     }
     (!unmoved.is_empty()).then(|| {
-        let mut named_scopes = crate::loss::named_records::NamedRecords::default();
+        let mut named_scopes = cadmpeg_core::text::NamedCount::default();
         for scope in &unmoved {
             named_scopes.push(scope);
         }
-        let mut named_records = crate::loss::named_records::NamedRecords::default();
+        let mut named_records = cadmpeg_core::text::NamedCount::default();
         for record in &records {
             named_records.push(record);
         }

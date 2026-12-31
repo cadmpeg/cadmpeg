@@ -228,7 +228,7 @@ fn unnamed(suffixes: &BTreeSet<u64>) -> Option<String> {
             let several = several
                 .iter()
                 .map(ToString::to_string)
-                .collect::<crate::loss::named_records::NamedRecords>();
+                .collect::<cadmpeg_core::text::NamedCount>();
             Some(format!(
                 "the body entity suffixes {several}, and no record states which body each of them selects"
             ))

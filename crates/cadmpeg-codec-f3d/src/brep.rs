@@ -51,14 +51,14 @@ pub(crate) struct Brep {
     pub(crate) creation_timestamps: Vec<CreationTimestamp>,
     /// Sketch-region bodies removed from keyless blobs.
     #[serde(skip)]
-    pub(crate) sketch_region_bodies_omitted: crate::loss::named_records::NamedRecords,
+    pub(crate) sketch_region_bodies_omitted: cadmpeg_core::text::NamedCount,
     /// Basenames of the blobs whose Design body maps name their bodies by
     /// ordinal.
     #[serde(skip)]
     pub(crate) ordinal_blobs: BTreeSet<String>,
     /// Body-map selectors that name two bodies of their blob.
     #[serde(skip)]
-    pub(crate) contested_selectors: crate::loss::named_records::NamedRecords,
+    pub(crate) contested_selectors: cadmpeg_core::text::NamedCount,
     /// Framing diagnostics or unread-tail losses reported while reading the
     /// underlying ASM/ACIS stream.
     #[serde(skip)]
@@ -95,9 +95,9 @@ impl Brep {
             persistent_subentity_tags,
             replaced_subentity_tags: Vec::new(),
             creation_timestamps,
-            sketch_region_bodies_omitted: crate::loss::named_records::NamedRecords::default(),
+            sketch_region_bodies_omitted: cadmpeg_core::text::NamedCount::default(),
             ordinal_blobs: BTreeSet::new(),
-            contested_selectors: crate::loss::named_records::NamedRecords::default(),
+            contested_selectors: cadmpeg_core::text::NamedCount::default(),
             framing_losses: omitted.losses(),
         })
     }

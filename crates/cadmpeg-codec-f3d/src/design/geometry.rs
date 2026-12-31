@@ -8,11 +8,11 @@ use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_usize};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 
 use crate::design::trimmed_regions::TrimmedRegions;
-use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
 use cadmpeg_core::decode::AtomicWorkPool;
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::matching;
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_ir::design::regions::chains::{bounds_area, chains, Chain};
@@ -93,7 +93,7 @@ pub(crate) struct ProfileGeometryWork {
     pub(crate) isolated_limit: usize,
     join_envelope_limit: Cell<Option<usize>>,
     join_envelope_capped: Cell<bool>,
-    join_envelope_features: RefCell<NamedRecords>,
+    join_envelope_features: RefCell<NamedCount>,
     arrangement: WorkBudget,
     member_faces: std::cell::RefCell<Option<MemberFaceCache>>,
     crossing_run_matches: WorkBudget,
@@ -101,7 +101,7 @@ pub(crate) struct ProfileGeometryWork {
     notes: Cell<ProfileNotes>,
     /// The closed selections that hold each note.
     counts: Cell<[usize; ProfileNotes::COUNT]>,
-    counted_features: RefCell<[NamedRecords; ProfileNotes::COUNT]>,
+    counted_features: RefCell<[NamedCount; ProfileNotes::COUNT]>,
     sampled_regions: RefCell<FastMap<u64, Vec<RegionSampleEntry>>>,
     arrangement_reuse: RefCell<Option<ArrangementReuse>>,
     shared_arrangements: RefCell<Option<Arc<SharedArrangements>>>,
@@ -243,9 +243,9 @@ pub(super) struct ProfileForks {
 
 pub(super) struct SelectionWork {
     join_envelope_limit: Option<usize>,
-    join_envelope_features: NamedRecords,
+    join_envelope_features: NamedCount,
     counts: [usize; ProfileNotes::COUNT],
-    counted_features: [NamedRecords; ProfileNotes::COUNT],
+    counted_features: [NamedCount; ProfileNotes::COUNT],
     arrangement: usize,
     crossing: usize,
     paid_builds: Vec<((ArrangementMode, ArrangementKey), usize)>,
@@ -1080,7 +1080,7 @@ impl ProfileGeometryWork {
 
     pub(crate) fn losses(&self) -> Vec<LossNote> {
         use counted_incidence::named_pieces::MAX_CHANGED_RING_CHOICES;
-        let named = |features: &NamedRecords| {
+        let named = |features: &NamedCount| {
             if features.is_empty() {
                 String::new()
             } else {

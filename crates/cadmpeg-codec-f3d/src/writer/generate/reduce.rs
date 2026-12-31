@@ -66,8 +66,8 @@ use cadmpeg_lower::subset_lowering::{lower_subset_curves, SubsetLowering};
 use serde_json::Value;
 
 use crate::design_v11::configurations::rebase::rebased_features;
-use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
+use cadmpeg_core::text::NamedCount;
 
 use super::design::{Culprit, RecordFailure};
 use super::native_geometry::{
@@ -302,7 +302,7 @@ impl Failure {
             error: CodecError::InvalidInput(format!(
                 "F3D native records {}: {}",
                 unwritable.reason,
-                unwritable.records.iter().collect::<NamedRecords>()
+                unwritable.records.iter().collect::<NamedCount>()
             )),
             culprit: None,
             native: Some(Box::new(unwritable)),
@@ -450,7 +450,7 @@ impl<'a> Reduction<'a> {
             self.losses.push(F3dLossCode::WriterFaceOmitted.note(format!(
                 "body {body} is written as a {kind} body without {} face(s) whose carriers F3D has no form for: {}",
                 faces.len(),
-                faces.iter().collect::<NamedRecords>()
+                faces.iter().collect::<NamedCount>()
             )));
         }
         let written = self
@@ -937,7 +937,7 @@ impl<'a> Reduction<'a> {
                 format!(
                     "{} edge(s) are written with a vertex off their curve, ranged between the vertices' feet: {}",
                     invalid.len(),
-                    invalid.iter().collect::<NamedRecords>()
+                    invalid.iter().collect::<NamedCount>()
                 ),
             ));
         }
@@ -1259,7 +1259,7 @@ impl<'a> Reduction<'a> {
             self.losses.push(F3dLossCode::WriterEdgeCurvesFitted.note(format!(
                 "{} edge curve(s) state only a construction that F3D has no form for, and are written as curves fitted to it within the model tolerance: {}",
                 fitted.len(),
-                fitted.iter().collect::<NamedRecords>()
+                fitted.iter().collect::<NamedCount>()
             )));
         }
         Ok(())
@@ -1542,7 +1542,7 @@ impl<'a> Reduction<'a> {
             self.losses.push(F3dLossCode::WriterPcurveOmitted.note(format!(
                 "{} pcurve(s) were omitted with their coedge uses, and Fusion recomputes them ({reason}): {}",
                 ids.len(),
-                ids.into_iter().collect::<NamedRecords>()
+                ids.into_iter().collect::<NamedCount>()
             )));
         }
         Ok(())
@@ -2139,7 +2139,7 @@ impl<'a> Reduction<'a> {
             self.losses.push(F3dLossCode::WriterGeometryOmitted.note(format!(
                 "{} topology and geometry record(s) of omitted bodies, or used by no written body, were not written ({reason}): {}",
                 unreachable.len(),
-                unreachable.iter().collect::<NamedRecords>()
+                unreachable.iter().collect::<NamedCount>()
             )));
         }
         let named = unreachable.union(omitted).cloned().collect::<BTreeSet<_>>();
@@ -2631,7 +2631,7 @@ pub(super) fn geometry_records_by_arena(geometry: &Topology) -> Vec<String> {
                         .$field
                         .iter()
                         .map(|row| row.id.as_str())
-                        .collect::<NamedRecords>()
+                        .collect::<NamedCount>()
                 ));
             }
         )*};
@@ -2659,7 +2659,7 @@ pub(super) fn geometry_records_outside(geometry: &Topology, kept: &Topology) -> 
                     "{} {}: {}",
                     outside.len(),
                     stringify!($field),
-                    outside.iter().collect::<NamedRecords>()
+                    outside.iter().collect::<NamedCount>()
                 ));
             }
         )*};
@@ -2690,7 +2690,7 @@ fn unranged_open_edges(geometry: &Topology) -> Option<LossNote> {
         format!(
             "{} open edge(s) are written with the parameter range [0, 1]: the writer finds no range on the curve from the start vertex to the end vertex: {}",
             edges.len(),
-            edges.iter().collect::<NamedRecords>()
+            edges.iter().collect::<NamedCount>()
         ),
     ))
 }
