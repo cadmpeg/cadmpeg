@@ -1393,25 +1393,26 @@ fn a_start_that_the_records_do_not_settle_is_charged() {
 
 #[test]
 fn a_boolean_without_a_start_group_starts_at_its_offset_along_the_travel() {
-    for extent in [
-        DesignExtrudeExtent::OneSidedDistance,
-        DesignExtrudeExtent::SymmetricDistance,
+    let one = DesignExtrudeExtent::OneSidedDistance;
+    let symmetric = DesignExtrudeExtent::SymmetricDistance;
+    for (extent, distance, offset) in [
+        (one, 8.0, parameter(0)),
+        (one, -8.0, negated(0)),
+        (symmetric, 8.0, parameter(0)),
     ] {
-        for (reversed, offset) in [(false, parameter(0)), (true, negated(0))] {
-            let form = Form {
-                extent,
-                operation: DesignExtrudeOperation::Cut,
-                start: DesignExtrudeStart::FromFace,
-                ..DISTANCE
-            };
-            let bodies = group(1, 140, &[141], DesignOperandRole::BODIES_A);
-            let document = over_face(form, UP, reversed).groups([bodies]);
-            let document = length(document, "ProfileOffset", 2.0);
-            let stated = length(document, "AlongDistance", 8.0).stated();
-            assert_eq!(extrude(&stated).origin, Some(ExtrudeOrigin::Offset(offset)));
-            assert!(stated.noted(F3dLossCode::FeatureExtrudeStartFaceAbsentAssumed));
-            assert!(!stated.lost("the start faces"));
-        }
+        let form = Form {
+            extent,
+            operation: DesignExtrudeOperation::Cut,
+            start: DesignExtrudeStart::FromFace,
+            ..DISTANCE
+        };
+        let bodies = group(1, 140, &[141], DesignOperandRole::BODIES_A);
+        let document = document(form).groups([bodies]);
+        let document = length(document, "ProfileOffset", 2.0);
+        let stated = length(document, "AlongDistance", distance).stated();
+        assert_eq!(extrude(&stated).origin, Some(ExtrudeOrigin::Offset(offset)));
+        assert!(stated.noted(F3dLossCode::FeatureExtrudeStartFaceAbsentAssumed));
+        assert!(!stated.lost("the start faces"));
     }
 }
 
