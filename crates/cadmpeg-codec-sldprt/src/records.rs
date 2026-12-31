@@ -2084,8 +2084,11 @@ pub(crate) fn principal_plane_with_siblings(
         })
     };
     if !complete_triplet(PrincipalPlane::ORDINALS) {
-        let next = PrincipalPlane::ORDINALS.map(|ordinal| ordinal.saturating_add(1));
-        return (!complete_triplet(next))
+        const SHIFTED: [u32; 3] = {
+            let [front, top, right] = PrincipalPlane::ORDINALS;
+            [front + 1, top + 1, right + 1]
+        };
+        return (!complete_triplet(SHIFTED))
             .then(|| principal_plane(feature))
             .flatten();
     }
