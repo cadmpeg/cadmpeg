@@ -2,6 +2,7 @@
 
 use super::*;
 use cadmpeg_ir::design::construction::InputReference;
+use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::products::Storage;
 use cadmpeg_ir::ExternalDocument;
