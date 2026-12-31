@@ -391,8 +391,9 @@ pub(super) fn project(
         derived: BTreeMap::new(),
         unread: BTreeMap::new(),
         disagrees: BTreeMap::new(),
-        assumed_dimensions: 0,
         assumed_fixed_points: 0,
+        assumed_states: 0,
+        assumed_points: 0,
         projections_with_other_ends: BTreeSet::new(),
         assumed_proxy_tags: 0,
         assumed_projected_operands: 0,
@@ -463,9 +464,10 @@ pub(super) fn project(
 }
 
 pub(super) struct ProjectedRelations {
-    pub(super) assumed_dimensions: usize,
     /// Fix relations whose point number is read by an assumption (§5.5).
     pub(super) assumed_fixed_points: usize,
+    pub(super) assumed_states: usize,
+    pub(super) assumed_points: usize,
     /// Sketch curves without a derivation that lie on a projected curve with
     /// other ends.
     pub(super) projections_with_other_ends: BTreeSet<SketchEntityId>,

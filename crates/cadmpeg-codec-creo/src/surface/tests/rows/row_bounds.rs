@@ -21,7 +21,7 @@ fn rows_follow_the_block_close_of_a_cylinder_prototype() {
 
         let ids: Vec<_> = rows(&payload).iter().map(|row| row.id).collect();
         assert_eq!(ids, [9, 11, 13]);
-        let mut refusals = crate::lane_refusal::LaneRefusals::default();
+        let mut refusals = Vec::new();
         let prototypes = super::super::with_decode_ctx(&payload, |ctx| {
             crate::surface::named_prototype_records(ctx, &payload, &mut refusals)
         });
