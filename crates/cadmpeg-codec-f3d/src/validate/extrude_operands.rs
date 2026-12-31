@@ -382,6 +382,11 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
                 }
                 _ => Some(0),
             };
+            let target_faces = if scope.extrude_first_target_absent() {
+                1_usize
+            } else {
+                2_usize
+            };
             let expected_face_group_count =
                 target_face_group_count.and_then(|target_face_group_count| {
                     usize::from(
@@ -394,7 +399,7 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
                         extrude_extent,
                         records::feature::extrude::DesignExtrudeExtent::TwoSidedToFaces
                     ) {
-                        2_usize
+                        target_faces
                     } else {
                         0_usize
                     })?
@@ -447,6 +452,17 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
                     records::topology::extrude_selection::DesignExtrudeFaceRole::Start,
                     records::topology::extrude_selection::DesignExtrudeFaceRole::Termination,
                 ]),
+                (start, records::feature::extrude::DesignExtrudeExtent::TwoSidedToFaces) => {
+                    let mut roles = Vec::new();
+                    if start == records::feature::extrude::DesignExtrudeStart::FromFace {
+                        roles.push(records::topology::extrude_selection::DesignExtrudeFaceRole::Start);
+                    }
+                    roles.extend(std::iter::repeat_n(
+                        records::topology::extrude_selection::DesignExtrudeFaceRole::Termination,
+                        target_faces,
+                    ));
+                    Some(roles)
+                }
                 (records::feature::extrude::DesignExtrudeStart::FromFace, _) => {
                     Some(vec![records::topology::extrude_selection::DesignExtrudeFaceRole::Start])
                 }
@@ -455,10 +471,6 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
                 {
                     Some(vec![records::topology::extrude_selection::DesignExtrudeFaceRole::Termination])
                 }
-                (_, records::feature::extrude::DesignExtrudeExtent::TwoSidedToFaces) => Some(vec![
-                    records::topology::extrude_selection::DesignExtrudeFaceRole::Termination,
-                    records::topology::extrude_selection::DesignExtrudeFaceRole::Termination,
-                ]),
                 (_, records::feature::extrude::DesignExtrudeExtent::TwoSidedDistanceToFace
                     | records::feature::extrude::DesignExtrudeExtent::TwoSidedDistanceToFaceControlOne) => {
                     Some(vec![records::topology::extrude_selection::DesignExtrudeFaceRole::Termination])

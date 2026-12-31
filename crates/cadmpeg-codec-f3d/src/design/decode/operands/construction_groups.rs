@@ -2,7 +2,9 @@
 //! Construction operand groups, paths, transforms, and identities.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::extrude_roles::{assign_extrude_face_roles, assign_slotted_extrude_face_targets};
+use super::extrude_roles::{
+    assign_extrude_face_roles, assign_slotted_extrude_face_targets, first_target_is_absent,
+};
 use super::extrude_selections::parse_extrude_identity_member;
 use super::face_sources::OperandHeaderIndex;
 use super::tail_marker::is_following_tail_marker;
@@ -236,6 +238,10 @@ pub(crate) fn decode_construction_operand_groups(
             let groups = &mut out[scope_group_start..];
             assign_extrude_face_roles(scope, groups, slots.and_then(|slots| slots[6]));
             assign_slotted_extrude_face_targets(scope, groups, slots);
+            let first_target_absent = first_target_is_absent(scope, groups, slots);
+            if let Some(extrude) = scope.extrude_mut() {
+                extrude.extrude_first_target_absent = first_target_absent;
+            }
         }
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
@@ -298,6 +304,22 @@ pub(crate) fn extrude_has_selected_termination(scope: &DesignParameterScope) -> 
     )
 }
 
+/// Whether `scope` has the current layout, starts at a selected face, and ends
+/// each of two sides at a target face.
+pub(crate) fn starts_and_ends_at_faces_of_two_sides(scope: &DesignParameterScope) -> bool {
+    matches!(
+        scope.extrude_prologue(),
+        Some(DesignExtrudePrologue::ReferenceAware {
+            common: cadmpeg_f3d_native::records::feature::extrude::ExtrudeShiftedCommon {
+                start: DesignExtrudeStart::FromFace,
+                ..
+            },
+            extent: DesignExtrudeExtent::TwoSidedToFaces,
+            ..
+        })
+    )
+}
+
 pub(super) fn extrude_operand_role(
     scope: &DesignParameterScope,
     role: DesignOperandRole,
@@ -342,9 +364,14 @@ pub(super) fn extrude_operand_role(
                 DesignExtrudeFaceEncoding::LegacyTermination,
             ))
         }
-        DesignOperandRole::ROLE_0X12 if is_class_296_two_sided_to_faces_scope(scope) => Some(
-            PendingExtrudeRole::Faces(DesignExtrudeFaceEncoding::LegacyTermination),
-        ),
+        DesignOperandRole::ROLE_0X12
+            if is_class_296_two_sided_to_faces_scope(scope)
+                || starts_and_ends_at_faces_of_two_sides(scope) =>
+        {
+            Some(PendingExtrudeRole::Faces(
+                DesignExtrudeFaceEncoding::LegacyTermination,
+            ))
+        }
         _ => None,
     }
 }

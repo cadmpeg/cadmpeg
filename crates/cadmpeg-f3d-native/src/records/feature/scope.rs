@@ -2307,6 +2307,7 @@ fn extrude_scope_is_absent(extrude: Option<&DesignExtrudeScope>) -> bool {
             extrude.extrude_prologue.is_none()
                 && extrude.extrude_side_controls.is_none()
                 && extrude.extrude_target_words.is_none()
+                && !extrude.extrude_first_target_absent
                 && extrude.extrude_walls.is_none()
                 && extrude.fixed_extrude_parameters.is_none()
                 && extrude.extrude_profile.is_none()
@@ -2374,6 +2375,10 @@ pub struct DesignExtrudeScope {
         deserialize_with = "deserialize_extrude_target_words"
     )]
     pub extrude_target_words: Option<DesignExtrudeTargetWords>,
+    /// Whether the first side ends at a target and names no target group, and
+    /// the one termination group belongs to the second side.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub extrude_first_target_absent: bool,
     /// Thin-wall block of a current reference-aware Extrude.
     #[serde(
         default,
@@ -4745,6 +4750,11 @@ impl DesignParameterScope {
     pub fn extrude_target_words(&self) -> Option<DesignExtrudeTargetWords> {
         self.extrude()
             .and_then(|extrude| extrude.extrude_target_words)
+    }
+
+    pub fn extrude_first_target_absent(&self) -> bool {
+        self.extrude()
+            .is_some_and(|extrude| extrude.extrude_first_target_absent)
     }
 
     pub fn extrude_limit_faces(&self) -> &[DesignExtrudeLimitFace] {

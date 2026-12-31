@@ -203,6 +203,27 @@ pub(in crate::design) fn assign_slotted_extrude_face_targets(
     }
 }
 
+/// Whether the first of two sides that end at faces names no target group: the
+/// seventh slot is absent, and the fifth slot names the one termination group.
+pub(in crate::design) fn first_target_is_absent(
+    scope: &DesignParameterScope,
+    groups: &[DesignConstructionOperandGroup],
+    slots: Option<[Option<u32>; 7]>,
+) -> bool {
+    let Some([_, _, _, _, Some(second), _, None]) = slots else {
+        return false;
+    };
+    let mut ends = groups
+        .iter()
+        .filter(|group| group.extrude_face_role() == Some(DesignExtrudeFaceRole::Termination));
+    scope
+        .extrude_prologue()
+        .and_then(DesignExtrudePrologue::extent)
+        == Some(DesignExtrudeExtent::TwoSidedToFaces)
+        && ends.next().map(|group| group.record_index) == Some(second)
+        && ends.next().is_none()
+}
+
 /// Return the Extrude groups that select bodies to their source role.
 ///
 /// A start-from-face Extrude reads every `0x5` group after the first as a

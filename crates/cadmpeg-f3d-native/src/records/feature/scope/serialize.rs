@@ -121,6 +121,12 @@ impl Serialize for DesignParameterScope {
                 "extrude_target_words",
                 extrude.extrude_target_words.as_ref()
             );
+            if extrude.extrude_first_target_absent {
+                emit!(
+                    "extrude_first_target_absent",
+                    extrude.extrude_first_target_absent
+                );
+            }
             emit_opt!("extrude_walls", extrude.extrude_walls.as_ref());
             emit_opt!(
                 "fixed_extrude_parameters",
