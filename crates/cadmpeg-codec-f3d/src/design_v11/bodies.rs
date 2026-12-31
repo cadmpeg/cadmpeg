@@ -8,8 +8,8 @@ use cadmpeg_ir::design::construction::{Construction, ConstructionInput};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::body::{
-    DeleteBodies, ReplaceFaces, Retention, ScaleFactors, TransformBodies, TransformMode,
-    TransformStep, Transformation,
+    DeleteBodies, ReplaceFaces, ScaleFactors, TransformBodies, TransformMode, TransformStep,
+    Transformation,
 };
 use cadmpeg_ir::design::ops::dressup::{Offset, OffsetResult, OffsetSet, Thicken};
 use cadmpeg_ir::design::ops::shared::Locus;

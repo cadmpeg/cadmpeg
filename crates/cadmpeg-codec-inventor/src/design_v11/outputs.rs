@@ -2,11 +2,10 @@
 //! The bodies that new-body extrusions and boundary patches generate, stated
 //! as names of the current geometry ([spec §13](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/inventor.md#13-feature-records)).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::names::{NameEntry, TopoName};
 use cadmpeg_ir::design::options::Boolean;
 use cadmpeg_ir::design::refs::{EntityRef, Member, RecordRef};
 use cadmpeg_ir::ids::BodyId;

@@ -558,7 +558,7 @@ impl Selections {
         if caps.next().is_some() {
             return None;
         }
-        Some(meeting([a, b, cap]))
+        meeting([a, b, cap])
     }
 
     pub(crate) fn corner(&self, signature: &str, end: &FaceId) -> Option<Picked> {

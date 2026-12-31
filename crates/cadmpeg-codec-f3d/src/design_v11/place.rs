@@ -718,7 +718,7 @@ fn mirrors(construction: &DesignDerivedInstanceConstruction, plane: &PlaneValue)
     let at = plane.origin.get();
     let at = Vector3::new(at.x, at.y, at.z);
     let delta = Vector3::new(seed.x - at.x, seed.y - at.y, seed.z - at.z);
-    let r = reflected(delta, plane);
+    let r = delta.reflected(*plane.normal.as_raw());
     let reflected = Vector3::new(at.x + r.x, at.y + r.y, at.z + r.z);
     let target = origin(result.value());
     Vector3::new(

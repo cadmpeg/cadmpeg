@@ -8,7 +8,7 @@ use crate::feature::{
 };
 use crate::label::PmDcFeatureLabel;
 use crate::pmdc::PmDcReference;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Point3;
 
 const EPS_PLANE_POSITION: f64 = 1.0e-9;
 const EPS_PLANE_DIRECTION: f64 = 1.0e-10;
