@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Binding of an edge operand through the two-clause recipe tail.
 
+use crate::design::scope_histories::HistoryDraft;
 use crate::history::edge_operand_history::{
     bind_active_edge_operand_for_scope, bind_edge_operand_history_candidates_with_notes,
     two_clause_tail_note, EdgeReading,
@@ -17,7 +18,6 @@ use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
 use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 use cadmpeg_ir::ids::{EdgeId, FaceId};
-use std::collections::HashMap;
 
 const FACE: i64 = 10;
 const TARGET: i64 = 22;
@@ -144,7 +144,10 @@ fn bound_with_notes(
             })
             .unwrap();
     }
-    let scope_histories = HashMap::from([(records.scope.id.clone(), history.id.clone())]);
+    let scope_histories = crate::test_support::history::drafted_histories([(
+        records.scope.id.clone(),
+        history.id.clone(),
+    )]);
     let (_, notes) = bind_edge_operand_history_candidates_with_notes(
         std::slice::from_mut(&mut records.operand),
         std::slice::from_ref(&records.scope),
@@ -543,7 +546,7 @@ fn an_edge_of_one_of_several_histories_charges_the_history_assumption() {
             std::slice::from_ref(&records.scope),
             &[],
             &histories,
-            &HashMap::new(),
+            &HistoryDraft::default(),
         )
         .unwrap();
         let expected = operands

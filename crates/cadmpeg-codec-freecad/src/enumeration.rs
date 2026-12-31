@@ -13,6 +13,8 @@ use crate::native::{stored_property, PropertyRecord, ValueRecord};
 pub(crate) struct Enumeration<'a> {
     /// `None` where `FreeCAD` states that nothing is selected.
     pub(crate) index: Option<usize>,
+    /// The raw `Integer/@value` text, retained for signed and literal selection readers.
+    raw: Option<&'a str>,
     entries: Option<&'a [ValueRecord]>,
 }
 
@@ -22,8 +24,10 @@ impl<'a> Enumeration<'a> {
             return None;
         }
         let (selected, list) = property.values().split_first()?;
+        let raw = selected.attributes.get("value").map(String::as_str);
         Some(Self {
-            index: selected.attributes.get("value")?.parse().ok(),
+            index: raw.and_then(|value| value.parse().ok()),
+            raw,
             entries: list.split_first().map(|(_, entries)| entries),
         })
     }
@@ -32,9 +36,19 @@ impl<'a> Enumeration<'a> {
         Self::of(stored_property(properties, name)?)
     }
 
+    /// The raw `Integer/@value` text of the selected entry.
+    pub(crate) fn raw_index(self) -> Option<&'a str> {
+        self.raw
+    }
+
+    /// The signed integer index of the selected entry.
+    pub(crate) fn signed_index(&self) -> Option<i64> {
+        self.raw?.parse().ok()
+    }
+
     /// Whether the file states the entries, so that a built-in list does not apply.
     pub(crate) fn has_own_entries(&self) -> bool {
-        self.entries.is_some_and(|entries| !entries.is_empty())
+        self.entries.is_some()
     }
 
     /// The entries that the file states.
@@ -156,7 +170,7 @@ pub(crate) fn check(property: Node<'_, '_>) -> Result<(), EnumerationFault> {
         }
         entry.attribute("value").ok_or(EnumerationFault::Entry)?;
     }
-    if count != 0 && usize::try_from(index).is_ok_and(|index| index >= count) {
+    if usize::try_from(index).is_ok_and(|index| index >= count) {
         return Err(EnumerationFault::Range { index, count });
     }
     Ok(())

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The limit face of an Extrude in another component.
 
+use crate::design::scope_histories::ScopeHistories;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::selection::{Picked, Witness};
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
@@ -119,7 +120,7 @@ fn resolved_facing(reversed: bool, reached: bool, placed: bool, own: Vec<i64>) -
         &records,
         &definition,
         &Inputs {
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             body_tails: &[],
             bound_move_faces: &BTreeSet::new(),
         },
@@ -263,7 +264,7 @@ fn unresolved_face_pick_with_candidate_slots_resolves_face_candidates() {
         &records,
         &definition,
         &Inputs {
-            scope_histories: &HashMap::new(),
+            scope_histories: &ScopeHistories::default(),
             body_tails: &[],
             bound_move_faces: &BTreeSet::new(),
         },

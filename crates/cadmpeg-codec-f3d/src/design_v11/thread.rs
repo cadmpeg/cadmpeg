@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Threads in the v11 design layer (§6.4).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
@@ -17,6 +17,7 @@ use cadmpeg_ir::Exactness;
 
 use super::body::{Source, MM_PER_CM};
 use super::read::Read;
+use crate::design::scope_histories::ScopeHistories;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
@@ -214,7 +215,7 @@ fn named_by_hole<'a>(
 /// The ASM histories of the parameter scopes, by scope id: those of the root
 /// document and those of the archive members. A projection that walks no states
 /// has neither.
-pub(super) type ScopeHistories<'a> = [Option<&'a HashMap<String, String>>; 2];
+pub(super) type HistoriesOfScopes<'a> = [Option<&'a ScopeHistories>; 2];
 
 /// The ids of the thread scopes whose hole feature states their thread, each
 /// with whether that feature also states their suppression state and result.
@@ -225,7 +226,7 @@ pub(super) fn stated_by_hole<'a>(
     features: &[Feature],
     stored: &[crate::design::features::Feature<'_>],
     scopes: &'a [DesignParameterScope],
-    histories: ScopeHistories<'_>,
+    histories: HistoriesOfScopes<'_>,
 ) -> BTreeMap<&'a str, bool> {
     let [stated, _] = named_by_hole(features, scopes);
     if stated.is_empty() {
@@ -255,7 +256,7 @@ pub(super) fn stated_by_hole<'a>(
         histories
             .into_iter()
             .flatten()
-            .find_map(|all| all.get(&scope.id))
+            .find_map(|all| all.of(&scope.id))
     };
     let walked = histories.into_iter().any(|all| all.is_some());
     let same_history = |hole: &DesignParameterScope, thread: &DesignParameterScope| {

@@ -27,7 +27,7 @@ pub(super) fn report(
     stored: &[Feature<'_>],
     design: &Design,
     unread: &BTreeSet<FeatureId>,
-    histories: super::thread::ScopeHistories<'_>,
+    histories: super::thread::HistoriesOfScopes<'_>,
     losses: &mut Vec<LossNote>,
 ) {
     losses.extend(definition_incomplete(records, design, unread));

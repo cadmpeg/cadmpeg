@@ -89,7 +89,7 @@ pub(super) fn read(
         axis.get()
     ))));
     let read_angle = |name: &str| -> Result<Option<PositiveAngle>, CodecError> {
-        Ok(super::scalar_named(ctx, properties, name)?
+        Ok(super::scalar_named(properties, name)
             .filter(|angle| angle.get() > 0.0)
             .and_then(|angle| PositiveAngle::new(angle.get().to_radians())))
     };
@@ -185,7 +185,7 @@ pub(super) fn read(
         && crate::native::property(properties, "FuseOrder").is_some()
     {
         Some(
-            match required!(super::integer_property(ctx, properties, "FuseOrder")?) {
+            match required!(super::integer_property(properties, "FuseOrder")) {
                 0 => ReadFuseOrder::BaseFirst,
                 1 => ReadFuseOrder::FeatureFirst,
                 _ => return Ok(None),

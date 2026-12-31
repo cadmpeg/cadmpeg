@@ -122,7 +122,7 @@ impl Document {
             },
             &mut Vec::new(),
         );
-        let scope_histories = crate::history::scope_histories::bind_scope_histories(
+        let scope_histories = crate::history::scope_histories::read(
             &native.design_parameter_scopes,
             &native.design_body_bindings,
             &native.design_body_recipe_operands,
@@ -135,7 +135,8 @@ impl Document {
             &native.asm_histories,
             &native.design_feature_timelines,
             &mut Vec::new(),
-        );
+        )
+        .settle(&[]);
         let owned =
             super::read(native, &sources, &parameters, &scope_histories, &mut losses).unwrap();
         (owned, losses)
@@ -590,18 +591,19 @@ fn changed(
     inactive: &[u32],
     owners: &[PairOwner],
 ) -> BTreeMap<String, HistoryOwner> {
-    let scope_histories = document
-        .native
-        .design_parameter_scopes
-        .iter()
-        .filter(|scope| bound.contains(&scope.record_index))
-        .map(|scope| {
-            (
-                scope.id.clone(),
-                "f3d:asset/Breps.BlobParts/BREP.a.smbh:asm-history#1".to_owned(),
-            )
-        })
-        .collect();
+    let scope_histories = crate::test_support::history::settled_histories(
+        document
+            .native
+            .design_parameter_scopes
+            .iter()
+            .filter(|scope| bound.contains(&scope.record_index))
+            .map(|scope| {
+                (
+                    scope.id.clone(),
+                    "f3d:asset/Breps.BlobParts/BREP.a.smbh:asm-history#1".to_owned(),
+                )
+            }),
+    );
     let history_owners = owners
         .iter()
         .map(|owner| {
