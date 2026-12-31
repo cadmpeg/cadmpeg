@@ -279,7 +279,7 @@ fn decode_archive(
     }
 
     if ctx.container_only() {
-        return Ok(false);
+        return Ok(());
     }
 
     if dialect == DwfDialect::Dwfx {
