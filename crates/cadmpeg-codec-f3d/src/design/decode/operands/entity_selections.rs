@@ -14,6 +14,8 @@ use crate::layout::{
     coil_modern_selection_prefix as coil_modern_sel,
     indexed_design_record_header as indexed_header, marked_sketch_curve_identity as marked_curve,
     sketch_item_placement_transform as plane_frame,
+    typed_persistent_selection_prefix as typed_persist_sel,
+    typed_reference_profile_selection_prefix as typed_selection,
     work_point_sketch_point_compact_identity as compact_identity,
     work_point_sketch_point_identity as sketch_point_identity,
 };
@@ -176,7 +178,7 @@ pub(super) fn parse_entity_selection_operand_with(
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(in crate::design::decode) struct EntitySelectionFrame {
+pub(crate) struct EntitySelectionFrame {
     pub(in crate::design::decode) record_index: u32,
     pub(in crate::design::decode) byte_offset: u64,
     pub(super) class_tag: cadmpeg_f3d_native::records::references::DesignClassTag,
@@ -255,6 +257,13 @@ pub(in crate::design::decode) fn parse_entity_selection_prefix(
     {
         start.checked_add(coil_face_sel::ASSET_UUID_LENGTH)?
     } else {
+        // The typed persistent selection has the head of a typed profile selection.
+        const _: () = assert!(
+            typed_persist_sel::ZERO_RUN_10 == typed_selection::ZERO_RUN_10
+                && typed_persist_sel::NESTED_REFERENCE == typed_selection::IDENTITY_REFERENCE
+                && typed_persist_sel::ASSET_PRESENCE == typed_selection::CONSTANT_ONE
+                && typed_persist_sel::ASSET_UUID_LENGTH == typed_selection::LEN
+        );
         selection_identity_head(bytes, start, record_index)
             .filter(|(typed, _)| *typed)?
             .1

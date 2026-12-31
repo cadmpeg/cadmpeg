@@ -54,7 +54,10 @@ fn types(selection: (&'static str, u32), identity: (&'static str, u32)) -> Rows 
 
 #[test]
 fn a_line_plane_input_reads_the_selection_that_its_identity_type_states() {
-    use crate::design::decode::operands::work_constructions::work_plane_line_input;
+    use crate::design::decode::operands::work_constructions::{
+        work_plane_input, work_plane_input_kinds,
+    };
+    use crate::design::decode::placement_construction::work_planes::LINE_ANGLE_REF_TYPE;
     use cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInput;
     const CURVE_IDENTITY: &str = "E2CEFD18-D755-4E09-8E7F-953A2F6D43F8";
     let entity = selection(&single(503), INPUT + 4);
@@ -65,7 +68,11 @@ fn a_line_plane_input_reads_the_selection_that_its_identity_type_states() {
     let named_twice = selection(&expanded(300), INPUT + 4);
     let read = |bytes: &[u8], identity: &'static str| {
         let rows = type_rows(&types((SELECTION, 1), (identity, 0)));
-        work_plane_line_input(bytes, &crate::metastream::sole_types(&rows), &header())
+        let records = crate::metastream::IndexedRecordOffsets::build(bytes);
+        let registrations = crate::metastream::sole_types(&rows);
+        work_plane_input_kinds(LINE_ANGLE_REF_TYPE)
+            .iter()
+            .find_map(|kind| work_plane_input(*kind, bytes, &records, &registrations, &header()))
     };
     let Some(DesignWorkPlaneInput::Entity(read_entity)) = read(&entity, IDENTITY) else {
         panic!("an entity selection")

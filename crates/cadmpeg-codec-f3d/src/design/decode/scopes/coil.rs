@@ -245,7 +245,7 @@ pub(super) fn exact_coil_placement(
             bytes,
             selection_record_index,
             u64::try_from(selection_start).ok()?,
-            &selection_class_tag,
+            selection_class_tag,
         );
         let persistent_selection = persistent_frame.and_then(|selection| {
             Some(DesignCoilSelection::Persistent {
@@ -269,11 +269,7 @@ pub(super) fn exact_coil_placement(
                 bytes,
                 records,
                 scope,
-                (
-                    selection_record_index,
-                    selection_start,
-                    &selection_class_tag,
-                ),
+                (selection_record_index, selection_start, selection_class_tag),
                 transform_start,
                 (recipes, entry_name, losses),
             ) {
@@ -286,14 +282,14 @@ pub(super) fn exact_coil_placement(
             selection_record_index,
             selection_record_byte_offset: u64::try_from(selection_start).ok()?,
             selection_class_tag: crate::design::decode::text::class_tag_from_view(
-                &selection_class_tag,
+                selection_class_tag,
             )
             .ok()?,
             selection,
             transform_record_index,
             transform_record_byte_offset: u64::try_from(transform_start).ok()?,
             transform_class_tag: crate::design::decode::text::class_tag_from_view(
-                &transform_class_tag,
+                transform_class_tag,
             )
             .ok()?,
             explicit_transform,

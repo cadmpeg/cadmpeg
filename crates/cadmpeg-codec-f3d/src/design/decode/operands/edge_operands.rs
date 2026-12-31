@@ -566,8 +566,7 @@ pub(crate) fn decode_edge_identity_operands(
                 Cause::Unreadable,
                 DesignRecord::entity(entry_name, record_index).at(start),
                 format_args!(
-                    "Edge identity operand record {record_index} in {}",
-                    entry_name
+                    "Edge identity operand record {record_index} in {entry_name}"
                 ),
             )?
             else {

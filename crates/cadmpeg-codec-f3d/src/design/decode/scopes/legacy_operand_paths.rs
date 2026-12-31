@@ -552,8 +552,7 @@ fn exact_legacy_class_388_operand_path_envelope(
             .copied()
             .filter(|wrapper_at| *wrapper_at >= locator_end)
             .filter(|wrapper_at| {
-                exact_indexed_header_at(bytes, *wrapper_at, wrapper_record_index).as_deref()
-                    == Some("369")
+                exact_indexed_header_at(bytes, *wrapper_at, wrapper_record_index) == Some("369")
             }),
     )?;
     let wrapper_class_tag = exact_indexed_header_at(bytes, wrapper_at, wrapper_record_index)?;
@@ -590,7 +589,7 @@ fn exact_legacy_class_388_operand_path_envelope(
     let mut final_path_reference_offset = None;
     for (ordinal, reference) in (0..path_count).zip(&path_references) {
         let path_record_index = locator_record_index.checked_add(ordinal)?.checked_add(1)?;
-        if exact_indexed_header_at(bytes, path_at, path_record_index).as_deref() != Some("412") {
+        if exact_indexed_header_at(bytes, path_at, path_record_index) != Some("412") {
             return None;
         }
         let path_end = next_indexed_record_offset(bytes, path_at.checked_add(1)?)?;

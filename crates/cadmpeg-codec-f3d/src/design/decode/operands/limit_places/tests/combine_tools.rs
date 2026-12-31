@@ -11,6 +11,7 @@ use crate::test_support::lp_utf16;
 use cadmpeg_f3d_native::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
 use cadmpeg_f3d_native::records::feature::combine::DesignCombineToolEntity;
 use cadmpeg_f3d_native::records::feature::geometric_relationship::LOCATOR_TYPE;
+use std::cell::Cell;
 
 const ENTITY: u64 = 7301;
 const OPERATION: u32 = 150;
@@ -71,7 +72,7 @@ fn read(stored: &Stored) -> Option<DesignCombineToolEntity> {
     bytes.extend(ENTITY.to_le_bytes());
     bytes.extend(std::iter::repeat_n(0, stored.tail));
     let reader = Reader {
-        refused: Default::default(),
+        refused: Cell::default(),
         bytes: &bytes,
         offsets: IndexedRecordOffsets::build(&bytes),
         types: TYPES

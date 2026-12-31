@@ -294,7 +294,7 @@ pub(crate) const CURVE_IDENTITY_TAIL: u64 = 16;
 /// the persistent entity selections among its reference-table members, with
 /// the primary identity each selects, as `work_plane_input_selection` reads
 /// them, on the frame of each `WorkPlane` whose placement has `refType` 4 its
-/// line selection, as `work_plane_line_input` reads it, and on the frame of
+/// line selection, as `work_plane_input` reads it, and on the frame of
 /// each `WorkPlane` whose placement has `refType` 11 the face and vertex
 /// recipe selections among them, as `work_plane_recipe_input` reads them, and
 /// on the frame of each offset `WorkPlane` its entity and sketch profile
@@ -308,7 +308,6 @@ pub(crate) fn bind_work_plane_input_selections(
     recipes: &[ConstructionRecipe],
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    use crate::design::decode::placement_construction::work_planes::OFFSET_REF_TYPE;
     for scope in scopes.iter_mut() {
         if scope.kind() != cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkPlane
             || scope.work_plane_frame().is_none()
@@ -349,23 +348,8 @@ pub(crate) fn bind_work_plane_input_selections(
                 if !kinds.contains(&WorkPlaneInputKind::Recipe) {
                     return kinds
                         .iter()
-                        .find_map(|kind| match kind {
-                            WorkPlaneInputKind::Entity => {
-                                work_plane_input_selection(bytes, &registrations, header)
-                                    .map(DesignWorkPlaneInput::Entity)
-                            }
-                            WorkPlaneInputKind::SketchCurve => {
-                                work_plane_path_curve_selection(bytes, &registrations, header)
-                                    .map(DesignWorkPlaneInput::SketchCurve)
-                            }
-                            WorkPlaneInputKind::SketchProfile => work_plane_sketch_profile_input(
-                                bytes,
-                                &records,
-                                &registrations,
-                                header,
-                            )
-                            .map(DesignWorkPlaneInput::SketchProfile),
-                            WorkPlaneInputKind::Recipe => None,
+                        .find_map(|kind| {
+                            work_plane_input(*kind, bytes, &records, &registrations, header)
                         })
                         .map(Ok);
                 }
@@ -639,18 +623,29 @@ pub(crate) fn registered_path_curve_selection(
     registered_selection(registrations, record, PATH_CURVE_IDENTITY_TYPE_GUID)
 }
 
-pub(in crate::design::decode) fn work_plane_line_input(
+/// The input that the record of `header` selects as `kind`. A recipe input is
+/// read by [`work_plane_recipe_input`], which needs the record after it.
+pub(in crate::design::decode) fn work_plane_input(
+    kind: WorkPlaneInputKind,
     bytes: &[u8],
+    records: &IndexedRecordOffsets,
     registrations: &Registrations<'_>,
     header: &DesignRecordHeader,
 ) -> Option<cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInput> {
     use cadmpeg_f3d_native::records::feature::scope::DesignWorkPlaneInput;
-    work_plane_input_selection(bytes, registrations, header)
-        .map(DesignWorkPlaneInput::Entity)
-        .or_else(|| {
+    match kind {
+        WorkPlaneInputKind::Entity => work_plane_input_selection(bytes, registrations, header)
+            .map(DesignWorkPlaneInput::Entity),
+        WorkPlaneInputKind::SketchCurve => {
             work_plane_path_curve_selection(bytes, registrations, header)
                 .map(DesignWorkPlaneInput::SketchCurve)
-        })
+        }
+        WorkPlaneInputKind::SketchProfile => {
+            work_plane_sketch_profile_input(bytes, records, registrations, header)
+                .map(DesignWorkPlaneInput::SketchProfile)
+        }
+        WorkPlaneInputKind::Recipe => None,
+    }
 }
 
 /// The persistent sketch-curve selection of the record that `header` opens,

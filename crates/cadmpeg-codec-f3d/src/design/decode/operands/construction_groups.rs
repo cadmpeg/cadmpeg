@@ -647,7 +647,7 @@ pub(super) fn parse_construction_operand_group_in_stream(
                 variant,
                 closing_flag,
                 close.paired_at,
-                paired_class_tag.clone(),
+                paired_class_tag,
                 compact,
             ))
             .is_some()
@@ -1012,7 +1012,7 @@ pub(super) fn parse_construction_operand_path(
             following_record_index,
             following_byte_offset: u64::try_from(following_at).ok()?,
             following_class_tag: crate::design::decode::text::class_tag_from_view(
-                &following_class_tag,
+                following_class_tag,
             )
             .ok()?,
         },
@@ -1415,7 +1415,7 @@ pub(super) fn parse_construction_tracking_path(
             wrapper_class_tag: wrapper_class_tag.clone(),
             carrier_record_index,
             carrier_byte_offset: u64::try_from(carrier_at).ok()?,
-            carrier_class_tag: crate::design::decode::text::class_tag_from_view(&carrier_class_tag)
+            carrier_class_tag: crate::design::decode::text::class_tag_from_view(carrier_class_tag)
                 .ok()?,
             primary_identity,
             primary_identity_offset: u64::try_from(primary_identity_at).ok()?,
@@ -1428,7 +1428,7 @@ pub(super) fn parse_construction_tracking_path(
             following_record_index,
             following_byte_offset: u64::try_from(following_at).ok()?,
             following_class_tag: crate::design::decode::text::class_tag_from_view(
-                &following_class_tag,
+                following_class_tag,
             )
             .ok()?,
         },

@@ -43,9 +43,8 @@ pub(super) fn exact_record_frame(
 ) -> Option<(usize, usize)> {
     let mut candidates = records.frames(record_index).filter(|(start, paired_at)| {
         Some(*paired_at) == start.checked_add(frame_length)
-            && exact_indexed_header_at(bytes, *start, record_index).as_deref() == Some(class_tag)
-            && exact_indexed_header_at(bytes, *paired_at, record_index).as_deref()
-                == Some(paired_class_tag)
+            && exact_indexed_header_at(bytes, *start, record_index) == Some(class_tag)
+            && exact_indexed_header_at(bytes, *paired_at, record_index) == Some(paired_class_tag)
     });
     let candidate = candidates.next()?;
     candidates.next().is_none().then_some(candidate)

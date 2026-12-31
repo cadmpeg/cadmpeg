@@ -128,7 +128,7 @@ fn locator_at(index: u32, version: u32, z: Option<f64>, keys: &[&str]) -> Vec<u8
 
 fn reader(bytes: &[u8]) -> Reader<'_> {
     Reader {
-        refused: Default::default(),
+        refused: Cell::default(),
         bytes,
         offsets: IndexedRecordOffsets::build(bytes),
         types: TYPES

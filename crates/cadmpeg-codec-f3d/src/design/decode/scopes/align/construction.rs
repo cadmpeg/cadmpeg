@@ -71,7 +71,7 @@ pub(in crate::design) fn decode_align_construction(
     let frame = View::over_retained(bytes).child(start, paired)?;
     let read_class = |at| {
         let class = exact_indexed_header_at(bytes, at, record_index)?;
-        crate::design::decode::text::class_tag_from_view(&class).ok()
+        crate::design::decode::text::class_tag_from_view(class).ok()
     };
     let class_tag = read_class(start)?;
     let paired_class_tag = read_class(paired)?;

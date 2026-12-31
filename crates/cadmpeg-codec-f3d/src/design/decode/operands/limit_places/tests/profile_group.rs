@@ -2,6 +2,7 @@
 //! The components that the locators and the members of a profile group name.
 
 use cadmpeg_core::serde_erase::json;
+use std::cell::Cell;
 
 use super::super::{GroupPlaces, Reader, BODY_SELECTION_TYPE};
 use crate::design::decode::occurrence_path::PATH_WRAPPER_TYPE_GUID;
@@ -84,7 +85,7 @@ fn selection(bytes: &mut Vec<u8>, index: u32, version: u32, context: &str) {
 
 fn reader(bytes: &[u8]) -> Reader<'_> {
     Reader {
-        refused: Default::default(),
+        refused: Cell::default(),
         bytes,
         offsets: IndexedRecordOffsets::build(bytes),
         types: TYPES

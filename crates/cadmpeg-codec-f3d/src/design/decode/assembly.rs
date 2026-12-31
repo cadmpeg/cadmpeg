@@ -166,7 +166,7 @@ pub(super) fn exact_legacy_as_built_421_solved_frame(
     let expected_class_tag = generation.frame_class_tag();
     let frame_start = sole(records.offsets(frame_record_index).iter().copied().filter(
         |frame_start| {
-            exact_indexed_header_at(bytes, *frame_start, frame_record_index).as_deref()
+            exact_indexed_header_at(bytes, *frame_start, frame_record_index)
                 == Some(expected_class_tag)
         },
     ))?;

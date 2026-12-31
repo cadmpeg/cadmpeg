@@ -739,7 +739,7 @@ fn exact_component_insert_class_426_relation<'a>(
     let child_at = records.first_at_or_after(paired_at.checked_add(11)?, child_record_index)?;
     let child = |offset: usize| child_at.checked_add(offset);
     let child_end = child(component_insert_relation_child_393::LEN)?;
-    if exact_indexed_header_at(bytes, child_at, child_record_index).as_deref() != Some("393")
+    if exact_indexed_header_at(bytes, child_at, child_record_index) != Some("393")
         || next_indexed_record_offset(bytes, paired_at.checked_add(1)?)? != child_at
         || next_indexed_record_offset(bytes, child_at.checked_add(1)?)? != child_end
         || child_end != scope_at
@@ -783,9 +783,7 @@ fn exact_component_insert_carrier_334(
     carrier_record_index: u32,
 ) -> Option<(String, usize)> {
     let parsed = (|| {
-        if exact_indexed_header_at(bytes, carrier_at, carrier_record_index).as_deref()
-            != Some("334")
-        {
+        if exact_indexed_header_at(bytes, carrier_at, carrier_record_index) != Some("334") {
             return None;
         }
         fixed_guid_end(
@@ -1302,7 +1300,7 @@ fn legacy_component_insert_placements(
     carrier_record_index: u32,
     transform: SketchPlacementMatrix,
 ) -> Vec<(String, usize, Option<usize>)> {
-    if exact_indexed_header_at(bytes, carrier_at, carrier_record_index).as_deref() != Some("288") {
+    if exact_indexed_header_at(bytes, carrier_at, carrier_record_index) != Some("288") {
         return Vec::new();
     }
     let Some(scan_start) = carrier_at.checked_add(11) else {
