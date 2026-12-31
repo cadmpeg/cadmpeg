@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
@@ -85,11 +86,9 @@ fn layout(payload: &[u8]) -> Option<(u32, u32, [FiniteReal; 5], usize, usize)> {
     let mut position = 1;
     let reference = object_ref(payload, &mut position)?;
     let co_curve = object_ref(payload, &mut position)?;
-    let tag_end = position.checked_add(2)?;
-    if payload.get(position..tag_end) != Some(&[0x81, 0x15]) {
+    if take_at(payload, &mut position, 2)? != [0x81, 0x15] {
         return None;
     }
-    position = tag_end;
     let leading = crate::wire::bytes::read_f64_array::<5>(payload, position)?;
     position = position.checked_add(40)?;
     let count = usize::try_from(object_ref(payload, &mut position)?).ok()?;

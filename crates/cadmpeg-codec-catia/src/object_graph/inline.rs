@@ -3,6 +3,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::wire::tokens::entity_identity;
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::decode::View;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,7 +45,7 @@ pub(crate) fn parse(body: &[u8]) -> Option<InlineField> {
         SchemaTuple::Compact
     } else {
         use crate::layout::inline_schema_words as words;
-        let tuple = body.get(at..at.checked_add(words::LEN)?)?;
+        let tuple = take_at(body, &mut at, words::LEN)?;
         if tuple[words::OPEN_COUNT] != 0x82
             || tuple[words::OUTER_MARKER] != 0x32
             || tuple[words::FIELD_MARKER] != 0x32
@@ -54,7 +55,6 @@ pub(crate) fn parse(body: &[u8]) -> Option<InlineField> {
         }
         let outer = View::u32_le_at(tuple, words::OUTER_SELECTOR)?;
         let field = View::u32_le_at(tuple, words::FIELD_SELECTOR)?;
-        at = at.checked_add(words::LEN)?;
         SchemaTuple::Words { outer, field }
     };
     let anchor_field = reference(body, &mut at)?;

@@ -104,14 +104,14 @@ macro_rules! native_record {
 
         impl<'de> Deserialize<'de> for $name {
             fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-                let wire = $wire::Wire::deserialize(deserializer)?;
-                let source_namespace = identity::NativeRecordNamespace::from_wire(&wire.id, wire.record_index, $kind)
-                    .map_err(serde::de::Error::custom)?;
-                Ok(Self {
-                    source_namespace,
-                    record_index: wire.record_index,
-                    $entity: wire.$entity,
-                    $($field: wire.$field,)*
+                cadmpeg_core::absent_key::deserialize_admitted(deserializer, |wire: $wire::Wire| {
+                    identity::NativeRecordNamespace::from_wire(&wire.id, wire.record_index, $kind)
+                        .map(|source_namespace| Self {
+                            source_namespace,
+                            record_index: wire.record_index,
+                            $entity: wire.$entity,
+                            $($field: wire.$field,)*
+                        })
                 })
             }
         }
@@ -251,8 +251,9 @@ impl Serialize for FaceSidedness {
 
 impl<'de> Deserialize<'de> for FaceSidedness {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        FaceSidednessWire::deserialize(deserializer)
-            .and_then(|w| FaceSidedness::try_from(w).map_err(serde::de::Error::custom))
+        cadmpeg_core::absent_key::deserialize_admitted(deserializer, |wire: FaceSidednessWire| {
+            Self::try_from(wire)
+        })
     }
 }
 

@@ -144,30 +144,29 @@ mod external_version_columns {
     pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(
         deserializer: D,
     ) -> Result<Option<DesignExternalVersion>, D::Error> {
-        let wire = Wire::deserialize(deserializer)?;
-        match (
-            wire.property_key,
-            wire.property_key_offset,
-            wire.version_urn,
-            wire.version_urn_offset,
-        ) {
-            (None, None, None, None) => Ok(None),
-            (Some(key), Some(key_offset), Some(urn), Some(urn_offset)) => {
-                Ok(Some(DesignExternalVersion {
-                    property_key: Located {
-                        value: key,
-                        offset: key_offset,
-                    },
-                    version_urn: Located {
-                        value: urn,
-                        offset: urn_offset,
-                    },
-                }))
+        cadmpeg_core::absent_key::deserialize_admitted(deserializer, |wire: Wire| {
+            match (
+                wire.property_key,
+                wire.property_key_offset,
+                wire.version_urn,
+                wire.version_urn_offset,
+            ) {
+                (None, None, None, None) => Ok(None),
+                (Some(key), Some(key_offset), Some(urn), Some(urn_offset)) => {
+                    Ok(Some(DesignExternalVersion {
+                        property_key: Located {
+                            value: key,
+                            offset: key_offset,
+                        },
+                        version_urn: Located {
+                            value: urn,
+                            offset: urn_offset,
+                        },
+                    }))
+                }
+                _ => Err("external_property_key, external_property_key_offset, external_version_urn and external_version_urn_offset must occur together"),
             }
-            _ => Err(serde::de::Error::custom(
-                "external_property_key, external_property_key_offset, external_version_urn and external_version_urn_offset must occur together",
-            )),
-        }
+        })
     }
 }
 
