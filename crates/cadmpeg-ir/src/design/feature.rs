@@ -6,6 +6,8 @@
 //! an operation known without its operands, `Native` for one whose meaning is
 //! not established, and `Stored` for a feature defined by stored geometry.
 
+use cadmpeg_core::text::CodecId;
+use cadmpeg_core::CodecError;
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
@@ -505,6 +507,17 @@ impl FeatureOperation {
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
         }
+    }
+
+    /// The operation that keeps the kind a source of `codec` writes.
+    ///
+    /// # Errors
+    ///
+    /// `kind` is blank. The error states `blank`.
+    pub fn try_native(codec: &CodecId, kind: &str, blank: &str) -> Result<Self, CodecError> {
+        CodecName::new(codec, kind)
+            .map(Self::native)
+            .ok_or_else(|| CodecError::malformed(blank))
     }
 
     /// An operation of which only the family is known.

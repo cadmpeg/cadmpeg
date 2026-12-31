@@ -433,13 +433,6 @@ fn timeline_of<'ir>(ir: &'ir CadIr, at: &Position) -> Option<&'ir Container> {
     }
 }
 
-fn native(kind: &str) -> Result<FeatureOperation, CodecError> {
-    Ok(FeatureOperation::native(
-        cadmpeg_ir::design::names::CodecName::new(&cadmpeg_ir::codec_id!("inventor"), kind)
-            .ok_or_else(|| CodecError::malformed("Inventor v11 operation kind is blank"))?,
-    ))
-}
-
 fn holder_options(holder: WorkGeometryHolder, shown: Option<bool>) -> NativeOptions {
     let mut options = match holder {
         WorkGeometryHolder::User => BTreeMap::new(),
@@ -547,7 +540,11 @@ fn node_operation(
             Ok(FeatureOperation::unresolved(OperationFamily::Draft))
         }
         NodeKind::Feature(family) if family != crate::feature::FLAT_PATTERN_DEFINITION_KIND => {
-            native(family)
+            FeatureOperation::try_native(
+                &cadmpeg_ir::codec_id!("inventor"),
+                family,
+                "Inventor v11 operation kind is blank",
+            )
         }
         NodeKind::Feature(_) | NodeKind::FlatPattern => Ok(FeatureOperation::SheetMetal(Box::new(
             SheetMetal::new(SheetMetalKind::FlatPattern { fixed: None }),

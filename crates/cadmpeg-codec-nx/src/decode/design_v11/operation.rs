@@ -445,16 +445,13 @@ pub(super) fn state(
         Definition::BoundedPlane => unresolved(OperationFamily::Patch),
         Definition::Hole(value) => hole::state(value, operation, parameters),
         Definition::HistoryNode | Definition::TopologyOptimization | Definition::Native { .. } => {
-            Stated::read(native(&operation.label)?)
+            Stated::read(FeatureOperation::try_native(
+                &cadmpeg_ir::codec_id!("nx"),
+                &operation.label,
+                "NX design operation kind is blank",
+            )?)
         }
     })
-}
-
-fn native(kind: &str) -> Result<FeatureOperation, CodecError> {
-    Ok(FeatureOperation::native(
-        CodecName::new(&cadmpeg_ir::codec_id!("nx"), kind)
-            .ok_or_else(|| CodecError::malformed("NX design operation kind is blank"))?,
-    ))
 }
 
 const fn unresolved(family: OperationFamily) -> Stated {

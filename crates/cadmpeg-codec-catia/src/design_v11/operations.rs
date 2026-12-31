@@ -178,18 +178,13 @@ fn feature_operation(
             })))
         }
         Operation::SheetMetal => FeatureOperation::unresolved(OperationFamily::SheetMetal),
-        Operation::Native { class } => native(class)?,
-        Operation::Unread => native(PLACEHOLDER_CLASS)?,
+        Operation::Native { class } => FeatureOperation::try_native(
+            &cadmpeg_ir::codec_id!("catia"),
+            class,
+            "CATIA compact class name is blank",
+        )?,
+        Operation::Unread => FeatureOperation::native(cadmpeg_ir::codec_name!("catia:feature")),
     })
-}
-
-const PLACEHOLDER_CLASS: &str = "feature";
-
-fn native(class: &str) -> Result<FeatureOperation, CodecError> {
-    Ok(FeatureOperation::native(
-        CodecName::new(&cadmpeg_ir::codec_id!("catia"), class)
-            .ok_or_else(|| CodecError::malformed("CATIA compact class name is blank"))?,
-    ))
 }
 
 const fn unread<O: MemberOrder>(place: Place<'_>) -> Selection<O> {
