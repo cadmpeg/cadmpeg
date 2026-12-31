@@ -67,7 +67,7 @@ pub(crate) fn read(
                 losses.push(F3dLossCode::FeatureProfileCoincidentDirectionAssumed.note(format!(
                     "Feature {feature} reads its Sketch-profile operand {} from rings that name several curves along one edge; one of these curves runs as its flag states, and the flags of the others are not used (DR-124).",
                     operand.record_index
-                )));
+                )).with_entity(feature.as_str()));
             }
             profiles.insert(key, profile);
         }

@@ -1533,3 +1533,38 @@ fn charges_assumed_encoding_for_narrow_non_ascii_layername() {
         .iter()
         .any(|l| l.code == EdrawingsLossCode::PropertyEncodingAssumed.kind()));
 }
+
+#[test]
+fn colour_by_index_missing_or_oob_palette_reports_drawings_colour_unresolved() {
+    for (with_map, mask, index, expect_loss) in [
+        (false, 0x02_u8, 0_u8, true),
+        (true, 0x08_u8, 5_u8, true),
+        (false, 0x10_u8, 0_u8, false),
+    ] {
+        let mut s = Vec::new();
+        push_open(&mut s, "sheet0");
+        push_open(&mut s, "view0");
+        push_open(&mut s, "2dmodel");
+        if with_map {
+            s.extend_from_slice(&[0x0c, 0, 1, 0, 0, 0, 255, 0, 0]);
+        }
+        s.extend_from_slice(&[8, mask, index]);
+        s.push(b'l');
+        push_pt(&mut s, 0.0, 0.0, 0.0);
+        push_pt(&mut s, 0.01, 0.0, 0.0);
+        push_close(&mut s);
+        push_close(&mut s);
+        push_close(&mut s);
+        s.push(b'z');
+
+        let (_, losses, transferred) = decode_synthetic(&s);
+        assert!(transferred);
+        let has_loss = losses.iter().any(|l| {
+            l.code.namespace() == "edrawings" && l.code.local_code() == "drawings.colour-unresolved"
+        });
+        assert_eq!(
+            has_loss, expect_loss,
+            "with_map={with_map} mask={mask:#x} index={index}, losses={losses:?}"
+        );
+    }
+}

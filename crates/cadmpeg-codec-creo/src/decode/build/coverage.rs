@@ -1003,7 +1003,7 @@ mod tests {
                     travel: Travel::Unread,
                     extent: Some(ExtrudeExtent::ThroughAll),
                     effect: Effect::NewBody,
-                    solid: Some(true),
+                    solid: Some(cadmpeg_ir::design::options::BodyForm::Solid),
                 }),
             ),
             (

@@ -29,7 +29,7 @@ use crate::design::refs::{Evaluated, Member, Position, StateRef};
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::process::state::{ProcessBase, ProcessContent};
 use crate::products::RepresentationContent;
-use crate::queries::entities::{compose, ids, reached};
+use crate::queries::entities::{compose, ids};
 use crate::queries::history::{currents, ContainerOrder, DependencyNode, Graph, History, Step};
 use crate::queries::history::{visit_owned_by_features, MemberOwner};
 use crate::queries::listed::ListedBodies;
@@ -380,7 +380,7 @@ impl CadIr {
         if doomed.is_empty() {
             return Ok(BTreeSet::new());
         }
-        let mut leaving_bodies: Vec<BodyId> = Vec::new();
+        let mut leaving_bodies: BTreeSet<BodyId> = BTreeSet::new();
         for scope in &mut self.design.scopes {
             scope.current.retain(|current| {
                 let deleted = doomed
@@ -392,18 +392,7 @@ impl CadIr {
                 !deleted
             });
         }
-        let staying: Vec<BodyId> = self
-            .geometry
-            .bodies
-            .iter()
-            .map(|body| body.id.clone())
-            .filter(|body| !leaving_bodies.contains(body))
-            .collect();
-        let kept = reached(&self.geometry, &staying)?;
-        let leaving: BTreeSet<String> = reached(&self.geometry, &leaving_bodies)?
-            .into_iter()
-            .filter(|record| !kept.contains(record))
-            .collect();
+        let leaving = self.reached_only_by(&leaving_bodies)?;
         self.drop_current_records(&leaving);
         Ok(leaving)
     }
