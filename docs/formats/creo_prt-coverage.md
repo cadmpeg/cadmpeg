@@ -275,7 +275,7 @@ that gate.
   row-major direction matrix and three-slot chart origin. Named prototypes and
   positional plane rows use one expansion gate. The direction columns must be
   a right-handed signed basis, and the twelve finite slots must consume the
-  complete bounded body. Incomplete origins remain native with one
+  complete bounded body. A frame that fails either rule remains native with one
   `geometry.plane-compact-frame-unresolved` loss at the selected local-system
   row and offset. The search for the local-system compound close records no
   refusal at an `e3` inside a scalar payload. Existing carrier and chart

@@ -199,10 +199,10 @@ fn name_faces(
                 (face, false, FaceNames::EarlierFeatures)
             }
             Err(BudgetExhausted) => {
-                losses.push(F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
-                    "Operand {} exhausted MAX_FACE_RECIPE_MATCH_WORK while comparing the faces that its first prefix operand names; its source recipe is retained.",
-                    operand.id
-                )));
+                losses.push(super::deleted_named_face::search_exhausted(
+                    &operand.id,
+                    "comparing the faces that its first prefix operand names",
+                ));
                 continue;
             }
         };
