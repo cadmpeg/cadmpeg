@@ -764,6 +764,18 @@
         },
         "message": "Blend creo:model:feature#3 has neither readable input references nor a complete boundary comparison that names replaced edges; its input edges are unread",
         "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "feature.blend-size-unresolved",
+            "kind": "feature_history_retained",
+            "namespace": "creo"
+          }
+        },
+        "message": "Blend creo:model:feature#3 has conflicting, unread, or unsupported stored dimensions; its constant size is unread",
+        "severity": "warning"
       }
     ],
     "notes": [
