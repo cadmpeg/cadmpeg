@@ -237,7 +237,7 @@ pub(super) fn retained_materials_omitted(ir: &CadIr, baseline: Option<&CadIr>) -
 
 fn material_payload(name: &str, color: Color) -> Result<Vec<u8>, CodecError> {
     let units: Vec<u16> = name.encode_utf16().collect();
-    let encoded = crate::framed_string::encode_units(&units).ok_or_else(|| {
+    let encoded = cadmpeg_core::mfc_string::encode_units(&units).ok_or_else(|| {
         CodecError::Malformed("SLDPRT material name exceeds framed string limit".into())
     })?;
     let mut out = b"moVisualProperties_c".to_vec();

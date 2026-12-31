@@ -377,7 +377,6 @@ use super::feature::{
 };
 use super::frame::{frame, frame_end, plane_trailer, PLANE_TRAILER_LEADS, SECOND_FRAME_LEAD};
 use super::refs::{handle_run, handle_run_end, refblock, version_tail};
-use crate::framed_string::MARKER as STRING_MARKER;
 use crate::layout::block_definition_identity as block_identity;
 use crate::layout::box_plane_value_tail as value_tail;
 use crate::layout::compact_mirror_plane_tail as compact_plane;
@@ -400,6 +399,7 @@ use crate::layout::sketch_relation_head_10000 as relation_head_10000;
 use crate::layout::sketch_relation_head_before_10000 as relation_head;
 use crate::layout::three_sentinel_box_block as sentinel_box;
 use crate::word::{tagword, CLASS_TAG_BIT};
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 
 /// The first `swVersion` whose two-sentinel handle blocks write eight more zero bytes after their
 /// version: before a plane's box or geometry, a named handle's name or a temporary axis's values

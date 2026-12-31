@@ -1503,7 +1503,7 @@ fn local_bodies_entries(payload: &[u8]) -> Option<BTreeMap<usize, LocalBodyEntry
     let mut pos = 4usize;
     for _ in 0..entry_count {
         let feature = crate::framed_string::text_at(payload, pos).map(|(name, _)| name);
-        pos = crate::framed_string::text_range(payload, pos)?.end;
+        pos = cadmpeg_core::mfc_string::text_range(payload, pos)?.end;
         let body = |(stream, flag)| {
             let feature = feature.clone();
             (stream, LocalBodyEntry { feature, flag })

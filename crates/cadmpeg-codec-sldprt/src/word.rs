@@ -7,7 +7,7 @@
 
 use cadmpeg_core::decode::View;
 
-use crate::framed_string::MARKER as STRING_MARKER;
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 
 pub(crate) const CLASS_TAG_BIT: u16 = 0x8000;
 

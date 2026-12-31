@@ -386,11 +386,12 @@ impl Feature {
         self.object_identity().and_then(FeatureSource::value)
     }
 
-    /// The entries of the comma-separated `DissectableChildren` list, trimmed.
-    /// `None` where the feature states no list.
+    /// The entries of the `DissectableChildren` list. `None` where the
+    /// feature states no list.
     pub(crate) fn dissectable_children(&self) -> Option<impl Iterator<Item = &str>> {
-        let list = self.properties.get("DissectableChildren")?;
-        Some(list.split(',').map(str::trim))
+        self.properties
+            .get("DissectableChildren")
+            .map(|list| source_list(list))
     }
 
     pub(crate) fn states_any(&self, keys: &[&str]) -> bool {
@@ -2041,6 +2042,12 @@ pub(crate) fn variable_fillet_dimension_index_for_feature(
     suffix.parse().ok()
 }
 
+/// The entries of a list of sources that a feature property states.
+pub(crate) fn source_list(list: &str) -> impl Iterator<Item = &str> {
+    list.split(|character: char| character == ',' || character == ';' || character.is_whitespace())
+        .filter(|entry| !entry.is_empty())
+}
+
 pub(crate) fn classify(feature: &Feature) -> Option<FeatureClass> {
     let evidence = [
         classify_input_class(feature.input_class.as_deref()),
@@ -2069,17 +2076,16 @@ pub(crate) fn principal_plane_with_siblings(
             && candidate.parameters.is_empty()
             && candidate.properties.is_empty()
     };
-    let complete_triplet = |start: u32| {
-        start.checked_add(3).is_some_and(|end| {
-            (start..end).all(|source| {
-                siblings.iter().any(|candidate| {
-                    candidate.source_value() == Some(source) && is_builtin_plane(candidate)
-                })
+    let complete_triplet = |ordinals: [u32; 3]| {
+        ordinals.iter().all(|&source| {
+            siblings.iter().any(|candidate| {
+                candidate.source_value() == Some(source) && is_builtin_plane(candidate)
             })
         })
     };
-    if !complete_triplet(PrincipalPlane::ORDINALS[0]) {
-        return (!complete_triplet(3))
+    if !complete_triplet(PrincipalPlane::ORDINALS) {
+        let next = PrincipalPlane::ORDINALS.map(|ordinal| ordinal.saturating_add(1));
+        return (!complete_triplet(next))
             .then(|| principal_plane(feature))
             .flatten();
     }
@@ -2550,3 +2556,18 @@ cadmpeg_core::named_optional_field!(
     cadmpeg_ir::scalar::FiniteVector<2>,
     "coordinates_m"
 );
+
+#[cfg(test)]
+mod source_list_tests {
+    #[test]
+    fn a_child_list_splits_as_every_source_list_does() {
+        let feature: super::Feature = serde_json::from_str(
+            r#"{"id": "feature", "parent": "history", "xml_tag": "Feature", "ordinal": 0,
+                "name": "Feature", "kind": "Feature", "suppressed": false,
+                "parameters": {}, "properties": {"DissectableChildren": "1;2 3, 4,"}}"#,
+        )
+        .unwrap();
+        let entries = feature.dissectable_children().unwrap().collect::<Vec<_>>();
+        assert_eq!(entries, ["1", "2", "3", "4"]);
+    }
+}

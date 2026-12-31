@@ -24,7 +24,6 @@ use crate::brep::feature_source::FeatureSourceId;
 use crate::classification::{
     classify_type_token, native_object_class, FeatureClass, NativeClassKind,
 };
-use crate::framed_string::MARKER as STRING_MARKER;
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::variable_fillet_dimension_index_for_feature;
 use crate::records::{
@@ -33,6 +32,7 @@ use crate::records::{
     FeatureInputSurfaceSelection, SketchInputKind,
 };
 use cadmpeg_core::decode::{bounded_len, View};
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 use cadmpeg_core::CodecError;
 use std::{
     cell::LazyCell,

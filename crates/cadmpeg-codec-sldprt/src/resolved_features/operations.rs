@@ -4,7 +4,6 @@
 use super::is_class_token;
 use super::scalars::{FeatureObjectNames, FeatureObjects};
 use crate::classification::FeatureClass;
-use crate::framed_string::MARKER as STRING_MARKER;
 use crate::history::classify::{extrude_feature_op, joins_by_default};
 use crate::layout::extrusion_boundary_operation_trailer as boundary_tr;
 use crate::layout::extrusion_compact_operation_trailer as compact_tr;
@@ -17,6 +16,7 @@ use crate::records::ObjectId;
 use crate::records::{Feature, FeatureInputLane, FeatureInputName};
 use crate::sole::{sole, unanimous};
 use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 use cadmpeg_ir::design::options::BooleanOp;
 use std::collections::HashMap;
 

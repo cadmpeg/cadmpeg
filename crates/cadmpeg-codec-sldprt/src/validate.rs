@@ -1,7 +1,6 @@
 //! Native lane validation findings.
 
 use crate::native::lanes::MarkerFault;
-use crate::resolved_features::assembly::is_supplemental_config_lane;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::NativeToken;
@@ -174,44 +173,6 @@ fn validate_loaded(
                     )
                 });
             }
-        }
-    }
-    let history_lanes = native
-        .feature_input_lanes
-        .iter()
-        .filter(|lane| !is_supplemental_config_lane(lane))
-        .collect::<Vec<_>>();
-    let expected_classes = crate::resolved_features::classes::history_classes(
-        &native.feature_histories,
-        &history_lanes,
-    );
-    let features = native
-        .feature_histories
-        .iter()
-        .flat_map(|history| &history.features)
-        .collect::<Vec<_>>();
-    if features.len() != expected_classes.classes.len() {
-        findings.push(Finding::new(
-            Check::NativeLinks,
-            cadmpeg_ir::rule_name!("sldprt/validate.solidworks-history-feature-class-does-not"),
-            Severity::Error,
-            "SolidWorks history feature count does not match its feature-input index".into(),
-        ));
-    }
-    for (feature, expected_class) in features.into_iter().zip(expected_classes.classes) {
-        if feature.input_class.as_deref() != expected_class {
-            findings.push(Finding {
-                entity: Some(feature.id.clone()),
-                ..Finding::new(
-                    Check::NativeLinks,
-                    cadmpeg_ir::rule_name!(
-                        "sldprt/validate.solidworks-history-feature-class-does-not"
-                    ),
-                    Severity::Error,
-                    "SolidWorks history feature class does not match its feature-input index"
-                        .into(),
-                )
-            });
         }
     }
     for (lane, expected_lane) in

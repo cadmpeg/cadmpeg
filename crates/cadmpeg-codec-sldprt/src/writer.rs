@@ -3,6 +3,9 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::metadata::{
+    BOUNDING_ENVELOPE_CLASS, DEFAULT_REFERENCE_PLANE_CLASS, DOCUMENT_METADATA_SECTION,
+};
 use crate::parasolid::XT_PRODUCT_LABEL;
 use cadmpeg_core::error::readable;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -510,7 +513,7 @@ pub(crate) fn write_semantic_with_records(
         losses.extend(materials.omitted);
         losses.extend(materials.opaque);
         if !objects.is_empty() {
-            sections.push(("SWObjects/DocumentMetadata".into(), objects));
+            sections.push((DOCUMENT_METADATA_SECTION.into(), objects));
         }
     }
     if let Some(units) = units {
@@ -2530,9 +2533,7 @@ fn metadata_source_position(id: &str) -> Option<(u64, u64)> {
     Some((section.parse().ok()?, offset.parse().ok()?))
 }
 
-const BOUNDING_ENVELOPE_CLASS: &str = "moBBoxCenterData_c";
 const BOUNDING_ENVELOPE_TOKEN: &[u8] = BOUNDING_ENVELOPE_CLASS.as_bytes();
-const DEFAULT_REFERENCE_PLANE_CLASS: &str = "moDefaultRefPlnData_c";
 const DEFAULT_REFERENCE_PLANE_TOKEN: &[u8] = DEFAULT_REFERENCE_PLANE_CLASS.as_bytes();
 const TRANSFORMED_REFERENCE_PLANE_TOKEN: &[u8] = b"moTransRefPlaneData_c";
 const PART_RECORD_TOKEN: &[u8] = b"moPart_c";

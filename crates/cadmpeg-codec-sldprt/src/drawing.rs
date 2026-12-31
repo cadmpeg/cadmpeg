@@ -35,6 +35,7 @@ use crate::design_read::DesignRead;
 use crate::dialect::LayerClassification;
 use crate::framed_string;
 use crate::loss::{named, SldprtLossCode};
+use cadmpeg_core::mfc_string;
 use cadmpeg_ir::assets::{Asset, AssetContent, AssetData, AssetId};
 use cadmpeg_ir::codec::DecodeBody;
 
@@ -149,7 +150,7 @@ fn scan_definition_summary(bytes: &[u8]) -> DefinitionSummary {
     let mut summary = DefinitionSummary::default();
     let mut seen_templates = BTreeSet::new();
 
-    for offset in memchr::memmem::find_iter(bytes, framed_string::MARKER.as_slice()) {
+    for offset in memchr::memmem::find_iter(bytes, mfc_string::MARKER.as_slice()) {
         // Expect `01 <u16> 00 00 00 00 00` immediately before the framed string,
         // preceded by `height_m: f64 LE`, `width_m: f64 LE`.
         let Some(record_head) = offset.checked_sub(8) else {
@@ -335,7 +336,7 @@ fn referenced_model_paths(scan: &ContainerScan<'_>) -> Vec<String> {
 fn collect_model_paths(bytes: &[u8]) -> Vec<String> {
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
-    for pos in memchr::memmem::find_iter(bytes, framed_string::MARKER.as_slice()) {
+    for pos in memchr::memmem::find_iter(bytes, mfc_string::MARKER.as_slice()) {
         let Some((text, _)) = framed_string::text_at(bytes, pos) else {
             continue;
         };

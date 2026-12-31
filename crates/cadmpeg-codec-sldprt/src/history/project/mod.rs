@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Identities and document records read from Keywords histories.
 
+use crate::records::source_list;
 use crate::records::{Feature, FeatureContent, FeatureHistory};
 use cadmpeg_core::decode::unique_index;
 use cadmpeg_core::CodecError;
@@ -45,12 +46,22 @@ const FEATURE_REFERENCE_PROPERTIES: &[&str] = &[
 /// The neutral identity text of the `kind` record that takes its key from a
 /// `native_kind` history record.
 fn neutral_identity(kind: &str, native_kind: &str, native_id: &str) -> String {
-    let key = native_id
-        .strip_prefix("sldprt:history:")
-        .and_then(|rest| rest.strip_prefix(native_kind))
-        .and_then(|rest| rest.strip_prefix('#'))
-        .unwrap_or(native_id);
-    format!("sldprt:model:{kind}#{}", EncodedNativeKey(key))
+    format!(
+        "sldprt:model:{kind}#{}",
+        history_key(native_kind, native_id)
+    )
+}
+
+/// The encoded key of a `native_kind` history record: the record's id without
+/// the prefix that names its kind.
+fn history_key<'a>(native_kind: &str, native_id: &'a str) -> EncodedNativeKey<'a> {
+    EncodedNativeKey(
+        native_id
+            .strip_prefix("sldprt:history:")
+            .and_then(|rest| rest.strip_prefix(native_kind))
+            .and_then(|rest| rest.strip_prefix('#'))
+            .unwrap_or(native_id),
+    )
 }
 
 pub(crate) fn neutral_feature_id(native_id: &str) -> Result<FeatureId, CodecError> {
@@ -90,13 +101,9 @@ pub(crate) fn project_notes(
         .flat_map(|history| &history.features)
         .filter(|feature| is_note(feature))
         .map(|feature| {
-            let native_id = feature
-                .id
-                .strip_prefix("sldprt:history:feature#")
-                .unwrap_or(&feature.id);
             let id = PmiId::mint(format!(
                 "sldprt:history:note#{}",
-                EncodedNativeKey(native_id)
+                history_key("feature", &feature.id)
             ))
             .map_err(|_| CodecError::malformed("invalid SLDPRT note ID"))?;
             let text = feature
@@ -131,13 +138,9 @@ pub(crate) fn custom_property_attributes(
             if !is_custom_property(feature) {
                 continue;
             }
-            let native_id = feature
-                .id
-                .strip_prefix("sldprt:history:feature#")
-                .unwrap_or(&feature.id);
             let id = format!(
                 "sldprt:history:custom-property#{}",
-                EncodedNativeKey(native_id)
+                history_key("feature", &feature.id)
             );
             let id = AttributeId::mint(id)
                 .map_err(|_| CodecError::malformed("invalid SLDPRT custom-property ID"))?;
@@ -274,12 +277,7 @@ pub(crate) fn referenced_sources(
     FEATURE_REFERENCE_PROPERTIES
         .iter()
         .filter_map(|property| properties.get(*property))
-        .flat_map(|value| {
-            value.split(|character: char| {
-                character == ',' || character == ';' || character.is_whitespace()
-            })
-        })
-        .filter(|reference| !reference.is_empty())
+        .flat_map(|value| source_list(value))
 }
 
 pub(crate) fn neutral_configuration_id(native_id: &str) -> Result<ConfigurationId, CodecError> {

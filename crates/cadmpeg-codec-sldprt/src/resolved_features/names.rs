@@ -3,9 +3,9 @@
 
 use super::{is_class_token, NAME_MARKER};
 use crate::declaration::{schema_one_declarations, Declaration};
-use crate::framed_string::text_range;
 use crate::records::ObjectId;
 use crate::records::{FeatureInputClass, FeatureInputName, FeatureInputOperandKind};
+use cadmpeg_core::mfc_string::text_range;
 use std::ops::Range;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};

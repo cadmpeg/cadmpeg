@@ -95,22 +95,13 @@ pub(crate) fn format_length_number(value: Length) -> String {
 }
 
 pub(crate) fn parse_angle_rad(value: &str) -> Option<Angle> {
-    let value = value.trim();
-    if let Some(number) = value
-        .strip_suffix("deg")
-        .or_else(|| value.strip_suffix('\u{00b0}'))
-    {
-        return number
-            .trim()
-            .parse::<f64>()
-            .ok()
-            .map(f64::to_radians)
-            .and_then(Angle::new);
+    let (number, unit, _) = strip_unit(value.trim())?;
+    let number = number.trim().parse::<f64>().ok()?;
+    match unit {
+        UnitSymbol::Deg => Angle::new(number.to_radians()),
+        UnitSymbol::Rad => Angle::new(number),
+        _ => None,
     }
-    value
-        .strip_suffix("rad")
-        .and_then(|number| number.trim().parse::<f64>().ok())
-        .and_then(Angle::new)
 }
 
 pub(crate) fn parse_positive_angle_rad(value: &str) -> Option<PositiveAngle> {
@@ -415,7 +406,7 @@ pub(crate) fn without_own_name<'a>(text: &'a str, names: &[Option<&str>]) -> &'a
         let quoted = equation::quoted(name);
         let unit = LITERAL_UNITS
             .iter()
-            .any(|(unit, ..)| name.eq_ignore_ascii_case(unit));
+            .any(|&(unit, _, _, carried)| carried && name.eq_ignore_ascii_case(unit));
         for suffix in [quoted.as_str(), name] {
             if unit && suffix == *name {
                 continue;
@@ -445,33 +436,35 @@ const INCHES_PER_MICROINCH: f64 = 1.0e-6;
 /// The unit words of a number in SOLIDWORKS text: the suffix, the unit it
 /// names, and the count of that unit in one of the suffix. A suffix stands
 /// before every suffix that ends it, and the first row of a unit has count 1.
-pub(crate) const LITERAL_UNITS: [(&str, UnitSymbol, f64); 19] = [
-    ("deg", UnitSymbol::Deg, 1.0),
-    ("rad", UnitSymbol::Rad, 1.0),
-    ("mm", UnitSymbol::Mm, 1.0),
-    ("cm", UnitSymbol::Cm, 1.0),
-    ("km", UnitSymbol::Km, 1.0),
-    ("um", UnitSymbol::Um, 1.0),
-    ("\u{b5}m", UnitSymbol::Um, 1.0),
-    ("\u{3bc}m", UnitSymbol::Um, 1.0),
-    ("nm", UnitSymbol::Nm, 1.0),
-    ("uin", UnitSymbol::In, INCHES_PER_MICROINCH),
-    ("in", UnitSymbol::In, 1.0),
-    ("ft", UnitSymbol::Ft, 1.0),
-    ("yd", UnitSymbol::Yd, 1.0),
-    ("mil", UnitSymbol::In, 1.0e-3),
-    ("mi", UnitSymbol::Mi, 1.0),
-    ("\u{c5}", UnitSymbol::Nm, 0.1),
-    ("A", UnitSymbol::Nm, 0.1),
-    ("\u{00b0}", UnitSymbol::Deg, 1.0),
-    ("m", UnitSymbol::M, 1.0),
+/// The last column is true for a word that a number carries in the text even
+/// where a dimension has that word as its name.
+pub(crate) const LITERAL_UNITS: [(&str, UnitSymbol, f64, bool); 19] = [
+    ("deg", UnitSymbol::Deg, 1.0, true),
+    ("rad", UnitSymbol::Rad, 1.0, true),
+    ("mm", UnitSymbol::Mm, 1.0, true),
+    ("cm", UnitSymbol::Cm, 1.0, true),
+    ("km", UnitSymbol::Km, 1.0, true),
+    ("um", UnitSymbol::Um, 1.0, true),
+    ("\u{b5}m", UnitSymbol::Um, 1.0, false),
+    ("\u{3bc}m", UnitSymbol::Um, 1.0, false),
+    ("nm", UnitSymbol::Nm, 1.0, true),
+    ("uin", UnitSymbol::In, INCHES_PER_MICROINCH, false),
+    ("in", UnitSymbol::In, 1.0, true),
+    ("ft", UnitSymbol::Ft, 1.0, true),
+    ("yd", UnitSymbol::Yd, 1.0, false),
+    ("mil", UnitSymbol::In, 1.0e-3, false),
+    ("mi", UnitSymbol::Mi, 1.0, false),
+    ("\u{c5}", UnitSymbol::Nm, 0.1, false),
+    ("A", UnitSymbol::Nm, 0.1, false),
+    ("\u{00b0}", UnitSymbol::Deg, 1.0, true),
+    ("m", UnitSymbol::M, 1.0, true),
 ];
 
 /// `text` before its unit word, the unit, and the count of the unit in one.
 pub(crate) fn strip_unit(text: &str) -> Option<(&str, UnitSymbol, f64)> {
     LITERAL_UNITS
         .iter()
-        .find_map(|&(suffix, unit, factor)| Some((text.strip_suffix(suffix)?, unit, factor)))
+        .find_map(|&(suffix, unit, factor, _)| Some((text.strip_suffix(suffix)?, unit, factor)))
 }
 
 /// A literal of one number with a unit the vocabulary names, a Boolean, or a
@@ -624,6 +617,20 @@ mod literal_tests {
 
 #[cfg(test)]
 mod dimension_text_tests {
+    #[test]
+    fn a_dimension_named_for_a_unit_word_loses_its_name_from_the_text() {
+        for (text, name, value) in [
+            ("0.5A", "A", "0.5"),
+            ("0.5a", "a", "0.5"),
+            ("5A", "A", "5"),
+            ("0.13A", "A", "0.13"),
+            ("12mil", "mil", "12"),
+            ("25mm", "mm", "25mm"),
+        ] {
+            assert_eq!(super::without_own_name(text, &[Some(name)]), value);
+        }
+    }
+
     use super::{
         dimension_display, parse_dimension_display_length, parse_dimension_display_length_in,
         DimensionText, DisplayNumber,

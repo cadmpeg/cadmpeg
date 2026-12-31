@@ -7,10 +7,10 @@ use super::feature::{
     before_named_string, class_ends_with, is_version, isclass, objat, two_handle_at, M12345,
     TWO_HANDLE_RUN,
 };
-use crate::framed_string::text_range;
 use crate::layout::identity_reference_header as header;
 use crate::layout::three_sentinel_box_block as sentinel_box;
 use crate::word::LONG_TAG_WORD;
+use cadmpeg_core::mfc_string::text_range;
 
 /// The zero bytes that end the entries of a reference in a file whose `swVersion` is below 10000.
 const REF_TRAILER_BEFORE_10000: usize = 4;

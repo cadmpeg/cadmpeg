@@ -809,3 +809,45 @@ fn a_class_name_that_declares_no_record_gives_no_vectors() {
         );
     }
 }
+
+#[test]
+fn a_metadata_section_of_undeclared_vector_records_is_read() {
+    let mut payload = b"moBBoxCenterData_c".to_vec();
+    payload.extend_from_slice(&1u32.to_le_bytes());
+    for value in [0.01f64, 0.02, -0.03, 0.04] {
+        payload.extend_from_slice(&value.to_le_bytes());
+    }
+    payload.extend_from_slice(b"moDefaultRefPlnData_c");
+    for value in [0.001f64, 0.002, 0.003, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0] {
+        payload.extend_from_slice(&value.to_le_bytes());
+    }
+    let names = |section: &str, payload: &[u8]| {
+        parsed_attributes(section, payload)
+            .0
+            .into_iter()
+            .map(|attribute| attribute.name)
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(
+        names("SWObjects/DocumentMetadata", &payload),
+        ["bounding_envelope", "default_reference_plane"]
+    );
+    assert!(names("SWObjects", &payload).is_empty());
+    payload.push(0);
+    assert!(names("SWObjects/DocumentMetadata", &payload).is_empty());
+}
+
+#[test]
+fn a_configuration_manager_name_that_declares_no_class_gives_no_scalars() {
+    let mut payload = b"<prop>moConfigurationMgr_c".to_vec();
+    payload.extend_from_slice(&[0; 125]);
+
+    let attributes = scanned_metadata(&payload);
+    assert!(
+        !attributes
+            .iter()
+            .any(|attribute| attribute.name == "configuration_manager"),
+        "{attributes:?}"
+    );
+}

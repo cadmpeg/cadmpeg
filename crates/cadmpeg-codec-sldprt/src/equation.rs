@@ -434,6 +434,12 @@ impl<T: Clone + PartialEq> NameMap<T> {
     pub(crate) fn folded(&self, name: &str) -> Option<&Option<T>> {
         self.folded.get(&name.to_lowercase())
     }
+
+    /// The value of the exact name, or of the folded one where no exact name
+    /// is stated; `None` where the name that answers holds two values.
+    pub(crate) fn resolve(&self, name: &str) -> Option<&T> {
+        self.exact(name).or_else(|| self.folded(name))?.as_ref()
+    }
 }
 
 #[derive(Debug, Default)]
@@ -501,7 +507,7 @@ impl ParameterNames {
 /// Reads a relation token's UTF-16LE text byte range, lead word, and end offset after
 /// `equation_token_words`.
 pub(crate) fn token_body_at(payload: &[u8], at: usize) -> Option<(Range<usize>, u32, usize)> {
-    let range = crate::framed_string::text_range(payload, at)?;
+    let range = cadmpeg_core::mfc_string::text_range(payload, at)?;
     let lead = cadmpeg_core::decode::View::u32_le_at(payload, range.end)?;
     let after = range
         .end

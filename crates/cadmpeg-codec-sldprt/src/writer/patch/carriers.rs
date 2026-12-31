@@ -6,6 +6,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::design_read::parameters::ParameterValue as HistoryValue;
+use crate::equation::NameMap;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -325,16 +326,15 @@ impl Patcher<'_> {
             .and_then(|name| NonBlankString::new(name.to_owned()))
             .ok_or("a stored history record has a name")?;
         let record = &self.native.feature_histories[history].features[at];
-        let old = record.name.clone();
         let renames = feature_input_renames(&self.native, record, &name)?;
         self.renames.extend(renames);
         name.as_str()
             .clone_into(&mut self.native.feature_histories[history].features[at].name);
-        self.rename_references(&feature.id, &old, name.as_str());
+        self.rename_references(&feature.id, name.as_str());
         Ok(())
     }
 
-    fn rename_references(&mut self, feature: &FeatureId, old: &str, new: &str) {
+    fn rename_references(&mut self, feature: &FeatureId, new: &str) {
         let stored = self.stored;
         let owner = ParameterOwner::Feature(feature.clone());
         let owned = stored
@@ -358,6 +358,21 @@ impl Patcher<'_> {
             .rev()
             .map(|n| (&n.id, n.native_ref.as_str()))
             .collect::<HashMap<_, _>>();
+        let mut feature_names = NameMap::default();
+        for stated in &stored.design.features {
+            if let Some(name) = stated.name.as_deref() {
+                feature_names.insert(name, stated.id.clone());
+            }
+        }
+        // A reference names its owner after an `@`, matched as a parameter
+        // name is: exactly, then without regard to case.
+        let renamed = |reference: &str| {
+            reference.match_indices('@').find_map(|(at, _)| {
+                let (base, owner_name) = reference.split_at(at);
+                (feature_names.resolve(owner_name.get(1..)?) == Some(feature))
+                    .then(|| format!("{base}@{new}"))
+            })
+        };
         let mut records = HashMap::new();
         for (history, h) in self.native.feature_histories.iter().enumerate() {
             for (at, f) in h.features.iter().enumerate() {
@@ -393,8 +408,8 @@ impl Patcher<'_> {
                     .get_mut(name)
                     .and_then(|properties| properties.get_mut("EquationId"));
                 if let Some(equation) = stated {
-                    if let Some(base) = equation.strip_suffix(&format!("@{old}")) {
-                        *equation = format!("{base}@{new}");
+                    if let Some(rewritten) = renamed(equation) {
+                        *equation = rewritten;
                     }
                 }
             }
@@ -409,8 +424,8 @@ impl Patcher<'_> {
                 .into_iter()
                 .flatten()
                 .filter_map(|name| {
-                    let renamed = format!("{}@{new}", name.text.strip_suffix(&format!("@{old}"))?);
-                    Some((name.text.into_owned(), renamed))
+                    let rewritten = renamed(&name.text)?;
+                    Some((name.text.into_owned(), rewritten))
                 })
                 .collect::<HashMap<_, _>>();
             if let Some(rewritten) = rewrite_parameter_expression(text, &aliases) {

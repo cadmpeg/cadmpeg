@@ -41,27 +41,30 @@ pub(crate) fn attributes(
 ) -> Result<Vec<SourceAttribute>, CodecError> {
     let mut out = Vec::new();
     for section in scan.sections() {
+        let undeclared = undeclared_vectors(section);
         scan_vectors(
             section,
             &VectorScan {
-                token: b"moBBoxCenterData_c",
+                token: BOUNDING_ENVELOPE_CLASS.as_bytes(),
                 name: &cadmpeg_ir::identity_component!("bounding_envelope"),
                 count: 4,
                 skip: 4,
                 all_lengths: true,
             },
+            &undeclared,
             &mut out,
             annotations,
         )?;
         scan_vectors(
             section,
             &VectorScan {
-                token: b"moDefaultRefPlnData_c",
+                token: DEFAULT_REFERENCE_PLANE_CLASS.as_bytes(),
                 name: &cadmpeg_ir::identity_component!("default_reference_plane"),
                 count: 9,
                 skip: 0,
                 all_lengths: false,
             },
+            &undeclared,
             &mut out,
             annotations,
         )?;
@@ -321,6 +324,41 @@ fn scan_units_xml(
     Ok(())
 }
 
+pub(crate) const BOUNDING_ENVELOPE_CLASS: &str = "moBBoxCenterData_c";
+pub(crate) const DEFAULT_REFERENCE_PLANE_CLASS: &str = "moDefaultRefPlnData_c";
+pub(crate) const DOCUMENT_METADATA_SECTION: &str = "SWObjects/DocumentMetadata";
+
+/// The offsets of the class names in a `SWObjects/DocumentMetadata` section
+/// that holds nothing but bounding envelopes and default reference planes with
+/// no class declaration, the form earlier releases wrote; empty for any other
+/// section.
+fn undeclared_vectors(section: Section<'_>) -> Vec<usize> {
+    if section.name() != Some(DOCUMENT_METADATA_SECTION) {
+        return Vec::new();
+    }
+    undeclared_records(section.payload()).unwrap_or_default()
+}
+
+fn undeclared_records(payload: &[u8]) -> Option<Vec<usize>> {
+    let mut offsets = Vec::new();
+    let mut rest = payload;
+    while !rest.is_empty() {
+        offsets.push(payload.len().checked_sub(rest.len())?);
+        let envelope = rest
+            .strip_prefix(BOUNDING_ENVELOPE_CLASS.as_bytes())
+            .and_then(|body| body.strip_prefix(&1u32.to_le_bytes()));
+        rest = if let Some(body) = envelope {
+            View::finite_f64s_le_at::<4>(body, 0)?;
+            body.get(4 * 8..)?
+        } else {
+            let body = rest.strip_prefix(DEFAULT_REFERENCE_PLANE_CLASS.as_bytes())?;
+            View::finite_f64s_le_at::<9>(body, 0)?;
+            body.get(9 * 8..)?
+        };
+    }
+    Some(offsets)
+}
+
 struct VectorScan<'a> {
     token: &'a [u8],
     name: &'a cadmpeg_ir::ids::IdentityComponent,
@@ -332,6 +370,7 @@ struct VectorScan<'a> {
 fn scan_vectors(
     section: Section<'_>,
     scan: &VectorScan<'_>,
+    undeclared: &[usize],
     out: &mut Vec<SourceAttribute>,
     annotations: &mut Annotations,
 ) -> Result<(), CodecError> {
@@ -353,7 +392,7 @@ fn scan_vectors(
             break;
         };
         cursor = next_cursor;
-        if !declares_class(payload, offset, token) {
+        if !declares_class(payload, offset, token) && !undeclared.contains(&offset) {
             continue;
         }
         let Some(start) = offset

@@ -4,6 +4,7 @@
 use crate::classification::{FeatureClass, NativeClassKind, TreeNodeRole};
 use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
 use crate::equation::{self, Mark, Name, Naming, ParameterNames};
+use crate::history::literals::EPS_STORED_DISPLAY;
 use crate::records::classify;
 use crate::records::{Feature, FeatureHistory};
 use crate::sheet_classes::{BODY_CLASS, EDGE_FLANGE_CLASS, TEMPLATE_CLASS};
@@ -29,8 +30,6 @@ use crate::history::project::pattern::{pattern_form, NativePatternClass};
 use crate::history::project::{
     neutral_feature_id, neutral_parameter_id, projected_parameter_names,
 };
-
-const EPS_PARAMETERS_EQUIVALENT_PARAMETER_VALUES_E9: f64 = 1.0e-9;
 
 pub(crate) fn rewrite_parameter_expression(
     expression: &str,
@@ -718,8 +717,7 @@ fn parameter_value_states(
 
 pub(crate) fn equivalent_parameter_values(left: &ParameterValue, right: &ParameterValue) -> bool {
     let close = |left: f64, right: f64| {
-        (left - right).abs()
-            <= EPS_PARAMETERS_EQUIVALENT_PARAMETER_VALUES_E9 * (1.0 + left.abs().max(right.abs()))
+        (left - right).abs() <= EPS_STORED_DISPLAY * (1.0 + left.abs().max(right.abs()))
     };
     match (left, right) {
         (ParameterValue::Length(left), ParameterValue::Length(right)) => {

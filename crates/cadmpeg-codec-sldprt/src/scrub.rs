@@ -16,6 +16,7 @@ use serde::Serialize;
 
 use crate::container::decode_xml_text;
 use crate::metadata::saved_properties::xml::{property_children, VALUE_NAMESPACE};
+use crate::metadata::{configuration_properties, default_properties};
 use crate::property_sections::{open, stated_code_page};
 
 /// An audit that deliberately excludes source values.
@@ -181,24 +182,19 @@ fn properties(
     Ok(())
 }
 
+/// Whether `name` can hold saved properties. Every name the reader takes is
+/// one, with either kind of container and with any digits as the index.
 fn xml_carrier(name: &str) -> bool {
+    let member = name.strip_prefix("docProps/").unwrap_or(name);
+    let member = member.strip_suffix(".xml").unwrap_or(member);
     matches!(
         name,
-        "ISolidWorksInformation"
-            | "docProps/ISolidWorksInformation.xml"
+        default_properties::STREAM_NAME
+            | default_properties::BLOCK_NAME
             | "docProps/custom.xml"
             | "Contents/CusProps"
-    ) || name
-        .strip_prefix("docProps/")
-        .unwrap_or(name)
-        .strip_prefix("Config-")
-        .and_then(|name| {
-            name.strip_suffix("-Properties.xml")
-                .or_else(|| name.strip_suffix("-Properties"))
-        })
-        .is_some_and(|number| {
-            !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
-        })
+    ) || configuration_properties::index_text(member)
+        .is_some_and(|index| !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
 fn xml_properties(ctx: &DecodeContext<'_>, bytes: &mut [u8], name: &str, report: &mut ScrubReport) {

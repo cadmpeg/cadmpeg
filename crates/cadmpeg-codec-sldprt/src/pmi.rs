@@ -387,6 +387,20 @@ pub(crate) fn apply_to_parameters(
             .iter()
             .filter_map(|node| Some((node.name.as_deref()?, node))),
     );
+    // The first parameter of each owner and name, and the highest ordinal of each owner.
+    let mut stated = HashMap::new();
+    let mut ordinals = HashMap::new();
+    for (index, parameter) in parameters.iter().enumerate() {
+        if let Some(owner) = &parameter.owner {
+            stated
+                .entry((owner.as_str().to_owned(), parameter.name.clone()))
+                .or_insert(index);
+            let highest = ordinals
+                .entry(owner.as_str().to_owned())
+                .or_insert(parameter.ordinal);
+            *highest = (*highest).max(parameter.ordinal);
+        }
+    }
     for record in agreed_dimension_records(records) {
         let Some((name, owner_name)) = record.cad_text.split_once('@') else {
             continue;
@@ -394,9 +408,8 @@ pub(crate) fn apply_to_parameters(
         let Some(Some(owner)) = feature_names.get(owner_name) else {
             continue;
         };
-        let existing_parameter = parameters.iter().position(|parameter| {
-            parameter.owner.as_ref() == Some(&owner.id) && parameter.name == name
-        });
+        let key = (owner.id.as_str().to_owned(), name.to_owned());
+        let existing_parameter = stated.get(&key).copied();
         let empty_subtype_is_count = parameter_is_count(
             owner,
             name,
@@ -490,17 +503,14 @@ pub(crate) fn apply_to_parameters(
             parameter.pmi = Some(semantic);
             continue;
         }
-        let ordinal = match parameters
-            .iter()
-            .filter(|parameter| parameter.owner.as_ref() == Some(&owner.id))
-            .map(|parameter| parameter.ordinal)
-            .max()
-        {
-            Some(ordinal) => ordinal.checked_add(1).ok_or_else(|| {
+        let ordinal = match ordinals.get(owner.id.as_str()) {
+            Some(&ordinal) => ordinal.checked_add(1).ok_or_else(|| {
                 cadmpeg_core::CodecError::Malformed("SLDPRT PMI parameter ordinal overflows".into())
             })?,
             None => 0,
         };
+        ordinals.insert(key.0.clone(), ordinal);
+        stated.insert(key, parameters.len());
         parameters.push(Parameter {
             id: ParameterId::compose(
                 &cadmpeg_ir::identity_namespace!("sldprt", "model", "parameter"),

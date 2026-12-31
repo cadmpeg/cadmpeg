@@ -7,7 +7,7 @@
 use super::super::reader::{bad, Reader, Res, Stop, V};
 use super::feature::{f64s, feature, isblob, isclass, named, objat, skip_counted_ptrs};
 use crate::declaration::{declaration_at, Declaration};
-use crate::framed_string::{text_range, MARKER as STRING_MARKER};
+use cadmpeg_core::mfc_string::{text_range, MARKER as STRING_MARKER};
 
 /// The first `swVersion` whose marker block writes a leading u32.
 const MARKER_COUNTED_SINCE: u32 = 12_000;
@@ -468,7 +468,7 @@ pub(crate) fn visual_body(r: &mut Reader<'_>) -> Res<V> {
             let lead_at = r.p.checked_add(12).filter(|&at| at < r.len());
             if lead_at.is_none_or(|lead_at| {
                 r.eq(lead_at, &STRING_MARKER)
-                    || crate::framed_string::text_range(r.b, lead_at)
+                    || cadmpeg_core::mfc_string::text_range(r.b, lead_at)
                         .is_some_and(|lead| lead.end >= r.len() || r.eq(lead.end, &STRING_MARKER))
             }) {
                 Stop::End(r.p)
@@ -1273,7 +1273,7 @@ fn token(r: &mut Reader<'_>) -> Res<()> {
         }
     }
     // A variable's value string stands before its name.
-    if crate::framed_string::text_range(r.b, r.p)
+    if cadmpeg_core::mfc_string::text_range(r.b, r.p)
         .is_some_and(|value| r.eq(value.end, &STRING_MARKER))
     {
         r.cstring()?;
@@ -1288,7 +1288,7 @@ pub(crate) fn wordtoken(r: &mut Reader<'_>) -> Res<V> {
     let (range, _, end) = crate::equation::token_body_at(r.b, r.p).ok_or_else(|| {
         if r.p >= r.len()
             || r.eq(r.p, &STRING_MARKER)
-            || crate::framed_string::text_range(r.b, r.p).is_some()
+            || cadmpeg_core::mfc_string::text_range(r.b, r.p).is_some()
         {
             Stop::End(r.p)
         } else {

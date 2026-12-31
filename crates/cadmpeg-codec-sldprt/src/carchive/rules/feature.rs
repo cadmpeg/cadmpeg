@@ -1457,7 +1457,6 @@ use super::frame::{frame, frame_end};
 use super::refs::{handle_run, handle_run_end, pmark_close_refs_at, refblock};
 use super::{contact, ctx, sketch};
 use crate::declaration::{declaration_at, schema_one_declarations, Declaration, LONGEST_NAME};
-use crate::framed_string::MARKER as STRING_MARKER;
 use crate::layout::bend_block_trailer as bend_trailer;
 use crate::layout::bend_flange_block_lead as flange_lead;
 use crate::layout::bend_table_axes_end as table_axes_end;
@@ -1487,6 +1486,7 @@ use crate::layout::revolution_end_spec as rev_end;
 use crate::sole::sole;
 use crate::word::{tagword, LONG_TAG_LEN, LONG_TAG_WORD, TAG_LEN};
 use axis::axistail;
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 use dimension::{
     display_object_at, display_object_within, display_within, displays, next_display_object,
     DISPLAY,

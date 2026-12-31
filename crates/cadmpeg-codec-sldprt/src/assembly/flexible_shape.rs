@@ -18,7 +18,8 @@ use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3, UnitVector3};
 use memchr::memmem;
 use serde::Serialize;
 
-use crate::framed_string::{read_framed_string, MARKER as STRING_MARKER};
+use crate::framed_string::read_framed_string;
+use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 
 use crate::stored::NATIVE_TO_IR;
 

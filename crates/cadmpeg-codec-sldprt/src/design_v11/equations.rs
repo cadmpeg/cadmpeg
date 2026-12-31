@@ -61,7 +61,7 @@ use crate::records::FeatureHistory;
 const MANAGER: &[u8] = b"\xff\xff\x01\x00\x0a\x00moRelMgr_c";
 const RELATION: &[u8] = b"\xff\xff\x01\x00\x0c\x00moRelation_c";
 const SIDE: &[u8] = b"\xff\xff\x01\x00\x13\x00moRelEquationSide_c";
-const STRING: &[u8] = &crate::framed_string::MARKER;
+const STRING: &[u8] = &cadmpeg_core::mfc_string::MARKER;
 const AFTER_TEXT: usize = 6;
 const SIDE_AFTER_RELATION: u16 = 2;
 
@@ -511,8 +511,14 @@ pub(super) fn bare_references(
 ) -> Vec<LossNote> {
     let names = Names::new(parameters, features);
     let mut kept = Losses::default();
+    let positions = parameters
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(position, parameter)| (parameter.id.clone(), position))
+        .collect::<HashMap<_, _>>();
     for id in bare {
-        let Some(target) = parameters.iter().position(|parameter| parameter.id == *id) else {
+        let Some(&target) = positions.get(id) else {
             continue;
         };
         let ParameterDefinition::Expression(Expression::Source { tokens, .. }) =
@@ -626,8 +632,36 @@ fn manager_unread(why: Unread) -> LossNote {
     ))
 }
 
-fn evaluated_globals(lines: &[LineResult]) -> HashMap<String, f64> {
-    let mut globals = HashMap::<String, Option<f64>>::new();
+/// The value the stored results give each name: of the exact name, and of the
+/// name without regard to case. A name whose results disagree holds none.
+#[derive(Default)]
+struct Globals {
+    exact: HashMap<String, Option<f64>>,
+    folded: HashMap<String, Option<f64>>,
+}
+
+impl Globals {
+    fn insert(&mut self, name: &str, value: f64) {
+        for (held, key) in [
+            (&mut self.exact, name.to_owned()),
+            (&mut self.folded, name.to_lowercase()),
+        ] {
+            held.entry(key)
+                .and_modify(|held| *held = held.filter(|held| same_number(*held, value)))
+                .or_insert(Some(value));
+        }
+    }
+
+    fn get(&self, name: &str) -> Option<f64> {
+        *self
+            .exact
+            .get(name)
+            .or_else(|| self.folded.get(&name.to_lowercase()))?
+    }
+}
+
+fn evaluated_globals(lines: &[LineResult]) -> Globals {
+    let mut globals = Globals::default();
     for (line, stored) in lines.iter().flatten() {
         let names = line.segments.iter().filter_map(|segment| match segment {
             Segment::Name(name) => Some(name),
@@ -638,16 +672,10 @@ fn evaluated_globals(lines: &[LineResult]) -> HashMap<String, f64> {
             let Some(value) = value.filter(|_| !name.contains('@')) else {
                 continue;
             };
-            globals
-                .entry(name.to_lowercase())
-                .and_modify(|held| *held = held.filter(|held| same_number(*held, value)))
-                .or_insert(Some(value));
+            globals.insert(name, value);
         }
     }
     globals
-        .into_iter()
-        .filter_map(|(name, value)| Some((name, value?)))
-        .collect()
 }
 
 fn same_number(left: f64, right: f64) -> bool {
@@ -688,7 +716,7 @@ fn mint(
         };
         if line.name.contains('@')
             || known.knows(&line.name)
-            || !minted_names.insert(line.name.to_lowercase())
+            || !minted_names.insert(line.name.as_str())
         {
             continue;
         }
@@ -706,9 +734,7 @@ fn mint(
                 FiniteReal::new(value).map(ParameterValue::Number),
             ),
             None => {
-                let value = globals
-                    .get(&line.name.to_lowercase())
-                    .and_then(|value| FiniteReal::new(*value));
+                let value = globals.get(&line.name).and_then(FiniteReal::new);
                 let reads_none = !line
                     .segments
                     .iter()
@@ -1018,7 +1044,7 @@ impl Names {
     }
 
     pub(super) fn resolve(&self, name: &str) -> Option<usize> {
-        *self.0.exact(name).or_else(|| self.0.folded(name))?
+        self.0.resolve(name).copied()
     }
 }
 

@@ -6,11 +6,11 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::is_class_token;
 use super::names::name_end;
 use super::scalars::LaneObjects;
-use crate::framed_string::text_range;
 use crate::layout::{wrap_scalar_compact as compact, wrap_scalar_expanded as expanded};
 use crate::loss::SldprtLossCode;
 use crate::records::{indexed_features, FeatureHistory, FeatureInputLane};
 use crate::stored::finite_f64;
+use cadmpeg_core::mfc_string::text_range;
 use std::ops::Range;
 
 fn scalar(bytes: &[u8]) -> Option<f64> {

@@ -112,7 +112,6 @@ use crate::stored::NATIVE_TO_IR;
 
 const UNREAD_KIND: &str = "sldprt:dimension";
 
-const EPS_DISPLAY_READING: f64 = 1.0e-12;
 /// How far a stored value can lie from the number of a text with a unit, relative to the number.
 const EPS_SHOWN_VALUE: f64 = 1.0e-6;
 
@@ -645,7 +644,7 @@ fn reads_display(value: &crate::design_read::parameters::ParameterValue, display
         Stored::Boolean(_) | Stored::String(_) => return false,
     };
     let close = |reading: f64| {
-        (number - reading).abs() <= EPS_DISPLAY_READING * number.abs().max(reading.abs()).max(1.0)
+        (number - reading).abs() <= EPS_STORED_DISPLAY * number.abs().max(reading.abs()).max(1.0)
     };
     close(display) || close(display * NATIVE_TO_IR) || close(display.to_radians())
 }
@@ -2441,6 +2440,19 @@ pub(super) mod repeats;
 pub(crate) struct DisplayedLength {
     pub(crate) number: f64,
     pub(crate) mm_per_unit: f64,
+}
+
+#[cfg(test)]
+mod reading_tests {
+    use crate::design_read::parameters::ParameterValue as Stored;
+    use cadmpeg_ir::scalar::Length;
+
+    #[test]
+    fn a_stored_length_near_its_bare_number_reads_it() {
+        let stored = Stored::Length(Length::new(25.4 * (1.0 + 5.0e-10)).unwrap());
+        assert!(super::reads_display(&stored, 25.4));
+        assert!(!super::reads_display(&stored, 25.5));
+    }
 }
 
 #[cfg(test)]

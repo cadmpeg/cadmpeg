@@ -7,6 +7,7 @@ use cadmpeg_core::xml::{push_xml, XmlPlace};
 use super::extrude::DEPTH_NAME;
 use super::sketch::Dimension;
 use super::{nodes, Facts, Feature, TIME_STAMP};
+use crate::equation::Mark;
 use crate::records::SketchRelationKind;
 use crate::stored::NATIVE_TO_IR;
 
@@ -138,7 +139,7 @@ fn display(dimension: &Dimension) -> String {
     let sign = if dimension.code == SketchRelationKind::Radius.native_code() {
         "R"
     } else if dimension.code == SketchRelationKind::Diameter.native_code() {
-        "<MOD-DIAM>"
+        Mark::Diameter.tokens()[0]
     } else {
         ""
     };

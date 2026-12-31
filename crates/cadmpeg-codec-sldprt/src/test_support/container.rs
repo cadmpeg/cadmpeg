@@ -150,7 +150,7 @@ pub(crate) fn sldprt_with_body_and_envelope(body: &[u8]) -> Vec<u8> {
     for value in [0.01f64, 0.02, 0.03, 0.1, 0.2, 0.3, -0.1, -0.2, -0.3, 0.5] {
         payload.extend_from_slice(&value.to_le_bytes());
     }
-    payload.extend_from_slice(b"moConfigurationMgr_c");
+    payload.extend(declared_class("moConfigurationMgr_c"));
     let mut configuration = [0u8; 125];
     set_fields(
         &mut configuration,

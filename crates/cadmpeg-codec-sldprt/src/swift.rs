@@ -32,9 +32,10 @@ use cadmpeg_ir::topology::{Body, Edge, Face, Vertex};
 
 use crate::brep::site::{Sequences, StreamSequences};
 use crate::container::ContainerScan;
-use crate::framed_string::{text_at, text_range};
+use crate::framed_string::text_at;
 use crate::records::FeatureHistory;
 use crate::sole::{sole, unanimous_by};
+use cadmpeg_core::mfc_string::text_range;
 
 const EPS_SWIFT_RENDERED_NOMINAL_E7: f64 = 1.0e-7;
 const EPS_SWIFT_RENDERED_NOMINAL_E6: f64 = 1.0e-6;
@@ -2687,7 +2688,7 @@ fn rendered_nominal(
 fn rendered_projections(payload: &[u8]) -> (Vec<RenderedDimension>, Vec<SphericalDiameterDisplay>) {
     let mut dimensions = Vec::new();
     let mut spherical_diameters = Vec::new();
-    for offset in memchr::memmem::find_iter(payload, &crate::framed_string::MARKER) {
+    for offset in memchr::memmem::find_iter(payload, &cadmpeg_core::mfc_string::MARKER) {
         if text_range(payload, offset).is_none_or(|text| text.len() < 2) {
             continue;
         }

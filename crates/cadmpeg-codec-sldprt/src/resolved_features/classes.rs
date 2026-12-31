@@ -669,10 +669,6 @@ fn classless_dimension_schema_class(feature: &crate::records::Feature) -> Option
         && feature
             .parameters
             .get("D2")
-            .filter(|value| {
-                let value = value.trim();
-                value.ends_with("deg") || value.ends_with('°') || value.ends_with("rad")
-            })
             .and_then(|value| crate::history::literals::parse_angle_rad(value))
             .is_some_and(|angle| angle.get() > 0.0 && angle.get() < std::f64::consts::PI)
     {
