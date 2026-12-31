@@ -6,6 +6,8 @@
 
 ASCON KOMPAS-3D native part (`.m3d`), assembly (`.a3d`), and 2D drawing (`.cdw`) files are proprietary CAD containers backed by the C3D geometric modeling kernel. This document records only container generations, XML/OLE2 metadata structures, stream classifications, and cross-format disambiguation rules established from publicly available container descriptions. Unverified internal binary schemas (C3D B-rep serialization, parametric feature trees, sketches, and 2D drawing vector entities) are tracked in [`kompas-open-items.md`](kompas-open-items.md).
 
+`kompas/container.noncanonical` carries strict floor Warning (CADIR §3.2): a recovered container deviation is malformed input.
+
 ## 2. Container generations
 
 KOMPAS-3D uses two physical container generations across `.m3d`, `.a3d`, and `.cdw` documents:

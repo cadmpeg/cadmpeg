@@ -14,6 +14,8 @@ All multi-byte integers in the container framing are little-endian.
 | `0x0A` | 4 | `u32` LE | Container format version (`1`). |
 | `0x0E` | 4 | `u32` LE | Total declared file length in bytes, including the 18-byte header. |
 
+`plasticity/container.noncanonical` carries strict floor Warning (CADIR §3.2): a recovered container deviation is malformed input.
+
 ## 2. Chunk sequence (`0x12..EOF`)
 
 Chunks follow consecutively starting at byte offset `0x12` with zero inter-chunk padding. Each chunk starts with an 8-byte header:

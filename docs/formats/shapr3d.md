@@ -16,6 +16,8 @@ A Shapr3D `.shapr` file is either a ZIP archive or a raw SQLite 3 database.
 
 SQLite write/read version bytes may indicate rollback journal (`1`/`1`) or WAL (`2`/`2`).
 
+`shapr3d/container.noncanonical` carries strict floor Warning (CADIR §3.2): a recovered container deviation is malformed input.
+
 ## 2. Workspace SQLite schema
 
 The `workspace` SQLite 3 database stores its catalog in `sqlite_master` rooted at page 1.

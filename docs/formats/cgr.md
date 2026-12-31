@@ -40,6 +40,8 @@ Every extent satisfies `phys_off + phys_len <= file_size`, `phys_len > 0`, `log_
 
 Extent trailing words are `0x00000000` in the zero directory form or `1..=k` in descriptor-local order in the ordinal directory form. Unrecognized trailing words are retained as `extent_words` metadata and reported as non-canonical.
 
+`cgr/container.noncanonical` carries strict floor Warning (CADIR §3.2): a recovered container deviation is malformed input.
+
 ## 2. Logical streams and scene graph
 
 ### 2.1 Outer stream roles
