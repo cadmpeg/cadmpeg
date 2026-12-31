@@ -2415,7 +2415,8 @@ fn merge_brep(target: &mut Brep, source: Brep) -> Result<(), CodecError> {
     let stats = append!(
         bodies regions shells faces loops coedges edges vertices points surfaces
         procedural_surfaces curves procedural_curves pcurves tessellations attributes unknowns
-        face_colors face_atoms native_face_identities face_keys native_body_identities
+        face_colors face_atoms native_face_identities wrapped_face_identities face_keys
+        native_body_identities
         body_linear_precisions body_modifiers losses given_up
     );
     let (mut capped, grouped, from) = add!(
