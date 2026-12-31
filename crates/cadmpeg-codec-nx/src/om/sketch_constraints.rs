@@ -751,6 +751,37 @@ impl<'a> DecodeEnv<'a, '_> {
             .filter(|e| e.kind == GeomEntityKind::Point)
     }
 
+    fn is_ref_entity_vertex(&self, idx: usize) -> bool {
+        if self.ref_entities.contains(&idx)
+            || self.geom_entities.contains_key(&idx)
+            || self.vertices.contains_key(&idx)
+            || self.point_vertices.contains_key(&idx)
+        {
+            return false;
+        }
+        let Some((v_bytes, _)) = self.table.object(idx) else {
+            return false;
+        };
+        let Some(vp) = find_bytes(v_bytes, &VERTEX_OWNER_MARKER) else {
+            return false;
+        };
+        let Some(mut v_at) = vp.checked_add(VERTEX_OWNER_MARKER.len()) else {
+            return false;
+        };
+        if v_bytes.get(v_at) == Some(&0x01) {
+            return false;
+        }
+        let Some(ModelRef::Index(owner_idx)) = read_model_ref(v_bytes, &mut v_at, idx) else {
+            return false;
+        };
+        if !self.ref_entities.contains(&owner_idx) {
+            return false;
+        }
+        self.vertex_owners
+            .get(&idx)
+            .is_none_or(|owners| owners.iter().all(|o| self.ref_entities.contains(o)))
+    }
+
     fn entity_shape(&self, idx: usize) -> Option<(ResolvedConstraintOperand, Shape)> {
         if let Some(v) = self.vertices.get(&idx) {
             return Some((
@@ -935,7 +966,7 @@ fn decode_geo_constraint(
             }
         }
         ((0x13, 0x01), [r]) => {
-            if env.ref_entities.contains(r) {
+            if env.ref_entities.contains(r) || env.is_ref_entity_vertex(*r) {
                 ConstraintOutcome::Internal
             } else if let Some(ent) = env.geom_entities.get(r) {
                 ConstraintOutcome::Decoded(ResolvedConstraintKind::Fixed(
@@ -1036,15 +1067,20 @@ fn decode_geo_constraint(
 }
 
 fn verify_and_make_distance(
-    op_a: ResolvedConstraintOperand,
-    sa: Shape,
-    op_b: ResolvedConstraintOperand,
-    sb: Shape,
+    a: (ResolvedConstraintOperand, Shape),
+    b: (ResolvedConstraintOperand, Shape),
     along: DistanceDirection,
     value: f64,
+    allow_signed: bool,
     tolerances: &Tolerances,
 ) -> ConstraintOutcome {
-    let Some(length) = NonNegativeLength::new(value) else {
+    let (op_a, sa) = a;
+    let (op_b, sb) = b;
+    if !value.is_finite() {
+        return ConstraintOutcome::Unread;
+    }
+    let unsigned = if allow_signed { value.abs() } else { value };
+    let Some(length) = NonNegativeLength::new(unsigned) else {
         return ConstraintOutcome::Unread;
     };
     let axis = match along {
@@ -1255,6 +1291,7 @@ fn decode_dim_constraint(
         return ConstraintOutcome::Unread;
     };
     let scaled = raw_value * env.length_scale;
+    let allow_signed = !verify_all;
     match (code, refs) {
         ((0x01, 0x08) | (0x08, 0x12), [r]) => {
             let Some(ent) = env
@@ -1325,35 +1362,31 @@ fn decode_dim_constraint(
             })
         }
         ((0x01, 0x16 | 0x01), [a, b]) if a != b && (code.1 == 0x16 || tag0 == Some(0x16)) => {
-            let (Some((op_a, sa)), Some((op_b, sb))) =
-                (env.point_operand(*a), env.point_operand(*b))
-            else {
+            let (Some(pa), Some(pb)) = (env.point_operand(*a), env.point_operand(*b)) else {
                 return ConstraintOutcome::Unread;
             };
             verify_and_make_distance(
-                op_a,
-                sa,
-                op_b,
-                sb,
+                pa,
+                pb,
                 DistanceDirection::Aligned,
                 scaled,
+                allow_signed,
                 env.tolerances,
             )
         }
         ((0x01, 0x17 | 0x01), [a, b]) if a != b && (code.1 == 0x17 || tag0 == Some(0x17)) => {
-            let Some((op_a, sa)) = env.line_operand(*a) else {
+            let Some(pa) = env.line_operand(*a) else {
                 return ConstraintOutcome::Unread;
             };
-            let Some((op_b, sb)) = env.entity_shape(*b) else {
+            let Some(pb) = env.entity_shape(*b) else {
                 return ConstraintOutcome::Unread;
             };
             verify_and_make_distance(
-                op_a,
-                sa,
-                op_b,
-                sb,
+                pa,
+                pb,
                 DistanceDirection::Aligned,
                 scaled,
+                allow_signed,
                 env.tolerances,
             )
         }
@@ -1374,12 +1407,10 @@ fn decode_dim_constraint(
                 | (DistanceDirection::Vertical, Some(RefAxis::Y)) => {}
                 _ => return ConstraintOutcome::Unread,
             }
-            let (Some((op_a, sa)), Some((op_b, sb))) =
-                (env.point_operand(*a), env.point_operand(*b))
-            else {
+            let (Some(pa), Some(pb)) = (env.point_operand(*a), env.point_operand(*b)) else {
                 return ConstraintOutcome::Unread;
             };
-            verify_and_make_distance(op_a, sa, op_b, sb, along, scaled, env.tolerances)
+            verify_and_make_distance(pa, pb, along, scaled, allow_signed, env.tolerances)
         }
         _ => ConstraintOutcome::Unread,
     }
