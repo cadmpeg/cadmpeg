@@ -1,4 +1,5 @@
 use super::*;
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::sheet_metal::SheetMetal;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};

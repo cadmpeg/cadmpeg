@@ -303,7 +303,7 @@ fn a_group_keeps_the_decoded_locator_when_legacy_descent_refuses_its_residual_ke
         ),
         (
             "locator.3",
-            format!("{}: 1 0 0 0 0 1 0 0 0 0 1 0", steps(&path(&["c"]))),
+            format!("{}: 1 0 0 0 0 1 0 0 0 0 1 0", path(&["c"])),
         ),
     ] {
         assert_eq!(

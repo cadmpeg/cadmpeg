@@ -2,6 +2,7 @@
 use cadmpeg_ir::design::feature::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::options::NativeOptions;
+use cadmpeg_ir::design::selection::PickTarget;
 use cadmpeg_ir::topology::Unstated;
 
 use super::*;
