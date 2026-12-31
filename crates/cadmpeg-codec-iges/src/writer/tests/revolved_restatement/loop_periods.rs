@@ -587,7 +587,7 @@ fn a_face_that_no_turn_holds_with_the_other_faces_is_dropped() {
     }
 }
 
-fn cylinder_band(
+pub(super) fn cylinder_band(
     starts: [f64; 2],
     hole: Option<[[f64; 2]; 2]>,
     classified: bool,
