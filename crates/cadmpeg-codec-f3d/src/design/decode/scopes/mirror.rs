@@ -3,9 +3,11 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::design::decode::operands::face_operands::recover_face_operand;
 use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
+use cadmpeg_ir::report::loss::LossNote;
 
 use crate::container::ContainerScan;
 use crate::design::decode::meta::StreamTypesIndex;
@@ -139,6 +141,7 @@ pub(crate) fn bind_mirror_constructions(
     (headers_by_record, types): (&OperandHeaderIndex, &[SegmentType]),
     owners: &[DesignParameterOwner],
     recipes: &[ConstructionRecipe],
+    losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let mut types_by_stream = HashMap::new();
     let stream_types_index = std::cell::OnceCell::new();
@@ -229,7 +232,9 @@ pub(crate) fn bind_mirror_constructions(
                 },
                 recipe_index.get_or_init(|| RecipeIndex::new(recipes)),
             )
+            .map(|operand| recover_face_operand(operand, losses, &entry.name, plane_header))
             .transpose()?
+            .flatten()
             .is_some()
         };
         let plane_frame = {

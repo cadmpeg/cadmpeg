@@ -3,9 +3,11 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::shared_frames::extrude_operation_at;
+use crate::design::decode::operands::face_operands::recover_face_operand;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::zeros_in;
+use cadmpeg_ir::report::loss::LossNote;
 
 use super::shared_frames::exact_indexed_header_at;
 use super::shared_frames::marked_record_reference;
@@ -104,7 +106,7 @@ pub(super) fn exact_coil_placement(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    recipes: &[ConstructionRecipe],
+    (recipes, entry_name, losses): (&[ConstructionRecipe], &str, &mut Vec<LossNote>),
 ) -> Result<Option<DesignCoilPlacement>, CodecError> {
     (|| {
         if scope.kind() != scope::DesignFeatureKind::CoilPrimitive {
@@ -280,7 +282,7 @@ pub(super) fn exact_coil_placement(
                 scope,
                 (selection_record_index, selection_start, selection_class_tag),
                 transform_start,
-                recipes,
+                (recipes, entry_name, losses),
             ) {
                 Ok(Some(selection)) => selection,
                 Ok(None) => return None,
@@ -470,7 +472,7 @@ fn exact_coil_face_selection(
     scope: &DesignParameterScope,
     (selection_record_index, selection_start, selection_class_tag): (u32, usize, &str),
     transform_start: usize,
-    recipes: &[ConstructionRecipe],
+    (recipes, entry_name, losses): (&[ConstructionRecipe], &str, &mut Vec<LossNote>),
 ) -> Result<Option<DesignCoilSelection>, CodecError> {
     (|| {
         let prefix = parse_entity_selection_prefix(bytes, selection_start, selection_record_index)?;
@@ -496,8 +498,8 @@ fn exact_coil_face_selection(
             },
             &recipe_index,
         )?;
-        let face = match face {
-            Ok(face) => face,
+        let face = match recover_face_operand(face, losses, entry_name, &header) {
+            Ok(face) => face?,
             Err(error) => return Some(Err(error)),
         };
         if face.next_byte_offset() != u64::try_from(transform_start).ok()? {
@@ -970,3 +972,6 @@ mod section_words {
         assert_eq!(coil_section_shape(0), None);
     }
 }
+
+#[cfg(test)]
+mod tests;

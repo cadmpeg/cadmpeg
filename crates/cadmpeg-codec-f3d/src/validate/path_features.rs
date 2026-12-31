@@ -32,7 +32,7 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
     }
     let native = ctx.native;
     for scope in native.design_parameter_scopes.iter().filter(|scope| {
-        scope.has_path_construction()
+        (scope.has_path_construction() || scope.sweep_profile().is_some())
             && scope.kind() != records::feature::scope::DesignFeatureKind::Pipe
     }) {
         let native_stream = design_stream(&scope.id);
@@ -53,6 +53,14 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
             .into_iter()
             .collect::<Vec<_>>();
         let unclosed = unclosed.as_slice();
+        let carrier = scope.sweep_profile().map(|profile| profile.record_index);
+        // An absent PROFILE group is an unread one, which the role counts admit.
+        let carrier_held = role_count(DesignOperandRole::PROFILE) == 0
+            || carrier.is_none_or(|carrier| {
+                groups.iter().any(|group| {
+                    group.role() == DesignOperandRole::PROFILE && group.holds_only(carrier)
+                })
+            });
         let valid = match &scope.payload() {
             records::feature::scope::DesignScopePayload::Revolve(Some(
                 cadmpeg_f3d_native::records::feature::path_features::DesignRevolveConstruction {
@@ -171,7 +179,6 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                 let path_count = role_count(DesignOperandRole::ROLE_0X5);
                 let profile_count = role_count(DesignOperandRole::PROFILE);
                 let guide_surface_count = role_count(DesignOperandRole::FACES);
-                let carrier = scope.sweep_profile().map(|profile| profile.record_index);
                 let guide_profile_frame = carrier.is_some() && {
                     let mut sections =
                         crate::design::feature_project::sweep_loft::sweep_section_groups(
@@ -195,14 +202,6 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                                 })
                         })
                 };
-                // An absent PROFILE group is an unread one, which the role
-                // counts admit.
-                let carrier_held = profile_count == 0
-                    || carrier.is_none_or(|carrier| {
-                        groups.iter().any(|group| {
-                            group.role() == DesignOperandRole::PROFILE && group.holds_only(carrier)
-                        })
-                    });
                 let body_count = role_count(DesignOperandRole::BODIES_A)
                     .checked_add(role_count(DesignOperandRole::BODIES_B));
                 let expected_body_count = usize::from(
@@ -250,6 +249,7 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                         profile_scaling.is_some(),
                     )
             }
+            records::feature::scope::DesignScopePayload::Sweep(Some(_)) => carrier_held,
             _ => false,
         };
         if !valid {

@@ -103,3 +103,87 @@ fn a_plane_selection_names_the_record_of_its_frame() {
     let marker = selection_with_frame(0, [0.0, 0.0, 1.0]);
     assert_eq!(read(&marker, PLANE_FRAME_TYPE.1), None);
 }
+
+#[test]
+fn a_recipe_program_over_the_limit_costs_the_mirror_plane_and_is_reported() {
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use cadmpeg_f3d_native::records::identity::Located;
+    use cadmpeg_f3d_native::records::topology::construction::{
+        DesignConstructionOperandGroup, DesignConstructionOperandRole,
+    };
+    use cadmpeg_f3d_native::records::topology::extrude::DesignOperandRole;
+
+    const DESIGN: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
+    let stream = format!("f3d:{DESIGN}");
+    let (bytes, recipe) = crate::test_support::over_long_face_selection(&stream, 100, &[0; 10]);
+    let group = |record: u32, role: DesignOperandRole| {
+        let mut wire = crate::test_support::history::operand_group_wire(
+            &format!("{stream}:group#50-{record}"),
+            50,
+            &[],
+        );
+        wire["record_index"] = cadmpeg_core::json!(record);
+        wire["byte_offset"] = cadmpeg_core::json!(1000);
+        wire["class_tag"] = cadmpeg_core::json!("332");
+        wire["frame"]["member_count_offset"] = cadmpeg_core::json!(1021);
+        wire["frame"]["opaque_index_offset"] = cadmpeg_core::json!(1072);
+        wire["frame"]["opaque_scalar_offset"] = cadmpeg_core::json!(1076);
+        wire["role"] = cadmpeg_core::json!(role.raw());
+        wire["role_offset"] = cadmpeg_core::json!(1054);
+        wire["paired_class_tag"] = cadmpeg_core::json!("259");
+        wire["paired_byte_offset"] = cadmpeg_core::json!(1125);
+        let mut group: DesignConstructionOperandGroup =
+            cadmpeg_core::serde_erase::json::from_value(wire).unwrap();
+        group.operand_role = DesignConstructionOperandRole::Other(role);
+        group
+            .try_set_members(vec![Located {
+                value: 100,
+                offset: 1026,
+            }])
+            .unwrap();
+        group
+    };
+    let groups = [
+        group(60, DesignOperandRole::BODIES_A),
+        group(70, DesignOperandRole::ROLE_0X5),
+    ];
+    let mut scopes = [DesignParameterScope::try_empty(
+        &format!("{stream}:design-parameter-scope#50"),
+        DesignFeatureKind::Mirror,
+        50,
+    )
+    .unwrap()];
+    let headers = [DesignRecordHeader {
+        id: format!("{stream}:design-record-header#0"),
+        record_index: 100,
+        class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
+            "306".to_owned(),
+        )
+        .unwrap(),
+        byte_offset: 0,
+    }];
+    let archive =
+        crate::test_support::body_map_fixture::f3d_with_breps_and_design(&[], &bytes, &[]);
+    let mut losses = Vec::new();
+    crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+        crate::design::test_support::with_test_decode_context(|ctx| {
+            super::bind_mirror_constructions(
+                ctx,
+                scan,
+                &mut scopes,
+                &groups,
+                (
+                    &crate::design::decode::operands::face_sources::indexed_operand_headers(
+                        &headers,
+                    ),
+                    &[],
+                ),
+                &[],
+                std::slice::from_ref(&recipe),
+                &mut losses,
+            )
+        })
+    })
+    .unwrap();
+    assert_eq!(losses.len(), 1, "{losses:?}");
+}

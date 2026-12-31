@@ -52,6 +52,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 // resource-cap: MAX_PARAMETER_TEXT = 1
 const MAX_PARAMETER_TEXT: usize = 256;
+/// The longest unit token of the compact-owned and legacy forms.
+// resource-cap: MAX_UNIT_TEXT = 1
+const MAX_UNIT_TEXT: usize = 64;
 
 /// A text field of a parameter frame and the offset of its length prefix.
 struct TextField {
@@ -64,6 +67,19 @@ struct TextField {
 fn text_field(payload: &[u8], at: usize, min: usize) -> Option<(TextField, usize)> {
     let (value, end) = lp_utf16_bounded(payload, at, min..=MAX_PARAMETER_TEXT)?;
     Some((TextField { value, at }, end))
+}
+
+/// The unit field at `at` of at most `max_unit` characters, the name field
+/// after it, and the offset after the name. An empty unit field stores no unit.
+fn unit_then_name(
+    payload: &[u8],
+    at: usize,
+    max_unit: usize,
+) -> Option<(Option<TextField>, TextField, usize)> {
+    let (value, unit_end) = lp_utf16_bounded(payload, at, 0..=max_unit)?;
+    let (name, name_end) = text_field(payload, unit_end, 0)?;
+    let unit = Some(TextField { value, at }).filter(|unit| !unit.value.is_empty());
+    Some((unit, name, name_end))
 }
 
 /// The fields that each parameter frame form stores. The f64 evaluated scalar
@@ -791,19 +807,20 @@ fn parse_header_form(
     if !text && !text_value.is_empty() {
         return None;
     }
-    let (unit, name, name_end) = if View::u32_le_at(payload, first_at) == Some(0) {
-        let (name, name_end) = text_field(payload, first_at.checked_add(4)?, 0)?;
-        (None, name, name_end)
-    } else {
-        let (first, first_end) = text_field(payload, first_at, 1)?;
-        let second_field = text_field(payload, first_end, 0).filter(|(_, end)| {
-            end.checked_add(8)
-                .and_then(|at| payload.get(at..))
-                .is_some_and(is_parameter_tail)
+    // A unit is stored only where the tail follows the name after it.
+    let with_unit =
+        unit_then_name(payload, first_at, MAX_PARAMETER_TEXT).filter(|(unit, _, end)| {
+            unit.is_none()
+                || end
+                    .checked_add(8)
+                    .and_then(|at| payload.get(at..))
+                    .is_some_and(is_parameter_tail)
         });
-        match second_field {
-            Some((second, second_end)) => (Some(first), second, second_end),
-            None => (None, first, first_end),
+    let (unit, name, name_end) = match with_unit {
+        Some(fields) => fields,
+        None => {
+            let (name, name_end) = text_field(payload, first_at, 1)?;
+            (None, name, name_end)
         }
     };
     if !is_parameter_tail(payload.get(name_end.checked_add(8)?..)?) {
@@ -903,13 +920,12 @@ fn parse_comment_discriminated_parameter(
     }
     let (source_kind, first_at) = text_field(payload, source_kind_at, 1)?;
     let reading = |with_unit: bool| {
-        let (unit, name_at) = if with_unit {
-            let (unit, end) = text_field(payload, first_at, 0)?;
-            (Some(unit).filter(|unit| !unit.value.is_empty()), end)
+        let (unit, name, name_end) = if with_unit {
+            unit_then_name(payload, first_at, MAX_PARAMETER_TEXT)?
         } else {
-            (None, first_at)
+            let (name, name_end) = text_field(payload, first_at, 0)?;
+            (None, name, name_end)
         };
-        let (name, name_end) = text_field(payload, name_at, 0)?;
         View::f64_le_at(payload, name_end)?;
         if !is_parameter_tail(payload.get(name_end.checked_add(8)?..)?) {
             return None;
@@ -1032,14 +1048,7 @@ fn parse_compact_design_parameter(
         _ => return None,
     };
     let (source_kind, source_kind_end) = text_field(payload, source_kind_at, 1)?;
-    let (unit, name, name_end) = if View::u32_le_at(payload, source_kind_end) == Some(0) {
-        let (name, name_end) = text_field(payload, source_kind_end.checked_add(4)?, 0)?;
-        (None, name, name_end)
-    } else {
-        let (unit, unit_end) = text_field(payload, source_kind_end, 1)?;
-        let (name, name_end) = text_field(payload, unit_end, 0)?;
-        (Some(unit), name, name_end)
-    };
+    let (unit, name, name_end) = unit_then_name(payload, source_kind_end, MAX_UNIT_TEXT)?;
     if !is_parameter_tail(payload.get(name_end.checked_add(8)?..)?) {
         return None;
     }
@@ -1240,8 +1249,7 @@ fn parse_legacy_parameter(
         return None;
     }
     let (source_kind, source_kind_end) = text_field(payload, source_kind_at, 1)?;
-    let (unit, unit_end) = text_field(payload, source_kind_end, 0)?;
-    let (name, name_end) = text_field(payload, unit_end, 0)?;
+    let (unit, name, name_end) = unit_then_name(payload, source_kind_end, MAX_UNIT_TEXT)?;
     let ends_at_the_tail = match scalar_at {
         Some(scalar_at) => {
             name_end == scalar_at
@@ -1257,7 +1265,7 @@ fn parse_legacy_parameter(
     let body = ParameterBody {
         expression,
         source_kind,
-        unit: Some(unit).filter(|unit| !unit.value.is_empty()),
+        unit,
         name,
         evaluated_value_at: name_end,
     };
@@ -1311,18 +1319,10 @@ fn parse_typed_compact_design_parameter(
         }
         let source_kind_at = trailer_end;
         let (source_kind, source_kind_end) = text_field(payload, source_kind_at, 1)?;
-        let (first, first_end) = if View::u32_le_at(payload, source_kind_end) == Some(0) {
-            (None, source_kind_end.checked_add(4)?)
-        } else {
-            let (first, first_end) = text_field(payload, source_kind_end, 1)?;
-            (Some(first), first_end)
-        };
-        let (unit, name, name_end) = match first {
-            Some(first) if first_end == scalar_at => (None, first, first_end),
-            unit => {
-                let (name, name_end) = text_field(payload, first_end, 0)?;
-                (unit, name, name_end)
-            }
+        // A field that ends at the scalar is the name of a form with no unit.
+        let (unit, name, name_end) = match text_field(payload, source_kind_end, 1) {
+            Some((name, name_end)) if name_end == scalar_at => (None, name, name_end),
+            _ => unit_then_name(payload, source_kind_end, MAX_PARAMETER_TEXT)?,
         };
         if name_end != scalar_at
             || (owner_record_index.is_some()

@@ -3087,6 +3087,7 @@ fn extend_related_design_records(
         (&grouped_headers, &prereqs.design_types),
         &prereqs.design_parameter_owners,
         &prereqs.construction_recipes,
+        &mut profile_losses,
     )?;
     crate::design::decode::scopes::mirror::bind_mirror_combine(
         scan,
@@ -3807,7 +3808,7 @@ fn extend_related_design_records(
         ),
     );
     profile_losses.extend(placement_losses);
-    post_swept.sketch_derivations?;
+    profile_losses.extend(post_swept.sketch_derivations?);
     let given_up = crate::design::decode::record::give_up_frames(ctx, scan, placement_given_up)?;
     let mut stream_lengths = cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
     for entry in scan

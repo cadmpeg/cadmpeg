@@ -136,7 +136,11 @@ fn guide_surface_sweep_accepts_body_group_for_join_cut_and_intersect() {
 }
 
 /// The findings of both operand checks on a Sweep that stores carrier 20.
-fn guideless_sweep_findings(profile_member: Option<u32>, unclosed: Vec<u32>) -> Vec<Finding> {
+fn guideless_sweep_findings(
+    profile_member: Option<u32>,
+    unclosed: Vec<u32>,
+    path_construction: bool,
+) -> Vec<Finding> {
     let ir = cadmpeg_ir::examples::unit_cube().unwrap();
     let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#10",
@@ -150,7 +154,7 @@ fn guideless_sweep_findings(profile_member: Option<u32>, unclosed: Vec<u32>) -> 
     };
     *payload = Some(DesignSweepScope {
         sweep_profile: Some(profile),
-        construction: Some(DesignSweepConstruction {
+        construction: path_construction.then(|| DesignSweepConstruction {
             operation: DesignExtrudeOperation::NewBody,
             operation_offset: 25,
             values: vec![
@@ -203,17 +207,19 @@ fn guideless_sweep_findings(profile_member: Option<u32>, unclosed: Vec<u32>) -> 
 
 #[test]
 fn sweep_profile_mismatch_emits_native_links_finding() {
-    let findings = guideless_sweep_findings(Some(99), Vec::new());
-    assert!(
-        findings
-            .iter()
-            .any(|finding| finding.check == Check::NativeLinks),
-        "{findings:?}"
-    );
+    for path_construction in [true, false] {
+        let findings = guideless_sweep_findings(Some(99), Vec::new(), path_construction);
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.check == Check::NativeLinks),
+            "{path_construction}: {findings:?}"
+        );
+    }
 }
 
 #[test]
 fn a_sweep_whose_profile_group_does_not_close_has_no_profile_conflict() {
-    let findings = guideless_sweep_findings(None, vec![12]);
+    let findings = guideless_sweep_findings(None, vec![12], true);
     assert!(findings.is_empty(), "{findings:?}");
 }

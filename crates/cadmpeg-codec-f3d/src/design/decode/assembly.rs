@@ -6,6 +6,7 @@ use crate::design::decode::operands::entity_selections::parse_entity_selection_p
 use crate::design::decode::operands::face_operand_frames::{
     parse_face_operand_with_index, RecipeIndex,
 };
+use crate::design::decode::operands::face_operands::recover_face_operand;
 use crate::layout::assembly_as_built_421_frame_297 as as_built_421_frame_297;
 use crate::layout::assembly_as_built_421_frame_327 as as_built_421_frame_327;
 use crate::layout::assembly_as_built_421_frame_376 as as_built_421_frame_376;
@@ -223,8 +224,8 @@ pub(super) fn exact_legacy_as_built_421_operands(
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     stream_types: &crate::design::decode::meta::StreamTypes<'_>,
-    recipes: &[ConstructionRecipe],
-    solved_frame: &DesignAssemblySolvedFrame,
+    (recipes, solved_frame): (&[ConstructionRecipe], &DesignAssemblySolvedFrame),
+    (entry_name, losses): (&str, &mut Vec<cadmpeg_ir::report::loss::LossNote>),
 ) -> Result<
     (
         Option<DesignAssemblyLegacyOperands>,
@@ -302,7 +303,7 @@ records,
 scope,
 1,
 (first_selection_record_index, selection_class_tag),
-&recipe_index,
+(&recipe_index, entry_name, losses),
 ) {
         Ok(Some(selection)) => selection,
         Ok(None) => return None,
@@ -315,7 +316,7 @@ records,
 scope,
 3,
 (second_selection_record_index, selection_class_tag),
-&recipe_index,
+(&recipe_index, entry_name, losses),
 ) {
         Ok(Some(selection)) => selection,
         Ok(None) => return None,
@@ -356,7 +357,11 @@ fn exact_legacy_as_built_face_selection(
     scope: &DesignParameterScope,
     scope_reference_ordinal: u32,
     (record_index, expected_class_tag): (u32, &str),
-    recipe_index: &RecipeIndex<'_>,
+    (recipe_index, entry_name, losses): (
+        &RecipeIndex<'_>,
+        &str,
+        &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    ),
 ) -> Result<Option<DesignAssemblyLegacySelection>, cadmpeg_core::CodecError> {
     let Some(scope_start) = usize::try_from(scope.byte_offset()).ok() else {
         return Ok(None);
@@ -413,8 +418,8 @@ fn exact_legacy_as_built_face_selection(
                 },
                 recipe_index,
             )?;
-            let operand = match operand {
-                Ok(operand) => operand,
+            let operand = match recover_face_operand(operand, losses, entry_name, &header) {
+                Ok(operand) => operand?,
                 Err(error) => return Some(Err(error)),
             };
             let prefix = parse_entity_selection_prefix(bytes, byte_offset, record_index)?;
@@ -445,3 +450,6 @@ fn exact_legacy_as_built_face_selection(
     }
     Ok(Some(candidate))
 }
+
+#[cfg(test)]
+mod tests;

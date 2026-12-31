@@ -1115,7 +1115,13 @@ fn decode_header_chunk(
                 slot.extent = extent;
             }
         }
-        if let Some(placement) = exact_coil_placement(ctx, bytes, records, &scope, recipes)? {
+        if let Some(placement) = exact_coil_placement(
+            ctx,
+            bytes,
+            records,
+            &scope,
+            (recipes, stream_ctx.entry_name, losses),
+        )? {
             if let scope::DesignScopePayloadMut::SpirePrimitive(slot)
             | scope::DesignScopePayloadMut::CoilPrimitive(slot) = scope.payload_mut()
             {
@@ -1616,8 +1622,8 @@ fn decode_header_chunk(
                     records,
                     &scope,
                     stream_types,
-                    recipes,
-                    solved_frame,
+                    (recipes, solved_frame),
+                    (stream_ctx.entry_name, losses),
                 ) {
                     Ok((operands, input_loss)) => {
                         losses.extend(input_loss);

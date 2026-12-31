@@ -6,6 +6,7 @@
 
 mod projection;
 
+use crate::design::decode::record::{contain, DesignRecord};
 use crate::design::scope_histories::HistoryDraft;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use std::collections::{BTreeSet, HashMap};
@@ -16,7 +17,9 @@ use cadmpeg_core::decode::{unique_index, DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::{EdgeId, FaceId};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::unknown::part::Cause;
 
 use self::projection::{results_are_projection, ResultGeometry, SketchAxes};
 use super::body_closures::stable_ref;
@@ -816,7 +819,7 @@ pub(super) fn finish_sketch_derivation_sources(
     plan: SketchDerivationPlan<'_>,
     primary_outcomes_in: impl IntoIterator<Item = SketchDerivationPrimaryOutcome>,
     derivations: &mut [SketchDerivation],
-) -> Result<(), CodecError> {
+) -> Result<Vec<LossNote>, CodecError> {
     let SketchDerivationPlan {
         jobs,
         recipes,
@@ -831,7 +834,7 @@ pub(super) fn finish_sketch_derivation_sources(
     }
     let first_primary_error = primary_outcomes
         .iter()
-        .position(|outcome| matches!(outcome, Some(Err(_))));
+        .position(|outcome| matches!(outcome, Some(Err(error)) if error.is_fatal()));
 
     let mut sibling_outcomes: FastMap<usize, Vec<(usize, EvalOutcome)>> = FastMap::default();
     if histories.len() > 1 {
@@ -900,16 +903,40 @@ pub(super) fn finish_sketch_derivation_sources(
                 && (!named || (job.flag && !projected))
         };
 
+    let mut losses = Vec::new();
     for (job_idx, (job, primary_outcome)) in jobs.iter().zip(primary_outcomes).enumerate() {
-        let mut read = Vec::new();
+        let mut outcomes = Vec::new();
         if let (Some((history, _)), Some(outcome)) = (job.primary, primary_outcome) {
-            read.push((history, outcome?));
+            outcomes.push((history, outcome));
         }
         if let Some(mut candidates) = sibling_outcomes.remove(&job_idx) {
             candidates.sort_unstable_by_key(|(sib_rank, _)| *sib_rank);
             for (sib_rank, outcome) in candidates {
-                read.push((job.siblings[sib_rank].0, outcome?));
+                outcomes.push((job.siblings[sib_rank].0, outcome));
             }
+        }
+        // Each state reads the same recipe record, so one note tells of a
+        // recipe that its reader refuses.
+        let mut refused = None;
+        let mut read = Vec::with_capacity(outcomes.len());
+        for (history, outcome) in outcomes {
+            let finding = contain(outcome, |error| {
+                refused.get_or_insert_with(|| error.to_string());
+                Ok(())
+            })?;
+            read.push((history, finding.flatten()));
+        }
+        if let Some(error) = refused {
+            let stream = native_stream(&derivations[job.derivation_index].id).unwrap_or_default();
+            losses.push(
+                DesignRecord::entity(stream, job.member_index).given_up(
+                    Cause::Unreadable,
+                    format!(
+                        "Sketch derivation source record {} in {stream} remains in the source archive because its decoding failed: {error}",
+                        job.member_index
+                    ),
+                )?,
+            );
         }
         job.keep_component(&mut read);
         let read = read.into_iter().map(|(_, finding)| finding).collect();
@@ -957,7 +984,7 @@ pub(super) fn finish_sketch_derivation_sources(
             SourceChoice::Native => {}
         }
     }
-    Ok(())
+    Ok(losses)
 }
 
 #[cfg(test)]
@@ -966,11 +993,11 @@ pub(crate) fn resolve_sketch_derivation_sources(
     scan: &ContainerScan<'_>,
     derivations: &mut [SketchDerivation],
     inputs: &SourceResolutionInputs<'_>,
-) -> Result<(), CodecError> {
+) -> Result<Vec<LossNote>, CodecError> {
     let Some(PreparedSketchDerivations { plan, requests }) =
         prepare_sketch_derivation_sources(scan, derivations, inputs)?
     else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     let primary_batches = super::binding_histories::visit_histories_with_topology_ctx(
         ctx,
@@ -1944,9 +1971,7 @@ fn resolve_recipe_member<'a>(
             ) else {
                 return Ok(None);
             };
-            let Some(mut operand) = unless_refused(result)? else {
-                return Ok(None);
-            };
+            let mut operand = result?;
             let Ok(recipe_record_index) = i32::try_from(operand.recipe_record_index()) else {
                 return Ok(None);
             };
@@ -1983,9 +2008,7 @@ fn resolve_recipe_member<'a>(
             ) else {
                 return Ok(None);
             };
-            let Some(mut parsed) = unless_refused(parsed)? else {
-                return Ok(None);
-            };
+            let mut parsed = parsed?;
             let slot = resolve_edge_source(
                 ctx,
                 &mut parsed.recipe_references,
@@ -2056,24 +2079,13 @@ fn resolve_recipe_member<'a>(
             let Some(recipe) = recipe else {
                 return Ok(None);
             };
-            let Some(mut recipe) = unless_refused(recipe)? else {
-                return Ok(None);
-            };
+            let mut recipe = recipe?;
             let slot = resolve_vertex_source(&mut recipe, topology, caches)?;
             Ok(slot.map(|slot| {
                 Finding::Stated(SourceEntity::new(SketchDerivationEntityKind::Vertex, slot))
             }))
         }
         ConstructionRecipeKind::Body => Ok(None),
-    }
-}
-
-/// A recipe that its reader refuses states no source.
-fn unless_refused<T>(read: Result<T, CodecError>) -> Result<Option<T>, CodecError> {
-    match read {
-        Ok(value) => Ok(Some(value)),
-        Err(CodecError::Malformed(_)) => Ok(None),
-        Err(error) => Err(error),
     }
 }
 
@@ -2658,7 +2670,7 @@ mod tests {
     const COPY_SCOPE: u32 = 1450;
 
     fn projected_edge_archive(flag: u8) -> Vec<u8> {
-        projected_archive(flag, &[("7", 700)], &[NO_COMPONENT], [None; 2], |_| {})
+        projected_archive(flag, &[("7", 700)], &[NO_COMPONENT], [None; 2], 2, |_| {})
     }
 
     /// A context GUID that names no component of a fixture.
@@ -2671,6 +2683,7 @@ mod tests {
         names: &[(&str, u32)],
         contexts: &[&str],
         locators: [Option<u32>; 2],
+        program_words: usize,
         append: impl FnOnce(&mut crate::test_support::record_archive::RecordArchive),
     ) -> Vec<u8> {
         use crate::test_support::{lp_utf16, push_reference_u64};
@@ -2722,7 +2735,7 @@ mod tests {
         }
         words(&mut recipe, &[0]);
         push_lp(&mut recipe, "edge_recipe_data");
-        words(&mut recipe, &[u32::MAX; 2]);
+        words(&mut recipe, &vec![u32::MAX; program_words]);
         records.append_unpaired(COMPANION, SELECTION + 3, &recipe);
         records.append_unpaired(COMPANION, SELECTION + 4, &[0; 10]);
 
@@ -2740,6 +2753,20 @@ mod tests {
         records.finish(&smbh, SKETCH)
     }
 
+    #[test]
+    fn a_source_recipe_program_over_the_limit_is_reported_once() {
+        let archive =
+            projected_archive(0, &[("7", 700)], &[NO_COMPONENT], [None; 2], 70_000, |_| {});
+        let histories = [("body", 5), ("copy", 9)].map(|(blob, state)| {
+            let id = format!("f3d:Breps/BREP.{blob}.smbh:asm-history#0");
+            body_state_with_inserted(&id, state, vec![1])
+        });
+        let (derivation, losses) =
+            resolved_derivation(&archive, &[BODY_SCOPE, COPY_SCOPE], &histories, None, None);
+        assert!(derivation.resolved_source.is_none());
+        assert_eq!(losses.len(), 1, "{losses:?}");
+    }
+
     fn projected_edge_source(
         flag: u8,
         scopes: &[u32],
@@ -2755,8 +2782,9 @@ mod tests {
         geometry: Option<&SketchCurveGeometry>,
     ) -> Option<(String, i64, bool)> {
         let archive = projected_edge_archive(flag);
-        let source =
-            resolved_derivation(&archive, scopes, histories, geometry, None).resolved_source?;
+        let source = resolved_derivation(&archive, scopes, histories, geometry, None)
+            .0
+            .resolved_source?;
         assert_eq!(
             (source.entity_kind, source.slot, source.member_record_index),
             (SketchDerivationEntityKind::Edge, 100, SELECTION)
@@ -2770,7 +2798,7 @@ mod tests {
         histories: &[AsmHistory],
         geometry: Option<&SketchCurveGeometry>,
         component: Option<&DesignComponentNamingSpace>,
-    ) -> SketchDerivation {
+    ) -> (SketchDerivation, Vec<LossNote>) {
         let scan_source = |scan: &ContainerScan<'_>| {
             let entry = scan
                 .entries
@@ -2880,7 +2908,7 @@ mod tests {
                 .into_iter()
                 .collect::<Vec<_>>();
             let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-            resolve_sketch_derivation_sources(
+            let losses = resolve_sketch_derivation_sources(
                 &ctx,
                 scan,
                 &mut derivations,
@@ -2900,7 +2928,7 @@ mod tests {
                 },
             )
             .unwrap();
-            derivations.remove(0)
+            (derivations.remove(0), losses)
         };
         crate::test_support::zip_fixture::with_scan(archive, scan_source)
     }
@@ -2979,7 +3007,7 @@ mod tests {
             ("no record index", (TRACKED, 0), named(1 << 32, &[]), None),
         ] {
             let archive = direct_pick_archive(class, &body, [None; 2]);
-            let derivation = resolved_derivation(&archive, &[SKETCH], &[], None, None);
+            let derivation = resolved_derivation(&archive, &[SKETCH], &[], None, None).0;
             assert_eq!(
                 derivation
                     .datum_source
@@ -2990,7 +3018,7 @@ mod tests {
         }
         let located = [Some(1560), Some(1570)];
         let archive = direct_pick_archive((TRACKED, 0), &named(NAMED.into(), &[]), located);
-        let derivation = resolved_derivation(&archive, &[SKETCH], &[], None, None);
+        let derivation = resolved_derivation(&archive, &[SKETCH], &[], None, None).0;
         assert_eq!(derivation.datum_source, None);
     }
 

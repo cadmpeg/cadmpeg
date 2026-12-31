@@ -831,7 +831,8 @@ pub(crate) struct PostRelatedHistoryOutputs {
         Result<Vec<cadmpeg_ir::report::loss::LossNote>, cadmpeg_core::CodecError>,
     pub(crate) mirror_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     pub(crate) datum_inputs: Result<(), cadmpeg_core::CodecError>,
-    pub(crate) sketch_derivations: Result<(), cadmpeg_core::CodecError>,
+    pub(crate) sketch_derivations:
+        Result<Vec<cadmpeg_ir::report::loss::LossNote>, cadmpeg_core::CodecError>,
 }
 
 pub(crate) fn bind_post_related_history_sweep(
@@ -1082,7 +1083,7 @@ fn bind_post_related_history_sweep_workers(
             derivation_outcomes,
             sketch_derivations,
         ),
-        None => Ok(()),
+        None => Ok(Vec::new()),
     };
     let vertex_losses =
         super::vertex_recipes::finish_vertex_recipe_history(vertex_plan, vertex_outcomes, scopes);

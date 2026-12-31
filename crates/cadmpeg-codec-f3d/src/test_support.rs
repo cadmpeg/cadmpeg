@@ -564,6 +564,40 @@ pub(crate) fn indexed_header(bytes: &mut Vec<u8>, class_tag: [u8; 3], record_ind
     bytes.extend_from_slice(&record_index.to_le_bytes());
 }
 
+/// A face selection of record `record` at byte 0, whose face recipe states a
+/// program over the size limit. `prelude` follows the first record header.
+pub(crate) fn over_long_face_selection(
+    stream: &str,
+    record: u32,
+    prelude: &[u8],
+) -> (
+    Vec<u8>,
+    cadmpeg_f3d_native::records::recipes::ConstructionRecipe,
+) {
+    let mut bytes = Vec::new();
+    indexed_header(&mut bytes, *b"306", record);
+    bytes.extend_from_slice(prelude);
+    for (class_tag, offset) in [(b"261", 0), (b"306", 1), (b"306", 2), (b"306", 3)] {
+        indexed_header(&mut bytes, *class_tag, record + offset);
+        bytes.extend_from_slice(&[0; 10]);
+    }
+    bytes.extend_from_slice(&16u32.to_le_bytes());
+    let recipe_at = bytes.len();
+    bytes.extend_from_slice(b"face_recipe_data");
+    bytes.resize(bytes.len() + 70_000 * 4, 0);
+    indexed_header(&mut bytes, *b"306", record + 4);
+    bytes.extend_from_slice(&[0; 10]);
+    let recipe = cadmpeg_f3d_native::records::recipes::ConstructionRecipe {
+        id: format!("{stream}:construction-recipe#{recipe_at}"),
+        byte_offset: cadmpeg_core::decode::u64_from_index(recipe_at),
+        kind: cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::Face,
+        design: None,
+        recipe_index: 0,
+        record_index: None,
+    };
+    (bytes, recipe)
+}
+
 /// A zeroed record of `len` bytes under an indexed header, with `count` at
 /// offset 20 and a first record reference at offset 24.
 pub(crate) fn counted_reference_record(

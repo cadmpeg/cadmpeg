@@ -1517,41 +1517,35 @@ pub(crate) fn sketchless_profile_selection_losses(
             Some(((native_stream(&scope.id)?, scope.record_index), feature))
         })
         .collect::<HashMap<_, _>>();
-    let mut records_by_stream = HashMap::new();
     let mut losses = Vec::new();
-    for group in groups {
-        let Some(stream) = native_stream(&group.id) else {
-            continue;
-        };
-        let Some(feature) = extrude_scopes
-            .get(&(stream, group.scope_record_index))
-            .filter(|_| group.extrude_role() == Some(DesignExtrudeOperandRole::Profile))
-        else {
-            continue;
-        };
-        let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
-        else {
-            continue;
-        };
-        let bytes = scan.entry_bytes(&entry.name)?;
-        for member in group.members() {
-            let Some(header) = headers.get(&(stream, member.value)) else {
-                continue;
-            };
-            let records = records_by_stream
-                .entry(stream)
-                .or_insert_with(|| IndexedRecordOffsets::build(bytes));
-            let Some((asset_guid, _)) = sketchless_profile_selection(bytes, records, header) else {
-                continue;
-            };
-            losses.push(sketchless_profile_selection_loss(
-                header.record_index,
-                feature.as_str(),
-                &asset_guid,
-                scan.design_asset_guid(),
-            ));
-        }
-    }
+    for_each_member_header(
+        scan,
+        headers,
+        groups
+            .iter()
+            .filter(|group| group.extrude_role() == Some(DesignExtrudeOperandRole::Profile))
+            .filter_map(|group| {
+                let scope = (native_stream(&group.id)?, group.scope_record_index);
+                let feature = *extrude_scopes.get(&scope)?;
+                Some((
+                    group.id.as_str(),
+                    feature,
+                    group.members().iter().map(|member| member.value),
+                ))
+            }),
+        |stream, bytes, &feature, _, header| {
+            let records = scan.design_record_offsets(stream)?;
+            if let Some((asset_guid, _)) = sketchless_profile_selection(bytes, &records, header) {
+                losses.push(sketchless_profile_selection_loss(
+                    header.record_index,
+                    feature.as_str(),
+                    &asset_guid,
+                    scan.design_asset_guid(),
+                ));
+            }
+            Ok(())
+        },
+    )?;
     Ok(losses)
 }
 

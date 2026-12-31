@@ -219,14 +219,14 @@ struct FaceOperandTask<'a> {
     is_surface_trim_tool: bool,
 }
 
-fn recover_face_operand(
+pub(crate) fn recover_face_operand(
     operand: Result<DesignFaceOperand, CodecError>,
     losses: &mut Vec<LossNote>,
-    task: &FaceOperandTask<'_>,
+    entry_name: &str,
+    header: &DesignRecordHeader,
 ) -> Result<Option<DesignFaceOperand>, CodecError> {
-    let header = task.frame.header;
     let record =
-        crate::design::decode::record::DesignRecord::entity(task.entry_name, header.record_index);
+        crate::design::decode::record::DesignRecord::entity(entry_name, header.record_index);
     crate::design::decode::record::recover(
         operand,
         losses,
@@ -236,7 +236,7 @@ fn recover_face_operand(
             .map_or(record, |offset| record.at(offset)),
         format_args!(
             "Face operand record {} in {}",
-            header.record_index, task.entry_name
+            header.record_index, entry_name
         ),
     )
 }
@@ -541,7 +541,9 @@ pub(crate) fn decode_face_operands(
     };
     for (task, result) in tasks.iter().zip(group_results) {
         if let Some(operand) = result {
-            let Some(operand) = recover_face_operand(operand, &mut losses, task)? else {
+            let Some(operand) =
+                recover_face_operand(operand, &mut losses, task.entry_name, task.frame.header)?
+            else {
                 continue;
             };
             if (!task.is_pattern_face_seed
@@ -697,7 +699,9 @@ pub(crate) fn decode_face_operands(
     };
     for (task, result) in tasks.iter().zip(scope_results) {
         if let Some(operand) = result {
-            if let Some(operand) = recover_face_operand(operand, &mut losses, task)? {
+            if let Some(operand) =
+                recover_face_operand(operand, &mut losses, task.entry_name, task.frame.header)?
+            {
                 out.push(operand);
             }
         }

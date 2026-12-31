@@ -611,7 +611,7 @@ fn derived_at(
 ) -> SketchDerivation {
     use cadmpeg_ir::math::Vector3;
     let locators = [Some(OWN_LOCATOR), Some(SOURCE_LOCATOR)];
-    let archive = projected_archive(0, names, contexts, locators, append);
+    let archive = projected_archive(0, names, contexts, locators, 2, append);
     let mut histories = [("body", 5), ("copy", 9)].map(|(blob, state)| {
         let id = format!("f3d:Breps/BREP.{blob}.smbh:asm-history#0");
         super::body_state_with_inserted(&id, state, vec![1])
@@ -656,6 +656,7 @@ fn derived_at(
         Some(&line),
         Some(&naming_space("BREP.copy.smbh")),
     )
+    .0
 }
 
 fn keys(places: &SketchDerivationPlaces) -> [Vec<&str>; 2] {

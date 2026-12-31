@@ -185,6 +185,17 @@ fn class_287_parameter_record_with_expression_trailer(
 }
 
 #[test]
+fn a_unit_token_holds_at_most_64_units() {
+    let parse = |length: usize| {
+        let unit = "a".repeat(length);
+        let record = compact_owned_parameter_record(5, 0, "1", "d1", Some(&unit), "n", 1.0);
+        super::parse_design_parameter_record(&record).is_some()
+    };
+    assert!(parse(64));
+    assert!(!parse(65));
+}
+
+#[test]
 fn parameter_variants_have_exact_string_and_scalar_boundaries() {
     let user = parse_design_parameter_record(&parameter_record(
         None,
