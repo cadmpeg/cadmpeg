@@ -12,6 +12,7 @@ use super::row_prefix::positional_body_start;
 use super::{rows_within, surface_array_frames, SplineReplayPrototypes, SurfaceKind, SurfaceRow};
 use crate::interpolation_grid::InterpolationGrid;
 use crate::psb;
+use crate::scalar;
 
 const ARRAYS: [&str; 6] = [
     "i_points",
@@ -112,12 +113,13 @@ fn arrays(body: &[u8], previous: Option<Extents>) -> Option<RowArrays> {
     for (index, name) in ARRAYS.iter().enumerate() {
         cursor = field(body, cursor, name, named)?;
         let vector = index < 4;
-        let marker = match (named, vector) {
-            (true, true) => psb::token::SCALAR_BODY,
-            (false, true) => 0xfc,
-            (_, false) => 0xf8,
-        };
-        let extent = if body.get(cursor) == Some(&marker) {
+        let marker = if vector { 0xfc } else { 0xf8 };
+        let extent = if named && vector {
+            let header = scalar::dimensioned_scalar_header(body.get(cursor..)?)?;
+            (header.count == 3).then_some(())?;
+            cursor = cursor.checked_add(header.values_start)?;
+            usize::try_from(header.dimensions).ok()?
+        } else if body.get(cursor) == Some(&marker) {
             let (count, end) = psb::compact_int(body, cursor.checked_add(1)?)?;
             cursor = end;
             usize::try_from(count).ok()?
@@ -125,10 +127,6 @@ fn arrays(body: &[u8], previous: Option<Extents>) -> Option<RowArrays> {
             inherited = true;
             *previous.filter(|_| !named)?.get(index)?
         };
-        if named && vector {
-            (body.get(cursor) == Some(&3)).then_some(())?;
-            cursor = cursor.checked_add(1)?;
-        }
         let scalars = extent.checked_mul(if vector { 3 } else { 1 })?;
         let (array, end) = read_scalars_with(body, cursor, scalars, ScalarLane::SurfaceRow)?;
         *values.get_mut(index)? = array;
