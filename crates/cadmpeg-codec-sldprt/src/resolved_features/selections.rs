@@ -2103,6 +2103,19 @@ impl CompactEdgePath {
         }
     }
 
+    /// Every path that the bytes at `marker` can hold, with the owner that its trailer names.
+    fn readings(payload: &[u8], marker: usize) -> Vec<ComponentPathReference> {
+        if let Some(references) = compact_component_reference_list_at(payload, marker) {
+            let references = references.into_iter();
+            return references
+                .map(|reference| ComponentPathReference(reference, None))
+                .collect();
+        }
+        edge_vector_count(payload, marker)
+            .map(|count| compact_edge_component_path_candidates(payload, marker, count))
+            .unwrap_or_default()
+    }
+
     pub(crate) fn components(
         &self,
         payload: &[u8],

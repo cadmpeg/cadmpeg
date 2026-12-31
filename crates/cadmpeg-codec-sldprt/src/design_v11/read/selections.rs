@@ -244,6 +244,26 @@ impl Read<'_> {
         )
     }
 
+    /// [`chain_curves`] of `lane`, or, where it holds no record of the sketch, of the one other lane
+    /// of its configuration that names all curves.
+    fn chain_curves<'s>(
+        &'s self,
+        lane: &'s FeatureInputLane,
+        chain: &[u32],
+        sketch: &records::Feature,
+    ) -> Option<Vec<&'s str>> {
+        let holds = |marker: &records::SketchInputEntity| {
+            marker.feature_ref.as_deref() == Some(sketch.id.as_str())
+        };
+        if lane.sketch_entities.iter().any(holds) {
+            return chain_curves(lane, chain, sketch);
+        }
+        let others = self.lanes.iter().filter(|other| {
+            other.configuration == lane.configuration && other.sketch_entities.iter().any(holds)
+        });
+        chain_curves(crate::sole::sole(others)?, chain, sketch)
+    }
+
     pub(in crate::design_v11) fn sweep_chain(
         &self,
         record: &records::Feature,
@@ -252,7 +272,7 @@ impl Read<'_> {
         let exact = self.objects.witnessed.exact_profiles;
         let walked = |lane: &FeatureInputLane| exact.sweep(&lane.id, &record.name);
         let lane = self.lane(|lane| walked(lane).is_some())?;
-        chain_curves(lane, walked(lane)?.chain.as_ref()?, sketch)
+        self.chain_curves(lane, walked(lane)?.chain.as_ref()?, sketch)
     }
 
     /// The parts of its sketch that the profile feature `record` takes, with the
@@ -286,7 +306,7 @@ impl Read<'_> {
         let guides = guides.iter().map(|guide| {
             let guide = guide.as_ref()?;
             let sketch = self.record_of_source(guide.sketch)?;
-            Some((sketch, chain_curves(lane, &guide.curves, sketch)?))
+            Some((sketch, self.chain_curves(lane, &guide.curves, sketch)?))
         });
         guides.collect()
     }
@@ -456,6 +476,37 @@ impl Read<'_> {
         record: &records::Feature,
     ) -> Option<&crate::carchive::face_moves::FaceMove> {
         self.held(record, ExactProfiles::face_move)
+    }
+
+    /// The sections of the boundary feature `record`, by direction. `None`
+    /// where its counts do not cover them.
+    pub(in crate::design_v11) fn boundary_directions(
+        &self,
+        record: &records::Feature,
+    ) -> Option<[&[crate::carchive::boundary::BoundarySection]; 2]> {
+        let sections = self.listed(record, ExactProfiles::boundary_sections);
+        let first = usize::from(sections.first()?.lead);
+        let (first, second) = sections.split_at_checked(first)?;
+        let counted = |sections: &[crate::carchive::boundary::BoundarySection]| {
+            let Some((first, others)) = sections.split_first() else {
+                return true;
+            };
+            usize::from(first.lead) == sections.len()
+                && others.iter().all(|section| section.lead == 0)
+        };
+        (counted(first) && counted(second)).then_some([first, second])
+    }
+
+    /// The sketch and the curves of it that `contour`, which the object of
+    /// `record` names, takes, in their order.
+    pub(in crate::design_v11) fn contour(
+        &self,
+        record: &records::Feature,
+        contour: &crate::carchive::reader::GuideContour,
+    ) -> Option<(&records::Feature, Vec<&str>)> {
+        let (lane, _) = self.object_span(record)?;
+        let sketch = self.record_of_source(contour.sketch)?;
+        Some((sketch, self.chain_curves(lane, &contour.curves, sketch)?))
     }
 
     /// The boxes of the pieces that the object of `record` holds after its

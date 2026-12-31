@@ -17,7 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::caches::{first_by, first_places, parameter_levels, settle, Attempt};
-use crate::design::configuration::Stated;
+use crate::design::configuration::{ParameterLookup, Stated};
 use crate::design::dimension::{Dimension, ParamRef, RefTarget};
 use crate::design::evaluation::EvaluationStatus;
 use crate::design::expr::{Expression, Neutral};
@@ -276,7 +276,7 @@ impl CadIr {
                         let chain = self.chain_of(configuration)?;
                         let cache = records.cache_over(
                             held,
-                            &parameter_levels(&chain),
+                            parameter_levels(&chain).into_iter(),
                             Stated::of(&chain),
                         )?;
                         cache_value(held.kind.as_ref()?, cache)

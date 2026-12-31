@@ -15,10 +15,10 @@ use super::super::super::absent_curves::construction_curves::RingAreas;
 use super::super::super::region_outline::outline_uses;
 use super::super::{deepest_point, placed, ring_uses};
 use super::{
-    atomic_sketch_regions, boundary_use_carrier, carrier_pieces_contain, chosen_regions,
+    atomic_regions_with, boundary_use_carrier, carrier_pieces_contain, chosen_regions,
     copies_another_body, fits_travel, refined_samples, ring_bounds, sides_of_middle, Change,
-    CodecError, DesignExtrudeOperation, ExtrudeTravel, NetOutline, Over, Picked, PlanarProfileRef,
-    PlanarSegment, PlaneFrame, Point2, ResolvedProfileSelection, Sampled,
+    CodecError, DesignExtrudeOperation, EllipticalArcs, ExtrudeTravel, NetOutline, Over, Picked,
+    PlanarProfileRef, PlanarSegment, PlaneFrame, Point2, ResolvedProfileSelection, Sampled,
     ScopedExtrudeProfileResolution, Span, State, MAX_COLUMN_FACES, SIDE_OFFSET,
 };
 use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
@@ -198,11 +198,13 @@ pub(in crate::design::profile_select) fn regions_within(
     let Some((change, before)) = Change::of_step(&frame, resolution, states, travel) else {
         return Ok(None);
     };
-    let Some(regions) = atomic_sketch_regions(sketch, entities, tolerance, work, resolution.ctx)?
+    let arcs = EllipticalArcs::Outside;
+    let Some(regions) =
+        atomic_regions_with(sketch, entities, arcs, tolerance, work, resolution.ctx)?
     else {
         return Ok(None);
     };
-    let sampled = refined_samples(sketch, resolution, &regions);
+    let sampled = refined_samples(sketch, resolution, (&regions[..], arcs));
     let Some(selected) = regions_in(areas, &sampled, resolution)? else {
         return Ok(None);
     };

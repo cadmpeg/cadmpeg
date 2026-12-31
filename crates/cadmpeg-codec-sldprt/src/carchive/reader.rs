@@ -764,6 +764,8 @@ pub(crate) enum WalkedEntity {
     },
     /// The sketch or the curve whose feature has this number.
     Curve(u32),
+    /// One contour of a sketch.
+    Contour(GuideContour),
     /// The members of an entity group.
     Group(Vec<WalkedEntity>),
 }
@@ -1041,6 +1043,29 @@ pub(crate) struct GuideContour {
     pub(crate) curves: Vec<u32>,
 }
 
+/// The fixed face of an object of a flat pattern.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FixedFace {
+    pub(crate) list: Vec<u32>,
+    /// Whether the second component of the object names another face.
+    pub(crate) differs: bool,
+}
+
+impl FixedFace {
+    /// The face that the two components of the object name: that of the first one.
+    pub(crate) fn of(first: Option<WalkedEntity>, second: Option<&WalkedEntity>) -> Option<Self> {
+        let Some(WalkedEntity::Face(list)) = first else {
+            return None;
+        };
+        let differs = match second {
+            None => false,
+            Some(WalkedEntity::Face(other)) => *other != list,
+            Some(_) => return None,
+        };
+        Some(Self { list, differs })
+    }
+}
+
 impl WalkedEntity {
     /// Whether the entity is a body of this part.
     pub(crate) fn is_body(&self) -> bool {
@@ -1170,7 +1195,7 @@ const CURVE_CLASSES: &[&str] = &[
     "moCompReferenceCurve_c",
 ];
 /// The class of a component that names a group of entities.
-const GROUP_CLASS: &str = "moCompEntGroup_c";
+pub(super) const GROUP_CLASS: &str = "moCompEntGroup_c";
 const SKETCH_ENTITY_CLASS: &str = "moCompSketchEntHandle_c";
 
 /// The tables of the mesh of a macro feature: the offset of the first record of each and the
@@ -1443,7 +1468,7 @@ pub(crate) struct Reader<'b> {
     pub(crate) end_direction: Option<[f64; 3]>,
     pub(crate) threads: Vec<WalkedThread>,
     /// The fixed face of each flat pattern object read, with its name, in stream order.
-    pub(crate) flat_faces: Vec<(String, Option<Vec<u32>>)>,
+    pub(crate) flat_faces: Vec<(String, Option<FixedFace>)>,
     /// The edge of each edge record of an edge flange, with the name of the flange, in stream order.
     pub(crate) flange_edges: Vec<(String, Option<WalkedEntity>)>,
     pub(crate) lines: Vec<WalkedLine>,
@@ -2861,6 +2886,7 @@ impl<'b> Reader<'b> {
             || &*class == SPLIT_PROJECTION_CLASS
             || ENTITY_CLASSES.contains(&&*class)
             || CURVE_CLASSES.contains(&&*class)
+            || &*class == GROUP_CLASS
             || class.ends_with(WRAPPER_SUFFIX)
         {
             self.ends.insert(at, self.p);
@@ -2939,7 +2965,10 @@ impl<'b> Reader<'b> {
     /// The sketch or the curve feature that the component `value`, read from `at` on, names.
     fn curve_feature(&self, at: usize, value: &V) -> Option<WalkedEntity> {
         let feature = u32::try_from(value.get("fid").as_int()?).ok()?;
-        (!self.in_context(at)).then_some(WalkedEntity::Curve(feature))
+        if self.in_context(at) {
+            return None;
+        }
+        self.curve(at, feature)
     }
 
     fn entity(&self, class: &str, at: usize, value: &V) -> Option<WalkedEntity> {
@@ -3037,6 +3066,23 @@ impl<'b> Reader<'b> {
     pub(crate) fn referred(&self, at: usize) -> Option<WalkedEntity> {
         let mut read = self.trace.iter().rev();
         self.component(read.find(|object| object.at == at)?.body)
+    }
+
+    /// What the component of the sketch or the curve `feature`, whose tag stands at `at`, names:
+    /// one contour where it holds a contour chooser.
+    fn curve(&self, at: usize, feature: u32) -> Option<WalkedEntity> {
+        let mut contours = self.contours.iter().rev();
+        let Some((_, contour)) = contours.next().filter(|(end, _)| *end > at) else {
+            return Some(WalkedEntity::Curve(feature));
+        };
+        let chains = self.sketch_chains.iter().filter(|chain| chain.end > at);
+        let chain = crate::sole::sole(chains.filter(|chain| chain.contour == *contour))?;
+        (!chain.curves.is_empty()).then(|| {
+            WalkedEntity::Contour(GuideContour {
+                sketch: feature,
+                curves: chain.curves.clone(),
+            })
+        })
     }
 
     /// The members of the entity group whose tag stands at `at`: what each component in it names

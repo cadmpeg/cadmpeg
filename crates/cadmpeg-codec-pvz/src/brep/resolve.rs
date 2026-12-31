@@ -533,50 +533,54 @@ pub(crate) fn face_regions(
             classified: closed(*outer).is_some(),
         })
         .collect();
-    for hole in holes {
-        let mut owner: Option<usize> = None;
-        if let Some(hole_poly) = closed(hole) {
-            for (rank, outer) in outers.iter().enumerate() {
-                let Some(outer_poly) = closed(*outer) else {
-                    continue;
+    let nesting =
+        cadmpeg_ir::design::regions::nesting::Nesting::try_new(inner.len(), |outer, candidate| {
+            if inner[outer] || !inner[candidate] {
+                return Ok(false);
+            }
+            let (Some(outer_poly), Some(hole_poly)) = (closed(outer), closed(candidate)) else {
+                return Ok(false);
+            };
+            let Some(span) = planar::points_bounds(
+                outer_poly
+                    .points
+                    .iter()
+                    .copied()
+                    .map(cadmpeg_ir::math::Point2::from),
+            ) else {
+                return Ok(false);
+            };
+            for &point in &hole_poly.points {
+                let Some(twice) = outer_poly.points.len().checked_mul(2) else {
+                    return Err(());
                 };
-                let mut inside = false;
-                for &point in &hole_poly.points {
-                    let twice = outer_poly.points.len().checked_mul(2)?;
-                    if !budget.charge_by(work_units(twice)) {
-                        return None;
-                    }
-                    if let Some(span) = planar::points_bounds(
-                        outer_poly
-                            .points
-                            .iter()
-                            .copied()
-                            .map(cadmpeg_ir::math::Point2::from),
-                    ) {
-                        match planar::find_periodic_lift(
-                            span,
-                            cadmpeg_ir::math::Point2::from(point),
-                            periods,
-                            |lifted| {
-                                let lifted = [lifted.u, lifted.v];
-                                !on_polygon_boundary(&outer_poly.points, lifted)
-                                    && planar::encloses(outer_poly.points.iter().copied(), lifted)
-                            },
-                        ) {
-                            Ok(Some(_)) => {
-                                inside = true;
-                                break;
-                            }
-                            Ok(None) => {}
-                            Err(_) => return None,
-                        }
-                    }
+                if !budget.charge_by(work_units(twice)) {
+                    return Err(());
                 }
-                if inside && owner.is_none_or(|current| areas[rank] < areas[current]) {
-                    owner = Some(rank);
+                match planar::find_periodic_lift(
+                    span,
+                    cadmpeg_ir::math::Point2::from(point),
+                    periods,
+                    |lifted| {
+                        let lifted = [lifted.u, lifted.v];
+                        !on_polygon_boundary(&outer_poly.points, lifted)
+                            && planar::encloses(outer_poly.points.iter().copied(), lifted)
+                    },
+                ) {
+                    Ok(Some(_)) => return Ok(true),
+                    Ok(None) => {}
+                    Err(_) => return Err(()),
                 }
             }
-        }
+            Ok(false)
+        })
+        .ok()?;
+    for hole in holes {
+        let owner = nesting
+            .around(hole)
+            .iter()
+            .filter_map(|outer| outers.iter().position(|id| id == outer))
+            .min_by(|a, b| areas[*a].total_cmp(&areas[*b]));
         match owner.and_then(|rank| regions.get_mut(rank)) {
             Some(region) => region.loops.push(hole),
             None => regions.push(RegionLoops {

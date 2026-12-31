@@ -2140,10 +2140,22 @@ fn passing<const N: usize>(spline: &SplineRecord<N>, point: [f64; N], usual: f64
         if low >= high {
             continue;
         }
-        let step = (high - low) / f64::from(SPAN_SAMPLES);
-        let samples = (0..=SPAN_SAMPLES).map(|sample| low + step * f64::from(sample));
-        let gaps = samples.clone().map(gap).collect::<Option<Vec<_>>>()?;
-        for (index, at) in samples.enumerate() {
+        let samples = (0..=SPAN_SAMPLES)
+            .map(|sample| {
+                cadmpeg_ir::scalar::interpolate(
+                    low,
+                    high,
+                    f64::from(sample) / f64::from(SPAN_SAMPLES),
+                )
+                .map(cadmpeg_ir::scalar::FiniteReal::get)
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let gaps = samples
+            .iter()
+            .copied()
+            .map(gap)
+            .collect::<Option<Vec<_>>>()?;
+        for (index, &at) in samples.iter().enumerate() {
             let before = index.checked_sub(1).and_then(|index| gaps.get(index));
             let after = index.checked_add(1_usize).and_then(|next| gaps.get(next));
             if before
@@ -2153,27 +2165,29 @@ fn passing<const N: usize>(spline: &SplineRecord<N>, point: [f64; N], usual: f64
             {
                 continue;
             }
-            let near = narrowed([(at - step).max(low), (at + step).min(high)], gap)?;
+            let left = index.checked_sub(1).map_or(low, |prev| samples[prev]);
+            let right = index
+                .checked_add(1)
+                .and_then(|next| samples.get(next).copied())
+                .unwrap_or(high);
+            let near = cadmpeg_ir::numeric::minimum::narrowed(
+                [left, right],
+                cadmpeg_ir::numeric::minimum::Minimum {
+                    parameter: at,
+                    value: gaps[index],
+                },
+                NARROWING_STEPS,
+                EPS_SPLINE_END_M,
+                |parameter| gap(parameter).ok_or(()),
+            )
+            .ok()?
+            .parameter;
             if on(&near) {
                 return Some(near);
             }
         }
     }
     None
-}
-
-/// The parameter in `interval` where `gap` is least, for a gap with one minimum there.
-fn narrowed([mut low, mut high]: [f64; 2], gap: impl Fn(f64) -> Option<f64>) -> Option<f64> {
-    for _ in 0..NARROWING_STEPS {
-        let third = (high - low) / 3.0;
-        let (left, right) = (low + third, high - third);
-        if gap(left)? <= gap(right)? {
-            high = right;
-        } else {
-            low = left;
-        }
-    }
-    Some(f64::midpoint(low, high))
 }
 
 const EPS_SPLINE_END_M: f64 = LINEAR_RESOLUTION_MM / NATIVE_TO_IR;

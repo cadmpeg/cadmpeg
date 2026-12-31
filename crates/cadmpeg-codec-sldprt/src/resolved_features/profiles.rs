@@ -15,7 +15,7 @@ use super::curves::{
     lane_sketch_plane_frames, legacy_extended_rectangle_diagonal_endpoint,
     legacy_extended_rectangle_line_endpoints, ordered_rectangle_corners,
     resolve_connected_marker_arcs, resolve_slot_marker_arcs, resolve_two_center_semicircle_profile,
-    tangent_bounded_curve, unique_dimensioned_rectangle_markers, CompactLine,
+    spline_ends, tangent_bounded_curve, unique_dimensioned_rectangle_markers, CompactLine,
 };
 use super::endpoints::{
     auxiliary_profile_record, compact_legacy_code_one_line_endpoint_indices,
@@ -81,7 +81,7 @@ use crate::sole;
 use crate::sole::sole;
 use crate::stored::NATIVE_TO_IR;
 use crate::word::{class_tag_at, short_class_index, CLASS_TAG_BIT};
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::{DecodeContext, ResourceLimit, View};
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
@@ -276,6 +276,19 @@ impl ExactProfiles {
         let cuts = self.walks.get(lane)?.surfaces.cuts.iter();
         let mut cuts = cuts.filter(|cut| span.start < cut.end && cut.end <= span.end);
         cuts.next().filter(|_| cuts.next().is_none())
+    }
+
+    /// The sections of boundary features in `span` of the lane `lane`, in stream order.
+    pub(crate) fn boundary_sections(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> &[crate::carchive::boundary::BoundarySection] {
+        let surfaces = self.walks.get(lane).map(|walk| &walk.surfaces);
+        let sections = surfaces.map_or(&[][..], |surfaces| surfaces.sections.as_slice());
+        let first = sections.partition_point(|section| section.at < span.start);
+        let last = sections.partition_point(|section| section.at < span.end);
+        sections.get(first..last).unwrap_or_default()
     }
 
     /// The boxes of pieces in `span` of the lane `lane`, in stream order.
@@ -899,7 +912,11 @@ impl ExactProfiles {
 
     /// The fixed face of the last object of the flat pattern `name`. A lane writes one object of it
     /// for each step that changes the sheet.
-    pub(crate) fn flat_face(&self, lane: &str, name: &str) -> Option<&Vec<u32>> {
+    pub(crate) fn flat_face(
+        &self,
+        lane: &str,
+        name: &str,
+    ) -> Option<&crate::carchive::reader::FixedFace> {
         let mut faces = self.walks.get(lane)?.flat_faces.iter().rev();
         faces.find(|(flat, _)| flat == name)?.1.as_ref()
     }
@@ -949,6 +966,7 @@ impl ExactProfiles {
                 target: Some(place(false)?),
                 own: place(true),
             }),
+            plane: None,
         })
     }
 
@@ -2595,7 +2613,6 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
         (&mut plane_bindings, losses),
     );
     let node_positions = NodePositions::new(nodes);
-    let flat_sketches = crate::history::flat_sketches::sketch_ids(histories);
     for lane in lanes {
         let classes = cached_context
             .exact
@@ -2733,7 +2750,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
         {
             let Some((start, feature)) = (|| {
                 let start = names
-                    .of_flat_sketch(feature, &flat_sketches)
+                    .of_sketch(feature)
                     .map(|name| name.offset)
                     .or_else(|| {
                         markers_by_feature
@@ -3003,10 +3020,11 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                             let owner = (&sketch_id, native_feature.name.as_str());
                             losses.extend(shared.unread(&read, &place, owner));
                             let closed = marker_sketch_profiles(
+                                ctx,
                                 &read.entities,
                                 |_| true,
                                 &read.outside_profile,
-                            );
+                            )?;
                             sketch.profiles = SketchProfiles::try_from(closed).unwrap_or_default();
                             sketch_entities.extend(read.entities);
                             held_geometry.outside_profile.extend(read.outside_profile);
@@ -3847,10 +3865,11 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 }
             }
             let closed = marker_sketch_profiles(
+                ctx,
                 &projected,
                 |id| listed_entities.contains_key(id),
                 &outside_profile,
-            );
+            )?;
             sketch.profiles = SketchProfiles::try_from(closed).unwrap_or_default();
             let holds_text = stream_reading.is_none()
                 && bound_sketch.is_none()
@@ -4368,27 +4387,29 @@ fn forget_projection_notes(
 }
 
 fn marker_sketch_profiles(
+    ctx: &DecodeContext<'_>,
     projected: &[SketchEntity],
     record_read: impl Fn(&SketchEntityId) -> bool,
     outside_profile: &HashSet<SketchEntityId>,
-) -> Vec<Vec<SketchEntityUse>> {
+) -> Result<Vec<Vec<SketchEntityUse>>, ResourceLimit> {
     let curves = projected
         .iter()
         .filter(|entity| !outside_profile.contains(entity.id()))
         .filter(|entity| entity.helper != Some(Helper::Deleted))
         .collect::<Vec<_>>();
-    let closed = closed_marker_profiles(&curves);
+    let ends = spline_ends(ctx, curves.iter().copied())?;
+    let closed = closed_marker_profiles(&curves, &ends);
     let read = curves
         .iter()
         .copied()
         .filter(|entity| record_read(entity.id()))
         .collect::<Vec<_>>();
-    let read = closed_marker_profiles(&read);
-    if read.len() > closed.len() {
+    let read = closed_marker_profiles(&read, &ends);
+    Ok(if read.len() > closed.len() {
         read
     } else {
         closed
-    }
+    })
 }
 
 struct SketchBlockInstancePlacement {
@@ -4412,17 +4433,41 @@ struct SketchBlockProfileInput<'a> {
     sketches: &'a [Sketch],
     sketch_entities: &'a [SketchEntity],
     outside_profile: &'a HashSet<SketchEntityId>,
+    spline_ends: &'a HashMap<SketchEntityId, [Point2; 2]>,
+}
+
+/// What the sketch block profiles are read from.
+pub(crate) struct SketchBlockSources<'a> {
+    pub(crate) outside_profile: &'a HashSet<SketchEntityId>,
+    pub(crate) histories: &'a [crate::records::FeatureHistory],
+    pub(crate) lanes: &'a [FeatureInputLane],
 }
 
 pub(crate) fn project_sketch_block_profiles(
+    ctx: &DecodeContext<'_>,
     nodes: &mut [Node],
     sketches: &mut Vec<Sketch>,
     sketch_entities: &mut Vec<SketchEntity>,
-    outside_profile: &HashSet<SketchEntityId>,
-    histories: &[crate::records::FeatureHistory],
-    lanes: &[FeatureInputLane],
+    sources: &SketchBlockSources<'_>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) {
+) -> Result<(), ResourceLimit> {
+    let &SketchBlockSources {
+        outside_profile,
+        histories,
+        lanes,
+    } = sources;
+    // Only a sketch without stated profiles has them rebuilt from its curves.
+    let unprofiled = sketches
+        .iter()
+        .filter(|sketch| sketch.profiles.is_empty())
+        .map(|sketch| &sketch.id)
+        .collect::<HashSet<_>>();
+    let ends = spline_ends(
+        ctx,
+        sketch_entities
+            .iter()
+            .filter(|entity| unprofiled.contains(&entity.sketch)),
+    )?;
     let metadata = histories
         .iter()
         .map(|history| crate::history::classify::HistoryMetadata::new(&history.features))
@@ -4595,6 +4640,7 @@ pub(crate) fn project_sketch_block_profiles(
                             sketches,
                             sketch_entities,
                             outside_profile,
+                            spline_ends: &ends,
                         },
                         BlockPlane::HOST,
                     );
@@ -4625,6 +4671,7 @@ pub(crate) fn project_sketch_block_profiles(
                         sketches,
                         sketch_entities,
                         outside_profile,
+                        spline_ends: &ends,
                     },
                     plane,
                 ) else {
@@ -4638,6 +4685,7 @@ pub(crate) fn project_sketch_block_profiles(
             }
         }
     }
+    Ok(())
 }
 
 /// A `DissectableChildren` list with an entry that is no source, is zero or
@@ -4795,7 +4843,10 @@ fn assemble_sketch_block_copies(
                 .copied()
                 .filter(|entity| !input.outside_profile.contains(entity.id()))
                 .collect::<Vec<_>>();
-            Some(closed_marker_profiles_allowing_shared_endpoints(&eligible))
+            Some(closed_marker_profiles_allowing_shared_endpoints(
+                &eligible,
+                input.spline_ends,
+            ))
         } else {
             None
         };
@@ -5650,6 +5701,69 @@ mod detached_legacy_sketch_tests {
     }
 
     #[test]
+    fn a_spline_without_end_knots_is_turned_to_follow_the_line() {
+        let sketch = mint::<cadmpeg_ir::design::ids::SketchId>("synthetic:test:sketch#open");
+        // The knots are not clamped: the curve runs from (0.5, 1) to (3.5, 1).
+        let spline = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+            2,
+            vec![0.0, 0.0, 0.5, 1.0, 1.5, 2.0, 2.0],
+            vec![
+                Point2::new(0.0, 0.0),
+                Point2::new(1.0, 2.0),
+                Point2::new(3.0, 2.0),
+                Point2::new(4.0, 0.0),
+            ],
+            None,
+            false,
+        )
+        .unwrap();
+        let line = SketchGeometry::try_from(SketchGeometryDefinition::Line {
+            start: Point2::new(3.5, 1.0),
+            end: Point2::new(0.5, 1.0),
+        })
+        .unwrap();
+        let entity = |name: &str, geometry, refs: [&str; 2]| {
+            SketchEntity::new(
+                mint::<cadmpeg_ir::design::ids::SketchEntityId>(name),
+                sketch.clone(),
+                geometry,
+            )
+            .with_endpoint_refs(refs.map(str::to_owned).to_vec())
+        };
+        // The spline's point records stand in the order opposite to its curve.
+        let entities = [
+            entity("synthetic:test:entity#line", line, ["b", "a"]),
+            entity(
+                "synthetic:test:entity#spline",
+                SketchGeometry::nurbs(spline),
+                ["b", "a"],
+            ),
+        ];
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &[],
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::service(),
+        )
+        .expect("profile fixture fits service policy");
+
+        let profiles = super::marker_sketch_profiles(
+            &ctx,
+            &entities,
+            |_| true,
+            &std::collections::HashSet::new(),
+        )
+        .expect("profile fixture fits service policy");
+
+        assert_eq!(profiles.len(), 1);
+        let turned = profiles[0]
+            .iter()
+            .map(|use_| use_.reversed)
+            .collect::<Vec<_>>();
+        assert_eq!(turned, [false, false]);
+    }
+
+    #[test]
     fn sorted_offset_spans_match_the_linear_scans() {
         let mut state = 0x9e37_79b9_7f4a_7c15_u64;
         for _ in 0..500 {
@@ -5981,6 +6095,7 @@ mod detached_legacy_sketch_tests {
                 sketches: &[source],
                 sketch_entities: &[first, second, third],
                 outside_profile: &std::collections::HashSet::new(),
+                spline_ends: &HashMap::new(),
             },
             BlockPlane::of_first(instances[0].transform).unwrap(),
         )
@@ -6075,6 +6190,7 @@ mod detached_legacy_sketch_tests {
                 sketches: &sketches,
                 sketch_entities: &entities,
                 outside_profile: &std::collections::HashSet::new(),
+                spline_ends: &HashMap::new(),
             },
             BlockPlane::of_first(instances[0].transform).unwrap(),
         )
@@ -6187,6 +6303,7 @@ mod detached_legacy_sketch_tests {
                         sketches: &[source],
                         sketch_entities: &[entity],
                         outside_profile: &std::collections::HashSet::new(),
+                        spline_ends: &HashMap::new(),
                     },
                     BlockPlane::HOST,
                 )
@@ -6259,6 +6376,7 @@ mod detached_legacy_sketch_tests {
                 sketches: &[source],
                 sketch_entities: &entities,
                 outside_profile: &outside,
+                spline_ends: &HashMap::new(),
             },
             BlockPlane::HOST,
         )
@@ -6406,15 +6524,26 @@ mod detached_legacy_sketch_tests {
         ];
         let mut entities = vec![good_line];
         let mut losses = Vec::new();
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+            &[],
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::service(),
+        )
+        .expect("profile fixture fits service policy");
         super::project_sketch_block_profiles(
+            &ctx,
             &mut nodes,
             &mut sketches,
             &mut entities,
-            &std::collections::HashSet::new(),
-            &[history],
-            &[lane],
+            &super::SketchBlockSources {
+                outside_profile: &std::collections::HashSet::new(),
+                histories: &[history],
+                lanes: &[lane],
+            },
             &mut losses,
-        );
+        )
+        .expect("profile fixture fits service policy");
         assert!(
             entities
                 .iter()

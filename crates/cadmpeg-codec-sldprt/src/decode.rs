@@ -58,6 +58,7 @@ use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
+mod no_body;
 mod retention;
 
 use crate::ascii_case::contains_ascii_case_insensitive;
@@ -84,6 +85,9 @@ struct DecodedBrep {
     given_up_partitions: BTreeSet<usize>,
     /// Whether the decode read each body that the sites store.
     bodies_complete: bool,
+    /// Whether the active configuration's body section states that the part
+    /// has no body.
+    no_body_stated: bool,
     solves: ReplaySolves,
 }
 
@@ -182,7 +186,8 @@ fn decode_scanned(
     let part = assembly
         .as_ref()
         .is_none_or(crate::assembly::AssemblyProjection::keeps_design);
-    let (mut decoded, read) = decode_scan(ctx, token, scan, &placed_virtual, part)?;
+    let is_assembly = assembly.is_some();
+    let (mut decoded, read) = decode_scan(ctx, token, scan, &placed_virtual, part, is_assembly)?;
     let without_history = part && !ctx.wants(Product::ModelingHistory);
     // The components below give the root every body that no definition has.
     let part_bodies = without_history
@@ -237,6 +242,7 @@ fn decode_scan(
     scan: ScannedPart<'_, '_>,
     placed_virtual: &BTreeSet<String>,
     part: bool,
+    is_assembly: bool,
 ) -> Result<(Decoded, DesignRead), CodecError> {
     decode_scan_with_workers(
         ctx,
@@ -244,6 +250,7 @@ fn decode_scan(
         scan,
         placed_virtual,
         part,
+        is_assembly,
         cadmpeg_core::parallelism(),
     )
 }
@@ -254,6 +261,7 @@ fn decode_scan_with_workers(
     mut scan: ScannedPart<'_, '_>,
     placed_virtual: &BTreeSet<String>,
     part: bool,
+    is_assembly: bool,
     max_workers: usize,
 ) -> Result<(Decoded, DesignRead), CodecError> {
     let decode_digest = Sha256Digest::digest(scan.source_image);
@@ -348,6 +356,10 @@ fn decode_scan_with_workers(
         && streams
             .iter()
             .any(|stream| contains_ascii_case_insensitive(&stream.header.description, "deltas"));
+    let no_body_stated = !is_assembly
+        && decoded
+            .as_ref()
+            .is_some_and(|(decoded, _)| decoded.no_body_stated);
     let (decoded, report) = decoded.unzip();
     let BuiltIr {
         ir,
@@ -388,6 +400,9 @@ fn decode_scan_with_workers(
     report.losses.append(&mut pmi_losses);
     append_tessellation_losses(&ir, &mut report);
     append_mesh_body_losses(&ir, &native, &mut report);
+    if no_body_stated {
+        append_no_body_note(&ir, &mut report);
+    }
     if skipped_deltas {
         report.omit(Product::StoredStates);
     }
@@ -576,6 +591,17 @@ fn append_mesh_body_losses(
         report
             .losses
             .push(SldprtLossCode::GeometryMeshBodyNotTransferred.note(message));
+    }
+}
+
+fn append_no_body_note(ir: &CadIr, report: &mut DecodeBody) {
+    let mesh_body = SldprtLossCode::GeometryMeshBodyNotTransferred.kind();
+    if ir.geometry.bodies.is_empty() && report.losses.iter().all(|loss| loss.code != mesh_body) {
+        report
+            .losses
+            .push(SldprtLossCode::GeometryNoBodyStated.note(
+            "The body section of the active configuration was read to its end and holds no body.",
+        ));
     }
 }
 
@@ -1982,6 +2008,7 @@ fn try_decode_brep(
                 configuration_bodies: Vec::new(),
                 given_up_partitions,
                 bodies_complete: false,
+                no_body_stated: false,
                 solves,
             },
             report,
@@ -2143,6 +2170,10 @@ fn try_decode_brep(
     merge_virtual_component_bodies(ctx, scan, placed_virtual, &mut decoded, given_up)?;
     given_up.append(&mut decoded.given_up);
     let bodies_complete = given_up.is_empty() && states_each_body(&decoded);
+    let no_body_stated = bodies_complete
+        && selected_is_empty_model
+        && resolved_active_site.is_some()
+        && no_body::is_stated(scan, &selected_site_key);
     let report = build_geometry_report(
         ctx,
         scan,
@@ -2157,6 +2188,7 @@ fn try_decode_brep(
             configuration_bodies,
             given_up_partitions,
             bodies_complete,
+            no_body_stated,
             solves,
         },
         report,
@@ -3069,6 +3101,7 @@ fn build_ir(
         configuration_bodies,
         given_up_partitions,
         bodies_complete,
+        no_body_stated: _,
         solves,
     } = decoded.unwrap_or_else(|| DecodedBrep {
         given_up_partitions: partitions_given_up(scan, given_up),
@@ -3497,14 +3530,17 @@ fn build_ir(
             )?,
         );
         crate::resolved_features::profiles::project_sketch_block_profiles(
+            ctx,
             &mut read.nodes,
             &mut read.sketches,
             &mut read.sketch_entities,
-            &held_handles.outside_profile,
-            &histories,
-            sketch_lanes,
+            &crate::resolved_features::profiles::SketchBlockSources {
+                outside_profile: &held_handles.outside_profile,
+                histories: &histories,
+                lanes: sketch_lanes,
+            },
             &mut pmi_losses,
-        );
+        )?;
         crate::history::bind::bind_unique_sketch_feature(
             &mut read.nodes,
             &read.sketches,

@@ -1980,6 +1980,8 @@ impl Lowerer<'_> {
         let flip_winding = xform.det3() < 0.0;
         let vertex_count = vertices.len();
         let mut triangles: Vec<[u32; 3]> = Vec::new();
+        let mut pts: Vec<Point3> = Vec::new();
+        let mut local: Vec<[usize; 3]> = Vec::new();
         let mut invalid_faces = 0usize;
 
         for face in raw_faces {
@@ -2020,9 +2022,22 @@ impl Lowerer<'_> {
                 checked_inc(&mut invalid_faces, "OpenSCAD invalid face counter")?;
                 continue;
             }
-            // Fan triangulation of face polygon [v0, v1, ..., v_{k-1}].
-            let v0 = face_idx[0];
-            for pair in face_idx[1..].windows(2) {
+            pts.clear();
+            pts.extend(
+                face_idx
+                    .iter()
+                    .filter_map(|&idx| vertices.get(usize::try_from(idx).ok()?).copied()),
+            );
+            local.clear();
+            if pts.len() != face_idx.len() {
+                checked_inc(&mut invalid_faces, "OpenSCAD invalid face counter")?;
+                continue;
+            }
+            if !cadmpeg_tessellate::polygon(&pts, cadmpeg_tessellate::POLYGON_EAR_LIMIT, &mut local)
+            {
+                checked_inc(&mut invalid_faces, "OpenSCAD invalid face counter")?;
+            }
+            for [a, b, c] in local.iter().copied() {
                 if self
                     .counts
                     .total_triangles
@@ -2033,9 +2048,9 @@ impl Lowerer<'_> {
                     break;
                 }
                 let tri = if flip_winding {
-                    [v0, pair[1], pair[0]]
+                    [face_idx[a], face_idx[c], face_idx[b]]
                 } else {
-                    [v0, pair[0], pair[1]]
+                    [face_idx[a], face_idx[b], face_idx[c]]
                 };
                 if tri[0] != tri[1] && tri[1] != tri[2] && tri[2] != tri[0] {
                     triangles.push(tri);

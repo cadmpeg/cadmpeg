@@ -3,7 +3,6 @@
 
 use std::collections::{HashMap, HashSet};
 
-use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
@@ -15,7 +14,8 @@ use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeDraft, Ex
 use cadmpeg_ir::design::options::{
     Boolean, BooleanOp, LimitOffset, NativeOption, NativeOptions, SolidOutput, SymmetricMeasure,
 };
-use cadmpeg_ir::design::selection::{Picked, SetSelection};
+use cadmpeg_ir::design::selection::{Picked, SetSelection, Witness};
+use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::UnitVector3;
@@ -32,7 +32,7 @@ use super::Reader;
 use crate::carchive::reader::WalkedEntity;
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::history::classify::{is_legacy_history_extrusion, source_depth};
-use crate::history::extrude_direction::{label, points, Curve, Reach, Swept};
+use crate::history::extrude_direction::{points, Curve, Reach, Swept};
 use crate::history::literals::{
     parse_angle_rad, parse_dimension_display_length, parse_vector3, valid_direction,
 };
@@ -53,12 +53,12 @@ pub(super) struct Losses {
     second_depth: Vec<FeatureId>,
     travel_flag_differs: Vec<FeatureId>,
     termination_unread: Vec<FeatureId>,
-    contradicted: Vec<String>,
-    overruled: Vec<String>,
-    reversal_assumed: Vec<String>,
+    contradicted: Vec<FeatureId>,
+    overruled: Vec<FeatureId>,
+    reversal_assumed: Vec<FeatureId>,
     direction_side: Vec<FeatureId>,
     start_normal: Vec<FeatureId>,
-    entered: Vec<(String, &'static str, &'static str)>,
+    entered: Vec<(FeatureId, &'static str, &'static str)>,
     operation_assumed: Vec<FeatureId>,
     thin_cuts: Vec<FeatureId>,
     start_assumed: Vec<FeatureId>,
@@ -70,142 +70,103 @@ pub(super) struct Losses {
 impl Losses {
     pub(super) fn notes(&self) -> Vec<LossNote> {
         let mut notes = Vec::new();
-        let mut note = |code: SldprtLossCode, features: &[FeatureId], what: &str| {
-            if !features.is_empty() {
-                notes.push(code.note(format!(
-                    "{} extrudes retain their {what}: {}",
-                    features.len(),
-                    NamedCount::of(features)
-                )));
-            }
-        };
-        note(
-            SldprtLossCode::DesignExtrudeDraftSenseUnread,
+        notes.extend(SldprtLossCode::DesignExtrudeDraftSenseUnread.notes_about(
             &self.draft_sense,
-            "draft angle as a native option because its taper sense is not established",
-        );
-        note(
-            SldprtLossCode::DesignExtrudeOffsetSenseUnread,
+            "the extrude retains its draft angle as a native option because its taper sense is not \
+             established",
+        ));
+        notes.extend(SldprtLossCode::DesignExtrudeOffsetSenseUnread.notes_about(
             &self.offset_sense,
-            "face offset as a native option because its sense is not established",
+            "the extrude retains its face offset as a native option because its sense is not \
+             established",
+        ));
+        notes.extend(SldprtLossCode::DesignExtrudeSecondDepthAssumed.notes_about(
+            &self.second_depth,
+            "the extrude stores a blind second direction and no dimension of it, and is read as \
+             starting on its start plane",
+        ));
+        notes.extend(
+            SldprtLossCode::DesignExtrudeReversalTravelDiffers.notes_about(
+                &self.travel_flag_differs,
+                "the extrude stores a first-direction travel that states the side opposite to its \
+             reversal flag; the travel outranks the flag and the solid outranks the travel",
+            ),
         );
-        if !self.second_depth.is_empty() {
-            notes.push(
-                SldprtLossCode::DesignExtrudeSecondDepthAssumed.note(format!(
-                "{} extrudes store a blind second direction and no dimension of it, and are read \
-                 as starting on their start plane: {}",
-                self.second_depth.len(),
-                NamedCount::of(&self.second_depth)
-            )),
-            );
-        }
-        if !self.travel_flag_differs.is_empty() {
-            notes.push(
-                SldprtLossCode::DesignExtrudeReversalTravelDiffers.note(format!(
-                    "{} extrudes store a first-direction travel that states the side opposite to \
-                 their reversal flag; the travel outranks the flag and the solid outranks the \
-                 travel: {}",
-                    self.travel_flag_differs.len(),
-                    NamedCount::of(&self.travel_flag_differs),
-                )),
-            );
-        }
-        if !self.termination_unread.is_empty() {
-            notes.push(SldprtLossCode::DesignExtrudeTerminationUnread.note(format!(
-                "{} extrudes have no resolved end condition or terminating operand: {}",
-                self.termination_unread.len(),
-                NamedCount::of(&self.termination_unread)
-            )));
-        }
-        if !self.assumed.is_empty() {
-            notes.push(SldprtLossCode::DesignExtrudeDepthAssumed.note(format!(
-                "{} extrudes bind their blind depth to their record's only dimension, which is \
-                 named neither Depth nor D1: {}",
-                self.assumed.len(),
-                NamedCount::of(self.assumed.iter().map(|(feature, parameter)| {
-                    format!("{} ({})", feature.as_str(), parameter.as_str())
-                })),
-            )));
-        }
-        notes.extend(self.contradicted.iter().map(|extrude| {
-            SldprtLossCode::FeatureExtrudeReversalContradicted.note(format!(
-                "Extrusion {extrude} travels along the profile normal, as its solid shows, \
-                 against the reversal its record states, by its flag or its stored travel."
-            ))
+        notes.extend(SldprtLossCode::DesignExtrudeTerminationUnread.notes_about(
+            &self.termination_unread,
+            "the extrude has no resolved end condition or terminating operand",
+        ));
+        notes.extend(self.assumed.iter().map(|(feature, parameter)| {
+            SldprtLossCode::DesignExtrudeDepthAssumed.note_about(
+                feature,
+                format_args!(
+                    "the extrude binds its blind depth to {parameter}, the only dimension of its \
+                     record, which is named neither Depth nor D1"
+                ),
+            )
         }));
-        notes.extend(self.overruled.iter().map(|extrude| {
-            SldprtLossCode::FeatureExtrudeReversalContradicted.note(format!(
-                "Extrusion {extrude} travels against the profile normal, as its solid shows, \
-                 though its record states no reversal, by its flag or its stored travel."
-            ))
-        }));
+        notes.extend(
+            SldprtLossCode::FeatureExtrudeReversalContradicted.notes_about(
+                &self.contradicted,
+                "the extrusion travels along the profile normal, as its solid shows, against the \
+             reversal its record states, by its flag or its stored travel",
+            ),
+        );
+        notes.extend(
+            SldprtLossCode::FeatureExtrudeReversalContradicted.notes_about(
+                &self.overruled,
+                "the extrusion travels against the profile normal, as its solid shows, though its \
+             record states no reversal, by its flag or its stored travel",
+            ),
+        );
         notes.extend(self.entered.iter().map(|(cut, shown, witness)| {
-            SldprtLossCode::FeatureExtrudeReversalContradicted.note(format!(
-                "Cut {cut} travels as {shown} shows, against the side its {witness} states."
-            ))
+            SldprtLossCode::FeatureExtrudeReversalContradicted.note_about(
+                cut,
+                format_args!(
+                    "the cut travels as {shown} shows, against the side its {witness} states"
+                ),
+            )
         }));
-        if !self.direction_side.is_empty() {
-            notes.push(
-                SldprtLossCode::DesignExtrudeDirectionSideAssumed.note(format!(
-                    "{} extrudes along a named direction have no profile normal that gives their \
-                 side: {}. Assumed: they travel along the vector of the reference, or against it \
-                 where their reversal word is 1.",
-                    self.direction_side.len(),
-                    NamedCount::of(&self.direction_side),
-                )),
-            );
-        }
-        if !self.start_normal.is_empty() {
-            notes.push(SldprtLossCode::DesignExtrudeStartOffsetNormal.note(format!(
-                "{} extrudes along a named direction start at a plane whose offset is stored \
-                 along the profile normal: {}. Their origins state that length as the offset \
-                 along the direction.",
-                self.start_normal.len(),
-                NamedCount::of(&self.start_normal),
-            )));
-        }
-        if !self.reversal_assumed.is_empty() {
-            notes.push(SldprtLossCode::FeatureExtrudeReversalAssumed.note(format!(
-                "{} extrusion(s) travel against the profile normal on the reversal flag their \
-                 records state alone, as the solid neither holds nor contradicts that travel: \
-                 {}. Assumed: the flag gives the side of the first direction.",
-                self.reversal_assumed.len(),
-                NamedCount::of(self.reversal_assumed.iter().cloned()),
-            )));
-        }
-        if !self.operation_assumed.is_empty() {
-            notes.push(SldprtLossCode::DesignExtrudeOperationAssumed.note(format!(
-                "{} extrudes subtract on form code 1 or 5 of their moICE_c object, which \
-                 objects that add material can also store: {}",
-                self.operation_assumed.len(),
-                NamedCount::of(&self.operation_assumed),
-            )));
-        }
-        if !self.thin_cuts.is_empty() {
-            notes.push(SldprtLossCode::DesignThinCutOperationAssumed.note(format!(
-                "{} extrudes of the class of a thin cut write no operation, or that of a join: \
-                 {}. Assumed: they subtract, as their class says.",
-                self.thin_cuts.len(),
-                NamedCount::of(&self.thin_cuts),
-            )));
-        }
-        if !self.start_assumed.is_empty() {
-            notes.push(SldprtLossCode::DesignExtrudeStartAssumed.note(format!(
-                "{} extrudes start on their profile plane, which no start object of their \
-                 feature-input object states: {}",
-                self.start_assumed.len(),
-                NamedCount::of(&self.start_assumed),
-            )));
-        }
-        if !self.cut_assumed.is_empty() {
-            notes.push(SldprtLossCode::FeatureExtrudeCutAssumed.note(format!(
-                "{} moICE_c extrusion(s) write form code 11 in every lane and state their \
-                 Boolean operation by no type token or trailer: {}. Assumed: they subtract, \
-                 as most moICE_c form codes that state an operation do.",
-                self.cut_assumed.len(),
-                NamedCount::of(&self.cut_assumed),
-            )));
-        }
+        notes.extend(
+            SldprtLossCode::DesignExtrudeDirectionSideAssumed.notes_about(
+                &self.direction_side,
+                "the extrude along a named direction has no profile normal that gives its side. \
+             Assumed: it travels along the vector of the reference, or against it where its \
+             reversal word is 1",
+            ),
+        );
+        notes.extend(SldprtLossCode::DesignExtrudeStartOffsetNormal.notes_about(
+            &self.start_normal,
+            "the extrude along a named direction starts at a plane whose offset is stored along \
+             the profile normal. Its origin states that length as the offset along the direction",
+        ));
+        notes.extend(SldprtLossCode::FeatureExtrudeReversalAssumed.notes_about(
+            &self.reversal_assumed,
+            "the extrusion travels against the profile normal on the reversal flag that its record \
+             states alone, as the solid neither holds nor contradicts that travel. Assumed: the \
+             flag gives the side of the first direction",
+        ));
+        notes.extend(SldprtLossCode::DesignExtrudeOperationAssumed.notes_about(
+            &self.operation_assumed,
+            "the extrude subtracts on form code 1 or 5 of its moICE_c object, which objects that \
+             add material can also store",
+        ));
+        notes.extend(SldprtLossCode::DesignThinCutOperationAssumed.notes_about(
+            &self.thin_cuts,
+            "the extrude of the class of a thin cut writes no operation, or that of a join. \
+             Assumed: it subtracts, as its class says",
+        ));
+        notes.extend(SldprtLossCode::DesignExtrudeStartAssumed.notes_about(
+            &self.start_assumed,
+            "the extrude starts on its profile plane, which no start object of its feature-input \
+             object states",
+        ));
+        notes.extend(SldprtLossCode::FeatureExtrudeCutAssumed.notes_about(
+            &self.cut_assumed,
+            "the moICE_c extrusion writes form code 11 in every lane and states its Boolean \
+             operation by no type token or trailer. Assumed: it subtracts, as most moICE_c form \
+             codes that state an operation do",
+        ));
         let (empty, unchecked): (Vec<_>, Vec<_>) = self
             .profiles
             .unchecked
@@ -951,7 +912,7 @@ impl Reader<'_> {
                 self.unread("the side of a cut");
             } else if two_directions && stored.is_none() {
                 if record == Some(true) {
-                    let cut = label(self.feature.name.as_deref(), self.feature.id.as_str());
+                    let cut = self.feature.id.clone();
                     self.out.extrudes.reversal_assumed.push(cut);
                 } else if spec.is_some_and(|spec| spec.reversed == Some(true)) {
                     self.unread("the side of a reversed cut");
@@ -963,7 +924,7 @@ impl Reader<'_> {
             self.inferred("definition.operation.value.direction");
         }
         if record.is_some_and(|record| record != side) {
-            let cut = label(self.feature.name.as_deref(), self.feature.id.as_str());
+            let cut = self.feature.id.clone();
             self.out.extrudes.entered.push((cut, evidence, witness));
         }
         Some(side)
@@ -989,7 +950,7 @@ impl Reader<'_> {
                 self.unread("the direction of an extrude that its solid contradicts");
                 return None;
             }
-            let extrude = label(self.feature.name.as_deref(), self.feature.id.as_str());
+            let extrude = self.feature.id.clone();
             if stated {
                 self.out.extrudes.overruled.push(extrude);
             } else {
@@ -1004,10 +965,10 @@ impl Reader<'_> {
             self.inferred("definition.operation.value.direction");
         }
         if reversed && !stored && verdict.is_none() {
-            let extrude = label(self.feature.name.as_deref(), self.feature.id.as_str());
+            let extrude = self.feature.id.clone();
             self.out.extrudes.reversal_assumed.push(extrude);
         } else if reversed && contradicted {
-            let extrude = label(self.feature.name.as_deref(), self.feature.id.as_str());
+            let extrude = self.feature.id.clone();
             self.out.extrudes.contradicted.push(extrude);
         }
         Some(ExtrudeDirection::ProfileNormal {
@@ -1409,9 +1370,17 @@ impl Reader<'_> {
         if let Some(WalkedFace {
             list,
             foreign: Some(foreign),
+            plane,
         }) = walked
         {
-            if let Some(picks) = named(std::iter::once(self.foreign(list, foreign))) {
+            let picked = self.foreign(list, foreign).map(|picked| Picked {
+                witness: plane.as_deref().map(|plane| Witness {
+                    surface: Some(InlineSurface::Plane(*plane)),
+                    ..Witness::default()
+                }),
+                ..picked
+            });
+            if let Some(picks) = named(std::iter::once(picked)) {
                 return self.selection(picks);
             }
         }
@@ -1474,10 +1443,7 @@ fn face_offset(side: usize) -> CodecName {
 }
 
 fn curve(entity: &SketchEntity<Planar>) -> Option<Curve> {
-    let curve = match &entity.definition {
-        EntityDefinition::Free(curve) => curve,
-        EntityDefinition::Defined { solved, .. } => solved.as_ref()?,
-    };
+    let curve = entity.definition.solved_curve()?;
     Some(match curve {
         PlanarCurve::Point(point) => Curve::Point(point.get()),
         PlanarCurve::Line { start, end } => Curve::Line(start.get(), end.get()),
