@@ -23,9 +23,13 @@ fn cloud(fields: &[(&str, Value)]) -> DecodeResult {
     }
     let mut document = box_document("solidcraft/57");
     document["point_clouds"] = json!([record]);
+    decode(&document)
+}
+
+fn decode(document: &Value) -> DecodeResult {
     SolidcraftCodec
         .decode(
-            &mut Cursor::new(serde_json::to_vec(&document).unwrap()),
+            &mut Cursor::new(serde_json::to_vec(document).unwrap()),
             &DecodeOptions::default(),
         )
         .unwrap()
@@ -91,4 +95,15 @@ fn a_cloud_is_placed_only_by_an_affine_matrix() {
         assert!(result.ir().model.point_clouds.is_empty(), "{transform}");
         assert!(is_reported(&result), "{transform}");
     }
+}
+
+#[test]
+fn a_file_with_only_a_point_cloud_states_transferred_geometry() {
+    let mut document = box_document("solidcraft/57");
+    document["features"] = json!([]);
+    document["point_clouds"] = json!([{"id": 1, "name": "Scan", "points": POINT}]);
+    let result = decode(&document);
+    assert!(result.ir().geometry.faces.is_empty());
+    assert_eq!(result.ir().model.point_clouds.len(), 1);
+    assert!(result.report().geometry_transferred());
 }
