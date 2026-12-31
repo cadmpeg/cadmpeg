@@ -748,9 +748,9 @@ fn a_replay_charges_no_loss_for_what_its_source_states() {
     use crate::test_support::design as fixture;
     use crate::topology::Unstated;
 
-    struct Replay;
+    struct Reuse(fn() -> WritePath);
 
-    impl EncoderBackend for Replay {
+    impl EncoderBackend for Reuse {
         const FORMAT: FormatId = CatalogEncoder::FORMAT;
         const NAME: &'static str = CatalogEncoder::NAME;
         const DEMAND: DecodeDemand = CatalogEncoder::DEMAND;
@@ -767,7 +767,7 @@ fn a_replay_charges_no_loss_for_what_its_source_states() {
             _: ResolvedWrite<'_>,
         ) -> Result<ExportBody, CodecError> {
             let mut body = synthesized_body(input.ir);
-            body.write_path = WritePath::VerbatimReplay;
+            body.write_path = (self.0)();
             Ok(body)
         }
     }
@@ -775,7 +775,7 @@ fn a_replay_charges_no_loss_for_what_its_source_states() {
     let mut ir = fixture::document();
     ir.model.product_definitions[0].active = Some(false);
     ir.model.product_definitions[0].unstated = Some(Unstated::Members);
-    ir.design.features[0].unstated = Some(Unstated::Members);
+    ir.design.features[1].unstated = Some(Unstated::Members);
     ir.design.features[0].driven_by = Some(Driver::Feature(fixture::id("feature", "fillet")));
     ir.design.scopes[0].current[0].status = EvaluationStatus::Stale;
     ir.omitted_mut()
@@ -794,7 +794,12 @@ fn a_replay_charges_no_loss_for_what_its_source_states() {
             .unwrap()
             .report(),
     );
-    let replayed = codes(Replay.plan(EncodeInput::new(&ir, None)).unwrap().report());
+    let replayed = codes(
+        Reuse(|| WritePath::VerbatimReplay)
+            .plan(EncodeInput::new(&ir, None))
+            .unwrap()
+            .report(),
+    );
     let lost = [
         "export:evaluation.missing",
         "export:evaluation.stale",
@@ -808,6 +813,16 @@ fn a_replay_charges_no_loss_for_what_its_source_states() {
         );
         assert!(!replayed.contains(code), "{code} in {replayed:?}");
     }
+
+    let patched = Reuse(|| WritePath::Patched {
+        consumption: PatchConsumption::Replayed,
+    })
+    .plan(EncodeInput::new(&ir, None))
+    .unwrap();
+    assert!(patched.report().losses.iter().any(|loss| {
+        code_name(&loss.code) == "export:value.unwritable"
+            && loss.message.contains(ir.design.features[1].id.as_str())
+    }));
 }
 
 #[test]
