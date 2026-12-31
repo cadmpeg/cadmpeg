@@ -2,6 +2,7 @@
 //! Shared Fusion `MetaStream` segment framing.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use std::collections::HashSet;
 
 use cadmpeg_core::collections::insert_consistent;
@@ -582,9 +583,7 @@ fn take_version_context(bytes: &[u8], at: &mut usize) -> Result<(), ParseFailure
         count_at,
     )?;
     for _ in 0..count {
-        let token_end = require(at.checked_add(8), "version-context token", *at)?;
-        require(bytes.get(*at..token_end), "version-context token", *at)?;
-        *at = token_end;
+        require(take_at(bytes, at, 8), "version-context token", *at)?;
         take_version_asset(bytes, at)?;
 
         let legacy_full_at = *at;
@@ -789,9 +788,12 @@ fn parse_inner(bytes: &[u8]) -> Result<(MetaStream, [usize; 2]), ParseFailure> {
     )?;
 
     if at < bytes.len() {
-        let end = require(at.checked_add(8), "next-entity counter", at)?;
-        require(bytes.get(at..end), "next-entity counter", at)?;
-        at = end;
+        let counter_at = at;
+        require(
+            take_at(bytes, &mut at, 8),
+            "next-entity counter",
+            counter_at,
+        )?;
     }
     if at < bytes.len() {
         take_version_context(bytes, &mut at)?;

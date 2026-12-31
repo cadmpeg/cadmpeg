@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use std::collections::HashMap;
 
 use cadmpeg_core::text::NamedCount;
@@ -305,11 +306,9 @@ fn parse_constructed_plane_display_name(framed_bytes: &[u8], entity_id: u64) -> 
         _ => return None,
     }
     let scope_ref = take_scope_reference(framed_bytes, &mut cursor)?;
-    let marker_end = cursor.checked_add(2)?;
-    if framed_bytes.get(cursor..marker_end) != Some(&[0x00, 0x01]) {
+    if take_at(framed_bytes, &mut cursor, 2)? != [0x00, 0x01] {
         return None;
     }
-    cursor = marker_end;
     let (raw_name, _) = cadmpeg_f3d_native::bytes::lp_utf16_bounded(framed_bytes, cursor, 0..=256)?;
     let display_name = (!raw_name.trim().is_empty() && !raw_name.chars().any(char::is_control))
         .then_some(raw_name);

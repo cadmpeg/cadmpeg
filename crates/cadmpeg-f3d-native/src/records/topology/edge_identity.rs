@@ -732,17 +732,17 @@ impl EdgeResolvedAxisWire {
 fn deserialize_edge_resolved_axis<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<DesignAxis>, D::Error> {
-    let wire = EdgeResolvedAxisWire::deserialize(deserializer)?;
-    match (wire.resolved_axis_origin, wire.resolved_axis_direction) {
-        (None, None) => Ok(None),
-        (Some(origin), Some(direction)) => Ok(Some(
-            DesignAxis::from_parts(origin, direction)
-                .ok_or_else(|| serde::de::Error::custom("resolved axis direction is zero"))?,
-        )),
-        _ => Err(serde::de::Error::custom(
-            "resolved_axis_origin and resolved_axis_direction must occur together",
-        )),
-    }
+    cadmpeg_core::absent_key::deserialize_admitted(
+        deserializer,
+        |wire: EdgeResolvedAxisWire| match (wire.resolved_axis_origin, wire.resolved_axis_direction)
+        {
+            (None, None) => Ok(None),
+            (Some(origin), Some(direction)) => DesignAxis::from_parts(origin, direction)
+                .map(Some)
+                .ok_or("resolved axis direction is zero"),
+            _ => Err("resolved_axis_origin and resolved_axis_direction must occur together"),
+        },
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -9,6 +9,7 @@ use crate::design::decode::scopes::shared_frames::marked_record_reference;
 use crate::design::decode::scopes::shared_frames::zero_run_end;
 use crate::design::decode::scopes::shared_frames::MARKED_REFERENCE_LEN;
 use crate::metastream::next_indexed_record_offset;
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
@@ -374,8 +375,7 @@ fn parse_decal_placement_record(
     let u_axis = axis(cursor)?;
     let v_axis = axis(cursor.checked_add(12)?)?;
     cursor = cursor.checked_add(24)?;
-    let flag_bytes: [u8; 3] = bytes.get(cursor..cursor.checked_add(3)?)?.try_into().ok()?;
-    cursor = cursor.checked_add(3)?;
+    let flag_bytes: [u8; 3] = take_at(bytes, &mut cursor, 3)?.try_into().ok()?;
     decal_reference(bytes, cursor, typed, TYPED_PLACEMENT_SECOND_TYPE)?;
     cursor = cursor.checked_add(reference_len)?;
     if !View::f64_le_at(bytes, cursor)?.is_finite()

@@ -43,12 +43,13 @@ use cadmpeg_ir::design::ids::{ContainerId, EvaluationId};
 use cadmpeg_ir::design::names::NameEntry;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::{BodyId, Identity, ProductDefinitionId};
+use cadmpeg_ir::ids::{BodyId, FaceId, Identity, ProductDefinitionId};
 use cadmpeg_ir::queries::ExtentIndex;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::EntitySchema;
 
 use super::names::Names;
+use crate::brep::attrib::NativeIdentity;
 
 pub(super) mod between;
 pub(super) mod booleans;
@@ -68,6 +69,7 @@ pub(super) struct Scope<'a> {
     pub(super) stored: &'a [Configuration],
     pub(super) current: &'a [BodyId],
     pub(super) given_up: &'a BTreeSet<String>,
+    pub(super) held_wrapped: &'a [NativeIdentity<FaceId>],
 }
 
 #[derive(Default)]
@@ -117,7 +119,9 @@ pub(super) fn configuration_states(
                 };
                 let base = BaseChain::new(StateBase::Empty, 0, &ctx.policy().limits)
                     .link(evaluation_id(&configuration.id))?;
-                let table = names.entries(&topology, bodies, |feature| depended.contains(feature));
+                let table = names.held_entries(scope.held_wrapped, &topology, bodies, |feature| {
+                    depended.contains(feature)
+                });
                 let added = topology_len(&topology)
                     .and_then(|n| n.checked_add(table.len()))
                     .ok_or_else(|| CodecError::malformed("state record count overflow"))?;

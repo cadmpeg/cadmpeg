@@ -6,6 +6,7 @@
 use super::{IndexRow, LinkedRow, TargetRow};
 use crate::om::compact::LocatedCompactIndex;
 use crate::om::{color::PaletteIndex, discriminators};
+use cadmpeg_core::bytes::take_at;
 
 fn framed_rows<T, const N: usize>(
     bytes: &[u8],
@@ -72,11 +73,9 @@ pub(crate) fn linked_rows(bytes: &[u8]) -> Vec<LinkedRow> {
         let mut at = target_token
             .offset
             .checked_add(target_token.atom.raw().len())?;
-        let mid_end = at.checked_add(MIDDLE.len())?;
-        if bytes.get(at..mid_end) != Some(&MIDDLE) {
+        if take_at(bytes, &mut at, MIDDLE.len())? != MIDDLE {
             return None;
         }
-        at = mid_end;
         let index_tokens = LocatedCompactIndex::read_array(bytes, &mut at)?;
         if bytes.get(at..at.checked_add(2_usize)?) != Some(&[0x00, 0x47]) {
             return None;
@@ -118,11 +117,9 @@ pub(crate) fn target_rows(bytes: &[u8]) -> Vec<TargetRow> {
         let mut at = target_token
             .offset
             .checked_add(target_token.atom.raw().len())?;
-        let mid_end = at.checked_add(MIDDLE.len())?;
-        if bytes.get(at..mid_end) != Some(&MIDDLE) {
+        if take_at(bytes, &mut at, MIDDLE.len())? != MIDDLE {
             return None;
         }
-        at = mid_end;
         let index_tokens = LocatedCompactIndex::read_array(bytes, &mut at)?;
         if bytes.get(at..at.checked_add(3_usize)?) != Some(&[0x00, 0x47, 0x03]) {
             return None;

@@ -58,7 +58,10 @@ fn rgb_replays_stay_inside_the_three_channel_field() {
         (b"\x0f\xe5".as_slice(), Some([Some(1.0); 3])),
         (b"\x0f\xe4\x0f", Some([Some(1.0); 3])),
         (b"\x0d\xe5", Some([None; 3])),
-        (b"\x18\xe5", Some([None; 3])),
+        (b"\x18\xe5", Some([Some(0.0); 3])),
+        (b"\x0f\x18\xe4", Some([Some(1.0), Some(0.0), Some(0.0)])),
+        (b"\x18\xe4\x0f", Some([Some(0.0), Some(0.0), Some(1.0)])),
+        (b"\x18\x0d\x0f", Some([Some(0.0), None, Some(1.0)])),
         (b"\xe5", None),
         (b"\x0f\x0f\xe5", None),
         (b"\x0f\xe0\x02ambient\0", None),
@@ -73,7 +76,9 @@ fn compact_constants_are_field_qualified() {
         (b"\x0f".as_slice(), "diffuse", Some(Some(1.0))),
         (b"\x18", "transmission", Some(Some(0.0))),
         (b"\x0f", "ambient", Some(None)),
-        (b"\x18", "rgb", Some(None)),
+        (b"\x18", "rgb", Some(Some(0.0))),
+        (b"\x18", "highlight", Some(None)),
+        (b"\x18", "ambient", Some(None)),
         (b"\x0d", "rgb", Some(None)),
         (b"\xed", "rgb", None),
     ] {
@@ -151,6 +156,28 @@ fn names_require_one_complete_equal_color() {
             has(&losses, CreoLossCode::AppearanceNameUnresolved),
             !matched
         );
+    }
+}
+
+#[test]
+fn compact_zero_channels_give_an_opaque_base_color() {
+    for (rgb, expected) in [
+        (b"\x0f\x18\xe4".as_slice(), Color::new(1.0, 0.0, 0.0, 1.0)),
+        (b"\x18\xe4\x0f", Color::new(0.0, 0.0, 1.0, 1.0)),
+        (b"\x18\xe5", Color::new(0.0, 0.0, 0.0, 1.0)),
+    ] {
+        let mut bytes = neutral(&[[0.25; 3]], &[(None, [0, 0xf6])]);
+        let needle = b"color_rgb\0\xf8\x03".as_slice();
+        let start = cadmpeg_core::bytes::find(&bytes, needle)
+            .unwrap()
+            .checked_add(needle.len())
+            .unwrap();
+        let next = b"\xe0\x02ambient\0".as_slice();
+        let end = cadmpeg_core::bytes::find(&bytes, next).unwrap();
+        bytes.splice(start..end, rgb.iter().copied());
+        let (ir, losses) = model(bytes, None, CadIr::empty());
+        assert_eq!(ir.model.appearances.first().unwrap().base_color, expected);
+        assert!(!has(&losses, CreoLossCode::AppearanceComponentUnresolved));
     }
 }
 

@@ -670,11 +670,11 @@ fn place_kind(place: ExpressionPlace<'_>) -> Option<ValueKind> {
 
 pub(super) fn check_process_parameters(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
     let process = &index.ir.process;
-    let kinds: BTreeMap<&str, Option<&ValueKind>> = process
-        .parameters
-        .iter()
-        .map(|parameter| (parameter.id.as_str(), parameter.kind.as_ref()))
-        .collect();
+    let kinds = cadmpeg_ir::queries::design::first_by(
+        &process.parameters,
+        |parameter| parameter.id.as_str(),
+        |_, parameter| parameter.kind.as_ref(),
+    );
     let type_of = |reference: &ParamRef| match reference {
         ParamRef::Process(target) => match kinds.get(target.as_str()) {
             Some(Some(kind)) => Type::of_kind(kind).ok_or_else(|| {

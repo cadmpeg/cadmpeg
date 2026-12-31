@@ -8,17 +8,16 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::transform::Transform;
 
+use crate::carchive::rules::frame::stored_frame;
 use crate::framed_string::string_at;
 use crate::stored::NATIVE_TO_IR;
 use crate::word::CLASS_TAG_BIT;
 use cadmpeg_core::mfc_string::MARKER as STRING_MARKER;
 
-use super::{instance_name, placement, Model, Walk};
+use super::{instance_name, placement, same_placement, Model, Walk};
 
 pub(super) const DISPLAY_SECTION: &str = "Contents/DisplayLists";
 const INSTANCE_CLASSES: [&[u8]; 2] = [b"uoTempSubAssemblySHDData_c", b"uoTempAssemblySHDData_c"];
-const EPS_SAME_TRANSLATION_MM: f64 = 1e-6;
-const EPS_SAME_ROTATION: f64 = 1e-9;
 
 type InstancePath = Vec<String>;
 
@@ -82,11 +81,7 @@ fn instance_record(
     let Some(path) = instance_path(&text) else {
         return Ok(None);
     };
-    let mut view = View::over_retained(payload);
-    Ok(view
-        .seek(end)
-        .and_then(|()| record_placement(&mut view))
-        .map(|pose| (path, pose)))
+    Ok(record_placement(payload, end).map(|pose| (path, pose)))
 }
 
 fn instance_path(text: &str) -> Option<InstancePath> {
@@ -98,35 +93,21 @@ fn instance_path(text: &str) -> Option<InstancePath> {
         .collect()
 }
 
-fn record_placement(view: &mut View<'_>) -> Option<Transform> {
-    let mut rows = [[0.0_f64; 4]; 3];
-    match view.u8()? {
-        0 => {
-            for (index, row) in rows.iter_mut().enumerate() {
-                *row.get_mut(index)? = 1.0;
-            }
-        }
-        1 => {
-            for column in 0..3 {
-                for row in &mut rows {
-                    *row.get_mut(column)? = view.f64_le()?;
-                }
-            }
-        }
-        _ => return None,
-    }
-    for row in &mut rows {
-        *row.get_mut(3)? = view.f64_le()? * NATIVE_TO_IR;
-    }
-    let scale = view.f64_le()?;
-    if scale.to_bits() != 1.0_f64.to_bits() {
-        return None;
-    }
+fn record_placement(bytes: &[u8], at: usize) -> Option<Transform> {
+    let frame = stored_frame(bytes, at)?;
+    let columns = frame
+        .rotation
+        .unwrap_or([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
+    let [first, second, third] = [0, 3, 6].map(|at| columns.get(at..).unwrap_or_default());
+    let rows = std::array::from_fn(|row| {
+        [
+            first[row],
+            second[row],
+            third[row],
+            frame.translation[row] * NATIVE_TO_IR,
+        ]
+    });
     Transform::affine(rows).filter(Transform::is_proper_rigid)
-}
-
-fn same_placement(left: Transform, right: Transform) -> bool {
-    left.agrees_with(right, EPS_SAME_TRANSLATION_MM, EPS_SAME_ROTATION)
 }
 
 #[derive(Debug, Default)]

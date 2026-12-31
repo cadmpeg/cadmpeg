@@ -30,7 +30,7 @@ use super::named::{
     extrude_operation, named_or_referenced_operation, reference_named_operation, revolve_operation,
 };
 use super::outputs::{
-    feature_reference_name, schema_operation_kind, section_definition_for_history_feature,
+    operation_reference_name, schema_operation_kind, section_definition_for_history_feature,
     sweep_output_kind, CommaList,
 };
 use super::round::{chamfer_constant_distance, round_constant_radius};
@@ -978,7 +978,7 @@ pub(in super::super) fn feature_is_sheet_extrusion_with(
     feature_id: u32,
 ) -> bool {
     schema_classes.get(feature_id) == Some(SchemaClass::Surface)
-        && feature_reference_name(scan, feature_id)
+        && operation_reference_name(scan, feature_id)
             .and_then(|name| std::str::from_utf8(name).ok())
             .is_some_and(|name| numbered_feature_name_has_family(name, "Extrude"))
 }

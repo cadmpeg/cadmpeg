@@ -6,6 +6,7 @@
 //! `expressions` objects (`UGS::EXP_expression` names and constant scalars).
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::bytes::find;
@@ -836,11 +837,10 @@ pub(crate) fn parse_chamfer_construction(
     if payload.get(13..15) == Some(&[0x01, 0x02]) {
         let edge_collector = PayloadIndexToken::read(payload.get(15..)?)?;
         let mut at = 15_usize.checked_add(edge_collector.raw().len())?;
-        if payload.get(at..at.checked_add(2)?) != Some(&[0x01, 0x02]) {
+        // `01 02 <chain_set_cls>`.
+        if !take_at(payload, &mut at, 3)?.starts_with(&[0x01, 0x02]) {
             return None;
         }
-        // Skip `01 02 <chain_set_cls>`.
-        at = at.checked_add(3)?;
         let slot0 = read_nullable_payload_ref(payload, &mut at)?;
         let slot1 = read_nullable_payload_ref(payload, &mut at)?;
         let slot2 = read_nullable_payload_ref(payload, &mut at)?;
