@@ -1403,18 +1403,7 @@ fn eval_homog_1d(
     if n == 0 || degree >= n || knots.len() < n.checked_add(degree)?.checked_add(1)? {
         return None;
     }
-    let last_span = n.checked_sub(1)?;
-    let span = if param >= knots[n] {
-        last_span
-    } else if param <= knots[degree] {
-        degree
-    } else {
-        let mut idx = degree;
-        while idx < last_span && param >= knots[idx.checked_add(1)?] {
-            idx = idx.checked_add(1)?;
-        }
-        idx
-    };
+    let span = bspline_span_at(knots, degree, n, param)?;
     let order = degree.checked_add(1)?;
     let mut work = Vec::with_capacity(order);
     for c in 0..order {

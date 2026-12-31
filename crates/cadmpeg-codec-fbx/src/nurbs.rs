@@ -412,16 +412,7 @@ pub(crate) fn eval_clamped_bspline_homogeneous(
     let t0 = knots[degree];
     let t1 = knots[count];
     let clamped_u = param.clamp(t0, t1);
-    let last_span = count.checked_sub(1)?;
-    let mut span = last_span;
-    if clamped_u < t1 {
-        for s in degree..count {
-            if clamped_u >= knots[s] && clamped_u < knots[s.checked_add(1)?] {
-                span = s;
-                break;
-            }
-        }
-    }
+    let span = bspline_span_at(knots, degree, count, clamped_u)?;
     let start = span.checked_sub(degree)?;
     let mut work: Vec<[f64; 4]> = Vec::with_capacity(order);
     for j in 0..=degree {

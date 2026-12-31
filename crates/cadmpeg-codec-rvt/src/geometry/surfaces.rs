@@ -1546,17 +1546,7 @@ fn eval_de_boor_4(
     let t_min = knots[deg];
     let t_max = knots[count];
     let clamped = param.clamp(t_min, t_max);
-    let mut knot_idx = deg;
-    if clamped >= t_max {
-        knot_idx = count - 1;
-        while knot_idx > deg && knots[knot_idx] >= t_max {
-            knot_idx -= 1;
-        }
-    } else {
-        while knot_idx + 1 < count && knots[knot_idx + 1] <= clamped {
-            knot_idx += 1;
-        }
-    }
+    let knot_idx = cadmpeg_ir::eval::bspline_span_at(knots, deg, count, clamped)?;
     work.clear();
     work.extend_from_slice(&pts_w[knot_idx - deg..=knot_idx]);
     cadmpeg_ir::eval::de_boor_blend(deg, knots, knot_idx - deg, clamped, work, None, 1.0e-18)?;

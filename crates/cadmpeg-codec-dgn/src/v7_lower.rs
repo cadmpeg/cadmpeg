@@ -1378,18 +1378,7 @@ fn eval_bspline_point(
     {
         return None;
     }
-    let last_span_max = pole_count.checked_sub(1)?;
-    let span = if param >= knots[pole_count] {
-        last_span_max
-    } else if param <= knots[degree] {
-        degree
-    } else {
-        let mut idx = degree;
-        while idx < last_span_max && param >= knots[idx.checked_add(1)?] {
-            idx = idx.checked_add(1)?;
-        }
-        idx
-    };
+    let span = bspline_span_at(knots, degree, pole_count, param)?;
 
     let order = degree.checked_add(1)?;
     let mut work = Vec::with_capacity(order);

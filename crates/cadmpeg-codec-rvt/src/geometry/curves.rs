@@ -841,17 +841,7 @@ fn eval_nurbs_1d(
     let t_min = knots[degree];
     let t_max = knots[count];
     let clamped = param.clamp(t_min, t_max);
-    let mut knot_idx = degree;
-    if clamped >= t_max {
-        knot_idx = count - 1;
-        while knot_idx > degree && knots[knot_idx] >= t_max {
-            knot_idx -= 1;
-        }
-    } else {
-        while knot_idx + 1 < count && knots[knot_idx + 1] <= clamped {
-            knot_idx += 1;
-        }
-    }
+    let knot_idx = cadmpeg_ir::eval::bspline_span_at(knots, degree, count, clamped)?;
     let mut work = Vec::with_capacity(degree + 1);
     for ctrl_j in 0..=degree {
         let idx = knot_idx - degree + ctrl_j;

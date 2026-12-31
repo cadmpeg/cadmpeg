@@ -85,8 +85,11 @@ pub(super) fn bspline_span<'ctx, 'arena: 'ctx>(
     bspline_span_with(knots, degree, count, t, None, || admission.work(1))
 }
 
+/// [`bspline_span_at`] that first tries the span `hint` and adds the steps of
+/// its binary search to `steps`.
 #[inline]
-pub(super) fn bspline_span_search(
+#[must_use]
+pub fn bspline_span_search(
     knots: &[f64],
     degree: usize,
     count: usize,

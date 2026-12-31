@@ -2,8 +2,8 @@
 //! A chart reduced to its `v`-isoline at one `u`, or to its `u`-isoline at
 //! one `v`, for inner integrals along the isoline.
 
-use cadmpeg_ir::eval::bspline_span_at;
 use cadmpeg_ir::eval::nurbs_weight_holds as weight_holds;
+use cadmpeg_ir::eval::{bspline_span_at, bspline_span_search};
 use cadmpeg_ir::eval::{differentiate_window_const, ClampedBezierUnit};
 use std::cell::{Cell, RefCell};
 
@@ -2337,43 +2337,9 @@ fn bspline_span_steps(
     t: f64,
     hint: Option<usize>,
 ) -> Option<(usize, usize)> {
-    let required = count.checked_add(degree)?.checked_add(1)?;
-    if count <= degree || knots.len() < required {
-        return None;
-    }
-    if t >= knots[count] {
-        let last = (degree..count)
-            .rev()
-            .find(|&s| knots[s] < knots[s + 1])
-            .unwrap_or(count - 1);
-        return Some((last, 0));
-    }
-    if t <= knots[degree] || count - degree == 1 {
-        let first = (degree..count)
-            .find(|&s| knots[s] < knots[s + 1])
-            .unwrap_or(degree);
-        return Some((first, 0));
-    }
-    if let Some(h) = hint {
-        if degree <= h && h < count && knots[h] <= t && t < knots[h + 1] {
-            return Some((h, 0));
-        }
-    }
-    let mut lo = degree;
-    let mut hi = count;
     let mut steps = 0_usize;
-    while lo < hi {
-        steps += 1;
-        let mid = usize::midpoint(lo, hi);
-        if t < knots[mid] {
-            hi = mid;
-        } else if t >= knots[mid + 1] {
-            lo = mid + 1;
-        } else {
-            return Some((mid, steps));
-        }
-    }
-    Some((lo, steps))
+    let span = bspline_span_search(knots, degree, count, t, hint, Some(&mut steps))?;
+    Some((span, steps))
 }
 
 #[inline]

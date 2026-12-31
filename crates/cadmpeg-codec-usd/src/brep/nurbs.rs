@@ -357,17 +357,10 @@ impl<'c, const N: usize> SpanPointCache<'c, N> {
         let t = t.clamp(self.low, self.high);
         let need_reload = !matches!(
             &self.active,
-            Some(a) if (t >= a.lo && t < a.hi) || (t >= self.high && a.span == last)
+            Some(a) if (t >= a.lo && t < a.hi) || (t >= self.high && a.hi >= self.high)
         );
         if need_reload {
-            let span = if t >= self.high {
-                last
-            } else {
-                knots
-                    .partition_point(|knot| *knot <= t)
-                    .checked_sub(1)?
-                    .clamp(degree, last)
-            };
+            let span = cadmpeg_ir::eval::bspline_span_at(knots, degree, points.len(), t)?;
             let first = span.checked_sub(degree)?;
             let poly = weights
                 .get(first..=span)
@@ -501,15 +494,7 @@ pub(crate) fn point_at<const N: usize>(
 ) -> Option<[f64; N]> {
     let (low, high) = (*knots.get(degree)?, *knots.get(points.len())?);
     let t = t.clamp(low, high);
-    let last = points.len().checked_sub(1)?;
-    let span = if t >= high {
-        last
-    } else {
-        knots
-            .partition_point(|knot| *knot <= t)
-            .checked_sub(1)?
-            .clamp(degree, last)
-    };
+    let span = cadmpeg_ir::eval::bspline_span_at(knots, degree, points.len(), t)?;
     let first = span.checked_sub(degree)?;
     if degree <= 3
         && weights
