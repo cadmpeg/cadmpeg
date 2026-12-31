@@ -379,7 +379,7 @@ pub(super) fn bind_face_selection(
                             .is_none_or(|index| operation.group_record_indices.contains(&index))
                 }
                 _ if split_target.is_some() => split_target.is_some_and(|target| {
-                    crate::design::scope_members::in_group(operand, target)
+                    crate::design::scope_members::in_group(*operand, target)
                         && operand.scope_reference_ordinal == target.scope_reference_ordinal
                         && operand
                             .group_member_ordinal()
@@ -1460,7 +1460,7 @@ pub(super) fn prepare_mirror_selection_planes(
             continue;
         }
         let mut matching_face_operands = face_operands.iter().filter(|operand| {
-            crate::design::scope_members::in_group(operand, group)
+            crate::design::scope_members::in_group(*operand, group)
                 && operand.group_member_ordinal() == Some(0)
                 && operand.record_index() == selection_record_index
         });

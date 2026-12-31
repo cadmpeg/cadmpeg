@@ -106,7 +106,7 @@ fn assert_profile_joins_reject(
     );
     assert!(
         crate::decode::with_service_context(|ctx| super::resolved_sketch_profiles(
-            ctx, carriers, sketch_id, 1
+            ctx, carriers, sketch_id
         ))
         .expect("resolve the sketch profiles")
         .is_none()

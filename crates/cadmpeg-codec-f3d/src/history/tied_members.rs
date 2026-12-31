@@ -24,7 +24,6 @@ use cadmpeg_f3d_native::history_records::face_points::VertexPositions;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::keyed_rows::unique_rows;
 use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistoricalTransition};
-use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::edge_identity::{
     DesignEdgeIdentityOperand, DesignEdgeOperand,

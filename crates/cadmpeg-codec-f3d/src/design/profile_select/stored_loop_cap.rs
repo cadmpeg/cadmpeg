@@ -61,7 +61,7 @@ pub(super) fn resolve(
     let mut selections = resolution
         .profile_curves
         .iter()
-        .filter(|selection| crate::design::scope_members::in_group(selection, group));
+        .filter(|selection| crate::design::scope_members::in_group(*selection, group));
     let Some(selection) = selections.next() else {
         return Ok(None);
     };
@@ -162,7 +162,7 @@ pub(super) fn resolve_stale(
     let mut selections = resolution
         .profile_curves
         .iter()
-        .filter(|selection| crate::design::scope_members::in_group(selection, group));
+        .filter(|selection| crate::design::scope_members::in_group(*selection, group));
     let Some(selection) = selections.next() else {
         return Ok(None);
     };

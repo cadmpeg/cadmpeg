@@ -826,7 +826,7 @@ fn reconciled(
                     .iter()
                     .enumerate()
                     .filter(|(_, operand)| {
-                        crate::design::scope_members::in_group(operand, group)
+                        crate::design::scope_members::in_group(*operand, group)
                             && operand.record_index() == member.value
                     })
                     .map(|(idx, _)| idx),
@@ -1119,7 +1119,7 @@ pub(super) fn sole_face_operand<'a>(
         return None;
     };
     sole(operands.iter_mut().filter(|operand| {
-        crate::design::scope_members::in_group(operand, group)
+        crate::design::scope_members::in_group(*operand, group)
             && operand.record_index() == member.value
     }))
 }

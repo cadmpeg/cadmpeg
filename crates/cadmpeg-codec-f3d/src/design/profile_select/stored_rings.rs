@@ -200,7 +200,7 @@ pub(super) fn member_selections<'a>(
     ordered_group_members(
         selections
             .iter()
-            .filter(|selection| crate::design::scope_members::in_group(selection, group)),
+            .filter(|selection| crate::design::scope_members::in_group(*selection, group)),
         group.members().iter().map(|member| member.value),
         |selection| (selection.group_member_ordinal, selection.record_index),
     )

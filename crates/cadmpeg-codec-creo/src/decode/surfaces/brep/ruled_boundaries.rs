@@ -39,8 +39,8 @@ impl RuledBoundary {
             let point = stated.origin().get();
             let scale = point.x.abs().max(point.y.abs()).max(point.z.abs()).max(1.0);
             return parallel::lines(
-                (other.origin().get(), *other.direction()),
-                (point, *stated.direction()),
+                (other.origin().get(), other.direction()),
+                (point, stated.direction()),
                 EPS_CARRIER_AGREEMENT,
             )
             .is_some_and(|(_, apart)| apart <= EPS_CARRIER_AGREEMENT * scale);

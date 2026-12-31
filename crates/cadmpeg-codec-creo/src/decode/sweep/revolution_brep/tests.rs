@@ -71,7 +71,8 @@ fn revolved_section(
             SectionGeometry::circle(
                 Point2::new(u, v),
                 cadmpeg_ir::scalar::Length::new(radius).expect("radius"),
-            ),
+            )
+            .expect("circle"),
         ));
         rings.push(vec![forward(&id)]);
     }

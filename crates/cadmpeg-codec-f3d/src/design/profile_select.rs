@@ -2946,7 +2946,7 @@ fn live_profile_members(
     live_group.try_set_members(live).ok()?;
     let profile_curves = profile_curves
         .iter()
-        .filter(|selection| crate::design::scope_members::in_group(selection, group))
+        .filter(|selection| crate::design::scope_members::in_group(*selection, group))
         .filter_map(|selection| {
             let ordinal = *ordinals.get(&selection.group_member_ordinal)?;
             let mut selection = selection.clone();
@@ -2984,7 +2984,7 @@ fn resolve_entity_selection_profile_indexed(
     for selection in resolution
         .profile_curves
         .iter()
-        .filter(|selection| crate::design::scope_members::in_group(selection, group))
+        .filter(|selection| crate::design::scope_members::in_group(*selection, group))
     {
         if selection.compact_references() {
             return None;
@@ -6030,7 +6030,7 @@ fn compact_profile_loop_selection_indexed(
     let mut selections = resolution
         .profile_curves
         .iter()
-        .filter(|selection| crate::design::scope_members::in_group(selection, group))
+        .filter(|selection| crate::design::scope_members::in_group(*selection, group))
         .peekable();
     if selections.peek().is_none()
         || selections
@@ -6078,7 +6078,7 @@ fn resolve_profile_curve_arrangement_regions_indexed(
     let selections = resolution
         .profile_curves
         .iter()
-        .filter(|selection| crate::design::scope_members::in_group(selection, group))
+        .filter(|selection| crate::design::scope_members::in_group(*selection, group))
         .collect::<Vec<_>>();
     let compact = selections
         .iter()
@@ -6425,7 +6425,7 @@ fn resolve_profile_curve_path_indexed(
     if resolution
         .profile_curves
         .iter()
-        .filter(|selection| crate::design::scope_members::in_group(selection, group))
+        .filter(|selection| crate::design::scope_members::in_group(*selection, group))
         .any(|selection| {
             selection.compact_references()
                 || selection
@@ -7340,7 +7340,7 @@ fn native_group_profile(
         .paths
         .profile_curves
         .iter()
-        .find(|selection| crate::design::scope_members::in_group(selection, group));
+        .find(|selection| crate::design::scope_members::in_group(*selection, group));
     let placement = native_stream(&group.id).and_then(|stream| match (profile, curve_selection) {
         (Some(profile), _) => DesignSketchPlacement::sole_of_sketch(
             resolution.paths.placements,

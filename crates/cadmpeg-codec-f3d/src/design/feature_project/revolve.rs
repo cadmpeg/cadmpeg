@@ -88,7 +88,7 @@ pub(super) fn revolve_face_axis_operand<'a>(
     face_operands: &'a [cadmpeg_f3d_native::records::topology::face::DesignFaceOperand],
 ) -> Option<&'a cadmpeg_f3d_native::records::topology::face::DesignFaceOperand> {
     let operand = unique_feature_match(face_operands.iter().filter(|operand| {
-        crate::design::scope_members::in_group(operand, axis_group)
+        crate::design::scope_members::in_group(*operand, axis_group)
             && operand.group_member_ordinal() == Some(0)
             && operand.record_index() == axis_member
     }))?;
