@@ -656,17 +656,17 @@ fn separate_profile_losses(
     if read > 1 {
         losses.push(F3dLossCode::FeatureExtrudeProfileGroupUnionAssumed.note(format!(
             "Feature {feature} is read to extrude the regions of {read} of its {listed} Sketch-profile operands together; the operands name several Sketches (DR-165)."
-        )));
+        )).with_entity(feature.as_str()));
     }
     if let Some(unread) = listed.checked_sub(read).filter(|&unread| unread > 0) {
         losses.push(F3dLossCode::FeatureExtrudeProfileGroupNative.note(format!(
             "Feature {feature} keeps {unread} of its {listed} Sketch-profile operands as native picks, because their regions are not read (DR-165)."
-        )).about(feature));
+        )).with_entity(feature.as_str()));
     }
     if others > 0 {
         losses.push(F3dLossCode::FeatureExtrudeProfileGroupNative.note(format!(
             "The profile of Feature {feature} states {others} further member(s) beside its {listed} Sketch-profile operands, each as a pick of its own; how the Extrude combines them with the Sketch regions is not resolved (DR-165)."
-        )).about(feature));
+        )).with_entity(feature.as_str()));
     }
     losses
 }

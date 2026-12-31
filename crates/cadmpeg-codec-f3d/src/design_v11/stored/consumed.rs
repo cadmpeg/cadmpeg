@@ -78,7 +78,7 @@ pub(crate) fn omitted_operands_loss<'o>(
             "feature {id}: the design operation does not state {}.",
             operands.join(", ")
         ))
-        .about(id)
+        .with_entity(id.as_str())
         .with_fields(operands)
 }
 
@@ -172,7 +172,7 @@ pub(in crate::design_v11) fn restate(
         if let Some(suffixes) = unnamed(&assumed) {
             losses.push(F3dLossCode::FeatureBaseFeatureStateBodyAssumed.note(format!(
                 "feature {id}: no body-map pair names {suffixes}; the state after the feature adds as many other bodies, which are read as its results (DR-4190)"
-            )));
+            )).with_entity(id.as_str()));
         }
         restated.base.insert(id, remaining);
     }

@@ -610,37 +610,40 @@ fn walk_feature_in_scope(
     for (code, role, reason) in std::mem::take(&mut walker.unresolved) {
         let note = code
             .note(format!("feature {}: {reason}.", feature.id))
-            .about(&feature.id)
+            .with_entity(feature.id.as_str())
             .with_fields([role]);
         losses.push(note);
     }
     for (code, reason) in std::mem::take(&mut walker.loft_losses) {
-        losses.push(code.note(format!("feature {}: {reason}.", feature.id)));
+        losses.push(
+            code.note(format!("feature {}: {reason}.", feature.id))
+                .with_entity(feature.id.as_str()),
+        );
     }
     if walker.assumed_datum_face.get() {
         losses.push(F3dLossCode::FeatureDatumReferencedFaceAssumed.note(format!(
             "feature {}: its simple datum face recipe is assumed to select the one explicitly referenced face candidate that is unique in every stored input state",
             feature.id
-        )));
+        )).with_entity(feature.id.as_str()));
     }
     if walker.assumed_datum.get() {
         losses.push(F3dLossCode::FeatureDatumRecipeAssumed.note(format!(
             "feature {}: its datum element reference is assumed to select the one entity that its decoded topology recipe names in every stored input state",
             feature.id
-        )));
+        )).with_entity(feature.id.as_str()));
     }
     walker.note_datum_inputs(losses);
     if walker.unstored > 0 {
         losses.push(F3dLossCode::FeaturePickStateUnstored.note(format!(
             "feature {}: {} picks resolve to entities of a state that the document does not store at the anchor of their selection; the picks keep their native references and state no resolved entities",
             feature.id, walker.unstored
-        )).about(&feature.id));
+        )).with_entity(feature.id.as_str()));
     }
     if walker.assumed_tail.get() {
         losses.push(F3dLossCode::FeatureBodyTailSlotAssumed.note(format!(
             "feature {}: a body browser node of its whole-body reference tail is assumed to name the one body that the transition into the state of its creating scope inserts; when the consuming state is unavailable or belongs to a new component, the pick is assumed to read that body after its creating scope",
             feature.id
-        )));
+        )).with_entity(feature.id.as_str()));
     }
     for (code, assumed, owner) in [
         (
@@ -665,25 +668,25 @@ fn walk_feature_in_scope(
         losses.push(code.note(format!(
             "feature {}: the input state omits the slots {slots} of its operands; they are assumed to belong to {owner} that the input state omits too, and the picks name the entities of the other slots",
             feature.id
-        )));
+        )).with_entity(feature.id.as_str()));
     }
     if walker.assumed_identity.get() {
         losses.push(F3dLossCode::FeatureBodyDesignLinkAssumed.note(format!(
             "feature {}: its stored Design link, body browser node or source body suffix is assumed to select the unique body of the body map of its Design stream as its input body; cached resolutions require membership in every stored input state, and an unstored input names the single body made by its preceding creator",
             feature.id
-        )));
+        )).with_entity(feature.id.as_str()));
     }
     if walker.assumed_body.get() {
         losses.push(F3dLossCode::FeatureBodyDesignLinkAssumed.note(format!(
             "feature {}: the design link and the face clauses of a body operand name two different bodies; the pick is assumed to select one of them, and no body browser node names that body",
             feature.id
-        )));
+        )).with_entity(feature.id.as_str()));
     }
     if walker.assumed_node.get() {
         losses.push(F3dLossCode::FeatureBodyDesignLinkAssumed.note(format!(
             "feature {}: the recipe of a Combine tool of another component names no body of that component; the tool is assumed to be the current body that its body browser node names (DR-5449)",
             feature.id
-        )));
+        )).with_entity(feature.id.as_str()));
     }
     let unbound = unbound_tail_nodes(
         &feature.definition.operation,
@@ -1274,7 +1277,7 @@ pub(super) fn native_operand_loss(feature: &FeatureId, fields: &BTreeSet<String>
         .note(format!(
             "feature {feature}: the design operation states all or part of {joined} in the terms of the source alone."
         ))
-        .about(feature)
+        .with_entity(feature.as_str())
         .with_fields(fields)
 }
 
@@ -2562,7 +2565,10 @@ fn charge_loft_sections_without_states<'a>(
                 );
                 if native && matches!(profile.at, Anchor::Input) {
                     let (code, reason) = unstored_loft_section(&format!("{list}.{index}.{field}"));
-                    losses.push(code.note(format!("feature {}: {reason}.", feature.id)));
+                    losses.push(
+                        code.note(format!("feature {}: {reason}.", feature.id))
+                            .with_entity(feature.id.as_str()),
+                    );
                 }
             }
         }
@@ -3720,7 +3726,7 @@ impl FeatureWalker<'_, '_> {
             ),
         ] {
             if read.get() {
-                losses.push(code.note(format!("feature {}: {reading}", self.feature)));
+                losses.push(code.note(format!("feature {}: {reading}", self.feature)).with_entity(self.feature.as_str()));
             }
         }
     }

@@ -709,17 +709,17 @@ fn own_ring_losses(
     ) {
         losses.push(crate::loss::F3dLossCode::FeatureProfileLengthenedLineAssumed.note(
             format!("Feature {feature_id} takes its profile from its stored rings, of which a line has more pieces now than the rings count; each further piece is taken as a later extension of the line past a corner of its ring (DR-4294).{contradiction}")
-        ));
+        ).with_entity(feature_id.as_str()));
     }
     if coincident.lines_against_flags() {
         losses.push(crate::loss::F3dLossCode::FeatureProfileLineDirectionAssumed.note(
             format!("Feature {feature_id} takes its profile from its stored rings; the traversal flags of some lines run against the loops that the rings close and are not used (DR-124).{contradiction}")
-        ));
+        ).with_entity(feature_id.as_str()));
     }
     if coincident.changed_curves() {
         losses.push(crate::loss::F3dLossCode::FeatureProfileChangedCurveAssumed.note(
             format!("Feature {feature_id} takes its profile from its stored rings, of which some curves have another number of pieces now than the rings count; the profile is the only area that the rings close when each of these curves bounds it with pieces of today or not at all, and none of these curves divides it (DR-4294).{contradiction}")
-        ));
+        ).with_entity(feature_id.as_str()));
     }
     losses
 }
@@ -1245,7 +1245,7 @@ fn bind_one_extrude_profile_selection_indexed(
                         losses.push(
                                 crate::loss::F3dLossCode::FeatureProfileMemberReferenceLost.note(format!(
                                     "Feature {feature_id} profile member record {record_index}: its status record references a lost profile-reference record, and the member contributes a region only when the complete group resolves."
-)).about(&feature_id).with_fields([record_index.to_string()]),
+)).with_entity(feature_id.as_str()).with_fields([record_index.to_string()]),
                             );
                     }
                     let full_resolution = curve_resolution.paths;
@@ -1353,7 +1353,10 @@ fn bind_one_extrude_profile_selection_indexed(
                                     } else {
                                         "stored profile entries use their participating intervals on the certified cap boundary"
                                     };
-                                    losses.push(code.note(format!("{feature_id}: {reading}")));
+                                    losses.push(
+                                        code.note(format!("{feature_id}: {reading}"))
+                                            .with_entity(feature_id.as_str()),
+                                    );
                                 }
                                 break 'feature_edit;
                             }
@@ -1371,7 +1374,7 @@ fn bind_one_extrude_profile_selection_indexed(
                                 for code in selection_losses {
                                     losses.push(code.note(format!(
                                             "Feature {feature_id} uses the closed boundary of its surviving typed profile members, certified by its stored transition, with stale curve identities retained in the native selection."
-)));
+)).with_entity(feature_id.as_str()));
                                 }
                                 break 'feature_edit;
                             }
@@ -1567,7 +1570,7 @@ fn bind_one_extrude_profile_selection_indexed(
                             *inferred = true;
                             losses.push(crate::loss::F3dLossCode::FeatureSpatialProfileTransitionAssumed.note(format!(
                                 "Feature {feature_id} selects {selected} of a spatial Sketch that its stored selection names, or the one profile of the Sketch; its stored transition does not certify the profile (DR-780)."
-                            )));
+                            )).with_entity(feature_id.as_str()));
                         }
                     }
                     break 'feature_edit;
@@ -1731,7 +1734,7 @@ fn bind_one_extrude_profile_selection_indexed(
                                 *profile = ProfileRef::Planar(selected);
                                 *inferred = true;
                                 losses.extend(codes.into_iter().map(|code| {
-                                    code.note(format!("Feature {feature_id} uses the regions certified by its stored transition, because its region selection contains stale curve identities."))
+                                    code.note(format!("Feature {feature_id} uses the regions certified by its stored transition, because its region selection contains stale curve identities.")).with_entity(feature_id.as_str())
                                 }));
                                 break 'feature_edit;
                             }
@@ -1764,7 +1767,7 @@ fn bind_one_extrude_profile_selection_indexed(
                                 *profile = ProfileRef::Planar(selected);
                                 *inferred |= !codes.is_empty();
                                 losses.extend(codes.into_iter().map(|code| {
-                                    code.note(format!("{feature_id}: stored profile entries use their participating intervals on the certified cap boundary"))
+                                    code.note(format!("{feature_id}: stored profile entries use their participating intervals on the certified cap boundary")).with_entity(feature_id.as_str())
                                 }));
                                 break 'feature_edit;
                             }
@@ -1833,7 +1836,7 @@ fn bind_one_extrude_profile_selection_indexed(
                 let cap_loss = || {
                     crate::loss::F3dLossCode::FeatureProfileTransitionRegionAssumed.note(format!(
                         "Feature {feature_id} takes its profile from the regions that the caps of its stored transition show; its stored rings have members of kind 0 and state no region."
-                    ))
+                    )).with_entity(feature_id.as_str())
                 };
                 if unresolved_region_operand.is_some() {
                     if let Some(current) = absent_curves::current_profile(
@@ -1920,14 +1923,14 @@ fn bind_one_extrude_profile_selection_indexed(
                                 *inferred = true;
                                 transition_loss = Some(crate::loss::F3dLossCode::FeatureProfileTransitionRegionAssumed.note(format!(
                                     "Feature {feature_id} takes its profile from the regions that its stored transition shows; no stored ring contradicts them, and not every stored ring closes with its stored pieces.{lost}"
-                                )));
+                                )).with_entity(feature_id.as_str()));
                                 Some(ProfileRef::Planar(assumed))
                             }
                             Checked::Unread => {
                                 *inferred = true;
                                 transition_loss = Some(crate::loss::F3dLossCode::FeatureProfileTransitionRegionAssumed.note(format!(
                                     "Feature {feature_id} takes its profile from the regions that its stored transition shows; the reading of its stored rings reached a work cap, so they are not compared.{lost}"
-                                )));
+                                )).with_entity(feature_id.as_str()));
                                 Some(merged)
                             }
                             Checked::Stored(stored) => {
@@ -2271,10 +2274,10 @@ fn bind_one_extrude_profile_selection_indexed(
                         if !has_unstated {
                             losses.push(crate::loss::F3dLossCode::FeatureProfileArrangementRegionAssumed.note(
                                 format!("Feature {feature_id} interprets its unresolved profile as bounded faces of the non-construction curve arrangement.")
-                            ));
+                            ).with_entity(feature_id.as_str()));
                             losses.push(crate::loss::F3dLossCode::FeatureProfileAfterStateCapAssumed.note(
                                 format!("Feature {feature_id} selects the unique arrangement region set whose boundary equals its after-state travel cap.")
-                            ));
+                            ).with_entity(feature_id.as_str()));
                         }
                     }
                 }
@@ -2300,7 +2303,7 @@ fn bind_one_extrude_profile_selection_indexed(
                 has_unstated = unstated(profile);
                 losses.push(crate::loss::F3dLossCode::FeatureProfilePartsOutlineAssumed.note(
                     format!("Feature {feature_id} takes its profile from the stored outline of its picked parts; the stored rings of a part state no area in the Sketch, and each curve that the outline does not name lies between parts or along a cut into one (DR-4294).")
-                ));
+                ).with_entity(feature_id.as_str()));
             }
         }
 
@@ -2365,7 +2368,7 @@ fn bind_one_extrude_profile_selection_indexed(
                 };
                 losses.push(crate::loss::F3dLossCode::FeatureProfileTransitionRegionAssumed.note(
                     format!("Feature {feature_id} takes its profile from the regions over which its stored step changes material; {others}; {rings} (DR-4294).")
-                ));
+                ).with_entity(feature_id.as_str()));
             }
         }
 
@@ -2391,7 +2394,7 @@ fn bind_one_extrude_profile_selection_indexed(
                 *inferred = true;
                 losses.push(crate::loss::F3dLossCode::FeatureProfileAfterStateCapAssumed.note(
                     format!("Feature {feature_id} takes its profile from the start section of its new body: with the stored placement of the component that holds its Sketch, curves of the Sketch run along each edge of that section.{contradiction}")
-                ));
+                ).with_entity(feature_id.as_str()));
             }
         }
 
@@ -2412,10 +2415,10 @@ fn bind_one_extrude_profile_selection_indexed(
                 *inferred = true;
                 losses.push(crate::loss::F3dLossCode::FeatureProfileArrangementRegionAssumed.note(
                     format!("Feature {feature_id} interprets its unresolved profile as bounded faces of the non-construction curve arrangement.")
-                ));
+                ).with_entity(feature_id.as_str()));
                 losses.push(crate::loss::F3dLossCode::FeatureProfileAfterStateCapAssumed.note(
                     format!("Feature {feature_id} selects the arrangement regions whose boundary equals both end sections of its new body and holds each curve that its outer rings name and its Sketch holds.")
-                ));
+                ).with_entity(feature_id.as_str()));
             }
         }
 
@@ -2497,7 +2500,7 @@ fn bind_one_extrude_profile_selection_indexed(
                 *inferred = true;
                 losses.push(crate::loss::F3dLossCode::FeatureProfileChangedCurveAssumed.note(
                     format!("Feature {feature_id} selects a whole Sketch loop whose curves run past their crossings; the profile is the only area that every curve of the loop bounds, and the parts of the curves beyond the crossings are assumed to bound nothing (DR-4294).")
-                ));
+                ).with_entity(feature_id.as_str()));
             }
         }
         if let Some(whole) = divide_loop_regions(
@@ -2520,7 +2523,7 @@ fn bind_one_extrude_profile_selection_indexed(
                 losses.push(
                     crate::loss::F3dLossCode::FeatureProfileRegionDivisionAssumed.note(format!(
                         "Feature {feature_id} selects the atomic regions of a whole-loop region that holds sketch loops its hole list does not name; its stored rings do not state the whole loops with their pieces (DR-4294)."
-                    )),
+                    )).with_entity(feature_id.as_str()),
                 );
             }
         }
@@ -2603,7 +2606,7 @@ fn bind_one_extrude_profile_selection_indexed(
                     .note(format!(
                         "Feature {feature_id} keeps its profile as {reason}."
                     ))
-                    .about(&feature_id),
+                    .with_entity(feature_id.as_str()),
             );
         }
         if let Some(sketch) = undivided {
@@ -8065,7 +8068,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                         .note(format!(
                             "Feature {feature_id} keeps its profile as {reason}."
                         ))
-                        .about(&feature_id),
+                        .with_entity(feature_id.as_str()),
                 );
             }
             revolution.profile = Some(profile.clone());
@@ -8396,7 +8399,7 @@ impl SectionOwner {
             self.text
         ));
         match &self.feature {
-            Some(feature) => note.about(feature),
+            Some(feature) => note.with_entity(feature.as_str()),
             None => note,
         }
     }

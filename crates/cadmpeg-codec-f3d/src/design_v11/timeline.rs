@@ -578,7 +578,7 @@ fn unprojected_item(
             losses.push(
                 F3dLossCode::FeatureNativeValueOmitted
                     .note(format!("feature {id}: {reason}."))
-                    .about(&id),
+                    .with_entity(id.as_str()),
             );
         }
     }

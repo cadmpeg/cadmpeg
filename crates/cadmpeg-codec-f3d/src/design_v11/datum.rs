@@ -101,7 +101,7 @@ pub(super) fn joint_origin(
     if let Some(inputs) = assumed_coordinate_system_inputs(stored, scope) {
         losses.push(F3dLossCode::CoordinateSystemInputCountAssumed.note(format!(
             "feature {feature} reads the frame of a carrier with {inputs} inputs by the layout of the carriers with one and two inputs"
-        )));
+        )).with_entity(feature.as_str()));
     }
     let inputs = picks
         .into_iter()

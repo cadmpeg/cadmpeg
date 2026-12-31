@@ -3047,7 +3047,7 @@ fn placed(
             Some(F3dLossCode::HistoryStateInferred.note(format!(
                 "scope {definition}: the state after feature {} is taken to be state {state} of {}: {why}.",
                 entry.feature, histories[history].blob.stream
-            )))
+            )).with_entity(entry.feature.as_str()))
         })
         .collect()
 }

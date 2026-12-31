@@ -216,7 +216,7 @@ impl CapProfile {
             F3dLossCode::FeatureProfileEntryKindAssumed.note(format!(
                 "Feature {}: the selection of its profile stores curve entries of kind {kind}, which are read as entries of kind 2 (DR-124).",
                 self.feature
-            ))
+            )).with_entity(self.feature.as_str())
         });
         std::iter::once(self.loss()).chain(kind)
     }
@@ -245,10 +245,12 @@ impl CapProfile {
             .map_or_else(String::new, |guid| {
                 format!(", whose asset GUID {guid} is not the Design's asset GUID")
             });
-        F3dLossCode::FeatureExtrudeProfileCapAssumed.note(format!(
-            "Feature {}: the design does not hold the Sketch of its profile{asset}; {reading}.",
-            self.feature
-        ))
+        F3dLossCode::FeatureExtrudeProfileCapAssumed
+            .note(format!(
+                "Feature {}: the design does not hold the Sketch of its profile{asset}; {reading}.",
+                self.feature
+            ))
+            .with_entity(self.feature.as_str())
     }
 }
 
