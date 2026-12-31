@@ -39,7 +39,6 @@ const ROOT_MODEL: &str = "root";
 /// The folder that holds the documents of virtual components while the
 /// assembly is open. Each assembly has a folder of its own in it.
 const VIRTUAL_FOLDER: &str = "VC~~";
-const PART_EXTENSION: &str = ".sldprt";
 /// How often a definition of an external document holds the document path: in
 /// the document, in the source name, and in the identity, which writes a byte
 /// as up to three.
