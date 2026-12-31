@@ -436,8 +436,10 @@ fn native_load_restores_segment_source_order_and_validates_retained_views() {
             .iter()
             .map(|segment| segment.id.clone())
             .collect::<Vec<_>>(),
-        (0..12)
-            .map(|index| format!("catia:outer:finjpl#{index}"))
+        loaded
+            .finjpl_segments
+            .iter()
+            .map(|segment| crate::native::offset_id("outer:finjpl", segment.byte_offset))
             .collect::<Vec<_>>()
     );
     assert!(loaded
@@ -450,8 +452,13 @@ fn native_load_restores_segment_source_order_and_validates_retained_views() {
             .iter()
             .map(|reference| reference.id.clone())
             .collect::<Vec<_>>(),
-        (0..12)
-            .map(|index| format!("catia:outer:external-reference#{index}"))
+        loaded
+            .external_references
+            .iter()
+            .map(|reference| crate::native::offset_id(
+                "outer:external-reference",
+                reference.byte_offset
+            ))
             .collect::<Vec<_>>()
     );
 

@@ -20,7 +20,7 @@ fn catalog() -> CatiaCatalog {
         "class",
         "word",
     ]);
-    let parsed = crate::catalog::parse(&bytes).catalogs;
+    let parsed = crate::catalog::parse(&bytes, &[]).catalogs;
     CatiaCatalog::from_source(parsed.into_iter().next().expect("one catalog"))
 }
 

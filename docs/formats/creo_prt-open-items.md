@@ -1826,17 +1826,16 @@ transferring display metadata onto final bounded face uses.
 
 ### TP-16. Unresolved RGB constants and appearance projection
 
-**Question.** Which RGB-lane evidence fixes `0d` and `18`, and which owned
-row grammar binds the channels to an appearance and its model-item uses?
+**Question.** Which RGB-lane evidence fixes `0d`, and which owned row
+grammar binds the channels to an appearance and its model-item uses?
 
-**Known.** `creo_prt.md` §1.2 defines RGB `0f = 1` and bounded predecessor
-replay within three channels. The non-RGB transmission field stores
-`18 = 0`; that field does not define RGB `18`. Complete `NeuPrtSld` bytes
+**Known.** `creo_prt.md` §1.2 defines RGB `0f = 1`, `18 = 0`, and bounded
+predecessor replay within three channels. Complete `NeuPrtSld` bytes
 are retained with a typed `color_tab` parser and reference-based appearance
-bindings (§1.2, §8.6). The RGB constants remain unresolved in those rows.
+bindings (§1.2, §8.6). RGB `0d` remains unresolved in those rows.
 Explicit positive RGB values remain separate from unresolved compact constants.
 
-**Need.** Establish each unresolved constant with independently paired RGB
+**Need.** Establish the unresolved constant with independently paired RGB
 definitions or controlled RGB changes. Compare all three channels and their
 physical tokens without using a shading lane to supply an RGB constant.
 
