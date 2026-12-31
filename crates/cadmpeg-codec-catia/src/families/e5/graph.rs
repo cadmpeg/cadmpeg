@@ -2009,14 +2009,11 @@ pub(crate) fn face_record_ids(bytes: &[u8]) -> std::collections::BTreeSet<u32> {
 
 fn records(bytes: &[u8]) -> impl Iterator<Item = Record<'_>> + '_ {
     crate::container::all_e5_record_spans(bytes).filter_map(|span| {
-        let start = span.start;
-        let class_at = start.checked_add(3_usize)?;
-        let id_at = start.checked_add(9_usize)?;
-        let payload_at = start.checked_add(13_usize)?;
+        let head = crate::container::e5_head(bytes.get(span)?)?;
         Some(Record {
-            class: *bytes.get(class_at)?,
-            id: View::u32_le_at(bytes, id_at)?,
-            payload: bytes.get(payload_at..span.end)?,
+            class: head.class_word.to_le_bytes()[0],
+            id: head.record_id,
+            payload: head.payload,
         })
     })
 }

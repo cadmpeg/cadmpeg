@@ -20,7 +20,7 @@ use cadmpeg_ir::CadIr;
 use super::producers::Producer;
 use super::StaleRecords;
 use crate::classes;
-use crate::ids::neutral_history_id;
+use crate::ids::neutral_container_id;
 use crate::native::feature_tree::{
     part_root, CatiaFeatureContainer, CatiaFeatureMember, CatiaSegmentValue,
 };
@@ -144,7 +144,7 @@ fn state(
     let sources = sole_sources(&stated, &by_entity, main_entity, graph_offset);
     let mut results = BTreeMap::new();
     for (native, feature) in &produced {
-        if let Some(id) = container_id(&native.id) {
+        if let Ok(id) = neutral_container_id(&native.id) {
             results.entry(id).or_insert(feature);
         }
     }
@@ -209,7 +209,7 @@ fn makers(
     }
     let results = produced
         .iter()
-        .filter_map(|(native, result)| Some((container_id(&native.id)?, result)))
+        .filter_map(|(native, result)| Some((neutral_container_id(&native.id).ok()?, result)))
         .collect::<BTreeMap<_, _>>();
     let replaced = |feature: &FeatureId| {
         stated.holder(feature).is_some_and(|(container, members)| {
@@ -278,7 +278,7 @@ fn sole_sources(
         .values()
         .filter(|container| is_body(container, main_entity))
     {
-        let (Some(listed), Some(id)) = (body.members(), container_id(&body.id)) else {
+        let (Some(listed), Some(id)) = (body.members(), neutral_container_id(&body.id).ok()) else {
             continue;
         };
         let mut makers = listed.iter().filter(|member| {
@@ -438,7 +438,7 @@ fn result_member(
     graph_offset: u64,
 ) -> Option<FeatureId> {
     let listed = body.members()?;
-    let container_id = container_id(&body.id)?;
+    let container_id = neutral_container_id(&body.id).ok()?;
     let container = stated.containers.get(&container_id)?;
     let at = rollback_limit(container, listed, graph_offset).unwrap_or(listed.len());
     if let Some(entity) = result_out_feature(body, listed, at, by_entity) {
@@ -514,7 +514,7 @@ fn join_bagrep_body_owners(
         if !native.is_body_or_set() {
             continue;
         }
-        let Some(id) = container_id(&native.id) else {
+        let Ok(id) = neutral_container_id(&native.id) else {
             continue;
         };
         if !stated.containers.contains_key(&id) {
@@ -540,7 +540,7 @@ fn join_unique_solid(
     if let [solid] = solids.as_slice() {
         if !named_by_tree.contains(&solid.id) {
             if let Some(body) = main_or_only(produced, main_entity) {
-                if let Some(id) = container_id(&body.id) {
+                if let Ok(id) = neutral_container_id(&body.id) {
                     joins.bodies.entry(id).or_default().push(solid.id.clone());
                 }
             }
@@ -771,12 +771,6 @@ fn member_class<'a>(
                 .get(&member.entity_id)
                 .map(|container| container.class.name.as_str())
         })
-}
-
-pub(super) fn container_id(native_id: &str) -> Option<ContainerId> {
-    neutral_history_id(native_id, &cadmpeg_ir::identity_component!("container"))
-        .ok()
-        .map(ContainerId::from)
 }
 
 fn graph_offset(native_id: &str) -> Option<u64> {

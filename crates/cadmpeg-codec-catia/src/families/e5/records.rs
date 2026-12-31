@@ -243,14 +243,12 @@ pub(in crate::families) struct E5Record {
 
 impl E5Record {
     pub(in crate::families) fn read<'a>(&self, data: &'a [u8]) -> Option<(u32, &'a [u8])> {
-        let id_at = self.pos.checked_add(9_usize)?;
-        let start = self.payload_start()?;
-        let end = start.checked_add(self.size)?;
-        Some((View::u32_le_at(data, id_at)?, data.get(start..end)?))
+        let head = crate::container::e5_head(data.get(self.pos..self.end()?)?)?;
+        Some((head.record_id, head.payload))
     }
 
     fn payload_start(&self) -> Option<usize> {
-        self.pos.checked_add(13_usize)
+        self.pos.checked_add(crate::layout::e5_record_frame::LEN)
     }
 
     fn end(&self) -> Option<usize> {
@@ -599,7 +597,7 @@ fn parse_e5_rolling_ball_jet(
         }
         Some(E5RollingBallJet {
             pos: record.pos,
-            record_id: View::u32_le_at(data, record.pos.checked_add(9_usize)?)?,
+            record_id: record.read(data)?.0,
             stations,
             sense,
             radius: PositiveReal::new(radius)?,

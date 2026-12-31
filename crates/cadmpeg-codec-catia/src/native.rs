@@ -293,20 +293,19 @@ pub(super) fn derive_e5_records<T>(
     operation: &'static str,
     parse: impl Fn(E5RecordHeader, &[u8]) -> Option<T>,
 ) -> Result<Vec<T>, CodecError> {
-    use crate::layout::e5_record_frame as header;
     admit_records(
         ctx,
         crate::container::all_e5_record_spans(bytes)
             .filter_map(|span| {
-                let frame = bytes.get(span.clone())?;
+                let head = crate::container::e5_head(bytes.get(span.clone())?)?;
                 let record = E5RecordHeader {
                     id: format!("catia:e5:{kind}#{}", span.start),
                     byte_offset: u64_from_index(span.start),
                     byte_len: u64_from_index(span.len()),
-                    record_id: View::u32_le_at(frame, header::RECORD_ID)?,
-                    class_word: View::u16_le_at(frame, header::CLASS)?,
+                    record_id: head.record_id,
+                    class_word: head.class_word,
                 };
-                parse(record, frame.get(header::LEN..)?)
+                parse(record, head.payload)
             })
             .map(Ok),
         operation,

@@ -703,6 +703,23 @@ pub(crate) fn coherent_e5_record_count(data: &[u8]) -> usize {
 const E5_RECORD_KINDS: [u8; 4] = [0x03, 0x13, 0x43, 0x53];
 const E5_TEMPLATE_KINDS: [u8; 2] = [0x83, 0xc3];
 
+/// The head of an `E5 0D` record frame.
+pub(crate) struct E5Head<'a> {
+    pub(crate) class_word: u16,
+    pub(crate) record_id: u32,
+    pub(crate) payload: &'a [u8],
+}
+
+/// Read the head of a complete record frame.
+pub(crate) fn e5_head(frame: &[u8]) -> Option<E5Head<'_>> {
+    use crate::layout::e5_record_frame as header;
+    Some(E5Head {
+        class_word: View::u16_le_at(frame, header::CLASS)?,
+        record_id: View::u32_le_at(frame, header::RECORD_ID)?,
+        payload: frame.get(header::LEN..)?,
+    })
+}
+
 /// Return every record frame in a bounded stream region.
 ///
 /// The inventory is every valid `E5 0D` frame of an [`E5_RECORD_KINDS`] kind.

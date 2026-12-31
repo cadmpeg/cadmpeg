@@ -21,6 +21,7 @@ use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::Tolerances;
 
+use crate::ids::neutral_parameter_id;
 use crate::legacy_entity::design_records;
 use crate::native::display::stated_text;
 use crate::native::entity_record::CatiaEntityRecord;
@@ -223,22 +224,16 @@ pub(crate) fn transfer_parameters<'a>(
         let Some(reading) = reading else {
             continue;
         };
-        let Some(checked) = candidates.confirmed(output, reading.result.as_ref()) else {
-            continue;
-        };
-        drivers.relations.insert(relation_entity.id.as_str());
-        drivers.definitions.insert(
-            output.clone(),
+        drivers.bind(
+            &candidates,
+            output,
+            reading.result.as_ref(),
             Definition {
                 expression: reading.expression.clone(),
                 inputs: reading.inputs.clone(),
-                checked,
                 is_check: false,
-                records: [
-                    Some(relation_entity),
-                    Some(expression_entity),
-                    active_entity,
-                ],
+                relation: relation_entity,
+                companions: [Some(expression_entity), active_entity],
             },
         );
     }
@@ -255,7 +250,7 @@ pub(crate) fn transfer_parameters<'a>(
         drivers
             .definitions
             .iter()
-            .map(|(output, definition)| (output, definition.inputs.iter())),
+            .map(|(output, (definition, _))| (output, definition.inputs.iter())),
     );
     let cyclic = cycles.members().cloned().collect::<Vec<_>>();
     for output in cyclic {
@@ -277,7 +272,7 @@ pub(crate) fn transfer_parameters<'a>(
         drivers.definitions.len(),
         "CATIA transferred formula count exceeds candidates",
     )?;
-    for (output, definition) in std::mem::take(&mut drivers.definitions) {
+    for (output, (definition, checked)) in std::mem::take(&mut drivers.definitions) {
         add_count(
             &mut transfer.check_count,
             usize::from(definition.is_check),
@@ -285,14 +280,12 @@ pub(crate) fn transfer_parameters<'a>(
         )?;
         add_count(
             &mut transfer.unchecked_formula_count,
-            usize::from(!definition.checked),
+            usize::from(!checked),
             "CATIA unchecked formula count overflow",
         )?;
         consumed.extend(
-            definition
-                .records
-                .into_iter()
-                .flatten()
+            std::iter::once(definition.relation)
+                .chain(definition.companions.into_iter().flatten())
                 .map(|entity| (entity.id.as_str(), entity)),
         );
         if let Some(candidate) = candidates.0.get_mut(&output) {
@@ -397,9 +390,9 @@ pub(crate) struct FormulaTransfer {
 struct Definition<'a> {
     expression: Expression,
     inputs: Vec<ParameterId>,
-    checked: bool,
     is_check: bool,
-    records: [Option<&'a CatiaEntityRecord>; 3],
+    relation: &'a CatiaEntityRecord,
+    companions: [Option<&'a CatiaEntityRecord>; 2],
 }
 
 struct Candidate {
@@ -1045,11 +1038,6 @@ fn outer_container_in_scope(
         LegacyModelingScope::Unresolved => false,
         LegacyModelingScope::Container(modeling_container) => binding == Some(modeling_container),
     }
-}
-
-fn neutral_parameter_id(native_id: &str) -> Result<ParameterId, CodecError> {
-    crate::ids::neutral_history_id(native_id, &cadmpeg_ir::identity_component!("parameter"))
-        .map(ParameterId::from)
 }
 
 #[cfg(test)]

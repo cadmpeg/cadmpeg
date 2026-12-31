@@ -9,6 +9,7 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken, Neutral, Node};
+use cadmpeg_ir::design::expr_eval::Value;
 use cadmpeg_ir::design::ids::{ParameterId, ParameterProgramId};
 use cadmpeg_ir::design::parameter::ParameterDefinition;
 use cadmpeg_ir::design::program::ProgramBody;
@@ -42,7 +43,8 @@ const PROGRAM_TEXT_OPERATION: &str = "retain CATIA rule text";
 pub(super) const OPTION_TEXT_OPERATION: &str = "retain CATIA parameter option text";
 
 pub(super) struct Drivers<'a> {
-    pub(super) definitions: BTreeMap<ParameterId, Definition<'a>>,
+    /// Each definition with whether its computed value was compared with the stored value.
+    pub(super) definitions: BTreeMap<ParameterId, (Definition<'a>, bool)>,
     pub(super) outputs: HashMap<&'a str, Option<()>>,
     pub(super) relations: HashSet<&'a str>,
 }
@@ -50,6 +52,23 @@ pub(super) struct Drivers<'a> {
 impl<'a> Drivers<'a> {
     pub(super) fn drive(&mut self, output: &'a CatiaEntityRecord) {
         cadmpeg_core::decode::insert_unique(&mut self.outputs, output.id.as_str(), ());
+    }
+
+    /// Stores `definition` for `output` unless `result` disagrees with the stored value.
+    fn bind(
+        &mut self,
+        candidates: &Candidates,
+        output: &ParameterId,
+        result: Option<&Value>,
+        definition: Definition<'a>,
+    ) -> bool {
+        let Some(checked) = candidates.confirmed(output, result) else {
+            return false;
+        };
+        self.relations.insert(definition.relation.id.as_str());
+        self.definitions
+            .insert(output.clone(), (definition, checked));
+        true
     }
 }
 
@@ -256,18 +275,16 @@ impl<'n, 'a> Knowledge<'_, '_, 'n, 'a> {
                 continue;
             }
             let result = candidates.stored(input);
-            let Some(checked) = candidates.confirmed(output, result.as_ref()) else {
-                continue;
-            };
-            drivers.relations.insert(record.entity.id.as_str());
-            drivers.definitions.insert(
-                output.clone(),
+            drivers.bind(
+                candidates,
+                output,
+                result.as_ref(),
                 Definition {
                     expression: Expression::Neutral(Neutral(Node::Reference(value.clone()))),
                     inputs: vec![input.clone()],
-                    checked,
                     is_check: false,
-                    records: [Some(record.entity), None, None],
+                    relation: record.entity,
+                    companions: [None, None],
                 },
             );
         }
@@ -324,9 +341,20 @@ impl<'n, 'a> Knowledge<'_, '_, 'n, 'a> {
         let Some(reading) = read_text(source, &occurrences, &symbols, &kind, candidates) else {
             return Ok(());
         };
-        let Some(checked) = candidates.confirmed(output, reading.result.as_ref()) else {
+        if !drivers.bind(
+            candidates,
+            output,
+            reading.result.as_ref(),
+            Definition {
+                expression: reading.expression,
+                inputs: reading.inputs,
+                is_check: true,
+                relation: record.entity,
+                companions: [Some(expression), None],
+            },
+        ) {
             return Ok(());
-        };
+        }
         if let Some(candidate) = candidates.0.get_mut(output) {
             let options = &mut candidate.parameter.options;
             if let Some(name) = record.relation_alias() {
@@ -348,17 +376,6 @@ impl<'n, 'a> Knowledge<'_, '_, 'n, 'a> {
                 options.extend(native_text("check_message", message));
             }
         }
-        drivers.relations.insert(record.entity.id.as_str());
-        drivers.definitions.insert(
-            output.clone(),
-            Definition {
-                expression: reading.expression,
-                inputs: reading.inputs,
-                checked,
-                is_check: true,
-                records: [Some(record.entity), Some(expression), None],
-            },
-        );
         Ok(())
     }
 
