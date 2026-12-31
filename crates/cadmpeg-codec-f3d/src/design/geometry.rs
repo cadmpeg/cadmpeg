@@ -26,12 +26,11 @@ use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::numeric::planar::segment::{
-    chord_distance, chords_meet, directed_angle_parameter, loop_winding, on_circle,
-    point_chord_distance, PlanarSegment,
+    chord_distance, directed_angle_parameter, loop_winding, on_circle, point_chord_distance,
+    PlanarSegment,
 };
 use cadmpeg_ir::numeric::planar::{
     boxes_overlap, ellipse, encloses, joined_bounds, merged_bounds, point_in_box, points_bounds,
-    same_circle,
 };
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};

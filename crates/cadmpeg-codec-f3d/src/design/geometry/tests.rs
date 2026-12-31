@@ -1097,11 +1097,11 @@ fn scaled_planar_intersections_preserve_separation_and_witnesses() {
     for r in [1e-200, 1e-100, 1., 1e200] {
         let a = Point2::new(0., 0.);
         let b = Point2::new(r, 0.);
-        assert!(!super::chords_meet(
+        assert!(!cadmpeg_ir::numeric::planar::segment::chords_meet(
             (a, b),
             (Point2::new(0., 2. * r), Point2::new(r, 2. * r))
         ));
-        assert!(super::chords_meet(
+        assert!(cadmpeg_ir::numeric::planar::segment::chords_meet(
             (a, Point2::new(r, r)),
             (Point2::new(0., r), b)
         ));
