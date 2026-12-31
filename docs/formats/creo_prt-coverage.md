@@ -24,6 +24,18 @@ It also reads section locations whose axes are not parallel to a model axis.
 Synthetic bytes and records cover a reflected copy, a start offset, a placement
 that disagrees, and absent, unreadable, and repeated copy rows.
 
+The reader states a copied feature as a mirror step when its transform relative
+to the source that its record names is a pure reflection. The step names the
+source and the datum plane. Synthetic bytes and records cover the source and
+plane references, a mirrored pattern member, an oblique plane, rotations,
+translations, and shifted reflections, a source that is listed later, and a
+datum plane or faces that disagree. `feature.mirror-copy-assumed` marks a copy
+whose faces do not all confirm the shape of the source, and
+`feature.mirror-copy-unread` marks a mirrored copy that keeps its own operation.
+`feature.mirror-plane-reference-unread` marks a mirror step whose named plane is
+not a datum plane that the step list holds before it.
+SP-4500 holds the copies that this rule does not read.
+
 Sweep start-cap frames, owner-less internal sections, and additional
 datum-plane productions remain outside this addition. SP-08, SP-09, SP-10, and
 SP-23 retain their unresolved owner and placement rules.

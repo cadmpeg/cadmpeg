@@ -11,6 +11,7 @@ mod datum_steps;
 mod general_tolerance;
 mod hole_places;
 mod metadata;
+mod mirror_steps;
 mod pmi;
 mod pmi_notes;
 mod revolved_rows;

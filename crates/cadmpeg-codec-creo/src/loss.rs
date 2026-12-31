@@ -200,6 +200,12 @@ pub(crate) enum CreoLossCode {
     FeatureDatumSourcesDiffer => ("feature.datum-sources-differ", Warning, FeatureHistoryRetained),
     /// The reference names of a feature disagree, so its step has no name.
     FeatureReferenceNamesDiffer => ("feature.reference-names-differ", Warning, FeatureHistoryRetained),
+    /// A mirrored copy is read as the exact image of its source, and not all its faces confirm it.
+    FeatureMirrorCopyAssumed => ("feature.mirror-copy-assumed", Warning, FeatureHistoryRetained),
+    /// A mirrored copy cannot be stated as a mirror, so its step stays as its own operation.
+    FeatureMirrorCopyUnread => ("feature.mirror-copy-unread", Warning, FeatureHistoryRetained),
+    /// A mirror step has the plane of its transform, but not the datum plane that it names.
+    FeatureMirrorPlaneReferenceUnread => ("feature.mirror-plane-reference-unread", Warning, FeatureHistoryRetained),
     FeatureCoordinateSystemAxesAssumed => ("feature.coordinate-system-axes-assumed", Warning, FeatureHistoryRetained),
     ExtrudeDirectionUnresolved => ("feature.extrude-direction-unresolved", Warning, FeatureHistoryRetained),
     ExtrudeStartUnresolved => ("feature.extrude-start-unresolved", Warning, FeatureHistoryRetained),
@@ -524,6 +530,9 @@ mod tests {
                 "feature.datum-definition-unread",
                 "feature.datum-sources-differ",
                 "feature.reference-names-differ",
+                "feature.mirror-copy-assumed",
+                "feature.mirror-copy-unread",
+                "feature.mirror-plane-reference-unread",
                 "feature.coordinate-system-axes-assumed",
                 "feature.extrude-direction-unresolved",
                 "feature.extrude-start-unresolved",

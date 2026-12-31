@@ -6794,6 +6794,48 @@ A labelled feature definition states the same three frames by name: `P` is
 section-location `local_sys`. The same rule applies. A definition with no
 `place_rec_ptr.local_sys`, or with more than one, leaves the copy unplaced.
 
+A positional feature record can also name the feature that it copies. The record
+ends at the model fields `f6 02` of the next feature record that are followed by
+`e1` or `e3`. `e3 c0 ab cd` opens its source reference: `e1` is a null
+reference, and `e3 [f7 <class>] <feature id> e1 00 00` or
+`e3 e0 01 feat_id 00 <feature id> e0 00 ref_model_info 00 e1` names the source. A
+type-98 instruction `[f7 <class>] 62 18 f6 f6 <geometry id> <second> 00 00 01 00`
+names the geometry of the mirror plane. `<second>` is a geometry identifier or
+`f6`. A record with more than one source reference states no source, and a record
+with more than one type-98 instruction states no plane.
+
+`M` places a copy relative to the first feature of a chain of copies. The map
+from the named source to the copy is therefore `R = M(copy) · M(source)⁻¹`, where
+`M(source)` is the identity when the source has no type-20 row. When only a
+labelled definition of the source holds a type-20 row, `M(source)` is unread. A
+copy is a mirror of its source when `R` is a pure reflection within `1e-9`: its
+matrix is `I − 2nnᵀ` and its shift is parallel to `n`. The mirror plane has the
+normal `n` and goes through half that shift. A rotation, a translation, or a
+reflection with a shift along its plane is no mirror, and the step keeps its own
+operation.
+
+The step of a mirror names the step of the source and the feature of the datum
+plane with the named geometry identifier. These conditions apply:
+
+- The step of the source is before the step of the copy.
+- The datum plane, where it is read, is the plane of `R`. Without a read datum
+  plane, or when its step is not before the copy, the step keeps the plane of
+  `R`, its plane reference stays unread, and
+  `feature.mirror-plane-reference-unread` reports it.
+- The plane faces of the copy are the images of the plane faces of the source.
+  When both features have a complete envelope for each plane face and `R` keeps
+  the coordinate axes, each reflected box must equal one box of the copy.
+
+Equal records of one copied feature count once. A mirrored copy that fails a
+condition, names a plane but no source, has records that differ, or has an
+unread transform keeps its own operation with `feature.mirror-copy-unread`. A
+copied sketch, a copied datum, and a copy without faces keep their own steps
+without a loss.
+
+No read field states that the copy still has the shape of its source. This is an
+assumption unless all faces of the two features are planes and their boxes agree
+one to one. The assumed path reports `feature.mirror-copy-assumed`.
+
 A section with neither a placement header nor a labelled section location also
 shares the placement of its enclosing feature. When that feature is not a copy,
 `P` must agree with `L` by the same rule, and `L` is the section frame.

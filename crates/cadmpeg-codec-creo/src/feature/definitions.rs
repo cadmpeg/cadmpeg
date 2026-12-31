@@ -20,6 +20,7 @@ use super::operations::FeatureOperation;
 use super::rows::FeatureGeometryTable;
 use super::segment_rows::{SegmentRow, SegmentRows};
 
+pub(crate) mod copies;
 mod section_frames;
 pub(crate) mod section_owners;
 mod section_scalar;

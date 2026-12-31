@@ -9,6 +9,7 @@ pub(super) mod draft;
 pub(super) mod flange;
 pub(super) mod knit;
 pub(super) mod link;
+pub(super) mod mirror_copies;
 pub(super) mod named;
 pub(super) mod outputs;
 pub(super) mod revolution;

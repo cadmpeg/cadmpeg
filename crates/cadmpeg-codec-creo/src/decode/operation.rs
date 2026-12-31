@@ -273,6 +273,17 @@ impl PlaneFrame {
     }
 }
 
+/// A feature that is the mirror image of an earlier feature.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct MirrorCopy {
+    pub(super) source: FeatureId,
+    /// The datum plane feature that the record names as the mirror plane.
+    pub(super) plane_feature: Option<FeatureId>,
+    pub(super) plane: Option<PlaneFrame>,
+    /// The profile that the copy has of its own.
+    pub(super) profile: Profile,
+}
+
 /// The right-handed orthonormal frame of a coordinate system.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct CoordinateFrame {
@@ -379,6 +390,7 @@ pub(super) enum Operation {
     BoundaryBlend,
     Intersect,
     Mirror,
+    MirrorCopy(MirrorCopy),
     TreeNode(TreeNode),
     ClassStep(super::feature_history::class_steps::ClassStep),
     Helix(Helix),
@@ -405,6 +417,14 @@ impl Operation {
                     if scale_checked(&mut placed.origin, scale).is_err() {
                         *frame = None;
                         dropped.push("datum plane origin");
+                    }
+                }
+            }
+            Self::MirrorCopy(MirrorCopy { plane, .. }) => {
+                if let Some(placed) = plane {
+                    if scale_checked(&mut placed.origin, scale).is_err() {
+                        *plane = None;
+                        dropped.push("mirror plane origin");
                     }
                 }
             }
@@ -571,6 +591,11 @@ impl Operation {
             Self::Round(Round { edges, .. }) | Self::Chamfer(Chamfer { edges, .. }) => {
                 Box::new(edges.producers())
             }
+            Self::MirrorCopy(MirrorCopy {
+                source,
+                plane_feature,
+                ..
+            }) => Box::new(std::iter::once(source).chain(plane_feature)),
             _ => Box::new(std::iter::empty()),
         };
         for feature in named {

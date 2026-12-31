@@ -1531,6 +1531,26 @@ line that shares an endpoint with it, and a free point. Toggle construction
 class independently for each entity. Copy the section and compare the type
 wrappers, external identifiers, endpoint records, and reference-line fields.
 
+### SP-4500. Copied features without a readable mirror source
+
+**Question.** Which fields relate a copied feature to its source when the source
+is listed later, when the record names no source, or when the record has labels?
+Which field states that a copy no longer follows the shape of its source?
+
+**Known.** A positional record with a type-20 row can name its source and its
+mirror plane. The members and the header of a copied group can have a type-20 row
+and a null source reference. A record can name a source whose step is later in
+the feature order. Labelled definitions state a type-20 row in `trf_arr`, and
+their source and plane operands are unread. No read field separates a dependent
+copy from an independent one, so the reader assumes that the copy keeps the shape
+of its source where the faces do not confirm it.
+
+**Need.** Save a part with one mirrored extrusion, one with a translated copy, and
+one with a rotated copy, each as a dependent and as an independent copy. Change one
+dimension of the source, then one of the copy, in separate saves. Mirror a
+pattern and a group about one datum plane. Compare the feature records, the
+source references, and the feature order.
+
 ## 4. Topology and appearance
 
 ### TP-01. Current feature-to-body binding
