@@ -34,10 +34,11 @@ const RELATIVE: f64 = 1e-9;
 pub(super) fn check_caches(
     ctx: &DecodeContext<'_>,
     index: &DesignRecords<'_>,
+    ids: &cadmpeg_ir::index::ModelIndex<'_>,
     held: &[Held<'_>],
     findings: &mut Vec<Finding>,
 ) -> Result<(), ResourceLimit> {
-    placements::check_placements(index, findings);
+    placements::check_placements(index, ids, findings);
     sketches::check_sketches(ctx, index, findings)?;
     let rotations = rotations(held);
     for parameter in &index.ir.design.parameters {

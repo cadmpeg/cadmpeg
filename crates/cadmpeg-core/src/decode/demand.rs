@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What a consumer reads from a decode, and what a document says it lacks.
 
+use crate::absent_key::admit_read;
+use crate::distinct_keys::set;
 use std::collections::BTreeSet;
 use std::fmt;
 
@@ -286,13 +288,11 @@ pub struct Omissions(#[serde(with = "crate::distinct_keys::set")] BTreeSet<Omitt
 
 impl<'de> Deserialize<'de> for Omissions {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let omitted = crate::distinct_keys::set::deserialize(deserializer)?;
-        if BTreeSet::is_empty(&omitted) {
-            return Err(serde::de::Error::custom(
-                "an empty omission list is written as no member",
-            ));
-        }
-        Ok(Self(omitted))
+        admit_read(deserializer, set::deserialize, |omitted: BTreeSet<_>| {
+            (!omitted.is_empty())
+                .then_some(Self(omitted))
+                .ok_or("an empty omission list is written as no member")
+        })
     }
 }
 

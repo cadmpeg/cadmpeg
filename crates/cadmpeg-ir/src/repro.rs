@@ -176,21 +176,25 @@ impl Serialize for Bundle {
 
 impl<'de> Deserialize<'de> for Bundle {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let BundleWire { document, metadata } = BundleWire::deserialize(deserializer)?;
-        if !document.fragment {
-            return Err(serde::de::Error::custom("bundle requires fragment=true"));
-        }
-        Ok(Self {
-            document,
-            signature: metadata.signature,
-            roots: metadata.roots,
-            context: match plain_json(&metadata.context) {
-                Value::Object(context) => context,
-                _ => return Err(serde::de::Error::custom("bundle context is an object")),
+        cadmpeg_core::absent_key::deserialize_admitted(
+            deserializer,
+            |BundleWire { document, metadata }| {
+                if !document.fragment {
+                    return Err("bundle requires fragment=true");
+                }
+                Ok(Self {
+                    document,
+                    signature: metadata.signature,
+                    roots: metadata.roots,
+                    context: match plain_json(&metadata.context) {
+                        Value::Object(context) => context,
+                        _ => return Err("bundle context is an object"),
+                    },
+                    manifest: metadata.manifest,
+                    incomplete_reason: metadata.incomplete_reason.map(NonBlankString::into_string),
+                })
             },
-            manifest: metadata.manifest,
-            incomplete_reason: metadata.incomplete_reason.map(NonBlankString::into_string),
-        })
+        )
     }
 }
 

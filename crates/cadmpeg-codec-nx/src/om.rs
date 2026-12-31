@@ -5,6 +5,7 @@
 pub(crate) mod journal_group;
 pub(crate) mod scan;
 pub(crate) mod state_journal;
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::text::is_decimal_digits;
 use journal_group::JournalGroup;
 pub(crate) mod state_counter;
@@ -360,10 +361,9 @@ fn color_table_at<'a>(
     let class = bytes.get(at..at.checked_add(class_width)?)?;
     let mut entry = |ordinal: usize| {
         let offset = at;
-        if !bytes.get(at..)?.starts_with(class) {
+        if take_at(bytes, &mut at, class.len())? != class {
             return None;
         }
-        at = at.checked_add(class.len())?;
         let components = color_components(bytes, &mut at)?;
         let name = match bytes.get(at)? {
             // The name is in the entry.
@@ -1702,18 +1702,14 @@ pub(crate) fn pattern_payload_transform_lane(
     };
     let decode = |start: usize| {
         let (row_schema_index, rows) = pattern_rows(record, start, [0x00, 0x00, 0x01], |at| {
-            (payload.get(*at..at.checked_add(prefix_tail.len())?) == Some(prefix_tail))
-                .then_some(())?;
-            *at = at.checked_add(prefix_tail.len())?;
+            (take_at(payload, at, prefix_tail.len())? == prefix_tail).then_some(())?;
             let scalar = PatternAtom::read(payload.get(*at..)?)?;
             let value = PatternValue {
                 scalar,
                 offset: record.payload_offset().checked_add(*at)?,
             };
             *at = at.checked_add(scalar.raw().len())?;
-            (payload.get(*at..at.checked_add(scalar_suffix.len())?) == Some(scalar_suffix))
-                .then_some(())?;
-            *at = at.checked_add(scalar_suffix.len())?;
+            (take_at(payload, at, scalar_suffix.len())? == scalar_suffix).then_some(())?;
             Some(value)
         })?;
         Some(PatternPayloadTransformLane {
@@ -1726,17 +1722,11 @@ pub(crate) fn pattern_payload_transform_lane(
         (record.name() == "Pattern Feature").then_some(())?;
         let (row_schema_index, rows) = pattern_rows(record, start, [0x00, 0x00, 0x02], |at| {
             let mut decode_value = |value_ordinal| {
-                let end = at.checked_add(8)?;
-                let scalar = PatternWide::read(payload.get(*at..end)?)?;
-                let value = PatternValue {
-                    scalar,
-                    offset: record.payload_offset().checked_add(*at)?,
-                };
-                *at = end;
+                let offset = record.payload_offset().checked_add(*at)?;
+                let scalar = PatternWide::read(take_at(payload, at, 8)?)?;
+                let value = PatternValue { scalar, offset };
                 if value_ordinal == 1 {
-                    let zero_end = at.checked_add(2)?;
-                    (payload.get(*at..zero_end) == Some(&[0x00, 0x00])).then_some(())?;
-                    *at = zero_end;
+                    (take_at(payload, at, 2)? == [0x00, 0x00]).then_some(())?;
                 }
                 Some(value)
             };
@@ -1826,9 +1816,7 @@ pub(crate) fn multi_instance_output_payload_lane(
         let mut at = count_at.checked_add(1)?;
         let mut rows = Vec::new();
         for expected_row_index in 2..=declared_count {
-            let prefix_end = at.checked_add(ROW_PREFIX.len())?;
-            (record.payload().get(at..prefix_end) == Some(&ROW_PREFIX)).then_some(())?;
-            at = prefix_end;
+            (take_at(record.payload(), &mut at, ROW_PREFIX.len())? == ROW_PREFIX).then_some(())?;
             let selector_offset = at;
             let atom = CompactIndexAtom::read(record.payload().get(at..)?)?;
             let width = atom.raw().len();
@@ -1844,9 +1832,8 @@ pub(crate) fn multi_instance_output_payload_lane(
             rows.push((selector, ordinal));
             at = at.checked_add(3)?;
         }
-        let reference_end = at.checked_add(REFERENCE_PREFIX.len())?;
-        (record.payload().get(at..reference_end) == Some(&REFERENCE_PREFIX)).then_some(())?;
-        at = reference_end;
+        (take_at(record.payload(), &mut at, REFERENCE_PREFIX.len())? == REFERENCE_PREFIX)
+            .then_some(())?;
         let trailing_instances = 1..instance_count;
         let mut trailing_references = Vec::new();
         for _ in trailing_instances {
@@ -1902,13 +1889,16 @@ pub(crate) fn identical_instance_output_payload_lane(
         let mut at = start.checked_add(4)?;
         scratch.clear();
         for ordinal in 2..=declared_count {
-            (record.payload().get(at) == Some(&first_schema_index)).then_some(())?;
-            (record.payload().get(at.checked_add(1)?) == Some(&second_schema_index))
+            let &[first, second, middle_first, middle_second, third] =
+                take_at(record.payload(), &mut at, 5)?
+            else {
+                return None;
+            };
+            (first == first_schema_index
+                && second == second_schema_index
+                && [middle_first, middle_second] == ROW_MIDDLE
+                && third == third_schema_index)
                 .then_some(())?;
-            (record.payload().get(at.checked_add(2)?..at.checked_add(4)?) == Some(&ROW_MIDDLE))
-                .then_some(())?;
-            (record.payload().get(at.checked_add(4)?) == Some(&third_schema_index)).then_some(())?;
-            at = at.checked_add(5)?;
             let atom = CompactIndexAtom::read(record.payload().get(at..)?)?;
             let width = atom.raw().len();
             scratch.push(LocatedCompactIndex {
@@ -1969,9 +1959,8 @@ pub(crate) fn point_feature_payload_header(
     let reference_offset = at;
     let (object_index, width) = payload_object_index(record.payload().get(at..)?)?;
     at = at.checked_add(width)?;
-    let ref_suffix_end = at.checked_add(REFERENCE_SUFFIX.len())?;
-    (record.payload().get(at..ref_suffix_end) == Some(&REFERENCE_SUFFIX)).then_some(())?;
-    at = ref_suffix_end;
+    (take_at(record.payload(), &mut at, REFERENCE_SUFFIX.len())? == REFERENCE_SUFFIX)
+        .then_some(())?;
     let mode = discriminators::PointHeaderMode::try_from(*record.payload().get(at)?).ok()?;
     at = at.checked_add(1)?;
     (record.payload().get(at..at.checked_add(MODE_SUFFIX.len())?) == Some(&MODE_SUFFIX))
@@ -2205,19 +2194,15 @@ pub(crate) fn operation_body_11_continuations(
                 token.atom?;
                 Some(token.raw().len())
             })?;
-            let after_header = at.checked_add(2)?;
-            if record.bytes().get(at..after_header) != Some(&[0x01, 0x02]) {
+            if take_at(record.bytes(), &mut at, 2)? != [0x01, 0x02] {
                 return None;
             }
-            at = after_header;
             let mut continuation = LocatedCompactIndex::read(record.bytes(), at)?;
             at = at.checked_add(continuation.atom.raw().len())?;
             continuation.offset = continuation.offset.checked_add(record.offset())?;
-            let after_mid = at.checked_add(3)?;
-            if record.bytes().get(at..after_mid) != Some(&[0x00, 0x00, 0x01]) {
+            if take_at(record.bytes(), &mut at, 3)? != [0x00, 0x00, 0x01] {
                 return None;
             }
-            at = after_mid;
             let terminal_at = at;
             let terminal_token = ReferenceIndexToken::read_feature(record.bytes().get(at..)?)?;
             let next = at.checked_add(terminal_token.raw().len())?;
@@ -2710,10 +2695,9 @@ pub(crate) fn unindexed_expression_caches(bytes: &[u8]) -> Vec<UnindexedExpressi
             }
             matches!(bytes.get(header), Some(0x0a | 0x0b)).then_some(())?;
             header = header.checked_add(1)?;
-            let zeroes_end = header.checked_add(10)?;
-            let zeroes = bytes.get(header..zeroes_end)?;
+            let zeroes = take_at(bytes, &mut header, 10)?;
             zeroes.iter().all(|byte| *byte == 0).then_some(())?;
-            let mut at = zeroes_end;
+            let mut at = header;
             match bytes.get(at..)? {
                 [0x11, ..] => {
                     at = at.checked_add(1)?;

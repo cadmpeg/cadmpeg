@@ -25,6 +25,7 @@ use crate::layout::{
 use crate::loss::named_records::NamedRecords;
 use crate::metastream::exact_indexed_header_at;
 use crate::metastream::IndexedRecordOffsets;
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{index_from_u32, View};
 use cadmpeg_core::CodecError;
@@ -542,13 +543,9 @@ pub(super) fn parse_construction_operand_group_in_stream(
         return NotAGroup;
     };
     cursor = next;
-    let Some(zero_end) = cursor.checked_add(10_usize) else {
-        return NotAGroup;
-    };
-    if record_bytes.get(cursor..zero_end) != Some(&[0; 10]) {
+    if take_at(record_bytes, &mut cursor, 10) != Some(&[0; 10]) {
         return NotAGroup;
     }
-    cursor = zero_end;
     let opaque_index_at = cursor;
     let Some(opaque_scalar_at) = cursor.checked_add(4_usize) else {
         return NotAGroup;

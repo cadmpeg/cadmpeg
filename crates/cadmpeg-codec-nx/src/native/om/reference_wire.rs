@@ -48,24 +48,23 @@ pub(super) fn serialize<S: Serializer>(
 pub(super) fn deserialize<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<RecordReference<String>, D::Error> {
-    let wire = Wire::<String>::deserialize(deserializer)?;
-    match (wire.value, wire.target_record) {
-        (Value::PersistentHandle(value), None) => Ok(RecordReference::Direct(
-            DirectReference::PersistentHandle(value),
-        )),
-        (Value::Tagged28(value), None) => {
-            Ok(RecordReference::Direct(DirectReference::Tagged28(value)))
+    cadmpeg_core::absent_key::deserialize_admitted(deserializer, |wire: Wire<String>| {
+        match (wire.value, wire.target_record) {
+            (Value::PersistentHandle(value), None) => Ok(RecordReference::Direct(
+                DirectReference::PersistentHandle(value),
+            )),
+            (Value::Tagged28(value), None) => {
+                Ok(RecordReference::Direct(DirectReference::Tagged28(value)))
+            }
+            (Value::RecordOrdinal16(ordinal), Some(target)) => {
+                Ok(RecordReference::RecordOrdinal16 { ordinal, target })
+            }
+            (Value::RecordOrdinal16(_), None) => {
+                Err("target_record is required for record_ordinal16")
+            }
+            (_, Some(_)) => Err("target_record must be null for a direct reference"),
         }
-        (Value::RecordOrdinal16(ordinal), Some(target)) => {
-            Ok(RecordReference::RecordOrdinal16 { ordinal, target })
-        }
-        (Value::RecordOrdinal16(_), None) => Err(serde::de::Error::custom(
-            "target_record is required for record_ordinal16",
-        )),
-        (_, Some(_)) => Err(serde::de::Error::custom(
-            "target_record must be null for a direct reference",
-        )),
-    }
+    })
 }
 
 #[cfg(test)]

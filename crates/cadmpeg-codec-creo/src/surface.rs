@@ -18,6 +18,7 @@ pub(crate) mod row_prefix;
 mod ruled_arc_z;
 pub(crate) mod spline_rows;
 
+use cadmpeg_core::bytes::take_at;
 use std::ops::Range;
 
 use crate::uniqueness::all_equal;
@@ -5626,9 +5627,7 @@ fn decode_inline_selector_cylinder_envelope(
     let mut corners = [[None; 3]; 2];
     for coordinate in corners.iter_mut().flatten() {
         if matches!(body.get(cursor), Some(0x92 | 0xda)) {
-            let next = cursor.checked_add(7_usize)?;
-            body.get(cursor..next)?;
-            cursor = next;
+            take_at(body, &mut cursor, 7)?;
             continue;
         }
         let (decoded, next) = decode_coordinate(cursor)?;

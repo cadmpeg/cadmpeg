@@ -3,12 +3,14 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::ControlFlow;
 
 use cadmpeg_core::decode::u64_from_index;
 
 use cadmpeg_core::decode::{unique_index, View};
+use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
@@ -1741,9 +1743,10 @@ fn contradictory_faces(faces: &[E5Face]) -> Vec<u32> {
             }
         }
     }
-    let contradiction_pair = |edge_uses: &[(u32, Sign)]| match edge_uses {
-        [(one, sense), (other, opposite)] if sense == opposite => Some([*one, *other]),
-        _ => None,
+    let contradiction_pair = |edge_uses: &[(u32, Sign)]| {
+        let along = |&(face, sense)| (face, sense == Sign::Positive);
+        let (one, other, same) = disjoint_set::opposed_pair(edge_uses.iter().map(along))?;
+        same.then_some([one, other])
     };
     let mut contradictions = HashMap::<u32, usize>::new();
     let mut ranked = BTreeSet::<(usize, u32)>::new();
@@ -1970,11 +1973,9 @@ fn parse_root_with_head(payload: &[u8], head: i16) -> Option<Vec<E5BodyFace>> {
     for _ in 0..count {
         faces.push(e5_object_ref(payload, &mut position)?);
     }
-    let sign_marker = payload.get(position..)?;
-    if !sign_marker.starts_with(count_token) {
+    if take_at(payload, &mut position, count_token.len())? != count_token {
         return None;
     }
-    position = position.checked_add(count_token.len())?;
     let sign_bytes = payload.get(position..)?;
     let expected_sign_len = faces.len().checked_add(2_usize)?.checked_mul(2_usize)?;
     if sign_bytes.len() != expected_sign_len {

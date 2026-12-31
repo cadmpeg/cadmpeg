@@ -9,6 +9,7 @@ mod projection;
 use crate::design::decode::record::{contain, DesignRecord};
 use crate::design::scope_histories::HistoryDraft;
 use crate::metastream::exact_indexed_header_at;
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
@@ -1291,10 +1292,9 @@ fn parse_direct_selection_targets(
         return None;
     }
     let mut cursor = start.checked_add(11)?;
-    if bytes.get(cursor..cursor.checked_add(10)?)? != [0; 10] {
+    if take_at(bytes, &mut cursor, 10)? != [0; 10] {
         return None;
     }
-    cursor = cursor.checked_add(10)?;
     let nested = take_reference(bytes, &mut cursor)?.into_local()?.0;
     if !matches!(
         nested.checked_sub(u64::from(member_header.record_index)),

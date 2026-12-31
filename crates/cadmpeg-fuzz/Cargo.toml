@@ -101,6 +101,7 @@ cadmpeg-asm = { path = "../cadmpeg-asm", features = ["test-support"] }
 cadmpeg-check = { path = "../cadmpeg-check" }
 cadmpeg-core = { path = "../cadmpeg-core" }
 cadmpeg-parasolid = { path = "../cadmpeg-parasolid", features = ["test-support"] }
+cadmpeg-pdf = { path = "../cadmpeg-pdf" }
 cadmpeg-container = { path = "../cadmpeg-container" }
 cadmpeg-codec-alibre = { path = "../cadmpeg-codec-alibre", optional = true }
 cadmpeg-codec-f3d = { path = "../cadmpeg-codec-f3d", optional = true }
@@ -1366,3 +1367,10 @@ test = false
 doc = false
 bench = false
 required-features = ["topsolid"]
+
+[[bin]]
+name = "pdf_reader"
+path = "fuzz_targets/pdf_reader.rs"
+test = false
+doc = false
+bench = false

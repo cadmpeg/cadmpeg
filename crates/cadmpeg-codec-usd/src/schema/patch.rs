@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_ir::unknown::part::Cause;
 
 use crate::schema::{choice, index, integer, integers, reals, vector, vectors3, Issues};
@@ -183,9 +184,7 @@ fn trims(prim: &Prim<'_>, issues: &mut Issues) -> (Vec<Vec<TrimCurve>>, bool) {
                 if order == 0 || order > count {
                     return None;
                 }
-                let knot_end = knot_start.checked_add(count.checked_add(order)?)?;
-                let point_end = point_start.checked_add(count)?;
-                let homogeneous = points.get(point_start..point_end)?;
+                let homogeneous = take_at(&points, &mut point_start, count)?;
                 let mut positions = Vec::new();
                 let mut weights = Vec::new();
                 for [x, y, w] in homogeneous {
@@ -195,7 +194,8 @@ fn trims(prim: &Prim<'_>, issues: &mut Issues) -> (Vec<Vec<TrimCurve>>, bool) {
                     positions.push([x / w, y / w]);
                     weights.push(*w);
                 }
-                let curve_knots = knots.get(knot_start..knot_end)?.to_vec();
+                let curve_knots =
+                    take_at(&knots, &mut knot_start, count.checked_add(order)?)?.to_vec();
                 let range_start = curve.checked_mul(2)?;
                 let range_end = range_start.checked_add(2)?;
                 let range = ranges
@@ -210,8 +210,6 @@ fn trims(prim: &Prim<'_>, issues: &mut Issues) -> (Vec<Vec<TrimCurve>>, bool) {
                     range,
                 });
                 curve = curve.checked_add(1)?;
-                knot_start = knot_end;
-                point_start = point_end;
             }
             loops.push(curves);
         }

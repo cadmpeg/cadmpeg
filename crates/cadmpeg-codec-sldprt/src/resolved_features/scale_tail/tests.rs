@@ -1,7 +1,8 @@
 use super::{final_scale, lane_scales, parse_tail};
-use crate::carchive::reader::{Scale, ScaleCenter, ScaleTail};
+use crate::carchive::reader::{Scale, ScaleTail};
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureInputClass, FeatureInputName};
+use crate::stored::ScaleCenter;
 use crate::test_support::records::input_class;
 use crate::test_support::records::input_name;
 

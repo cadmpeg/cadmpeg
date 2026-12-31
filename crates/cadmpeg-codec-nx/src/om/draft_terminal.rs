@@ -5,6 +5,7 @@
 
 use super::compact::{ExtendedCompactIndex, LocatedCompactIndex};
 use super::operation_record::OperationPayload;
+use cadmpeg_core::bytes::take_at;
 
 const FIXED: [u8; 11] = [
     0x01, 0x03, 0x02, 0x01, 0x02, 0x01, 0x01, 0x01, 0x00, 0x00, 0x00,
@@ -80,13 +81,10 @@ pub(crate) fn scan(record: OperationPayload<'_>) -> Option<DraftTerminalLane> {
     let start = record.payload().len().checked_sub(usize::from(BYTE_LEN))?;
     let first = ExtendedCompactIndex::read(record.payload().get(start..)?)?;
     let second = ExtendedCompactIndex::read(record.payload().get(start.checked_add(2_usize)?..)?)?;
-    let at = start.checked_add(4_usize)?;
-    let fixed_end = at.checked_add(FIXED.len())?;
-    (record.payload().get(at..fixed_end) == Some(&FIXED)).then_some(())?;
-    let at = fixed_end;
-    let tail_end = at.checked_add(3_usize)?;
-    let tail = record.payload().get(at..tail_end)?.try_into().ok()?;
-    (record.payload().get(tail_end) == Some(&0x00)).then_some(())?;
+    let mut at = start.checked_add(4_usize)?;
+    (take_at(record.payload(), &mut at, FIXED.len())? == FIXED).then_some(())?;
+    let tail = take_at(record.payload(), &mut at, 3)?.try_into().ok()?;
+    (record.payload().get(at) == Some(&0x00)).then_some(())?;
     DraftTerminalLane::<usize>::new(
         [first, second],
         tail,

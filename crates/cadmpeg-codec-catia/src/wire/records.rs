@@ -8,6 +8,7 @@
 //! on a `families` module; the family decoders consume it downward.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use cadmpeg_core::decode::u64_from_index;
@@ -361,10 +362,9 @@ fn uncompressed_pcurve_layout(
     let du_at = v_at.checked_add(knot_bytes)?;
     let dv_at = du_at.checked_add(knot_bytes)?;
     at = dv_at.checked_add(knot_bytes)?;
-    if data.get(at..at.checked_add(2)?)? != [0x01, 0x00] {
+    if take_at(data, &mut at, 2)? != [0x01, 0x00] {
         return None;
     }
-    at = at.checked_add(2)?;
     let ddu_at = at;
     let ddv_at = ddu_at.checked_add(knot_bytes)?;
     at = ddv_at.checked_add(knot_bytes)?;
@@ -642,15 +642,18 @@ impl<Offset: Serialize> Serialize for ConsolidatedRawFrame<Offset> {
 
 impl<'de, Offset: Deserialize<'de>> Deserialize<'de> for ConsolidatedRawFrame<Offset> {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let wire = RawFrameWire::<Offset>::deserialize(deserializer)?;
-        Self::new(
-            wire.byte_offset,
-            wire.width,
-            wire.flag,
-            wire.header_token,
-            wire.payload.into_inner(),
+        cadmpeg_core::absent_key::deserialize_admitted(
+            deserializer,
+            |wire: RawFrameWire<Offset>| {
+                Self::new(
+                    wire.byte_offset,
+                    wire.width,
+                    wire.flag,
+                    wire.header_token,
+                    wire.payload.into_inner(),
+                )
+            },
         )
-        .map_err(serde::de::Error::custom)
     }
 }
 
@@ -1598,11 +1601,10 @@ fn scan_vertex_rows(bytes: &[u8]) -> impl Iterator<Item = (Range<usize>, FiniteP
     let mut p = 0_usize;
     std::iter::from_fn(move || loop {
         p = p.checked_add(memchr::memmem::find(bytes.get(p..)?, &VERTEX_ROW)?)?;
-        let row = p..p.checked_add(VERTEX_ROW_BYTES)?;
-        let point = vertex_row_point(bytes.get(row.clone())?);
-        p = row.end;
+        let start = p;
+        let point = vertex_row_point(take_at(bytes, &mut p, VERTEX_ROW_BYTES)?);
         if let Some(point) = point {
-            return Some((row, point));
+            return Some((start..p, point));
         }
     })
 }
