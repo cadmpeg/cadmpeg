@@ -103,7 +103,7 @@ impl<'a> ModelSurfaceIndex<'a> {
     }
 
     pub(in crate::decode) fn into_positions(self) -> ModelSurfacePositions {
-        self.positions
+        self.positions.into_owned()
     }
 }
 
