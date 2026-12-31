@@ -284,6 +284,8 @@ fn a_bare_tag_list_is_rewritten_with_the_width_of_each_reference() {
             BareStream {
                 binary: neutral.clone(),
                 stop: None,
+                user_field_words: 0,
+                nonzero_user_fields: false,
             }
         );
         let records = PrimaryRecords::read(&neutral).unwrap().unwrap();
