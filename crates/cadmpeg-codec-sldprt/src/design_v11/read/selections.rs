@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use super::Read;
-use crate::carchive::reader::WalkedSelection;
+use crate::carchive::reader::{WalkedSelection, WalkedSweepSection};
 use crate::carchive::PatternSeeds;
 use crate::container::{configuration_index, is_configuration, ContainerScan};
 use crate::declaration::schema_one_declarations;
@@ -228,7 +228,11 @@ impl Read<'_> {
         let Some(sweep) = self.walked_sweep(record) else {
             return [None, None];
         };
-        [sweep.section, sweep.path].map(|source| self.record_beside(record, source?))
+        let section = match sweep.section {
+            WalkedSweepSection::Source(source) => Some(source),
+            WalkedSweepSection::Unread | WalkedSweepSection::Face(_) => None,
+        };
+        [section, sweep.path].map(|source| self.record_beside(record, source?))
     }
 
     pub(in crate::design_v11) fn repeated(

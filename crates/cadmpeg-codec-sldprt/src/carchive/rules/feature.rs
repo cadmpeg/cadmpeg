@@ -1450,7 +1450,8 @@ mod tests;
 
 use super::super::reader::{
     bad, MarkOwner, MeshSource, ParameterRecord, PointPlace, Ptr, RadiusForm, Reader, Res, Stop,
-    ThreadValues, TurnReference, WalkedFill, WalkedMirror, WalkedThread, WalkedThreadEnd, V,
+    ThreadValues, TurnReference, WalkedFill, WalkedMirror, WalkedSweepSection, WalkedThread,
+    WalkedThreadEnd, V,
 };
 use super::endspec::{
     face_section, up_to_body_handle, uptoface, uptoface_at, UPTOFACE_LEAD, UP_TO_BODY_SHORT_ZEROS,
@@ -4642,20 +4643,22 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         )?
     {
         reader.skip(2);
-        let on_face = isclass(reader, reader.p, &["moSingleFaceRef_w"])?;
-        let section = if on_face {
-            face_section(reader)?
+        let section_at = reader.p;
+        let (section, source) = if isclass(reader, section_at, &["moSingleFaceRef_w"])? {
+            let face = face_section(reader)?;
+            let named = reader.entity_in(section_at..reader.p);
+            (face, WalkedSweepSection::Face(named))
         } else {
-            reader.ptr(None)?
+            let curve = reader.ptr(None)?;
+            let source = sweep_options::source_section(&curve);
+            (curve, source)
         };
         reader.expect_bytes(&[1, 0], "sweep u16 1")?;
         reader.ptr(Some(&["moWireContact_c"]))?;
         let path_at = reader.p;
         let path = reader.ptr(Some(&["moGeneralCurveRef_w"]))?;
         let options = sweep_options::at(reader, reader.p).map(|(_, options)| options);
-        // A face is no sketch or curve feature.
-        let sketched = (!on_face).then_some(&section);
-        let sweep = sweep_options::note_sweep(reader, &count, sketched, (&path, path_at), options);
+        let sweep = sweep_options::note_sweep(reader, &count, source, (&path, path_at), options);
         let mark = reader
             .p
             .checked_add(SWEEP_GUIDE_REACH)
@@ -4807,7 +4810,13 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         let path_at = reader.p;
         let profile = reader.ptr(Some(&["moGeneralCurveRef_w"]))?;
         let options = sweep_options::at(reader, reader.p).map(|(_, options)| options);
-        let sweep = sweep_options::note_sweep(reader, &count, None, (&profile, path_at), options);
+        let sweep = sweep_options::note_sweep(
+            reader,
+            &count,
+            WalkedSweepSection::Unread,
+            (&profile, path_at),
+            options,
+        );
         let reach_end = reader.p.checked_add(SWEEP_GUIDE_REACH);
         let end = if let Some(mark) =
             reach_end.and_then(|limit| reader.find(&SWEEP_GUIDE_MARK, reader.p, limit))
@@ -7673,7 +7682,9 @@ pub(crate) fn surfacesweep(r: &mut Reader<'_>) -> Res<V> {
     let sweep = sweep_options::note_sweep(
         r,
         &n,
-        section.copied(),
+        section
+            .copied()
+            .map_or(WalkedSweepSection::Unread, sweep_options::source_section),
         (path, contact_at.unwrap_or(end)),
         options,
     );

@@ -684,7 +684,7 @@ fn the_options_of_a_sweep_state_its_wall_its_circle_and_its_law() {
             chain: None,
             partial: false,
             name: "Sweep1".to_owned(),
-            section: None,
+            section: crate::carchive::reader::WalkedSweepSection::Unread,
             path,
             options: options.map(|(diameter_m, thin)| WalkedSweepOptions { thin, diameter_m }),
             curve,

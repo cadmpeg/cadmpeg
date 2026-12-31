@@ -59,3 +59,57 @@ fn a_sweep_along_edges_takes_those_of_its_second_group() {
         assert_eq!(retained.is_some(), known == 0);
     }
 }
+
+/// A sweep whose object holds a face as its section takes that face. A face that no feature of the
+/// design made leaves the section unread, and no sketch stands in for it.
+#[test]
+fn a_sweep_of_a_face_has_it_as_its_section() {
+    use crate::carchive::reader::{WalkedSweep, WalkedSweepCurve, WalkedSweepSection};
+    use cadmpeg_ir::design::ops::swept::SweepSection;
+
+    let (ir, read, native, _) = super::sweep_paths::with_chained_sketch("moSweep_c");
+    let face = |producer| Some(WalkedEntity::Face(vec![74, producer, 7, 0, 1]));
+    for (section, named, entity) in [
+        (WalkedSweepSection::Source(8), true, false),
+        (WalkedSweepSection::Face(face(7)), true, true),
+        (WalkedSweepSection::Face(face(99)), false, false),
+        (WalkedSweepSection::Face(None), false, false),
+    ] {
+        let case = format!("{section:?}");
+        let sweep = WalkedSweep {
+            curve: WalkedSweepCurve::Unread,
+            options: None,
+            name: "Last".to_owned(),
+            section,
+            path: None,
+            chain: None,
+            partial: false,
+        };
+        let mut exact = ExactProfiles::default();
+        walk_of(&mut exact, &native.feature_input_lanes[0].id).sweeps = vec![sweep];
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.witnessed.exact_profiles = &exact;
+        let (timeline, _, typed) =
+            super::super::typed_timeline_with_read(&ir, &native, None, objects, &read);
+        let Operation::Sweep(sweep) = &timeline_feature(&timeline, "Last").definition.operation
+        else {
+            panic!("a sweep")
+        };
+        let SweepSection::Profile(section) = &sweep.section else {
+            panic!("a profile")
+        };
+        let picks = match &section.picks {
+            Picks::Named(picks) => picks.as_slice(),
+            _ => &[],
+        };
+        assert_eq!(!picks.is_empty(), named, "{case}");
+        let face = matches!(picks, [pick] if matches!(pick.target, PickTarget::Entity(_)));
+        assert_eq!(face, entity, "{case}");
+        let mut notes = typed.operations.iter();
+        let unread = notes.any(|note| {
+            note.code == SldprtLossCode::DesignOperandUnread.kind()
+                && note.message.contains("the section of a sweep")
+        });
+        assert_eq!(unread, !named, "{case}");
+    }
+}

@@ -585,13 +585,23 @@ pub(crate) struct WalkedFaceReference {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WalkedSweep {
     pub(crate) name: String,
-    pub(crate) section: Option<u32>,
+    pub(crate) section: WalkedSweepSection,
     pub(crate) path: Option<u32>,
     pub(crate) chain: Option<Vec<u32>>,
     /// Whether the path has a contour chooser or a chain, so that it can be a part of its sketch.
     pub(crate) partial: bool,
     pub(crate) options: Option<WalkedSweepOptions>,
     pub(crate) curve: WalkedSweepCurve,
+}
+
+/// What a sweep moves along its path.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum WalkedSweepSection {
+    Unread,
+    /// The sketch or the curve whose feature has this number.
+    Source(u32),
+    /// A face, where its component names one.
+    Face(Option<WalkedEntity>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
