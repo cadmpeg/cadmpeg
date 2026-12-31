@@ -9,6 +9,7 @@
 
 use std::io::{Cursor, Read, Seek, Write};
 
+use cadmpeg_container::ArchiveSnapshot;
 use cadmpeg_core::CodecError;
 use zip::{ZipArchive, ZipWriter};
 
@@ -42,7 +43,7 @@ pub(super) fn copy<W: Write + Seek>(
         .checked_add(name.len())
         .ok_or_else(|| std::io::Error::other("member header capacity overflows"))?;
     let mut local = Vec::with_capacity(local_cap);
-    put32(&mut local, 0x0403_4b50);
+    local.extend_from_slice(&ArchiveSnapshot::MEMBER_SIGNATURE);
     for field in [NEEDED, flags, DEFLATE, 0, DOS_DATE] {
         put16(&mut local, field);
     }
@@ -80,7 +81,7 @@ pub(super) fn copy<W: Write + Seek>(
     let Ok(central_len) = u32::try_from(central.len()) else {
         return Ok(false);
     };
-    put32(&mut central, 0x0605_4b50);
+    central.extend_from_slice(&ArchiveSnapshot::END_SIGNATURE);
     for field in [0, 0, 1, 1] {
         put16(&mut central, field);
     }

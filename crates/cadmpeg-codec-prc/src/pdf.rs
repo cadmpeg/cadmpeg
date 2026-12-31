@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_container::compression::inflate_zlib_member;
+use cadmpeg_container::compression::{inflate_zlib_member, is_zlib_header};
 use cadmpeg_core::decode::{DecodeContext, ExpandSpec, View, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
@@ -1307,7 +1307,7 @@ fn matches_prc_payload_prefix(
     match filter {
         PdfFilter::None => Ok(prc::looks_like_prc_header(rest)),
         PdfFilter::FlateDecode => {
-            if !is_zlib_header(rest) {
+            if !matches!(rest.get(..2), Some(&[cmf, flg]) if is_zlib_header([cmf, flg])) {
                 return Ok(false);
             }
             let Some(slice) = prc::relative_child(view, body_start, bytes.len()) else {
@@ -1335,7 +1335,7 @@ fn matches_u3d_prefix(
     match filter {
         PdfFilter::None => rest.starts_with(U3D_SIGNATURE),
         PdfFilter::FlateDecode => {
-            if !is_zlib_header(rest) {
+            if !matches!(rest.get(..2), Some(&[cmf, flg]) if is_zlib_header([cmf, flg])) {
                 return false;
             }
             let Some(slice) = prc::relative_child(view, body_start, bytes.len()) else {
@@ -1348,15 +1348,6 @@ fn matches_u3d_prefix(
         }
         PdfFilter::Unsupported(_) => false,
     }
-}
-
-fn is_zlib_header(bytes: &[u8]) -> bool {
-    let Some(&[cmf, flg]) = bytes.get(..2) else {
-        return false;
-    };
-    (cmf & 0x0f) == 8
-        && (cmf >> 4) <= 7
-        && ((u16::from(cmf) << 8) | u16::from(flg)).is_multiple_of(31)
 }
 
 fn stream_body_start(bytes: &[u8], kw_pos: usize) -> Option<usize> {

@@ -11,7 +11,6 @@ use cadmpeg_ir::report::loss::LossNote;
 
 pub(crate) mod source;
 
-const LOCAL_HEADER_MAGIC: &[u8; 4] = b"PK\x03\x04";
 const LAYER_EXTENSIONS: [&str; 3] = [".usda", ".usdc", ".usd"];
 const DATA_ALIGNMENT: usize = 64;
 pub(crate) const ROOT_MEMBER: &str = "root.usda";
@@ -216,7 +215,7 @@ fn package_by(
             continue;
         };
         let crc = crc32fast::hash(data);
-        out.extend_from_slice(LOCAL_HEADER_MAGIC);
+        out.extend_from_slice(&ArchiveSnapshot::MEMBER_SIGNATURE);
         u16_le(&mut out, VERSION_NEEDED);
         u16_le(&mut out, 0);
         u16_le(&mut out, 0);

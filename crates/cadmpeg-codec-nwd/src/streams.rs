@@ -5,7 +5,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use cadmpeg_container::compression::{inflate_zlib_member_probe, ZlibMemberProbe};
+use cadmpeg_container::compression::{inflate_zlib_member_probe, is_zlib_header, ZlibMemberProbe};
 use cadmpeg_container::property_set::{
     for_each_text_property, PID_AUTHOR, PID_COMMENTS, PID_KEYWORDS, PID_SUBJECT, PID_TITLE,
     SUMMARY_INFORMATION,
@@ -236,7 +236,10 @@ pub(crate) fn scan_body(
         }
 
         let remaining = &full[cursor..scan_end];
-        if remaining.len() >= 6 && is_candidate_zlib_header(remaining[0], remaining[1]) {
+        if remaining.len() >= 6
+            && is_zlib_header([remaining[0], remaining[1]])
+            && remaining[1] & 0x20 == 0
+        {
             if result.zlib_streams.len() >= MAX_ZLIB_STREAMS {
                 result.scan_capped = true;
                 break;
@@ -357,17 +360,6 @@ fn record_raw_segment(full: &[u8], start: usize, end: usize, result: &mut Stream
         role,
         label,
     });
-}
-
-fn is_candidate_zlib_header(cmf: u8, flg: u8) -> bool {
-    let method = cmf & 0x0f;
-    let cinfo = cmf >> 4;
-    let fdict = flg & 0x20;
-    if method != 8 || cinfo > 7 || fdict != 0 {
-        return false;
-    }
-    let check = (u16::from(cmf) << 8) | u16::from(flg);
-    check % 31 == 0
 }
 
 fn contains_any(haystack: &[u8], needles: &[&[u8]]) -> bool {

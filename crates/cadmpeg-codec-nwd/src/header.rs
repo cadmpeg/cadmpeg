@@ -5,9 +5,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_container::compound::MAGIC as CFB_MAGIC;
-use cadmpeg_container::compound::{
-    CompoundEntry, CompoundPrefixProbe, CompoundSnapshot, CompoundStreamEntry,
-};
+use cadmpeg_container::compound::{CompoundEntry, CompoundPrefixProbe, CompoundSnapshot};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
@@ -328,7 +326,7 @@ fn open_cfb<'a>(
     };
 
     if let Some(entry) = primary_entry {
-        match read_bounded_cfb_stream(ctx, &snapshot, entry, MAX_CFB_STREAM_BYTES)? {
+        match snapshot.open_bounded(ctx, entry, MAX_CFB_STREAM_BYTES)? {
             Ok(stream_view) => {
                 let inner_bytes = stream_view.window();
                 if let Some(inner) = parse_lcustream_header(inner_bytes)
@@ -355,7 +353,7 @@ fn open_cfb<'a>(
     }
 
     let summary_info_bytes = if let Some(entry) = snapshot.stream(SUMMARY_INFO_STREAM) {
-        match read_bounded_cfb_stream(ctx, &snapshot, entry, MAX_CFB_STREAM_BYTES)? {
+        match snapshot.open_bounded(ctx, entry, MAX_CFB_STREAM_BYTES)? {
             Ok(view) => Some(view.window().to_vec()),
             Err(reason) => {
                 losses.push(NwdLossCode::StreamUnreadable.note(reason));
@@ -367,7 +365,7 @@ fn open_cfb<'a>(
     };
 
     let publish_info_bytes = if let Some(entry) = snapshot.stream(PUBLISH_INFO_STREAM) {
-        match read_bounded_cfb_stream(ctx, &snapshot, entry, MAX_CFB_STREAM_BYTES)? {
+        match snapshot.open_bounded(ctx, entry, MAX_CFB_STREAM_BYTES)? {
             Ok(view) => Some(view.window().to_vec()),
             Err(reason) => {
                 losses.push(NwdLossCode::StreamUnreadable.note(reason));
@@ -387,35 +385,6 @@ fn open_cfb<'a>(
         publish_info_bytes,
         losses,
     })
-}
-
-fn read_bounded_cfb_stream<'a>(
-    ctx: &DecodeContext<'a>,
-    snapshot: &CompoundSnapshot<'a>,
-    entry: &CompoundStreamEntry,
-    max_bytes: u64,
-) -> Result<Result<View<'a>, String>, CodecError> {
-    let length = entry.logical_size();
-    if length > max_bytes {
-        return Ok(Err(format!(
-            "CFB stream `{}` ({length} bytes) exceeds admission bound ({max_bytes} bytes)",
-            entry.path()
-        )));
-    }
-    if let Some(chain_err) = entry.chain_error() {
-        return Ok(Err(format!(
-            "CFB stream `{}` has a damaged sector chain ({chain_err})",
-            entry.path()
-        )));
-    }
-    match snapshot.open(ctx, entry) {
-        Ok(view) => Ok(Ok(view)),
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-        Err(error) => Ok(Err(format!(
-            "CFB stream `{}` could not be opened: {error}",
-            entry.path()
-        ))),
-    }
 }
 
 /// Parses a `#LcUStream-V<major>.<minor> ...` header line starting at offset 0.
