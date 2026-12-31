@@ -7,23 +7,20 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 
-use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
+use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::portable::Portable;
 
 use crate::planar::{
-    unit_to_mm, Affine2, PlanarCurve2, PlanarLayer2, PlanarLoop2, PlanarSheet, PlanarText2, Rgba,
-    StrokeStyle, MIN_CURVE_EXTENT,
+    unit_to_mm, Affine2, PlanarCurve2, PlanarLoop2, PlanarText2, Rgba, MIN_CURVE_EXTENT,
 };
+use crate::w2d_binary;
+use crate::w2d_state::{W2dDecodeOutput, W2dState};
 
 // resource-cap: MAX_W2D_OPCODES = 4
 const MAX_W2D_OPCODES: usize = 65_536;
-
-// resource-cap: MAX_W2D_WORK = 4
-const MAX_W2D_WORK: usize = 250_000;
 
 // resource-cap: MAX_W2D_PAREN_DEPTH = 4
 const MAX_W2D_PAREN_DEPTH: usize = 32;
@@ -38,98 +35,6 @@ const MAX_W2D_ZLIB_BYTES: usize = 16 * 1024 * 1024;
 const MAX_W2D_POINTS_PER_POLY: usize = 16_384;
 
 const DWF_HEADER_LEN: usize = 12;
-
-/// Outcome of decoding a single legacy DWF or embedded `.w2d` stream.
-#[derive(Debug, Default, Clone, PartialEq)]
-pub(crate) struct W2dDecodeOutput {
-    pub(crate) sheet: PlanarSheet,
-    pub(crate) has_unsupported: bool,
-    pub(crate) unsupported_reason: Option<String>,
-    pub(crate) saw_zlib: bool,
-    pub(crate) opcode_count: u64,
-    pub(crate) units_label: Option<String>,
-}
-
-impl W2dDecodeOutput {
-    fn note_unsupported(&mut self, reason: impl Into<String>) {
-        self.has_unsupported = true;
-        if self.unsupported_reason.is_none() {
-            self.unsupported_reason = Some(reason.into());
-        }
-    }
-}
-
-struct W2dState {
-    default_scale_mm: f64,
-    transform: Affine2,
-    style: StrokeStyle,
-    layers: Vec<PlanarLayer2>,
-    layer_by_id: BTreeMap<String, usize>,
-    active_layer: usize,
-    output: W2dDecodeOutput,
-    budget: WorkBudget,
-    stopped: bool,
-}
-
-impl W2dState {
-    fn new(name: Option<String>, default_scale_mm: f64) -> Self {
-        let mut output = W2dDecodeOutput::default();
-        output.sheet.name = name;
-        Self {
-            default_scale_mm: if default_scale_mm.is_finite() && default_scale_mm > 0.0 {
-                default_scale_mm
-            } else {
-                1.0
-            },
-            transform: Affine2::uniform_scale(
-                if default_scale_mm.is_finite() && default_scale_mm > 0.0 {
-                    default_scale_mm
-                } else {
-                    1.0
-                },
-            ),
-            style: StrokeStyle::default(),
-            layers: vec![PlanarLayer2::default()],
-            layer_by_id: BTreeMap::new(),
-            active_layer: 0,
-            output,
-            budget: WorkBudget::new(MAX_W2D_WORK),
-            stopped: false,
-        }
-    }
-
-    fn current_layer_mut(&mut self) -> &mut PlanarLayer2 {
-        if self.active_layer >= self.layers.len() {
-            self.active_layer = 0;
-        }
-        &mut self.layers[self.active_layer]
-    }
-
-    fn select_layer(&mut self, id: &str, name: Option<String>) {
-        if let Some(&idx) = self.layer_by_id.get(id) {
-            self.active_layer = idx;
-            if let Some(new_name) = name {
-                if self.layers[idx].name.is_none() {
-                    self.layers[idx].name = Some(new_name);
-                }
-            }
-            return;
-        }
-        let idx = self.layers.len();
-        self.layers.push(PlanarLayer2 {
-            name: name.or_else(|| Some(id.to_owned())),
-            is_explicit: true,
-            ..PlanarLayer2::default()
-        });
-        self.layer_by_id.insert(id.to_owned(), idx);
-        self.active_layer = idx;
-    }
-
-    fn finish(mut self) -> W2dDecodeOutput {
-        self.output.sheet.layers = self.layers;
-        self.output
-    }
-}
 
 /// Decodes a legacy `(DWF V00.xx)` or embedded `(W2D Vxx.xx)` vector stream
 /// into canonical CAD XY millimeters.
@@ -182,7 +87,9 @@ fn parse_w2d_bytes(
                 .note_unsupported("W2D decode work budget exceeded");
             return Ok(());
         }
-        while pos < limit && bytes[pos].is_ascii_whitespace() {
+        // Only skip spaces, tabs, and line breaks so binary opcode `0x0C`
+        // (ASCII form feed) is never swallowed as whitespace.
+        while pos < limit && matches!(bytes[pos], b' ' | b'\t' | b'\r' | b'\n') {
             let Some(next) = pos.checked_add(1) else {
                 return Ok(());
             };
@@ -194,16 +101,29 @@ fn parse_w2d_bytes(
 
         let lead = bytes[pos];
         if lead != b'(' {
-            if lead == b'{' {
-                state
-                    .output
-                    .note_unsupported("extended binary Whip! `{...}` opcode is not decoded");
+            let step = if lead == b'{' {
+                w2d_binary::parse_extended_binary_opcode(bytes, pos, state)
             } else {
-                state
-                    .output
-                    .note_unsupported(format!("binary Whip! opcode 0x{lead:02x} is not decoded"));
+                w2d_binary::parse_single_byte_opcode(bytes, pos, state)
+            };
+            match step {
+                Ok(next_pos) => {
+                    pos = next_pos;
+                    state.output.opcode_count = state
+                        .output
+                        .opcode_count
+                        .checked_add(1)
+                        .unwrap_or(state.output.opcode_count);
+                    if state.stopped {
+                        return Ok(());
+                    }
+                    continue;
+                }
+                Err(reason) => {
+                    state.output.note_unsupported(reason);
+                    return Ok(());
+                }
             }
-            return Ok(());
         }
 
         // Handle `(ZLIB ...)` / `(LZ ...)` directly before paren scanning
@@ -410,6 +330,7 @@ fn handle_ascii_opcode(content: &[u8], state: &mut W2dState) {
         "circle" => parse_circle_opcode(rest, state),
         "ellipse" => parse_ellipse_opcode(rest, state),
         "text" => parse_text_opcode(rest, state),
+        "node" => parse_node_opcode(rest, state),
         "endofdwf" | "endofw2d" => state.stopped = true,
         "author"
         | "title"
@@ -652,9 +573,12 @@ fn parse_line_opcode(rest: &str, state: &mut W2dState) {
         return;
     }
     let style = state.style;
-    state
-        .current_layer_mut()
-        .push_curve(PlanarCurve2::Line { start, end }, style);
+    let node_id = state.current_node_id.clone();
+    let layer = state.current_layer_mut();
+    if let Some(id) = node_id {
+        layer.record_node_id(&id);
+    }
+    layer.push_curve(PlanarCurve2::Line { start, end }, style);
 }
 
 fn parse_poly_opcode(rest: &str, close: bool, state: &mut W2dState) {
@@ -721,7 +645,11 @@ fn parse_poly_opcode(rest: &str, close: bool, state: &mut W2dState) {
     }
 
     let style = state.style;
+    let node_id = state.current_node_id.clone();
     let layer = state.current_layer_mut();
+    if let Some(id) = node_id {
+        layer.record_node_id(&id);
+    }
     let mut indices = Vec::new();
     for pair in pts.windows(2) {
         let [start, end] = [pair[0], pair[1]];
@@ -794,7 +722,12 @@ fn parse_circle_opcode(rest: &str, state: &mut W2dState) {
         return;
     };
     let style = state.style;
-    state.current_layer_mut().push_curve(curve, style);
+    let node_id = state.current_node_id.clone();
+    let layer = state.current_layer_mut();
+    if let Some(id) = node_id {
+        layer.record_node_id(&id);
+    }
+    layer.push_curve(curve, style);
 }
 
 fn parse_ellipse_opcode(rest: &str, state: &mut W2dState) {
@@ -859,7 +792,39 @@ fn parse_ellipse_opcode(rest: &str, state: &mut W2dState) {
         return;
     };
     let style = state.style;
-    state.current_layer_mut().push_curve(curve, style);
+    let node_id = state.current_node_id.clone();
+    let layer = state.current_layer_mut();
+    if let Some(id) = node_id {
+        layer.record_node_id(&id);
+    }
+    layer.push_curve(curve, style);
+}
+
+fn parse_node_opcode(rest: &str, state: &mut W2dState) {
+    let trimmed = rest.trim();
+    if trimmed.is_empty() {
+        state.current_node_id = None;
+        return;
+    }
+    let id = if trimmed.starts_with('\'') || trimmed.starts_with('"') {
+        match parse_quoted_string_and_rest(trimmed) {
+            Some((s, _)) => s,
+            None => {
+                state
+                    .output
+                    .note_unsupported("malformed quoted `(Node ...)` identifier");
+                return;
+            }
+        }
+    } else {
+        trimmed.split_whitespace().next().unwrap_or("").to_owned()
+    };
+    if id.is_empty() {
+        state.current_node_id = None;
+    } else {
+        state.current_node_id = Some(id.clone());
+        state.current_layer_mut().record_node_id(&id);
+    }
 }
 
 fn parse_text_opcode(rest: &str, state: &mut W2dState) {

@@ -4,6 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use std::collections::BTreeSet;
+use std::f64::consts::FRAC_PI_2;
 
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
@@ -11,7 +12,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::sketch::{
     Contact, Derivation, DerivationMode, Operand, Planar, PlanarCurve, SketchOffset, SketchRelation,
 };
-use cadmpeg_ir::design::sketch_measure::{Residual, Shape};
+use cadmpeg_ir::design::sketch_measure::{Residual, Shape, Tolerance};
 use cadmpeg_ir::design::stated_relation::EntityClass;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::numeric::planar::segment::{counterclockwise_sweep, sweeps_share_an_angle};
@@ -19,15 +20,13 @@ use cadmpeg_ir::scalar::{FiniteReal, Length};
 
 use super::super::current_members::curve_ends;
 use super::dimensions::SavedGeometry;
+use super::operands::{self, Form};
 use super::origin_proxy;
 use super::{
-    aligned_to_x, constraint_id, constraint_id_indexed, point_number_selector, point_position,
-    MemberOutcome, PointKind, RelationCtx, SEL_CENTER, SEL_END, SEL_START,
+    constraint_id, constraint_id_indexed, point_number_selector, point_position, MemberOutcome,
+    PointKind, RelationCtx, SEL_CENTER, SEL_END, SEL_START, UNDECIDED,
 };
-use crate::layout::{
-    fillet_cns_2d, fix_2d, offset_cns_2d, offset_cns_2d_entry, orientation_2d, pair_relation_2d,
-    symmetric_2d,
-};
+use crate::layout::{fillet_cns_2d, fix_2d, offset_cns_2d, offset_cns_2d_entry, symmetric_2d};
 use crate::proxy::PROXY_CLASS;
 use crate::psm::Object;
 
@@ -114,16 +113,78 @@ fn is_curve(curve: &PlanarCurve) -> bool {
     EntityClass::from(curve).suits_curve()
 }
 
-/// Whether the saved curves miss `relation` by more than its tolerance and
-/// more than `slack`. A relation that they do not decide is not missed.
-fn misses(
+/// Whether the saved curves have `relation` within its tolerance or within
+/// `slack`. `None` where they do not decide it.
+fn agreement(
     relation: &SketchRelation<Planar>,
     shape: impl Fn(&Operand<Planar>) -> Option<Shape>,
     slack: f64,
-) -> bool {
+) -> Option<bool> {
     relation
         .residual(shape, None, &SavedGeometry)
-        .is_some_and(|residual| !residual.holds() && residual.off() > slack)
+        .filter(|residual| !residual.off().is_nan())
+        .map(|residual| residual.holds() || residual.off() <= slack)
+}
+
+/// [`agreement`] for the pairs that a [`Shape`] does not decide: a line along a
+/// radius of a circle, and curves that are tangent at an end they share.
+fn further_agreement(kind: PairKind, a: &PlanarCurve, b: &PlanarCurve) -> Option<bool> {
+    match kind {
+        PairKind::Perpendicular => {
+            let (line, circle) = if is_line(a) { (a, b) } else { (b, a) };
+            let center = circle.center()?.get();
+            Shape::point([center.u, center.v])
+                .meets(Shape::of_planar(line)?, &SavedGeometry)
+                .map(Residual::holds)
+        }
+        PairKind::Tangent => {
+            let mut tangent = None;
+            for (first, second) in shared_ends(a, b) {
+                let from = end_direction(a, first)?;
+                let to = end_direction(b, second)?;
+                let sine = (from.0 * to.1 - from.1 * to.0).abs()
+                    / (from.0.hypot(from.1) * to.0.hypot(to.1));
+                if sine <= SavedGeometry.angle(0.0) {
+                    return Some(true);
+                }
+                tangent = sine.is_finite().then_some(false);
+            }
+            tangent
+        }
+        _ => None,
+    }
+}
+
+/// A tangent of a curve at one of its ends, of any length and sense.
+fn end_direction(curve: &PlanarCurve, end: PointKind) -> Option<(f64, f64)> {
+    let last = end == PointKind::End;
+    let between = |from: Point2, to: Point2| (to.u - from.u, to.v - from.v);
+    match curve {
+        PlanarCurve::Line { start, end } => Some(between(start.get(), end.get())),
+        PlanarCurve::Arc { start, end, .. }
+        | PlanarCurve::Ellipse {
+            range: Some([start, end]),
+            ..
+        } => {
+            let angle = if last { end.get() } else { start.get() };
+            let conjugate = curve.conic_point(angle + FRAC_PI_2)?;
+            Some(between(curve.center()?.get(), conjugate.get()))
+        }
+        PlanarCurve::Nurbs(spline) => {
+            let rows = spline.pole_rows();
+            let poles = rows.raw_points();
+            let at = if last { poles.last() } else { poles.first() };
+            let at = *at?;
+            let apart = |pole: &&Point2| (pole.u - at.u).hypot(pole.v - at.v) > EPS_DIST_MM;
+            let next = if last {
+                poles.iter().rev().find(apart)
+            } else {
+                poles.iter().find(apart)
+            };
+            Some(between(at, *next?))
+        }
+        _ => None,
+    }
 }
 
 fn project_orientation(
@@ -131,24 +192,11 @@ fn project_orientation(
     object: &Object<'_>,
     vertical: bool,
 ) -> Result<MemberOutcome, CodecError> {
-    let b = object.bytes;
-    if b.len() != orientation_2d::LEN {
-        return Ok(MemberOutcome::Unread("unexpected record length"));
-    }
-    let (Some(entity), Some(ref_entity), Some(dx), Some(dy)) = (
-        View::u32_le_at(b, orientation_2d::ENTITY),
-        View::u32_le_at(b, orientation_2d::REF_ENTITY),
-        View::f64_le_at(b, orientation_2d::DIR_X),
-        View::f64_le_at(b, orientation_2d::DIR_Y),
-    ) else {
-        return Ok(MemberOutcome::Unread("unexpected record length"));
-    };
-    if ref_entity != 0 {
-        return Ok(MemberOutcome::Unread("non-zero reference entity"));
-    }
-    if !aligned_to_x(dx, dy) {
-        return Ok(MemberOutcome::Unread("rotated reference direction"));
-    }
+    let operands::Orientation { line: entity, form } =
+        match operands::orientation(rctx, object.bytes) {
+            Ok(operands) => operands,
+            Err(reason) => return Ok(MemberOutcome::Unread(reason)),
+        };
     let Some((id, curve)) = rctx.sketch.curves.get(&entity) else {
         return Ok(MemberOutcome::Unread(
             rctx.missing_operand_reason(&[entity]),
@@ -168,10 +216,14 @@ fn project_orientation(
             b: None,
         }
     };
-    if misses(&relation, |_| Shape::of_planar(curve), 0.0) {
-        return Ok(MemberOutcome::Disagrees(
-            "the saved line does not have the direction",
-        ));
+    match agreement(&relation, |_| Shape::of_planar(curve), 0.0) {
+        Some(false) => {
+            return Ok(MemberOutcome::Disagrees(
+                "the saved line does not have the direction",
+            ));
+        }
+        None if form == Form::Short => return Ok(MemberOutcome::Unread(UNDECIDED)),
+        Some(true) | None => {}
     }
     rctx.emit(
         constraint_id(rctx.source_profile, object.id),
@@ -186,15 +238,14 @@ fn project_pair(
     object: &Object<'_>,
     kind: PairKind,
 ) -> Result<MemberOutcome, CodecError> {
-    let b = object.bytes;
-    if b.len() != pair_relation_2d::LEN {
-        return Ok(MemberOutcome::Unread("unexpected record length"));
-    }
-    let (Some(first), Some(second)) = (
-        View::u32_le_at(b, pair_relation_2d::FIRST),
-        View::u32_le_at(b, pair_relation_2d::SECOND),
-    ) else {
-        return Ok(MemberOutcome::Unread("unexpected record length"));
+    let has_short = !matches!(kind, PairKind::Concentric | PairKind::Collinear);
+    let operands::CurvePair {
+        first,
+        second,
+        form,
+    } = match operands::curve_pair(rctx, object.bytes, has_short) {
+        Ok(operands) => operands,
+        Err(reason) => return Ok(MemberOutcome::Unread(reason)),
     };
     if first == second {
         return Ok(MemberOutcome::Unread("self-referencing pair"));
@@ -305,10 +356,18 @@ fn project_pair(
         PairKind::Tangent => EPS_TAN_MM,
         _ => 0.0,
     };
-    if misses(&relation, shape, slack) {
-        return Ok(MemberOutcome::Disagrees(
-            "the saved curves do not have the relation",
-        ));
+    let mut agrees = agreement(&relation, shape, slack);
+    if form == Form::Short {
+        agrees = agrees.or_else(|| further_agreement(kind, ca, cb));
+    }
+    match agrees {
+        Some(false) => {
+            return Ok(MemberOutcome::Disagrees(
+                "the saved curves do not have the relation",
+            ));
+        }
+        None if form == Form::Short => return Ok(MemberOutcome::Unread(UNDECIDED)),
+        Some(true) | None => {}
     }
     rctx.emit(
         constraint_id(rctx.source_profile, object.id),
@@ -706,20 +765,24 @@ fn tangent_error(curve: &PlanarCurve, arc: &PlanarCurve) -> Result<f64, &'static
 }
 
 fn shared_end_pair(ca: &PlanarCurve, cb: &PlanarCurve) -> Option<(PointKind, PointKind)> {
-    let [a0, a1] = curve_ends(ca).ok()??;
-    let [b0, b1] = curve_ends(cb).ok()??;
-    let cands = [
+    shared_ends(ca, cb).first().copied()
+}
+
+/// The ends of `ca` that are at an end of `cb`, each with that end.
+fn shared_ends(ca: &PlanarCurve, cb: &PlanarCurve) -> Vec<(PointKind, PointKind)> {
+    let (Ok(Some([a0, a1])), Ok(Some([b0, b1]))) = (curve_ends(ca), curve_ends(cb)) else {
+        return Vec::new();
+    };
+    [
         (a0, PointKind::Start, b0, PointKind::Start),
         (a0, PointKind::Start, b1, PointKind::End),
         (a1, PointKind::End, b0, PointKind::Start),
         (a1, PointKind::End, b1, PointKind::End),
-    ];
-    for (pa, ka, pb, kb) in cands {
-        if (pa.0 - pb.0).hypot(pa.1 - pb.1) <= EPS_DIST_MM {
-            return Some((ka, kb));
-        }
-    }
-    None
+    ]
+    .into_iter()
+    .filter(|(pa, _, pb, _)| (pa.0 - pb.0).hypot(pa.1 - pb.1) <= EPS_DIST_MM)
+    .map(|(_, ka, _, kb)| (ka, kb))
+    .collect()
 }
 
 fn project_fillet(
