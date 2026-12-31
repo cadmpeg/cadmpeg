@@ -29,6 +29,17 @@ struct SheetLine {
     forward: bool,
 }
 
+impl SheetLine {
+    /// The point records and their points in the order of traversal.
+    fn ports(&self) -> [(u32, Point2); 2] {
+        let mut ports = [(self.start_id, self.start), (self.end_id, self.end)];
+        if !self.forward {
+            ports.reverse();
+        }
+        ports
+    }
+}
+
 pub(crate) fn transfer(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     source_data: cadmpeg_core::decode::View<'_>,

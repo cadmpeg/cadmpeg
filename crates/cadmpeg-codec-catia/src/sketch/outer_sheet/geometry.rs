@@ -25,17 +25,25 @@ pub(super) fn point(entity: &CatiaEntityRecord, data_bloc_index: u32) -> Option<
     Some(Point2::new(values[0], values[1]))
 }
 
+/// The origin, the direction, and the two bounds in stored order. The line starts
+/// at the first bound.
 pub(super) fn line(
     entity: &CatiaEntityRecord,
     data_bloc_index: u32,
 ) -> Option<(Point2, Point2, [f64; 2])> {
     let values = selected_values::<7>(entity, data_bloc_index, 0x07e4, 8)?;
     is_unit_pair::<ExactDeviation>([values[2], values[3]]).then_some(())?;
-    let interval = IncreasingParameterInterval::new([values[4], values[5]])?;
-    (values[6] == 1.0).then_some((
+    let bounds = [values[4], values[5]];
+    let ascending = match values[6] {
+        1.0 => bounds,
+        -1.0 => [bounds[1], bounds[0]],
+        _ => return None,
+    };
+    IncreasingParameterInterval::new(ascending)?;
+    Some((
         Point2::new(values[0], values[1]),
         Point2::new(values[2], values[3]),
-        interval.endpoints(),
+        bounds,
     ))
 }
 

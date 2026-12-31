@@ -167,6 +167,8 @@ pub(super) fn transfer_closed_face_topology(
         for (index, curve) in ir.geometry.curves.iter().enumerate() {
             curves.entry(curve.id.as_str().to_owned()).or_insert(index);
         }
+        // Constructions whose curve cannot be turned onto its coedge.
+        let mut withdrawn = Vec::new();
         let mut constructions = HashMap::new();
         for (index, construction) in ir.geometry.procedural_curves.iter().enumerate() {
             constructions
@@ -336,8 +338,8 @@ pub(super) fn transfer_closed_face_topology(
                         refusal,
                     );
                     if reversed_range.is_none() {
-                        if construction.is_some() {
-                            return None;
+                        if let Some(index) = construction {
+                            withdrawn.push(ir.geometry.procedural_curves[index].id.clone());
                         }
                         ir.geometry.curves[curve_index].geometry =
                             CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None });
@@ -950,6 +952,12 @@ pub(super) fn transfer_closed_face_topology(
         }
         let shell = Shell::new(shell_id, region_id);
         ir.geometry.shells.push(shell);
+        for construction in &withdrawn {
+            annotations.remove_entity(construction.as_str());
+        }
+        ir.geometry
+            .procedural_curves
+            .retain(|curve| !withdrawn.contains(&curve.id));
 
         Some(Ok(ZeroEntityTopologyCounts {
             bodies: 1,

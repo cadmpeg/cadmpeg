@@ -1545,32 +1545,12 @@ fn parse_nurbs_pcurve(
         1 => true,
         _ => return None,
     };
-    let (degree, zero0, zero1, knot_count, zero2) = (|| {
-        Some((
-            view.u32_le()?,
-            view.u32_le()?,
-            view.u32_le()?,
-            usize::try_from(view.u32_le()?).ok()?,
-            view.u32_le()?,
-        ))
-    })()?;
-    if degree == 0 || knot_count == 0 || [zero0, zero1, zero2] != [0; 3] {
+    let (degree, word, knot_count, first_arc) = super::records::nurbs_axis_header(&mut view)?;
+    if word != 0 || first_arc != 0 {
         return None;
     }
-    let knot_count_u64 = u64_from_index(knot_count);
-    view.counted(knot_count_u64, 12)?;
-    let mut knots = Vec::new();
-
-    for _ in 0..knot_count {
-        let knot = finite_f64_le(&mut view)?;
-        knots.push(knot);
-    }
-    let mut multiplicities = Vec::new();
-
-    for _ in 0..knot_count {
-        let multiplicity = view.u32_le()?;
-        multiplicities.push(multiplicity);
-    }
+    let knots = read_finite_lane(&mut view, knot_count)?;
+    let multiplicities = read_u32_lane(&mut view, knot_count)?;
     let max_control_count = view
         .remaining()
         .checked_sub(E5_NURBS_PCURVE_TAIL_BYTES)

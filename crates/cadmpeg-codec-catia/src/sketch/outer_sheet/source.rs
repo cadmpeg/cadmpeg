@@ -340,8 +340,8 @@ impl<'a, 's> Graph<'a, 's> {
         };
         let start = point(start_id)?;
         let end = point(end_id)?;
-        let (origin, direction, interval) = geometry::line(record.entity, data)?;
-        for (parameter, point) in interval.into_iter().zip([start, end]) {
+        let (origin, direction, bounds) = geometry::line(record.entity, data)?;
+        for (parameter, point) in bounds.into_iter().zip([start, end]) {
             if (origin.u + parameter * direction.u - point.u)
                 .hypot(origin.v + parameter * direction.v - point.v)
                 > linear_tolerance
@@ -349,7 +349,7 @@ impl<'a, 's> Graph<'a, 's> {
                 return None;
             }
         }
-        Some(SheetLine {
+        let line = SheetLine {
             source_offset: record.entity.byte_offset,
             start_id,
             end_id,
@@ -357,8 +357,23 @@ impl<'a, 's> Graph<'a, 's> {
             end,
             origin,
             direction,
-            interval,
+            interval: bounds,
             forward,
+        };
+        // An edge takes increasing parameters; a line with decreasing bounds
+        // runs from its second point to its first.
+        Some(if bounds[0] < bounds[1] {
+            line
+        } else {
+            SheetLine {
+                start_id: end_id,
+                end_id: start_id,
+                start: end,
+                end: start,
+                interval: [bounds[1], bounds[0]],
+                forward: !forward,
+                ..line
+            }
         })
     }
 
@@ -495,22 +510,6 @@ impl<'a, 's> Graph<'a, 's> {
     }
 }
 
-fn ports(line: &SheetLine) -> (u32, u32) {
-    if line.forward {
-        (line.start_id, line.end_id)
-    } else {
-        (line.end_id, line.start_id)
-    }
-}
-
-fn vertex(line: &SheetLine) -> Point2 {
-    if line.forward {
-        line.start
-    } else {
-        line.end
-    }
-}
-
 fn components(
     ctx: &DecodeContext<'_>,
     lines: &[Option<SheetLine>],
@@ -522,7 +521,7 @@ fn components(
     let mut incoming = std::collections::BTreeMap::new();
     for (index, line) in lines.iter().enumerate() {
         if let Some(line) = line {
-            let (start, end) = ports(line);
+            let [(start, _), (end, _)] = line.ports();
             cadmpeg_core::decode::insert_unique(&mut outgoing, start, index);
             cadmpeg_core::decode::insert_unique(&mut incoming, end, ());
         }
@@ -536,7 +535,7 @@ fn components(
             continue;
         }
         let Some(first) = lines[seed] else { continue };
-        let initial = ports(&first).0;
+        let initial = first.ports()[0].0;
         let mut current = seed;
         let mut count = 0_usize;
         let closed = loop {
@@ -549,7 +548,7 @@ fn components(
             let Some(line) = lines[current] else {
                 break false;
             };
-            let (start, end) = ports(&line);
+            let [(start, _), (end, _)] = line.ports();
             if outgoing.get(&start) != Some(&Some(current))
                 || incoming.get(&start) != Some(&Some(()))
             {
@@ -610,7 +609,13 @@ fn components(
                 .zip(component.iter().cycle().skip(1))
                 .take(component.len())
             {
-                if segments_intersect(line.start, line.end, vertex(a), vertex(b), tolerance) {
+                if segments_intersect(
+                    line.start,
+                    line.end,
+                    a.ports()[0].1,
+                    b.ports()[0].1,
+                    tolerance,
+                ) {
                     return Ok(Vec::new());
                 }
             }
@@ -628,9 +633,9 @@ fn valid_components(
         let Some(first) = component.first() else {
             return Ok(false);
         };
-        *polygon = allocate(ctx, component.len(), vertex(first))?;
+        *polygon = allocate(ctx, component.len(), first.ports()[0].1)?;
         for (slot, line) in polygon.iter_mut().zip(component) {
-            *slot = vertex(line);
+            *slot = line.ports()[0].1;
         }
     }
     let scale = polygons
@@ -647,9 +652,9 @@ fn valid_components(
             return Ok(false);
         }
         for (left, a) in component.iter().enumerate() {
-            let a0 = vertex(a);
+            let a0 = a.ports()[0].1;
             let next_left = next_ring_index(left, component.len())?;
-            let a1 = vertex(&component[next_left]);
+            let a1 = component[next_left].ports()[0].1;
             if (a1.u - a0.u).hypot(a1.v - a0.v) <= coordinate_tolerance {
                 return Ok(false);
             }
@@ -660,8 +665,8 @@ fn valid_components(
                     {
                         continue;
                     }
-                    let b0 = vertex(b);
-                    let b1 = vertex(&candidate[next_right]);
+                    let b0 = b.ports()[0].1;
+                    let b1 = candidate[next_right].ports()[0].1;
                     if segments_intersect(a0, a1, b0, b1, coordinate_tolerance) {
                         return Ok(false);
                     }
@@ -674,8 +679,8 @@ fn valid_components(
         for (index, other) in components.iter().enumerate().skip(next_outer) {
             let polygon = &polygons[index];
             let reverse = &polygons[outer];
-            if strictly_inside_polygon(vertex(&component[0]), polygon, coordinate_tolerance)
-                || strictly_inside_polygon(vertex(&other[0]), reverse, coordinate_tolerance)
+            if strictly_inside_polygon(component[0].ports()[0].1, polygon, coordinate_tolerance)
+                || strictly_inside_polygon(other[0].ports()[0].1, reverse, coordinate_tolerance)
             {
                 return Ok(false);
             }
