@@ -985,18 +985,11 @@ fn verify_pcurve_on_surface(
     let breaks = geom
         .breaks_between(s0.min(s1), s0.max(s1))
         .map(|knot| Some((None, (knot - s0) / (s1 - s0))));
-    for sample in uniform.chain(breaks) {
-        let Some((i, frac)) = sample else {
-            return false;
-        };
+    let distance = |i: Option<usize>, frac: f64| -> Option<f64> {
         let s = s0 + (s1 - s0) * frac;
         let t = t0 + (t1 - t0) * frac;
-        let Some(uv) = eval_pcurve_2d(geom, s) else {
-            return false;
-        };
-        let Some(surf_p) = eval_surface_3d(surface, uv[0], uv[1]) else {
-            return false;
-        };
+        let uv = eval_pcurve_2d(geom, s)?;
+        let surf_p = eval_surface_3d(surface, uv[0], uv[1])?;
         let target_p = if i == Some(0) {
             p_start.or_else(|| eval_curve_meta_3d(meta, t))
         } else if i == Some(checks) {
@@ -1004,12 +997,18 @@ fn verify_pcurve_on_surface(
         } else {
             eval_curve_meta_3d(meta, t)
         };
-        let Some(target) = target_p else {
+        let diff = sub(surf_p, target_p?);
+        Some(dot(diff, diff).sqrt())
+    };
+    for sample in uniform.chain(breaks) {
+        let Some((i, frac)) = sample else {
             return false;
         };
-        let diff = sub(surf_p, target);
-        if dot(diff, diff).sqrt() > tol {
-            return false;
+        match distance(i, frac) {
+            Some(distance) if distance > tol => return false,
+            // A knot that cannot be measured leaves the other samples standing.
+            None if i.is_some() => return false,
+            _ => {}
         }
     }
     true

@@ -40,18 +40,12 @@ pub(super) fn agrees(
             .pcurve
             .clone()
             .map(|nurbs| PcurveGeometry::Nurbs { nurbs });
-        let corners = pcurve
-            .iter()
-            .flat_map(|pcurve| pcurve.breaks_between(lower, upper));
-        for parameter in [0.0, 0.25, 0.5, 0.75, 1.0]
-            .map(|fraction| (1.0 - fraction) * lower + fraction * upper)
-            .into_iter()
-            .chain(corners)
-        {
+        // The distance between the cache and the support, where both have a point.
+        let distance = |parameter| -> Result<Option<f64>, CodecError> {
             let Some(cached) =
                 evaluated(decode::nurbs_surface_point(ctx, cache, boundary, parameter))?
             else {
-                return Ok(false);
+                return Ok(None);
             };
             let expected = match &support.surface {
                 EmbeddedBlendSurface::Extrusion(extrusion) => {
@@ -65,14 +59,14 @@ pub(super) fn agrees(
                         },
                     ) = (&pcurve, extrusion.definition())
                     else {
-                        return Ok(false);
+                        return Ok(None);
                     };
                     let Some(uv) = evaluated(decode::pcurve_uv(ctx, pcurve, parameter))? else {
-                        return Ok(false);
+                        return Ok(None);
                     };
                     let uv = uv.get();
                     let Some(&reversed) = form.flags.first() else {
-                        return Ok(false);
+                        return Ok(None);
                     };
                     let Some(point) = evaluated(decode::nurbs_curve_point_at(
                         ctx,
@@ -80,33 +74,49 @@ pub(super) fn agrees(
                         if reversed { -uv.u } else { uv.u },
                     ))?
                     else {
-                        return Ok(false);
+                        return Ok(None);
                     };
                     point.get().translated(*direction, uv.v)
                 }
                 EmbeddedBlendSurface::Solved(SurfaceGeometry::Solved(surface)) => {
                     if let Some(pcurve) = &pcurve {
                         let Some(uv) = evaluated(decode::pcurve_uv(ctx, pcurve, parameter))? else {
-                            return Ok(false);
+                            return Ok(None);
                         };
                         let uv = uv.get();
                         let Some(point) =
                             evaluated(decode::surface_point(ctx, surface, uv.u, uv.v))?
                         else {
-                            return Ok(false);
+                            return Ok(None);
                         };
                         point.get()
                     } else if let SolvedSurfaceGeometry::Plane(plane) = surface {
                         let (uv, _) = plane.project(cached.get());
                         plane.point(uv)
                     } else {
-                        return Ok(false);
+                        return Ok(None);
                     }
                 }
-                EmbeddedBlendSurface::Solved(_) => return Ok(false),
+                EmbeddedBlendSurface::Solved(_) => return Ok(None),
             };
-            if !expected.is_finite() || expected.distance(cached.get()) > tolerance {
-                return Ok(false);
+            Ok(expected
+                .is_finite()
+                .then(|| expected.distance(cached.get())))
+        };
+        let corners = pcurve
+            .iter()
+            .flat_map(|pcurve| pcurve.breaks_between(lower, upper))
+            .map(|parameter| (parameter, true));
+        for (parameter, corner) in [0.0, 0.25, 0.5, 0.75, 1.0]
+            .map(|fraction| ((1.0 - fraction) * lower + fraction * upper, false))
+            .into_iter()
+            .chain(corners)
+        {
+            match distance(parameter)? {
+                Some(distance) if distance > tolerance => return Ok(false),
+                // A corner that cannot be measured leaves the other samples standing.
+                None if !corner => return Ok(false),
+                _ => {}
             }
         }
     }

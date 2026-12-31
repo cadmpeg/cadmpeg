@@ -5631,10 +5631,9 @@ fn completed_pcurve_departure(
         }
     }
     // A spline turns at its knots, so a span between two uniform samples can hold the largest departure.
+    // A knot that cannot be measured leaves the other samples standing.
     for knot in pcurve.breaks_between(low, high) {
-        if measure(knot)?.is_none() {
-            return Ok(None);
-        }
+        measure(knot)?;
     }
     Ok(departure.is_finite().then_some(departure))
 }

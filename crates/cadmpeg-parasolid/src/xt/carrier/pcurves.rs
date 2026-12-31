@@ -3719,97 +3719,137 @@ fn transfer_intersection_pcurve_with_budget(
     {
         return Ok(None);
     }
-    let Some(first) = transferred_pcurve_sample_with_budget(
-        index,
-        &TransferredPcurveFit {
-            curve,
-            source_surface,
-            source_pcurve,
-            target_surface,
-            source_geometry,
-            target_geometry,
-            tolerance,
-            blend_contact,
-        },
-        &PcurveSampleSeed {
-            parameter: parameter_range[0],
-            seed: None,
-        },
-        budget,
-        geometry_budget,
+    let fit = TransferredPcurveFit {
+        curve,
+        source_surface,
+        source_pcurve,
+        target_surface,
+        source_geometry,
+        target_geometry,
+        tolerance,
+        blend_contact,
+    };
+    let mut sample_at =
+        |parameter, seed, contact_seeds: &mut BlendContactSeedCache, grids: &mut LaneGrids<'_>| {
+            transferred_pcurve_sample_with_budget(
+                index,
+                &fit,
+                &PcurveSampleSeed { parameter, seed },
+                budget,
+                geometry_budget,
+                contact_seeds,
+                grids,
+            )
+        };
+    let Some(first) = sample_at(
+        parameter_range[0],
+        None,
         &mut contact_seeds,
         blend_parameter_grids,
     )?
     else {
         return Ok(None);
     };
-    let Some(mut parameters) = (1..=continuation_steps)
-        .map(|sample_index| {
+    let mut coarse = vec![first];
+    for sample_index in 1..=continuation_steps {
+        let Some(parameter) =
             finite_parameter_sample(parameter_range, sample_index, continuation_steps)
-        })
-        .collect::<Option<Vec<_>>>()
-    else {
-        return Ok(None);
-    };
-    // A corner of the source between two samples ends a segment.
-    parameters.extend(source_pcurve.breaks_between(parameter_range[0], parameter_range[1]));
-    parameters.sort_by(f64::total_cmp);
-    parameters.dedup();
-    let mut coarse = Vec::new();
-    coarse.push(first);
-    for parameter in parameters {
-        let Some(sample) = transferred_pcurve_sample_with_budget(
-            index,
-            &TransferredPcurveFit {
-                curve,
-                source_surface,
-                source_pcurve,
-                target_surface,
-                source_geometry,
-                target_geometry,
-                tolerance,
-                blend_contact,
-            },
-            &PcurveSampleSeed {
-                parameter,
-                seed: coarse.last().map(|sample| sample.1),
-            },
-            budget,
-            geometry_budget,
-            &mut contact_seeds,
-            blend_parameter_grids,
-        )?
+        else {
+            return Ok(None);
+        };
+        let seed = coarse.last().map(|sample| sample.1);
+        let Some(sample) = sample_at(parameter, seed, &mut contact_seeds, blend_parameter_grids)?
         else {
             return Ok(None);
         };
         coarse.push(sample);
     }
+    // A corner of the source between two samples ends a segment. A corner with
+    // no parameters on the target surface is left out.
+    let mut corners = Vec::new();
+    for parameter in source_pcurve.breaks_between(parameter_range[0], parameter_range[1]) {
+        let after = coarse.partition_point(|sample| sample.0 < parameter);
+        if coarse
+            .get(after)
+            .is_some_and(|sample| sample.0 == parameter)
+        {
+            continue;
+        }
+        let seed = after.checked_sub(1).map(|before| coarse[before].1);
+        corners.extend(sample_at(
+            parameter,
+            seed,
+            &mut contact_seeds,
+            blend_parameter_grids,
+        )?);
+    }
     let mut samples = vec![first];
-    for pair in coarse.windows(2) {
-        let Some(()) = append_transferred_pcurve_segment_with_budget(
+    let mut append = |first,
+                      last,
+                      samples: &mut Vec<TransferredPcurveSample>,
+                      contact_seeds: &mut BlendContactSeedCache,
+                      grids: &mut LaneGrids<'_>| {
+        append_transferred_pcurve_segment_with_budget(
             index,
-            &TransferredPcurveFit {
-                curve,
-                source_surface,
-                source_pcurve,
-                target_surface,
-                source_geometry,
-                target_geometry,
-                tolerance,
-                blend_contact,
-            },
+            &fit,
             &TransferSegment {
-                first: pair[0],
-                last: pair[1],
+                first,
+                last,
                 depth: 0,
             },
             TransferOutput {
-                samples: &mut samples,
-                contact_seeds: &mut contact_seeds,
-                blend_parameter_grids,
+                samples,
+                contact_seeds,
+                blend_parameter_grids: grids,
             },
             budget,
             geometry_budget,
+        )
+    };
+    let mut corners = corners.into_iter().peekable();
+    for pair in coarse.windows(2) {
+        let kept = samples.len();
+        let mut start = pair[0];
+        let mut cut = false;
+        let mut transferred = true;
+        while let Some(corner) = corners.next_if(|corner| corner.0 < pair[1].0) {
+            cut = true;
+            if transferred {
+                transferred = append(
+                    start,
+                    corner,
+                    &mut samples,
+                    &mut contact_seeds,
+                    blend_parameter_grids,
+                )?
+                .is_some();
+                start = corner;
+            }
+        }
+        if transferred
+            && append(
+                start,
+                pair[1],
+                &mut samples,
+                &mut contact_seeds,
+                blend_parameter_grids,
+            )?
+            .is_some()
+        {
+            continue;
+        }
+        if !cut {
+            return Ok(None);
+        }
+        // Next to a corner, a piece can have no transfer where the interval
+        // between the two uniform samples has one.
+        samples.truncate(kept);
+        let Some(()) = append(
+            pair[0],
+            pair[1],
+            &mut samples,
+            &mut contact_seeds,
+            blend_parameter_grids,
         )?
         else {
             return Ok(None);

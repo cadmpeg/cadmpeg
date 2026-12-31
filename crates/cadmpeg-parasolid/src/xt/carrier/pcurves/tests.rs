@@ -1876,3 +1876,79 @@ fn a_corner_of_the_source_between_the_transfer_samples_is_in_the_transferred_pcu
     });
     assert!((corner.v - 5.0).abs() < 1.0e-6, "{corner:?}");
 }
+
+#[test]
+fn a_corner_that_leaves_the_target_surface_keeps_the_transferred_pcurve() {
+    use cadmpeg_ir::geometry::analytic::PlaneSurface;
+    use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+    use cadmpeg_ir::math::Vector3;
+
+    let surface = |name: &str, normal| {
+        let id = SurfaceId::mint(format!("test:transfer-leaves:surface#{name}"))
+            .expect("identity grammar");
+        let plane = PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            normal,
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .expect("plane");
+        (
+            id.clone(),
+            Surface::new(
+                id,
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)),
+            ),
+        )
+    };
+    // The planes meet in the x axis, which is `v = 0` of both.
+    let mut ir = CadIr::empty();
+    let (source, plane) = surface("1", Vector3::new(0.0, 1.0, 0.0));
+    ir.geometry.surfaces.push(plane);
+    let (target, plane) = surface("2", Vector3::new(0.0, 0.0, 1.0));
+    ir.geometry.surfaces.push(plane);
+    let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+    let curve = CurveId::mint("test:transfer-leaves:curve#1").expect("identity grammar");
+    // The source leaves the target surface at its knot 9.5, which no uniform
+    // sample reads.
+    let pcurve = PcurveGeometry::Nurbs {
+        nurbs: PcurveNurbs::from_lanes(
+            1,
+            vec![0.0, 0.0, 9.3, 9.5, 9.7, 64.0, 64.0],
+            [(0.0, 0.0), (9.3, 0.0), (9.5, 5.0), (9.7, 0.0), (64.0, 0.0)]
+                .map(|(u, v)| Point2::new(u, v))
+                .to_vec(),
+            None,
+            false,
+        )
+        .expect("pcurve"),
+    };
+    let point = crate::test_support::with_decode_context(|ctx| {
+        let geometry = super::GeometryWorkBudget::from_context(ctx, 1 << 20);
+        let transfers = super::WorkBudget::new(1 << 16);
+        let grids = super::BlendGrids::new();
+        let transferred = super::transfer_intersection_pcurve(
+            &index,
+            &super::PcurveTransfer {
+                curve: &curve,
+                source_surface: &source,
+                source_pcurve: &pcurve,
+                target_surface: &target,
+                parameter_range: [0.0, 64.0],
+                tolerance: 1.0e-6,
+            },
+            &transfers,
+            &geometry,
+            &mut super::LaneGrids::new(&grids),
+        )
+        .expect("within budget")
+        .expect("transferred");
+        cadmpeg_ir::eval::decode::pcurve_uv(ctx, &transferred, 9.5)
+            .expect("point")
+            .get()
+    });
+    assert!(
+        (point.u - 9.5).abs() < 1.0e-6 && point.v.abs() < 1.0e-6,
+        "{point:?}"
+    );
+}

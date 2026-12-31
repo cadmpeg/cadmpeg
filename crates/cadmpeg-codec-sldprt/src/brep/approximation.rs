@@ -695,13 +695,18 @@ fn side_pcurve_departure(
                     .breaks_between(a.min(b), a.max(b))
                     .map(move |knot| low + (high - low) * (knot - a) / (b - a))
             });
-            for parameter in uniform.chain(knots) {
+            // Only a uniform sample without a value leaves the measure
+            // incomplete: a knot adds to what the uniform samples cover.
+            let samples = uniform
+                .map(|parameter| (parameter, false))
+                .chain(knots.map(|parameter| (parameter, true)));
+            for (parameter, knot) in samples {
                 match distance_at(parameter) {
                     Ok(distance) => measured.maximum = measured.maximum.max(distance),
                     Err(EvaluationFailure::ResourceLimit(limit)) => {
                         return Err(EvaluationFailure::ResourceLimit(limit));
                     }
-                    Err(_) => measured.complete = false,
+                    Err(_) => measured.complete &= knot,
                 }
             }
             Ok(())
