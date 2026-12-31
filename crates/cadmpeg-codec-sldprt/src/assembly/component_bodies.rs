@@ -360,14 +360,8 @@ impl AssemblyProjection {
                 continue;
             }
             ctx.charge_entities(1, "project SolidWorks changed component bodies")?;
-            let steps = component.path.iter().map(|occurrence| PathStep {
-                occurrence: StepRef::Occurrence(occurrence.clone()),
-                configuration: None,
-            });
-            root.instance_bodies.push(InstanceBodies {
-                occurrence: OccurrencePath(steps.collect()),
-                bodies,
-            });
+            let steps = component.path.iter().map(|occurrence| PathStep::new(StepRef::Occurrence(occurrence.clone())));
+            root.instance_bodies.push(InstanceBodies { bodies, ..InstanceBodies::new(OccurrencePath(steps.collect())) });
             stated.push(component.name.as_str());
         }
         if !bodiless.is_empty() {
