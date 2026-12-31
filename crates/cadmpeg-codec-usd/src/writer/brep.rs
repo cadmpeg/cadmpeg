@@ -3,6 +3,7 @@
 
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::index::ModelIndex;
+use cadmpeg_ir::tessellation::UsedVertices;
 use cadmpeg_ir::tessellation::{Tessellation, TessellationMesh};
 use cadmpeg_ir::topology::Body;
 
@@ -43,7 +44,7 @@ pub(super) fn mesh(
     let mut normals = Vec::new();
     let mut triangles = Vec::new();
     let mut faults = FaceFaults::default();
-    let mut renumbered = Vec::new();
+    let mut used = UsedVertices::default();
     let mut kept = std::collections::BTreeSet::new();
     let batch = MESHES_PER_WORKER * cadmpeg_core::parallelism();
     let mut fresh = Vec::new().into_iter();
@@ -77,28 +78,22 @@ pub(super) fn mesh(
             faults.sense_reversed.push(face.to_string());
         }
         let first = triangles.len();
-        renumbered.clear();
-        renumbered.resize(mesh.positions.len(), None);
+        used.reset(mesh.positions.len());
+        let base = u32::try_from(positions.len()).ok();
         for corners in &mesh.triangles {
-            let mut triangle = [0_u32; 3];
-            for (slot, corner) in triangle.iter_mut().zip(corners) {
-                if let Some(index) = renumbered[*corner] {
-                    *slot = index;
-                    continue;
-                }
-                let Ok(index) = u32::try_from(positions.len()) else {
-                    faults
-                        .unmeshed
-                        .push(format!("{face}: the mesh exceeds the u32 index range"));
-                    return (None, faults);
-                };
-                renumbered[*corner] = Some(index);
-                positions.push(mesh.positions[*corner]);
-                normals.push(mesh.normals[*corner]);
-                *slot = index;
-            }
+            let Some(triangle) = used.triangle(*corners).zip(base).and_then(|(local, base)| {
+                let [a, b, c] = local.map(|corner| base.checked_add(corner));
+                Some([a?, b?, c?])
+            }) else {
+                faults
+                    .unmeshed
+                    .push(format!("{face}: the mesh exceeds the u32 index range"));
+                return (None, faults);
+            };
             triangles.push(triangle);
         }
+        positions.extend(used.rows().iter().map(|&row| mesh.positions[row]));
+        normals.extend(used.rows().iter().map(|&row| mesh.normals[row]));
         if triangles.len() > first {
             ranges.push(((*face).clone(), first..triangles.len()));
         }

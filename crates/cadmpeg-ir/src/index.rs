@@ -6,6 +6,7 @@
 pub mod identities;
 pub mod records;
 
+use cadmpeg_core::collections::insert_consistent;
 use identities::{hash_str, FlatStrMap};
 use std::collections::HashMap;
 
@@ -466,13 +467,7 @@ macro_rules! define_model_index {
                     let mut ranges = HashMap::default();
                     for edge in &self.ir.geometry.edges {
                         if let (Some(carrier), Some(range)) = (edge.curve(), edge.param_range()) {
-                            ranges.entry(carrier.as_str())
-                                .and_modify(|agreed| {
-                                    if *agreed != Some(range) {
-                                        *agreed = None;
-                                    }
-                                })
-                                .or_insert(Some(range));
+                            insert_consistent(&mut ranges, carrier.as_str(), range);
                         }
                     }
                     ranges

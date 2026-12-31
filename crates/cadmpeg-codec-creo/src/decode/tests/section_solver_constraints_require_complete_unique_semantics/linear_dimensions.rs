@@ -60,6 +60,7 @@ fn unequal_axis_distances_reject_contradicting_parameter_bindings() {
                     losses[0].code,
                     crate::loss::CreoLossCode::SectionDimensionBindingContradiction.kind()
                 );
+                assert_eq!(losses[0].entity.as_deref(), Some(sketch.as_str()));
                 assert!(matches!(
                     &constraints[0].0.kind,
                     SectionRelationKind::Native {

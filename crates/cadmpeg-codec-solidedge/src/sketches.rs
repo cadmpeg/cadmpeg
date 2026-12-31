@@ -55,7 +55,7 @@ mod pattern_profile;
 mod profile_sets;
 pub(crate) use profile_sets::parse as profile_set_members;
 mod relations;
-pub(crate) use relations::constraint_id;
+pub(crate) use relations::{constraint_id, HoleDiameter};
 
 const PART_CLASS: &str = "CLSID_JMPart";
 const PROFILE_CLASS: &str = "CLSID_JProfile";
@@ -1194,6 +1194,13 @@ pub(crate) fn loft_section_words(
     sections.into_iter().map(Ok).collect()
 }
 
+/// The loss of `count` profile members of `class` that do not read.
+pub(crate) fn relations_unread(class: &str, reason: &str, count: usize) -> LossNote {
+    SolidEdgeLossCode::SketchRelationsUnread.note(format!(
+        "{count} profile member(s) of class {class} are not read: {reason}"
+    ))
+}
+
 fn profile_unread(profile: u32, owner: u32, reason: &str) -> LossNote {
     SolidEdgeLossCode::SketchUnread.note(format!(
         "profile object {profile:#x} of feature object {owner:#x} does not read: {reason}; \
@@ -1736,7 +1743,8 @@ fn insert_shared_sketch_features(ir: &mut CadIr, shared_owners: Vec<SharedSketch
 /// `CLSID_JProfile` members of the same `CLSID_JProfileSet` into one sketch
 /// when their stored frames agree (§5.1). A profile that does not read adds
 /// `sketch.unread`; unread constraints and dimensions add
-/// `sketch.relations-unread` notes keyed by class and reason.
+/// `sketch.relations-unread` notes keyed by class and reason. Returns the
+/// diameter dimensions of hole positions, which the hole steps can state.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     cluster: &Cluster<'_>,
@@ -1744,7 +1752,7 @@ pub(crate) fn project(
     listed: &[Listed],
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
+) -> Result<Vec<HoleDiameter>, CodecError> {
     let feature_indices = crate::feature_list::feature_indices(&ir.design.features);
     let profile_sets = profile_sets::index(cluster, types);
     let mut claimed = BTreeMap::<u32, u32>::new();
@@ -2057,9 +2065,23 @@ pub(crate) fn project(
     if projected.assumed_points > 0 {
         losses.push(
             SolidEdgeLossCode::SketchDimensionPointsAssumed.note(format!(
-                "{} sketch dimensions use the points of their point indices, but their keypoint \
-             selectors give the same value at other points",
+                "{} sketch dimensions have point indices and keypoint selectors that give the same \
+             value at different points; the choice between them is assumed",
                 projected.assumed_points
+            )),
+        );
+    }
+    if projected.assumed_kinds > 0 {
+        losses.push(SolidEdgeLossCode::SketchDimensionKindAssumed.note(format!(
+            "{} sketch dimensions of kind 9 without a trailing value are read as twice a distance",
+            projected.assumed_kinds
+        )));
+    }
+    if projected.assumed_references > 0 {
+        losses.push(
+            SolidEdgeLossCode::SketchDimensionReferenceAssumed.note(format!(
+                "{} sketch dimensions are read as the distance from an assumed reference line",
+                projected.assumed_references
             )),
         );
     }
@@ -2086,9 +2108,7 @@ pub(crate) fn project(
         );
     }
     for ((class, reason), count) in projected.unread {
-        losses.push(SolidEdgeLossCode::SketchRelationsUnread.note(format!(
-            "{count} profile member(s) of class {class} are not read: {reason}"
-        )));
+        losses.push(relations_unread(&class, reason, count));
     }
     for ((class, reason), count) in projected.disagrees {
         losses.push(SolidEdgeLossCode::SketchRelationDisagrees.note(format!(
@@ -2101,7 +2121,7 @@ pub(crate) fn project(
     ir.design.sketches.extend(sketches);
     ir.design.sketch_entities.extend(entities);
     ir.design.sketch_constraints.extend(projected.constraints);
-    Ok(())
+    Ok(projected.hole_diameters)
 }
 
 pub(crate) fn name_untyped_profiles(

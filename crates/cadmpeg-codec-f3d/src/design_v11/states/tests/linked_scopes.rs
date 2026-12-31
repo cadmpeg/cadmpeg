@@ -145,6 +145,63 @@ fn a_linked_scope_gives_its_state_where_each_of_them_lies_in_one_history() {
 }
 
 #[test]
+fn a_linked_scope_that_is_the_operation_of_an_item_keeps_its_own_states() {
+    const LINKED: &[u32] = &[100, 11, 101];
+    let design = design(&["a", "b", "c"], "c", Vec::new());
+    let tail = |state, previous, linked| Tail {
+        state,
+        previous,
+        flags: None,
+        history: None,
+        linked,
+    };
+    let tails = Tails::from([
+        ((STREAM, 11), tail(Some(3), Some(2), LINKED)),
+        ((STREAM, 100), tail(None, None, LINKED)),
+        ((STREAM, 101), tail(None, None, &[])),
+    ]);
+    let items = design
+        .scope
+        .items
+        .values()
+        .map(|(stream, record)| (stream.as_str(), *record))
+        .collect();
+    let histories = histories(&STORED);
+    let linking = linking_items(&tails, &items);
+    assert_eq!(
+        part_items(&tails, &items, &linking, &histories),
+        [((STREAM, 100), 11), ((STREAM, 101), 11)]
+            .into_iter()
+            .collect()
+    );
+    let (entries, _) = walk(
+        &design,
+        vec![
+            bound(0, 2, Some(1)),
+            bound(0, 3, Some(2)),
+            bound(0, 4, Some(3)),
+        ],
+        &STORED,
+    );
+    let entries = entries
+        .into_iter()
+        .flat_map(|entry| {
+            let found = linked(&tails, &entry, &items, &linking, &histories).unwrap();
+            parts(entry, found)
+        })
+        .collect::<Vec<_>>();
+    let Plan { planned, stop, .. } = plan_of(&entries, &STORED);
+    assert_eq!(stop, None);
+    assert_eq!(
+        planned
+            .iter()
+            .map(|planned| (entries[planned.entry].feature, planned.targets[0]))
+            .collect::<Vec<_>>(),
+        [(&feature_id("b"), Some(3)), (&feature_id("a"), Some(2))]
+    );
+}
+
+#[test]
 fn a_part_belongs_to_the_linked_item_that_changes_its_history() {
     const LINKED: &[u32] = &[11, 100, 12, 101];
     const STATES: [Stored; 2] = [
