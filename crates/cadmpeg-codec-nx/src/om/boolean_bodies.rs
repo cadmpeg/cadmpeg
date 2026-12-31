@@ -6,12 +6,13 @@
 
 use std::collections::BTreeSet;
 
+use super::core_reader::literal;
 use super::edge_picks::only;
 use super::model_objects::{read_model_ref, ModelRef};
 use super::operation_body_write_frames;
 use super::operation_chain::ObjectStarts;
 use super::operation_record::OperationPayload;
-use super::pattern_members::{literal, object, optional_len};
+use super::pattern_members::{object, optional_len};
 
 /// The first bytes of a `UGS::ModlUtils::BooleanComponent`.
 const COMPONENT_MARKER: [u8; 6] = [0xe0, 0x7f, 0xff, 0xff, 0xff, 0x01];

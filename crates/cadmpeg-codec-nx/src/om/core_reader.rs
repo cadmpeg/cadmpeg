@@ -10,6 +10,13 @@ use super::scalar::ShiftedBinary64;
 use super::state_index::StateIndexToken;
 use std::num::NonZeroU8;
 
+/// Passes `expected` at `at`. The cursor does not move when other bytes stand there.
+pub(super) fn literal(bytes: &[u8], at: &mut usize, expected: &[u8]) -> Option<()> {
+    bytes.get(*at..)?.starts_with(expected).then_some(())?;
+    *at = at.checked_add(expected.len())?;
+    Some(())
+}
+
 pub(super) struct Reader<'a> {
     pub(super) bytes: &'a [u8],
     pub(super) at: usize,
@@ -22,7 +29,7 @@ impl<'a> Reader<'a> {
         self.take(1)?.first().copied()
     }
     pub(super) fn fixed(&mut self, expected: &[u8]) -> Option<()> {
-        (self.take(expected.len())? == expected).then_some(())
+        literal(self.bytes, &mut self.at, expected)
     }
     pub(super) fn zero_or_binary64(&mut self) -> Option<()> {
         if self.bytes.get(self.at) == Some(&0) {

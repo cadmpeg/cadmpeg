@@ -6,6 +6,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use super::core_reader::literal;
 use super::feature_constructions::{class_name, read_nullable_payload_ref, NullablePayloadRef};
 use super::model_objects::{read_list_len, read_state_object_id};
 use super::TypeDefinition;
@@ -36,15 +37,11 @@ fn byte(payload: &[u8], at: &mut usize) -> Option<u8> {
     Some(value)
 }
 
-fn literal(payload: &[u8], at: &mut usize, expected: u8) -> Option<()> {
-    (byte(payload, at)? == expected).then_some(())
-}
-
 fn table(payload: &[u8], start: usize, types: &[TypeDefinition<'_>]) -> Option<ExtrudeLabels> {
     let at = &mut { start };
-    literal(payload, at, 0x01)?;
-    literal(payload, at, 0x00)?;
-    literal(payload, at, 0x00)?;
+    literal(payload, at, &[0x01])?;
+    literal(payload, at, &[0x00])?;
+    literal(payload, at, &[0x00])?;
     (class_name(types, byte(payload, at)?)? == TABLE_CLASS).then_some(())?;
     let mut sides = Vec::new();
     for _ in 0..4 {
@@ -55,19 +52,19 @@ fn table(payload: &[u8], start: usize, types: &[TypeDefinition<'_>]) -> Option<E
         }
         for _ in 0..read_list_len(payload, at)? {
             (class_name(types, byte(payload, at)?)? == ROW_CLASS).then_some(())?;
-            literal(payload, at, 0x01)?;
-            literal(payload, at, 0x02)?;
+            literal(payload, at, &[0x01])?;
+            literal(payload, at, &[0x02])?;
             let label = read_state_object_id(payload, at)?;
             if let NullablePayloadRef::Ref(curve) = read_nullable_payload_ref(payload, at)? {
                 sides.push((label, curve.value()));
             }
         }
     }
-    literal(payload, at, 0x01)?;
+    literal(payload, at, &[0x01])?;
     let mut loops = Vec::new();
     for _ in 0..read_list_len(payload, at)? {
         byte(payload, at)?;
-        literal(payload, at, 0x01)?;
+        literal(payload, at, &[0x01])?;
         let mut curves = Vec::new();
         for _ in 0..read_list_len(payload, at)? {
             let NullablePayloadRef::Ref(curve) = read_nullable_payload_ref(payload, at)? else {
@@ -76,11 +73,11 @@ fn table(payload: &[u8], start: usize, types: &[TypeDefinition<'_>]) -> Option<E
             curves.push(curve.value());
         }
         loops.push(curves);
-        literal(payload, at, 0x01)?;
+        literal(payload, at, &[0x01])?;
         for _ in 0..read_list_len(payload, at)? {
             read_state_object_id(payload, at)?;
         }
-        literal(payload, at, 0x00)?;
+        literal(payload, at, &[0x00])?;
     }
     Some(ExtrudeLabels { sides, loops })
 }

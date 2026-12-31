@@ -9,6 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::core_reader::literal;
 use super::edge_picks::only;
 use super::model_objects::{read_list_len, read_model_ref, read_state_object_id, ModelRef};
 use super::operation_chain::ObjectStarts;
@@ -237,12 +238,6 @@ impl<'a> History<'a> {
 pub(super) struct Owned {
     pub(super) inputs: Vec<usize>,
     pub(super) results: Vec<usize>,
-}
-
-pub(super) fn literal(bytes: &[u8], at: &mut usize, expected: &[u8]) -> Option<()> {
-    bytes.get(*at..)?.starts_with(expected).then_some(())?;
-    *at = at.checked_add(expected.len())?;
-    Some(())
 }
 
 pub(super) fn object(bytes: &[u8], at: &mut usize, holder: usize) -> Option<usize> {

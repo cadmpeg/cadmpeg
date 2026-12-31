@@ -8,6 +8,7 @@
 
 use std::collections::BTreeMap;
 
+use super::core_reader::literal;
 use super::feature_constructions::read_nullable_payload_ref;
 use super::model_objects::{
     read_list_len, read_model_ref, read_om_scalar, read_state_object_id, ModelRef,
@@ -82,12 +83,6 @@ pub(crate) fn picked_edges(
                 .collect()
         })
         .collect()
-}
-
-fn literal(bytes: &[u8], at: &mut usize, expected: &[u8]) -> Option<()> {
-    bytes.get(*at..)?.starts_with(expected).then_some(())?;
-    *at = at.checked_add(expected.len())?;
-    Some(())
 }
 
 fn flag(bytes: &[u8], at: &mut usize) -> Option<()> {
