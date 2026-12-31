@@ -2004,7 +2004,8 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
                         }
                         let shell = self.compose(local, self.location(child.location)?)?;
                         closed = closed
-                            .saturating_add(usize::from(self.shell_closed(child.shape, shell)?));
+                            .checked_add(usize::from(self.shell_closed(child.shape, shell)?))
+                            .ok_or_else(|| CodecError::malformed("closed shell count overflows"))?;
                     }
                     if shells_only {
                         kind_of_closed_parts(closed, shape.children.len())

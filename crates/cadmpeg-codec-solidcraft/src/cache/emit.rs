@@ -640,7 +640,9 @@ pub(super) fn emit(
                 id: ids.vertex(index(*vertex, positions.len(), "vertex")?),
             }],
         };
-        closed = closed.saturating_add(usize::from(owner[shell] != 0));
+        closed = closed
+            .checked_add(usize::from(owner[shell] != 0))
+            .ok_or_else(|| CodecError::malformed("SolidCraft closed shell count overflows"))?;
         sink.geometry.shells.push(Shell {
             id: ids.shell(shell),
             region: ids.region(owner[shell]),
