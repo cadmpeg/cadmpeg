@@ -20,6 +20,7 @@ use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, UnitVector2, UnitVector3};
 use cadmpeg_ir::units::Tolerances;
 
+use super::number_token::read_short;
 use super::pattern::PatternAtom;
 use super::sketch_constraints::{
     parse_sketch_constraints, GeomEntityEntry, GeomEntityKind, ResolvedSketchConstraint,
@@ -144,6 +145,13 @@ pub(super) fn read_state_object_id(bytes: &[u8], at: &mut usize) -> Option<u32> 
     let number = token.object_number()?;
     *at = at.checked_add(token.raw().len())?;
     Some(number)
+}
+
+/// Reads the two save numbers at the start of an object: the save that made
+/// the object, and the last one that changed it.
+pub(super) fn read_saves(object: &[u8], at: &mut usize) -> Option<[u32; 2]> {
+    let mut save = || u32::try_from(read_short(object, at)?).ok();
+    Some([save()?, save()?])
 }
 
 /// Reads the length of a list that is not empty. The one-byte form is one more

@@ -713,14 +713,6 @@ assigns control geometry, continuity, or terminal semantics.
 
 **Conflict.** The physical span count locates storage; it does not identify a topology kind or establish active membership. A product boundary and a topology registry declaration constrain the admitted identity table but do not assign semantics to every complete physical array.
 
-### OM-61. `RMFastLoad` opaque storage roles
-
-**Question.** What do header word `h[1]` and the terminal triple tokens, preamble, and trailer encode?
-
-**Known.** `siemens_nx.md` §7.1 "`RMFastLoad` uses entry-relative physical column storage." defines the unique boundary array and complete terminal triple table. Boundaries can split complete product strings and logical rows. The terminal and class-registry counts are independent; none of the three token positions supplies a universal section-local class selector.
-
-**Need.** Identify independently discriminated logical fields and their native identity relations. Preserve opaque bytes until a complete row supplies the required selector or relation.
-
 ### OM-62. Plain declarations after the final complete member head
 
 **Question.** Which independent boundary delimits a plain-name declaration lane after the final complete `m_` head?
@@ -820,6 +812,21 @@ A current entity of one result `GROUP` can be older than the `GROUP`, or newer o
 **Known.** `siemens_nx.md` §7.1 defines cross-section OM joins that project `EXTRUDE` limits (including `UGS::SNAP_TO_selected` as `Limit::ToGeometry` with an unread target and no offset), direction, Boolean mode, target body, and owning sketch profile, `SWP104` revolve and tube operands, `BLEND` constant radius and picked edges, `CHAMFER` size expressions and picked edges, `SHELL` wall thickness, `DRAFT` angle, pull direction, and neutral plane, `Mirror Feature` datum plane or inline Householder reflection matrix, `CYLINDER`, `SPHERE`, and `BLOCK` primitive dimensions and placements, `THICKEN_SHEET` one-side wall thickness, `SIMPLE HOLE` / `HOLE PACKAGE` / `CBORE_HOLE` / `CSUNK_HOLE` diameters, depths, until-selected limits (with an unread target and no offset), counterbore/countersink heads, drill-point or flat bottoms, and placements, and linear/circular `Pattern Feature` and `Pattern Geometry` layouts, while charging `nx/feature.construction-incomplete` for selections and operands not read from the OM payload (such as face or seed picks, edge picks of operations other than `BLEND` and `CHAMFER`, until-selected target references and offset frames, hole thread standards, rib operands, and profile curves without an earlier owning sketch).
 
 **Need.** For each family, save a minimal single-feature part twice, changing one authored control (face selection, thread standard, or rib thickness) per save, and compare the operation payload frames and referenced objects.
+
+### OM-6547A. Header of a section frame
+
+**Question.** What do the other bits of the three flag bytes and the header words 2 and 7
+of an OM section state? What does the coding 39 of `/Root/FastLoad/Structure` change
+against 37? Why does a segment of type 15 end with `ff ff` and not with the end marker?
+
+**Known.** `siemens_nx.md` §3.4 "A size-framed OM section is one contiguous run"
+gives the frame. In the 14 sections of the two files of `corpus/`, the version of the frame
+is 10, and words 2 and 7 are 0. The coding is 39 in the two `/Root/FastLoad/Structure` and 37
+in the other 12. The first flag byte is `73` in the two `/Root/FastLoad/RMFastLoad`, and
+`13`, or `12` in a section without member declarations, in the others. The second flag byte
+is 1 in the two sections of segment type 1 only, and the third one is 0.
+
+**Need.** Save a part and an assembly in two releases, and compare these fields.
 
 ## 3. Assembly and material data
 

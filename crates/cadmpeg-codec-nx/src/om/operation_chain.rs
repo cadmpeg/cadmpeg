@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::bytes::find;
 use cadmpeg_core::decode::{index_from_u32, View};
 
-use super::model_objects::{read_model_ref, ModelRef};
+use super::model_objects::{read_model_ref, read_saves, ModelRef};
 
 /// The start of the first object, from the start of its section.
 const OBJECT_BASE: usize = 12;
@@ -90,26 +90,11 @@ fn ids_after(words: &[u32], at: usize, run: usize) -> Option<usize> {
     (distinct.len() == count).then_some(count)
 }
 
-/// Skips one number: `01..7f`, or `80..9f`, `a0..bf` or `c0..df` with one, two
-/// or three more bytes.
-fn skip_number(bytes: &[u8], at: &mut usize) -> Option<()> {
-    let width: usize = match bytes.get(*at)? {
-        0x01..=0x7f => 1,
-        0x80..=0x9f => 2,
-        0xa0..=0xbf => 3,
-        0xc0..=0xdf => 4,
-        _ => return None,
-    };
-    *at = at.checked_add(width)?;
-    Some(())
-}
-
 /// The link of `object`: null at the end of the chain, or an operation. `None`
-/// where it does not read. Two numbers stand before it.
+/// where it does not read. The two save numbers of the object stand before it.
 fn link(object: &[u8], index: usize, operations: &BTreeSet<usize>) -> Option<ModelRef> {
     let mut at = 0;
-    skip_number(object, &mut at)?;
-    skip_number(object, &mut at)?;
+    read_saves(object, &mut at)?;
     read_model_ref(object, &mut at, index).filter(|link| match link {
         ModelRef::Null => true,
         ModelRef::Index(target) => operations.contains(target),

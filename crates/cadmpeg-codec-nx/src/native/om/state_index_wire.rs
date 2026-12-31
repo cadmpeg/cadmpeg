@@ -37,7 +37,10 @@ impl Serialize for OmAuditTrailRow {
         OmAuditTrailRowWire {
             id: self.id.as_str(),
             section_link: self.section_link.as_str(),
-            ordinal: record.ordinal.value(),
+            ordinal: record
+                .ordinal
+                .object_number()
+                .ok_or_else(|| serde::ser::Error::custom("ordinal: no save number"))?,
             raw_ordinal: NativeBytes::<&[u8]>::from(record.ordinal.raw()),
             frame_selector: record.frame_selector,
             timestamp: record.timestamp,
@@ -59,7 +62,7 @@ impl From<OmAuditTrailRow> for OmAuditTrailRowWire {
         Self {
             id: value.id,
             section_link: value.section_link,
-            ordinal: record.ordinal.value(),
+            ordinal: record.ordinal.object_number().unwrap_or_default(),
             raw_ordinal: (record.ordinal.raw().to_vec()).into(),
             frame_selector: record.frame_selector,
             timestamp: record.timestamp,
@@ -76,7 +79,7 @@ impl TryFrom<OmAuditTrailRowWire> for OmAuditTrailRow {
     type Error = String;
     fn try_from(wire: OmAuditTrailRowWire) -> Result<Self, Self::Error> {
         let record = crate::om::audit::AuditRecord {
-            ordinal: StateIndexToken::from_wire(wire.ordinal, &wire.raw_ordinal)
+            ordinal: StateIndexToken::from_number(wire.ordinal, &wire.raw_ordinal)
                 .map_err(|error| format!("ordinal/raw_ordinal: {error}"))?,
             frame_selector: wire.frame_selector,
             timestamp: wire.timestamp,
@@ -366,7 +369,7 @@ mod tests {
 
     #[test]
     fn audit_wire_rejects_raw_and_extent_disagreement() {
-        let json = r#"{"id":"audit","section_link":"section","ordinal":2,"raw_ordinal":"02","timestamp":0,"value_marker":160,"value":0,"raw_value":"a00000","raw":"040213e000000000a00000","source_entry":"om","source_offset":0,"end_offset":11}"#;
+        let json = r#"{"id":"audit","section_link":"section","ordinal":1,"raw_ordinal":"02","timestamp":0,"value_marker":160,"value":0,"raw_value":"a00000","raw":"040213e000000000a00000","source_entry":"om","source_offset":0,"end_offset":11}"#;
         let wire: serde_json::Value = serde_json::from_str(json).unwrap();
         for (field, replacement) in [
             ("raw", cadmpeg_core::json!("")),
@@ -422,7 +425,7 @@ mod tests {
             ],
         );
         let mut out_of_range: serde_json::Value = serde_json::from_str(json).unwrap();
-        out_of_range["introduced_state"] = cadmpeg_core::json!(0x7f00);
+        out_of_range["introduced_state"] = cadmpeg_core::json!(0x1_0000);
         assert!(json::from_value::<OmOperationStateCounter>(out_of_range).is_err());
     }
 

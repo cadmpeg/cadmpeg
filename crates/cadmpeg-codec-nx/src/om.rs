@@ -130,6 +130,7 @@ use pattern::{
     LocatedPatternInstance, PatternAtom, PatternInstance, PatternRow, PatternRows, PatternTerminal,
     PatternValue, PatternWide, PatternWideValues,
 };
+pub(crate) mod number_token;
 pub(crate) mod scalar;
 pub(crate) mod swp104_state;
 use scalar::{
@@ -2998,7 +2999,7 @@ fn audit_trail_rows(
             at = at.checked_add(1)?;
             continue;
         };
-        let ordinal = row.record().ordinal.value();
+        let ordinal = row.record().ordinal.object_number()?;
         if previous_ordinal.is_some_and(|previous| ordinal <= previous) {
             return None;
         }
@@ -3073,7 +3074,7 @@ fn operation_state_journal_groups_before_boundary(
             continue;
         };
         for row in group.rows().iter() {
-            let ordinal = row.ordinal().value();
+            let ordinal = row.save()?;
             if previous_ordinal.is_some_and(|previous| ordinal <= previous) {
                 return None;
             }

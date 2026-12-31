@@ -147,6 +147,10 @@ impl<T> CommonFrameSuffix<T> {
     pub(crate) fn local_ordinal(&self) -> u32 {
         self.local_ordinal.value()
     }
+    /// The number of the save that the local ordinal states.
+    pub(crate) fn save(&self) -> Option<u32> {
+        self.local_ordinal.number()
+    }
     pub(crate) fn raw_local_ordinal(&self) -> &[u8] {
         self.local_ordinal.raw()
     }

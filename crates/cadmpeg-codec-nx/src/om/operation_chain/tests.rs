@@ -59,7 +59,7 @@ fn the_link_follows_two_numbers_of_any_width() {
         &[0x05, 0x07][..],
         &[0x05, 0x80, 0xc8],
         &[0x80, 0x90, 0x80, 0xc8],
-        &[0x05, 0xa1, 0x02, 0x03],
+        &[0x05, 0xc0, 0x12, 0x03],
     ] {
         let objects = [numbered(numbers, &[0x41]), operation(&[0xff])];
         let (bytes, starts) = section(&objects);
@@ -70,7 +70,7 @@ fn the_link_follows_two_numbers_of_any_width() {
             "{numbers:02x?}"
         );
     }
-    // A number has no byte `00`.
+    // `00` is the number -1, which is no save.
     let objects = [numbered(&[0x05, 0x00], &[0x41]), operation(&[0xff])];
     let (bytes, starts) = section(&objects);
     assert_eq!(operation_places(&bytes, &[starts[0], starts[1]], &[]), None);

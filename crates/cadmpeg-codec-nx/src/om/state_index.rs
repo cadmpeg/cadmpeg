@@ -77,6 +77,17 @@ impl StateIndexToken {
         }
     }
 
+    /// The token `raw` where it states `number`.
+    pub(crate) fn from_number(number: u32, raw: &[u8]) -> Result<Self, &'static str> {
+        let token = Self::read_at(raw, 0)
+            .filter(|token| token.raw().len() == raw.len())
+            .ok_or("invalid number token")?;
+        if token.object_number() != Some(number) {
+            return Err("number disagrees with raw token");
+        }
+        Ok(token)
+    }
+
     pub(super) fn byte_len(self) -> u8 {
         match self.0 {
             IndexBytes::Direct(_) => 1,

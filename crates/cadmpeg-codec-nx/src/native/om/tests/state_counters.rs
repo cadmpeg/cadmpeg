@@ -50,8 +50,8 @@ fn native_catalog_emits_feature_history_state_counter_rows() {
     assert_eq!(u8::from(rows[0].frame.kind()), 1);
     assert_eq!(rows[0].frame.object().value(), 0x320);
     assert_eq!(rows[0].frame.object().raw(), [0x83, 0x20]);
-    assert_eq!(rows[0].frame.introduced(), 1);
-    assert_eq!(rows[0].frame.modified(), 2);
+    assert_eq!(rows[0].frame.introduced(), 0);
+    assert_eq!(rows[0].frame.modified(), 1);
     assert!(rows[0].frame.object_offset() > rows[0].frame.offset());
     assert_eq!(u8::from(rows[1].frame.kind()), 2);
     assert_eq!(rows[1].frame.object().value(), 0x1234);
@@ -163,7 +163,7 @@ fn native_catalog_emits_anchored_operation_state_journal_groups() {
         "feature_operation_state_journal_uses",
     );
     assert_eq!(uses.len(), 1);
-    assert_eq!(json::to_value(&uses[0]).unwrap()["state_ordinal"], 2);
+    assert_eq!(json::to_value(&uses[0]).unwrap()["state_ordinal"], 1);
     assert_eq!(uses[0].journal_row_ordinal, 0);
 }
 

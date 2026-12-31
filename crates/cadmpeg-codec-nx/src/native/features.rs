@@ -4873,9 +4873,12 @@ pub(super) fn feature_operation_state_journal_uses(
             let Ok(row_ordinal) = u32::try_from(row_ordinal) else {
                 continue;
             };
+            let Some(save) = row.save() else {
+                continue;
+            };
             cadmpeg_core::decode::insert_unique(
                 &mut journal_rows,
-                (group.section_link.as_str(), row.ordinal().value()),
+                (group.section_link.as_str(), save),
                 (group, row_ordinal, row),
             );
         }
@@ -4888,10 +4891,12 @@ pub(super) fn feature_operation_state_journal_uses(
         else {
             continue;
         };
-        let Some(Some((group, journal_row_ordinal, row))) = journal_rows.get(&(
-            label.section_link.as_str(),
-            frame.frame.suffix().local_ordinal(),
-        )) else {
+        let Some(save) = frame.frame.suffix().save() else {
+            continue;
+        };
+        let Some(Some((group, journal_row_ordinal, row))) =
+            journal_rows.get(&(label.section_link.as_str(), save))
+        else {
             continue;
         };
         let journal_row_ordinal = *journal_row_ordinal;
@@ -4915,7 +4920,7 @@ pub(super) fn feature_operation_state_journal_uses(
             operation_terminal_frame: frame.id.clone(),
             journal_group: group.id.clone(),
             journal_row_ordinal,
-            state_ordinal: row.ordinal().value(),
+            state_ordinal: save,
             operation_source_offset: frame.frame.offset(),
             journal_source_offset: row.offset(),
         });

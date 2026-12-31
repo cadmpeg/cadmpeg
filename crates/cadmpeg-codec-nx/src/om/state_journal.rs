@@ -36,6 +36,10 @@ impl<O: Copy> JournalRow<O> {
     pub(crate) fn ordinal(self) -> StateIndexToken {
         self.ordinal
     }
+    /// The number of the save.
+    pub(crate) fn save(self) -> Option<u32> {
+        self.ordinal.object_number()
+    }
     pub(super) fn byte_len(self) -> usize {
         [
             6_usize,
@@ -60,6 +64,7 @@ impl JournalRow<usize> {
                 let schema = StateIndexToken::read_at(tail, *cursor)?;
                 *cursor = cursor.checked_add(schema.raw().len())?;
                 let ordinal = StateIndexToken::read_at(tail, *cursor)?;
+                ordinal.object_number()?;
                 *cursor = cursor.checked_add(ordinal.raw().len())?;
                 Some((timestamp, value, schema, ordinal, *cursor))
             })?;
@@ -131,7 +136,9 @@ impl Serialize for JournalRow {
             value: self.value(),
             schema_id: self.schema().value(),
             raw_schema_id: (self.schema().raw().to_vec()).into(),
-            state_ordinal: self.ordinal().value(),
+            state_ordinal: self
+                .save()
+                .ok_or_else(|| serde::ser::Error::custom("state_ordinal: no save number"))?,
             raw_state_ordinal: (self.ordinal().raw().to_vec()).into(),
             source_offset: self.offset(),
             end_offset: self.end_offset(),
@@ -145,7 +152,7 @@ impl<'de> Deserialize<'de> for JournalRow {
         cadmpeg_core::absent_key::deserialize_admitted(deserializer, |wire: Wire| {
             let schema = StateIndexToken::from_wire(wire.schema_id, &wire.raw_schema_id)
                 .map_err(|error| format!("schema_id/raw_schema_id: {error}"))?;
-            let ordinal = StateIndexToken::from_wire(wire.state_ordinal, &wire.raw_state_ordinal)
+            let ordinal = StateIndexToken::from_number(wire.state_ordinal, &wire.raw_state_ordinal)
                 .map_err(|error| format!("state_ordinal/raw_state_ordinal: {error}"))?;
             let row = Self::new(
                 wire.source_offset,

@@ -895,6 +895,96 @@ A numeric expression table contains a `hostglobalvariables` root entity. Each ex
 
 ---
 
+### 3.4 OM section frame
+
+A size-framed OM section is one contiguous run of these parts. The segments of type 1, 3,
+4, 6, and 15 of a part payload are such sections, and so are `/Root/FastLoad/RMFastLoad`
+and `/Root/FastLoad/Structure`. Each *place* in it is a `u32 LE` count of bytes from
+byte 12, the `OM` marker.
+
+```text
++0    ff ff ff ff 00 00 00 00
++8    payload_size:u32 BE            from byte 12 through the check words
++12   4f 4d 01 01
++16   version of the frame:u32 BE, coding of the values:u32 BE
++24   three flag bytes; bit 0 of the first one states that member declarations
+      follow the classes
++27   time of the save:u32 LE, in seconds from 1970-01-01 UTC
++31   two texts, the platform and a file name, each length:u32 LE, text[length]
+      nine header words:u32 LE
+      declaration count, reference declarations; class declarations; member
+      count, member declarations; one registry token for each class
+      one place for each class; one place for each record
+      object count:u32 LE, object ids:u32 LE
+      data of the first class, then the records
+      row table
+      three check words:u32 BE
+      in a segment, the end marker c0 d1 f1 ed, or ff ff in a segment of type 15
+```
+
+Header word 0 is the number of records, word 3 the number of classes, word 4 the
+number of rows, and word 8 the place of the row table. The declaration count and the member
+count are registry tokens that hold one more than the count. The first record
+starts with a link, and word 1 is the ordinal of the record that this link names. That
+record is the main object of the section, such as the `UGS::RM_part`. Word 6 is the number
+of sections that the rows lead to: the entries in the `EXTREFSTREAM` record of the segment
+(§9.1). Word 5 is the number of those sections that are in another file: the entries whose
+first ID slot is not 0. Words 2 and 7 have no assigned meaning.
+
+The object ids belong, in order, to the records whose class has
+`UGS::OM::TaggedObject` among its bases.
+
+The place of a class is zero, or the place of the data that its objects share.
+The data of a class with text
+fields are two lists of texts: the length of each list as a number, then
+`length, text[length - 2], 00` for each text of the first list and of the second.
+
+A row names an object of another section:
+
+```text
+05  section:u8  object id  made:short  changed:short  4e
+```
+
+The object id has the form of the external-object link table (§7.1). The two save numbers
+are shorts in the form of a field, so `01` is the save 0, `7f` the save 126, and `80 7f`
+the save 127. The first one is the save that made the object, and the second one the last
+save that changed it. They are the first two numbers of the record of the object.
+
+**Saves.** The first record states each save of the section as
+`time, tag, last object id, save number, 13`. The four fields are numbers, the time in seconds
+from 1970-01-01 UTC. The save number rises by one from entry to entry, but an entry with the
+time 0 repeats the one before it. After the last entry stand the next free object id, the last
+save number, and `00 00`. The state journal and the audit trail of §7.1 are these entries.
+
+**Fields of a record.** A record holds the fields of its class and of all its bases, those
+of the first base first, without a gap. A field has one of these types:
+
+```text
+type     stored form
+short    00..7f, 80..8f lo   as a number
+         c0 hi lo            u16, from 4096
+number   00..7f              the number plus one
+         80..8f lo           u12
+         91..9f lo           the 13 low bits of a number from -3840
+         a0..af hi lo        u20
+         b0..bf hi lo        the 21 low bits of a number from -2^20
+         c0..cf b1 b2 b3     u28
+         d0..df b1 b2 b3     the 29 low bits of a number from -2^28
+         e0, ff b1 b2 b3 b4  i32, from 2^28 and below -2^28
+link     ff for null, a record, or f0 row:u8 or f1 row:u16 BE for a row
+held     00 for none, or the class ordinal as a number and all fields of that object
+real     an OM scalar (§7.1)
+byte     one byte
+string   00 for none, 03, length, string[length - 2], 00, or 05 and a number: the place in
+         the first text list of the class
+```
+
+The length of a string is one byte to 127, and a longer one is `80..8f lo`, a u12 that
+holds the length minus one. A list is `00` when it is empty, or `01`, its length as a
+number, and its items. A class ordinal, a place, and a row count from zero. A link to a
+record is `00..7f`, the distance from the own record plus `40`, or the ordinal of the record:
+`80..8f lo` for 12 bits, and `90..9f hi lo` or `a0..af hi lo` for 20 bits.
+
 ## 4. Record framing
 
 [`parasolid.md`](parasolid.md) §4 defines the fixed-record families and the Deltas section grammar.
@@ -1026,42 +1116,28 @@ Contiguous offset-store column storage may carry an `ABR` reference lane `11, sl
 
 Contiguous offset-store column storage may also carry a self-framed index row `2d 02 0b, first:compact_index, 93 8a, flag:u8, index[4], 00 47 04 04 01 c0 44 04 00`, where `flag` is `03` or `07` and every compact index is non-null. Each member of the four-index lane addresses the same offset-only store's control-plus-column block ordinal. The row retains the unresolved leading index, ordered block lane, exact serialized index tokens, flag, token offsets, block containing its opening byte, and opening offset within that block without assigning operand, object, class, or block-ownership roles. A null or out-of-range block index, other lane arity, other flag, changed discriminator, or incomplete terminator rejects the candidate atomically. Physical data-block boundaries do not constrain the row.
 
-`RMFastLoad` uses entry-relative physical column storage. Its compact terminal
-envelope is `ff ff ff ff 00 00 00 00 payload_len:u32 BE`, with
-`payload_len + 12` equal to the directory-entry size. Bytes `+12..+16` are
-`OM 01 01`. An opaque fifteen-byte prefix follows. At `+31`, a `u32 LE`
-length bounds the platform bytes. A second `u32 LE` length bounds the source
-filename bytes. Nine `u32 LE` header words follow those strings:
+`RMFastLoad` is an OM section (§3.4) without an end marker. Its two texts and its nine
+header words are those of the frame. Each of its records has an object id, so the number of
+the places of records, the object count, and header word 0 are equal. Its rows have the
+section `00`, and header words 5 and 6 are 0.
 
-```text
-h[0] = physical_span_count
-h[1] = opaque word
-h[2] = 0
-h[3] = ordered class-registry count
-h[4] = terminal triple-row count
-h[5] = h[6] = h[7] = 0
-h[8] = entry-relative terminal table offset
-```
+A reader without the class registry finds the arrays by header word 0. Exactly one adjacent
+structure satisfies it: `boundary[N+1]:u32 LE, N:u32 LE, table_word[N]:u32 LE`, where
+`N = h[0]`. The first boundary is the place of the last class, which has no data and is
+zero. The others are the places of the records, and the table words are the object ids. The
+places are monotone, and the last one is at most the place of the row table, `h[8]`. Such a
+reader measures the boundaries from the start of the entry and not from byte 12, so
+adjacent boundaries delimit physical spans that lie 12 bytes before the records. They do
+not delimit class-owned entities. One complete product string or logical row can cross a
+span boundary. Parse a logical row over the joined storage and retain its physical offsets.
 
-Exactly one adjacent structure satisfies the header's physical span count:
-`boundary[N+1]:u32 LE, N:u32 LE, table_word[N]:u32 LE`, where `N = h[0]`.
-The first boundary is zero, the second is nonzero, all boundaries are
-monotone, and the last boundary is at most `h[8]`. The complete arrays follow the header and precede
-the terminal table. Boundary values are relative to the directory-entry
-start. Adjacent boundaries delimit physical spans, including the initial
-control span. They do not delimit class-owned entities. One complete product
-string or logical row can cross a span boundary. Parse a logical row over
-the joined storage and retain its physical offsets.
-
-At `h[8]`, the terminal table is an opaque twelve-byte preamble, exactly
-`h[4]` triple rows, and an opaque twelve-byte trailer ending at the entry end.
-A triple row is `05 00, token[0], token[1], token[2], 4e`. Each token retains
-its exact bytes. A `00..7f` leader occupies one byte; `80..8f` occupies two;
-`a0..af` occupies three; `c0` occupies four. The terminal count, physical span
-ordinal, and token positions do not select a class declaration. A class
-binding requires an independently validated selector in the complete logical
-row. Table words become active membership identities only through the
-separate membership-table admission.
+In the same way, the twelve bytes at `h[8]` from the start of the entry belong to the last
+record, `h[4]` rows follow them, and the three check words end the entry. A row is
+`05 00, token[0], token[1], token[2], 4e`: the object id and the two save numbers. Each
+token retains its exact bytes. The row count, the physical span ordinal, and the token
+positions do not select a class declaration. A class binding requires an independently
+validated selector in the complete logical row. Table words become active membership
+identities only through the separate membership-table admission.
 
 The `RMFastLoad` record area carries creation-display relations selected by the section-local class registry entry named `UGS::RM_creation_display_data`. A relation uses one complete self-framed index, linked-index, or target-index row. The selecting class ordinal is the fourth post-flag index of an index row or the third post-marker index of a linked-index or target-index row. The relation retains the registered class definition, row form, ordered decoded indices, exact compact-index tokens, flags, modes, discriminators, and absolute token offsets. In linked-index and target-index rows, the target index is the zero-based ordinal of a member in the section's counted object-ID table; an in-range target retains that member identity. The leading index retains its serialized role only. This framing does not assign a topology kind, display value, color-table index, or inheritance rule.
 
@@ -1119,12 +1195,12 @@ A labeled feature-history operation record begins at the fixed operation-header 
 
 **The operation chain.** A feature-history section has an object table: ascending
 `u32 LE` object offsets from byte 12 of the section, a `u32 LE` count, and that many
-distinct `u32 LE` object ids. Each object starts with two numbers: `01..7f`, or `80..9f`,
-`a0..bf` or `c0..df` with one, two or three more bytes. Where both take one byte, they end
+distinct `u32 LE` object ids. Each object starts with its two save numbers (§3.4), the
+fields of `UGS::OM::VersionedObject`. Where both take one byte, they end
 at the boundary that **Externalized record boundaries** gives with its `base` of 14. An
 operation record lies in one object. After the two numbers, the object has a link to the
 next operation in construction order, in the form of a model-object reference: `00..7f` is relative to the object that holds it, where `40` is the object
-itself, `80..8f` and one byte, `90` and two bytes, and `a0..af` and two bytes are object
+itself, `80..8f` and one byte, and `90..9f` or `a0..af` and two bytes are object
 numbers, and `ff` ends the chain. One chain links all operations of the section but the stand-in `DELETE` (§2),
 which is no step of the construction. The order of the records in the section is not the construction
 order.
@@ -1291,17 +1367,19 @@ The feature-history state block follows the operation records. Its object-index
 token is one byte for `00..7f`, `80..8f` plus one low byte for
 `(prefix-80)*256+low`, `90` plus big-endian `u16`, `a0..af` plus big-endian
 `u16` for a 20-bit value, `f1` plus big-endian `u16` for an extended value,
-or `ff` for null. A tagged state value is `a0..bf` plus big-endian `u16`,
-`c0..df` plus three big-endian payload bytes, or `e0`/`ff` plus big-endian
-`u32`. Every token retains its marker, decoded value, exact bytes, and source
-offset.
+or `ff` for null. A tagged state value is a number in the form of a field (§3.4) that
+takes three bytes or more: `a0..af`, `c0..df`, `e0`, or `ff` and the bytes after it. The
+reader does not take the forms of one and two bytes, which are not distinct from the tokens
+beside it. The decoded value is the 32-bit word of the two's complement. Every token
+retains its marker, decoded value, exact bytes, and source offset.
 
-The state journal consists of one or more groups opened by
-`04, selector[2], 00` with an optional additional `00`. Each row is
-`e0, timestamp:u32 BE, tagged_value, schema_id, ordinal, 13`; the schema and
-ordinal use the object-index token. Journal ordinals are the state-counter
-value space. An operation's terminal duplicated local ordinal is the journal
-ordinal at which that operation was last modified.
+The state journal consists of one or more groups opened by `04, selector[2], 00` with an
+optional additional `00`. Each row is
+`e0, timestamp:u32 BE, tagged_value, schema_id, ordinal, 13`, the entry of one save
+(§3.4). `schema_id` is the last object id and uses the object-index token. The ordinal is
+the save number, and so are the two numbers of a state-counter row. The save numbers of a
+journal rise. An operation's terminal duplicated local ordinal is a save number too, that
+of the save at which the operation was last modified.
 
 The status lane consists of rows
 `status_code, object_index, payload`. A plain payload is `3f`. A linked
@@ -1349,41 +1427,42 @@ The object state-counter map is the contiguous suffix
 `05, row_kind:u8, object_index, introduced_state, modified_state, 4e`.
 Modern row kinds are `01` and `02`. `object_index` uses 1..4-byte state-index
 encoding (`00..7f`, `80..8f lo`, `90|f1 hi lo`, `a0..af hi lo`, `c0..df b1 b2
-b3`); `introduced_state` and `modified_state` use compact `u15` (`00..7f` or
-`80..fe lo`). The map retains every row and its exact trailing bytes. A section
+b3`); `introduced_state` and `modified_state` are the two save numbers of a row (§3.4).
+The map retains every row and its exact trailing bytes. A section
 without the field-declared group table may carry message records directly before
 this map. The state block does not assign feature suppression: a status code, a
 group endpoint or an empty collection does not state it.
 
-An audit-trail record area in an `audit_trail` or `assembly` OM section follows
-the record-area product header and its `41 00` marker. A complete audit row is
-`04, ordinal, 13, [04 05 selector:u8 00], e0,
-timestamp:u32 BE, tagged_value`. The ordinal is a non-null operation-state
-object-index token. The optional selector envelope is admitted only in the
-shown four-byte form. The timestamp marker is `e0`; the tagged value uses the
-state-value forms above. Audit rows are retained in source order with strictly
-increasing ordinals, exact row bytes, and the offsets of every retained token.
-Bytes outside complete rows remain untyped. This grammar does not assign event
-or feature-suppression meaning to a row.
+An audit-trail record area in an `audit_trail` or `assembly` OM section follows the
+record-area product header and its `41 00` marker. A complete audit row is
+`04, ordinal, 13, [04 05 selector:u8 00], e0, timestamp:u32 BE, tagged_value`. It starts
+inside the entry of one save (§3.4) and ends inside the next one: `04` is the last object
+id 3, and the ordinal the save number of the first entry, and the timestamp and the value
+are the time and the tag of the second one. The ordinal is a number in the form of an
+object id. The optional selector envelope is admitted only in the shown four-byte form.
+The timestamp marker is `e0`; the tagged value uses the state-value forms above. Audit
+rows are retained in source order with strictly increasing ordinals, exact row bytes, and
+the offsets of every retained token. Bytes outside complete rows remain untyped. This
+grammar does not assign event or feature-suppression meaning to a row.
 
 A `SKETCH` operation carries one ordered counted-reference field beginning `01 00, nonempty:u8`. When `nonempty` is one, `declared_count:u8` follows and is nonzero, followed by `declared_count - 1` contiguous indices. When `nonempty` is zero, the declared count is zero and no leading indices follow. The field then contains `00 00`, one terminal index, and `01 00 00 00`. Each index uses a canonical width marker: `f0, value:u8` represents `0..255`, while `f1, value:u16 BE` represents `256..65535`. Each reference retains the exact two- or three-byte index token and its width-marker offset. The indices address offset-only OM data blocks; resolution is retained only when one indexed store contains the addressed block.
 
 Cross-section projection from `feature_history` into the `model` and `expressions` OM sections uses three framing structures:
 
-- **Extended `feature_history` external-object link table.** At the end of a `feature_history` OM section (immediately before the 16-byte section trailer ending in `c0 d1 f1 ed`), a contiguous sequence of rows `05, section_kind:u8, object_id, introduced, modified, 4e` maps each zero-based `f0`/`f1` feature reference index to `(section_kind, object_id)`. `section_kind` is `01` or `02`; `object_id` uses the 1..4-byte state-index encoding (`01..7f`, `80..8f lo`, `90|f1 hi lo`, `a0..af hi lo`, `c0..df b1 b2 b3`). The one-byte form is the id plus one, so it holds the ids 0 to 126, and the longer forms start at 127; `introduced` and `modified` use compact `u15` (`00..7f` or `80..fe lo`).
+- **Extended `feature_history` external-object link table.** At the end of a `feature_history` OM section (immediately before the 16-byte section trailer ending in `c0 d1 f1 ed`), a contiguous sequence of rows `05, section_kind:u8, object_id, introduced, modified, 4e` maps each zero-based `f0`/`f1` feature reference index to `(section_kind, object_id)`. `section_kind` is `01` or `02`; `object_id` uses the 1..4-byte state-index encoding (`01..7f`, `80..8f lo`, `90|f1 hi lo`, `a0..af hi lo`, `c0..df b1 b2 b3`). The one-byte form is the id plus one, so it holds the ids 0 to 126, and the longer forms start at 127; `introduced` and `modified` are the two save numbers of a row (§3.4).
 - **`model` OM section indexed object table.** Inside a framed `OM` section (`ff ff ff ff 00 00 00 00, payload_len:u32 BE, "OM"`), object byte offsets are measured from `section_start + 15`. The table begins with `00 00 00 00`, followed by `count + 1` or `count + 2` monotone little-endian `u32` byte offsets (`offs[0..count]` delimiting each object `[offs[i], offs[i+1])`), followed by `count:u32 LE` and `object_ids[count]:u32 LE`.
 - **`expressions` OM section indexed object table.** Inside a framed `OM` section declaring `UGS::EXP_expression`, the index table uses the same structure except `run` may equal `count` (omitting the trailing sentinel offset) and object starts are measured from `section_start + 14` (one byte before the `model` base). Named expressions begin `04, len:u8, name[len-2], 00` (optionally after a two-byte leading prefix) and carry either a direct numeric literal formula `04, len:u8, text[len-2], 00` or an evaluated OM scalar after `ff 00 (0a|0b) 00*10 11 <u15> <b1> <b2> (01 00 | <u15> 01 [00])` before `ff`, `00 00 ff`, or `f0 00`; unnamed constant scalar expressions begin `00 00 ff 00 00 21 01 01 01`, followed by `01 01 00` or `41 01`, one OM scalar, and a terminating `ff` (with optional zero padding).
 
 Inside `model`-section objects:
 
 - **Self-delimiting OM scalars** encode exact one-byte constants `00`/`80` (`±0.0`), `01`/`81` (`±1.0`), `02`/`82` (`±2.0`), `03`/`83` (`±0.5`), and `04`/`84` (`±0.25`); eight-byte shifted binary64 values with lead byte `20..3f` or `a0..bf` (`raw[0] = b0 + 0x10`, big-endian IEEE-754 binary64 multiplied by `0.25`); and four-byte values with lead byte `40..5f` or `c0..df` in the four-byte pattern-atom expansion: `b0 b1 b2 b3` states the big-endian binary64 `(b0 - 0x10) b1 b2 b2 b2 b2 b2 b3`, multiplied by `0.25`. `4f f9 99 9a` is `0.4`. Non-finite values are rejected.
-- **Intra-section object references** at object index `self_idx` encode `ff` as null, `00..7f` as relative index `self_idx + (b0 - 0x40)`, `80..8f lo` as `((b0 - 0x80) << 8) | lo`, `90 hi lo` as `(hi << 8) | lo`, and `a0..af hi lo` as `((b0 - 0xa0) << 16) | (hi << 8) | lo`.
+- **Intra-section object references** at object index `self_idx` encode `ff` as null, `00..7f` as relative index `self_idx + (b0 - 0x40)`, `80..8f lo` as `((b0 - 0x80) << 8) | lo`, `90..9f hi lo` as `((b0 - 0x90) << 16) | (hi << 8) | lo`, and `a0..af hi lo` as `((b0 - 0xa0) << 16) | (hi << 8) | lo`.
 - **`UGS::MATRIX`** contains `00 38 01, (03|07), refcount:compact_u15` (optionally preceded by an object-header prefix) followed by six OM scalars `(ux, uy, uz, vx, vy, vz)` with `w = u × v`, admitted only when `u` and `v` are unit-length and mutually orthogonal.
 - **`UGS::CSYS`** carries `e0 40 01 00 61, model_ref` (`UGS::MATRIX`) and `cc 04 00 20 01 04` followed by three OM scalars `(ox, oy, oz)` stating an orthonormal `FrameValue`.
 - **`UGS::DIRR`** carries `80 d9 01 03 01 c0, b1:u8, 00 00, b2:u8, (01|02) 00, (01|03)` followed by three unit-length OM scalars `(dx, dy, dz)`.
 - **`UGS::AXIS`** carries `80 f1 01 03 01 c0, b1:u8, 00 00, b2:u8, 01 00, (01|03)` followed by six OM scalars `(ox, oy, oz, dx, dy, dz)` with unit-length `(dx, dy, dz)`.
 - **Model sketch objects.** A `SKETCH` operation's terminal reference resolves through the external-object link table to a `UGS::SKETCH_tol_csys` object carrying an optional compact ASCII name (`03, len:u8, text[len-2], 00`) and a reference `cc 01 0a 01, model_ref` to `UGS::SKETCH_new_sketch`. The `UGS::SKETCH_new_sketch` object stores its plane basis at `e0 40 01 00 61, model_ref` (`UGS::MATRIX`), its 3D origin at `2d fb 7c df d9 d7 bd bb` followed by three OM scalars, its excluded reference-entity list at `cc 01 15 e1 01, count:compact_u15, model_ref[count-1]`, and its geometry-entity list at `e0 1c 01 16 a1 01, count:compact_u15, model_ref[count-1]`. Non-reference geometry entities carry an embedded `<tag> (01|03|04) <attr:compact_u15> 01 c0 ... <color:compact_u15> <layer:compact_u15>` body (`attr` in `{03, 04, 07}` or two-byte `>= 0x80` for included curves): `tag = 03` (`POINT`, flags `00 (01|03)`, three 3D scalars), `tag = 04` (`Line`, flags `00 (01|03) 00`, six 3D endpoint scalars), and `tag = 06` (`ARC`, flags `00 (01|03) 00`, six scalars `(cx, cy, cz, radius, start_angle, end_angle)` plus a trailing `UGS::MATRIX` reference whose local frame transforms `(cx, cy, cz)` and `(start_angle, end_angle)` into 3D). Elliptic sketch curves carry `e0 40 01 00 61, model_ref` (`UGS::MATRIX`) and `cc 04 00 20 01 0e` followed by 13 OM scalars `(start_angle, end_angle, cz, sx, sy, ex, ey, cx, cy, semi_major, semi_minor, sin_rot, cos_rot)` verified against the start and end points `(sx, sy)` and `(ex, ey)`. Polynomial B-spline sketch curves carry `a3 35 60 01 04, num_poles:compact_u15, order:compact_u15, (03|05|07|08)` (clamped piecewise-polynomial form `03`, open form `05`, piecewise-linear form `07`, or closed/periodic form `08`), knots at `cc 04 35 80 01, count:compact_u15`, and homogeneous unit-weight poles at `cc 10 35 c0 01, count:compact_u15` (with counts stored as `n + 1` in one-byte form, or exact `n` in two-byte form `0x80..=0xfe`). Entities are projected onto the sketch plane as `Free` planar curves (`SketchOrigin::Stored`) only when they lie on the sketch plane within tolerance, have positive length or radius, and (for arcs and ellipses) have a normal parallel to the sketch normal; arcs and ellipses whose local normal opposes the sketch normal reverse their projected angles so the neutral curve remains counterclockwise, full `2π` circular sweeps emit `Circle`, and full `2π` elliptic sweeps omit `range`. Point, line, and arc entities whose header carries `attr = 03` and flag byte `10` at `01 c0 <class:u8> <flag:u8>` represent external reference geometry (extracted edges, datum curves, or external curves); when such an entity lies off the sketch plane (with a parallel normal for arcs), it is excluded rather than charged as an unprojected planar curve, while in-plane ones still project. When `SKETCH_GEOM_ENTITIES_MARKER` is decoded cleanly and every non-reference entity projects (including a genuinely empty sketch whose geometry list contains only reference entities), no `nx/sketch.design-unprojected` loss is charged.
-- **Model sketch constraints and dimensions.** Immediately after its geometry-entity list, `UGS::SKETCH_new_sketch` stores a counted constraint list anchored at `e0 18 01 10 81 01, count:compact_u15, model_ref[n]` (with `n = count - 1` in one-byte form or `n = count` in two-byte form `0x80..=0xfe`). Intra-section model references use `ff` for null, `00..=7f` for relative index `self + (b - 0x40)`, `80..=8f` for two-byte absolute indices, `90..=9f` / `a0..=af` for three-byte packed absolute indices `((b0 & 0x0f) << 16) | (b1 << 8) | b2`, and `c0..=df` for four-byte extended tokens. Each referenced `UGS::CS2_constraint` or `UGS::CS2_dim_constraint` carries entity references at `c4 01 0a 81 01, count:compact_u15, model_ref[n]` (or a single reference at `c4 01 0a 81, model_ref`), either before or immediately after the owning-sketch reference at `e0 38 01 10 81, model_ref`, an optional dimension reference at `c4 01 0a 61, model_ref` (present on `UGS::CS2_dim_constraint`), and a class version header `04 01 c0 (40|43|45)` within nine bytes of the preceding field. Geometric constraints follow the version header with `00 00 01 (01|02) 00 00 01 01`, `00 00 03 01 00 00 01 01`, `00 00 03 (01|02|06) 00 00 01`, `04 00 65, compact_u15, 00 00 01`, or `04 00 80 d8, compact_u15, 00 00 01 [01]` and a two-byte `(type, subtype)` code: `(0x0a, 0x01)` and `(0x07, 0x01)` are internal endpoint and arc-center vertex bindings; `(0x15, 0x01)` is an internal three-vertex curve binding when all three vertices share one owning curve binding; `(0x0a, 0x0c)` relates two distinct resolved vertices (`Coincident`); `(0x0a, 0x0f)` places a resolved vertex on a non-reference line or circular curve (`Coincident`); `(0x07, 0x0d)` relates two distinct circular curves whose centers coincide within tolerance (`Concentric`); `(0x13, 0x01)` locks a single entity (internal when it has an empty entity list `c4 01 0a 81 01` immediately before `e0 38 01 10 81`, or targets a reference entity or a single-owner `CS2_vertex` linked via `e0 2c 01 17 21 <ref_entity>` without list-form `01` headers or conflicting non-reference curve bindings, otherwise `Fixed` on a geometry entity or resolved vertex); `(0x13, 0x02)` locks a reference entity; `(0x05, 0x03)` and `(0x05, 0x04)` constrain a sketch line against a reference axis aligned with the sketch `x` or `y` axis (`Horizontal` / `Vertical`); `(0x05, 0x05)`, `(0x06, 0x06)`, and `(0x0a, 0x07)` relate two distinct sketch lines (`Parallel`, `Perpendicular`, `Collinear`); `(0x0b, 0x11)` relates two distinct sketch curves (`Tangent`); `(0x11, 0x09)` relates two distinct lines or two distinct circular curves (`Equal`); `(0x15, 0x10)` relates three distinct resolved vertices `[a, b, c]` with equal distances `|a - c| == |b - c|` (`EqualDistance`, covering both midpoint and perpendicular-bisector cases); `(0x16, 0x08)` relates two pairs of resolved vertices `[a, b]` and `[c, d]` with equal distances `|a - b| == |c - d|` (`EqualDistance`); and `(0x0c, 0x1d)` relates two distinct resolved vertices `[a, b]` symmetric about a line entity or aligned reference axis (`Symmetric`). Entity-list-free mirror records under `04 00 80 d8 02 00 00 01 01 27 2a 00 00 00 01 00` or `04 00 65 02 00 00 01 27 2a 00 00 00 01 00` with two zero `om_scalar` values, equal-length paired reference lists `01, count:compact_u15, model_ref[n]` separated by `01 02, model_ref`, a matching flag list `01, count:compact_u15, u8[n]` with each byte in `{0x00, 0x01}`, and a mirror axis line or aligned reference axis framed by `01 01 ff ff 00 00 ff 00 ff 00 ff, axis_ref, 03 02` or `01 01 ff ff 00 ff 00 ff ff, axis_ref, 03 02` emit one `Symmetric` constraint per distinct resolved pair after every pair (including self-symmetric pairs verified and skipped) satisfies symmetry within part tolerances. Entity-list-free non-zero-pitch 1D pattern records under the same `(0x27, 0x2a)` prefixes carry `pitch1:om_scalar`, `pitch2:om_scalar` (zero for 1D), a seed reference list `01, count:compact_u15, model_ref[n]`, and an instance list `01, inst_count:compact_u15` whose entries contain a metadata reference, equal-length entity reference list, equal-length flag list with bytes in `{0x00, 0x01}`, two step bytes `(idx_a, idx_b)`, and separator `ff ff 00 00` (`04 00 80 d8 02`) or `ff ff 00` (`04 00 65 02`); records verified by rigid 2D circular rotation about an existing frame origin, point, or resolved vertex center, or by 1D linear translation matching `|pitch1|`, emit `SketchRelation::Pattern`. Auxiliary `(0x28, 0x01)` records carrying `00 00 01 01`, `00 00 03 01`, or `04 00 80 d8 01 00 00 01 01`, one finite `om_scalar`, `00 01 [01] 28 01 00 00 01 00 00`, and a non-null `model_ref` are internal when the same sketch holds a parsed non-zero-pitch `(0x27, 0x2a)` pattern record. Entity-list-free `(0x23, 0x26)` offset records under `04 00 80 d8 02, s1:om_scalar, 00 01 01 23 26 00 00 00 01 00, s2:om_scalar, tol:om_scalar` or `04 00 65 02, s1:om_scalar, 00 01 23 26 00 00 00 01 00, s2:om_scalar, tol:om_scalar` with equal non-zero `s1` and `s2` encode a source chain, separator `01 01 <byte>`, and a result chain explicitly naming each source entity reference; pairs verified against solved parallel-line or concentric-circle/arc geometry at distance `|s1|` within linear tolerance emit `SketchRelation::Offset`, split by left-normal sign when opposite signs occur in one record. Bound CS2 vertex objects carry optional 3D world coordinates at `(03|04) 01 c0 (40|43|45) (00|04) 00, schema:compact_u15, 01, x:om_scalar, y:om_scalar, z:om_scalar` (scaled to millimetres and projected onto the sketch plane within planarity tolerance). A single-owner `CS2_vertex` linked exclusively to a reference entity whose projected 3D coordinates lie at `(0, 0)` within linear tolerance resolves to `Frame::Origin` in `Distance` dimensions (`(0x01, 0x01)` tags `0x16`/`0x17`, and `(0x01, 0x03)` tags `0x14`/`0x15`). When a `(0x07, 0x01)` binding targets a circle or arc, the vertex resolves to its `Center` role; when a `(0x0a, 0x01)` binding targets a line or open arc, the vertex resolves to `Start` or `End` when its projected position uniquely matches one endpoint within linear tolerance (applying a rigid 2D transform inferred from a bound line only when it matches every bound vertex on the sketch). Helper point entities are emitted only for vertices referenced by at least one decoded constraint. Single-vertex `UGS::CS2_vertex` objects bidirectionally linked to a projected non-reference `Point` entity (`cc 01 17 21 <vertex_ref>` on the point and `e0 2c 01 17 21 <point_ref>` on the vertex, skipping list-form `01` headers) resolve directly to that owning `Point` entity without emitting a duplicate helper point. Dimensional constraints follow the version header with `00 00 80 d8 01, raw_value:om_scalar, flag0:u8, flag1:u8, type:u8, subtype:u8` (inline active scalar; signed distance scalars are checked by magnitude against solved sketch geometry and emitted as non-negative lengths) or with alternate prefixes `00 00 03 01`, `00 00 65 01`, or `04 00 65, compact_u15` followed by `initial_value:om_scalar, flag0:u8, flag1:u8, type:u8, subtype:u8` (whose active scalar is read from the linked dimension object referenced at `c4 01 0a 61`, immediately after a unique occurrence of `01 01 00 00 01 01 01 00 00 00`): `(0x01, 0x08)` / `(0x08, 0x12)` and `(0x01, 0x09)` / `(0x09, 0x13)` state a circular curve's `Radial` radius or diameter in part length units (scaled to millimetres); `(0x01, 0x04)` / `(0x04, 0x18)` state an `Angle` in degrees (converted to radians) between two distinct sketch lines or between a sketch line and a reference line aligned with the sketch `x` or `y` axis (`Frame::XAxis` / `Frame::YAxis`); `(0x01, 0x16)` (or `(0x01, 0x01)` followed by tag `0x16`) states aligned point-to-point `Distance`; `(0x01, 0x17)` (or `(0x01, 0x01)` followed by tag `0x17`) states aligned line-to-entity `Distance`; and `(0x03, 0x14)` / `(0x03, 0x15)` (or `(0x01, 0x03)` followed by tag `0x14` / `0x15`) state `Horizontal` / `Vertical` point-to-point `Distance` against a verified `x` / `y` reference line in `refs[2]`. Every decoded `Coincident`, `Concentric`, `EqualDistance`, and `Distance` constraint — and every alternate-prefix `Radial`, `Angle`, and `Distance` dimension — is checked against the solved sketch geometry within part tolerances before emission. Unresolved constraint codes and records whose linked dimension-object value marker is missing or repeated remain unread and are charged via `nx/sketch.constraints-unread`.
+- **Model sketch constraints and dimensions.** Immediately after its geometry-entity list, `UGS::SKETCH_new_sketch` stores a counted constraint list anchored at `e0 18 01 10 81 01, count:compact_u15, model_ref[n]` (with `n = count - 1` in one-byte form or `n = count` in two-byte form `0x80..=0xfe`). A `model_ref` is an **Intra-section object reference** as above. Each referenced `UGS::CS2_constraint` or `UGS::CS2_dim_constraint` carries entity references at `c4 01 0a 81 01, count:compact_u15, model_ref[n]` (or a single reference at `c4 01 0a 81, model_ref`), either before or immediately after the owning-sketch reference at `e0 38 01 10 81, model_ref`, an optional dimension reference at `c4 01 0a 61, model_ref` (present on `UGS::CS2_dim_constraint`), and a class version header `04 01 c0 (40|43|45)` within nine bytes of the preceding field. Geometric constraints follow the version header with `00 00 01 (01|02) 00 00 01 01`, `00 00 03 01 00 00 01 01`, `00 00 03 (01|02|06) 00 00 01`, `04 00 65, compact_u15, 00 00 01`, or `04 00 80 d8, compact_u15, 00 00 01 [01]` and a two-byte `(type, subtype)` code: `(0x0a, 0x01)` and `(0x07, 0x01)` are internal endpoint and arc-center vertex bindings; `(0x15, 0x01)` is an internal three-vertex curve binding when all three vertices share one owning curve binding; `(0x0a, 0x0c)` relates two distinct resolved vertices (`Coincident`); `(0x0a, 0x0f)` places a resolved vertex on a non-reference line or circular curve (`Coincident`); `(0x07, 0x0d)` relates two distinct circular curves whose centers coincide within tolerance (`Concentric`); `(0x13, 0x01)` locks a single entity (internal when it has an empty entity list `c4 01 0a 81 01` immediately before `e0 38 01 10 81`, or targets a reference entity or a single-owner `CS2_vertex` linked via `e0 2c 01 17 21 <ref_entity>` without list-form `01` headers or conflicting non-reference curve bindings, otherwise `Fixed` on a geometry entity or resolved vertex); `(0x13, 0x02)` locks a reference entity; `(0x05, 0x03)` and `(0x05, 0x04)` constrain a sketch line against a reference axis aligned with the sketch `x` or `y` axis (`Horizontal` / `Vertical`); `(0x05, 0x05)`, `(0x06, 0x06)`, and `(0x0a, 0x07)` relate two distinct sketch lines (`Parallel`, `Perpendicular`, `Collinear`); `(0x0b, 0x11)` relates two distinct sketch curves (`Tangent`); `(0x11, 0x09)` relates two distinct lines or two distinct circular curves (`Equal`); `(0x15, 0x10)` relates three distinct resolved vertices `[a, b, c]` with equal distances `|a - c| == |b - c|` (`EqualDistance`, covering both midpoint and perpendicular-bisector cases); `(0x16, 0x08)` relates two pairs of resolved vertices `[a, b]` and `[c, d]` with equal distances `|a - b| == |c - d|` (`EqualDistance`); and `(0x0c, 0x1d)` relates two distinct resolved vertices `[a, b]` symmetric about a line entity or aligned reference axis (`Symmetric`). Entity-list-free mirror records under `04 00 80 d8 02 00 00 01 01 27 2a 00 00 00 01 00` or `04 00 65 02 00 00 01 27 2a 00 00 00 01 00` with two zero `om_scalar` values, equal-length paired reference lists `01, count:compact_u15, model_ref[n]` separated by `01 02, model_ref`, a matching flag list `01, count:compact_u15, u8[n]` with each byte in `{0x00, 0x01}`, and a mirror axis line or aligned reference axis framed by `01 01 ff ff 00 00 ff 00 ff 00 ff, axis_ref, 03 02` or `01 01 ff ff 00 ff 00 ff ff, axis_ref, 03 02` emit one `Symmetric` constraint per distinct resolved pair after every pair (including self-symmetric pairs verified and skipped) satisfies symmetry within part tolerances. Entity-list-free non-zero-pitch 1D pattern records under the same `(0x27, 0x2a)` prefixes carry `pitch1:om_scalar`, `pitch2:om_scalar` (zero for 1D), a seed reference list `01, count:compact_u15, model_ref[n]`, and an instance list `01, inst_count:compact_u15` whose entries contain a metadata reference, equal-length entity reference list, equal-length flag list with bytes in `{0x00, 0x01}`, two step bytes `(idx_a, idx_b)`, and separator `ff ff 00 00` (`04 00 80 d8 02`) or `ff ff 00` (`04 00 65 02`); records verified by rigid 2D circular rotation about an existing frame origin, point, or resolved vertex center, or by 1D linear translation matching `|pitch1|`, emit `SketchRelation::Pattern`. Auxiliary `(0x28, 0x01)` records carrying `00 00 01 01`, `00 00 03 01`, or `04 00 80 d8 01 00 00 01 01`, one finite `om_scalar`, `00 01 [01] 28 01 00 00 01 00 00`, and a non-null `model_ref` are internal when the same sketch holds a parsed non-zero-pitch `(0x27, 0x2a)` pattern record. Entity-list-free `(0x23, 0x26)` offset records under `04 00 80 d8 02, s1:om_scalar, 00 01 01 23 26 00 00 00 01 00, s2:om_scalar, tol:om_scalar` or `04 00 65 02, s1:om_scalar, 00 01 23 26 00 00 00 01 00, s2:om_scalar, tol:om_scalar` with equal non-zero `s1` and `s2` encode a source chain, separator `01 01 <byte>`, and a result chain explicitly naming each source entity reference; pairs verified against solved parallel-line or concentric-circle/arc geometry at distance `|s1|` within linear tolerance emit `SketchRelation::Offset`, split by left-normal sign when opposite signs occur in one record. Bound CS2 vertex objects carry optional 3D world coordinates at `(03|04) 01 c0 (40|43|45) (00|04) 00, schema:compact_u15, 01, x:om_scalar, y:om_scalar, z:om_scalar` (scaled to millimetres and projected onto the sketch plane within planarity tolerance). A single-owner `CS2_vertex` linked exclusively to a reference entity whose projected 3D coordinates lie at `(0, 0)` within linear tolerance resolves to `Frame::Origin` in `Distance` dimensions (`(0x01, 0x01)` tags `0x16`/`0x17`, and `(0x01, 0x03)` tags `0x14`/`0x15`). When a `(0x07, 0x01)` binding targets a circle or arc, the vertex resolves to its `Center` role; when a `(0x0a, 0x01)` binding targets a line or open arc, the vertex resolves to `Start` or `End` when its projected position uniquely matches one endpoint within linear tolerance (applying a rigid 2D transform inferred from a bound line only when it matches every bound vertex on the sketch). Helper point entities are emitted only for vertices referenced by at least one decoded constraint. Single-vertex `UGS::CS2_vertex` objects bidirectionally linked to a projected non-reference `Point` entity (`cc 01 17 21 <vertex_ref>` on the point and `e0 2c 01 17 21 <point_ref>` on the vertex, skipping list-form `01` headers) resolve directly to that owning `Point` entity without emitting a duplicate helper point. Dimensional constraints follow the version header with `00 00 80 d8 01, raw_value:om_scalar, flag0:u8, flag1:u8, type:u8, subtype:u8` (inline active scalar; signed distance scalars are checked by magnitude against solved sketch geometry and emitted as non-negative lengths) or with alternate prefixes `00 00 03 01`, `00 00 65 01`, or `04 00 65, compact_u15` followed by `initial_value:om_scalar, flag0:u8, flag1:u8, type:u8, subtype:u8` (whose active scalar is read from the linked dimension object referenced at `c4 01 0a 61`, immediately after a unique occurrence of `01 01 00 00 01 01 01 00 00 00`): `(0x01, 0x08)` / `(0x08, 0x12)` and `(0x01, 0x09)` / `(0x09, 0x13)` state a circular curve's `Radial` radius or diameter in part length units (scaled to millimetres); `(0x01, 0x04)` / `(0x04, 0x18)` state an `Angle` in degrees (converted to radians) between two distinct sketch lines or between a sketch line and a reference line aligned with the sketch `x` or `y` axis (`Frame::XAxis` / `Frame::YAxis`); `(0x01, 0x16)` (or `(0x01, 0x01)` followed by tag `0x16`) states aligned point-to-point `Distance`; `(0x01, 0x17)` (or `(0x01, 0x01)` followed by tag `0x17`) states aligned line-to-entity `Distance`; and `(0x03, 0x14)` / `(0x03, 0x15)` (or `(0x01, 0x03)` followed by tag `0x14` / `0x15`) state `Horizontal` / `Vertical` point-to-point `Distance` against a verified `x` / `y` reference line in `refs[2]`. Every decoded `Coincident`, `Concentric`, `EqualDistance`, and `Distance` constraint — and every alternate-prefix `Radial`, `Angle`, and `Distance` dimension — is checked against the solved sketch geometry within part tolerances before emission. Unresolved constraint codes and records whose linked dimension-object value marker is missing or repeated remain unread and are charged via `nx/sketch.constraints-unread`.
 - **Model section and sketch-profile links.** A `UGS::SECTION_section` object (`00 72 01 c0 20 02 01 c0 <attr:u8> 04 00 80 86 02` within the first six bytes, four tolerance OM scalars, `01 01`, `count:compact_u15`, `chain_ref[count-1]`) references chain objects with the same 14-byte header, `01, row_count:compact_u15`, and five `model_ref` entries per row followed by `03 00`. Slot 4 names the curve that the row puts into the profile. Rows with null slots 2 and 3 carry an optional `<start:om_scalar> <end:om_scalar> 00` parameter interval and name the source sketch curve in slot 1. The interval is absent where the five entries and the `03 00` of the next row follow. Other rows carry `<start:om_scalar> <end:om_scalar> 00` and name in slots 2 and 3 the source sketch curves of the next and the previous curve of the loop, which trim this one; so the source of the curve itself is slot 2 of the previous row and slot 3 of the next. A smart collector object may also carry a direct owner link `01 00 01 af ff df 01 01, model_ref` to `UGS::SKETCH_tol_csys`. When every resolved sketch curve and owner link belongs to a single earlier `SKETCH` feature in the timeline, `EXTRUDE` and revolved `SWP104` operations bind `profile` to `PickTarget::Sketch`. An `EXTRUDE` whose label table (**Extrude labels**) names fewer curves than the sketch has binds `profile` to these curves.
 - **Model datum geometry.** Resolved datum geometry is projected onto neutral `Datum` constructions while keeping construction inputs `Unread`:
   - `DATUM_CSYS` checks slots 0 and 1 for a `UGS::CSYS` object first, and otherwise resolves slots 2, 3, and 4 to three `DatumAxis` objects (`cc 04 00 20 01 07`, six OM scalars `(start, end)`, `80 c4`, with `origin = start` and `direction = normalize(end - start)`) verified to share an origin and form a right-handed orthonormal `FrameValue`.
