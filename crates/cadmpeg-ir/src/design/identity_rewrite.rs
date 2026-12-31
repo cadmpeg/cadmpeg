@@ -416,7 +416,7 @@ fn construction_nodes<'a, K, Visitor: crate::nodes::Visit>(
     pending: &mut Vec<&'a mut AnyConstruction>,
     visit: &mut Visitor,
 ) where
-    K: super::construction::ConstructionKind,
+    K: super::construction::ConstructionKind + 'static,
     K::Value: crate::nodes::Nodes,
 {
     use crate::nodes::Nodes;
