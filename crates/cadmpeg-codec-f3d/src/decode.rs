@@ -7505,7 +7505,7 @@ pub(crate) fn apply_body_presentation_names_map(
     for body in &mut ir.geometry.bodies {
         if let Some(Some(name)) = body_names.get(&body.id) {
             if body.name.is_none() {
-                body.name = Some(name.to_string());
+                body.name = Some((*name).clone());
             }
         }
     }

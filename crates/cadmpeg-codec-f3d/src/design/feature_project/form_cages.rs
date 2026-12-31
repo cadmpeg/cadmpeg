@@ -1629,7 +1629,7 @@ impl FormFacts {
             if *availability == FormResourceAvailability::Ambiguous {
                 continue;
             }
-            let Some(Some((decoded, existing))) = by_entry.get(resource.entry.as_str()).cloned()
+            let Some(Some((decoded, existing))) = by_entry.get(resource.entry.as_str()).copied()
             else {
                 continue;
             };
