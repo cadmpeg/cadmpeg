@@ -11,8 +11,8 @@ use cadmpeg_ir::units::Tolerances;
 
 use super::super::model_objects::{read_list_len, read_model_ref, read_om_scalar, ModelRef};
 use super::{
-    parse_constraint_head, point_dist_2d, ConstraintHead, ConstraintOutcome, DecodeEnv,
-    GeomEntityKind, ResolvedConstraintKind,
+    parse_constraint_head, point_dist_2d, read_ref_list, ConstraintHead, ConstraintOutcome,
+    DecodeEnv, GeomEntityKind, ResolvedConstraintKind,
 };
 
 pub(super) const OFFSET_PREFIX_80D8: [u8; 5] = [0x04, 0x00, 0x80, 0xd8, 0x02];
@@ -30,22 +30,8 @@ pub(super) struct OffsetConstraintRecord {
     pub(super) pairs: Vec<(usize, usize)>,
 }
 
-fn skip_ref_list(bytes: &[u8], at: &mut usize, self_idx: usize) -> Option<usize> {
-    if bytes.get(*at) != Some(&0x01) {
-        return None;
-    }
-    *at = at.checked_add(1)?;
-    let count = read_list_len(bytes, at)?;
-    for _ in 0..count {
-        match read_model_ref(bytes, at, self_idx)? {
-            ModelRef::Index(_) | ModelRef::Null => {}
-        }
-    }
-    Some(count)
-}
-
 fn read_source_chain(bytes: &[u8], at: &mut usize, self_idx: usize) -> Option<BTreeSet<usize>> {
-    let _side_count = skip_ref_list(bytes, at, self_idx)?;
+    read_ref_list(bytes, at, self_idx, |_| Some(()))?;
     if bytes.get(*at) != Some(&0x01) {
         return None;
     }
@@ -68,7 +54,7 @@ fn read_source_chain(bytes: &[u8], at: &mut usize, self_idx: usize) -> Option<BT
 }
 
 fn read_result_chain(bytes: &[u8], at: &mut usize, self_idx: usize) -> Option<Vec<(usize, usize)>> {
-    let _side_count = skip_ref_list(bytes, at, self_idx)?;
+    read_ref_list(bytes, at, self_idx, |_| Some(()))?;
     if bytes.get(*at) != Some(&0x01) {
         return None;
     }

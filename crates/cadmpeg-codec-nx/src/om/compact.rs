@@ -336,11 +336,15 @@ impl NullableCompactIndex {
 pub(crate) struct CountedIndexMembers<T, const RESERVED: u8 = 2>(Vec<T>, u8);
 
 impl<T, const RESERVED: u8> CountedIndexMembers<T, RESERVED> {
-    pub(crate) fn new(members: Vec<T>) -> Result<Self, &'static str> {
-        let max_len = u8::MAX
+    /// Whether a list of `len` members is nonempty and fits the count byte.
+    pub(crate) fn fits(len: usize) -> bool {
+        u8::MAX
             .checked_sub(RESERVED)
-            .ok_or("members: must be nonempty and fit the declared byte count")?;
-        if !(1..=usize::from(max_len)).contains(&members.len()) {
+            .is_some_and(|max| (1..=usize::from(max)).contains(&len))
+    }
+
+    pub(crate) fn new(members: Vec<T>) -> Result<Self, &'static str> {
+        if !Self::fits(members.len()) {
             return Err("members: must be nonempty and fit the declared byte count");
         }
         let count = members

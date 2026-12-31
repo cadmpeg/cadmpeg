@@ -2,6 +2,7 @@
 //! Complete multi-instance selector groups and their trailing references.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use super::compact::CountedIndexMembers;
 use super::compact::LocatedCompactIndex;
 use super::reference_index::FeatureReferenceToken;
 use super::PayloadObjectReference;
@@ -28,10 +29,10 @@ impl<O> MultiInstanceOutputs<O> {
         rows: &[(LocatedCompactIndex<O>, u8)],
         references: &[PayloadObjectReference<FeatureReferenceToken, O>],
     ) -> Result<(), &'static str> {
-        if !(1..=254).contains(&rows.len()) {
+        if !CountedIndexMembers::<(), 1>::fits(rows.len()) {
             return Err("selectors: must contain 1 through 254 rows");
         }
-        if !(1..=254).contains(&references.len()) {
+        if !CountedIndexMembers::<(), 1>::fits(references.len()) {
             return Err("trailing_object_indices: must contain 1 through 254 references");
         }
         for ((_, ordinal), computed) in rows.iter().zip(Self::selector_ordinals(

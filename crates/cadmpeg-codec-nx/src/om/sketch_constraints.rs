@@ -306,6 +306,37 @@ enum EntityRefs {
     Absent,
 }
 
+/// Reads `01`, a list length and that many model references, moving `at` past
+/// them and handing each to `each`.
+fn read_ref_list(
+    bytes: &[u8],
+    at: &mut usize,
+    self_idx: usize,
+    mut each: impl FnMut(ModelRef) -> Option<()>,
+) -> Option<()> {
+    if bytes.get(*at) != Some(&0x01) {
+        return None;
+    }
+    *at = at.checked_add(1)?;
+    for _ in 0..read_list_len(bytes, at)? {
+        each(read_model_ref(bytes, at, self_idx)?)?;
+    }
+    Some(())
+}
+
+/// [`read_ref_list`] for a list in which every reference names an object.
+fn read_named_ref_list(bytes: &[u8], at: &mut usize, self_idx: usize) -> Option<Vec<usize>> {
+    let mut named = Vec::new();
+    read_ref_list(bytes, at, self_idx, |reference| match reference {
+        ModelRef::Index(index) => {
+            named.push(index);
+            Some(())
+        }
+        ModelRef::Null => None,
+    })?;
+    Some(named)
+}
+
 /// Reads the entity refs that start at `at` and moves `at` past them.
 fn read_entity_refs_at(bytes: &[u8], at: &mut usize, self_idx: usize) -> Option<EntityRefs> {
     let rest = bytes.get(*at..)?;

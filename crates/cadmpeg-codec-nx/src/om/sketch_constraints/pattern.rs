@@ -14,8 +14,8 @@ use cadmpeg_ir::units::Tolerances;
 use super::super::model_objects::{read_list_len, read_model_ref, read_om_scalar, ModelRef};
 use super::mirror::{MIRROR_PREFIX_65, MIRROR_PREFIX_80D8};
 use super::{
-    parse_constraint_head, point_dist_2d, ConstraintHead, ConstraintOutcome, DecodeEnv,
-    ResolvedConstraintKind, ResolvedConstraintOperand, ResolvedPatternInstance,
+    parse_constraint_head, point_dist_2d, read_named_ref_list, ConstraintHead, ConstraintOutcome,
+    DecodeEnv, ResolvedConstraintKind, ResolvedConstraintOperand, ResolvedPatternInstance,
     ResolvedPatternLayout,
 };
 
@@ -42,22 +42,6 @@ pub(super) struct PatternConstraintRecord {
     pub(super) instances: Vec<PatternInstanceRaw>,
 }
 
-fn read_ref_list(bytes: &[u8], at: &mut usize, self_idx: usize) -> Option<Vec<usize>> {
-    if bytes.get(*at) != Some(&0x01) {
-        return None;
-    }
-    *at = at.checked_add(1)?;
-    let count = read_list_len(bytes, at)?;
-    let mut out = Vec::with_capacity(count);
-    for _ in 0..count {
-        match read_model_ref(bytes, at, self_idx)? {
-            ModelRef::Index(idx) => out.push(idx),
-            ModelRef::Null => return None,
-        }
-    }
-    Some(out)
-}
-
 pub(super) fn parse_pattern_constraint_record(
     bytes: &[u8],
     self_idx: usize,
@@ -80,7 +64,7 @@ pub(super) fn parse_pattern_constraint_record(
     if !pitch1.is_finite() || !pitch2.is_finite() || (pitch1 == 0.0 && pitch2 == 0.0) {
         return None;
     }
-    let seeds = read_ref_list(rest, &mut at, self_idx)?;
+    let seeds = read_named_ref_list(rest, &mut at, self_idx)?;
     if seeds.is_empty() || rest.get(at) != Some(&0x01) {
         return None;
     }
@@ -93,7 +77,7 @@ pub(super) fn parse_pattern_constraint_record(
             ModelRef::Index(_) => {}
             ModelRef::Null => return None,
         }
-        let entities = read_ref_list(rest, &mut at, self_idx)?;
+        let entities = read_named_ref_list(rest, &mut at, self_idx)?;
         if entities.len() != seeds.len() {
             return None;
         }

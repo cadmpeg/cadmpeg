@@ -10,8 +10,8 @@ use cadmpeg_ir::units::Tolerances;
 
 use super::super::model_objects::{read_list_len, read_model_ref, read_om_scalar, ModelRef};
 use super::{
-    parse_constraint_head, ConstraintHead, ConstraintOutcome, DecodeEnv, ResolvedConstraintKind,
-    ResolvedConstraintOperand,
+    parse_constraint_head, read_named_ref_list, ConstraintHead, ConstraintOutcome, DecodeEnv,
+    ResolvedConstraintKind, ResolvedConstraintOperand,
 };
 
 pub(super) const MIRROR_PREFIX_80D8: [u8; 16] = [
@@ -71,22 +71,6 @@ pub(super) fn verify_and_make_symmetric(
     })
 }
 
-fn read_mirror_ref_list(bytes: &[u8], at: &mut usize, self_idx: usize) -> Option<Vec<usize>> {
-    if bytes.get(*at) != Some(&0x01) {
-        return None;
-    }
-    *at = at.checked_add(1)?;
-    let count = read_list_len(bytes, at)?;
-    let mut out = Vec::with_capacity(count);
-    for _ in 0..count {
-        match read_model_ref(bytes, at, self_idx)? {
-            ModelRef::Index(idx) => out.push(idx),
-            ModelRef::Null => return None,
-        }
-    }
-    Some(out)
-}
-
 pub(super) fn parse_mirror_constraint_record(
     bytes: &[u8],
     self_idx: usize,
@@ -106,7 +90,7 @@ pub(super) fn parse_mirror_constraint_record(
     if s1 != 0.0 || s2 != 0.0 {
         return None;
     }
-    let first = read_mirror_ref_list(rest, &mut at, self_idx)?;
+    let first = read_named_ref_list(rest, &mut at, self_idx)?;
     let sep_end = at.checked_add(2)?;
     if rest.get(at..sep_end) != Some(&[0x01, 0x02]) {
         return None;
@@ -116,7 +100,7 @@ pub(super) fn parse_mirror_constraint_record(
         ModelRef::Index(_) => {}
         ModelRef::Null => return None,
     }
-    let second = read_mirror_ref_list(rest, &mut at, self_idx)?;
+    let second = read_named_ref_list(rest, &mut at, self_idx)?;
     if second.len() != first.len() {
         return None;
     }
