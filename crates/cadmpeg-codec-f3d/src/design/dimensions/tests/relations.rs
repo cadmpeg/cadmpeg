@@ -1177,6 +1177,7 @@ fn angular_point_operand_selects_unique_incident_line_by_value() {
         &[&point, &explicit],
         std::f64::consts::FRAC_PI_4,
         &projected,
+        0.0,
     )
     .unwrap();
     assert_eq!(lines, (diagonal.id().clone(), explicit.id().clone()));
@@ -1185,6 +1186,7 @@ fn angular_point_operand_selects_unique_incident_line_by_value() {
         &[&point, &explicit],
         3.0 * std::f64::consts::FRAC_PI_4,
         &projected,
+        0.0,
     )
     .unwrap();
     assert_eq!(supplementary, lines);
@@ -1203,7 +1205,8 @@ fn angular_point_operand_selects_unique_incident_line_by_value() {
         "native",
         &[&point, &explicit],
         std::f64::consts::FRAC_PI_4,
-        &projected_with_duplicate
+        &projected_with_duplicate,
+        0.0
     )
     .is_none());
 }

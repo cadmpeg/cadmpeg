@@ -1429,8 +1429,13 @@ fn project_all_dimension_constraints(
             });
         }
         if source_kind.starts_with("Angular Dimension") && entities.len() == 2 {
-            let (first, second) =
-                indirect_angular_lines(scope, &entities, evaluated_value, &projected)?;
+            let (first, second) = indirect_angular_lines(
+                scope,
+                &entities,
+                evaluated_value,
+                &projected,
+                linear_tolerance,
+            )?;
             return Some(Definition::Angle {
                 first,
                 second,
@@ -2238,6 +2243,7 @@ fn project_all_dimension_constraints(
                     parameter,
                     effective_value(scope, parameter),
                     &parameter_id,
+                    linear_tolerance,
                 ) else {
                     continue;
                 };
@@ -2269,6 +2275,7 @@ fn project_all_dimension_constraints(
                     &projected,
                     &sketch,
                     (parameter, value, &parameter_id),
+                    linear_tolerance,
                 )
             })
             .or_else(|| {
@@ -2718,14 +2725,14 @@ fn presentation_dimension_definition(
             )
         }
         [first, second] if parameter.source_kind_str().starts_with("Angular Dimension") => {
-            line_angle_matches(&first.geometry, &second.geometry, value).then(|| {
-                Definition::Angle {
+            line_angle_matches(&first.geometry, &second.geometry, value, linear_tolerance).then(
+                || Definition::Angle {
                     first: first.id().clone(),
                     second: second.id().clone(),
                     sweep: None,
                     parameter: parameter_id.clone(),
-                }
-            })
+                },
+            )
         }
         _ => None,
     }
@@ -2934,6 +2941,7 @@ fn preceding_incident_angular_dimension_definition(
     projected: &HashMap<(&str, u32), &crate::design::sketches::SketchEntity>,
     sketch: &cadmpeg_ir::design::ids::SketchId,
     parameter: (&DesignParameter, f64, &cadmpeg_ir::design::ids::ParameterId),
+    linear_tolerance: f64,
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
 
@@ -2983,7 +2991,7 @@ fn preceding_incident_angular_dimension_definition(
                 second.geometry,
                 SketchGeometry::Curve(PlanarCurve::Line { .. })
             )
-            || !line_angle_matches(&first.geometry, &second.geometry, value)
+            || !line_angle_matches(&first.geometry, &second.geometry, value, linear_tolerance)
         {
             continue;
         }
@@ -3026,8 +3034,7 @@ fn owner_scoped_angular_dimension_definition(
     }
     let [first, second] =
         measure::only_line_pair(&sketch_shapes(entities, sketch).lines, |first, second| {
-            let _ = linear_tolerance;
-            angle_matches(first, second, expected, 0.0)
+            angle_matches(first, second, expected, linear_tolerance)
         })?
         .map(Clone::clone);
     Some(Definition::Angle {
@@ -3043,6 +3050,7 @@ fn parallel_group_axis_angle_definition(
     parameter: &DesignParameter,
     value: f64,
     parameter_id: &cadmpeg_ir::design::ids::ParameterId,
+    linear_tolerance: f64,
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
 
@@ -3056,8 +3064,8 @@ fn parallel_group_axis_angle_definition(
         return None;
     }
     let horizontal_axis = SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0))?;
-    (line_angle_matches(&first.geometry, &horizontal_axis, value)
-        && line_angle_matches(&second.geometry, &horizontal_axis, value))
+    (line_angle_matches(&first.geometry, &horizontal_axis, value, linear_tolerance)
+        && line_angle_matches(&second.geometry, &horizontal_axis, value, linear_tolerance))
     .then(|| Definition::AngleToAxis {
         entity: first.id().clone(),
         axis: SketchAxis::Horizontal,
@@ -5035,12 +5043,16 @@ pub(super) fn null_locus_dimension_definition(
         return None;
     }
     let horizontal_axis = SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0))?;
-    line_angle_matches(&entity.geometry, &horizontal_axis, evaluated_value).then(|| {
-        Definition::AngleToAxis {
-            entity: entity.id().clone(),
-            axis: SketchAxis::Horizontal,
-            parameter,
-        }
+    line_angle_matches(
+        &entity.geometry,
+        &horizontal_axis,
+        evaluated_value,
+        linear_tolerance,
+    )
+    .then(|| Definition::AngleToAxis {
+        entity: entity.id().clone(),
+        axis: SketchAxis::Horizontal,
+        parameter,
     })
 }
 
@@ -5982,6 +5994,7 @@ fn indirect_angular_lines(
     operands: &[&crate::design::sketches::SketchEntity],
     evaluated_value: f64,
     projected: &HashMap<(&str, u32), &crate::design::sketches::SketchEntity>,
+    linear_tolerance: f64,
 ) -> Option<(
     cadmpeg_ir::design::ids::SketchEntityId,
     cadmpeg_ir::design::ids::SketchEntityId,
@@ -6026,6 +6039,7 @@ fn indirect_angular_lines(
                     &explicit_line.geometry,
                     &candidate.geometry,
                     evaluated_value,
+                    linear_tolerance,
                 )
             });
         let mut candidate = None;
@@ -6993,14 +7007,6 @@ fn offset_parameter_factor(distance: f64, parameter_value: f64) -> Option<f64> {
 }
 
 fn line_angle_matches(
-    first: &crate::design::sketches::SketchGeometry,
-    second: &crate::design::sketches::SketchGeometry,
-    expected: f64,
-) -> bool {
-    line_angle_matches_at_tolerance(first, second, expected, 0.0)
-}
-
-fn line_angle_matches_at_tolerance(
     first: &crate::design::sketches::SketchGeometry,
     second: &crate::design::sketches::SketchGeometry,
     expected: f64,
