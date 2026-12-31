@@ -59,7 +59,8 @@ use std::sync::Arc;
 pub(super) mod measure;
 
 use measure::{
-    angle_matches, angle_tolerance, linear_measurement_matches, parallel, separated_by, separation,
+    angle_matches, angle_tolerance, length_tolerance, linear_measurement_matches, parallel,
+    separated_by, separation,
 };
 
 const ANGULAR_DIMENSION_KIND: &str = "Angular Dimension";
@@ -119,7 +120,6 @@ const EPS_DIMENSIONS_EXACT_COINCIDENT_LOCI_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_RECIPE_EXTENSION_POINT_DIMENSION_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_COUNTED_ROLE_RELATION_AT_TOLERANCE_E12: f64 = 1.0e-12;
 const EPS_DIMENSIONS_COUNTED_ROLE_RELATION_AT_TOLERANCE_E9: f64 = 1.0e-9;
-const EPS_DIMENSIONS_EXACT_EQUAL_SIZE_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_EXACT_EQUAL_SIZE_E12: f64 = 1.0e-12;
 const EPS_DIMENSIONS_EXACT_COUNTED_DIMENSION_RELATION_E9: f64 = 1.0e-9;
 const EPS_DIMENSIONS_OFFSET_PARAMETER_FACTOR_E9: f64 = 1.0e-9;
@@ -2278,6 +2278,7 @@ fn project_all_dimension_constraints(
                     parameter,
                     value,
                     &parameter_id,
+                    linear_tolerance,
                 )
             })
             .or_else(|| {
@@ -3014,6 +3015,7 @@ fn owner_scoped_angular_dimension_definition(
     parameter: &DesignParameter,
     expected: f64,
     parameter_id: &cadmpeg_ir::design::ids::ParameterId,
+    linear_tolerance: f64,
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
 
@@ -3797,6 +3799,7 @@ pub(crate) fn project_spatial_dimension_constraints(
                         constraint.native_ref.as_deref(),
                         &sketch,
                         &spatial_by_record,
+                        linear_tolerance,
                     );
                     let offset = parameter.as_ref().and_then(|parameter_id| {
                         let expected = *parameter_lengths.get(parameter_id)?;
@@ -4583,6 +4586,7 @@ fn spatial_reflection_symmetry(
     native_ref: Option<&str>,
     sketch: &cadmpeg_ir::design::ids::SpatialSketchId,
     spatial_by_record: &HashMap<(&str, u32), &crate::design::sketches::SpatialSketchEntity>,
+    linear_tolerance: f64,
 ) -> Option<crate::design::sketches::SpatialSketchConstraintDefinition> {
     use crate::design::sketches::SpatialSketchConstraintDefinition as Definition;
 
@@ -4648,6 +4652,7 @@ fn spatial_reflection_symmetry(
         second_position,
         axis_start,
         axis_end,
+        linear_tolerance,
     )
     .then(|| Definition::Symmetric {
         first: first.id().clone(),
@@ -6647,7 +6652,9 @@ fn counted_role_relation_at_tolerance(
         (SketchConstraintKind::Midpoint, _) => {
             midpoint_relation(entities, MidpointCarrier::LineOrArc, linear_tolerance)
         }
-        (SketchConstraintKind::Equal, [first, second]) if exact_equal_size(entities) => {
+        (SketchConstraintKind::Equal, [first, second])
+            if exact_equal_size(entities, linear_tolerance) =>
+        {
             Some(Definition::Equal {
                 first: first.id().clone(),
                 second: second.id().clone(),
@@ -6719,7 +6726,10 @@ const ANGLE_KIND: u64 = 0x8000;
 const EPS_CIRCULAR_TANGENCY: f64 = 1.0e-9;
 const EPS_CIRCULAR_TANGENCY_LENGTH: f64 = 1.0e-12;
 
-fn exact_equal_size(entities: &[&crate::design::sketches::SketchEntity]) -> bool {
+fn exact_equal_size(
+    entities: &[&crate::design::sketches::SketchEntity],
+    linear_tolerance: f64,
+) -> bool {
     let [first, second] = entities else {
         return false;
     };
@@ -6727,8 +6737,7 @@ fn exact_equal_size(entities: &[&crate::design::sketches::SketchEntity]) -> bool
         return false;
     }
     let close = |first: f64, second: f64| {
-        (first - second).abs()
-            <= EPS_DIMENSIONS_EXACT_EQUAL_SIZE_E9 * (1.0 + first.abs().max(second.abs()))
+        (first - second).abs() <= length_tolerance(first.abs().max(second.abs()), linear_tolerance)
     };
     match (&first.geometry, &second.geometry) {
         (

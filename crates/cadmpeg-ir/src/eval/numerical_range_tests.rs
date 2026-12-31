@@ -195,6 +195,7 @@ fn numerical_0922_reflection_rejects_unrelated_points() {
             b,
             Point3::new(0., 0., 0.),
             Point3::new(scale, 0., 0.),
+            0.0,
         );
         println!("IR non-reflections scale{scale:e}: {result}");
         assert!(!result);
@@ -202,7 +203,8 @@ fn numerical_0922_reflection_rejects_unrelated_points() {
             a,
             Point3::new(0., -scale, 0.),
             Point3::new(0., 0., 0.),
-            Point3::new(scale, 0., 0.)
+            Point3::new(scale, 0., 0.),
+            0.0
         ));
     }
 }

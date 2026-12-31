@@ -1185,7 +1185,10 @@ pub(crate) fn project_spatial_sketch_constraints(
                     let cross = line.cross(direction);
                     if line.norm() <= EPS_SKETCH_PROJECT_PROJECT_SPATIAL_SKETCH_CONSTRAINTS_E12
                         || cross.norm()
-                            > EPS_SKETCH_PROJECT_PROJECT_SPATIAL_SKETCH_CONSTRAINTS_E9 * line.norm()
+                            > linear_tolerance.max(
+                                EPS_SKETCH_PROJECT_PROJECT_SPATIAL_SKETCH_CONSTRAINTS_E9
+                                    * line.norm(),
+                            )
                     {
                         return None;
                     }

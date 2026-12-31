@@ -382,7 +382,7 @@ fn owner_scoped_angular_dimension_requires_one_matching_line_pair() {
         .expect("identity grammar");
 
     assert!(matches!(
-        owner_scoped_angular_dimension_definition(&[horizontal.clone(), sloped.clone(), vertical.clone()], &sketch, &parameter, parameter.evaluated_value().get(), &parameter_id),
+        owner_scoped_angular_dimension_definition(&[horizontal.clone(), sloped.clone(), vertical.clone()], &sketch, &parameter, parameter.evaluated_value().get(), &parameter_id, 0.0),
         Some(SketchConstraintDefinition::Angle {
             first,
             second,
@@ -391,13 +391,25 @@ fn owner_scoped_angular_dimension_requires_one_matching_line_pair() {
         }) if first == horizontal.id().clone() && second == sloped.id().clone() && parameter == parameter_id
     ));
 
+    let near = line("near", std::f64::consts::FRAC_PI_6 + 1.0e-6);
+    assert!(owner_scoped_angular_dimension_definition(
+        &[horizontal.clone(), near, vertical.clone()],
+        &sketch,
+        &parameter,
+        parameter.evaluated_value().get(),
+        &parameter_id,
+        1.0e-4,
+    )
+    .is_some());
+
     let other_sloped = line("other-sloped", -std::f64::consts::FRAC_PI_6);
     assert!(owner_scoped_angular_dimension_definition(
         &[horizontal, sloped, vertical, other_sloped],
         &sketch,
         &parameter,
         parameter.evaluated_value().get(),
-        &parameter_id
+        &parameter_id,
+        0.0
     )
     .is_none());
 }

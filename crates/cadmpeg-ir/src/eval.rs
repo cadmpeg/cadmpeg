@@ -155,12 +155,14 @@ const EPS_EVAL_SWEEP_PROFILE_FRAME_ALIGNMENT_E9: f64 = 1.0e-9;
 /// Test whether two model-space points are reflections across a line carrier.
 ///
 /// The line is unbounded for the reflection operation but its two stored
-/// endpoints must define a finite, nondegenerate direction.
+/// endpoints must define a finite, nondegenerate direction. The two points may
+/// miss the reflection by the length `within`, or by rounding.
 pub fn spatial_points_are_reflections(
     first: Point3,
     second: Point3,
     axis_start: Point3,
     axis_end: Point3,
+    within: f64,
 ) -> bool {
     let axis = Vector3::new(
         axis_end.x - axis_start.x,
@@ -200,8 +202,8 @@ pub fn spatial_points_are_reflections(
     };
     let scaled =
         |vector: Vector3| Vector3::new(vector.x / scale, vector.y / scale, vector.z / scale);
-    axis.cross(scaled(from_axis)).norm() <= EPS_EVAL_SPATIAL_POINTS_ARE_REFLECTIONS_E9
-        && axis.dot(scaled(separation)).abs() <= EPS_EVAL_SPATIAL_POINTS_ARE_REFLECTIONS_E9
+    let allowed = EPS_EVAL_SPATIAL_POINTS_ARE_REFLECTIONS_E9.max(within / scale);
+    axis.cross(scaled(from_axis)).norm() <= allowed && axis.dot(scaled(separation)).abs() <= allowed
 }
 
 /// Recover native parameters for an analytic surface point. The parameters
