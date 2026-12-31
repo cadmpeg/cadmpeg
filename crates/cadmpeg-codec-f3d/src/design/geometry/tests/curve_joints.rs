@@ -308,3 +308,53 @@ fn a_spline_without_speed_at_a_joint_is_not_a_straight_line_there() {
         TOLERANCE
     ));
 }
+
+#[test]
+fn a_face_far_from_the_origin_takes_its_side_from_the_curves_and_not_their_chords() {
+    // Far from the origin the arc is flattened to two chords, which lie
+    // inside the spline that the arc goes around.
+    let left = 1.0e8;
+    let radius = |sagitta: f64| (25.0 + sagitta * sagitta) / (2.0 * sagitta);
+    let inner = radius(0.5);
+    let poles = (0..=32)
+        .map(|index| {
+            let u = 10.0 * f64::from(index) / 32.0;
+            let v = 0.5 - inner + (inner * inner - (u - 5.0) * (u - 5.0)).sqrt();
+            Point2::new(left + u, if index % 32 == 0 { 0.0 } else { v })
+        })
+        .collect::<Vec<_>>();
+    let mut knots = vec![0.0, 0.0, 1.0e-4];
+    knots.extend((2..32).map(|index| f64::from(index) / 32.0));
+    knots.extend([1.0, 1.0]);
+    let outer = radius(0.6);
+    let start = (outer - 0.6).atan2(5.0);
+    let entities = [
+        entity(
+            "lower",
+            SketchGeometry::Curve(PlanarCurve::Nurbs(
+                PcurveNurbs::from_lanes(1, knots, poles, None, false).unwrap(),
+            )),
+        ),
+        arc(
+            "upper",
+            (left + 5.0, 0.6 - outer),
+            outer,
+            [start, PI - start],
+        ),
+    ];
+    let faces = crate::test_support::with_decode_context(|ctx| {
+        super::super::sketch_arrangement_faces_with_nodes(
+            &sketch_with_loops(sketch_id(), &[]),
+            &entities,
+            TOLERANCE,
+            &local_profile_work(),
+            ctx,
+            PointGrid::new(TOLERANCE),
+            ArrangementMode::AllCurves,
+        )
+    })
+    .unwrap()
+    .unwrap();
+    assert_eq!(faces.len(), 1);
+    assert!(faces[0].ring.boundary.iter().all(|use_| !use_.reversed));
+}
