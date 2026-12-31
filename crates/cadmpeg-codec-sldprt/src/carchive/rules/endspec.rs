@@ -4,8 +4,8 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::super::reader::{
-    bad, ForeignEntity, ForeignVertex, Reader, Res, WalkedEndSpec, WalkedEndTarget, WalkedEntity,
-    WalkedStart, V,
+    bad, ForeignEntity, ForeignVertex, Ptr, Reader, Res, WalkedEndSpec, WalkedEndTarget,
+    WalkedEntity, WalkedStart, V,
 };
 use super::feature::extrusion_block::EXTRUSION_OVERLAP_VERSION;
 use super::feature::{
