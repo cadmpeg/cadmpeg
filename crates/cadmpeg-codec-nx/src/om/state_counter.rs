@@ -153,8 +153,7 @@ impl StateCounter {
     ) -> Result<Self, &'static str> {
         let introduced_len = compact_u15_len(introduced)?;
         let modified_len = compact_u15_len(modified)?;
-        let frame_len = 3_u64
-            .checked_add(cadmpeg_core::decode::u64_from_index(object.raw().len()))
+        let frame_len = crate::om::checked_relocate(3_u64, object.raw().len())
             .and_then(|n| n.checked_add(introduced_len))
             .and_then(|n| n.checked_add(modified_len))
             .ok_or("source_offset: counter row extent overflows")?;
