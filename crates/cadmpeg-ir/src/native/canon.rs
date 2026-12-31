@@ -1145,7 +1145,10 @@ impl Write for NumberText {
     }
 }
 
-fn number_key_text<T: Serialize>(value: &T) -> Result<String, Error> {
+fn number_key_text<T: Serialize>(value: &T, finite: bool) -> Result<String, Error> {
+    if !finite {
+        return Err(ser::Error::custom("float key must be finite"));
+    }
     let mut text = NumberText {
         bytes: [0; 128],
         len: 0,
@@ -1217,19 +1220,11 @@ impl ser::Serializer for CanonKey<'_> {
     }
 
     fn serialize_f32(self, value: f32) -> Result<String, Error> {
-        if value.is_finite() {
-            number_key_text(&(value + 0.0))
-        } else {
-            Err(ser::Error::custom("float key must be finite"))
-        }
+        number_key_text(&(value + 0.0), value.is_finite())
     }
 
     fn serialize_f64(self, value: f64) -> Result<String, Error> {
-        if value.is_finite() {
-            number_key_text(&(value + 0.0))
-        } else {
-            Err(ser::Error::custom("float key must be finite"))
-        }
+        number_key_text(&(value + 0.0), value.is_finite())
     }
 
     fn serialize_char(self, value: char) -> Result<String, Error> {

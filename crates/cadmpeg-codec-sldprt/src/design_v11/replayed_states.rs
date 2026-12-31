@@ -24,6 +24,8 @@ pub(crate) struct DecodedState {
     pub(crate) geometry: Topology,
     pub(crate) bodies: Vec<BodyId>,
     pub(crate) faces: Vec<NativeIdentity<FaceId>>,
+    /// The face lists that wrap the list of another face.
+    pub(crate) wrapped: Vec<NativeIdentity<FaceId>>,
     pub(crate) body_identities: Vec<NativeIdentity<BodyId>>,
     pub(crate) annotations: Annotations,
     pub(crate) losses: Vec<LossNote>,
@@ -84,6 +86,7 @@ fn state_records(mut brep: Brep) -> Result<DecodedState, String> {
     let mut annotations = std::mem::take(&mut brep.annotations);
     annotations.retain_provenance(|_| false);
     Ok(DecodedState {
+        wrapped: std::mem::take(&mut brep.wrapped_face_identities),
         bodies: brep.bodies.iter().map(|body| body.id.clone()).collect(),
         faces: std::mem::take(&mut brep.native_face_identities),
         body_identities: std::mem::take(&mut brep.native_body_identities),
