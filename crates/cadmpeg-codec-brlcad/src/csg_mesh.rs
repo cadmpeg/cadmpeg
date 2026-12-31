@@ -277,7 +277,7 @@ pub(crate) fn emit_tgc_tessellation(
     emit_shaded_tessellation(ctx, obj_idx, name, color, vertices, triangles, ir)
 }
 
-fn emit_shaded_tessellation(
+pub(crate) fn emit_shaded_tessellation(
     ctx: &DecodeContext<'_>,
     obj_idx: usize,
     name: &str,
