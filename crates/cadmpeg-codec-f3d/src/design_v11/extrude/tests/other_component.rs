@@ -495,6 +495,12 @@ fn a_member_limit_keeps_its_placement_where_the_owner_does_not_read() {
 }
 
 #[test]
+fn a_member_limit_that_stands_needs_no_placement_where_the_component_is_stated() {
+    let stated = member_limits(|document| document.component = document.member_owner.clone());
+    assert_eq!(stated, [(None, false, false); 2]);
+}
+
+#[test]
 fn a_member_limit_that_the_owner_contradicts_is_charged_where_it_stands() {
     let confirmed = member_limits(of_the_root_component);
     assert_eq!(confirmed, [(None, false, false); 2]);

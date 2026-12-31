@@ -1293,7 +1293,7 @@ fn finalize_result(
         projected.marks,
         &projected.chosen_names,
     )?;
-    crate::decode::release_projection_inputs(ctx, token, &mut ir);
+    crate::decode::release_projection_inputs(ctx, token, &mut ir, &mut source_fidelity.annotations);
     if compact {
         crate::decode::compact_source_backed_native(token, &mut ir, &mut source_fidelity);
     }
