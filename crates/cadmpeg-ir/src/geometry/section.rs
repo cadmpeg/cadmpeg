@@ -12,7 +12,6 @@ use super::analytic::{
 use super::SolvedCurveGeometry;
 use crate::math::portable::Portable;
 use crate::math::{Point3, Vector3};
-use crate::numeric::planar::ellipse;
 use crate::scalar::{FinitePoint3, UnitVector3};
 
 const EPS_CONIC_COEFFICIENT: f64 = 1.0e-12;
@@ -404,6 +403,7 @@ mod tests {
     use crate::geometry::analytic::{ConeSurface, CylinderSurface};
     use crate::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
     use crate::math::{Point3, Vector3};
+    use crate::numeric::planar::ellipse;
     use crate::scalar::{OrthonormalFrame3, UnitVector3};
 
     const LIMITS: CylinderSectionLimits = CylinderSectionLimits {
