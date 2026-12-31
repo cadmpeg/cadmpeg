@@ -599,7 +599,8 @@ impl TryFrom<GuiDocumentRecordWire> for GuiDocumentRecord {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
 pub(crate) enum AnnotationRuntimeType {
     Annotation,
     AnnotationLabel,
@@ -683,14 +684,11 @@ impl Serialize for AnnotationRuntimeType {
     }
 }
 
-impl<'de> Deserialize<'de> for AnnotationRuntimeType {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let label = String::deserialize(deserializer)?;
-        Self::from_label(&label).ok_or_else(|| {
-            serde::de::Error::custom(format!(
-                "semantic annotation kind: unsupported runtime type {label}"
-            ))
-        })
+impl TryFrom<String> for AnnotationRuntimeType {
+    type Error = String;
+    fn try_from(label: String) -> Result<Self, Self::Error> {
+        Self::from_label(&label)
+            .ok_or_else(|| format!("semantic annotation kind: unsupported runtime type {label}"))
     }
 }
 

@@ -212,11 +212,9 @@ impl<'a> Scanner<'a> {
     }
 
     fn literal(&mut self, text: &'static [u8]) -> Result<(), Stop> {
-        let Some(end) = self.at.checked_add(text.len()) else {
-            return Err(self.stop("a JSON value"));
-        };
-        if self.bytes.get(self.at..end) == Some(text) {
-            self.at = end;
+        let mut next = self.at;
+        if cadmpeg_core::bytes::take_at(self.bytes, &mut next, text.len()) == Some(text) {
+            self.at = next;
             Ok(())
         } else {
             Err(self.stop("a JSON value"))

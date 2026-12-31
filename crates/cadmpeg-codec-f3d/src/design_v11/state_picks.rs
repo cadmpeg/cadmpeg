@@ -19,6 +19,7 @@ use super::read::{held_entity, unheld_face_edges};
 use super::records::Records;
 use super::unresolved_reason;
 use crate::design::decode::body_reference_tails::TailBodyNodes;
+use crate::design::scope_histories::ScopeHistories;
 use crate::design::scope_members::ScopeGroups;
 use crate::history::brep_source::{entity_brep_source, entity_slot, historical_brep_source};
 use crate::loss::F3dLossCode;
@@ -90,7 +91,7 @@ mod topo;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Inputs<'a> {
-    pub(crate) scope_histories: &'a HashMap<String, String>,
+    pub(crate) scope_histories: &'a ScopeHistories,
     pub(crate) body_tails: &'a [TailBodyNodes],
     pub(crate) bound_move_faces: &'a BTreeSet<FeatureId>,
 }
@@ -557,7 +558,7 @@ fn walk_feature_in_scope(
     let brep_source = env
         .inputs
         .scope_histories
-        .get(native_ref)
+        .of(native_ref)
         .and_then(|history| historical_brep_source(history));
     let mut walker = FeatureWalker {
         states: &env.states,
@@ -1562,7 +1563,7 @@ struct OperandSlots<'a> {
 impl<'a> OperandSlots<'a> {
     fn new(
         records: &'a Records,
-        scope_histories: &HashMap<String, String>,
+        scope_histories: &ScopeHistories,
         losses: &mut Vec<LossNote>,
     ) -> Self {
         let mut bodies = unique_index(records.design_body_recipe_operands.iter().filter_map(
