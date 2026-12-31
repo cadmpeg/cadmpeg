@@ -4,6 +4,8 @@
 //! The caller names the joint of each curve end: a stored record where the
 //! source has one, else a point that near ends share.
 
+use crate::disjoint_set;
+
 /// One curve of a chain, by its position among the curves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Link {
