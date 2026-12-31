@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Banded trim polygons answer what a scan of every edge answers.
 
-use crate::tessellation::{
-    polygon_boundary_within, polygon_contains, polygon_strictly_contains, PolygonBox, TrimPolygon,
-};
+use crate::tessellation::{polygon_boundary_within, polygon_contains, PolygonBox, TrimPolygon};
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::numeric::planar::strictly_inside_polygon;
 
 const EPS_CONTAINS: f64 = 1.0e-9;
 
@@ -153,7 +152,7 @@ fn banded_queries_match_scanning_every_edge() {
                                 );
                                 let strictly = contains && !within;
                                 assert_eq!(
-                                    polygon_strictly_contains(points, point, tolerance),
+                                    strictly_inside_polygon(point, points, tolerance),
                                     strictly,
                                     "{points:?} {point:?} {tolerance:e}"
                                 );
