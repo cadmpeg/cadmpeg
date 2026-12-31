@@ -230,10 +230,6 @@ pub(super) fn offset_id(table: &str, byte_offset: u64) -> String {
     format!("catia:{table}#{byte_offset:010}")
 }
 
-pub(super) fn finjpl_segment_id(start: usize) -> String {
-    offset_id("outer:finjpl", u64_from_index(start))
-}
-
 /// Builds a table, charging one entity for each record before it is stored.
 fn admit_records<T>(
     ctx: &DecodeContext<'_>,
@@ -5860,7 +5856,7 @@ impl CatiaNative {
         let parsed_alias_rows = object_graph::surface_aliases(bytes, &parsed_finjpl);
         let mut finjpl_segments = Vec::new();
         for segment in parsed_finjpl {
-            let id = finjpl_segment_id(segment.range.start);
+            let id = segment.record_id();
             let family = finjpl_family(segment.kind()).to_owned();
             ctx.retain_bytes(
                 u64_from_index(segment.range.len()),

@@ -61,6 +61,11 @@ pub(crate) struct FinjplSegment {
 }
 
 impl FinjplSegment {
+    /// The identity of the native record of this segment.
+    pub(crate) fn record_id(&self) -> String {
+        format!("catia:outer:finjpl#{:010}", self.range.start)
+    }
+
     pub(crate) fn kind(&self) -> FinjplKind {
         match self.type_word {
             0x0000_0080 | 0x0000_0082 | 0x0000_0084 | 0x0000_0086 | 0x0000_008e | 0x0000_0090
