@@ -4,6 +4,7 @@
 //! "Fixed records of the roster"), each written from its layout template.
 
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID;
 
 use super::super::frames::{Bind, DesignRecords};
 use super::segment::SegmentKind;
@@ -12,8 +13,6 @@ use crate::layout;
 
 const COLLECTION: &str = "834C9DEF-4C39-4587-A08D-A5BD1267B7B4";
 const COMMON_COLLECTION: &str = "A7AEA631-985B-4DD1-8CE2-DE2C-14B54081";
-/// The ancestor type of the paired header of record 162.
-pub(super) const DATA_MODEL_OBJECT: &str = "CB844AB6-240D-4fc9-9C9F-3679DC896D6F";
 /// The ancestor type of the paired header of record 42.
 const PROPERTY_OWNER: &str = "63D6AD42-466A-40B7-9CCD-EB21BC500EF6";
 /// The ancestor type of the paired header of record 39.
@@ -41,7 +40,7 @@ type FixedRecord<'a> = (u32, &'a [u8], &'a [(usize, usize)], &'a [(usize, Bind<'
 pub(super) fn write(ctx: &Context<'_>, out: &mut DesignRecords) -> Result<(), CodecError> {
     let collection = ctx.class(COLLECTION)?;
     let common = ctx.class(COMMON_COLLECTION)?;
-    let object = ctx.class(DATA_MODEL_OBJECT)?;
+    let object = ctx.class(DATA_MODEL_BASE_TYPE_GUID)?;
     let owner = ctx.class(PROPERTY_OWNER)?;
     let item = ctx.class(COMMON_COLLECTION_ITEM)?;
     let aggregate = Bind::Ref(AGGREGATE);

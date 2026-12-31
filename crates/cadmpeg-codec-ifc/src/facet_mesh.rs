@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 
 use crate::geom_math::{
-    bridge_holes_2d, cartesian_point_3d, cross, dot, ear_clip_2d, normalize, one_based_index,
+    cartesian_point_3d, cross, cut_ring, dot, ear_clip_holed, normalize, one_based_index,
     one_based_usize, project_polygon_to_2d, read_point_list_3d, read_vec3_list, signed_area_2d,
     sub, to_finite_point, to_finite_vector, RawMesh, Vec2, Vec3, MAX_MESH_TRIANGLES,
     MAX_MESH_VERTICES,
@@ -154,7 +154,13 @@ pub(crate) fn decode_polygonal_face_set(
                 }
             }
         }
-        triangulate_indexed_face(&raw_pts, &outer_indices, &hole_indices, &mut triangles)?;
+        triangulate_indexed_face(
+            &raw_pts,
+            &outer_indices,
+            &hole_indices,
+            &mut triangles,
+            &graph.off_outline,
+        )?;
         if triangles.len() > MAX_MESH_TRIANGLES {
             return Err("triangle count exceeds cap");
         }
@@ -373,7 +379,7 @@ fn append_shell_faces(
         }
 
         if let Some(outer) = outer_loop {
-            triangulate_indexed_face(raw_pts, &outer, &holes, triangles)?;
+            triangulate_indexed_face(raw_pts, &outer, &holes, triangles, &graph.off_outline)?;
             if triangles.len() > MAX_MESH_TRIANGLES {
                 return Err("triangle count exceeds cap");
             }
@@ -405,6 +411,7 @@ fn triangulate_indexed_face(
     outer_indices: &[usize],
     hole_indices: &[Vec<usize>],
     out_tris: &mut Vec<[u32; 3]>,
+    off_outline: &std::cell::Cell<usize>,
 ) -> Result<(), &'static str> {
     let mut outer_pts: Vec<Vec3> = Vec::with_capacity(outer_indices.len());
     let mut outer_clean: Vec<usize> = Vec::with_capacity(outer_indices.len());
@@ -435,11 +442,15 @@ fn triangulate_indexed_face(
     }
 
     let Some((outer_2d_raw, origin, u_axis, v_axis)) = project_polygon_to_2d(&outer_pts) else {
-        // Fallback fan triangulation when normal is degenerate.
-        let i0 = u32::try_from(outer_clean[0]).map_err(|_| "vertex index overflow")?;
-        for pair in outer_clean[1..].windows(2) {
-            let i1 = u32::try_from(pair[0]).map_err(|_| "vertex index overflow")?;
-            let i2 = u32::try_from(pair[1]).map_err(|_| "vertex index overflow")?;
+        // Fallback triangulation via shared polygon cutter when normal is degenerate.
+        let ring: Vec<cadmpeg_ir::math::Point3> = outer_pts
+            .iter()
+            .map(|&p| cadmpeg_ir::math::Point3::new(p[0], p[1], p[2]))
+            .collect();
+        for [a, b, c] in cut_ring(&ring, off_outline) {
+            let i0 = u32::try_from(outer_clean[a]).map_err(|_| "vertex index overflow")?;
+            let i1 = u32::try_from(outer_clean[b]).map_err(|_| "vertex index overflow")?;
+            let i2 = u32::try_from(outer_clean[c]).map_err(|_| "vertex index overflow")?;
             out_tris.push([i0, i1, i2]);
         }
         return Ok(());
@@ -482,17 +493,22 @@ fn triangulate_indexed_face(
         }
     }
 
-    let (merged_2d, merged_idx) = if holes_2d.is_empty() {
-        (outer_2d, outer_clean)
-    } else {
-        bridge_holes_2d(outer_2d, outer_clean, holes_2d)
-    };
+    let mut points = outer_2d;
+    let mut ids = outer_clean;
+    let outer_ring = (0..points.len()).collect();
+    let mut hole_rings = Vec::with_capacity(holes_2d.len());
+    for (hole_pts, hole_ids) in holes_2d {
+        let base = points.len();
+        points.extend(hole_pts);
+        ids.extend(hole_ids);
+        hole_rings.push((base..points.len()).collect());
+    }
 
-    let tris = ear_clip_2d(&merged_2d);
+    let tris = ear_clip_holed(&points, outer_ring, hole_rings, off_outline);
     for [a, b, c] in tris {
-        let ia = u32::try_from(merged_idx[a]).map_err(|_| "vertex index overflow")?;
-        let ib = u32::try_from(merged_idx[b]).map_err(|_| "vertex index overflow")?;
-        let ic = u32::try_from(merged_idx[c]).map_err(|_| "vertex index overflow")?;
+        let ia = u32::try_from(ids[a]).map_err(|_| "vertex index overflow")?;
+        let ib = u32::try_from(ids[b]).map_err(|_| "vertex index overflow")?;
+        let ic = u32::try_from(ids[c]).map_err(|_| "vertex index overflow")?;
         if flip_winding {
             out_tris.push([ia, ic, ib]);
         } else {

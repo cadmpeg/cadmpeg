@@ -751,6 +751,28 @@ fn crease_knots(knots: &[f64], degree: usize, [low, high]: [f64; 2]) -> Vec<f64>
         .collect()
 }
 
+fn torus_invert_with_trig(torus: &TorusChart, point: Point3) -> ([f64; 2], (f64, f64)) {
+    let offset = point.vector_from(torus.center);
+    let x = offset.dot(torus.e1);
+    let y = offset.dot(torus.e2);
+    let u = y.atan2(x)
+        + if torus.sheet == Some(false) {
+            std::f64::consts::PI
+        } else {
+            0.0
+        };
+    let trig @ (sine, cosine) = u.sin_cos();
+    let radial = x * cosine + y * sine - torus.major;
+    let axial = offset.dot(torus.axis);
+    let profile = (axial / torus.minor).atan2(radial / torus.minor);
+    let v = if torus.sheet == Some(false) {
+        profile.rem_euclid(std::f64::consts::TAU)
+    } else {
+        profile
+    };
+    (torus.source([u, v]), trig)
+}
+
 fn distinct_knots(knots: &[f64]) -> usize {
     knots.windows(2).filter(|pair| pair[0] != pair[1]).count() + usize::from(!knots.is_empty())
 }
@@ -897,87 +919,108 @@ impl<'ir> Chart<'ir> {
     }
 
     fn closed_second_partials(&self, u: f64, v: f64) -> Option<SecondPartials> {
-        let zero = Vector3::new(0.0, 0.0, 0.0);
-        let (u_trig, second) = match self {
-            Self::Plane(_) => ((0.0, 0.0), [zero; 3]),
-            Self::Cylinder(cylinder) => {
-                let trig = u.sin_cos();
-                let r = cylinder.radius;
-                (
-                    trig,
+        let u_trig = match self {
+            Self::Plane(_) => (0.0, 0.0),
+            Self::Cylinder(_) | Self::Cone(_) | Self::Sphere(_) => u.sin_cos(),
+            Self::Torus(torus) => torus.standard(u, v).0.sin_cos(),
+            Self::Nurbs(_) | Self::Procedural(_) | Self::Canal(_) => return None,
+        };
+        self.closed_rows(u, v, u_trig, true)
+    }
+
+    fn closed_rows(
+        &self,
+        u: f64,
+        v: f64,
+        u_trig: (f64, f64),
+        second_order: bool,
+    ) -> Option<SecondPartials> {
+        use cadmpeg_ir::eval::analytic_partials;
+        let row_vec = |e1: Vector3, e2: Vector3, axis: Vector3, row: [f64; 3]| {
+            combine(&[(row[0], e1), (row[1], e2), (row[2], axis)])
+        };
+        let build = |origin,
+                     e1: Vector3,
+                     e2: Vector3,
+                     axis: Vector3,
+                     rows: analytic_partials::AnalyticRows| {
+            SecondPartials {
+                first: Partials {
+                    point: offset(origin, row_vec(e1, e2, axis, rows.point)),
+                    du: row_vec(e1, e2, axis, rows.du),
+                    dv: row_vec(e1, e2, axis, rows.dv),
+                },
+                second: if second_order {
                     [
-                        combine(&[(-r * trig.1, cylinder.e1), (-r * trig.0, cylinder.e2)]),
-                        zero,
-                        zero,
-                    ],
+                        row_vec(e1, e2, axis, rows.duu),
+                        row_vec(e1, e2, axis, rows.duv),
+                        row_vec(e1, e2, axis, rows.dvv),
+                    ]
+                } else {
+                    [Vector3::new(0.0, 0.0, 0.0); 3]
+                },
+            }
+        };
+        Some(match self {
+            Self::Plane(plane) => SecondPartials {
+                first: Partials {
+                    point: offset(
+                        plane.origin,
+                        combine(&[(plane.h * u, plane.eu), (plane.h * v, plane.ev)]),
+                    ),
+                    du: plane.eu.scale(plane.h),
+                    dv: plane.ev.scale(plane.h),
+                },
+                second: [Vector3::new(0.0, 0.0, 0.0); 3],
+            },
+            Self::Cylinder(cylinder) => {
+                let rows = analytic_partials::cylinder(
+                    cylinder.radius,
+                    u_trig,
+                    cylinder.h,
+                    cylinder.h * v,
+                    second_order,
+                );
+                build(
+                    cylinder.origin,
+                    cylinder.e1,
+                    cylinder.e2,
+                    cylinder.axis,
+                    rows,
                 )
             }
             Self::Cone(cone) => {
-                let trig = u.sin_cos();
-                let rho = cone.rho0 + cone.tau * v;
-                let k = cone.ratio;
-                (
-                    trig,
-                    [
-                        combine(&[(-rho * trig.1, cone.e1), (-rho * k * trig.0, cone.e2)]),
-                        combine(&[
-                            (-cone.tau * trig.0, cone.e1),
-                            (cone.tau * k * trig.1, cone.e2),
-                        ]),
-                        zero,
-                    ],
-                )
+                let rows = analytic_partials::cone(
+                    cone.rho0 + cone.tau * v,
+                    cone.tau,
+                    cone.ratio,
+                    u_trig,
+                    cone.h,
+                    cone.h * v,
+                    second_order,
+                );
+                build(cone.origin, cone.e1, cone.e2, cone.axis, rows)
             }
             Self::Sphere(sphere) => {
-                let trig = u.sin_cos();
-                let (v_sine, v_cosine) = v.sin_cos();
-                let r = sphere.radius;
-                (
-                    trig,
-                    [
-                        combine(&[
-                            (-r * v_cosine * trig.1, sphere.e1),
-                            (-r * v_cosine * trig.0, sphere.e2),
-                        ]),
-                        combine(&[
-                            (r * v_sine * trig.0, sphere.e1),
-                            (-r * v_sine * trig.1, sphere.e2),
-                        ]),
-                        combine(&[
-                            (-r * v_cosine * trig.1, sphere.e1),
-                            (-r * v_cosine * trig.0, sphere.e2),
-                            (-r * v_sine, sphere.axis),
-                        ]),
-                    ],
-                )
+                let rows =
+                    analytic_partials::sphere(sphere.radius, u_trig, v.sin_cos(), second_order);
+                build(sphere.center, sphere.e1, sphere.e2, sphere.axis, rows)
             }
             Self::Torus(torus) => {
-                let (u_std, v_std) = torus.standard(u, v);
+                let (_, v_std) = torus.standard(u, v);
                 let direction = if torus.reversed { -1.0 } else { 1.0 };
-                let trig = u_std.sin_cos();
-                let (v_sine, v_cosine) = v_std.sin_cos();
-                let ring = torus.major + torus.minor * v_cosine;
-                let r = torus.minor;
-                (
-                    trig,
-                    [
-                        combine(&[(-ring * trig.1, torus.e1), (-ring * trig.0, torus.e2)]),
-                        combine(&[
-                            (direction * r * v_sine * trig.0, torus.e1),
-                            (-direction * r * v_sine * trig.1, torus.e2),
-                        ]),
-                        combine(&[
-                            (-r * v_cosine * trig.1, torus.e1),
-                            (-r * v_cosine * trig.0, torus.e2),
-                            (-r * v_sine, torus.axis),
-                        ]),
-                    ],
-                )
+                let rows = analytic_partials::torus(
+                    torus.major,
+                    torus.minor,
+                    direction,
+                    u_trig,
+                    v_std.sin_cos(),
+                    second_order,
+                );
+                build(torus.center, torus.e1, torus.e2, torus.axis, rows)
             }
             Self::Nurbs(_) | Self::Procedural(_) | Self::Canal(_) => return None,
-        };
-        let first = self.closed_partials_with_u_trig(u, v, u_trig)?;
-        Some(SecondPartials { first, second })
+        })
     }
 
     pub(crate) fn partials(&self, eval: &Eval<'_, '_>, u: f64, v: f64) -> Measure<Partials> {
@@ -1070,99 +1113,10 @@ impl<'ir> Chart<'ir> {
         &self,
         u: f64,
         v: f64,
-        (u_sine, u_cosine): (f64, f64),
+        u_trig: (f64, f64),
     ) -> Option<Partials> {
-        Some(match self {
-            Self::Plane(plane) => Partials {
-                point: offset(
-                    plane.origin,
-                    combine(&[(plane.h * u, plane.eu), (plane.h * v, plane.ev)]),
-                ),
-                du: plane.eu.scale(plane.h),
-                dv: plane.ev.scale(plane.h),
-            },
-            Self::Cylinder(cylinder) => {
-                let r = cylinder.radius;
-                Partials {
-                    point: offset(
-                        cylinder.origin,
-                        combine(&[
-                            (r * u_cosine, cylinder.e1),
-                            (r * u_sine, cylinder.e2),
-                            (cylinder.h * v, cylinder.axis),
-                        ]),
-                    ),
-                    du: combine(&[(-r * u_sine, cylinder.e1), (r * u_cosine, cylinder.e2)]),
-                    dv: cylinder.axis.scale(cylinder.h),
-                }
-            }
-            Self::Cone(cone) => {
-                let rho = cone.rho0 + cone.tau * v;
-                let k = cone.ratio;
-                Partials {
-                    point: offset(
-                        cone.origin,
-                        combine(&[
-                            (rho * u_cosine, cone.e1),
-                            (rho * k * u_sine, cone.e2),
-                            (cone.h * v, cone.axis),
-                        ]),
-                    ),
-                    du: combine(&[(-rho * u_sine, cone.e1), (rho * k * u_cosine, cone.e2)]),
-                    dv: combine(&[
-                        (cone.tau * u_cosine, cone.e1),
-                        (cone.tau * k * u_sine, cone.e2),
-                        (cone.h, cone.axis),
-                    ]),
-                }
-            }
-            Self::Sphere(sphere) => {
-                let (v_sine, v_cosine) = v.sin_cos();
-                let r = sphere.radius;
-                Partials {
-                    point: offset(
-                        sphere.center,
-                        combine(&[
-                            (r * v_cosine * u_cosine, sphere.e1),
-                            (r * v_cosine * u_sine, sphere.e2),
-                            (r * v_sine, sphere.axis),
-                        ]),
-                    ),
-                    du: combine(&[
-                        (-r * v_cosine * u_sine, sphere.e1),
-                        (r * v_cosine * u_cosine, sphere.e2),
-                    ]),
-                    dv: combine(&[
-                        (-r * v_sine * u_cosine, sphere.e1),
-                        (-r * v_sine * u_sine, sphere.e2),
-                        (r * v_cosine, sphere.axis),
-                    ]),
-                }
-            }
-            Self::Torus(torus) => {
-                let (_, v) = torus.standard(u, v);
-                let direction = if torus.reversed { -1.0 } else { 1.0 };
-                let (v_sine, v_cosine) = v.sin_cos();
-                let ring = torus.major + torus.minor * v_cosine;
-                Partials {
-                    point: offset(
-                        torus.center,
-                        combine(&[
-                            (ring * u_cosine, torus.e1),
-                            (ring * u_sine, torus.e2),
-                            (torus.minor * v_sine, torus.axis),
-                        ]),
-                    ),
-                    du: combine(&[(-ring * u_sine, torus.e1), (ring * u_cosine, torus.e2)]),
-                    dv: combine(&[
-                        (-direction * torus.minor * v_sine * u_cosine, torus.e1),
-                        (-direction * torus.minor * v_sine * u_sine, torus.e2),
-                        (direction * torus.minor * v_cosine, torus.axis),
-                    ]),
-                }
-            }
-            Self::Nurbs(_) | Self::Procedural(_) | Self::Canal(_) => return None,
-        })
+        self.closed_rows(u, v, u_trig, false)
+            .map(|partials| partials.first)
     }
 
     pub(crate) fn closed_partials(&self, u: f64, v: f64) -> Option<Partials> {
@@ -1257,93 +1211,58 @@ impl<'ir> Chart<'ir> {
     /// cylinder, sphere, or torus, avoiding unused partial derivatives and
     /// duplicate trig calls.
     pub(crate) fn closed_invert_point(&self, point: Point3) -> Option<([f64; 2], Point3)> {
-        Some(match self {
-            Self::Plane(plane) => {
-                let d = point.vector_from(plane.origin);
-                let u = d.dot(plane.eu) / plane.h;
-                let v = d.dot(plane.ev) / plane.h;
-                let foot = offset(
-                    plane.origin,
-                    combine(&[(plane.h * u, plane.eu), (plane.h * v, plane.ev)]),
-                );
-                ([u, v], foot)
-            }
+        use cadmpeg_ir::eval::analytic_partials;
+        let row_point = |origin: Point3, e1: Vector3, e2: Vector3, axis: Vector3, row: [f64; 3]| {
+            offset(
+                origin,
+                combine(&[(row[0], e1), (row[1], e2), (row[2], axis)]),
+            )
+        };
+        if let Self::Torus(torus) = self {
+            let (uv, raw_trig) = torus_invert_with_trig(torus, point);
+            let (u_std, v_std) = torus.standard(uv[0], uv[1]);
+            let u_trig = if torus.reversed {
+                u_std.sin_cos()
+            } else {
+                raw_trig
+            };
+            let row =
+                analytic_partials::torus_point(torus.major, torus.minor, u_trig, v_std.sin_cos());
+            return Some((
+                uv,
+                row_point(torus.center, torus.e1, torus.e2, torus.axis, row),
+            ));
+        }
+        if matches!(
+            self,
+            Self::Cone(_) | Self::Nurbs(_) | Self::Procedural(_) | Self::Canal(_)
+        ) {
+            return None;
+        }
+        let uv @ [u, v] = self.closed_invert(point)?;
+        let foot = match self {
+            Self::Plane(plane) => offset(
+                plane.origin,
+                combine(&[(plane.h * u, plane.eu), (plane.h * v, plane.ev)]),
+            ),
             Self::Cylinder(cylinder) => {
-                let d = point.vector_from(cylinder.origin);
-                let u = d.dot(cylinder.e2).atan2(d.dot(cylinder.e1));
-                let v = d.dot(cylinder.axis) / cylinder.h;
-                let (u_sine, u_cosine) = u.sin_cos();
-                let r = cylinder.radius;
-                let foot = offset(
+                let row =
+                    analytic_partials::cylinder_point(cylinder.radius, u.sin_cos(), cylinder.h * v);
+                row_point(
                     cylinder.origin,
-                    combine(&[
-                        (r * u_cosine, cylinder.e1),
-                        (r * u_sine, cylinder.e2),
-                        (cylinder.h * v, cylinder.axis),
-                    ]),
-                );
-                ([u, v], foot)
+                    cylinder.e1,
+                    cylinder.e2,
+                    cylinder.axis,
+                    row,
+                )
             }
             Self::Sphere(sphere) => {
-                let delta = point.vector_from(sphere.center);
-                let radius = sphere.radius;
-                let px = delta.dot(sphere.e1) / radius;
-                let py = delta.dot(sphere.e2) / radius;
-                let pz = delta.dot(sphere.axis) / radius;
-                let u = py.atan2(px);
-                let v = pz.atan2(px.hypot(py));
-                let (u_sine, u_cosine) = u.sin_cos();
-                let (v_sine, v_cosine) = v.sin_cos();
-                let foot = offset(
-                    sphere.center,
-                    combine(&[
-                        (radius * v_cosine * u_cosine, sphere.e1),
-                        (radius * v_cosine * u_sine, sphere.e2),
-                        (radius * v_sine, sphere.axis),
-                    ]),
-                );
-                ([u, v], foot)
+                let row = analytic_partials::sphere_point(sphere.radius, u.sin_cos(), v.sin_cos());
+                row_point(sphere.center, sphere.e1, sphere.e2, sphere.axis, row)
             }
-            Self::Torus(torus) => {
-                let d = point.vector_from(torus.center);
-                let x = d.dot(torus.e1);
-                let y = d.dot(torus.e2);
-                let u_raw = y.atan2(x)
-                    + if torus.sheet == Some(false) {
-                        std::f64::consts::PI
-                    } else {
-                        0.0
-                    };
-                let (raw_sine, raw_cosine) = u_raw.sin_cos();
-                let radial = x * raw_cosine + y * raw_sine - torus.major;
-                let axial = d.dot(torus.axis);
-                let profile = (axial / torus.minor).atan2(radial / torus.minor);
-                let v_raw = if torus.sheet == Some(false) {
-                    profile.rem_euclid(std::f64::consts::TAU)
-                } else {
-                    profile
-                };
-                let uv = torus.source([u_raw, v_raw]);
-                let (u_std, v_std) = torus.standard(uv[0], uv[1]);
-                let (u_sine, u_cosine) = if torus.reversed {
-                    u_std.sin_cos()
-                } else {
-                    (raw_sine, raw_cosine)
-                };
-                let (v_sine, v_cosine) = v_std.sin_cos();
-                let ring = torus.major + torus.minor * v_cosine;
-                let foot = offset(
-                    torus.center,
-                    combine(&[
-                        (ring * u_cosine, torus.e1),
-                        (ring * u_sine, torus.e2),
-                        (torus.minor * v_sine, torus.axis),
-                    ]),
-                );
-                (uv, foot)
-            }
-            Self::Cone(_) | Self::Nurbs(_) | Self::Procedural(_) | Self::Canal(_) => return None,
-        })
+            _ => return None,
+        };
+        Some((uv, foot))
     }
 
     /// The raw parameters of a model point on an analytic chart. Periodic
@@ -1381,29 +1300,7 @@ impl<'ir> Chart<'ir> {
                 let z = d.dot(sphere.axis) / sphere.radius;
                 [y.atan2(x), z.atan2(x.hypot(y))]
             }
-            Self::Torus(torus) => {
-                let offset = point.vector_from(torus.center);
-                let x = offset.dot(torus.e1);
-                let y = offset.dot(torus.e2);
-                let u = y.atan2(x)
-                    + if torus.sheet == Some(false) {
-                        std::f64::consts::PI
-                    } else {
-                        0.0
-                    };
-                let (sine, cosine) = u.sin_cos();
-                let radial = x * cosine + y * sine - torus.major;
-                let axial = offset.dot(torus.axis);
-                let profile = (axial / torus.minor).atan2(radial / torus.minor);
-                torus.source([
-                    u,
-                    if torus.sheet == Some(false) {
-                        profile.rem_euclid(std::f64::consts::TAU)
-                    } else {
-                        profile
-                    },
-                ])
-            }
+            Self::Torus(torus) => torus_invert_with_trig(torus, point).0,
             Self::Nurbs(_) | Self::Procedural(_) | Self::Canal(_) => return None,
         })
     }

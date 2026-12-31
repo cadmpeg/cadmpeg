@@ -154,6 +154,20 @@ fn a_parameter_edit_is_written_where_the_document_stores_the_parameter() {
 }
 
 #[test]
+fn an_edit_of_a_decoded_document_ends_the_replay_of_its_source() {
+    let mut decoded = decode(archive(DOCUMENT));
+    assert!(EncodeInput::of_decode(&decoded).is_unedited());
+    set(decoded.ir_mut(), "Rod:Height", "12.5[mm]", None);
+    let mut bytes = Vec::new();
+    FcstdCodec
+        .plan(EncodeInput::of_decode(&decoded))
+        .and_then(|plan| plan.write_to(&mut bytes))
+        .expect("the document is written");
+    let height = ("Rod", "Height", "Float", "value");
+    assert_eq!(attribute(decode(bytes).ir(), height), "12.5");
+}
+
+#[test]
 fn an_edit_without_a_form_is_named_and_the_other_edits_are_written() {
     let source = decode(archive(DOCUMENT));
     let mut edited = source.ir().clone();

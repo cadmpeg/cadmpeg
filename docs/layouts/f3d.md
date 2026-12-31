@@ -18709,6 +18709,24 @@ Unstated regions:
 - `69..157` (88 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
 - `172..249` (77 B): Carrier fields outside the solved-frame prefix, the input run and the backlink.
 
+## `joint_origin_direct_carrier_v16_without_values`
+
+Spec §3.1 · layout: byte offsets · size: 344 B
+
+The one-input form with the matrix. Each further input reference adds 11 bytes after the first one, and the scope backlink is the final 11 bytes. The prefix through the matrix is that of `joint_origin_direct_carrier_v16`.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 237 | 4 | `value_count` | `u32` | little | spec | A version-16 `JointOrigin` carrier can store no scalar owner |
+| 241 | 4 | `input_count` | `u32` | little | spec | A version-16 `JointOrigin` carrier can store no scalar owner |
+| 245 | 11 | `first_input_reference` | `bytes[11]` | little | spec | A version-16 `JointOrigin` carrier can store no scalar owner |
+| 333 | 11 | `scope_backlink` | `bytes[11]` | little | derived | The one-input carrier length 333 + 11 minus 11. |
+
+Unstated regions:
+
+- `0..237` (237 B): The prefix of the form with scalar owners, and carrier fields after the matrix.
+- `256..333` (77 B): Carrier fields between the input run and the backlink.
+
 ## `coordinate_system_direct_carrier_v16`
 
 Spec §3.1 · layout: byte offsets · size: 410 B

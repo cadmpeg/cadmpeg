@@ -877,7 +877,7 @@ fn parallel_finalize_preserves_equal_ids_and_matches_the_serial_spool() {
             .unwrap();
     assert!(bounds.records.is_empty() && bounds.outside.is_empty());
     assert_eq!(
-        rendered.content_digest().to_string(),
+        rendered.content_digest.to_string(),
         crate::hash::sha256_hex(expected.as_bytes())
     );
     let mut spooled = Vec::new();

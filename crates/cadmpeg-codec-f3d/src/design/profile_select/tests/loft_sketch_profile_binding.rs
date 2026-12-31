@@ -172,6 +172,7 @@ fn binding_with_regions(
         axis: None,
         axis_sense: None,
         face_against: None,
+        side_faces: None,
         elsewhere: false,
     }];
     let losses = crate::test_support::zip_fixture::with_scan(&archive, |scan| {

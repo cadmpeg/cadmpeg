@@ -5,9 +5,7 @@
 
 use crate::lane_refusal::JoinedLaneRecords;
 use crate::vecmath::normalize;
-use cadmpeg_ir::geometry::nurbs::{
-    NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, SurfaceParameterAxis,
-};
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FinitePoint3;
@@ -160,10 +158,7 @@ fn normalized_knot_bounds(knots: &[f64]) -> Option<(f64, f64)> {
 }
 
 fn curve_point(curve: &NurbsCurve, index: usize) -> Option<FinitePoint3> {
-    match curve.pole_rows() {
-        NurbsPoles3::Polynomial { points } => points.get(index).copied(),
-        NurbsPoles3::Rational { points } => points.get(index).map(|pole| pole.point),
-    }
+    curve.pole_rows().point_at(index)
 }
 
 fn control_net_on_side(

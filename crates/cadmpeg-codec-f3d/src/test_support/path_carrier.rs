@@ -10,6 +10,21 @@ pub(crate) fn carrier_record(
     transform: Option<[[f64; 4]; 4]>,
     closing: &[u8],
 ) -> Vec<u8> {
+    let closings = [local_reference(3), local_reference(6)];
+    carrier_record_closed_by(
+        class_tag, entity_id, elements, transform, closing, &closings,
+    )
+}
+
+/// A carrier record that ends with the two references `closings`.
+pub(crate) fn carrier_record_closed_by(
+    class_tag: &[u8; 3],
+    entity_id: u64,
+    elements: &[Vec<u8>],
+    transform: Option<[[f64; 4]; 4]>,
+    closing: &[u8],
+    closings: &[Vec<u8>; 2],
+) -> Vec<u8> {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&3_u32.to_le_bytes());
     bytes.extend_from_slice(class_tag);
@@ -29,8 +44,7 @@ pub(crate) fn carrier_record(
         None => bytes.push(1),
     }
     bytes.extend_from_slice(closing);
-    bytes.extend(local_reference(3));
-    bytes.extend(local_reference(6));
+    bytes.extend(closings.concat());
     bytes
 }
 
