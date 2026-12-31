@@ -1463,7 +1463,7 @@ fn an_offset_of_an_open_surface_has_no_period_where_samples_of_its_sides_meet() 
         resolution: 1.0e-3,
         fit_tolerance: 1.0e-3,
     };
-    let axes = with_service_context(|ctx| super::support_closed_axes(&support, ctx));
+    let axes = with_service_context(b"", |ctx| super::support_closed_axes(&support, ctx));
     assert_eq!(axes.unwrap(), [None, None]);
 }
 
