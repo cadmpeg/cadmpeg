@@ -6059,6 +6059,7 @@ mod detached_legacy_sketch_tests {
                 sketch_entities: &[first, second, third],
                 outside_profile: &std::collections::HashSet::new(),
                 spline_ends: &Default::default(),
+                spline_ends: &Default::default(),
             },
             BlockPlane::of_first(instances[0].transform).unwrap(),
         )
@@ -6153,6 +6154,7 @@ mod detached_legacy_sketch_tests {
                 sketches: &sketches,
                 sketch_entities: &entities,
                 outside_profile: &std::collections::HashSet::new(),
+                spline_ends: &Default::default(),
                 spline_ends: &Default::default(),
             },
             BlockPlane::of_first(instances[0].transform).unwrap(),
@@ -6266,6 +6268,7 @@ mod detached_legacy_sketch_tests {
                         sketches: &[source],
                         sketch_entities: &[entity],
                         outside_profile: &std::collections::HashSet::new(),
+                        spline_ends: &Default::default(),
                     },
                     BlockPlane::HOST,
                 )
@@ -6338,6 +6341,7 @@ mod detached_legacy_sketch_tests {
                 sketches: &[source],
                 sketch_entities: &entities,
                 outside_profile: &outside,
+                spline_ends: &Default::default(),
             },
             BlockPlane::HOST,
         )
