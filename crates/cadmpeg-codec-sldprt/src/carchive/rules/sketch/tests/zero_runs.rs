@@ -282,8 +282,8 @@ fn a_temporary_axis_holds_a_word_before_its_handle_run() {
     assert!(matches!(read("u32:1 u32:1 00*4"), Err(Stop::Bad(_))));
 }
 
-/// The block of a named sketch point: ten zero bytes after the version word below `swVersion`
-/// 9000, eighteen from there on.
+/// The block of a named sketch point can write ten zero bytes after its version word below
+/// `swVersion` 9000, in place of eighteen.
 #[test]
 fn an_early_named_handle_block_holds_its_name_sooner() {
     let name = |version: u32, word: u32, zeros: usize| {
@@ -304,8 +304,9 @@ fn an_early_named_handle_block_holds_its_name_sooner() {
     assert_eq!(name(8000, 8000, 10), read);
     assert_eq!(name(2400, 0, 18), read);
     assert_eq!(name(12_000, 12_000, 18), read);
-    // The short block belongs to the early versions, and it has no other count of zero bytes.
-    assert_eq!(name(12_000, 12_000, 10), None);
+    // Behind a version word of zero, the short block belongs to the early versions, and it has no
+    // other count of zero bytes.
+    assert_eq!(name(12_000, 0, 10), None);
     assert_eq!(name(2400, 0, 9), None);
     assert_eq!(name(2400, 0, 11), None);
 }
