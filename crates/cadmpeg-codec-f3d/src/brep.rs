@@ -642,7 +642,7 @@ fn parse_persistent_subentity_tags(
     };
     let mut position: usize = 0;
     let mut groups = Vec::new();
-    for ordinal in 0..group_count {
+    for _ in 0..group_count {
         let Some(reference_start) = position.checked_add(4) else {
             return Ok(None);
         };
@@ -698,7 +698,7 @@ fn parse_persistent_subentity_tags(
         let Some(token) = token else {
             continue;
         };
-        let ordinal = u32::try_from(ordinal).map_err(|_| {
+        let ordinal = u32::try_from(groups.len()).map_err(|_| {
             CodecError::Malformed("F3D persistent subentity ordinal overflows".into())
         })?;
         let group = PersistentSubentityTag {

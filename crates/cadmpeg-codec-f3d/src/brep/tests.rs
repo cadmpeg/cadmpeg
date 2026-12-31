@@ -751,7 +751,7 @@ fn groups_with_an_empty_token_leave_the_other_groups_and_one_counted_loss() {
     assert_eq!(
         tags.map(|tag| (tag.token.as_str(), tag.ordinal))
             .collect::<Vec<_>>(),
-        [("97", 1)]
+        [("97", 0)]
     );
     let losses = brep.framing_losses.iter();
     assert_eq!(
