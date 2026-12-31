@@ -4,7 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_core::decode::View;
-use cadmpeg_f3d_native::bytes::take_reference;
+use cadmpeg_f3d_native::bytes::{take_reference, zeros_in};
 use cadmpeg_f3d_native::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
 use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::mesh::{DesignOccurrenceKey, DesignRelaxedGuidText};
@@ -15,6 +15,7 @@ use crate::layout::{
     assembly_operand_path_wrapper as wrapper, assembly_root_operand_path as root,
     indexed_design_record_header as header,
 };
+use crate::metastream::raw_indexed_record_header_at;
 
 pub(crate) const PATH_WRAPPER_TYPE_GUID: &str = "FF415D89-A1DB-44AC-B824-E9A772B86ED4";
 pub(crate) const PATH_WRAPPER_VERSION: u32 = 1;
@@ -97,20 +98,144 @@ pub(super) fn occurrence_keys(
 
 /// The counted occurrence keys of a `96CBEA21` path frame, outermost first,
 /// and the offset after the last key.
-pub(super) fn parse_key_run(path: &[u8]) -> Option<(Vec<DesignOccurrenceKey>, usize)> {
+fn parse_key_run(path: &[u8]) -> Option<(Vec<DesignOccurrenceKey>, usize)> {
     let count_at = zero_run_end(path, header::LEN, PATH_ZEROS)?;
     let count = usize::try_from(View::u32_le_at(path, count_at)?).ok()?;
     let (keys, at) = occurrence_keys(path, count_at.checked_add(4)?, count)?;
     Some((keys.into_iter().map(|key| key.value).collect(), at))
 }
 
-/// The keys of a `96CBEA21` path frame that continues with an identity GUID
-/// pair closed by the marker `2`, and the second GUID of the pair.
+/// What follows the occurrence keys of a path record that states identities.
+pub(super) struct PathSuffix {
+    pub(super) identity_guids: Vec<Located<DesignRelaxedGuidText>>,
+    pub(super) pair_words: Vec<Located<u32>>,
+    pub(super) occurrence_lists: Vec<Vec<Located<DesignOccurrenceKey>>>,
+}
+
+/// The suffix at `keys_end` of the path record `frame`: two identity GUID pairs,
+/// each closed by the u32 2, and a zero tail. A `typed` path stores a pair word
+/// after each u32 2, and can store occurrence identity lists in place of the
+/// tail.
+pub(super) fn parse_path_suffix(frame: &[u8], keys_end: usize, typed: bool) -> Option<PathSuffix> {
+    let mut at = keys_end;
+    let mut suffix = PathSuffix {
+        identity_guids: Vec::new(),
+        pair_words: Vec::new(),
+        occurrence_lists: Vec::new(),
+    };
+    identity_pair(frame, &mut at, &mut suffix.identity_guids)?;
+    if View::u32_le_at(frame, at)? != 2 {
+        return None;
+    }
+    let word_at = at.checked_add(4)?;
+    let word = View::u32_le_at(frame, word_at)?;
+    if typed {
+        suffix.pair_words.push(Located {
+            value: word,
+            offset: u64::try_from(word_at).ok()?,
+        });
+    } else if word != 0 {
+        return None;
+    }
+    at = at.checked_add(8)?;
+    identity_pair(frame, &mut at, &mut suffix.identity_guids)?;
+    if View::u32_le_at(frame, at)? != 2 {
+        return None;
+    }
+    at = at.checked_add(4)?;
+    if typed {
+        if let Some(word) = View::u32_le_at(frame, at) {
+            suffix.pair_words.push(Located {
+                value: word,
+                offset: u64::try_from(at).ok()?,
+            });
+        }
+    }
+    if zeros_in(frame, at..frame.len()) {
+        return Some(suffix);
+    }
+    if !typed || View::u32_le_at(frame, at)? > 1 {
+        return None;
+    }
+    let lists = usize::try_from(View::u32_le_at(frame, at.checked_add(4)?)?).ok()?;
+    if lists > 64 {
+        return None;
+    }
+    at = at.checked_add(8)?;
+    for _ in 0..lists {
+        let count = usize::try_from(View::u32_le_at(frame, at)?).ok()?;
+        let (list, after) = occurrence_keys(frame, at.checked_add(4)?, count)?;
+        at = after;
+        suffix.occurrence_lists.push(list);
+    }
+    zeros_in(frame, at..frame.len()).then_some(suffix)
+}
+
+/// Two identity GUIDs that follow one another from `at`.
+pub(super) fn identity_pair(
+    frame: &[u8],
+    at: &mut usize,
+    guids: &mut Vec<Located<DesignRelaxedGuidText>>,
+) -> Option<()> {
+    for _ in 0..2 {
+        let (value, after) = fixed_relaxed_guid_text(frame, *at)?;
+        guids.push(Located {
+            value,
+            offset: u64::try_from(at.checked_add(4)?).ok()?,
+        });
+        *at = after;
+    }
+    Some(())
+}
+
+/// The keys of a typed path record, and the second identity GUID of its first
+/// pair. A path of class 329 or 330 can end after its keys, without identities.
 pub(super) fn parse_path_keys(
     path: &[u8],
-) -> Option<(Vec<DesignOccurrenceKey>, DesignRelaxedGuidText)> {
+) -> Option<(Vec<DesignOccurrenceKey>, Option<DesignRelaxedGuidText>)> {
     let (keys, at) = parse_key_run(path)?;
-    let (_, after_first) = fixed_relaxed_guid_text(path, at)?;
-    let (context, after_second) = fixed_relaxed_guid_text(path, after_first)?;
-    (View::u32_le_at(path, after_second)? == 2).then_some((keys, context))
+    if at == path.len() {
+        let class_tag = raw_indexed_record_header_at(path, 0)?.class_tag;
+        return matches!(&class_tag, b"329" | b"330").then_some((keys, None));
+    }
+    let context = parse_path_suffix(path, at, true)?
+        .identity_guids
+        .into_iter()
+        .nth(1)?;
+    Some((keys, Some(context.value)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_path_keys;
+    use crate::test_support::lp_utf16;
+
+    /// A typed path record of class 300 with one occurrence key and both
+    /// identity pairs, and the length of its frame through the first u32 2.
+    fn typed_path() -> (Vec<u8>, usize) {
+        let guid = "01234567-89ab-cdef-0123-456789abcdef";
+        let mut path = 3u32.to_le_bytes().to_vec();
+        path.extend_from_slice(b"300");
+        path.extend_from_slice(&7u32.to_le_bytes());
+        path.extend_from_slice(&[0; 10]);
+        path.extend_from_slice(&1u32.to_le_bytes());
+        lp_utf16(&mut path, "12");
+        lp_utf16(&mut path, guid);
+        lp_utf16(&mut path, guid);
+        path.extend_from_slice(&2u32.to_le_bytes());
+        let first_pair_end = path.len();
+        path.extend_from_slice(&0u32.to_le_bytes());
+        lp_utf16(&mut path, guid);
+        lp_utf16(&mut path, guid);
+        path.extend_from_slice(&2u32.to_le_bytes());
+        path.extend_from_slice(&[0; 8]);
+        (path, first_pair_end)
+    }
+
+    #[test]
+    fn a_typed_path_cut_after_its_first_identity_pair_states_no_keys() {
+        let (path, first_pair_end) = typed_path();
+        assert!(parse_path_keys(&path).is_some());
+        assert!(parse_path_keys(&path[..first_pair_end]).is_none());
+    }
 }

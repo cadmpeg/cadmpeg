@@ -5,6 +5,7 @@
 
 use crate::design::parameters::DESIGN_LENGTH_TO_MILLIMETRE;
 use crate::loss::named_records::NamedRecords;
+use crate::metastream::exact_indexed_header_at;
 use cadmpeg_core::decode::{u64_from_index, unique_index};
 use cadmpeg_f3d_native::bytes::{empty_prologue_end, zeros_in, Utf16Controls};
 use cadmpeg_f3d_native::bytes::{lp_utf16_bounded, lp_utf16_bounded_view};
@@ -21,8 +22,7 @@ use super::record::{DesignRecord, GivenUpFrame, RecordFrame};
 use crate::container::ContainerScan;
 use crate::design::decode::entity_offsets::EntityOffsets;
 use crate::design::decode::scopes::shared_frames::{
-    exact_indexed_header_at, marked_record_reference, rigid_transform_at, zero_run_end,
-    MARKED_REFERENCE_LEN,
+    marked_record_reference, rigid_transform_at, zero_run_end, MARKED_REFERENCE_LEN,
 };
 use crate::design::decode::text::design_record_id;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;

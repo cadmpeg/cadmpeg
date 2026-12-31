@@ -1072,6 +1072,22 @@ pub(crate) fn indexed_record_header_at(bytes: &[u8], at: usize) -> Option<Indexe
     })
 }
 
+/// The class tag of the header of record `record_index` that stands at `at`.
+pub(crate) fn exact_indexed_header_at(
+    bytes: &[u8],
+    at: usize,
+    record_index: u32,
+) -> Option<String> {
+    let header = raw_indexed_record_header_at(bytes, at)?;
+    (header.record_index == record_index).then(|| {
+        header
+            .class_tag
+            .iter()
+            .map(|&digit| char::from(digit))
+            .collect()
+    })
+}
+
 pub(crate) fn next_indexed_record_offset(bytes: &[u8], position: usize) -> Option<usize> {
     indexed_record_offsets(bytes.get(position..)?)
         .next()

@@ -8,6 +8,7 @@ use super::point_direction::{
     point_direction_carrier_at, point_direction_input_loss, FrameTail, PointDirectionBoundary,
 };
 use crate::design::decode::operands::entity_selections::parse_entity_selection_frame;
+use crate::metastream::exact_indexed_header_at;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
@@ -286,11 +287,8 @@ fn reconstructed_plane_at(
     selection: u32,
     record_index: u32,
 ) -> Option<DesignHolePlane> {
-    let (_, after_tag) = lp_ascii_filtered_view(bytes, start, 3..=3, u8::is_ascii_digit)?;
-    if View::u32_le_at(bytes, after_tag) != Some(record_index) {
-        return None;
-    }
-    let name_at = after_tag.checked_add(8)?;
+    exact_indexed_header_at(bytes, start, record_index)?;
+    let name_at = start.checked_add(15)?;
     if View::u32_le_at(bytes, name_at)? != 0 {
         return None;
     }

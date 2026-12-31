@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode the cell table and the removed pieces of a `SurfaceTrim` operation.
 
+use crate::metastream::exact_indexed_header_at;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::bytes::{empty_prologue_end, marked_references};
 
 use crate::container::ContainerScan;
 use crate::design::decode::deleted_members::timestamp_table_spans_by_owner;
-use crate::design::decode::scopes::shared_frames::exact_indexed_header_at;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
 use crate::design::decode::text::design_record_id;
 use crate::layout::indexed_design_record_header as header;

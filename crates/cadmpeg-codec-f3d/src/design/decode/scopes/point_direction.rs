@@ -3,7 +3,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::parameter_scope::payload_prologue;
-use super::shared_frames::{exact_indexed_header_at, rigid_transform_at};
+use super::shared_frames::rigid_transform_at;
 use crate::design::assembly::RigidGroupLocatorLayout;
 use crate::design::decode::meta::StreamTypes;
 use crate::design::decode::operands::entity_selections::sole_identity_selection;
@@ -12,6 +12,7 @@ use crate::layout::{
     assembly_wide_operand_path_locator as wide_locator,
 };
 use crate::loss::F3dLossCode;
+use crate::metastream::exact_indexed_header_at;
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -487,12 +488,8 @@ fn point_direction_prefix_at(
     let paired_at = match boundary {
         PointDirectionBoundary::Indexed(at) | PointDirectionBoundary::Registered(at) => at,
     };
-    let (_, after_tag) = lp_ascii_filtered_view(bytes, start, 3..=3, u8::is_ascii_digit)?;
-    if after_tag != start.checked_add(7)? || View::u32_le_at(bytes, after_tag) != Some(record_index)
-    {
-        return None;
-    }
-    let name_at = after_tag.checked_add(8)?;
+    exact_indexed_header_at(bytes, start, record_index)?;
+    let name_at = start.checked_add(15)?;
     let name_length = usize::try_from(View::u32_le_at(bytes, name_at)?).ok()?;
     if name_length > 256 {
         return None;

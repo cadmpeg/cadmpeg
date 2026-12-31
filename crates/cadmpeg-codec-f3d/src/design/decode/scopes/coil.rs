@@ -4,12 +4,12 @@
 
 use super::shared_frames::extrude_operation_at;
 use crate::design::decode::operands::face_operands::recover_face_operand;
+use crate::metastream::exact_indexed_header_at;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_ir::report::loss::LossNote;
 
-use super::shared_frames::exact_indexed_header_at;
 use super::shared_frames::marked_record_reference;
 use super::shared_frames::rigid_transform_at;
 use crate::design::decode::operands::entity_selections::parse_entity_selection_frame;
@@ -127,21 +127,11 @@ pub(super) fn exact_coil_placement(
         let selection_record_index = *scope.reference_members().values().next()?;
         let transform_record_index = *scope.reference_members().values().nth(1)?;
         let (selection_start, _) = sole(records.frames(selection_record_index))?;
-        let (selection_class_tag, selection_after_tag) =
-            lp_ascii_filtered_view(bytes, selection_start, 3..=3, u8::is_ascii_digit)?;
-        if selection_after_tag != selection_start.checked_add(7)?
-            || View::u32_le_at(bytes, selection_after_tag)? != selection_record_index
-        {
-            return None;
-        }
+        let selection_class_tag =
+            exact_indexed_header_at(bytes, selection_start, selection_record_index)?;
         let (transform_start, transform_paired) = sole(records.frames(transform_record_index))?;
-        let (transform_class_tag, transform_after_tag) =
-            lp_ascii_filtered_view(bytes, transform_start, 3..=3, u8::is_ascii_digit)?;
-        if transform_after_tag != transform_start.checked_add(7)?
-            || View::u32_le_at(bytes, transform_after_tag)? != transform_record_index
-        {
-            return None;
-        }
+        let transform_class_tag =
+            exact_indexed_header_at(bytes, transform_start, transform_record_index)?;
         let transform_paired_class_tag =
             exact_indexed_header_at(bytes, transform_paired, transform_record_index)?;
         let frame_length = transform_paired.checked_sub(transform_start)?;

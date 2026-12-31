@@ -15,6 +15,7 @@ mod object_prelude;
 pub(crate) mod operation_pose;
 
 use crate::loss::F3dLossCode;
+use crate::metastream::exact_indexed_header_at;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_f3d_native::bytes::Utf16Controls;
 
@@ -2402,9 +2403,7 @@ pub(crate) fn grouped_component_insert_identity(
     const MARKER_AFTER_REPEATED_IDENTITY: &[u8] = &[1, 0, 0, 0, 0];
     const CLOSURE: &[u8] = &[0, 1, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
-    let (_, after_tag) = lp_ascii_filtered_view(bytes, carrier_at, 3..=3, u8::is_ascii_digit)?;
-    if after_tag != carrier_at.checked_add(7)?
-        || View::u32_le_at(bytes, after_tag) != Some(carrier_record_index)
+    if exact_indexed_header_at(bytes, carrier_at, carrier_record_index).is_none()
         || relation_at.checked_sub(carrier_at)? < grouped_identity_layout::LEN
         || bytes.get(carrier_at.checked_add(11)?..carrier_at.checked_add(19)?)? != [0; 8]
         || bytes.get(carrier_at.checked_add(19)?) != Some(&1)

@@ -4,7 +4,6 @@
 
 use super::combine::{take_external_reference_identity, take_external_selector_head};
 use super::component_constructions::component_insert_is_active;
-use super::shared_frames::exact_indexed_header_at;
 use super::shared_frames::exact_same_segment_record_reference;
 use super::shared_frames::marked_record_reference;
 use super::shared_frames::rigid_transform_at;
@@ -14,6 +13,7 @@ use crate::layout::assembly_axial_construction_carrier as axial_carrier;
 use crate::layout::assembly_axial_role_prefix as axial_role;
 use crate::layout::assembly_axial_selector_prefix as axial_selector;
 use crate::loss::F3dLossCode;
+use crate::metastream::exact_indexed_header_at;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::records::feature::assembly;

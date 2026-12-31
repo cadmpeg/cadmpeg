@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::metastream::exact_indexed_header_at;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
@@ -738,11 +739,7 @@ fn exact_component_insert_class_426_relation<'a>(
     let child_at = records.first_at_or_after(paired_at.checked_add(11)?, child_record_index)?;
     let child = |offset: usize| child_at.checked_add(offset);
     let child_end = child(component_insert_relation_child_393::LEN)?;
-    let (child_class, child_after_tag) =
-        lp_ascii_filtered_view(bytes, child_at, 3..=3, u8::is_ascii_digit)?;
-    if child_class != "393"
-        || child_after_tag != child(7)?
-        || View::u32_le_at(bytes, child_after_tag)? != child_record_index
+    if exact_indexed_header_at(bytes, child_at, child_record_index).as_deref() != Some("393")
         || next_indexed_record_offset(bytes, paired_at.checked_add(1)?)? != child_at
         || next_indexed_record_offset(bytes, child_at.checked_add(1)?)? != child_end
         || child_end != scope_at
@@ -786,11 +783,8 @@ fn exact_component_insert_carrier_334(
     carrier_record_index: u32,
 ) -> Option<(String, usize)> {
     let parsed = (|| {
-        let (class_tag, after_tag) =
-            lp_ascii_filtered_view(bytes, carrier_at, 3..=3, u8::is_ascii_digit)?;
-        if class_tag != "334"
-            || after_tag != carrier_at.checked_add(7)?
-            || View::u32_le_at(bytes, after_tag)? != carrier_record_index
+        if exact_indexed_header_at(bytes, carrier_at, carrier_record_index).as_deref()
+            != Some("334")
         {
             return None;
         }
@@ -1308,15 +1302,7 @@ fn legacy_component_insert_placements(
     carrier_record_index: u32,
     transform: SketchPlacementMatrix,
 ) -> Vec<(String, usize, Option<usize>)> {
-    let Some((class_tag, after_tag)) =
-        lp_ascii_filtered_view(bytes, carrier_at, 3..=3, u8::is_ascii_digit)
-    else {
-        return Vec::new();
-    };
-    if class_tag != "288"
-        || carrier_at.checked_add(7) != Some(after_tag)
-        || View::u32_le_at(bytes, after_tag) != Some(carrier_record_index)
-    {
+    if exact_indexed_header_at(bytes, carrier_at, carrier_record_index).as_deref() != Some("288") {
         return Vec::new();
     }
     let Some(scan_start) = carrier_at.checked_add(11) else {

@@ -12,6 +12,7 @@ use crate::layout::assembly_as_built_421_frame_327 as as_built_421_frame_327;
 use crate::layout::assembly_as_built_421_frame_376 as as_built_421_frame_376;
 use crate::layout::assembly_as_built_421_frame_448 as as_built_421_frame_448;
 use crate::layout::assembly_as_built_421_scope as as_built_421;
+use crate::metastream::exact_indexed_header_at;
 use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
@@ -32,7 +33,6 @@ use cadmpeg_f3d_native::records::{
 
 use super::scopes::hole::exact_hole_construction;
 use super::scopes::point_data::exact_point_data_construction;
-use super::scopes::shared_frames::exact_indexed_header_at;
 use super::scopes::shared_frames::rigid_transform_at;
 use crate::metastream::IndexedRecordOffsets;
 

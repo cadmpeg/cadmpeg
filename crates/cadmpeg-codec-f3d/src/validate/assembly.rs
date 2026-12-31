@@ -388,7 +388,7 @@ fn typed_path_record_count(
                 .checked_add(ordinal)
                 .and_then(|index| stream_types.get(u64::from(index)))
                 .is_some_and(|(guid, version)| {
-                    version == 4
+                    version == crate::design::decode::occurrence_path::TYPED_OCCURRENCE_PATH_VERSION
                         && guid.eq_ignore_ascii_case(
                             records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID,
                         )

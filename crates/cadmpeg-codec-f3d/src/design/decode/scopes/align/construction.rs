@@ -3,6 +3,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::layout::align_constructor as layout;
+use crate::metastream::exact_indexed_header_at;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
@@ -70,9 +71,8 @@ pub(in crate::design) fn decode_align_construction(
     }
     let frame = View::over_retained(bytes).child(start, paired)?;
     let read_class = |at| {
-        let (class, end) = lp_ascii_filtered_view(bytes, at, 3..=3, u8::is_ascii_digit)?;
-        (View::u32_le_at(bytes, end)? == record_index).then_some(())?;
-        crate::design::decode::text::class_tag_from_view(class).ok()
+        let class = exact_indexed_header_at(bytes, at, record_index)?;
+        crate::design::decode::text::class_tag_from_view(&class).ok()
     };
     let class_tag = read_class(start)?;
     let paired_class_tag = read_class(paired)?;

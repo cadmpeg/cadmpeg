@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::metastream::exact_indexed_header_at;
 use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_u32};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_f3d_native::records::identity::{located_references, located_references_at, Located};
@@ -1787,10 +1788,8 @@ fn exact_pattern_identity_wrapper(
     let slice = |base: usize, from: usize, to: usize| {
         bytes.get(base.checked_add(from)?..base.checked_add(to)?)
     };
-    let (_, after_tag) = lp_ascii_filtered_view(bytes, start, 3..=3, u8::is_ascii_digit)?;
-    if after_tag != start.checked_add(7_usize)?
-        || View::u32_le_at(bytes, after_tag) != Some(record_index)
-        || slice(start, 11, 21) != Some(&[0; 10])
+    exact_indexed_header_at(bytes, start, record_index)?;
+    if slice(start, 11, 21) != Some(&[0; 10])
         || View::u64_le_at(bytes, start.checked_add(21_usize)?)? == 0
     {
         return None;
@@ -1806,10 +1805,8 @@ fn exact_pattern_identity_wrapper(
         return None;
     }
     let nested_one_at = next_indexed_record_offset(bytes, after_context_id.checked_add(19_usize)?)?;
-    let (_, nested_one_tag) =
-        lp_ascii_filtered_view(bytes, nested_one_at, 3..=3, u8::is_ascii_digit)?;
-    if View::u32_le_at(bytes, nested_one_tag) != record_index.checked_add(1)
-        || slice(nested_one_at, 11, 21) != Some(&[0; 10])
+    exact_indexed_header_at(bytes, nested_one_at, record_index.checked_add(1)?)?;
+    if slice(nested_one_at, 11, 21) != Some(&[0; 10])
         || marked_record_reference(bytes, nested_one_at.checked_add(21_usize)?)
             != record_index.checked_add(2)
         || slice(nested_one_at, 26, 32) != Some(&[0; 6])
@@ -1817,16 +1814,12 @@ fn exact_pattern_identity_wrapper(
         return None;
     }
     let identity_at = next_indexed_record_offset(bytes, nested_one_at.checked_add(32_usize)?)?;
-    let (_, identity_tag) = lp_ascii_filtered_view(bytes, identity_at, 3..=3, u8::is_ascii_digit)?;
+    exact_indexed_header_at(bytes, identity_at, record_index.checked_add(2)?)?;
     let identity_value_at = identity_at.checked_add(21_usize)?;
     let identity_end = identity_at.checked_add(29_usize)?;
     let next_at = next_indexed_record_offset(bytes, identity_end)?;
-    let (_, next_tag) = lp_ascii_filtered_view(bytes, next_at, 3..=3, u8::is_ascii_digit)?;
-    if View::u32_le_at(bytes, identity_tag) != record_index.checked_add(2)
-        || slice(identity_at, 11, 21) != Some(&[0; 10])
-        || identity_end != next_at
-        || View::u32_le_at(bytes, next_tag) != record_index.checked_add(3)
-    {
+    exact_indexed_header_at(bytes, next_at, record_index.checked_add(3)?)?;
+    if slice(identity_at, 11, 21) != Some(&[0; 10]) || identity_end != next_at {
         return None;
     }
     Some((

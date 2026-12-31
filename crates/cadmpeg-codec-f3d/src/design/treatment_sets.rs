@@ -316,15 +316,29 @@ fn lane_rounds<'a>(
 }
 
 fn by_role<'a>(group: Option<&'a Group>, records: &impl Records<'a>) -> Round<'a> {
-    let weight = records.ordered(&["TangencyWeight"], Quantity::REAL);
+    let weights = records.ordered(&["TangencyWeight"], Quantity::REAL);
+    let (law, weight) = match sole_weight(&weights) {
+        Some(weight) => (
+            law_of_roles(|roles, quantity| records.ordered(roles, quantity)),
+            weight,
+        ),
+        None => (Law::Unread, None),
+    };
     Round {
         group,
-        law: law_of_roles(|roles, quantity| records.ordered(roles, quantity)),
-        weight: match weight.as_slice() {
-            [weight] => Some(*weight),
-            _ => None,
-        },
+        law,
+        weight,
         stored: None,
+    }
+}
+
+/// The tangency weight of one radius law: none or one. Several weights state no
+/// law.
+pub(crate) fn sole_weight<S: Copy>(weights: &[S]) -> Option<Option<S>> {
+    match weights {
+        [] => Some(None),
+        &[weight] => Some(Some(weight)),
+        _ => None,
     }
 }
 
@@ -669,5 +683,55 @@ fn by_order<'a>(records: &impl Records<'a>) -> Vec<Bevel<'a>> {
         pairs(distances, angles, Bevel::DistanceAngle)
     } else {
         distances.into_iter().map(Bevel::Distance).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{rounds, Law, Quantity, Records, Scalar};
+    use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+    use cadmpeg_f3d_native::records::topology::fillet::DesignFilletRadiusGroup;
+
+    /// An ungrouped scope that owns one radius and two tangency weights.
+    struct TwoWeights;
+
+    impl<'a> Records<'a> for TwoWeights {
+        fn groups(&self) -> Vec<&'a DesignConstructionOperandGroup> {
+            Vec::new()
+        }
+        fn radius_groups(&self) -> Vec<&'a DesignFilletRadiusGroup> {
+            Vec::new()
+        }
+        fn owner(&self, _: u32) -> Option<u32> {
+            None
+        }
+        fn scalar_record(&self, _: Scalar<'a>) -> Option<u32> {
+            None
+        }
+        fn is_edge(&self, _: u32) -> bool {
+            false
+        }
+        fn ordered(&self, roles: &[&str], _: Quantity) -> Vec<Scalar<'a>> {
+            if roles.contains(&"TangencyWeight") {
+                vec![Scalar::Owner(1), Scalar::Owner(2)]
+            } else if roles.contains(&"Radius") {
+                vec![Scalar::Owner(3)]
+            } else {
+                Vec::new()
+            }
+        }
+    }
+
+    #[test]
+    fn two_tangency_weights_state_no_radius_law() {
+        let rounds = rounds(&Default::default(), &TwoWeights);
+        assert!(matches!(
+            rounds
+                .iter()
+                .map(|round| (&round.law, &round.weight))
+                .collect::<Vec<_>>()
+                .as_slice(),
+            [(Law::Unread, None)]
+        ));
     }
 }

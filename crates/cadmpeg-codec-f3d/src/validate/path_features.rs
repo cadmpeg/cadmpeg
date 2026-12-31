@@ -179,15 +179,18 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                 let path_count = role_count(DesignOperandRole::ROLE_0X5);
                 let profile_count = role_count(DesignOperandRole::PROFILE);
                 let guide_surface_count = role_count(DesignOperandRole::FACES);
-                let guide_profile_frame = carrier.is_some() && {
+                // At most one section group, with a stored selection for each
+                // member. It can be one of the unclosed groups.
+                let guide_profile_frame = carrier.is_some_and(|carrier| {
                     let mut sections =
                         crate::design::feature_project::sweep_loft::sweep_section_groups(
-                            &groups, carrier,
-                        );
-                    sections
-                        .next()
-                        .filter(|_| sections.next().is_none())
-                        .is_some_and(|group| {
+                            &groups,
+                            Some(carrier),
+                        )
+                        .filter(|group| !group.holds_only(carrier));
+                    let section = sections.next();
+                    sections.next().is_none()
+                        && section.is_none_or(|group| {
                             !group.members().is_empty()
                                 && group.members().iter().all(|member| {
                                     native
@@ -201,16 +204,28 @@ pub(super) fn validate_path_feature_operand_roles(ctx: &Ctx, findings: &mut Vec<
                                         })
                                 })
                         })
-                };
+                });
                 let body_count = role_count(DesignOperandRole::BODIES_A)
                     .checked_add(role_count(DesignOperandRole::BODIES_B));
                 let expected_body_count = usize::from(
                     *operation != records::feature::extrude::DesignExtrudeOperation::NewBody,
                 );
                 let guide_surface_groups = guide_profile_frame
-                    && (path_count, profile_count, guide_surface_count, body_count)
-                        == (1, 2, 1, Some(expected_body_count))
-                    && Some(groups.len()) == 4_usize.checked_add(expected_body_count);
+                    && body_count
+                        .zip(4_usize.checked_add(expected_body_count))
+                        .is_some_and(|(body_count, expected_total)| {
+                            roles_fit_with_unclosed(
+                                &[
+                                    (path_count, 1),
+                                    (profile_count, 2),
+                                    (guide_surface_count, 1),
+                                    (body_count, expected_body_count),
+                                ],
+                                groups.len(),
+                                expected_total,
+                                unclosed.len(),
+                            )
+                        });
                 let guideless_groups = body_count.is_some_and(|body_count| {
                     SWEEP_GUIDELESS_PATH_COUNTS.iter().any(|&paths| {
                         paths

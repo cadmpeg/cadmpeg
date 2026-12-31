@@ -387,7 +387,7 @@ impl<'a> Reader<'a> {
             return Some((context, Vec::new()));
         }
         let (keys, context) = crate::design::decode::occurrence_path::parse_path_keys(frame)?;
-        Some((context, keys))
+        Some((context?, keys))
     }
 
     /// The context of the whole-body selection at `index`, without its braces.

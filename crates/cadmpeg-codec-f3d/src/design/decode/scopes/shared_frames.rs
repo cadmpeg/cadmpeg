@@ -9,6 +9,7 @@ use crate::design::decode::meta::StreamTypes;
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::design::{design_feature_family, DesignFeatureFamily};
 use crate::layout::typed_fixed_extrude_scalar_frame as typed_extrude_scalar;
+use crate::metastream::exact_indexed_header_at;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
@@ -25,15 +26,6 @@ use cadmpeg_f3d_native::records::feature::scope::{
 use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_ir::scalar::FiniteReal;
 use std::num::NonZeroU32;
-
-pub(in crate::design::decode) fn exact_indexed_header_at(
-    bytes: &[u8],
-    start: usize,
-    record_index: u32,
-) -> Option<String> {
-    let (class_tag, after_tag) = lp_ascii_filtered_view(bytes, start, 3..=3, u8::is_ascii_digit)?;
-    (View::u32_le_at(bytes, after_tag)? == record_index).then(|| class_tag.to_owned())
-}
 
 pub(super) fn exact_same_segment_record_reference(bytes: &[u8], at: usize) -> Option<(u32, u64)> {
     let mut cursor = at;

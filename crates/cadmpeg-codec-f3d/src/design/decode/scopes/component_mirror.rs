@@ -9,7 +9,7 @@ use cadmpeg_core::CodecError;
 use super::assembly_operand_paths::WIDE_PATH_LOCATOR_TYPE_GUID;
 use crate::design::decode::meta::StreamTypes;
 use crate::design::decode::occurrence_path::{
-    parse_key_run, parse_wrapper_path, PATH_WRAPPER_TYPE_GUID, PATH_WRAPPER_VERSION,
+    parse_path_keys, parse_wrapper_path, PATH_WRAPPER_TYPE_GUID, PATH_WRAPPER_VERSION,
     TYPED_OCCURRENCE_PATH_VERSION,
 };
 use crate::design::decode::placement_construction::{behind_properties, frame_and_base};
@@ -130,7 +130,7 @@ impl<'a> Reader<'a> {
         let path = self.read(wrapper, PATH_WRAPPER_TYPE_GUID, parse_wrapper_path)?;
         (self.types.get(u64::from(path))?.1 == TYPED_OCCURRENCE_PATH_VERSION).then_some(())?;
         self.read(u64::from(path), TYPED_OCCURRENCE_PATH_TYPE_GUID, |frame| {
-            parse_key_run(frame).map(|(keys, _)| keys)
+            parse_path_keys(frame).map(|(keys, _)| keys)
         })
     }
 

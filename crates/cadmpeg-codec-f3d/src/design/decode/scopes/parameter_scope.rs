@@ -11,6 +11,7 @@ pub(crate) fn scan_kind(
     family::from_type_guid(guid)
 }
 
+use crate::metastream::exact_indexed_header_at;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_f3d_native::bytes::local_reference_len;
@@ -2813,7 +2814,7 @@ fn stated_joint(
     record: u32,
     at: usize,
 ) -> Option<u32> {
-    let class_tag = super::shared_frames::exact_indexed_header_at(bytes, at, record)?;
+    let class_tag = exact_indexed_header_at(bytes, at, record)?;
     let parsed = parse_registered_parameter_scope(
         bytes,
         records,

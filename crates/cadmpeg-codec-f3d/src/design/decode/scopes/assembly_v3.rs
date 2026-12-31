@@ -6,7 +6,7 @@ pub(super) mod separate_joint;
 
 use super::assembly_alignment::{read_owner_run, trailing_reference_members_match};
 use super::assembly_operand_paths::exact_assembly_operand_paths;
-use super::shared_frames::{exact_indexed_header_at, rigid_transform_at};
+use super::shared_frames::rigid_transform_at;
 use crate::design::assembly::{
     path_has_wrapper_gap, AssemblyOperandFrameVariant, AssemblyScopeGeneration,
 };
@@ -18,6 +18,7 @@ use crate::layout::assembly_version_four_connector_prefix as four_connector;
 use crate::layout::assembly_version_four_guid_scope as four_guid;
 use crate::layout::assembly_version_four_prologue as four;
 use crate::layout::assembly_version_three_prefix as prefix;
+use crate::metastream::exact_indexed_header_at;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_f3d_native::bytes::skip_empty_prologue;

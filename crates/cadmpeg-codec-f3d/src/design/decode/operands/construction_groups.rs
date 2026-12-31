@@ -23,6 +23,7 @@ use crate::layout::{
     indexed_design_record_header as indexed_header, split_body_compact_group_prefix as split_group,
 };
 use crate::loss::named_records::NamedRecords;
+use crate::metastream::exact_indexed_header_at;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{index_from_u32, View};
@@ -613,14 +614,10 @@ pub(super) fn parse_construction_operand_group_in_stream(
         let variant = variant_flag != 0;
         let closing_flag = closing_byte != 0;
         let ordinary = Some(close.status) == header.record_index.checked_add(2);
-        let Some((paired_class_tag, after_tag)) =
-            lp_ascii_filtered_view(bytes, end, 3..=3, u8::is_ascii_digit)
+        let Some(paired_class_tag) = exact_indexed_header_at(bytes, end, header.record_index)
         else {
             continue;
         };
-        if View::u32_le_at(bytes, after_tag) != Some(header.record_index) {
-            continue;
-        }
         let compact = !ordinary
             && compact_split_group
             && repeats_ordinal
@@ -993,12 +990,8 @@ pub(super) fn parse_construction_operand_path(
         return None;
     }
     let following_at = cursor.checked_add(6)?;
-    let (following_class_tag, after_tag) =
-        lp_ascii_filtered_view(bytes, following_at, 3..=3, u8::is_ascii_digit)?;
-    let following_record_index = View::u32_le_at(bytes, after_tag)?;
-    if following_record_index != header.record_index.checked_add(1)? {
-        return None;
-    }
+    let following_record_index = header.record_index.checked_add(1)?;
+    let following_class_tag = exact_indexed_header_at(bytes, following_at, following_record_index)?;
     cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandPath::try_new(
         cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandPathDraft {
             record_index: header.record_index,
@@ -1375,15 +1368,12 @@ pub(super) fn parse_construction_tracking_path(
         return None;
     }
     let carrier_at = wrapper_at.checked_add(33_usize)?;
-    let (carrier_class_tag, after_carrier_tag) =
-        lp_ascii_filtered_view(bytes, carrier_at, 3..=3, u8::is_ascii_digit)?;
-    let carrier_record_index = View::u32_le_at(bytes, after_carrier_tag)?;
+    let carrier_record_index = wrapper_record_index.checked_add(1)?;
+    let carrier_class_tag = exact_indexed_header_at(bytes, carrier_at, carrier_record_index)?;
     let primary_identity_at = carrier_at.checked_add(37_usize)?;
     let selector_at = carrier_at.checked_add(57_usize)?;
     let kind_at = carrier_at.checked_add(61_usize)?;
-    if carrier_record_index != wrapper_record_index.checked_add(1)?
-        || bytes.get(carrier_at.checked_add(11_usize)?..carrier_at.checked_add(21_usize)?)?
-            != [0; 10]
+    if bytes.get(carrier_at.checked_add(11_usize)?..carrier_at.checked_add(21_usize)?)? != [0; 10]
         || View::u32_le_at(bytes, carrier_at.checked_add(21_usize)?)? != 1
         || View::u32_le_at(bytes, carrier_at.checked_add(25_usize)?)? != 0
         || View::u32_le_at(bytes, carrier_at.checked_add(29_usize)?)? != 1
@@ -1412,12 +1402,8 @@ pub(super) fn parse_construction_tracking_path(
         TrackingIdentityField::Present(value) => Some(value),
     };
     let following_at = cursor;
-    let (following_class_tag, after_following_tag) =
-        lp_ascii_filtered_view(bytes, following_at, 3..=3, u8::is_ascii_digit)?;
-    let following_record_index = View::u32_le_at(bytes, after_following_tag)?;
-    if following_record_index != carrier_record_index.checked_add(1)? {
-        return None;
-    }
+    let following_record_index = carrier_record_index.checked_add(1)?;
+    let following_class_tag = exact_indexed_header_at(bytes, following_at, following_record_index)?;
     DesignConstructionTrackingPath::try_new(
         cadmpeg_f3d_native::records::topology::construction::DesignConstructionTrackingPathDraft {
             wrapper_record_index,

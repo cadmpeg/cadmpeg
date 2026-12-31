@@ -2974,22 +2974,13 @@ fn extend_related_design_records(
                 .design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
                 .ok_or_else(invalid)?;
             let bytes = scan.entry_bytes(&entry.name)?;
-            let (tag, after_tag) = cadmpeg_f3d_native::bytes::lp_ascii_filtered_view(
-                bytes,
-                start,
-                3..=3,
-                u8::is_ascii_digit,
-            )
-            .ok_or_else(invalid)?;
-            if cadmpeg_core::decode::View::u32_le_at(bytes, after_tag)
-                != Some(transform_record_index)
-            {
-                return Err(invalid());
-            }
+            let tag =
+                crate::metastream::exact_indexed_header_at(bytes, start, transform_record_index)
+                    .ok_or_else(invalid)?;
             Ok(DesignRecordHeader {
                 id: format!("{stream}:design-record-header#{start}"),
                 record_index: transform_record_index,
-                class_tag: tag.to_owned().try_into().map_err(|_| invalid())?,
+                class_tag: tag.try_into().map_err(|_| invalid())?,
                 byte_offset: cadmpeg_core::decode::u64_from_index(start),
             })
         })();

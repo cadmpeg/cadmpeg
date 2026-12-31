@@ -3,7 +3,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use crate::design::scope_members::ScopeGroups;
-use crate::design::treatment_sets::{lane_groups, law_of_roles, Law};
+use crate::design::treatment_sets::{lane_groups, law_of_roles, sole_weight, Law};
 use crate::design::{design_feature_family, DesignFeatureFamily};
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
@@ -339,11 +339,7 @@ pub(super) fn radius_law_of(
             .map(|(_, parameter)| parameter.record_index)
             .collect::<Vec<_>>()
     };
-    let weight = match of_roles(&["TangencyWeight"]).as_slice() {
-        [] => None,
-        &[weight] => Some(weight),
-        _ => return None,
-    };
+    let weight = sole_weight(&of_roles(&["TangencyWeight"]))?;
     let law = match law_of_roles(|roles, _| of_roles(roles)) {
         Law::Radius(radius) => DesignFilletRadiusLaw::Constant {
             radius_parameter_record_index: radius,

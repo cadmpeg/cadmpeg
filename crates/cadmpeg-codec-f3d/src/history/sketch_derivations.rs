@@ -8,6 +8,7 @@ mod projection;
 
 use crate::design::decode::record::{contain, DesignRecord};
 use crate::design::scope_histories::HistoryDraft;
+use crate::metastream::exact_indexed_header_at;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
@@ -1284,14 +1285,12 @@ fn parse_direct_selection_targets(
     member_header: &DesignRecordHeader,
 ) -> Option<DirectSelectionTargets> {
     let start = usize::try_from(member_header.byte_offset).ok()?;
-    let (tag, after_tag) = lp_ascii_filtered_view(bytes, start, 3..=3, u8::is_ascii_digit)?;
-    if tag != member_header.class_tag.as_str() {
+    if exact_indexed_header_at(bytes, start, member_header.record_index)?
+        != member_header.class_tag.as_str()
+    {
         return None;
     }
-    if View::u32_le_at(bytes, after_tag) != Some(member_header.record_index) {
-        return None;
-    }
-    let mut cursor = after_tag.checked_add(4)?;
+    let mut cursor = start.checked_add(11)?;
     if bytes.get(cursor..cursor.checked_add(10)?)? != [0; 10] {
         return None;
     }

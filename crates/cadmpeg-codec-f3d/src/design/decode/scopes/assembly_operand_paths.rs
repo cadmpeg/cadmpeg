@@ -2,13 +2,13 @@
 //! Exact assembly operand paths and their locator envelopes.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use super::shared_frames::exact_indexed_header_at;
 use super::shared_frames::exact_same_segment_record_reference;
 use super::shared_frames::rigid_transform_at;
 use crate::design::assembly::{
     path_keys_allow_wrapper_gap, typed_path_wrapper_gap, RigidGroupLocatorLayout,
 };
 use crate::design::decode::meta::StreamTypes;
+use crate::design::decode::occurrence_path::{identity_pair, parse_path_suffix};
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::layout::assembly_operand_path_locator as path_locator;
 use crate::layout::assembly_operand_path_locator_reference_run as path_locator_run;
@@ -19,6 +19,7 @@ use crate::layout::assembly_wide_operand_path_locator as wide_locator;
 use crate::layout::assembly_wide_operand_path_matrix_locator as wide_matrix;
 use crate::layout::captured_position_v4_identity_locator as v4_identity;
 use crate::layout::captured_position_v4_path_wrapper as v4_wrapper;
+use crate::metastream::exact_indexed_header_at;
 use crate::metastream::next_indexed_record_offset;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
@@ -745,22 +746,6 @@ fn exact_assembly_operand_path_envelope(
     Some(path)
 }
 
-fn push_identity_pair(
-    bytes: &[u8],
-    position: &mut usize,
-    guids: &mut Vec<Located<DesignRelaxedGuidText>>,
-) -> Option<()> {
-    for _ in 0..2 {
-        let (value, after) = fixed_relaxed_guid_text(bytes, *position)?;
-        guids.push(Located {
-            value,
-            offset: u64_from_index(position.checked_add(4)?),
-        });
-        *position = after;
-    }
-    Some(())
-}
-
 fn exact_assembly_operand_path(
     bytes: &[u8],
     start: usize,
@@ -795,12 +780,12 @@ fn exact_assembly_operand_path(
                 offset: u64::try_from(position.checked_add(4)?).ok()?,
             });
             position = after_occurrence;
-            push_identity_pair(bytes.get(..end)?, &mut position, &mut identity_guids)?;
+            identity_pair(bytes.get(..end)?, &mut position, &mut identity_guids)?;
             if View::u64_le_at(bytes, position)? != 2 {
                 return None;
             }
             position = position.checked_add(8)?;
-            push_identity_pair(bytes.get(..end)?, &mut position, &mut identity_guids)?;
+            identity_pair(bytes.get(..end)?, &mut position, &mut identity_guids)?;
             if View::u32_le_at(bytes, position)? != 2
                 || !zeros_in(bytes, position.checked_add(4)?..end)
             {
@@ -845,65 +830,11 @@ fn exact_assembly_operand_path(
                         return None;
                     }
                 } else {
-                    push_identity_pair(bytes.get(..limit)?, &mut position, &mut identity_guids)?;
-                    // A typed path stores a word after each u32 value 2
-                    // that closes an identity pair.
-                    if View::u32_le_at(bytes, position)? != 2 {
-                        return None;
-                    }
-                    let word_at = position.checked_add(4)?;
-                    let word = View::u32_le_at(bytes, word_at)?;
-                    if type_guid.is_some() {
-                        pair_words.push(Located {
-                            value: word,
-                            offset: u64::try_from(word_at).ok()?,
-                        });
-                    } else if word != 0 {
-                        return None;
-                    }
-                    position = position.checked_add(8)?;
-                    push_identity_pair(bytes.get(..limit)?, &mut position, &mut identity_guids)?;
-                    if View::u32_le_at(bytes, position)? != 2 {
-                        return None;
-                    }
-                    position = position.checked_add(4)?;
-                    if type_guid.is_some() {
-                        if let Some(word) = bytes
-                            .get(..limit)
-                            .and_then(|slice| View::u32_le_at(slice, position))
-                        {
-                            pair_words.push(Located {
-                                value: word,
-                                offset: u64::try_from(position).ok()?,
-                            });
-                        }
-                    }
-                    if !zeros_in(bytes, position..limit) {
-                        if type_guid.is_none() || View::u32_le_at(bytes, position)? > 1 {
-                            return None;
-                        }
-                        let lists =
-                            usize::try_from(View::u32_le_at(bytes, position.checked_add(4)?)?)
-                                .ok()?;
-                        if lists > 64 {
-                            return None;
-                        }
-                        position = position.checked_add(8)?;
-                        for _ in 0..lists {
-                            let keys = usize::try_from(View::u32_le_at(bytes, position)?).ok()?;
-                            let (list, after) =
-                                crate::design::decode::occurrence_path::occurrence_keys(
-                                    bytes.get(..limit)?,
-                                    position.checked_add(4)?,
-                                    keys,
-                                )?;
-                            position = after;
-                            occurrence_lists.push(list);
-                        }
-                        if !zeros_in(bytes, position..limit) {
-                            return None;
-                        }
-                    }
+                    let suffix =
+                        parse_path_suffix(bytes.get(..limit)?, position, type_guid.is_some())?;
+                    identity_guids = suffix.identity_guids;
+                    pair_words = suffix.pair_words;
+                    occurrence_lists = suffix.occurrence_lists;
                 }
             }
         }
