@@ -168,7 +168,7 @@ pub(super) fn transfer_assembly_members(
         &external_documents,
     ));
     if components.table().is_some() {
-        transfer_losses.extend(CreoLossCode::AssemblyConfigurationNameAssumed.notes_naming(
+        transfer_losses.extend(CreoLossCode::AssemblyConfigurationNameAssumed.notes_about(
             "The ConfigName attribute of these component occurrences is read as the family-table \
                  configuration name of the prototype",
             &configured_occurrences,
@@ -183,14 +183,12 @@ pub(super) fn transfer_assembly_members(
         )
         .loss()
     }));
-    transfer_losses.extend(
-        CreoLossCode::AssemblyMemberReferenceUnresolved.notes_naming(
-            "These component occurrences have unresolved prototypes because their row has an \
+    transfer_losses.extend(CreoLossCode::AssemblyMemberReferenceUnresolved.notes_about(
+        "These component occurrences have unresolved prototypes because their row has an \
              unrecognized type or a family name that differs from the model name",
-            &unresolved_references,
-        ),
-    );
-    transfer_losses.extend(CreoLossCode::AssemblyMemberTableUnread.notes_naming(
+        &unresolved_references,
+    ));
+    transfer_losses.extend(CreoLossCode::AssemblyMemberTableUnread.notes_about(
         "Component features with a placed_flag other than 1 state no placement that the decoder \
          reads; without a placement",
         &unplaced,

@@ -304,8 +304,21 @@ impl CreoLossCode {
         losses.push(self.note(message.to_string()));
     }
 
-    /// The notes that say `text` of `names` and name each of them, eight in
-    /// one note.
+    /// One note for each of `records`, the ids of records of the document, that
+    /// says `text` of that record.
+    pub(crate) fn notes_about<'a>(
+        self,
+        text: &'a str,
+        records: &'a [String],
+    ) -> impl Iterator<Item = LossNote> + 'a {
+        records.iter().map(move |record| {
+            self.note(format!("{text}: {record}"))
+                .with_entity(record.as_str())
+        })
+    }
+
+    /// The notes that say `text` of `names`, which are not records of the
+    /// document, and name each of them, eight in one note.
     pub(crate) fn notes_naming<'a>(
         self,
         text: &'a str,
@@ -320,6 +333,18 @@ impl CreoLossCode {
 #[cfg(test)]
 mod tests {
     use super::CreoLossCode;
+
+    #[test]
+    fn each_record_of_a_list_has_its_own_note() {
+        let records = ["creo:model:feature#1", "creo:model:feature#2"].map(str::to_owned);
+        let notes = CreoLossCode::FeatureHoleDirectionAssumed
+            .notes_about("The direction is assumed", &records)
+            .collect::<Vec<_>>();
+        assert!(notes
+            .iter()
+            .map(|note| note.entity.as_deref())
+            .eq(records.iter().map(|record| Some(record.as_str()))));
+    }
 
     #[test]
     fn code_strings_are_pinned() {

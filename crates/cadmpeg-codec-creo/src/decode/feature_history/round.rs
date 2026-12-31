@@ -409,7 +409,7 @@ pub(in super::super) fn round_constant_radius(
                         "Round feature {feature_id} keeps stated design radius {} over disagreeing generated surface radii",
                         radius.get()
                     ),
-                );
+                )?;
             }
             return Ok(Some(radius.get()));
         }
@@ -429,7 +429,7 @@ pub(in super::super) fn round_constant_radius(
                     "Round feature {feature_id} keeps direct radius {} over disagreeing placed cylinder radii",
                     radius.get()
                 ),
-            );
+            )?;
         }
         return Ok(Some(radius.get()));
     }

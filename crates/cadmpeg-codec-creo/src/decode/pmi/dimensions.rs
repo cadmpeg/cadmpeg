@@ -359,7 +359,7 @@ pub(super) fn transfer(
     }
     push_callouts(ctx, &projected, index, ir, annotations, losses)?;
 
-    losses.extend(CreoLossCode::PmiRecordUnresolved.notes_naming(
+    losses.extend(CreoLossCode::PmiRecordUnresolved.notes_about(
         "Transferred dimensions have an invalid attribute value or an unresolved tolerance mode",
         &unresolved,
     ));
@@ -393,7 +393,7 @@ pub(super) fn transfer(
             untargeted,
         ),
     ] {
-        losses.extend(code.notes_naming(text, &names));
+        losses.extend(code.notes_about(text, &names));
     }
     if !projected.is_empty() {
         losses.push(CreoLossCode::PmiAssociationsUnresolved.note(format!(
@@ -440,7 +440,7 @@ pub(super) fn transfer(
             assumed_angular_units,
         ),
     ] {
-        losses.extend(code.notes_naming(text, &names));
+        losses.extend(code.notes_about(text, &names));
     }
     if length_dimensions != 0 {
         if let Some(conflict) = &source.length_unit_conflict {

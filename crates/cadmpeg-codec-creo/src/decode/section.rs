@@ -297,10 +297,12 @@ pub(super) fn note_construction_inferred(
     sketch: &SketchId,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
-    let note = crate::loss::CreoLossCode::FeatureSectionConstructionInferred.note(format!(
+    let note = crate::loss::CreoLossCode::FeatureSectionConstructionInferred
+        .note(format!(
         "Sketch {sketch} assumes class from profile membership for rows without a stored class, \
          or construction for points incident only to construction rows"
-    ));
+    ))
+        .with_entity(sketch.as_str());
     if !losses.contains(&note) {
         losses.push(note);
     }

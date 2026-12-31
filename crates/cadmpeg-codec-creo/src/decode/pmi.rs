@@ -319,12 +319,12 @@ fn transfer_tolerances(
             if frame.tangent_display_assumed {
                 losses.push(CreoLossCode::PmiTangentPlaneDisplayAssumed.note(format!(
                     "Tolerance {first_key} uses its displayed tangent-plane symbol despite a clear logical attribute by assumption."
-                )));
+                )).with_entity(pmi_record(&first_key)));
             }
             if frame.has_lengths() {
                 losses.push(CreoLossCode::PmiTextLengthUnitAssumed.note(format!(
                     "Tolerance {first_key} uses the model length unit for lengths in its displayed text by assumption."
-                )));
+                )).with_entity(pmi_record(&first_key)));
             }
             if frame.unread || has_unhandled_modifiers {
                 losses.push(CreoLossCode::PmiModifiersUnresolved.note(format!(
@@ -383,7 +383,7 @@ fn transfer_tolerances(
                 if frame.has_lengths() {
                     losses.push(CreoLossCode::PmiTextLengthUnitAssumed.note(format!(
                         "Tolerance {second_key} uses the model length unit for lengths in its displayed text by assumption."
-                    )));
+                    )).with_entity(pmi_record(&second_key)));
                 }
                 if frame.unread || has_unhandled_modifiers {
                     losses.push(CreoLossCode::PmiModifiersUnresolved.note(format!(
@@ -485,7 +485,7 @@ fn transfer_tolerances(
         }
     }
     ir.model.pmi.sort_unstable_by(|a, b| a.id.cmp(&b.id));
-    losses.extend(CreoLossCode::PmiRecordUnresolved.notes_naming(
+    losses.extend(CreoLossCode::PmiRecordUnresolved.notes_about(
         "Transferred geometric tolerances have an unread value or decoration attribute",
         &unresolved,
     ));
@@ -520,7 +520,7 @@ fn transfer_tolerances(
             )?);
         }
     }
-    losses.extend(CreoLossCode::PmiFirstAttributeAssumed.notes_naming(
+    losses.extend(CreoLossCode::PmiFirstAttributeAssumed.notes_about(
         "Geometric tolerances use the first value of conflicting attributes",
         &conflicting,
     ));
@@ -565,7 +565,7 @@ fn transfer_tolerances(
             text_magnitudes,
         ),
     ] {
-        losses.extend(code.notes_naming(text, &names));
+        losses.extend(code.notes_about(text, &names));
     }
     if !datum_state.ids.is_empty() {
         losses.push(
@@ -573,7 +573,7 @@ fn transfer_tolerances(
                 .note("Datum references with the same label use an inferred shared identity."),
         );
     }
-    losses.extend(CreoLossCode::PmiDatumLabelUnresolved.notes_naming(
+    losses.extend(CreoLossCode::PmiDatumLabelUnresolved.notes_about(
         "Datum-reference labels of these geometric tolerances could not be decoded",
         &datum_state.unresolved,
     ));
