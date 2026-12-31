@@ -1294,9 +1294,22 @@ pub(super) fn exact_plane(
     super::topology_rows::plane_of_face(topology, slot)
 }
 
-/// The target that lies ahead of the start along the travel. A one-sided
-/// travel to a face also goes against `sweep`, because the target plane gives
-/// its direction.
+/// The only target that `along` finds ahead of the travel. A one-sided travel
+/// to a face also goes against `sweep`, because the target plane gives its
+/// direction.
+pub(super) fn sole_target_ahead<T>(
+    sweep: Vector3,
+    travel: &crate::design::extrude_travel::ExtrudeTravel,
+    along: impl Fn(Vector3) -> Vec<T>,
+) -> Option<T> {
+    let mut ahead = along(sweep);
+    if ahead.is_empty() && matches!(travel.sides, TravelSides::One(_)) {
+        ahead = along(sweep.scale(-1.0));
+    }
+    sole(ahead.into_iter())
+}
+
+/// The target that lies ahead of the start along the travel.
 fn target_ahead(
     referenced: &BTreeSet<i64>,
     (before, caps, offset, tolerances): (
@@ -1308,7 +1321,7 @@ fn target_ahead(
     (start, sweep): (Point3, Vector3),
     travel: &crate::design::extrude_travel::ExtrudeTravel,
 ) -> Option<i64> {
-    let along = |sweep| {
+    sole_target_ahead(sweep, travel, |sweep| {
         passing_targets(
             referenced,
             before,
@@ -1318,12 +1331,7 @@ fn target_ahead(
             offset,
             tolerances,
         )
-    };
-    let mut ahead = along(sweep);
-    if ahead.is_empty() && matches!(travel.sides, TravelSides::One(_)) {
-        ahead = along(sweep.scale(-1.0));
-    }
-    sole(ahead.into_iter())
+    })
 }
 
 fn select_target(

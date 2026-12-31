@@ -6,7 +6,7 @@ use crate::design::scope_histories::ScopeHistories;
 use crate::design::face_resolve::FaceSelection;
 use cadmpeg_core::CodecError;
 
-use super::extrude_target::Targets;
+use super::extrude_target::{sole_target_ahead, Targets};
 use super::face_selections::extrude_selection_state;
 use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
@@ -78,15 +78,11 @@ pub(crate) fn bind(
             }
             let sweep = sketch.frame.normal.get().scale(sign * side);
             let origin = sketch.frame.origin.get();
-            let along =
-                |sweep| extrude_target_plane_candidates(group, &inputs.resolution, origin, sweep);
-            // The target plane gives the direction of a one-sided travel.
-            let mut ahead = along(sweep);
-            if ahead.is_empty() && matches!(extrusion.travel.sides, TravelSides::One(_)) {
-                ahead = along(sweep.scale(-1.0));
-            }
-            if let [face] = ahead.as_slice() {
-                retain_face_operand_resolution(group, inputs.resolution.operands, face);
+            let face = sole_target_ahead(sweep, &extrusion.travel, |sweep| {
+                extrude_target_plane_candidates(group, &inputs.resolution, origin, sweep)
+            });
+            if let Some(face) = face {
+                retain_face_operand_resolution(group, inputs.resolution.operands, &face);
             }
         }
     }
