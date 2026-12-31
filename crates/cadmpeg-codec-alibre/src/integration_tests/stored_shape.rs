@@ -586,12 +586,15 @@ fn loft_keeps_unread_section_and_refuses_without_false_loss_when_all_fail() {
             cadmpeg_ir::identity_key!("root"),
         );
         let mut losses = Vec::new();
-        crate::design::project(&ctx, &mut ir, &history, None, &definition, &mut losses).unwrap();
-        (ir.design.features[3].definition.operation.clone(), losses)
+        let res = crate::design::project(&ctx, &mut ir, &history, None, &definition, &mut losses);
+        (res, ir, losses)
     };
 
-    let (partial_op, partial_losses) = project_with(vec![1, 99]);
-    let FeatureOperation::Loft(partial_loft) = partial_op else {
+    let (partial_res, partial_ir, partial_losses) = project_with(vec![1, 99]);
+    partial_res.expect("partial loft must succeed");
+    let FeatureOperation::Loft(partial_loft) =
+        partial_ir.design.features[3].definition.operation.clone()
+    else {
         panic!("expected partial loft");
     };
     assert_eq!(partial_loft.sections.len(), 2);
@@ -606,8 +609,8 @@ fn loft_keeps_unread_section_and_refuses_without_false_loss_when_all_fail() {
             && loss.message.contains("1 loft section(s)")
     }));
 
-    let (all_bad_op, all_bad_losses) = project_with(vec![98, 99]);
-    assert!(!matches!(all_bad_op, FeatureOperation::Loft(_)));
+    let (all_bad_res, _, all_bad_losses) = project_with(vec![98, 99]);
+    assert!(all_bad_res.is_err());
     assert!(!all_bad_losses
         .iter()
         .any(|loss| loss.message.contains("were kept as unread")));

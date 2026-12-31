@@ -469,9 +469,8 @@ fn fillet_keeps_readable_edges_and_marks_unreadable_signature_native() {
     edge_signatures.push("bad:signature".to_owned());
 
     let decoded = decode(T01A);
-    let mut ir = CadIr::empty();
-    ir.tolerances = decoded.ir().tolerances;
-    ir.geometry = decoded.ir().geometry.clone();
+    let mut ir = decoded.ir().clone();
+    ir.design = CadIr::empty().design;
     let definition = cadmpeg_ir::ids::ProductDefinitionId::compose(
         &cadmpeg_ir::identity_namespace!("alibre", "model", "product-definition"),
         cadmpeg_ir::identity_key!("root"),

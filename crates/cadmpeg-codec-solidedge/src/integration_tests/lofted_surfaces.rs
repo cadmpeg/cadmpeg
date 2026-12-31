@@ -653,23 +653,9 @@ fn lofted_flange_reads_both_sides_and_moves_slots_after_a_third_section() {
 
 #[test]
 fn lofted_flange_keeps_unread_slot_for_unreadable_section() {
-    let sections = flange_sections();
-    let mut bytes =
-        crate::test_support::loft::lofted_flange_document(&sections, &FLANGE_SLOTS, false);
-    let second_profile = (crate::test_support::loft::LOFT_SET + 11).to_le_bytes();
-    let missing_profile = 9999_u32.to_le_bytes();
-    let mut patched = 0;
-    let mut at = 0;
-    while at + 4 <= bytes.len() {
-        if bytes[at..at + 4] == second_profile {
-            bytes[at..at + 4].copy_from_slice(&missing_profile);
-            patched += 1;
-            break;
-        }
-        at += 1;
-    }
-    assert!(patched > 0);
-    let result = decode(bytes);
+    let mut sections = flange_sections();
+    sections[1].0.origin[0] = f64::NAN;
+    let result = flange_decode(&sections, &FLANGE_SLOTS, false);
     let loft = flange_loft(&result);
     assert_eq!(loft.sections.len(), 2);
     let SectionForm::Profile(second) = &loft.sections[1].form else {
