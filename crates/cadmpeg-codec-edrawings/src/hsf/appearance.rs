@@ -615,13 +615,7 @@ impl<'a> AppearanceContext<'a> {
                 .filter(|(rgb, tr)| rgb.is_some() || tr.is_some());
             if display_state.is_none()
                 && node_app.is_none_or(|a| !a.has_override_input())
-                && node_xml.is_none_or(|x| {
-                    x.colour().is_none()
-                        && x.transparency.is_none()
-                        && x.material_name.is_none()
-                        && x.texture.is_none()
-                        && x.bump_texture_name.is_none()
-                })
+                && node_xml.is_none_or(|x| *x == Default::default())
             {
                 continue;
             }
