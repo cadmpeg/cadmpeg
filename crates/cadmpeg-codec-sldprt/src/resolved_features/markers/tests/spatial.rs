@@ -397,26 +397,38 @@ fn spatial_sketches_charges_loss_on_disagreeing_vertex_lines() {
             Some("mo3DProfileFeature_c"),
         )
     }]);
-    let mut nodes = vec![feature_node(
-        FeatureId::mint("sldprt:model:feature#1".to_owned()).expect("identity grammar"),
-        Some("3D Sketch"),
-        "sketch",
-        Role::SpatialSketch(None),
-    )];
-    let mut losses = Vec::new();
-    let (sketches, entities) = spatial_sketches(
-        &mut nodes,
-        &[history],
-        &[lane(0, 1.0), lane(1, 2.0)],
-        None,
-        &mut losses,
-    );
+    let read = |end_x: f64| {
+        let mut nodes = vec![feature_node(
+            FeatureId::mint("sldprt:model:feature#1".to_owned()).expect("identity grammar"),
+            Some("3D Sketch"),
+            "sketch",
+            Role::SpatialSketch(None),
+        )];
+        let mut losses = Vec::new();
+        let (sketches, entities) = spatial_sketches(
+            &mut nodes,
+            std::slice::from_ref(&history),
+            &[lane(0, 1.0), lane(1, end_x)],
+            None,
+            &mut losses,
+        );
+        let codes = losses
+            .iter()
+            .map(|loss| loss.code.clone())
+            .collect::<Vec<_>>();
+        (sketches.len(), entities.len(), codes)
+    };
+    // A difference in the last digit keeps the point and the vertex line.
+    assert_eq!(read(1.0 + 1.0e-12), (1, 2, vec![]));
     // Agreeing point kept, disagreeing vertex lines omitted with loss.
-    assert_eq!(sketches.len(), 1);
-    assert_eq!(entities.len(), 1);
-    assert!(losses.iter().any(|loss| {
-        loss.code == crate::loss::SldprtLossCode::SketchSpatialLaneDisagreement.kind()
-    }));
+    assert_eq!(
+        read(2.0),
+        (
+            1,
+            1,
+            vec![crate::loss::SldprtLossCode::SketchSpatialLaneDisagreement.kind()]
+        )
+    );
 }
 
 #[test]

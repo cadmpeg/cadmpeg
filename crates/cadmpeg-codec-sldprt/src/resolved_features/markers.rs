@@ -272,10 +272,12 @@ pub(crate) fn spatial_sketches(
                     .iter()
                     .all(|&(other_index, other, other_objects, _)| {
                         other_index == lane_index
-                            || spatial_line_vertices(record, other, other_objects)
-                                .unwrap_or_default()
-                                .2
-                                == lines.2
+                            || same_vertices(
+                                &spatial_line_vertices(record, other, other_objects)
+                                    .unwrap_or_default()
+                                    .2,
+                                &lines.2,
+                            )
                     });
             let mut projected_lines = Vec::new();
             let mut valid_lines = true;
@@ -405,11 +407,7 @@ pub(crate) fn spatial_sketches(
             }
         }
         let agreeing = unanimous_by(&candidates, |(_, left), (_, right)| {
-            left.len() == right.len()
-                && left
-                    .iter()
-                    .zip(right)
-                    .all(|(left, right)| same_point(left.get(), right.get()))
+            same_vertices(left, right)
         });
         if let Some((lane, vertices)) = agreeing {
             if vertices
@@ -550,6 +548,14 @@ fn spatial_line_vertices(
             .chunks_exact(2)
             .all(|vertices| vertices[0] != vertices[1]))
     .then_some(SpatialLineVertices(start, offsets, vertices))
+}
+
+fn same_vertices(left: &[FinitePoint3], right: &[FinitePoint3]) -> bool {
+    left.len() == right.len()
+        && left
+            .iter()
+            .zip(right)
+            .all(|(left, right)| same_point(left.get(), right.get()))
 }
 
 fn same_framed_lines(left: &[FramedSpatialLine], right: &[FramedSpatialLine]) -> bool {

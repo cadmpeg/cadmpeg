@@ -632,36 +632,9 @@ fn manager_unread(why: Unread) -> LossNote {
     ))
 }
 
-/// The value the stored results give each name: of the exact name, and of the
-/// name without regard to case. A name whose results disagree holds none.
-#[derive(Default)]
-struct Globals {
-    exact: HashMap<String, Option<f64>>,
-    folded: HashMap<String, Option<f64>>,
-}
-
-impl Globals {
-    fn insert(&mut self, name: &str, value: f64) {
-        for (held, key) in [
-            (&mut self.exact, name.to_owned()),
-            (&mut self.folded, name.to_lowercase()),
-        ] {
-            held.entry(key)
-                .and_modify(|held| *held = held.filter(|held| same_number(*held, value)))
-                .or_insert(Some(value));
-        }
-    }
-
-    fn get(&self, name: &str) -> Option<f64> {
-        *self
-            .exact
-            .get(name)
-            .or_else(|| self.folded.get(&name.to_lowercase()))?
-    }
-}
-
-fn evaluated_globals(lines: &[LineResult]) -> Globals {
-    let mut globals = Globals::default();
+/// The value the stored results give each name.
+fn evaluated_globals(lines: &[LineResult]) -> NameMap<f64> {
+    let mut globals = NameMap::default();
     for (line, stored) in lines.iter().flatten() {
         let names = line.segments.iter().filter_map(|segment| match segment {
             Segment::Name(name) => Some(name),
@@ -672,7 +645,7 @@ fn evaluated_globals(lines: &[LineResult]) -> Globals {
             let Some(value) = value.filter(|_| !name.contains('@')) else {
                 continue;
             };
-            globals.insert(name, value);
+            globals.insert_where(name, value, |left, right| same_number(*left, *right));
         }
     }
     globals
@@ -734,7 +707,10 @@ fn mint(
                 FiniteReal::new(value).map(ParameterValue::Number),
             ),
             None => {
-                let value = globals.get(&line.name).and_then(FiniteReal::new);
+                let value = globals
+                    .resolve(&line.name)
+                    .copied()
+                    .and_then(FiniteReal::new);
                 let reads_none = !line
                     .segments
                     .iter()

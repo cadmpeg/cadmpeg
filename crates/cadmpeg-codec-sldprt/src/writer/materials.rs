@@ -245,7 +245,7 @@ fn material_payload(name: &str, color: Color) -> Result<Vec<u8>, CodecError> {
     out.extend_from_slice(&[red, green, blue, 0]);
     out.extend_from_slice(&0u32.to_le_bytes());
     out.extend_from_slice(&0x00c0_c0c0u32.to_le_bytes());
-    out.extend_from_slice(&[0xff, 0xfe, 0xff, 0x00]);
+    out.extend_from_slice(&cadmpeg_core::mfc_string::EMPTY);
     out.extend_from_slice(&encoded);
     Ok(out)
 }

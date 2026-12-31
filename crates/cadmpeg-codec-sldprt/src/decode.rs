@@ -3778,7 +3778,7 @@ fn build_ir(
         "admit SLDPRT entities",
     )?;
     if wants_native {
-        native.store(ctx, ir.native.own_mut(token))?;
+        native.store(ctx, ir.native.own_mut(token), ir.tolerances.linear)?;
     }
     let mut appearance_ids: HashSet<AppearanceId, FastBuildHasher> = ir
         .model

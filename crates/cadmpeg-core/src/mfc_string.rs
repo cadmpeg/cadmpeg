@@ -14,6 +14,22 @@ use crate::decode::{bounded_len, ParseError, View};
 pub const MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
 const WIDE_COUNT: u8 = 0xff;
 const FAR_COUNT: u16 = 0xffff;
+/// The `CString` of no code units.
+pub const EMPTY: [u8; 4] = [0xff, 0xfe, 0xff, 0];
+
+/// The count of bytes before the code units of a `CString` of `units` units:
+/// the marker and the count frame.
+#[must_use]
+pub fn head_len(units: usize) -> usize {
+    let count = if units < usize::from(WIDE_COUNT) {
+        1
+    } else if units < usize::from(FAR_COUNT) {
+        3
+    } else {
+        7
+    };
+    MARKER.len() + count
+}
 
 /// The count of code units, read from the count frame after [`MARKER`].
 ///
@@ -69,7 +85,7 @@ pub fn text_range(bytes: &[u8], at: usize) -> Option<Range<usize>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{encode_units, text_range};
+    use super::{encode_units, head_len, text_range, EMPTY};
 
     #[test]
     fn each_count_frame_reads_back() {
@@ -77,6 +93,8 @@ mod tests {
             let bytes = encode_units(&vec![0x41; units]).unwrap();
             let header = bytes.len() - 2 * units;
             assert_eq!(text_range(&bytes, 0), Some(header..bytes.len()), "{units}");
+            assert_eq!(head_len(units), header, "{units}");
         }
+        assert_eq!(encode_units(&[]), Some(EMPTY.to_vec()));
     }
 }

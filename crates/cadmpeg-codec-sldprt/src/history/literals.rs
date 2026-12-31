@@ -490,23 +490,25 @@ pub(crate) fn literal(
             cadmpeg_ir::design::parameter::ParameterValue::Boolean(flag),
         ));
     }
-    let (number, unit, factor) = match strip_unit(text) {
-        Some((number, unit, factor)) => (number, Some(unit), factor),
-        None => (text, None, 1.0),
-    };
-    let number = number.trim();
-    if number.is_empty()
-        || !number
+    let (signed, unit) = if let Some(number) = text.strip_suffix('"') {
+        (mixed_number(number.trim())?, Some(UnitSymbol::In))
+    } else {
+        let (number, unit, factor) = match strip_unit(text) {
+            Some((number, unit, factor)) => (number, Some(unit), factor),
+            None => (text, None, 1.0),
+        };
+        let number = number.trim();
+        let digits = number
             .bytes()
-            .all(|byte| byte.is_ascii_digit() || matches!(byte, b'.' | b'-' | b'+' | b'e' | b'E'))
-    {
+            .all(|byte| byte.is_ascii_digit() || matches!(byte, b'.' | b'-' | b'+' | b'e' | b'E'));
+        if !digits {
+            return None;
+        }
+        (number.parse::<f64>().ok()? * factor, unit)
+    };
+    if !signed.is_finite() {
         return None;
     }
-    let signed = number
-        .parse::<f64>()
-        .ok()
-        .filter(|value| value.is_finite())?
-        * factor;
     let (kind, value) = match unit {
         Some(symbol) => {
             let (scale, quantity) = symbol.canonical();
@@ -618,6 +620,21 @@ mod literal_tests {
 #[cfg(test)]
 mod dimension_text_tests {
     #[test]
+    fn an_inch_mark_literal_states_inches_and_loses_the_name_after_it() {
+        for (text, inches) in [("0.5\"", 0.5), ("25/32\"", 0.78125), ("1 1/4\"", 1.25)] {
+            let (_, kind, value) = super::literal(text, false).unwrap();
+            assert_eq!(kind, ValueKind::Quantity(Quantity::LENGTH), "{text}");
+            let ParameterValue::Number(value) = value else {
+                panic!("{text}: {value:?}");
+            };
+            assert!((value.get() - inches * 25.4).abs() < 1.0e-12, "{text}");
+            let named = format!("{text}D1");
+            assert_eq!(super::without_own_name(&named, &[Some("D1")]), text);
+        }
+        assert!(super::literal("x\"", false).is_none());
+    }
+
+    #[test]
     fn a_dimension_named_for_a_unit_word_loses_its_name_from_the_text() {
         for (text, name, value) in [
             ("0.5A", "A", "0.5"),
@@ -636,7 +653,8 @@ mod dimension_text_tests {
         DimensionText, DisplayNumber,
     };
     use crate::design_read::parameters::DimensionDisplay::{Diameter, Radius};
-    use cadmpeg_ir::design::units::UnitSymbol;
+    use cadmpeg_ir::design::parameter::ParameterValue;
+    use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
     use cadmpeg_ir::scalar::Length;
 
     #[test]

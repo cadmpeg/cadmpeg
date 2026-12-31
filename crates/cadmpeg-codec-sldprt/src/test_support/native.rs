@@ -36,6 +36,7 @@ pub(crate) fn update_sldprt_native<R>(
         .store(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("sldprt")),
+            ir.tolerances.linear,
         )
         .unwrap();
     result

@@ -667,7 +667,6 @@ fn drawn_profile_of_hole<'a>(
         .dissectable_children()
         .into_iter()
         .flatten()
-        .filter(|child| !child.is_empty())
         .filter_map(|child| {
             let record = FeatureSource::try_from(child)
                 .ok()

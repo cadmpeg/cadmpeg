@@ -178,5 +178,5 @@ pub(super) fn view_orientations() -> Vec<u8> {
 /// `Contents/CnfgObjs` of a part with no configuration objects: u32 `0` and
 /// an empty `CString`.
 pub(super) fn configuration_objects() -> Vec<u8> {
-    vec![0, 0, 0, 0, 0xff, 0xfe, 0xff, 0]
+    [&[0; 4][..], &cadmpeg_core::mfc_string::EMPTY].concat()
 }

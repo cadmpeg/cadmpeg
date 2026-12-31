@@ -222,13 +222,7 @@ impl Lookup<'_> {
         if let Some(source) = feature.properties.get("Profile") {
             return self.record(source);
         }
-        match sole(
-            feature
-                .dissectable_children()
-                .into_iter()
-                .flatten()
-                .filter(|source| !source.is_empty()),
-        ) {
+        match sole(feature.dissectable_children().into_iter().flatten()) {
             Some(source) => self.record(source),
             _ => Profile::Unread,
         }

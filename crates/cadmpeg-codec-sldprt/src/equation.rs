@@ -8,7 +8,6 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::Range;
 
-use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::text::is_decimal_digits;
 use cadmpeg_ir::design::expr::{AddOp, MulOp};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
@@ -423,8 +422,19 @@ impl<T> Default for NameMap<T> {
 
 impl<T: Clone + PartialEq> NameMap<T> {
     pub(crate) fn insert(&mut self, name: &str, value: T) {
-        insert_consistent(&mut self.folded, name.to_lowercase(), value.clone());
-        insert_consistent(&mut self.exact, name.to_owned(), value);
+        self.insert_where(name, value, T::eq);
+    }
+
+    /// As [`Self::insert`], where `same` says whether two values agree.
+    pub(crate) fn insert_where(&mut self, name: &str, value: T, same: impl Fn(&T, &T) -> bool) {
+        for (held, key) in [
+            (&mut self.folded, name.to_lowercase()),
+            (&mut self.exact, name.to_owned()),
+        ] {
+            held.entry(key)
+                .and_modify(|held| *held = held.take().filter(|held| same(held, &value)))
+                .or_insert_with(|| Some(value.clone()));
+        }
     }
 
     pub(crate) fn exact(&self, name: &str) -> Option<&Option<T>> {

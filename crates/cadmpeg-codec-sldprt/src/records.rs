@@ -1072,15 +1072,15 @@ pub(crate) struct FeatureInputName {
 }
 
 impl FeatureInputName {
-    /// Where the name ends in its stream: behind the class token, the string marker, the count byte
+    /// Where the name ends in its stream: behind the class token, the string marker, the count
     /// and the UTF-16 code units.
     pub(crate) fn end(&self) -> Option<usize> {
-        const HEAD: usize = 6;
-        let text = self.value.encode_utf16().count().checked_mul(2)?;
+        let units = self.value.encode_utf16().count();
         usize::try_from(self.offset)
             .ok()?
-            .checked_add(HEAD)?
-            .checked_add(text)
+            .checked_add(std::mem::size_of::<u16>())?
+            .checked_add(cadmpeg_core::mfc_string::head_len(units))?
+            .checked_add(units.checked_mul(2)?)
     }
 }
 
@@ -2572,5 +2572,25 @@ mod source_list_tests {
         .unwrap();
         let entries = feature.dissectable_children().unwrap().collect::<Vec<_>>();
         assert_eq!(entries, ["1", "2", "3", "4"]);
+    }
+}
+
+#[cfg(test)]
+mod name_end_tests {
+    use super::FeatureInputName;
+
+    #[test]
+    fn a_name_longer_than_a_count_byte_ends_behind_its_wide_count() {
+        let name = |units| FeatureInputName {
+            id: "name".into(),
+            parent: "lane".into(),
+            ordinal: 0,
+            offset: 10,
+            object_id: None,
+            value: "a".repeat(units),
+        };
+        // Class token 2, marker 3, count 1 or 3, two bytes for each unit.
+        assert_eq!(name(254).end(), Some(10 + 6 + 508));
+        assert_eq!(name(300).end(), Some(10 + 8 + 600));
     }
 }

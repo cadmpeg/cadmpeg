@@ -545,28 +545,8 @@ impl SldprtNative {
         for history in &mut native.feature_histories {
             history.configurations = children(&configurations_by_parent, &history.id);
             history.configurations.sort_by_key(|left| left.ordinal);
-            if let Some(pair) = history
-                .configurations
-                .windows(2)
-                .find(|pair| pair[0].ordinal == pair[1].ordinal)
-            {
-                return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
-                    "SolidWorks history {} repeats configuration ordinal {}",
-                    history.id, pair[1].ordinal
-                )));
-            }
             history.features = children(&features_by_parent, &history.id);
             history.features.sort_by_key(|left| left.ordinal);
-            if let Some(pair) = history
-                .features
-                .windows(2)
-                .find(|pair| pair[0].ordinal == pair[1].ordinal)
-            {
-                return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
-                    "SolidWorks history {} repeats feature ordinal {}",
-                    history.id, pair[1].ordinal
-                )));
-            }
         }
         for lane in &mut native.feature_input_lanes {
             lane.classes = children(&classes_by_parent, &lane.id);
@@ -594,8 +574,7 @@ impl SldprtNative {
             lane.sketch_entities
                 .sort_by_key(super::records::SketchInputEntity::ordinal);
         }
-        lanes::admit(&native, ctx, linear)?;
-        check_lanes(&native.feature_histories, &native.feature_input_lanes)?;
+        native.validate(ctx, linear)?;
         Ok(native)
     }
 
@@ -603,16 +582,49 @@ impl SldprtNative {
         &self,
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         namespace: &mut cadmpeg_ir::NativeNamespace,
+        linear: cadmpeg_ir::scalar::PositiveLength,
     ) -> Result<(), cadmpeg_ir::NativeConvertError> {
         for history in &self.feature_histories {
             let owner = HashSet::from([history.id.as_str()]);
             check_parents!("configuration", owner, history.configurations)?;
             check_parents!("feature", owner, history.features)?;
         }
-        check_lanes(&self.feature_histories, &self.feature_input_lanes)?;
+        self.validate(ctx, linear)?;
         SLDPRT_CATALOGUE.emit_all(ctx, self, namespace)?;
         Ok(())
     }
+
+    /// The rules that the records keep, on load and on store.
+    fn validate(
+        &self,
+        ctx: &DecodeContext<'_>,
+        linear: cadmpeg_ir::scalar::PositiveLength,
+    ) -> Result<(), cadmpeg_ir::NativeConvertError> {
+        for history in &self.feature_histories {
+            let configurations = history.configurations.iter().map(|record| record.ordinal);
+            check_ordinals(&history.id, "configuration", configurations)?;
+            let features = history.features.iter().map(|record| record.ordinal);
+            check_ordinals(&history.id, "feature", features)?;
+        }
+        lanes::admit(self, ctx, linear)?;
+        check_lanes(&self.feature_histories, &self.feature_input_lanes)
+    }
+}
+
+fn check_ordinals(
+    history: &str,
+    kind: &str,
+    ordinals: impl Iterator<Item = u32>,
+) -> Result<(), cadmpeg_ir::NativeConvertError> {
+    let mut seen = HashSet::new();
+    for ordinal in ordinals {
+        if !seen.insert(ordinal) {
+            return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(format!(
+                "SolidWorks history {history} repeats {kind} ordinal {ordinal}"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// The ownership and payload rules that the records of every feature-input

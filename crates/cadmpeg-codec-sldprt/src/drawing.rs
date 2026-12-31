@@ -35,6 +35,7 @@ use crate::design_read::DesignRead;
 use crate::dialect::LayerClassification;
 use crate::framed_string;
 use crate::loss::{named, SldprtLossCode};
+use crate::metadata::saved_properties::xml::property_children;
 use cadmpeg_core::mfc_string;
 use cadmpeg_ir::assets::{Asset, AssetContent, AssetData, AssetId};
 use cadmpeg_ir::codec::DecodeBody;
@@ -268,10 +269,8 @@ fn extract_format_size_from_custom_xml(
     };
     for node in doc.descendants().filter(roxmltree::Node::is_element) {
         if node.tag_name().name() == "property" && node.attribute("name") == Some("SWFormatSize") {
-            let value = node
-                .descendants()
-                .find(roxmltree::Node::is_element)
-                .and_then(|child| child.text());
+            let (typed, _) = property_children(node);
+            let value = typed.unwrap_or(node).text();
             if let Some(size) = value.and_then(parse_format_size_mm) {
                 return Ok(Some(size));
             }
@@ -776,6 +775,22 @@ mod tests {
             parse_sheet_names_bytes(&sheet_names_payload(&["Sheet1", "Sheet2"], Some(1))).unwrap();
         assert_eq!(parsed.names, vec!["Sheet1", "Sheet2"]);
         assert_eq!(parsed.active_index, Some(1));
+    }
+
+    #[test]
+    fn a_format_size_in_a_typed_property_child_is_read() {
+        let mut bytes = outer_header();
+        bytes.extend(make_block(
+            0x01,
+            "docProps/custom.xml",
+            br#"<?xml version="1.0"?><Properties xmlns:vt="u"><property name="SWFormatSize"><vt:lpwstr>210mm*297mm</vt:lpwstr></property></Properties>"#,
+        ));
+        let arena = DecodeArena::new();
+        let (ctx, root) =
+            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).unwrap();
+        let scan = crate::container::scan(&ctx, root).unwrap();
+        let size = extract_format_size_from_custom_xml(&ctx, &scan, &mut Vec::new()).unwrap();
+        assert_eq!(size, Some((210.0, 297.0)));
     }
 
     #[test]
