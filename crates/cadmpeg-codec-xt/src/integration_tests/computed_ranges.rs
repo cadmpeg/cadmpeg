@@ -155,46 +155,50 @@ fn spline_side(side: fn(&mut XtNodes, u16)) -> Range {
 const FORWARD: [[f64; 3]; 2] = [[0.0; 3], [1.0, 0.0, 0.0]];
 const BACKWARD: [[f64; 3]; 2] = [[1.0, 0.0, 0.0], [0.0; 3]];
 
+/// An EDGE without a trim states no range, whichever way it runs on its curve.
 #[test]
-fn a_whole_domain_that_an_edge_runs_backwards_is_a_derived_range() {
-    let whole = spline_side(|nodes, fin| {
-        nodes
-            .edge(220, fin, 70)
-            .nurbs_curve(70, 71, 1, &FORWARD, &[0.0, 1.0], &[2, 2]);
+fn a_range_from_the_domain_of_a_curve_is_derived_unless_a_trim_states_it() {
+    let derived = (Some([0.0, 1.0]), Some(Exactness::Derived));
+    let along = spline_side(|nodes, fin| {
+        nodes.edge(220, fin, 70);
+        spline(nodes, FORWARD);
     });
-    assert_eq!(whole, (None, None));
-    let backwards = spline_side(|nodes, fin| {
-        nodes
-            .edge(220, fin, 70)
-            .nurbs_curve(70, 71, 1, &BACKWARD, &[0.0, 1.0], &[2, 2]);
+    assert_eq!(along, derived);
+    let against = spline_side(|nodes, fin| {
+        nodes.edge(220, fin, 70);
+        spline(nodes, BACKWARD);
     });
-    assert_eq!(backwards, (Some([0.0, 1.0]), Some(Exactness::Derived)));
+    assert_eq!(against, derived);
     let trimmed = spline_side(|nodes, fin| {
-        nodes
-            .edge(220, fin, 75)
-            .nurbs_curve(70, 71, 1, &BACKWARD, &[0.0, 1.0], &[2, 2])
-            .trimmed_curve(75, 70, BACKWARD, [0.0, 1.0]);
+        nodes.edge(220, fin, 75);
+        spline(nodes, BACKWARD);
+        nodes.trimmed_curve(75, 70, BACKWARD, [0.0, 1.0]);
     });
     assert_eq!(trimmed, (Some([0.0, 1.0]), None));
 }
 
-/// Two FINs on one straight parameter-space curve with the knot domain [0, 1].
-/// A trim of the first extends it to [0, 2]. The second states no trim, and
-/// keeps the stored domain.
+fn spline(nodes: &mut XtNodes, poles: [[f64; 3]; 2]) {
+    nodes.nurbs_curve(70, 71, 1, &poles, &[0.0, 1.0], &[2, 2]);
+}
+
+/// Two FINs on one straight parameter-space curve over the knot domain [0, 1],
+/// which is 500 mm long. A trim of the first extends it by 0.5 mm. The second
+/// states no trim and keeps the stored domain.
 #[test]
 fn a_use_of_the_stored_domain_of_an_extended_pcurve_is_derived() {
+    const TOLERANCE: f64 = 2.0e-3;
     let decoded = sheet(&[
         Triangle {
             base: 200,
-            corners: [ORIGIN, RIGHT, TOP],
+            corners: [ORIGIN, [0.5005, 0.0], TOP],
             side: |nodes, fin| {
                 nodes
                     .byte_at(18, 0)
                     .byte_at(19, 75)
-                    .tolerant_edge(fin + 20, fin, 2.0e-6)
+                    .tolerant_edge(fin + 20, fin, TOLERANCE)
                     .planar_nurbs_curve(80, 81, 1, &[ORIGIN, [0.5, 0.0]], &[0.0, 1.0], &[2, 2])
                     .sp_curve(70, 100, 80)
-                    .trimmed_curve(75, 70, FORWARD, [0.0, 2.0]);
+                    .trimmed_curve(75, 70, [[0.0; 3], [0.5005, 0.0, 0.0]], [0.0, 1.001]);
             },
         },
         Triangle {
@@ -204,11 +208,11 @@ fn a_use_of_the_stored_domain_of_an_extended_pcurve_is_derived() {
                 nodes
                     .byte_at(18, 0)
                     .byte_at(19, 70)
-                    .tolerant_edge(fin + 20, fin, 2.0e-6);
+                    .tolerant_edge(fin + 20, fin, TOLERANCE);
             },
         },
     ]);
-    assert_eq!(use_range(&decoded, "#200"), (Some([0.0, 2.0]), None));
+    assert_eq!(use_range(&decoded, "#200"), (Some([0.0, 1.001]), None));
     assert_eq!(
         use_range(&decoded, "#300"),
         (Some([0.0, 1.0]), Some(Exactness::Derived))
