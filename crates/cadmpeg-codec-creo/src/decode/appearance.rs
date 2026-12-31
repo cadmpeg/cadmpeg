@@ -3,17 +3,18 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, ProductDefinitionId};
+use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, BodyId, FaceId, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::Color;
+use cadmpeg_ir::topology::{BodyKind, Color};
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::container::ContainerScan;
@@ -373,6 +374,20 @@ fn target(
     .map(|face| AppearanceTarget::Face(face.id.clone()))
 }
 
+/// The faces of the bodies that `geometry` states as solids.
+fn solid_faces(geometry: &Topology) -> BTreeSet<&FaceId> {
+    let solids: BTreeSet<&BodyId> = geometry
+        .bodies
+        .iter()
+        .filter(|body| body.kind == BodyKind::Solid)
+        .map(|body| &body.id)
+        .collect();
+    geometry
+        .faces_of_bodies(|body| solids.contains(body))
+        .map(|face| &face.id)
+        .collect()
+}
+
 fn element_rows(
     neutral: View<'_>,
     losses: &mut Vec<LossNote>,
@@ -474,27 +489,33 @@ pub(super) fn transfer(
     let named = color_name(scan, &colors, losses);
     let owners = element_rows(neutral, losses);
     let assembly = super::assembly::declares_assembly(&scan.framing.version_line);
+    let solid_faces = solid_faces(&ir.geometry);
     let mut appearances = BTreeMap::<usize, AppearanceId>::new();
     let mut uncolored = Vec::new();
     let mut unmatched = Vec::new();
     for (owner, row) in owners {
+        if row.is_some_and(|row| row.indices == [None, None]) {
+            continue;
+        }
+        let target = target(ir, definition, owner).filter(|_| owner.is_some() || !assembly);
+        let first_slot_selects = match &target {
+            Some(AppearanceTarget::Definition(_)) => true,
+            Some(AppearanceTarget::Face(face)) => solid_faces.contains(face),
+            _ => false,
+        };
         let selected = row
             .and_then(|row| match row.indices {
                 [Some(first), Some(second)] if first == second => Some((row, first)),
-                [Some(first), None] if owner.is_none() && !assembly => Some((row, first)),
+                [Some(first), None] if first_slot_selects => Some((row, first)),
                 _ => None,
             })
             .and_then(|(row, index)| Some((row, usize::try_from(index).ok()?)))
             .and_then(|(row, index)| Some((row, index, colors.get(index).copied().flatten()?)));
-        if row.is_some_and(|row| row.indices == [None, None]) {
-            continue;
-        }
         let Some((row, index, (offset, shade))) = selected else {
             uncolored.push(owner);
             continue;
         };
-        let Some(target) = target(ir, definition, owner).filter(|_| owner.is_some() || !assembly)
-        else {
+        let Some(target) = target else {
             unmatched.push(owner);
             continue;
         };
