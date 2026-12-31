@@ -550,12 +550,7 @@ fn stated<'l>(kind: &str, record: &Value, loci: &'l Loci) -> Option<StatedRelati
         doubled: kind == "linear_diameter",
         signed: number.is_some_and(|value| value < 0.0),
     };
-    let radial = |measure| {
-        Some(Stated::Radial {
-            of: vec![curve("c")?],
-            measure,
-        })
-    };
+    let radial = |measure| Some(Stated::radial([curve("c")?], measure));
     Some(match kind {
         "coincident" => Stated::Coincident(vec![point("p")?, point("q")?]),
         "point_on_curve" => Stated::Coincident(vec![point("p")?, whole("c")?]),

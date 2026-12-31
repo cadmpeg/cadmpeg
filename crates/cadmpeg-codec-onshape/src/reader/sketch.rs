@@ -3,6 +3,7 @@ const SPLINE_DOMAIN_TOLERANCE: f64 = 1e-9;
 const POINT_U_TOLERANCE: f64 = 1e-6;
 const POINT_V_TOLERANCE: f64 = 1e-6;
 use crate::reader::MM_PER_METRE;
+use cadmpeg_ir::design::stated_relation::CurvePoint;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::json;
@@ -28,8 +29,8 @@ use super::{
 
 mod record;
 pub(in crate::reader) use record::{
-    find, find_entity, Aligned, ConicFrame, Locus, LocusKind, ModelVertex, Operand, Relation,
-    SketchFrame, SolvedEntity, SolvedGeometry, SolvedRelation, SolvedSketch,
+    find, find_entity, Aligned, ConicFrame, Locus, ModelVertex, Operand, Relation, SketchFrame,
+    SolvedEntity, SolvedGeometry, SolvedRelation, SolvedSketch,
 };
 const ORIGIN_ID: &str = "IB";
 pub(super) enum PlanePick<'a> {
@@ -575,7 +576,7 @@ pub(super) fn map(
             .insert(
                 native_entity.to_owned(),
                 Locus {
-                    kind: LocusKind::Entity,
+                    kind: None,
                     entity: entity_id.clone(),
                 },
             )
@@ -600,20 +601,20 @@ pub(super) fn map(
             (
                 "startPointId",
                 if clockwise {
-                    LocusKind::End
+                    Some(CurvePoint::End)
                 } else {
-                    LocusKind::Start
+                    Some(CurvePoint::Start)
                 },
             ),
             (
                 "endPointId",
                 if clockwise {
-                    LocusKind::Start
+                    Some(CurvePoint::Start)
                 } else {
-                    LocusKind::End
+                    Some(CurvePoint::End)
                 },
             ),
-            ("centerId", LocusKind::Center),
+            ("centerId", Some(CurvePoint::Center)),
         ] {
             if let Some(endpoint) = entity
                 .get(key)
@@ -717,7 +718,7 @@ pub(super) fn map(
                     .insert(
                         baseline,
                         Locus {
-                            kind: LocusKind::Entity,
+                            kind: None,
                             entity: baseline_id.clone(),
                         },
                     )
@@ -929,23 +930,23 @@ fn locus_position(locus: &Locus, entities: &[SolvedEntity]) -> Mapping<Point2> {
         .find(|entity| entity.id == locus.entity)
         .ok_or("the sketch point's entity is missing")?;
     if matches!(entity.geometry, SolvedGeometry::Arc { .. })
-        && matches!(locus.kind, LocusKind::Start | LocusKind::End)
+        && matches!(locus.kind, Some(CurvePoint::Start) | Some(CurvePoint::End))
     {
         let [start, end] = entity
             .geometry
             .ends()?
             .ok_or("the sketch point's position is missing")?;
-        return Ok(if locus.kind == LocusKind::Start {
+        return Ok(if locus.kind == Some(CurvePoint::Start) {
             start
         } else {
             end
         });
     }
     let key = match (locus.kind, entity.geometry.kind()) {
-        (LocusKind::Entity, "point") => "position",
-        (LocusKind::Start, "line") => "start",
-        (LocusKind::End, "line") => "end",
-        (LocusKind::Center, _) => "center",
+        (None, "point") => "position",
+        (Some(CurvePoint::Start), "line") => "start",
+        (Some(CurvePoint::End), "line") => "end",
+        (Some(CurvePoint::Center), _) => "center",
         _ => return Err("this sketch point locus is not supported yet".into()),
     };
     entity.geometry.at(key)
@@ -1115,7 +1116,7 @@ fn constraint_row(
     };
     let entity = |key: &str| -> Mapping<SketchEntityId> {
         let locus = locus(key)?;
-        if locus.kind != LocusKind::Entity {
+        if locus.kind != None {
             return Err("an endpoint constraint needs explicit loci".into());
         }
         Ok(locus.entity)
@@ -1137,7 +1138,7 @@ fn constraint_row(
             }
             return Ok((first, Some(Aligned::Origin)));
         }
-        if first.kind != LocusKind::Entity {
+        if first.kind != None {
             return Err("an endpoint constraint needs explicit loci".into());
         }
         Ok((first, None))
@@ -1286,7 +1287,7 @@ fn constraint_row(
                 let entity = line.clone();
                 locus_position(&Locus { kind, entity }, entities)
             };
-            let (a, b) = (end(LocusKind::Start)?, end(LocusKind::End)?);
+            let (a, b) = (end(Some(CurvePoint::Start))?, end(Some(CurvePoint::End))?);
             let [u, v] = projected_origin(plane)?;
             if !on_sketch_origin([u, v]) {
                 return Err("the model origin lies off the sketch origin".into());
@@ -1308,7 +1309,7 @@ fn constraint_row(
                     (second, first)
                 };
                 locus_position(&point, entities)?;
-                if line.kind != LocusKind::Entity || !is_line(&line.entity, entities) {
+                if line.kind != None || !is_line(&line.entity, entities) {
                     return Err("a midpoint carrier must be a line".into());
                 }
                 relations.push(SolvedRelation {
@@ -1348,8 +1349,8 @@ fn constraint_row(
                 geometry: SolvedGeometry::Line { start: a, end: b },
             });
             for (suffix, endpoint, source, key) in [
-                ("a", LocusKind::Start, first, "localEntity1"),
-                ("b", LocusKind::End, second, "localEntity2"),
+                ("a", Some(CurvePoint::Start), first, "localEntity1"),
+                ("b", Some(CurvePoint::End), second, "localEntity2"),
             ] {
                 let end = Locus {
                     kind: endpoint,
@@ -1449,7 +1450,7 @@ fn constraint_row(
                     };
                     if axis.is_none() {
                         for operand in [&first, &second] {
-                            if operand.kind == LocusKind::Entity
+                            if operand.kind == None
                                 && (parameter(constraint, "halfSpace0").is_ok()
                                     || parameter(constraint, "halfSpace1").is_ok())
                                 && entities.iter().any(|e| {

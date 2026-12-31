@@ -166,11 +166,9 @@ fn history<'a>(
                     "container {id} is rolled back before {member:?}"
                 )));
             }
-            Container::Ordered {
-                id,
-                placement: Some(_),
-                ..
-            } => return Err(unsupported(format!("container {id} has a placement"))),
+            container @ Container::Ordered { id, .. } if container.is_placed() => {
+                return Err(unsupported(format!("container {id} has a placement")))
+            }
             Container::Ordered { .. } => {}
             Container::Unordered { members, .. } => {
                 if members

@@ -59,16 +59,7 @@ pub(super) fn stated(kind: &Kind) -> (&str, StatedRelation<'_, Planar>) {
         Kind::Horizontal { entity } => Stated::Horizontal((entity, None), None).named(),
         Kind::Vertical { entity } => Stated::Vertical((entity, None), None).named(),
         Kind::Fixed { entity } => Stated::Fixed((entity, None)).named(),
-        Kind::SameCoordinate {
-            first,
-            second,
-            axis,
-        } => match axis {
-            SketchAxis::Horizontal => {
-                Stated::Horizontal(first.place(), Some(second.place())).named()
-            }
-            SketchAxis::Vertical => Stated::Vertical(first.place(), Some(second.place())).named(),
-        },
+        Kind::SameCoordinate { relation } => relation.stated().named(),
         Kind::Parallel { first, second } => Stated::Parallel(whole_pair(first, second)).named(),
         Kind::Perpendicular { first, second } => {
             Stated::Perpendicular(whole_pair(first, second)).named()
@@ -171,7 +162,7 @@ pub(super) fn stated(kind: &Kind) -> (&str, StatedRelation<'_, Planar>) {
         }
         Kind::ParallelLineSetDistance { first, second, .. } => (
             "parallel_line_set_distance",
-            Stated::Other(first.iter().chain(second).map(|id| (id, None)).collect()),
+            Stated::Other([whole_places(first), whole_places(second)].concat()),
         ),
         Kind::Angle { first, second, .. } => Stated::Angle(whole_pair(first, second)).named(),
         Kind::AngleToAxis { entity, axis, .. } => (

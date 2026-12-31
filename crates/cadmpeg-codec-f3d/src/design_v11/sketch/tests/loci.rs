@@ -3,6 +3,7 @@
 use super::super::{project, Incidence, Sketches};
 use super::*;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::stated_relation::{FixedCoordinate, SameCoordinate};
 
 #[test]
 fn a_clockwise_arc_is_stated_counterclockwise_and_its_ends_change_roles() {
@@ -195,17 +196,15 @@ fn the_stored_sketch_origin_is_the_frame_origin_and_no_entity() {
         related(
             "horizontal_pair",
             SketchConstraintDefinition::SameCoordinate {
-                first: at("stray"),
-                second: at("p1"),
-                axis: SketchAxis::Horizontal,
+                relation: SameCoordinate::try_new(at("stray"), at("p1"), FixedCoordinate::V)
+                    .unwrap(),
             },
         ),
         related(
             "vertical_pair",
             SketchConstraintDefinition::SameCoordinate {
-                first: at("p0"),
-                second: at("stray"),
-                axis: SketchAxis::Vertical,
+                relation: SameCoordinate::try_new(at("p0"), at("stray"), FixedCoordinate::U)
+                    .unwrap(),
             },
         ),
     ]);

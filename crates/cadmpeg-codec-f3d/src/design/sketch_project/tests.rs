@@ -11,9 +11,9 @@ use crate::design::dimensions::point_lies_on_sketch_geometry;
 use crate::design::geometry::point_on_sketch_curve;
 use crate::design::geometry::sketch_entity_endpoints;
 use crate::design::sketch_project::{SpatialProfileSearch, SPATIAL_PROFILE_SEARCH_WORK};
+use crate::design::sketches::SketchConstraintDefinition;
 use crate::design::sketches::SketchEntity;
 use crate::design::sketches::SketchGeometry;
-use crate::design::sketches::{SketchAxis, SketchConstraintDefinition};
 use crate::design::test_support::project_sketch_design;
 use cadmpeg_f3d_native::ids::neutral_sketch_curve_id;
 use cadmpeg_f3d_native::records::sketch_geometry::{
@@ -868,17 +868,13 @@ fn placed_sketch_projects_signed_normal_and_nonclamped_curves() {
             &[point, &other_point],
             0.0
         ),
-        Some(SketchConstraintDefinition::SameCoordinate {
-            axis: SketchAxis::Horizontal,
-            ..
-        })
+        Some(SketchConstraintDefinition::SameCoordinate { relation })
+            if relation.fixed() == cadmpeg_ir::design::stated_relation::FixedCoordinate::V
     ));
     assert!(matches!(
         exact_atomic_constraint(SketchConstraintKind::Vertical, &[point, &other_point], 0.0),
-        Some(SketchConstraintDefinition::SameCoordinate {
-            axis: SketchAxis::Vertical,
-            ..
-        })
+        Some(SketchConstraintDefinition::SameCoordinate { relation })
+            if relation.fixed() == cadmpeg_ir::design::stated_relation::FixedCoordinate::U
     ));
     assert!(
         exact_atomic_constraint(SketchConstraintKind::Horizontal, &[point, point], 0.0).is_none()

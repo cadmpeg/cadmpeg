@@ -24,13 +24,13 @@ use cadmpeg_ir::design::ops::sketch::{
 };
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::design::stated_relation::{
-    CurvePoint, EntityClass, Place, SketchPlaces, StatedRelation, Statement,
+    whole_pair, CurvePoint, EntityClass, Place, SketchPlaces, StatedRelation, Statement,
 };
 use cadmpeg_ir::design::units::Quantity;
 use serde_json::Value;
 
 use super::super::sketch::{
-    self, Aligned, Locus, LocusKind, Relation, SolvedEntity, SolvedRelation, SolvedSketch,
+    self, Aligned, Locus, Relation, SolvedEntity, SolvedRelation, SolvedSketch,
 };
 use super::operation::picks;
 use super::options;
@@ -224,18 +224,8 @@ impl SketchPlaces<Planar> for Points<'_, '_> {
     }
 }
 
-fn whole(entities: [&SketchEntityId; 2]) -> [Place<'_, SketchEntityId>; 2] {
-    entities.map(|entity| (entity, None))
-}
-
 fn place(locus: &Locus) -> Place<'_, SketchEntityId> {
-    let point = match locus.kind {
-        LocusKind::Entity => None,
-        LocusKind::Start => Some(CurvePoint::Start),
-        LocusKind::End => Some(CurvePoint::End),
-        LocusKind::Center => Some(CurvePoint::Center),
-    };
-    (&locus.entity, point)
+    (&locus.entity, locus.kind)
 }
 
 const ONE_LINE: &str = "a horizontal or vertical constraint on one entity needs a line";
@@ -348,17 +338,21 @@ fn relation<'e>(
         ),
         Relation::Fixed { of } => (Stated::Fixed((of, None)), None, UNFIT),
         Relation::Parallel { first, second } => {
-            (Stated::Parallel(whole([first, second])), None, UNFIT)
+            (Stated::Parallel(whole_pair(first, second)), None, UNFIT)
         }
-        Relation::Perpendicular { first, second } => {
-            (Stated::Perpendicular(whole([first, second])), None, UNFIT)
-        }
+        Relation::Perpendicular { first, second } => (
+            Stated::Perpendicular(whole_pair(first, second)),
+            None,
+            UNFIT,
+        ),
         Relation::Tangent { first, second } => {
-            (Stated::Tangent(whole([first, second])), None, UNFIT)
+            (Stated::Tangent(whole_pair(first, second)), None, UNFIT)
         }
-        Relation::Equal { first, second } => (Stated::Equal(whole([first, second])), None, UNFIT),
+        Relation::Equal { first, second } => {
+            (Stated::Equal(whole_pair(first, second)), None, UNFIT)
+        }
         Relation::Concentric { first, second } => {
-            (Stated::Concentric(whole([first, second])), None, UNFIT)
+            (Stated::Concentric(whole_pair(first, second)), None, UNFIT)
         }
         Relation::Coincident { first, second } => (
             Stated::Coincident(vec![place(first), place(second)]),
@@ -393,16 +387,14 @@ fn relation<'e>(
             second,
             value,
         } => (
-            Stated::Distance {
-                between: [place(first), place(second)],
-                along: match axis {
+            Stated::unsigned_distance(
+                [place(first), place(second)],
+                match axis {
                     None => DistanceAxis::Aligned,
                     Some(true) => DistanceAxis::Horizontal,
                     Some(false) => DistanceAxis::Vertical,
                 },
-                doubled: false,
-                signed: false,
-            },
+            ),
             length(value),
             UNFIT,
         ),
@@ -411,7 +403,7 @@ fn relation<'e>(
             second,
             value,
         } => (
-            Stated::Angle(whole([first, second])),
+            Stated::Angle(whole_pair(first, second)),
             ScalarDimension::bound(value.clone(), Quantity::ANGLE),
             UNFIT,
         ),
@@ -421,14 +413,14 @@ fn relation<'e>(
             return Err("a radial measure requires a circular curve")
         }
         Relation::Radius { of, value } | Relation::Diameter { of, value } => (
-            Stated::Radial {
-                of: vec![of],
-                measure: if matches!(relation, Relation::Radius { .. }) {
+            Stated::radial(
+                [of],
+                if matches!(relation, Relation::Radius { .. }) {
                     RadialMeasure::Radius
                 } else {
                     RadialMeasure::Diameter
                 },
-            },
+            ),
             length(value),
             UNFIT,
         ),

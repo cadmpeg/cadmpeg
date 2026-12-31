@@ -5,6 +5,7 @@
 //! Every lookup keeps the first record of an identity; a repeated identity is
 //! reported by the scope-and-linkage rules and does not stop the others.
 
+use super::timeline::climb;
 use crate::document::Design;
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, ProductDefinitionId};
@@ -285,11 +286,11 @@ impl<'a> DesignRecords<'a> {
         &'b self,
         member: MemberKey<'b>,
     ) -> impl Iterator<Item = &'a str> + 'b {
-        std::iter::successors(self.parents.get(&member).copied(), |container| {
-            self.parents.get(&MemberKey::Container(container)).copied()
-        })
-        .zip(0..=self.containers.len())
-        .map(|(container, _)| container)
+        climb(
+            self.parents.get(&member).copied(),
+            self.containers.len(),
+            |container| self.parents.get(&MemberKey::Container(container)).copied(),
+        )
     }
 
     pub fn occurrence_owner(&self, occurrence: &str) -> Option<&'a str> {
@@ -351,8 +352,10 @@ impl<'a> DesignRecords<'a> {
                 if scopes.contains_key(start) {
                     continue;
                 }
-                let mut container = start;
-                for step in 0..=max_steps {
+                let above = climb(Some(start), max_steps, |container| {
+                    self.parents.get(&MemberKey::Container(container)).copied()
+                });
+                for (step, container) in above.enumerate() {
                     if let Some(&scope) = self.roots.get(container) {
                         scopes.insert(start, (scope, step));
                         break;
@@ -363,10 +366,6 @@ impl<'a> DesignRecords<'a> {
                         }
                         break;
                     }
-                    let Some(&parent) = self.parents.get(&MemberKey::Container(container)) else {
-                        break;
-                    };
-                    container = parent;
                 }
             }
             scopes

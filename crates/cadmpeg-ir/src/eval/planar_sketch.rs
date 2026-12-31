@@ -169,11 +169,10 @@ impl PlanarCurve {
     /// [`Self::ends`] gives them and its center.
     #[must_use]
     pub fn role_point(&self, role: &DefiningRole) -> Option<FinitePoint2> {
-        match role {
-            DefiningRole::Start => self.end(0),
-            DefiningRole::End => self.end(1),
-            DefiningRole::Center => self.center(),
-            _ => None,
+        match CurvePoint::of_role(role)? {
+            CurvePoint::Start => self.end(0),
+            CurvePoint::End => self.end(1),
+            CurvePoint::Center => self.center(),
         }
     }
 

@@ -17,7 +17,8 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::design::stated_relation::{
-    CurvePoint, EntityClass, Place, SketchPlaces, StatedRelation, Statement, StoredOperand,
+    whole_pair, CurvePoint, EntityClass, Place, SketchPlaces, StatedRelation, Statement,
+    StoredOperand,
 };
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::geometry::analytic::CircleCurve;
@@ -191,12 +192,7 @@ pub(super) fn restate(
         let (name, stated, stored, native_options) = match kind {
             Kind::PointLineDistance { point, line, .. } => (
                 "point_line_distance",
-                StatedRelation::Distance {
-                    between: [(point, None), (line, None)],
-                    along: DistanceAxis::Aligned,
-                    doubled: false,
-                    signed: false,
-                },
+                StatedRelation::unsigned_distance(whole_pair(point, line), DistanceAxis::Aligned),
                 Vec::new(),
                 NativeOptions::new(),
             ),
@@ -205,12 +201,7 @@ pub(super) fn restate(
                 ..
             } => (
                 "point_point_distance",
-                StatedRelation::Distance {
-                    between: [(first, None), (second, None)],
-                    along: DistanceAxis::Aligned,
-                    doubled: false,
-                    signed: false,
-                },
+                StatedRelation::unsigned_distance(whole_pair(first, second), DistanceAxis::Aligned),
                 Vec::new(),
                 NativeOptions::new(),
             ),
@@ -219,7 +210,7 @@ pub(super) fn restate(
                 ..
             } => (
                 "line_line_angle",
-                StatedRelation::Angle([(first, None), (second, None)]),
+                StatedRelation::Angle(whole_pair(first, second)),
                 Vec::new(),
                 NativeOptions::new(),
             ),

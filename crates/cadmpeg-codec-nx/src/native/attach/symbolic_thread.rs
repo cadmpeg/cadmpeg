@@ -57,7 +57,8 @@ struct Nominal {
 
 fn nominal(designation: &str) -> Option<Nominal> {
     let text = designation.replace('_', " ");
-    let (diameter, pitch) = match ThreadDesignation::read(&text)? {
+    let designation = ThreadDesignation::read(&text)?;
+    let (size, step) = match designation {
         ThreadDesignation::Metric { diameter, pitch } => {
             (positive_decimal(diameter)?, positive_decimal(pitch)?)
         }
@@ -68,13 +69,12 @@ fn nominal(designation: &str) -> Option<Nominal> {
                 .then(|| count.parse::<u32>().ok())
                 .flatten()?;
             let inches = unified_size(size, f64::from(threads), positive_decimal)?;
-            let mm_per_in = cadmpeg_ir::design::units::UnitSymbol::In.canonical().0;
-            (inches * mm_per_in, mm_per_in / f64::from(threads))
+            (inches, f64::from(threads))
         }
     };
     Some(Nominal {
-        diameter: PositiveLength::new(diameter)?,
-        pitch: PositiveLength::new(pitch)?,
+        diameter: PositiveLength::new(designation.diameter_millimetres(size))?,
+        pitch: PositiveLength::new(designation.pitch_millimetres(step))?,
     })
 }
 

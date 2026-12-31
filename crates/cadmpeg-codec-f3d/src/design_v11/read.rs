@@ -34,7 +34,7 @@ use cadmpeg_ir::geometry::{InlineCurve, InlineSurface, ProceduralSurface};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId, SubdId};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::queries::timeline::innermost_common;
+use cadmpeg_ir::queries::timeline::{climb, innermost_common};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::UnitVector3;
@@ -326,11 +326,9 @@ impl FeatureOrder {
 
     /// The containers around the member at `place`, from the inside out.
     fn chain(&self, place: (usize, usize)) -> Vec<(usize, usize)> {
-        std::iter::successors(Some(place), |(container, _)| {
+        climb(Some(place), self.kinds.len(), |(container, _)| {
             self.containers.get(container).copied()
         })
-        .zip(0..=self.kinds.len())
-        .map(|(place, _)| place)
         .collect()
     }
 

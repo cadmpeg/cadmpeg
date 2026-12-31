@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::design::dimensions::{counted_role_relation, counted_role_relation_at_tolerance};
-use crate::design::sketches::{
-    SketchAxis, SketchConstraintDefinition, SketchEntity, SketchGeometry,
-};
+use crate::design::sketches::{SketchConstraintDefinition, SketchEntity, SketchGeometry};
 use cadmpeg_f3d_native::records::sketch_relations::SketchConstraintKind;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
+use cadmpeg_ir::design::stated_relation::{FixedCoordinate, SameCoordinate};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
 
@@ -43,17 +42,23 @@ fn horizontal_and_vertical_owner_roles_match_two_aligned_points() {
     assert_eq!(
         counted_role_relation(&[&a, &b], 0x40),
         Some(SketchConstraintDefinition::SameCoordinate {
-            first: SketchLocus::Entity(a.id().clone()),
-            second: SketchLocus::Entity(b.id().clone()),
-            axis: SketchAxis::Horizontal,
+            relation: SameCoordinate::try_new(
+                SketchLocus::Entity(a.id().clone()),
+                SketchLocus::Entity(b.id().clone()),
+                FixedCoordinate::V
+            )
+            .unwrap(),
         })
     );
     assert_eq!(
         counted_role_relation(&[&a, &c], 0x80),
         Some(SketchConstraintDefinition::SameCoordinate {
-            first: SketchLocus::Entity(a.id().clone()),
-            second: SketchLocus::Entity(c.id().clone()),
-            axis: SketchAxis::Vertical,
+            relation: SameCoordinate::try_new(
+                SketchLocus::Entity(a.id().clone()),
+                SketchLocus::Entity(c.id().clone()),
+                FixedCoordinate::U
+            )
+            .unwrap(),
         })
     );
 

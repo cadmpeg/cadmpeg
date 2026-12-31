@@ -294,11 +294,7 @@ impl Reader<'_> {
                     value = self.named_size(&row.name, &LENGTH, twice);
                     doubled = value.is_some();
                 }
-                let (a, b) = if apart.is_some_and(|apart| apart < 0.0) {
-                    (b, a)
-                } else {
-                    (a, b)
-                };
+                let [a, b] = ascending([a, b], [0.0, apart.unwrap_or_default()]);
                 Some(SketchRelation::Distance {
                     a,
                     b,

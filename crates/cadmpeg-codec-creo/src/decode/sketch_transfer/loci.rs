@@ -22,19 +22,11 @@ use crate::decode::sketch_transfer::profiles::{
 use crate::feature::definitions::FeatureRelationTable;
 use crate::feature::segment_rows::SegmentRow;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
-use cadmpeg_ir::design::stated_relation::SketchLocus;
+use cadmpeg_ir::design::stated_relation::{CurvePoint, SketchLocus};
 use cadmpeg_ir::scalar::FiniteVector;
 use std::collections::BTreeMap;
 
 const EPS_LOCUS_COORDINATE: f64 = 1.0e-9;
-
-#[derive(Clone, Copy)]
-enum PointLocusKind {
-    Entity,
-    Start,
-    End,
-    Center,
-}
 
 /// The place of the section point `point_id`: the first row that has it as its
 /// point, an end, or its center. All rows that share a point identifier have
@@ -53,7 +45,7 @@ pub(super) fn section_point_locus(
         .filter_map(|segment| {
             let kind = match segment.kind {
                 crate::feature::definitions::FeatureSegmentKind::Point(id) if id == point_id => {
-                    PointLocusKind::Entity
+                    None
                 }
                 crate::feature::definitions::FeatureSegmentKind::Arc(_)
                     if segment.arc_orientation != Some(0) =>
@@ -64,13 +56,13 @@ pub(super) fn section_point_locus(
                 | crate::feature::definitions::FeatureSegmentKind::Arc([start, _])
                     if start == point_id =>
                 {
-                    PointLocusKind::Start
+                    Some(CurvePoint::Start)
                 }
                 crate::feature::definitions::FeatureSegmentKind::Line([_, end])
                 | crate::feature::definitions::FeatureSegmentKind::Arc([_, end])
                     if end == point_id =>
                 {
-                    PointLocusKind::End
+                    Some(CurvePoint::End)
                 }
                 _ => return None,
             };
@@ -88,7 +80,7 @@ pub(super) fn section_point_locus(
                         )
                         && segment.center_id == Some(point_id)
                 })
-                .map(|segment| (segment.external_id, PointLocusKind::Center)),
+                .map(|segment| (segment.external_id, Some(CurvePoint::Center))),
         )
         .chain(
             segments
@@ -97,7 +89,7 @@ pub(super) fn section_point_locus(
                 .filter(|segment| {
                     unique_entities(segment.external_id) && segment.center_id == point_id
                 })
-                .map(|segment| (segment.external_id, PointLocusKind::Center)),
+                .map(|segment| (segment.external_id, Some(CurvePoint::Center))),
         )
         .chain(
             segments
@@ -106,7 +98,7 @@ pub(super) fn section_point_locus(
                 .filter(|segment| {
                     segment.point_id == point_id && unique_entities(segment.external_id)
                 })
-                .map(|segment| (segment.external_id, PointLocusKind::Entity)),
+                .map(|segment| (segment.external_id, None)),
         )
         .chain(
             segments
@@ -115,8 +107,8 @@ pub(super) fn section_point_locus(
                 .filter(|segment| unique_entities(segment.external_id))
                 .flat_map(|segment| {
                     [
-                        (0 == point_id).then_some((segment.external_id, PointLocusKind::Start)),
-                        (1 == point_id).then_some((segment.external_id, PointLocusKind::End)),
+                        (0 == point_id).then_some((segment.external_id, Some(CurvePoint::Start))),
+                        (1 == point_id).then_some((segment.external_id, Some(CurvePoint::End))),
                     ]
                     .into_iter()
                     .flatten()
@@ -130,9 +122,9 @@ pub(super) fn section_point_locus(
                 .flat_map(|segment| {
                     [
                         (segment.point_ids[0] == Some(point_id))
-                            .then_some((segment.external_id, PointLocusKind::Start)),
+                            .then_some((segment.external_id, Some(CurvePoint::Start))),
                         (segment.point_ids[1] == Some(point_id))
-                            .then_some((segment.external_id, PointLocusKind::End)),
+                            .then_some((segment.external_id, Some(CurvePoint::End))),
                     ]
                     .into_iter()
                     .flatten()
@@ -146,9 +138,9 @@ pub(super) fn section_point_locus(
                 .flat_map(|segment| {
                     [
                         (segment.point_ids[0] == point_id)
-                            .then_some((segment.external_id, PointLocusKind::Start)),
+                            .then_some((segment.external_id, Some(CurvePoint::Start))),
                         (segment.point_ids[1] == point_id)
-                            .then_some((segment.external_id, PointLocusKind::End)),
+                            .then_some((segment.external_id, Some(CurvePoint::End))),
                     ]
                     .into_iter()
                     .flatten()
@@ -157,10 +149,8 @@ pub(super) fn section_point_locus(
     let (external_id, kind) = candidates.next()?;
     let entity = super::super::sketch_ids::sketch_entity_id(sketch, external_id)?;
     Some(match kind {
-        PointLocusKind::Entity => SketchLocus::Entity(entity),
-        PointLocusKind::Start => SketchLocus::Start(entity),
-        PointLocusKind::End => SketchLocus::End(entity),
-        PointLocusKind::Center => SketchLocus::Center(entity),
+        None => SketchLocus::Entity(entity),
+        Some(point) => SketchLocus::point(entity, point),
     })
 }
 
@@ -1076,7 +1066,7 @@ mod tests {
     use crate::test_support::blank_definition;
     use cadmpeg_ir::design::ids::SketchEntityId;
     use cadmpeg_ir::design::ids::SketchId;
-    use cadmpeg_ir::design::stated_relation::SketchLocus;
+    use cadmpeg_ir::design::stated_relation::{CurvePoint, SketchLocus};
     use std::collections::BTreeMap;
 
     #[test]

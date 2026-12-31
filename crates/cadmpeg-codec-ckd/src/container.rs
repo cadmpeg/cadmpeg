@@ -1001,3 +1001,37 @@ fn sanitize_ascii(bytes: &[u8]) -> String {
     }
     out.trim().to_owned()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::infer_units_from_acis;
+    use crate::acis::{AcisSegment, AcisSegmentKind};
+    use crate::metadata::CkdMetadata;
+
+    fn unit(units_per_mm: &str) -> Option<String> {
+        let segment = AcisSegment {
+            stream: "synthetic".to_owned(),
+            kind: AcisSegmentKind::AcisText,
+            offset: 0,
+            size: 0,
+            save_format_version: None,
+            units_per_mm: Some(units_per_mm.to_owned()),
+            terminated: true,
+        };
+        let mut meta = CkdMetadata::default();
+        infer_units_from_acis(&[segment], &mut meta);
+        meta.units
+    }
+
+    /// The two limits of the inch: one part in ten thousand of 25.4 on each
+    /// side.
+    #[test]
+    fn a_header_scale_names_its_unit_within_a_share_of_the_factor() {
+        for scale in ["25.39747", "25.4", "25.40253"] {
+            assert_eq!(unit(scale).as_deref(), Some("in"), "{scale}");
+        }
+        for scale in ["25.39745", "25.40255"] {
+            assert_eq!(unit(scale), None, "{scale}");
+        }
+    }
+}

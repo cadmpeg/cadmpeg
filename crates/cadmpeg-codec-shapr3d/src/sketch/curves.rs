@@ -2,6 +2,7 @@
 //! Curve decoding for JSON `SketchCurves.Data` and legacy typed curve tables.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::design::stated_relation::EntityClass;
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
@@ -45,6 +46,17 @@ pub(super) enum CurveKind {
     Nurbs,
     Interpolated,
     Ellipse { radii_swapped: bool },
+}
+
+impl CurveKind {
+    pub(super) const fn class(self) -> EntityClass {
+        match self {
+            Self::Line => EntityClass::Line,
+            Self::Arc | Self::Circle => EntityClass::Circle,
+            Self::Ellipse { .. } => EntityClass::Ellipse,
+            Self::Nurbs | Self::Interpolated => EntityClass::Curve,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]

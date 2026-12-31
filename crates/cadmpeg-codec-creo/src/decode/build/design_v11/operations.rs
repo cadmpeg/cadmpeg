@@ -81,13 +81,15 @@ impl Projected {
 }
 
 fn native(kind: &str, native_options: NativeOptions) -> Result<Projected, CodecError> {
-    Ok(Projected::whole(FeatureOperation::Native {
-        kind: options::key(kind)?,
-        marker: None,
-        geometry: None,
-        native_options,
-        source_settings: NativeOptions::new(),
-    }))
+    let mut operation = FeatureOperation::try_native(
+        &cadmpeg_ir::codec_id!("creo"),
+        kind,
+        "Creo v11 name is blank",
+    )?;
+    if let Some(options) = operation.native_options_mut() {
+        *options = native_options;
+    }
+    Ok(Projected::whole(operation))
 }
 
 fn unresolved(family: OperationFamily, native_options: NativeOptions) -> Projected {

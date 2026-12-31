@@ -998,6 +998,12 @@ pub struct StoredOperand<'a> {
 }
 
 impl StoredOperand<'_> {
+    /// The name of the property `name` of the operand at `position`.
+    #[must_use]
+    pub fn property(position: usize, name: &str) -> String {
+        format!("operand.{position}.{name}")
+    }
+
     /// The operands of a native relation, in the order of its record: what
     /// `entity` finds for an operand, else a pick at `at` that carries what the
     /// record stores of it.
@@ -1066,7 +1072,7 @@ impl StoredOperand<'_> {
                     ("index", operand.index.map(integer)),
                 ]
                 .into_iter()
-                .filter_map(|(name, value)| named(&format!("operand.{position}.{name}"), value))
+                .filter_map(|(name, value)| named(&Self::property(position, name), value))
                 .collect::<Vec<_>>()
             });
         texts.chain(words).chain(operands).collect()

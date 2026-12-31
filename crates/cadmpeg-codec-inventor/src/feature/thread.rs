@@ -239,12 +239,13 @@ fn decimal(text: &str) -> Option<f64> {
 }
 
 fn designation_pitch(designation: &str, count: f64) -> Option<(f64, bool)> {
-    let (stated, pitch) = match ThreadDesignation::read(designation)? {
-        ThreadDesignation::Metric { pitch, .. } => (pitch, count),
-        ThreadDesignation::Unified { count: stated, .. } => (stated, MILLIMETRES_PER_INCH / count),
+    let designation = ThreadDesignation::read(designation)?;
+    let stated = match designation {
+        ThreadDesignation::Metric { pitch, .. } => pitch,
+        ThreadDesignation::Unified { count, .. } => count,
     };
     let stated = parse_decimal(stated)?;
-    (stated.value == count).then_some((pitch, stated.ambiguous_comma))
+    (stated.value == count).then(|| (designation.pitch_millimetres(count), stated.ambiguous_comma))
 }
 
 fn definition<'a>(
@@ -303,28 +304,23 @@ impl DefinitionPayload {
             && matches!(form, 0x00ca | 0x10ca | 0x10ce | 0x10ea | 0x10ee))
             || (self.standard == "ISO Metric profile" && matches!(form, 0x00ca | 0x10ee));
         let unified = self.standard == "ANSI Unified Screw Threads" && form == 0x18f2;
-        let (stated_nominal, stated_pitch, scale) =
-            match ThreadDesignation::read(&self.designation)? {
-                ThreadDesignation::Metric { diameter, pitch } if metric => {
-                    (read(diameter)?, read(pitch)?, None)
-                }
-                ThreadDesignation::Unified { size, count } if unified => {
-                    let count = read(count)?;
-                    let size = unified_size(size, count, &mut read)?;
-                    (size, count, Some(MILLIMETRES_PER_INCH))
-                }
-                _ => return None,
-            };
+        let designation = ThreadDesignation::read(&self.designation)?;
+        let (stated_nominal, stated_pitch) = match designation {
+            ThreadDesignation::Metric { diameter, pitch } if metric => {
+                (read(diameter)?, read(pitch)?)
+            }
+            ThreadDesignation::Unified { size, count } if unified => {
+                let count = read(count)?;
+                (unified_size(size, count, &mut read)?, count)
+            }
+            _ => return None,
+        };
         if stated_nominal != nominal || stated_pitch != pitch {
             return None;
         }
-        let (diameter, pitch) = match scale {
-            Some(inch) => (nominal * inch, inch / pitch),
-            None => (nominal, pitch),
-        };
         Some(Sizing {
-            diameter: PositiveLength::new(diameter)?,
-            pitch: PositiveLength::new(pitch)?,
+            diameter: PositiveLength::new(designation.diameter_millimetres(nominal))?,
+            pitch: PositiveLength::new(designation.pitch_millimetres(pitch))?,
             decimal_comma_assumed: ambiguous,
         })
     }

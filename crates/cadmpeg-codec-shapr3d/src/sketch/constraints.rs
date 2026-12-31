@@ -147,7 +147,7 @@ fn build_line_pair(
     label: &str,
     relation: impl FnOnce(Operand<Planar>, Operand<Planar>) -> SketchRelation<Planar>,
 ) -> Result<ConstraintOutcome, String> {
-    if a.kind != CurveKind::Line || b.kind != CurveKind::Line {
+    if !a.kind.class().suits_line() || !b.kind.class().suits_line() {
         return Err(format!("{label} constraint targets non-line curve"));
     }
     Ok(neutral(refs, raw_id, relation(a.operand(), b.operand())))
@@ -159,7 +159,7 @@ pub(super) fn build_radial(
     curve: &CurveEntry,
     value: Dimension<Length>,
 ) -> Result<ConstraintOutcome, String> {
-    if !matches!(curve.kind, CurveKind::Circle | CurveKind::Arc) {
+    if !curve.kind.class().suits_circle() {
         return Err("radius constraint targets non-radial curve".to_owned());
     }
     Ok(neutral(
@@ -238,7 +238,7 @@ pub(super) fn build_horizontal_vertical(
     axis: i64,
     native_label: &str,
 ) -> Result<ConstraintOutcome, String> {
-    if line.kind != CurveKind::Line {
+    if !line.kind.class().suits_line() {
         return Err("horizontal/vertical constraint targets non-line curve".to_owned());
     }
     let relation = match axis {
@@ -318,7 +318,7 @@ pub(super) fn build_angle_lines(
     value: Dimension<Angle>,
     native_label: &str,
 ) -> ConstraintOutcome {
-    if a.kind != CurveKind::Line || b.kind != CurveKind::Line {
+    if !a.kind.class().suits_line() || !b.kind.class().suits_line() {
         return build_native_simple(
             refs,
             raw_id,
@@ -580,7 +580,7 @@ pub(super) fn decode_constraint_row(
                 .ok_or_else(|| "type 4 point-line distance missing point".to_owned())?;
             let line = curve_operand(refs, obj, "line")
                 .ok_or_else(|| "type 4 point-line distance missing line".to_owned())?;
-            if line.kind != CurveKind::Line {
+            if !line.kind.class().suits_line() {
                 return Err("type 4 point-line distance targets non-line curve".to_owned());
             }
             let value = obj
@@ -675,7 +675,7 @@ pub(super) fn decode_constraint_row(
                 .ok_or_else(|| "type 16 line-line distance missing line1".to_owned())?;
             let b = curve_operand(refs, obj, "line2")
                 .ok_or_else(|| "type 16 line-line distance missing line2".to_owned())?;
-            if a.kind != CurveKind::Line || b.kind != CurveKind::Line {
+            if !a.kind.class().suits_line() || !b.kind.class().suits_line() {
                 return Err("type 16 line-line distance targets non-line curve".to_owned());
             }
             let value = obj

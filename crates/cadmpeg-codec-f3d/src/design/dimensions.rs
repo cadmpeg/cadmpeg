@@ -45,7 +45,7 @@ use cadmpeg_ir::design::ids::{
 };
 use cadmpeg_ir::design::ops::sketch::{PlanarCurve, RadialMeasure};
 use cadmpeg_ir::design::sketch_measure::{Shape, Straight};
-use cadmpeg_ir::design::stated_relation::SketchLocus;
+use cadmpeg_ir::design::stated_relation::{SameCoordinate, SketchLocus};
 use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::scalar::scalar_close;
 use cadmpeg_ir::scalar::FinitePoint3;
@@ -5929,12 +5929,13 @@ pub(super) fn exact_atomic_constraint(
                             )
                         ) =>
                 {
-                    Definition::SameCoordinate {
-                        first: SketchLocus::Entity(first.id().clone()),
-                        second: SketchLocus::Entity(second.id().clone()),
-                        axis,
-                    }
-                    .consistent()
+                    SameCoordinate::try_new(
+                        SketchLocus::Entity(first.id().clone()),
+                        SketchLocus::Entity(second.id().clone()),
+                        axis.fixed_coordinate(),
+                    )
+                    .ok()
+                    .map(|relation| Definition::SameCoordinate { relation })
                 }
                 _ => None,
             }
@@ -6697,12 +6698,13 @@ fn counted_role_relation_at_tolerance(
                 }
                 _ => return None,
             };
-            Definition::SameCoordinate {
-                first: SketchLocus::Entity(first.id().clone()),
-                second: SketchLocus::Entity(second.id().clone()),
-                axis,
-            }
-            .consistent()
+            SameCoordinate::try_new(
+                SketchLocus::Entity(first.id().clone()),
+                SketchLocus::Entity(second.id().clone()),
+                axis.fixed_coordinate(),
+            )
+            .ok()
+            .map(|relation| Definition::SameCoordinate { relation })
         }
         (SketchConstraintKind::Coincident, [first, second])
             if first.id() != second.id()

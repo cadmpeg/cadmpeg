@@ -12,6 +12,7 @@ use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, EntityForm, Planar, PlanarCurve, SketchEntity,
 };
+use cadmpeg_ir::design::stated_relation::CurvePoint;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
@@ -341,16 +342,9 @@ impl SolvedEntity {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::reader) struct Locus {
-    pub(in crate::reader) kind: LocusKind,
+    /// The point of the entity, or `None` for the entity itself.
+    pub(in crate::reader) kind: Option<CurvePoint>,
     pub(in crate::reader) entity: SketchEntityId,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::reader) enum LocusKind {
-    Entity,
-    Start,
-    End,
-    Center,
 }
 
 #[derive(Debug, Clone, PartialEq)]

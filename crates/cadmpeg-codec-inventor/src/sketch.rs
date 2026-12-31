@@ -3038,14 +3038,8 @@ fn stated_relation<'a>(
             DistanceAxis::Aligned,
             measures_axis_line(members, axis_lines),
         ),
-        (Kind::Radius { .. }, &[(of, _)]) => Stated::Radial {
-            of: vec![of],
-            measure: RadialMeasure::Radius,
-        },
-        (Kind::Diameter { .. }, &[(of, _)]) => Stated::Radial {
-            of: vec![of],
-            measure: RadialMeasure::Diameter,
-        },
+        (Kind::Radius { .. }, &[(of, _)]) => Stated::radial([of], RadialMeasure::Radius),
+        (Kind::Diameter { .. }, &[(of, _)]) => Stated::radial([of], RadialMeasure::Diameter),
         (Kind::EqualRadius { .. }, &[a, b]) if all(EntityClass::Circle) => Stated::Equal([a, b]),
         (Kind::CircleCenter { .. }, &[a, b])
             if all(EntityClass::Circle) && centers_coincide(members[0], members[1]) =>

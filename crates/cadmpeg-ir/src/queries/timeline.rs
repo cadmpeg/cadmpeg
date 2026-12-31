@@ -168,6 +168,19 @@ impl<'a> Timelines<'a> {
     }
 }
 
+/// The places from `first` up through `above`. The containers of a cycle do
+/// not end, so the climb ends after one place more than the `containers` of the
+/// design.
+pub fn climb<T>(
+    first: Option<T>,
+    containers: usize,
+    above: impl FnMut(&T) -> Option<T>,
+) -> impl Iterator<Item = T> {
+    std::iter::successors(first, above)
+        .zip(0..=containers)
+        .map(|(place, _)| place)
+}
+
 /// The innermost container that two chains share. A chain lists the containers
 /// around a member from the one that holds it to the root, each with the index
 /// of its member that is or holds it. The result is the depth of the container

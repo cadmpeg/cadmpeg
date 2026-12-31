@@ -19,7 +19,8 @@ use cadmpeg_ir::design::selection::{
     Anchor, OrderedSelection, PickTarget, Picked, PrincipalEntity,
 };
 use cadmpeg_ir::design::stated_relation::{
-    CurvePoint, EntityClass, Place, SketchPlaces, StatedRelation, Statement, StoredOperand,
+    whole_pair, CurvePoint, EntityClass, Place, SketchPlaces, StatedRelation, Statement,
+    StoredOperand,
 };
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve};
@@ -412,51 +413,37 @@ impl SketchPlaces<Spatial> for Places<'_> {
 
 fn stated(kind: &Kind) -> (&str, StatedRelation<'_, Spatial>) {
     use StatedRelation as Stated;
-    let distance = |first, second| Stated::Distance {
-        between: [(first, None), (second, None)],
-        along: DistanceAxis::Aligned,
-        doubled: false,
-        signed: false,
-    };
+    let distance =
+        |first, second| Stated::unsigned_distance(whole_pair(first, second), DistanceAxis::Aligned);
     let other = |entities: Vec<_>| {
         Stated::Other(entities.into_iter().map(|entity| (entity, None)).collect())
     };
     match kind {
         Kind::Native { native_kind, .. } => (native_kind.as_str(), other(Vec::new())),
-        Kind::Fixed { entity } => ("fixed", Stated::Fixed((entity, None))),
-        Kind::Coincident { first, second } => (
-            "coincident",
-            Stated::Coincident(vec![(first, None), (second, None)]),
-        ),
+        Kind::Fixed { entity } => Stated::Fixed((entity, None)).named(),
+        Kind::Coincident { first, second } => {
+            Stated::Coincident(whole_pair(first, second).to_vec()).named()
+        }
         Kind::PointOnSurface { point, surface } => (
             "point_on_surface",
-            Stated::Coincident(vec![(point, None), (surface, None)]),
+            Stated::Coincident(whole_pair(point, surface).to_vec()),
         ),
-        Kind::Concentric { first, second } => (
-            "concentric",
-            Stated::Concentric([(first, None), (second, None)]),
-        ),
+        Kind::Concentric { first, second } => Stated::Concentric(whole_pair(first, second)).named(),
         Kind::Symmetric {
             first,
             second,
             axis,
-        } => (
-            "symmetric",
-            Stated::Symmetric {
-                members: [(first, None), (second, None)],
-                about: (axis, None),
-            },
-        ),
-        Kind::Midpoint { point, entity } => (
-            "midpoint",
-            Stated::Midpoint {
-                point: (point, None),
-                of: entity,
-            },
-        ),
-        Kind::Tangent { first, second } => {
-            ("tangent", Stated::Tangent([(first, None), (second, None)]))
+        } => Stated::Symmetric {
+            members: whole_pair(first, second),
+            about: (axis, None),
         }
+        .named(),
+        Kind::Midpoint { point, entity } => Stated::Midpoint {
+            point: (point, None),
+            of: entity,
+        }
+        .named(),
+        Kind::Tangent { first, second } => Stated::Tangent(whole_pair(first, second)).named(),
         Kind::PointDistance { first, second, .. } => ("point_distance", distance(first, second)),
         Kind::PointLineDistance { point, line, .. } => {
             ("point_line_distance", distance(point, line))
@@ -470,13 +457,7 @@ fn stated(kind: &Kind) -> (&str, StatedRelation<'_, Spatial>) {
         }
         Kind::Radial {
             entity, measure, ..
-        } => (
-            "radial",
-            Stated::Radial {
-                of: vec![entity],
-                measure: *measure,
-            },
-        ),
+        } => ("radial", Stated::radial([entity], *measure)),
         Kind::RepeatedParallelLineDistance { pairs, .. } => (
             "repeated_parallel_line_distance",
             other(

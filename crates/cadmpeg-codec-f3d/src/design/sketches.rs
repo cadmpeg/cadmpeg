@@ -13,7 +13,9 @@ use cadmpeg_ir::design::ids::{
 use cadmpeg_ir::design::ops::sketch::{PlanarCurve, RadialMeasure};
 use cadmpeg_ir::design::regions::ArrangedEntity;
 use cadmpeg_ir::design::sketch_measure::{Shape, Straight};
-use cadmpeg_ir::design::stated_relation::{SketchLocus, StoredOperand};
+use cadmpeg_ir::design::stated_relation::{
+    FixedCoordinate, SameCoordinate, SketchLocus, StoredOperand,
+};
 use cadmpeg_ir::geometry::analytic::OrderedMajorRadius;
 use cadmpeg_ir::geometry::nurbs::{BsplineSurface, NurbsCurve};
 use cadmpeg_ir::math::portable::Portable;
@@ -291,6 +293,17 @@ pub(crate) enum SketchAxis {
     Vertical,
 }
 
+impl SketchAxis {
+    /// The coordinate that two loci share where the line through them has this
+    /// direction.
+    pub(crate) const fn fixed_coordinate(self) -> FixedCoordinate {
+        match self {
+            Self::Horizontal => FixedCoordinate::V,
+            Self::Vertical => FixedCoordinate::U,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SketchDistanceMeasurement {
     Distance {
@@ -517,9 +530,7 @@ pub(crate) enum SketchConstraintDefinition {
         entity: SketchEntityId,
     },
     SameCoordinate {
-        first: SketchLocus,
-        second: SketchLocus,
-        axis: SketchAxis,
+        relation: SameCoordinate,
     },
     Parallel {
         first: SketchEntityId,
@@ -686,7 +697,6 @@ impl SketchConstraintDefinition {
             Self::CoincidentLoci { loci } => loci.len() >= 2,
             Self::Distance { entities, .. } => !entities.is_empty(),
             Self::Polygon { entities } => distinct(entities, 3),
-            Self::SameCoordinate { first, second, .. } => first != second,
             Self::RectangularPattern { pattern } => pattern.consistent(),
             Self::CircularPattern { pattern } => pattern.consistent(),
             Self::TextFrame { text, frame } => !frame.is_empty() && !frame.contains(text),
@@ -740,6 +750,7 @@ impl SketchConstraintDefinition {
             | Self::Angle { first, second, .. } => first != second,
             Self::Horizontal { .. }
             | Self::Vertical { .. }
+            | Self::SameCoordinate { .. }
             | Self::Fixed { .. }
             | Self::DistanceLoci { .. }
             | Self::HorizontalDistance { .. }

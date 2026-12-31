@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The standard designations that hole and thread records write.
 
+use super::units::UnitSymbol;
+
 /// A thread designation, by the parts of its text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThreadDesignation<'a> {
@@ -35,6 +37,26 @@ impl<'a> ThreadDesignation<'a> {
         let (size, thread) = text.split_once('-')?;
         let (count, series) = thread.split_once(' ')?;
         matches!(series, "UNC" | "UNF").then_some(Self::Unified { size, count })
+    }
+
+    /// The diameter in millimetres, from `size`: the number that the diameter
+    /// or size text states.
+    #[must_use]
+    pub fn diameter_millimetres(&self, size: f64) -> f64 {
+        match self {
+            Self::Metric { .. } => size,
+            Self::Unified { .. } => size * UnitSymbol::In.canonical().0,
+        }
+    }
+
+    /// The pitch in millimetres, from `step`: the number that the pitch or
+    /// thread count text states.
+    #[must_use]
+    pub fn pitch_millimetres(&self, step: f64) -> f64 {
+        match self {
+            Self::Metric { .. } => step,
+            Self::Unified { .. } => UnitSymbol::In.canonical().0 / step,
+        }
     }
 }
 

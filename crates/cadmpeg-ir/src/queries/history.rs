@@ -8,6 +8,7 @@
 //! a parameter on what its expression references, including the states its
 //! measures read.
 
+use super::timeline::climb;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -183,15 +184,11 @@ impl History {
             }
         }
         for member in places.keys() {
-            let mut path = Vec::new();
-            let mut next = places.get(member);
-            while let Some(step) = next {
-                if path.len() > design.containers.len() {
-                    break;
-                }
-                path.push(step.clone());
-                next = nested.get(step.container.as_str());
-            }
+            let mut path: Vec<Step> = climb(places.get(member), design.containers.len(), |step| {
+                nested.get(step.container.as_str())
+            })
+            .cloned()
+            .collect();
             path.reverse();
             history.paths.insert(member.clone(), path);
         }

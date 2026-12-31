@@ -12,8 +12,7 @@ use cadmpeg_ir::design::ids::{
 };
 use cadmpeg_ir::design::ops::sketch::{DistanceAxis, Planar, RadialMeasure};
 use cadmpeg_ir::design::stated_relation::{
-    whole_pair, whole_places, FixedCoordinate, SameCoordinate, SketchLocus, StatedRelation,
-    StoredOperand,
+    whole_pair, whole_places, SameCoordinate, SketchLocus, StatedRelation, StoredOperand,
 };
 use cadmpeg_ir::scalar::PositiveAngle;
 
@@ -180,13 +179,7 @@ impl SketchConstraintDefinitionInput {
                 "coincident_loci",
                 Stated::Coincident(loci.iter().map(SketchLocus::place).collect()),
             ),
-            Self::SameCoordinate { relation } => {
-                let name = match relation.fixed() {
-                    FixedCoordinate::U => "vertical",
-                    FixedCoordinate::V => "horizontal",
-                };
-                (name, relation.stated())
-            }
+            Self::SameCoordinate { relation } => relation.stated().named(),
             Self::PointOnObject { point, entity } => (
                 "point_on_object",
                 Stated::Coincident(vec![point.place(), (entity, None)]),
@@ -394,7 +387,7 @@ pub(crate) fn native_operand(
 
 /// The name of the property that holds the class tag of the operand at `position`.
 pub(crate) fn class_tag_property(position: usize) -> String {
-    format!("operand.{position}.class-tag")
+    StoredOperand::property(position, "class-tag")
 }
 
 /// An operand of a relation-table row: a place of the sketch, or what the record of an entity
