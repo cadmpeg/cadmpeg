@@ -6,6 +6,7 @@
 
 use crate::loss::Diagnostics;
 use cadmpeg_ir::disjoint_set;
+use cadmpeg_ir::topology::edge_balance::SenseUses;
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::ops::Range;
@@ -736,7 +737,7 @@ fn body_kind(
             counts[edge] = next;
         }
     }
-    let closed = !raw.faces.is_empty() && counts.into_iter().all(|n| n == 2);
+    let closed = !raw.faces.is_empty() && counts.into_iter().all(SenseUses::twice);
     let kind = serialized_body_kind(raw.is_solid, writer_version, closed);
     let loss = if body_kind_rests_on_missing_stamp(raw.is_solid, writer_version, closed) {
         let code = crate::loss::RhinoLossCode::TopologyBodyKindGaugeSubstituted;
