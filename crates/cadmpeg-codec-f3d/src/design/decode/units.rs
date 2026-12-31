@@ -699,6 +699,21 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_collection_that_states_no_known_unit_is_reported() {
+        let bytes = stream([
+            "centimeter",
+            "millimeter",
+            "meter",
+            "inch",
+            "foot",
+            "furlong",
+        ]);
+        let (unit, losses) = stated(&bytes);
+        assert_eq!(unit, None);
+        assert_eq!(losses.len(), 1, "{losses:?}");
+    }
+
+    #[test]
     fn every_preset_system_names_its_fixed_unit() {
         for (key, unit) in [
             ("CmMKS", "centimeter"),

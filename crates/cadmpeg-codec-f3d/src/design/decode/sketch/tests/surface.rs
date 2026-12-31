@@ -66,13 +66,27 @@ fn sketch_surface_parser_refuses_scaled_coordinate_overflow() {
 
 #[test]
 fn unreadable_surface_keeps_its_sibling_surface() {
+    assert_sibling_kept(|payload| {
+        payload[131..139].copy_from_slice(&f64::MAX.to_le_bytes());
+    });
+}
+
+#[test]
+fn a_surface_whose_grid_does_not_hold_its_points_is_reported() {
+    assert_sibling_kept(|payload| {
+        payload[307..311].copy_from_slice(&3u32.to_le_bytes());
+    });
+}
+
+/// Decode a surface that `damage` leaves unreadable beside a whole one.
+fn assert_sibling_kept(damage: fn(&mut [u8])) {
     use std::io::{Cursor, Write};
 
     let mut unreadable = canonical_surface_payload();
     unreadable[..4].copy_from_slice(&3u32.to_le_bytes());
     unreadable[4..7].copy_from_slice(b"256");
     unreadable[7..11].copy_from_slice(&41u32.to_le_bytes());
-    unreadable[131..139].copy_from_slice(&f64::MAX.to_le_bytes());
+    damage(&mut unreadable);
     let mut sibling = canonical_surface_payload();
     sibling[..11].copy_from_slice(&unreadable[..11]);
     sibling[7..11].copy_from_slice(&42u32.to_le_bytes());
