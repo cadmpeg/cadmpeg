@@ -345,6 +345,39 @@ fn a_construction_circle_is_no_profile() {
 }
 
 #[test]
+fn two_streams_that_agree_on_a_dimensioned_circle_draw_it_once() {
+    let (first, parameter, mut entities) = dimensioned_circle(construction_record(1));
+    let mut second = first.clone();
+    second.id = "sldprt:feature-input:resolved-features#1".into();
+    for marker in &mut second.sketch_entities {
+        let id = format!("{}-again", marker.id());
+        *marker = SketchInputEntity {
+            feature_ref: marker.feature_ref.clone(),
+            coordinates_m: marker.coordinates_m,
+            ..SketchInputEntity::new(id, second.id.clone(), 0, marker.offset(), marker.kind())
+        };
+    }
+    let mut sketches = [front_sketch(
+        SketchId::mint("synthetic:test:id#sketch").unwrap(),
+    )];
+    let node = feature_node(
+        FeatureId::mint("synthetic:test:id#feature").unwrap(),
+        None,
+        FEATURE,
+        Role::Sketch(Some(SketchId::mint("synthetic:test:id#sketch").unwrap())),
+    );
+    super::super::project_marker_dimensioned_circles(
+        &mut entities,
+        &mut sketches,
+        &[node],
+        &[parameter],
+        &[first, second],
+    )
+    .unwrap();
+    assert_eq!(entities.len(), 3);
+}
+
+#[test]
 fn a_native_carrier_stays_where_no_sketch_takes_its_circle() {
     let (lane, parameter, mut entities) = dimensioned_circle(radial_record(1));
     let carrier = SketchEntity::new(
