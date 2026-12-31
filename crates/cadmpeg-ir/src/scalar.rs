@@ -1095,7 +1095,7 @@ impl NonZeroReal {
 }
 
 /// The part of the larger size by which two equal values may differ.
-const EPS_SCALAR_CLOSE_E9: f64 = 1.0e-9;
+pub const EPS_SCALAR_CLOSE_E9: f64 = 1.0e-9;
 
 /// Whether two values are one value, to the rounding of a stored number.
 pub fn scalar_close(first: f64, second: f64) -> bool {

@@ -984,7 +984,7 @@ fn mapped_sketch_geometry_matches(
             second,
             Sense::Forward,
             ParameterRelation::Affine,
-            EPS_CONSTRAINTS_SCALAR_CLOSE_E9,
+            cadmpeg_ir::scalar::EPS_SCALAR_CLOSE_E9,
             point_matches,
         ),
         _ => false,

@@ -773,7 +773,6 @@ fn a_driven_spatial_dimension_measures_the_value_of_its_frame() {
             curves: &[],
             entities: &[],
         },
-        &[],
         std::slice::from_ref(&spatial_sketch),
         &spatial_entities,
     );
@@ -836,7 +835,7 @@ fn a_driven_spatial_dimension_measures_the_value_of_its_presentation_frame() {
             .with_native_ref(Some(point.id.clone()))
         })
         .collect::<Vec<_>>();
-    let constraints = super::super::project_spatial_dimension_constraints(
+    let read = crate::design::dimensions::project_spatial_dimension_constraints(
         &crate::design::dimensions::DimensionConstraintInputs {
             placements: std::slice::from_ref(&placement),
             parameters: std::slice::from_ref(&driven),
@@ -854,16 +853,18 @@ fn a_driven_spatial_dimension_measures_the_value_of_its_presentation_frame() {
         &[presentation_of(stream, measured(1, 0.25))],
         std::slice::from_ref(&spatial_sketch),
         &spatial_entities,
+        super::super::EPS_DIMENSION_PROJECTION_LINEAR,
     );
     assert!(
         matches!(
-            constraints.as_slice(),
+            read.constraints.as_slice(),
             [crate::design::sketches::SpatialSketchConstraint {
                 definition:
                     crate::design::sketches::SpatialSketchConstraintDefinition::PointDistance { .. },
                 ..
             }]
         ),
-        "{constraints:#?}"
+        "{:#?}",
+        read.constraints
     );
 }
