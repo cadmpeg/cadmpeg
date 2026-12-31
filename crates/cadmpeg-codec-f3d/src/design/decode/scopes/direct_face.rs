@@ -669,16 +669,7 @@ fn move_transform_at(
     };
     let transform_at = cursor.checked_add(1)?;
     if prefix.matrix_omitted
-        && (!matches!(
-            form,
-            direct_face::DesignMoveForm::Form4 | direct_face::DesignMoveForm::Form5
-        ) || form == direct_face::DesignMoveForm::Form5
-            && (prefix.codes != [0; 2]
-                || prefix.leading.is_some()
-                || prefix
-                    .references
-                    .iter()
-                    .any(|reference| !matches!(reference, DesignMoveReference::Null)))
+        && (!prefix.may_omit_matrix(form)
             || !matches!(
                 frame
                     .window()
@@ -1029,13 +1020,7 @@ pub(crate) fn move_operation_links_hold(
                     }))
                 && operation.prefix.as_ref().is_none_or(|prefix| {
                     !prefix.matrix_omitted
-                        || (operation.form == direct_face::DesignMoveForm::Form4
-                            || operation.form == direct_face::DesignMoveForm::Form5
-                                && prefix.codes == [0; 2]
-                                && prefix.leading.is_none()
-                                && prefix.references.iter().all(|reference| {
-                                    matches!(reference, direct_face::DesignMoveReference::Null)
-                                }))
+                        || prefix.may_omit_matrix(operation.form)
                             && operation.transform
                                 == cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY
                 })

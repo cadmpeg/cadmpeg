@@ -265,6 +265,18 @@ impl DesignMovePrefix {
             .iter()
             .all(|reference| !matches!(reference, DesignMoveReference::Null))
     }
+
+    /// Whether a move of `form` with this prefix can leave out its matrix.
+    pub fn may_omit_matrix(&self, form: DesignMoveForm) -> bool {
+        form == DesignMoveForm::Form4
+            || form == DesignMoveForm::Form5
+                && self.codes == [0; 2]
+                && self.leading.is_none()
+                && self
+                    .references
+                    .iter()
+                    .all(|reference| matches!(reference, DesignMoveReference::Null))
+    }
 }
 
 /// Exact rigid transform carried by a Move feature scope.
