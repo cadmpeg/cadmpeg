@@ -1804,7 +1804,11 @@ fn a_cap_selection_compares_the_faces_before_when_a_new_cap_is_only_sampled() {
     let corners = [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)];
     let sketch = xy_sketch();
     let entities = polygon("held", &corners);
-    let before = plane_faces(&[(1, 2.0, vec![corners.to_vec()])]);
+    // The face at height 0 keeps the changed planes from being empty.
+    let before = plane_faces(&[
+        (1, 2.0, vec![corners.to_vec()]),
+        (3, 0.0, vec![corners.to_vec()]),
+    ]);
     let mut after = plane_faces_from(&[(2, 2.0, vec![corners.to_vec()])], 1000);
     after.curve_axes.clear();
     after.edge_samples.push(AsmHistoricalEdgeSample::compact(
