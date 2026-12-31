@@ -3143,8 +3143,7 @@ fn try_decode_standard_population<'a>(
         },
         &stated_bounds,
         &owner_binding_budget,
-        a5_carriers,
-        refusal,
+        (a5_carriers, refusal),
     ));
     admitted!(add_count(
         &mut consolidated_curve_bindings.standard_face_surfaces,

@@ -21,8 +21,10 @@ pub(super) fn bind_counted_owner_surfaces(
     source: StandardConsolidatedSource<'_>,
     face_bounds: &StatedBounds<'_>,
     budget: &WorkBudget,
-    carriers: &[crate::families::a5a8::records::FreeformSurface],
-    refusal: &mut crate::nurbs::LaneRefusals,
+    (carriers, refusal): (
+        &[crate::families::a5a8::records::FreeformSurface],
+        &mut crate::nurbs::LaneRefusals,
+    ),
 ) -> Result<usize, CodecError> {
     if carriers.is_empty() || !has_unknown_surface(ir) {
         return Ok(0);
@@ -196,8 +198,7 @@ mod tests {
                     of_rows: &[],
                 },
                 &budget,
-                &carriers,
-                &mut refusal,
+                (&carriers, &mut refusal),
             )
             .expect("bind succeeds")
         });

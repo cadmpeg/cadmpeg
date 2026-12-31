@@ -148,7 +148,7 @@ fn resolve(
     if reference.encoding == AllocationReferenceEncoding::BackwardDistance && reference.value == 0 {
         return None;
     }
-    let target = reference.from_place(index)?;
+    let target = reference.target_place(index)?;
     let frame = records.get(target)?;
     (frame.family() == family
         && frame.class() == class

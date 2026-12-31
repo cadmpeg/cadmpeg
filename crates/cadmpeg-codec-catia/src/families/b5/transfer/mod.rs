@@ -821,8 +821,7 @@ fn build_plan(
                                 surface,
                                 &geometry,
                                 parameters.map(FiniteReal::get),
-                                [edge_start, edge_end],
-                                reach,
+                                ([edge_start, edge_end], reach),
                                 refusal,
                             ) {
                                 Ok(plan) => plan,

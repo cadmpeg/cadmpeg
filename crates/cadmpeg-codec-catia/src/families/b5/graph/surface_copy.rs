@@ -83,9 +83,9 @@ impl CopyTail {
     pub(in crate::families) fn read_rigid_3d(
         payload: &[u8],
     ) -> Option<(AllocationReference, Transform)> {
+        const ORTHOGONALITY_TOLERANCE: f64 = 1.0e-9;
         let mut at = 0;
         let base = allocation_reference(payload, &mut at)?;
-        const ORTHOGONALITY_TOLERANCE: f64 = 1.0e-9;
         let Self {
             bounds: [u0, v0, u1, v1],
             ordinals,

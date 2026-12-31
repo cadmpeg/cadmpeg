@@ -996,7 +996,7 @@ pub(crate) fn consolidated_compact_edge_endpoints_from_records(
                         value: reference,
                         encoding,
                     }
-                    .from_place(allocation_ordinal)?;
+                    .target_place(allocation_ordinal)?;
                     *self.allocation_scopes.get(scope)?.get(target)?
                 }
                 AllocationReferenceEncoding::WidthCoded => {

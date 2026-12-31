@@ -3549,7 +3549,7 @@ pub(in crate::families) fn append_resolved_consolidated_surface_curves(
                 edge_ends
                     .nearby(loci[0])
                     // Each edge has two ends; take an edge with two near ends once.
-                    .filter(|&(number, _)| number % 2 == 0 || !near(number - 1))
+                    .filter(|&(number, _)| number % 2 == 0 || !near(number ^ 1))
                     .map(|(number, _)| number / 2)
                     .filter(|&index| !attached_curves.contains(&attachable_edges[index].2))
                     .map(|index| (index, attachable_edges[index].4)),
@@ -3660,7 +3660,7 @@ pub(in crate::families) fn append_resolved_consolidated_surface_curves(
                                     Some(loci) => solve_planar_chart_rechart(
                                         admission.context(),
                                         &partner_points,
-                                        resolved.block.pcurves[partner].sites.iter().flat_map(
+                                        &resolved.block.pcurves[partner].sites.iter().flat_map(
                                             |site| {
                                                 [
                                                     site.first_derivatives.get(),
@@ -4056,7 +4056,7 @@ const EPS_MOTION_DERIVATIVE: f64 = 1.0e-9;
 fn solve_planar_chart_rechart(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     sites: &[[f64; 2]],
-    derivatives: impl Iterator<Item = [f64; 2]> + Clone,
+    derivatives: &(impl Iterator<Item = [f64; 2]> + Clone),
     loci: &[Point3],
     target: &SurfaceGeometry,
 ) -> Result<Option<ConsolidatedCarrierChart>, cadmpeg_core::CodecError> {
@@ -4620,7 +4620,7 @@ mod tests {
         crate::test_support::with_service_context(|ctx| {
             // A derivative across the line y = x: collinear sites on it stay ambiguous.
             let across = std::iter::once([1.0, -1.0]);
-            super::solve_planar_chart_rechart(ctx, sites, across, loci, target)
+            super::solve_planar_chart_rechart(ctx, sites, &across, loci, target)
         })
         .expect("solve planar chart rechart")
     }

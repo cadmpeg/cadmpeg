@@ -130,7 +130,7 @@ pub(crate) struct AllocationReference {
 
 impl AllocationReference {
     /// The place that this reference names, counted from the place of its own record.
-    pub(crate) fn from_place(self, place: usize) -> Option<usize> {
+    pub(crate) fn target_place(self, place: usize) -> Option<usize> {
         let value = usize::try_from(self.value).ok()?;
         match self.encoding {
             AllocationReferenceEncoding::BackwardDistance => place.checked_sub(value),

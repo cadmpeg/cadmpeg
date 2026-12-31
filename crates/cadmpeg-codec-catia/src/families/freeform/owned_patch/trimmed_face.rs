@@ -3239,7 +3239,7 @@ mod tests {
         use crate::wire::records::consolidated_records;
 
         let records = consolidated_records(bytes);
-        let resolve = |index, reference: AllocationReference| reference.from_place(index);
+        let resolve = |index, reference: AllocationReference| reference.target_place(index);
         let source = Source {
             bytes,
             records: &records,
@@ -3277,7 +3277,7 @@ mod tests {
 
         let bytes = include_bytes!("../../../../tests/fixtures/endpoint_stations/mapped-trim.bin");
         let records = consolidated_records(bytes);
-        let resolve = |index, reference: AllocationReference| reference.from_place(index);
+        let resolve = |index, reference: AllocationReference| reference.target_place(index);
         let source = Source {
             bytes,
             records: &records,

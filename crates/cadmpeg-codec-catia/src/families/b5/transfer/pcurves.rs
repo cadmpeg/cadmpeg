@@ -138,8 +138,7 @@ pub(super) fn oriented_circle_plan(
     surface: &B5Surface,
     geometry: &CurveGeometry,
     endpoint_parameters: [f64; 2],
-    [edge_start, edge_end]: [[f64; 3]; 2],
-    reach: f64,
+    ([edge_start, edge_end], reach): ([[f64; 3]; 2], f64),
     refusal: &mut LaneRefusals,
 ) -> Result<Option<CurvePlan>, cadmpeg_core::CodecError> {
     let Some((dimension, scale)) = isoparametric_angle_coordinate(pcurve, surface) else {

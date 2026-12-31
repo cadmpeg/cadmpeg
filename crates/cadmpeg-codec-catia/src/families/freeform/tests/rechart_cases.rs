@@ -397,7 +397,7 @@ fn planar_rechart_accepts_either_motion_for_sites_on_one_line() {
     });
     let along = std::iter::once([1.0, 1.0]);
     let chart = crate::test_support::with_service_context(|ctx| {
-        super::super::solve_planar_chart_rechart(ctx, &sites, along, &loci, &target)
+        super::super::solve_planar_chart_rechart(ctx, &sites, &along, &loci, &target)
     })
     .expect("solve planar chart rechart")
     .expect("a chart");

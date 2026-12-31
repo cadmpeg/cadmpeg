@@ -195,7 +195,7 @@ impl<'a> AllocationJournal<'a> {
         origin: usize,
         reference: AllocationReference,
     ) -> Option<&'a ConsolidatedRecord> {
-        self.record_in_scope(origin, reference.from_place(origin)?)
+        self.record_in_scope(origin, reference.target_place(origin)?)
     }
 
     /// The record index that `reference` in the record `origin` names.
