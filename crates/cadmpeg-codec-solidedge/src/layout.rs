@@ -731,6 +731,8 @@ pub(crate) mod sketch_dim_legacy_counts {
     pub(crate) const SHORT: usize = 88;
     /// Offset of `compact` (`u32`, little-endian). Spec §5.5.
     pub(crate) const COMPACT: usize = 92;
+    /// Offset of `reduced` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const REDUCED: usize = 100;
     /// Offset of `standard` (`u32`, little-endian). Spec §5.5.
     pub(crate) const STANDARD: usize = 112;
 }
@@ -751,6 +753,8 @@ pub(crate) mod sketch_dim_legacy_operand {
 pub(crate) mod sketch_dim_compact_operand {
     /// Record length in bytes. Spec §5.5.
     pub(crate) const LEN: usize = 30;
+    /// Offset of `selector` (`u32`, little-endian). Spec §5.5.
+    pub(crate) const SELECTOR: usize = 26;
 }
 
 /// Byte offsets for the `sketch_dim_short_operand` record.

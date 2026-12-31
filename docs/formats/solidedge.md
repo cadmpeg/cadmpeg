@@ -1572,10 +1572,10 @@ Its operand count `n` is a `u32` at header offset `b` (`144`, `140`, `136`,
 Sixteen bytes separate the last operand entry from the stored `f64` value at
 `b + 20 + 38 * n`, in metres for linear, radius and diameter dimensions, and in
 radians for angular dimensions. For diameter kinds `4` and `5`, bit `0x01` of
-offset 15 tells whether that field holds the radius or the diameter; the trailing `f64` immediately before
-the `0x01 0x00 <kind> <flags>` marker holds the diameter in metres when
-present. With 38-byte operands, bit `0x01` of the state flags is clear for a
-driven dimension. The value after the operands is the measured value. A
+offset 15 tells whether that field holds the radius or the diameter; the
+trailing `f64` immediately before the `0x01 0x00 <kind> <flags>` marker holds
+the diameter in metres when present. Bit `0x01` of the state flags is clear for
+a driven dimension. The value after the operands is the measured value. A
 driving diameter dimension stores the radius there and a driven one the
 diameter. This agrees with the trailing value in the records of kind `4` that
 store one; few of these records have the bit clear. For kind `5` and for a
@@ -1586,23 +1586,61 @@ trailing set value of a driven dimension can be zero and then states no
 diameter. Another trailing value that is not positive keeps the dimension
 unread.
 
-The additional operand-count offsets are `112`, `92` and `88`.
-The shorter operand widths are 30 bytes at count offset 92 and 22 bytes at count offset 88.
-Each additional operand starts with a `u32` curve identifier at entry offset 0.
-A 38-byte legacy operand stores the point index at entry offset 18.
+A record of an older save stores `n` at one of these offsets:
+
+| `b` | Entry length `e` | Point of the curve |
+| ---: | ---: | --- |
+| `112` | 38 | keypoint selector at entry offset 26, or point index at entry offset 18 |
+| `100` | 38 | keypoint selector at entry offset 26 |
+| `92` | 30 | keypoint selector at entry offset 26 |
+| `88` | 22 | none |
+
+The entries start at `b + 4`. Each entry starts with the `u32` curve identifier.
+An entry of 30 bytes stores the keypoint selector at entry offset 26. An entry
+of 22 bytes stores no selector. The value starts 16 bytes after the last
+operand, at `b + 20 + e * n`. The kind and the orientation flags have the same
+offsets in all forms.
+
+A two-operand record with the count at `112` stores a point index at entry offset 18.
 Index `0` selects a line start, circle centre, arc centre or point; index `1`
 selects a line end or arc start; index `2` selects a line midpoint or arc end.
-Arc indices refer to the stored direction. The value starts 16 bytes after the
-last operand. The `u32` eight bytes after that operand names a reference line,
-or is zero. With a reference line, the value is the distance from that line to
-the selected point of the other operand. A nonzero reference must name one of
-the two operands. With no reference line, bit `0x01` at offset 17 selects an
-axis distance; bit `0x04` at offset 11 selects the y axis, otherwise the x axis.
-With bit `0x01` clear, the distance is aligned. The decoder first tests the
-38-byte layouts at the six offsets above, then these additional layouts.
-A two-operand dimension with shorter operands stays unread because its point
-selectors are unresolved. The driving state of a shorter operand form is read
-as driving with `sketch.dimension-driving-assumed` (DR-5496).
+Arc indices refer to the stored direction. In this reading, bit `0x01` at
+offset 17 selects an axis distance; bit `0x04` at offset 11 selects the y axis,
+otherwise the x axis. With bit `0x01` clear, the distance is aligned. If the
+point indices do not give the stored value, the decoder reads the keypoint
+selectors at entry offset 26 and the orientation flags at offset 11. The order
+of these two readings is an assumption (DR-5496). If both readings give the
+stored value at different points, the decoder uses the point indices and charges
+`sketch.dimension-points-assumed`.
+
+At the count offsets `112`, `92` and `88`, the `u32` eight bytes after the last
+operand names a reference line, or is zero. With a reference line, the value is
+the distance from that line to the selected point of the other operand. A
+nonzero reference must name one of the two operands.
+
+A linear dimension with one operand states the length of the line. In an older
+record it can also state the extent of the line along x or y, which the
+orientation flags select. The decoder states the extent only if the value
+agrees with it and does not agree with the length.
+
+A two-operand record with 22-byte entries states a dimension only if the value
+is the distance between two parallel lines, or if both entries name one line
+and the value is its length or its extent. All other two-operand records of
+this form stay unread, because the entries store no selector.
+
+That bit `0x01` at offset 15 is the driving state in the forms with the count at
+`92` and `88` is an assumption (DR-5496). The decoder charges
+`sketch.dimension-driving-assumed` for each dimension that it states from these
+two forms.
+
+The decoder selects a form only if `n` is from 1 to 4, each identifier names an
+object, each object is a curve of the sketch, and the value is a finite number
+inside the record. A linear dimension with two operands can name one topology
+proxy. The decoder first tests the offsets `144`, `140`, `136`, `124`, `120`
+and `104` in this order. The first of these forms that fits is the only
+reading. If none fits, the decoder tests the offsets `112`, `92`, `88` and
+`100` in this order. It uses the first form whose value agrees with the saved geometry. If no value agrees, the first form
+that fits supplies the reason for the refusal.
 
 For linear dimensions of kind `1` between two keypoints, when byte 12 is `0`
 and bit `0x80` of byte 11 is clear, bits `0x05` of byte 11 select horizontal

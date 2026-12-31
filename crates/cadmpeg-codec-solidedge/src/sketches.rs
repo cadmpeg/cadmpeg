@@ -2018,11 +2018,11 @@ pub(crate) fn project(
             }
         }
     }
-    if projected.assumed_dimensions > 0 {
+    if projected.assumed_states > 0 {
         losses.push(
             SolidEdgeLossCode::SketchDimensionDrivingAssumed.note(format!(
                 "{} sketch dimensions use an assumed driving state",
-                projected.assumed_dimensions
+                projected.assumed_states
             )),
         );
     }
@@ -2031,6 +2031,15 @@ pub(crate) fn project(
             "{} fix relation(s) name the fixed point by an assumed point number",
             projected.assumed_fixed_points
         )));
+    }
+    if projected.assumed_points > 0 {
+        losses.push(
+            SolidEdgeLossCode::SketchDimensionPointsAssumed.note(format!(
+                "{} sketch dimensions use the points of their point indices, but their keypoint \
+             selectors give the same value at other points",
+                projected.assumed_points
+            )),
+        );
     }
     for ((class, reason), count) in projected.unread {
         losses.push(SolidEdgeLossCode::SketchRelationsUnread.note(format!(

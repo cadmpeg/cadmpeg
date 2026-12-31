@@ -2095,7 +2095,7 @@ anchor = "| 17 | `u8` legacy measure flags; bit `0x01` selects an axis distance 
 
 [[record.code]]
 path = "crates/cadmpeg-codec-solidedge/src/sketches/relations/dimensions.rs"
-contains = "const OPERAND_BASES: [usize; 6] = [144, 140, 136, 124, 120, 104];"
+contains = "current(144), current(140), current(136), current(124), current(120), current(104),"
 note = "Candidate operand-count offsets across releases."
 
 [[record]]
@@ -2136,7 +2136,7 @@ kind = "byte"
 size = 116
 parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/relations/dimensions.rs"
 section = "5.5"
-anchor = "The additional operand-count offsets are `112`, `92` and `88`."
+anchor = "A record of an older save stores `n` at one of these offsets:"
 
 [[record.gap]]
 offset = 0
@@ -2148,18 +2148,30 @@ name = "short"
 offset = 88
 type = "u32"
 source = "spec"
-anchor = "The additional operand-count offsets are `112`, `92` and `88`."
+anchor = "| `88` | 22 |"
 
 [[record.field]]
 name = "compact"
 offset = 92
 type = "u32"
 source = "spec"
-anchor = "The additional operand-count offsets are `112`, `92` and `88`."
+anchor = "| `92` | 30 |"
 
 [[record.gap]]
 offset = 96
-size = 16
+size = 4
+note = "Uninterpreted prefix bytes."
+
+[[record.field]]
+name = "reduced"
+offset = 100
+type = "u32"
+source = "spec"
+anchor = "| `100` | 38 |"
+
+[[record.gap]]
+offset = 104
+size = 8
 note = "Uninterpreted prefix bytes."
 
 [[record.field]]
@@ -2167,7 +2179,7 @@ name = "standard"
 offset = 112
 type = "u32"
 source = "spec"
-anchor = "The additional operand-count offsets are `112`, `92` and `88`."
+anchor = "| `112` | 38 |"
 
 [[record]]
 name = "sketch_dim_legacy_operand"
@@ -2175,14 +2187,14 @@ kind = "byte"
 size = 38
 parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/relations/dimensions.rs"
 section = "5.5"
-anchor = "A 38-byte legacy operand stores the point index at entry offset 18."
+anchor = "A two-operand record with the count at `112` stores a point index at entry offset 18."
 
 [[record.field]]
 name = "entity"
 offset = 0
 type = "u32"
 source = "spec"
-anchor = "Each additional operand starts with a `u32` curve identifier at entry offset 0."
+anchor = "Each entry starts with the `u32` curve identifier."
 
 [[record.gap]]
 offset = 4
@@ -2194,7 +2206,7 @@ name = "point_index"
 offset = 18
 type = "u32"
 source = "spec"
-anchor = "A 38-byte legacy operand stores the point index at entry offset 18."
+anchor = "A two-operand record with the count at `112` stores a point index at entry offset 18."
 
 [[record.gap]]
 offset = 22
@@ -2207,19 +2219,26 @@ kind = "byte"
 size = 30
 parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/relations/dimensions.rs"
 section = "5.5"
-anchor = "The shorter operand widths are 30 bytes at count offset 92 and 22 bytes at count offset 88."
+anchor = "An entry of 30 bytes stores the keypoint selector at entry offset 26."
 
 [[record.field]]
 name = "entity"
 offset = 0
 type = "u32"
 source = "spec"
-anchor = "Each additional operand starts with a `u32` curve identifier at entry offset 0."
+anchor = "Each entry starts with the `u32` curve identifier."
 
 [[record.gap]]
 offset = 4
-size = 26
+size = 22
 note = "Uninterpreted operand bytes."
+
+[[record.field]]
+name = "selector"
+offset = 26
+type = "u32"
+source = "spec"
+anchor = "An entry of 30 bytes stores the keypoint selector at entry offset 26."
 
 [[record]]
 name = "sketch_dim_short_operand"
@@ -2227,14 +2246,14 @@ kind = "byte"
 size = 22
 parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches/relations/dimensions.rs"
 section = "5.5"
-anchor = "The shorter operand widths are 30 bytes at count offset 92 and 22 bytes at count offset 88."
+anchor = "An entry of 22 bytes stores no selector."
 
 [[record.field]]
 name = "entity"
 offset = 0
 type = "u32"
 source = "spec"
-anchor = "Each additional operand starts with a `u32` curve identifier at entry offset 0."
+anchor = "Each entry starts with the `u32` curve identifier."
 
 [[record.gap]]
 offset = 4
@@ -2259,7 +2278,7 @@ name = "reference_line"
 offset = 8
 type = "u32"
 source = "spec"
-anchor = "The `u32` eight bytes after that operand names a reference line,"
+anchor = "the `u32` eight bytes after the last operand names a reference line,"
 
 [[record.gap]]
 offset = 12
