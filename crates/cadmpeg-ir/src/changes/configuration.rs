@@ -154,10 +154,11 @@ impl CadIr {
         if outgoing.as_ref() == Some(configuration) {
             return Ok(());
         }
-        let mut containers = HashMap::with_capacity(self.design.containers.len());
-        for container in &self.design.containers {
-            containers.entry(container.id()).or_insert(container);
-        }
+        let containers = super::caches::first_by(
+            &self.design.containers,
+            crate::design::container::Container::id,
+            |_, c| c,
+        );
         // The evaluation that the incoming configuration holds for a
         // position: its id where it has a state, else its status where that
         // says why it has none.
@@ -417,6 +418,20 @@ impl CadIr {
             .iter()
             .map(|(body, owner)| (body.clone(), Some(owner.clone())))
             .collect();
+        let members = {
+            let spanned = self.spanned_definitions(scope);
+            self.model
+                .product_definitions
+                .iter()
+                .filter(|definition| spanned.contains(definition.id.as_str()))
+                .flat_map(|definition| {
+                    definition
+                        .occurrences
+                        .iter()
+                        .map(|occurrence| (occurrence.clone(), Some(definition.id.clone())))
+                })
+                .collect()
+        };
         let written = Evaluation {
             configuration: Some(outgoing.clone()),
             content: Some(StateContent {
@@ -429,6 +444,7 @@ impl CadIr {
                         .map(|(entity, entry)| (entity.clone(), Some(entry.clone())))
                         .collect(),
                     owners,
+                    members,
                     instance_bodies: exchange
                         .outgoing
                         .instance_bodies

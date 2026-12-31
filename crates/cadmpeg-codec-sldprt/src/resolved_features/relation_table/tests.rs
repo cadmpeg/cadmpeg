@@ -2,6 +2,7 @@
 use super::*;
 use crate::carchive::reader::{WalkedOffset, WalkedRow};
 use crate::test_support::records::feature_lane;
+use crate::word::CLASS_TAG_BIT;
 use cadmpeg_test_support::bytes::push_fields;
 use cadmpeg_test_support::ids::mint;
 

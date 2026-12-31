@@ -20,6 +20,7 @@ mod act_roles;
 mod cam;
 
 use crate::design::scope_histories::ScopeHistories;
+use cadmpeg_core::collections::insert_agreeing;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::parallelism::Schedule;
 
@@ -7514,7 +7515,7 @@ pub(crate) fn apply_body_presentation_names_map(
     }
 
     let mut body_names =
-        std::collections::BTreeMap::<cadmpeg_ir::ids::BodyId, Option<String>>::new();
+        std::collections::BTreeMap::<cadmpeg_ir::ids::BodyId, Option<&String>>::new();
     for ((stream, entity_suffix), candidate) in stream_entity_names {
         let Some(name) = candidate else {
             losses.push(F3dLossCode::BodyDisplayNameAmbiguous.note(format!(
@@ -7545,27 +7546,20 @@ pub(crate) fn apply_body_presentation_names_map(
         let Some(body_id) = &bindings[0].body else {
             continue;
         };
-        match body_names.entry(body_id.clone()) {
-            std::collections::btree_map::Entry::Vacant(v) => {
-                v.insert(Some(name.clone()));
+        insert_agreeing(&mut body_names, body_id.clone(), name, |existing, name| {
+            if existing != name {
+                losses.push(F3dLossCode::BodyDisplayNameAmbiguous.note(format!(
+                        "Model body {body_id} receives conflicting presentation display names {existing:?} and {name:?}."
+                    )));
             }
-            std::collections::btree_map::Entry::Occupied(mut o) => {
-                if let Some(existing) = o.get().as_deref() {
-                    if existing != name {
-                        losses.push(F3dLossCode::BodyDisplayNameAmbiguous.note(format!(
-                            "Model body {body_id} receives conflicting presentation display names {existing:?} and {name:?}."
-                        )));
-                        o.insert(None);
-                    }
-                }
-            }
-        }
+            existing == name
+        });
     }
 
     for body in &mut ir.geometry.bodies {
         if let Some(Some(name)) = body_names.get(&body.id) {
             if body.name.is_none() {
-                body.name = Some(name.clone());
+                body.name = Some((*name).clone());
             }
         }
     }

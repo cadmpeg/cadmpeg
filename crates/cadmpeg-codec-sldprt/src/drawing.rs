@@ -31,6 +31,7 @@ use cadmpeg_ir::ExternalDocument;
 use cadmpeg_ir::SourceMeta;
 
 use crate::container::{normalized_section_name, ContainerScan, Section};
+use crate::declaration::declarations;
 use crate::design_read::DesignRead;
 use crate::dialect::LayerClassification;
 use crate::framed_string;
@@ -50,7 +51,7 @@ const SHEET_IMAGE_PREFIX: &str = "images/sheet_";
 
 const SHEET_SIZE_TRAILER: &[u8] = &[0x00, 0x00, 0x00, 0x00, 0x00];
 use cadmpeg_ir::assets::PNG_MAGIC;
-const METRES_TO_MILLIMETRES: f64 = 1000.0;
+const METRES_TO_MILLIMETRES: f64 = cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get();
 const MIN_SHEET_METRES: f64 = 0.001;
 // resource-cap: MAX_SHEET_METRES = N
 const MAX_SHEET_METRES: f64 = 100.0;
@@ -208,29 +209,9 @@ fn scan_definition_summary(bytes: &[u8]) -> DefinitionSummary {
 }
 
 fn count_view_declarations(bytes: &[u8]) -> usize {
-    let mut count = 0_usize;
-    for pos in memchr::memmem::find_iter(bytes, &[0xff, 0xff]) {
-        let Some(len) = pos.checked_add(4).and_then(|at| View::u16_le_at(bytes, at)) else {
-            continue;
-        };
-        let Some(start) = pos.checked_add(6) else {
-            continue;
-        };
-        let Some(end) = start.checked_add(usize::from(len)) else {
-            continue;
-        };
-        let Some(raw) = bytes.get(start..end) else {
-            continue;
-        };
-        if let Ok(name) = std::str::from_utf8(raw) {
-            if VIEW_CLASS_NAMES.contains(&name) {
-                if let Some(next) = count.checked_add(1) {
-                    count = next;
-                }
-            }
-        }
-    }
-    count
+    declarations(bytes)
+        .filter(|declaration| VIEW_CLASS_NAMES.contains(&declaration.name))
+        .count()
 }
 
 fn parse_format_size_mm(text: &str) -> Option<(f64, f64)> {

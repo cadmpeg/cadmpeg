@@ -173,6 +173,21 @@ impl<'a> Properties<'a> {
     }
 }
 
+/// The flags and kind bytes and the value of the property whose name token ends where `bytes`
+/// starts, and the number of bytes the property takes after that token.
+pub(crate) fn value_after_name<'a>(
+    bytes: &'a [u8],
+    catalog: &'a CatiaCatalog,
+) -> Option<([u8; 2], PropertyValue<'a>, usize)> {
+    let mut reader = Reader {
+        payload: bytes,
+        catalog,
+        at: 0,
+    };
+    let (value_type, value) = reader.typed_value()?;
+    Some((value_type, value, reader.at))
+}
+
 struct Reader<'a> {
     payload: &'a [u8],
     catalog: &'a CatiaCatalog,
@@ -226,6 +241,10 @@ impl<'a> Reader<'a> {
 
     fn property(&mut self) -> Option<(&'a str, PropertyValue<'a>)> {
         let name = &self.entry()?.value;
+        Some((name, self.typed_value()?.1))
+    }
+
+    fn typed_value(&mut self) -> Option<([u8; 2], PropertyValue<'a>)> {
         self.identity()?;
         let layout = match self.byte()? {
             0xe8 => false,
@@ -242,7 +261,7 @@ impl<'a> Reader<'a> {
         if !self.take_if(&[NULL]) {
             self.entry()?;
         }
-        Some((name, value))
+        Some(([flags, kind], value))
     }
 
     fn value(&mut self, flags: u8, kind: u8) -> Option<PropertyValue<'a>> {

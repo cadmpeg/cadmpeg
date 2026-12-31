@@ -301,7 +301,9 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             .streams
             .first()
             .and_then(|s| s.header.units_scaling_factor)
-            .map_or(1.0, |m| m * 1000.0);
+            .map_or(1.0, |m| {
+                m * cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get()
+            });
         pdf_views::apply_pdf_views_and_nodes(
             ctx,
             opened.views(),
@@ -389,6 +391,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         attributes,
     ));
     body.losses.extend(losses);
+    body.transfer = DecodeTransfer::at(ctx.depth(), ir.has_transferred_geometry());
     Ok(Decoded {
         ir,
         body,
@@ -529,7 +532,10 @@ fn emit_stream_model(
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let (scale_to_mm, units_unspecified) = match stream.header.units_scaling_factor {
-        Some(meters_per_unit) => (meters_per_unit * 1000.0, false),
+        Some(meters_per_unit) => (
+            meters_per_unit * cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get(),
+            false,
+        ),
         None => (1.0, true),
     };
 

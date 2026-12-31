@@ -156,3 +156,34 @@ fn a_turned_front_record_gives_the_sketch_axes() {
     let index = CompactReferencePlaneIndex::new(&record);
     assert_eq!(index.principal_profile_plane(0, record.len()), None);
 }
+
+/// A principal record can move the sketch origin in the plane: the origin is `-M * t`.
+#[test]
+fn a_moved_principal_record_gives_the_sketch_origin() {
+    use crate::layout::compact_principal_plane_component as layout;
+    let top = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0];
+    let moved = |translation: [f64; 3]| {
+        let mut record = principal_record_bytes(2, top);
+        for (axis, value) in translation.into_iter().enumerate() {
+            let at = layout::TRANSLATION + axis * 8;
+            record[at..at + 8].copy_from_slice(&value.to_le_bytes());
+        }
+        record
+    };
+    let record = moved([-0.002, 0.005, 0.0]);
+    let placement = CompactReferencePlaneIndex::new(&record)
+        .principal_profile_plane(0, record.len())
+        .expect("a Top record");
+    assert_eq!(placement.plane, PrincipalPlane::Top);
+    assert_eq!(
+        placement.frame,
+        (
+            Point3::new(2.0, 0.0, 5.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+    );
+    let record = moved([0.0, 0.0, 0.001]);
+    let index = CompactReferencePlaneIndex::new(&record);
+    assert_eq!(index.principal_profile_plane(0, record.len()), None);
+}

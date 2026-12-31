@@ -283,6 +283,9 @@ fn exact_plain_extrude_prologue(
     .or_else(|| {
         exact_slot_lane_extrude_prologue(bytes, start, reference_count_at, reference_members)
     })
+    .or_else(|| {
+        exact_compact_tapered_extrude_prologue(bytes, start, reference_count_at, reference_members)
+    })
     .map(|prologue| {
         legacy_tail::with_distance_tail(prologue, bytes, reference_count_at, reference_members)
     })
@@ -374,26 +377,59 @@ fn exact_compact_shifted_extrude_prologue(
     }
     let operation_offset = start.checked_add(compact_extrude::OPERATION)?;
     let reference_count = reference_count_at.checked_sub(start)?;
-    let side_extents = frame_layouts::compact_side_extents(start, reference_count)?;
+    let side_extents = frame_layouts::compact_side_extents(start, reference_count, false)?;
     let prologue = frame_layouts::compact_distance(
         Fields::read(bytes, operation_offset)?,
         side_extents,
         u32_pair_at(bytes, side_extents)?,
     )?;
-    if reference_count != compact_extrude_extent::REFERENCE_COUNT {
-        let normal_offset = operation_offset.checked_add(extrude_fields::PROFILE_NORMAL)?;
-        let zeros = operation_offset.checked_add(extrude_fields::ZERO_RUN_3)?..normal_offset;
-        unit_normal_at(bytes, normal_offset)?;
-        if !zeros_in(bytes, zeros)
+    if reference_count != compact_extrude_extent::REFERENCE_COUNT
+        && (!profile_normal_holds(bytes, operation_offset)?
             || reference_slots(bytes, prologue, false)?
                 .into_iter()
                 .flatten()
-                .any(|slot| !reference_members.contains(&slot))
-        {
-            return None;
-        }
+                .any(|slot| !reference_members.contains(&slot)))
+    {
+        return None;
     }
     Some(prologue)
+}
+
+/// A symmetric distance form whose side-two taper slot holds a reference.
+fn exact_compact_tapered_extrude_prologue(
+    bytes: &[u8],
+    start: usize,
+    reference_count_at: usize,
+    reference_members: &[u32],
+) -> Option<DesignExtrudePrologue> {
+    if !shifted_prefix_holds(bytes, start, compact_extrude::OPERATION)? {
+        return None;
+    }
+    let operation_offset = start.checked_add(compact_extrude::OPERATION)?;
+    let fields = Fields::read(bytes, operation_offset)?;
+    let slots = operation_offset.checked_add(extrude_fields::LEN)?;
+    let reference_count = reference_count_at.checked_sub(start)?;
+    let side_extents = frame_layouts::compact_side_extents(start, reference_count, true)?;
+    if fields.direction_face_extend_values[0] != side_controls::SYMMETRIC
+        || !profile_normal_holds(bytes, operation_offset)?
+        || member_slots_end(bytes, slots, reference_members)? != side_extents[0]
+    {
+        return None;
+    }
+    let taper = side_extents[0].checked_add(side_controls::SECOND_FIELDS_END)?;
+    if !reference_members.contains(&marked_record_reference(bytes, taper)?) {
+        return None;
+    }
+    let codes = u32_pair_at(bytes, side_extents)?;
+    frame_layouts::compact_distance(fields, side_extents, codes)
+}
+
+/// Whether zero bytes and a unit profile normal follow the operation fields.
+fn profile_normal_holds(bytes: &[u8], operation_offset: usize) -> Option<bool> {
+    let normal = operation_offset.checked_add(extrude_fields::PROFILE_NORMAL)?;
+    let zeros = operation_offset.checked_add(extrude_fields::ZERO_RUN_3)?..normal;
+    unit_normal_at(bytes, normal)?;
+    Some(zeros_in(bytes, zeros))
 }
 
 fn exact_compact_fixed_extrude_prologue(

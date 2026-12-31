@@ -235,6 +235,8 @@ pub(crate) fn lanes(
                 }
             }
             exact.measured_lengths.insert(lane.id.clone(), lengths);
+            let drafts = super::setbacks::draft_points(source.payload());
+            exact.draft_points.insert(lane.id.clone(), drafts);
             scales_by_lane.push(scales);
             for cabinet in tails.cabinets {
                 let features = histories

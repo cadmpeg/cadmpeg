@@ -1066,7 +1066,7 @@ impl<'ov> SeamState<'ov> {
         }
         let station = first_station?;
         let angle_tol = (self.tol / station.radius).clamp(ANGLE_TOLERANCE_MIN, ANGLE_TOLERANCE_MAX);
-        if (total_delta.abs() - TAU).abs() > angle_tol {
+        if !cadmpeg_ir::scalar::is_full_turn(total_delta, angle_tol) {
             return None;
         }
         Some(RimInfo {

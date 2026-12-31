@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use std::any::Any;
 use std::collections::HashMap;
 
@@ -13,7 +14,7 @@ use cadmpeg_ir::subd::{
     SubdCage, SubdEdge, SubdEdgeTag, SubdEdgeUse, SubdFace, SubdScheme, SubdSurface, SubdVertex,
     SubdVertexTag,
 };
-use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh};
+use cadmpeg_ir::tessellation::{fan_indices, Meshed, Tessellation, TessellationMesh};
 
 use crate::entities::curves::map::{
     bump_count, collect_owned_vertex_indices, source_assoc, wrap_next_index, MapContext,
@@ -112,7 +113,7 @@ fn map_3dface(ctx: &mut MapContext<'_>, def_idx: usize, key: ObjectKey, e: &Face
     } else {
         (
             c.to_vec(),
-            vec![[0, 1, 2], [0, 2, 3]],
+            fan_indices(0..4).collect(),
             &[(0, 1, 1), (1, 2, 2), (2, 3, 4), (3, 0, 8)],
         )
     };
@@ -242,7 +243,7 @@ fn map_solid_trace(
             def_idx,
             key,
             vec![c0, c1, c3, c2],
-            vec![[0, 1, 2], [0, 2, 3]],
+            fan_indices(0..4).collect(),
             vec![[0, 1], [1, 2], [2, 3], [3, 0]],
             Some(label),
         )
@@ -341,8 +342,7 @@ fn map_polyline_mesh(
             let Ok(i01) = u32::try_from(i01_idx) else {
                 return false;
             };
-            tris.push([i00, i10, i11]);
-            tris.push([i00, i11, i01]);
+            tris.extend(fan_indices([i00, i10, i11, i01]));
         }
     }
     push_tessellation(
@@ -475,16 +475,15 @@ fn map_subd_mesh(
     let mut cursor = 0_usize;
     while cursor < e.faces.len() {
         let arity = cadmpeg_core::decode::index_from_u32(e.faces[cursor]);
-        let Some(ring_start) = cursor.checked_add(1) else {
+        let Some(mut ring_end) = cursor.checked_add(1) else {
             break;
         };
-        let Some(ring_end) = ring_start.checked_add(arity) else {
-            break;
-        };
-        if arity < 3 || ring_end > e.faces.len() {
+        if arity < 3 {
             break;
         }
-        let ring = &e.faces[ring_start..ring_end];
+        let Some(ring) = take_at(&e.faces, &mut ring_end, arity) else {
+            break;
+        };
         cursor = ring_end;
         if ring
             .iter()

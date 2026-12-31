@@ -4,6 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use cadmpeg_ir::math::point_grid::PointGrid;
+use cadmpeg_ir::tessellation::UsedVertices;
 
 use super::geom::{to_u32, to_usize, Slot, NONE, V3};
 use super::MeshBrepError;
@@ -18,20 +19,16 @@ pub(super) fn weld(
     triangles: &[[u32; 3]],
     tolerance: f64,
 ) -> Result<Welded, MeshBrepError> {
-    let mut used = vec![false; positions.len()];
-    for triangle in triangles {
-        for &index in triangle {
-            *used
-                .get_mut(to_usize(index)?)
-                .ok_or(MeshBrepError::Internal("triangle index out of range"))? = true;
-        }
+    let mut corners = Vec::new();
+    for &index in triangles.iter().flatten() {
+        corners.push(to_usize(index)?);
     }
+    let used = UsedVertices::in_table_order(positions.len(), corners)
+        .ok_or(MeshBrepError::Internal("triangle index out of range"))?;
     let mut grid = PointGrid::new(tolerance);
     let mut map = vec![NONE; positions.len()];
-    for ((&position, used), target) in positions.iter().zip(used).zip(&mut map) {
-        if used {
-            *target = to_u32(grid.weld(position))?;
-        }
+    for &row in used.rows() {
+        *map.slot_mut(row)? = to_u32(grid.weld(*positions.slot(row)?))?;
     }
     Ok(Welded {
         positions: grid.into_points(),

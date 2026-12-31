@@ -2,7 +2,7 @@
 //! Complete class-0x60 counted allocation-reference vectors.
 
 #[cfg(test)]
-use crate::native::test_only::require_ordered_records;
+use crate::native::test_only::require_ordered_records_named;
 use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
 
@@ -81,10 +81,12 @@ fn valid_payload(payload: &[u8], references: &[Class60Reference]) -> bool {
 }
 
 pub(super) fn records(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
     records: &[ConsolidatedRecord],
 ) -> Result<Vec<CatiaConsolidatedClass60Record>, CodecError> {
     super::collect_consolidated_raw_records(
+        ctx,
         bytes,
         records,
         (ConsolidatedFamily::B, 0x60, None, "class60-record"),
@@ -120,9 +122,9 @@ pub(super) fn records(
 pub(super) fn validate(
     records: &[CatiaConsolidatedClass60Record],
 ) -> Result<(), cadmpeg_ir::NativeConvertError> {
-    require_ordered_records(
+    require_ordered_records_named(
         records,
-        "consolidated:class60-record",
+        |_, record| super::consolidated_id("class60-record", record.frame.pos),
         |record| (&record.id, (record.source_index, record.source_offset)),
         |record| !valid_payload(&record.frame.payload, &record.references),
         |id| format!("class-0x60 record `{id}` has an invalid counted reference vector"),

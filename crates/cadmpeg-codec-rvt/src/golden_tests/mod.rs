@@ -88,3 +88,15 @@ fn golden_detects_changed_input_value() {
         "changing the release year must diverge the decode snapshot"
     );
 }
+
+#[test]
+fn a_family_with_faces_states_transferred_geometry() {
+    let decoded = cadmpeg_ir::codec::Codec::decode(
+        &RvtCodec,
+        &mut std::io::Cursor::new(synthetic_family_extrusion_param()),
+        &cadmpeg_ir::codec::DecodeOptions::default(),
+    )
+    .expect("decode succeeds");
+    assert!(!decoded.ir().geometry.faces.is_empty());
+    assert!(decoded.report().geometry_transferred());
+}

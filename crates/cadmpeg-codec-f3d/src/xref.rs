@@ -15,6 +15,7 @@ mod object_prelude;
 pub(crate) mod operation_pose;
 
 use crate::loss::F3dLossCode;
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_f3d_native::bytes::Utf16Controls;
 
@@ -2494,16 +2495,14 @@ pub(crate) fn grouped_component_insert_identity(
         return None;
     }
     at = next;
-    match (bytes.get(at..at.checked_add(2)?)?, role.len()) {
+    match (take_at(bytes, &mut at, 2)?, role.len()) {
         ([0, 1], _) | ([0, 3], 36) => {}
         ([0, 4], units) if units != 36 => {}
         _ => return None,
     }
-    at = at.checked_add(2)?;
-    if bytes.get(at..at.checked_add(AFTER_ROLE_VALUE.len())?)? != AFTER_ROLE_VALUE {
+    if take_at(bytes, &mut at, AFTER_ROLE_VALUE.len())? != AFTER_ROLE_VALUE {
         return None;
     }
-    at = at.checked_add(AFTER_ROLE_VALUE.len())?;
 
     let (metadata_guid_a, next) = lp_utf16_bounded_view(bytes, at, 36..=36, Utf16Controls::Allow)?;
     if !metadata_guid_a.is_guid_relaxed() {
@@ -2519,18 +2518,16 @@ pub(crate) fn grouped_component_insert_identity(
     if bytes.get(at..at.checked_add(MARKER_AFTER_METADATA.len())?) == Some(MARKER_AFTER_METADATA) {
         at = at.checked_add(MARKER_AFTER_METADATA.len())?;
     } else {
-        if bytes.get(at..at.checked_add(2)?)? != [0, 1]
-            || View::u64_le_at(bytes, at.checked_add(2)?)? != occurrence_identity
+        if take_at(bytes, &mut at, 2)? != [0, 1]
+            || View::u64_le_at(take_at(bytes, &mut at, 8)?, 0)? != occurrence_identity
         {
             return None;
         }
-        at = at.checked_add(10)?;
-        if bytes.get(at..at.checked_add(MARKER_AFTER_REPEATED_IDENTITY.len())?)?
+        if take_at(bytes, &mut at, MARKER_AFTER_REPEATED_IDENTITY.len())?
             != MARKER_AFTER_REPEATED_IDENTITY
         {
             return None;
         }
-        at = at.checked_add(MARKER_AFTER_REPEATED_IDENTITY.len())?;
     }
 
     let (repeated_component_guid, next) =
@@ -2555,10 +2552,9 @@ pub(crate) fn grouped_component_insert_identity(
         return None;
     }
     at = next;
-    if bytes.get(at..at.checked_add(MARKER_AFTER_PLACEMENT.len())?)? != MARKER_AFTER_PLACEMENT {
+    if take_at(bytes, &mut at, MARKER_AFTER_PLACEMENT.len())? != MARKER_AFTER_PLACEMENT {
         return None;
     }
-    at = at.checked_add(MARKER_AFTER_PLACEMENT.len())?;
 
     let (final_role, next) = lp_utf16_bounded_view(bytes, at, ROLE_LEN, Utf16Controls::Allow)?;
     if !final_role.eq_ignore_ascii_case(role) {
@@ -3893,11 +3889,9 @@ fn legacy_occurrence_placement_details(body: &[u8]) -> Option<LegacyPlacementDet
         return None;
     }
     at = after_role;
-    let closing_end = at.checked_add(12)?;
-    if body.get(at..closing_end)? != [0, 1, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0] {
+    if take_at(body, &mut at, 12)? != [0, 1, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0] {
         return None;
     }
-    at = closing_end;
     (at == body.len()).then_some((link_name, role_offset, transform))
 }
 

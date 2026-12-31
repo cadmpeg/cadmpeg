@@ -6,6 +6,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_ir::tessellation::{fan_indices, strip_indices, StripSwap};
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
@@ -1186,33 +1187,16 @@ fn decode_strips_attr(
         let Some(run) = parse_index_run(trimmed, vertex_count, invalid_index_count) else {
             continue;
         };
-        let Some(tri_count) = run.len().checked_sub(2) else {
-            xml::increment_u64(malformed_run_count);
-            continue;
-        };
-        if tri_count == 0 {
+        if run.len() < 3 {
             xml::increment_u64(malformed_run_count);
             continue;
         }
-        for k in 0..tri_count {
+        for triangle in strip_indices(run, StripSwap::Trailing) {
             if triangles.len() >= MAX_TRIANGLES_PER_REP {
                 xml::increment_u64(malformed_run_count);
                 return;
             }
-            let (Some(i0), Some(i1), Some(i2)) = (
-                run.get(k).copied(),
-                k.checked_add(1).and_then(|idx| run.get(idx).copied()),
-                k.checked_add(2).and_then(|idx| run.get(idx).copied()),
-            ) else {
-                break;
-            };
-            // Standard OpenGL/3DXML triangle-strip alternating winding reversal.
-            let tri = if k.is_multiple_of(2) {
-                [i0, i1, i2]
-            } else {
-                [i0, i2, i1]
-            };
-            triangles.push(tri);
+            triangles.push(triangle);
         }
     }
 }
@@ -1232,29 +1216,16 @@ fn decode_fans_attr(
         let Some(run) = parse_index_run(trimmed, vertex_count, invalid_index_count) else {
             continue;
         };
-        let Some(end) = run.len().checked_sub(1) else {
-            xml::increment_u64(malformed_run_count);
-            continue;
-        };
-        if end < 2 {
+        if run.len() < 3 {
             xml::increment_u64(malformed_run_count);
             continue;
         }
-        let Some(&hub) = run.first() else {
-            continue;
-        };
-        for k in 1..end {
+        for triangle in fan_indices(run) {
             if triangles.len() >= MAX_TRIANGLES_PER_REP {
                 xml::increment_u64(malformed_run_count);
                 return;
             }
-            let (Some(i1), Some(i2)) = (
-                run.get(k).copied(),
-                k.checked_add(1).and_then(|idx| run.get(idx).copied()),
-            ) else {
-                break;
-            };
-            triangles.push([hub, i1, i2]);
+            triangles.push(triangle);
         }
     }
 }

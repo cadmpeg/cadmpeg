@@ -2057,9 +2057,23 @@ pub(crate) fn project(
     if projected.assumed_points > 0 {
         losses.push(
             SolidEdgeLossCode::SketchDimensionPointsAssumed.note(format!(
-                "{} sketch dimensions use the points of their point indices, but their keypoint \
-             selectors give the same value at other points",
+                "{} sketch dimensions have point indices and keypoint selectors that give the same \
+             value at different points; the choice between them is assumed",
                 projected.assumed_points
+            )),
+        );
+    }
+    if projected.assumed_kinds > 0 {
+        losses.push(SolidEdgeLossCode::SketchDimensionKindAssumed.note(format!(
+            "{} sketch dimensions of kind 9 without a trailing value are read as twice a distance",
+            projected.assumed_kinds
+        )));
+    }
+    if projected.assumed_references > 0 {
+        losses.push(
+            SolidEdgeLossCode::SketchDimensionReferenceAssumed.note(format!(
+                "{} sketch dimensions are read as the distance from an assumed reference line",
+                projected.assumed_references
             )),
         );
     }

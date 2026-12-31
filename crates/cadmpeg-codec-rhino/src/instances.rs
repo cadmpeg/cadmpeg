@@ -8,6 +8,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
 use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::scalar::Magnification;
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::transform::Transform;
 use serde::{ser::SerializeStruct, Serialize};
@@ -100,7 +101,9 @@ impl UnitDetail {
         let (unit, scale) = i32::try_from(unit)
             .ok()
             .and_then(crate::settings::standard_scale)
-            .map_or((0, 1.0), |scale| (unit, scale / 1000.0));
+            .map_or((0, 1.0), |scale| {
+                (unit, scale / Magnification::MILLIMETERS_PER_METER.get())
+            });
         Self {
             unit,
             meters_per_unit: UnitScale::OtherBits(scale.to_bits()),

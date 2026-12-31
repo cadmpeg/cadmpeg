@@ -6,6 +6,7 @@ type HashMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::identity_hash::
 type HashSet<T> = std::collections::HashSet<T, cadmpeg_ir::identity_hash::FastBuildHasher>;
 
 use super::super::evaluate::finite;
+use cadmpeg_core::collections::insert_consistent_option;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::decode;
@@ -3314,18 +3315,9 @@ fn parametric_edges_on_caches(
 
 /// The parameter length of one turn of a closed spine.
 fn spine_turn(spine: &cadmpeg_ir::geometry::CurveGeometry) -> Option<f64> {
-    use cadmpeg_ir::geometry::SolvedCurveGeometry;
-    match spine.solved()? {
-        SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => {
-            Some(std::f64::consts::TAU)
-        }
-        SolvedCurveGeometry::Nurbs(nurbs) if nurbs.periodic() => {
-            let domain = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)?;
-            let [low, high] = domain.endpoints();
-            Some(high - low)
-        }
-        _ => None,
-    }
+    let solved = spine.solved()?;
+    let [low, high] = solved.period()?.endpoints();
+    Some(high - low)
 }
 
 /// The part of one spine turn by which a parameter may round past the interval of
@@ -3560,12 +3552,7 @@ fn coedge_pcurves_on_caches(
             .and_then(|index| eval_results.get(index))
             .cloned()
             .flatten();
-        let outcome = outcomes
-            .entry(pcurve_id)
-            .or_insert_with(|| restated.clone());
-        if *outcome != restated {
-            *outcome = None;
-        }
+        insert_consistent_option(&mut outcomes, pcurve_id, restated);
     }
     Ok(CoedgePcurveMoves {
         coedges,

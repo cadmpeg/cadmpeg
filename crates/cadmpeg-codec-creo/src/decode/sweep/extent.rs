@@ -1174,10 +1174,17 @@ pub(in super::super) fn report_extent_conflicts(
         };
         let caps = generated_cap_plane_extent(scan, ir, source_carriers, feature_id)?;
         if caps_oppose(caps, direction) {
-            losses.push(CreoLossCode::FeatureSweepIncomplete.note(format!(
-                "Extrusion feature {feature_id} takes its direction from its cap planes; \
+            losses.push(
+                CreoLossCode::FeatureSweepIncomplete
+                    .note(format!(
+                        "Extrusion feature {feature_id} takes its direction from its cap planes; \
                  its cylinders state the opposite direction."
-            )));
+                    ))
+                    .with_entity(crate::identity::text(
+                        &crate::identity::MODEL_FEATURE,
+                        feature_id,
+                    )),
+            );
             continue;
         }
         let Some((Some(ExtrudeExtent::OneSided(caps)), _)) = caps else {
@@ -1185,10 +1192,17 @@ pub(in super::super) fn report_extent_conflicts(
         };
         let [frames, caps] = [frames.get().abs(), caps.get().abs()];
         if (frames - caps).abs() > EPS_SWEEP_EXTENT_GEOMETRY * frames.max(caps).max(1.0) {
-            losses.push(CreoLossCode::FeatureSweepIncomplete.note(format!(
+            losses.push(
+                CreoLossCode::FeatureSweepIncomplete
+                    .note(format!(
                 "Extrusion feature {feature_id} takes its length {frames} from its cylinders; \
                  its cap planes are {caps} apart."
-            )));
+            ))
+                    .with_entity(crate::identity::text(
+                        &crate::identity::MODEL_FEATURE,
+                        feature_id,
+                    )),
+            );
         }
     }
     Ok(())
