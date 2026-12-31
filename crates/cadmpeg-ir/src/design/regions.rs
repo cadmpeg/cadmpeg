@@ -14,7 +14,9 @@ use std::f64::consts::{PI, TAU};
 use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 
 use crate::design::ids::{SketchEntityId, SketchId};
-use crate::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve, SketchEntity};
+use crate::design::ops::sketch::{
+    EntityDefinition, EntityForm, Planar, PlanarCurve, SketchEntity, SpatialCurve,
+};
 use crate::design::selection::{BoundaryUse, Fragment, SketchRegion};
 use crate::geometry::nurbs::crossings::{PlanarSpans, MAX_PAIR_EVALS};
 use crate::math::period::whole_periods;
@@ -66,6 +68,19 @@ impl Nearness {
     }
 }
 
+/// The role of a sketch entity when checking whether it can bound a region.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EntityRole {
+    /// A construction entity that bounds no region.
+    Construction,
+    /// A point or unsolved frame entity that bounds no region.
+    Point,
+    /// A text or block-instance entity that is not a curve.
+    NonCurve,
+    /// A curve entity (solved or unread).
+    Curve,
+}
+
 /// A sketch entity as the arrangement reads it.
 #[derive(Debug, Clone, cadmpeg_derive::New)]
 pub struct ArrangedEntity<'a> {
@@ -75,16 +90,54 @@ pub struct ArrangedEntity<'a> {
     pub sketch: &'a SketchId,
     /// Whether the entity bounds no region.
     pub construction: bool,
+    /// Whether the entity is an unsolved frame (a point that bounds no region).
+    pub point: bool,
+    /// Whether the entity is a non-curve form (`Text` or `BlockInstance`).
+    pub non_curve: bool,
     /// The solved curve. `None` where it is not read.
     pub curve: Option<Cow<'a, PlanarCurve>>,
 }
 
+impl ArrangedEntity<'_> {
+    /// Whether this entity is a construction entity, a point, a non-curve
+    /// form, or a curve.
+    #[must_use]
+    pub fn role(&self) -> EntityRole {
+        if self.construction {
+            EntityRole::Construction
+        } else if self.point
+            || matches!(
+                self.curve.as_deref(),
+                Some(PlanarCurve::Point(_) | PlanarCurve::Spatial(SpatialCurve::Point(_)))
+            )
+        {
+            EntityRole::Point
+        } else if self.non_curve {
+            EntityRole::NonCurve
+        } else {
+            EntityRole::Curve
+        }
+    }
+}
+
 impl<'a> From<&'a SketchEntity<Planar>> for ArrangedEntity<'a> {
     fn from(entity: &'a SketchEntity<Planar>) -> Self {
+        let point = matches!(
+            &entity.definition,
+            EntityDefinition::Defined { form, solved: None }
+                if matches!(**form, EntityForm::Frame)
+        );
+        let non_curve = matches!(
+            &entity.definition,
+            EntityDefinition::Defined { form, .. }
+                if matches!(**form, EntityForm::Text(_) | EntityForm::BlockInstance(_))
+        );
         Self {
             id: &entity.id,
             sketch: &entity.sketch,
             construction: entity.construction == Some(true),
+            point,
+            non_curve,
             curve: match &entity.definition {
                 EntityDefinition::Free(curve) => Some(curve),
                 EntityDefinition::Defined { solved, .. } => solved.as_ref(),
@@ -182,6 +235,13 @@ impl Met {
         Self {
             points: [Some(at), None],
             touch: Some(Touch { at, crossings }),
+        }
+    }
+
+    fn from_crossings(crossings: [Option<Point2>; 2], touch: Option<Point2>) -> Self {
+        match touch {
+            Some(at) => Self::touching(at, crossings.map(|crossing| crossing.unwrap_or(at))),
+            None => Self::at(crossings),
         }
     }
 }
@@ -317,6 +377,14 @@ impl Curve {
                 at.windows(2).map(|pair| distance(pair[0], pair[1])).sum()
             }
         }
+    }
+
+    /// Whether two parameters of the curve are at most `reach` apart along it,
+    /// also across the seam of a closed curve.
+    fn one_cut(&self, first: f64, second: f64, reach: f64) -> bool {
+        let (low, high) = (first.min(second), first.max(second));
+        self.arc_gap(low, high) <= reach
+            || (self.closed() && self.arc_gap(high, low + TAU) <= reach)
     }
 
     fn domain(&self) -> [f64; 2] {
@@ -668,12 +736,11 @@ fn angle_about(point: Point2, center: Point2, base: f64) -> f64 {
 
 fn line_circle(start: Point2, end: Point2, center: Point2, radius: f64, near: Nearness) -> Met {
     let crossings = line_circle_intersections(start, end, center, radius)
-        .map(|crossings| crossings.map(|(_, crossing)| crossing.get()));
-    if let Some((_, touch)) = line_circle_touch(start, end, center, radius, near.cut) {
-        let at = touch.get();
-        return Met::touching(at, crossings.unwrap_or([at; 2]));
-    }
-    crossings.map_or(Met::NOWHERE, |crossings| Met::at(crossings.map(Some)))
+        .map_or([None; 2], |crossings| {
+            crossings.map(|(_, crossing)| Some(crossing.get()))
+        });
+    let touch = line_circle_touch(start, end, center, radius, near.cut).map(|(_, at)| at.get());
+    Met::from_crossings(crossings, touch)
 }
 
 fn line_ellipse(
@@ -714,32 +781,36 @@ fn line_ellipse(
         )
     };
     let half = ((1.0 - norm2).max(0.0) / len2).sqrt();
-    if gap <= near.cut {
+    let (crossings, touch) = if gap <= near.cut {
         let crossings = [foot - half, foot + half].map(at_line);
-        if norm == 0.0 {
-            return Met::touching(at_line(foot), crossings);
-        }
-        let px = major_r * (fx / norm);
-        let py = minor_r * (fy / norm);
-        let tangent_point = Point2::new(
-            px.mul_add(ux, (-py).mul_add(uy, center.u)),
-            px.mul_add(uy, py.mul_add(ux, center.v)),
-        );
-        let (du, dv) = (end.u - start.u, end.v - start.v);
-        let proj = ((tangent_point.u - start.u) * du + (tangent_point.v - start.v) * dv)
-            / (du * du + dv * dv);
-        return Met::touching(at_line(proj), crossings);
-    }
-    let crossings = [foot - half, foot + half].map(|mut param| {
-        let norm_x = param.mul_add(dx, x0);
-        let norm_y = param.mul_add(dy, y0);
-        let deriv = 2.0 * (norm_x * dx + norm_y * dy);
-        if deriv.abs() > 0.0 {
-            param -= (norm_x * norm_x + norm_y * norm_y - 1.0) / deriv;
-        }
-        at_line(param)
-    });
-    Met::at(crossings.map(Some))
+        let at = if norm == 0.0 {
+            at_line(foot)
+        } else {
+            let px = major_r * (fx / norm);
+            let py = minor_r * (fy / norm);
+            let tangent_point = Point2::new(
+                px.mul_add(ux, (-py).mul_add(uy, center.u)),
+                px.mul_add(uy, py.mul_add(ux, center.v)),
+            );
+            let (du, dv) = (end.u - start.u, end.v - start.v);
+            let proj = ((tangent_point.u - start.u) * du + (tangent_point.v - start.v) * dv)
+                / (du * du + dv * dv);
+            at_line(proj)
+        };
+        (crossings.map(Some), Some(at))
+    } else {
+        let crossings = [foot - half, foot + half].map(|mut param| {
+            let norm_x = param.mul_add(dx, x0);
+            let norm_y = param.mul_add(dy, y0);
+            let deriv = 2.0 * (norm_x * dx + norm_y * dy);
+            if deriv.abs() > 0.0 {
+                param -= (norm_x * norm_x + norm_y * norm_y - 1.0) / deriv;
+            }
+            at_line(param)
+        });
+        (crossings.map(Some), None)
+    };
+    Met::from_crossings(crossings, touch)
 }
 
 fn circle_circle(first: Point2, radius: f64, second: Point2, other: f64, near: Nearness) -> Met {
@@ -750,11 +821,8 @@ fn circle_circle(first: Point2, radius: f64, second: Point2, other: f64, near: N
         .map_or([None; 2], |crossings| {
             crossings.map(|crossing| crossing.map(FinitePoint2::get))
         });
-    if let Some(touch) = circle_touch(first, radius, second, other, near.cut) {
-        let at = touch.get();
-        return Met::touching(at, crossings.map(|crossing| crossing.unwrap_or(at)));
-    }
-    Met::at(crossings)
+    let touch = circle_touch(first, radius, second, other, near.cut).map(FinitePoint2::get);
+    Met::from_crossings(crossings, touch)
 }
 
 #[derive(Debug)]
@@ -944,26 +1012,34 @@ impl Arrangement {
             .map(Into::<ArrangedEntity<'a>>::into)
             .filter(|entity| entity.sketch == sketch)
         {
-            let slot = match Curve::of(entity.curve.as_deref(), near) {
-                _ if entity.construction => Slot::Construction,
-                Kind::Point => Slot::Point,
-                Kind::Curve(curve, bounds) => {
+            let slot = match entity.role() {
+                EntityRole::Construction => Slot::Construction,
+                EntityRole::Point => Slot::Point,
+                EntityRole::NonCurve => {
                     admit(curves.len() + unread.len() + short.len())?;
-                    curves.push(curve);
-                    boxes.push(bounds);
-                    named.push(entity.id.clone());
-                    Slot::Curve(curves.len() - 1)
-                }
-                Kind::Short(ends) => {
-                    admit(curves.len() + unread.len() + short.len())?;
-                    short.push(ends);
-                    Slot::Short
-                }
-                Kind::Unread(curve) => {
-                    admit(curves.len() + unread.len() + short.len())?;
-                    unread.push(curve);
+                    unread.push(None);
                     Slot::Unread
                 }
+                EntityRole::Curve => match Curve::of(entity.curve.as_deref(), near) {
+                    Kind::Point => Slot::Point,
+                    Kind::Curve(curve, bounds) => {
+                        admit(curves.len() + unread.len() + short.len())?;
+                        curves.push(curve);
+                        boxes.push(bounds);
+                        named.push(entity.id.clone());
+                        Slot::Curve(curves.len() - 1)
+                    }
+                    Kind::Short(ends) => {
+                        admit(curves.len() + unread.len() + short.len())?;
+                        short.push(ends);
+                        Slot::Short
+                    }
+                    Kind::Unread(curve) => {
+                        admit(curves.len() + unread.len() + short.len())?;
+                        unread.push(curve);
+                        Slot::Unread
+                    }
+                },
             };
             slots.insert(entity.id.clone(), slot);
         }
@@ -1010,6 +1086,7 @@ impl Arrangement {
         let curve = &self.curves[index];
         let around = self.boxes[index];
         let mut nodes = Nodes::default();
+        let mut ends = self.short.iter().flatten().copied().collect::<Vec<_>>();
         let mut lost = false;
         let mut left = MAX_CROSSING_WORK / self.curves.len();
         let last = self
@@ -1026,26 +1103,26 @@ impl Arrangement {
             let mut work = allowed;
             lost |= !curve.meet(other, self.near, &mut work, &mut nodes);
             left -= allowed - work;
-            nodes.points.extend(other.ends().into_iter().flatten());
+            ends.extend(other.ends().into_iter().flatten());
         }
         let Nodes {
-            points: mut nodes,
+            points: mut crossings,
             touches,
         } = nodes;
-        nodes.extend(
-            self.short
-                .iter()
-                .flatten()
-                .chain(self.extra_cuts.iter())
-                .copied(),
-        );
-        if let Some(ends) = curve.ends() {
-            nodes.retain(|node| ends.iter().all(|own| distance(*own, *node) > end));
-        }
-        let mut found = curve.parameters_of(&nodes, self.near).unwrap_or_else(|| {
-            lost = true;
-            Vec::new()
-        });
+        crossings.extend(&self.extra_cuts);
+        let mut parameters_of = |mut nodes: Vec<Point2>| {
+            if let Some(own) = curve.ends() {
+                nodes.retain(|node| own.iter().all(|own| distance(*own, *node) > end));
+            }
+            curve.parameters_of(&nodes, self.near).unwrap_or_else(|| {
+                lost = true;
+                Vec::new()
+            })
+        };
+        let ends = parameters_of(ends);
+        let mut found = parameters_of(crossings);
+        found.retain(|crossing| ends.iter().all(|at| !curve.one_cut(*crossing, *at, end)));
+        found.extend(ends);
         found.sort_by(f64::total_cmp);
         let mut cuts: Vec<f64> = Vec::new();
         for parameter in found {

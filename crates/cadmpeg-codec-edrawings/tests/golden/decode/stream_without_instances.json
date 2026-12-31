@@ -44,12 +44,22 @@
       "surfaces": [],
       "vertices": []
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [],
       "appearances": [],
       "articulations": [],
-      "assets": [],
+      "assets": [
+        {
+          "content": {
+            "data": "/9hzeW50aGV0aWMgcHJldmlldw==",
+            "kind": "embedded"
+          },
+          "id": "edrawings:model:asset#preview-0",
+          "media_type": "image/jpeg",
+          "name": "preview.jpg"
+        }
+      ],
       "attributes": [],
       "colliders": [],
       "declared_measures": [],

@@ -62,19 +62,59 @@ pub(super) fn stating_scalars(native: &SldprtNative, read: &DesignRead) -> Stati
         .rev()
         .map(|node| (&node.id, node.native_ref.as_str()))
         .collect::<HashMap<_, _>>();
+    let features_by_id = native
+        .feature_histories
+        .iter()
+        .flat_map(|history| &history.features)
+        .map(|feature| (feature.id.as_str(), feature))
+        .collect::<HashMap<_, _>>();
     let of_lane = |lane: &FeatureInputLane| {
-        let names = crate::resolved_features::scalars::name_values(lane);
-        let objects = FeatureObjects::new(&native.feature_histories, lane);
+        let lane_scalars = crate::resolved_features::parameters::LaneScalars::new(
+            lane,
+            FeatureObjects::new(&native.feature_histories, lane),
+        );
+        let has_value_only = lane
+            .scalars
+            .iter()
+            .any(|scalar| lane_scalars.is_value_only(scalar));
+        let stated = if has_value_only {
+            crate::resolved_features::parameter_classes::stated_parameters(lane, None)
+        } else {
+            HashMap::new()
+        };
         let mut named = HashMap::<_, Vec<_>>::new();
         for (at, scalar) in lane.scalars.iter().enumerate() {
-            let feature = scalar.feature_ref.as_deref().or_else(|| {
-                let (_, feature) = objects
-                    .before(usize::try_from(scalar.offset).ok()?)
-                    .last()?;
-                Some(feature.id.as_str())
-            });
-            if let (Some(feature), Some(&name)) = (feature, names.get(scalar.name.as_str())) {
-                named.entry((feature, name)).or_default().push(at);
+            let owner = lane_scalars.owner_id(scalar);
+            let name = lane_scalars.name(scalar);
+            if lane_scalars.is_value_only(scalar) {
+                let is_count = matches!(
+                    stated.get(scalar.id.as_str()),
+                    Some(
+                        crate::resolved_features::parameter_classes::Statement::Parameter(
+                            crate::resolved_features::parameter_classes::StatedParameter::Count(_),
+                        )
+                    )
+                );
+                let kept = owner
+                    .and_then(|id| features_by_id.get(id).copied())
+                    .zip(name)
+                    .is_some_and(|(feature, name)| {
+                        lane_scalars.keeps_value_only(
+                            scalar,
+                            feature,
+                            name.value.as_str(),
+                            is_count,
+                        )
+                    });
+                if !kept {
+                    continue;
+                }
+            }
+            if let (Some(feature), Some(name)) = (owner, name) {
+                named
+                    .entry((feature, name.value.as_str()))
+                    .or_default()
+                    .push(at);
             }
         }
         read.parameters
@@ -485,11 +525,9 @@ impl Patcher<'_> {
                     continue;
                 };
                 let payload = &mut self.native.feature_input_lanes[lane].native_payload;
-                let stored = field
-                    .checked_add(2)
-                    .and_then(|end| payload.get_mut(field..end));
-                if let Some(stored) =
-                    stored.filter(|stored| **stored == u16::from(base).to_le_bytes())
+                if let Some(stored) = cadmpeg_core::bytes::slot_mut(payload, field, 2)
+                    .ok()
+                    .filter(|stored| **stored == u16::from(base).to_le_bytes())
                 {
                     stored.copy_from_slice(&u16::from(flag).to_le_bytes());
                 }
@@ -528,21 +566,13 @@ pub(super) fn write_scalar(
         .ok_or_else(|| CodecError::malformed("SLDPRT scalar update is non-finite"))?;
     let offset = usize::try_from(scalar.offset)
         .map_err(|_| CodecError::Malformed("SLDPRT scalar offset exceeds address space".into()))?;
-    let end = offset.checked_add(8).ok_or_else(|| {
-        CodecError::malformed(format_args!(
-            "SLDPRT scalar {} offset overflows address space",
-            scalar.id
-        ))
-    })?;
-    lane.native_payload
-        .get_mut(offset..end)
-        .ok_or_else(|| {
+    cadmpeg_core::bytes::overwrite(&mut lane.native_payload, offset, &number.to_le_bytes())
+        .map_err(|_| {
             CodecError::malformed(format_args!(
                 "SLDPRT scalar {} lies outside its payload",
                 scalar.id
             ))
-        })?
-        .copy_from_slice(&number.to_le_bytes());
+        })?;
     scalar.value = Some(value);
     Ok(())
 }

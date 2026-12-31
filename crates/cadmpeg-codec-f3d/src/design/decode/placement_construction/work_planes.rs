@@ -404,12 +404,13 @@ fn decode_constructed_plane_entities(
     unread: &mut UnreadPlanes,
 ) -> Result<Vec<ConstructedPlaneEntity>, cadmpeg_core::CodecError> {
     use crate::design::decode::meta::{
-        classify_origin_entity, metadata_for_bulk_stream, scan_typed_primary_frames,
-        OriginClassification, OriginEntity,
+        metadata_for_bulk_stream, scan_typed_primary_frames, OriginClassification, OriginEntity,
+        OriginSummaryIndex,
     };
     use cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_GEOMETRY;
 
     let mut out = Vec::new();
+    let origin_summary = std::cell::OnceCell::new();
 
     for entry in scan.entries.iter().filter(|entry| {
         scan.is_design_stream(entry, cadmpeg_core::container::ContainerRole::Bulkstream)
@@ -427,13 +428,17 @@ fn decode_constructed_plane_entities(
             "work-plane",
         )?;
         for (entity, _) in typed.refused {
-            unread.refused_type.push(
-                classify_origin_entity(types, &scope, entity),
-                &format!("record {entity} of {}", entry.name),
-            );
+            let class = origin_summary
+                .get_or_init(|| OriginSummaryIndex::new(types))
+                .classify(&scope, entity);
+            unread
+                .refused_type
+                .push(class, &format!("record {entity} of {}", entry.name));
         }
         for frame in typed.frames {
-            let class = classify_origin_entity(types, &scope, frame.entity_id);
+            let class = origin_summary
+                .get_or_init(|| OriginSummaryIndex::new(types))
+                .classify(&scope, frame.entity_id);
             if matches!(class, OriginClassification::Origin(OriginEntity::Plane(_))) {
                 continue;
             }

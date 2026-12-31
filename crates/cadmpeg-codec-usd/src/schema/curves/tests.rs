@@ -19,43 +19,11 @@ fn curves(prim_type: &str, body: &str) -> super::Batch {
 /// The point of a NURBS curve at `parameter`, by de Boor's recursion.
 fn evaluate(curve: &CurveData, parameter: f64) -> [f64; 3] {
     let degree = usize::try_from(curve.degree).unwrap();
-    let knots = &curve.knots;
-    let count = curve.points.len();
-    let span = (degree..count)
-        .rev()
-        .find(|span| knots[*span] <= parameter)
-        .unwrap_or(degree);
-    let weights = curve.weights.clone().unwrap_or_else(|| vec![1.0; count]);
-    let mut homogeneous: Vec<[f64; 4]> = (0..=degree)
-        .map(|offset| {
-            let index = span - degree + offset;
-            let weight = weights[index];
-            let point = curve.points[index];
-            [
-                point[0] * weight,
-                point[1] * weight,
-                point[2] * weight,
-                weight,
-            ]
-        })
-        .collect();
-    for level in 1..=degree {
-        for offset in (level..=degree).rev() {
-            let index = span - degree + offset;
-            let alpha =
-                (parameter - knots[index]) / (knots[index + degree + 1 - level] - knots[index]);
-            let previous = homogeneous[offset - 1];
-            for (value, before) in homogeneous[offset].iter_mut().zip(previous) {
-                *value = (1.0 - alpha) * before + alpha * *value;
-            }
-        }
-    }
-    let point = homogeneous[degree];
-    [
-        point[0] / point[3],
-        point[1] / point[3],
-        point[2] / point[3],
-    ]
+    let weights = curve
+        .weights
+        .clone()
+        .unwrap_or_else(|| vec![1.0; curve.points.len()]);
+    crate::brep::nurbs::point_at(degree, &curve.knots, &curve.points, &weights, parameter).unwrap()
 }
 
 fn domain(curve: &CurveData) -> [f64; 2] {

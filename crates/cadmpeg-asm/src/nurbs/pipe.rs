@@ -220,38 +220,12 @@ fn eval_nurbs_pos_der(curve: &NurbsCurve, t: f64) -> Option<(Vector3, Vector3)> 
     }
 
     // De Boor evaluation for position (degree).
-    for r in 1..=degree {
-        for j in (r..=degree).rev() {
-            let i = span - degree + j;
-            let left = knots[i];
-            let right = knots[i + degree + 1 - r];
-            let denom = right - left;
-            let alpha = if denom.abs() > 0.0 {
-                (t - left) / denom
-            } else {
-                0.0
-            };
-            work[j] = blend_h(work[j - 1], work[j], alpha);
-        }
-    }
+    cadmpeg_ir::eval::de_boor_blend(degree, knots, span - degree, t, &mut work, None, 0.0)?;
     let pos_h = work[degree];
 
     // De Boor evaluation for first derivative (degree - 1).
     let ddeg = degree - 1;
-    for r in 1..=ddeg {
-        for j in (r..=ddeg).rev() {
-            let i = span - ddeg + j;
-            let left = knots[i];
-            let right = knots[i + ddeg + 1 - r];
-            let denom = right - left;
-            let alpha = if denom.abs() > 0.0 {
-                (t - left) / denom
-            } else {
-                0.0
-            };
-            dwork[j] = blend_h(dwork[j - 1], dwork[j], alpha);
-        }
-    }
+    cadmpeg_ir::eval::de_boor_blend(ddeg, knots, span - ddeg, t, &mut dwork, None, 0.0)?;
     let der_h = dwork[ddeg];
 
     let w = pos_h[3];
@@ -271,16 +245,6 @@ fn eval_nurbs_pos_der(curve: &NurbsCurve, t: f64) -> Option<(Vector3, Vector3)> 
         return None;
     }
     Some((pos, der))
-}
-
-fn blend_h(left: [f64; 4], right: [f64; 4], alpha: f64) -> [f64; 4] {
-    let inv = 1.0 - alpha;
-    [
-        inv * left[0] + alpha * right[0],
-        inv * left[1] + alpha * right[1],
-        inv * left[2] + alpha * right[2],
-        inv * left[3] + alpha * right[3],
-    ]
 }
 
 fn find_knot_span(knots: &[f64], n: usize, degree: usize, t: f64) -> usize {
@@ -382,7 +346,7 @@ fn pipe_poles_and_der(
 
 /// Evaluate a rational quadratic B-spline curve over `u` with precomputed
 /// arc parameters at parameter `u` from its column poles.
-fn eval_u_arc(u: f64, u_knots: &[f64], u_weights: &[f64], poles: &[Vector3]) -> Vector3 {
+fn eval_u_arc(u: f64, u_knots: &[f64], u_weights: &[f64], poles: &[Vector3]) -> Option<Vector3> {
     let n = poles.len();
     let deg = 2;
     let span = find_knot_span(u_knots, n, deg, u);
@@ -393,22 +357,13 @@ fn eval_u_arc(u: f64, u_knots: &[f64], u_weights: &[f64], poles: &[Vector3]) -> 
         let p = poles[idx];
         *slot = [p.x * w, p.y * w, p.z * w, w];
     }
-    for r in 1..=deg {
-        for j in (r..=deg).rev() {
-            let i = span - deg + j;
-            let left = u_knots[i];
-            let right = u_knots[i + deg + 1 - r];
-            let denom = right - left;
-            let alpha = if denom.abs() > 0.0 {
-                (u - left) / denom
-            } else {
-                0.0
-            };
-            work[j] = blend_h(work[j - 1], work[j], alpha);
-        }
-    }
+    cadmpeg_ir::eval::de_boor_blend(deg, u_knots, span - deg, u, &mut work, None, 0.0)?;
     let w = work[deg][3];
-    Vector3::new(work[deg][0] / w, work[deg][1] / w, work[deg][2] / w)
+    Some(Vector3::new(
+        work[deg][0] / w,
+        work[deg][1] / w,
+        work[deg][2] / w,
+    ))
 }
 
 fn eval_cubic_bezier(p: [Vector3; 4], s: f64) -> Vector3 {
@@ -523,7 +478,7 @@ fn build_pipe_surface(
             }
             let mut span_err = 0.0_f64;
             for &u in &test_angles {
-                let approx = eval_u_arc(u, &u_knots, &u_weights, &mid_poles);
+                let approx = eval_u_arc(u, &u_knots, &u_weights, &mid_poles)?;
                 let exact = exact_frame.point(radius, u);
                 let err = (approx - exact).norm();
                 if !err.is_finite() {

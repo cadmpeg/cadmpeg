@@ -25,7 +25,7 @@ fn decode_ir(bytes: &[u8]) -> (cadmpeg_ir::CadIr, Vec<cadmpeg_ir::report::loss::
     (ir, losses)
 }
 
-fn assert_ir_structural_invariants(ir: &cadmpeg_ir::CadIr) {
+pub(super) fn assert_ir_structural_invariants(ir: &cadmpeg_ir::CadIr) {
     let roots: Vec<_> = ir
         .model
         .product_definitions
@@ -359,8 +359,10 @@ fn decodes_triangulated_polygonal_faceted_extruded_and_mapped_geometry() {
         #700=IFCRELAGGREGATES('r',$,$,$,#10,(#104,#205,#311,#405,#414,#426,#506,#507,#603));\n";
 
     let (ir, losses) = decode_ir(&synthetic_ifc("IFC4X3_ADD2", "2;1", body));
-    // 1 each for TriWall, PolySlab, BrepMember, RectBeam, CircCol, LPlate + 1 shared RepresentationMap #500.
-    assert_eq!(ir.model.tessellations.len(), 7);
+    // Tessellations: TriWall, PolySlab, BrepMember (3).
+    // Exact analytic B-rep solids: RectBeam, CircCol, LPlate + shared RepresentationMap #500 (4).
+    assert_eq!(ir.model.tessellations.len(), 3);
+    assert_eq!(ir.geometry.bodies.len(), 4);
     let map_def = ir
         .model
         .product_definitions

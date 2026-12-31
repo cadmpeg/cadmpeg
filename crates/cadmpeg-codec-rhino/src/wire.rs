@@ -11,10 +11,7 @@ use cadmpeg_core::text::{hex_value, swap_guid_fields};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{FiniteBinary32, FiniteReal, FiniteVector};
 
-use crate::chunks::{
-    bounded_count, checked_count_bytes, open_long_chunk, ArchiveVersion, BoundedReader, Chunk,
-    FramingError,
-};
+use crate::chunks::{open_versioned_anonymous, ArchiveVersion, BoundedReader, Chunk, FramingError};
 use crate::geometry_error::GeometryError;
 use crate::layout::uuid_wire_form as uuid_wire;
 
@@ -125,6 +122,17 @@ pub(crate) fn read_finite(
     finite(offset, value, label)
 }
 
+pub(crate) fn read_finite_view(
+    view: &mut cadmpeg_core::decode::View<'_>,
+    label: &str,
+) -> Result<FiniteReal, FramingError> {
+    let offset = view.position();
+    let value = view
+        .req_f64_le()
+        .map_err(|_| FramingError::structural(offset, format!("{label} truncated")))?;
+    finite(offset, value, label)
+}
+
 pub(crate) trait FiniteWireScalar: Sized + Copy {
     const ZERO: Self;
     fn read_finite_option(reader: &mut BoundedReader<'_>) -> Result<Option<Self>, FramingError>;
@@ -166,12 +174,16 @@ pub(crate) fn read_finite_array<const N: usize, T: FiniteWireScalar>(
     Ok(values)
 }
 
+pub(crate) fn is_increasing_interval(interval: [f64; 2]) -> bool {
+    interval[0].is_finite() && interval[1].is_finite() && interval[0] < interval[1]
+}
+
 pub(crate) fn increasing_interval(
     value: FiniteVector<2>,
     offset: usize,
     label: &str,
 ) -> Result<FiniteVector<2>, GeometryError> {
-    if value[0] < value[1] {
+    if is_increasing_interval(value.get()) {
         Ok(value)
     } else {
         Err(crate::geometry_error::error(offset, label))
@@ -204,14 +216,10 @@ pub(crate) fn element_count(
     width: usize,
 ) -> Result<usize, GeometryError> {
     let offset = reader.position();
-    let raw = reader.i32()?;
     let Some(limit) = reader.remaining().checked_div(width) else {
         return Err(FramingError::structural(offset, "element width is zero").into());
     };
-    let bytes = checked_count_bytes(raw, width, reader.remaining(), limit, offset)?;
-    bytes
-        .checked_div(width)
-        .ok_or_else(|| FramingError::structural(offset, "element width is zero").into())
+    reader.checked_count(width, limit).map_err(Into::into)
 }
 
 pub(crate) fn anonymous_record<'a>(
@@ -254,29 +262,22 @@ pub(crate) fn open_uuid_list<'a>(
     reader: &mut BoundedReader<'a>,
     archive: ArchiveVersion,
     label: &str,
+    cap: usize,
 ) -> Result<(Chunk, BoundedReader<'a>, usize), FramingError> {
-    let (chunk, mut payload) = open_long_chunk(
+    let (chunk, mut payload, version) = open_versioned_anonymous(
         reader.backing_bytes(),
         reader.position(),
         reader.end(),
         archive,
-        ANONYMOUS,
         format!("{label} wrapper is invalid"),
     )?;
-    let version = (payload.i32()?, payload.i32()?);
     if version.0 != 1 || version.1 < 0 {
         return Err(FramingError::unsupported(
             chunk.body().start,
             format!("{label} version is unsupported"),
         ));
     }
-    let count = payload.i32()?;
-    let bytes = bounded_count(&payload, count, uuid_wire::LEN)?;
-    let items = bytes
-        .checked_div(uuid_wire::LEN)
-        .ok_or(FramingError::Overflow {
-            offset: chunk.body().start,
-        })?;
+    let items = payload.checked_count(uuid_wire::LEN, cap)?;
     Ok((chunk, payload, items))
 }
 
@@ -284,7 +285,7 @@ pub(crate) fn read_uuid_list(
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
 ) -> Result<Vec<Uuid>, FramingError> {
-    let (chunk, mut payload, count) = open_uuid_list(reader, archive, "UUID list")?;
+    let (chunk, mut payload, count) = open_uuid_list(reader, archive, "UUID list", 1 << 16)?;
     let mut values = Vec::new();
     for _ in 0..count {
         values.push(uuid(&mut payload)?);

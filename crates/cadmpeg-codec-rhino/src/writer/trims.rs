@@ -120,7 +120,6 @@ fn trim_fault(
     along: impl Fn(f64) -> Result<Option<Point3>, CodecError>,
     image: impl Fn(Point2) -> Result<Result<Point3, TrimFault>, CodecError>,
 ) -> Result<Option<TrimFault>, CodecError> {
-    let within = |distance: f64| distance.is_finite() && distance <= trim.tolerance;
     let off_end = |point: Point3, end: TrimEnd| {
         let distance = point.distance(end.point);
         (!distance.is_finite() || distance > trim.tolerance.max(end.reach)).then_some(distance)
@@ -145,7 +144,14 @@ fn trim_fault(
             &mut closest_sample,
             &mut sample_distances,
         )?;
-        if !within(distance) {
+        let allowed = if index == 0 {
+            trim.tolerance.max(trim.ends[0].reach)
+        } else if index == last {
+            trim.tolerance.max(trim.ends[1].reach)
+        } else {
+            trim.tolerance
+        };
+        if !distance.is_finite() || distance > allowed {
             return Ok(Some(TrimFault::OffEdge(distance)));
         }
         if index == 0 {
@@ -247,20 +253,324 @@ pub(super) fn validate_singular_trim(
 }
 
 fn surface_domain(surface: &NurbsSurface) -> Result<[[f64; 2]; 2], CodecError> {
-    let degree = |degree: u32| {
-        usize::try_from(degree)
-            .map_err(|_| CodecError::Malformed("Rhino count exceeds address space".into()))
+    let (u, v) = super::convert::nurbs_surface_domain(surface).ok_or_else(|| {
+        CodecError::NotImplemented("NURBS surface has no active knot domain".into())
+    })?;
+    Ok([u, v])
+}
+
+pub(super) struct RecomputedTrim {
+    pub(super) payload: ([u8; 16], Vec<u8>),
+    pub(super) domain: [f64; 2],
+    pub(super) uv_samples: Option<Vec<Point2>>,
+}
+
+pub(super) struct RecomputeTarget<'a, 'b> {
+    pub(super) ctx: &'a DecodeContext<'a>,
+    pub(super) face_tolerance: f64,
+    pub(super) edge: &'a WritableEdge<'b>,
+    pub(super) edge_samples: &'a OnceCell<Option<EdgeSamples>>,
+    pub(super) ends: [TrimEnd; 2],
+    pub(super) reversed: bool,
+    pub(super) pcurve_id: &'a cadmpeg_ir::ids::PcurveId,
+    pub(super) need_uv: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct PlaneFrame {
+    pub(super) origin: Point3,
+    pub(super) normal: cadmpeg_ir::math::Vector3,
+    pub(super) u_axis: cadmpeg_ir::math::Vector3,
+    pub(super) allowance: f64,
+}
+
+const PULLBACK_MIN_SAMPLES: usize = 17;
+// resource-cap: MAX_PULLBACK_SAMPLES = N
+const MAX_PULLBACK_SAMPLES: usize = 257;
+
+pub(super) fn recompute_plane_trim(
+    target: &RecomputeTarget<'_, '_>,
+    vertices: &[super::model::WritableVertex<'_>],
+    plane: PlaneFrame,
+) -> Result<Option<RecomputedTrim>, CodecError> {
+    let RecomputeTarget {
+        ctx,
+        face_tolerance,
+        edge,
+        edge_samples,
+        ends,
+        reversed,
+        pcurve_id,
+        need_uv,
+    } = *target;
+    let PlaneFrame {
+        origin,
+        normal,
+        u_axis,
+        allowance: plane_allowance,
+    } = plane;
+    let Ok(payload) = super::generated_projected_brep_c2_curve(
+        vertices,
+        edge,
+        reversed,
+        origin,
+        normal,
+        u_axis,
+        plane_allowance,
+    ) else {
+        return Ok(None);
     };
-    Ok([
-        [
-            surface.u_knots()[degree(surface.u_degree())?],
-            surface.u_knots()[surface.u_count()],
-        ],
-        [
-            surface.v_knots()[degree(surface.v_degree())?],
-            surface.v_knots()[surface.v_count()],
-        ],
-    ])
+    let domain = FiniteReal::raw_array(edge.domain);
+    let geometry = match edge.curve {
+        WritableEdgeCurve::Line(_) => {
+            let (from, to) = if reversed {
+                (edge.end, edge.start)
+            } else {
+                (edge.start, edge.end)
+            };
+            let [u0, v0, _] = super::plane_uv(vertices[from].point, origin, normal, u_axis);
+            let [u1, v1, _] = super::plane_uv(vertices[to].point, origin, normal, u_axis);
+            let span = domain[1] - domain[0];
+            if !(span > 0.0 && span.is_finite()) {
+                return Ok(None);
+            }
+            let dir = Point2::new((u1 - u0) / span, (v1 - v0) / span);
+            let line_origin = Point2::new(u0 - dir.u * domain[0], v0 - dir.v * domain[0]);
+            let Ok(line) = cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(line_origin, dir)
+            else {
+                return Ok(None);
+            };
+            PcurveGeometry::Line(line)
+        }
+        WritableEdgeCurve::Nurbs(nurbs) => {
+            let mut projected = nurbs.clone();
+            let mapped = projected.try_map_control_points(|_, point| {
+                let uv = super::plane_uv(point.get(), origin, normal, u_axis);
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(uv[0], uv[1], 0.0)).ok_or_else(
+                    || {
+                        cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
+                            "non-finite projected point".into(),
+                        )
+                    },
+                )
+            });
+            if mapped.is_err() {
+                return Ok(None);
+            }
+            if reversed {
+                let Ok(degree) = usize::try_from(projected.degree()) else {
+                    return Ok(None);
+                };
+                let sum = projected.knots()[degree] + projected.knots()[projected.pole_count()];
+                projected.reverse_parameterization();
+                if projected
+                    .edit_knots(|knots| {
+                        for knot in knots {
+                            *knot += sum;
+                        }
+                    })
+                    .is_err()
+                {
+                    return Ok(None);
+                }
+            }
+            let Ok(pcurve_nurbs) = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+                projected.degree(),
+                projected.knots().to_vec(),
+                projected
+                    .pole_rows()
+                    .raw_points()
+                    .into_iter()
+                    .map(|point| Point2::new(point.x, point.y))
+                    .collect::<Vec<_>>(),
+                projected.weights().map(|weights| {
+                    weights
+                        .into_iter()
+                        .map(cadmpeg_ir::scalar::NonZeroReal::get)
+                        .collect::<Vec<_>>()
+                }),
+                projected.periodic(),
+            ) else {
+                return Ok(None);
+            };
+            PcurveGeometry::Nurbs {
+                nurbs: pcurve_nurbs,
+            }
+        }
+    };
+    let candidate = cadmpeg_ir::geometry::pcurve::Pcurve {
+        id: pcurve_id.clone(),
+        geometry,
+        metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
+    };
+    let check = WritablePcurve {
+        source: &candidate,
+        payload: payload.clone(),
+        domain_extent_points: Vec::new(),
+        domain,
+        reversed: false,
+    };
+    let surface = WritableFaceSurface::Plane {
+        origin,
+        normal,
+        u_axis,
+    };
+    if validate_trim(
+        ctx,
+        surface,
+        face_tolerance,
+        edge,
+        edge_samples,
+        ends,
+        &check,
+    )?
+    .is_some()
+    {
+        return Ok(None);
+    }
+    let uv_samples = if need_uv {
+        super::model::sample_plane_edge_uv(ctx, edge, reversed, origin, normal, u_axis)?
+    } else {
+        None
+    };
+    Ok(Some(RecomputedTrim {
+        payload,
+        domain,
+        uv_samples,
+    }))
+}
+
+pub(super) fn recompute_nurbs_trim(
+    target: &RecomputeTarget<'_, '_>,
+    surface: &NurbsSurface,
+    pole_count: i32,
+) -> Result<Option<RecomputedTrim>, CodecError> {
+    let RecomputeTarget {
+        ctx,
+        face_tolerance,
+        edge,
+        edge_samples,
+        ends,
+        reversed,
+        pcurve_id,
+        need_uv,
+    } = *target;
+    let domain = FiniteReal::raw_array(edge.domain);
+    if !crate::wire::is_increasing_interval(domain) {
+        return Ok(None);
+    }
+    let knots = match edge.curve {
+        WritableEdgeCurve::Nurbs(nurbs) => nurbs.knots().as_slice(),
+        WritableEdgeCurve::Line(_) => &[],
+    };
+    let mut parameters = span_samples(domain, knots);
+    if parameters.len() < PULLBACK_MIN_SAMPLES {
+        let steps = PULLBACK_MIN_SAMPLES - 1;
+        for index in 0..=steps {
+            let fraction = f64::from(u32::try_from(index).unwrap_or(0))
+                / f64::from(u32::try_from(steps).unwrap_or(1));
+            parameters.push(domain[0] + (domain[1] - domain[0]) * fraction);
+        }
+        parameters.sort_by(f64::total_cmp);
+        parameters.dedup_by(|right, left| (*right - *left).abs() <= EPS_WRITE_DEGENERATE);
+    }
+    if parameters.len() < 2 || parameters.len() > MAX_PULLBACK_SAMPLES {
+        return Ok(None);
+    }
+    let mut uvs = Vec::with_capacity(parameters.len());
+    let mut seed: Option<Point2> = None;
+    for &parameter in &parameters {
+        let Some(point) = edge_curve_point(ctx, edge, parameter)? else {
+            return Ok(None);
+        };
+        let Some((uv, _)) = cadmpeg_ir::eval::nurbs_surface_parameter_and_point_near_point(
+            EvaluationAdmission::Write(ctx),
+            surface,
+            point,
+            seed,
+        )?
+        else {
+            return Ok(None);
+        };
+        let uv = uv.get();
+        if !uv.u.is_finite() || !uv.v.is_finite() {
+            return Ok(None);
+        }
+        seed = Some(uv);
+        uvs.push(uv);
+    }
+    cadmpeg_ir::geometry::periods::unwrap_lane(surface.parameter_periods(), &mut uvs);
+    if reversed {
+        uvs.reverse();
+        let sum = domain[0] + domain[1];
+        parameters = parameters.into_iter().rev().map(|t| sum - t).collect();
+        parameters[0] = domain[0];
+        if let Some(last) = parameters.last_mut() {
+            *last = domain[1];
+        }
+    }
+    let mut curve_knots = Vec::with_capacity(parameters.len() + 2);
+    curve_knots.push(parameters[0]);
+    curve_knots.extend_from_slice(&parameters);
+    if let Some(&last) = parameters.last() {
+        curve_knots.push(last);
+    }
+    let poles: Vec<Point3> = uvs.iter().map(|uv| Point3::new(uv.u, uv.v, 0.0)).collect();
+    let Ok(pcurve_nurbs) = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+        1,
+        curve_knots.clone(),
+        uvs.clone(),
+        None,
+        false,
+    ) else {
+        return Ok(None);
+    };
+    let Ok(nurbs) =
+        cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(1, curve_knots, poles, None, false)
+    else {
+        return Ok(None);
+    };
+    let payload = (
+        super::NURBS_CURVE_CLASS,
+        super::nurbs_curve_payload_dimension(&nurbs, 2)?,
+    );
+    let candidate = cadmpeg_ir::geometry::pcurve::Pcurve {
+        id: pcurve_id.clone(),
+        geometry: PcurveGeometry::Nurbs {
+            nurbs: pcurve_nurbs,
+        },
+        metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
+    };
+    let check = WritablePcurve {
+        source: &candidate,
+        payload: payload.clone(),
+        domain_extent_points: Vec::new(),
+        domain,
+        reversed: false,
+    };
+    let surface_ref = WritableFaceSurface::Nurbs {
+        surface,
+        pole_count,
+    };
+    if validate_trim(
+        ctx,
+        surface_ref,
+        face_tolerance,
+        edge,
+        edge_samples,
+        ends,
+        &check,
+    )?
+    .is_some()
+    {
+        return Ok(None);
+    }
+    let uv_samples = need_uv.then_some(uvs);
+    Ok(Some(RecomputedTrim {
+        payload,
+        domain,
+        uv_samples,
+    }))
 }
 
 fn surface_image(
@@ -392,8 +702,6 @@ pub(super) fn refine_closest<E>(
         beside(closest.checked_add(1)),
     ];
     let least = narrowed(bracket, start, CLOSEST_POINT_STEPS, enough, &mut distance)?;
-    // On a closed curve the first and the last sample are one point, and the
-    // closest point may lie beside the other of the two.
     let last = distances.len() - 1;
     let far_side = match closest {
         0 if last > 1 && distances[last] < distances[1] => [last - 1, last],
@@ -428,5 +736,71 @@ mod tests {
             .expect("a closest point");
             assert!(found.value <= 1.0e-9, "{nearest}: {found:?}");
         }
+    }
+
+    #[test]
+    fn vertex_tolerance_covers_pcurve_endpoint_gap_before_off_edge_check() {
+        use super::{trim_fault, EdgeSamples, Trim, TrimEnd};
+        use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry};
+        use cadmpeg_ir::math::{Point2, Point3};
+
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let line = PcurveGeometry::Line(
+            LinePcurve::try_new(Point2::new(0.0, 0.015), Point2::new(1.0, 0.0)).expect("line"),
+        );
+        let along = |t: f64| Ok(Some(Point3::new(t, 0.0, 0.0)));
+        let edge = EdgeSamples::of([0.0, 1.0], &[], along)
+            .expect("edge")
+            .expect("samples");
+        let trim = Trim {
+            pcurve: &line,
+            interval: [0.0, 1.0],
+            ends: [
+                TrimEnd {
+                    point: Point3::new(0.0, 0.0, 0.0),
+                    reach: 0.02,
+                },
+                TrimEnd {
+                    point: Point3::new(1.0, 0.0, 0.0),
+                    reach: 0.02,
+                },
+            ],
+            tolerance: 0.001,
+        };
+        let image = |uv: Point2| Ok(Ok(Point3::new(uv.u, uv.v, 0.0)));
+        // The interior still misses the edge at 0.015 > 0.001, so check a line
+        // that leaves the edge only at its start end (0.015 at u=0, 0 at u=1).
+        let fault = trim_fault(&ctx, &trim, &edge, along, image).expect("run");
+        assert!(matches!(fault, Some(super::TrimFault::OffEdge(_))));
+        let sloped = PcurveGeometry::Line(
+            LinePcurve::try_new(Point2::new(0.0, 0.015), Point2::new(1.0, -0.015)).expect("line"),
+        );
+        let start_only = Trim {
+            pcurve: &sloped,
+            ends: [
+                TrimEnd {
+                    point: Point3::new(0.0, 0.0, 0.0),
+                    reach: 0.02,
+                },
+                TrimEnd {
+                    point: Point3::new(1.0, 0.0, 0.0),
+                    reach: 0.001,
+                },
+            ],
+            ..trim
+        };
+        // Only the end-point check should allow 0.015 within reach 0.02.
+        let seen = std::cell::RefCell::new(Vec::new());
+        let res = trim_fault(&ctx, &start_only, &edge, along, |uv| {
+            seen.borrow_mut().push(uv.u);
+            Ok(Ok(Point3::new(uv.u, uv.v, 0.0)))
+        })
+        .expect("run");
+        assert!(matches!(res, Some(super::TrimFault::OffEdge(_))));
+        assert!(
+            seen.borrow().len() >= 2,
+            "start sample must pass within vertex reach: {:?}",
+            seen.borrow()
+        );
     }
 }

@@ -1012,7 +1012,7 @@ fn classify_surface_token(text: &str) -> Result<PersistentSurfaceReference, Surf
     let mut fields = text.trim().split(',');
     let Some(_class_name) = fields
         .next()
-        .filter(|name| name.starts_with("mo") && name.ends_with("SurfIdRep_c"))
+        .filter(|name| name.starts_with("mo") && crate::word::is_surf_id_rep_class(name))
     else {
         return Err(SurfaceTokenStatus::Invalid);
     };

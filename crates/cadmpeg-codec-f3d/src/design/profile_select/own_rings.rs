@@ -243,8 +243,8 @@ pub(super) fn group_regions(
 ) -> Option<Vec<Vec<Ring>>> {
     let mut named = named.into_iter();
     let mut regions = Vec::new();
-    for selection in member_selections(group, selections) {
-        for stored in &selection?.groups {
+    for selection in member_selections(group, selections)? {
+        for stored in &selection.groups {
             let region = StoredRegion::of_selection(stored)?;
             if region.further.is_empty() {
                 regions.push(rings(&region.first, |_| named.next())?);

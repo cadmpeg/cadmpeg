@@ -1231,6 +1231,9 @@ modules = [
     "src/xml.rs",
 ]
 
+[cadmpeg-codec-mjcf]
+exempt = "writer; `cadmpeg_mechanism::model_file` reads the identity of a model"
+
 [cadmpeg-codec-nwd]
 modules = [
     "src/header.rs",
@@ -1890,6 +1893,7 @@ modules = [
     "src/sketches/relations.rs",
     "src/sketches/relations/dimensions.rs",
     "src/sketches/relations/geometric.rs",
+    "src/sketches/relations/operands.rs",
     "src/sketches/relations/origin_proxy.rs",
     "src/slots.rs",
     "src/sp_curve.rs",
@@ -1984,6 +1988,9 @@ modules = [
     "src/pdf.rs",
     "src/u3d.rs",
 ]
+
+[cadmpeg-codec-urdf]
+exempt = "writer; `cadmpeg_mechanism::model_file` reads the identity of a model"
 
 [cadmpeg-codec-usd]
 modules = [
@@ -2287,6 +2294,7 @@ modules = [
 [cadmpeg-mechanism]
 modules = [
     "src/mass.rs",
+    "src/model_file.rs",
     "src/parts.rs",
 ]
 

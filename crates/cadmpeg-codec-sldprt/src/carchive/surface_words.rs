@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The words that surface features write at the end of their objects, and the
+//! The words that surface features and ribs write in their objects, and the
 //! boxes of the pieces that a feature keeps.
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 use super::face_moves::{self, FaceMove, FACE_MOVE_CLASS};
-use super::reader::{Reader, Trace};
+use super::reader::{Reader, Trace, WalkedFaceHop};
 use super::surface_cuts::{self, SurfaceCut, SURFACE_CUT_CLASS};
 
-/// What the closing words of one surface feature state.
+/// What the closing words of one surface feature, or the words of a rib, state.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum SurfaceWords {
     /// A knit (`moSewRefSurface_c`).
@@ -38,6 +38,8 @@ pub(crate) enum SurfaceWords {
         /// direction (`moDirectionSpec_c`).
         directed: bool,
     },
+    /// A rib (`moRib_c`): its flag word.
+    Rib { flags: u32 },
 }
 
 /// The box of one piece (`moBBoxCenterData_c`).
@@ -49,6 +51,8 @@ pub(crate) struct PieceBox {
     pub(crate) center_m: [f64; 3],
     /// The `FACE_ID_2001` lists of the faces on the edges around the piece.
     pub(crate) faces: Vec<Vec<u32>>,
+    /// The identities of the faces on those edges that have no such list.
+    pub(crate) identities: Vec<WalkedFaceHop>,
     /// The number of the body of the result that the piece is part of.
     pub(crate) number: u32,
     /// How many pieces the list counts that this one starts.
@@ -91,6 +95,9 @@ const HANDLE_CLASS: &str = "moFavoriteHandle_c";
 const SHELL_ZEROS: usize = 48;
 const RULED_CLASS: &str = "moRuledSrfFromEdge_c";
 const DIRECTION_CLASS: &str = "moDirectionSpec_c";
+const RIB_CLASS: &str = "moRib_c";
+/// The class of the thickness dimension of a rib.
+const THICKNESS_CLASS: &str = "moDisplayDistanceDim_c";
 /// The classes whose objects are read up to their ends.
 pub(super) const CLOSED_CLASSES: &[&str] = &[
     KNIT_CLASS,
@@ -101,6 +108,7 @@ pub(super) const CLOSED_CLASSES: &[&str] = &[
     SHELL_CLASS,
     SURFACE_CUT_CLASS,
     RULED_CLASS,
+    RIB_CLASS,
 ];
 /// The largest error in the length of the unit direction of a ruled surface.
 const EPS_RULED_DIRECTION: f64 = 1e-9;
@@ -130,6 +138,7 @@ fn closings(reader: &Reader<'_>) -> Vec<(usize, SurfaceWords)> {
             THICKEN_CLASS => thicken(reader, nested, end),
             SHELL_CLASS => shell(reader, nested, end),
             RULED_CLASS => ruled(reader, nested, end),
+            RIB_CLASS => rib(reader, nested, end),
             _ => None,
         };
         Some((end, words?))
@@ -236,12 +245,15 @@ fn ruled(reader: &Reader<'_>, nested: &[Trace], end: usize) -> Option<SurfaceWor
     let axis = |back: usize| reader.pf64(end.checked_sub(back)?).ok();
     let options = [word(49)?, word(32)?, word(4)?];
     let kind = word(44)?;
-    let length = axis(28)?.hypot(axis(20)?).hypot(axis(12)?);
     let [flags, others @ ..] = options;
     let fits = kind < RULED_KINDS
         && flags.to_le_bytes().iter().all(|flag| *flag <= 1)
         && others.iter().all(|word| *word <= 1)
-        && (length - 1.0).abs() <= EPS_RULED_DIRECTION;
+        && crate::axis_tail::unit_direction_within(
+            [axis(28)?, axis(20)?, axis(12)?],
+            2.0 * EPS_RULED_DIRECTION,
+        )
+        .is_some();
     fits.then_some(SurfaceWords::Ruled {
         kind,
         options,
@@ -258,6 +270,15 @@ fn ends_with_direction(reader: &Reader<'_>, nested: &[Trace], end: usize) -> boo
         return false;
     };
     reader.entities_in(direction.at..end).len() == 1
+}
+
+/// A flag word and the u32 number of a line of the profile stand before the
+/// first dimension of a rib, its thickness.
+fn rib(reader: &Reader<'_>, nested: &[Trace], end: usize) -> Option<SurfaceWords> {
+    let mut inside = nested.iter().take_while(|object| object.at < end);
+    let thickness = inside.find(|object| &*object.class == THICKNESS_CLASS)?;
+    let flags = reader.pu32(thickness.at.checked_sub(8)?).ok()?;
+    Some(SurfaceWords::Rib { flags })
 }
 
 /// The boxes of pieces that the walk of `reader` read, in stream order: u32
@@ -292,6 +313,7 @@ fn boxes(reader: &Reader<'_>) -> Vec<PieceBox> {
                 at: object.at,
                 center_m: [value(0)?, value(1)?, value(2)?],
                 faces: reader.faces_in(chooser..object.at),
+                identities: reader.unlisted_faces_in(chooser..object.at),
                 number: reader.pu32(object.body.checked_add(36_usize)?).ok()?,
                 count: count.take(),
             })
@@ -302,10 +324,10 @@ fn boxes(reader: &Reader<'_>) -> Vec<PieceBox> {
 #[cfg(test)]
 mod tests {
     use super::{
-        deletion, knit, offset, ruled, shell, surfaces, thicken, PieceBox, SurfaceWords,
+        deletion, knit, offset, rib, ruled, shell, surfaces, thicken, PieceBox, SurfaceWords,
         ARRAY_CLASS, DIRECTION_CLASS, HANDLE_CLASS,
     };
-    use crate::carchive::reader::Trace;
+    use crate::carchive::reader::{Trace, WalkedFaceHop};
     use crate::test_support::carchive::read_with;
 
     fn words(values: &[u32]) -> Vec<u8> {
@@ -433,6 +455,25 @@ mod tests {
     }
 
     #[test]
+    fn the_flags_of_a_rib_stand_before_its_first_dimension() {
+        let bytes = words(&[0, 0x172, 1, 0, 0]);
+        let trace = [
+            (12, "moDisplayDistanceDim_c"),
+            (16, "moDisplayDistanceDim_c"),
+        ];
+        let trace = trace.map(|(at, class)| Trace {
+            class: class.into(),
+            body: at + 2,
+            at,
+        });
+        read_with(&bytes, None, |reader| {
+            let stated = SurfaceWords::Rib { flags: 0x172 };
+            assert_eq!(rib(reader, &trace, bytes.len()), Some(stated));
+            assert_eq!(rib(reader, &trace, 12), None);
+        });
+    }
+
+    #[test]
     fn a_surface_offset_ends_with_its_reversal_flag() {
         for (values, reversed) in [([0, 1], Some(true)), ([0, 0], Some(false)), ([1, 1], None)] {
             let bytes = words(&values);
@@ -481,6 +522,7 @@ mod tests {
                 let own = u32::to_le_bytes(entity).to_vec();
                 reader.note_id_rep("moFromSktEntSurfIdRep_c", 12, 34, own);
                 reader.note_id_rep("moTopEdgeIdRep_c", 12, 34, Vec::new());
+                reader.note_id_rep("moPLineSurfIdRep_c", entity, 34, vec![1]);
             }
             surfaces(reader)
         });
@@ -488,6 +530,14 @@ mod tests {
             at: 4,
             center_m: [0.1, 0.2, 0.3],
             faces: vec![vec![74, 12, 34, 0, 9]],
+            // The identity has no list.
+            identities: vec![WalkedFaceHop {
+                class: "moPLineSurfIdRep_c".into(),
+                fid: 9,
+                ts: 34,
+                own: vec![1],
+                wraps: None,
+            }],
             number: 2,
             count: Some(3),
         };

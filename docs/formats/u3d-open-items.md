@@ -4,32 +4,32 @@
 
 ### UD-01. Arithmetic-coded bitstream reader for compressed U3D continuations
 
-**Question.** How should the ECMA-363 §9.10 adaptive arithmetic coder (static `cStaticFull + N` contexts, dynamic contexts, bit-reversal within 32-bit words, and escape symbols) be validated against real-world compressed `CLOD Base Mesh Continuation` (`0xFFFFFF3B`) and `CLOD Progressive Mesh Continuation` (`0xFFFFFF3C`) streams?
+**Question.** How do the ECMA-363 §9.10 adaptive arithmetic coder and optional texture-coordinate diffs in `CLOD Progressive Mesh Continuation` (`0xFFFFFF3C`) align with real-world compressed U3D files?
 
-**Known.** Standard U3D files without the `PROFILE_NO_COMPRESSION` (`0x04`) flag encode base face corner indices in `0xFFFFFF3B` and all vertex-split records in `0xFFFFFF3C` with the ECMA-363 arithmetic coder. Uncompressed base positions and normals in `0xFFFFFF3B` are already readable before the face section.
+**Known.** A bounded ECMA-363 §9.10 adaptive arithmetic bitstream reader (`src/bitstream.rs`) is implemented and wired into `CLOD Base Mesh Continuation` (`0xFFFFFF3B`) and `CLOD Progressive Mesh Continuation` (`0xFFFFFF3C`), including UV channel 0 texture coordinates and corner diffuse colors in `0xFFFFFF3B` and UV channel 0 diffs in `0xFFFFFF3C`, verified round-trip against clean-room synthetic compressed and uncompressed meshes.
 
-**Need.** Author minimal single-mesh U3D files in both uncompressed (`0x04`) and compressed modes from the same indexed triangle mesh, then verify bit-exact decoded triangles and vertex splits across both encodings.
+**Need.** Validate exact symbol-context alignment and multi-layer texture coordinates (`texture_layer_count > 1`) against real-world third-party compressed U3D files (multi-layer diffs and omitted legacy flags still report `ProgressiveContinuationPending`).
 
 ### UD-02. Point Set and Line Set continuation decoding
 
-**Question.** How do `Point Set Continuation` (`0xFFFFFF3E`) and `Line Set Continuation` (`0xFFFFFF3F`) encode predicted positions, normals, colors, and segment topology in both uncompressed and arithmetic-coded modes?
+**Question.** How do optional per-point/per-line color channels and texture coordinates encode in real-world `Point Set Continuation` (`0xFFFFFF3E`) and `Line Set Continuation` (`0xFFFFFF3F`) streams?
 
-**Known.** `Point Set Declaration` (`0xFFFFFF36`) and `Line Set Declaration` (`0xFFFFFF37`) declare point/line counts, shading descriptions, and inverse quantization parameters, while `0xFFFFFF3E` and `0xFFFFFF3F` carry the encoded coordinate and connectivity payloads.
+**Known.** Uncompressed and arithmetic-coded `0xFFFFFF3E` and `0xFFFFFF3F` position, normal, shading ID, and segment payloads are decoded and lowered to CADIR `PointCloud` and wire `Body` (`BodyKind::Wire` with `Edge` + `LineCurve`) records under explicit `MAX_POINTS` and `MAX_LINES` caps.
 
-**Need.** Construct minimal U3D point-cloud and wireframe samples with known coordinates and compare decoded `PointCloud` and wireframe records against the inputs.
+**Need.** Verify optional per-point/per-line color channels and texture coordinates against real-world point-cloud and wireframe U3D exports.
 
 ### UD-03. Shading, material, shader, and texture resource lowering
 
-**Question.** How should `Material Resource` (`0xFFFFFF54`), `Lit Texture Shader` (`0xFFFFFF53`), `Shading Modifier` (`0xFFFFFF45`), and `Texture Declaration`/`Continuation` (`0xFFFFFF55`/`0xFFFFFF5C`) blocks bind to CADIR appearances and per-face `TessellationTriangleGroup` shading IDs?
+**Question.** How should non-PNG/JPEG texture encodings (such as TIFF) and multi-continuation mipmaps in `Texture Declaration` / `Texture Continuation` (`0xFFFFFF55`/`0xFFFFFF5C`) lower alongside embedded PNG/JPEG textures?
 
-**Known.** `Material Resource` stores ambient, diffuse, specular, emissive RGB triples, reflectivity, and opacity; `Lit Texture Shader` binds a material name and texture channels; `Shading Modifier` maps per-face `shading_id` slots on a model chain to shader names.
+**Known.** `Material Resource` (`0xFFFFFF54`), `Lit Texture Shader` (`0xFFFFFF53`), `Shading Modifier` (`0xFFFFFF45`), `Texture Declaration` (`0xFFFFFF55`), and `Texture Continuation` (`0xFFFFFF5C`) blocks are parsed under explicit resource caps and `WorkBudget` (`src/texture.rs`). Embedded PNG and JPEG payloads (24-bit JPEG, PNG, 8-bit JPEG) validated by magic signature are stored in CADIR `model.assets` and bound via `Appearance::textures` (`TextureAssetId::Asset`). External URL textures, TIFF/unknown compression codes, missing continuations, corrupt signatures, and unresolved shader texture/material names emit `ShadingResourcesPending`.
 
-**Need.** Author a two-material U3D assembly with per-face shading IDs and embedded PNG/JPEG texture continuations, then verify appearance bindings and texture extraction.
+**Need.** Validate TIFF or multi-continuation textures against real-world U3D exports and decide whether additional image decoders or external asset links are needed.
 
 ### UD-04. 3D PDF view and node override dictionaries
 
-**Question.** How do PDF `/Type /3DView` camera/projection dictionaries and `/Type /3DNode` visibility and matrix overrides combine with embedded U3D scene-graph nodes?
+**Question.** How do real-world PDF `/Type /3DView` camera/projection dictionaries and `/Type /3DNode` visibility, opacity, and matrix overrides interact with multi-stream 3D PDFs and cross-section visuals?
 
-**Known.** 3D PDF containers carrying `/Subtype /U3D` streams can include companion `/Type /3DView` and `/Type /3DNode` dictionaries outside the U3D payload that adjust default camera views and per-node visibility.
+**Known.** Parsed `/Type /3DView` dictionaries lower to neutral CADIR `SavedView` records, and `/Type /3DNode` overrides match decoded U3D scene-graph `Occurrence`s strictly by exact node name `/N` (`src/pdf_views.rs`). Default views (`/3DV`) apply visibility, transform (`/M`), and opacity (via `AppearanceTarget::Occurrence` `AppearanceBinding`) overrides. Non-default views validate node overrides without mutating default occurrence state. Unknown `/N` names emit `OccurrenceAssociationUnresolved` and invalid `/M` matrices or `/O` opacities emit `PdfViewIncomplete`.
 
-**Need.** Export a multi-node U3D scene to 3D PDF with named views and node visibility overrides, then compare the PDF dictionaries against the embedded U3D `View Node` and `Model Node` records.
+**Need.** Verify against real-world multi-stream 3D PDF exports containing nested node hierarchies and per-stream view bindings.

@@ -66,11 +66,11 @@ fn write_coordinates(
     offset: usize,
     coordinates: [f64; 3],
 ) -> Result<(), CodecError> {
-    let end = offset
-        .checked_add(24)
-        .ok_or_else(|| CodecError::Malformed("spatial sketch coordinate offset overflow".into()))?;
-    let slot = payload.get_mut(offset..end).ok_or_else(|| {
-        CodecError::Malformed("spatial sketch coordinate field exceeds lane payload".into())
+    let slot = cadmpeg_core::bytes::slot_mut(payload, offset, 24).map_err(|error| match error {
+        cadmpeg_core::bytes::RangeError::Truncated => {
+            CodecError::Malformed("spatial sketch coordinate field exceeds lane payload".into())
+        }
+        _ => CodecError::Malformed("spatial sketch coordinate offset overflow".into()),
     })?;
     for (chunk, value) in slot.chunks_exact_mut(8).zip(coordinates) {
         chunk.copy_from_slice(&value.to_le_bytes());
@@ -269,7 +269,7 @@ fn stage_spatial_sketch(
         };
         for (&offset, point) in offsets.iter().zip([start.get(), end.get()]) {
             let at = spatial_vertex_coordinate_offset(payload, offset)?;
-            writes.push((*lane_index, at, [point.x, point.y, point.z]));
+            writes.push((*lane_index, at, spatial_point_native_coordinates(point)?));
         }
     }
 

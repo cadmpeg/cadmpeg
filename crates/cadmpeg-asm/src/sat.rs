@@ -24,7 +24,7 @@
 
 use std::borrow::Cow;
 
-use crate::kernel_header::{KernelFamily, KernelHeader};
+use crate::kernel_header::{KernelFamily, KernelHeader, FIRST_TERMINATOR_SAVE_FORMAT};
 use crate::sab::{Record, Token};
 use crate::stream_error::{StreamError, StreamFailure, StreamFormat};
 use cadmpeg_core::decode::DecodeContext;
@@ -167,9 +167,10 @@ impl TextHeader {
 }
 
 fn resabs_cm(scale: PositiveReal, resabs: NonNegativeReal) -> f64 {
-    let converted = resabs.get() * (scale.get() / 10.0);
+    let mm_per_cm = cadmpeg_ir::design::units::UnitSymbol::Cm.canonical().0;
+    let converted = resabs.get() * (scale.get() / mm_per_cm);
     if converted == 0.0 && resabs.get() > 0.0 {
-        (resabs.get() / 10.0) * scale.get()
+        (resabs.get() / mm_per_cm) * scale.get()
     } else {
         converted
     }
@@ -487,8 +488,6 @@ fn header_extension(bytes: &[u8], pos: &mut usize) -> Result<Option<String>, Str
 const FIRST_UNITS_LINE_SAVE_FORMAT: u32 = 200;
 
 const FIRST_ASM_SAVE_FORMAT: u32 = 10_000;
-
-const FIRST_TERMINATOR_SAVE_FORMAT: u32 = 106;
 
 fn push_diagnostic(
     diagnostics: &mut Vec<StreamDiagnostic>,

@@ -61,14 +61,15 @@ fn parallel_carriers_report_zero_solution_samples() {
 }
 
 fn compact_plane_part(origin: &[u8]) -> Vec<u8> {
+    let rotation = [0x0f, 0x18, 0xe5, 0x0f, 0x18, 0xe5, 0x0f];
+    named_plane_part(&[&rotation, origin].concat())
+}
+
+fn named_plane_part(local_system: &[u8]) -> Vec<u8> {
     let mut payload = b"srf_array\0\xf8\x01".to_vec();
     payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0, 0xe3]);
     payload.extend_from_slice(b"srf_prim_ptr(plane)\0\xe0\x02local_sys\0\xf9\x04\x03");
-    for _ in 0..2 {
-        payload.extend_from_slice(&[0x0f, 0x18, 0xe5]);
-    }
-    payload.push(0x0f);
-    payload.extend_from_slice(origin);
+    payload.extend_from_slice(local_system);
     payload.extend_from_slice(b"\xe3crv_array\0\xf3\xf8\0");
     crate::test_support::build_prt("compact-plane", &[("ND:0:VisibGeom:0", payload)])
 }
@@ -135,4 +136,30 @@ fn compact_plane_missing_origin_keeps_the_specific_loss() {
         .losses
         .iter()
         .any(|loss| loss.code == CreoLossCode::PlaneCompactFrameUnresolved.kind()));
+}
+
+#[test]
+fn each_refusal_of_the_compact_plane_reader_keeps_the_specific_loss() {
+    let mirrored = [0x0f, 0x18, 0xe5, 0x0f, 0x18, 0xe5, 0x10, 0x18, 0xe5];
+    let mut sub_unit_without_origin = vec![0x19, 0x91, 0xa6, 0x26, 0x33, 0x14, 0x5c, 0x07];
+    sub_unit_without_origin.extend([0x10, 0x18, 0x0f]);
+    sub_unit_without_origin.extend([0x19, 0x91, 0xa6, 0x26, 0x33, 0x14, 0x5c, 0x07]);
+    sub_unit_without_origin.extend([0x18, 0xe5, 0x0f, 0x2f, 0x00]);
+    for local_system in [&mirrored[..], &sub_unit_without_origin] {
+        let result = CreoCodec
+            .decode(
+                &mut Cursor::new(named_plane_part(local_system)),
+                &DecodeOptions::default(),
+            )
+            .expect("retain the refused plane");
+        let charged = |code: CreoLossCode| {
+            result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.code == code.kind())
+        };
+        assert!(charged(CreoLossCode::PlaneCompactFrameUnresolved));
+        assert!(!charged(CreoLossCode::SurfacePrototypeFieldRetained));
+    }
 }

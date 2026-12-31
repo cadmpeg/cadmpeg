@@ -627,7 +627,7 @@ pub(crate) fn convert(
             for line in edited.iter().flat_map(|edited| &edited.summary) {
                 writeln!(stderr, "{line}")?;
             }
-            match &prepared.validation {
+            match planned.validation() {
                 Validation::Complete(report) => {
                     print_check_report(&mut stderr, report, full)?;
                     let total = report.error_count();
@@ -664,7 +664,7 @@ pub(crate) fn convert(
                     crate::application::document::OwnedLoadReports::from(
                         prepared.document.load_reports(),
                     ),
-                    prepared.validation.report().cloned(),
+                    planned.validation().report().cloned(),
                 )
             })
         };

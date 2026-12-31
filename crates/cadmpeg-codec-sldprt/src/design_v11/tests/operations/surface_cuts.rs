@@ -98,5 +98,12 @@ fn a_surface_cut_names_its_bodies_its_surface_and_the_side_it_keeps() {
     assert!(!named);
     assert!(matches!(tool, Some(PickTarget::Datum { .. })));
     assert_eq!(kept, side(false));
+    // A component with no identifier names no body. One with an identifier that no feature lists
+    // names a body that the design does not hold.
+    for (ids, known) in [(vec![], true), (vec![99], false)] {
+        let targets = Some(vec![body(), Some(WalkedEntity::BodyIds(ids))]);
+        let (named, ..) = cut(targets, Some(WalkedEntity::Datum(3)), Some(false));
+        assert_eq!(named, known);
+    }
     assert_eq!(cut(None, None, None), (false, None, None));
 }

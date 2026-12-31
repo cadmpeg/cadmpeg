@@ -20,12 +20,10 @@ use std::hash::Hash;
 
 #[cfg(test)]
 use crate::brep::{CurveWire, SurfaceWire};
-#[cfg(test)]
-use crate::ids::{CurveId, SurfaceId};
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 #[cfg(test)]
-use serde::ser::{SerializeMap, SerializeSeq, SerializeStruct};
+use serde::ser::{SerializeMap, SerializeSeq};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use cadmpeg_core::decode::{ArenaClass, ContentScope, DecodeContext, Omissions};
@@ -50,7 +48,7 @@ pub mod census;
 #[doc(hidden)]
 pub mod design_records;
 mod design_references;
-pub(crate) mod legacy;
+mod legacy;
 #[doc(hidden)]
 pub mod native_view;
 mod occurrence_references;
@@ -936,7 +934,7 @@ macro_rules! declare_arena_name {
 }
 
 /// The IR schema version this build produces and accepts.
-pub const IR_VERSION: &str = "11";
+pub const IR_VERSION: &str = "12";
 
 /// The current IR wire version. Every value writes [`IR_VERSION`].
 /// Deserialization refuses any other version.
@@ -1112,102 +1110,19 @@ pub(crate) struct GeometrySnapshot<'a> {
     geometry: &'a Topology,
     tessellations: &'a [Tessellation],
     kind: &'a str,
-    curves: ProceduralCurveRows<'a>,
-    surfaces: ProceduralSurfaceRows<'a>,
+    curves: Vec<crate::brep::ProceduralWire<'a, Curve>>,
+    surfaces: Vec<crate::brep::ProceduralWire<'a, Surface>>,
 }
 
 #[cfg(test)]
-struct SurfaceRows<'a>(&'a [Surface]);
+struct WireRows<'a, T, W>(&'a [T], fn(&'a T) -> W);
 
 #[cfg(test)]
-impl Serialize for SurfaceRows<'_> {
+impl<T, W: Serialize> Serialize for WireRows<'_, T, W> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut sequence = serializer.serialize_seq(Some(self.0.len()))?;
-        for surface in self.0 {
-            sequence.serialize_element(&SurfaceWire(surface))?;
-        }
-        sequence.end()
-    }
-}
-
-#[cfg(test)]
-struct CurveRows<'a>(&'a [Curve]);
-
-#[cfg(test)]
-impl Serialize for CurveRows<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut sequence = serializer.serialize_seq(Some(self.0.len()))?;
-        for curve in self.0 {
-            sequence.serialize_element(&CurveWire(curve))?;
-        }
-        sequence.end()
-    }
-}
-
-#[cfg(test)]
-struct ProceduralSurfaceRows<'a>(Vec<(Option<&'a SurfaceId>, &'a ProceduralSurface)>);
-
-#[cfg(test)]
-impl Serialize for ProceduralSurfaceRows<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        struct Row<'a> {
-            owner: &'a SurfaceId,
-            procedural: &'a ProceduralSurface,
-        }
-        impl Serialize for Row<'_> {
-            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-                let mut state = serializer.serialize_struct("ProceduralSurfaceRow", 4)?;
-                state.serialize_field("id", &self.procedural.id)?;
-                state.serialize_field("surface", self.owner)?;
-                state.serialize_field("definition", self.procedural.definition())?;
-                if let Some(bounds) = self.procedural.record_bounds() {
-                    state.serialize_field("record_bounds", &bounds)?;
-                }
-                state.end()
-            }
-        }
-        let mut sequence = serializer.serialize_seq(Some(self.0.len()))?;
-        for &(owner, procedural) in &self.0 {
-            let owner = owner.ok_or_else(|| {
-                serde::ser::Error::custom(format_args!(
-                    "procedural surface {} has no unique owning surface",
-                    procedural.id
-                ))
-            })?;
-            sequence.serialize_element(&Row { owner, procedural })?;
-        }
-        sequence.end()
-    }
-}
-
-#[cfg(test)]
-struct ProceduralCurveRows<'a>(Vec<(Option<&'a CurveId>, &'a ProceduralCurve)>);
-
-#[cfg(test)]
-impl Serialize for ProceduralCurveRows<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        struct Row<'a> {
-            owner: &'a CurveId,
-            procedural: &'a ProceduralCurve,
-        }
-        impl Serialize for Row<'_> {
-            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-                let mut state = serializer.serialize_struct("ProceduralCurveRow", 3)?;
-                state.serialize_field("id", &self.procedural.id)?;
-                state.serialize_field("curve", self.owner)?;
-                state.serialize_field("definition", self.procedural.definition())?;
-                state.end()
-            }
-        }
-        let mut sequence = serializer.serialize_seq(Some(self.0.len()))?;
-        for &(owner, procedural) in &self.0 {
-            let owner = owner.ok_or_else(|| {
-                serde::ser::Error::custom(format_args!(
-                    "procedural curve {} has no unique owning curve",
-                    procedural.id
-                ))
-            })?;
-            sequence.serialize_element(&Row { owner, procedural })?;
+        for item in self.0 {
+            sequence.serialize_element(&(self.1)(item))?;
         }
         sequence.end()
     }
@@ -1220,7 +1135,7 @@ impl Serialize for GeometrySnapshot<'_> {
         let mut map = serializer.serialize_map(Some(16))?;
         map.serialize_entry("bodies", &geometry.bodies)?;
         map.serialize_entry("coedges", &geometry.coedges)?;
-        map.serialize_entry("curves", &CurveRows(&geometry.curves))?;
+        map.serialize_entry("curves", &WireRows(&geometry.curves, CurveWire))?;
         map.serialize_entry("edges", &geometry.edges)?;
         map.serialize_entry("faces", &geometry.faces)?;
         map.serialize_entry("kind", self.kind)?;
@@ -1231,7 +1146,7 @@ impl Serialize for GeometrySnapshot<'_> {
         map.serialize_entry("procedural_surfaces", &self.surfaces)?;
         map.serialize_entry("regions", &geometry.regions)?;
         map.serialize_entry("shells", &geometry.shells)?;
-        map.serialize_entry("surfaces", &SurfaceRows(&geometry.surfaces))?;
+        map.serialize_entry("surfaces", &WireRows(&geometry.surfaces, SurfaceWire))?;
         map.serialize_entry("tessellations", self.tessellations)?;
         map.serialize_entry("vertices", &geometry.vertices)?;
         map.end()
@@ -1286,7 +1201,10 @@ impl Topology {
             let owners = self.procedural_curve_owners();
             self.procedural_curves
                 .iter()
-                .map(|procedural| (owners.get(procedural.id.as_str()), procedural))
+                .map(|procedural| crate::brep::ProceduralWire::<Curve> {
+                    owner: owners.get(procedural.id.as_str()),
+                    procedural,
+                })
                 .collect()
         };
         let surfaces = if self.procedural_surfaces.is_empty() {
@@ -1295,15 +1213,18 @@ impl Topology {
             let owners = self.procedural_surface_owners();
             self.procedural_surfaces
                 .iter()
-                .map(|procedural| (owners.get(procedural.id.as_str()), procedural))
+                .map(|procedural| crate::brep::ProceduralWire::<Surface> {
+                    owner: owners.get(procedural.id.as_str()),
+                    procedural,
+                })
                 .collect()
         };
         GeometrySnapshot {
             geometry: self,
             tessellations: &model.tessellations,
             kind,
-            curves: ProceduralCurveRows(curves),
-            surfaces: ProceduralSurfaceRows(surfaces),
+            curves,
+            surfaces,
         }
     }
 }
@@ -2131,12 +2052,7 @@ impl CadIr {
 
         let probe = crate::bounds::read_json::<VersionProbe>(s)?;
         check_ir_version(probe.ir_version.as_ref())?;
-        let wire = one_zero::from_str::<CadIrReadWire>(s).map_err(|error| {
-            match legacy::omitted_arena_refusal(&error.to_string()) {
-                Some(refusal) => serde::de::Error::custom(refusal),
-                None => error,
-            }
-        })?;
+        let wire = one_zero::from_str::<CadIrReadWire>(s)?;
         check_ir_version(wire.ir_version.as_ref())?;
         wire.check_arena_order().map_err(serde::de::Error::custom)?;
         wire.admit()

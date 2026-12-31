@@ -683,7 +683,7 @@ pub(super) enum ExpressionUnit {
     Native(String),
 }
 
-const INCH_TO_MILLIMETERS: f64 = 25.4;
+const INCH_TO_MILLIMETERS: f64 = cadmpeg_ir::design::units::UnitSymbol::In.canonical().0;
 
 impl ExpressionUnit {
     pub(super) fn property_name(&self) -> String {
@@ -1551,10 +1551,7 @@ fn stable_object_record_identities(
                 .collect::<Vec<_>>(),
         );
     }
-    let mut graph_work = StableGraphWork {
-        remaining: work_bound,
-        refused: false,
-    };
+    let mut graph_work = StableGraphWork::new(work_bound);
 
     let mut identities = Vec::new();
     let mut bounded = 0_usize;
@@ -1586,17 +1583,23 @@ fn stable_object_record_identities(
 pub(super) const MAX_STABLE_GRAPH_WORK: usize = 8 * 1024 * 1024;
 
 struct StableGraphWork {
-    remaining: usize,
+    budget: cadmpeg_core::decode::WorkBudget,
     refused: bool,
 }
 
 impl StableGraphWork {
+    fn new(limit: usize) -> Self {
+        Self {
+            budget: cadmpeg_core::decode::WorkBudget::new(limit),
+            refused: false,
+        }
+    }
+
     fn charge(&mut self, amount: usize) -> Option<()> {
-        let Some(remaining) = self.remaining.checked_sub(amount) else {
+        if !self.budget.charge_if_affordable(amount) {
             self.refused = true;
             return None;
-        };
-        self.remaining = remaining;
+        }
         Some(())
     }
 }
@@ -2751,10 +2754,7 @@ fn parse_material_texture_catalog(
     if root.tag_name().name() != "folderContents" {
         return Ok(Err("the root element is not folderContents"));
     }
-    let assets_by_path = assets
-        .iter()
-        .map(|asset| (asset.storage_path(), asset))
-        .collect::<BTreeMap<_, _>>();
+    let assets_by_path = super::attach::index_last_by_id(assets, |asset| asset.storage_path());
     let mut catalog = Vec::new();
     let mut seen_assets = BTreeSet::new();
     for node in root.children().filter(roxmltree::Node::is_element) {
@@ -2907,6 +2907,7 @@ pub(super) fn external_reference_records(
 pub(super) fn external_reference_indexed_records(
     container: &Container,
     decoded: &[ExternalReferenceRecord],
+    losses: &mut Vec<LossNote>,
 ) -> Vec<ExternalReferenceIndexedRecord> {
     let decoded_by_id = cadmpeg_core::decode::unique_index(
         decoded
@@ -2919,15 +2920,27 @@ pub(super) fn external_reference_indexed_records(
     let mut output = Vec::new();
     for (entry, record) in parsed {
         let Some((entry_offset, _)) = entry.file_span() else {
+            losses.push(NxLossCode::ContainerNoncanonical.note(format!(
+                "External reference entry '{}' has no readable file span for indexed record #{}.",
+                entry.name, record.record_id
+            )));
             continue;
         };
         let Some(source_offset) =
             entry_offset.checked_add(cadmpeg_core::decode::u64_from_index(record.offset))
         else {
+            losses.push(NxLossCode::ContainerNoncanonical.note(format!(
+                "External reference indexed record #{} in '{}' overflows source offset.",
+                record.record_id, entry.name
+            )));
             continue;
         };
         let byte_len = cadmpeg_core::decode::u64_from_index(record.byte_len);
         let Some(bytes) = container.bounded_entry_bytes(source_offset, byte_len) else {
+            losses.push(NxLossCode::ContainerNoncanonical.note(format!(
+                "External reference indexed record #{} in '{}' exceeds bounded entry bytes.",
+                record.record_id, entry.name
+            )));
             continue;
         };
         let entry_key = entry_keys
@@ -2961,11 +2974,16 @@ pub(super) fn external_reference_indexed_records(
 pub(super) fn external_reference_empty_records(
     container: &Container,
     indexed: &[ExternalReferenceIndexedRecord],
+    losses: &mut Vec<LossNote>,
 ) -> Vec<ExternalReferenceEmptyRecord> {
     let mut output = Vec::new();
     for record in indexed {
         let Some(bytes) = container.bounded_entry_bytes(record.source_offset, record.byte_len)
         else {
+            losses.push(NxLossCode::ContainerNoncanonical.note(format!(
+                "External reference record '{}' exceeds bounded entry bytes.",
+                record.id
+            )));
             continue;
         };
         let Some(closing_marker) = crate::container::parse_extref_empty_record(bytes) else {
@@ -2993,6 +3011,7 @@ fn external_reference_record_key(id: &str) -> &str {
 pub(super) fn external_reference_tail_reference_pairs(
     container: &Container,
     records: &[ExternalReferenceRecord],
+    losses: &mut Vec<LossNote>,
 ) -> Result<Vec<ExternalReferenceTailReferencePair>, cadmpeg_core::CodecError> {
     let mut out = Vec::new();
     for record in records {
@@ -3003,9 +3022,17 @@ pub(super) fn external_reference_tail_reference_pairs(
                     record.handles.prefix_byte_len(),
                 ))
         else {
+            losses.push(NxLossCode::ContainerNoncanonical.note(format!(
+                "External reference tail '{}' overflows source offset.",
+                record.id
+            )));
             continue;
         };
         let Some(bytes) = container.bounded_entry_bytes(source_offset, record.tail_byte_len) else {
+            losses.push(NxLossCode::ContainerNoncanonical.note(format!(
+                "External reference tail '{}' exceeds bounded entry bytes.",
+                record.id
+            )));
             continue;
         };
         for (ordinal, (offset, persistent_handle, tagged_reference)) in
@@ -4005,17 +4032,18 @@ pub(super) fn data_block_controls(
     let mut registries_by_entry =
         BTreeMap::<usize, BTreeMap<usize, &crate::om::TypeDefinition<'_>>>::new();
     let mut complete_by_entry = BTreeMap::<usize, bool>::new();
-    for (entry, section) in &framed_sections {
-        *complete_by_entry.entry(entry.index()).or_insert(true) &= section.type_registry_complete;
+    for (entry, type_registry_complete, types) in framed_sections
+        .iter()
+        .map(|(entry, section)| (entry, section.type_registry_complete, &section.types))
+        .chain(
+            indexed_sections
+                .iter()
+                .map(|(entry, section)| (entry, section.type_registry_complete, &section.types)),
+        )
+    {
+        *complete_by_entry.entry(entry.index()).or_insert(true) &= type_registry_complete;
         let map = registries_by_entry.entry(entry.index()).or_default();
-        for definition in section.types.iter() {
-            map.entry(definition.offset).or_insert(definition);
-        }
-    }
-    for (entry, section) in &indexed_sections {
-        *complete_by_entry.entry(entry.index()).or_insert(true) &= section.type_registry_complete;
-        let map = registries_by_entry.entry(entry.index()).or_default();
-        for definition in section.types.iter() {
+        for definition in types.iter() {
             map.entry(definition.offset).or_insert(definition);
         }
     }
@@ -5041,6 +5069,7 @@ pub(super) fn expression_declarations(
 pub(super) fn expressions(
     container: &Container,
     declarations: &[ExpressionDeclaration],
+    losses: &mut Vec<LossNote>,
 ) -> Result<Vec<ParameterFormula>, CodecError> {
     let mut unindexed = BTreeMap::<(String, String), Vec<(Option<String>, FiniteReal)>>::new();
     for (entry, section) in container.om_sections()? {
@@ -5109,7 +5138,14 @@ pub(super) fn expressions(
     }
     let mut expressions = Vec::new();
     for (entry_index, entry) in container.entries.iter().enumerate() {
+        if entry.file_span().is_none() {
+            continue;
+        }
         let Some((entry_offset, payload)) = entry.payload_in(&container.data) else {
+            losses.push(NxLossCode::ContainerNoncanonical.note(format!(
+                "Container entry '{}' has no readable payload when scanning expressions.",
+                entry.name
+            )));
             continue;
         };
         let markers = std::cell::OnceCell::new();
@@ -5283,10 +5319,7 @@ mod object_record_identity_tests {
         ];
         let references = [vec![(2, 1)], vec![(2, 0)]];
         crate::test_support::with_decode_context(|_ctx| {
-            let mut work = super::StableGraphWork {
-                remaining: PREIMAGE_BYTES,
-                refused: false,
-            };
+            let mut work = super::StableGraphWork::new(PREIMAGE_BYTES);
             let identity = super::stable_object_record_graph_identity(
                 "/entry",
                 &records,
@@ -5300,13 +5333,10 @@ mod object_record_identity_tests {
                     "nx:om:object-record:38dd4fb2bf0010eae741dfec63f1d7055e7f0fd4950414bca0d29c58eecee177"
                 )
             );
-            assert_eq!(work.remaining, 0);
+            assert_eq!(work.budget.remaining(), 0);
         });
         crate::test_support::with_decode_context(|_ctx| {
-            let mut work = super::StableGraphWork {
-                remaining: PREIMAGE_BYTES - 1,
-                refused: false,
-            };
+            let mut work = super::StableGraphWork::new(PREIMAGE_BYTES - 1);
             assert_eq!(
                 super::stable_object_record_graph_identity(
                     "/entry",

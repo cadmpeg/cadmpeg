@@ -688,7 +688,8 @@ fn cosmetic_thread_parameter_shape(feature: &crate::records::Feature) -> bool {
             .keys()
             .all(|name| matches!(name.as_str(), "D1" | "D2"))
         && feature.parameters.get("D2").is_some_and(|expression| {
-            crate::history::literals::strip_diameter_modifier(expression).is_some()
+            crate::history::literals::dimension_display(expression)
+                == Some(crate::design_read::parameters::DimensionDisplay::Diameter)
         })
 }
 

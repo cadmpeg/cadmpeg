@@ -8,7 +8,8 @@ use super::discriminators::SurfaceBranchMode;
 use super::operation_record::OperationPayload;
 use super::reference_index::{token_offsets, PayloadIndexToken};
 use cadmpeg_core::decode::u64_from_index;
-use serde::{Deserialize, Deserializer, Serialize};
+use cadmpeg_ir::native::bytes::NativeBytes;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
@@ -20,9 +21,9 @@ pub(crate) enum SurfaceFamily {
     Form50 = 0x50,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
-pub(crate) struct SurfaceSuffix(cadmpeg_ir::native::bytes::NativeBytes);
+pub(crate) struct SurfaceSuffix(#[serde(deserialize_with = "deserialize_suffix")] NativeBytes);
 
 impl SurfaceSuffix {
     pub(crate) fn new(bytes: Vec<u8>) -> Result<Self, &'static str> {
@@ -38,15 +39,12 @@ impl SurfaceSuffix {
     }
 }
 
-impl<'de> Deserialize<'de> for SurfaceSuffix {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Self::new(
-            cadmpeg_ir::native::bytes::NativeBytes::<Vec<u8>>::deserialize(deserializer)?
-                .into_inner(),
-        )
-        .map_err(serde::de::Error::custom)
-    }
-}
+cadmpeg_core::validated_field!(
+    deserialize_suffix,
+    NativeBytes => NativeBytes,
+    |bytes: NativeBytes| (1..=5).contains(&bytes.len()).then_some(bytes),
+    "surface suffix must contain 1 through 5 bytes"
+);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SurfaceBranch<B> {

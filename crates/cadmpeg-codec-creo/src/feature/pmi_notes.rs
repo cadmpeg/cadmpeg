@@ -36,9 +36,19 @@ pub(crate) struct NoteTable {
 }
 
 pub(crate) fn note_rows(section: View<'_>) -> Option<NoteTable> {
+    let window = section.window();
+    let tail = window.strip_suffix(b"#\n").unwrap_or(window);
+    let body = tail.strip_prefix(b"#Notes\n").unwrap_or(tail);
+    if body == b"\xe0\x00Sld_Notes\0\xe3\xf1" {
+        return Some(NoteTable::default());
+    }
     let field = unique_field(section, NOTES)?;
-    let close = section.window().iter().rposition(|byte| *byte == 0xf3)?;
-    let close = section.start().checked_add(close)?;
+    let close = if matches!(tail.last(), Some(0xf2 | 0xf3)) {
+        section.start().checked_add(tail.len().checked_sub(1)?)?
+    } else {
+        let close = window.iter().rposition(|byte| *byte == 0xf3)?;
+        section.start().checked_add(close)?
+    };
     let mut array = section.child(field, close)?;
     array.seek(field.checked_add(NOTES.len())?)?;
     let (header, first_slot) = annotation_array(&mut array)?;
@@ -171,7 +181,7 @@ fn text_element(view: &mut View<'_>) -> Option<TextElement> {
     class(view)?;
     let text = match kind {
         0x86 => String::new(),
-        0x12 | 0x10 | 0x2e | 0x823 => {
+        0x12 | 0x10 | 0x2e | 0x81 | 0x823 | 0x845 => {
             label(view)?;
             let bytes = nul_terminated(view)?;
             let text = std::str::from_utf8(bytes.strip_prefix(b"\xe8").unwrap_or(bytes)).ok()?;
@@ -194,10 +204,18 @@ fn text_element(view: &mut View<'_>) -> Option<TextElement> {
         compact(view)?;
         framing(view)?;
         while view.unread().first() != Some(&0xe2) {
+            if matches!(view.unread(), [0x00, 0x0c, 0x98 | 0x9a, ..]) {
+                scalar(view)?;
+                framing(view)?;
+                break;
+            }
             owner.get_or_insert(compact(view)?);
             framing(view)?;
         }
-    } else {
+    } else if kind == 0x81 {
+        compact(view)?;
+        framing(view)?;
+    } else if view.unread().first() != Some(&0xe2) {
         let mut probe = *view;
         let mut after = height(probe);
         for _ in 0..2 {
@@ -242,11 +260,7 @@ fn height(mut view: View<'_>) -> Option<View<'_>> {
 
 fn leader(mut view: View<'_>) -> Option<NoteLeader> {
     label(&mut view)?;
-    match view.unread() {
-        [0xf4, 0x05, ..] => view.skip(2)?,
-        [0xf1..=0xf3, ..] => view.skip(1)?,
-        _ => {}
-    }
+    crate::psb::skip_wrapper(&mut view, &[0xf1, 0xf2, 0xf3], &[0x05])?;
     class(&mut view)?;
     expect(&mut view, &[0xe3])?;
     label(&mut view)?;

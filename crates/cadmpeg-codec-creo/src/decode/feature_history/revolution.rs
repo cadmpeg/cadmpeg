@@ -36,7 +36,7 @@ use crate::decode::source_carriers::{CarrierRecord, SourceUnitCarriers};
 use crate::identity::{
     compose_checked, FEATURE_EXTRUSION_VERTEX_ORBIT, FEATURE_REVOLUTION_VERTEX_ORBIT,
 };
-use crate::uniqueness::exactly_one;
+use cadmpeg_core::decode::exactly_one;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
@@ -257,9 +257,10 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                     id,
                 )?
             } else {
-                crate::identity::compose_checked::<SurfaceId>(
+                crate::decode::sweep::feature_brep_identity(
                     &crate::identity::FEATURE_REVOLUTION_SURFACE,
-                    format_args!("{feature_id}:segment{}", segment.external_id),
+                    feature_id,
+                    format_args!("segment{}", segment.external_id),
                 )?
             };
             let object = match native_surface {
@@ -338,18 +339,13 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                     })?;
             }
         }
+        let repeated = crate::decode::sweep::surfaces::repeated_saved_spline_entity_ids(definition);
         for spline in saved_section_entities(definition).filter_map(|entity| match entity {
             crate::feature::definitions::FeatureSavedEntity::Spline(spline) => Some(spline),
             _ => None,
         }) {
-            let suffix = if let Some(entity_id) = spline.entity_id {
-                format!("{entity_id}")
-            } else {
-                format!("offset{}", spline.offset)
-            };
-            let curve_id = crate::identity::compose_checked::<CurveId>(
-                &crate::identity::FEATDEFS_SAVED_SPLINE_CURVE,
-                format_args!("{}:{suffix}", definition.identity.id()),
+            let (curve_id, suffix) = crate::decode::sweep::surfaces::saved_spline_curve_id(
+                &counts, definition, spline, &repeated,
             )?;
             let Some(CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(directrix))) = exactly_one(
                 ir.geometry
@@ -408,9 +404,10 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
                 &crate::identity::VISIBGEOM_SURFACE,
                 native_surface,
             )?;
-            let procedural_id = crate::identity::compose_checked::<ProceduralSurfaceId>(
+            let procedural_id: ProceduralSurfaceId = crate::decode::sweep::feature_brep_identity(
                 &crate::identity::FEATURE_REVOLUTION_CONSTRUCTION,
-                format_args!("{feature_id}:{suffix}"),
+                feature_id,
+                suffix,
             )?;
             if !source_carriers.admit_row_surface(
                 ctx,

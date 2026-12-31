@@ -280,7 +280,9 @@ pub(super) fn plan<'a>(
     let stateful = features
         .iter()
         .enumerate()
-        .filter(|(_, feature)| !super::is_stateless(target, feature))
+        .filter(|(_, feature)| {
+            !super::is_stateless_in(target, feature, scope.active_configuration.as_ref())
+        })
         .map(|(position, feature)| (position, *feature))
         .collect::<Vec<_>>();
     let Some(feature) = stateful
@@ -578,6 +580,8 @@ impl<'a, 'p> Rows<'a, 'p> {
             .map(|&feature| Position::After(Member::Feature(feature.clone())))
             .collect::<Vec<_>>();
         let mut results = self.target.current_results_at(self.scope, &positions);
+        // F3D stores no stale mark: a stale state is written as the current
+        // bodies, and `ListedExportLoss::EvaluationStale` names it.
         let state = match (self.scope.current.len(), results.next()) {
             (1, Some(CurrentResult::Stated(state))) => state,
             // §3.4: the current geometry is the result of the last feature.

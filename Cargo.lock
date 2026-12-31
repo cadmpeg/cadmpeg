@@ -463,6 +463,7 @@ dependencies = [
 name = "cadmpeg-codec-dxf"
 version = "0.7.19"
 dependencies = [
+ "cadmpeg-asm",
  "cadmpeg-check",
  "cadmpeg-core",
  "cadmpeg-ir",
@@ -660,6 +661,20 @@ dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "roxmltree",
+]
+
+[[package]]
+name = "cadmpeg-codec-mjcf"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-check",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-measure",
+ "cadmpeg-mechanism",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
  "roxmltree",
@@ -1024,6 +1039,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-urdf"
+version = "0.7.19"
+dependencies = [
+ "cadmpeg-check",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-measure",
+ "cadmpeg-mechanism",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "roxmltree",
+]
+
+[[package]]
 name = "cadmpeg-codec-usd"
 version = "0.7.19"
 dependencies = [
@@ -1247,6 +1276,7 @@ dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
  "cadmpeg-measure",
+ "cadmpeg-tessellate",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
 ]
@@ -1315,6 +1345,7 @@ dependencies = [
  "cadmpeg-codec-ironcad",
  "cadmpeg-codec-jt",
  "cadmpeg-codec-kompas",
+ "cadmpeg-codec-mjcf",
  "cadmpeg-codec-nwd",
  "cadmpeg-codec-nx",
  "cadmpeg-codec-onshape",
@@ -1338,6 +1369,7 @@ dependencies = [
  "cadmpeg-codec-svg",
  "cadmpeg-codec-topsolid",
  "cadmpeg-codec-u3d",
+ "cadmpeg-codec-urdf",
  "cadmpeg-codec-usd",
  "cadmpeg-codec-vda",
  "cadmpeg-codec-vwx",

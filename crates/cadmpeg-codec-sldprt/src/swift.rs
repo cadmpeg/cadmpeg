@@ -17,6 +17,7 @@ use cadmpeg_ir::codec_name;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::parameter::{DeviationPair, Deviations, Tolerance};
+use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::ids::{FaceId, PmiId};
 use cadmpeg_ir::pmi::modifiers::{DatumModifier, DefinedAreaUnit, ToleranceModifier};
 use cadmpeg_ir::pmi::zones::{ToleranceZone, ToleranceZoneForm};
@@ -37,18 +38,17 @@ use crate::records::FeatureHistory;
 use crate::sole::{sole, unanimous_by};
 
 const EPS_SWIFT_RENDERED_NOMINAL_E7: f64 = 1.0e-7;
-const EPS_SWIFT_RENDERED_NOMINAL_E6: f64 = 1.0e-6;
 const EPS_SWIFT_APPROXIMATELY_EQUAL_E9: f64 = 1.0e-9;
 const SWIFT_RENDERED_LENGTH_SCALES_MM: &[f64] = &[
     EPS_SWIFT_RENDERED_NOMINAL_E7,
-    EPS_SWIFT_RENDERED_NOMINAL_E6,
-    1.0e-3,
+    UnitSymbol::Nm.canonical().0,
+    UnitSymbol::Um.canonical().0,
     0.0254,
-    1.0,
-    10.0,
-    25.4,
-    304.8,
-    1000.0,
+    UnitSymbol::Mm.canonical().0,
+    UnitSymbol::Cm.canonical().0,
+    UnitSymbol::In.canonical().0,
+    UnitSymbol::Ft.canonical().0,
+    UnitSymbol::M.canonical().0,
 ];
 
 const ROOT_CLASS: &str = "PrizMetrik.GdtAnalysisSupport.GdtPart";
@@ -2733,9 +2733,9 @@ fn spherical_diameter_display_literals(text: &str) -> Vec<SphericalDiameterDispl
 }
 
 fn rendered_multiplicity(prefix: &str) -> Option<u32> {
-    let token = prefix.split_whitespace().last()?.strip_suffix('X')?;
-    let count = token.parse::<u32>().ok()?;
-    (count > 0).then_some(count)
+    let token = prefix.split_whitespace().last()?;
+    let (count, rest) = crate::history::literals::dimension_count(token)?;
+    rest.is_empty().then(|| u32::try_from(count).ok()).flatten()
 }
 
 fn display_value_normalizes_to(

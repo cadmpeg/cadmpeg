@@ -77,7 +77,11 @@ impl<'a> Objects<'a> {
         nodes: &[Node],
         histories: &'a [FeatureHistory],
         lanes: &'a [FeatureInputLane],
-        (form_padding, part_version): (Option<usize>, Option<u32>),
+        (form_padding, part_version, length_unit): (
+            Option<usize>,
+            Option<u32>,
+            Option<cadmpeg_ir::design::units::UnitSymbol>,
+        ),
         witnessed: Witnessed<'a>,
         votes: &mut StreamVotes,
     ) -> Result<Self, CodecError> {
@@ -218,6 +222,7 @@ impl<'a> Objects<'a> {
                 histories,
                 lanes,
                 &crate::design_read::WalkedStartTags::of(witnessed.exact_profiles),
+                length_unit,
             ),
             operations,
             lane_operations,

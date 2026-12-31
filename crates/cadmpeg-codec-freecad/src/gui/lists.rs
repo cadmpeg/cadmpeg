@@ -45,18 +45,16 @@ pub(super) fn validate_gui_list_payloads(
             }
             continue;
         }
-        let entry_name = property.side_entries.first().ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "GUI property {} has no side entry",
-                property.id
-            ))
-        })?;
-        if property.side_entries.len() != 1 {
-            return Err(CodecError::malformed(format_args!(
-                "GUI property {} references more than one side entry",
-                property.id
-            )));
-        }
+        let Some(entry_name) =
+            real_list::sole_side_entry(&property.side_entries).map_err(|_| {
+                CodecError::malformed(format_args!(
+                    "GUI property {} references more than one side entry",
+                    property.id
+                ))
+            })?
+        else {
+            continue;
+        };
         let view = *entries.get(entry_name).ok_or_else(|| {
             CodecError::malformed(format_args!(
                 "GUI property {} references missing side entry {entry_name}",

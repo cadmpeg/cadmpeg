@@ -612,6 +612,50 @@ fn mesh_subd_proxy_future_payload_retains_parent_mesh_record() {
 }
 
 #[test]
+fn repeated_subd_proxy_userdata_charges_duplicate_record_resolved() {
+    let archive = ArchiveVersion::V5;
+    let proxy_payload = anonymous_chunk(
+        archive,
+        0x4000_8000,
+        &[
+            2_i32.to_le_bytes().as_slice(),
+            0_i32.to_le_bytes().as_slice(),
+        ]
+        .concat(),
+    );
+    let item = class_userdata_v2_with_direct_payload(
+        archive,
+        crate::subd::SUBD_MESH_PROXY_USERDATA.to_wire(),
+        crate::wire::Uuid::from_canonical([
+            0x7b, 0x0b, 0x58, 0x5d, 0x7a, 0x31, 0x45, 0xd0, 0x92, 0x5e, 0xbd, 0xd7, 0xdd, 0xf3,
+            0xe4, 0xe3,
+        ])
+        .to_wire(),
+        50,
+        0,
+        &proxy_payload,
+    );
+    let mesh_record = object_record_with_class_userdata(
+        archive,
+        0x20,
+        MESH_CLASS,
+        &support::mesh_payload(3, 5, false, true),
+        &[item.clone(), item].concat(),
+    );
+    let result = decode(support::archive_writer("50", 202_608_010, &[mesh_record]));
+    assert!(
+        result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::RhinoLossCode::DuplicateRecordResolved.kind()),
+        "expected DuplicateRecordResolved for repeated SUBD_MESH_PROXY_USERDATA: {:?}",
+        result.report().losses
+    );
+    assert_valid(&result);
+}
+
+#[test]
 fn the_stored_states_of_a_mesh_are_no_content() {
     let archive = ArchiveVersion::V5;
     let decode_with = |states: [u8; 3]| {
