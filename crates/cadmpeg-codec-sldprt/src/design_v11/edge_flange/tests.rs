@@ -26,7 +26,6 @@ fn the_outline_of_a_flange_is_a_rectangle_along_the_sketch_axes() {
 
 #[test]
 fn a_bend_over_a_part_of_the_edge_states_its_setbacks_where_the_outline_is_as_wide() {
-    use super::super::tests::member_position as by_name;
     let span = |low, high| sheet::BendSpan {
         length: 100.0,
         low,
@@ -147,6 +146,7 @@ fn flange_outcome(
     retained: (&CodecName, &NativeOption),
     named: Option<Named>,
 ) -> Result<Typed, String> {
+    use super::super::tests::member_position as by_name;
     use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
     use cadmpeg_ir::scalar::FinitePoint2;

@@ -130,9 +130,9 @@ fn a_sheet_metal_feature_keeps_the_file_of_its_bend_table() {
     );
     // A dimension skips to an object within 64 bytes of its end when a string stands there.
     push_fields(&mut bytes, "00*64");
+    // The dimensions of one group, and the object that follows them.
     bytes.extend(display_object());
-    bytes.extend(display_object());
-    push_fields(&mut bytes, "00*16");
+    push_fields(&mut bytes, "01 80 00*16");
     let classes = HashMap::from([
         (1, "moNodeName_c".into()),
         (5, "moDisplayDistanceDim_c".into()),
