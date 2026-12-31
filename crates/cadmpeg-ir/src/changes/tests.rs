@@ -430,6 +430,22 @@ fn a_value_through_a_marked_record_is_unknown_and_never_the_base_value() {
     );
 }
 
+#[test]
+fn a_negated_integer_dimension_value_is_negated() {
+    let mut document = configured();
+    let integer = parameter(
+        1,
+        ValueKind::Integer,
+        ParameterDefinition::Unset,
+        Some(ParameterValue::Integer(5)),
+    );
+    document.design.parameters = vec![integer];
+    assert_eq!(
+        document.dimension_value(&Dimension::<i64>::Negated(parameter_id(1))),
+        Ok(Some(-5))
+    );
+}
+
 mod feature_overrides;
 mod state_delta;
 mod stored_values;

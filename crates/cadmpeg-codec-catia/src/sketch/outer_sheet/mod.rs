@@ -6,12 +6,14 @@ mod geometry;
 mod source;
 
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::OrthonormalFrame3;
 
 #[derive(Clone)]
 struct SheetPlan {
     source_offset: u64,
     origin: Point3,
-    u_axis: Vector3,
+    /// The normal and the horizontal axis.
+    frame: OrthonormalFrame3,
     v_axis: Vector3,
     components: Vec<Vec<SheetLine>>,
 }
@@ -27,6 +29,17 @@ struct SheetLine {
     direction: Point2,
     interval: [f64; 2],
     forward: bool,
+}
+
+impl SheetLine {
+    /// The point records and their points in the order of traversal.
+    fn ports(&self) -> [(u32, Point2); 2] {
+        let mut ports = [(self.start_id, self.start), (self.end_id, self.end)];
+        if !self.forward {
+            ports.reverse();
+        }
+        ports
+    }
 }
 
 pub(crate) fn transfer(

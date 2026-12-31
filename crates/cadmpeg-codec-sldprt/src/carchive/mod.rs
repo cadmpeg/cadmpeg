@@ -13,6 +13,7 @@
 
 pub(crate) mod molds;
 mod profile_inputs;
+use crate::word::LONG_TAG_WORD;
 use profile_inputs::recover_profile_inputs;
 
 use std::collections::{BTreeMap, HashMap};
@@ -30,6 +31,7 @@ pub(crate) mod boundary;
 pub(crate) mod face_moves;
 pub(crate) mod flex;
 mod layered_map;
+pub(crate) mod lofts;
 pub(crate) mod reader;
 pub(crate) mod references;
 pub(crate) mod rules;
@@ -38,8 +40,6 @@ pub(crate) mod surface_cuts;
 pub(crate) mod surface_words;
 
 use layered_map::LayeredMap;
-
-const LONG_TAG_INDEX_FROM: u32 = 0x7fff;
 
 pub(crate) fn depth_refusal(ctx: &DecodeContext<'_>) -> cadmpeg_core::CodecError {
     use cadmpeg_core::decode::{ResourceDimension, ResourceLimit};
@@ -130,8 +130,10 @@ pub(crate) struct Walk {
     pub(crate) weld_beads: Vec<(usize, Option<references::WalkedBead>)>,
     pub(crate) molds: Vec<(usize, Option<molds::WalkedMold>)>,
     pub(crate) chamfers: Vec<reader::WalkedChamfer>,
+    pub(crate) unlisted_edges: Vec<(reader::WalkedEntity, [Vec<u32>; 2])>,
     pub(crate) combine_words: Vec<(usize, u32)>,
     pub(crate) mesh_sources: Vec<(u32, reader::MeshSource)>,
+    pub(crate) macros: Vec<(u32, reader::WalkedMacro)>,
     pub(crate) displayed: Vec<(usize, Option<f64>)>,
     pub(crate) feature_children: Vec<(u32, Vec<u32>)>,
     /// The features that stand in place in the object of another feature, by where they end.
@@ -473,7 +475,7 @@ fn finish(
     let long_tags = r
         .known
         .iter()
-        .filter(|(&index, _)| index >= LONG_TAG_INDEX_FROM)
+        .filter(|(&index, _)| index >= u32::from(LONG_TAG_WORD))
         .map(|(&index, class)| (index, class.to_string()))
         .collect();
     let numbered = r.positions.iter().filter_map(|(&index, at)| {
@@ -534,8 +536,10 @@ fn finish(
         surface_turns: r.surface_turns,
         flexes,
         chamfers: r.chamfers,
+        unlisted_edges: r.unlisted_edges,
         combine_words: r.combine_words,
         mesh_sources: r.mesh_sources,
+        macros: r.macros,
         displayed: r.displayed,
         feature_children: r.feature_children,
         nested_features: r.nested_features,
@@ -834,17 +838,14 @@ fn pin(
     if probe.status == Status::End {
         return Ok(Pin::Unreferenced);
     }
-    let Some((at, word)) = rest.last_tag else {
+    let Some((at, _)) = rest.last_tag else {
         return Ok(Pin::Unpinned(Unpinned::NoTag));
     };
-    let index = u32::from(word & 0x7fff);
-    if word == 0xffff
-        || word & 0x8000 == 0
-        || Some(probe.stop_at) != at.checked_add(2_usize)
-        || rest.known.contains_key(&index)
-    {
+    let Some((index, _)) = crate::word::class_tag_at(resolved, at)
+        .filter(|&(index, end)| probe.stop_at == end && !rest.known.contains_key(&index))
+    else {
         return Ok(Pin::Unpinned(Unpinned::NoTag));
-    }
+    };
     let candidates = rest
         .known
         .keys()

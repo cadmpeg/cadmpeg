@@ -12,10 +12,21 @@
 //! severity from the code so the two cannot drift apart across sites, and it
 //! leaves only the per-instance message to the caller.
 //!
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::{
     loss::{LossKind, LossNote, NamespacedLossKind},
     Severity,
 };
+
+/// Takes the entity from each of `losses` that names no record of `ir`, the
+/// finished document. A note can name a record before the decoder knows whether
+/// the document holds it.
+pub(crate) fn name_held_records(ir: &CadIr, losses: &mut [LossNote]) {
+    let held = cadmpeg_ir::codec::write::record_ids(ir);
+    for loss in losses {
+        loss.entity = loss.entity.take().filter(|entity| held.contains(entity));
+    }
+}
 
 cadmpeg_ir::loss_codes! {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -38,6 +49,8 @@ pub(crate) enum CreoLossCode {
     ReferenceConicPrefixUnresolved => ("reference.conic-prefix-unresolved", Warning, RecordNotTyped),
     /// A row of a reference list states no curve.
     ReferenceRowUnread => ("reference.row-unread", Warning, GeometryNotTransferred),
+    /// A feature reference list breaks off before its stored count.
+    ReferenceListIncomplete => ("reference.list-incomplete", Warning, RecordNotTyped),
     /// A conic row reads, and its fields give no curve.
     ReferenceConicWithoutCurve => ("reference.conic-without-curve", Warning, GeometryNotTransferred),
     SourceDialectUnverified => ("source.dialect-unverified", Warning, SourceDialectUnverified),
@@ -196,6 +209,8 @@ pub(crate) enum CreoLossCode {
     DatumRecordBoundaryAssumed => ("feature.datum-record-boundary-assumed", Warning, FeatureHistoryRetained),
     FeatureDatumDefinitionUnread => ("feature.datum-definition-unread", Warning, FeatureHistoryRetained),
     FeatureDatumSourcesDiffer => ("feature.datum-sources-differ", Warning, FeatureHistoryRetained),
+    /// The reference names of a feature disagree, so its step has no name.
+    FeatureReferenceNamesDiffer => ("feature.reference-names-differ", Warning, FeatureHistoryRetained),
     FeatureCoordinateSystemAxesAssumed => ("feature.coordinate-system-axes-assumed", Warning, FeatureHistoryRetained),
     ExtrudeDirectionUnresolved => ("feature.extrude-direction-unresolved", Warning, FeatureHistoryRetained),
     ExtrudeStartUnresolved => ("feature.extrude-start-unresolved", Warning, FeatureHistoryRetained),
@@ -226,6 +241,7 @@ pub(crate) enum CreoLossCode {
     FeatureWallOperandsUnresolved => ("feature.wall-operands-unresolved", Warning, FeatureHistoryRetained),
     FeatureClassOperandsUnresolved => ("feature.class-operands-unresolved", Warning, FeatureHistoryRetained),
     FeatureDivideToolInferred => ("feature.divide-tool-inferred", Warning, FeatureHistoryRetained),
+    FeatureFirstBodyAssumed => ("feature.first-body-assumed", Warning, FeatureHistoryRetained),
     FeatureThreadFacesInferred => ("feature.thread-faces-inferred", Warning, FeatureHistoryRetained),
     FeatureFlangeOperandsUnresolved => ("feature.flange-operands-unresolved", Warning, FeatureHistoryRetained),
     /// An owner-bound type-10 dimension supplies the assumed flange sweep.
@@ -309,8 +325,8 @@ impl CreoLossCode {
         losses.push(self.note(message.to_string()));
     }
 
-    /// One note for each of `records`, the ids of records of the document, that
-    /// says `text` of that record.
+    /// One note for each of `records`, the ids of records, that says `text` of
+    /// that record.
     pub(crate) fn notes_about<'a>(
         self,
         text: &'a str,
@@ -370,6 +386,7 @@ mod tests {
                 "geometry.construction-plane-envelope-assumed",
                 "reference.conic-prefix-unresolved",
                 "reference.row-unread",
+                "reference.list-incomplete",
                 "reference.conic-without-curve",
                 "source.dialect-unverified",
                 "metadata.header-controls-omitted",
@@ -517,6 +534,7 @@ mod tests {
                 "feature.datum-record-boundary-assumed",
                 "feature.datum-definition-unread",
                 "feature.datum-sources-differ",
+                "feature.reference-names-differ",
                 "feature.coordinate-system-axes-assumed",
                 "feature.extrude-direction-unresolved",
                 "feature.extrude-start-unresolved",
@@ -547,6 +565,7 @@ mod tests {
                 "feature.wall-operands-unresolved",
                 "feature.class-operands-unresolved",
                 "feature.divide-tool-inferred",
+                "feature.first-body-assumed",
                 "feature.thread-faces-inferred",
                 "feature.flange-operands-unresolved",
                 "feature.flange-angle-assumed",

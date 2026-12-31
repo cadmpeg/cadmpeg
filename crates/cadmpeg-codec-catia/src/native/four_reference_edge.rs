@@ -126,7 +126,6 @@ impl TryFrom<FourReferenceEdgeWire> for CatiaConsolidatedFourReferenceEdge {
 
 fn admit(
     ctx: &DecodeContext<'_>,
-    ordinal: usize,
     record: &ConsolidatedRecord,
     payload: &[u8],
     parsed: Fields,
@@ -134,7 +133,7 @@ fn admit(
     let mut retained = ctx.alloc_filled(body::LEN, 0u8, "CATIA four-reference edge bytes")?;
     retained.copy_from_slice(payload);
     Ok(CatiaConsolidatedFourReferenceEdge {
-        id: format!("catia:consolidated:four-reference-edge#{ordinal}"),
+        id: super::consolidated_id("four-reference-edge", u64_from_index(record.byte_offset())),
         source_index: u64_from_index(record.source_index()),
         source_offset: u64_from_index(record.source_range().start),
         frame: ConsolidatedRawFrame::from_record(record, retained)?.into(),

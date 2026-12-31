@@ -7,6 +7,9 @@
 //! new entity, and a display mesh of the instance.
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use crate::word::class_tag_before;
+use cadmpeg_core::collections::insert_consistent;
+use cadmpeg_core::decode::insert_unique;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{index_from_u32, DecodeContext, View, WorkBudget};
@@ -37,8 +40,6 @@ const MESH_DIRECTORY: &str = "Directory";
 /// What stands between the configuration name and the ordinal in the name of a
 /// shape that an assembly keeps.
 const SHAPE_NAME_INFIX: &str = "-_flexible";
-/// The bit of an object tag that marks a reference to a declared class.
-const CLASS_REFERENCE_BIT: u16 = 0x8000;
 /// The first character of the display state name that ends a component record.
 const DISPLAY_STATE_LEAD: char = '<';
 /// The kind word of a reference to an edge.
@@ -153,14 +154,7 @@ impl<'a> Sections<'a> {
     }
 
     pub(super) fn push_mesh(&mut self, name: &'a str, payload: &'a [u8]) {
-        self.meshes
-            .entry(name)
-            .and_modify(|first| {
-                if first.is_some_and(|first| first != payload) {
-                    *first = None;
-                }
-            })
-            .or_insert(Some(payload));
+        insert_consistent(&mut self.meshes, name, payload);
     }
 
     /// Whether the document holds a reference of a flexible part.
@@ -265,10 +259,7 @@ impl<'a> Sections<'a> {
                 continue;
             };
             if keys.contains(key) {
-                blocks
-                    .entry(*key)
-                    .and_modify(|first| *first = None)
-                    .or_insert(Some(at));
+                insert_unique(&mut blocks, *key, at);
             }
         }
         blocks
@@ -642,9 +633,7 @@ fn reference_tag(before: &[u8]) -> Option<usize> {
             .filter(|declaration| declaration.name.as_bytes() == REFERENCE_CLASS)
             .map(|declaration| declaration.offset);
     }
-    let start = before.len().checked_sub(2)?;
-    let tag = View::u16_le_at(before, start)?;
-    (tag & CLASS_REFERENCE_BIT != 0 && tag != u16::MAX).then_some(start)
+    class_tag_before(before, before.len()).map(|(_, start)| start)
 }
 
 /// The circles in the record of a reference: a mark, then the center, the axis

@@ -20,6 +20,7 @@ pub(crate) mod token {
     pub(crate) const LOCAL_SYSTEM_PREFIX: [u8; 3] = [SCALAR_BODY, 4, 3];
     pub(crate) const ENTITY_REF: u8 = 0xf7;
     pub(crate) const ARRAY_CLOSE: u8 = 0xfb;
+    pub(crate) const COMPOUND_OPEN: u8 = 0xe2;
     pub(crate) const COMPOUND_CLOSE: u8 = 0xe3;
 }
 
@@ -302,7 +303,7 @@ pub(crate) fn token_at(data: &[u8], offset: usize) -> Option<Token> {
             }
         }
         token::ARRAY_CLOSE => (1, TokenKind::ArrayClose),
-        0xe2 => (1, TokenKind::CompoundOpen),
+        token::COMPOUND_OPEN => (1, TokenKind::CompoundOpen),
         token::COMPOUND_CLOSE => (1, TokenKind::CompoundClose),
         0x29 | 0x2a | 0x2e | 0x2f | 0x42 | 0x43 | 0x47 | 0x48 => {
             if offset.checked_add(3).is_some_and(|end| end <= data.len()) {

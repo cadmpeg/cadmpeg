@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Complete spline interpolation rows with stored or preceding-row extents.
 
+use cadmpeg_core::bytes::take_at;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -98,13 +99,9 @@ fn header(body: &[u8]) -> Option<(Vec<f64>, bool, usize)> {
     (body.get(cursor) == Some(&psb::token::COMPOUND_CLOSE)).then_some(())?;
     let mut cursor = field(body, cursor.checked_add(1)?, "tan_cond", named)?;
     if named {
-        body.get(cursor..)?.starts_with(&[0xf8, 2]).then_some(())?;
-        cursor = cursor.checked_add(2)?;
+        (take_at(body, &mut cursor, 2)? == [0xf8, 2]).then_some(())?;
     }
-    body.get(cursor..)?
-        .starts_with(&[0x00, 0xe4])
-        .then_some(())?;
-    cursor = cursor.checked_add(2)?;
+    (take_at(body, &mut cursor, 2)? == [0x00, 0xe4]).then_some(())?;
     Some((envelope, named, cursor))
 }
 

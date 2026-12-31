@@ -41,6 +41,7 @@ mod extensions;
 mod fillet_sizes;
 mod flexes;
 mod helix;
+mod macros;
 mod members;
 mod molds;
 mod patches;

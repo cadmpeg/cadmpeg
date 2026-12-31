@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::container::{ContainerEntry, ContainerRole, EntryStorage, VerbatimLabel};
 use cadmpeg_core::decode::{u64_from_index, View, WorkBudget};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::Magnification;
 
 use crate::loss::DgnLossCode;
 
@@ -182,7 +183,7 @@ pub(crate) fn resolve_working_units(tcb: &V7Tcb) -> V7WorkingUnits {
     {
         Some("MM") => (1.0, true),
         Some("CM") => (10.0, true),
-        Some("M") => (1_000.0, true),
+        Some("M") => (Magnification::MILLIMETERS_PER_METER.get(), true),
         Some("KM") => (1_000_000.0, true),
         Some("UM") => (0.001, true),
         Some("IN") => (25.4, true),

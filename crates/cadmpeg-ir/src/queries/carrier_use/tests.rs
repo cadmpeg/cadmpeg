@@ -168,3 +168,21 @@ fn unreached_keeps_the_support_surface_of_a_used_pcurve() {
         "support surface reported as orphan"
     );
 }
+
+#[test]
+fn a_curve_that_only_a_presentation_draws_stays() {
+    use crate::ids::PmiId;
+    use crate::pmi::{PmiAnnotation, PmiDefinition, Presentation};
+
+    let mut ir = cube_beside_a_sum_surface();
+    let curve = ir.geometry.curves.last().expect("a curve").id.clone();
+    let mut presentation = Presentation::new(None, None, Vec::new());
+    presentation.curves.push(curve.clone());
+    ir.model.pmi.push(PmiAnnotation::new(
+        PmiId::mint("test:model:pmi#drawing").expect("id"),
+        Vec::new(),
+        PmiDefinition::Presentation(presentation),
+    ));
+    dropped(&mut ir, |_| true);
+    assert_eq!(ir.geometry.curves.last().map(|kept| &kept.id), Some(&curve));
+}

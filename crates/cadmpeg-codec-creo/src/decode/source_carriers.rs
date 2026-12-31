@@ -188,6 +188,16 @@ pub(super) struct ResolvedSection {
 
 pub(super) type ResolvedSectionMap = BTreeMap<(usize, u32), ResolvedSection>;
 
+/// Whether a body exists before a sweep.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PriorBody {
+    Absent,
+    /// Only stored-geometry records without a place in the history can have made one, and their
+    /// greater identifiers place them after the sweep by assumption.
+    AssumedAbsent,
+    Present,
+}
+
 fn cached_index_position<T, K: Ord>(
     cache: &RefCell<Option<(usize, BTreeMap<K, usize>)>>,
     items: &[T],
@@ -225,6 +235,7 @@ pub(super) struct SourceUnitCarriers {
     parameters: Vec<Parameter>,
     features: Vec<FeatureRecord>,
     body_prefix: (usize, bool),
+    lowest_stored_geometry: Option<u32>,
     resolved_sections: std::cell::OnceCell<std::rc::Rc<ResolvedSectionMap>>,
     definition_counts: std::cell::OnceCell<BTreeMap<u32, usize>>,
     resolved_section_radii: BTreeMap<(usize, u32), BTreeMap<u32, f64>>,
@@ -308,6 +319,7 @@ impl SourceUnitCarriers {
             parameters: Vec::new(),
             features: Vec::new(),
             body_prefix: (0, false),
+            lowest_stored_geometry: None,
             resolved_sections: std::cell::OnceCell::new(),
             definition_counts: std::cell::OnceCell::new(),
             resolved_section_radii: BTreeMap::new(),
@@ -322,23 +334,17 @@ impl SourceUnitCarriers {
         self.pending_losses.borrow_mut().push(note);
     }
 
-    pub(super) fn push_round_radius_assumed(
-        &self,
-        feature_id: u32,
-        message: String,
-    ) -> Result<(), CodecError> {
+    pub(super) fn push_round_radius_assumed(&self, feature_id: u32, message: String) {
         if self.warned_round_features.borrow_mut().insert(feature_id) {
-            let feature = crate::identity::compose_checked::<FeatureId>(
-                &crate::identity::MODEL_FEATURE,
-                feature_id,
-            )?;
             self.push_loss(
                 crate::loss::CreoLossCode::FeatureRoundRadiusAssumed
                     .note(message)
-                    .with_entity(feature.as_str()),
+                    .with_entity(crate::identity::text(
+                        &crate::identity::MODEL_FEATURE,
+                        feature_id,
+                    )),
             );
         }
-        Ok(())
     }
 
     pub(super) fn take_losses(&self) -> Vec<cadmpeg_ir::report::loss::LossNote> {
@@ -410,10 +416,18 @@ impl SourceUnitCarriers {
                 crate::loss::CreoLossCode::GeometryLengthScaleOverflow.note(format!(
                     "Feature {} {field} overflows millimetres under the model length scale and was dropped",
                     feature.id
-                )),
+                )).with_entity(feature.id.as_str()),
             );
         }
         feature.operation = operation;
+        if feature.operation == Operation::StoredGeometry {
+            let id = crate::identity::numbered_identity(feature.id.as_str(), "creo:model:feature#")
+                .unwrap_or(0);
+            self.lowest_stored_geometry = Some(
+                self.lowest_stored_geometry
+                    .map_or(id, |lowest| lowest.min(id)),
+            );
+        }
         self.features.push(feature);
     }
 
@@ -426,7 +440,19 @@ impl SourceUnitCarriers {
         &mut self.features
     }
 
-    pub(super) fn prior_body(&self) -> bool {
+    /// Whether a body exists before the sweep `feature_id`, which follows every admitted feature.
+    pub(super) fn prior_body(&self, feature_id: u32) -> PriorBody {
+        if self.placed_body() {
+            return PriorBody::Present;
+        }
+        match self.lowest_stored_geometry {
+            None => PriorBody::Absent,
+            Some(lowest) if lowest > feature_id => PriorBody::AssumedAbsent,
+            Some(_) => PriorBody::Present,
+        }
+    }
+
+    fn placed_body(&self) -> bool {
         let (checked, found) = self.body_prefix;
         found
             || super::feature_history::draft::preceding_features_establish_body(
@@ -447,7 +473,7 @@ impl SourceUnitCarriers {
                 feature.outputs = outputs;
             }
         }
-        self.body_prefix = (self.features.len(), self.prior_body());
+        self.body_prefix = (self.features.len(), self.placed_body());
     }
 
     pub(super) fn feature_ids(&self) -> BTreeSet<FeatureId> {
@@ -486,13 +512,15 @@ impl SourceUnitCarriers {
         parameter = match Parameter::read(parameter.clone(), self.length_scale_mm) {
             Ok(parameter) => parameter,
             Err(overflow) => {
-                self.push_loss(crate::loss::CreoLossCode::GeometryLengthScaleOverflow.note(
-                    format!(
-                        "Parameter {} length overflows millimetres ({}) and was dropped",
-                        parameter.id,
-                        overflow.reason()
-                    ),
-                ));
+                self.push_loss(
+                    crate::loss::CreoLossCode::GeometryLengthScaleOverflow
+                        .note(format!(
+                            "Parameter {} length overflows millimetres ({}) and was dropped",
+                            parameter.id,
+                            overflow.reason()
+                        ))
+                        .with_entity(parameter.id.as_str()),
+                );
                 parameter.reading = None;
                 parameter
             }
@@ -728,20 +756,24 @@ impl SourceUnitCarriers {
                         let surface = &mut ir.geometry.surfaces[index];
                         surface.source_object = Some(source_object);
                         self.replace_surface_geometry(ctx, surface, geometry, record.tag)?;
-                        self.push_loss(crate::loss::CreoLossCode::SurfaceCarrierConflict.note(
-                            format!(
+                        self.push_loss(
+                            crate::loss::CreoLossCode::SurfaceCarrierConflict
+                                .note(format!(
                                 "Surface {id} replaced {existing_tag} with disagreeing {} carrier",
                                 record.tag
-                            ),
-                        ));
+                            ))
+                                .with_entity(id.as_str()),
+                        );
                         return Ok(true);
                     }
                 }
                 self.push_loss(
-                    crate::loss::CreoLossCode::SurfaceCarrierConflict.note(format!(
-                        "Surface {id} kept {existing_tag} over disagreeing {} carrier",
-                        record.tag
-                    )),
+                    crate::loss::CreoLossCode::SurfaceCarrierConflict
+                        .note(format!(
+                            "Surface {id} kept {existing_tag} over disagreeing {} carrier",
+                            record.tag
+                        ))
+                        .with_entity(id.as_str()),
                 );
             }
             return Ok(false);
@@ -1257,6 +1289,47 @@ mod tests {
     use cadmpeg_ir::transform::Transform;
     use cadmpeg_test_support::assembly::translation;
     use cadmpeg_test_support::ids::mint;
+
+    #[test]
+    fn a_carrier_conflict_names_the_surface_that_keeps_or_changes_its_carrier() {
+        for first in ["plane_local_system", "first_instance_surface_prototype"] {
+            let mut carriers = SourceUnitCarriers::default();
+            let mut ir = CadIr::empty();
+            let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
+            for (height, tag) in [(0.0, first), (1.0, "protextrude_section_carrier")] {
+                crate::decode::with_service_context(|ctx| {
+                    carriers.admit_row_surface(
+                        ctx,
+                        &mut ir,
+                        &mut annotations,
+                        mint("creo:visibgeom:surface#7"),
+                        SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+                            [0.0, 0.0, height],
+                            [0.0, 0.0, 1.0],
+                            [1.0, 0.0, 0.0],
+                        )),
+                        super::CarrierRecord {
+                            section: "VisibGeom",
+                            offset: 0,
+                            tag,
+                            object: format_args!("VisibGeom:7"),
+                        },
+                    )
+                })
+                .expect("carrier");
+            }
+            let losses = carriers.take_losses();
+            assert_eq!(losses.len(), 1);
+            assert_eq!(
+                losses[0].code,
+                crate::loss::CreoLossCode::SurfaceCarrierConflict.kind()
+            );
+            assert_eq!(
+                losses[0].entity.as_deref(),
+                Some("creo:visibgeom:surface#7")
+            );
+        }
+    }
 
     fn record(id: &str, operation: Operation) -> FeatureRecord {
         FeatureRecord::new(

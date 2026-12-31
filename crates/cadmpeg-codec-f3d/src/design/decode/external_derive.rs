@@ -8,6 +8,7 @@ use crate::layout::{
     external_derive_element as element, external_derive_prefix as prefix,
     external_derive_result as result,
 };
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::is_guid_hyphenated;
@@ -137,15 +138,14 @@ pub(super) fn results(frame: &[u8], record_index: u32) -> Option<(usize, usize)>
     let count = usize::try_from(View::u32_le_at(frame, prefix::RESULT_COUNT)?).ok()?;
     let mut at = prefix::LEN;
     for _ in 0..count {
-        let end = at.checked_add(result::LEN)?;
-        let slot = frame.get(at..end)?;
+        let start = at;
+        let slot = take_at(frame, &mut at, result::LEN)?;
         if slot.get(result::MARKER) != Some(&1) || slot.get(result::ZERO..result::FLAG)? != [0, 0] {
             return None;
         }
-        if View::u64_le_at(frame, at.checked_add(result::TARGET)?)? == 0 {
+        if View::u64_le_at(frame, start.checked_add(result::TARGET)?)? == 0 {
             return None;
         }
-        at = end;
     }
     Some((count, at))
 }

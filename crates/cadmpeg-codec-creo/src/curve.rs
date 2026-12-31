@@ -8,6 +8,8 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
+use cadmpeg_core::collections::insert_consistent_option;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::num::NonZeroU32;
 
@@ -1063,18 +1065,8 @@ pub(crate) struct ExternalRelationSymbols {
 
 impl ExternalRelationSymbols {
     pub(crate) fn observe(&mut self, mut name: String, value: Option<CurveExpressionValue>) {
-        use std::collections::btree_map::Entry;
-
         name.make_ascii_lowercase();
-        match self.values.entry(name) {
-            Entry::Vacant(entry) => {
-                entry.insert(value);
-            }
-            Entry::Occupied(mut entry) if entry.get() != &value => {
-                entry.insert(None);
-            }
-            Entry::Occupied(_) => {}
-        }
+        insert_consistent_option(&mut self.values, name, value);
     }
 }
 
@@ -6756,9 +6748,7 @@ fn scalar_matrix_end(bytes: &[u8], mut cursor: usize, rows: u32) -> Option<usize
             0x4b..=0xdf => 7,
             _ => return None,
         };
-        let next = cursor.checked_add(width)?;
-        bytes.get(cursor..next)?;
-        cursor = next;
+        take_at(bytes, &mut cursor, width)?;
     }
     Some(cursor)
 }
@@ -7351,25 +7341,21 @@ fn claimed_pcurve_values(record: &CurveParameterRecord, require_held: bool) -> O
             held = true;
             cursor = held_end;
             let token = tokens.next().filter(|token| token.offset == cursor)?;
-            let token_end = cursor.checked_add(token.raw.len())?;
             (!token.raw.is_empty()
-                && record.body.get(cursor..token_end) == Some(token.raw.as_slice()))
+                && take_at(&record.body, &mut cursor, token.raw.len())? == token.raw.as_slice())
             .then_some(())?;
             *values.get_mut(value_count)? = token.value;
             value_count = value_count.checked_add(1_usize)?;
-            cursor = token_end;
             (record.body.get(cursor) == Some(&HELD_SCALAR_CLOSE)).then_some(())?;
             cursor = cursor.checked_add(1_usize)?;
             continue;
         }
         if let Some(token) = tokens.peek().filter(|token| token.offset == cursor) {
-            let token_end = cursor.checked_add(token.raw.len())?;
             (!token.raw.is_empty()
-                && record.body.get(cursor..token_end) == Some(token.raw.as_slice()))
+                && take_at(&record.body, &mut cursor, token.raw.len())? == token.raw.as_slice())
             .then_some(())?;
             *values.get_mut(value_count)? = token.value;
             value_count = value_count.checked_add(1_usize)?;
-            cursor = token_end;
             tokens.next();
         } else if record.body[cursor] == 0x12 {
             *values.get_mut(value_count)? = 0.0;
@@ -8150,12 +8136,10 @@ fn complete_fc02_short_pcurve_values(record: &CurveParameterRecord) -> Option<[[
         .then_some(())?;
     let mut cursor = prefix.raw.len();
     for token in tokens {
-        let token_end = cursor.checked_add(token.raw.len())?;
         (token.offset == cursor
             && !token.raw.is_empty()
-            && record.body.get(cursor..token_end) == Some(token.raw.as_slice()))
+            && take_at(&record.body, &mut cursor, token.raw.len())? == token.raw.as_slice())
         .then_some(())?;
-        cursor = token_end;
     }
     (terminal.offset == cursor
         && terminal.offset.checked_add(terminal.raw.len())? == record.body.len())

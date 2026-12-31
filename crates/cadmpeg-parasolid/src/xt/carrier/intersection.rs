@@ -14,6 +14,8 @@
 //! [`XtKind`], and the host's chart point layout as data. The chart preamble
 //! length comes from [`FixedLayout::chart`].
 
+use crate::precision::MM_PER_METRE;
+use crate::records::instance::HVEC_BYTES;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::bytes::find_iter;
@@ -119,10 +121,11 @@ pub enum ChartPointLayout {
 }
 
 impl ChartPointLayout {
-    pub(super) const fn row_width(self) -> usize {
+    /// The bytes of one stored chart row.
+    pub const fn row_width(self) -> usize {
         match self {
             Self::Xyz3 => 24,
-            Self::Ext11 => 88,
+            Self::Ext11 => HVEC_BYTES,
         }
     }
 }
@@ -604,7 +607,7 @@ fn scan_with_auxiliaries(
                             let tolerance = if is_null_real(witness.tolerance()) {
                                 crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM
                             } else {
-                                witness.tolerance() * 1000.0
+                                witness.tolerance() * MM_PER_METRE
                             };
                             Some((witness.endpoints, PositiveReal::new(tolerance)?))
                         }),
@@ -1200,7 +1203,7 @@ fn chart_points(
     if point_layout == ChartPointLayout::Xyz3 {
         let mut points = Vec::new();
         for index in 0..count {
-            let point = point_m(stream, block + index * 24)?;
+            let point = point_m(stream, block + index * ChartPointLayout::Xyz3.row_width())?;
             points.push(Point3::from(point.get()));
         }
         return SourceChartData::xyz3(points).ok().map(|data| (data, end));
@@ -1561,9 +1564,9 @@ pub fn stream_term_use_records_in(
 fn point_m(stream: &[u8], at: usize) -> Option<FiniteVector<3>> {
     let mut view = View::over_retained(stream).child(at, stream.len())?;
     let mm = [
-        view.f64_be()? * 1000.0,
-        view.f64_be()? * 1000.0,
-        view.f64_be()? * 1000.0,
+        view.f64_be()? * MM_PER_METRE,
+        view.f64_be()? * MM_PER_METRE,
+        view.f64_be()? * MM_PER_METRE,
     ];
     FiniteVector::new(mm)
 }

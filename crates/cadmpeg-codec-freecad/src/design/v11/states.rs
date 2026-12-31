@@ -23,6 +23,7 @@
 //! Each stays in its shape property's native record and the side entry
 //! that property names, whose entry record holds the B-rep bytes.
 
+use cadmpeg_core::collections::insert_agreeing;
 use std::collections::HashMap as SelectionMap;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::OnceLock;
@@ -903,6 +904,13 @@ fn evaluation_id(payload: &str) -> Result<EvaluationId, CodecError> {
 
 fn drain<'a>(geometry: &mut Topology, keys: &HashSet<&'a str>) -> HashMap<&'a str, Topology> {
     let mut out = HashMap::<&str, Topology>::default();
+    // The arena list of this module names every arena, or this does not compile.
+    macro_rules! listed {
+        ($($arena:ident: $ty:ty => $variant:ident),*) => {
+            let Topology { $($arena: _),* } = geometry;
+        };
+    }
+    with_arenas!(listed);
     macro_rules! split {
         ($($arena:ident: $ty:ty => $variant:ident),*) => {$(
             for record in std::mem::take(&mut geometry.$arena) {
@@ -2354,14 +2362,9 @@ fn uniform_current_appearances<'a>(
             continue;
         };
         let state = state_by_payload[key];
-        uniform
-            .entry((state, kind))
-            .and_modify(|existing| {
-                if existing.is_some_and(|first| !same_appearance_value(first, appearance)) {
-                    *existing = None;
-                }
-            })
-            .or_insert(Some(appearance));
+        insert_agreeing(&mut uniform, (state, kind), appearance, |&first, &next| {
+            same_appearance_value(first, next)
+        });
     }
     uniform
 }

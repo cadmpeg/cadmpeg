@@ -2055,11 +2055,13 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
         )?;
         if transferred.contains(&id) {
             losses.push(
-                crate::loss::CreoLossCode::CountFramedCurveCarrierUnverified.note(format!(
+                crate::loss::CreoLossCode::CountFramedCurveCarrierUnverified
+                    .note(format!(
                     "Curve {} at byte {} has a row that only a sample count frames; its carrier \
                      takes its placement from its incident surface charts alone",
                     record.curve_id, record.offset
-                )),
+                ))
+                    .with_entity(id.as_str()),
             );
         }
     }

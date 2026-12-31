@@ -461,6 +461,7 @@ fn decodes_uncompressed_w3d_hsf_shell_and_keeps_quantized_pending() {
         "unexpected losses: {:?}",
         decoded.report().losses
     );
+    assert!(decoded.report().geometry_transferred());
     assert_eq!(decoded.ir().model.tessellations.len(), 1);
     match decoded.ir().model.tessellations[0].mesh() {
         TessellationMesh::List {

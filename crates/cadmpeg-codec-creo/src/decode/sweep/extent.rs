@@ -1172,6 +1172,10 @@ pub(in super::super) fn report_extent_conflicts(
         let note = |message: String| {
             CreoLossCode::FeatureSweepIncomplete
                 .note(format!("Extrusion feature {feature_id} takes {message}."))
+                .with_entity(crate::identity::text(
+                    &crate::identity::MODEL_FEATURE,
+                    feature_id,
+                ))
         };
         let cylinders =
             generated_arc_cylinder_extent(scan, ir, source_carriers, definition, transform);

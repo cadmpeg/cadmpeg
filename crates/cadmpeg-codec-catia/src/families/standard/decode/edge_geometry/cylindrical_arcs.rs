@@ -5,6 +5,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::collections::insert_agreeing;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::CodecError;
@@ -1228,27 +1229,21 @@ fn merge_proposal_with_excess(
     range: [f64; 2],
     bounds_excess: Option<f64>,
 ) {
-    proposals
-        .entry(row)
-        .and_modify(|prior| {
-            if let Some(prev) = prior {
-                if prev
-                    .range
-                    .into_iter()
-                    .zip(range)
-                    .any(|(a, b)| (a - b).abs() > EPS_STANDARD_DECODE_GEOMETRY)
-                {
-                    *prior = None;
-                } else if let Some(gap) = bounds_excess {
-                    prev.bounds_excess = Some(prev.bounds_excess.map_or(gap, |g| g.max(gap)));
-                }
-            }
-        })
-        .or_insert(Some(RecoveredArc {
-            range,
-            bounds_excess,
-            antipodal_inferred: false,
-        }));
+    let proposal = RecoveredArc {
+        range,
+        bounds_excess,
+        antipodal_inferred: false,
+    };
+    insert_agreeing(proposals, row, proposal, |prior, next| {
+        !prior
+            .range
+            .into_iter()
+            .zip(next.range)
+            .any(|(a, b)| (a - b).abs() > EPS_STANDARD_DECODE_GEOMETRY)
+    });
+    if let (Some(Some(held)), Some(gap)) = (proposals.get_mut(&row), bounds_excess) {
+        held.bounds_excess = Some(held.bounds_excess.map_or(gap, |g| g.max(gap)));
+    }
 }
 
 struct ArcWitness {

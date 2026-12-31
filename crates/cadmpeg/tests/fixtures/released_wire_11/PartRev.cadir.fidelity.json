@@ -1,0 +1,68 @@
+{
+  "ir_version": "11",
+  "ir_sha256": "c5a7628d577477ba24163b9be2c069ab41d494cbc1378bf9212a743070167e91",
+  "report": {
+    "identity": {
+      "kind": "classified",
+      "dialects": {
+        "primary": {
+          "dialect": "fcstd:schema-4",
+          "declared": {
+            "file_version": "1",
+            "program_version": "1.1R20260928 (Git shallow)",
+            "schema_version": "4"
+          },
+          "admission": {
+            "kind": "admitted"
+          }
+        },
+        "extra": []
+      }
+    },
+    "transfer": {
+      "kind": "design",
+      "geometry_transferred": true
+    },
+    "coverage": {},
+    "losses": [
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "namespace": "fcstd",
+            "code": "feature.output-not-stated",
+            "kind": "feature_history_retained"
+          }
+        },
+        "severity": "warning",
+        "message": "Feature fcstd:design:feature#Profile names output bodies fcstd:model:body#Profile:Shape:Profile.Shape.brp:9%40location1 that no design state identifies as its results."
+      }
+    ],
+    "notes": [
+      "SchemaVersion=4",
+      "FileVersion=1",
+      "document root=Document",
+      "document kind=part",
+      "object count=2",
+      "physical ledger spans=50 coverage=exact",
+      "ProgramVersion=1.1R20260928 (Git shallow)"
+    ],
+    "transfer_ledger": {
+      "entries": []
+    }
+  },
+  "fidelity": {
+    "decode_digest": "5c4984fcaf9eb53b6b52c6f36c9c0e85fa1767c5daeeae20abfd71c6784f15af",
+    "file_digests": {},
+    "content_digest": "39401c318bfedb8f86dd93ba34af3baeb8abb16a0fd41daa37078db8c37cfc9a",
+    "codec_digests": {
+      "fcstd_uncarried_local_sha256": "efdd4be27bc37db7b176ae3c022e01c85216306aa467c47b2035815197f3c321"
+    },
+    "unrepresented": [],
+    "annotations": {
+      "provenance": {},
+      "exactness": {}
+    },
+    "retained_records": {}
+  }
+}

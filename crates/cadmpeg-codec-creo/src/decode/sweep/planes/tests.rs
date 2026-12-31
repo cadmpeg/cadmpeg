@@ -556,6 +556,7 @@ fn generated_arc_cylinder_extent_reconciles_transferred_carriers() {
         losses[0].code,
         crate::loss::CreoLossCode::FeatureSweepIncomplete.kind()
     );
+    assert_eq!(losses[0].entity.as_deref(), Some("creo:model:feature#7"));
     assert!(
         losses[0].message.contains("34") && losses[0].message.contains("36"),
         "{}",

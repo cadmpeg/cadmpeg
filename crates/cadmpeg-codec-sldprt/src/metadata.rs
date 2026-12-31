@@ -214,13 +214,14 @@ pub(crate) fn is_saved_property_owner(owner: Section<'_>) -> bool {
     default_properties::is_owner(owner) || configuration_properties::is_owner(owner)
 }
 
+const TRANSFORMED_PLANE_CLASS: &str = "moTransRefPlaneData_c";
+
 fn scan_transformed_reference_plane(
     section: Section<'_>,
     out: &mut Vec<SourceAttribute>,
     annotations: &mut Annotations,
 ) -> Result<(), CodecError> {
-    const TOKEN: &[u8] = b"moTransRefPlaneData_c";
-    for offset in memchr::memmem::find_iter(section.payload(), TOKEN) {
+    for offset in memchr::memmem::find_iter(section.payload(), TRANSFORMED_PLANE_CLASS.as_bytes()) {
         let Some(values) = transformed_enclosure(section.payload(), offset) else {
             continue;
         };
@@ -236,7 +237,7 @@ fn scan_transformed_reference_plane(
             section,
             offset,
             &cadmpeg_ir::identity_component!("transformed_reference_enclosure"),
-            TOKEN,
+            TRANSFORMED_PLANE_CLASS.as_bytes(),
             vec![center, upper, lower, radius],
             annotations,
         )?);
