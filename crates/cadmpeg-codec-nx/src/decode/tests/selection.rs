@@ -63,7 +63,6 @@ use cadmpeg_ir::geometry::{
     SurfaceGeometry,
 };
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::Exactness;
 
 use crate::NxCodec;
 
@@ -339,22 +338,15 @@ fn decode_dual_writes_inline_entity_metadata_to_annotations() {
     let unknowns = ir.native_unknowns("nx").unwrap();
     assert_arena_annotations!(&unknowns);
 
-    let point_note = &annotations.exactness()[ir.geometry.points[0].id.as_str()];
-    assert_eq!(point_note.entity(), Exactness::ByteExact);
-    assert_eq!(point_note.fields()["position"], Exactness::Derived);
-    let surface_note = &annotations.exactness()[ir.geometry.surfaces[0].id.as_str()];
-    assert_eq!(surface_note.fields()["geometry"], Exactness::Derived);
-    let curve_note = &annotations.exactness()[ir.geometry.curves[0].id.as_str()];
-    assert_eq!(curve_note.fields()["geometry"], Exactness::Derived);
     for id in [
+        ir.geometry.points[0].id.to_string(),
+        ir.geometry.surfaces[0].id.to_string(),
+        ir.geometry.curves[0].id.to_string(),
         ir.geometry.vertices[0].id.to_string(),
         ir.geometry.edges[0].id.to_string(),
         ir.geometry.faces[0].id.to_string(),
     ] {
-        assert_eq!(
-            annotations.exactness()[id.as_str()].fields()["tolerance"],
-            Exactness::Derived
-        );
+        assert_eq!(annotations.exactness().get(id.as_str()), None, "{id}");
     }
 }
 
