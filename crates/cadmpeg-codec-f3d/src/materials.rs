@@ -891,8 +891,15 @@ fn decode_protein_entry<'a>(
             untyped_distance_textures: untyped,
             ambiguous_textures,
             invalid_transparencies,
+            refused_alphas,
             ..
         } = catalog;
+        if !refused_alphas.is_empty() {
+            losses.push(F3dLossCode::MaterialAlphaRefused.note(format!(
+                "{} Protein appearance(s) state a base colour alpha outside 0 to 1; the colour is kept opaque.",
+                refused_alphas.len()
+            )));
+        }
         if !ambiguous_textures.is_empty() {
             losses.push(F3dLossCode::MaterialTextureAmbiguous.note(format!(
                 "{} Protein texture GUID(s) name textures that differ; the first of each was used",
@@ -912,8 +919,9 @@ fn decode_protein_entry<'a>(
             .iter()
             .map(|appearance| appearance.id.as_str())
             .collect::<std::collections::HashSet<_>>();
-        let mut fixed = decode_fixed_logical_records(&record_frames)?;
+        let (mut fixed, refused) = decode_fixed_logical_records(&record_frames)?;
         fixed.retain(|appearance| !decoded_ids.contains(appearance.id.as_str()));
+        note_refused_fixed_alphas(&fixed, &refused, &mut losses);
         for appearance in &fixed {
             if let Some(phys) = physical_material_from_appearance(appearance) {
                 phys_defs.push(phys);
@@ -922,7 +930,8 @@ fn decode_protein_entry<'a>(
         decoded.append(&mut fixed);
         decoded
     } else {
-        let fixed = decode_fixed_logical_records(&record_frames)?;
+        let (fixed, refused) = decode_fixed_logical_records(&record_frames)?;
+        note_refused_fixed_alphas(&fixed, &refused, &mut losses);
         for appearance in &fixed {
             if let Some(phys) = physical_material_from_appearance(appearance) {
                 phys_defs.push(phys);
@@ -2829,19 +2838,40 @@ fn resolve_body_physical_materials(
     Ok((materials_by_id.into_values().collect(), mass_properties))
 }
 
+/// The appearances, and the ids of those whose colour alpha is refused.
 fn decode_fixed_logical_records(
     frames: &[cadmpeg_protein::framing::RecordFrame],
-) -> Result<Vec<Appearance>, CodecError> {
+) -> Result<(Vec<Appearance>, BTreeSet<String>), CodecError> {
     let mut appearances = Vec::new();
+    let mut refused = BTreeSet::new();
     for frame in frames {
-        if let Some(appearance) = decode_fixed_record(frame.bytes())? {
+        if let Some((appearance, alpha_refused)) = decode_fixed_record(frame.bytes())? {
+            if alpha_refused {
+                refused.insert(appearance.id.as_str().to_owned());
+            }
             appearances.push(appearance);
         }
     }
-    Ok(appearances)
+    Ok((appearances, refused))
 }
 
-fn decode_fixed_record(record: &[u8]) -> Result<Option<Appearance>, CodecError> {
+fn note_refused_fixed_alphas(
+    appearances: &[Appearance],
+    refused: &BTreeSet<String>,
+    losses: &mut Vec<LossNote>,
+) {
+    let count = appearances
+        .iter()
+        .filter(|appearance| refused.contains(appearance.id.as_str()))
+        .count();
+    if count > 0 {
+        losses.push(F3dLossCode::MaterialAlphaRefused.note(format!(
+            "{count} Protein appearance(s) state a base colour alpha outside 0 to 1; the colour is kept opaque."
+        )));
+    }
+}
+
+fn decode_fixed_record(record: &[u8]) -> Result<Option<(Appearance, bool)>, CodecError> {
     let mut position = RECORD_MARKER.len();
     let Some(schema) = take_lp_utf8(record, &mut position) else {
         return Ok(None);
@@ -2912,16 +2942,20 @@ fn decode_fixed_record(record: &[u8]) -> Result<Option<Appearance>, CodecError> 
         properties,
     )?;
     let id = cadmpeg_f3d_native::ids::appearance_id(guid_identity_key(&guid));
-    Ok(Some(Appearance {
+    let appearance = Appearance {
         name: Some(base),
         asset_guid: Some(guid.clone()),
         library_id: library_id(&asset_lib_id),
         visual_guid: (!is_physical_schema(&schema)).then_some(guid),
         schema: Some(schema),
-        base_color: color,
+        base_color: color.map(|(color, _)| color),
         properties,
         ..Appearance::new(id)
-    }))
+    };
+    Ok(Some((
+        appearance,
+        color.is_some_and(|(_, refused)| refused),
+    )))
 }
 
 fn fixed_scalar(out: &mut BTreeMap<String, FiniteReal>, name: &str, bytes: &[u8], offset: usize) {
@@ -2944,12 +2978,13 @@ fn fixed_tagged_scalar(
     }
 }
 
-fn fixed_rgba(bytes: &[u8], offset: usize) -> Option<Color> {
+/// The colour, and whether its alpha is refused.
+fn fixed_rgba(bytes: &[u8], offset: usize) -> Option<(Color, bool)> {
     let channel = |ordinal: usize| {
         let at = offset.checked_add(ordinal.checked_mul(8)?)?;
         View::f64_le_at(bytes, at)
     };
-    Color::new(channel(0)?, channel(1)?, channel(2)?, channel(3)?)
+    Color::with_alpha_or_opaque(channel(0)?, channel(1)?, channel(2)?, channel(3)?)
 }
 
 fn generic_connection_delta(record: &[u8], value_block: usize) -> Option<usize> {

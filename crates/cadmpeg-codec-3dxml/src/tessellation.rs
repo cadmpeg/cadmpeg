@@ -98,6 +98,8 @@ pub(crate) struct ParsedXmlRep {
 #[derive(Debug, Default)]
 pub(crate) struct AppearanceCache {
     by_key: BTreeMap<String, AppearanceId>,
+    /// Whether a colour lost a stored alpha outside the unit interval.
+    pub(crate) alpha_refused: bool,
 }
 
 impl AppearanceCache {
@@ -109,9 +111,10 @@ impl AppearanceCache {
         color: RgbaColor,
         name: Option<&str>,
     ) -> Result<Option<AppearanceId>, CodecError> {
-        let Some(ir_color) = rgba_to_ir_color(color) else {
+        let Some((ir_color, refused)) = rgba_to_ir_color(color) else {
             return Ok(None);
         };
+        self.alpha_refused |= refused;
         let key = format!(
             "color|{schema}|{:016x}|{:016x}|{:016x}|{:016x}|{}",
             color.r.to_bits(),
@@ -142,7 +145,10 @@ impl AppearanceCache {
         color: Option<RgbaColor>,
         width: Option<f64>,
     ) -> Result<Option<AppearanceId>, CodecError> {
-        let ir_color = color.and_then(rgba_to_ir_color);
+        let ir_color = color.and_then(rgba_to_ir_color).map(|(ir_color, refused)| {
+            self.alpha_refused |= refused;
+            ir_color
+        });
         let ir_width = width.and_then(FiniteReal::new);
         if ir_color.is_none() && ir_width.is_none() {
             return Ok(None);
@@ -195,7 +201,13 @@ impl AppearanceCache {
         name: Option<&str>,
         spec: &ResolvedMaterialSpec,
     ) -> Result<AppearanceId, CodecError> {
-        let ir_color = spec.color.and_then(rgba_to_ir_color);
+        let ir_color = spec
+            .color
+            .and_then(rgba_to_ir_color)
+            .map(|(ir_color, refused)| {
+                self.alpha_refused |= refused;
+                ir_color
+            });
         let props_key = spec
             .properties
             .iter()
@@ -246,8 +258,9 @@ impl AppearanceCache {
     }
 }
 
-pub(crate) fn rgba_to_ir_color(color: RgbaColor) -> Option<Color> {
-    Color::new(color.r, color.g, color.b, color.a)
+/// The colour, and whether its alpha is refused.
+pub(crate) fn rgba_to_ir_color(color: RgbaColor) -> Option<(Color, bool)> {
+    Color::with_alpha_or_opaque(color.r, color.g, color.b, color.a)
 }
 
 /// Parses an `<XMLRepresentation>` `.3DRep` UTF-8 XML payload into clean-room
@@ -1733,7 +1746,8 @@ fn lower_polyline(
     if let Some(body) = ir.geometry.push_wire_body(ids, vec![eid], Vec::new()) {
         body.name.clone_from(&polyline.name);
         if let Some(color) = polyline.color {
-            body.color = rgba_to_ir_color(color);
+            // The line style below records a refused alpha of this colour.
+            body.color = rgba_to_ir_color(color).map(|(ir_color, _)| ir_color);
         }
     }
     if let Some(app_id) = appearances.ensure_line_style(

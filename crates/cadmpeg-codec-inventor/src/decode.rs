@@ -2050,6 +2050,14 @@ fn decode_container<'a>(
                         .unresolved_texture_messages()
                         .map(|message| InventorLossCode::MaterialTextureUnresolved.note(message)),
                 );
+                losses.extend(InventorLossCode::AppearanceAlphaRefused.counted(
+                    material_catalog.refused_alphas.len(),
+                    |count| {
+                        format!(
+                            "{count} Protein appearance(s) state a base colour alpha outside 0 to 1; the colour is kept opaque."
+                        )
+                    },
+                ));
                 if !material_catalog.invalid_transparencies.is_empty() {
                     losses.push(InventorLossCode::MaterialTransparencyInvalid.note(format!(
                         "{} Protein appearance(s) state a transparency outside [0, 1]; their base colors keep the opacity of the color member.",

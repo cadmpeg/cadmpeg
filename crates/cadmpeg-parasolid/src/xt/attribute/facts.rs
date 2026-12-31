@@ -203,6 +203,11 @@ pub enum AttributeUnresolved {
         /// Raw attribute-list head reference.
         list_xmt: u32,
     },
+    /// A system colour record states an alpha outside 0 to 1.
+    ColourAlphaRefused {
+        /// Inflated-stream offset of the type-81 record.
+        instance_offset: usize,
+    },
 }
 
 impl AttributeUnresolved {
@@ -246,6 +251,10 @@ impl AttributeUnresolved {
                 "topology attribute list {list_xmt} at stream byte {offset} reaches a type-81 \
                  record that did not decode or has no resolved class; the list's attributes are \
                  not all transferred"
+            ),
+            Self::ColourAlphaRefused { instance_offset } => format!(
+                "system colour record at stream byte {instance_offset} states an alpha outside 0 \
+                 to 1; the colour is kept opaque"
             ),
             Self::OwnerFlagExtentUnresolved { offset, .. } => format!(
                 "type-80 attribute declaration at stream byte {offset} states no owner-flag extent \

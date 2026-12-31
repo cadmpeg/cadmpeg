@@ -27,6 +27,9 @@ pub struct AppearanceCatalog {
     /// GUIDs of the assets that state a transparency outside the unit
     /// interval. Their base colour keeps the alpha of its colour member.
     pub invalid_transparencies: Vec<String>,
+    /// Records whose base colour has an alpha outside 0 to 1. The colour is
+    /// kept opaque.
+    pub refused_alphas: Vec<String>,
     /// Distances of textures whose unit has no length conversion. No
     /// appearance refers to these textures.
     pub untyped_distances: usize,
@@ -122,7 +125,14 @@ pub fn appearance_catalog<'r, K>(
                 .cmp(&right.slot)
                 .then_with(|| left.asset_guid.cmp(&right.asset_guid))
         });
-        let mut base_color = base_color_property(record).and_then(|id| color(record, id));
+        let mut base_color = base_color_property(record)
+            .and_then(|id| color(record, id))
+            .map(|(color, alpha_refused)| {
+                if alpha_refused {
+                    catalog.refused_alphas.push(record.guid.clone());
+                }
+                color
+            });
         match transparency(record) {
             Ok(None) => {}
             Ok(Some(transparency)) => {
@@ -185,11 +195,12 @@ fn value<'r>(record: &'r DecodedRecord, id: &str) -> Option<&'r PropertyValue> {
     record.properties.get(id)?.value()
 }
 
-fn color(record: &DecodedRecord, id: &str) -> Option<Color> {
+/// The colour, and whether its alpha is refused.
+fn color(record: &DecodedRecord, id: &str) -> Option<(Color, bool)> {
     let PropertyValue::Color([r, g, b, a]) = value(record, id)? else {
         return None;
     };
-    Color::new(r.get(), g.get(), b.get(), a.get())
+    Color::with_alpha_or_opaque(r.get(), g.get(), b.get(), a.get())
 }
 
 struct InvalidTransparency;

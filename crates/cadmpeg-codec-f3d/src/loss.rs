@@ -547,6 +547,8 @@ pub(crate) enum F3dLossCode {
     MaterialTextureAmbiguous,
     MaterialGuidAmbiguous,
     MaterialTransparencyInvalid,
+    /// A stored colour alpha is outside 0 to 1; the colour is kept opaque.
+    MaterialAlphaRefused,
     FaceAppearanceAmbiguous,
     FaceAppearanceUnresolved,
     FaceAppearanceUnread,
@@ -1674,6 +1676,7 @@ impl F3dLossCode {
             Self::MaterialTextureAmbiguous => "material.texture-ambiguous",
             Self::MaterialGuidAmbiguous => "material.guid-ambiguous",
             Self::MaterialTransparencyInvalid => "material.transparency-invalid",
+            Self::MaterialAlphaRefused => "material.alpha-refused",
             Self::FaceAppearanceAmbiguous => "material.face-appearance-ambiguous",
             Self::FaceAppearanceUnresolved => "material.face-appearance-unresolved",
             Self::FaceAppearanceUnread => "material.face-appearance-unread",
@@ -2853,6 +2856,7 @@ impl F3dLossCode {
             | Self::MaterialTextureAmbiguous
             | Self::MaterialGuidAmbiguous
             | Self::MaterialTransparencyInvalid
+            | Self::MaterialAlphaRefused
             | Self::FaceAppearanceAmbiguous
             | Self::BodyOpacityNative
             | Self::BodyDisplayAssumed
@@ -4052,7 +4056,8 @@ impl F3dLossCode {
             | Self::MaterialTextureUnresolved
             | Self::MaterialTextureAmbiguous
             | Self::MaterialGuidAmbiguous
-            | Self::MaterialTransparencyInvalid => LossTaxonomy::MaterialNotTransferred,
+            | Self::MaterialTransparencyInvalid
+            | Self::MaterialAlphaRefused => LossTaxonomy::MaterialNotTransferred,
             Self::FaceAppearanceAmbiguous
             | Self::BodyOpacityNative
             | Self::BodyDisplayAssumed

@@ -20,12 +20,17 @@ pub(crate) enum ThreeDxmlLossCode {
     ProductStructureIncomplete,
     TessellationInvalid,
     TessellationLodOmitted,
+    AppearanceAlphaRefused,
 }
 }
 
 impl ThreeDxmlLossCode {
     const fn descriptor(self) -> (&'static str, LossTaxonomy) {
         match self {
+            Self::AppearanceAlphaRefused => (
+                "appearance.alpha-refused",
+                LossTaxonomy::MaterialNotTransferred,
+            ),
             Self::ContainerNoncanonical => (
                 "container.noncanonical",
                 LossTaxonomy::NoncanonicalSourceSyntax,
