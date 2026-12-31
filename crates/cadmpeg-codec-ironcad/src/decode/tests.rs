@@ -12,7 +12,7 @@ use cadmpeg_ir::unknown::part::{gives_up, record_undecoded_kind, record_unreadab
 use crate::loss::IronCadLossCode;
 use crate::test_support::{
     acis_stream, face_body, face_body_on, node, parasolid_record, plane_face_body,
-    plane_face_body_with_extension, plane_face_body_with_unmapped_support, record, Sab,
+    plane_face_body_with_extension, plane_face_body_with_unmapped_support, record,
 };
 use crate::{dialect, tree};
 
@@ -165,7 +165,9 @@ fn given_up(payload: &[u8], bodies: Bodies, losses: Vec<LossNote>) -> (LossNote,
 
 #[test]
 fn a_result_record_that_does_not_frame_is_given_up_as_unreadable() {
-    let broken = acis_stream(&[Sab::Name("body"), Sab::Ref(-1)]);
+    let mut broken = acis_stream(&[]);
+    broken.truncate(broken.len() - 18);
+    broken.extend_from_slice(b"\x0d\x04body\x0c");
     let payload = part(&plane_face_body(), &broken);
     let (bodies, losses) = classified(&payload);
     assert!(bodies.brep.is_none());
@@ -239,24 +241,30 @@ fn parasolid_part(result: &[u8]) -> Vec<u8> {
     ])
 }
 
-fn assert_parasolid_result_given_up(result: &[u8]) {
-    let payload = parasolid_part(result);
-    let (bodies, losses) = classified(&payload);
-    assert!(bodies.parasolid.is_empty());
-    assert!(bodies.retained.is_empty());
-    let (loss, retained) = given_up(&payload, bodies, losses);
-    assert_eq!(loss.code, record_undecoded_kind());
-    assert_eq!(retained, result);
-}
-
 #[test]
-fn a_parasolid_result_with_user_fields_is_given_up_as_undecoded() {
-    assert_parasolid_result_given_up(&parasolid_record(CREATED, 1));
+fn a_parasolid_result_with_empty_user_fields_decodes_without_give_up() {
+    let result = parasolid_record(CREATED, 1);
+    let payload = parasolid_part(&result);
+    let (bodies, losses) = classified(&payload);
+    assert_eq!(bodies.parasolid.len(), 1);
+    assert!(bodies.parasolid[0].geometry.bodies.is_empty());
+    assert!(bodies.retained.is_empty());
+    assert!(
+        bodies.given_up.is_empty(),
+        "expected no given-up part, got {}",
+        bodies.given_up.len()
+    );
+    assert!(
+        losses.iter().all(|loss| !gives_up(&loss.code)),
+        "expected no give-up loss, got {losses:?}"
+    );
 }
 
 #[test]
 fn a_failed_result_leaves_a_single_decoded_result_unqualified() {
-    let broken = acis_stream(&[Sab::Name("body"), Sab::Ref(-1)]);
+    let mut broken = acis_stream(&[]);
+    broken.truncate(broken.len() - 18);
+    broken.extend_from_slice(b"\x0d\x04body\x0c");
     let body = plane_face_body();
     let payload = node(&[part(&body, &broken), part(&body, &body)]);
     let (bodies, _) = classified(&payload);

@@ -95,7 +95,7 @@ fn extrude(direction: [f64; 3], extent: ExtrudeExtent) -> Operation {
         travel: Travel::new(direction),
         extent: Some(extent),
         effect: Effect::Join,
-        solid: Some(true),
+        solid: Some(cadmpeg_ir::design::options::BodyForm::Solid),
     })
 }
 

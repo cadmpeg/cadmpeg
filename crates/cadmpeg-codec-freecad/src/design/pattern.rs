@@ -478,8 +478,7 @@ pub(super) fn read_legacy_draft_array(
     let read_vector = |name: &str, types: &[&str]| {
         let vector = crate::native::property(properties, name)
             .filter(|p| types.contains(&p.type_name.as_str()))
-            .and_then(|p| p.sole_value("PropertyVector"))
-            .and_then(crate::facts::vector_value)?;
+            .and_then(crate::facts::sole_vector)?;
         let [x, y, z] = vector.get();
         Some(cadmpeg_ir::math::Vector3 { x, y, z })
     };

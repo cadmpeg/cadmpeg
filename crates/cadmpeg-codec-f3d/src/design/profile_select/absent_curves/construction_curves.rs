@@ -69,7 +69,7 @@ fn enclosed_areas<'a>(
     else {
         return Ok(None);
     };
-    let Some(held) = HeldCurves::of(&stored, selection, curves) else {
+    let Some(held) = HeldCurves::of(&stored, &selection.paths, curves) else {
         return Ok(None);
     };
     let mut sketches = selection.paths.sketches.iter();

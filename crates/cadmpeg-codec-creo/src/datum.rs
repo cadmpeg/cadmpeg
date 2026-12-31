@@ -4,6 +4,8 @@
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
 pub(crate) mod boundary_planes;
+pub(crate) mod definitions;
+pub(crate) mod entities;
 pub(crate) mod plane_frames;
 
 use cadmpeg_core::bytes::find_from as find;
@@ -173,10 +175,10 @@ pub(crate) fn cylinders(
 ) -> Result<Vec<DatumCylinder>, CodecError> {
     let rows = crate::surface::rows(payload);
     let cache = scalar::ScalarCache::from_section(payload);
-    let mut refusals = crate::lane_refusal::LaneRefusals::new();
+    let mut refusals = Vec::new();
     let prototypes = crate::surface::named_prototype_records(ctx, payload, &mut refusals)?;
-    for refusal in refusals.take_records() {
-        losses.push(crate::loss::CreoLossCode::SurfacePrototypeFieldRetained.note(refusal));
+    for refusal in refusals {
+        losses.push(crate::loss::CreoLossCode::SurfacePrototypeFieldRetained.note(refusal.text));
     }
     let parameters = crate::surface::parameter_records_for_rows_cached(
         ctx,

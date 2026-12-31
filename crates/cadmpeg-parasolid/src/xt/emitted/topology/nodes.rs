@@ -4,9 +4,9 @@
 
 use crate::records::PrimaryRecords;
 
-/// The node sequence of `payload`, a complete transmit stream, when it
-/// reaches its terminator.
+/// The node sequence of `payload`, a transmit stream, when it frames complete
+/// records or reaches its terminator.
 pub fn sequence(payload: &[u8]) -> Option<PrimaryRecords<'_>> {
     let records = PrimaryRecords::read(payload).ok()??;
-    records.is_terminated().then_some(records)
+    records.has_records_or_terminated().then_some(records)
 }

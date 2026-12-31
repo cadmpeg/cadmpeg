@@ -226,7 +226,8 @@ fn synthesize_from_neutral(ir: &CadIr) -> QifExchangeDocument {
     doc.context.linear_unit_name = Some("mm".to_owned());
     doc.context.linear_conversion_factor = Some(0.001);
     doc.context.angular_unit_name = Some("degree".to_owned());
-    doc.context.angular_conversion_factor = Some(std::f64::consts::PI / 180.0);
+    doc.context.angular_conversion_factor =
+        Some(cadmpeg_ir::design::units::UnitSymbol::Deg.canonical().0);
 
     for (next_id, def) in (1_u64..).zip(&ir.model.product_definitions) {
         let is_assembly = def.kind == Some(ProductDefinitionKind::Assembly);
