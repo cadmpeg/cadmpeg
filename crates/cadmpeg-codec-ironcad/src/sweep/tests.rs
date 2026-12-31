@@ -230,7 +230,7 @@ fn a_segment_without_length_and_a_sweep_without_depth_have_no_boundary() {
 #[test]
 fn a_profile_of_too_many_segments_has_no_boundary() {
     let disks = |count| along(vec![circle(1.0); count], 0.0, 1.0);
-    assert!(stated(&disks(2)).is_some());
+    assert!(stated(&along(vec![circle(1.0), circle(2.0)], 0.0, 1.0)).is_some());
     assert!(stated(&disks(super::MAX_PROFILE_SEGMENTS + 1)).is_none());
 }
 
