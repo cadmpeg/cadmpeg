@@ -8,7 +8,7 @@ use super::draft::{
     sweep_effect, thicken_operation,
 };
 use super::knit::{fill_operation, merge_operation};
-use super::outputs::{feature_reference_name, sweep_output_kind};
+use super::outputs::{operation_reference_name, sweep_output_kind};
 use cadmpeg_core::CodecError;
 
 use crate::container::ContainerScan;
@@ -130,13 +130,13 @@ fn name_only_operation(
         "Annotation Feature" => Some(TreeNode::Annotations),
         "Cross Section" | "Querschnitt" => Some(TreeNode::CrossSections),
         "Body" | "Körper"
-            if feature_reference_name(scan, feature_id).is_none()
+            if operation_reference_name(scan, feature_id).is_none()
                 && schema_classes.get(feature_id).is_none() =>
         {
             Some(TreeNode::SolidBodies)
         }
         "Surface"
-            if feature_reference_name(scan, feature_id).is_none()
+            if operation_reference_name(scan, feature_id).is_none()
                 && schema_classes.get(feature_id).is_none() =>
         {
             Some(TreeNode::SurfaceBodies)
@@ -204,7 +204,7 @@ pub(in super::super) fn named_or_referenced_operation(
     {
         return Ok(None);
     }
-    let Some(reference_name) = feature_reference_name(scan, feature_id) else {
+    let Some(reference_name) = operation_reference_name(scan, feature_id) else {
         return Ok(None);
     };
     let reference_name = String::from_utf8_lossy(reference_name);

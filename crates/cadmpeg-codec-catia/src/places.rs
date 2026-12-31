@@ -158,17 +158,6 @@ impl Places {
     }
 }
 
-pub(crate) fn first_by_id<'a, K, V>(items: impl Iterator<Item = (&'a K, V)>) -> HashMap<&'a K, V>
-where
-    K: Eq + std::hash::Hash,
-{
-    let mut index = HashMap::new();
-    for (id, item) in items {
-        index.entry(id).or_insert(item);
-    }
-    index
-}
-
 #[cfg(test)]
 mod tests {
     use super::Places;

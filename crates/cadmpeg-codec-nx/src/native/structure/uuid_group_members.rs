@@ -64,9 +64,9 @@ impl<'de> Deserialize<'de> for UuidGroupMembers {
             occurrences: Vec<String>,
             object_uuid_values: Vec<String>,
         }
-        let wire = Wire::deserialize(deserializer)?;
-        Self::from_admitted_lists(wire.occurrences, wire.object_uuid_values)
-            .map_err(serde::de::Error::custom)
+        cadmpeg_core::absent_key::deserialize_admitted(deserializer, |wire: Wire| {
+            Self::from_admitted_lists(wire.occurrences, wire.object_uuid_values)
+        })
     }
 }
 
