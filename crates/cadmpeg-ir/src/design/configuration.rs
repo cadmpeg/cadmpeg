@@ -97,6 +97,37 @@ pub struct DesignConfiguration {
 
 arena_record!(DesignConfiguration, DesignConfiguration, id);
 
+/// Whether any arrangement in `held` replaces `arrangement`.
+#[must_use]
+pub fn replaced(held: &[&Arrangement], arrangement: &Arrangement) -> bool {
+    held.iter().any(|existing| existing.replaces(arrangement))
+}
+
+/// Collects the arrangements in force from `chain` followed by `base`, keeping
+/// each arrangement not replaced by an earlier one.
+pub fn active_arrangements<'a>(
+    chain: impl IntoIterator<Item = &'a DesignConfiguration>,
+    base: Option<&'a BTreeSet<ArrangementId>>,
+    lookup: impl Fn(&ArrangementId) -> Option<&'a Arrangement>,
+) -> Vec<&'a Arrangement> {
+    let mut in_force: Vec<&Arrangement> = Vec::new();
+    for named in chain
+        .into_iter()
+        .map(|level| &level.active_arrangements)
+        .chain(base)
+    {
+        for id in named {
+            let Some(arrangement) = lookup(id) else {
+                continue;
+            };
+            if !replaced(&in_force, arrangement) {
+                in_force.push(arrangement);
+            }
+        }
+    }
+    in_force
+}
+
 impl DesignConfiguration {
     pub(crate) fn states_nothing(&self) -> bool {
         self.overrides == Overrides::default()

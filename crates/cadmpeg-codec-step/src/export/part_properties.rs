@@ -376,7 +376,7 @@ impl Builder<'_> {
         const PROPERTY: &str = "material property";
         let name = material.and_then(|material| material.name.as_deref());
         let name = name.filter(|name| !name.trim().is_empty());
-        let density = mass.density.or_else(|| material?.density);
+        let density = cadmpeg_ir::physics::effective_density(mass, material);
         let supports_rich = self.schema.supports_mass_property_records();
         for definition in definitions {
             if let Some(name) = name {

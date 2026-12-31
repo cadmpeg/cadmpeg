@@ -15,8 +15,10 @@ pub(crate) enum SchemaClass {
     Section,
     Draft,
     Shell,
+    DatumPoint,
     Surface,
     SurfaceMerge,
+    DatumCurve,
     Flange,
     CoordinateSystem,
     Unknown(UnknownSchemaClass),
@@ -37,8 +39,10 @@ impl From<u32> for SchemaClass {
             926 => Self::Section,
             927 => Self::Draft,
             928 => Self::Shell,
+            931 => Self::DatumPoint,
             942 => Self::Surface,
             946 => Self::SurfaceMerge,
+            949 => Self::DatumCurve,
             952 => Self::Flange,
             979 => Self::CoordinateSystem,
             _ => Self::Unknown(UnknownSchemaClass(code)),
@@ -58,12 +62,27 @@ impl SchemaClass {
             Self::Section => 926,
             Self::Draft => 927,
             Self::Shell => 928,
+            Self::DatumPoint => 931,
             Self::Surface => 942,
             Self::SurfaceMerge => 946,
+            Self::DatumCurve => 949,
             Self::Flange => 952,
             Self::CoordinateSystem => 979,
             Self::Unknown(UnknownSchemaClass(code)) => code,
         }
+    }
+
+    /// Whether a feature of this class is reference geometry: a datum or a section, which makes
+    /// no solid body.
+    pub(crate) fn is_reference_geometry(self) -> bool {
+        matches!(
+            self,
+            Self::DatumPlane
+                | Self::DatumPoint
+                | Self::DatumCurve
+                | Self::CoordinateSystem
+                | Self::Section
+        )
     }
 }
 

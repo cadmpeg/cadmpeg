@@ -181,26 +181,14 @@ struct Compact {
 }
 
 #[derive(Default)]
-pub(crate) struct JsonTokens {
-    in_string: bool,
-    escaped: bool,
-}
+pub(crate) struct JsonTokens(crate::bounds::Scan);
 
 impl JsonTokens {
     pub(crate) fn keeps(&mut self, byte: u8) -> bool {
-        if self.in_string {
-            if self.escaped {
-                self.escaped = false;
-            } else if byte == b'\\' {
-                self.escaped = true;
-            } else if byte == b'"' {
-                self.in_string = false;
-            }
-        } else if byte == b' ' || byte == b'\n' {
+        if !self.0.string && (byte == b' ' || byte == b'\n') {
             return false;
-        } else if byte == b'"' {
-            self.in_string = true;
         }
+        self.0.byte(byte);
         true
     }
 }

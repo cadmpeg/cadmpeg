@@ -116,9 +116,9 @@ fn deserialize_coil_secondary_identity<'de, D: Deserializer<'de>>(
         #[serde(default, deserialize_with = "deserialize_curve_secondary_identity")]
         curve_secondary_identity: Option<u64>,
     }
-    let wire = Wire::deserialize(deserializer)?;
-    DesignSecondaryIdentity::from_wire(wire.secondary_identity, wire.curve_secondary_identity)
-        .map_err(serde::de::Error::custom)
+    cadmpeg_core::absent_key::deserialize_admitted(deserializer, |wire: Wire| {
+        DesignSecondaryIdentity::from_wire(wire.secondary_identity, wire.curve_secondary_identity)
+    })
 }
 
 fn deserialize_coil_recipe_design<'de, D: Deserializer<'de>>(
@@ -131,14 +131,15 @@ fn deserialize_coil_recipe_design<'de, D: Deserializer<'de>>(
         #[serde(default, deserialize_with = "deserialize_design_selector")]
         design_selector: Option<ConstructionRecipeSelector>,
     }
-    let wire = Wire::deserialize(deserializer)?;
-    match (wire.design_id, wire.design_selector) {
-        (Some(id), selector) => Ok(Some(ConstructionRecipeDesign { id, selector })),
-        (None, None) => Ok(None),
-        (None, Some(_)) => Err(serde::de::Error::custom(
-            "design_selector requires design_id",
-        )),
-    }
+    cadmpeg_core::absent_key::deserialize_validated(
+        deserializer,
+        |wire: Wire| match (wire.design_id, wire.design_selector) {
+            (Some(id), selector) => Some(Some(ConstructionRecipeDesign { id, selector })),
+            (None, None) => Some(None),
+            (None, Some(_)) => None,
+        },
+        "design_selector requires design_id",
+    )
 }
 
 /// Selection carrier used by a compact Coil placement.

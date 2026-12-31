@@ -253,6 +253,18 @@ impl Lineage {
         self.unavailable_features.extend(marked);
     }
 
+    /// Forgets `bodies`, which no longer exist: nothing later can use the
+    /// features that made or changed them.
+    pub(super) fn drop_bodies(&mut self, bodies: &[String]) {
+        for body in bodies {
+            self.seal_body(body);
+            self.unavailable_bodies.remove(body);
+        }
+        self.active_bodies.retain(|body| !bodies.contains(body));
+        self.feature_bodies.retain(|_, body| !bodies.contains(body));
+        self.body_ids.retain(|_, body| !bodies.contains(body));
+    }
+
     pub(super) fn body_total(&self) -> BodyTotal {
         BodyTotal {
             count: self.active_bodies.len(),
@@ -702,9 +714,7 @@ pub(super) fn lower(ir: &CadIr) -> Result<LoweredDesign, CodecError> {
                 })?
                 .unwrap_or(false)
         };
-        if let Some(Dimension::Parameter(parameter) | Dimension::Negated(parameter)) =
-            &feature.suppressed
-        {
+        if let Some((parameter, _)) = feature.suppressed.as_ref().and_then(Dimension::binding) {
             lineage
                 .losses
                 .get_mut()

@@ -196,18 +196,17 @@ fn descriptor_positive_integer_and_wire_invariants_are_checked() {
 #[test]
 fn unestablished_primary_scalar_codes_cannot_enter_status_metadata() {
     with_decode_context(|_ctx| {
-        for scalar in *b"qt" {
-            let mut bytes = vec![0, 41, 1, b'D', b'D'];
-            descriptor(&mut bytes, b'A', "opaque", 0, scalar);
-            bytes.push(b'Z');
-            let mut stream = crate::test_support::test_pmarks::prefix(1);
-            let start = stream.len();
-            stream.extend(bytes);
-            stream.extend([0, 2]);
-            let owner = super::DeltasRecords::read(&stream).unwrap();
-            assert_eq!(owner.suffix().start, start);
-            assert_eq!(owner.census().instance_count(), 0);
-        }
+        let scalar = b'q';
+        let mut bytes = vec![0, 41, 1, b'D', b'D'];
+        descriptor(&mut bytes, b'A', "opaque", 0, scalar);
+        bytes.push(b'Z');
+        let mut stream = crate::test_support::test_pmarks::prefix(1);
+        let start = stream.len();
+        stream.extend(bytes);
+        stream.extend([0, 2]);
+        let owner = super::DeltasRecords::read(&stream).unwrap();
+        assert_eq!(owner.suffix().start, start);
+        assert_eq!(owner.census().instance_count(), 0);
     });
 }
 

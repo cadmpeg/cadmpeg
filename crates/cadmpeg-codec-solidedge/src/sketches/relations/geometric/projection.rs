@@ -15,6 +15,7 @@ use cadmpeg_ir::scalar::Length;
 
 use super::super::super::current_members::curve_ends;
 use super::super::origin_proxy::{self, ProjectedOffsetCurve};
+use super::super::projected;
 use super::super::{constraint_id_indexed, point_position, MemberOutcome, PointKind, RelationCtx};
 use super::{is_circular, is_curve, is_line, signed_offset, EPS_OFFSET_MM};
 use crate::layout::{link_cns_2d, link_cns_2d_long, offset_cns_2d};
@@ -37,6 +38,8 @@ struct Link<'s> {
     id: SketchEntityId,
     curve: &'s PlanarCurve,
     projected: ProjectedOffsetCurve,
+    /// Whether the proxy has the variant byte of an older save.
+    older_variant: bool,
 }
 
 /// How much of the projected curve a sketch curve on it states.
@@ -175,7 +178,21 @@ fn resolve<'s>(
         id: id.clone(),
         curve,
         projected,
+        older_variant: origin_proxy::has_older_variant(rctx.cluster, rctx.types, source),
     })
+}
+
+/// Counts a record that states its links and uses a proxy with the variant byte
+/// of an older save.
+fn count_older_variant(
+    rctx: &mut RelationCtx<'_, '_>,
+    older_variant: bool,
+    outcome: MemberOutcome,
+) -> Result<MemberOutcome, CodecError> {
+    if matches!(outcome, MemberOutcome::Emitted) {
+        projected::count_tag(rctx, older_variant)?;
+    }
+    Ok(outcome)
 }
 
 /// State each sketch curve as the projection of its source. A derived entity
@@ -274,7 +291,9 @@ pub(super) fn project_link(
     if !is_kind(link.curve) {
         return Ok(MemberOutcome::Unread("unsupported operand type"));
     }
-    state_projections(rctx, object, vec![link])
+    let older_variant = link.older_variant;
+    let outcome = state_projections(rctx, object, vec![link])?;
+    count_older_variant(rctx, older_variant, outcome)
 }
 
 /// The pairs of a `CLSID_JOffsetCns2d` record whose sources are all proxies
@@ -291,6 +310,17 @@ pub(super) fn project_proxy_offset(
             Err(reason) => return Ok(MemberOutcome::Unread(reason)),
         }
     }
+    let older_variant = links.iter().any(|link| link.older_variant);
+    let outcome = state_offsets(rctx, object, links)?;
+    count_older_variant(rctx, older_variant, outcome)
+}
+
+/// State each sketch curve as the projection or the offset of its source.
+fn state_offsets(
+    rctx: &mut RelationCtx<'_, '_>,
+    object: &Object<'_>,
+    links: Vec<Link<'_>>,
+) -> Result<MemberOutcome, CodecError> {
     if links.iter().all(Link::is_whole) {
         rctx.out.derived.extend(
             links

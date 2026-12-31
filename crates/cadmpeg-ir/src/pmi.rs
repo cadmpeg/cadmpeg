@@ -2,6 +2,7 @@
 //! Product-manufacturing information independent of design history.
 
 use crate::design::options::NativeOption;
+use cadmpeg_core::absent_key::{admit_read, named_field};
 use std::collections::BTreeSet;
 use std::num::NonZeroU32;
 
@@ -249,11 +250,10 @@ impl PmiMagnitude {
 
 impl<'de> Deserialize<'de> for PmiMagnitude {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Self::new(cadmpeg_core::absent_key::named_field(
-            deserializer,
-            "magnitude",
-        )?)
-        .ok_or_else(|| serde::de::Error::custom("magnitude must be nonnegative"))
+        let read = |raw| named_field(raw, "magnitude");
+        admit_read(deserializer, read, |value| {
+            Self::new(value).ok_or("magnitude must be nonnegative")
+        })
     }
 }
 

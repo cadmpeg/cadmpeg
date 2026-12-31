@@ -20,6 +20,7 @@ use crate::design::geometry::{
     arrangement_regions_matching_member_rings, entities_share_carrier, ProfileGeometryWork,
 };
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
+use crate::design::scope_members::ScopeGroups;
 use crate::design::sketch_curves::{native_stream_fast, CurveName, SketchCurveIndex};
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse};
 use crate::loss::F3dLossCode;
@@ -287,7 +288,7 @@ struct StoredProfile<'a> {
 impl<'a> StoredProfile<'a> {
     fn of(
         scope: &'a DesignParameterScope,
-        groups: &[DesignConstructionOperandGroup],
+        groups: &ScopeGroups<'_>,
         profile_curves: &[DesignProfileCurveSelection],
     ) -> Option<Self> {
         let stream = native_stream(&scope.id)?;
@@ -297,11 +298,10 @@ impl<'a> StoredProfile<'a> {
         {
             return Self::of_operand(stream, operand, selection);
         }
-        let mut groups = groups.iter().filter(|group| {
-            native_stream(&group.id) == Some(stream)
-                && group.scope_record_index == scope.record_index
-                && group.role() == DesignOperandRole::PROFILE
-        });
+        let mut groups = groups
+            .of_scope(scope)
+            .iter()
+            .filter(|group| group.role() == DesignOperandRole::PROFILE);
         let group = groups.next().filter(|_| groups.next().is_none())?;
         Self::of_group(stream, group, profile_curves)
     }
@@ -376,8 +376,9 @@ pub(crate) fn bind_absent_profile_curves(
         .map(|(stream, owner, _)| (*stream, *owner))
         .collect::<HashSet<_>>();
     let mut any = false;
+    let scope_groups = ScopeGroups::of(groups);
     for extrusion in &mut *extrusions {
-        let Some(stored) = StoredProfile::of(extrusion.scope, groups, profile_curves)
+        let Some(stored) = StoredProfile::of(extrusion.scope, &scope_groups, profile_curves)
             .filter(|stored| owners.contains(&(stored.stream, stored.owner)))
         else {
             continue;

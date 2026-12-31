@@ -115,6 +115,62 @@ impl<T: Copy, P> Dimension<T, P> {
 }
 
 impl<T, P> Dimension<T, P> {
+    /// The bound parameter and whether it is negated, `None` for a literal.
+    #[must_use]
+    pub const fn binding(&self) -> Option<(&P, bool)> {
+        match self {
+            Self::Literal(_) => None,
+            Self::Parameter(parameter) => Some((parameter, false)),
+            Self::Negated(parameter) => Some((parameter, true)),
+        }
+    }
+
+    /// Reads a dimension value of type `T` from a parameter cache, negating
+    /// numbers and integers or complementing Booleans when `negated` is set,
+    /// and matching plain, tagged, and native text wire forms (§5.14).
+    ///
+    /// # Errors
+    ///
+    /// Returns a reason string when `cache` is not admitted by `T`.
+    pub fn from_cache<V: DeserializeOwned>(
+        cache: &super::parameter::ParameterValue,
+        negated: bool,
+    ) -> Result<V, String> {
+        use super::parameter::ParameterValue;
+        use serde_json::Value as Json;
+
+        let wire = match (cache, negated) {
+            (ParameterValue::Number(value), false) => Json::from(value.get()),
+            (ParameterValue::Number(value), true) => Json::from(-value.get() + 0.0),
+            (ParameterValue::Integer(value), false) => Json::from(*value),
+            (ParameterValue::Integer(value), true) => Json::from(
+                value
+                    .checked_neg()
+                    .ok_or_else(|| "integer overflow".to_owned())?,
+            ),
+            (ParameterValue::Boolean(value), negated) => Json::from(*value != negated),
+            (ParameterValue::Text(text), false) => {
+                let forms = [
+                    Json::from(text.as_str()),
+                    cadmpeg_core::json!({ "kind": text }),
+                    cadmpeg_core::json!({ "kind": "native", "value": text }),
+                ];
+                let mut last = None;
+                for form in forms {
+                    match cadmpeg_core::serde_erase::from_json_value::<V>(&form) {
+                        Ok(value) => return Ok(value),
+                        Err(error) => last = Some(error),
+                    }
+                }
+                return Err(last.map_or_else(String::new, |error| error.to_string()));
+            }
+            (ParameterValue::Text(_), true) => {
+                return Err("a negated binding takes a quantity, an integer, or a Boolean".into());
+            }
+        };
+        cadmpeg_core::serde_erase::from_json_value(&wire).map_err(|error| error.to_string())
+    }
+
     /// The dimension of the opposite sign, or the complement where `T` is
     /// `bool`. `value` gives the opposite of a literal.
     #[must_use]

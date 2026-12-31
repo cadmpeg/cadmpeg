@@ -12,8 +12,7 @@
 //! transformation whose steps bind a dependent parameter. An override with
 //! no expression whose value it clears states nothing, so it is removed.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::hash::Hash;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::Literal;
 use serde::de::DeserializeOwned;
@@ -74,24 +73,7 @@ pub(super) fn settle<S, K: Ord + Clone>(
     }
 }
 
-pub(super) fn first_by<'a, K: Eq + Hash, T, V>(
-    records: &'a [T],
-    id: impl Fn(&'a T) -> K,
-    value: impl Fn(usize, &'a T) -> V,
-) -> HashMap<K, V> {
-    let mut found = HashMap::with_capacity(records.len());
-    for (at, record) in records.iter().enumerate() {
-        found.entry(id(record)).or_insert_with(|| value(at, record));
-    }
-    found
-}
-
-pub(super) fn first_places<K: Eq + Hash + Clone, T>(
-    records: &[T],
-    id: impl Fn(&T) -> &K,
-) -> HashMap<K, usize> {
-    first_by(records, |record| id(record).clone(), |at, _| at)
-}
+pub(crate) use crate::queries::design::{first_by, first_places};
 
 fn references(expression: &Expression) -> Result<Vec<ParameterRef>, EditError> {
     Ok(match expression {
@@ -118,32 +100,49 @@ fn literal_node(literal: Literal) -> Result<ExprNode<ParameterRef>, String> {
     })
 }
 
+pub(super) fn attempt_expr<K: Ord + Clone, R>(
+    expression: &Expression<R>,
+    kind: Option<&ValueKind>,
+    pending: &BTreeSet<K>,
+    pending_key: impl Fn(&R) -> Option<&K>,
+    value_of: impl Fn(&R) -> Option<Value>,
+) -> Attempt<K> {
+    let (Expression::Neutral(Neutral(node)), Some(kind)) = (expression, kind) else {
+        return Attempt::Done(None);
+    };
+    let mut blocked = None;
+    let result = evaluate(node, &mut |reference: &R| {
+        if let Some(target) = pending_key(reference).filter(|target| pending.contains(*target)) {
+            blocked = Some(target.clone());
+            return None;
+        }
+        value_of(reference)
+    });
+    match blocked {
+        Some(target) => Attempt::Blocked(target),
+        None => Attempt::Done(result.ok().and_then(|value| kind_value(kind, value).ok())),
+    }
+}
+
 fn attempt(
     expression: &Expression,
     kind: Option<&ValueKind>,
     pending: &BTreeSet<ParameterId>,
     value_of: &dyn Fn(&ParameterId) -> Option<Value>,
 ) -> Attempt<ParameterId> {
-    let (Expression::Neutral(Neutral(node)), Some(kind)) = (expression, kind) else {
-        return Attempt::Done(None);
-    };
-    let mut blocked = None;
-    let result = evaluate(
-        node,
-        &mut |reference: &ParameterRef| match &reference.target {
-            RefTarget::Parameter(_) if reference.through.is_some() => None,
-            RefTarget::Parameter(target) if pending.contains(target) => {
-                blocked = Some(target.clone());
-                None
-            }
-            RefTarget::Parameter(target) => value_of(target),
-            RefTarget::External { .. } => None,
+    attempt_expr(
+        expression,
+        kind,
+        pending,
+        |reference: &ParameterRef| match &reference.target {
+            RefTarget::Parameter(target) if reference.through.is_none() => Some(target),
+            _ => None,
         },
-    );
-    if let Some(target) = blocked {
-        return Attempt::Blocked(target);
-    }
-    Attempt::Done(result.ok().and_then(|value| kind_value(kind, value).ok()))
+        |reference: &ParameterRef| match &reference.target {
+            RefTarget::Parameter(target) if reference.through.is_none() => value_of(target),
+            _ => None,
+        },
+    )
 }
 
 /// Whether a new expression refuses its kind outright: its tree does not

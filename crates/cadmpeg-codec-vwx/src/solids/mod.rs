@@ -76,7 +76,6 @@ pub(crate) struct SolidsOutcome {
     pub(crate) emitted_body_count: u64,
     pub(crate) emitted_mesh_count: u64,
     pub(crate) undecoded_parasolid_streams: u64,
-    pub(crate) has_geometry: bool,
 }
 
 /// Version-dependent offsets shared across 3D object records.
@@ -245,15 +244,11 @@ pub(crate) fn decode_solids(
 
     walker.push_summary_losses();
 
-    let has_geometry =
-        walker.ir.has_transferred_geometry() || !walker.ir.geometry.bodies.is_empty();
-
     Ok(SolidsOutcome {
         emitted: walker.emitted,
         emitted_body_count: walker.emitted_body_count,
         emitted_mesh_count: walker.emitted_mesh_count,
         undecoded_parasolid_streams: walker.undecoded_parasolid_streams,
-        has_geometry,
     })
 }
 
@@ -641,7 +636,13 @@ impl SolidsWalker<'_, '_> {
                 parent_transform,
                 &mut self.ir.model.tessellations,
             ) {
-                Ok(tess_id) => {
+                Ok((tess_id, approximated)) => {
+                    if let Some(message) = cadmpeg_tessellate::outside_outline(approximated) {
+                        self.losses.push(
+                            VwxLossCode::SolidBodyPartial
+                                .note(format!("record {} (type 85): {message}", child_rec.index())),
+                        );
+                    }
                     inc_u64(
                         &mut self.missing.prim_95_mesh_fallback,
                         "prim_95_mesh_fallback",
@@ -764,7 +765,15 @@ impl SolidsWalker<'_, '_> {
             parent_transform,
             &mut self.ir.model.tessellations,
         ) {
-            Ok(tess_id) => self.record_tess(rec, owner_layer, owner_symdef, tess_id)?,
+            Ok((tess_id, approximated)) => {
+                if let Some(message) = cadmpeg_tessellate::outside_outline(approximated) {
+                    self.losses.push(
+                        VwxLossCode::SolidBodyPartial
+                            .note(format!("record {} (type 40): {message}", rec.index())),
+                    );
+                }
+                self.record_tess(rec, owner_layer, owner_symdef, tess_id)?;
+            }
             Err(primitives::MeshError::BudgetExceeded) => self.missing.scan_capped = true,
             Err(primitives::MeshError::Policy(err)) => return Err(err),
             Err(primitives::MeshError::Malformed(msg)) => self.losses.push(

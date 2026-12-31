@@ -2,6 +2,7 @@
 //! Stable U3D and 3D PDF transfer-loss vocabulary.
 
 use cadmpeg_ir::report::loss::{LossKind, LossNamespace, LossNote, LossTaxonomy};
+use cadmpeg_pdf::PdfDiagnosticKind;
 
 const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("u3d");
 
@@ -13,7 +14,9 @@ pub(crate) enum U3dLossCode {
     PdfUnsupportedPayload,
     PdfLinkUnresolved,
     PdfViewIncomplete,
+    PdfAttachmentNotDecoded,
     PdfScanCapped,
+    PdfXrefRebuilt,
     BlockUnreadable,
     BlockScanCapped,
     MetadataUnreadable,
@@ -54,6 +57,11 @@ impl U3dLossCode {
                 LossTaxonomy::ObjectRecordsUntransferred,
             ),
             Self::PdfScanCapped => ("pdf.scan-capped", LossTaxonomy::DecodeDiagnostic),
+            Self::PdfAttachmentNotDecoded => (
+                "pdf.attachment-not-decoded",
+                LossTaxonomy::AssetNotTransferred,
+            ),
+            Self::PdfXrefRebuilt => ("pdf.xref-rebuilt", LossTaxonomy::DecodeDiagnostic),
             Self::BlockUnreadable => ("block.unreadable", LossTaxonomy::DecodeDiagnostic),
             Self::BlockScanCapped => ("block.scan-capped", LossTaxonomy::DecodeDiagnostic),
             Self::MetadataUnreadable => {
@@ -100,6 +108,18 @@ impl U3dLossCode {
                 "association.occurrence-unresolved",
                 LossTaxonomy::SourceAssociationOmitted,
             ),
+        }
+    }
+
+    /// The code under which a diagnostic of the PDF reader is reported.
+    pub(crate) const fn for_pdf(kind: &PdfDiagnosticKind) -> Self {
+        match kind {
+            PdfDiagnosticKind::StreamFilterUnsupported => Self::PdfStreamFilterUnsupported,
+            PdfDiagnosticKind::StreamUnreadable => Self::PdfStreamUnreadable,
+            PdfDiagnosticKind::UnsupportedPayload => Self::PdfUnsupportedPayload,
+            PdfDiagnosticKind::LinkUnresolved => Self::PdfLinkUnresolved,
+            PdfDiagnosticKind::ScanCapped => Self::PdfScanCapped,
+            PdfDiagnosticKind::XrefRebuilt => Self::PdfXrefRebuilt,
         }
     }
 

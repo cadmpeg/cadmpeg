@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use cadmpeg_core::bytes::{assemble_u16_le, assemble_u32_le, assemble_u64_le};
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
@@ -101,10 +102,7 @@ pub(super) fn read_len_prefixed_id_list_charged(
         if width == 0 || width > 8 {
             break;
         }
-        let Some(end) = pos.checked_add(width) else {
-            break;
-        };
-        if end > bytes.len() {
+        if take_at(bytes, &mut pos, width).is_none() {
             break;
         }
         if let Some(next) = count.checked_add(1) {
@@ -113,7 +111,6 @@ pub(super) fn read_len_prefixed_id_list_charged(
             capped = true;
             break;
         }
-        pos = end;
     }
     if capped {
         model.push_diagnostic(
@@ -161,16 +158,12 @@ pub(super) fn read_len_prefixed_id_list_charged(
         if width == 0 || width > 8 {
             break;
         }
-        let Some(end) = pos.checked_add(width) else {
+        let Some(run) = take_at(bytes, &mut pos, width) else {
             break;
         };
-        if end > bytes.len() {
-            break;
-        }
-        if let Some(id) = read_var_le_u64(&bytes[pos..end]) {
+        if let Some(id) = read_var_le_u64(run) {
             out.push(id);
         }
-        pos = end;
     }
     out
 }

@@ -36,7 +36,7 @@ use crate::xt::carrier::geometry_work::{
     GeometryWorkBudget, CHART_POINT_GEOMETRY_WORK, CHART_START_GEOMETRY_WORK,
 };
 use crate::xt::carrier::offset::{
-    coarse_model_surface_parameters, model_surface_foot_by, model_surface_jet,
+    coarse_model_surface_parameters, foot_axes, model_surface_foot_by, model_surface_jet,
     surface_parameter_domain_with_index,
 };
 use crate::xt::carrier::pcurves::surface_parameters_for_fit_with_index_and_budget;
@@ -932,7 +932,7 @@ impl<'a, 'm> SupportTangents<'a, 'm> {
             let foot = some!(model_surface_foot_by(
                 target,
                 at,
-                domain,
+                foot_axes(self.index, surface, at, domain),
                 self.budget,
                 |at| self.jet(surface, at, domain),
             )?);
@@ -1275,7 +1275,9 @@ fn spine_points(
             cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
                 .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
         }
-        _ => Some([0.0, std::f64::consts::TAU]),
+        _ => solved
+            .closed_traversal_range()
+            .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints),
     };
     if points.is_empty() {
         let [low, high] = some!(domain);

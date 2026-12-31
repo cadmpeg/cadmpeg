@@ -20,8 +20,7 @@ use super::caches::{first_by, first_places, parameter_levels, settle, Attempt};
 use crate::design::configuration::{ParameterLookup, Stated};
 use crate::design::dimension::{Dimension, ParamRef, RefTarget};
 use crate::design::evaluation::EvaluationStatus;
-use crate::design::expr::{Expression, Neutral};
-use crate::design::expr_eval::{cache_value, evaluate, kind_value};
+use crate::design::expr_eval::cache_value;
 use crate::design::ids::{OperationId, PresetId, ProcessGroupId, ProcessParameterId, SetupId};
 use crate::design::parameter::{FitDeviations, Tolerance};
 use crate::nodes::Nodes;
@@ -211,45 +210,41 @@ impl CadIr {
             dirty.clone(),
             |parameters, parameter, pending| {
                 let record = &parameters[places[parameter]];
-                let (ProcessDefinition::Expression(Expression::Neutral(Neutral(node))), Some(kind)) =
-                    (&record.definition, &record.kind)
-                else {
+                let ProcessDefinition::Expression(expression) = &record.definition else {
                     return Attempt::Done(None);
                 };
-                let mut blocked = None;
-                let result = evaluate(node, &mut |reference: &ParamRef| match reference {
-                    ParamRef::Process(target) if pending.contains(target) => {
-                        blocked = Some(target.clone());
-                        None
-                    }
-                    ParamRef::Process(target) => {
-                        let held = &parameters[*places.get(target)?];
-                        cache_value(held.kind.as_ref()?, held.value.as_ref()?)
-                    }
-                    ParamRef::Design(design) => {
-                        let RefTarget::Parameter(target) = &design.target else {
-                            return None;
-                        };
-                        if design.through.is_some() {
-                            return None;
+                super::caches::attempt_expr(
+                    expression,
+                    record.kind.as_ref(),
+                    pending,
+                    |reference: &ParamRef| match reference {
+                        ParamRef::Process(target) => Some(target),
+                        ParamRef::Design(_) => None,
+                    },
+                    |reference: &ParamRef| match reference {
+                        ParamRef::Process(target) => {
+                            let held = &parameters[*places.get(target)?];
+                            cache_value(held.kind.as_ref()?, held.value.as_ref()?)
                         }
-                        let held = records.parameter(target)?;
-                        let configuration = self.active_configuration_of(&held.scope).ok()?;
-                        let chain = self.chain_of(configuration)?;
-                        let cache = records.cache_over(
-                            held,
-                            parameter_levels(&chain).into_iter(),
-                            Stated::of(&chain),
-                        )?;
-                        cache_value(held.kind.as_ref()?, cache)
-                    }
-                });
-                match blocked {
-                    Some(target) => Attempt::Blocked(target),
-                    None => {
-                        Attempt::Done(result.ok().and_then(|value| kind_value(kind, value).ok()))
-                    }
-                }
+                        ParamRef::Design(design) => {
+                            let RefTarget::Parameter(target) = &design.target else {
+                                return None;
+                            };
+                            if design.through.is_some() {
+                                return None;
+                            }
+                            let held = records.parameter(target)?;
+                            let configuration = self.active_configuration_of(&held.scope).ok()?;
+                            let chain = self.chain_of(configuration)?;
+                            let cache = records.cache_over(
+                                held,
+                                parameter_levels(&chain).into_iter(),
+                                Stated::of(&chain),
+                            )?;
+                            cache_value(held.kind.as_ref()?, cache)
+                        }
+                    },
+                )
             },
             |parameters, parameter, value| parameters[places[parameter]].value = value,
         );

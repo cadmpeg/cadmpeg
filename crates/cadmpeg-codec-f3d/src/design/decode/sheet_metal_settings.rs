@@ -15,9 +15,10 @@ use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::references::tagged_row;
 use cadmpeg_f3d_native::records::sheet_metal_settings::{
     slot_roles_hold, DesignRuleReliefs, DesignSheetMetalSettings, DesignSheetMetalSettingsInputs,
-    DesignSheetMetalSettingsWire, V3RuleReferenceTail, PAIRED_GUID, PRESENTATION_GUID, RULE_GUID,
-    SETTINGS_GUID, SETTINGS_VERSIONS,
+    DesignSheetMetalSettingsWire, V3RuleReferenceTail, PRESENTATION_GUID, RULE_GUID, SETTINGS_GUID,
+    SETTINGS_VERSIONS,
 };
+use cadmpeg_f3d_native::records::DATA_MODEL_BASE_TYPE_GUID;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
 use std::collections::{HashMap, HashSet};
@@ -456,7 +457,7 @@ fn parse_order(
     let paired_class = header(&mut view, frame.entity_id)?;
     if !registrations
         .get(tagged_row(paired_class)?)?
-        .is_type(PAIRED_GUID)
+        .is_type(DATA_MODEL_BASE_TYPE_GUID)
     {
         return None;
     }

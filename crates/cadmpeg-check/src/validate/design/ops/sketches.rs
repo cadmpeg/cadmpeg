@@ -252,12 +252,10 @@ impl<'a> Sketches<'a> {
     fn new(index: &DesignRecords<'a>) -> Self {
         let design = &index.ir.design;
         Self {
-            planar: design.sketches.iter().map(|s| (s.id.as_str(), s)).collect(),
-            spatial: design
-                .spatial_sketches
-                .iter()
-                .map(|s| (s.id.as_str(), s))
-                .collect(),
+            planar: cadmpeg_ir::queries::design::by_id(&design.sketches, |s| s.id.as_str()),
+            spatial: cadmpeg_ir::queries::design::by_id(&design.spatial_sketches, |s| {
+                s.id.as_str()
+            }),
         }
     }
 
@@ -517,10 +515,7 @@ fn check_entity<S: Space>(
             .is_some_and(|other| S::sketch(&other.sketch) == sketch)
     };
     let mut refuse = |message: Ruled<'_>| error(findings, id, message);
-    let curve = match &entity.definition {
-        EntityDefinition::Free(curve) => Some(curve),
-        EntityDefinition::Defined { solved, .. } => solved.as_ref(),
-    };
+    let curve = entity.definition.solved_curve();
     if curve.is_some_and(S::minor_exceeds_major) {
         refuse(cadmpeg_ir::rule!(
             "design.ellipse-second-radius-exceeds-first",

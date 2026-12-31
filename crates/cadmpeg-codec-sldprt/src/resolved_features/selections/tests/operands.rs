@@ -188,7 +188,7 @@ fn a_record_whose_edges_the_design_names_refuses_no_owner() {
 }
 
 #[test]
-fn the_names_of_one_lane_do_not_answer_for_another_lane() {
+fn the_names_of_one_lane_answer_for_the_same_selection_of_another_lane() {
     let mut cells = cell(PRODUCER, 0);
     push_fields(
         &mut cells,
@@ -206,7 +206,18 @@ fn the_names_of_one_lane_do_not_answer_for_another_lane() {
         refused_selection_count(std::slice::from_ref(&history), lanes, active, &named)
     };
     assert_eq!(count(&[of_slot("0")], Some(0)), 0);
-    assert_eq!(count(&[of_slot("0"), of_slot("1")], Some(1)), 1);
+    let marker = usize::try_from(lane.edge_selections[0].offset).unwrap();
+    let node = marker + 18;
+    let with_byte = |at: usize, value: u8| {
+        let mut lane = of_slot("0");
+        lane.native_payload[at] = value;
+        lane
+    };
+    // Each lane numbers the class of a node for itself.
+    let other_tag = with_byte(node + 6, 0x2f);
+    assert_eq!(count(&[other_tag, of_slot("1")], Some(1)), 0);
+    let other_stamp = with_byte(node + 12, 0x25);
+    assert_eq!(count(&[other_stamp, of_slot("1")], Some(1)), 1);
     let bare = FeatureInputLane {
         edge_selections: Vec::new(),
         ..of_slot("1")

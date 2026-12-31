@@ -28,6 +28,7 @@ mod lost_faces;
 mod merges;
 mod metadata_fallback;
 mod missing_bodies;
+mod no_body;
 mod nurbs_surfaces;
 mod offset_support;
 mod partition_merge;
@@ -471,6 +472,7 @@ fn overlapped_prefix_matches_serial_on_normal_and_refusal_budgets() {
             super::ScannedPart::Owned(&mut scan),
             &BTreeSet::new(),
             true,
+            false,
             workers,
         )
         .map_err(|e| e.to_string())?;

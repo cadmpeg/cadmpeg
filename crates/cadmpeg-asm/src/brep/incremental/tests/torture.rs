@@ -1307,3 +1307,64 @@ fn t12_reversed_curve_payload_ident_point_edge_and_body_ordinal_shift() {
     assert_eq!(brep3.body_native_keys[1].record_index, 100);
     assert_eq!(brep3.body_native_keys[1].body_ordinal, 1);
 }
+
+#[test]
+fn a_sphere_over_point_edges_keeps_the_kind_of_a_full_decode_through_edits() {
+    let bytes = vec![b'X'; 4096];
+    let sphere = sphere_rec(4, [0.0, 0.0, 0.0], 5.0);
+    let plane = plane_rec(4, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+    let point_edge = edge_rec(10, 12, 0.0, 12, 1.0, -1, false, -1);
+    let line_edge = edge_rec(10, 12, 0.0, 12, 1.0, 15, false, -1);
+    let mut recs = vec![
+        body_rec(0, 1, 1, -1, -1),
+        region_rec(1, -1, 2, 0),
+        shell_rec(2, -1, -1, 3, -1, 1),
+        face_rec(3, -1, -1, 5, 2, 4, false),
+        sphere.clone(),
+        loop_rec(5, 6, 7, 3),
+        loop_rec(6, -1, 8, 3),
+        coedge_rec(7, 7, 7, -1, 9, false, 5, -1),
+        coedge_rec(8, 8, 8, -1, 10, false, 6, -1),
+        edge_rec(9, 11, 0.0, 11, 1.0, -1, false, -1),
+        point_edge.clone(),
+        vertex_rec(11, 13),
+        vertex_rec(12, 14),
+        point_rec(13, [0.0, 0.0, 5.0]),
+        point_rec(14, [0.0, 0.0, -5.0]),
+        straight_rec(15, [0.0, 0.0, -5.0], [1.0, 0.0, 0.0]),
+    ];
+    let mut engine = AsmIncrementalEngine::new(FORMAT, None);
+    let first = run_step_and_assert_oracle(
+        &mut engine,
+        &recs,
+        upserts(&recs),
+        &bytes,
+        None,
+        "point-edges",
+        "sphere over two point edges",
+    );
+    assert_eq!(first.to_asm_brep().bodies[0].kind, BodyKind::Solid);
+
+    for (edit, expected, label) in [
+        (line_edge, BodyKind::Sheet, "a pole edge gets a line"),
+        (
+            point_edge,
+            BodyKind::Solid,
+            "the pole edge is a point again",
+        ),
+        (plane, BodyKind::Sheet, "the sphere becomes a plane"),
+        (sphere, BodyKind::Solid, "the plane becomes a sphere again"),
+    ] {
+        recs[edit.index] = edit.clone();
+        let step = run_step_and_assert_oracle(
+            &mut engine,
+            &recs,
+            vec![upsert(&edit)],
+            &bytes,
+            None,
+            "point-edges",
+            label,
+        );
+        assert_eq!(step.to_asm_brep().bodies[0].kind, expected, "{label}");
+    }
+}

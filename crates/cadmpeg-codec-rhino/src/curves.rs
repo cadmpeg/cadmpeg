@@ -87,7 +87,6 @@ const SUM_SURFACE_LEGACY: Uuid = crate::surfaces::SUM_SURFACE_LEGACY;
 pub(crate) enum DecodedGeometry {
     Point {
         position: FinitePoint3,
-        scaled: bool,
     },
     PointCloud(PointCloud),
     Curve {
@@ -102,7 +101,6 @@ pub(crate) enum DecodedGeometry {
 #[derive(Debug, Clone)]
 pub(crate) struct PointCloud {
     pub(crate) points: Vec<FinitePoint3>,
-    pub(crate) scaled: bool,
     pub(crate) has_channels: bool,
     pub(crate) warnings: Diagnostics,
 }
@@ -261,10 +259,7 @@ pub(crate) fn decode_inner(
     let result = match class_uuid {
         POINT if !is_2d => {
             let position = read_point(&mut reader, scale)?;
-            DecodedGeometry::Point {
-                position,
-                scaled: scale != MillimeterScale::IDENTITY,
-            }
+            DecodedGeometry::Point { position }
         }
         POINT_CLOUD if !is_2d => DecodedGeometry::PointCloud(read_cloud(&mut reader, scale)?),
         LINE => DecodedGeometry::Curve {
@@ -506,13 +501,12 @@ pub(crate) fn piece_ends(
         DecodedCurve::Leaf { geometry, .. } => geometry,
     };
     let domain = match geometry {
-        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => {
-            match cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs) {
-                Some(domain) => domain.endpoints(),
-                None => return Ok(None),
-            }
-        }
-        CurveGeometry::Solved(SolvedCurveGeometry::Circle(_)) => [0.0, TAU],
+        CurveGeometry::Solved(
+            solved @ (SolvedCurveGeometry::Nurbs(_) | SolvedCurveGeometry::Circle(_)),
+        ) => match solved.closed_traversal_range() {
+            Some(domain) => domain.endpoints(),
+            None => return Ok(None),
+        },
         _ => return Ok(None),
     };
     let point = |parameter| -> Result<Option<Point3>, CodecError> {
@@ -728,7 +722,6 @@ fn read_cloud(
     reader.skip_remaining()?;
     Ok(PointCloud {
         points,
-        scaled: scale != MillimeterScale::IDENTITY,
         has_channels,
         warnings,
     })

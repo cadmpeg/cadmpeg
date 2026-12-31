@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), deny(clippy::arithmetic_side_effects))]
 
+use cadmpeg_core::bytes::take_at;
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve};
@@ -80,6 +81,8 @@ pub(crate) struct ProxyGraphicsSummary {
     pub(crate) texts_emitted: usize,
     pub(crate) rays_seen: usize,
     pub(crate) malformed: bool,
+    /// Faces with triangles outside their outline.
+    pub(crate) off_outline: usize,
     pub(crate) unsupported_opcodes: BTreeMap<u32, usize>,
 }
 
@@ -294,19 +297,15 @@ pub(crate) fn decode_proxy_graphics(
             emit.summary.malformed = true;
             break;
         };
-        if chunk_size < 8 {
-            emit.summary.malformed = true;
-            break;
-        }
-        let Some(chunk_end) = offset.checked_add(chunk_size) else {
+        let Some(payload_len) = chunk_size.checked_sub(8) else {
             emit.summary.malformed = true;
             break;
         };
-        let Some(payload_start) = offset.checked_add(8) else {
+        let Some(mut chunk_end) = offset.checked_add(8) else {
             emit.summary.malformed = true;
             break;
         };
-        let Some(payload) = preview.get(payload_start..chunk_end) else {
+        let Some(payload) = take_at(preview, &mut chunk_end, payload_len) else {
             emit.summary.malformed = true;
             break;
         };
@@ -1256,11 +1255,7 @@ fn emit_shell_mesh(
             emit.summary.malformed = true;
             break;
         };
-        let Some(face_end) = pos.checked_add(n) else {
-            emit.summary.malformed = true;
-            break;
-        };
-        let Some(outer_slice) = face_list.get(pos..face_end) else {
+        let Some(outer_slice) = take_at(&face_list, &mut pos, n) else {
             emit.summary.malformed = true;
             break;
         };
@@ -1272,7 +1267,6 @@ fn emit_shell_mesh(
                 }
             }
         }
-        pos = face_end;
         let mut holes: Vec<Vec<u32>> = Vec::new();
         let mut truncated = false;
         while let Some(&raw_hole) = face_list.get(pos) {
@@ -1290,12 +1284,7 @@ fn emit_shell_mesh(
                 break;
             };
             pos = next_pos;
-            let Some(hole_end) = pos.checked_add(hlen) else {
-                emit.summary.malformed = true;
-                truncated = true;
-                break;
-            };
-            let Some(hole_slice) = face_list.get(pos..hole_end) else {
+            let Some(hole_slice) = take_at(&face_list, &mut pos, hlen) else {
                 emit.summary.malformed = true;
                 truncated = true;
                 break;
@@ -1308,13 +1297,20 @@ fn emit_shell_mesh(
                     }
                 }
             }
-            pos = hole_end;
             if hole.len() >= 3 {
                 holes.push(hole);
             }
         }
         if outer.len() >= 3 {
-            triangulate_face_with_holes(&vertices, &outer, &holes, work, &mut triangles);
+            let off_outline = &mut emit.summary.off_outline;
+            triangulate_face_with_holes(
+                &vertices,
+                &outer,
+                &holes,
+                work,
+                &mut triangles,
+                off_outline,
+            );
         }
         if truncated {
             break;
@@ -1354,14 +1350,31 @@ fn point_in_triangle_2d(p: [f64; 2], a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> b
     o1 >= -POLY_EPS && o2 >= -POLY_EPS && o3 >= -POLY_EPS
 }
 
-type HoleEntry = (f64, usize, Vec<u32>, Vec<[f64; 2]>);
-
-fn push_fan(outer: &[u32], out: &mut Vec<[u32; 3]>) {
-    let Some((&first, rest)) = outer.split_first() else {
-        return;
-    };
-    for pair in rest.windows(2) {
-        out.push([first, pair[0], pair[1]]);
+fn push_polygon(
+    vertices: &[Point3],
+    outer: &[u32],
+    out: &mut Vec<[u32; 3]>,
+    off_outline: &mut usize,
+) {
+    let mut ring: Vec<cadmpeg_ir::math::Point3> = Vec::with_capacity(outer.len());
+    for &raw in outer {
+        let Ok(idx) = usize::try_from(raw) else {
+            return;
+        };
+        let Some(&v) = vertices.get(idx) else {
+            return;
+        };
+        let p = pt_arr(v);
+        ring.push(cadmpeg_ir::math::Point3::new(p[0], p[1], p[2]));
+    }
+    let mut local: Vec<[usize; 3]> = Vec::new();
+    if !cadmpeg_tessellate::polygon(&ring, cadmpeg_tessellate::POLYGON_EAR_LIMIT, &mut local) {
+        if let Some(next) = off_outline.checked_add(1) {
+            *off_outline = next;
+        }
+    }
+    for [a, b, c] in local {
+        out.push([outer[a], outer[b], outer[c]]);
     }
 }
 
@@ -1371,14 +1384,14 @@ fn triangulate_face_with_holes(
     holes: &[Vec<u32>],
     work: &cadmpeg_core::decode::WorkBudget,
     out: &mut Vec<[u32; 3]>,
+    off_outline: &mut usize,
 ) {
-    if holes.is_empty() && outer.len() == 3 {
-        out.push([outer[0], outer[1], outer[2]]);
-        return;
-    }
-    if holes.is_empty() && outer.len() == 4 {
-        out.push([outer[0], outer[1], outer[2]]);
-        out.push([outer[0], outer[2], outer[3]]);
+    if holes.is_empty() && outer.len() <= MAX_EAR_CLIP_VERTS {
+        if outer.len() == 3 {
+            out.push([outer[0], outer[1], outer[2]]);
+        } else if work.charge_by(outer.len()) {
+            push_polygon(vertices, outer, out, off_outline);
+        }
         return;
     }
     let Some(total_ring_verts) = holes.iter().try_fold(outer.len(), |acc, h| {
@@ -1412,11 +1425,11 @@ fn triangulate_face_with_holes(
         normal[2] += (a[0] - b[0]) * (a[1] + b[1]);
     }
     let Some(n) = normalize(normal) else {
-        push_fan(outer, out);
+        push_polygon(vertices, outer, out, off_outline);
         return;
     };
     let Some(ax_u) = arbitrary_x_axis(n) else {
-        push_fan(outer, out);
+        push_polygon(vertices, outer, out, off_outline);
         return;
     };
     let ax_v = cross(n, ax_u);
@@ -1429,17 +1442,18 @@ fn triangulate_face_with_holes(
         [dot(p, ax_u), dot(p, ax_v)]
     };
 
-    let mut poly_idx = outer.to_vec();
-    let mut poly_2d: Vec<[f64; 2]> = poly_idx.iter().copied().map(proj).collect();
-    if signed_area_2d(&poly_2d) < 0.0 {
-        poly_idx.reverse();
-        poly_2d.reverse();
+    // The projected corners, the outline's and then those of each hole.
+    let mut ids = outer.to_vec();
+    let mut points: Vec<[f64; 2]> = ids.iter().copied().map(proj).collect();
+    if signed_area_2d(&points) < 0.0 {
+        ids.reverse();
+        points.reverse();
     }
-
-    // Order holes by descending maximum X coordinate and bridge each into outer.
-    let mut hole_list: Vec<HoleEntry> = Vec::with_capacity(holes.len());
-    for h in holes {
-        let mut h_idx = h.clone();
+    let outline: Vec<usize> = (0..ids.len()).collect();
+    let mut joined_len = outline.len();
+    let mut hole_rings: Vec<Vec<usize>> = Vec::with_capacity(holes.len());
+    for hole in holes {
+        let mut h_idx = hole.clone();
         let mut h_2d: Vec<[f64; 2]> = h_idx.iter().copied().map(proj).collect();
         let area = signed_area_2d(&h_2d);
         if area.abs() <= POLY_EPS {
@@ -1449,129 +1463,37 @@ fn triangulate_face_with_holes(
             h_idx.reverse();
             h_2d.reverse();
         }
-        let mut best_k = 0_usize;
-        let mut max_x = h_2d[0][0];
-        for (k, pt) in h_2d.iter().enumerate().skip(1) {
-            if pt[0] > max_x {
-                max_x = pt[0];
-                best_k = k;
-            }
+        let Some(len) = joined_len
+            .checked_add(h_idx.len())
+            .and_then(|len| len.checked_add(2))
+        else {
+            return;
+        };
+        joined_len = len;
+        if !work.charge_by(joined_len) {
+            return;
         }
-        hole_list.push((max_x, best_k, h_idx, h_2d));
+        let base = points.len();
+        points.append(&mut h_2d);
+        ids.append(&mut h_idx);
+        hole_rings.push((base..points.len()).collect());
     }
-    hole_list.sort_by(|a, b| b.0.total_cmp(&a.0));
-
-    for (_max_x, hk, h_idx, h_2d) in hole_list {
-        let Some(merged_len) = poly_idx.len().checked_add(h_idx.len()) else {
-            return;
-        };
-        if !work.charge_by(merged_len) {
-            return;
-        }
-        let Some(bridge_i) = find_bridge_vertex(&poly_2d, h_2d[hk], work) else {
-            continue;
-        };
-        if merged_len
-            .checked_add(2)
-            .is_none_or(|v| v > MAX_EAR_CLIP_VERTS)
-        {
-            return;
-        }
-        let Some(cap) = h_idx.len().checked_add(2) else {
-            return;
-        };
-        let mut tail_idx = Vec::with_capacity(cap);
-        let mut tail_2d = Vec::with_capacity(cap);
-        for (&hi, &hp) in h_idx[hk..]
-            .iter()
-            .zip(h_2d[hk..].iter())
-            .chain(h_idx[..hk].iter().zip(h_2d[..hk].iter()))
-            .chain(h_idx.get(hk).zip(h_2d.get(hk)))
-        {
-            tail_idx.push(hi);
-            tail_2d.push(hp);
-        }
-        tail_idx.push(poly_idx[bridge_i]);
-        tail_2d.push(poly_2d[bridge_i]);
-        let Some(ins) = bridge_i.checked_add(1) else {
-            return;
-        };
-        poly_idx.splice(ins..ins, tail_idx);
-        poly_2d.splice(ins..ins, tail_2d);
-    }
+    // A face with a hole that the outline cannot be joined to is cut without
+    // its holes, and reported.
+    let Ok(joined) = cadmpeg_tessellate::bridge_holes(&points, outline, hole_rings) else {
+        let counted = off_outline.checked_add(1).unwrap_or(*off_outline);
+        push_polygon(vertices, outer, out, off_outline);
+        *off_outline = counted;
+        return;
+    };
+    let poly_idx: Vec<u32> = joined.iter().map(|&at| ids[at]).collect();
+    let poly_2d: Vec<[f64; 2]> = joined.iter().map(|&at| points[at]).collect();
 
     let start_len = out.len();
     ear_clip_2d(&poly_idx, &poly_2d, work, out);
     if out.len() == start_len {
-        push_fan(outer, out);
+        push_polygon(vertices, outer, out, off_outline);
     }
-}
-
-fn find_bridge_vertex(
-    outer: &[[f64; 2]],
-    m: [f64; 2],
-    work: &cadmpeg_core::decode::WorkBudget,
-) -> Option<usize> {
-    // Cast horizontal ray +X from hole rightmost vertex `m` to closest outer edge.
-    let len = outer.len();
-    let mut best_x = f64::INFINITY;
-    let mut best_edge_v = None;
-    for (i, &a) in outer.iter().enumerate() {
-        if !work.charge() {
-            return None;
-        }
-        let next_i = i.checked_add(1).map(|n| if n == len { 0 } else { n })?;
-        let b = outer[next_i];
-        let (lo, hi) = if a[1] <= b[1] { (a, b) } else { (b, a) };
-        if m[1] < lo[1] - POLY_EPS || m[1] > hi[1] + POLY_EPS {
-            continue;
-        }
-        let dy = hi[1] - lo[1];
-        if dy.abs() <= POLY_EPS {
-            continue;
-        }
-        let t = (m[1] - lo[1]) / dy;
-        let ix = lo[0] + t * (hi[0] - lo[0]);
-        if ix + POLY_EPS >= m[0] && ix < best_x {
-            best_x = ix;
-            let end_idx = if a[0] >= b[0] { i } else { next_i };
-            best_edge_v = Some(end_idx);
-        }
-    }
-    let mut p_idx = best_edge_v?;
-    let hit = [best_x, m[1]];
-    let mut min_angle = f64::INFINITY;
-    let mut reflex_pick = None;
-    for (i, &v) in outer.iter().enumerate() {
-        if v[0] < m[0] - POLY_EPS {
-            continue;
-        }
-        let prev_i = if i == 0 {
-            len.checked_sub(1)?
-        } else {
-            i.checked_sub(1)?
-        };
-        let next_i = i.checked_add(1).map(|n| if n == len { 0 } else { n })?;
-        let prev = outer[prev_i];
-        let next = outer[next_i];
-        let is_reflex = orient_2d(prev, v, next) < 0.0;
-        let in_tri = if hit[1] >= outer[p_idx][1] {
-            point_in_triangle_2d(v, m, outer[p_idx], hit)
-        } else {
-            point_in_triangle_2d(v, m, hit, outer[p_idx])
-        };
-        if is_reflex && in_tri && i != p_idx {
-            let ang = libm::atan2((v[1] - m[1]).abs(), (v[0] - m[0]).max(POLY_EPS));
-            if ang < min_angle {
-                min_angle = ang;
-                reflex_pick = Some(i);
-            }
-        }
-    }
-    if let Some(ri) = reflex_pick {
-        p_idx = ri;
-    }
-    Some(p_idx)
 }
 
 fn ear_clip_2d(
@@ -2062,6 +1984,7 @@ mod tests {
             &[vec![4, 5, 6, 7]],
             &work,
             &mut tris,
+            &mut 0,
         );
         let mut area = 0.0;
         for [i0, i1, i2] in tris {
@@ -2071,6 +1994,47 @@ mod tests {
             area += 0.5 * vec_norm(cross(sub(b, a), sub(c, a)));
         }
         assert!((area - 84.0).abs() < 1e-6, "expected area 84, got {area}");
+    }
+
+    #[test]
+    fn triangulates_a_shell_face_whose_holes_hide_each_other_from_the_outline() {
+        let corners = [
+            [0.0, 0.0],
+            [41.0, 0.0],
+            [41.0, 41.0],
+            [0.0, 41.0],
+            [28.0, 34.0],
+            [25.0, 36.0],
+            [29.0, 35.0],
+            [5.0, 34.0],
+            [1.0, 33.0],
+            [1.0, 35.0],
+            [12.0, 33.0],
+            [14.0, 34.0],
+            [19.0, 35.0],
+        ];
+        let vertices: Vec<Point3> = corners.map(|[x, y]| Point3::new(x, y, 0.0)).to_vec();
+        let mut tris = Vec::new();
+        let work = cadmpeg_core::decode::WorkBudget::new(100_000);
+        triangulate_face_with_holes(
+            &vertices,
+            &[0, 1, 2, 3],
+            &[vec![4, 5, 6], vec![7, 8, 9], vec![10, 11, 12]],
+            &work,
+            &mut tris,
+            &mut 0,
+        );
+        let mut area = 0.0;
+        for [i0, i1, i2] in tris {
+            let a = pt_arr(vertices[usize::try_from(i0).expect("i0")]);
+            let b = pt_arr(vertices[usize::try_from(i1).expect("i1")]);
+            let c = pt_arr(vertices[usize::try_from(i2).expect("i2")]);
+            area += 0.5 * vec_norm(cross(sub(b, a), sub(c, a)));
+        }
+        assert!(
+            (area - 1673.0).abs() < 1e-6,
+            "expected area 1673, got {area}"
+        );
     }
 
     #[test]
@@ -2086,7 +2050,7 @@ mod tests {
         let outer: Vec<u32> = (0..oversized).map(|i| u32::try_from(i).unwrap()).collect();
         let mut tris = Vec::new();
         let tiny_work = cadmpeg_core::decode::WorkBudget::new(16);
-        triangulate_face_with_holes(&verts, &outer, &[], &tiny_work, &mut tris);
+        triangulate_face_with_holes(&verts, &outer, &[], &tiny_work, &mut tris, &mut 0);
         assert!(tris.is_empty());
 
         // Opcode 33 with blen = u32::MAX must not panic/overflow on 32-bit or 64-bit.
@@ -2146,5 +2110,42 @@ mod tests {
             );
             assert!(sum.malformed);
         }
+    }
+
+    #[test]
+    fn a_self_crossing_shell_face_keeps_its_triangles_and_is_counted() {
+        let mut shell = Vec::new();
+        shell.extend_from_slice(&4_u32.to_le_bytes());
+        for p in [
+            [0.0, 0.0, 0.0],
+            [4.0, 4.0, 0.0],
+            [4.0, 0.0, 0.0],
+            [0.0, 2.0, 0.0],
+        ] {
+            push_pt(&mut shell, p);
+        }
+        shell.extend_from_slice(&5_u32.to_le_bytes());
+        for v in [4_i32, 0, 1, 2, 3] {
+            shell.extend_from_slice(&v.to_le_bytes());
+        }
+        let stream = build_stream(&[(9, shell)]);
+        let mut ir = CadIr::empty();
+        let work = cadmpeg_core::decode::WorkBudget::new(1000);
+        let sum = decode_proxy_graphics(
+            ProxyGraphicsInput {
+                entity_key: ObjectKey::Handle(0xB0),
+                preview: &stream,
+                version: DwgVersion::Ac1027,
+                codepage: 30,
+                unit_scale: 1.0,
+                owner_def: ids::root_definition_id(),
+                label: None,
+                default_color: None,
+                work: &work,
+            },
+            &mut ir,
+        );
+        assert_eq!(sum.meshes_emitted, 1);
+        assert_eq!(sum.off_outline, 1);
     }
 }

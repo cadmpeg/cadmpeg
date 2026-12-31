@@ -1381,6 +1381,24 @@ impl<P, S> PolarNurbsPoles<P, S> {
         }
     }
 
+    /// Pole at `index`, ignoring any rational weight.
+    #[must_use]
+    pub fn pole_at(&self, index: usize) -> Option<(&P, &S)> {
+        match self {
+            Self::Polynomial { poles } => poles.get(index).map(|pole| (&pole.radial, &pole.axial)),
+            Self::Rational { poles } => poles.get(index).map(|pole| (&pole.radial, &pole.axial)),
+        }
+    }
+
+    /// Rational weight at `index`, absent on a polynomial curve.
+    #[must_use]
+    pub fn weight_at(&self, index: usize) -> Option<NonZeroReal> {
+        match self {
+            Self::Polynomial { .. } => None,
+            Self::Rational { poles } => poles.get(index).map(|pole| pole.weight),
+        }
+    }
+
     /// Rational weights in pole order, absent on a polynomial curve.
     #[must_use]
     pub fn weights(&self) -> Option<Vec<f64>> {
@@ -1565,12 +1583,10 @@ impl PolarPcurveNurbs {
 
     /// Rational weights in pole order.
     pub fn weights(&self) -> Option<Vec<NonZeroReal>> {
-        match &self.poles {
-            PolarNurbsPoles::Polynomial { .. } => None,
-            PolarNurbsPoles::Rational { poles } => {
-                Some(poles.iter().map(|pole| pole.weight).collect())
-            }
-        }
+        self.poles.weight_at(0)?;
+        (0..self.poles.count())
+            .map(|index| self.poles.weight_at(index))
+            .collect()
     }
 
     /// Whether the NURBS parameterization is periodic.
@@ -1704,10 +1720,12 @@ impl JsonSchema for PcurveNurbs {
 
 impl<'de> Deserialize<'de> for PcurveNurbs {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let wire = super::nurbs::SplineWire::<Point2>::deserialize(deserializer)?;
-        SplineCurve::new(wire.degree, wire.knots, wire.poles, wire.periodic)
-            .map(Self)
-            .map_err(serde::de::Error::custom)
+        cadmpeg_core::absent_key::deserialize_admitted(
+            deserializer,
+            |wire: super::nurbs::SplineWire<Point2>| {
+                SplineCurve::new(wire.degree, wire.knots, wire.poles, wire.periodic).map(Self)
+            },
+        )
     }
 }
 
@@ -2044,7 +2062,42 @@ impl PcurveGeometry {
         &self,
         ctx: &DecodeContext<'_>,
     ) -> Result<Option<crate::scalar::IncreasingParameterInterval>, ResourceLimit> {
-        let _depth = ctx.enter_nested_limit("pcurve parameter domain nesting")?;
+        self.parameter_domain_step(Some(ctx), 0)
+    }
+
+    /// As [`Self::parameter_domain`], using an independent recursion cap when
+    /// no live decode context is available.
+    pub fn parameter_domain_independent(
+        &self,
+    ) -> Result<Option<crate::scalar::IncreasingParameterInterval>, ResourceLimit> {
+        self.parameter_domain_step(None, 0)
+    }
+
+    fn parameter_domain_step(
+        &self,
+        ctx: Option<&DecodeContext<'_>>,
+        depth: usize,
+    ) -> Result<Option<crate::scalar::IncreasingParameterInterval>, ResourceLimit> {
+        // resource-cap: MAX_DEPTH = 4
+        const MAX_DEPTH: usize = 256;
+        let _guard = match ctx {
+            Some(ctx) => Some(ctx.enter_nested_limit("pcurve parameter domain nesting")?),
+            None => {
+                if depth >= MAX_DEPTH {
+                    return Err(ResourceLimit::budget_exceeded(
+                        cadmpeg_core::decode::ResourceDimension::RecursionDepth,
+                        cadmpeg_core::decode::u64_from_index(MAX_DEPTH),
+                        cadmpeg_core::decode::u64_from_index(depth),
+                        1,
+                        "pcurve parameter domain nesting",
+                    ));
+                }
+                None
+            }
+        };
+        let Some(next) = depth.checked_add(1) else {
+            return Ok(None);
+        };
 
         Ok(match self {
             Self::Nurbs { nurbs } => crate::geometry::nurbs::nurbs_pcurve_parameter_domain(
@@ -2061,11 +2114,13 @@ impl PcurveGeometry {
                 let [start, end] = trimmed_pcurve.parameter_range().finite_endpoints();
                 match crate::scalar::IncreasingParameterInterval::between(start, end) {
                     Some(domain) => Some(domain),
-                    None => trimmed_pcurve.basis().parameter_domain(ctx)?,
+                    None => trimmed_pcurve.basis().parameter_domain_step(ctx, next)?,
                 }
             }
-            Self::Offset(offset_pcurve) => offset_pcurve.basis().parameter_domain(ctx)?,
-            Self::Transformed(placed) => placed.basis().parameter_domain(ctx)?,
+            Self::Offset(offset_pcurve) => {
+                offset_pcurve.basis().parameter_domain_step(ctx, next)?
+            }
+            Self::Transformed(placed) => placed.basis().parameter_domain_step(ctx, next)?,
             Self::Line(_)
             | Self::Circle(_)
             | Self::Ellipse(_)

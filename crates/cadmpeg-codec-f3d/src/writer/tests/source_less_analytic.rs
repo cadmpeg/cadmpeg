@@ -1301,6 +1301,7 @@ mod configuration_round_trip;
 mod family_changes;
 mod reversed_edges;
 mod tolerant_tails;
+mod whole_spheres;
 
 #[track_caller]
 fn assert_point_move_is_synthesized(decoded: cadmpeg_ir::codec::DecodeResult) {
